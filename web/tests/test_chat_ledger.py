@@ -1,0 +1,335 @@
+"""The request ledger (chatledger.py): a row for each request the person makes, opened when sala first learns of it and closed only by what sala sees itself
+(a reply addressed to the person drawn in the chat, a click, the linked board item done). The panel does not read the ledger yet; these tests hold the store and
+its writers. Inputs have the shape of the real chat record and transcript; every text and name is made up. Each test writes under its own tmp_path."""
+
+from __future__ import annotations
+
+import datetime
+import threading
+import time
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from sala_web import chatcapture as CC
+from sala_web import chatledger as LG
+from sala_web import chatrecord as RC
+from sala_web import chatrendered as CR
+from test_chat_capture import human, peer, put, reply
+
+ZONE = ZoneInfo("Europe/Berlin")
+NOW = int(datetime.datetime(2026, 10, 14, 12, 0, tzinfo=datetime.timezone.utc).timestamp() * 1000)
+MIN = 60_000
+SESSION = "chat-x"
+
+
+@pytest.fixture(autouse=True)
+def _session(monkeypatch):
+    monkeypatch.setenv("SALA_CHAT_SESSION", SESSION)
+
+
+def rec(root: Path, *events: dict) -> None:
+    RC.append(root, list(events), ZONE)
+
+
+def prompt(uuid: str, ms: int, text: str = "a made up request") -> dict:
+    return RC.event("prompt", "p:" + uuid, ms, text)
+
+
+def inbox(uuid: str, ms: int, src: str = "session", text: str = "a made up note") -> dict:
+    return RC.event("inbox_in", "i:" + uuid, ms, text, src=src, frm="peer-one")
+
+
+def delivery(uuid: str, ms: int, to: str = "human", addresses: tuple = ()) -> dict:
+    return RC.event("delivery", "d:" + uuid, ms, "a made up reply", to=to, addresses=list(addresses))
+
+
+def drawn(root: Path, uuid: str, ms: int) -> None:
+    CR.record(root, SESSION, [{"id": uuid, "kind": "assistant", "text": "a made up reply"}], ZONE, now=ms / 1000)
+
+
+def state(root: Path, at: int = NOW + 60 * MIN) -> dict:
+    return {r["id"]: (r["state"], r["why"]) for r in LG.rows(root, at, zone=ZONE)}
+
+
+def opened(root: Path, *prompts: dict, at: int | None = None) -> int:
+    return LG.open_from_record(root, list(prompts), SESSION, ZONE, at or max(p["ts"] for p in prompts))
+
+
+def watcher(root: Path) -> CC.Watcher:
+    return CC.Watcher(root, now=lambda: NOW / 1000 + 30 * 60)
+
+
+# ── opening ──────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_a_message_typed_in_the_web_chat_opens_a_row_at_once(tmp_path):
+    assert LG.open_web(tmp_path, "ab12", "a made up request", NOW, SESSION, ZONE) == 1
+    (row,) = LG.rows(tmp_path, NOW, zone=ZONE)
+    assert (row["id"], row["src"], row["state"], row["ts"]) == ("o:ab12", "web", "open", NOW)
+
+
+def test_a_click_turn_and_a_shell_command_open_nothing(tmp_path):
+    assert LG.open_web(tmp_path, "ab12", "! ls", NOW, SESSION, ZONE) == 0
+    assert opened(tmp_path, prompt("u1", NOW, "! ls")) == 0
+    assert LG.rows(tmp_path, NOW, zone=ZONE) == []
+
+
+def test_a_prompt_met_by_capture_opens_a_row_at_the_time_it_reached_the_session(tmp_path):
+    assert opened(tmp_path, prompt("u1", NOW + MIN)) == 1
+    (row,) = LG.rows(tmp_path, NOW + MIN, zone=ZONE)
+    assert (row["id"], row["src"], row["ts"]) == ("p:u1", "terminal", NOW + MIN)
+
+
+def test_one_request_is_one_row_when_capture_meets_what_the_outbox_opened(tmp_path):
+    LG.open_web(tmp_path, "ab12", "a made up request", NOW, SESSION, ZONE)
+    opened(tmp_path, prompt("u1", NOW + 20_000))
+    (row,) = LG.rows(tmp_path, NOW + MIN, zone=ZONE)
+    assert row["id"] == "p:u1" and row["aliases"] == ["o:ab12"] and row["ts"] == NOW and row["src"] == "web"      # the earlier time stays
+
+
+def test_two_web_messages_with_the_same_words_take_one_line_each(tmp_path):
+    LG.open_web(tmp_path, "aa", "same words", NOW, SESSION, ZONE)
+    LG.open_web(tmp_path, "bb", "same words", NOW + MIN, SESSION, ZONE)
+    opened(tmp_path, prompt("u1", NOW + 10_000, "same words"), prompt("u2", NOW + MIN + 10_000, "same words"))
+    assert [(r["id"], r["aliases"]) for r in LG.rows(tmp_path, NOW + 2 * MIN, zone=ZONE)] == [("p:u1", ["o:aa"]), ("p:u2", ["o:bb"])]
+
+
+def test_a_peer_message_opens_no_row_the_way_the_panel_makes_none(tmp_path):
+    assert opened(tmp_path, inbox("i1", NOW), inbox("i2", NOW, src="board")) == 0
+    assert LG.rows(tmp_path, NOW, zone=ZONE) == []
+
+
+def test_an_inbox_kind_listed_for_rows_opens_one_and_a_reply_that_addresses_it_closes_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(LG, "OPEN_INBOX_SRC", ("session",))
+    rec(tmp_path, inbox("i1", NOW), delivery("r1", NOW + MIN, addresses=("i:i1",)))
+    opened(tmp_path, inbox("i1", NOW))
+    assert state(tmp_path) == {"i:i1": ("open", "")}
+    drawn(tmp_path, "r1", NOW + 2 * MIN)
+    assert LG.on_rendered(tmp_path, ["r1"], NOW + 2 * MIN, ZONE) == 1
+    assert state(tmp_path) == {"i:i1": ("closed", "rendered")}
+
+
+def test_a_repeated_append_writes_nothing(tmp_path):
+    e = LG.event("open", "p:u1", NOW, src="terminal", session=SESSION)
+    assert LG.append(tmp_path, [e, e], ZONE) == 1
+    assert LG.append(tmp_path, [e], ZONE) == 0
+    c = LG.event("close", "p:u1", NOW + MIN, why="click")
+    assert LG.append(tmp_path, [c], ZONE) == 1 and LG.append(tmp_path, [c], ZONE) == 0
+    assert opened(tmp_path, prompt("u1", NOW)) == 0
+    assert len(LG.events(tmp_path, NOW + MIN, zone=ZONE)) == 2
+
+
+def test_two_writers_at_once_lose_and_double_nothing(tmp_path):
+    def work(tag: str):
+        for i in range(40):
+            LG.append(tmp_path, [LG.event("open", f"p:{tag}{i}", NOW + i, src="terminal", session=SESSION), LG.event("open", f"p:shared{i}", NOW + i)], ZONE)
+    ts = [threading.Thread(target=work, args=(t,)) for t in "ab"]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert len(LG.rows(tmp_path, NOW + MIN, zone=ZONE)) == 120
+
+
+def test_a_restart_that_meets_the_same_lines_again_still_has_one_row_each(tmp_path):
+    t = tmp_path / "t.jsonl"
+    put(t, [human("h1", "first made up request", NOW), reply("r1", "done", NOW + MIN), human("h2", "second made up request", NOW + 2 * MIN)], "w")
+    root = tmp_path / "state"
+    watcher(root).tick(t, ZONE)
+    first = LG.rows(root, NOW + 5 * MIN, zone=ZONE)
+    watcher(root).tick(t, ZONE)           # a new process: the catch-up writes the same events again
+    CC.Watcher(root, now=lambda: NOW / 1000 + 31 * 60).tick(t, ZONE)
+    again = LG.rows(root, NOW + 5 * MIN, zone=ZONE)
+    assert [r["id"] for r in again] == ["p:h1", "p:h2"] == [r["id"] for r in first]
+    assert len(LG.events(root, NOW + 5 * MIN, zone=ZONE)) == 2
+
+
+def test_capture_opens_a_web_row_once_when_the_line_is_met_in_a_later_tick(tmp_path):
+    root = tmp_path / "state"
+    t = tmp_path / "t.jsonl"
+    t.write_text("")
+    w = watcher(root)
+    w.tick(t, ZONE)
+    LG.open_web(root, "ab12", "a made up request", NOW - 5_000, SESSION, ZONE)
+    put(t, [human("h1", "a made up request", NOW)])
+    w.tick(t, ZONE)
+    (row,) = LG.rows(root, NOW + MIN, zone=ZONE)
+    assert row["id"] == "p:h1" and row["aliases"] == ["o:ab12"] and row["ts"] == NOW - 5_000
+
+
+# ── closing ──────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_a_reply_to_the_person_that_is_drawn_closes_the_row_and_a_reply_not_drawn_does_not(tmp_path):
+    rec(tmp_path, prompt("u1", NOW), delivery("r1", NOW + MIN))
+    opened(tmp_path, prompt("u1", NOW))
+    assert LG.on_rendered(tmp_path, ["other"], NOW + 2 * MIN, ZONE) == 0
+    assert state(tmp_path) == {"p:u1": ("open", "")}
+    assert LG.on_rendered(tmp_path, ["r1"], NOW + 2 * MIN, ZONE) == 1
+    assert state(tmp_path) == {"p:u1": ("closed", "rendered")}
+    assert LG.on_rendered(tmp_path, ["r1"], NOW + 3 * MIN, ZONE) == 0
+
+
+def test_a_reply_drawn_closes_both_prompts_of_a_turn_with_two_prompts(tmp_path):
+    p1, p2 = prompt("u1", NOW), prompt("u2", NOW + MIN)
+    rec(tmp_path, p1, p2, delivery("r1", NOW + 2 * MIN))
+    opened(tmp_path, p1, p2)
+    LG.on_rendered(tmp_path, ["r1"], NOW + 3 * MIN, ZONE)
+    assert state(tmp_path) == {"p:u1": ("closed", "rendered"), "p:u2": ("closed", "rendered")}
+
+
+def test_a_reply_drawn_closes_only_the_prompts_since_the_reply_before_it(tmp_path):
+    p1, p2 = prompt("u1", NOW), prompt("u2", NOW + 10 * MIN)
+    rec(tmp_path, p1, delivery("r1", NOW + MIN), p2, delivery("r2", NOW + 11 * MIN))
+    opened(tmp_path, p1, p2)
+    LG.on_rendered(tmp_path, ["r2"], NOW + 12 * MIN, ZONE)
+    assert state(tmp_path) == {"p:u1": ("open", ""), "p:u2": ("closed", "rendered")}      # the first reply was never drawn: his first request is still owed
+
+
+def test_a_reply_to_a_peer_closes_nothing_even_when_it_is_drawn(tmp_path):
+    rec(tmp_path, prompt("u1", NOW), inbox("i1", NOW + MIN), delivery("r1", NOW + 2 * MIN, to="peer"))
+    opened(tmp_path, prompt("u1", NOW))
+    drawn(tmp_path, "r1", NOW + 3 * MIN)
+    assert LG.on_rendered(tmp_path, ["r1"], NOW + 3 * MIN, ZONE) == 0
+    assert LG.settle(tmp_path, NOW + 4 * MIN, ZONE) == 0
+    assert state(tmp_path) == {"p:u1": ("open", "")}
+
+
+def test_a_reply_drawn_before_capture_wrote_it_closes_the_row_once_capture_has_(tmp_path):
+    root = tmp_path / "state"
+    t = tmp_path / "t.jsonl"
+    put(t, [human("h1", "a made up request", NOW)], "w")
+    w = watcher(root)
+    w.tick(t, ZONE)
+    drawn(root, "r1", NOW + 2 * MIN)                 # the page drew the reply from the transcript first
+    assert LG.on_rendered(root, ["r1"], NOW + 2 * MIN, ZONE) == 0
+    put(t, [reply("r1", "the answer", NOW + MIN)])
+    w.tick(t, ZONE)                                   # capture writes the delivery, then settles against the delivered log
+    assert state(root, NOW + 5 * MIN) == {"p:h1": ("closed", "rendered")}
+
+
+def test_a_click_on_the_row_closes_what_the_clicked_reply_answered(tmp_path):
+    rec(tmp_path, prompt("u1", NOW), delivery("r1", NOW + MIN))
+    opened(tmp_path, prompt("u1", NOW))
+    assert LG.close_for_delivery(tmp_path, "d:r1", "click", NOW + 5 * MIN, ZONE) == 1
+    assert state(tmp_path) == {"p:u1": ("closed", "click")}
+
+
+def test_a_web_row_joined_later_closes_through_either_id(tmp_path):
+    LG.open_web(tmp_path, "ab12", "a made up request", NOW, SESSION, ZONE)
+    rec(tmp_path, prompt("u1", NOW + 5_000), delivery("r1", NOW + MIN))
+    opened(tmp_path, prompt("u1", NOW + 5_000))
+    LG.on_rendered(tmp_path, ["r1"], NOW + 2 * MIN, ZONE)
+    assert state(tmp_path) == {"p:u1": ("closed", "rendered")}
+
+
+def lines_and_links(prompt_ms: int, text: str, ids: tuple):
+    return [{"text": text, "state": "working", "why": "", "sent": prompt_ms // 1000}], [(ids, True)]
+
+
+def item(ident: str, mid: str, st: str = "open") -> dict:
+    return {"id": ident, "state": st, "message_id": mid, "title": "a made up item", "phase": ""}
+
+
+def test_a_row_whose_linked_item_is_done_closes_and_one_whose_item_is_open_stays(tmp_path):
+    opened(tmp_path, prompt("u1", NOW, "request one"), prompt("u2", NOW + MIN, "request two"))
+    lines = [{"text": "request one", "sent": NOW // 1000}, {"text": "request two", "sent": (NOW + MIN) // 1000}]
+    links = [(("m-1f2e3d4c",), True), (("m-5a6b7c8d",), True)]
+    reqs = [item("demo#1", "m-1f2e3d4c", "done"), item("demo#2", "m-5a6b7c8d")]
+    assert LG.sync_items(tmp_path, lines, links, reqs, NOW + 5 * MIN, ZONE) == 3       # two links and one close
+    assert state(tmp_path) == {"p:u1": ("closed", "item_done"), "p:u2": ("open", "")}
+    assert [r["item"] for r in LG.rows(tmp_path, NOW + 6 * MIN, zone=ZONE)] == ["demo#1", "demo#2"]
+    assert LG.sync_items(tmp_path, lines, links, reqs, NOW + 6 * MIN, ZONE) == 0       # again: nothing new
+
+
+# ── the shapes of the real cases (made-up words, the record's own shape) ─────────────────────────────────
+
+def test_shape_five_requests_in_a_few_minutes_each_get_a_row_from_its_arrival(tmp_path):
+    root = tmp_path / "state"
+    t = tmp_path / "t.jsonl"
+    put(t, [human(f"h{i}", f"made up request number {i}", NOW + i * MIN) for i in range(5)], "w")
+    watcher(root).tick(t, ZONE)
+    rows = LG.rows(root, NOW + 6 * MIN, zone=ZONE)
+    assert [(r["id"], r["ts"], r["state"]) for r in rows] == [(f"p:h{i}", NOW + i * MIN, "open") for i in range(5)]
+
+
+def test_shape_a_request_with_a_peer_reply_and_no_reply_to_the_person_stays_open(tmp_path):
+    root = tmp_path / "state"
+    t = tmp_path / "t.jsonl"
+    put(t, [human("h1", "a made up request", NOW),
+            peer("p1", "Another Claude session sent a message:\nfrom: peer-one\nplain words with no reply header", NOW + 2 * MIN),
+            reply("r1", "noted, thanks", NOW + 3 * MIN)], "w")
+    w = watcher(root)
+    w.tick(t, ZONE)
+    deliveries = [e for e in RC.events_between(root, "2000-01-01", "2100-01-01") if e["kind"] == "delivery"]
+    assert [e["to"] for e in deliveries] == ["human"]       # the turn was his: this reply is to him, and the drawing is what closes
+    drawn(root, "r1", NOW + 4 * MIN)
+    # the same shape with the reply written to the peer after the turn ended: nothing is owed to him by it, and nothing of it closes his row
+    put(t, [peer("p2", "Another Claude session sent a message:\nfrom: peer-one\nmore words", NOW + 10 * MIN), reply("r2", "ack", NOW + 11 * MIN)])
+    w.tick(t, ZONE)
+    drawn(root, "r2", NOW + 12 * MIN)
+    LG.settle(root, NOW + 13 * MIN, ZONE)
+    assert state(root, NOW + 14 * MIN) == {"p:h1": ("closed", "rendered")}
+    assert [e["to"] for e in RC.events_between(root, "2000-01-01", "2100-01-01") if e["kind"] == "delivery"] == ["human", "peer"]
+
+
+def test_shape_a_request_whose_peer_replied_but_nothing_was_drawn_for_him_stays_open(tmp_path):
+    root = tmp_path / "state"
+    t = tmp_path / "t.jsonl"
+    put(t, [human("h1", "a made up request", NOW), peer("p1", "Another Claude session sent a message:\nfrom: peer-one\nplain words", NOW + 2 * MIN)], "w")
+    watcher(root).tick(t, ZONE)
+    LG.settle(root, NOW + 5 * MIN, ZONE)
+    assert state(root, NOW + 6 * MIN) == {"p:h1": ("open", "")}
+
+
+def test_shape_an_item_still_open_after_a_session_to_session_reply_keeps_the_row_until_the_item_is_done(tmp_path):
+    rec(tmp_path, prompt("u1", NOW, "hand this to the board"), inbox("i1", NOW + MIN), delivery("r1", NOW + 2 * MIN, to="peer"))
+    opened(tmp_path, prompt("u1", NOW, "hand this to the board"))
+    drawn(tmp_path, "r1", NOW + 3 * MIN)
+    LG.settle(tmp_path, NOW + 3 * MIN, ZONE)
+    lines, links = lines_and_links(NOW, "hand this to the board", ("m-9e8f7a6b",))
+    LG.sync_items(tmp_path, lines, links, [item("demo#7", "m-9e8f7a6b")], NOW + 4 * MIN, ZONE)
+    assert state(tmp_path) == {"p:u1": ("open", "")}
+    LG.sync_items(tmp_path, [], [], [item("demo#7", "m-9e8f7a6b", "done")], NOW + 30 * MIN, ZONE)      # the line is gone from the transcript's view: the link is kept
+    assert state(tmp_path, NOW + 31 * MIN) == {"p:u1": ("closed", "item_done")}
+
+
+def test_shape_a_row_the_router_made_for_an_item_the_session_created_closes_when_that_item_is_done(tmp_path):
+    opened(tmp_path, prompt("u1", NOW, "set this up for me"))
+    lines, links = lines_and_links(NOW, "set this up for me", ("create:demo#9",))
+    reqs = [{"id": "demo#9", "state": "open", "message_id": "create:demo#9", "title": "a made up item", "phase": "agents"}]
+    LG.sync_items(tmp_path, lines, links, reqs, NOW + MIN, ZONE)
+    assert state(tmp_path) == {"p:u1": ("open", "")}
+    reqs[0]["state"] = "done"
+    LG.sync_items(tmp_path, lines, links, reqs, NOW + 60 * MIN, ZONE)
+    assert state(tmp_path, NOW + 61 * MIN) == {"p:u1": ("closed", "item_done")}
+
+
+def test_shape_a_request_answered_in_place_with_no_work_launched_still_has_its_row(tmp_path):
+    root = tmp_path / "state"
+    t = tmp_path / "t.jsonl"
+    put(t, [human("h1", "a made up question", NOW), reply("r1", "a short answer", NOW + MIN)], "w")
+    watcher(root).tick(t, ZONE)
+    assert state(root, NOW + 2 * MIN) == {"p:h1": ("open", "")}       # no work, no peer: the row was there from the arrival and waits for the drawing
+    drawn(root, "r1", NOW + 2 * MIN)
+    LG.on_rendered(root, ["r1"], NOW + 2 * MIN, ZONE)
+    assert state(root, NOW + 3 * MIN) == {"p:h1": ("closed", "rendered")}
+
+
+def test_four_messages_about_one_topic_are_four_rows(tmp_path):
+    opened(tmp_path, *[prompt(f"u{i}", NOW + i * MIN, "the same topic again") for i in range(4)])
+    assert len(LG.rows(tmp_path, NOW + 5 * MIN, zone=ZONE)) == 4      # a row for each request is the rule; how the panel groups them is its own stage
+
+
+# ── cost ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_a_thousand_appends_are_cheap_on_both_sides(tmp_path):
+    t0 = time.perf_counter()
+    for i in range(1000):
+        LG.open_web(tmp_path / "a", f"x{i}", f"message {i}", NOW + i, SESSION, ZONE)      # the enqueue side
+    web_ms = (time.perf_counter() - t0) * 1000
+    t0 = time.perf_counter()
+    for i in range(1000):
+        opened(tmp_path / "b", prompt(f"u{i}", NOW + i, f"message {i}"))                  # the capture side: one prompt a tick
+    capture_ms = (time.perf_counter() - t0) * 1000
+    print(f"1000 appends: enqueue side {web_ms:.0f} ms, capture side {capture_ms:.0f} ms")
+    assert web_ms < 60_000 and capture_ms < 60_000
+    assert len(LG.rows(tmp_path / "a", NOW + 2000, zone=ZONE)) == len(LG.rows(tmp_path / "b", NOW + 2000, zone=ZONE)) == 1000
