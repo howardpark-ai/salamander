@@ -14,6 +14,10 @@ Standard library only, no model call; run as `python3 -I -S jobalert.py <verb> �
   alert ok UNIT       what a job's ExecStopPost= runs after every run: nothing, unless the run succeeded (SERVICE_RESULT) and the marker exists. A marker that
                       says `retrying` is removed and nothing is posted; after a posted failure it posts `client.py job-ok UNIT HOST TIME` (TIME = now) and
                       removes the marker (a failed post keeps the marker: the next success tries again)
+  A post that stackshot refuses or that does not go rewrites the marker as `TIME TAB PROJECT TAB unsent TAB the refusal`, tells every live session once (`sala notice`), and is
+  posted again by `alert sweep` an hour after the last try (the log line names the refusal of the try before); a success removes an `unsent` marker with nothing posted.
+  check-alerts [--quiet]   offline, for every scheduled job (the `sala job list` rows): the X-Project= it would post, the project page that names and the agent that takes
+                      the item, the way `send_failed` resolves them; exits 1 listing the jobs whose route does not resolve, 2 when the project record cannot be read
   set-alert NAME [--checkout DIR] [--quiet]   write the two lines (OnFailure=, ExecStopPost=) into an existing job's service file in git; prints what to commit
   (`sala job add` writes the same two lines into every new service: with_alert_lines)
 
@@ -27,9 +31,10 @@ The stackshot client's verbs are named once, in CLIENT_VERBS: if stackshot renam
 
 Environment (the tests point these at a temporary tree): SALA_STATE_DIR, SALA_JOB_USER_DIR, SALA_JOB_SYSTEM_DIR, SALA_JOB_SYSTEMCTL, SALA_STACKSHOT_CLIENT /
 SALA_STACKSHOT_DIR (as for `sala job check`), SALA_UNIT_PROJECT_MAP (the project is written as the Schedules tab shows it), XDG_CONFIG_HOME (where
-job-flow.tsv is), SALA_JOB_SYSTEMD_RUN (systemd-run), SALA_JOB_RETRY_DELAY (5min) and SALA_JOB_SWEEP_TIMER (sala-watch.timer), both for tests only.
+job-flow.tsv is), SALA_JOB_ALERT_FALLBACK (a project page key: where a failure goes when its X-Project= is no project page), SALA_PROJECT_RECORD / SALA_ROSTER_FILE / SALA_RECORD_LIVE (where the
+record and the roster are read, lib/stackshot_record.py), SALA_JOB_SYSTEMD_RUN (systemd-run), SALA_JOB_RETRY_DELAY (5min) and SALA_JOB_SWEEP_TIMER (sala-watch.timer), both for tests only.
 """
-import fnmatch, os, re, shlex, socket, sys, time
+import fnmatch, json, os, re, shlex, socket, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)   # run with -I -S: the script's folder is not on the path by itself
@@ -42,14 +47,19 @@ RETRY_LOST_S = 15 * 60       # a retry with no outcome by then, and the unit not
 RETRY_HUNG_S = 6 * 60 * 60   # ... and by then even when the unit is still running
 SWEEP_TIMER = "sala-watch.timer"   # what runs the sweep: with it inactive, no failure is held back
 RETRYING = "retrying"   # the marker's third field while the one retry is waiting; a marker without it is a reported failure
+UNSENT = "unsent"       # ... or while the post of the failure was refused or did not go; the fourth field is the refusal. `alert sweep` posts it again each UNSENT_RETRY_S
+UNSENT_RETRY_S = 60 * 60
+SAID_KEPT = 300         # characters of a refusal the marker keeps
+INACTIVE = ("done", "retired", "archived", "moved")   # a project page in one of these states is no place to file under
 EX_CONFIG = 78          # sysexits: a script exits with it to say that another run is no use
 # what the retry's transient unit is handed, when set: it runs under the user manager's environment, not this one's
-RETRY_ENV = ("SALA_CONFIG", "SALA_STACKSHOT_CLIENT", "SALA_STACKSHOT_DIR", "SALA_UNIT_PROJECT_MAP", "XDG_CONFIG_HOME", "XDG_STATE_HOME")
+RETRY_ENV = ("SALA_CONFIG", "SALA_STACKSHOT_CLIENT", "SALA_STACKSHOT_DIR", "SALA_UNIT_PROJECT_MAP", "SALA_JOB_ALERT_FALLBACK", "XDG_CONFIG_HOME", "XDG_STATE_HOME")
 TEMPLATE = "sala-job-failed@.service"
 ONFAILURE_LINE = "OnFailure=sala-job-failed@%n.service"
 STOPPOST_LINE = "ExecStopPost=-%h/salamander/bin/salamander job alert ok %n"
 UNIT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:_.@\\-]{0,200}$")   # a unit name: also the marker's file name, so no slash and no leading dot
-USAGE = {"alert": "usage: sala job alert failed UNIT | sala job alert ok UNIT | sala job alert retry UNIT | sala job alert sweep   (run by systemd: OnFailure=, ExecStopPost=, the retry's timer, sala watch; docs/units.md)",
+USAGE = {"check-alerts": "usage: sala job check-alerts [--quiet]",
+         "alert": "usage: sala job alert failed UNIT | sala job alert ok UNIT | sala job alert retry UNIT | sala job alert sweep   (run by systemd: OnFailure=, ExecStopPost=, the retry's timer, sala watch; docs/units.md)",
          "set-alert": "usage: sala job set-alert NAME [--checkout DIR] [--quiet]"}
 
 
@@ -139,6 +149,71 @@ def project_of(unit):
             v = u.mapped_project((u.last_value(u.unit_sections(u.read_text(p)), "Unit", "X-Project") or "").strip())
             return v if u.PROJECT_RE.match(v) and len(v) <= 80 else "-"
     return "-"
+
+
+# ---- where a failure is filed ---------------------------------------------------------------------------------------------------------------
+
+def fallback_page():
+    """SALA_JOB_ALERT_FALLBACK: the project page a failure goes to when its X-Project= is no project page, '' when unset."""
+    return (os.environ.get("SALA_JOB_ALERT_FALLBACK") or "").strip().strip("/")
+
+
+def read_record():
+    """stackshot's project record as (by_key, projects, '') or (None, None, why): live through the client, else the file copy (lib/stackshot_record.py)."""
+    try:
+        import stackshot_record as SR
+        got = SR.resolve("projects")
+        if got["source"] == "none":
+            return None, None, "the project record cannot be read (%s)" % (got.get("why") or got.get("note") or "no copy")
+        with open(got["path"], encoding="utf-8") as f:
+            d = json.load(f)
+        if not isinstance(d.get("by_key"), dict) or not isinstance(d.get("projects"), dict):
+            return None, None, "the project record is not in the shape this version reads"
+        return d["by_key"], d["projects"], ""
+    except Exception as e:   # noqa: BLE001 - whatever is wrong with the record, the post goes on as it would have
+        return None, None, "the project record cannot be read (%s)" % type(e).__name__
+
+
+def page_state(key, rec, seats):
+    """-> (the agent that takes an item filed under KEY, '') or ('', why KEY is not a place to file under): an active project page that has a front or builder agent."""
+    by_key, projects, _ = rec
+    entry = projects.get(by_key.get(key, ""))
+    if not isinstance(entry, dict):
+        return "", "%s is no project page" % key
+    if entry.get("type") != "project" or entry.get("retired") or str(entry.get("status") or "") in INACTIVE:
+        return "", "%s is not an active project page" % key
+    agent = seats.of(key, entry).contact()[0] or str(entry.get("keeper_agent") or "")
+    return (agent, "") if agent else ("", "%s lists no front or builder agent" % key)
+
+
+def route(project, rec, seats):
+    """How a failure of a job whose X-Project= (mapped) is PROJECT is filed, the way stackshot does it: the project page itself, else SALA_JOB_ALERT_FALLBACK's.
+    -> {project (what the post names), page, agent, via ('page', 'fallback' or ''), why (when via is '')}"""
+    agent, why = page_state(project, rec, seats) if project != "-" else ("", "the job names no project")
+    if agent:
+        return {"project": project, "page": project, "agent": agent, "via": "page", "why": ""}
+    fb = fallback_page()
+    if not fb:
+        return {"project": project, "page": "", "agent": "", "via": "", "why": why + ", and SALA_JOB_ALERT_FALLBACK is not set"}
+    agent, fwhy = page_state(fb, rec, seats)
+    if not agent:
+        return {"project": project, "page": "", "agent": "", "via": "", "why": why + ", and the fallback " + fwhy}
+    return {"project": fb, "page": fb, "agent": agent, "via": "fallback", "why": why}
+
+
+def sent_project(project):
+    """-> (the project the post names, a note for the log): PROJECT when it is a project page or nothing can be checked (the post goes as it always did), else the fallback page."""
+    by_key, projects, _ = read_record()
+    if by_key is None:
+        return project, ""   # nothing to check against: the post goes as it always did
+    try:
+        import roster
+        r = route(project, (by_key, projects, ""), roster.Seats("job-alert"))
+    except Exception:   # noqa: BLE001 - a roster that cannot be read never holds back a report
+        return project, ""
+    if r["via"] == "fallback":
+        return r["project"], "%s: %s, so it goes to %s" % (project, r["why"], r["project"])
+    return project, ("" if r["via"] else "no route here: " + r["why"])
 
 
 REGISTRY_NOTE = "registry database: not readable"
@@ -267,19 +342,48 @@ def schedule_retry(unit, delay):
 
 
 def send_failed(unit, when, project):
-    """Post one failure and log the answer. → True when it went."""
-    rc, said = client_call("failed", unit, socket.gethostname(), when, project)
+    """Post one failure and log the answer. -> (True, '') when it went, else (False, the refusal in one line)."""
+    sent, note = sent_project(project)
+    rc, said = client_call("failed", unit, socket.gethostname(), when, sent)
+    if note:
+        log("%s: project %s" % (unit, note))
     if rc != 0:
-        log("%s failed at %s: the post to stackshot did not go (client exit %s%s)" % (unit, when, rc, ": " + said if said else ""))
-    else:   # the journal is where a person looks: was an item filed, and which
-        log("%s failed at %s: stackshot answered: %s" % (unit, when, said or "nothing"))
-    return rc == 0
+        why = "client exit %s%s" % (rc, ": " + said if said else "")
+        log("%s failed at %s: the post to stackshot did not go (%s)" % (unit, when, why))
+        return False, why.replace("\t", " ")[:SAID_KEPT]
+    log("%s failed at %s: stackshot answered: %s" % (unit, when, said or "nothing"))   # the journal is where a person looks: was an item filed, and which
+    return True, ""
+
+
+def is_unsent(marker):
+    return marker is not None and marker[2:3] == [UNSENT]
+
+
+def refusal_of(marker):
+    return marker[3] if is_unsent(marker) and len(marker) > 3 else ""
+
+
+def tell_sessions(unit, why):
+    """One `sala notice` for every live session: a failed job nothing was told about is not a quiet one. Fails soft."""
+    text = ("job alert: %s failed and stackshot did not take the report (%s). Nothing is filed; sala watch posts it again every hour. "
+            "Check every job's route with: sala job check-alerts" % (unit, why[:170]))
+    p = uj().run([os.path.join(os.path.dirname(HERE), "bin", "salamander"), "notice", "add", text[:400], "--from", "sala-job-alert", "--until", "2d"], 30)
+    if p.returncode != 0:
+        log("%s: the notice to the sessions did not go (exit %s: %s)" % (unit, p.returncode, uj().one_line(p.stderr)[:200]))
 
 
 def post_failed(unit, when, project):
-    """Mark the failure as reported and post it."""
+    """Mark the failure as reported and post it. A post that does not go leaves the marker as `unsent` with the refusal in it, and the first such refusal is told to the sessions."""
+    before = read_marker(unit)
+    if is_unsent(before):
+        log("%s: the post before this one was refused too: %s" % (unit, refusal_of(before) or "no reason kept"))
     write_marker(unit, when, project)   # no marker means the next success cannot close the item; the failure is still posted
-    send_failed(unit, when, project)
+    ok, why = send_failed(unit, when, project)
+    if not ok:
+        write_marker(unit, when, project, UNSENT, why)
+        if not is_unsent(before):
+            tell_sessions(unit, why)
+    return ok
 
 
 def alert_failed(unit):
@@ -345,25 +449,29 @@ def is_running(unit):
 
 
 def alert_sweep():
-    """What sala watch runs: post each failure whose retry never reported an outcome (a restart of the machine drops the transient timer). Nothing is
-    started. A post that does not go leaves the marker as it was, so the next run tries again."""
+    """What sala watch runs: post each failure whose retry never reported an outcome (a restart of the machine drops the transient timer), and each failure whose
+    post was refused UNSENT_RETRY_S ago. Nothing is started. A post that does not go leaves an `unsent` marker with the refusal, so the next run tries again."""
     try:
         units = sorted(os.listdir(os.path.join(uj().state_dir(), "failed")))
     except FileNotFoundError:
         return
     for unit in units:
         marker = read_marker(unit) if UNIT_RE.match(unit) else None
-        if not is_retrying(marker):
+        if not is_retrying(marker) and not is_unsent(marker):
             continue
         try:
             age = time.time() - os.path.getmtime(marker_path(unit))
         except OSError:
             continue   # a success removed it just now
-        if age < RETRY_LOST_S or (age < RETRY_HUNG_S and is_running(unit)):
+        if is_unsent(marker):
+            if age < UNSENT_RETRY_S:
+                continue
+            log("%s: the post was refused %d minutes ago (%s), posting again" % (unit, age // 60, refusal_of(marker) or "no reason kept"))
+        elif age < RETRY_LOST_S or (age < RETRY_HUNG_S and is_running(unit)):
             continue
-        log("%s: no outcome of its retry after %d minutes, posting the first failure" % (unit, age // 60))
-        if send_failed(unit, marker[0], marker[1]):
-            write_marker(unit, marker[0], marker[1])
+        else:
+            log("%s: no outcome of its retry after %d minutes, posting the first failure" % (unit, age // 60))
+        post_failed(unit, marker[0], marker[1])
 
 
 def alert_ok(unit):
@@ -375,6 +483,10 @@ def alert_ok(unit):
     if is_retrying(marker):
         remove_marker(unit)
         log("%s succeeded after one failure: nothing posted" % unit)
+        return
+    if is_unsent(marker):   # stackshot never took the failure: there is no item to close
+        remove_marker(unit)
+        log("%s succeeded after a failure that stackshot never took (%s): nothing to close" % (unit, refusal_of(marker) or "no reason kept"))
         return
     rc, said = client_call("ok", unit, socket.gethostname(), iso_z())
     if rc != 0:
@@ -399,6 +511,41 @@ def cmd_alert(args):
     except Exception as e:   # fail soft: whatever went wrong, the job and the template unit do not fail for it
         log("%s: %s: %s" % (" ".join(args), type(e).__name__, e))
     return 0
+
+
+# ---- check-alerts -------------------------------------------------------------------------------------------------------------------------
+
+def cmd_check_alerts(args):
+    """Every scheduled job's route, offline (no post): the project it would send, the page and agent that take it. Exit 1 lists the jobs with no route."""
+    if any(a != "--quiet" for a in args):
+        print(USAGE["check-alerts"], file=sys.stderr)
+        return 2
+    quiet = "--quiet" in args
+    u = uj()
+    by_key, projects, why = read_record()
+    if by_key is None:
+        print("sala job check-alerts: %s; nothing was checked" % why, file=sys.stderr)
+        return 2
+    import roster
+    seats = roster.Seats("job-alert")
+    rows, bad = [], []
+    for row in u.scan(u.load_repos()):
+        label = row["project"] or "-"
+        label = label if u.PROJECT_RE.match(label) and len(label) <= 80 else "-"
+        r = route(label, (by_key, projects, ""), seats)
+        name = row["service"]
+        if r["via"]:
+            rows.append((name, label, r["page"] + (" (fallback: %s)" % r["why"] if r["via"] == "fallback" else ""), r["agent"]))
+        else:
+            bad.append((name, label, r["why"]))
+    if not quiet:
+        for name, label, page, agent in rows:
+            print("%-48s %-24s -> %s, %s" % (name, label, page, agent))
+    for name, label, why in bad:
+        print("NO ROUTE %-39s %-24s %s" % (name, label, why))
+    print("%d job(s) checked: %d with a route, %d with none%s" % (len(rows) + len(bad), len(rows), len(bad),
+          "; map each label to a project page with SALA_UNIT_PROJECT_MAP, or set SALA_JOB_ALERT_FALLBACK (docs/units.md)" if bad else ""))
+    return 1 if bad else 0
 
 
 # ---- set-alert ----------------------------------------------------------------------------------------------------------------------------
@@ -467,7 +614,9 @@ def main(argv):
         return cmd_alert(argv[1:])
     if verb == "set-alert":
         return cmd_set_alert(argv[1:]) or 0
-    print("usage: sala job alert failed|ok|retry UNIT | sala job alert sweep | sala job set-alert NAME …  (sala job --help)", file=sys.stderr)
+    if verb == "check-alerts":
+        return cmd_check_alerts(argv[1:])
+    print("usage: sala job alert failed|ok|retry UNIT | sala job alert sweep | sala job set-alert NAME | sala job check-alerts …  (sala job --help)", file=sys.stderr)
     return 2
 
 

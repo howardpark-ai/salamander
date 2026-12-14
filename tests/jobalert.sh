@@ -29,7 +29,8 @@ export HOME=$T/home SALA_CONFIG=/dev/null XDG_STATE_HOME=$T/state
 export SALA_JOB_USER_DIR=$T/u SALA_JOB_SYSTEM_DIR=$T/s SALA_JOB_SYSTEMCTL=$T/bin/systemctl SALA_JOB_REPOS=$T/repos.tsv
 export SALA_STATE_DIR=$T/state/salamander SALA_STACKSHOT_CLIENT=$T/bin/client SALA_LOG_DIR=$T/log
 export SALA_JOB_SYSTEMD_RUN=$T/bin/systemd-run XDG_CONFIG_HOME=$T/home/.config
-unset SALA_STACKSHOT_DIR SALA_UNIT_PROJECT_MAP SALA_JOB_RETRY_DELAY
+export SALA_RECORD_LIVE=off SALA_PROJECT_RECORD=$T/projects.json SALA_ROSTER_FILE=$T/roster.json   # no record unless a part of the suite writes one: the post names the label it was given
+unset SALA_STACKSHOT_DIR SALA_UNIT_PROJECT_MAP SALA_JOB_RETRY_DELAY SALA_JOB_ALERT_FALLBACK
 mkdir -p "$HOME" "$T/bin" "$T/u" "$T/s" "$SALA_LOG_DIR" "$XDG_CONFIG_HOME/salamander"
 FLOW=$XDG_CONFIG_HOME/salamander/job-flow.tsv; printf '*\t0\tthis part of the suite is about the post\t-\n' > "$FLOW"
 S="bash $ROOT/bin/salamander"
@@ -227,6 +228,7 @@ run_unit flaky.service 1 2> "$T/err"; out=$(cat "$T/err")
 [ "$UNIT_RC" = 0 ] && ok "a client that refuses: the template unit exits 0" || bad "template rc $UNIT_RC with a refusing client"
 case "$out" in *"the post to stackshot did not go (client exit 1: stackshot: refused (test))"*) ok "and says so, one line, with the client's words" ;; *) bad "no log line: $out" ;; esac
 [ -f "$(marker flaky.service)" ] && ok "a refused job-failed still drops the marker" || bad "no marker after a refused job-failed"
+rm -f "$T/client.fail"; run_unit flaky.service 1 > /dev/null 2>&1; touch "$T/client.fail"   # a failure that did go through, then a job-ok that is refused
 : > "$LOG"; run_unit flaky.service 0 2> "$T/err"; out=$(cat "$T/err")
 [ "$POST_RC" = 0 ] && [ -f "$(marker flaky.service)" ] && [ "$(calls)" = 1 ] && case "$out" in *"the marker stays, the next success tries again"*) true;; *) false;; esac \
     && ok "a refused job-ok: exit 0, the marker stays, one attempt, and it says so" || bad "refused job-ok: rc $POST_RC, marker $([ -f "$(marker flaky.service)" ] && echo kept || echo gone), calls $(calls): $out"
@@ -317,8 +319,8 @@ fresh; run_unit $U 1; age "20 min"; echo activating > "$T/active"; sweep
 age "7 hours"; sweep
 [ "$(calls)" = 1 ] && ok "but not past 6 hours: a run that hangs is reported" || bad "hung: calls $(calls)"
 fresh; run_unit $U 1; age "20 min"; touch "$T/client.fail"; sweep
-[ "$(cat "$M")" = "$(waiting)" ] && ok "a post that does not go keeps the retry marker" || bad "refused sweep: $(cat "$M")"
-rm -f "$T/client.fail"; : > "$LOG"; sweep
+[ "$(cat "$M")" = "$(printf '%s\tprojects/example\tunsent\tclient exit 1: stackshot: refused (test)' "$FAILED_Z")" ] && ok "a post that does not go leaves an unsent marker with the refusal" || bad "refused sweep: $(cat "$M")"
+rm -f "$T/client.fail"; : > "$LOG"; age "2 hours"; sweep
 [ "$(cat "$LOG")" = "$POSTED" ] && ok "and the next sweep posts it" || bad "second sweep: $(cat "$LOG")"
 grep -q '^\[ "$CHECK_ONLY" = 1 \] || job_retry_tick' "$ROOT/lib/watch.sh" && ok "the ordinary watch run sweeps too" || bad "watch.sh does not call job_retry_tick on a tick"
 
@@ -372,7 +374,7 @@ fresh
 CONF=$HOME/.config/salamander/config
 printf 'SALA_STACKSHOT_CLIENT=%s\nexport SALA_JOB_SYSTEMCTL=%s SALA_JOB_SYSTEMD_RUN=%s\n' "$T/bin/client" "$T/bin/systemctl" "$T/bin/systemd-run" > "$CONF"
 as_conf_user() { ( unset SALA_CONFIG SALA_STACKSHOT_CLIENT; "$@" ); }
-bare() { env -i PATH="$PATH" HOME="$HOME" JA_T="$T" "$@"; }
+bare() { env -i PATH="$PATH" HOME="$HOME" JA_T="$T" SALA_RECORD_LIVE=off SALA_PROJECT_RECORD="$T/projects.json" SALA_ROSTER_FILE="$T/roster.json" "$@"; }
 fire_bare() { local words sets; mapfile -t words < <(sed -n '/^--$/,$p' "$T/run.log" | tail -n +2); mapfile -t sets < <(sed -n 's/^--setenv=//p' "$T/run.log"); bare "${sets[@]}" "${words[@]}"; }
 as_conf_user run_unit $U 1 2> "$T/err"; touch "$T/start.fail"; fire_bare 2>> "$T/err"
 [ "$(cat "$LOG")" = "$POSTED" ] && ok "a client named only in the user's config file: the retry run posts through it" || bad "config client, retry: $(cat "$LOG") / $(cat "$T/err")"
@@ -476,6 +478,76 @@ src = ["[Unit]", "X=1", "", "[Service]", "ExecStart=/x", ""]
 print(j.with_alert_lines(src) == ["[Unit]", "X=1", OF, "", "[Service]", "ExecStart=/x", SP, ""])
 ' "$ROOT/lib" 2>&1)
 [ "$res" = "$(printf 'True True True True True\nTrue\nTrue\nTrue\nTrue True\nTrue')" ] && ok "with_alert: blank lines kept, no trailing newline, another OnFailure= kept, idempotent, a file without [Unit] or [Service] is None" || bad "with_alert: $res"
+
+# ---- a post that stackshot refuses is not forgotten ------------------------------------------------------------------------------------------------
+NOTICES=$SALA_STATE_DIR/notices.tsv
+UNSENT_M() { printf '%s\tprojects/example\tunsent\tclient exit 1: stackshot: refused (test)' "$FAILED_Z"; }
+fresh; rm -f "$NOTICES"; printf '*\t0\tthis part of the suite is about the post\t-\n' > "$FLOW"
+touch "$T/client.fail"; run_unit $U 1 2> "$T/err"
+[ "$(cat "$M")" = "$(UNSENT_M)" ] && said "the post to stackshot did not go (client exit 1: stackshot: refused (test))" && ok "a refused post leaves an unsent marker that keeps the refusal" || bad "unsent marker: $(cat "$M" 2>&1) / $(cat "$T/err")"
+[ "$(grep -c 'job alert: flaky.service failed and stackshot did not take the report' "$NOTICES" 2>/dev/null)" = 1 ] && grep -q 'sala job check-alerts' "$NOTICES" && ok "and one notice tells every live session, naming the check" || bad "notice: $(cat "$NOTICES" 2>&1)"
+run_unit $U 1 2> "$T/err"
+said "flaky.service: the post before this one was refused too: client exit 1: stackshot: refused (test)" && [ "$(grep -c 'job alert:' "$NOTICES")" = 1 ] && ok "the next attempt names the refusal and tells the sessions nothing twice" || bad "second refusal: $(cat "$T/err") / $(cat "$NOTICES")"
+: > "$LOG"; rm -f "$T/client.fail"; sweep
+[ "$(calls)" = 0 ] && [ "$(cat "$M")" = "$(UNSENT_M)" ] && ok "the sweep leaves an unsent marker for an hour" || bad "early unsent sweep: calls $(calls), $(cat "$M")"
+age "2 hours"; sweep
+[ "$(cat "$LOG")" = "$POSTED" ] && [ "$(cat "$M")" = "$(printf '%s\tprojects/example' "$FAILED_Z")" ] && said "flaky.service: the post was refused" && ok "past the hour the sweep posts it again, names the earlier refusal, and the marker becomes an ordinary reported one" || bad "unsent sweep: $(cat "$LOG") / $(cat "$M") / $(cat "$T/err")"
+fresh; printf '*\t0\tthis part of the suite is about the post\t-\n' > "$FLOW"; touch "$T/client.fail"; run_unit $U 1 2> /dev/null; rm -f "$T/client.fail"; : > "$LOG"
+run_unit $U 0 2> "$T/err"
+[ "$(calls)" = 0 ] && [ ! -e "$M" ] && said "a failure that stackshot never took" && ok "a success while unsent removes the marker and posts no job-ok (there is no item)" || bad "success while unsent: calls $(calls), $(cat "$T/err")"
+fresh
+
+# ---- where a failure is filed: a project page, else the fallback page -----------------------------------------------------------------------------------
+now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+python3 - "$T/projects.json" "$now" <<'PY'
+import json, sys
+a = {"ex-main": {"front": True}}
+p = {"p1": {"type": "project", "status": "active", "agents": a},
+     "p2": {"type": "project", "status": "active", "agents": a},
+     "p3": {"type": "project", "status": "active", "agents": {}},
+     "p4": {"type": "project", "status": "done", "agents": a},
+     "p5": {"type": "note", "status": "active", "agents": a}}
+json.dump({"schema": 1, "generated": sys.argv[2], "by_key": {"projects/example": "p1", "projects/fallback": "p2", "projects/empty": "p3", "projects/old": "p4", "infra/note": "p5"}, "projects": p}, open(sys.argv[1], "w"))
+PY
+rm -f "$FLOW"; printf '*\t0\tthis part of the suite is about the post\t-\n' > "$FLOW"
+route_of() { : > "$LOG"; run_unit "$1" 1 2> "$T/err"; cut -f5 "$LOG"; rm -f "$(marker "$1")"; }
+unit_with() { printf '[Unit]\nDescription=r\nX-Project=%s\nOnFailure=sala-job-failed@%%n.service\n[Service]\nExecStart=/bin/true\nExecStopPost=-%%h/salamander/bin/salamander job alert ok %%n\n' "$2" > "$T/u/$1.service"; }
+unit_with r1 projects/example; unit_with r2 infra/stuff; unit_with r3 projects/empty; unit_with r4 projects/old; unit_with r5 infra/note
+[ "$(route_of r1.service)" = projects/example ] && ok "a project page with an agent is posted under its own key" || bad "page route: $(cat "$LOG")"
+[ "$(route_of r2.service)" = infra/stuff ] && ok "no fallback set: a label that is no page is posted as it is (as before)" || bad "no fallback: $(cat "$LOG")"
+export SALA_JOB_ALERT_FALLBACK=projects/fallback
+[ "$(route_of r2.service)" = projects/fallback ] && said "infra/stuff is no project page, so it goes to projects/fallback" && ok "SALA_JOB_ALERT_FALLBACK: a label that is no page goes to the fallback page, and the log says so" || bad "fallback: $(cat "$LOG") / $(cat "$T/err")"
+[ "$(route_of r3.service)" = projects/fallback ] && ok "a page that lists no front or builder agent goes to the fallback" || bad "empty page: $(cat "$LOG")"
+[ "$(route_of r4.service)" = projects/fallback ] && [ "$(route_of r5.service)" = projects/fallback ] && ok "a finished page and a page that is a note go to the fallback" || bad "inactive page: $(cat "$LOG")"
+[ "$(SALA_UNIT_PROJECT_MAP='infra/stuff=projects/example' route_of r2.service)" = projects/example ] && ok "a label mapped by SALA_UNIT_PROJECT_MAP is posted as the page key" || bad "mapped: $(cat "$LOG")"
+rm -f "$T/projects.json"; [ "$(route_of r2.service)" = infra/stuff ] && ok "a record that cannot be read: the post goes as given, nothing is held back" || bad "no record: $(cat "$LOG")"
+
+# ---- sala job check-alerts ---------------------------------------------------------------------------------------------------------------------------
+python3 - "$T/projects.json" "$now" <<'PY'
+import json, sys
+a = {"ex-main": {"front": True}}
+p = {"p1": {"type": "project", "status": "active", "agents": a}, "p2": {"type": "project", "status": "active", "agents": a}, "p3": {"type": "project", "status": "active", "agents": {}}}
+json.dump({"schema": 1, "generated": sys.argv[2], "by_key": {"projects/example": "p1", "projects/fallback": "p2", "projects/empty": "p3"}, "projects": p}, open(sys.argv[1], "w"))
+PY
+for j in routed lost empty; do out=$($S job add "ck$j" "${ADD[@]}" 2>&1) || bad "add ck$j: $out"; done
+setp() { sed -i "s#^X-Project=.*#X-Project=$2#" "$T/hub/units/ck$1/systemd/ck$1.service"; ln -sf "$T/hub/units/ck$1/systemd/ck$1.service" "$T/u/ck$1.service"; }
+setp routed projects/example; setp lost infra/stuff; setp empty projects/empty
+unset SALA_JOB_ALERT_FALLBACK
+out=$($S job check-alerts 2>&1); rc=$?
+[ "$rc" = 1 ] && case "$out" in *"NO ROUTE cklost.service"*"infra/stuff is no project page, and SALA_JOB_ALERT_FALLBACK is not set"*) true;; *) false;; esac \
+    && case "$out" in *"NO ROUTE ckempty.service"*"projects/empty lists no front or builder agent"*) true;; *) false;; esac \
+    && case "$out" in *"ckrouted.service"*"-> projects/example, ex-main"*) true;; *) false;; esac && ok "check-alerts: exit 1, lists each job with no route and why, shows the ones that have one" || bad "check-alerts (exit $rc): $out"
+case "$out" in *"with none; map each label"*) ok "and ends with the count and what to do" ;; *) bad "no count line: $out" ;; esac
+out=$($S job check-alerts --quiet 2>&1); case "$out" in *"-> projects/example"*) bad "--quiet listed a routed job: $out" ;; *"NO ROUTE cklost"*) ok "--quiet lists only the jobs with no route" ;; *) bad "--quiet: $out" ;; esac
+out=$(SALA_JOB_ALERT_FALLBACK=projects/fallback SALA_UNIT_PROJECT_MAP='projects/empty=projects/example' $S job check-alerts 2>&1); rc=$?
+[ "$rc" = 0 ] && case "$out" in *"cklost.service"*"projects/fallback (fallback: infra/stuff is no project page)"*"0 with none"*) true;; *) false;; esac && ok "with a fallback page and a map every job has a route: exit 0" || bad "check-alerts with fallback (exit $rc): $out"
+out=$(SALA_JOB_ALERT_FALLBACK=projects/empty $S job check-alerts 2>&1); rc=$?
+[ "$rc" = 1 ] && case "$out" in *"the fallback projects/empty lists no front or builder agent"*) true;; *) false;; esac && ok "a fallback that is no usable page does not count as a route" || bad "bad fallback (exit $rc): $out"
+rm -f "$T/projects.json"; out=$($S job check-alerts 2>&1); rc=$?
+[ "$rc" = 2 ] && case "$out" in *"nothing was checked"*) true;; *) false;; esac && ok "no readable project record: exit 2 and it says nothing was checked" || bad "no record (exit $rc): $out"
+out=$($S job check-alerts --bogus 2>&1); rc=$?
+[ "$rc" = 2 ] && case "$out" in *"usage: sala job check-alerts"*) true;; *) false;; esac && ok "check-alerts with an unknown flag: usage, exit 2" || bad "bad flag (exit $rc): $out"
+for j in routed lost empty; do rm -f "$T/u/ck$j.service"; done
 
 echo "jobalert: $([ $fail = 0 ] && echo pass || echo FAIL)"
 exit $fail
