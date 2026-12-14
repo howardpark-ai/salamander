@@ -1024,6 +1024,10 @@ reads at 3:1 and its placeholder at 4.5:1 in both schemes); and the foot
 version line. The bar's ⋯ button stays only for what belongs to the open session (its facts and the Chat / Terminal switch, both Advanced only), so it is
 not drawn with Advanced off. The strip (Your move, On it) stays in the top bar, which is 45 px high on the chat.
 
+Inside the sala Android app the foot adds one row under the version line, `app 0.5.2` (`#v3-app-version`). The app ends the WebView's user agent in
+` salaapp/<versionName>`, and `v3.js` reads that token (digits, letters and `. - +` only) and draws it as text. In an ordinary browser there is no token and
+no row.
+
 The sidebar lists no session: the list of them is the Overview's Agents tab (Advanced). With Advanced on, the Chat entry carries the number of the chat
 session's replies not yet read ("9+" above nine) while another view is open.
 
