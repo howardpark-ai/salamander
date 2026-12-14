@@ -639,6 +639,49 @@ def test_a_follow_up_the_causal_rule_draws_is_sent(chat, monkeypatch):
     assert [m["body"] for m in chat.tick()] == ["It is the second one."]
 
 
+NOTHING_TAILS = ["Nothing to tell Rowan right now. Still measuring.", "Nothing to report. The wider search is still running.", "Nothing to tell Rowan right now."]
+
+
+@pytest.mark.parametrize("text", NOTHING_TAILS)
+def test_a_nothing_to_tell_reply_to_a_peers_turn_the_chat_draws_never_notifies(chat, monkeypatch, text):
+    """The real case: a peer's message starts a turn, the causal rule draws its reply (it digests an open row), and the reply says there is nothing to tell the owner."""
+    chat.typed()
+    said(chat, "[pre-answer] Looking.")
+    chat.delivered("from: helper\nHere is what I found.")
+    uuid = chat.reply("[answer] " + text)
+    chat.hooks_passed()
+    monkeypatch.setattr(CC, "draw", lambda *a, **k: frozenset({uuid}))
+    assert chat.tick() == []
+    assert chat.tick(later=600) == []
+
+
+def test_a_nothing_to_tell_reply_to_what_the_owner_typed_still_notifies(chat):
+    chat.typed()
+    assert [m["body"] for m in said(chat, "[answer] Nothing to tell Rowan right now. Still measuring.")] == ["Nothing to tell Rowan right now. Still measuring."]
+
+
+def test_an_urgent_reply_to_a_peers_turn_notifies_whatever_it_opens_with(chat, monkeypatch):
+    chat.typed()
+    said(chat, "[pre-answer] Looking.")
+    chat.delivered("from: helper\nHere is what I found.")
+    uuid = chat.reply("[for Rowan] urgent: Nothing to tell you about the build, but the disk is full.")
+    chat.hooks_passed()
+    monkeypatch.setattr(CC, "draw", lambda *a, **k: frozenset({uuid}))
+    assert len(chat.tick()) == 1
+
+
+def test_a_nothing_to_tell_follow_up_to_a_peers_turn_never_notifies_in_another_session(rig, monkeypatch):
+    rig.typed()
+    rig.reply("[pre-answer] Looking.")
+    rig.hooks_passed()
+    rig.tick()
+    rig.delivered("from: helper\nHere is what I found.")
+    uuid = rig.reply("[answer] Nothing to tell Rowan right now. Still measuring.")
+    rig.hooks_passed()
+    monkeypatch.setattr(CC, "draw", lambda *a, **k: frozenset({uuid}))
+    assert rig.tick(later=NF.RECORD_WAIT_S) == []
+
+
 @pytest.mark.parametrize("value,sent", [("on", 1), ("off", 0)])
 def test_a_scheduled_reply_in_the_chat_follows_its_own_setting(chat, value, sent):
     chat.set(scheduled=value)

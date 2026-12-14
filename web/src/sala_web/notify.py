@@ -20,6 +20,8 @@ the thread keeps back, and a reply a Stop hook refused, is never sent.
 Every other session, and every session with replies = mine, sends the final reply of a turn the owner typed and never a pre-answer: a reply
 labelled [pre-answer], or one the Stop hook recorded as a pre-answer (replyclass.py). The answer that follows it from a turn the owner did
 not type counts when the chat draws it. A scheduled turn sends its last reply there, unless it is labelled [pre-answer].
+In every session, a reply of a turn the owner did not start (a peer's message, a notice) that opens by saying there is nothing to tell him rings nothing, with or
+without a status after it, unless it is urgent or the turn is a scheduled one (says_nothing_unasked): it is no answer to him.
 
 SETTINGS (sala's config file, read at every tick, so a change needs no restart):
   SALA_PUSH_YOURMOVE   on (default) | off
@@ -173,6 +175,16 @@ def first_line(text: str, owner: str) -> str:
         if plain:
             return CT._clip(plain, LINE_MAX)
     return ""
+
+
+def says_nothing_unasked(line: str, turn, text: str, owner: str) -> bool:
+    """A reply of a turn the owner did not start (a peer's message, a notice) that opens by saying there is nothing to tell him: it is no answer to him, so it rings
+    nothing (the chat may still draw it). A scheduled turn, a turn the owner spoke into and an urgent mark ring as before."""
+    from . import chatkeep as CK     # here, not at the top: chatkeep imports the chat page
+    from . import readyauto as RA
+    if turn is None or turn.by == "human" or turn.scheduled or not CK.opens_with_nothing(line):
+        return False
+    return not RA.urgent_mark(CT.unlabeled(text), owner)
 
 
 def render(events: list[dict], preview: str, lang: str, combined: bool = False) -> dict:
@@ -400,6 +412,8 @@ class Notifier:
                     label = "pre-answer"
             state["done"][reply["uuid"]] = at
             line = first_line(reply["text"], owner) if wanted and label != "pre-answer" else ""
+            if line and kind == "reply" and says_nothing_unasked(line, turn, reply["text"], owner):
+                line = ""
             if line:
                 out.append(self._reply_event(s, kind, reply["uuid"], line))
         return waiting
@@ -410,6 +424,7 @@ class Notifier:
         from . import chatthread as TH
         draw = CC.draw(path, owner, state_dir=self.settings.sala_state_dir)
         scheduled = {r["uuid"] for turn in turns if turn.scheduled for r in turn.replies}
+        replies = {r["uuid"]: (turn, r["text"]) for turn in turns for r in turn.replies}
         for message in TH.read_tail_page(path, s.session_id, owner, THREAD_MESSAGES, True, draw)[0]:
             uuid, at = message.get("uuid"), TH._epoch(message.get("ts"))
             if message["role"] != "assistant" or not uuid or at < floor or uuid in state["done"]:
@@ -418,7 +433,8 @@ class Notifier:
             if uuid in scheduled and not prefs.scheduled:
                 continue
             line = message_line(message, owner)
-            if line:
+            turn, text = replies.get(uuid, (None, ""))
+            if line and not says_nothing_unasked(line, turn, text, owner):
                 out.append(self._reply_event(s, "scheduled" if uuid in scheduled else "reply", uuid, line))
         # a final reply the thread does not draw yet (its Stop hooks still run) is asked about again, for THREAD_WAIT_S at most
         waiting = False
