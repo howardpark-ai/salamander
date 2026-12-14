@@ -199,13 +199,14 @@ class Watcher:
 
     def _ledger(self, evs: list[dict], zone) -> None:
         """The request ledger (chatledger.py): a row for each prompt among `evs` (one that has a row writes nothing, so a catch-up that meets lines again is safe), then
-        the rows a reply drawn before capture met it closes. One small append at most; a failure is logged and never stops the tick."""
+        the rows a reply drawn before capture met it closes, then the rows a later request has superseded (chatledger.supersede). One small append at most; a failure is logged and never stops the tick."""
         if not evs:
             return
         try:
             LG.open_from_record(self.root, evs, chat_session() or "", zone, int(self.now() * 1000))
             if any(e["kind"] == "delivery" for e in evs):
                 LG.settle(self.root, int(self.now() * 1000), zone)
+            LG.supersede(self.root, int(self.now() * 1000), zone)
         except Exception as ex:
             log.warning("chat capture: ledger failed: %s", type(ex).__name__)
 

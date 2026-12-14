@@ -66,10 +66,12 @@ def test_answer_ready_rows_keep_the_newest_first_order_the_press_reads():
 
 
 def test_replay_five_rows_four_of_them_finished_is_a_header_of_one_and_one_row():
-    """The real failure: the header said 1 over five rows, four of them finished (done items and answered lines kept for a day). Now the list is what is open."""
-    lines = [line("answered one", 7200, replied=True), line("answered two", 6000, replied=True), line("still going", 120)]
+    """The real failure: the header said 1 over five rows, four of them finished (done items and answered lines kept for a day). Now the list is what the ledger
+    holds open: a closed request is no row, a done item is none."""
+    lines = [line("answered one", 7200, mid="u1"), line("answered two", 6000, mid="u2"), line("still going", 120, mid="u3")]
     links = [(("m-00000001",), True), (("m-00000002",), True), ((), False)]
     items = [board_item(1, "done", "m-00000003"), board_item(2, "done", "m-00000004")]
-    got = PR.compute(lines, links, items)
+    open_ = [{"id": "p:u3", "aliases": [], "pts": (NOW - 120) * 1000, "t": "still going", "item": ""}]
+    got = PR.compute(lines, links, items, open_)
     assert [r["text"] for r in got] == ["still going"] and len(got) == 1
     assert RI.parse({"items": []}, "demo") == []

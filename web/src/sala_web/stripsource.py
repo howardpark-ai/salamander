@@ -13,11 +13,10 @@ A row, as the page gets it:
   due_handoff answer-ready: true when the reply has been held 24 hours or more (only when true)
   answer  answer-ready: the uuid of the held reply, what a click names (POST /api/chat/open)
 
-A computed row never carries `ready`, `tapped` or `item`. A message that is answered has no row: once all its work ended and the reply to it is written and
-free to draw, `rows` leaves it out (stripproject's `answered`), whether or not the screen has reported the reply drawn. A "deliver-now" row is listed only while
-that reply handed the work on and the new work still runs. A held answer stays an "answer-ready" row (it draws after his next message, or at a press). A row whose
-reply is drawn is gone at once. So is one whose reply the conversation has passed (stripproject's "passed"): it has no row and `owed` does not name its reply,
-so the thread never appends it at the bottom.
+A computed row never carries `ready`, `tapped` or `item`. These are the states the request ledger's open rows show (panelrows.compute): which messages have a row is
+the ledger's say, not this module's. A held answer stays an "answer-ready" row (it draws after his next message, or at a press). A line whose reply is drawn
+or whose reply the conversation has passed (stripproject's "passed") is no line, and `owed` does not name a passed reply, so the thread never appends it at the bottom.
+Each line carries `mid`, its message's transcript uuid, the ledger's join key (`p:<mid>`); panelrows drops it from the page's rows.
 
 The stackshot-message guard. A stackshot message to a peer is work only when its reply can be paired with it by the message's id (the sender's result says
 `message id m-...`, stripfacts puts those ids on the launch as `ids`, and the peer's reply names the id in its header). A message whose result carried no id
@@ -112,7 +111,7 @@ def watch_refs(facts: dict) -> list[str]:
 
 
 def shape(r: SP.Row) -> dict:
-    return {"text": r.text, "state": r.state, "why": r.why, **({"at": int(r.since)} if r.since else {}), **({"sent": int(r.sent)} if r.sent else {}), **({"replied": True} if r.replied else {}),
+    return {"mid": r.message, "text": r.text, "state": r.state, "why": r.why, **({"at": int(r.since)} if r.since else {}), **({"sent": int(r.sent)} if r.sent else {}), **({"replied": True} if r.replied else {}),
             **({"reply_head": r.reply_head} if r.reply_head else {}), **({"due_handoff": True} if r.due_handoff else {}),
             **({"answer": r.answer} if r.state == SP.ANSWER_READY and r.answer else {})}
 
@@ -142,7 +141,7 @@ def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: d
         if key not in memo:
             facts = {**facts, "ends": facts["ends"] + closed_ends(facts, done, now)} if done else facts
             projected = SP.project(visible(facts), now)
-            kept = [r for r in reversed(projected) if not r.answered]       # newest first, all of them: panelrows puts the items beside them and caps once
+            kept = list(reversed(projected))       # newest first, all of them: panelrows puts the ledger's rows, the lines and the items together and caps once
             out = [shape(r) for r in kept]
             links = [(r.handoffs, r.only_handoffs) for r in kept]
             owed = frozenset(r.answer for r in PR.newest(list(reversed(projected)), key=lambda r: r.sent or 0) if r.state in (SP.DELIVER_NOW, SP.ANSWER_READY) and r.answer)

@@ -1,28 +1,18 @@
-"""The rows of the "In progress" panel, from ONE pure function: `compute(lines, links, items)` returns the list the page draws, and the page's header number
+"""The rows of the "In progress" panel, from ONE pure function: `compute(lines, links, items, opened)` returns the list the page draws, and the page's header number
 is the length of that list (`count`, sent beside it), so the header and the rows can never disagree.
 
-A row is work that is still open, or a reply that is written and waits to be drawn. Nothing that is finished is a row, and no clock hides one: a message that
-was answered, a board item that is done, a reply that is drawn, leave the list the moment the facts say so. `lines` are the shaped rows stripsource computes from
-the transcript (stripproject's life, the answered ones already left out), `links` the hand-off message ids of each as (ids, only) in the same order, `items`
-the board items requestitems.parse gives (the ones a hand-off message filed on the board, which only a request of the owner's files: reports, fyi and
-questions file none), or None when the board was not read (then the list is the lines alone).
+Which requests are rows is the request ledger's say (chatledger.py): an open ledger row is a row, a closed one is none. The ledger opens a row when sala first learns of a
+request and closes it only on what sala sees first-hand (a reply drawn, a click on the row, the linked board item done, or a later request typed after a reply that was
+never reported drawn), so nothing here guesses from the shape of a message whether it is over, and no clock hides a row. The lines (stripsource, from the transcript) only
+say how an open row looks: its state (working, a reply written, a reply held), the reply's first words, its time. `links` are the hand-off message ids of each line as (ids,
+only) in the same order, `items` the board items requestitems.parse gives (the ones a hand-off message filed on the board, which only a request of the owner's files),
+or None when the board was not read.
 
-An item that is not done and not parked is a "working" row. A parked item is one the board lists as waiting (on news only the person relays, an until date) or as
-the owner's move (its `phase` is "waiting" or "your-move", requestitems.py): its mover has nothing left to do, so it is no row, nor is it work that keeps an answered line.
-A session that took a request as a board item of its own (a create with a mover) is a line whose message id is `create:board#n`, and the item the reader follows for
-it (requestitems.py `watch`) carries the same key: the item's row stands in for the line while the item is worked, and the line goes when it is done or parked. A line of
-a create whose item is not read yet stays. The item row is: text (the item's subject), `mover` (who holds it), `progress` (its newest step line, left out when there is none),
-`sent` (when it was asked), `at` (when its progress was written, else when it was asked) and `item` {id, url} (and `ref`, for an item of another board). A
-done item is no row. It is still read, for one thing: it tells that a message of the transcript has its item, so that line does not stand for work that is over.
-
-One message, one row. A line of the transcript and an item are for the same message when the item's `message_id` is one of the ids the line's work sent. When the
-line's work is only such messages, the item's row stands in for the line (it says more: who holds it, how far it is), and when every one of them has an item
-that is done the line is gone with them. When the line also holds other work (an agent, a Bash) the line stays, and the item is not drawn beside it. A line with
-no message id, or an item with none, is never taken for the other.
-
-A line that only sent hand-off messages and was answered (`replied`: the chat drew a reply to it while the work goes on) stands for work the board does not show
-when no item of its messages is open: a message that filed no item (a report) never ends by its own reply, and an item that closed is no longer open. Such a
-line is no row. A line not answered yet, one that holds other work too, and one with an open item behind any of its messages stay.
+An open row linked to a board item (the ledger's `item`, set by chatledger.sync_items) whose line sent only hand-off messages (or that has no line) is drawn as the item's row
+(it says more: who holds it, how far it is). An item that is not done and not parked and that no open row stands for is a "working" row of its own. A parked item is one the
+board lists as waiting (on news only the person relays, an until date) or as the owner's move (its `phase` is "waiting" or "your-move", requestitems.py): its mover has
+nothing left to do, so it is no row. A done item is no row. The item row is: text (the item's subject), `mover` (who holds it), `progress` (its newest step line, left out
+when there is none), `sent` (when it was asked), `at` (when its progress was written, else when it was asked) and `item` {id, url} (and `ref`, for an item of another board).
 
 The cap is one sort and one slice over the final list: newest first (by the message's time), at most ROWS_MAX. Every row is live, so no row outranks another.
 """
@@ -55,34 +45,67 @@ def _row(it: dict, asked: float | None = None) -> dict:
             "item": {"id": it["id"], "url": it.get("url", ""), **IR.other_board_ref(it["id"])}}
 
 
-def compute(lines: list[dict], links: list, items: list[dict] | None) -> list[dict]:
-    """The panel's rows: the lines and the items put beside them (the module text), newest first and capped. The caller's `lines` are not changed."""
-    if items is None:
-        return newest(lines)
-    have = {it["message_id"] for it in items if it.get("message_id")}
-    opened = {it["message_id"] for it in items if it.get("message_id") and it["state"] != "done" and not parked(it)}
-    kept: list[dict] = []
-    asked: dict[str, float] = {}    # a message id (or create key) -> when the person sent the line that holds it: the time of an item row that has none of its own
-    shadowed: set[str] = set()      # the message ids of a line that stays: its item is not drawn beside it
+def _plain(row: dict) -> dict:
+    return {k: v for k, v in row.items() if k != "mid"}
+
+
+def _from_ledger(r: dict, text: str) -> dict:
+    """The row of a request the ledger holds open that no line of the transcript shows (a message sent and not yet read, or one with no work launched): working, with the
+    ledger's own time and the words it kept."""
+    return {"text": text, "state": SP.WORKING, "why": "", "sent": int(r["pts"] // 1000)}
+
+
+def _as_open(lines: list[dict], links: list, items: list[dict] | None) -> list[dict]:
+    """Open rows for a page with no ledger (no state directory): every line is one request, linked to the item filed for the first message it sent."""
+    by_msg = {it["message_id"]: it for it in items or [] if it.get("message_id")}
+    out = []
     for i, row in enumerate(lines):
-        ids, only = links[i] if i < len(links) else ((), False)
-        hit = have.intersection(ids)
-        for k in ids:
-            asked.setdefault(k, row.get("sent"))
-        if hit and only and have.issuperset(ids):
-            continue                # every message of the line has an item: the items' rows stand in for it (a done one is none)
-        if only and ids and row.get("replied") and not opened.intersection(ids) and have.issuperset(k for k in ids if k.startswith("create:")):
-            continue                # answered, nothing open behind it: the work it was shown for is over (a create whose item is not read yet is open: its item is not known)
-        shadowed |= hit
-        kept.append(row)
+        ids = links[i][0] if i < len(links) else ()
+        hit = next((by_msg[k] for k in ids if k in by_msg), None)
+        out.append({"id": "p:" + str(row.get("mid") or f"line{i}"), "aliases": [], "pts": int((row.get("sent") or 0) * 1000), "t": row.get("text") or "",
+                    "item": str(hit["id"]) if hit else ""})
+    return out
+
+
+def compute(lines: list[dict], links: list, items: list[dict] | None, opened: list[dict] | None = None, texts: dict | None = None) -> list[dict]:
+    """The panel's rows. `opened`: the request ledger's open rows of the chat session (chatledger.fold rows), the one list that says which requests are rows; None
+    when there is no ledger to read (then each line is a request of its own, `_as_open`). Each open row is drawn as its line (the one whose `mid` is the row's `p:` id: the
+    state, the reply, the time), else as a working row of the ledger's own words (`t`, else `texts[row id]`, a row with no words is not drawn); when the board item it
+    is linked to (`item`) is open and the row has no line or only hand-off messages, the item's row stands in for it; a parked item is no row, a done one is none.
+    Then the items no open row stands for, newest first and capped. The caller's `lines` are not changed."""
+    if opened is None:
+        opened = _as_open(lines, links, items)
+    texts = texts or {}
+    by_mid = {"p:" + str(row.get("mid") or f"line{i}"): (row, links[i] if i < len(links) else ((), False)) for i, row in enumerate(lines)}
+    by_item = {str(it["id"]).lower(): it for it in items or []}
+    kept: list[dict] = []
+    shadowed: set[str] = set()      # the message ids of a line that stays: its item is not drawn beside it
+    stood: set[str] = set()         # the items a row of the ledger stands for: no second row for them
+    for r in sorted(opened, key=lambda r: (r["pts"], r["id"])):
+        line, (ids, only) = next((by_mid[i] for i in (r["id"], *r["aliases"]) if i in by_mid), (None, ((), False)))
+        it = by_item.get(r["item"].lower()) if r["item"] else None
+        if it is not None:
+            stood.add(str(it["id"]).lower())
+            if it.get("state") == "done" or parked(it):
+                continue
+            if line is None or only:
+                kept.append(_row(it, r["pts"] // 1000))
+                continue
+        if line is not None:
+            shadowed.update(ids)
+            kept.append(_plain(line))
+        elif r["t"] or texts.get(r["id"]):
+            kept.append(_from_ledger(r, r["t"] or texts[r["id"]]))
+    if items is None:
+        return newest(kept)
     drawn: set[str] = set()         # the message ids of the item rows so far: one message filed on two boards is one row
     for it in items:
-        if it["state"] == "done" or parked(it) or it.get("quiet"):
+        if it["state"] == "done" or parked(it) or it.get("quiet") or str(it["id"]).lower() in stood:
             continue
         mid = it.get("message_id")
         if mid and (mid in shadowed or mid in drawn):
             continue
-        kept.append(_row(it, asked.get(mid) if mid else None))
+        kept.append(_row(it))
         if mid:
             drawn.add(mid)
     return newest(kept)

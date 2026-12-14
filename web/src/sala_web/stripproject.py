@@ -1,6 +1,6 @@
 """The strip's rows as a pure calculation: `project(facts, now)` returns the rows of the "in progress" panel from facts alone.
 
-A row is a thing he asked for whose first answer his screen has not drawn yet (the panel leaves out the ones marked `answered`, below). Nothing is stored and nothing is written: the same facts give the same rows, so a
+A row is the state of a thing he asked for whose first answer his screen has not drawn yet; which of them the panel lists is the request ledger's say (chatledger.py, panelrows.py), this gives the state each shows. Nothing is stored and nothing is written: the same facts give the same rows, so a
 restart gives the same rows. This module reads no file, no clock and no global, and imports nothing of the app but deliveryqueue (pure as well). Only stripsource.py calls it; stripfacts.py reads the facts from the files.
 
 Facts: one dict of plain data. Times are epoch seconds (float). A fact dated after `now` is not known yet and is ignored, so one fact set can be asked at several
@@ -34,10 +34,8 @@ Row life, per message of his that has work launched in its turn (the state names
   working      some end came (or all did) and the turn that digests it has not replied yet
   deliver-now  all work ended, the digesting turn has replied (at or after the end, with words), no such reply is drawn, and the chat is free to draw it: the
                chat's last message is his, a pre-answer, or none (the gate of deliveryqueue.py, read from the facts: his messages and the drawn replies, and
-               decided by deliveryqueue.decide, the one function that holds or releases a reply). The
-               row says `answered` when nothing that grew from his message still runs (_still_running): the panel then lists no row for it (stripsource), drawn or
-               not. A reply that hands the work on (a turn that took in one of the ends launched more, not ended yet) is not the answer, and the row stays listed.
-               A reply written before the work ended (an acknowledgement, "handed to X") never makes a row `answered`
+               decided by deliveryqueue.decide, the one function that holds or releases a reply). A reply written before the work ended
+               (an acknowledgement, "handed to X") is no answer
   answer-ready the same, but the chat's last message is a drawn answer: the reply is held and draws after his next message (never above it). Nothing is stored or sent. Held for
                HANDOFF_AFTER (24 h) or more, counted from the reply's time (not from the row's last change), the row says `due_handoff`
   delivered    any such reply is drawn (chat-rendered.log says so): the row is gone at once (no row is returned)
@@ -80,7 +78,7 @@ BAD_ENDS = ("failed", "stopped")
 
 @dataclass(frozen=True)
 class Row:
-    message: str                # id of his message
+    message: str                # id of his message (the transcript uuid; the request ledger's row is `p:` and this)
     text: str                   # its first TEXT_CHARS characters
     state: str                  # open, working, deliver-now, answer-ready, stuck
     why: str = ""               # stuck: failed, stopped, dead, asleep
@@ -91,7 +89,6 @@ class Row:
     reply_head: str = ""        # deliver-now, answer-ready: the first HEAD_CHARS characters of the reply, one line, an ellipsis when cut ("" when the reply has no text fact)
     due_handoff: bool = False   # answer-ready: the reply has been held HANDOFF_AFTER or more (from the reply's time)
     sent: float | None = None   # when he sent the message (the time its bubble shows); unlike `since` it never moves with the state
-    answered: bool = False      # deliver-now: the answer is written and nothing that grew from his message still runs, so the panel does not list the row
     handoffs: tuple = ()        # the ids of the stackshot messages the row's work sent (a board item filed for one of them stands in for the row: panelrows.py)
     only_handoffs: bool = False  # every work of the row is such a message
 
@@ -231,8 +228,6 @@ def project(facts: dict, now: float) -> list[Row]:
             if not _still_running(m.get("turn") or m.get("id"), work_of, ends):
                 continue
             row = replace(row, state=WORKING, answer="", reply_head="", due_handoff=False)
-        elif row.state == DELIVER_NOW and row.answer:     # its reply is written
-            row = replace(row, answered=not _still_running(m.get("turn") or m.get("id"), work_of, ends))
         text = _cut(m.get("text") or "")      # only for a row that is drawn: most messages of a day are closed and gone
         if text:
             rows.append(replace(row, text=text, sent=m.get("ts"), handoffs=tuple(dict.fromkeys(i for w in work if w.get("kind") in HANDOFF_KINDS for i in w.get("ids") or ())),

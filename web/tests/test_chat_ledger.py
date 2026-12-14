@@ -140,7 +140,7 @@ def test_a_restart_that_meets_the_same_lines_again_still_has_one_row_each(tmp_pa
     CC.Watcher(root, now=lambda: NOW / 1000 + 31 * 60).tick(t, ZONE)
     again = LG.rows(root, NOW + 5 * MIN, zone=ZONE)
     assert [r["id"] for r in again] == ["p:h1", "p:h2"] == [r["id"] for r in first]
-    assert len(LG.events(root, NOW + 5 * MIN, zone=ZONE)) == 2
+    assert len(LG.events(root, NOW + 5 * MIN, zone=ZONE)) == 3       # two opens, and the close of the first (its reply never drawn, a later request typed)
 
 
 def test_capture_opens_a_web_row_once_when_the_line_is_met_in_a_later_tick(tmp_path):
@@ -222,7 +222,7 @@ def test_a_web_row_joined_later_closes_through_either_id(tmp_path):
 
 
 def lines_and_links(prompt_ms: int, text: str, ids: tuple):
-    return [{"text": text, "state": "working", "why": "", "sent": prompt_ms // 1000}], [(ids, True)]
+    return [{"mid": "u1", "text": text, "state": "working", "why": "", "sent": prompt_ms // 1000}], [(ids, True)]
 
 
 def item(ident: str, mid: str, st: str = "open") -> dict:
@@ -231,7 +231,7 @@ def item(ident: str, mid: str, st: str = "open") -> dict:
 
 def test_a_row_whose_linked_item_is_done_closes_and_one_whose_item_is_open_stays(tmp_path):
     opened(tmp_path, prompt("u1", NOW, "request one"), prompt("u2", NOW + MIN, "request two"))
-    lines = [{"text": "request one", "sent": NOW // 1000}, {"text": "request two", "sent": (NOW + MIN) // 1000}]
+    lines = [{"mid": "u1", "text": "request one", "sent": NOW // 1000}, {"mid": "u2", "text": "request two", "sent": (NOW + MIN) // 1000}]
     links = [(("m-1f2e3d4c",), True), (("m-5a6b7c8d",), True)]
     reqs = [item("demo#1", "m-1f2e3d4c", "done"), item("demo#2", "m-5a6b7c8d")]
     assert LG.sync_items(tmp_path, lines, links, reqs, NOW + 5 * MIN, ZONE) == 3       # two links and one close

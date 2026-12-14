@@ -28,6 +28,8 @@ from starlette.testclient import TestClient
 
 from fake_stackshot import FakeStackshot
 from sala_web import board as B
+from sala_web import chatcapture as CAP
+from sala_web import chatledger as LG
 from sala_web import chatpage as CP
 from sala_web import itemref as IR
 from sala_web import panelrows as PR
@@ -363,60 +365,62 @@ def test_no_internal_field_reaches_the_page():
     assert row == line
 
 
-# ---------- a line the chat already answered, with nothing open behind it ----------
+# ---------- a line whose request the ledger has closed, with nothing open behind it ----------
 
 HOUR = 3600
 
 
-def line(text, hours, ids, *, replied=True, only=True):
-    """A computed line of the transcript sent `hours` before NOW, as (row, links): `replied` says the chat drew a reply to the message while its work goes on."""
-    row = {"text": text, "state": "working", "why": "", "sent": int(NOW - hours * HOUR), "at": int(NOW - hours * HOUR), **({"replied": True} if replied else {})}
+def line(text, hours, ids, *, only=True):
+    """A computed line of the transcript sent `hours` before NOW, as (row, links); its `mid` is the message the ledger's `p:` id names."""
+    row = {"mid": "u-" + ids[0], "text": text, "state": "working", "why": "", "sent": int(NOW - hours * HOUR), "at": int(NOW - hours * HOUR)}
     return row, (tuple(ids), only)
 
 
-def panel(lines, items):
-    return PR.compute([r for r, _ in lines], [k for _, k in lines], RI.parse({"items": items}, "demo"))
+def opened(lines, *shown):
+    """The ledger's open rows for the lines of `shown` (their indexes): one request each, no item linked."""
+    return [{"id": "p:" + lines[i][0]["mid"], "aliases": [], "pts": lines[i][0]["sent"] * 1000, "t": lines[i][0]["text"], "item": ""} for i in shown]
 
 
-def test_a_replied_hand_off_line_with_no_open_item_behind_it_is_no_row():
-    """The panel as it stood one morning: lines of a chat that were answered while their work went on, and what the board holds for them."""
-    lines = [
-        line("overnight fixes, did they land", 3.2, ["m-000000a1", "m-000000a2"]),      # one of its two messages filed an item, now done; the other filed none
-        line("picker shows the wrong choices", 1.2, ["m-000000b1"]),                    # answered, and the board holds an open follow-up only under another message
-        line("reload button on the bar", 1.2, ["m-000000c1"]),                          # its item is open
-        line("merge speed per day", 8.6, ["m-000000d1"]),                               # its item is open
-        line("which lane is that about", 9, ["m-000000e1"]),                            # answered long ago, nothing filed
-        line("search the web for the limit change", 9, ["m-000000e2"]),                 # the same
-        line("still waiting on the peer", 9, ["m-000000f1"], replied=False),            # never answered: the work may still run
-        line("ask the peer and fix the test", 9, ["m-000000g1"], only=False),           # also holds other work (an agent)
-    ]
-    items = [done(1, message_id="m-000000a1", asked_at=NOW - 3.2 * HOUR), item(2, message_id="m-000000b9", asked_at=NOW - 600),
-             item(3, message_id="m-000000c1", asked_at=NOW - 1.2 * HOUR), item(4, message_id="m-000000d1", asked_at=NOW - 8.6 * HOUR)]
-    got = panel(lines, items)
-    assert sorted(r["text"] for r in got) == sorted(["Check the nightly build 2", "Check the nightly build 3", "Check the nightly build 4",
-                                                     "still waiting on the peer", "ask the peer and fix the test"])
+def panel(lines, items, open_idx):
+    return PR.compute([r for r, _ in lines], [k for _, k in lines], RI.parse({"items": items}, "demo"), opened(lines, *open_idx))
+
+
+def test_a_line_the_ledger_holds_no_open_row_for_is_no_row_whatever_it_says():
+    lines = [line("overnight fixes, did they land", 3.2, ["m-000000a1", "m-000000a2"]), line("picker shows the wrong choices", 1.2, ["m-000000b1"]),
+             line("still waiting on the peer", 9, ["m-000000f1"]), line("ask the peer and fix the test", 9, ["m-000000g1"], only=False)]
+    got = panel(lines, [item(2, message_id="m-000000b9", asked_at=NOW - 600)], [2, 3])      # the ledger closed the first two
+    assert sorted(r["text"] for r in got) == sorted(["Check the nightly build 2", "still waiting on the peer", "ask the peer and fix the test"])
     assert all(r["state"] == "working" for r in got)
 
 
-def test_a_replied_line_with_an_open_item_for_a_message_it_sent_stays():
+def test_an_open_row_with_a_line_and_an_open_item_for_a_message_it_sent_is_one_row():
     held = line("two messages", 9, ["m-000000a1", "m-000000a2"])         # one of its messages has an open item: the board holds it
-    got = panel([held], [item(1, message_id="m-000000a2", asked_at=NOW - 9 * HOUR)])
+    got = panel([held], [item(1, message_id="m-000000a2", asked_at=NOW - 9 * HOUR)], [0])
     assert [r["text"] for r in got] == ["two messages"]
 
 
-def test_a_young_replied_line_is_no_row_either_there_is_no_clock_in_it():
-    assert panel([line("young one", 0.01, ["m-000000a1"])], []) == []
+def test_a_young_line_with_no_open_row_is_no_row_either_there_is_no_clock_in_it():
+    assert panel([line("young one", 0.01, ["m-000000a1"])], [], []) == []
+
+
+def test_an_open_row_with_no_line_is_a_working_row_of_the_words_the_ledger_kept():
+    got = PR.compute([], [], [], [{"id": "p:u9", "aliases": [], "pts": (NOW - 60) * 1000, "t": "typed and not read yet", "item": ""}])
+    assert [(r["text"], r["state"], r["sent"]) for r in got] == [("typed and not read yet", "working", NOW - 60)]
 
 
 # ---------- the whole answer, from a transcript ----------
 
 def doc(w, now_s, items, **kw):
+    at = int((T0 + now_s) * 1000)
+    CAP.Watcher(w.state, now=lambda: at / 1000).tick(w.transcript, None)      # the ledger is fed as the app feeds it
+    LG.settle(w.state, at)
     return CP.assemble(name=NAME, display="A", owner="Rowan", sess=w.sess, projects_dir=w.projects, zone=None, now_ms=int((T0 + now_s) * 1000),
                        board_doc={"sessions": {}}, cache=w.cache, rendered_dir=w.state, requests=items, **kw)
 
 
 def test_an_item_the_chat_has_no_line_for_is_a_row_of_the_strip(w):
     w.lines(user("h1", 0, "nothing handed off"), assistant("a1", 1, say("Done.")))
+    w.draw("a1", 5)      # the reply was drawn: the ledger closed his request
     d = doc(w, 60, RI.parse({"items": [item(1, asked_at=T0 - 60, progress_at=T0 - 30)]}, "demo"))
     assert [(r["text"], r["state"], r["mover"]) for r in d["motion"]] == [("Check the nightly build 1", "working", "build-agent")]
     assert d["count"] == len(d["motion"]) == 1
