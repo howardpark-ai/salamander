@@ -85,6 +85,9 @@ open(os.path.join(T, "client.log"), "a").write("\t".join(a) + "\n")
 USAGE = "usage: client.py job-failed <unit> <host> <time> <project> | client.py job-ok <unit> <host> <time>"
 if not a or a[0] not in ("job-failed", "job-ok") or len(a) != (5 if a[0] == "job-failed" else 4) or any(not x.strip() for x in a):
     print(USAGE, file=sys.stderr); sys.exit(1)
+if os.path.exists(os.path.join(T, "client.race")):   # a success lands while this slow post is out: the file names the marker it removes
+    try: os.unlink(open(os.path.join(T, "client.race")).read().strip())
+    except OSError: pass
 if os.path.exists(os.path.join(T, "client.fail")):
     print("stackshot: refused (test)", file=sys.stderr); sys.exit(1)
 if os.path.exists(os.path.join(T, "client.pending")):   # stackshot holds a first failure for a grace period: no item id, a line on stderr, exit 0
@@ -495,6 +498,9 @@ age "2 hours"; sweep
 fresh; printf '*\t0\tthis part of the suite is about the post\t-\n' > "$FLOW"; touch "$T/client.fail"; run_unit $U 1 2> /dev/null; rm -f "$T/client.fail"; : > "$LOG"
 run_unit $U 0 2> "$T/err"
 [ "$(calls)" = 0 ] && [ ! -e "$M" ] && said "a failure that stackshot never took" && ok "a success while unsent removes the marker and posts no job-ok (there is no item)" || bad "success while unsent: calls $(calls), $(cat "$T/err")"
+fresh; printf '*\t0\tthis part of the suite is about the post\t-\n' > "$FLOW"
+echo "$M" > "$T/client.race"; touch "$T/client.fail"; run_unit $U 1 2> "$T/err"; rm -f "$T/client.race" "$T/client.fail"
+[ ! -e "$M" ] && said "its marker changed while it was sent: left as it is" && ok "a success that lands while a refused post is out is not undone: no unsent marker is written" || bad "resurrected marker: $(cat "$M" 2>&1) / $(cat "$T/err")"
 fresh
 
 # ---- where a failure is filed: a project page, else the fallback page -----------------------------------------------------------------------------------
@@ -545,6 +551,12 @@ out=$(SALA_JOB_ALERT_FALLBACK=projects/empty $S job check-alerts 2>&1); rc=$?
 [ "$rc" = 1 ] && case "$out" in *"the fallback projects/empty lists no front or builder agent"*) true;; *) false;; esac && ok "a fallback that is no usable page does not count as a route" || bad "bad fallback (exit $rc): $out"
 rm -f "$T/projects.json"; out=$($S job check-alerts 2>&1); rc=$?
 [ "$rc" = 2 ] && case "$out" in *"nothing was checked"*) true;; *) false;; esac && ok "no readable project record: exit 2 and it says nothing was checked" || bad "no record (exit $rc): $out"
+python3 - "$T/projects.json" "$now" <<'PY'
+import json, sys
+json.dump({"schema": 1, "generated": sys.argv[2], "by_key": {"projects/example": ["p1"]}, "projects": {"p1": {"type": "project", "status": "active"}}}, open(sys.argv[1], "w"))
+PY
+out=$($S job check-alerts 2>&1); rc=$?
+[ "$rc" = 2 ] && case "$out" in *"not in a shape this version reads"*"nothing was checked"*) true;; *) false;; esac && case "$out" in *Traceback*) false;; *) true;; esac && ok "a record of an unexpected shape: exit 2 and one clear line, no traceback" || bad "odd record (exit $rc): $out"
 out=$($S job check-alerts --bogus 2>&1); rc=$?
 [ "$rc" = 2 ] && case "$out" in *"usage: sala job check-alerts"*) true;; *) false;; esac && ok "check-alerts with an unknown flag: usage, exit 2" || bad "bad flag (exit $rc): $out"
 for j in routed lost empty; do rm -f "$T/u/ck$j.service"; done

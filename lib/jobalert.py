@@ -380,6 +380,9 @@ def post_failed(unit, when, project):
     write_marker(unit, when, project)   # no marker means the next success cannot close the item; the failure is still posted
     ok, why = send_failed(unit, when, project)
     if not ok:
+        if read_marker(unit) != [when, project]:   # the post is slow: a success (or a newer failure) may have closed or replaced this marker meanwhile
+            log("%s: the post was refused (%s), but its marker changed while it was sent: left as it is" % (unit, why))
+            return ok
         write_marker(unit, when, project, UNSENT, why)
         if not is_unsent(before):
             tell_sessions(unit, why)
@@ -526,14 +529,19 @@ def cmd_check_alerts(args):
     if by_key is None:
         print("sala job check-alerts: %s; nothing was checked" % why, file=sys.stderr)
         return 2
-    import roster
-    seats = roster.Seats("job-alert")
     rows, bad = [], []
-    for row in u.scan(u.load_repos()):
-        label = row["project"] or "-"
-        label = label if u.PROJECT_RE.match(label) and len(label) <= 80 else "-"
-        r = route(label, (by_key, projects, ""), seats)
-        name = row["service"]
+    try:
+        import roster
+        seats = roster.Seats("job-alert")
+        found = []
+        for row in u.scan(u.load_repos()):
+            label = row["project"] or "-"
+            label = label if u.PROJECT_RE.match(label) and len(label) <= 80 else "-"
+            found.append((row["service"], label, route(label, (by_key, projects, ""), seats)))
+    except Exception as e:   # noqa: BLE001 - a record of a shape this version does not read must not look like "no route"
+        print("sala job check-alerts: the project record or roster is not in a shape this version reads (%s: %s); nothing was checked" % (type(e).__name__, uj().one_line(str(e))[:150]), file=sys.stderr)
+        return 2
+    for name, label, r in found:
         if r["via"]:
             rows.append((name, label, r["page"] + (" (fallback: %s)" % r["why"] if r["via"] == "fallback" else ""), r["agent"]))
         else:

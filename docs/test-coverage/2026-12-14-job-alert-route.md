@@ -1,6 +1,6 @@
 ### A failed job's alert has a route, and a refused post is not silent (Mon Dec 14th 2026)
 
-Before: a failed job posted its X-Project= label as it was. A board that knows only project pages answered 409 for a label such as `infra/stackshot`; the hook failed soft with one journal line, the marker stayed, and nobody was told. Now the label is checked against the project record before the post, a label that is no usable page goes to `SALA_JOB_ALERT_FALLBACK`, a refused post leaves an `unsent` marker that sala watch posts again each hour, the sessions get one notice, and `sala job check-alerts` lists the jobs with no route without posting.
+Before: a failed job posted its X-Project= label as it was. A board that knows only project pages answered 409 for a label such as `team/example`; the hook failed soft with one journal line, the marker stayed, and nobody was told. Now the label is checked against the project record before the post, a label that is no usable page goes to `SALA_JOB_ALERT_FALLBACK`, a refused post leaves an `unsent` marker that sala watch posts again each hour, the sessions get one notice, and `sala job check-alerts` lists the jobs with no route without posting.
 
 **What moved**
 
