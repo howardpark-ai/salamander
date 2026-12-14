@@ -173,7 +173,7 @@ def test_a_superseded_reply_is_never_drawn_even_after_his_next_message_or_a_pres
     CS.add(w.state, ["rA2"])
     texts = w.texts()
     assert "The first ask is finished." not in texts and "The second ask is finished." in texts      # released by his message, but not the superseded one
-    assert w.rows(100) == []
+    assert [r["state"] for r in w.rows(100)] == ["deliver-now"]      # the lines alone: the panel draws the ledger's open rows, and it closed this one at his next message
 
 
 def test_the_superseded_log_is_mode_600_capped_and_survives_a_damaged_line(tmp_path):

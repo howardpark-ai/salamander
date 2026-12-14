@@ -123,7 +123,7 @@ def test_a_notice_digesting_turn_draws_once_and_the_row_closes(w, monkeypatch):
     w.lines(*handed_over(), task("n1", 20), assistant("r1", 21, say("The agent found a slow test.")))
     assert w.texts() == [ASK, "I handed that to an agent.", "The agent found a slow test."]
     assert w.texts().count("The agent found a slow test.") == 1
-    assert w.rows(30) == []                                                        # answered: no row, though the screen has not drawn it
+    assert [r["state"] for r in w.rows(30)] == ["deliver-now"]                     # written, not drawn: its line says so (the ledger decides whether it is a row)
     w.draw("r1", 25)
     assert w.rows(30) == []
     assert w.texts().count("The agent found a slow test.") == 1

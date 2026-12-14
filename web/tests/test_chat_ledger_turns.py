@@ -114,9 +114,9 @@ def test_a_prompt_typed_after_the_reply_waits_for_its_own_reply(tmp_path):
                          human("h2", "second made up question", NOW + 5 * MIN), reply("r3", "plain again", NOW + 5 * MIN + 20 * S), reply("r4", "labelled again", NOW + 5 * MIN + 29 * S))
     tick(root, t, NOW + 6 * MIN)
     drew(root, "r2", NOW + 40 * S)
-    assert state(root, NOW + 6 * MIN) == {"p:h1": ("closed", "rendered"), "p:h2": ("open", "")}
+    assert state(root, NOW + 6 * MIN) == {"p:h1": ("closed", "superseded_by_later_turn"), "p:h2": ("open", "")}
     drew(root, "r4", NOW + 5 * MIN + 40 * S)
-    assert state(root, NOW + 6 * MIN) == {"p:h1": ("closed", "rendered"), "p:h2": ("closed", "rendered")}
+    assert state(root, NOW + 6 * MIN) == {"p:h1": ("closed", "superseded_by_later_turn"), "p:h2": ("closed", "rendered")}
 
 
 def test_a_reply_that_was_never_drawn_still_leaves_its_turn_open_when_a_later_turn_is_drawn(tmp_path):
@@ -124,7 +124,47 @@ def test_a_reply_that_was_never_drawn_still_leaves_its_turn_open_when_a_later_tu
                          human("h2", "second made up question", NOW + 5 * MIN), reply("r2", "drawn", NOW + 5 * MIN + 20 * S))
     tick(root, t, NOW + 6 * MIN)
     drew(root, "r2", NOW + 5 * MIN + 30 * S)
-    assert state(root, NOW + 6 * MIN) == {"p:h1": ("open", ""), "p:h2": ("closed", "rendered")}       # his first question was never answered on his screen
+    assert state(root, NOW + 6 * MIN) == {"p:h1": ("closed", "superseded_by_later_turn"), "p:h2": ("closed", "rendered")}       # his first answer was never drawn, and a later request followed
+
+
+# ── a reply recorded and never drawn, then a later request ──────────────────────────────────────────────
+
+def test_two_fragments_whose_reply_was_never_drawn_close_at_the_next_prompt_of_the_session(tmp_path):
+    """The real 13-hour case: two fragments typed in one turn, the turn's reply recorded a minute on, the page never reported it drawn (a hidden tab), and later
+    requests followed in the same session. The shape is the ledger's (two opens, one reply), the words are made up."""
+    hms = lambda h, m, s=0: NOW + h * 60 * MIN + m * MIN + s * S       # noqa: E731
+    root, t = transcript(tmp_path, human("f8cb58a1", "a made up fragment", hms(0, 0, 10)), human("2f8e40bf", "> a made up quote\nand its fragment", hms(0, 0, 40)),
+                         reply("67691644", "a made up reply", hms(0, 1, 24)))
+    tick(root, t, hms(0, 2))
+    assert state(root, hms(5, 0)) == {"p:f8cb58a1": ("open", ""), "p:2f8e40bf": ("open", "")}       # hours on, still open: no later request yet
+    put(t, [human("c0ffee01", "a later made up request", hms(0, 33)), human("c0ffee02", "and another one", hms(1, 13))])
+    tick(root, t, hms(1, 14))
+    assert state(root, hms(13, 0)) == {"p:f8cb58a1": ("closed", "superseded_by_later_turn"), "p:2f8e40bf": ("closed", "superseded_by_later_turn"),
+                                       "p:c0ffee01": ("open", ""), "p:c0ffee02": ("open", "")}       # the later ones have no reply yet: they stay
+    closes = [e for e in LG.events(root, hms(13, 0), zone=ZONE) if e["kind"] == "close"]
+    assert {(e["id"], e["by"]) for e in closes} == {("p:f8cb58a1", "d:67691644"), ("p:2f8e40bf", "d:67691644")}
+
+
+def test_a_request_typed_before_the_reply_does_not_supersede_the_one_before_it(tmp_path):
+    rec(tmp_path, prompt("a1", NOW), prompt("a2", NOW + 20 * S), delivery("r1", NOW + MIN))
+    LG.open_from_record(tmp_path, [prompt("a1", NOW), prompt("a2", NOW + 20 * S)], SESSION, ZONE, NOW + 30 * S)
+    assert LG.supersede(tmp_path, NOW + 2 * MIN, ZONE) == 0       # both are the turn of r1: neither is later than its reply
+    assert state(tmp_path, NOW + 3 * MIN) == {"p:a1": ("open", ""), "p:a2": ("open", "")}
+
+
+def test_a_later_request_of_another_session_does_not_supersede(tmp_path):
+    rec(tmp_path, prompt("a1", NOW), delivery("r1", NOW + MIN), prompt("b1", NOW + 5 * MIN))
+    LG.open_from_record(tmp_path, [prompt("a1", NOW)], SESSION, ZONE, NOW)
+    LG.open_from_record(tmp_path, [prompt("b1", NOW + 5 * MIN)], "chat-other", ZONE, NOW + 5 * MIN)
+    assert LG.supersede(tmp_path, NOW + 6 * MIN, ZONE) == 0
+    assert state(tmp_path, NOW + 7 * MIN) == {"p:a1": ("open", ""), "p:b1": ("open", "")}
+
+
+def test_a_reply_to_a_peer_is_no_reply_for_the_rule_and_a_reply_with_no_later_request_stays_open(tmp_path):
+    rec(tmp_path, prompt("a1", NOW), delivery("rp", NOW + MIN, to="peer"), prompt("a2", NOW + 5 * MIN))
+    LG.open_from_record(tmp_path, [prompt("a1", NOW), prompt("a2", NOW + 5 * MIN)], SESSION, ZONE, NOW + 5 * MIN)
+    assert LG.supersede(tmp_path, NOW + 6 * MIN, ZONE) == 0       # nothing is owed to him by a reply to a peer: no reply, nothing superseded
+    assert state(tmp_path, NOW + 7 * MIN) == {"p:a1": ("open", ""), "p:a2": ("open", "")}
 
 
 # ── a reply to a peer in between ─────────────────────────────────────────────────────────────────────────
@@ -174,7 +214,7 @@ def test_a_request_handed_to_the_board_stays_open_through_peer_replies_and_close
     drawn(tmp_path, "rp", NOW + 2 * MIN)
     drawn(tmp_path, "rq", NOW + 2 * MIN)
     LG.settle(tmp_path, NOW + 2 * MIN, ZONE)
-    lines = [{"text": "hand this to the board", "sent": NOW // 1000}]
+    lines = [{"mid": "u1", "text": "hand this to the board", "sent": NOW // 1000}]
     reqs = [{"id": "demo#7", "state": "open", "message_id": "m-9e8f7a6b", "title": "a made up item", "phase": ""}]
     LG.sync_items(tmp_path, lines, [(("m-9e8f7a6b",), True)], reqs, NOW + 3 * MIN, ZONE)
     assert state(tmp_path, NOW + 4 * MIN) == {"p:u1": ("open", "")}
@@ -186,7 +226,7 @@ def test_a_request_handed_to_the_board_stays_open_through_peer_replies_and_close
 def test_a_linked_request_closed_by_its_drawn_reply_is_not_closed_again_when_its_item_is_done(tmp_path):
     root, t = transcript(tmp_path, human("h1", "hand this to the board", NOW), reply("r1", "plain", NOW + 20 * S), reply("r2", "labelled", NOW + 29 * S))
     tick(root, t, NOW + MIN)
-    lines = [{"text": "hand this to the board", "sent": NOW // 1000}]
+    lines = [{"mid": "u1", "text": "hand this to the board", "sent": NOW // 1000}]
     reqs = [{"id": "demo#7", "state": "open", "message_id": "m-9e8f7a6b", "title": "a made up item", "phase": ""}]
     LG.sync_items(root, lines, [(("m-9e8f7a6b",), True)], reqs, NOW + MIN, ZONE)
     drew(root, "r2", NOW + 40 * S)
@@ -234,7 +274,7 @@ def test_a_fragment_typed_after_the_reply_of_the_turn_is_the_next_turns(tmp_path
                          human("h2", "> another made up quoted sentence\nand that too", NOW + 40 * S), reply("r2", "the answer to the second", NOW + 70 * S))
     tick(root, t, NOW + 2 * MIN)
     drew(root, "r2", NOW + 80 * S)
-    assert state(root, NOW + 3 * MIN) == {"p:h1": ("open", ""), "p:h2": ("closed", "rendered")}
+    assert state(root, NOW + 3 * MIN) == {"p:h1": ("closed", "superseded_by_later_turn"), "p:h2": ("closed", "rendered")}
 
 
 # ── the windows themselves ───────────────────────────────────────────────────────────────────────────────

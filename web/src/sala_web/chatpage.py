@@ -159,7 +159,16 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
             LG.sync_items(rendered_dir, lines, links, requests, now_ms, zone)
         except Exception as ex:
             log.warning("chat ledger: item sync failed: %s", type(ex).__name__)
-    computed = PR.compute(lines, links, requests)
+    opened: list[dict] | None = None
+    texts: dict = {}
+    if rendered_dir is not None and sess is not None:      # the request ledger says which requests are rows (panelrows.compute); no state dir, no ledger: the lines alone
+        try:
+            opened = [r for r in LG.open_rows(rendered_dir, now_ms, zone) if r["session"] in (name, "")]
+            texts = LG.texts(rendered_dir, [i for r in opened if not r["t"] for i in (r["id"], *r["aliases"])], now_ms, zone)
+        except Exception as ex:
+            log.warning("chat ledger: read failed: %s", type(ex).__name__)
+            opened = []
+    computed = PR.compute(lines, links, requests, opened, texts)
     for row in computed:
         if row.get("state") == "answer-ready" and row.get("answer") in pressable:
             row["pressable"] = True

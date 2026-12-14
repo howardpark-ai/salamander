@@ -5,13 +5,16 @@ from __future__ import annotations
 
 import datetime
 import json
+import time
 import urllib.error
 import urllib.request
 
 import pytest
 
 from conftest import NAME
+from sala_web import chatcapture as CAP
 from sala_web import chatcausal as CC
+from sala_web import chatledger as LG
 from sala_web import chatthread as CTH
 from test_chat_causal import ASK, OTHER, OWNER, World, handed_over, task, two_works_then_another_question
 from test_strip_facts import T0, assistant, say, use, user
@@ -64,6 +67,20 @@ def two_rows_held():
             user("h3", 20, OTHER), assistant("a3", 21, say("Lima.")),
             task("nA2", 30, "toolu_A2"), assistant("rA2", 31, say("The first ask is finished.")),
             task("nB2", 40, "toolu_B2"), assistant("rB2", 41, say("The second ask is finished."))]
+
+
+def no_later_ask(lines):
+    """`two_rows_held` with his third question made a task notice: the ledger closes a request whose reply was never drawn at the next request he types in the
+    session (superseded_by_later_turn), so a panel test of two held rows needs him to type none after them."""
+    return [task("n3", 20, "toolu_X") if x.get("uuid") == "h3" else x for x in lines]
+
+
+def feed_ledger(state, path, at_s: float | None = None, zone=None) -> None:
+    """Feed the request ledger the way the app does: capture meets the transcript, then the delivered log settles what it shows drawn. The panel's rows are the
+    ledger's open rows, so a test of the panel's answer feeds it first."""
+    at = time.time() if at_s is None else at_s
+    CAP.Watcher(state, now=lambda: at).tick(path, zone)
+    LG.settle(state, int(at * 1000), zone)
 
 
 def iso(sec):

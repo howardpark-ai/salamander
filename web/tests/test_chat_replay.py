@@ -63,7 +63,7 @@ def real_shapes(tmp_path: Path) -> Path:
 def test_a_ledger_fed_by_the_real_path_has_no_disagreement(tmp_path):
     root = real_shapes(tmp_path)
     got = run(root)
-    assert (got["rows"], got["open"]) == (5, 2)
+    assert (got["rows"], got["open"]) == (5, 1)
     assert got["open_but_answered"] == [] and got["closed_but_unanswered"] == [] and got["unjoined"] == 0
     assert RP.main(["--state-dir", str(root), "--day", DAY, "--zone", "Europe/Berlin"]) == 0
 
