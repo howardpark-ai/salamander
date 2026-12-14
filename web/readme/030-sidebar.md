@@ -444,6 +444,18 @@ Inside the sala Android app the foot adds one row under the version line, `app 0
 ` salaapp/<versionName>`, and `v3.js` reads that token (digits, letters and `. - +` only) and draws it as text. In an ordinary browser there is no token and
 no row.
 
+**The app's update row** (`#v3-app-update`, under the app version row). An app that has an update flow gives the page `window.SalaAppBridge` with three
+synchronous methods that return strings: `state()` (JSON: `version`, `code`, `update` one of `none`, `checking`, `available`, `downloading`, `verifying`,
+`permission`, `installing`, `failed`; `latest`; `percent` 0 to 100 or -1; `text`, the app's own Korean status line; `action`, the Korean label of the one button
+that makes sense now, empty when there is none), `check()` (starts an update check) and `install()` (the primary action of the state: start the download or
+install, ask for the install permission, retry). The row is drawn only when the bridge exists and `update` is not `none`: with no bridge (a browser, or an
+app that sends the `salaapp/` token but has no bridge) nothing is drawn and nothing is read. It shows `text` (a Korean default per state when the app sent none; "new version
+0.5.4 is available" for `available`) and, when `action` is not empty, a button with that label; the button calls `install()` and reads `state()` again. When the
+sidebar opens (a phone's drawer, or the wide sidebar unfolded) the page calls `check()` once and reads `state()`; while `update` is `checking`,
+`downloading`, `verifying`, `permission` or `installing` it reads `state()` about every second, and it stops when the update settles or the sidebar closes.
+An answer that is not JSON, or names an unknown state, draws no row. The row and its button are 44 px high, and the orange accent (`--accent`, 4.5:1 or better
+in both themes) shows while an update is available. The row carries no explanation: the app's text is the whole message.
+
 The sidebar lists no session: the list of them is the Overview's Agents tab (Advanced). With Advanced on, the Chat entry carries the number of the chat
 session's replies not yet read ("9+" above nine) while another view is open.
 
