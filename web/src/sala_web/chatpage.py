@@ -14,9 +14,11 @@ redirect to the canvas), and an artifact link's title is the link text or nothin
 
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 
+from . import chatledger as LG
 from . import chatturns as CT
 from . import deliveryqueue as DQ
 from . import itemref as IR
@@ -29,6 +31,8 @@ TITLE_MAX = 90
 _LINK = re.compile(r"\[([^\]\n]*)\]\(\s*(<[^>\n]+>|[^\s)]+)[^)\n]*\)|https?://[^\s<>\"'\]\)]+|(?<![\w/.:-])/mockup/[1-9][0-9]{0,9}\b")
 _MOCKUP_PATH = re.compile(r"^/mockup/([1-9][0-9]{0,9})$")
 _ARTIFACT = re.compile(r"^https://claude\.ai/(?:code/)?artifact/[A-Za-z0-9_-]{1,80}/?$")
+
+log = logging.getLogger("sala_web")      # apphelpers' own logger by name: this module imports no third-party package (lib/chatdelivered.py loads it)
 
 
 def _same_host(url: str, host: str) -> str | None:
@@ -150,6 +154,11 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     lines, links, follow = got if got is not None else ([], [], [])
     if watch is not None and follow:
         watch(follow)
+    if rendered_dir is not None and requests is not None:
+        try:     # the request ledger: the items the requests turned into, and the rows whose item is done (chatledger.sync_items); never changes the answer
+            LG.sync_items(rendered_dir, lines, links, requests, now_ms, zone)
+        except Exception as ex:
+            log.warning("chat ledger: item sync failed: %s", type(ex).__name__)
     computed = PR.compute(lines, links, requests)
     for row in computed:
         if row.get("state") == "answer-ready" and row.get("answer") in pressable:

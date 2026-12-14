@@ -1,0 +1,351 @@
+"""The request ledger: one row for each request the person makes, written when sala first learns of it, closed only by what sala sees first-hand.
+
+This is the store the chat panel's "in progress" strip will read (a later stage); the strip itself does not read it yet. Nothing here changes the chat record
+(chatrecord.py): the ledger is a second, smaller file set beside it, joined to it by the record's own ids (`p:<uuid>` for a prompt, `i:<uuid>` for an inbox item).
+
+Where: <sala state>/chat-record/ledger/YYYY-MM-DD.jsonl, one file for each day of the event's `ts` (zone as the record's), appended under one exclusive lock
+(chat-record/ledger/.lock). A file for each day, not one file, because a day file is read whole for each append (to refuse a repeat) and the panel reads only
+the last LOOKBACK_DAYS days: a single file would grow for good and be read whole each time. Events are JSON lines {kind, id, ts, ...}; `ts` is epoch ms:
+
+  open   {id, ts, src, session, item?, h?, c?, pts?, alias?}  a request arrived. `id` is the record's `p:<uuid>` (or `i:<uuid>`), or `o:<outbox id>` for a message
+         typed in the web chat that capture has not met yet. `src` is "web", "terminal" or an inbox kind. `h` is a hash of the message's normalized text (the join
+         of an outbox message with its transcript line), `c` a hash of the strip's cut of the text (the join with a strip line), `pts` the prompt's own time when
+         the row's `ts` is the earlier time it was typed. `alias` names the `o:` row this open takes over (one request, one row, never two).
+  link   {id, ts, item}  the board item the request turned into (known after the work is launched).
+  close  {id, ts, why, by?}  `why` is rendered (a reply addressed to the person was drawn in the chat), click (he clicked the row) or item_done (the linked board
+         item finished). `by` is the delivery that closed it.
+
+A row is open when it has an open and no close. A repeated append writes nothing (a key of kind, id and why or item). The rule that ties a reply to requests
+(`windows`): a reply is a record `delivery`; one whose `to` is not "peer" answers the prompts since the previous such reply, and the inbox items it addresses
+(`addresses`); a reply to a peer closes nothing. A session replying to another session never closes a row.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+import re
+from pathlib import Path
+
+from . import chatrecord as RC
+from . import chatrendered as CR
+from . import chatturns as CT
+from . import outbox as OB
+from . import stripproject as SP
+
+DIR_NAME = "ledger"
+KINDS = ("open", "link", "close")
+WHYS = ("rendered", "click", "item_done")
+LOOKBACK_DAYS = 3                 # a row older than this is not read (the panel covers a day)
+JOIN_MAX_MS = 6 * 3_600_000       # an outbox message and its transcript line are at most this far apart
+JOIN_SLACK_MS = 60_000            # the transcript's time may sit a little before the outbox's (clock rounding)
+OPEN_INBOX_SRC: tuple = ()        # inbox kinds that open a row. None: the current panel makes a row only for a message the person typed (stripfacts `messages`)
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,159}")
+
+
+def _h(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def text_hash(text: str) -> str:
+    return _h(OB.norm_text(text))
+
+
+def cut_hash(text: str) -> str:
+    return _h(SP._cut(text))
+
+
+def _dir(root: Path) -> Path:
+    return Path(root) / RC.DIR_NAME / DIR_NAME
+
+
+def _key(e: dict) -> tuple:
+    return (e["kind"], e["id"], e.get("why") or e.get("item") or "")
+
+
+def event(kind: str, ident: str, ts: int, **extra) -> dict:
+    """One ledger event. Raises ValueError for an unknown kind, a bad id or ts, or a close with a `why` that is not one of WHYS."""
+    if kind not in KINDS:
+        raise ValueError(f"unknown kind {kind!r}")
+    if not isinstance(ident, str) or _ID.fullmatch(ident) is None:
+        raise ValueError(f"bad id {ident!r}")
+    if isinstance(ts, bool) or not isinstance(ts, int) or ts <= 0:
+        raise ValueError("ts is epoch milliseconds")
+    if kind == "close" and extra.get("why") not in WHYS:
+        raise ValueError("a close needs a why")
+    if kind == "link" and not extra.get("item"):
+        raise ValueError("a link needs an item")
+    return {"kind": kind, "id": ident, "ts": ts, **{k: v for k, v in extra.items() if v not in (None, "")}}
+
+
+def _read(path: Path) -> list[dict]:
+    out: list[dict] = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(e, dict) and e.get("kind") in KINDS and isinstance(e.get("id"), str) and isinstance(e.get("ts"), int):
+                    out.append(e)
+    except OSError:
+        pass
+    return out
+
+
+def append(root: Path, events: list[dict], zone=None) -> int:
+    """Append each event the day's file does not hold yet (same kind, id and why or item); returns how many were written. One exclusive lock, so two
+    writers never lose or double a line. Raises OSError when a file cannot be written, ValueError (before anything is written) for a bad event."""
+    clean = [event(e["kind"], e["id"], e["ts"], **{k: v for k, v in e.items() if k not in ("kind", "id", "ts")}) for e in events]
+    if not clean:
+        return 0
+    d = _dir(root)
+    d.mkdir(parents=True, exist_ok=True)
+    lock = os.open(d / ".lock", os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        held: dict[str, set] = {}
+        lines: dict[str, list[str]] = {}
+        for e in clean:
+            day = RC.day_of(e["ts"], zone)
+            if day not in held:
+                held[day] = {_key(x) for x in _read(d / f"{day}.jsonl")}
+            if _key(e) in held[day]:
+                continue
+            held[day].add(_key(e))
+            lines.setdefault(day, []).append(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n")
+        written = 0
+        for day, rows in lines.items():
+            fd = os.open(d / f"{day}.jsonl", os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
+            with os.fdopen(fd, "a+", encoding="utf-8") as f:
+                size = os.fstat(fd).st_size
+                glue = "\n" if size and os.pread(fd, 1, size - 1) != b"\n" else ""
+                f.write(glue + "".join(rows))
+            written += len(rows)
+        return written
+    finally:
+        os.close(lock)
+
+
+_cache: dict = {}
+
+
+def events(root: Path, now_ms: int, back: int = LOOKBACK_DAYS, zone=None) -> list[dict]:
+    """The ledger events of the last `back` days up to today, oldest day first. Kept by the files' sizes and times: an unchanged set costs the stats."""
+    d = _dir(root)
+    first, last = RC.day_of(now_ms - back * RC.DAY_MS, zone), RC.day_of(now_ms, zone)
+    try:
+        names = sorted(p.name for p in d.iterdir() if p.name.endswith(".jsonl") and RC.DAY_RE.fullmatch(p.name[:-6]) and first <= p.name[:-6] <= last)
+    except OSError:
+        return []
+    stamp = []
+    for n in names:
+        try:
+            st = (d / n).stat()
+            stamp.append((n, st.st_size, st.st_mtime_ns))
+        except OSError:
+            pass
+    key = (str(d), tuple(stamp))
+    if _cache.get("key") == key:
+        return _cache["val"]
+    out: list[dict] = []
+    for n, _s, _m in stamp:
+        out.extend(_read(d / n))
+    if len(_cache) > 4:
+        _cache.clear()
+    _cache["key"], _cache["val"] = key, out
+    return out
+
+
+def fold(evs: list[dict]) -> list[dict]:
+    """The rows of `evs`, oldest first: {id, ts, src, session, item, aliases, pts, h, c, state, why, closed_at, by}. `state` is "open" or "closed". An `o:` row
+    an open names in `alias` is merged into that open's row (the earlier time stays), and a close or link on either id counts for the row."""
+    rows: dict[str, dict] = {}
+    canon: dict[str, str] = {}
+    ordered = sorted(evs, key=lambda e: (e["ts"], e["kind"] != "open"))
+    for e in ordered:
+        if e["kind"] != "open":
+            continue
+        row = rows.get(e["id"]) or {"id": e["id"], "ts": e["ts"], "src": e.get("src") or "", "session": e.get("session") or "", "item": "", "aliases": [],
+                                     "pts": e.get("pts") or e["ts"], "h": e.get("h") or "", "c": e.get("c") or "", "state": "open", "why": "", "closed_at": None, "by": ""}
+        rows[e["id"]] = row
+        old = e.get("alias")
+        if old and old != e["id"]:
+            if old in rows:
+                prior = rows.pop(old)
+                row["ts"] = min(row["ts"], prior["ts"])
+                row["item"] = row["item"] or prior["item"]
+                row["h"] = row["h"] or prior["h"]
+                row["src"] = row["src"] or prior["src"]
+            row["aliases"].append(old)
+            canon[old] = e["id"]
+        if e.get("item") and not row["item"]:
+            row["item"] = e["item"]
+    for e in ordered:
+        r = rows.get(canon.get(e["id"], e["id"]))
+        if r is None:
+            continue
+        if e["kind"] == "link" and not r["item"]:
+            r["item"] = e["item"]
+        elif e["kind"] == "close" and r["state"] == "open":
+            r.update(state="closed", why=e["why"], closed_at=e["ts"], by=e.get("by") or "")
+    return sorted(rows.values(), key=lambda r: (r["ts"], r["id"]))
+
+
+def rows(root: Path, now_ms: int, back: int = LOOKBACK_DAYS, zone=None) -> list[dict]:
+    """The rows of the last `back` days (see `fold`)."""
+    return fold(events(root, now_ms, back, zone))
+
+
+def open_rows(root: Path, now_ms: int, zone=None) -> list[dict]:
+    return [r for r in rows(root, now_ms, zone=zone) if r["state"] == "open"]
+
+
+# ── the writers: opening ────────────────────────────────────────────────────────────────────────────────────
+
+def _skip(text: str) -> bool:
+    t = (text or "").lstrip()
+    return CT.is_click(t) or t.startswith("!")      # a click on a ready row is no request of his, nor is a shell command
+
+
+def open_web(root: Path, outbox_id: str, text: str, ts: int, session: str, zone=None) -> int:
+    """A message typed in the web chat reached the outbox: its row opens now, as `o:<outbox id>`. Returns 1 when written."""
+    if not outbox_id or _skip(text):
+        return 0
+    mine = "o:" + outbox_id
+    if any(mine in (r["id"], *r["aliases"]) for r in rows(root, ts, zone=zone)):
+        return 0
+    return append(root, [event("open", "o:" + outbox_id, ts, src="web", session=session, h=text_hash(text), c=cut_hash(text))], zone)
+
+
+def open_from_record(root: Path, evs: list[dict], session: str, zone=None, now_ms: int | None = None) -> int:
+    """Open a row for each request among the record events `evs` (what capture just wrote or met again): a prompt of the person's, and an inbox item whose
+    `src` is in OPEN_INBOX_SRC. A request that already has a row (as itself, or as the `o:` row it took over) writes nothing; a prompt whose text is that of an
+    unclaimed outbox row takes that row over (one request, one row). Returns how many opens were written."""
+    want = [e for e in evs if (e["kind"] == "prompt" and not _skip(e.get("text") or "")) or (e["kind"] == "inbox_in" and e.get("src") in OPEN_INBOX_SRC)]
+    now = now_ms if now_ms is not None else max((e["ts"] for e in want), default=0)
+    want = [e for e in want if e["ts"] >= now - LOOKBACK_DAYS * RC.DAY_MS]      # an older one is no longer read: a catch-up over a week writes no row for it
+    if not want:
+        return 0
+    have = rows(root, now, zone=zone)
+    known = {r["id"] for r in have} | {a for r in have for a in r["aliases"]}
+    taken = {a for r in have for a in r["aliases"]}      # the `o:` rows a prompt has already taken over
+    out: list[dict] = []
+    for e in sorted(want, key=lambda e: e["ts"]):
+        if e["id"] in known:
+            continue
+        known.add(e["id"])
+        extra: dict = {}
+        if e["kind"] == "prompt":
+            claim = next((r for r in have if r["id"].startswith("o:") and r["id"] not in taken and r["session"] == session and r["h"] == text_hash(e.get("text") or "")
+                          and -JOIN_SLACK_MS <= e["ts"] - r["ts"] <= JOIN_MAX_MS), None)
+            if claim is not None:
+                taken.add(claim["id"])
+                out.append(event("open", e["id"], claim["ts"], src="web", session=session, h=claim["h"], c=cut_hash(e.get("text") or ""), pts=e["ts"], alias=claim["id"]))
+                continue
+            extra = {"src": "terminal", "h": text_hash(e.get("text") or ""), "c": cut_hash(e.get("text") or "")}
+        else:
+            extra = {"src": e.get("src") or ""}
+        out.append(event("open", e["id"], e["ts"], session=session, **extra))
+    return append(root, out, zone) if out else 0
+
+
+# ── the writers: closing ────────────────────────────────────────────────────────────────────────────────
+
+def windows(rec: list[dict]) -> dict[str, list[str]]:
+    """{delivery id: the record ids it answers} over record events `rec`. A delivery whose `to` is not "peer" answers every prompt since the previous such
+    delivery and each inbox id it addresses; a delivery to a peer answers nothing and does not end a window (the record's own rule, chatrecord.unfulfilled_prompts)."""
+    out: dict[str, list[str]] = {}
+    window: list[str] = []
+    for e in sorted(rec, key=lambda e: (e["ts"], e["kind"] != "prompt")):
+        if e["kind"] == "prompt":
+            window.append(e["id"])
+        elif e["kind"] == "delivery":
+            if e.get("to") == "peer":
+                out[e["id"]] = []
+            else:
+                out[e["id"]] = list(dict.fromkeys(window + [a for a in e.get("addresses") or () if isinstance(a, str)]))
+                window = []
+    return out
+
+
+def _record(root: Path, now_ms: int, zone=None) -> list[dict]:
+    return RC.events_between(root, RC.day_of(now_ms - LOOKBACK_DAYS * RC.DAY_MS, zone), RC.day_of(now_ms, zone))
+
+
+def _close(root: Path, ids_by_delivery: dict[str, list[str]], why: str, now_ms: int, zone=None) -> int:
+    rs = [r for r in rows(root, now_ms, zone=zone) if r["state"] == "open"]
+    if not rs:
+        return 0
+    at: dict[str, dict] = {}
+    for r in rs:
+        for i in [r["id"], *r["aliases"]]:
+            at[i] = r
+    out = []
+    done: set[str] = set()
+    for did, ids in ids_by_delivery.items():
+        for i in ids:
+            r = at.get(i)
+            if r is not None and r["id"] not in done:
+                done.add(r["id"])
+                out.append(event("close", r["id"], now_ms, why=why, by=did))
+    return append(root, out, zone) if out else 0
+
+
+def close_for_delivery(root: Path, delivery_id: str, why: str, now_ms: int, zone=None) -> int:
+    """Close the open rows the record delivery `delivery_id` answers (`windows`). 0 when there is no open row, the record has no such delivery, or it went to a peer."""
+    if not open_rows(root, now_ms, zone):
+        return 0
+    got = windows(_record(root, now_ms, zone)).get(delivery_id)
+    return _close(root, {delivery_id: got}, why, now_ms, zone) if got else 0
+
+
+def on_rendered(root: Path, uuids: list[str], now_ms: int, zone=None) -> int:
+    """The page drew the assistant lines `uuids`: close what each one's delivery answers (why rendered). A line that is no delivery in the record (yet) closes
+    nothing; `settle` meets it once capture has written it."""
+    if not uuids or not open_rows(root, now_ms, zone):
+        return 0
+    w = windows(_record(root, now_ms, zone))
+    return _close(root, {d: w[d] for d in ("d:" + u for u in uuids) if w.get(d)}, "rendered", now_ms, zone)
+
+
+def settle(root: Path, now_ms: int, zone=None) -> int:
+    """Close what the delivered log says was drawn: every record delivery of the last days whose uuid the log holds (capture calls this after it wrote
+    deliveries, so a reply drawn before capture met it still closes its rows)."""
+    if not open_rows(root, now_ms, zone):
+        return 0
+    drawn = {d["uuid"] for d in CR.drawn_lines([root / (CR.LOG_NAME + ".1"), root / CR.LOG_NAME])}
+    w = windows(_record(root, now_ms, zone))
+    return _close(root, {d: ids for d, ids in w.items() if ids and RC.uuid_of(d) in drawn}, "rendered", now_ms, zone)
+
+
+def sync_items(root: Path, lines: list[dict], links: list, requests: list[dict] | None, now_ms: int, zone=None) -> int:
+    """Called where the panel reads the board's items (chatpage.assemble). `lines` are the strip's shaped lines with `links` (each one's hand-off message ids) and
+    `requests` the board items (requestitems.parse). Sets `item` on the open row of a line whose message ids name an item (the row is the one whose prompt time
+    and text cut are the line's), then closes each open row whose item is done (why item_done). Returns how many events were written."""
+    if requests is None:
+        return 0
+    open_ = open_rows(root, now_ms, zone)
+    if not open_:
+        return 0
+    by_msg = {it["message_id"]: it for it in requests if it.get("message_id")}
+    done = {str(it["id"]).lower() for it in requests if it.get("state") == "done" and "#" in str(it.get("id"))}
+    evs: list[dict] = []
+    for i, line in enumerate(lines):
+        ids = links[i][0] if i < len(links) else ()
+        item = next((by_msg[k]["id"] if k in by_msg else k[len("create:"):] for k in ids if k in by_msg or k.startswith("create:")), "")
+        sent = line.get("sent")
+        if not item or not sent:
+            continue
+        hits = [r for r in open_ if not r["item"] and r["id"].startswith("p:") and abs(r["pts"] // 1000 - int(sent)) < 1
+                and r["c"] == cut_hash(line.get("text") or "")]
+        if len(hits) == 1:
+            evs.append(event("link", hits[0]["id"], now_ms, item=item))
+            hits[0]["item"] = item
+    for r in open_:
+        if r["item"] and r["item"].lower() in done:
+            evs.append(event("close", r["id"], now_ms, why="item_done"))
+    return append(root, evs, zone) if evs else 0

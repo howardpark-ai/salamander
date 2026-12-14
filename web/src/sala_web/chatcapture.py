@@ -32,6 +32,7 @@ from typing import Callable
 
 from starlette.concurrency import run_in_threadpool
 
+from . import chatledger as LG
 from . import chatrecord as RC
 from . import chatturns as CT
 from . import sessions as S
@@ -130,6 +131,7 @@ class Watcher:
                     self._reset()       # the turn state has taken lines that were not written: start again with a catch-up
                     raise
                 self.end, self.sig, self.stamp = got[1], got[2], stamp
+                self._ledger(evs, zone)
                 return n
         return self._catch_up(path, stamp, zone)
 
@@ -192,7 +194,20 @@ class Watcher:
         got = self._resolve(got)
         n = RC.append(self.root, got, zone) if got else 0
         self.path, self.stamp, self.end, self.sig = path, stamp, end, sig
+        self._ledger(got, zone)
         return n
+
+    def _ledger(self, evs: list[dict], zone) -> None:
+        """The request ledger (chatledger.py): a row for each prompt among `evs` (one that has a row writes nothing, so a catch-up that meets lines again is safe), then
+        the rows a reply drawn before capture met it closes. One small append at most; a failure is logged and never stops the tick."""
+        if not evs:
+            return
+        try:
+            LG.open_from_record(self.root, evs, chat_session() or "", zone, int(self.now() * 1000))
+            if any(e["kind"] == "delivery" for e in evs):
+                LG.settle(self.root, int(self.now() * 1000), zone)
+        except Exception as ex:
+            log.warning("chat capture: ledger failed: %s", type(ex).__name__)
 
 
 async def capture_loop(st, settings, resolve: Callable = chat_transcript, tick_s: float = TICK_S) -> None:

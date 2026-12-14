@@ -16,6 +16,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import chatcausal as CC
+from . import chatledger as LG
 from . import chatopen as CO
 from . import chatrecord as CREC
 from . import chatsuperseded as CS
@@ -28,6 +29,7 @@ from . import tmuxio as T
 from . import tz as TZ
 from .appconst import TAIL_N
 from .apphelpers import _cross_origin, _err
+from .apphelpers import log
 from .config import chat_session, owner_name
 
 
@@ -71,7 +73,20 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
             n = await run_in_threadpool(lambda: RN.record(settings.sala_state_dir, name, items, TZ.zone()))
         except OSError:
             return _err(500, "the log could not be written")
+        drawn = [i["id"] for i in items if i["kind"] == "assistant"]
+        if drawn:
+            try:     # the request ledger: a reply drawn in the chat closes the requests it answered (chatledger.on_rendered)
+                await run_in_threadpool(lambda: LG.on_rendered(settings.sala_state_dir, drawn, int(time.time() * 1000), TZ.zone()))
+            except Exception as ex:
+                log.warning("chat ledger: close failed: %s", type(ex).__name__)
         return JSONResponse({"ok": True, "written": n})
+
+    async def _ledger_click(uuid: str) -> None:
+        # the request ledger: a click on a row closes the requests the clicked reply answered (chatledger.close_for_delivery); it never fails the click
+        try:
+            await run_in_threadpool(lambda: LG.close_for_delivery(settings.sala_state_dir, "d:" + uuid, "click", int(time.time() * 1000), TZ.zone()))
+        except Exception as ex:
+            log.warning("chat ledger: close failed: %s", type(ex).__name__)
 
     async def api_chat_open(request: Request) -> Response:
         # a click on the head "Reply ready" row (chatopen.py): the chat session is asked to write the answer fresh from the chat record. With a live session one prompt is
@@ -128,6 +143,8 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
         except OSError:
             return _err(500, "the chat record could not be read")
         if isinstance(got, tuple):
+            if got[0] == 200:
+                await _ledger_click(uuid)
             return JSONResponse(got[1], status_code=got[0], headers={"Cache-Control": "no-store"})
         try:
             text = CO.build(uuid, got["items"], int(time.time() * 1000), TZ.zone())
@@ -138,6 +155,7 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
             await run_in_threadpool(lambda: CS.add(state_dir, got["first"]))
         except OSError:
             return _err(500, "the click could not be written")
+        await _ledger_click(uuid)
         message = {"state": view.get("state"), "id": view.get("id")} if isinstance(view, dict) else None
         return JSONResponse({"ok": True, "again": False, "opened": uuid, "message": message}, headers={"Cache-Control": "no-store"})
 

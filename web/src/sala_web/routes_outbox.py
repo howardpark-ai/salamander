@@ -25,12 +25,15 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from . import chatledger as LG
 from . import outbox as OB
 from . import sessions as S
 from . import tmuxio as T
 from . import transcript as TR
+from . import tz as TZ
 from .appconst import TAKE_BACK_STILL_THERE, TAKE_BACK_STRAY, TAKE_BACK_UNCONFIRMED, TAKE_BACK_UNREAD
 from .apphelpers import _cross_origin, _err, log, logged
+from .config import chat_session
 
 
 def routes(st, settings, upload_path, session_named, message_view, enqueue, readiness, release, track, box_kept, box_emptied, own_pane,
@@ -113,6 +116,11 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             view = await enqueue(name, s, text, names, cid)
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}")
+        if name == chat_session() and isinstance(view, dict) and view.get("id"):
+            try:     # the request ledger: a message typed in the chat is a request the moment sala holds it (chatledger.py), one small append
+                await run_in_threadpool(LG.open_web, settings.sala_state_dir, view["id"], text, int(time.time() * 1000), name, TZ.zone())
+            except Exception as ex:
+                log.warning("chat ledger: open failed: %s", type(ex).__name__)
         return JSONResponse({"ok": True, "message": view, "messages": OB.public(st.outbox.entries(name))}, headers={"Cache-Control": "no-store"})
 
     def _forget_sent(pane: str | None, sig: tuple) -> None:
