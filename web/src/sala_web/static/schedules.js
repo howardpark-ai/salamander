@@ -8,8 +8,8 @@
    next run) comes last in both directions. The Category is the job's own project, the `project` the API reads from its unit file
    (X-Project=, set by `sala job add --project`): this file holds no table that places a job, and a job with no project shows "—" and
    is flagged "no project". When the API names groups (`groups`, from the machine's own job-groups.tsv) the jobs are listed under a
-   heading per group that folds, in the file's order, the unmatched ones under "Other" at the end: a group with a failed job starts
-   open and the others closed, and with no sort picked the failed jobs lead their group, then Job A-Z. There is no standing timer: the tab asks when it opens (app.js calls schedules.start()) and when Reload is
+   heading per group that folds, in the file's order, the unmatched ones under "Other" at the end: every group starts open (a click on a heading folds it), a group with a failed
+   job shows a "failed" mark on its heading, and with no sort picked the failed jobs lead their group, then Job A-Z. There is no standing timer: the tab asks when it opens (app.js calls schedules.start()) and when Reload is
    pressed; the server answers with its last reading at once and reads again behind it, so the page asks again a few times while the
    answer says `refreshing` (load, below) and draws the new reading when it lands. On a phone the rows are cards (schedules.css) and a sort menu above them does the heading's work.
    `el`, `apiFetch` and `laneLabel` come from app.js and shared.js (used at call time). Everything else stays in this closure. */
@@ -136,8 +136,8 @@ function inGroups(list) {
     return { id: g.title, name, jobs, failed: jobs.filter(failed).length };
   }).filter((g) => g.jobs.length);
 }
-/* open or not: the reader's last click, else open when a job in it failed (or the box asks for the flagged jobs) */
-const isOpen = (g) => (sc.open.has(g.id) ? sc.open.get(g.id) : g.failed > 0 || sc.flaggedOnly);
+/* open or not: the reader's last click, else open (every group starts open so the list is never hidden) */
+const isOpen = (g) => (sc.open.has(g.id) ? sc.open.get(g.id) : true);
 function groupRow(g) {
   const open = isOpen(g);
   const button = el("button", { type: "button", "aria-expanded": String(open) },

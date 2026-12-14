@@ -49,9 +49,8 @@ site-*<TAB>Website
 
 With the file, the table lists the jobs under a heading per group, in the `@group` lines' order (a group only a pattern names comes
 after them), and a job no pattern matches is under **Other**, last. A group with no job is not shown. A heading shows how many jobs
-the group holds and, when any of them failed, *N failed*; clicking it opens or closes the group. A group with a failed job starts
-open and the others closed; with **Flagged only** on, every group that has a flagged job starts open. **Expand all** opens every
-group (**Collapse all** once they are). What you opened or closed stays through a refresh until the page is reloaded. Inside a
+the group holds and, when any of them failed, *N failed*; clicking it opens or closes the group. Every group starts open. **Collapse all**
+closes every group (**Expand all** once any is closed). What you opened or closed stays through a refresh until the page is reloaded. Inside a
 group, failed jobs come first and then Job A-Z; a click on a column heading sorts inside each group by that column instead. The
 file is read with each reading of the timers, so an edit shows on the next Reload (API: `groups`, and `group` on each timer).
 
