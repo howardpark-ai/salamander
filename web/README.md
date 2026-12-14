@@ -1028,6 +1028,18 @@ Inside the sala Android app the foot adds one row under the version line, `app 0
 ` salaapp/<versionName>`, and `v3.js` reads that token (digits, letters and `. - +` only) and draws it as text. In an ordinary browser there is no token and
 no row.
 
+**The app's update row** (`#v3-app-update`, under the app version row). An app that has an update flow gives the page `window.SalaAppBridge` with three
+synchronous methods that return strings: `state()` (JSON: `version`, `code`, `update` one of `none`, `checking`, `available`, `downloading`, `verifying`,
+`permission`, `installing`, `failed`; `latest`; `percent` 0 to 100 or -1; `text`, the app's own Korean status line; `action`, the Korean label of the one button
+that makes sense now, empty when there is none), `check()` (starts an update check) and `install()` (the primary action of the state: start the download or
+install, ask for the install permission, retry). The row is drawn only when the bridge exists and `update` is not `none`: with no bridge (a browser, or an
+app that sends the `salaapp/` token but has no bridge) nothing is drawn and nothing is read. It shows `text` (a Korean default per state when the app sent none; "new version
+0.5.4 is available" for `available`) and, when `action` is not empty, a button with that label; the button calls `install()` and reads `state()` again. When the
+sidebar opens (a phone's drawer, or the wide sidebar unfolded) the page calls `check()` once and reads `state()`; while `update` is `checking`,
+`downloading`, `verifying`, `permission` or `installing` it reads `state()` about every second, and it stops when the update settles or the sidebar closes.
+An answer that is not JSON, or names an unknown state, draws no row. The row and its button are 44 px high, and the orange accent (`--accent`, 4.5:1 or better
+in both themes) shows while an update is available. The row carries no explanation: the app's text is the whole message.
+
 The sidebar lists no session: the list of them is the Overview's Agents tab (Advanced). With Advanced on, the Chat entry carries the number of the chat
 session's replies not yet read ("9+" above nine) while another view is open.
 
@@ -2380,6 +2392,14 @@ The pairing is the one the "in progress" strip makes (`stripfacts.py` walks the 
 | `drawn` | that reply is in the delivered log: `reply` is its uuid and `drawn_at` the log's time |
 
 With `--json` the output is one object keyed by id, each value `{"state", "reply", "drawn_at"}`; `reply` is the digesting reply's uuid once it is written (null before), `drawn_at` is ISO 8601 in the owner's zone (`SALA_TZ`, else the machine's own) and null unless `drawn`. Without it, one line each: `m-1a2b3c4d drawn 2026-12-09T21:50:03+09:00`. Exit 0 whenever the call worked, 2 for a wrong call, including a session the registry does not know. A reply drawn before the log began, or older than its rotated copy, reads as `answered`: an absence in the log is never proof of "not drawn". Only the session's current conversation is read. `web/tests/test_chat_delivered.py` holds it.
+## Where a message was sent from
+
+For each message the owner sends from a page (`POST /api/outbox/<name>`, and an edit of one), the server reads the request's `User-Agent` (and the `X-Sala-Build` header `waiting.js` sends: the `sala-web-version` the page was loaded with) and names the client (`clientkind.py`, `client_from_user_agent`): `android-app` (the app's WebView agent ends in ` salaapp/<version>`), `mobile-web` (an Android, iPhone or iPad browser), `pc-web` (any other browser) or `unknown` (no agent, or a script). Two things follow.
+
+- The session is told. A known client's message is typed with one line after it, `<system-reminder>sent from: Android app 0.5.2</system-reminder>` (labels: `Android app <version>`, `mobile web (Chrome, Android)`, `PC web (Chrome, Windows)`, each with `, web build <id>` when the page sent one). The page, the chat record and search cut a system-reminder from the text, so he never sees the line, and the outbox list the page reads has the text without it. An `unknown` client, a slash command and a `!` command are typed as they were: the session is never told a guess.
+- The request ledger keeps it. The `open` row of a message sent to the chat session has a `client` field: `{kind, app_version, label, ua[, web_build]}`, `ua` cut to 200 characters. No address, cookie or token is read. A row written before this (no `client`) reads as before, and `tools/ledger_replay.py` ignores the field.
+
+A browser that is the app's WebView of a version older than 0.5.2 sends no token and reads as mobile web. `tests/test_client_record.py` holds it, with real User-Agent strings.
 ## A waiting question
 
 A session that waits for an answer (its status is `waiting`: a question with choices, or a permission dialog) shows the question as a **card** at the end of its conversation, in sala's own view of every session and in the chat session's view alike (`static/dialogcard.js`, `static/dialogcard.css`). The page asks `GET /api/s/<pid>/dialog` every 2 s while the selected session waits (not while the tab is hidden), and the card is gone as soon as the pane shows no question. A card is drawn for a waiting session, and also for an `idle` session or one with no known status when its pane shows a choice window; such a session is asked too, every 5 s, because a numbered choice window (the `/model` picker, a trust or login window) can be open without the status saying `waiting`, and an empty answer says nothing to the thread. A `busy` session is asked too, every 5 s: a permission dialog of a subagent, or a hard-coded check such as "This shell -c script runs rm and could not be checked", can open while the registry still says `busy`; its card shows in the normal chat view, and a busy session whose pane shows no dialog gets none. The route also takes `?name=<tmux session name>`: with no registry row for the pid (a window shown before the CLI wrote its row) the pane is found by that name (letters, digits, `.`, `_`, `-` only, and the session tmux answers with must be that name exactly, so a prefix, a wildcard or `name:window` finds nothing; the shell drawer's session never), and the page asks again with the name after a 404. A numberless picker (`/theme`) is no card; the stuck-question watch alerts for it (`docs/stuck-question-recovery.md`).
