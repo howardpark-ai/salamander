@@ -276,6 +276,12 @@ none itself):
                                   500 MB at most) -> stored 0600 under <sala's state dir>/call-records/ as
                                   call-<time received, UTC>-<digest of its contents>.zip -> {"ok", "name"}; the same record
                                   sent again answers with the name it already has
+  GET  /app-update/latest         the owner's only, as the app's other calls. The Android app's update check -> {"versionCode",
+                                  "versionName", "size", "sha256"} from <sala's state dir>/app-update/latest.json (read on every
+                                  request); 404 {"error": "none published"} with no file, 503 for a file that is no publication
+  GET  /app-update/apk            the package, <sala's state dir>/app-update/app.apk, as application/vnd.android.package-archive
+                                  with its Content-Length, streamed; 503 (no bytes) when its size or SHA-256 is not the one
+                                  latest.json names or it is missing
   POST /api/s/<pid>/send          {"text", "uploads": [names, as /api/upload returned them]} -> paste the stored paths and
                                   the text into the pane, then Enter (with a dialog
                                   open: an option number or "esc" is sent as that one key)

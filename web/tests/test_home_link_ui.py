@@ -56,7 +56,7 @@ NOT_PAGES = {
     "/v3": "a redirect to /", "/v3/{rest:path}": "a redirect to /", "/old": "a redirect to /", "/old/{rest:path}": "a redirect to /",
 }
 # whole families that are not pages: the app's data (/api/...), its files (/static), the apps' sign-in doors
-NOT_PAGE_PREFIXES = {"/api/": "data", "/static": "files", "/app-signin": "the Android app's sign-in doors", "/app-google": "the native Google sign-in doors"}
+NOT_PAGE_PREFIXES = {"/api/": "data", "/static": "files", "/app-signin": "the Android app's sign-in doors", "/app-google": "the native Google sign-in doors", "/app-update": "the Android app's version note and update file"}
 
 SIZES = [pytest.param(PHONE, id="phone"), pytest.param(DESKTOP, id="desktop")]
 ROW = [pytest.param(name, id=name) for name in PAGES]
