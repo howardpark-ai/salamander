@@ -2545,8 +2545,9 @@ What is sent:
   too), the progress lines written before tool calls, question cards (the notification shows the question's first line)
   and sent files. The owner's own messages and what the chat view keeps back are never sent. In any other session, only
   the **final answer** to a turn the owner typed, never a pre-answer or a progress line. One notification a conversation,
-  a newer message replacing the older. A reply of a turn the owner did not start (a peer's message, a notice) that opens by saying there is nothing to tell him
-  sends nothing, whatever follows, unless it is urgent;
+  a newer message replacing the older. Who started the turn decides, never the words of the reply: a reply of a turn the owner did not start (a peer's
+  message, a notice, a background task's result) sends nothing unless it opens with the urgent mark `[for <owner>] urgent: <reason>`; it stays in the chat as a
+  waiting row. A reply of a turn the owner typed, and of a scheduled turn, sends as before;
 - the reply to a **scheduled turn** (`[scheduled-turn]`).
 
 A tap opens the item or the conversation. Nothing is sent while a sala page, the full-size terminal included, is visible
