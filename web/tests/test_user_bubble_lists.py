@@ -91,6 +91,19 @@ def test_a_typed_list_is_a_list_in_the_bubble(served, browser, monkeypatch, text
     assert reloaded(browser, served, monkeypatch, text) == want
 
 
+# a sub-item typed with two spaces under "1. " is nested, in the transcript's bubble and in the pending one (userlists.js nestShifts)
+TWO_SPACE = "1. alpha\n  1. one\n  2. two\n2. beta\n  1. three\n\nafter the list"
+NESTED_SHAPE = """(() => [...%s.querySelectorAll(':scope > ol > li')].map((li) => [...li.querySelectorAll(':scope > ol > li')].length))()""" % BUBBLE
+
+
+def test_a_two_space_sub_item_is_nested_in_the_transcript_bubble_and_the_pending_one(served, browser, monkeypatch):
+    reloaded(browser, served, monkeypatch, TWO_SPACE)
+    assert browser.evaluate(NESTED_SHAPE) == [2, 1]
+    assert browser.evaluate("%s.querySelectorAll('ol ol').length" % BUBBLE) == 2
+    sent(browser, served, monkeypatch, TWO_SPACE)
+    assert browser.evaluate(NESTED_SHAPE) == [2, 1]
+
+
 # ── nothing else changes ─────────────────────────────────────────────────────
 @pytest.mark.parametrize("text", [PLAIN, LOOKS, HTML_PLAIN], ids=["plain", "markup-looking", "html"])
 def test_what_is_not_a_list_stays_as_typed(served, browser, monkeypatch, text):

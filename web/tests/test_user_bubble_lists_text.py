@@ -92,6 +92,9 @@ CASES = {
 COPIED = {id_: CASES[id_][0] for id_ in CASES if id_.startswith("indent-")}
 COPIED["indent-tab-nested-dash"] = "- a\n    - b"
 COPIED["indent-tab-nested-numbered"] = "1. a\n    1. b"
+# a bullet typed two columns under a numbered item is that item's child now (userlists.js nestShifts), so a copy puts it under the item's content
+COPIED["indent-under-the-content-indent-nested"] = "1. one\n   - b"
+COPIED["indent-under-the-content-indent-wide-number"] = "10. a\n    - b\n    - c"
 
 HARNESS = r"""
 const MARKED = %(marked)s, MDPREP = %(mdprep)s, USERLISTS = %(userlists)s, CASES = %(cases)s, MODE = %(mode)s;

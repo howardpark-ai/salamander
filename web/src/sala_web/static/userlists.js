@@ -12,7 +12,8 @@
    item of a list is taken into it too: a block's last line break shows as nothing, so the lines around a list sit as they do
    around plain text, and a blank line typed there is a blank line shown. A "\r\n" is one line break ("\n").
    Whatever does not fit these positions (a boundary inside a line) shows the whole message as plain text, as before.
-   The nodes are built here, never from HTML.
+   One deviation from CommonMark, for what the owner types: a list item line indented two or more columns deeper than its parent item's
+   marker is that item's child (nestShifts below). The nodes are built here, never from HTML.
    A list's items carry data-mark (the marker as typed: "-", "*", "3.") so that a selection copied from the bubble gets its "- " and
    "1. " back (the copy event below); the copy button of a message copies the raw text and needs none of this. */
 window.SalaUserLists = (() => {
@@ -30,6 +31,44 @@ window.SalaUserLists = (() => {
     return added;
   }
 
+  /* The one place the owner's typing is read differently from CommonMark. CommonMark nests a list item only from its parent's content
+     column ("1. " has it at 3), so "1. a\n  1. b", typed with two spaces as GitHub, Slack and Claude's own screen read it, comes out as
+     two siblings and the sub-list shows flat. A list item line typed at least two columns deeper than its parent item's marker, and
+     still short of the parent's content column, is moved to that column in the text marked lexes (the source shown is untouched). One
+     column deeper stays a sibling, as before. Lines inside a code fence, and every other line, are left as they are; a child of a moved
+     item moves with it (the content column it is measured from is the moved one). */
+  const ITEM = /^( *)([-*+]|\d{1,9}[.)])( +)(?=\S)/;
+  const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+  const columns = (l) => { let c = 0; for (const ch of l) { if (ch === " ") c++; else if (ch === "\t") c += 4 - (c % 4); else break; } return c; };
+  /* per line, the columns to put in front of it (0 for nearly every line); a leading tab counts to the next multiple of four */
+  function nestShifts(lines) {
+    const shifts = [], stack = [];   // stack: the open items, { p: marker column as typed, c: content column as drawn }
+    let open = null, blank = true;
+    for (const l of lines) {
+      shifts.push(0);
+      const f = FENCE.exec(l);
+      if (open) {
+        if (f && f[1][0] === open[0] && f[1].length >= open.length && !l.slice(f[0].length).trim()) open = null;
+        continue;
+      }
+      if (f) { open = f[1]; blank = false; continue; }
+      if (!l.trim()) { blank = true; continue; }
+      const m = ITEM.exec(l.replace(/^[ \t]+/, (w) => " ".repeat(columns(w)))), ind = columns(l), after = blank;
+      blank = false;
+      if (!m) {   // a line after a blank that is outside the open items closes them
+        if (after) while (stack.length && stack[stack.length - 1].c > ind) stack.pop();
+        continue;
+      }
+      while (stack.length && stack[stack.length - 1].p >= ind) stack.pop();
+      const top = stack[stack.length - 1];
+      let shift = 0;
+      if (top && ind - top.p >= 2 && ind < top.c) shift = top.c - ind;
+      shifts[shifts.length - 1] = shift;
+      stack.push({ p: ind, c: ind + shift + m[2].length + (m[3].length <= 4 ? m[3].length : 1) });
+    }
+    return shifts;
+  }
+
   /* what marked lexes (the prepped text, each line's leading tabs turned to four spaces each) and how to get from a position in it
      back to the typed source: only a line's start and a line's end are positions that map */
   function locate(src, prepped) {
@@ -37,11 +76,12 @@ window.SalaUserLists = (() => {
     const added = prepped === src ? new Set() : addedLines(src, prepped);
     const sStart = [];
     for (let i = 0, o = 0; i < sl.length; i++) { sStart.push(o); o += sl[i].length + 1; }
-    const pStart = [], lines = [], srcOf = [];
+    const pStart = [], srcOf = [];
+    const tabbed = pl.map((l) => l.replace(/^( *)(\t+)/, (_, sp, t) => sp + "    ".repeat(t.length)));   // marked's own tab rule
+    const shifts = nestShifts(tabbed), lines = tabbed.map((l, i) => " ".repeat(shifts[i]) + l);
     let o = 0, k = 0;
-    pl.forEach((l, i) => {
-      const e = l.replace(/^( *)(\t+)/, (_, sp, t) => sp + "    ".repeat(t.length));   // marked's own tab rule
-      pStart.push(o); lines.push(e); srcOf.push(added.has(i) ? -1 : k++);
+    lines.forEach((e, i) => {
+      pStart.push(o); srcOf.push(added.has(i) ? -1 : k++);
       o += e.length + 1;
     });
     if (k !== sl.length) bad("lines");
@@ -52,6 +92,7 @@ window.SalaUserLists = (() => {
       if (j < 0) { const n = srcOf.slice(0, lo).filter((x) => x >= 0).length; return n < sl.length ? sStart[n] : src.length; }
       if (p === pStart[lo]) return sStart[j];
       if (p === pStart[lo] + lines[lo].length) return sStart[j] + sl[j].length;
+      if (!lines[lo].slice(p - pStart[lo]).trim()) return sStart[j] + sl[j].length;   // marked cuts a list's last line short of its trailing spaces
       return bad("position");
     };
     return { text: lines.join("\n"), toSrc };
@@ -84,7 +125,10 @@ window.SalaUserLists = (() => {
     const after = first.slice(m[1].length + m[2].length), gap = / */.exec(after)[0].length;
     const w = m[1].replace(/\t/g, "    ").length + m[2].length + (gap >= 1 && gap <= 4 && after.trim() ? gap : 1);
     const lines = [first.slice(m[0].length)];
-    if (nl >= 0) lines.push(...text.slice(nl + 1).split("\n").map((l) => dedent(l, w)));
+    if (nl >= 0) {   // a nested item typed short of this item's content column was moved to it for marked (nestShifts): the same here
+      const rest = text.slice(nl + 1).split("\n"), shifts = nestShifts([first, ...rest]).slice(1);
+      lines.push(...rest.map((l, i) => dedent(l, Math.max(0, w - shifts[i]))));
+    }
     const content = lines.join("\n");
     li.append(...(build(content, linkNodes) || (content ? linkNodes(content) : [])));
     return li;
@@ -110,9 +154,8 @@ window.SalaUserLists = (() => {
   /* text -> nodes with its lists as lists, or null when it holds none */
   function build(src, linkNodes) {
     const prepped = typeof mdPrep === "function" ? mdPrep(src) : src;
-    const tokens = window.marked ? marked.lexer(prepped, OPTS) : [];
-    if (!tokens.some((t) => t.type === "list")) return null;
-    const loc = locate(src, prepped);
+    if (!window.marked || !marked.lexer(prepped, OPTS).some((t) => t.type === "list")) return null;
+    const loc = locate(src, prepped), tokens = marked.lexer(loc.text, OPTS);   // the text with its nested items moved (nestShifts)
     if (tokens.map((t) => t.raw).join("") !== loc.text) bad("tokens");
     const out = [];
     let at = 0, from = 0;   // at: where the next token starts in the lexed text; from: where the text not yet shown starts in the source

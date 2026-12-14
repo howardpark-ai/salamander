@@ -442,7 +442,8 @@ def test_touch_mode_enter_continues_a_list_and_the_button_sends_the_text(served,
     tap_send(browser)
     s = sel(browser)
     assert s["sent"] == [{"text": "- a\n- b\nplain\n1. x\n2. y\n  1. z", "uploads": []}] and s["text"] == "" and s["empty"], s
-    assert browser.evaluate(BUBBLE_COPY) == "- a\n- b\nplain\n1. x\n2. y\n  1. z"
+    # the sub-item typed with two spaces is nested in the bubble now (userlists.js nestShifts), so a copy puts it under its item's content column
+    assert browser.evaluate(BUBBLE_COPY) == "- a\n- b\nplain\n1. x\n2. y\n   1. z"
     # Ctrl+Enter sends the text as it stands, a trailing marker included. The tap on Send took the focus off the composer, as on a
     # phone, where the next thing is a tap on the composer: it is focused here (the placeholder is no longer in the
     # empty line, so the browser's selection after the reset is not left where this typing used to happen to land)
