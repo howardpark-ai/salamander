@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import re
 import time
 import urllib.error
 import urllib.request
@@ -40,6 +41,11 @@ DONE_HOURS = 24            # an item done within this many hours is still read (
 TEXT_MAX = 300
 MOVER_MAX = 80
 ITEMS_MAX = 200            # no more items than this from one board
+READS_MAX = 24             # items one refresh reads one by one (their state), over every board
+WATCH_KEEP = 600.0         # a followed item is read until this long after the page last asked for it (seconds)
+WATCH_MAX = 40
+_REF = re.compile(r"[a-z][\w-]*#\d+")
+CREATE_KEY = "create:"      # the `message_id` of an item the session made itself: `create:board#N` (the key stripfacts gives the line of that create)
 
 
 def fetch_requests(url: str, token: str, hours: int = DONE_HOURS) -> object:
@@ -61,6 +67,26 @@ def fetch_requests(url: str, token: str, hours: int = DONE_HOURS) -> object:
         raise RuntimeError(f"stackshot unreachable ({type(e).__name__})") from None
     except ValueError:
         raise RuntimeError("stackshot sent an unreadable answer") from None
+
+
+def fetch_item(url: str, token: str, number: int) -> dict:
+    """GET /client/items/<number>: {state, title, mover, updated, ...} of one item (blocking). `state` is "closed" for a finished item, else the list the item is in:
+    "agents" (worked), "waiting" (parked on news or a date) or "your-move" (the owner's). Errors as `fetch_requests`; a 404 is RuntimeError too (no such item)."""
+    req = urllib.request.Request(f"{url}/client/items/{int(number)}", headers={"Authorization": f"Bearer {token}", "User-Agent": "sala-web"})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            body = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise B.Unauthorized() from None
+        raise RuntimeError(f"stackshot answered HTTP {e.code}") from None
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise RuntimeError("stackshot unreachable") from None
+    except ValueError:
+        raise RuntimeError("stackshot sent an unreadable answer") from None
+    if not isinstance(body, dict):
+        raise RuntimeError("stackshot sent an unexpected answer")
+    return body
 
 
 def _text(v: object, n: int) -> str:
@@ -104,10 +130,13 @@ def parse(body: object, board: str = "", multi: bool = False) -> list[dict]:
 class RequestItemsCache:
     """The items of every board, served at once from the last good answer and refreshed in the background once it is TTL old."""
 
-    def __init__(self, token_path: Path, url_path: Path, state_path: Path | None = None, fetch=fetch_requests, boards=None, home_name: str = ""):
+    def __init__(self, token_path: Path, url_path: Path, state_path: Path | None = None, fetch=fetch_requests, boards=None, home_name: str = "", read_item="auto"):
         self.token_path = token_path
         self.url_path = url_path
         self.fetch = fetch
+        # `read_item(url, token, number)`: one item's state (`fetch_item`). "auto" reads items with the real call when `fetch` is the real one; None reads none (then no item is parked and no create is followed)
+        self.read_item = (fetch_item if fetch is fetch_requests else None) if read_item == "auto" else read_item
+        self._watch: dict[str, float] = {}      # item `board#N` (lowercased) -> when the page last asked for it (monotonic)
         self.home_name = home_name
         self.boards = boards or IR.other_boards
         self._swr = SWR.Revalidating(state_path, TTL, ERROR_RETRY, {"parts": {}}, valid=lambda d: isinstance(d.get("parts"), dict))
@@ -140,6 +169,61 @@ class RequestItemsCache:
                     out.append(it)
         return out if live else None
 
+    def watch(self, refs) -> None:
+        """Say which board items the page needs read next to the filed ones: `create:board#N` for an item the session made (it is an item row, its key the `message_id`),
+        `board#N` for one a message names (read only to learn that it is done, never a row). Any case. Never waits and reads nothing: the next refresh reads them, and each
+        is read until WATCH_KEEP after the last ask."""
+        now = time.monotonic()
+        for r in refs:
+            r = str(r).strip().lower()
+            if _REF.fullmatch(r.removeprefix(CREATE_KEY)):
+                self._watch.pop(r, None)
+                self._watch[r] = now
+        for r in [r for r, t in self._watch.items() if now - t > WATCH_KEEP]:
+            del self._watch[r]
+        while len(self._watch) > WATCH_MAX:
+            del self._watch[next(iter(self._watch))]
+
+    async def _states(self, src: B.Source, token: str, url: str, items: list[dict], multi: bool) -> list[dict]:
+        """`items` with the state of each open one read from the board (`phase`: "agents", "waiting", "your-move"), and an item for each followed ref of this board that is not in
+        them (`message_id` `create:board#N`; done when the board says closed). A read that fails leaves its item as it was (no phase: worked) or out (a followed one)."""
+        if self.read_item is None:
+            return items
+        read = self.read_item
+        name = src.name.lower()
+        have = {it["id"].lower() for it in items}
+        todo: list[tuple[dict | None, str, int]] = []      # (the filed item, or None for a followed ref; the id or the watch key; the number)
+        for it in items:
+            n = it["id"].rpartition("#")[2]
+            if it["state"] == "open" and n.isdigit():
+                todo.append((it, it["id"], int(n)))
+        made = {r.removeprefix(CREATE_KEY) for r in self._watch if r.startswith(CREATE_KEY)}
+        for ref in list(self._watch):
+            bare = ref.removeprefix(CREATE_KEY)
+            b, _, n = bare.partition("#")
+            if b == name and bare not in have and (ref.startswith(CREATE_KEY) or bare not in made):
+                todo.append((None, ref, int(n)))
+        got = await asyncio.gather(*(asyncio.to_thread(read, url, token, n) for _, _, n in todo[:READS_MAX]), return_exceptions=True)
+        out = list(items)
+        for (it, ident, n), body in zip(todo, got):
+            quiet = it is None and not ident.startswith(CREATE_KEY)
+            ident = f"{src.name}#{n}" if it is None else ident
+            if isinstance(body, BaseException) or not isinstance(body, dict):
+                continue
+            phase = _text(body.get("state"), 40)
+            if it is not None:
+                it["phase"] = phase
+                continue
+            title = _text(body.get("title"), TEXT_MAX)
+            if not title:
+                continue
+            closed = phase == "closed"
+            at = _time(body.get("updated"))
+            out.append({"id": ident, "board": name, "url": "", "title": title, "mover": _text(body.get("mover"), MOVER_MAX), "state": "done" if closed else "open",
+                        "asked_at": None, "done_at": at if closed else None, "outcome": "", "progress": "", "progress_at": None,
+                        "message_id": "" if quiet else f"{CREATE_KEY}{ident.lower()}", "phase": phase, **({"quiet": True} if quiet else {})})
+        return out
+
     def statuses(self) -> list[dict]:
         """The per-board statuses of the answer `items()` serves ([] with one board, or no answer)."""
         doc = self._current()
@@ -163,7 +247,8 @@ class RequestItemsCache:
             try:
                 token, url = src.target()
                 body = await asyncio.to_thread(self.fetch, url, token)
-                return src.name, {"at": int(time.time() * 1000), "items": parse(body, src.name, multi)}, B.board_status(src.name, None)
+                items = await self._states(src, token, url, parse(body, src.name, multi), multi)
+                return src.name, {"at": int(time.time() * 1000), "items": items}, B.board_status(src.name, None)
             except Exception as e:   # never the error's text: only its class is kept
                 old = before.get(src.name)
                 ok = isinstance(old, dict) and isinstance(old.get("at"), int) and isinstance(old.get("items"), list) and time.time() - old["at"] / 1000 <= STALE_MAX

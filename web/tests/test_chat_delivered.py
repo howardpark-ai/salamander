@@ -142,6 +142,21 @@ def test_drawn_says_the_reply_and_when_in_the_owners_zone(box):
     assert box.states(A) == {A: {"state": "drawn", "reply": "a3", "drawn_at": "2026-12-09T16:50:03+04:00"}}
 
 
+def native_answer(sec=5, who="p"):
+    return user("n", sec, f'<cross-session-message from-name="{who}">\nlooked, no re header\n</cross-session-message>', origin="peer", isMeta=True)
+
+
+def test_a_later_native_message_from_the_same_peer_answers_and_its_drawn_reply_is_drawn(box):
+    box.transcript(conversation(native_answer(), assistant("a3", 6, say("they looked"))))
+    box.drawn(("a3", STAMP))
+    assert box.states(A) == {A: {"state": "drawn", "reply": "a3", "drawn_at": "2026-12-09T16:50:03+04:00"}}
+
+
+def test_a_native_message_from_another_peer_leaves_it_waiting(box):
+    box.transcript(conversation(native_answer(who="q"), assistant("a3", 6, say("x"))))
+    assert box.states(A)[A]["state"] == "waiting"
+
+
 def test_the_rotated_copy_of_the_log_counts_and_the_first_draw_is_the_time(box):
     box.transcript(conversation(*answered()))
     box.drawn(("a3", "2026-12-09T20:00:00+09:00"), name="chat-rendered.log.1")
