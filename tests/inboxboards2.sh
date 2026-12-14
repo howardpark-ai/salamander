@@ -124,6 +124,23 @@ held_rename OLD NEW; rc=$?
 reset; export SALA_INBOX_BOARDS=none; held_rename OLD NEW; rc=$?; [ "$rc" = 0 ] && ok "one board, no folder: held_rename does nothing, as before" || bad "d10: rc=$rc"
 
 echo "== (e) retire_open_items asks every board"
+# the real client answers another board's items only under the checkout's environment: a stub uv runs `run --project D --extra server python ARGS` as python3 with the driver, and a plain python3 call gets the real refusal text
+mkdir -p "$T/bin"
+cat > "$T/bin/uv" <<'EOF'
+#!/bin/sh
+[ "$1" = run ] || exit 64
+shift; have_extra=0; have_project=0
+while [ $# -gt 0 ]; do case $1 in
+    --quiet|--frozen) shift ;;
+    --project) have_project=1; shift 2 ;;
+    --extra) [ "$2" = server ] && have_extra=1; shift 2 ;;
+    python) shift; break ;;
+    *) exit 64 ;;
+esac; done
+[ "$have_extra" = 1 ] && [ "$have_project" = 1 ] || exit 64
+FAKE_INBOX_DRIVER=1 exec python3 "$@"
+EOF
+chmod +x "$T/bin/uv"; export PATH="$T/bin:$PATH"
 export SALA_RETIRE_ITEMS_CMD=""   # the client's own call (SALA_STACKSHOT_CLIENT is the fake), the one that asks every board
 item() { printf '[{"shown": "%s", "roles": ["mover"], "held": false}]\n' "$2" > "$FAKE_INBOX_DIR/${1:+boards/$1/}items.json"; }   # <board|''> <shown>
 reset; retire_open_items "$NAME" "$U"; rc=$?
@@ -143,6 +160,8 @@ retire_open_items "$NAME"; rc=$?
 reset; export SALA_INBOX_BOARDS=none; item second "second#5"
 retire_open_items "$NAME"; rc=$?
 [ "$rc" = 0 ] && ! grep -q -- "--board" "$CALLS" && ok "one board: no --board anywhere, as before" || bad "e5: rc=$rc"
+reset; item '' "own#2"; item second "second#5"; SALA_STACKSHOT_UV=/nonexistent/uv retire_open_items "$NAME"; rc=$?
+[ "$rc" = 2 ] && grep -q "second" <<< "$RETIRE_ITEMS_WHY" && ok "no way to run the client with its driver: another board is cannot-tell (2), never read as none" || bad "e5b: rc=$rc why=$RETIRE_ITEMS_WHY"
 export SALA_RETIRE_ITEMS_CMD=""
 # a custom command (SALA_RETIRE_ITEMS_CMD) is asked once, as before: no board list, no --board; the stub takes no --board and the board list cannot be read
 cat > "$T/stub-items.sh" <<'EOF'

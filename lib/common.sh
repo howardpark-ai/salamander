@@ -1657,19 +1657,24 @@ retire_ask_first() {
 # the open items the asking session has a part in. Those whose `roles` hold "mover" and that are not held (a held item waits for a wake or for another item and is nobody's
 # move now) are the session's. The key is the tmux session's name, and the conversation id when the pane's claude is known (the server takes either, and a session answering to one of them
 # is the same session). The command is SALA_RETIRE_ITEMS_CMD (a string word-split as side.sh's knobs are, the key appended; the tests stub it), else
-# `python3 <stackshot_client> get items`. Result: 0 with RETIRE_ITEMS empty (none); 1 with RETIRE_ITEMS the ids, one line ("board#N, board#M"); 2 with RETIRE_ITEMS_WHY
+# `python3 <stackshot_client> get items`, and for another board `uv run --project <checkout> --extra server python <stackshot_client> get items` (another board's items are read from
+# the registry database, a driver only the checkout's own environment has; SALA_STACKSHOT_UV names the uv). Result: 0 with RETIRE_ITEMS empty (none); 1 with RETIRE_ITEMS the ids, one line ("board#N, board#M"); 2 with RETIRE_ITEMS_WHY
 # the reason stackshot could not be asked or its answer not read (no client.py, a failing client, a timeout, an answer that is not the items JSON): the retire is refused
 # on that too, since it cannot tell, and --leave-items overrides both.
 : "${SALA_RETIRE_ITEMS_CMD=}"
 : "${SALA_RETIRE_ITEMS_TIMEOUT:=30}"
 RETIRE_ITEMS="" RETIRE_ITEMS_WHY=""
 retire_open_items() {  # <session> [<conversation id>] → 0 none · 1 some (RETIRE_ITEMS) · 2 cannot tell (RETIRE_ITEMS_WHY)
-    local cmd="$SALA_RETIRE_ITEMS_CMD" c key out rc ids="" parsed bd own=0
+    local cmd="$SALA_RETIRE_ITEMS_CMD" ocmd="" run c key out rc ids="" parsed bd own=0
     RETIRE_ITEMS=""; RETIRE_ITEMS_WHY=""
     if [ -z "$cmd" ]; then
         own=1
         c=$(stackshot_client) || { RETIRE_ITEMS_WHY="no stackshot client.py on this box (SALA_STACKSHOT_CLIENT, SALA_STACKSHOT_DIR/stackshot/fleet/client.py), so sala cannot ask what '$1' moves"; return 2; }
         cmd="python3 $c get items"
+        # another board's items are read from its registry database, whose driver (psycopg) only the stackshot checkout's own environment holds: the client answers
+        # "registry database: not readable (the database driver is not installed …)" under the plain python3. That call goes the documented way instead (`uv run --project <checkout> --extra server python <client>`).
+        local pdir=${c%/stackshot/fleet/client.py}; [ "$pdir" != "$c" ] || pdir=$(dirname "$c")
+        ocmd="${SALA_STACKSHOT_UV:-uv} run --quiet --frozen --project $pdir --extra server python $c get items"
     fi
     # the own board, then every other board this machine keeps (`--board NAME` appended): an item on any of them is the session's. A board list that cannot be read is "cannot tell".
     # Only beside the client's own call, never beside a command SALA_RETIRE_ITEMS_CMD names (it is asked once, with no board list and no --board).
@@ -1683,7 +1688,8 @@ retire_open_items() {  # <session> [<conversation id>] → 0 none · 1 some (RET
     fi
     for key in "$1" ${2:+"$2"}; do
       for bd in "${bds[@]}"; do
-        out=$(timeout --kill-after=5 "$SALA_RETIRE_ITEMS_TIMEOUT" sh -c "$cmd \"\$@\"" retire-items "$key" ${bd:+--board "$bd"} </dev/null 2>&1); rc=$?
+        run=$cmd; [ -z "$bd" ] || run=${ocmd:-$cmd}
+        out=$(timeout --kill-after=5 "$SALA_RETIRE_ITEMS_TIMEOUT" sh -c "$run \"\$@\"" retire-items "$key" ${bd:+--board "$bd"} </dev/null 2>&1); rc=$?
         if [ "$rc" != 0 ]; then
             if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then RETIRE_ITEMS_WHY="stackshot did not answer within ${SALA_RETIRE_ITEMS_TIMEOUT} s when asked what '$key' moves${bd:+ on board $bd}"
             else RETIRE_ITEMS_WHY="stackshot's client failed (exit $rc) when asked what '$key' moves${bd:+ on board $bd}: $(_lastline "$out" | cut -c1-300)"; fi
