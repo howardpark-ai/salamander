@@ -32,6 +32,14 @@ instance does not edit them. `SALA_UNIT_PROJECT_MAP` in the sala config (space-s
 a `from` named twice takes the last, and unset or empty means no mapping. It changes what is shown and checked, never a file; `set-project` and `add`
 still write the value they are given.
 
+**What a failure alert needs of the project.** stackshot files a failed run under a project page (`projects/ops`), not under a `scope/project` label, and a board that
+does not know the label refuses the post. So the label a unit posts must be a page key: map each label a unit carries to its page with `SALA_UNIT_PROJECT_MAP`
+(`infra/ops=projects/ops`). `SALA_JOB_ALERT_FALLBACK` (a page key, unset by default) is the net under that: a failure whose project is no active project page with a
+front or builder agent in stackshot's project record (`-` included) is posted under the fallback page instead, and the journal line says so.
+`sala job check-alerts` runs that resolution offline, with no post, for every job `sala job list` shows and prints each job's label, page and agent; it lists the
+jobs with no route (`NO ROUTE`) and exits 1 (`--quiet`: only those), and exits 2 when the project record cannot be read. `sala watch` does not run it: run it after
+adding a job or a map pair.
+
 `X-` keys in `[Unit]` are ignored by systemd, so the lines are metadata only. `tests/units.sh` checks that every `.service` with an
 `ExecStart` under `systemd/` and `contrib/*/systemd/` has exactly one, with a valid value (and, if it has an `X-Model-Note=`, one that is not empty), that it
 has exactly one `X-Project=<scope/project>`, that a service with a timer beside it has exactly one `X-Runs-With=` of `servers`, `sessions` or `home`, and that every `.timer` has its `.service`. The lanes are the ones in [lanes.md](lanes.md) (`sala lane --help`); `none` means the unit starts no model call.
@@ -295,7 +303,11 @@ ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
 
   `<unit>` is the unit's name as systemd gives it (`nightly.service`), `<host>` the box's hostname, the time is `ExecMainExitTimestamp` of the unit (else `StateChangeTimestamp`, else now)
   as `2026-11-23T01:58:38Z`, and `<project>` is the unit's `X-Project=` as the Schedules tab shows it (`SALA_UNIT_PROJECT_MAP` applied), or a single `-` for a unit with none or one that is
-  not `scope/project`: stackshot files that under the general builder. A job that keeps failing posts again (one call per failing run, with no further retry); stackshot dedups.
+  not `scope/project`: stackshot files that under the general builder. With `SALA_JOB_ALERT_FALLBACK` set, a project that is no active project page (a label the map does not turn into a page key) is sent as the fallback page. The check of every job's route is `sala job check-alerts` (above). A job that keeps failing posts again (one call per failing run, with no further retry); stackshot dedups.
+- **A post that stackshot refuses is not forgotten.** The marker becomes `TIME TAB PROJECT TAB unsent TAB the refusal` (the refusal as the client said it, at most 300 characters),
+  `sala notice` tells every live session once ("job alert: UNIT failed and stackshot did not take the report ..."), and `sala watch` (`job-retries:` in `salamander-watch.log`)
+  posts it again an hour after the last try, the log line giving the refusal of the try before. A post that goes removes nothing but rewrites the marker as a reported failure; a success
+  of the unit while the marker says `unsent` removes it and posts nothing (no item was filed).
 - **A successful run** runs `sala job alert ok UNIT` through `ExecStopPost=`. It does nothing, in no python, unless the marker `failed/UNIT` exists: a one-minute timer's green runs post
   nothing. With the marker of a reported failure (and `$SERVICE_RESULT` = `success`: `ExecStopPost=` also runs after a failed run, and that one is the template's) it posts
   `client.py job-ok <unit> <host> <ISO-Z time of the success>` and removes the marker. A post that did not go keeps the marker, so the next success tries again.

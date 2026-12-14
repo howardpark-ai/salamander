@@ -472,6 +472,9 @@
 #SALA_UNIT_PROJECT_MAP=          # space-separated from=to pairs: a unit's X-Project= value is shown (and checked) as another project, e.g. "sala/salamander=team/ops"
                                  #   makes the units sala ships (X-Project=sala/salamander, copied byte for byte) show under team/ops in `sala job list`, the gap
                                  #   check and the web Overview's Schedules tab. A pair with no = or an empty side is ignored. Unset or empty (the default): no mapping
+#SALA_JOB_ALERT_FALLBACK=        # a project page key (projects/ops): where a failed job's alert is filed when its X-Project= (SALA_UNIT_PROJECT_MAP applied) is no active project
+                                 #   page with a front or builder agent in stackshot's record. Unset (the default): the label is posted as it is, and stackshot may refuse it
+                                 #   (`sala job check-alerts` lists the jobs whose route does not resolve; docs/units.md, "A failed run reaches stackshot")
 #SALA_STACKSHOT_WEB=             # the board's web address (e.g. https://board.example.com): a side session's mandate links its item as
                                  #   <address>/items/<n>. Empty (the default): the mandate names the item's id and says to read it with the board connector.
                                  #   The briefings' posts link a board id there too (<address>/items/<id>); empty: the id stays plain

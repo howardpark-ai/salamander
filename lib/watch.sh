@@ -1300,7 +1300,7 @@ where_tick() { "$SALA_BIN" where --scan >/dev/null 2>&1 || true; }   # the owner
 # A LOST RETRY (lib/jobalert.py alert_sweep, docs/units.md): a failed scheduled job whose one retry never reported an outcome (a restart drops its
 # transient timer) is posted. Nothing starts while no marker says `retrying`. Fail-soft.
 job_retry_tick() {
-    grep -qs 'retrying$' "$SALA_STATE_DIR"/failed/* || return 0
+    grep -qs -e 'retrying$' -e 'unsent' "$SALA_STATE_DIR"/failed/* || return 0
     local out l
     out=$("$SALA_BIN" job alert sweep 2>&1 </dev/null) || wlog "job-retries: the pass failed (exit $?)"
     while IFS= read -r l; do [ -n "$l" ] && wlog "job-retries: $l"; done <<< "$out"

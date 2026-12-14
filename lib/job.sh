@@ -12,6 +12,7 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
        sala job relink NAME
        sala job check [--post] [--quiet]
        sala job set-alert NAME [--checkout DIR] [--quiet]
+       sala job check-alerts [--quiet]
        sala job alert failed|ok|retry UNIT
        sala job alert sweep
 
@@ -44,6 +45,9 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
           ExecStopPost=-%h/salamander/bin/salamander job alert ok %n into [Service] of an existing job's service file in git (`add` writes both into every
           new job), and prints what to commit like set-project (--checkout, --quiet, system scope, a template-rendered unit refused). The template
           unit systemd/sala-job-failed@.service must be linked beside the job's unit (install.sh does; docs/units.md).
+  check-alerts  offline, no post: for every job `list` shows, the X-Project= its failure alert would send (SALA_UNIT_PROJECT_MAP applied), the project page that
+          names (or SALA_JOB_ALERT_FALLBACK's page when it names none) and the front or builder agent that takes the item, read from stackshot's project record
+          and roster. Lists the jobs with no route (exit 1; --quiet prints only those); exit 2 when the record cannot be read.
   alert   what those two lines run, never by hand. A failed job is run once more before it is reported. `alert failed UNIT` (the template) posts
           nothing for the first failure of a user oneshot unit: the marker failed/UNIT in the state folder says `retrying` and a transient timer runs
           `alert retry UNIT` 5 minutes later, which starts the unit only if the marker still says so. A second failure posts
@@ -56,6 +60,9 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
           cannot be read or has a malformed line stops every retry).
           `alert ok UNIT` (after every run) does nothing unless the run succeeded and the marker exists: a `retrying` marker is removed with nothing
           posted; after a posted failure it posts client.py job-ok UNIT HOST TIME and removes the marker.
+          A post that stackshot refuses leaves the marker as `unsent` with the refusal, tells every live session once (sala notice), and is posted again by
+          `alert sweep` an hour after the last try; a success removes an `unsent` marker with nothing posted. A project that is no project page goes to
+          SALA_JOB_ALERT_FALLBACK's page when that is set.
           All fail soft: a client that is missing or refuses is one log line, exit 0, and the job does not fail for it.
 USAGE
 }
@@ -64,8 +71,8 @@ case "${1:-}" in
     add|list|remove|relink|check|set-project|set-runs-with)   # the stackshot client's place and the state folder go to python only when the config sets them (python defaults the same way)
         [ -n "${SALA_STACKSHOT_DIR+x}" ] && export SALA_STACKSHOT_DIR; [ -n "${SALA_STACKSHOT_CLIENT+x}" ] && export SALA_STACKSHOT_CLIENT; export SALA_STATE_DIR; [ -n "${SALA_JOB_GITHUB+x}" ] && export SALA_JOB_GITHUB; [ -n "${SALA_UNIT_PROJECT_MAP+x}" ] && export SALA_UNIT_PROJECT_MAP
         exec python3 -I -S "$SALA_ROOT/lib/unitjob.py" "$@" ;;
-    alert|set-alert)   # lib/jobalert.py. A green run with no failed marker is the common case (every job's ExecStopPost=): it ends here, in no python
-        [ -n "${SALA_STACKSHOT_DIR+x}" ] && export SALA_STACKSHOT_DIR; [ -n "${SALA_STACKSHOT_CLIENT+x}" ] && export SALA_STACKSHOT_CLIENT; export SALA_STATE_DIR; [ -n "${SALA_UNIT_PROJECT_MAP+x}" ] && export SALA_UNIT_PROJECT_MAP
+    alert|set-alert|check-alerts)   # lib/jobalert.py. A green run with no failed marker is the common case (every job's ExecStopPost=): it ends here, in no python
+        [ -n "${SALA_STACKSHOT_DIR+x}" ] && export SALA_STACKSHOT_DIR; [ -n "${SALA_STACKSHOT_CLIENT+x}" ] && export SALA_STACKSHOT_CLIENT; export SALA_STATE_DIR; [ -n "${SALA_UNIT_PROJECT_MAP+x}" ] && export SALA_UNIT_PROJECT_MAP; [ -n "${SALA_JOB_ALERT_FALLBACK+x}" ] && export SALA_JOB_ALERT_FALLBACK
         [ "${1:-}" = alert ] && [ "${2:-}" = ok ] && [ -n "${3:-}" ] && [ ! -e "$SALA_STATE_DIR/failed/$3" ] && exit 0
         exec python3 -I -S "$SALA_ROOT/lib/jobalert.py" "$@" ;;
     *) echo "salamander job: unknown verb '$1'" >&2; job_usage >&2; exit 2 ;;
