@@ -90,6 +90,9 @@ if verb and ("all" in fail or verb in fail) and (not on or (BOARD or "main") in 
             print("[%d] %s" % (st, body))
         sys.exit(1)
 
+if verb == "items" and BOARD and not os.environ.get("FAKE_INBOX_DRIVER"):   # the real client reads another board's items from the registry database: under a python without its driver it stops, as here; only the checkout's own environment (`uv run --project <checkout> --extra server python`, tests/inboxboards2.sh's stub uv) answers
+    print('registry database: not readable (the database driver is not installed for this python (module psycopg); run the tool through "uv run --project <checkout> --extra server python <tool>"); its last-good ', file=sys.stderr)
+    sys.exit(1)
 if verb == "items":   # get items KEY: {"items": [...]} from the board's items.json (a test seeds it; none = no open items)
     try:
         its = json.load(open(os.path.join(D, "items.json")))
