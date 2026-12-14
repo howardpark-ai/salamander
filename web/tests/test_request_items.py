@@ -321,7 +321,7 @@ def test_an_item_of_another_board_that_is_done_is_no_row_either(tmp_path, monkey
 
 def test_an_open_item_with_no_progress_line_is_a_row_with_no_progress():
     [row] = rows_of([item(4, progress="", progress_at=None)])
-    assert row["state"] == "working" and "progress" not in row and row["at"] == int(NOW - 3600)
+    assert row["state"] == "working" and "progress" not in row and row["sent"] == int(NOW - 3600) and "at" not in row
 
 
 def test_an_item_that_is_done_is_no_row_at_once_whatever_the_chat_drew():
@@ -354,7 +354,7 @@ def test_a_line_with_no_message_id_is_never_taken_for_an_item():
 
 
 def test_the_rows_are_capped_once_newest_first_and_a_done_item_takes_no_place():
-    items = [done(n) for n in range(10, 20)] + [item(1, asked_at=NOW - 99999)] + [item(n, asked_at=NOW - 100 * n) for n in range(30, 40)]
+    items = [done(n) for n in range(10, 20)] + [item(1, asked_at=NOW - 99999, progress_at=None)] + [item(n, asked_at=NOW - 100 * n, progress_at=None) for n in range(30, 40)]
     got = rows_of(items)
     assert len(got) == PR.ROWS_MAX and [r["text"] for r in got] == [f"Check the nightly build {n}" for n in range(30, 38)]
 

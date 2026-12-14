@@ -333,6 +333,7 @@ window.SALA_I18N_EN = {
   "chat.kept.toggle": "Show what {name} kept back",
   "chat.onit.arrived": "Arrived",
   "chat.onit.help": "About this list",
+  "chat.onit.asked": "asked {time}",
   "chat.onit.lastProgress": "last progress {time}",
   "chat.onit.line": "On it · {n}",
   "chat.onit.none": "Nothing in progress right now",

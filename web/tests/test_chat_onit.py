@@ -109,7 +109,7 @@ console.log(JSON.stringify([
   words({ text: "t", item: { id: "demo#4" } }),
 ]));
 """)
-    assert got == [["2 hours ago"], ["last progress 5 min ago"], ["last progress just now"], ["last progress 10 min ago"], []]
+    assert got == [["2 hours ago"], ["last progress 5 min ago"], ["last progress just now"], ["asked 10 min ago"], []]
 
 
 @needs_node
@@ -119,6 +119,28 @@ const now = Date.parse("2027-01-08T12:00:00+09:00");
 console.log(JSON.stringify(chatBackRow({ text: "t", item: { id: "demo#1" }, at: now / 1000 - 180 }, now).meta.kids[0].text));
 """, lang="ko")
     assert got == cp(0xB9C8, 0xC9C0, 0xB9C9) + " " + cp(0xC9C4, 0xD589) + " 3" + cp(0xBD84) + " " + cp(0xC804)
+
+
+@needs_node
+def test_an_item_row_with_progress_and_a_creation_time_shows_the_progress_and_one_with_only_a_creation_time_says_asked():
+    got = helpers(r"""
+const now = Date.parse("2027-01-08T12:00:00+09:00"), s = now / 1000;
+const words = (m) => chatBackRow(m, now).meta.kids.map((k) => k.text);
+console.log(JSON.stringify([
+  words({ text: "t", item: { id: "demo#1" }, sent: s - 15 * 3600, at: s - 3600 }),
+  words({ text: "t", item: { id: "demo#2" }, sent: s - 15 * 3600 }),
+]));
+""")
+    assert got == [["last progress 1 hour ago"], ["asked 15 hours ago"]]
+
+
+@needs_node
+def test_a_korean_page_words_an_items_creation_time_as_asked_never_as_last_progress():
+    got = helpers(r"""
+const now = Date.parse("2027-01-08T12:00:00+09:00");
+console.log(JSON.stringify(chatBackRow({ text: "t", item: { id: "demo#1" }, sent: now / 1000 - 180 }, now).meta.kids[0].text));
+""", lang="ko")
+    assert got == cp(0xC694, 0xCCAD) + " 3" + cp(0xBD84) + " " + cp(0xC804)
 
 
 @needs_node

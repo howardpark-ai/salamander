@@ -330,6 +330,7 @@ window.SALA_I18N_KO = {
   "chat.kept.toggle": "{name} \uc138\uc158\uc774 \ubcf4\ub958\ud55c \ub0b4\uc6a9 \ubcf4\uae30",
   "chat.onit.arrived": "\ub3c4\ucc29\ud568",
   "chat.onit.help": "\uc774 \ubaa9\ub85d \uc124\uba85",
+  "chat.onit.asked": "\uc694\uccad {time}",
   "chat.onit.lastProgress": "\ub9c8\uc9c0\ub9c9 \uc9c4\ud589 {time}",
   "chat.onit.line": "\uc9c4\ud589 \uc911 \u00b7 {n}",
   "chat.onit.none": "\uc9c0\uae08 \uc9c4\ud589 \uc911\uc778 \uc77c\uc774 \uc5c6\uc2b5\ub2c8\ub2e4",

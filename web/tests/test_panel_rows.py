@@ -99,7 +99,7 @@ def test_an_item_row_from_a_hand_off_message_has_its_last_progress_as_at_and_the
     got = PR.compute([], [], [it])
     assert got[0]["sent"] == NOW - 3000 and got[0]["at"] == NOW - 120 and timed(got) == got
     quiet = PR.compute([], [], [board_item(2, message_id="m-00000002", ago=3000)])
-    assert quiet[0]["at"] == NOW - 3000 == quiet[0]["sent"]      # no progress yet: it was asked at
+    assert quiet[0]["sent"] == NOW - 3000 and "at" not in quiet[0]      # no progress yet: only the time it was asked, which is not a progress time
 
 
 def test_an_item_with_no_asked_time_but_a_progress_time_has_that_time_and_sorts_by_it():
@@ -112,7 +112,7 @@ def test_an_item_with_neither_time_takes_the_sent_time_of_the_line_that_made_it_
     lines = [line("created the item", 400, mid="u9")]
     links = [(("create:demo#3",), True)]
     got = PR.compute(lines, links, [made_item(3)], [])      # the ledger holds no open row: the item stands alone
-    assert [r["item"]["id"] for r in got] == ["demo#3"] and got[0]["sent"] == got[0]["at"] == NOW - 400
+    assert [r["item"]["id"] for r in got] == ["demo#3"] and got[0]["sent"] == NOW - 400 and "at" not in got[0]      # the creating line's time is no progress
     last = PR.compute([], [], [made_item(4, updated=NOW - 900.0)])
     assert last[0]["at"] == NOW - 900 and "sent" not in last[0]
 
@@ -124,7 +124,7 @@ def test_the_1166_shape_a_made_item_beside_a_request_row_both_rows_have_a_time()
     open_ = [{"id": "p:u1", "aliases": [], "pts": (NOW - 30) * 1000, "t": "request text", "item": ""}]
     got = PR.compute(lines, links, [made_item(1166)], open_)
     assert [r["text"] for r in got] == ["request text", "Made 1166"] and timed(got) == got
-    assert got[1]["at"] == NOW - 9000
+    assert got[1]["sent"] == NOW - 9000 and "at" not in got[1]
 
 
 def test_no_row_compute_returns_is_without_a_time_when_the_board_gives_one_anywhere():
@@ -133,3 +133,38 @@ def test_no_row_compute_returns_is_without_a_time_when_the_board_gives_one_anywh
     untimed = [r["item"]["id"] for r in rows if "item" in r and not (r.get("at") or r.get("sent"))]
     assert untimed == ["demo#4"]      # nothing to date it by anywhere: the page then draws no time rather than a made-up one
     assert all(r.get("at") or r.get("sent") for r in rows if "item" not in r)
+
+
+# ---- an item row's `at` is its last progress, the newest of progress_at and the board's `updated`; a creation or ledger time is never one ----
+
+T0 = NOW - 15 * 3600
+
+
+def test_an_item_made_at_t0_and_updated_at_t0_plus_14h_has_that_update_as_its_last_progress_and_sorts_by_it():
+    lines = [line("made it", 15 * 3600, mid="u1"), line("a request", 7200, mid="u2")]
+    links = [(("create:demo#5",), True), ((), False)]
+    got = PR.compute(lines, links, [made_item(5, updated=float(T0 + 14 * 3600))])
+    row = next(r for r in got if "item" in r)
+    assert row["sent"] == T0 and row["at"] == T0 + 14 * 3600
+    assert [r["text"] for r in got] == ["Made 5", "a request"]      # the update sorts it first, though it was made before the request
+
+
+def test_the_newest_of_progress_at_and_updated_is_the_last_progress_either_way_round():
+    a = PR.compute([], [], [made_item(1, progress_at=NOW - 500, updated=float(NOW - 20))])
+    b = PR.compute([], [], [made_item(2, progress_at=NOW - 20, updated=float(NOW - 500))])
+    assert a[0]["at"] == NOW - 20 and b[0]["at"] == NOW - 20
+
+
+def test_an_item_with_no_progress_and_no_update_carries_only_its_creation_time_and_no_at():
+    lines = [line("made it", 15 * 3600, mid="u1")]
+    got = PR.compute(lines, [(("create:demo#6",), True)], [made_item(6)], [])
+    assert got[0]["sent"] == T0 and "at" not in got[0]
+    ledger = PR.compute([], [], [made_item(7)], [{"id": "p:x", "aliases": [], "pts": T0 * 1000, "t": "", "item": "demo#7"}])
+    assert ledger[0]["sent"] == T0 and "at" not in ledger[0]
+
+
+def test_an_item_row_sorts_by_the_time_it_shows_not_by_its_creation_time():
+    old = made_item(1, updated=float(NOW - 30))      # made long ago, progressed just now
+    lines = [line("made it", 20000, mid="u1"), line("request", 200, mid="u2")]
+    got = PR.compute(lines, [(("create:demo#1",), True), ((), False)], [old])
+    assert [r["text"] for r in got] == ["Made 1", "request"]

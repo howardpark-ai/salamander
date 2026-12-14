@@ -12,8 +12,8 @@ An open row linked to a board item (the ledger's `item`, set by chatledger.sync_
 (it says more: who holds it, how far it is). An item that is not done and not parked and that no open row stands for is a "working" row of its own. A parked item is one the
 board lists as waiting (on news only the person relays, an until date) or as the owner's move (its `phase` is "waiting" or "your-move", requestitems.py): its mover has
 nothing left to do, so it is no row. A done item is no row. The item row is: text (the item's subject), `mover` (who holds it), `progress` (its newest step line, left out
-when there is none), `sent` (when it was asked), `at` (its LAST PROGRESS: when its progress was written, else when it was asked, else when the transcript line that made it was sent, else the
-board's own last write) and `item` {id, url} (and `ref`, for an item of another board).
+when there is none), `sent` (when it was asked, else when the transcript line that made it was sent, else the ledger's time), `at` (its LAST PROGRESS: the newer of when its progress was written and the board's own last write; left out when neither is known, and then
+only `sent` is there, which is the creation, no progress: the page words it "asked") and `item` {id, url} (and `ref`, for an item of another board).
 
 Every row carries a time, `sent` or `at` (a request's row `sent`, when the message was sent; an item's row `at`, its last progress: the page says "last progress" on the
 item's rows, so one is never read for the other). A row is drawn with no time only when there is none anywhere to be had.
@@ -30,7 +30,12 @@ PARKED = ("waiting", "your-move")     # the board's own lists an open item is in
 ROWS_MAX = 8        # the panel shows at most this many rows, newest first (by his message's time)
 
 
-def newest(rows: list, key=lambda r: r.get("sent") or r.get("at") or 0) -> list:
+def shown_at(r: dict) -> float:
+    """The time a row shows, which the sort goes by: an item's row its last progress `at`, else when it was asked; a request's row when it was sent."""
+    return (r.get("at") if r.get("item") else None) or r.get("sent") or r.get("at") or 0
+
+
+def newest(rows: list, key=shown_at) -> list:
     """`rows` newest first (a stable sort: rows of one time keep their order), at most ROWS_MAX."""
     return sorted(rows, key=lambda r: -key(r))[:ROWS_MAX]
 
@@ -42,7 +47,7 @@ def parked(it: dict) -> bool:
 
 def _row(it: dict, asked: float | None = None) -> dict:
     sent = it.get("asked_at") or asked
-    at = it.get("progress_at") or sent or it.get("updated")      # last progress, else the creation, else the board's last write
+    at = max(it.get("progress_at") or 0, it.get("updated") or 0)      # last progress: the newer of its newest step and the board's last write; none is no progress time
     note = it.get("progress")
     return {"text": it["title"], "state": SP.WORKING, "why": "", **({"at": int(at)} if at else {}), **({"sent": int(sent)} if sent else {}),
             **({"mover": it["mover"]} if it.get("mover") else {}), **({"progress": note} if note else {}),
