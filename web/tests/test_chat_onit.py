@@ -97,6 +97,31 @@ console.log(JSON.stringify([4 * 3600, 2 * 86400, 180].map((ago) => chatBackRow({
 
 
 @needs_node
+def test_a_board_items_row_says_last_progress_with_its_progress_time_and_a_requests_row_shows_its_sent_time_alone():
+    got = helpers(r"""
+const now = Date.parse("2027-01-08T12:00:00+09:00"), s = now / 1000;
+const words = (m) => chatBackRow(m, now).meta.kids.map((k) => k.text);
+console.log(JSON.stringify([
+  words({ text: "t", sent: s - 7200, at: s - 7200 }),
+  words({ text: "t", item: { id: "demo#1" }, sent: s - 7200, at: s - 300 }),
+  words({ text: "t", item: { id: "demo#2" }, at: s - 10 }),
+  words({ text: "t", item: { id: "demo#3" }, sent: s - 600 }),
+  words({ text: "t", item: { id: "demo#4" } }),
+]));
+""")
+    assert got == [["2 hours ago"], ["last progress 5 min ago"], ["last progress just now"], ["last progress 10 min ago"], []]
+
+
+@needs_node
+def test_a_korean_page_words_an_items_last_progress_in_korean():
+    got = helpers(r"""
+const now = Date.parse("2027-01-08T12:00:00+09:00");
+console.log(JSON.stringify(chatBackRow({ text: "t", item: { id: "demo#1" }, at: now / 1000 - 180 }, now).meta.kids[0].text));
+""", lang="ko")
+    assert got == cp(0xB9C8, 0xC9C0, 0xB9C9) + " " + cp(0xC9C4, 0xD589) + " 3" + cp(0xBD84) + " " + cp(0xC804)
+
+
+@needs_node
 def test_a_row_is_the_topic_as_text_and_its_time_since_with_no_id_no_link_no_name_and_no_new_tag():
     got = helpers(r"""
 const now = Date.parse("2027-01-08T12:00:00+09:00");

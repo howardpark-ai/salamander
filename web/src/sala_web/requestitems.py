@@ -220,7 +220,7 @@ class RequestItemsCache:
             closed = phase == "closed"
             at = _time(body.get("updated"))
             out.append({"id": ident, "board": name, "url": "", "title": title, "mover": _text(body.get("mover"), MOVER_MAX), "state": "done" if closed else "open",
-                        "asked_at": None, "done_at": at if closed else None, "outcome": "", "progress": "", "progress_at": None,
+                        "asked_at": None, "done_at": at if closed else None, "outcome": "", "progress": "", "progress_at": None, "updated": at,
                         "message_id": "" if quiet else f"{CREATE_KEY}{ident.lower()}", "phase": phase, **({"quiet": True} if quiet else {})})
         return out
 

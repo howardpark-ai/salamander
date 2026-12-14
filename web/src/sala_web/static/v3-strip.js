@@ -98,9 +98,9 @@
     if (a.getAttribute("href") !== title.dataset.url) a.setAttribute("href", title.dataset.url);
   }
 
-  // when the row's message was sent (a computed row's `sent`), else when its line began, in seconds; 0 when the page has no time for it
+  // the row's time in seconds (app.js chatRowAt: a board item's row its last progress, a request's row when it was sent); 0 when the page has no time for it
   function timeOf(row) {
-    return row.line ? (row.line.sent || row.line.at || 0) : 0;
+    return row.line ? (chatRowAt(row.line) || 0) : 0;
   }
 
   function settle(row, now) {
@@ -113,7 +113,7 @@
     if (title) paintOpen(row, title);
     const box = facts(line);
     const at = timeOf(row), ago = box.lastElementChild;
-    set(ago, at ? relTime(at * 1000, now) : "");
+    set(ago, at ? chatRowWords(row.line, now) : "");
     const exact = at && typeof chatExactText === "function" ? chatExactText(at, now) : "";
     if ((ago.getAttribute("title") || "") !== exact) { if (exact) ago.setAttribute("title", exact); else ago.removeAttribute("title"); }
   }
