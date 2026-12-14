@@ -367,7 +367,9 @@ FOLD_PAST_BREAKS = 2
 def norm_text(text: object) -> str:
     """A message as the page and the transcript can both be compared: Claude Code's pasted_content wrapper and image chips out, whitespace collapsed
     (the same rule as the page's normText), and the "sent from" line (clientkind.stamp) off the end."""
-    return re.sub(r"\s+", " ", _CHIP_RE.sub(" ", _WRAP_RE.sub(" ", CK.unstamp(str(text or ""))))).strip()
+    # the stamp comes off after the wrapper too: a folded paste can wrap the stamp, which then is not at the end until the wrapper is gone
+    unwrapped = CK.unstamp(_WRAP_RE.sub("", CK.unstamp(str(text or ""))))
+    return re.sub(r"\s+", " ", _CHIP_RE.sub(" ", _WRAP_RE.sub(" ", unwrapped))).strip()
 
 
 def ts_ms(ts: object) -> int | None:

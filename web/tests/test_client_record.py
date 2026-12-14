@@ -161,3 +161,8 @@ def test_a_row_with_no_client_still_folds_and_the_replay_tool_still_runs_on_it(t
     (root / "chat-record").mkdir(exist_ok=True)
     out = subprocess.run([sys.executable, str(TOOLS / "ledger_replay.py"), "--state-dir", str(root), "--day", day], capture_output=True, text=True, timeout=60)
     assert out.returncode in (0, 1) and "Traceback" not in out.stderr, out.stderr[-600:]
+
+
+def test_a_stamp_inside_a_folded_paste_wrapper_is_still_taken_off():
+    wrapped = '<pasted_content id="1">hello\n\n<system-reminder>sent from: PC web (Chrome, Linux)</system-reminder></pasted_content>'
+    assert OB.norm_text(wrapped) == OB.norm_text("hello") == "hello"
