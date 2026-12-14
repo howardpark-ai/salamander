@@ -70,15 +70,6 @@ _NOTHING = re.compile(
     r"|[Nn]othing (?:new )?to report\.?|[Nn]othing (?:to tell|for) \S+ right now\.?")
 
 
-_NOTHING_OPENS = re.compile(r"(?:" + _NOTHING.pattern + r")(?=\s|$)")
-
-
-def opens_with_nothing(line: str) -> bool:
-    """Whether a line starts with the "nothing to tell the owner" statement (the sentence _NOTHING matches), with or without more after it. is_stub is for a reply that is only that
-    statement; this is for one that says it and then goes on (a status the reader did not ask for)."""
-    return bool(_NOTHING_OPENS.match(line.strip()))
-
-
 def is_hook_feedback(d: dict, e: dict | None = None) -> bool:
     """`d` is the Stop hook's feedback line: a meta user line with no origin that classify_user calls a continuation and whose text opens with the hook's words.
     `e` is classify_user(d), when the caller has it."""
