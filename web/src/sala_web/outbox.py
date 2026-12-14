@@ -44,6 +44,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import chatturns as CT
+from . import clientkind as CK
 
 HELD, TYPING, QUEUED, DELIVERED, WITHDRAWN, FAILED = "held", "typing", "queued", "delivered", "withdrawn", "failed"
 STATES = (HELD, TYPING, QUEUED, DELIVERED, WITHDRAWN, FAILED)
@@ -341,6 +342,7 @@ def public(entries: list[dict]) -> list[dict]:
     seen_active = False
     for e in entries:
         v = {k: e.get(k) for k in PUBLIC}
+        v["text"] = CK.unstamp(v["text"])      # the "sent from" line (clientkind.stamp) is for the session, not for the page
         if e["state"] in ACTIVE:
             if seen_active and e["state"] == HELD:
                 v["reason"] = "ahead"
@@ -364,8 +366,8 @@ FOLD_PAST_BREAKS = 2
 
 def norm_text(text: object) -> str:
     """A message as the page and the transcript can both be compared: Claude Code's pasted_content wrapper and image chips out, whitespace collapsed
-    (the same rule as the page's normText)."""
-    return re.sub(r"\s+", " ", _CHIP_RE.sub(" ", _WRAP_RE.sub(" ", str(text or "")))).strip()
+    (the same rule as the page's normText), and the "sent from" line (clientkind.stamp) off the end."""
+    return re.sub(r"\s+", " ", _CHIP_RE.sub(" ", _WRAP_RE.sub(" ", CK.unstamp(str(text or ""))))).strip()
 
 
 def ts_ms(ts: object) -> int | None:

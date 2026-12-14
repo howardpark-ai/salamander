@@ -200,10 +200,13 @@
     return true;
   }
 
+  // the web build this page was loaded with, sent with a message so the server can say where it came from (clientkind.py)
+  const webBuild = () => (document.querySelector('meta[name="sala-web-version"]') || {}).content || "";
+
   async function post(p) {
     state.sending = true; refreshSendButton();
     try {
-      const r = await fetch(url(p.session), { method: "POST", headers: { "Content-Type": "application/json" },
+      const r = await fetch(url(p.session), { method: "POST", headers: { "Content-Type": "application/json", "X-Sala-Build": webBuild() },
         body: JSON.stringify({ text: p.text, uploads: p.images.map((im) => im.name), cid: p.cid }) });
       const d = await r.json().catch(() => ({}));
       if (r.ok && d.ok && d.dialogAnswer) {   // a key that answered a dialog: it never shows in the transcript, so no bubble waits for it

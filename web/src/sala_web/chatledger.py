@@ -7,10 +7,11 @@ Where: <sala state>/chat-record/ledger/YYYY-MM-DD.jsonl, one file for each day o
 (chat-record/ledger/.lock). A file for each day, not one file, because a day file is read whole for each append (to refuse a repeat) and the panel reads only
 the last LOOKBACK_DAYS days: a single file would grow for good and be read whole each time. Events are JSON lines {kind, id, ts, ...}; `ts` is epoch ms:
 
-  open   {id, ts, src, session, item?, h?, c?, pts?, alias?}  a request arrived. `id` is the record's `p:<uuid>` (or `i:<uuid>`), or `o:<outbox id>` for a message
+  open   {id, ts, src, session, item?, h?, c?, pts?, alias?, client?}  a request arrived. `id` is the record's `p:<uuid>` (or `i:<uuid>`), or `o:<outbox id>` for a message
          typed in the web chat that capture has not met yet. `src` is "web", "terminal" or an inbox kind. `h` is a hash of the message's normalized text (the join
          of an outbox message with its transcript line), `c` a hash of the strip's cut of the text (the join with a strip line), `pts` the prompt's own time when
          the row's `ts` is the earlier time it was typed. `alias` names the `o:` row this open takes over (one request, one row, never two).
+         `client` (an `o:` row of the web chat only; older rows have none) is where the message was sent from: {kind, app_version, label, ua, web_build?}, clientkind.py.
   link   {id, ts, item}  the board item the request turned into (known after the work is launched).
   close  {id, ts, why, by?}  `why` is rendered (a reply addressed to the person was drawn in the chat), click (he clicked the row) or item_done (the linked board
          item finished). `by` is the delivery that closed it.
@@ -163,7 +164,7 @@ def events(root: Path, now_ms: int, back: int = LOOKBACK_DAYS, zone=None) -> lis
 
 
 def fold(evs: list[dict]) -> list[dict]:
-    """The rows of `evs`, oldest first: {id, ts, src, session, item, aliases, pts, h, c, state, why, closed_at, by}. `state` is "open" or "closed". An `o:` row
+    """The rows of `evs`, oldest first: {id, ts, src, session, item, aliases, pts, h, c, state, why, closed_at, by[, client]}. `state` is "open" or "closed". An `o:` row
     an open names in `alias` is merged into that open's row (the earlier time stays), and a close or link on either id counts for the row."""
     rows: dict[str, dict] = {}
     canon: dict[str, str] = {}
@@ -173,6 +174,8 @@ def fold(evs: list[dict]) -> list[dict]:
             continue
         row = rows.get(e["id"]) or {"id": e["id"], "ts": e["ts"], "src": e.get("src") or "", "session": e.get("session") or "", "item": "", "aliases": [],
                                      "pts": e.get("pts") or e["ts"], "h": e.get("h") or "", "c": e.get("c") or "", "state": "open", "why": "", "closed_at": None, "by": ""}
+        if isinstance(e.get("client"), dict):
+            row["client"] = e["client"]
         rows[e["id"]] = row
         old = e.get("alias")
         if old and old != e["id"]:
@@ -182,6 +185,8 @@ def fold(evs: list[dict]) -> list[dict]:
                 row["item"] = row["item"] or prior["item"]
                 row["h"] = row["h"] or prior["h"]
                 row["src"] = row["src"] or prior["src"]
+                if prior.get("client") and not row.get("client"):
+                    row["client"] = prior["client"]
             row["aliases"].append(old)
             canon[old] = e["id"]
         if e.get("item") and not row["item"]:
@@ -213,14 +218,15 @@ def _skip(text: str) -> bool:
     return CT.is_click(t) or t.startswith("!")      # a click on a ready row is no request of his, nor is a shell command
 
 
-def open_web(root: Path, outbox_id: str, text: str, ts: int, session: str, zone=None) -> int:
-    """A message typed in the web chat reached the outbox: its row opens now, as `o:<outbox id>`. Returns 1 when written."""
+def open_web(root: Path, outbox_id: str, text: str, ts: int, session: str, zone=None, client: dict | None = None) -> int:
+    """A message typed in the web chat reached the outbox: its row opens now, as `o:<outbox id>`. Returns 1 when written. `client` is where it was sent from
+    (clientkind.client_from_user_agent), kept on the open as `client`."""
     if not outbox_id or _skip(text):
         return 0
     mine = "o:" + outbox_id
     if any(mine in (r["id"], *r["aliases"]) for r in rows(root, ts, zone=zone)):
         return 0
-    return append(root, [event("open", "o:" + outbox_id, ts, src="web", session=session, h=text_hash(text), c=cut_hash(text))], zone)
+    return append(root, [event("open", "o:" + outbox_id, ts, src="web", session=session, h=text_hash(text), c=cut_hash(text), client=client)], zone)
 
 
 def open_from_record(root: Path, evs: list[dict], session: str, zone=None, now_ms: int | None = None) -> int:

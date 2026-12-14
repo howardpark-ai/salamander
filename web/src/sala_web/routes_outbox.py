@@ -26,6 +26,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import chatledger as LG
+from . import clientkind as CK
 from . import outbox as OB
 from . import sessions as S
 from . import tmuxio as T
@@ -79,6 +80,10 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             except T.TmuxError:
                 return None
 
+    def _client(request: Request) -> dict:
+        """Where the owner's request came from (clientkind.py): the User-Agent and the web build the page sends."""
+        return CK.client_from_user_agent(request.headers.get("user-agent"), request.headers.get("x-sala-build"))
+
     async def outbox_get(request: Request) -> Response:
         name = _outbox_name(request)
         if not name:
@@ -106,6 +111,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         if isinstance(got, Response):
             return got
         text, names, paths = got
+        client = _client(request)
         cid = body.get("cid") if isinstance(body.get("cid"), str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", body["cid"]) else None
         if body.get("reply") is not None:
             return _err(400, "a reply to a line is no longer taken: the panel keeps no lines to answer; reload the page")
@@ -113,12 +119,12 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             passed = await _dialog_pass(s, text, paths)
             if passed is not None:
                 return passed
-            view = await enqueue(name, s, text, names, cid)
+            view = await enqueue(name, s, CK.stamp(text, client), names, cid)
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}")
         if name == chat_session() and isinstance(view, dict) and view.get("id"):
             try:     # the request ledger: a message typed in the chat is a request the moment sala holds it (chatledger.py), one small append
-                await run_in_threadpool(LG.open_web, settings.sala_state_dir, view["id"], text, int(time.time() * 1000), name, TZ.zone())
+                await run_in_threadpool(LG.open_web, settings.sala_state_dir, view["id"], text, int(time.time() * 1000), name, TZ.zone(), client)
             except Exception as ex:
                 log.warning("chat ledger: open failed: %s", type(ex).__name__)
         return JSONResponse({"ok": True, "message": view, "messages": OB.public(st.outbox.entries(name))}, headers={"Cache-Control": "no-store"})
@@ -478,7 +484,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         except OB.TooLate as late:
             return _too_late(name, late.entry)
         try:
-            view = await enqueue(name, s, text, names, None)
+            view = await enqueue(name, s, CK.stamp(text, _client(request)), names, None)
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}")
         return JSONResponse({"ok": True, "message": view, "withdrawn": old["id"], "messages": OB.public(st.outbox.entries(name))}, headers={"Cache-Control": "no-store"})
