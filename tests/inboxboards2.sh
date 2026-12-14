@@ -124,7 +124,7 @@ held_rename OLD NEW; rc=$?
 reset; export SALA_INBOX_BOARDS=none; held_rename OLD NEW; rc=$?; [ "$rc" = 0 ] && ok "one board, no folder: held_rename does nothing, as before" || bad "d10: rc=$rc"
 
 echo "== (e) retire_open_items asks every board"
-export SALA_RETIRE_ITEMS_CMD="python3 $FC get items"
+export SALA_RETIRE_ITEMS_CMD=""   # the client's own call (SALA_STACKSHOT_CLIENT is the fake), the one that asks every board
 item() { printf '[{"shown": "%s", "roles": ["mover"], "held": false}]\n' "$2" > "$FAKE_INBOX_DIR/${1:+boards/$1/}items.json"; }   # <board|''> <shown>
 reset; retire_open_items "$NAME" "$U"; rc=$?
 [ "$rc" = 0 ] && [ -z "$RETIRE_ITEMS" ] && ok "no item on either board: nothing moves" || bad "e0: rc=$rc items=$RETIRE_ITEMS"
@@ -143,6 +143,23 @@ retire_open_items "$NAME"; rc=$?
 reset; export SALA_INBOX_BOARDS=none; item second "second#5"
 retire_open_items "$NAME"; rc=$?
 [ "$rc" = 0 ] && ! grep -q -- "--board" "$CALLS" && ok "one board: no --board anywhere, as before" || bad "e5: rc=$rc"
+export SALA_RETIRE_ITEMS_CMD=""
+# a custom command (SALA_RETIRE_ITEMS_CMD) is asked once, as before: no board list, no --board; the stub takes no --board and the board list cannot be read
+cat > "$T/stub-items.sh" <<'EOF'
+#!/bin/sh
+for a in "$@"; do [ "$a" != --board ] || { echo "stub takes no --board" >&2; exit 9; }; done
+cat "$STUB_ITEMS_FILE"
+EOF
+export SALA_RETIRE_ITEMS_CMD="sh $T/stub-items.sh" STUB_ITEMS_FILE="$T/stub-items.json"
+reset; export SALA_INBOX_BOARDS="bad name!"; echo '{"items": []}' > "$STUB_ITEMS_FILE"
+retire_open_items "$NAME" "$U"; rc=$?
+[ "$rc" = 0 ] && [ -z "$RETIRE_ITEMS" ] && ok "a custom command, no item: none (0), though the board list cannot be read" || bad "e6: rc=$rc why=$RETIRE_ITEMS_WHY"
+reset; export SALA_INBOX_BOARDS="bad name!"; echo '{"items": [{"shown": "own#7", "roles": ["mover"], "held": false}]}' > "$STUB_ITEMS_FILE"
+retire_open_items "$NAME" "$U"; rc=$?
+[ "$rc" = 1 ] && [ "$RETIRE_ITEMS" = "own#7" ] && ok "a custom command, an open item: some (1), no --board appended" || bad "e7: rc=$rc items=$RETIRE_ITEMS why=$RETIRE_ITEMS_WHY"
+reset; echo '{"items": []}' > "$STUB_ITEMS_FILE"
+retire_open_items "$NAME" "$U"; rc=$?
+[ "$rc" = 0 ] && ok "a custom command with a readable second board: still no --board (the stub would refuse it)" || bad "e8: rc=$rc why=$RETIRE_ITEMS_WHY"
 export SALA_RETIRE_ITEMS_CMD=""
 
 echo "== (f) the pause note names a line waiting on another board"

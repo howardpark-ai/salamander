@@ -1664,19 +1664,23 @@ retire_ask_first() {
 : "${SALA_RETIRE_ITEMS_TIMEOUT:=30}"
 RETIRE_ITEMS="" RETIRE_ITEMS_WHY=""
 retire_open_items() {  # <session> [<conversation id>] → 0 none · 1 some (RETIRE_ITEMS) · 2 cannot tell (RETIRE_ITEMS_WHY)
-    local cmd="$SALA_RETIRE_ITEMS_CMD" c key out rc ids="" parsed bd
+    local cmd="$SALA_RETIRE_ITEMS_CMD" c key out rc ids="" parsed bd own=0
     RETIRE_ITEMS=""; RETIRE_ITEMS_WHY=""
     if [ -z "$cmd" ]; then
+        own=1
         c=$(stackshot_client) || { RETIRE_ITEMS_WHY="no stackshot client.py on this box (SALA_STACKSHOT_CLIENT, SALA_STACKSHOT_DIR/stackshot/fleet/client.py), so sala cannot ask what '$1' moves"; return 2; }
         cmd="python3 $c get items"
     fi
     # the own board, then every other board this machine keeps (`--board NAME` appended): an item on any of them is the session's. A board list that cannot be read is "cannot tell".
+    # Only beside the client's own call, never beside a command SALA_RETIRE_ITEMS_CMD names (it is asked once, with no board list and no --board).
     local -a bds=("")
-    _inbox_call boards; rc=$?
-    case $rc in
-        0) while IFS= read -r bd; do [ -z "$bd" ] || bds+=("$bd"); done <<< "$INBOX_OUT" ;;
-        *) RETIRE_ITEMS_WHY="sala cannot tell which boards this machine keeps, so cannot ask what '$1' moves on all of them: $(_lastline "$INBOX_OUT" | cut -c1-300)"; return 2 ;;
-    esac
+    if [ "$own" = 1 ]; then
+        _inbox_call boards; rc=$?
+        case $rc in
+            0) while IFS= read -r bd; do [ -z "$bd" ] || bds+=("$bd"); done <<< "$INBOX_OUT" ;;
+            *) RETIRE_ITEMS_WHY="sala cannot tell which boards this machine keeps, so cannot ask what '$1' moves on all of them: $(_lastline "$INBOX_OUT" | cut -c1-300)"; return 2 ;;
+        esac
+    fi
     for key in "$1" ${2:+"$2"}; do
       for bd in "${bds[@]}"; do
         out=$(timeout --kill-after=5 "$SALA_RETIRE_ITEMS_TIMEOUT" sh -c "$cmd \"\$@\"" retire-items "$key" ${bd:+--board "$bd"} </dev/null 2>&1); rc=$?
