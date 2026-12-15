@@ -45,9 +45,10 @@ DIR_NAME = "store"
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 SESSIONS_ONLY = re.compile(r"\A\s*\[sessions only\]\s*", re.IGNORECASE)
 JOIN_MS = 6 * 3600 * 1000      # a web message and the terminal's copy of it are the same one when they meet within this
-# A prompt a hook sees that nobody typed: the first line says what delivered it. Kept as a list of starts, checked on the unstamped text.
+# A prompt a hook sees that nobody typed: the first line says what delivered it. Kept as a list of starts, checked on the unstamped text. The last four are the
+# harness's own: the timer prompt of an autonomous loop, a plugin's check note, and the summary a session starts with after its context was compacted.
 DELIVERED = ("<!-- sala -->", "<task-notification", "Another Claude session sent a message", "<cross-session-message", "[stackshot", "[sala ", "[anchor]",
-             "[scheduled-turn]", "<system-reminder>")
+             "[scheduled-turn]", "<system-reminder>", "# Autonomous loop check", "[write-up check]", "The write-up-check plugin", "This session is being continued from a previous conversation")
 
 
 def enabled() -> bool:
@@ -167,6 +168,12 @@ def _norm(text: str) -> str:
     return " ".join(CK.unstamp(text or "").split())
 
 
+def _carries(prompt: str, web: str) -> bool:
+    """The terminal's prompt is the web message: the same words, or (a message with an upload) the words at the end of a prompt that opens with the file's path,
+    as outbox.unaccounted matches an upload by the end of its line."""
+    return bool(web) and (prompt == web or (prompt.endswith(web) and prompt[-len(web) - 1].isspace()))
+
+
 def write_input(root: Path, session: str, text: str, src: str, zone=None, ts_ms: int | None = None) -> str | None:
     """What reached `session` as a prompt. `src` "web": typed in the web chat. `src` "hook-prompt": the UserPromptSubmit payload's prompt, which also fires for a
     message that was delivered (the payload carries no origin): a text that looks delivered is stored as from "other"; a typed one that a web line of the last
@@ -181,7 +188,7 @@ def write_input(root: Path, session: str, text: str, src: str, zone=None, ts_ms:
     claimed = {r["ref"] for r in _raw(root, session) if r.get("kind") == "claim"}
     want = _norm(text)
     for r in reversed(lines(root, session)):
-        if r["src"] == "web" and r["from"] == "user" and r["id"] not in claimed and ts_ms - r["ts"] <= JOIN_MS and _norm(r["body"]) == want:
+        if r["src"] == "web" and r["from"] == "user" and r["id"] not in claimed and ts_ms - r["ts"] <= JOIN_MS and _carries(want, _norm(r["body"])):
             return append(root, session, frm="user", to=session, kind="claim", ref=r["id"], src=src, ts_ms=ts_ms, zone=zone)
     return append(root, session, frm="user", to=session, body=CK.unstamp(text).strip(), src=src, ts_ms=ts_ms, zone=zone)
 
@@ -282,8 +289,8 @@ def main(argv: list[str] | None = None) -> int:
             for r in read(Path(a.root), a.session):
                 print(json.dumps(r, ensure_ascii=False))
             return 0
-        from types import SimpleNamespace
-        sess = SimpleNamespace(cwd=a.cwd, session_id=a.session_id, status="idle")
+        from .sessions import Session      # the real record, so the strip's facts (which read its process and sleep marker) work as they do in the web app
+        sess = Session(pid=0, session_id=a.session_id, name=a.session, cwd=a.cwd, status="idle", tmux="")
         rows = compare(Path(a.root), a.session, sess=sess, projects_dir=Path(a.projects_dir), owner=a.owner)
     except (ValueError, OSError) as e:
         print(f"chatstore: {e}", file=sys.stderr)

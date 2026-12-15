@@ -252,3 +252,13 @@ def test_a_send_that_enqueue_refuses_leaves_no_visible_line_in_the_store(env, mo
     monkeypatch.setattr(env.app.state.outbox, "add", refuse)
     assert env.post("a made up request").status_code == 502
     assert [x["status"] for x in CST.lines(env.settings.sala_state_dir, SEND_NAME) if x["from"] == "user"] in ([], ["refused"])
+
+
+def test_a_retried_send_with_one_cid_is_one_line_and_one_claim(env, monkeypatch):      # noqa: F811
+    from sala_web import chatstore as CST
+    hook_runs_while_typing(env, monkeypatch)
+    env.post("a made up request", cid="c-1")
+    env.post("a made up request", cid="c-1")
+    root = env.settings.sala_state_dir
+    assert [(r["src"], r["body"]) for r in CST.read(root, SEND_NAME)] == [("web", "a made up request")]
+    assert [d["kind"] for d in CST._raw(root, SEND_NAME)].count("text") == 1

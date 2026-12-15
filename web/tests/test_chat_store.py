@@ -222,6 +222,26 @@ def test_a_delivered_message_is_not_the_owners_input(tmp_path):
     assert [r["from"] for r in CS.read(root, NAME)] == ["other", "other"]
 
 
+TIMER = "# Autonomous loop check\n\nYou're being invoked on a timer while the user is away or occupied. Keep the work moving."
+
+
+@pytest.mark.parametrize("text", [TIMER, "[write-up check] On your previous reply, a claim has no source.",
+                                  "This session is being continued from a previous conversation that ran out of context."])
+def test_a_prompt_the_harness_wrote_is_delivered_not_the_owners_input(tmp_path, text):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, text, "hook-prompt")
+    CS.write_input(root, NAME, "a made up question", "hook-prompt")
+    assert [r["from"] for r in CS.read(root, NAME)] == ["other", "user"]
+
+
+def test_a_web_message_with_an_upload_is_claimed_by_the_terminals_prompt_that_carries_the_file(tmp_path):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "look at this one", "web", ts_ms=1000)
+    CS.write_input(root, NAME, "/state/uploads/shot.png\nlook at this one", "hook-prompt", ts_ms=2000)
+    assert [(r["src"], r["body"]) for r in CS.read(root, NAME)] == [("web", "look at this one")]
+    assert [d["kind"] for d in CS._raw(root, NAME)] == ["text", "claim"]
+
+
 def test_input_is_not_flagged_when_the_screen_draws_it_and_delivered_never(tmp_path):
     root = state(tmp_path)
     CS.write_input(root, NAME, "hello", "web", ts_ms=1)
@@ -284,3 +304,15 @@ def test_the_command_line_lists_and_flags(tmp_path, capsys):
     out = capsys.readouterr().out
     assert rc == 1 and "NOT DRAWN" in out and "FLAG" in out
     assert CS.main(["tail", "--root", str(tmp_path / "nowhere"), "--session", NAME]) == 2
+
+
+def test_the_command_line_compare_finds_the_drawn_lines_and_the_strip_source_reads_its_session(tmp_path, capsys, caplog):
+    root = state(tmp_path)
+    reply = f"[for {OWNER}] Done, nothing else is open."
+    CS.write_input(root, NAME, "is it done", "web", ts_ms=1)
+    CS.write_reply(root, NAME, reply, ts_ms=2)
+    pd = projects(tmp_path, [human("is it done", 1), assistant(reply, 2)])
+    rc = CS.main(["compare", "--root", str(root), "--session", NAME, "--projects-dir", str(pd), "--cwd", CWD, "--session-id", SID, "--owner", OWNER])
+    rows = [ln.split("\t") for ln in capsys.readouterr().out.splitlines()]
+    assert not [r for r in caplog.records if "strip-source" in r.getMessage()]      # the stub session lacked sleeping and pid: the strip's facts failed and were logged
+    assert rc == 0 and [(r[0], r[3]) for r in rows] == [(f"r:{NAME}:1", "drawn"), (f"r:{NAME}:2", "drawn")]
