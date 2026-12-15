@@ -13,9 +13,10 @@ ASKS_MAX), so the same ask coming back is silent, whether the item was away or i
 rings if it is new, and the step is read again at the next tick. What is on a board the first time that board is read is not news: each board
 has its own first read, so one that is unreachable when a browser subscribes, or is added to the boards file later, does not ring all it holds.
 
-WHICH REPLIES. With replies = chat, the chat session sends every message of its own that the chat page draws, asked of the thread's own
-selector (chatthread.py, with the rest of a reply, as the page asks for it): final replies, the progress lines written before tool calls,
-question cards (the preview is the question's first line), sent files, an API error's line; each once, and never the owner's own messages. What
+WHICH REPLIES. With replies = chat, the chat session sends one ring a turn: the final reply of a finished turn, among the messages the chat page draws, asked of the
+thread's own selector (chatthread.py, with the rest of a reply, as the page asks for it); the progress lines and the earlier replies of a turn
+stay silent. Question cards, sent files and an API error's line are no reply and ring once as drawn (the preview of a card is the
+question's first line); never the owner's own messages. What
 the thread keeps back, and a reply a Stop hook refused, is never sent.
 Every other session, and every session with replies = mine, sends the final reply of a turn the owner typed and never a pre-answer: a reply
 labelled [pre-answer], or one the Stop hook recorded as a pre-answer (replyclass.py). The answer that follows it from a turn the owner did
@@ -374,7 +375,8 @@ class Notifier:
         """Adds the events of one session to `out`; True when a reply is not yet known to be final or drawn, so the session is read again."""
         window = CT.WINDOW_FIRST
         while True:
-            turns = CT.build_turns(CT._read_window(path, size, window), s.status in ("busy", "waiting"))
+            lines = CT._read_window(path, size, window)
+            turns = CT.build_turns(lines, s.status in ("busy", "waiting"))
             # two turns: the first turn of a cut window may be the middle of one the owner started
             if len(turns) >= 2 or window >= size or window >= CT.WINDOW_CAP:
                 break
@@ -382,7 +384,7 @@ class Notifier:
         waiting, drawn = False, None
         owner = owner_name()
         if prefs.replies == "chat" and s.name == chat_session():
-            return self._thread_events(s, path, turns, state, floor, prefs, owner, out)
+            return self._thread_events(s, path, turns, lines, state, floor, prefs, owner, out)
         for n, turn in enumerate(turns):
             reply = next((r for r in reversed(turn.replies) if r["text"]), None)
             if reply is None or reply["ts"] is None or not reply["uuid"]:
@@ -419,18 +421,39 @@ class Notifier:
                 out.append(self._reply_event(s, kind, reply["uuid"], line))
         return waiting
 
-    def _thread_events(self, s, path, turns: list, state: dict, floor: float, prefs: Prefs, owner: str, out: list[dict]) -> bool:
+    def _thread_events(self, s, path, turns: list, lines: list, state: dict, floor: float, prefs: Prefs, owner: str, out: list[dict]) -> bool:
         """_session_events for the chat session with replies = chat: its messages are the ones the chat thread draws from the session."""
         from . import chatcausal as CC     # here, not at the top: these build on chatkeep, which imports the chat page
         from . import chatthread as TH
         draw = CC.draw(path, owner, state_dir=self.settings.sala_state_dir)
         scheduled = {r["uuid"] for turn in turns if turn.scheduled for r in turn.replies}
         replies = {r["uuid"]: (turn, r["text"]) for turn in turns for r in turn.replies}
+        # the words written on the way to a tool call are no reply of a turn (reply_of drops a tool_use stop), so a progress line is told by its line
+        progress = {d.get("uuid") for d in lines if isinstance(d, dict) and d.get("type") == "assistant" and isinstance(d.get("message"), dict)
+                    and d["message"].get("stop_reason") == "tool_use" and d["message"].get("model") != "<synthetic>"}
+        # one ring per turn: only the last non-empty reply of a finished turn rings, as in _session_events; the others stay silent
+        unfinished, final = set(), set()
+        for n, turn in enumerate(turns):
+            if turn.open or (n == len(turns) - 1 and s.status in ("busy", "waiting")):
+                unfinished.update(r["uuid"] for r in turn.replies)
+                continue
+            last = next((r for r in reversed(turn.replies) if r["text"]), None)
+            if last is not None:
+                final.add(last["uuid"])
         for message in TH.read_tail_page(path, s.session_id, owner, THREAD_MESSAGES, True, draw)[0]:
             uuid, at = message.get("uuid"), TH._epoch(message.get("ts"))
             if message["role"] != "assistant" or not uuid or at < floor or uuid in state["done"]:
                 continue
+            if uuid in unfinished:     # it may still turn out to be the final reply of its turn
+                continue
             state["done"][uuid] = at
+            # a progress line stays silent unless its call drew a question card or a file (those are urgent notices and ring as drawn);
+            # a reply of a turn rings only as the final one. What is neither (an API error's line, a message that belongs to no turn of the
+            # owner) cannot be told apart from a final reply, so it keeps ringing as before.
+            if uuid in progress and not any(b["kind"] in ("question", "file_image", "file_sent") for b in message["blocks"]):
+                continue
+            if uuid in replies and uuid not in final:
+                continue
             if uuid in scheduled and not prefs.scheduled:
                 continue
             line = message_line(message, owner)
@@ -445,7 +468,7 @@ class Notifier:
             at = reply["ts"] / 1000
             if at < floor:
                 continue
-            if self.now() - at < THREAD_WAIT_S:
+            if reply["uuid"] in unfinished or self.now() - at < THREAD_WAIT_S:
                 waiting = True
             else:     # kept back or refused
                 state["done"][reply["uuid"]] = at
