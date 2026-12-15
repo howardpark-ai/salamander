@@ -7,7 +7,8 @@ THE MESSAGES, in time order.
      answer) too, which the transcript path leaves out unless it carries the owner's mark. A line the reconcile job wrote (`recovered`) is drawn with the key
      `recovered: true`, and the page puts a small note on it. A reply to sessions only, a refused line and a delivered message (`from` "other") are not drawn.
   2. A store line that the transcript also holds (same words, same role, within MATCH_MS) is drawn as the transcript's message: its uuid, time, cards, images
-     and files. A line the transcript does not hold (the relayed answer, a recovered one, a web message not yet delivered) is built from the line alone, its uuid
+     and files. An owner's line is compared and drawn without Claude Code's pasted_content wrapper and any system-reminder block (the transcript drops them
+     too), so a line with an image chip or a paste is the transcript's message and never drawn twice, tags and all. A line the transcript does not hold (the relayed answer, a recovered one, a web message not yet delivered) is built from the line alone, its uuid
      the line's id.
   3. The rest of what the thread shows is not in the store: the words a turn writes on the way to a tool call (a transcript block of type `thinking` the API
      labels narration, drawn as text), the files and questions of a reply, an interrupt, a command's output. The store holds final replies and inputs only, so these
@@ -17,7 +18,8 @@ THE MESSAGES, in time order.
 
 PAGES keep the keys the page reads: {"session", "messages", "offset", "before", "start", "busy", "cards"}; a cursor is a store line's `seq` (`before`: the first
 line of the page; `after`: its last). A page covers the time from its first store line to the next page's first. `later` is gone (the store line is written when
-the Stop hooks have passed, so nothing waits). `around` and `entry` (a Search result's transcript position) are the old path's.
+the Stop hooks have passed, so nothing waits). A page looks for its lines' copies (and a message's line) by time, SLACK_S either side, never by a count of lines, so a message queued long before it was
+delivered is drawn once whatever the page size. `around` and `entry` (a Search result's transcript position) are the old path's.
 
 LINKING. `<board>#N` (or `<board>#sN`) for each board that has a web address (the boards file's, and the home board's own), by shape, in text outside code and
 links, the same shapes the reply-links mod links, with the run `<board>#1, #2 and #3` continuing its board. The address is never a fixed host; a board with no
@@ -184,9 +186,20 @@ def _words(m: dict) -> str:
     return "\n".join(b.get("text", "") for b in m.get("blocks", []) if b.get("kind") not in ("image", "file_image"))
 
 
+def _owner_words(text: str) -> str:
+    """An owner's store body as the transcript draws it: Claude Code's pasted_content wrapper and any system-reminder block (the "sent from" line the web
+    adds) are not the owner's words and never drawn; the words inside the wrapper stay."""
+    return TR.PASTED_RE.sub("", TR.REMINDER_RE.sub("", text)).strip()
+
+
 def _built(r: dict, role: str, mark) -> dict | None:
     """The message a store line draws as when the transcript has no copy of it."""
-    m = {"uuid": r["id"], "role": role, "ts": _iso(int(r["ts"])), "blocks": [{"kind": "text", "text": r["body"], "truncated": False}]}
+    body = r["body"]
+    if role == "user" and isinstance(body, str):
+        body = _owner_words(body)
+        if not body:
+            return None
+    m = {"uuid": r["id"], "role": role, "ts": _iso(int(r["ts"])), "blocks": [{"kind": "text", "text": body, "truncated": False}]}
     if role == "assistant":
         m = CK._strip_mark(m, mark)
         if r.get("recovered"):
@@ -205,6 +218,8 @@ class _Line:
         text = r["body"] if isinstance(r["body"], str) else ""
         if self.role == "assistant":
             text = CT.shown_text(text, mark) or re.sub(r"\A\s*\[for [^\]\n]*\]\s*", "", text)
+        else:
+            text = _owner_words(text)
         self.words = CS._norm(text)
         self.seq, self.ts = int(r.get("seq") or 0), int(r.get("ts") or 0)
 
@@ -260,15 +275,11 @@ def _cursor(v: object) -> int:
     return int(v)
 
 
-def _bounded(lines: list[_Line], page: list[_Line], lo_ms: float, hi_ms: float | None, n: int) -> list[_Line]:
-    """The store lines whose transcript copies a page can hold: those within SLACK_S of the page's time window, and no more than `n` lines past its first
-    and last line (the page's size bounds the work, whatever the window)."""
-    if not page:
-        return []
-    at = {id(ln): i for i, ln in enumerate(lines)}
-    i0, i1 = at[id(page[0])], at[id(page[-1])]
-    return [ln for ln in lines[max(0, i0 - n):i1 + n + 1]
-            if lo_ms - SLACK_S * 1000 <= ln.ts and (hi_ms is None or ln.ts < hi_ms + SLACK_S * 1000)]
+def _bounded(lines: list[_Line], lo_ms: float, hi_ms: float | None) -> list[_Line]:
+    """The store lines whose transcript copies a page can hold: those within SLACK_S of the page's time window, however many lines that is. A line count
+    would cut off a queued line whose delivery is further than that many lines on, and the later page would draw the delivery a second time; the time window
+    is the same for a line and its copy on every page, so a message is drawn once whatever the page size."""
+    return [ln for ln in lines if lo_ms - SLACK_S * 1000 <= ln.ts and (hi_ms is None or ln.ts < hi_ms + SLACK_S * 1000)]
 
 
 def _cursor_of(pos: int) -> int:
@@ -359,7 +370,7 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
         draw = CC.draw(path, owner, state_dir=state_dir)
         t_shown, t_held = _window(path, sess.session_id, owner, rest, draw, lo_ms / 1000 - SLACK_S, None if hi_ms is None else hi_ms / 1000 + SLACK_S, cache)
     all_msgs = t_shown + t_held
-    matched = _match(_bounded(lines, page, lo_ms, hi_ms, n), all_msgs)
+    matched = _match(_bounded(lines, lo_ms, hi_ms), all_msgs)
 
     kept: list[dict] = []
     got: set[int] = set()              # the store lines of this page that the transcript's messages stand for

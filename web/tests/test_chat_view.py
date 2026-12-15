@@ -393,3 +393,90 @@ def test_the_route_draws_from_the_store_by_default_and_from_the_transcript_with_
     assert ("assistant", RELAYED) not in old and old[:2] == [("user", "hello"), ("assistant", "Hi.")]
     monkeypatch.delenv(CV.FLAG)
     assert said(get(url + "?around=0")["messages"]) == old, "`around` is a transcript position: the old path answers"
+
+
+# ── a line with pasted content, and a message delivered long after its store line ────────────────────────────
+PNG = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0K"}}
+TAGGED = ('[Image #4]\n\n<pasted_content id="77">\n Rowan wrote the table again\nwhy is it broken?\n\n'
+          '<system-reminder>sent from: PC web (Chrome, Windows), web build abc123</system-reminder>\n</pasted_content id="77">')
+
+
+def no_tags(msgs):
+    for m in msgs:
+        for b in m["blocks"]:
+            assert "<pasted_content" not in b.get("text", "") and "system-reminder" not in b.get("text", ""), b
+
+
+def test_a_user_line_with_an_image_and_pasted_content_is_drawn_once_without_tags(tmp_path):
+    lines = [human([{"type": "text", "text": TAGGED}, PNG], 1), assistant("Fixed the table.", 2)]
+    root, projects = home(tmp_path, lines)
+    CS.write_input(root, NAME, TAGGED, "hook-prompt", ts_ms=ms(1, 1))
+    CS.write_reply(root, NAME, "Fixed the table.", ts_ms=ms(2, 2))
+    msgs = ask(root, projects)["messages"]
+    assert [m["role"] for m in msgs] == ["user", "assistant"], "one copy of the user line"
+    assert not msgs[0]["uuid"].startswith("r:"), "the transcript's copy is the one drawn"
+    assert any(b["kind"] == "image" for b in msgs[0]["blocks"])
+    no_tags(msgs)
+    assert "Rowan wrote the table again" in said(msgs)[0][1]
+
+
+def test_a_user_line_the_transcript_lacks_is_drawn_without_tags(tmp_path):
+    root, projects = home(tmp_path, [assistant("Fixed.", 2)])
+    CS.write_input(root, NAME, TAGGED, "web", ts_ms=ms(1))
+    CS.write_input(root, NAME, "<system-reminder>sent from: PC web</system-reminder>", "web", ts_ms=ms(1, 5))
+    msgs = ask(root, projects)["messages"]
+    users = [m for m in msgs if m["role"] == "user"]
+    assert len(users) == 1 and users[0]["uuid"].startswith("r:")
+    no_tags(msgs)
+    assert said(users)[0][1].startswith("[Image #4]") and "why is it broken?" in said(users)[0][1]
+
+
+def queued_lines(turns: int):
+    """A message the owner queued at minute 1 that the session took up at minute 50, after `turns` other turns (two a minute): (transcript lines, store writer)."""
+    lines = []
+    for i in range(turns):
+        t = 2 + i // 2
+        lines += [human(f"beta {i}", t), assistant(f"gamma {i}", t)]
+    lines += [human("queued Rowan question", 50), assistant("queued answer", 51)]
+
+    def store(root):
+        CS.write_input(root, NAME, "queued Rowan question", "hook-prompt", ts_ms=ms(1))
+        for i in range(turns):
+            CS.write_input(root, NAME, f"beta {i}", "hook-prompt", ts_ms=ms(2 + i // 2, 20 * (i % 2)))
+            CS.write_reply(root, NAME, f"gamma {i}", ts_ms=ms(2 + i // 2, 20 * (i % 2) + 2))
+        CS.write_reply(root, NAME, "queued answer", ts_ms=ms(51, 2))
+    return lines, store
+
+
+@pytest.mark.parametrize("n", [1, 2, 3, 7])
+def test_a_queued_line_far_before_its_delivery_is_drawn_once_at_any_page_size(tmp_path, n):
+    lines, store = queued_lines(10)
+    root, projects = home(tmp_path, lines)
+    store(root)
+    got, pages = back_to_start(root, projects, n)
+    ids = [m["uuid"] for m in got]
+    assert len(ids) == len(set(ids)), "a uuid repeats"
+    assert sum(1 for r, t in said(got) if t == "queued Rowan question") == 1
+    assert len(got) == 2 * 10 + 2
+
+
+def test_a_burst_of_more_store_lines_than_a_page_between_a_queued_line_and_its_delivery_does_not_repeat_it(tmp_path):
+    lines, store = queued_lines(60)
+    root, projects = home(tmp_path, lines)
+    store(root)
+    got, pages = back_to_start(root, projects, 50)
+    assert pages > 1
+    ids = [m["uuid"] for m in got]
+    assert len(ids) == len(set(ids))
+    assert sum(1 for r, t in said(got) if t == "queued Rowan question") == 1
+
+
+def test_walks_at_several_page_sizes_give_the_same_messages(tmp_path):
+    lines, store = queued_lines(10)
+    root, projects = home(tmp_path, lines)
+    store(root)
+    want = sorted(said(ask(root, projects, n=1000)["messages"]))
+    for n in (1, 2, 3, 5, 7, 50, 100):
+        got, _ = back_to_start(root, projects, n)
+        assert sorted(said(got)) == want, n
+        assert len({m["uuid"] for m in got}) == len(got), n
