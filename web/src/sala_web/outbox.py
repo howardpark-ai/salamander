@@ -38,6 +38,7 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 import unicodedata
 from datetime import datetime
@@ -105,6 +106,7 @@ class Outbox:
         self._boxes: dict[str, list[dict]] = {}
         self._versions: dict[str, int] = {}
         self._scanned = False
+        self._add_lock = threading.Lock()      # `add` reads the list for its cid and appends under it, so a cid never makes two entries
 
     # ── disk ──────────────────────────────────────────────────────────────────────────────────────────────
     def _file(self, name: str) -> Path:
@@ -224,6 +226,10 @@ class Outbox:
     # ── writing ───────────────────────────────────────────────────────────────────────────────────────────
     def add(self, name: str, text: str, uploads: list[str], cid: str | None = None) -> tuple[dict, bool]:
         """A new held entry at the end of the list. A `cid` the list already has (the page asked twice) returns that entry, created False."""
+        with self._add_lock:
+            return self._add(name, text, uploads, cid)
+
+    def _add(self, name: str, text: str, uploads: list[str], cid: str | None) -> tuple[dict, bool]:
         box = self._load(name)
         if cid:
             for e in box:
