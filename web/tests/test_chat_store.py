@@ -745,3 +745,41 @@ def test_an_input_stored_twice_and_a_pasted_wrapper_are_one_drawn_message(tmp_pa
     pd = projects(tmp_path, [human(words, 1)])
     rows = CS.compare(root, NAME, sess=SESS, projects_dir=pd, owner=OWNER)
     assert len(rows) == 2 and [r["flag"] for r in rows] == [False, False] and all(r["drawn"] for r in rows)
+
+
+# ── a void reply the screen hides on purpose is not flagged ──────────────────────────────────────────────────
+VOID = "No response requested."
+DELIVERED = "Another Claude session sent a message:\nfrom: alpha-session\n\nplease check the table"
+
+
+def test_a_void_reply_after_a_delivered_message_is_not_drawn_by_design_and_not_flagged(tmp_path, screen_from_store):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, DELIVERED, "hook-prompt", ts_ms=ms(1))
+    CS.write_reply(root, NAME, VOID, ts_ms=ms(2))
+    rows = CS.compare(root, NAME, sess=None, projects_dir=tmp_path / "projects", owner=OWNER)
+    assert [(r["from"], r["drawn"], r["flag"]) for r in rows] == [("other", False, False), (NAME, False, False)]
+    assert [r["why"] for r in rows] == ["delivered message: not drawn by design", "void reply of a delivered message's turn: not drawn by design"]
+    assert all(r["why"].endswith("not drawn by design") for r in rows)
+
+
+def test_a_void_reply_does_not_take_the_screen_message_with_the_same_words(tmp_path, screen_from_store):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "say it again", "web", ts_ms=ms(1))
+    CS.write_reply(root, NAME, VOID, ts_ms=ms(2))
+    CS.write_input(root, NAME, DELIVERED, "hook-prompt", ts_ms=ms(3))
+    CS.write_reply(root, NAME, VOID, ts_ms=ms(4))
+    rows = CS.compare(root, NAME, sess=None, projects_dir=tmp_path / "projects", owner=OWNER)
+    assert [(r["drawn"], r["flag"]) for r in rows] == [(True, False), (True, False), (False, False), (False, False)]
+
+
+def test_a_void_reply_of_a_turn_the_owner_started_is_drawn_and_flagged_when_the_screen_lacks_it(tmp_path, screen_from_store, monkeypatch):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "anything to report", "web", ts_ms=ms(1))
+    CS.write_reply(root, NAME, VOID, ts_ms=ms(2))
+    rows = CS.compare(root, NAME, sess=None, projects_dir=tmp_path / "projects", owner=OWNER)
+    assert [(r["drawn"], r["flag"], r["why"]) for r in rows] == [(True, False, "drawn")] * 2
+    full = CS._screen_messages
+    monkeypatch.setattr(CS, "_screen_messages", lambda *a, **k: [m for m in full(*a, **k) if m["role"] == "user"])
+    rows = CS.compare(root, NAME, sess=None, projects_dir=tmp_path / "projects", owner=OWNER)
+    assert [(r["drawn"], r["flag"]) for r in rows] == [(True, False), (False, True)]
+    assert rows[1]["why"] == "not drawn by the screen path"
