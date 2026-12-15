@@ -13,7 +13,7 @@ the last LOOKBACK_DAYS days: a single file would grow for good and be read whole
          the row's `ts` is the earlier time it was typed. `alias` names the `o:` row this open takes over (one request, one row, never two).
          `client` (an `o:` row of the web chat only; older rows have none) is where the message was sent from: {kind, app_version, label, ua, web_build?}, clientkind.py.
   link   {id, ts, item}  the board item the request turned into (known after the work is launched).
-  close  {id, ts, why, by?}  `why` is rendered (a reply addressed to the person was drawn in the chat), click (he clicked the row), item_done (the linked board
+  close  {id, ts, why, by?}  `why` is rendered (a reply addressed to the person was drawn in the chat; a drawn `[pre-answer]` reply does not close a row linked to a board item), click (he clicked the row), item_done (the linked board
          item finished) or superseded_by_later_turn (a reply to it is recorded, the page never reported it drawn, and he has since typed a later request in the same
          session: `supersede`). `by` is the delivery that closed it.
 
@@ -303,10 +303,35 @@ def _record(root: Path, now_ms: int, zone=None) -> list[dict]:
     return RC.events_between(root, RC.day_of(now_ms - LOOKBACK_DAYS * RC.DAY_MS, zone), RC.day_of(now_ms, zone))
 
 
-def _close(root: Path, ids_by_delivery: dict[str, list[str]], why: str, now_ms: int, zone=None) -> int:
+def pre_answers(rec: list[dict]) -> set[str]:
+    """The ids of the record deliveries the writer labelled `[pre-answer]` (chatturns.split_label): a first look, such as "this became item N", not the result."""
+    return {e["id"] for e in rec if e["kind"] == "delivery" and CT.split_label(e.get("text") or "")[0] == "pre-answer"}
+
+
+def answers(rec: list[dict], open_: list[dict]) -> dict[str, list[str]]:
+    """`windows(rec)`, and beside it the result of a handed-off request: a reply to anyone (a result the session was sent and wrote into the chat is a reply to a
+    peer's turn, `windows` gives it no request) that is not a `[pre-answer]` and names the board item an open row is linked to answers that row, when it was
+    written after the row opened."""
+    out = {d: list(ids) for d, ids in windows(rec).items()}
+    held = pre_answers(rec)
+    for e in rec:
+        if e["kind"] != "delivery" or e["id"] in held:
+            continue
+        named = set(SP.named_items(e.get("text") or ""))
+        if named:
+            for r in open_:
+                if r["item"] and r["item"].lower() in named and e["ts"] >= r["ts"] and r["id"] not in out.setdefault(e["id"], []):
+                    out[e["id"]].append(r["id"])
+    return out
+
+
+def _close(root: Path, ids_by_delivery: dict[str, list[str]], why: str, now_ms: int, zone=None, rec: list[dict] | None = None) -> int:
+    """Close the open rows `ids_by_delivery` names. With `rec` (the record's events) given, a drawn `[pre-answer]` reply (why rendered) does not close a row that is
+    linked to a board item: the request is still unreceived, and its result, or the item's end, closes it later."""
     rs = [r for r in _rows(root, now_ms, zone=zone) if r["state"] == "open"]
     if not rs:
         return 0
+    first = pre_answers(rec) if rec is not None and why == "rendered" else set()
     at: dict[str, dict] = {}
     for r in rs:
         for i in [r["id"], *r["aliases"]]:
@@ -316,7 +341,7 @@ def _close(root: Path, ids_by_delivery: dict[str, list[str]], why: str, now_ms: 
     for did, ids in ids_by_delivery.items():
         for i in ids:
             r = at.get(i)
-            if r is not None and r["id"] not in done:
+            if r is not None and r["id"] not in done and not (did in first and r["item"]):
                 done.add(r["id"])
                 out.append(event("close", r["id"], now_ms, why=why, by=did))
     return append(root, out, zone) if out else 0
@@ -335,8 +360,9 @@ def on_rendered(root: Path, uuids: list[str], now_ms: int, zone=None) -> int:
     nothing; `settle` meets it once capture has written it."""
     if not uuids or not open_rows(root, now_ms, zone):
         return 0
-    w = windows(_record(root, now_ms, zone))
-    return _close(root, {d: w[d] for d in ("d:" + u for u in uuids) if w.get(d)}, "rendered", now_ms, zone)
+    rec = _record(root, now_ms, zone)
+    w = answers(rec, open_rows(root, now_ms, zone))
+    return _close(root, {d: w[d] for d in ("d:" + u for u in uuids) if w.get(d)}, "rendered", now_ms, zone, rec)
 
 
 def settle(root: Path, now_ms: int, zone=None) -> int:
@@ -345,8 +371,9 @@ def settle(root: Path, now_ms: int, zone=None) -> int:
     if not open_rows(root, now_ms, zone):
         return 0
     drawn = {d["uuid"] for d in CR.drawn_lines([root / (CR.LOG_NAME + ".1"), root / CR.LOG_NAME])}
-    w = windows(_record(root, now_ms, zone))
-    return _close(root, {d: ids for d, ids in w.items() if ids and RC.uuid_of(d) in drawn}, "rendered", now_ms, zone)
+    rec = _record(root, now_ms, zone)
+    w = answers(rec, open_rows(root, now_ms, zone))
+    return _close(root, {d: ids for d, ids in w.items() if ids and RC.uuid_of(d) in drawn}, "rendered", now_ms, zone, rec)
 
 
 def supersede(root: Path, now_ms: int, zone=None) -> int:
@@ -375,6 +402,12 @@ def supersede(root: Path, now_ms: int, zone=None) -> int:
         if got is not None and not any(i in shown for i in (r["id"], *r["aliases"])) and any(x["id"] != r["id"] and x["session"] == r["session"] and x["ts"] > got[0] for x in all_):
             out.append(event("close", r["id"], now_ms, why="superseded_by_later_turn", by=got[1]))
     return append(root, out, zone) if out else 0
+
+
+def answered_items(root: Path, now_ms: int, zone=None) -> set[str]:
+    """The board items (lowercased ids) of the rows that were closed because the answer reached the person (why rendered, or his click on the row's reply): the panel
+    draws no row for such an item from the item's state alone, whatever state it is in."""
+    return {r["item"].lower() for r in _rows(root, now_ms, zone=zone) if r["state"] == "closed" and r["item"] and r["why"] in ("rendered", "click")}
 
 
 def texts(root: Path, ids: list[str], now_ms: int, zone=None) -> dict[str, str]:

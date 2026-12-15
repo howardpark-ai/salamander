@@ -443,6 +443,22 @@ def test_an_item_that_is_done_has_no_row_drawn_or_not_and_its_line_does_not_come
         w.draw("a3", 25)
 
 
+def test_a_request_handed_to_an_item_keeps_one_row_through_its_pre_answer_and_leaves_when_the_result_is_drawn(w):
+    asked = [user("h1", 0, "ask the peer about the log"), assistant("a1", 1, use("toolu_M", "mcp__portal__portal_codemode_execute", code=CODE), "tool_use"),
+             sent("toolu_M", 2, MID), assistant("a2", 4, say("[pre-answer] This became demo#1."))]
+    items = RI.parse({"items": [item(1, message_id=MID, asked_at=T0)]}, "demo")
+    w.lines(*asked)
+    assert [r["item"]["id"] for r in doc(w, 3, items)["motion"]] == ["demo#1"]                       # asked, the item stands in for the line: one row
+    w.draw("a2", 5)
+    d = doc(w, 30, items)                                                                              # the pre-answer is drawn: the item is open, no result yet
+    assert [r["item"]["id"] for r in d["motion"]] == ["demo#1"] and d["count"] == 1
+    w.lines(*asked, peer("p", 20, " · id m-99887766 · re " + MID), assistant("a3", 21, say("[for Rowan] demo#1 is finished, the cause was a slow fixture.")))
+    assert [r["item"]["id"] for r in doc(w, 40, items)["motion"]] == ["demo#1"]                       # written, not drawn yet: still owed
+    w.draw("a3", 45)
+    d = doc(w, 60, items)                                                                              # the result reached the chat: no row, the item is still open on the board
+    assert d["motion"] == [] and d["count"] == 0
+
+
 def test_without_items_the_answer_is_what_it_was(w):
     w.lines(*message_turn(sent("toolu_M", 2, MID)))
     assert doc(w, 60, None)["motion"] == w.motion_at(60) and doc(w, 60, [])["motion"] == w.motion_at(60)

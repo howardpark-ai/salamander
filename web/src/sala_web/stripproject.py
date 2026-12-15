@@ -38,7 +38,9 @@ Row life, per message of his that has work launched in its turn (the state names
                (an acknowledgement, "handed to X") is no answer
   answer-ready the same, but the chat's last message is a drawn answer: the reply is held and draws after his next message (never above it). Nothing is stored or sent. Held for
                HANDOFF_AFTER (24 h) or more, counted from the reply's time (not from the row's last change), the row says `due_handoff`
-  delivered    any such reply is drawn (chat-rendered.log says so): the row is gone at once (no row is returned)
+  delivered    any such reply is drawn (chat-rendered.log says so): the row is gone at once (no row is returned). The board item the request turned into is no row either,
+               open or not (panelrows.py: the panel holds what he asked and has not received; the item's own life stays on the board). A reply labelled pre-answer
+               (such as "this became item N") does not end the request while its item is open: the ledger keeps the row, drawn as working, until the result is drawn
   passed       a deliver-now or answer-ready reply, never drawn, after which he typed a message AND the screen drew a newer reply (deliveryqueue.decide, reason "passed"): the
                conversation has moved on, so no row is returned and nothing delivers it late. It stays in its own place in the history. If work that grew from his
                message still runs, the row stays, as `working`, with no reply to deliver
