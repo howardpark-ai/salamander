@@ -3,6 +3,18 @@
    of #chat), so a class written into a reply's own HTML matches none of them. NO SIDEWAYS SCROLL at any width: every box may shrink and every run of text breaks
    anywhere. */
 body.chat-session #chat > .ans-under > .ans-card { position: relative; box-sizing: border-box; min-width: 0; max-width: 100%; margin: 0; padding: 0; list-style: none; color: var(--text); font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }   /* the box is the strip's row (style.css), drawn by app.js */
+/* the card is the strip's own row: the strip's rules (style.css) written again for a card under a reply, from the thread's own background (--bg) the way the strip's come from the panel's */
+body.chat-session #chat > .ans-under { --strip-row: color-mix(in srgb, var(--text) 10%, var(--bg)); --strip-muted: color-mix(in srgb, var(--text) var(--strip-pull), var(--muted)); --strip-faint: color-mix(in srgb, var(--text) var(--strip-pull), var(--faint)); --strip-link: color-mix(in srgb, var(--text) var(--strip-pull), var(--link)); --strip-warn: color-mix(in srgb, var(--text) var(--strip-pull), var(--warn)); --strip-waiting: color-mix(in srgb, var(--text) var(--strip-pull), var(--waiting)); }
+body.chat-session #chat > .ans-under .wait-row { --muted: var(--strip-muted); --faint: var(--strip-faint); --link: var(--strip-link); --warn: var(--strip-warn); --waiting: var(--strip-waiting); --bar: var(--accent); position: relative; flex: none; box-sizing: border-box; min-width: 0; padding: 8px 12px; border: 1px solid var(--border); border-left: 3px solid var(--bar); border-radius: 8px; background: var(--strip-row); color: var(--text); }
+body.chat-session #chat > .ans-under.ans-done .wait-row { --bar: var(--idle); }
+body.chat-session #chat > .ans-under .wait-line { display: grid; grid-template-columns: auto auto auto auto minmax(0, 1fr) auto; grid-template-rows: 20px 20px; align-items: baseline; min-width: 0; }
+body.chat-session #chat > .ans-under .wait-subj { grid-column: 1 / 6; grid-row: 1 / 3; display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; align-items: baseline; min-width: 0; font-size: 13px; font-weight: 600; line-height: 20px; }
+body.chat-session #chat > .ans-under .wait-id { grid-column: 1; grid-row: 1; max-width: 14em; margin-inline-end: 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--muted); }
+body.chat-session #chat > .ans-under .wait-subj :is(.wait-title, .wait-link) { grid-column: 1 / -1; grid-row: 2; display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+body.chat-session #chat > .ans-under .wait-link { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; }
+body.chat-session #chat > .ans-under .wait-link:hover { text-decoration-color: currentColor; }
+body.chat-session #chat > .ans-under .wait-subj .wait-link, body.chat-session #chat > .ans-under .wait-subj .wait-link:hover { text-decoration: none; }   /* a row's title is a link by its place and its cursor, with no line under it; the result link keeps its line */
+body.chat-session #chat > .ans-under .new { grid-column: 2; grid-row: 1; margin-inline-end: 8px; display: inline-block; white-space: nowrap; font-size: 12px; font-weight: 600; line-height: 20px; padding: 0 8px; border-radius: 999px; background: var(--label-bg, color-mix(in srgb, var(--accent) 16%, var(--panel))); color: var(--label-fg, var(--link)); }
 body.chat-session #chat > .ans-under a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 body.chat-session #chat > .ans-under .ans-cbody { min-width: 0; margin-top: 8px; padding-bottom: 4px; }
 body.chat-session #chat > .ans-under .ans-cbody > :empty { display: none; }
@@ -55,6 +67,9 @@ body.chat-session #chat > .ans-under + .msg.user { margin-top: 16px; }
   :is(body.chat-session, body) #chat-strip-wait .wait-row .ans-toggle { width: 44px; height: 44px; margin-right: -4px; border-radius: 0; }
   :is(body.chat-session, body) #chat-strip-wait .wait-row .ans-toggle::after { content: none; }
   :is(body.chat-session, body) #chat-strip-wait .wait-row .ans-board { padding: 12px 0; }
+  body.chat-session #chat > .ans-under .wait-row { padding-block: 4px 0; }
+  body.chat-session #chat > .ans-under .wait-line { grid-template-rows: 20px 44px; }
+  body.chat-session #chat > .ans-under .wait-subj .wait-link { align-self: center; padding-block: 12px; }
 }
 
 /* THE KEYBOARD UP with a row open (body.ans-kbd, chatanswer.js layout): the strip takes the pane but about three lines of the thread, its list scrolls inside, and
