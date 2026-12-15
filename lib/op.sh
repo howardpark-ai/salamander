@@ -299,6 +299,7 @@
 : "${SALA_OP_REBOOT:=on}"                                  # `op reboot` and `op poweroff` are queued (the owner's words required); off: both refused (kill switch)
 : "${SALA_OP_LOCK_WAIT:=600}"                              # seconds the runner waits for a relaunch that holds the recycle lock
 : "${SALA_OP_SWEEP_WAIT:=1800}"                            # seconds the runner gives a relaunch's sweep (the lock to free)
+: "${SALA_OP_RENAME_WAIT:=8100}"   # seconds the waiter gives a rename's background worker (its 2 h of tries, a quarter hour over)
 : "${SALA_OP_SETTLE_WAIT:=$((SALA_RETRY_WINDOW + 900))}"   # seconds the waiter gives a set with panes outstanding
 : "${SALA_OP_KICK_END:=5}"                                 # seconds after an operation ends before the next queued one is looked for (op_kick_end); the timer's 2 min is the backstop
 : "${SALA_OP_EVENT_TIMEOUT:=30}"                           # seconds the end-of-op report to stackshot (client.py event) is given; a slow one is logged and dropped
@@ -1257,6 +1258,9 @@ op_shape() {
         [ $# -eq 2 ] || { op_bad "rename takes exactly OLD NEW"; return 1; }
         op_session_ok "$1" && op_session_ok "$2" || return 1
         OP_RUN=(rename "$1" "$2"); OP_PLAN=("${OP_RUN[@]}" --dry-run); OP_TARGETS="$1 $2"
+        # stackshot serializes renames per project page (a second one is answered 409 "in progress"), so two renames of one project's agents queue one after the other: the project's page key,
+        # from the project record the plan reads (rename_record_plan), is a third key. A record that cannot say (stale, missing, no entry to rename, two projects) adds none: the names alone, as before.
+        OP_KEYS="$1 $2"; if rename_record_plan "$1" "$2" >/dev/null 2>&1 && [ -n "$RL_HUB" ]; then OP_KEYS="$1 $2 proj:$RL_HUB"; fi
         # PARALLEL: yes, both names are session names, as tmux and the pane map know them (a sleeper whose tmux session is gone has its map row alone)
         OP_PAR=par ;;
     lane)
@@ -1522,6 +1526,7 @@ op_main() {
     case "$1" in
         --list) op_list; return ;; --status) op_status "${2:-}"; return ;; --cancel) op_cancel "${2:-}"; return ;;
         --run) trap op_kick_end EXIT; op_run "${2:-}"; return ;; --settle) trap op_kick_end EXIT; op_settle "${2:-}" "${3:-}"; return ;; --stuck) trap op_kick_end EXIT; op_stuck_main "${2:-}"; return ;;
+        --rename-wait) trap op_kick_end EXIT; op_rename_wait "${2:-}" "${3:-}"; return ;;
         --plan) mode=plan; shift ;;
         -h|--help) case "${2:-}" in --full) op_usage ;; '') op_usage_short ;; *) op_usage_short >&2; return 2 ;; esac; return 0 ;;
     esac
@@ -1970,6 +1975,7 @@ op_run() {  # <id> — the unit's main process
         if [ "$rc" = 6 ]; then op_finish "$id" stuck "salamander ${OP_RUN[*]} exited 6: $(op_out_tail "$id" 4) (no claude -p: stackshot would not register the agent or its project record could not answer, so no pane was made; once it is registered or the record is fresh, say the words again)"; return 0; fi
         op_finish "$id" stuck "salamander ${OP_RUN[*]} exited $rc: $(op_out_tail "$id" 4) (no claude -p: only stackshot can register the agent; once it is registered, say the words again)"; return 0
     fi
+    if [ "$verb" = rename ] && [ "$rc" = 7 ]; then op_rename_hand "$id"; return 0; fi   # the pane step is the background worker's (THE RENAME WAITS FOR ITS WORKER)
     [ "$rc" = 0 ] || { op_stuck "$id" "$(op_run_words) exited $rc: $(op_out_tail "$id" 3)"; return 0; }
     if [ "$OP_LOCK" = own ]; then
         # a relaunch runs on as a detached driver holding the lock (the sweep, the self-worker): its end is the lock freed
@@ -1984,6 +1990,28 @@ op_done() { op_finish "$1" done "$2"; }
 op_stuck_main() {  # <id> — the stuck handler's unit (sala-op-<id>-stuck), for a runner that ended without a result: the why is on the marker
     local id="$1"; [ -n "$id" ] && [ -f "$(op_file "$id")" ] || die "no operation '$id'"
     op_put "$id" waiter "$$"; op_stuck "$id" "$(op_val "$id" why)"
+}
+# THE RENAME WAITS FOR ITS WORKER: a rename whose pane step is handed to its background worker (a busy pane, a record that lags stackshot's answer, a page busy with another rename; lib/rename.sh,
+# rename_handoff) exits 7 under the queue and names the worker's pid on a line. The op then reads `waiting`, not done: a waiter (the shape of op_settle) watches that pid and ends the op when it is gone,
+# done when the rename shows (op_verify), stuck when it does not. No claude -p for it: the worker's failure is already diagnosed, and the guard keeps a claude process from running a verb anyway.
+op_rename_hand() {  # <id> — from op_run, rc 7
+    local id="$1" wp
+    wp=$(sed -n 's/^.*RENAME-WORKER \([0-9][0-9]*\)$/\1/p' "$(op_out "$id")" 2>/dev/null | tail -n 1)
+    [ -n "$wp" ] || { op_finish "$id" stuck "salamander ${OP_RUN[*]} handed its pane step to a background worker but named none (no claude -p: see $SALA_LOG_DIR/salamander-rename.log)"; return 0; }
+    op_put "$id" state waiting; op_put "$id" worker "$wp"
+    op_say "$id" "waiting for the rename's background worker (pid $wp; up to $(op_dur "$SALA_OP_RENAME_WAIT")): $(op_out_tail "$id" 2)"
+    setsid "$SALA_BIN" op --rename-wait "$id" "$wp" </dev/null >> "$(op_oplog "$id")" 2>&1 9>&- &
+}
+op_rename_wait() {  # <id> <worker pid> — the waiter: the worker ended → done when the rename shows (op_verify), else stuck; still at it past the window → stuck
+    local id="$1" wp="$2" deadline a
+    [ -n "$id" ] && [ -n "$wp" ] || die "usage: salamander op --rename-wait <id> <pid>"
+    [ -f "$(op_file "$id")" ] || exit 0
+    op_put "$id" waiter "$$"; op_put "$id" state waiting; deadline=$(( $(date +%s) + SALA_OP_RENAME_WAIT ))
+    while kill -0 "$wp" 2>/dev/null && [ "$(date +%s)" -lt "$deadline" ]; do sleep "$SALA_OP_POLL"; done
+    mapfile -t a < <(op_vals "$id" arg)
+    if kill -0 "$wp" 2>/dev/null; then op_finish "$id" stuck "the rename's background worker (pid $wp) was still trying after $(op_dur "$SALA_OP_RENAME_WAIT") (no claude -p: see $SALA_LOG_DIR/salamander-rename.log)"; return 0; fi
+    if op_verify "$id"; then op_done "$id" "renamed ${a[0]:-} to ${a[1]:-} (its background worker finished it)"
+    else op_finish "$id" stuck "the rename's background worker ended without renaming '${a[0]:-}': $OP_VERIFY_WHY (no claude -p: see $SALA_LOG_DIR/salamander-rename.log)"; fi
 }
 op_stuck() {  # <id> <failure> — the one claude -p, then the result
     local id="$1" why="$2" verdict

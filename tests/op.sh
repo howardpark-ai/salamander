@@ -77,7 +77,8 @@ SALA="$ROOT/bin/salamander"; SOCK="sala-op-$$"; T="tmux -L $SOCK -f /dev/null"; 
 unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # this server stands in for the fleet's
 cleanup() {
     local f p; for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
-    for p in $(pgrep -f "salamander op --settle" 2>/dev/null); do grep -qz "HOME=$HOME" "/proc/$p/environ" 2>/dev/null && kill "$p" 2>/dev/null; done
+    [ -s "$HOME/rn-worker.pid" ] && kill "$(<"$HOME/rn-worker.pid")" 2>/dev/null   # the stand-in worker of the rename section (its own sleep, by pid)
+    for p in $(pgrep -f "salamander op --(settle|rename-wait)" 2>/dev/null); do grep -qz "HOME=$HOME" "/proc/$p/environ" 2>/dev/null && kill "$p" 2>/dev/null; done
     $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
     for p in $(pgrep -x claude); do [ "$HOME/.local/share/claude/versions/9.9.9" -ef "/proc/$p/exe" ] && kill -9 "$p" 2>/dev/null; done
     rm -rf "$HOME" 2>/dev/null; true
@@ -1077,6 +1078,78 @@ touch "$HOME/norun"
 enq recycle --from session-a --words "recycle claude for the log test"
 [ "$RC" = 0 ] && ! grep -q 'op refused' "$OPLOG" && ok "a queued call leaves no refusal line" || bad "queued logged refusal: rc=$RC [$(<"$OPLOG")]"
 [ -n "$ID" ] && "$SALA" op --cancel "$ID" >/dev/null 2>&1
+rm -f "$HOME/norun"
+
+echo "== rename: two renames of one project queue one after the other (the project's key), another project's runs beside them; a record that cannot say adds no key"
+RNREC="$HOME/rn-record.json"; RNOLD="$HOME/rn-record-old.json"
+python3 - "$RNREC" "$RNOLD" <<'PY'
+import datetime, json, sys
+def rec(gen):
+    ag = lambda *n: {x: {"front": True, "role": "builder", "mandate_line": "builds the demo things"} for x in n}
+    return {"schema": 1, "generated": gen, "by_key": {"projects/demo": "prj_demo", "projects/other": "prj_other"},
+            "projects": {"prj_demo": {"id": "prj_demo", "key": "projects/demo", "keeper": "demo-main", "agents": ag("demo-main", "sala-test-k1", "sala-test-k2")},
+                         "prj_other": {"id": "prj_other", "key": "projects/other", "keeper": "other-main", "agents": ag("other-main", "sala-test-k3")}}}
+now = datetime.datetime.now(datetime.timezone.utc)
+json.dump(rec(now.strftime("%Y-%m-%dT%H:%M:%SZ")), open(sys.argv[1], "w"))
+json.dump(rec((now - datetime.timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ")), open(sys.argv[2], "w"))
+PY
+rnenv() { env -u SALA_AGENT_CHECK SALA_PROJECT_RECORD="$1" SALA_PROJECT_RECORD_MAX_AGE=1800 SALA_STACKSHOT_CLIENT="$HOME/nowhere.py" SALA_STACKSHOT_DIR= "${@:2}"; }   # <record file> <command…>
+rkeys() { rnenv "$1" bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_shape rename "$2" "$3" >/dev/null 2>&1; echo "$OP_PAR|$OP_KEYS"' _ "$ROOT" "$2" "$3"; }   # <record> <OLD> <NEW> → par|keys
+KA=$(rkeys "$RNREC" sala-test-k1 demo-k1); KB=$(rkeys "$RNREC" sala-test-k2 demo-k2); KC=$(rkeys "$RNREC" sala-test-k3 demo-k3)
+[ "$KA" = "par|sala-test-k1 demo-k1 proj:projects/demo" ] && [ "$KB" = "par|sala-test-k2 demo-k2 proj:projects/demo" ] && [ "$KC" = "par|sala-test-k3 demo-k3 proj:projects/other" ] \
+    && ok "two renames on projects/demo carry the same extra key, the one on projects/other another" || bad "project keys: [$KA] [$KB] [$KC]"
+KS=$(rkeys "$RNOLD" sala-test-k1 demo-k1); KN=$(rkeys "$HOME/no-such-record.json" sala-test-k1 demo-k1); KU=$(rkeys "$RNREC" sala-test-zz demo-zz)
+[ "$KS" = "par|sala-test-k1 demo-k1" ] && [ "$KN" = "par|sala-test-k1 demo-k1" ] && [ "$KU" = "par|sala-test-zz demo-zz" ] \
+    && ok "a stale record, a missing one and a name on no project add no key: today's keys, still par, never blocked" || bad "fallback keys: [$KS] [$KN] [$KU]"
+touch "$HOME/norun"; RN0=$(( $(date +%s) + 5000 ))
+KI1="$RN0-1"; KI2="$((RN0+1))-2"; KI3="$((RN0+2))-3"
+mkop "$KI1" rename sala-test-k1 demo-k1; mkop "$KI2" rename sala-test-k2 demo-k2; mkop "$KI3" rename sala-test-k3 demo-k3
+rnenv "$RNREC" "$SALA" watch --ops >/dev/null 2>&1
+[ "$(mval "$KI1" state)" = running ] && [ "$(mval "$KI2" state)" = queued ] && [ "$(mval "$KI3" state)" = running ] && [ "$(mval "$KI1" keys)" = "sala-test-k1 demo-k1 proj:projects/demo" ] \
+    && ok "the tick starts the first rename of a project and another project's, and holds the second rename of the first project back" || bad "tick: $(mval "$KI1" state) $(mval "$KI2" state) $(mval "$KI3" state) keys=$(mval "$KI1" keys)"
+rm -f "$OPS/$KI1.op" "$OPS/$KI2.op" "$OPS/$KI3.op"
+
+echo "== rename: a rename whose pane step is handed to its background worker (exit 7) reads waiting, then done or stuck; no claude -p, no stuck post"
+# the verb stands in as a copy of the tree whose lib/rename.sh only hands off: bin/salamander, every other file linked
+FR="$HOME/fakeroot"; mkdir -p "$FR/bin" "$FR/lib"; cp "$ROOT/bin/salamander" "$FR/bin/salamander"
+for f in "$ROOT"/*; do [ "${f##*/}" = bin ] || [ "${f##*/}" = lib ] || [ "${f##*/}" = tests ] || ln -sf "$f" "$FR/${f##*/}"; done
+for f in "$ROOT"/lib/*; do ln -sf "$f" "$FR/lib/${f##*/}"; done
+rm -f "$FR/lib/rename.sh"
+cat > "$FR/lib/rename.sh" <<'EOF'
+echo "⏳ 'x' can't take a rename now (busy); retrying every minute for 2 h in the background — the result is posted"
+echo "RENAME-WORKER $(cat "$HOME/rn-worker.pid")"
+exit ${RN_FAKE_RC:-7}
+EOF
+frunop() { : >> "$SALA_LOG_DIR/salamander-op-$1.log"; SALA_BIN="$FR/bin/salamander" SALA_ROOT="$FR" SALA_CGROUP_FILE="$HOME/op-unit.cgroup" "$FR/bin/salamander" op --run "$1" >/dev/null 2>&1; }   # the unit's runner, by hand, with the stand-in verb
+rnworker() { sleep 600 </dev/null >/dev/null 2>&1 & echo $! > "$HOME/rn-worker.pid"; disown; }   # a stand-in for the background worker: a process of its own, ended by pid
+$T new-session -d -s sala-test-rn1 -c "$HOME"; $T new-session -d -s sala-test-rn2 -c "$HOME"
+RW1="$((RN0+10))-1"; RW2="$((RN0+11))-2"; : > "$POSTS"; H0=$(runs)
+mkop "$RW1" rename sala-test-rn1 demo-rn1; SALA_OP_STUCK=on tick; rnworker; frunop "$RW1"
+waitfor "[ -n \"\$(mval '$RW1' waiter)\" ]" 20
+[ "$(mval "$RW1" state)" = waiting ] && [ ! -f "$DONE/$RW1.op" ] && [ "$(mval "$RW1" worker)" = "$(<"$HOME/rn-worker.pid")" ] && kill -0 "$(mval "$RW1" waiter)" 2>/dev/null \
+    && [ "$(runs)" = "$H0" ] && [ -z "$(mval "$RW1" helper)" ] && [ "$(nposts "stuck")" = 0 ] && [ "$(nposts "$LG")" = 0 ] \
+    && ok "a rename handed to its worker reads waiting (a waiter on the worker's pid), not done: no claude -p, no stuck post, no result post yet" || bad "rename waiting: $(cat "$OPS/$RW1.op" 2>/dev/null) runs=$(runs) posts=$(slurp "$POSTS")"
+SALA_OP_STUCK=on tick; [ "$(mval "$RW1" state)" = waiting ] && ok "a tick leaves a waiting rename alone (its waiter is alive)" || bad "tick on a waiting rename: $(mval "$RW1" state)"
+kill "$(<"$HOME/rn-worker.pid")" 2>/dev/null; tmux rename-session -t =sala-test-rn1 demo-rn1   # the worker is done: the pane has the new name
+waitfor "[ -f '$DONE/$RW1.op' ]" 40
+[ "$(mval "$RW1" state)" = done ] && has "$(mval "$RW1" result)" "renamed sala-test-rn1 to demo-rn1" && [ "$(runs)" = "$H0" ] && [ "$(nposts "stuck")" = 0 ] && [ "$(nposts "$LG")" = 1 ] \
+    && ok "the worker ended with the pane renamed: the op is done, one post, still no claude -p" || bad "rename done: $(cat "$DONE/$RW1.op" 2>/dev/null) runs=$(runs) posts=$(slurp "$POSTS")"
+# the worker gives up (it ends and the pane keeps its name): stuck at once with the failure post, no claude -p
+: > "$POSTS"; mkop "$RW2" rename sala-test-rn2 demo-rn2; SALA_OP_STUCK=on tick; rnworker; frunop "$RW2"
+waitfor "[ -n \"\$(mval '$RW2' waiter)\" ]" 20
+[ "$(mval "$RW2" state)" = waiting ] && ok "a second rename also reads waiting while its worker runs" || bad "second rename: $(mval "$RW2" state)"
+kill "$(<"$HOME/rn-worker.pid")" 2>/dev/null
+waitfor "[ -f '$DONE/$RW2.op' ]" 40
+[ "$(mval "$RW2" state)" = stuck ] && [ -z "$(mval "$RW2" helper)" ] && [ "$(runs)" = "$H0" ] && [ "$(nposts "$LG")" = 1 ] && has "$(post "$LG")" "rename of sala-test-rn2 is stuck" \
+    && ok "the worker gave up: the op ends stuck with its one failure post, no claude -p" || bad "rename stuck: $(cat "$DONE/$RW2.op" 2>/dev/null) runs=$(runs) posts=$(slurp "$POSTS")"
+# a rename that exits 7 with no worker named is stuck at once, no claude -p
+: > "$POSTS"; RW3="$((RN0+12))-3"; mkop "$RW3" rename sala-test-rn2 demo-rn3; SALA_OP_STUCK=on tick
+sed -i 's/^echo "RENAME-WORKER.*$//' "$FR/lib/rename.sh"; frunop "$RW3"
+[ "$(mval "$RW3" state)" = stuck ] && [ "$(runs)" = "$H0" ] && ok "exit 7 with no worker named: stuck, no claude -p" || bad "no worker: $(cat "$DONE/$RW3.op" 2>/dev/null) runs=$(runs)"
+# every other failed rename keeps today's path: the one claude -p
+: > "$POSTS"; RW4="$((RN0+13))-4"; mkop "$RW4" rename sala-test-rn2 demo-rn4; SALA_OP_STUCK=on tick; RN_FAKE_RC=1 frunop "$RW4"
+[ "$(runs)" = $((H0 + 1)) ] && ok "a rename that fails otherwise (exit 1) still gets its one claude -p" || bad "exit 1 rename: runs=$(runs) (was $H0) / $(cat "$DONE/$RW4.op" 2>/dev/null)"
+$T kill-session -t sala-test-rn1 2>/dev/null; $T kill-session -t sala-test-rn2 2>/dev/null; $T kill-session -t demo-rn1 2>/dev/null
 rm -f "$HOME/norun"
 
 [ "$fail" = 0 ] && echo "op: pass" || echo "op: FAIL"
