@@ -2,7 +2,7 @@
 
 Today the web chat is a view of each session's transcript, and a reply is drawn only when the transcript says it was meant for the owner. A reply that missed the
 mark is hidden and nobody can tell. The store is the other half of the design: writing a reply here is the delivery, and what the screen draws is presentation. In this
-stage the store is only written, and `compare` lists which of its lines the existing screen path (chatthread.answer) does not draw. Nothing here changes the ledger, the
+stage the store is only written, and `compare` lists which of its lines the screen path (chatview.answer; chatthread.answer when SALA_CHAT_FROM=transcript) does not draw. Nothing here changes the ledger, the
 panel, a count or a notification.
 
 THE FILE. One append-only file per session: <state>/chat-record/store/<session>.jsonl, one JSON line each, numbered per session. The number and the write share one
@@ -52,6 +52,7 @@ from . import chatrecord as RC
 from . import config as CFG
 from . import chatturns as CT
 from . import clientkind as CK
+from . import transcript as TR
 
 log = logging.getLogger("sala.chatstore")
 
@@ -515,12 +516,27 @@ def read(root: Path, session: str, archive: bool = False) -> list[dict]:
     return lines(root, session, archive)
 
 
-def drawn_by_screen(root: Path, session: str, *, sess, projects_dir: Path, owner: str, host: str = "") -> list[tuple[str, str]]:
-    """What the existing screen path (chatthread.answer, the route behind GET /api/chat/thread) draws for `session`: (role, text) in order. Read only."""
+def _screen_messages(root: Path, session: str, *, sess, projects_dir: Path, owner: str, host: str = "") -> list[dict]:
+    """The messages the screen draws for `session`, in order. Read only. It follows the route behind GET /api/chat/thread: the store's lines and the transcript's
+    mid-turn lines (chatview.answer) by default, the old path (chatthread.answer) when SALA_CHAT_FROM selects it."""
     from . import chatthread as T      # imported here: the writers need none of the web app
-    page = T.answer(name=session, sess=sess, projects_dir=Path(projects_dir), owner=owner, n=100000, before=None, around=None, after=None, host=host, cache={},
-                    rest=False, state_dir=Path(root))
-    return [(m["role"], "\n".join(b.get("text", "") for b in m["blocks"] if b.get("kind") != "image")) for m in page["messages"]]
+    from . import chatview as V
+    if V.from_transcript():
+        page = T.answer(name=session, sess=sess, projects_dir=Path(projects_dir), owner=owner, n=100000, before=None, around=None, after=None, host=host, cache={},
+                        rest=False, state_dir=Path(root))
+    else:
+        page = V.answer(name=session, sess=sess, projects_dir=Path(projects_dir), owner=owner, n=100000, before=None, after=None, host=host, cache={},
+                        rest=False, state_dir=Path(root))
+    return page["messages"]
+
+
+def _words(m: dict) -> tuple[str, str]:
+    return (m["role"], "\n".join(b.get("text", "") for b in m["blocks"] if b.get("kind") != "image"))
+
+
+def drawn_by_screen(root: Path, session: str, *, sess, projects_dir: Path, owner: str, host: str = "") -> list[tuple[str, str]]:
+    """What the screen draws for `session`: (role, text) in order (`_screen_messages`)."""
+    return [_words(m) for m in _screen_messages(root, session, sess=sess, projects_dir=projects_dir, owner=owner, host=host)]
 
 
 def _same(drawn: str, stored: str) -> bool:
@@ -533,8 +549,13 @@ def compare(root: Path, session: str, *, sess, projects_dir: Path, owner: str, h
     order). `flag`: a line the screen should show and does not: a reply or the owner's input with status ok that is not drawn. Never flagged: a refused line
     (never drawn, never filled in), a sessions-only reply, a delivered message (the screen leaves those out by design)."""
     _check_root(root)
-    screen = drawn_by_screen(root, session, sess=sess, projects_dir=projects_dir, owner=owner, host=host)
+    msgs = _screen_messages(root, session, sess=sess, projects_dir=projects_dir, owner=owner, host=host)
+    screen = [_words(m) for m in msgs]
     used = [False] * len(screen)
+    at = {m.get("uuid"): i for i, m in enumerate(msgs)}      # the screen draws a store line under its own id: that message answers that line, whatever other line has the same words
+    for r in lines(root, session):
+        if r["kind"] == "text" and r["id"] in at:
+            used[at[r["id"]]] = True
     mark = CT._mark_re(owner)
     out = []
     for r in lines(root, session):
@@ -542,9 +563,16 @@ def compare(root: Path, session: str, *, sess, projects_dir: Path, owner: str, h
         text = r["body"]
         if role == "assistant":
             text = CT.shown_text(text, mark) or re.sub(r"\A\s*\[for [^\]\n]*\]\s*", "", text)
-        hit = next((i for i, (ro, tx) in enumerate(screen) if not used[i] and ro == role and _same(tx, text)), None) if r["kind"] == "text" else None
-        if hit is not None:
-            used[hit] = True
+        else:      # the owner's words as the screen draws them: without Claude Code's pasted_content wrapper and any system-reminder block
+            text = TR.PASTED_RE.sub("", TR.REMINDER_RE.sub("", text)).strip()
+        hit = at.get(r["id"]) if r["kind"] == "text" else None
+        if hit is None and r["kind"] == "text" and r["status"] == "ok" and r["from"] != "other" and r["to"] != "sessions":      # a line the screen leaves out never takes a message
+            hit = next((i for i, (ro, tx) in enumerate(screen) if not used[i] and ro == role and _same(tx, text)), None)
+            if hit is not None:
+                used[hit] = True
+            elif role == "user" and r["status"] == "ok":      # the same input stored twice (the typed words, then the hook's line with its chip): the screen draws it once
+                from . import chatview as V
+                hit = next((i for i, (ro, tx) in enumerate(screen) if ro == "user" and abs(V._stamp_ms(msgs[i]) - r["ts"]) <= V.DUP_MS and _same(tx, text)), None)
         should = r["status"] == "ok" and r["kind"] == "text" and r["from"] != "other" and r["to"] != "sessions" and bool(_norm(text))      # a message of files only has no words to find
         why = "drawn" if hit is not None else "refused: never drawn" if r["status"] != "ok" else "delivered message: not drawn by design" if r["from"] == "other" \
             else "sessions only" if r["to"] == "sessions" else "not drawn by the screen path"

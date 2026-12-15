@@ -17,6 +17,7 @@ import os
 import shutil
 import socket
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -691,3 +692,56 @@ def test_the_command_line_compare_finds_the_drawn_lines_and_the_strip_source_rea
     rows = [ln.split("\t") for ln in capsys.readouterr().out.splitlines()]
     assert not [r for r in caplog.records if "strip-source" in r.getMessage()]      # the stub session lacked sleeping and pid: the strip's facts failed and were logged
     assert rc == 0 and [(r[0], r[3]) for r in rows] == [(f"r:{NAME}:1", "drawn"), (f"r:{NAME}:2", "drawn")]
+
+
+# ── compare measures what the live screen serves ─────────────────────────────────────────────────────────────
+def ms(minute: int, second: int = 0) -> int:
+    """The epoch milliseconds of the minute test_chatturns.ts(minute) writes."""
+    return int(datetime(2026, 10, 14, 10, minute, second, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+@pytest.fixture
+def screen_from_store(monkeypatch):
+    """The default of the route: the store draws the screen (the suite's conftest pins the old path)."""
+    monkeypatch.delenv("SALA_CHAT_FROM", raising=False)
+
+
+def test_compare_follows_the_switch_the_route_uses(tmp_path, monkeypatch):
+    root = state(tmp_path)
+    reply = "Plan B is ready: the migration needs two steps."
+    CS.write_reply(root, NAME, reply, ts_ms=ms(6))
+    pd = projects(tmp_path, [peer("Another Claude session sent a message:\nfrom: demo-other\n\nplan b?", 5), assistant(reply, 6)])
+    monkeypatch.setenv("SALA_CHAT_FROM", "transcript")
+    (old,) = CS.compare(root, NAME, sess=SESS, projects_dir=pd, owner=OWNER)
+    assert (old["drawn"], old["flag"]) == (False, True), "the old path hides a relayed answer"
+    monkeypatch.delenv("SALA_CHAT_FROM")
+    (new,) = CS.compare(root, NAME, sess=SESS, projects_dir=pd, owner=OWNER)
+    assert (new["drawn"], new["flag"]) == (True, False), "the store path draws it, and compare says what the screen serves"
+
+
+def test_a_refused_line_with_the_same_words_does_not_take_the_screen_message_of_its_retry(tmp_path, screen_from_store):
+    root = state(tmp_path)
+    CS.write_reply(root, NAME, "Same words again.", ts_ms=ms(1))
+    CS.void_last(root, NAME)
+    CS.write_reply(root, NAME, "Same words again.", ts_ms=ms(2))
+    rows = CS.compare(root, NAME, sess=None, projects_dir=tmp_path / "projects", owner=OWNER)
+    assert [(r["id"], r["status"], r["drawn"], r["flag"]) for r in rows if r["status"] == "ok"] == [(f"r:{NAME}:3", "ok", True, False)]
+
+
+def test_a_delivered_message_does_not_take_the_screen_message_of_a_short_reply(tmp_path, screen_from_store):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "Another Claude session sent a message:\nfrom: demo-other\n\nplease say ok when you are done", "hook-prompt", ts_ms=ms(1))
+    CS.write_reply(root, NAME, "ok", ts_ms=ms(2))
+    rows = CS.compare(root, NAME, sess=None, projects_dir=tmp_path / "projects", owner=OWNER)
+    assert [(r["from"], r["drawn"], r["flag"]) for r in rows] == [("other", False, False), (NAME, True, False)]
+
+
+def test_an_input_stored_twice_and_a_pasted_wrapper_are_one_drawn_message(tmp_path, screen_from_store):
+    root = state(tmp_path)
+    words = "the table is broken and the notes are too long"
+    CS.write_input(root, NAME, words, "web", ts_ms=ms(1))
+    CS.write_input(root, NAME, f'[Image #1] <pasted_content id="a1"><system-reminder>sent from the web</system-reminder>{words}</pasted_content id="a1">',
+                   "hook-prompt", ts_ms=ms(1, 1))
+    pd = projects(tmp_path, [human(words, 1)])
+    rows = CS.compare(root, NAME, sess=SESS, projects_dir=pd, owner=OWNER)
+    assert len(rows) == 2 and [r["flag"] for r in rows] == [False, False] and all(r["drawn"] for r in rows)
