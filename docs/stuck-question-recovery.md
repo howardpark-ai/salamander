@@ -253,7 +253,7 @@ line to the watch log naming the dialog and the pane (no screen text); nothing i
 
 Not answered on purpose: the folder-trust dialog ("Do you trust the files in this folder?"). sala never makes the folder a pane starts in
 (`spawn --cwd` is the caller's folder, the default is `$HOME`; nothing in `lib/spawn.sh` creates or registers it), and trusting a folder lets
-its files run commands, which is the owner's call, so that dialog is posted like any other question. Test: `tests/stuckheal.sh`.
+its files run commands, which is the owner's call, so that dialog is posted like any other question. Tests: `tests/exitdialog.sh` (the startup dialogs and the folder-trust dialog, answered or left) and `tests/stuckpost.sh` (the posting).
 
 ## Settings entries needed
 

@@ -359,6 +359,36 @@ answer_file "$PLI3" 'decision\tConfirm allow\t\t2026-11-30T10:10:00\n'; wtick pl
 mkwin pk "$S/pe"; inst pk; PKI=$(sk pk bitem); answer_file "$PKI" 'decision\tDeny\t\t2026-11-30T10:00:00\n'; wtick pk
 [ "$(keys pk)" = "3," ] && ok "Deny on a protected dialog is one tap" || bad "protected deny: keys '$(keys pk)'"
 
+echo "== a path the pane wraps mid-word is read whole: the protected place is still found"
+pdlg "$S/ww1" "Bash command" "cat /srv/u/.claude/ho" "oks/a.sh"
+pdlg "$S/ww2" "Bash command" "cat /work/alpha/.e" "nv.local"
+pdlg "$S/ww3" "Bash command" "cat /work/alpha/notes/rea" "dme.txt"
+mkwin w1 "$S/ww1"; mkwin w2 "$S/ww2"; mkwin w3 "$S/ww3"
+for w in w1 w2 w3; do use $w; sq_perm_load "$(pane $w)"; eval "WP_$w=\$SQ_PERM_PROT"; done
+[ -n "$WP_w1" ] && ok "a hooks-folder path cut mid-word is protected ($WP_w1)" || bad "wrapped hooks path read as not protected"
+[ -n "$WP_w2" ] && ok "a .env path cut mid-word is protected ($WP_w2)" || bad "wrapped .env path read as not protected"
+[ -z "$WP_w3" ] && ok "a plain path cut mid-word is not protected" || bad "plain wrapped path read as protected ($WP_w3)"
+for w in w1 w2; do
+    inst $w; WI1=$(sk $w bitem); answer_file "$WI1" 'decision\tAllow once\t\t2026-11-30T10:00:00\n'; wtick $w
+    [ -z "$(keys $w)" ] && [ -n "$(sk $w barm)" ] && ok "$w: the first tap on the wrapped path types nothing and arms" || bad "$w first tap: keys '$(keys $w)'"
+    WI2=$(sk $w bitem); answer_file "$WI2" 'decision\tConfirm allow\t\t2026-11-30T10:01:00\n'; wtick $w
+    [ "$(keys $w)" = "1," ] && ok "$w: the second tap types the Yes row" || bad "$w second tap: keys '$(keys $w)'"
+done
+inst w3; WI3=$(sk w3 bitem); answer_file "$WI3" 'decision\tAllow once\t\t2026-11-30T10:00:00\n'; wtick w3
+[ "$(keys w3)" = "1," ] && ok "the plain wrapped path: one tap types the Yes row" || bad "plain wrapped: keys '$(keys w3)'"
+
+echo "== an arm belongs to the screen it was made on"
+pdlg "$S/arA" "Bash command" "cat /work/alpha/.env.local" "Show the first env file"
+pdlg "$S/arB" "Bash command" "cat /work/beta/.env.local" "Show the second env file"
+mkwin ac "$S/arA" "$S/arB"; inst ac; ACI=$(sk ac bitem); answer_file "$ACI" 'decision\tAllow once\t\t2026-11-30T10:00:00\n'; wtick ac
+[ -z "$(keys ac)" ] && [ -n "$(sk ac barm)" ] && [ -n "$(sk ac bitem)" ] && ok "dialog A is armed and its confirming item is open" || bad "arm A: keys '$(keys ac)'"
+use ac; ack=$(sq_key ac); sq_set "$ack.bitem" ""; sq_set "$ack.breq" ""; sq_set "$ack.bhash" ""   # the confirming item never got raised
+sendkey ac c; q0=$(qn); wtick ac
+ACB=$(sk ac bitem)
+[ "$(qn)" = $((q0 + 1)) ] && [ -n "$ACB" ] && lq 'options[0].startswith("Allow once=") and "arms it" in options[0] and o["subject"].count("Second tap") == 0' && ok "a different protected dialog gets the first-tap card, not Confirm allow" || bad "carry: items $(( $(qn) - q0 )) $(lastq 'options')"
+answer_file "$ACB" 'decision\tAllow once\t\t2026-11-30T10:02:00\n'; wtick ac
+[ "$(keys ac)" = "c," ] && ok "its first tap types nothing" || bad "carry first tap: keys '$(keys ac)'"
+
 echo "== not a card: a permission dialog quoted above another dialog, one with no footer, the flag off"
 { echo "● I asked before:"; echo " Do you want to proceed?"; echo "$RULE"; echo " Pick a fruit"; echo " ❯ 1. Yes"; echo "   2. No"; echo; echo " Enter to select · Esc to cancel"; } > "$S/quote"
 mkwin pq "$S/quote"; q0=$(qn); inst pq

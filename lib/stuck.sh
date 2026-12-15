@@ -430,7 +430,7 @@ sq_opts_load() {  # <pane> → SQ_OPT_STATUS (ok|skip), SQ_OPT_WHY, SQ_OPT_KIND,
 # a permission dialog gets the same kind of item, with two buttons and no others: Allow once (the dialog's "Yes" row) and Deny (its "No" row);
 # the "don't ask again" row is never offered. The item's text carries the command and the file it touches, secrets masked. A dialog that
 # touches a protected place (the surfaces lib/permissions.py never auto-approves) needs a second tap: the first one only arms it (barm, the
-# time) and raises a second item, "Confirm allow", good for SALA_PERM_ARM seconds (300); a second tap later than that arms again.
+# time, with the screen's hash in barmh: an arm counts only for that screen) and raises a second item, "Confirm allow", good for SALA_PERM_ARM seconds (300); a second tap later than that arms again.
 : "${SALA_PERM_ARM:=300}"
 # sq_perm_read <pane> → rows for sq_perm_load, or exit 1 when the screen is no permission dialog this reader takes (the title "Do you want to…"
 # right above numbered rows, one of them exactly "Yes" and one "No"); prints yes/no (the row numbers), tool, cmd (the dialog's text above its
@@ -475,12 +475,16 @@ prot = "nothing readable above the question" if not body else ""
 try:
     sp = importlib.util.spec_from_file_location("sala_permissions", os.path.join(os.environ.get("SALA_ROOT", ""), "lib", "permissions.py"))
     P = importlib.util.module_from_spec(sp); sp.loader.exec_module(P)
-    raw = " ".join(body)
-    if tool == "Bash": d = {"tool_name": "Bash", "tool_input": {"command": raw}}
-    elif tool and path: d = {"tool_name": tool, "tool_input": {"file_path": path}}
-    else: d = {"tool_name": "PermissionDialog", "tool_input": {"text": raw}}
-    ok, why = P.decide(d)
-    if not ok: prot = why
+    # the pane wraps a long line mid-word, so a path can be cut by the join: the rules read the lines joined with a space and joined with nothing, and either one protected is protected
+    for raw in (" ".join(body), "".join(body)):
+        if tool == "Bash": d = {"tool_name": "Bash", "tool_input": {"command": raw}}
+        elif tool and path: d = {"tool_name": tool, "tool_input": {"file_path": path}}
+        else: d = {"tool_name": "PermissionDialog", "tool_input": {"text": raw}}
+        ok, why = P.decide(d)
+        if not ok and not prot: prot = why
+        if tool != "Bash" and tool and path:
+            ok, why = P.decide({"tool_name": "PermissionDialog", "tool_input": {"text": raw}})
+            if not ok and not prot: prot = why
 except Exception:
     prot = prot or "the permission rules could not be read"
 lines = [mask(l) for l in body]
@@ -571,14 +575,15 @@ sq_board_retire() {  # <session> <key prefix> <reason> — the open item is answ
     sq_board_flush "$1" "$k"
 }
 sq_board_raise() {  # <session> <key prefix> <pane> <hash> <summary> — raises the item for the window, once
-    local sess=$1 k=$2 pane=$3 hash=$4 sum=$5 skip t n=0 nonce req out rc item r rows kind="" mode armed now
+    local sess=$1 k=$2 pane=$3 hash=$4 sum=$5 skip t n=0 nonce req out rc item r rows kind="" mode armed ahash now
     sq_get_r skip "$k.bskip"; [ "$skip" != "$hash" ] || return 0
     pane_watched "$sess" && return 0   # somebody is at the pane: raise nothing, ask again at the next tick
     r=$(sq_read "$pane") && [ "${r%%$'\t'*}" = "$hash" ] || return 0   # the screen moved on since this tick read it
     if sq_perm_load "$pane"; then   # a permission dialog: the card with Allow once and Deny only (the second tap of a protected one is asked on its own item)
         kind=perm; sum=$SQ_PERM_SUMMARY; mode=perm; _now_r now; sq_get_r armed "$k.barm"
         if [ -n "$SQ_PERM_PROT" ]; then
-            if [[ $armed =~ ^[0-9]+$ ]] && [ $(( now - armed )) -le "$SALA_PERM_ARM" ]; then mode=confirm; sum="Second tap: $sum"; else mode=protected; sq_set "$k.barm" ""; fi
+            sq_get_r ahash "$k.barmh"   # an arm counts only for the screen it was made on
+            if [[ $armed =~ ^[0-9]+$ ]] && [ "$ahash" = "$hash" ] && [ $(( now - armed )) -le "$SALA_PERM_ARM" ]; then mode=confirm; sum="Second tap: $sum"; else mode=protected; sq_set "$k.barm" ""; sq_set "$k.barmh" ""; fi
         fi
         rows=$(sq_perm_rows "$mode")
     else
@@ -638,14 +643,15 @@ sq_perm_arm() {  # <session> <key prefix> <pane> <item> — the first tap on a p
     _now_r now; sq_get_r hash "$k.bhash"
     sq_log "choice: permission dialog of $sess touches a protected place ($SQ_PERM_PROT): $item arms it, nothing typed; a second tap within $SALA_PERM_ARM s sends it"
     sq_board_retire "$sess" "$k" "armed: the second tap is asked on a new item"
-    sq_set "$k.barm" "$now"; sq_set "$k.bnonce" "$now$(( RANDOM % 90 + 10 ))"; sq_set "$k.bhash" ""; sq_set "$k.btries" ""
+    sq_set "$k.barm" "$now"; sq_set "$k.barmh" "$hash"; sq_set "$k.bnonce" "$now$(( RANDOM % 90 + 10 ))"; sq_set "$k.bhash" ""; sq_set "$k.btries" ""
     sq_board_raise "$sess" "$k" "$pane" "$hash" ""
 }
 sq_perm_answer() {  # <session> <key prefix> <pane> <item> <label> — the card was answered; the watched check and the window's hash are done. Types the Yes or No row only on the strict permission reading of the screen right now
-    local sess=$1 k=$2 pane=$3 item=$4 ans=$5 act armed now key what
+    local sess=$1 k=$2 pane=$3 item=$4 ans=$5 act armed ahash bh now key what
     sq_perm_load "$pane" || { sq_board_note "$k" "$sess: $item is answered, held: the screen is no longer a permission dialog"; return 0; }
     case "${ans,,}" in deny) act=deny;; "allow once") act=first;; "confirm allow") act=second;; *) sq_board_note "$k" "$sess: $item is answered ($ans), held: not one of the card's buttons"; return 0;; esac
     _now_r now; sq_get_r armed "$k.barm"; [[ $armed =~ ^[0-9]+$ ]] || armed=""
+    sq_get_r ahash "$k.barmh"; sq_get_r bh "$k.bhash"; [ "$ahash" = "$bh" ] || armed=""   # the arm belongs to the screen the item was raised for
     case $act in
         deny) key=$SQ_PERM_NO; what=deny ;;
         first) [ -z "$SQ_PERM_PROT" ] || { sq_perm_arm "$sess" "$k" "$pane" "$item"; return 0; }; key=$SQ_PERM_YES; what=allow ;;
@@ -654,7 +660,7 @@ sq_perm_answer() {  # <session> <key prefix> <pane> <item> <label> — the card 
     esac
     if sq_board_press "$pane" "$key" 0 "$ans"; then
         sq_log "choice: permission dialog of $sess: $item answered from the board: $what (typed row $key)"
-        sq_set "$k.barm" ""; sq_board_retire "$sess" "$k" "pressed: $what"
+        sq_set "$k.barm" ""; sq_set "$k.barmh" ""; sq_board_retire "$sess" "$k" "pressed: $what"
     else sq_board_note "$k" "$sess: $item is answered, but the key could not be sent"; fi
 }
 sq_board_step() {  # <session> <key prefix> <pane> <hash> [summary] — the one board step, under the stuck lock, for a pane whose question is posted
@@ -666,7 +672,7 @@ sq_board_step() {  # <session> <key prefix> <pane> <hash> [summary] — the one 
     sq_get_r item "$k.bitem"; sq_get_r bhash "$k.bhash"
     if [ -n "$item" ] && [ "$bhash" != "$hash" ]; then
         sq_log "choice: the window of $sess changed; closing $item and raising again"
-        sq_board_retire "$sess" "$k" "moot: the window changed"; item=""; bhash=""; sq_set "$k.bhash" ""; sq_set "$k.bnonce" ""; sq_set "$k.barm" ""
+        sq_board_retire "$sess" "$k" "moot: the window changed"; item=""; bhash=""; sq_set "$k.bhash" ""; sq_set "$k.bnonce" ""; sq_set "$k.barm" ""; sq_set "$k.barmh" ""
     fi
     if [ -z "$item" ]; then
         [ "$bhash" != "$hash" ] || return 0   # this window was raised once and is answered: never again
