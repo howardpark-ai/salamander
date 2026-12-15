@@ -10,7 +10,7 @@ exclusive lock (<session>.lock beside it), so two writers never take the same nu
   v, id ("r:<session>:<seq>"), seq, from ("user", the session's name, or "other" for a message that was delivered to it), to ("user", a session's name, or
   "sessions": a reply the session marked as for sessions only), kind ("text"; card, file, question, interrupt and command output are reserved for later stages),
   status ("ok" or "refused"), label ("pre-answer", "answer" or null: read off the reply when it is written), bg (the background tasks and crons running at the Stop:
-  stored then, never recomputed), body, ts (epoch ms), day (the owner's day, YYYY-MM-DD, in the zone sala is set to), src ("hook-stop", "hook-prompt" or "web").
+  stored then, never recomputed), body, ts (epoch ms), day (the owner's day, YYYY-MM-DD, in the zone sala is set to), src ("hook-stop", "hook-prompt" or "web"). A web line with files also holds `uploads`: [{"path", "image"}], read only by the claim match (write_input); a reader that does not know it ignores it.
 Two kinds of control line sit in the same file and take a number too: {"kind": "void", "ref": id} (the reply `ref` was refused after it was stored) and
 {"kind": "claim", "ref": id} (the terminal's copy of a web message already stored as `ref`). `lines` folds them in: a voided line reads as status "refused", a claim is
 dropped. A line is never rewritten.
@@ -45,9 +45,10 @@ DIR_NAME = "store"
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 SESSIONS_ONLY = re.compile(r"\A\s*\[sessions only\]\s*", re.IGNORECASE)
 JOIN_MS = 6 * 3600 * 1000      # a web message and the terminal's copy of it are the same one when they meet within this
-# A prompt a hook sees that nobody typed: the first line says what delivered it. Kept as a list of starts, checked on the unstamped text.
+# A prompt a hook sees that nobody typed: the first line says what delivered it. Kept as a list of starts, checked on the unstamped text. The last four are the
+# harness's own: the timer prompt of an autonomous loop, a plugin's check note, and the summary a session starts with after its context was compacted.
 DELIVERED = ("<!-- sala -->", "<task-notification", "Another Claude session sent a message", "<cross-session-message", "[stackshot", "[sala ", "[anchor]",
-             "[scheduled-turn]", "<system-reminder>")
+             "[scheduled-turn]", "<system-reminder>", "# Autonomous loop check", "[write-up check]", "The write-up-check plugin", "This session is being continued from a previous conversation")
 
 
 def enabled() -> bool:
@@ -98,7 +99,7 @@ def _last_seq(fd: int) -> int:
 
 
 def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind: str = "text", status: str = "ok", label: str | None = None, bg: int = 0,
-           src: str = "", ts_ms: int | None = None, zone=None, ref: str | None = None) -> str:
+           src: str = "", ts_ms: int | None = None, zone=None, ref: str | None = None, uploads: list | None = None) -> str:
     """Add one line to `session`'s file and return its id. The number is the file's last plus one, taken under the lock the write happens under. Raises OSError when
     the file cannot be written and ValueError for a bad name, before anything is written."""
     session = _check_session(session)
@@ -117,6 +118,8 @@ def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind:
                     "body": (body or "")[:CT.TEXT_MAX], "ts": ts_ms, "day": RC.day_of(ts_ms, zone), "src": src}
             if ref:
                 line["ref"] = ref
+            if uploads:
+                line["uploads"] = [{"path": str(p), "image": bool(img)} for p, img in uploads]
             size = os.fstat(fd).st_size
             glue = b"\n" if size and os.pread(fd, 1, size - 1) != b"\n" else b""     # a cut-short last line ends first
             os.write(fd, glue + (json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
@@ -167,21 +170,47 @@ def _norm(text: str) -> str:
     return " ".join(CK.unstamp(text or "").split())
 
 
-def write_input(root: Path, session: str, text: str, src: str, zone=None, ts_ms: int | None = None) -> str | None:
+CHIP = re.compile(r"\[Image #\d+\]\Z")
+CHIP_OR_WORD = re.compile(r"\[Image #\d+\]|\S+")
+
+
+def _carries(prompt: str, web: dict) -> bool:
+    """The terminal's prompt is this web line: the same words, or (a message with uploads) one leading token per upload, in order, then the same words. The
+    typed line is the paths, a space, the text (sendcore); the pane turns an image's path into an "[Image #N]" chip, so an image's token is its path or a chip, a
+    file's its path. Never a bare suffix: a short message must not claim a longer prompt that happens to end with it. Unsure is no match (a duplicate line, never
+    a lost message)."""
+    body = _norm(web.get("body"))
+    if not body:
+        return False
+    if prompt == body:
+        return True
+    ups = [u for u in web.get("uploads") or [] if isinstance(u, dict) and isinstance(u.get("path"), str)]
+    toks = CHIP_OR_WORD.findall(prompt)      # a chip has a space in it and is one token
+    if not ups or len(toks) <= len(ups):
+        return False
+    for t, u in zip(toks, ups):
+        if t != u["path"] and not (u.get("image") and CHIP.match(t)):
+            return False
+    return _norm(" ".join(toks[len(ups):])) == body
+
+
+def write_input(root: Path, session: str, text: str, src: str, zone=None, ts_ms: int | None = None,
+                uploads: list | None = None) -> str | None:
     """What reached `session` as a prompt. `src` "web": typed in the web chat. `src` "hook-prompt": the UserPromptSubmit payload's prompt, which also fires for a
     message that was delivered (the payload carries no origin): a text that looks delivered is stored as from "other"; a typed one that a web line of the last
-    hours already holds is that web message arriving, so only a claim goes in; any other is the terminal's own input."""
+    hours already holds is that web message arriving, so only a claim goes in; any other is the terminal's own input. `uploads`: (path, is_image) of a web
+    message's files, kept on its line so the terminal's copy, which opens with them, can be told from a different prompt that ends in the same words."""
     if not isinstance(text, str) or not text.strip():
         return None
     ts_ms = int(time.time() * 1000) if ts_ms is None else int(ts_ms)
     if src == "web":
-        return append(root, session, frm="user", to=session, body=CK.unstamp(text).strip(), src="web", ts_ms=ts_ms, zone=zone)
+        return append(root, session, frm="user", to=session, body=CK.unstamp(text).strip(), src="web", ts_ms=ts_ms, zone=zone, uploads=uploads)
     if looks_delivered(text):
         return append(root, session, frm="other", to=session, body=CK.unstamp(text).strip(), src=src, ts_ms=ts_ms, zone=zone)
     claimed = {r["ref"] for r in _raw(root, session) if r.get("kind") == "claim"}
     want = _norm(text)
     for r in reversed(lines(root, session)):
-        if r["src"] == "web" and r["from"] == "user" and r["id"] not in claimed and ts_ms - r["ts"] <= JOIN_MS and _norm(r["body"]) == want:
+        if r["src"] == "web" and r["from"] == "user" and r["id"] not in claimed and ts_ms - r["ts"] <= JOIN_MS and _carries(want, r):
             return append(root, session, frm="user", to=session, kind="claim", ref=r["id"], src=src, ts_ms=ts_ms, zone=zone)
     return append(root, session, frm="user", to=session, body=CK.unstamp(text).strip(), src=src, ts_ms=ts_ms, zone=zone)
 
@@ -282,8 +311,8 @@ def main(argv: list[str] | None = None) -> int:
             for r in read(Path(a.root), a.session):
                 print(json.dumps(r, ensure_ascii=False))
             return 0
-        from types import SimpleNamespace
-        sess = SimpleNamespace(cwd=a.cwd, session_id=a.session_id, status="idle")
+        from .sessions import Session      # the real record, so the strip's facts (which read its process and sleep marker) work as they do in the web app
+        sess = Session(pid=0, session_id=a.session_id, name=a.session, cwd=a.cwd, status="idle", tmux="")
         rows = compare(Path(a.root), a.session, sess=sess, projects_dir=Path(a.projects_dir), owner=a.owner)
     except (ValueError, OSError) as e:
         print(f"chatstore: {e}", file=sys.stderr)
