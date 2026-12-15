@@ -895,12 +895,15 @@ QUESTION = "Which venue should host the demo?"
 ASK = "c => c.querySelector('.ans-ask')"
 
 
-def open_decision(browser, served, monkeypatch, frames, asks: dict, theme: str = "dark", timing: dict | None = None) -> None:
+def open_decision(browser, served, monkeypatch, frames, asks: dict, theme: str = "dark", timing: dict | None = None, after_stub: str = "") -> None:
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": ASK_STUB % json.dumps(asks)})
-    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": f"document.documentElement.setAttribute('data-theme', '{theme}')"})
+    if after_stub:
+        browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": after_stub})
     rows = [{**frames.row(1, "Pick a venue"), "kind": "decision"}, {**frames.row(2, "Move the sample file"), "kind": "step"}]
     open_answer(browser, served, monkeypatch, rows, replies=("Two are yours.\n[card: item#1]\n[card: item#2]",), size=PHONE, timing=timing)
+    # after the load: the page's own menu code sets or clears the theme as it loads
+    browser.evaluate(f"document.documentElement.setAttribute('data-theme', '{theme}'); ''")
 
 
 def ask_looks(browser, i: int = 0) -> dict:
@@ -972,3 +975,52 @@ def test_a_decision_with_no_question_text_shows_only_the_link(served, browser, m
     got = browser.evaluate(f"(() => {{ const a = ({ASK})({card(0)}); return [a.querySelector('.ans-ask-text'), [...a.children].map((n) => n.tagName), a.querySelector('a').href]; }})()")
     assert got == [None, ["A"], frames.url(1) + "/brief"], got
 
+
+
+# a question and a link only while the decision can still be answered: a closed or answered item is the plain title link, as before
+@pytest.mark.parametrize("word", ["closed", "answered"])
+def test_a_closed_or_answered_decision_card_shows_no_question_block_and_no_board_link(served, browser, monkeypatch, frames, word):
+    frames.first["1"] = {"state": word, "height": 200}   # "answered" as a first word is a quiet answer: nothing was asked
+    open_decision(browser, served, monkeypatch, frames, {"1": QUESTION})
+    ready(frames, "1")
+    wait(browser, f"{CARDS}.length === 2 && {card(0)}.classList.contains('ans-plain')")
+    time.sleep(1.0)   # a question block, if one were coming, has had its read
+    assert browser.evaluate(f"[{SHOWN}(({ASK})({card(0)})), ({ASK})({card(0)}).childElementCount, !!{card(0)}.querySelector('a.ans-ask-link')]") == [False, 0, False]
+    assert "1" not in browser.evaluate("window.__reads"), "no read for a question nobody shows"
+
+
+def test_a_question_block_goes_when_the_item_closes(served, browser, monkeypatch, frames):
+    frames.first["1"] = {"state": "signed_out", "height": 200}
+    open_decision(browser, served, monkeypatch, frames, {"1": QUESTION})
+    ready(frames, "1")
+    wait(browser, f"{SHOWN}(({ASK})({card(0)}))")
+    say(browser, card_frame(0), state="closed", height=200)
+    wait(browser, f"!{SHOWN}(({ASK})({card(0)})) && ({ASK})({card(0)}).childElementCount === 0")
+    assert browser.evaluate(f"!!{card(0)}.querySelector('a.ans-ask-link')") is False
+
+
+def test_a_question_that_is_read_after_the_first_paint_is_drawn_when_it_arrives(served, browser, monkeypatch, frames):
+    frames.first["1"] = {"state": "signed_out", "height": 200}
+    hold = """(() => { if (window.top !== window) return; const f = window.fetch.bind(window);
+      window.__gate = new Promise((r) => { window.__release = r; });
+      window.fetch = (u, o) => /^api\\/v3\\/item\\/\\d+$/.test(String(u)) ? window.__gate.then(() => f(u, o)) : f(u, o); })()"""
+    open_decision(browser, served, monkeypatch, frames, {"1": QUESTION}, after_stub=hold)
+    ready(frames, "1")
+    wait(browser, f"{card(0)}.classList.contains('ans-plain') && {SHOWN}(({ASK})({card(0)}))")
+    assert browser.evaluate(f"!!({ASK})({card(0)}).querySelector('.ans-ask-text')") is False, "first paint: the link, the read not yet in"
+    browser.evaluate("window.__release(); ''")
+    wait(browser, f"!!({ASK})({card(0)}).querySelector('.ans-ask-text')")
+    got = ask_looks(browser)
+    assert got["text"] == QUESTION and got["linkShown"] and got["order"], got
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_a_card_whose_frame_stays_silent_is_drawn_whole_at_390_px_in_each_palette(served, browser, monkeypatch, frames, theme):
+    frames.first["1"] = None
+    open_decision(browser, served, monkeypatch, frames, {"1": QUESTION}, theme, timing={"silent": 700})
+    wait(browser, f"{card(0)}.classList.contains('ans-plain') && !!({ASK})({card(0)}).querySelector('.ans-ask-text')")
+    assert browser.evaluate("[innerWidth, document.documentElement.getAttribute('data-theme')]") == [390, theme]
+    got = ask_looks(browser)
+    assert got["text"] == QUESTION and got["linkShown"] and got["wide"] and got["order"] and got["ink"] and got["inkText"] and got["frame"] is False, got
+    box = browser.evaluate(f"(() => {{ const r = {card(0)}.getBoundingClientRect(); return [r.left >= 0, r.right <= innerWidth]; }})()")
+    assert box == [True, True], box

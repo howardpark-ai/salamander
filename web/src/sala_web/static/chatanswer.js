@@ -34,6 +34,7 @@ window.SalaAnswerFrame = (() => {
   const STEP_FRESH = 15000, STEP_PARALLEL = 2, STEP_KEEP = 80;   // the server keeps an item's read as long as STEP_FRESH, so a copy younger than that is shown as it is
   const THREAD = 72;                               // about three lines
   const STATES = new Set(["open", "sending", "answered", "changed", "closed", "signed_out"]);
+  const WAITING = new Set(["", "open", "changed", "signed_out"]);   // the states of an item that can still be answered by the reader
   const ASKS = new Set(["open", "sending", "changed"]);   // the states of a frame that has shown a question
   const LINES = { answered: "chat.answer.answered", sending: "chat.answer.sending", changed: "chat.answer.changed" };   // under a card
   const SHORT = { ...LINES, changed: "chat.answer.changedShort" };                                                    // at the end of a row's line
@@ -263,8 +264,9 @@ window.SalaAnswerFrame = (() => {
       if (had) c.li.querySelector(":scope > .wait-line").replaceWith(fresh.querySelector(":scope > .wait-line"));
     }
     paintStep(c.step, it);
-    // a decision whose frame shows nothing (plain): its question and the link to answer it on the board stand in the frame's place
-    const ask = off && c.newest && it.kind !== "step";
+    // a decision whose frame shows nothing (plain) but can still be answered (waiting on the reader: no word yet, open, changed or signed out): its question
+    // and the link to answer it on the board stand in the frame's place. A closed or answered item (or one whose answer is on its way, or a quiet answer) has none
+    const ask = off && c.newest && it.kind !== "step" && WAITING.has(it.state) && WAITING.has(c.box ? c.box.state : "") && !(c.box && c.box.quiet);
     if (ask) wantStep(it, true);
     paintAsk(c.ask, it, ask);
     say(c.line, !off && s === "changed" ? LINES.changed : null);
