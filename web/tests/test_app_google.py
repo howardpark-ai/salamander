@@ -683,6 +683,33 @@ def test_signout_with_no_cookie_clears_the_same_way(client):
     assert r.status_code == 303 and "Max-Age=0" in r.headers["set-cookie"]
 
 
-def test_signout_is_not_found_with_the_feature_off(tmp_path, monkeypatch, clock):
+def test_signout_still_expires_cookies_with_the_native_sign_in_off(tmp_path, monkeypatch, clock):
+    # a build that signs in through the browser only has no app Google sign-in, and its logout must still end the session
     with TestClient(build(tmp_path, monkeypatch, clock)) as c:
-        assert c.get("/app-signin/signout", follow_redirects=False).status_code == 404
+        r = c.get("/app-signin/signout", follow_redirects=False)
+        assert r.status_code == 303 and "Max-Age=0" in r.headers["set-cookie"]
+
+
+APP_UA = "Mozilla/5.0 (Linux; Android 14; Pixel) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36 salaapp/0.5.3"
+GATE_COOKIES = "CF_Authorization=aaa.bbb.ccc; __Host-sala_signin_1=xyz"
+
+
+def test_the_app_webview_with_gate_cookies_only_gets_the_app_paths(client, account_on):
+    # the browser sign-in leaves the gate's cookies in the WebView and no app cookie: the rows must still end the app's session, not go to the gate's page
+    r = client.get("/api/account", headers={"cookie": GATE_COOKIES, "user-agent": APP_UA}).json()
+    assert r["signOut"] == "/app-signin/signout" and r["switch"] == "/app-signin/signout"
+
+
+def test_an_ordinary_browser_with_gate_cookies_keeps_the_gate_paths(client, account_on):
+    r = client.get("/api/account", headers={"cookie": GATE_COOKIES, "user-agent": "Mozilla/5.0 Chrome/120.0 Safari/537.36"}).json()
+    assert r["signOut"] == "/oauth2/sign_out" and r["switch"].startswith("/oauth2/sign_out?rd=")
+
+
+def test_signout_expires_every_gate_cookie_the_request_carries(client):
+    r = client.get("/app-signin/signout", headers={"cookie": f"theme=dark; {GATE_COOKIES}"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    cleared = r.headers.get_list("set-cookie")
+    names = sorted(c.split("=", 1)[0] for c in cleared)
+    assert names == sorted([AG.COOKIE, "CF_Authorization", "__Host-sala_signin_1"]), names
+    assert all(c.split("=", 1)[1].startswith(";") and "Max-Age=0" in c and "Secure" in c and "HttpOnly" in c and "Path=/" in c for c in cleared)
+    assert not any("theme" in c for c in cleared), "only the sign-in cookies"

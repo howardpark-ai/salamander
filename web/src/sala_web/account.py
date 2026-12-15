@@ -35,6 +35,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import appsignin, tz
+from . import clientkind as CK
 from .config import sala_setting
 
 log = logging.getLogger("sala_web")
@@ -189,14 +190,16 @@ class Account:
                 except OSError:
                     pass
 
-    def answer(self, cookie_header: str | None) -> dict:
+    def answer(self, cookie_header: str | None, user_agent: str | None = None) -> dict:
         """The body of GET /api/account. The gate's answer for the request's gate cookie, else the address of the app's own session cookie (the Android
         app's WebView carries that one and no gate cookie); a request with neither has no address."""
         src = source()
         gate = self.email_of(cookie_header) if src else None
         app = (self.app_email(cookie_header) if self.app_email else None) if src and not gate else None
         out: dict = {"email": gate or app, "source": bool(src)}
-        if app:   # the app's session, not the gate's: both rows end it and land on the app's own sign-in (the WebView cannot take the gate's)
+        # the app's own session, or any request from the app's WebView (its User-Agent ends in `salaapp/<version>`: the browser sign-in leaves gate cookies there,
+        # no app cookie): both rows end it and land on the app's own sign-in (the WebView cannot take the gate's, and the app never loads the gate's sign-out page)
+        if src and (app or CK.client_from_user_agent(user_agent)["kind"] == "android-app"):
             out["signOut"] = out["switch"] = APP_SIGN_OUT
         elif src:
             out["signOut"] = path_setting(SIGN_OUT_ENV, DEFAULT_SIGN_OUT)

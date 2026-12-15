@@ -641,7 +641,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     async def api_account(request: Request) -> Response:
         # the signed-in account of THIS request, asked of the sign-in proxy (account.py): {"email": addr | null, "source": whether a source is set}, plus the two
         # paths the menu's rows go to when a source is set. Read-only, no-store; a source that fails is a null email, never an error.
-        doc = await run_in_threadpool(account.answer, request.headers.get("cookie"))
+        doc = await run_in_threadpool(account.answer, request.headers.get("cookie"), request.headers.get("user-agent"))
         if doc.get("email"):
             doc["name"] = display_name(await run_in_threadpool(_read_prefs, st.prefs_path), doc["email"])   # the header's name: the saved one, else the address before the @
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
