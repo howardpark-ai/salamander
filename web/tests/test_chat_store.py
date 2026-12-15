@@ -569,6 +569,54 @@ def test_a_chip_stands_for_an_image_only_never_for_a_file(tmp_path):
     assert _kinds(root) == ["text", "text"]
 
 
+SPACED = "/state/uploads/ab12/my notes.txt"
+SPACED_IMG = "/state/uploads/a b.png"
+
+
+def test_a_path_with_a_space_is_one_path_when_the_terminals_prompt_claims_the_web_line(tmp_path):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "read this", "web", ts_ms=1000, uploads=[(SPACED, False)])
+    CS.write_input(root, NAME, SPACED + " read this", "hook-prompt", ts_ms=2000)
+    CS.write_input(root, NAME, "see", "web", ts_ms=3000, uploads=[(SPACED_IMG, True), (SPACED, False)])
+    CS.write_input(root, NAME, SPACED_IMG + "  " + SPACED + "\nsee", "hook-prompt", ts_ms=4000)
+    assert _kinds(root) == ["text", "claim", "text", "claim"]
+
+
+def test_a_spaced_path_does_not_claim_a_prompt_with_only_part_of_it(tmp_path):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "read this", "web", ts_ms=1000, uploads=[(SPACED, False)])
+    CS.write_input(root, NAME, "/state/uploads/ab12/my read this", "hook-prompt", ts_ms=2000)
+    assert _kinds(root) == ["text", "text"]
+
+
+def test_an_upload_only_message_is_stored_with_its_files(tmp_path):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "", "web", ts_ms=1000, uploads=[(SPACED_IMG, True), (DOC, False)])
+    rows = CS.read(root, NAME)
+    assert [(r["src"], r["from"], r["body"]) for r in rows] == [("web", "user", "")]
+    assert rows[0]["uploads"] == [{"path": SPACED_IMG, "image": True}, {"path": DOC, "image": False}]
+    assert CS.write_input(root, NAME, "  ", "web", ts_ms=1500) is None      # no text and no files: nothing to store
+
+
+def test_an_upload_only_message_is_one_line_when_the_terminals_prompt_arrives(tmp_path):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "", "web", ts_ms=1000, uploads=[(SPACED_IMG, True)])
+    CS.write_input(root, NAME, SPACED_IMG, "hook-prompt", ts_ms=2000)
+    CS.write_input(root, NAME, "", "web", ts_ms=3000, uploads=[(SPACED_IMG, True)])
+    CS.write_input(root, NAME, "[Image #2]", "hook-prompt", ts_ms=4000)
+    CS.write_input(root, NAME, "", "web", ts_ms=5000, uploads=[(DOC, False)])
+    CS.write_input(root, NAME, "[Image #3]", "hook-prompt", ts_ms=6000)      # a chip never stands for a file
+    assert _kinds(root) == ["text", "claim", "text", "claim", "text", "text"]
+    assert len(CS.read(root, NAME)) == 4
+
+
+def test_an_upload_only_line_is_not_flagged_by_compare(tmp_path):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "", "web", ts_ms=1, uploads=[(SHOT, True)])
+    rows = cmp(tmp_path, root, [human("hello", 1)])
+    assert [r["flag"] for r in rows] == [False]
+
+
 def test_input_is_not_flagged_when_the_screen_draws_it_and_delivered_never(tmp_path):
     root = state(tmp_path)
     CS.write_input(root, NAME, "hello", "web", ts_ms=1)

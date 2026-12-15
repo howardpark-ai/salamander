@@ -304,28 +304,33 @@ def _norm(text: str) -> str:
     return " ".join(CK.unstamp(text or "").split())
 
 
-CHIP = re.compile(r"\[Image #\d+\]\Z")
-CHIP_OR_WORD = re.compile(r"\[Image #\d+\]|\S+")
+CHIP = re.compile(r"\[Image #\d+\](?=\s|\Z)")
 
 
 def _carries(prompt: str, web: dict) -> bool:
     """The terminal's prompt is this web line: the same words, or (a message with uploads) one leading token per upload, in order, then the same words. The
     typed line is the paths, a space, the text (sendcore); the pane turns an image's path into an "[Image #N]" chip, so an image's token is its path or a chip, a
-    file's its path. Never a bare suffix: a short message must not claim a longer prompt that happens to end with it. Unsure is no match (a duplicate line, never
+    file's its path. A path is taken whole, spaces in it included (it is matched as the upload's own text, never split on a space). A message with no text is its
+    tokens alone. Never a bare suffix: a short message must not claim a longer prompt that happens to end with it. Unsure is no match (a duplicate line, never
     a lost message)."""
     body = _norm(web.get("body"))
-    if not body:
-        return False
-    if prompt == body:
-        return True
     ups = [u for u in web.get("uploads") or [] if isinstance(u, dict) and isinstance(u.get("path"), str)]
-    toks = CHIP_OR_WORD.findall(prompt)      # a chip has a space in it and is one token
-    if not ups or len(toks) <= len(ups):
+    if not body and not ups:
         return False
-    for t, u in zip(toks, ups):
-        if t != u["path"] and not (u.get("image") and CHIP.match(t)):
+    if body and prompt == body:
+        return True
+    if not ups:
+        return False
+    rest = prompt
+    for u in ups:
+        path = _norm(u["path"])
+        if path and rest.startswith(path) and (len(rest) == len(path) or rest[len(path)] == " "):
+            rest = rest[len(path):].lstrip()
+        elif u.get("image") and (m := CHIP.match(rest)):
+            rest = rest[m.end():].lstrip()
+        else:
             return False
-    return _norm(" ".join(toks[len(ups):])) == body
+    return rest == body
 
 
 def write_input(root: Path, session: str, text: str, src: str, zone=None, ts_ms: int | None = None,
@@ -333,8 +338,9 @@ def write_input(root: Path, session: str, text: str, src: str, zone=None, ts_ms:
     """What reached `session` as a prompt. `src` "web": typed in the web chat. `src` "hook-prompt": the UserPromptSubmit payload's prompt, which also fires for a
     message that was delivered (the payload carries no origin): a text that looks delivered is stored as from "other"; a typed one that a web line of the last
     hours already holds is that web message arriving, so only a claim goes in; any other is the terminal's own input. `uploads`: (path, is_image) of a web
-    message's files, kept on its line so the terminal's copy, which opens with them, can be told from a different prompt that ends in the same words."""
-    if not isinstance(text, str) or not text.strip():
+    message's files, kept on its line so the terminal's copy, which opens with them, can be told from a different prompt that ends in the same words. A web message with files and
+    no text is stored too (an empty body), so one upload message is one line."""
+    if not isinstance(text, str) or not (text.strip() or (src == "web" and uploads)):
         return None
     ts_ms = int(time.time() * 1000) if ts_ms is None else int(ts_ms)
     if src == "web":
@@ -454,7 +460,7 @@ def compare(root: Path, session: str, *, sess, projects_dir: Path, owner: str, h
         hit = next((i for i, (ro, tx) in enumerate(screen) if not used[i] and ro == role and _same(tx, text)), None) if r["kind"] == "text" else None
         if hit is not None:
             used[hit] = True
-        should = r["status"] == "ok" and r["kind"] == "text" and r["from"] != "other" and r["to"] != "sessions"
+        should = r["status"] == "ok" and r["kind"] == "text" and r["from"] != "other" and r["to"] != "sessions" and bool(_norm(text))      # a message of files only has no words to find
         why = "drawn" if hit is not None else "refused: never drawn" if r["status"] != "ok" else "delivered message: not drawn by design" if r["from"] == "other" \
             else "sessions only" if r["to"] == "sessions" else "not drawn by the screen path"
         out.append({"id": r["id"], "from": r["from"], "to": r["to"], "status": r["status"], "label": r.get("label"), "drawn": hit is not None,
