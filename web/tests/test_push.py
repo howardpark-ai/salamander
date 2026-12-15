@@ -550,17 +550,59 @@ def test_a_turn_the_chat_keeps_back_never_notifies(chat):
     assert chat.tick(later=THREAD_PAST) == [] and chat.tick(later=600) == []
 
 
-def test_each_progress_line_the_chat_shows_is_sent_once(chat):
+def test_a_turn_of_progress_lines_and_a_final_reply_rings_once_on_the_final_reply(chat):
     chat.typed()
     chat.session("busy")
     chat.reply("Let me look.", stop="tool_use")
     first = chat.tick()
     chat.reply("Found it, now the fix.", stop="tool_use")
+    chat.reply("Fix written, running the tests.", stop="tool_use")
     second = chat.tick()
+    chat.session("idle")
     final = said(chat, "All done.")
-    assert [m["body"] for m in first + second + final] == ["Let me look.", "Found it, now the fix.", "All done."]
-    assert {m["tag"] for m in first + second + final} == {f"sala-chat:{NAME}"}
+    assert first == [] and second == []
+    assert [m["body"] for m in final] == ["All done."]
+    assert final[0]["tag"] == f"sala-chat:{NAME}"
     assert chat.tick(later=THREAD_PAST) == [] and chat.tick(later=600) == []
+
+
+def test_a_finished_turn_with_progress_lines_before_the_final_reply_in_one_tick_rings_once(chat):
+    chat.typed()
+    chat.reply("Let me look.", stop="tool_use")
+    chat.reply("Found it, now the fix.", stop="tool_use")
+    chat.reply("Fix written.", stop="tool_use")
+    assert [m["body"] for m in said(chat, "All done.")] == ["All done."]
+    assert chat.tick(later=THREAD_PAST) == [] and chat.tick(later=600) == []
+
+
+def test_an_open_turn_rings_nothing_yet_and_its_final_reply_rings_once(chat):
+    chat.typed()
+    chat.session("busy")
+    chat.reply("Let me look.", stop="tool_use")
+    chat.hooks_passed()
+    assert chat.tick() == [] and chat.tick(later=THREAD_PAST) == []
+    chat.session("idle")
+    assert [m["body"] for m in said(chat, "All done.")] == ["All done."]
+    assert chat.tick(later=600) == []
+
+
+def test_each_turn_of_the_chat_rings_once_on_its_own_final_reply(chat):
+    chat.typed("first question")
+    chat.reply("Looking at the first.", stop="tool_use")
+    one = said(chat, "First done.")
+    chat.typed("second question")
+    chat.reply("Looking at the second.", stop="tool_use")
+    two = said(chat, "Second done.")
+    assert [m["body"] for m in one] == ["First done."] and [m["body"] for m in two] == ["Second done."]
+    assert chat.tick(later=THREAD_PAST) == [] and chat.tick(later=600) == []
+
+
+def test_a_final_reply_the_thread_does_not_draw_yet_keeps_the_chat_waiting_while_the_progress_lines_stay_silent(chat):
+    chat.typed()
+    chat.reply("Let me look.", stop="tool_use")
+    chat.reply("All done.")
+    assert chat.tick() == [], "the thread does not show the final reply yet"
+    assert [m["body"] for m in chat.tick(later=TH.BARE_WAIT)] == ["All done."]
 
 
 QUESTION = {"questions": [{"header": "Plan", "question": "Which plan do we take?\nBoth are ready.", "options": [{"label": "A"}, {"label": "B"}]}]}

@@ -23,9 +23,9 @@ What is sent:
 - a new decision or step on the **Your move** list: a new item, or a new question or step on one already there, one
   notification an item. A note on an item, or the same question coming back (even after something else was asked in
   between), sends nothing;
-- **replies**: in the chat session, every message from the session that the chat view shows: final replies (a pre-answer
-  too), the progress lines written before tool calls, question cards (the notification shows the question's first line)
-  and sent files. The owner's own messages and what the chat view keeps back are never sent. In any other session, only
+- **replies**: in the chat session, one ring a turn, on the final reply of a finished turn (a pre-answer too); the
+  progress lines and other messages written on the way stay silent. Question cards (the notification shows the
+  question's first line) and sent files ring as they are drawn. The owner's own messages and what the chat view keeps back are never sent. In any other session, only
   the **final answer** to a turn the owner typed, never a pre-answer or a progress line. One notification a conversation,
   a newer message replacing the older. Who started the turn decides, never the words of the reply: a reply of a turn the owner did not start (a peer's
   message, a notice, a background task's result) sends nothing unless it opens with the urgent mark `[for <owner>] urgent: <reason>`; it stays in the chat as a
