@@ -95,7 +95,9 @@
       row.append(more);
     }
     const a = more.firstElementChild;
-    if (a.getAttribute("href") !== title.dataset.url) a.setAttribute("href", title.dataset.url);
+    // the link opens the item's brief page (chatanswer.js reads the row's address); the row's own url is kept as it is
+    const page = window.SalaAnswerFrame ? SalaAnswerFrame.briefPage(title.dataset.url) : title.dataset.url;
+    if (a.getAttribute("href") !== page) a.setAttribute("href", page);
   }
 
   // the row's time in seconds (app.js chatRowAt: a board item's row its last progress, a request's row when it was sent); 0 when the page has no time for it

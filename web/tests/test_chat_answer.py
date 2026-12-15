@@ -55,8 +55,11 @@ def test_the_shared_script_and_the_layer_hand_over_in_one_place_each():
     assert [line for line in code("chatlayer.js") if "SalaAnswerFrame" in line] == [
         "const under = window.SalaAnswerFrame ? SalaAnswerFrame.thread(drawn.map(([m]) => m), redraw) : null;"]
     for f in sorted(STATIC.glob("*.js")):
-        if f.name not in ("app.js", "chatlayer.js", "chatanswer.js", "v3-item.js"):
+        if f.name not in ("app.js", "chatlayer.js", "chatanswer.js", "v3-item.js", "v3-strip.js"):
             assert "SalaAnswerFrame" not in f.read_text(encoding="utf-8"), f.name
+    # the /v3 strip's open row asks the module for the link to the item's brief page, once
+    assert [line.strip() for line in code("v3-strip.js") if "SalaAnswerFrame" in line] == [
+        "const page = window.SalaAnswerFrame ? SalaAnswerFrame.briefPage(title.dataset.url) : title.dataset.url;"]
     # the /v3 item sheet asks the module for a frame of its own, once (the one new place; the strip's rows and cards are not touched by it)
     assert [line.strip() for line in code("v3-item.js") if "SalaAnswerFrame" in line] == [
         "const a = window.SalaAnswerFrame && typeof SalaAnswerFrame.attach === \"function\" ? SalaAnswerFrame.attach(ck, parts.slot, (plain) => { if (cur) { cur.plain = plain; showAsk(); } }) : null;"]
@@ -93,15 +96,15 @@ PROGRAM = r"""
 const fs = require('fs');
 globalThis.window = {};
 eval(fs.readFileSync(process.argv[1], 'utf8'));
-const { address, markers, hideMarks, read } = window.SalaAnswerFrame;
+const { address, briefPage, markers, hideMarks, read } = window.SalaAnswerFrame;
 const c = JSON.parse(fs.readFileSync(0, 'utf8'));
-console.log(JSON.stringify({ address: c.address.map(address), markers: c.markers.map((t) => markers(t)), hide: c.hide.map((t) => hideMarks(t)),
+console.log(JSON.stringify({ address: c.address.map(address), brief: c.brief.map(briefPage), markers: c.markers.map((t) => markers(t)), hide: c.hide.map((t) => hideMarks(t)),
   read: c.read.map(([d, item]) => read(d, item)) }));
 """
 
 
-def run(address=(), markers=(), hide=(), read=()) -> dict:
-    payload = {"address": list(address), "markers": list(markers), "hide": list(hide), "read": list(read)}
+def run(address=(), markers=(), hide=(), read=(), brief=()) -> dict:
+    payload = {"address": list(address), "brief": list(brief),"markers": list(markers), "hide": list(hide), "read": list(read)}
     out = subprocess.run([NODE, "-e", PROGRAM, str(JS)], input=json.dumps(payload), capture_output=True, text=True, check=True, timeout=60).stdout
     return json.loads(out)
 
@@ -325,3 +328,26 @@ def test_a_marker_names_its_item_by_either_form_of_the_id():
     ]
     out = subprocess.run([NODE, "-e", LEGACY, str(JS)], input=json.dumps(cases), capture_output=True, text=True, check=True, timeout=60).stdout
     assert json.loads(out) == ["ops#9001", None, None, f"{OLD}#9001", None, None, None]
+
+
+@needs_node
+def test_the_open_rows_link_goes_to_the_items_brief_page():
+    cases = [
+        # the link the board writes: the home page with the item open, on each of the three boards
+        (BOARD + "/?item=alpha/2806", BOARD + "/alpha/items/2806/brief"),
+        (BOARD + "/?item=beta-dev/1246", BOARD + "/beta-dev/items/1246/brief"),
+        (BOARD + "/?item=gamma-founder/77", BOARD + "/gamma-founder/items/77/brief"),
+        (BOARD + "?item=demo/tmp-7", BOARD + "/demo/items/tmp-7/brief"),
+        # the item's page under the board's name, and the older page without one
+        (BOARD + "/demo/items/42", BOARD + "/demo/items/42/brief"),
+        (BOARD + "/demo/items/42/", BOARD + "/demo/items/42/brief"),
+        (BOARD + "/items/5", BOARD + "/items/5/brief"),
+        (LOCAL + "/items/9", LOCAL + "/items/9/brief"),
+        # already the brief page, or no item page at all: as it came
+        (BOARD + "/demo/items/42/brief", BOARD + "/demo/items/42/brief"),
+        (BOARD + "/moves/6", BOARD + "/moves/6"),
+        (BOARD + "/?item=42", BOARD + "/?item=42"),
+        ("not a url", "not a url"),
+        ("", ""),
+    ]
+    assert run(brief=[u for u, _ in cases])["brief"] == [w for _, w in cases]

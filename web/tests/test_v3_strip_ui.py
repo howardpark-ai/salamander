@@ -190,6 +190,7 @@ def test_on_a_wide_screen_one_row_is_open_at_a_time_and_a_second_press_shuts_it(
     open_list(browser, MOVE_TAB)
     click(browser, FIRST)                                    # the row that can be answered: its frame opens with it
     assert [r["title"] for r in browser.evaluate(OPEN_ROWS)] == ["Approve the demo budget"]
+    assert [r["href"] for r in browser.evaluate(OPEN_ROWS)] == [FRAME_ORIGIN + "/items/5/brief"]   # the link opens the item's brief page
     assert browser.evaluate("document.querySelector('#chat-strip-wait-panel .ans-toggle').getAttribute('aria-expanded')") == "true"
     click(browser, SECOND)
     assert [r["title"] for r in browser.evaluate(OPEN_ROWS)] == ["Pick a venue"]
