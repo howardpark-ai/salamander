@@ -306,7 +306,7 @@ def test_an_odd_names_file_rolls_too_and_a_longer_name_is_not_mixed_in(tmp_path,
     assert [r["seq"] for r in CS.read(root, "alpha.2026-01-01.5", archive=True)] == list(range(1, 81))
 
 
-def test_a_session_without_a_chat_screen_keeps_fourteen_days_and_the_chat_session_ninety(tmp_path, monkeypatch):
+def test_a_session_without_a_chat_screen_keeps_fourteen_days_live_and_the_chat_session_ninety(tmp_path, monkeypatch):
     monkeypatch.setattr(CS, "ROLL_DAYS", 90)
     monkeypatch.setattr(CS, "SIDE_DAYS", 14)
     monkeypatch.setenv("SALA_CHAT_SESSION", "front-chat")
@@ -316,9 +316,48 @@ def test_a_session_without_a_chat_screen_keeps_fourteen_days_and_the_chat_sessio
         for i, age in enumerate((60, 30, 20, 10, 1)):
             CS.append(root, name, frm=name, to="user", body=f"b{i}", ts_ms=now - age * DAY)
     assert [r["body"] for r in CS.read(root, "side-one")] == ["b3", "b4"]
-    assert [r["body"] for r in CS.read(root, "side-one", archive=True)] == ["b3", "b4"], "dropped, not archived"
+    assert [r["body"] for r in CS.read(root, "side-one", archive=True)] == ["b0", "b1", "b2", "b3", "b4"], "rolled to a gz, never dropped"
+    assert rolled(root, "side-one")
     assert [r["body"] for r in CS.read(root, "front-chat")] == ["b0", "b1", "b2", "b3", "b4"], "inside 90 days: nothing rolls"
     assert CS.write_reply(root, "side-one", "next") == "r:side-one:6", "the number goes on"
+
+
+def test_a_side_session_never_loses_an_archive_or_a_line_inside_the_window_to_a_size_roll(tmp_path, monkeypatch):
+    monkeypatch.setattr(CS, "ROLL_DAYS", 90)
+    monkeypatch.setattr(CS, "SIDE_DAYS", 14)
+    monkeypatch.setattr(CS, "ROLL_BYTES", 20000)
+    monkeypatch.setattr(CS, "KEEP_BYTES", 8000)
+    monkeypatch.setenv("SALA_CHAT_SESSION", "front-chat")
+    root = state(tmp_path)
+    now = int(CS.time.time() * 1000)
+    CS.append(root, "side-one", frm="side-one", to="user", body="ancient", ts_ms=now - 400 * DAY)
+    CS.append(root, "side-one", frm="side-one", to="user", body="old", ts_ms=now - 30 * DAY)
+    first = rolled(root, "side-one")
+    assert len(first) == 1
+    for i in range(80):
+        CS.append(root, "side-one", frm="side-one", to="user", body=f"n{i:03d}" + "x" * 400, ts_ms=now - 60000 + i)
+    assert first[0].exists(), "an older archive is never deleted"
+    assert len(rolled(root, "side-one")) > 1, "a side file over the size rolled to a gz"
+    got = [r["body"][:4] for r in CS.read(root, "side-one", archive=True)]
+    assert got == ["anci", "old"] + [f"n{i:03d}" for i in range(80)], "every line is still there"
+
+
+def test_the_archive_read_takes_a_gz_that_a_roll_finished_after_the_listing(tmp_path, monkeypatch):
+    monkeypatch.setattr(CS, "ROLL_BYTES", 20000)
+    monkeypatch.setattr(CS, "KEEP_BYTES", 8000)
+    root = state(tmp_path)
+    fill(root, 60)
+    assert rolled(root), "the writes rolled"
+    real = CS._archives
+    calls = {"n": 0}
+
+    def listing(d, stem):
+        calls["n"] += 1
+        # The first listing runs before the roll finished (no gz yet); the live file is read after it, and the roll's gz is there by the second listing.
+        return [] if calls["n"] == 1 else real(d, stem)
+
+    monkeypatch.setattr(CS, "_archives", listing)
+    assert [r["seq"] for r in CS.read(root, NAME, archive=True)] == list(range(1, 61))
 
 
 def test_with_no_chat_session_configured_every_session_keeps_the_long_window(tmp_path, monkeypatch):

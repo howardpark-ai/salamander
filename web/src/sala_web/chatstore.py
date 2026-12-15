@@ -26,7 +26,8 @@ under the lock) moves the old lines to <session>.<day>.<last seq>.jsonl.gz, gzip
 goes on (the live file's last line is never rolled). A rolled line sits in the gz and in no other file; if a roll dies between its two steps the lines are in both, and
 the reader that takes the archives drops a number it has already. `lines` reads the live window only (a read costs what the window costs); `lines(..., archive=True)`
 adds the gz files. A roll that fails is a log line and is tried again at the next write: the line being written is already in the file. A session that has no chat
-screen (the chat session is configured, and this is another) keeps SIDE_DAYS (14) days: its older lines are dropped, not archived. A session name outside NAME_RE
+screen (the chat session is configured, and this is another) keeps SIDE_DAYS (14) days in its live file instead of ROLL_DAYS: its older lines roll to a gz like any other's,
+so the record is kept and only the live window is shorter. No line is ever dropped and no gz is ever deleted. A session name outside NAME_RE
 (a space, any text but a slash or a control character, at most 256 characters) names its file `~<safe prefix>-<sha256 prefix>`: stable, safe in a path, and the line's id
 still holds the name itself. A name inside NAME_RE keeps its own name for the file.
 
@@ -59,7 +60,7 @@ NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 ROLL_BYTES = 8 * 1024 * 1024    # a live file past this rolls its old lines to a gz
 KEEP_BYTES = 4 * 1024 * 1024    # what a roll leaves in the live file at most, so the next roll is far off
 ROLL_DAYS = 90                  # a live file whose first line is older than this rolls
-SIDE_DAYS = 14                  # a session with no chat screen keeps this many days
+SIDE_DAYS = 14                  # a session with no chat screen keeps this many days in its live file (older lines roll to a gz)
 DAY_MS = 86400 * 1000
 NAME_MAX = 256
 SESSIONS_ONLY = re.compile(r"\A\s*\[sessions only\]\s*", re.IGNORECASE)
@@ -230,16 +231,15 @@ def _roll_if_due(d: Path, stem: str, session: str, now_ms: int) -> bool:
     old = items[:cut]
     if not old:
         return False
-    if not side:
-        seq = max([s for _, _, s, _ in old if s is not None] or [0])
-        day = next((dy for _, _, _, dy in reversed(old) if dy), RC.day_of(now_ms, None))
-        tmp, final = d / f"{stem}.gz.tmp", d / f"{stem}.{day}.{seq}.jsonl.gz"
-        with open(tmp, "wb") as f:
-            with gzip.GzipFile(fileobj=f, mode="wb", mtime=0) as g:
-                g.write(b"".join(raw + b"\n" for raw, _, _, _ in old))
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, final)
+    seq = max([s for _, _, s, _ in old if s is not None] or [0])
+    day = next((dy for _, _, _, dy in reversed(old) if dy), RC.day_of(now_ms, None))
+    tmp, final = d / f"{stem}.gz.tmp", d / f"{stem}.{day}.{seq}.jsonl.gz"
+    with open(tmp, "wb") as f:
+        with gzip.GzipFile(fileobj=f, mode="wb", mtime=0) as g:
+            g.write(b"".join(raw + b"\n" for raw, _, _, _ in old))
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, final)
     tmp = d / f"{stem}.jsonl.tmp"
     with open(tmp, "wb") as f:
         f.write(b"".join(raw + b"\n" for raw, _, _, _ in items[cut:]))
@@ -247,11 +247,6 @@ def _roll_if_due(d: Path, stem: str, session: str, now_ms: int) -> bool:
         os.fsync(f.fileno())
     os.chmod(tmp, 0o600)
     os.replace(tmp, live)
-    if side:      # what an earlier setting archived is as old as the window now
-        gone = RC.day_of(cutoff, None)
-        for _, dy, p in _archives(d, stem):
-            if dy < gone:
-                p.unlink(missing_ok=True)
     return True
 
 
@@ -371,16 +366,27 @@ def _gz_lines(path: Path) -> list[bytes]:
 def _raw(root: Path, session: str, archive: bool = False) -> list[dict]:
     d, stem = _dir(root), _stem(session)
     parts: list[bytes] = []
+    gz: dict[Path, tuple[int, list[bytes]]] = {}      # archive path -> (last seq, its lines)
     if archive:
-        for _, _, p in _archives(d, stem):
-            parts += _gz_lines(p)
+        for last, _, p in _archives(d, stem):
+            gz[p] = (last, _gz_lines(p))
     try:
-        parts += (d / f"{stem}.jsonl").read_bytes().split(b"\n")
+        live = (d / f"{stem}.jsonl").read_bytes().split(b"\n")
     except FileNotFoundError:
-        pass
+        live = []
+    if archive:
+        # No lock is taken, so a roll can finish between the first listing and the live read: the live file is then the new window and the gz that holds what
+        # rolled out of it is not in the first listing. List again after the live read and take any gz that is new (the seq dedupe below drops a repeat).
+        for last, _, p in _archives(d, stem):
+            if p not in gz:
+                gz[p] = (last, _gz_lines(p))
+        for _, lns in sorted(gz.values(), key=lambda v: v[0]):
+            parts += lns
+    parts += live
     out, seen = [], set()
     for raw in parts:
         if raw.strip() and (r := _parse(raw)) is not None and isinstance(r.get("id"), str):
+            # A line with no seq is never deduped (a control line or a line from before numbering has none; each is kept as read).
             if archive and isinstance(r.get("seq"), int):      # a roll that died halfway leaves a line in the gz and the live file
                 if r["seq"] in seen:
                     continue
