@@ -1153,8 +1153,9 @@ the app signed in with. The gate's answer wins when there is one. A request with
 has no address, and with no account source the section stays off as before.
 
 When the address came from the app's cookie, or the request's User-Agent carries the app's `salaapp/<version>` token (the browser sign-in leaves only gate cookies in the WebView), `signOut` and `switch` are both `/app-signin/signout` and not the proxy's paths: the gate's sign-in cannot run in
-a WebView (Google refuses it there) and the proxy's sign-out would leave the app's cookie in place. That path (`GET`, behind the gate, 404 with the app sign-in
-off) expires `__Host-sala_app` and answers a 303 to `/`, where the app has no session and shows its own sign-in with Google's account picker, so **Switch
+a WebView (Google refuses it there) and the proxy's sign-out would leave the app's cookie in place. That path (`GET`, behind the gate) expires `__Host-sala_app` and the gate's own cookies
+that the request carries (`CF_Authorization`, `__Host-sala_signin*`, each with `Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age=0` and no Domain),
+and answers a 303 to `/` whether or not the app sign-in is on (it does not answer 404), where the app has no session and shows its own sign-in with Google's account picker, so **Switch
 account** in the app is a sign-out that lands on the picker. The app keeps no address.
 
 Settings (the environment, else a line `NAME=value` of sala's config file; read on each request, so a change needs no restart):
