@@ -10,7 +10,7 @@ exclusive lock (<session>.lock beside it), so two writers never take the same nu
   v, id ("r:<session>:<seq>"), seq, from ("user", the session's name, or "other" for a message that was delivered to it), to ("user", a session's name, or
   "sessions": a reply the session marked as for sessions only), kind ("text"; card, file, question, interrupt and command output are reserved for later stages),
   status ("ok" or "refused"), label ("pre-answer", "answer" or null: read off the reply when it is written), bg (the background tasks and crons running at the Stop:
-  stored then, never recomputed), body, ts (epoch ms), day (the owner's day, YYYY-MM-DD, in the zone sala is set to), src ("hook-stop", "hook-prompt" or "web"). A web line with files also holds `uploads`: [{"path", "image"}], read only by the claim match (write_input); a reader that does not know it ignores it.
+  stored then, never recomputed), body, ts (epoch ms), day (the owner's day, YYYY-MM-DD, in the zone sala is set to), src ("hook-stop", "hook-prompt", "web" or "reconcile"). A reply the reconcile job filled in (`append_recovered`: the session died before its Stop hook ran, the words come from its transcript) also holds `recovered`: true. A web line with files also holds `uploads`: [{"path", "image"}], read only by the claim match (write_input); a reader that does not know it ignores it.
 Two kinds of control line sit in the same file and take a number too: {"kind": "void", "ref": id} (the reply `ref` was refused after it was stored) and
 {"kind": "claim", "ref": id} (the terminal's copy of a web message already stored as `ref`). `lines` folds them in: a voided line reads as status "refused", a claim is
 dropped. A line is never rewritten.
@@ -293,6 +293,91 @@ def void_last(root: Path, session: str, zone=None) -> str | None:
     if not last or last[-1]["status"] != "ok":
         return None
     return append(root, session, frm=session, to="user", kind="void", ref=last[-1]["id"], src="hook-stop", zone=zone)
+
+
+TAIL_BYTES = 512 * 1024         # how much of the live file's end a recovery looks through for a reply already stored
+LATE_MS = 60_000                # a stored reply counts for a transcript reply when it was written no earlier than this before the transcript's time
+
+
+def _as_stored(text: str) -> tuple[str, str | None, str]:
+    """(to, label, body) as `write_reply` would store `text`."""
+    to = "user"
+    m = SESSIONS_ONLY.match(text)
+    if m:
+        to, text = "sessions", text[m.end():]
+    label, body = CT.split_label(text)
+    return to, label, body.strip()
+
+
+def _stored_tail(fd: int) -> list[dict]:
+    """The parsed lines of the last TAIL_BYTES of an open store file (a cut first line is dropped)."""
+    size = os.fstat(fd).st_size
+    start = max(0, size - TAIL_BYTES)
+    parts = os.pread(fd, size - start, start).split(b"\n")
+    out = []
+    for raw in parts[1:] if start > 0 else parts:
+        d = _parse(raw) if raw.strip() else None
+        if d is not None:
+            out.append(d)
+    return out
+
+
+def _holds(rows: list[dict], session: str, body: str, ts_ms: int) -> bool:
+    """True when one of `rows` is a reply of `session` with these words (any status: a refused reply counts as stored) written not before the transcript's `ts_ms`."""
+    want = _norm(CT.strip_addressed(body))
+    for d in rows:
+        if d.get("from") == session and d.get("kind", "text") == "text" and isinstance(d.get("body"), str) and _norm(CT.strip_addressed(d["body"])) == want \
+                and isinstance(d.get("ts"), int) and d["ts"] >= ts_ms - LATE_MS:
+            return True
+    return False
+
+
+def has_reply(root: Path, session: str, text: str, ts_ms: int) -> bool:
+    """Whether the store's end already holds the reply `text` that the transcript timed at `ts_ms` (read without the lock; `append_recovered` asks again under it)."""
+    _, _, body = _as_stored(text)
+    try:
+        fd = os.open(_dir(root) / f"{_stem(session)}.jsonl", os.O_RDONLY)
+    except FileNotFoundError:
+        return False
+    try:
+        return _holds(_stored_tail(fd), session, body, ts_ms)
+    finally:
+        os.close(fd)
+
+
+def append_recovered(root: Path, session: str, text: str, ts_ms: int, zone=None) -> str | None:
+    """The reconcile job's write (chatreconcile.py): the last reply of a session that died before its Stop hook ran, read from its transcript. Under the session's lock
+    it asks the end of the file once more and writes nothing when the hook's line (or an earlier recovery) is there, so a hook write that landed after the caller's own
+    look is never doubled. The line is a reply as `write_reply` makes it, with `src` "reconcile" and `recovered` true, timed as the transcript timed it. Returns its id,
+    None when nothing was written."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    to, label, body = _as_stored(text)
+    stem = _stem(session)
+    d = _dir(root)
+    d.mkdir(parents=True, exist_ok=True)
+    lock = os.open(d / f"{stem}.lock", os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        fd = os.open(d / f"{stem}.jsonl", os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            if _holds(_stored_tail(fd), session, body, ts_ms):
+                return None
+            seq = _last_seq(fd) + 1
+            line = {"v": 1, "id": f"r:{session}:{seq}", "seq": seq, "from": session, "to": to, "kind": "text", "status": "ok", "label": label, "bg": 0,
+                    "body": body[:CT.TEXT_MAX], "ts": int(ts_ms), "day": RC.day_of(int(ts_ms), zone), "src": "reconcile", "recovered": True}
+            size = os.fstat(fd).st_size
+            glue = b"\n" if size and os.pread(fd, 1, size - 1) != b"\n" else b""
+            os.write(fd, glue + (json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+        try:
+            _roll_if_due(d, stem, session, int(time.time() * 1000))
+        except Exception as e:      # noqa: BLE001 - the line is written; a roll that failed is tried again at the next write
+            log.warning("chat store: roll failed: %s", type(e).__name__)
+        return line["id"]
+    finally:
+        os.close(lock)
 
 
 def looks_delivered(text: str) -> bool:
