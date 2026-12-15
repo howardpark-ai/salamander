@@ -333,3 +333,60 @@ def test_a_thousand_appends_are_cheap_on_both_sides(tmp_path):
     print(f"1000 appends: enqueue side {web_ms:.0f} ms, capture side {capture_ms:.0f} ms")
     assert web_ms < 60_000 and capture_ms < 60_000
     assert len(LG.rows(tmp_path / "a", NOW + 2000, zone=ZONE)) == len(LG.rows(tmp_path / "b", NOW + 2000, zone=ZONE)) == 1000
+
+
+# ---------- a request that turned into a board item ----------
+
+def said(uuid: str, ms: int, text: str, to: str = "human") -> dict:
+    return RC.event("delivery", "d:" + uuid, ms, text, to=to, addresses=[])
+
+
+def linked(root: Path, row: str, item: str) -> None:
+    LG.append(root, [LG.event("link", row, NOW + 5_000, item=item)], ZONE)
+
+
+def test_a_pre_answer_drawn_does_not_close_a_row_whose_request_turned_into_an_open_item(tmp_path):
+    rec(tmp_path, prompt("u1", NOW), said("r1", NOW + MIN, "[pre-answer] This became demo#7."))
+    opened(tmp_path, prompt("u1", NOW))
+    linked(tmp_path, "p:u1", "demo#7")
+    assert LG.on_rendered(tmp_path, ["r1"], NOW + 2 * MIN, ZONE) == 0
+    assert state(tmp_path) == {"p:u1": ("open", "")}
+
+
+def test_the_result_drawn_later_closes_that_row_though_it_answers_a_peer_turn(tmp_path):
+    rec(tmp_path, prompt("u1", NOW), said("r1", NOW + MIN, "[pre-answer] This became demo#7."))
+    opened(tmp_path, prompt("u1", NOW))
+    linked(tmp_path, "p:u1", "demo#7")
+    LG.on_rendered(tmp_path, ["r1"], NOW + 2 * MIN, ZONE)
+    rec(tmp_path, said("r2", NOW + 30 * MIN, "[for Rowan] demo#7 is finished, the cause was a slow fixture.", to="peer"))
+    assert LG.on_rendered(tmp_path, ["r2"], NOW + 31 * MIN, ZONE) == 1
+    assert state(tmp_path) == {"p:u1": ("closed", "rendered")}
+    assert LG.answered_items(tmp_path, NOW + 32 * MIN, ZONE) == {"demo#7"}
+
+
+def test_a_reply_that_names_another_item_or_none_leaves_the_linked_row_open(tmp_path):
+    rec(tmp_path, prompt("u1", NOW), said("r1", NOW + MIN, "[pre-answer] This became demo#7."))
+    opened(tmp_path, prompt("u1", NOW))
+    linked(tmp_path, "p:u1", "demo#7")
+    LG.on_rendered(tmp_path, ["r1"], NOW + 2 * MIN, ZONE)
+    rec(tmp_path, said("r2", NOW + 10 * MIN, "[for Rowan] demo#8 is finished.", to="peer"), said("r3", NOW + 11 * MIN, "[for Rowan] an unrelated note.", to="peer"))
+    assert LG.on_rendered(tmp_path, ["r2", "r3"], NOW + 12 * MIN, ZONE) == 0
+    assert state(tmp_path) == {"p:u1": ("open", "")}
+
+
+def test_a_pre_answer_still_closes_a_row_with_no_item_and_a_plain_reply_closes_a_linked_one(tmp_path):
+    rec(tmp_path, prompt("u1", NOW), said("r1", NOW + MIN, "[pre-answer] looking."), prompt("u2", NOW + 5 * MIN), said("r2", NOW + 6 * MIN, "Here is the answer."))
+    opened(tmp_path, prompt("u1", NOW), prompt("u2", NOW + 5 * MIN))
+    linked(tmp_path, "p:u2", "demo#9")
+    LG.on_rendered(tmp_path, ["r1", "r2"], NOW + 7 * MIN, ZONE)
+    assert state(tmp_path) == {"p:u1": ("closed", "rendered"), "p:u2": ("closed", "rendered")}
+
+
+def test_answers_pins_the_windows_and_the_item_results_on_a_mixed_ledger():
+    r = [prompt("u1", NOW), said("r1", NOW + MIN, "[pre-answer] This became demo#7."), prompt("u2", NOW + 2 * MIN), said("r2", NOW + 3 * MIN, "Plain answer, no item."),
+         said("r3", NOW + 4 * MIN, "[for Rowan] demo#7 is finished.", to="peer"), said("r4", NOW + 5 * MIN, "[pre-answer] demo#7 again, still looking.", to="peer"),
+         said("r5", NOW + 6 * MIN, "[for Rowan] demo#8 is finished.", to="peer"), said("r6", NOW - MIN, "[for Rowan] demo#7 before the row opened.", to="peer"),
+         said("r7", NOW + 7 * MIN, "demo#7 and demo#9 are both done.")]
+    open_ = [{"id": "p:u1", "ts": NOW, "item": "demo#7"}, {"id": "p:u2", "ts": NOW + 2 * MIN, "item": ""}, {"id": "p:u3", "ts": NOW + 3 * MIN, "item": "Demo#9"}]
+    assert LG.answers(r, open_) == {"d:r1": ["p:u1"], "d:r2": ["p:u2"], "d:r3": ["p:u1"], "d:r4": [], "d:r5": [], "d:r6": [], "d:r7": ["p:u2", "p:u1", "p:u3"]}
+    assert LG.answers(r, []) == LG.windows(r) == LG.answers(r, [open_[1]])

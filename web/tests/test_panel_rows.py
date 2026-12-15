@@ -2,6 +2,7 @@
 list, and the page draws both and counts nothing itself. A finished row (a done board item, an answered line, a drawn reply) is no row, with no clock to
 wait for. The cap is one sort and one slice over the final list. All names are invented."""
 
+import pytest
 import time
 
 from sala_web import panelrows as PR
@@ -168,3 +169,53 @@ def test_an_item_row_sorts_by_the_time_it_shows_not_by_its_creation_time():
     lines = [line("made it", 20000, mid="u1"), line("request", 200, mid="u2")]
     got = PR.compute(lines, [(("create:demo#1",), True), ((), False)], [old])
     assert [r["text"] for r in got] == ["Made 1", "request"]
+
+
+def ledger_row(item="", n=1):
+    return {"id": f"p:u{n}", "aliases": [], "pts": (NOW - 600) * 1000, "t": "asked in the chat", "item": item}
+
+
+def test_an_item_whose_request_was_answered_in_the_chat_is_no_row_whatever_state_it_is_in():
+    open_item = board_item(1, "open", "m-00000001")
+    assert PR.compute([], [], [open_item], [], None, {"demo#1"}) == []
+    assert [r["item"]["id"] for r in PR.compute([], [], [open_item], [], None, set())] == ["demo#1"]       # with no answered request it is the session's own item: drawn as before
+
+
+def test_a_request_row_and_its_open_item_are_one_row_and_it_is_the_item_row_until_the_answer():
+    got = PR.compute([], [], [board_item(1)], [ledger_row("demo#1")], None, set())
+    assert [(r["state"], r["item"]["id"]) for r in got] == [("working", "demo#1")]
+
+
+def test_an_item_nobody_asked_for_in_the_chat_is_still_a_row_beside_an_answered_one():
+    got = PR.compute([], [], [board_item(1), board_item(2)], [], None, {"demo#1"})
+    assert [r["item"]["id"] for r in got] == ["demo#2"]
+
+
+def test_a_held_answer_row_stays_drawn_with_its_line():
+    held = line("asked and answered, held", 120, state="answer-ready", mid="u3", answer="r3")
+    got = PR.compute([held], [((), False)], None, [ledger_row(n=3) | {"id": "p:u3"}], None, set())
+    assert [(r["text"], r["state"]) for r in got] == [("asked and answered, held", "answer-ready")]
+
+
+def parked_item(n=1, phase="waiting", state="open"):
+    return {**board_item(n, state), "phase": phase}
+
+
+@pytest.mark.parametrize("phase", PR.PARKED)
+def test_a_parked_item_with_a_request_row_and_no_result_yet_is_one_row(phase):
+    got = PR.compute([], [], [parked_item(1, phase)], [ledger_row("demo#1")], None, set())
+    assert [(r["state"], r["item"]["id"]) for r in got] == [("working", "demo#1")]
+
+
+@pytest.mark.parametrize("phase", PR.PARKED)
+def test_the_same_parked_item_after_a_result_reply_is_no_row(phase):
+    assert PR.compute([], [], [parked_item(1, phase)], [], None, {"demo#1"}) == []
+
+
+def test_a_parked_item_with_a_request_row_ends_when_the_item_is_done():
+    assert PR.compute([], [], [parked_item(1, "waiting", "done")], [ledger_row("demo#1")], None, set()) == []
+
+
+@pytest.mark.parametrize("phase", PR.PARKED)
+def test_a_parked_item_with_no_request_row_is_no_row(phase):
+    assert PR.compute([], [], [parked_item(1, phase)], [], None, set()) == []
