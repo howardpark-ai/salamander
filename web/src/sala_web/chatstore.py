@@ -244,7 +244,7 @@ def lines(root: Path, session: str) -> list[dict]:
         d.setdefault("to", "")
         if d["id"] in voided:
             d["status"] = "refused"
-        if d["from"] == "user" and d["src"] == "hook-prompt" and d.get("kind") == "text" and looks_delivered(d["body"]):
+        if d["from"] == "user" and d["src"] == "hook-prompt" and d.get("kind") == "text" and isinstance(d["body"], str) and looks_delivered(d["body"]):
             d["from"] = "other"      # stored as the owner's before the rules knew it; the file is append-only, so only what is read changes
         out.append(d)
     return out

@@ -275,6 +275,18 @@ def test_an_envelope_line_stored_as_the_owners_reads_back_as_other_and_is_not_fl
     assert [r["flag"] for r in rows][1:] == [True, True]
 
 
+@pytest.mark.parametrize("body", [None, 7])
+def test_a_stored_body_that_is_not_text_skips_the_envelope_check_and_is_read_back(tmp_path, body):
+    root = state(tmp_path)
+    CS.write_reply(root, NAME, "one")
+    f = root / "chat-record" / "store" / f"{NAME}.jsonl"
+    line = {"id": "x-2", "from": "user", "to": NAME, "src": "hook-prompt", "kind": "text", "body": body}
+    f.write_bytes(f.read_bytes() + json.dumps(line).encode() + b"\n")
+    rows = CS.read(root, NAME)
+    assert [r["from"] for r in rows][-1] == "user"
+    assert rows[-1]["body"] == body
+
+
 SHOT = "/state/uploads/shot.png"
 DOC = "/state/uploads/ab12/notes.txt"
 
