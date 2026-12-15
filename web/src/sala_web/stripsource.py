@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import threading
 from pathlib import Path
 
 from . import chatsuperseded as CS
@@ -54,6 +55,7 @@ log = logging.getLogger("sala_web")      # apphelpers' own logger by name: this 
 LOG_EVERY = 60.0
 BUCKET = 5.0              # seconds: the `now` of the memo's key
 MEMO_ENTRIES = 4
+_MEMO_LOCK = threading.Lock()      # the threadpool serves several requests at once on ONE cache: a memo's eviction and insert are one step (_read)
 
 
 def session_state(s) -> str:
@@ -170,7 +172,8 @@ def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: d
         key = (str(path), t[:2] if t else None, d[0] if d else None, facts["session"]["state"], int(now // BUCKET), gone_stamp, frozenset(done.items()),
                PS.stamp(state_dir, name))
         memo = cache.setdefault("memo", {})
-        if key not in memo:
+        got = memo.get(key)
+        if got is None:
             facts = {**facts, "ends": facts["ends"] + closed_ends(facts, done, now)} if done else facts
             facts = _with_store(facts, state_dir, name, now, cache, (str(path), t[:2] if t else None))
             projected = SP.project(visible(facts), now)
@@ -178,10 +181,14 @@ def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: d
             out = [shape(r) for r in kept]
             links = [(r.handoffs, r.only_handoffs) for r in kept]
             owed = frozenset(r.answer for r in PR.newest(list(reversed(projected)), key=lambda r: r.sent or 0) if r.state in (SP.DELIVER_NOW, SP.ANSWER_READY) and r.answer)
-            while len(memo) >= MEMO_ENTRIES:
-                del memo[next(iter(memo))]
-            memo[key] = (out, owed, links, SP.reply_status(facts, now), watch_refs(visible(facts)))
-        out, owed, links, replied, watch = memo[key]
+            got = (out, owed, links, SP.reply_status(facts, now), watch_refs(visible(facts)))
+            with _MEMO_LOCK:      # two requests that both missed would drop the same oldest entry (KeyError: no rows) or drop the other's new one
+                if key not in memo:
+                    while len(memo) >= MEMO_ENTRIES:
+                        del memo[next(iter(memo))]
+                    memo[key] = got
+                got = memo[key]      # the first answer of a key is the one every request of its bucket gets
+        out, owed, links, replied, watch = got
         return [dict(r) for r in out], owed, links, replied, watch
     except Exception as ex:
         if now - cache.get("logged", float("-inf")) >= LOG_EVERY or now < cache.get("logged", float("-inf")):

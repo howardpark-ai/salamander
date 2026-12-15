@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import datetime
 import logging
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -330,6 +331,55 @@ def test_a_failure_is_not_remembered(w, monkeypatch, projections):
     assert call(w, 30) is None
     monkeypatch.setattr(SP, "project", real)
     assert [r["state"] for r in call(w, 31)] == ["open"]
+
+
+def test_two_requests_that_fill_a_full_memo_at_once_both_get_their_rows(w, monkeypatch):
+    """The threadpool runs two polls on ONE cache, each in its own bucket, with the memo full: the first has picked the oldest entry to drop when the second
+    drops it too. Each must still get what it gets alone (unguarded, the first's drop raised KeyError and its poll had no rows)."""
+    w.lines(*background_agent_turn())
+    facts, facts_lock = {}, threading.Lock()      # the transcript walk shared and locked as chatpage shares it
+    want = {s: SSRC.rows(w.sess, w.projects, w.state, T0 + s, {}, facts, facts_lock) for s in (30, 35)}
+    assert want[30] and want[35]
+    first_in, there = threading.Event(), threading.Event()
+
+    class Memo(dict):
+        def __delitem__(self, k):
+            me = threading.current_thread().name
+            if me == "first" and not first_in.is_set():
+                first_in.set()
+                there.wait(5)      # the second comes here, or to the lock
+            super().__delitem__(k)
+            if me == "second":
+                there.set()
+
+    class Door:
+        def __init__(self):
+            self.lock = threading.Lock()
+
+        def __enter__(self):
+            if threading.current_thread().name == "second":
+                there.set()
+            self.lock.acquire()
+
+        def __exit__(self, *exc):
+            self.lock.release()
+
+    monkeypatch.setattr(SSRC, "_MEMO_LOCK", Door())
+    w.cache["memo"] = Memo({("old", i): None for i in range(SSRC.MEMO_ENTRIES)})
+    got = {}
+
+    def poll(s):
+        got[s] = SSRC.rows(w.sess, w.projects, w.state, T0 + s, w.cache, facts, facts_lock)
+
+    one = threading.Thread(target=poll, args=(30,), name="first")
+    one.start()
+    assert first_in.wait(5)
+    two = threading.Thread(target=poll, args=(35,), name="second")
+    two.start()
+    one.join(10)
+    two.join(10)
+    assert got == want
+    assert list(w.cache["memo"])[:2] == [("old", 2), ("old", 3)] and len(w.cache["memo"]) == SSRC.MEMO_ENTRIES      # each dropped one old entry, oldest first
 
 
 # ---------- an answered message leaves the panel ----------
