@@ -98,6 +98,11 @@ The failure modes that shaped sala, and what each design choice answers.
   screen, which would be the switch. A pane in copy mode is taken out of it first. A screen that is not exactly the question
   gets no key. The layout of the question was not seen on a screen (only its title and the "Not now" choice are known), so
   a layout the matcher misses is left for a person, as before. The sdk lane's pane line has no such watch.
+  A pane sala did not just resume (a claude slower to register than `SALA_RESUME_WAIT`, or a resume typed by hand) is covered by the stuck
+  watch instead: `sq_heal` (`lib/stuck.sh`) answers the "This session is Nh old and N k tokens" menu with the row "Resume full session as-is"
+  (Enter when the cursor is on it, else its number) and the "Select model" picker with Esc, only when the screen is exactly that dialog
+  and, for the picker, no `sala op model` for the session is pending (a marker under `ops/`, or the recycle lock held), with at most two keys,
+  and logs one line naming the dialog and the pane. The folder-trust dialog is left to the owner: sala does not make the folder it asks about.
 - **Permission-mode re-pass.** `claude --resume` restores the permission mode its transcript recorded, not the
   settings' `permissions.defaultMode`. Every relaunch (recycle, revive, unpark, restore, the retry workers, and `spawn --fork`) passes that
   `defaultMode` as `--permission-mode` (`permission_mode_args` in `lib/common.sh`, appended by `resume_cmd`); read from the lane's
