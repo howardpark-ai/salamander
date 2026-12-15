@@ -2,6 +2,7 @@
 list, and the page draws both and counts nothing itself. A finished row (a done board item, an answered line, a drawn reply) is no row, with no clock to
 wait for. The cap is one sort and one slice over the final list. All names are invented."""
 
+import pytest
 import time
 
 from sala_web import panelrows as PR
@@ -194,3 +195,27 @@ def test_a_held_answer_row_stays_drawn_with_its_line():
     held = line("asked and answered, held", 120, state="answer-ready", mid="u3", answer="r3")
     got = PR.compute([held], [((), False)], None, [ledger_row(n=3) | {"id": "p:u3"}], None, set())
     assert [(r["text"], r["state"]) for r in got] == [("asked and answered, held", "answer-ready")]
+
+
+def parked_item(n=1, phase="waiting", state="open"):
+    return {**board_item(n, state), "phase": phase}
+
+
+@pytest.mark.parametrize("phase", PR.PARKED)
+def test_a_parked_item_with_a_request_row_and_no_result_yet_is_one_row(phase):
+    got = PR.compute([], [], [parked_item(1, phase)], [ledger_row("demo#1")], None, set())
+    assert [(r["state"], r["item"]["id"]) for r in got] == [("working", "demo#1")]
+
+
+@pytest.mark.parametrize("phase", PR.PARKED)
+def test_the_same_parked_item_after_a_result_reply_is_no_row(phase):
+    assert PR.compute([], [], [parked_item(1, phase)], [], None, {"demo#1"}) == []
+
+
+def test_a_parked_item_with_a_request_row_ends_when_the_item_is_done():
+    assert PR.compute([], [], [parked_item(1, "waiting", "done")], [ledger_row("demo#1")], None, set()) == []
+
+
+@pytest.mark.parametrize("phase", PR.PARKED)
+def test_a_parked_item_with_no_request_row_is_no_row(phase):
+    assert PR.compute([], [], [parked_item(1, phase)], [], None, set()) == []

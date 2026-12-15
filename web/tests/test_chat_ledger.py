@@ -380,3 +380,13 @@ def test_a_pre_answer_still_closes_a_row_with_no_item_and_a_plain_reply_closes_a
     linked(tmp_path, "p:u2", "demo#9")
     LG.on_rendered(tmp_path, ["r1", "r2"], NOW + 7 * MIN, ZONE)
     assert state(tmp_path) == {"p:u1": ("closed", "rendered"), "p:u2": ("closed", "rendered")}
+
+
+def test_answers_pins_the_windows_and_the_item_results_on_a_mixed_ledger():
+    r = [prompt("u1", NOW), said("r1", NOW + MIN, "[pre-answer] This became demo#7."), prompt("u2", NOW + 2 * MIN), said("r2", NOW + 3 * MIN, "Plain answer, no item."),
+         said("r3", NOW + 4 * MIN, "[for Rowan] demo#7 is finished.", to="peer"), said("r4", NOW + 5 * MIN, "[pre-answer] demo#7 again, still looking.", to="peer"),
+         said("r5", NOW + 6 * MIN, "[for Rowan] demo#8 is finished.", to="peer"), said("r6", NOW - MIN, "[for Rowan] demo#7 before the row opened.", to="peer"),
+         said("r7", NOW + 7 * MIN, "demo#7 and demo#9 are both done.")]
+    open_ = [{"id": "p:u1", "ts": NOW, "item": "demo#7"}, {"id": "p:u2", "ts": NOW + 2 * MIN, "item": ""}, {"id": "p:u3", "ts": NOW + 3 * MIN, "item": "Demo#9"}]
+    assert LG.answers(r, open_) == {"d:r1": ["p:u1"], "d:r2": ["p:u2"], "d:r3": ["p:u1"], "d:r4": [], "d:r5": [], "d:r6": [], "d:r7": ["p:u2", "p:u1", "p:u3"]}
+    assert LG.answers(r, []) == LG.windows(r) == LG.answers(r, [open_[1]])

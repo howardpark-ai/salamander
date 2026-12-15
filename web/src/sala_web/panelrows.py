@@ -14,7 +14,7 @@ answer reaches his screen, whatever state its item is in: the ledger closes the 
 of its own after it. The item's own life stays on the board. An item that is not done and not parked, that no row of the ledger (open, or closed by an answer drawn) stands
 for, is a "working" row of its own (an item a session opened with nobody asking in the chat). A parked item is one the
 board lists as waiting (on news only the person relays, an until date) or as the owner's move (its `phase` is "waiting" or "your-move", requestitems.py): its mover has
-nothing left to do, so it is no row. A done item is no row. The item row is: text (the item's subject), `mover` (who holds it), `progress` (its newest step line, left out
+nothing left to do, so with no request row it is no row of its own. With a request row open it stays that one row until the answer is drawn or the item ends. A done item is no row. The item row is: text (the item's subject), `mover` (who holds it), `progress` (its newest step line, left out
 when there is none), `sent` (when it was asked, else when the transcript line that made it was sent, else the ledger's time), `at` (its LAST PROGRESS: the newer of when its progress was written and the board's own last write; left out when neither is known, and then
 only `sent` is there, which is the creation, no progress: the page words it "asked") and `item` {id, url} (and `ref`, for an item of another board).
 
@@ -83,7 +83,7 @@ def compute(lines: list[dict], links: list, items: list[dict] | None, opened: li
     """The panel's rows. `opened`: the request ledger's open rows of the chat session (chatledger.fold rows), the one list that says which requests are rows; None
     when there is no ledger to read (then each line is a request of its own, `_as_open`). Each open row is drawn as its line (the one whose `mid` is the row's `p:` id: the
     state, the reply, the time), else as a working row of the ledger's own words (`t`, else `texts[row id]`, a row with no words is not drawn); when the board item it
-    is linked to (`item`) is open and the row has no line or only hand-off messages, the item's row stands in for it; a parked item is no row, a done one is none.
+    is linked to (`item`) is not done and the row has no line or only hand-off messages, the item's row stands in for it (parked or not: the request is still unreceived while its row is open); a done item ends the row.
     Then the items no row stands for, newest first and capped: `answered` is the set of lowercased item ids whose request row was closed by the answer reaching the chat
     (chatledger.answered_items), which are no row. The caller's `lines` are not changed."""
     if opened is None:
@@ -99,7 +99,7 @@ def compute(lines: list[dict], links: list, items: list[dict] | None, opened: li
         it = by_item.get(r["item"].lower()) if r["item"] else None
         if it is not None:
             stood.add(str(it["id"]).lower())
-            if it.get("state") == "done" or parked(it):
+            if it.get("state") == "done":
                 continue
             if line is None or only:
                 kept.append(_row(it, r["pts"] // 1000))

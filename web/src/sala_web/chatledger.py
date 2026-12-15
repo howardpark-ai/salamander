@@ -311,17 +311,27 @@ def pre_answers(rec: list[dict]) -> set[str]:
 def answers(rec: list[dict], open_: list[dict]) -> dict[str, list[str]]:
     """`windows(rec)`, and beside it the result of a handed-off request: a reply to anyone (a result the session was sent and wrote into the chat is a reply to a
     peer's turn, `windows` gives it no request) that is not a `[pre-answer]` and names the board item an open row is linked to answers that row, when it was
-    written after the row opened."""
-    out = {d: list(ids) for d, ids in windows(rec).items()}
-    held = pre_answers(rec)
+    written after the row opened. Accepted as they are: an unlabelled reply that says a request "became item N" closes the row, and so does a later reply that
+    only mentions the item in passing.
+
+    Only rows linked to an item can be answered this way, and only a delivery written after the oldest of them can answer one, so no other delivery is read."""
+    out = windows(rec)
+    linked = [(r["item"].lower(), r) for r in open_ if r["item"]]
+    if not linked:
+        return out
+    since = min(r["ts"] for _, r in linked)
     for e in rec:
-        if e["kind"] != "delivery" or e["id"] in held:
+        if e["ts"] < since or e["kind"] != "delivery":
             continue
         named = set(SP.named_items(e.get("text") or ""))
-        if named:
-            for r in open_:
-                if r["item"] and r["item"].lower() in named and e["ts"] >= r["ts"] and r["id"] not in out.setdefault(e["id"], []):
-                    out[e["id"]].append(r["id"])
+        if not named:
+            continue
+        hit = [r for item, r in linked if item in named and e["ts"] >= r["ts"]]
+        if hit and CT.split_label(e.get("text") or "")[0] != "pre-answer":
+            ids = out.setdefault(e["id"], [])
+            for r in hit:
+                if r["id"] not in ids:
+                    ids.append(r["id"])
     return out
 
 
