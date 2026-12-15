@@ -124,7 +124,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             # It goes in BEFORE enqueue: the session's prompt hook may fire while enqueue types the text in, and it claims a web line it finds instead of storing a second one
             # A page that asks again with the same cid gets the entry it already has (outbox.add), so it is not stored a second time
             retry = bool(cid) and any(e.get("cid") == cid for e in st.outbox.entries(name))
-            stored = await run_in_threadpool(CST.safely, CST.write_input, settings.sala_state_dir, name, text, "web", TZ.zone()) if CST.enabled() and not retry else None
+            stored = await run_in_threadpool(CST.safely, CST.write_input, settings.sala_state_dir, name, text, "web", TZ.zone(), None,
+                                                                    [(str(p), p.parent == settings.uploads_dir) for p in paths]) if CST.enabled() and not retry else None
             try:
                 view = await enqueue(name, s, CK.stamp(text, client), names, cid)
             except Exception:

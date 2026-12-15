@@ -10,7 +10,7 @@ exclusive lock (<session>.lock beside it), so two writers never take the same nu
   v, id ("r:<session>:<seq>"), seq, from ("user", the session's name, or "other" for a message that was delivered to it), to ("user", a session's name, or
   "sessions": a reply the session marked as for sessions only), kind ("text"; card, file, question, interrupt and command output are reserved for later stages),
   status ("ok" or "refused"), label ("pre-answer", "answer" or null: read off the reply when it is written), bg (the background tasks and crons running at the Stop:
-  stored then, never recomputed), body, ts (epoch ms), day (the owner's day, YYYY-MM-DD, in the zone sala is set to), src ("hook-stop", "hook-prompt" or "web").
+  stored then, never recomputed), body, ts (epoch ms), day (the owner's day, YYYY-MM-DD, in the zone sala is set to), src ("hook-stop", "hook-prompt" or "web"). A web line with files also holds `uploads`: [{"path", "image"}], read only by the claim match (write_input); a reader that does not know it ignores it.
 Two kinds of control line sit in the same file and take a number too: {"kind": "void", "ref": id} (the reply `ref` was refused after it was stored) and
 {"kind": "claim", "ref": id} (the terminal's copy of a web message already stored as `ref`). `lines` folds them in: a voided line reads as status "refused", a claim is
 dropped. A line is never rewritten.
@@ -99,7 +99,7 @@ def _last_seq(fd: int) -> int:
 
 
 def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind: str = "text", status: str = "ok", label: str | None = None, bg: int = 0,
-           src: str = "", ts_ms: int | None = None, zone=None, ref: str | None = None) -> str:
+           src: str = "", ts_ms: int | None = None, zone=None, ref: str | None = None, uploads: list | None = None) -> str:
     """Add one line to `session`'s file and return its id. The number is the file's last plus one, taken under the lock the write happens under. Raises OSError when
     the file cannot be written and ValueError for a bad name, before anything is written."""
     session = _check_session(session)
@@ -118,6 +118,8 @@ def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind:
                     "body": (body or "")[:CT.TEXT_MAX], "ts": ts_ms, "day": RC.day_of(ts_ms, zone), "src": src}
             if ref:
                 line["ref"] = ref
+            if uploads:
+                line["uploads"] = [{"path": str(p), "image": bool(img)} for p, img in uploads]
             size = os.fstat(fd).st_size
             glue = b"\n" if size and os.pread(fd, 1, size - 1) != b"\n" else b""     # a cut-short last line ends first
             os.write(fd, glue + (json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
@@ -168,27 +170,47 @@ def _norm(text: str) -> str:
     return " ".join(CK.unstamp(text or "").split())
 
 
-def _carries(prompt: str, web: str) -> bool:
-    """The terminal's prompt is the web message: the same words, or (a message with an upload) the words at the end of a prompt that opens with the file's path,
-    as outbox.unaccounted matches an upload by the end of its line."""
-    return bool(web) and (prompt == web or (prompt.endswith(web) and prompt[-len(web) - 1].isspace()))
+CHIP = re.compile(r"\[Image #\d+\]\Z")
+CHIP_OR_WORD = re.compile(r"\[Image #\d+\]|\S+")
 
 
-def write_input(root: Path, session: str, text: str, src: str, zone=None, ts_ms: int | None = None) -> str | None:
+def _carries(prompt: str, web: dict) -> bool:
+    """The terminal's prompt is this web line: the same words, or (a message with uploads) one leading token per upload, in order, then the same words. The
+    typed line is the paths, a space, the text (sendcore); the pane turns an image's path into an "[Image #N]" chip, so an image's token is its path or a chip, a
+    file's its path. Never a bare suffix: a short message must not claim a longer prompt that happens to end with it. Unsure is no match (a duplicate line, never
+    a lost message)."""
+    body = _norm(web.get("body"))
+    if not body:
+        return False
+    if prompt == body:
+        return True
+    ups = [u for u in web.get("uploads") or [] if isinstance(u, dict) and isinstance(u.get("path"), str)]
+    toks = CHIP_OR_WORD.findall(prompt)      # a chip has a space in it and is one token
+    if not ups or len(toks) <= len(ups):
+        return False
+    for t, u in zip(toks, ups):
+        if t != u["path"] and not (u.get("image") and CHIP.match(t)):
+            return False
+    return _norm(" ".join(toks[len(ups):])) == body
+
+
+def write_input(root: Path, session: str, text: str, src: str, zone=None, ts_ms: int | None = None,
+                uploads: list | None = None) -> str | None:
     """What reached `session` as a prompt. `src` "web": typed in the web chat. `src` "hook-prompt": the UserPromptSubmit payload's prompt, which also fires for a
     message that was delivered (the payload carries no origin): a text that looks delivered is stored as from "other"; a typed one that a web line of the last
-    hours already holds is that web message arriving, so only a claim goes in; any other is the terminal's own input."""
+    hours already holds is that web message arriving, so only a claim goes in; any other is the terminal's own input. `uploads`: (path, is_image) of a web
+    message's files, kept on its line so the terminal's copy, which opens with them, can be told from a different prompt that ends in the same words."""
     if not isinstance(text, str) or not text.strip():
         return None
     ts_ms = int(time.time() * 1000) if ts_ms is None else int(ts_ms)
     if src == "web":
-        return append(root, session, frm="user", to=session, body=CK.unstamp(text).strip(), src="web", ts_ms=ts_ms, zone=zone)
+        return append(root, session, frm="user", to=session, body=CK.unstamp(text).strip(), src="web", ts_ms=ts_ms, zone=zone, uploads=uploads)
     if looks_delivered(text):
         return append(root, session, frm="other", to=session, body=CK.unstamp(text).strip(), src=src, ts_ms=ts_ms, zone=zone)
     claimed = {r["ref"] for r in _raw(root, session) if r.get("kind") == "claim"}
     want = _norm(text)
     for r in reversed(lines(root, session)):
-        if r["src"] == "web" and r["from"] == "user" and r["id"] not in claimed and ts_ms - r["ts"] <= JOIN_MS and _carries(want, _norm(r["body"])):
+        if r["src"] == "web" and r["from"] == "user" and r["id"] not in claimed and ts_ms - r["ts"] <= JOIN_MS and _carries(want, r):
             return append(root, session, frm="user", to=session, kind="claim", ref=r["id"], src=src, ts_ms=ts_ms, zone=zone)
     return append(root, session, frm="user", to=session, body=CK.unstamp(text).strip(), src=src, ts_ms=ts_ms, zone=zone)
 

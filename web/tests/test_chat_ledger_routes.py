@@ -215,6 +215,20 @@ def test_a_web_send_is_a_line_of_the_sessions_store_chat_session_or_not(env, mon
     assert (r["from"], r["to"], r["src"], r["body"], r["id"]) == ("user", SEND_NAME, "web", "a made up request", f"r:{SEND_NAME}:1")
 
 
+def test_a_web_send_with_an_upload_keeps_its_path_so_the_terminals_copy_claims_it(env, monkeypatch):      # noqa: F811
+    from sala_web import chatstore as CST
+    up = env.client.post("/api/upload", content=b"\x89PNG fake", headers={"Content-Type": "image/png"}).json()["name"]
+    assert env.post("what is this", uploads=[up]).status_code == 200
+    root = env.settings.sala_state_dir
+    [r] = CST.read(root, SEND_NAME)
+    path = str(env.settings.uploads_dir / up)
+    assert r["uploads"] == [{"path": path, "image": True}]
+    CST.write_input(root, SEND_NAME, path + " what is this", "hook-prompt")
+    assert [d["kind"] for d in CST._raw(root, SEND_NAME)] == ["text", "claim"]
+    CST.write_input(root, SEND_NAME, "is this? what is this", "hook-prompt")
+    assert [d["kind"] for d in CST._raw(root, SEND_NAME)] == ["text", "claim", "text"]
+
+
 def test_a_store_that_cannot_be_written_leaves_the_send_as_it_was(env, monkeypatch):      # noqa: F811
     env.settings.sala_state_dir.mkdir(parents=True, exist_ok=True)
     (env.settings.sala_state_dir / "chat-record").write_text("a file where the folder goes")

@@ -234,12 +234,74 @@ def test_a_prompt_the_harness_wrote_is_delivered_not_the_owners_input(tmp_path, 
     assert [r["from"] for r in CS.read(root, NAME)] == ["other", "user"]
 
 
+SHOT = "/state/uploads/shot.png"
+DOC = "/state/uploads/ab12/notes.txt"
+
+
+def _kinds(root):
+    return [d["kind"] for d in CS._raw(root, NAME)]
+
+
 def test_a_web_message_with_an_upload_is_claimed_by_the_terminals_prompt_that_carries_the_file(tmp_path):
     root = state(tmp_path)
-    CS.write_input(root, NAME, "look at this one", "web", ts_ms=1000)
-    CS.write_input(root, NAME, "/state/uploads/shot.png\nlook at this one", "hook-prompt", ts_ms=2000)
+    CS.write_input(root, NAME, "look at this one", "web", ts_ms=1000, uploads=[(SHOT, True)])
+    CS.write_input(root, NAME, SHOT + "\nlook at this one", "hook-prompt", ts_ms=2000)
     assert [(r["src"], r["body"]) for r in CS.read(root, NAME)] == [("web", "look at this one")]
-    assert [d["kind"] for d in CS._raw(root, NAME)] == ["text", "claim"]
+    assert _kinds(root) == ["text", "claim"]
+
+
+def test_the_same_short_words_are_still_claimed(tmp_path):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "ok", "web", ts_ms=1000)
+    CS.write_input(root, NAME, "ok", "hook-prompt", ts_ms=2000)
+    assert _kinds(root) == ["text", "claim"]
+
+
+def test_a_short_web_message_does_not_claim_a_later_prompt_that_only_ends_with_it(tmp_path):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "yes", "web", ts_ms=1000)
+    CS.write_input(root, NAME, "I think so, yes", "hook-prompt", ts_ms=2000)
+    assert [(r["src"], r["body"]) for r in CS.read(root, NAME)] == [("web", "yes"), ("hook-prompt", "I think so, yes")]
+    assert _kinds(root) == ["text", "text"]
+
+
+def test_a_web_message_without_uploads_does_not_claim_a_prompt_with_a_path_before_it(tmp_path):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "look", "web", ts_ms=1000)
+    CS.write_input(root, NAME, SHOT + " look", "hook-prompt", ts_ms=2000)
+    assert _kinds(root) == ["text", "text"]
+
+
+def test_an_upload_message_does_not_claim_a_prompt_with_a_different_path_before_the_text(tmp_path):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "look", "web", ts_ms=1000, uploads=[(DOC, False)])
+    CS.write_input(root, NAME, "/state/uploads/other.txt\nlook", "hook-prompt", ts_ms=2000)
+    CS.write_input(root, NAME, "see this: " + DOC + " look", "hook-prompt", ts_ms=3000)
+    assert _kinds(root) == ["text", "text", "text"]
+
+
+def test_a_path_token_per_upload_in_order_then_the_text_claims(tmp_path):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "both files", "web", ts_ms=1000, uploads=[(DOC, False), (SHOT, True)])
+    CS.write_input(root, NAME, SHOT + " " + DOC + " both files", "hook-prompt", ts_ms=2000)      # wrong order
+    assert _kinds(root) == ["text", "text"]
+    CS.write_input(root, NAME, "both files", "web", ts_ms=3000, uploads=[(DOC, False), (SHOT, True)])
+    CS.write_input(root, NAME, DOC + "  " + SHOT + "\nboth files", "hook-prompt", ts_ms=4000)
+    assert _kinds(root) == ["text", "text", "text", "claim"]
+
+
+def test_an_image_upload_is_claimed_by_the_prompt_with_its_chip(tmp_path):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "what is this", "web", ts_ms=1000, uploads=[(SHOT, True)])
+    CS.write_input(root, NAME, "[Image #3] what is this", "hook-prompt", ts_ms=2000)
+    assert _kinds(root) == ["text", "claim"]
+
+
+def test_a_chip_stands_for_an_image_only_never_for_a_file(tmp_path):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "read this", "web", ts_ms=1000, uploads=[(DOC, False)])
+    CS.write_input(root, NAME, "[Image #1] read this", "hook-prompt", ts_ms=2000)
+    assert _kinds(root) == ["text", "text"]
 
 
 def test_input_is_not_flagged_when_the_screen_draws_it_and_delivered_never(tmp_path):
