@@ -203,3 +203,52 @@ def test_the_page_is_the_same_document_when_the_ledger_fails_to_sync(tmp_path, m
     stub = breaking(monkeypatch, "sync_items", exc)
     assert page(tmp_path, []) == want
     assert stub.calls == 1
+
+
+# ---------- the chat store (chatstore.py): the web send writes the owner's line, whichever session it is sent to ----------
+
+def test_a_web_send_is_a_line_of_the_sessions_store_chat_session_or_not(env, monkeypatch):      # noqa: F811
+    from sala_web import chatstore as CST
+    monkeypatch.setenv("SALA_CHAT_SESSION", "another-session")
+    assert env.post("a made up request").status_code == 200
+    [r] = CST.read(env.settings.sala_state_dir, SEND_NAME)
+    assert (r["from"], r["to"], r["src"], r["body"], r["id"]) == ("user", SEND_NAME, "web", "a made up request", f"r:{SEND_NAME}:1")
+
+
+def test_a_store_that_cannot_be_written_leaves_the_send_as_it_was(env, monkeypatch):      # noqa: F811
+    env.settings.sala_state_dir.mkdir(parents=True, exist_ok=True)
+    (env.settings.sala_state_dir / "chat-record").write_text("a file where the folder goes")
+    r = env.post("a made up request")
+    assert r.status_code == 200 and r.json()["ok"] is True and len(env.msgs()) == 1
+
+
+def hook_runs_while_typing(env, monkeypatch):      # noqa: F811
+    """The session's UserPromptSubmit hook fires as the text is typed into the pane, before the web send has answered."""
+    from sala_web import chatstore as CST
+    from sala_web import tmuxio as T
+    typed = T.paste
+
+    async def paste(s, pane_id, text):
+        CST.write_input(env.settings.sala_state_dir, SEND_NAME, text, "hook-prompt")
+        return await typed(s, pane_id, text)
+    monkeypatch.setattr(T, "paste", paste)
+
+
+def test_the_hook_that_fires_while_the_message_is_typed_in_finds_the_web_line_and_claims_it(env, monkeypatch):      # noqa: F811
+    from sala_web import chatstore as CST
+    hook_runs_while_typing(env, monkeypatch)
+    assert env.post("a made up request").status_code == 200
+    root = env.settings.sala_state_dir
+    assert [(r["src"], r["body"]) for r in CST.read(root, SEND_NAME)] == [("web", "a made up request")]
+    assert [d["kind"] for d in CST._raw(root, SEND_NAME)] == ["text", "claim"]
+
+
+def test_a_send_that_enqueue_refuses_leaves_no_visible_line_in_the_store(env, monkeypatch):      # noqa: F811
+    from sala_web import chatstore as CST
+    from sala_web import tmuxio as T
+
+    def refuse(*a, **kw):
+        raise T.TmuxError("no pane")
+    monkeypatch.setattr(env.app.state.outbox, "add", refuse)
+    assert env.post("a made up request").status_code == 502
+    assert [x["status"] for x in CST.lines(env.settings.sala_state_dir, SEND_NAME) if x["from"] == "user"] in ([], ["refused"])

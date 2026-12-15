@@ -26,6 +26,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import chatledger as LG
+from . import chatstore as CST
 from . import clientkind as CK
 from . import outbox as OB
 from . import sessions as S
@@ -119,7 +120,15 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             passed = await _dialog_pass(s, text, paths)
             if passed is not None:
                 return passed
-            view = await enqueue(name, s, CK.stamp(text, client), names, cid)
+            # the chat store (chatstore.py): what the owner typed is a line of that session's store, whichever session it is; a failure is a log line and nothing else.
+            # It goes in BEFORE enqueue: the session's prompt hook may fire while enqueue types the text in, and it claims a web line it finds instead of storing a second one
+            stored = await run_in_threadpool(CST.safely, CST.write_input, settings.sala_state_dir, name, text, "web", TZ.zone()) if CST.enabled() else None
+            try:
+                view = await enqueue(name, s, CK.stamp(text, client), names, cid)
+            except Exception:
+                if stored:     # the message did not go in: its line is voided, so it reads as refused and never as a typed line
+                    await run_in_threadpool(CST.safely, CST.append, settings.sala_state_dir, name, frm="user", to=name, kind="void", ref=stored, src="web", zone=TZ.zone())
+                raise
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}")
         if name == chat_session() and isinstance(view, dict) and view.get("id"):

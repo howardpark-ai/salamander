@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# The hooks' write into the chat store (lib/hook.sh stop and prompt -> lib/chatstore.py -> web/src/sala_web/chatstore.py).
+# Checks: a Stop payload becomes one store line (the final reply, the label and the background count stored with it, to the owner; "[sessions only]" kept off it) with no
+# web server and no network (no listener anywhere, the line is still written); a Stop with stop_hook_active voids the reply before it; a UserPromptSubmit payload becomes an input line
+# on the early-exit path too (no notice, flag or lane note up) and the hook's own work after it still sees the whole payload; a delivered message is "other"; every failure (an unwritable store, bad input, no registry
+# name, SALA_CHAT_STORE=off) leaves the hook at exit 0 with nothing on stdout, and the replyclass record and the busy record as before.
+# No tmux, no fake claude. Isolated HOME, locked while the suite runs.
+# Usage: bash tests/chatstore.sh   (exit 0 = pass; seconds)
+set -u
+unset TMUX TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_CHAT_STORE
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+. "$ROOT/tests/lib.sh"
+export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
+exec 9< "$HOME"; flock 9
+cleanup() { rm -rf "$HOME" 2>/dev/null; true; }; trap cleanup EXIT
+mkdir -p "$HOME/.claude/sessions"
+export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off
+SALA="$ROOT/bin/salamander"
+fail=0
+STATE="$HOME/.local/state/salamander"; ST="$STATE/chat-record/store"
+row() { printf '{"pid":%s,"sessionId":"%s","name":"%s","status":"idle","statusUpdatedAt":%s000,"version":"9.9.9"}\n' "$1" "$2" "$3" "$(date +%s)" > "$HOME/.claude/sessions/$1.json"; }
+hook() { printf '%s' "$2" | "$SALA" hook "$1"; }
+n() { wc -l < "$ST/$1.jsonl" 2>/dev/null || echo 0; }
+field() { python3 -I -c 'import json,sys; print(json.loads(open(sys.argv[1]).read().splitlines()[int(sys.argv[3])])[sys.argv[2]])' "$ST/$1.jsonl" "$2" "${3:--1}"; }   # <name> <key> [line]
+U1=$(uuid 1); U2=$(uuid 2); U3=$(uuid 3)
+row 101 "$U1" alpha
+
+echo "== Stop: the final reply is a store line (no web server, no network)"
+out=$(hook stop "{\"session_id\":\"$U1\",\"last_assistant_message\":\"[pre-answer] Looking.\",\"background_tasks\":[{\"id\":\"t\"}],\"session_crons\":[]}"); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && ok "exit 0, nothing on stdout" || bad "rc=$rc out='$out'"
+[ "$(n alpha)" = 1 ] && [ "$(field alpha id)" = "r:alpha:1" ] && [ "$(field alpha label)" = pre-answer ] && [ "$(field alpha bg)" = 1 ] && [ "$(field alpha body)" = Looking. ] \
+    && [ "$(field alpha to)" = user ] && [ "$(field alpha from)" = alpha ] && [ "$(field alpha day)" = "$(date -u +%F)" ] && ok "one line: id, label, background count and body stored; to the owner" || bad "line: $(cat "$ST/alpha.jsonl" 2>/dev/null)"
+[ -s "$STATE/replyclass/$U1.jsonl" ] && [ -s "$STATE/busy/$U1" ] && ok "the reply class record and the busy record are written as before" || bad "records missing"
+hook stop "{\"session_id\":\"$U1\",\"last_assistant_message\":\"[answer] Done.\",\"background_tasks\":[],\"session_crons\":[]}" >/dev/null
+[ "$(field alpha id)" = "r:alpha:2" ] && [ "$(field alpha label)" = answer ] && [ "$(field alpha bg)" = 0 ] && ok "the next Stop is number 2, an answer" || bad "second: $(tail -1 "$ST/alpha.jsonl")"
+hook stop "{\"session_id\":\"$U1\",\"last_assistant_message\":\"[sessions only] ack\",\"background_tasks\":[]}" >/dev/null
+[ "$(field alpha to)" = sessions ] && [ "$(field alpha body)" = ack ] && ok "[sessions only] keeps the reply off the owner" || bad "sessions: $(tail -1 "$ST/alpha.jsonl")"
+hook stop "{\"session_id\":\"$U1\",\"last_assistant_message\":\"\",\"background_tasks\":[]}" >/dev/null
+[ "$(n alpha)" = 3 ] && ok "an empty reply writes nothing" || bad "empty: lines=$(n alpha)"
+hook stop "{\"session_id\":\"$U1\",\"last_assistant_message\":\"No count field.\"}" >/dev/null
+[ "$(n alpha)" = 4 ] && [ "$(field alpha bg)" = 0 ] && ok "a payload with no background_tasks still stores the reply (the class record is the one that needs the field)" || bad "nofield: lines=$(n alpha)"
+
+echo "== Stop with stop_hook_active: the reply before it was blocked"
+row 102 "$U2" beta
+hook stop "{\"session_id\":\"$U2\",\"last_assistant_message\":\"First try.\",\"background_tasks\":[]}" >/dev/null
+hook stop "{\"session_id\":\"$U2\",\"stop_hook_active\":true,\"last_assistant_message\":\"Second try.\",\"background_tasks\":[]}" >/dev/null
+python3 -I - "$ST/beta.jsonl" <<'PY' && ok "first try voided by line 2, second try is line 3" || bad "void: $(cat "$ST/beta.jsonl")"
+import json, sys
+r = [json.loads(l) for l in open(sys.argv[1])]
+assert [x["seq"] for x in r] == [1, 2, 3] and r[1]["kind"] == "void" and r[1]["ref"] == "r:beta:1" and r[2]["body"] == "Second try."
+PY
+
+echo "== UserPromptSubmit: terminal input, on the early-exit path"
+hook prompt "{\"session_id\":\"$U1\",\"prompt\":\"typed in the terminal\",\"hook_event_name\":\"UserPromptSubmit\"}" >/dev/null; rc=$?
+[ "$rc" = 0 ] && [ "$(field alpha from)" = user ] && [ "$(field alpha to)" = alpha ] && [ "$(field alpha src)" = hook-prompt ] && [ "$(field alpha body)" = "typed in the terminal" ] && ok "an input line of the owner, no notice needed" || bad "prompt: rc=$rc $(tail -1 "$ST/alpha.jsonl")"
+hook prompt "{\"session_id\":\"$U1\",\"prompt\":\"Another Claude session sent a message:\\nfrom: demo-x\\n\\nhi\"}" >/dev/null
+[ "$(field alpha from)" = other ] && ok "a delivered message is from other" || bad "delivered: $(tail -1 "$ST/alpha.jsonl")"
+before=$(n alpha); out=$(hook prompt '{"session_id":"'$U1'","prompt":""}'); [ "$(n alpha)" = "$before" ] && [ -z "$out" ] && ok "an empty prompt writes nothing" || bad "empty prompt"
+# the hook's own work after the store write still runs: with a notice up the hook goes on past the early exit and exits 0
+mkdir -p "$STATE"; printf 'a notice\n' > "$STATE/notices.tsv"
+out=$(hook prompt "{\"session_id\":\"$U1\",\"prompt\":\"after a notice\"}"); rc=$?
+[ "$rc" = 0 ] && [ "$(field alpha body)" = "after a notice" ] && ok "with a notice up: the line is written and the hook still exits 0" || bad "notice: rc=$rc"
+rm -f "$STATE/notices.tsv"
+
+echo "== the hooks as they were: failures never reach the turn"
+row 103 "$U3" gamma
+mv "$STATE/chat-record" "$HOME/cr.saved"; echo "a file in the folder's place" > "$STATE/chat-record"
+out=$(hook stop "{\"session_id\":\"$U3\",\"last_assistant_message\":\"x\",\"background_tasks\":[]}"); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && [ -s "$STATE/busy/$U3" ] && [ -s "$STATE/replyclass/$U3.jsonl" ] && ok "Stop, store unwritable: exit 0, silent, busy and class records as before" || bad "stop unwritable rc=$rc out='$out'"
+out=$(hook prompt "{\"session_id\":\"$U3\",\"prompt\":\"x\"}"); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && ok "prompt, store unwritable: exit 0, silent" || bad "prompt unwritable rc=$rc out='$out'"
+rm -f "$STATE/chat-record"; mv "$HOME/cr.saved" "$STATE/chat-record"
+out=$(hook stop 'not json {'); rc=$?; [ "$rc" = 0 ] && [ -z "$out" ] && ok "Stop, malformed payload: exit 0, silent" || bad "malformed stop rc=$rc"
+out=$(hook prompt 'not json {'); rc=$?; [ "$rc" = 0 ] && [ -z "$out" ] && ok "prompt, malformed payload: exit 0, silent" || bad "malformed prompt rc=$rc"
+before=$(find "$ST" -type f | sort | tr '\n' ' ')
+hook stop '{"session_id":"nobody","last_assistant_message":"x","background_tasks":[]}' >/dev/null; hook prompt '{"session_id":"../x","prompt":"x"}' >/dev/null
+[ "$(find "$ST" -type f | sort | tr '\n' ' ')" = "$before" ] && ok "no registry name, or a session id with a slash: nothing written" || bad "wrote for a nameless session"
+b=$(n alpha); SALA_CHAT_STORE=off hook stop "{\"session_id\":\"$U1\",\"last_assistant_message\":\"off\",\"background_tasks\":[]}" >/dev/null; SALA_CHAT_STORE=off hook prompt "{\"session_id\":\"$U1\",\"prompt\":\"off\"}" >/dev/null
+[ "$(n alpha)" = "$b" ] && ok "SALA_CHAT_STORE=off: nothing written" || bad "off still wrote"
+echo; [ "$fail" = 0 ] && echo "chatstore: pass" || echo "chatstore: FAIL"
+exit $fail
