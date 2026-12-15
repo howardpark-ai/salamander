@@ -213,7 +213,7 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
                     name=name, sess=sess, projects_dir=settings.projects_dir, owner=owner_name(), n=n, before=before, around=around, after=after,
                     host=host, cache=st.thread_cache, rest=rest, state_dir=settings.sala_state_dir))
             else:      # the store's lines, and the transcript's mid-turn lines (chatview.py)
-                webs = {b.name: b.web for b in IR.other_boards().values() if b.web}
+                webs = {k: b.web for k, b in IR.other_boards().items() if b.web}
                 if settings.home_board and settings.stackshot_web:
                     webs.setdefault(settings.home_board, settings.stackshot_web)
                 doc = await run_in_threadpool(lambda: CV.answer(
