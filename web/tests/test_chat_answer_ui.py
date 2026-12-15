@@ -672,7 +672,7 @@ def test_a_plain_row_is_drawn_as_the_items_card_is(served, browser, monkeypatch,
 
 
 @pytest.mark.parametrize("size", [PHONE, DESKTOP], ids=["phone", "desktop"])
-def test_the_card_under_a_reply_is_as_wide_as_the_replys_text_and_its_id_is_drawn_as_its_title(served, browser, monkeypatch, frames, size):
+def test_the_card_under_a_reply_is_as_wide_as_the_replys_text_and_its_id_and_title_are_drawn_as_the_strips_row_draws_them(served, browser, monkeypatch, frames, size):
     open_answer(browser, served, monkeypatch, [], replies=("item#1 is ready.\n[card: item#1]",), size=size)
     change(browser, waiting=[frames.row(1)])
     wait(browser, f"{CARDS}.length === 1")
@@ -680,11 +680,11 @@ def test_the_card_under_a_reply_is_as_wide_as_the_replys_text_and_its_id_is_draw
     wait(browser, f"{card_frame(0)}.style.height === '200px'")
     got = browser.evaluate(f"""(() => {{ const c = {card(0)}, a = c.previousElementSibling.querySelector('.md'), id = c.querySelector('.wait-id'), t = c.querySelector('a.wait-link'),
       look = (n) => {{ const s = getComputedStyle(n); return [s.fontSize, s.fontWeight, s.color]; }};
-      return {{ label: window.SalaAnswerFrame.itemIdLabel('item#1'), shown: id.textContent, head: c.querySelector('.ans-head').textContent, card: c.querySelector('.ans-card').getBoundingClientRect().width, text: a.getBoundingClientRect().width, id: look(id), title: look(t) }}; }})()""")
+      return {{ label: window.SalaAnswerFrame.itemIdLabel('item#1'), shown: id.textContent, head: c.querySelector('.wait-subj').textContent, card: c.querySelector('.ans-card').getBoundingClientRect().width, text: a.getBoundingClientRect().width, id: look(id), title: look(t) }}; }})()""")
     assert abs(got["card"] - got["text"]) <= 1, ("the card is as wide as the reply's text column", got)
     assert got["shown"] == got["label"] == "item#1", ("the id text is what itemIdLabel gives", got)
-    assert got["head"] == "item#1Approve the demo budget", ("the header is the id and the title, no owner name", got)
-    assert got["id"] == got["title"], ("the id's size, weight and color are the title's", got)
+    assert got["head"].startswith("item#1Approve the demo budget"), ("the header is the id and the title (then the row's new tag), no owner name", got)
+    assert got["id"][:2] == ["12px", "400"] and got["title"][:2] == ["13px", "600"], ("the id and title are drawn as the strip's row draws them", got)
 
 
 # ── beside the strip's own tap and cut rules, and a running command ──────────
@@ -817,3 +817,50 @@ def test_another_sessions_page_has_nothing_of_it_also_after_the_chat(served, bro
     until(lambda: len(frames.loads) == loads + 1, f"the thread opened again makes its card's frame again, and the strip keeps its own: {frames.loads}")
     time.sleep(0.5)
     assert len(frames.loads) == loads + 1, frames.loads
+
+
+# ── a step's words in the card and in the open row ─────────────────────────────
+# api/v3/item/<key> answered from this table ({} for a key it does not hold: 502); each read is counted in window.__steps
+STEP_STUB = """(() => { if (window.top !== window) return; const real = window.fetch.bind(window); window.__steps = []; window.__words = %s;
+  window.fetch = (u, o) => { const m = /^api\\/v3\\/item\\/(\\d+)$/.exec(String(u)); if (!m) return real(u, o); window.__steps.push(m[1]);
+    const w = window.__words[m[1]];
+    return Promise.resolve(w === undefined ? new Response('{}', { status: 502 }) : new Response(JSON.stringify({ step: w }), { headers: { 'Content-Type': 'application/json' } })); }; })()"""
+
+
+def open_steps(browser, served, monkeypatch, frames, words: dict, size, replies=()) -> None:
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STEP_STUB % json.dumps(words)})
+    steps = [{**frames.row(1, "Move the sample file"), "kind": "step"}, {**frames.row(2, "Pick a venue"), "kind": "decision"},
+             {**frames.row(3, "Check the nightly run"), "kind": "step"}]
+    open_answer(browser, served, monkeypatch, steps, replies=replies or ("Two are yours.\n[card: item#1]\n[card: item#2]\n[card: item#3]",), size=size)
+
+
+@pytest.mark.parametrize("size", [PHONE, DESKTOP], ids=["phone", "desktop"])
+def test_a_card_is_the_strips_row_and_shows_its_step_open_a_decision_its_frame_and_an_unread_item_only_its_line(served, browser, monkeypatch, frames, size):
+    open_steps(browser, served, monkeypatch, frames, {"1": "Copy [the file](https://files.example/a) to /srv/u/alpha/in"}, size)
+    wait(browser, f"{CARDS}.length === 3")
+    wait(browser, f"{card(0)}.querySelector('.ans-step') && !{card(0)}.querySelector('.ans-step').hidden")
+    got = browser.evaluate(f"""(() => {{ const c = {card(0)}, r = c.querySelector('li.wait-row'), id = r.querySelector('.wait-line .wait-subj .wait-id'), t = r.querySelector('.wait-line .wait-subj a.wait-link'),
+      st = c.querySelector('.ans-step'), cs = (n) => getComputedStyle(n);
+      return {{ above: id.getBoundingClientRect().bottom <= t.getBoundingClientRect().top + 1, weight: cs(t).fontWeight, text: st.textContent, link: st.querySelector('a').href,
+        under: st.getBoundingClientRect().top >= t.getBoundingClientRect().bottom - 1, frames: c.querySelectorAll('iframe').length, bar: cs(r).borderLeftWidth,
+        wide: document.documentElement.scrollWidth <= window.innerWidth }}; }})()""")
+    assert got == {"above": True, "weight": "600", "text": "Copy the file to /srv/u/alpha/in", "link": "https://files.example/a", "under": True, "frames": 0, "bar": "3px", "wide": True}, got
+    assert browser.evaluate(f"{card(1)}.querySelectorAll('iframe').length") == 1, "a decision's card holds the board's frame"
+    assert browser.evaluate(f"!!{card(1)}.querySelector('.wait-subj') && {card(1)}.querySelector('.ans-step').hidden")
+    # an item the board cannot read: the row's two lines, no box, no error
+    assert browser.evaluate(f"{card(2)}.querySelector('.ans-step').hidden && !{card(2)}.querySelector('.ans-line:not([hidden])')")
+    assert browser.evaluate("window.__steps.join(',')") == "1,3", "one read for each step item, none for the decision"
+
+
+def test_the_open_row_of_a_step_shows_its_words_above_the_link_and_asks_once(served, browser, monkeypatch, frames):
+    open_steps(browser, served, monkeypatch, frames, {"1": "Run the check in /srv/u/alpha"}, DESKTOP, replies=("Nothing new to report.",))
+    assert browser.evaluate(f"{SHOWN}({row(1)}.querySelector('.ans-step'))") is False, "a shut row shows no words"
+    click(browser, f"{row(1)}.querySelector('button.v3-title')")
+    wait(browser, f"{row(1)}.querySelector('.ans-step') && !{row(1)}.querySelector('.ans-step').hidden")
+    got = browser.evaluate(f"""(() => {{ const r = {row(1)}, s = r.querySelector('.ans-step'), a = r.querySelector('a.v3-page'), cs = getComputedStyle(s);
+      return {{ text: s.textContent, above: s.getBoundingClientRect().bottom <= a.getBoundingClientRect().top + 1, shown: {SHOWN}(s), color: cs.color }}; }})()""")
+    assert got["text"] == "Run the check in /srv/u/alpha" and got["above"] and got["shown"], got
+    assert browser.evaluate("window.__steps.length") == 1
+    click(browser, f"{row(1)}.querySelector('button.v3-title')")
+    assert browser.evaluate(f"{SHOWN}({row(1)}.querySelector('.ans-step'))") is False

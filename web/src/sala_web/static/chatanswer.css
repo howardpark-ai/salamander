@@ -2,12 +2,15 @@
    that marks it. Every rule is under the chat session's body class, so no other session's page is touched. A card's rules name where it stands (a direct child
    of #chat), so a class written into a reply's own HTML matches none of them. NO SIDEWAYS SCROLL at any width: every box may shrink and every run of text breaks
    anywhere. */
-body.chat-session #chat > .ans-under > .ans-card { position: relative; box-sizing: border-box; min-width: 0; max-width: 100%; padding: 8px 12px 12px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 8px; background: var(--panel); color: var(--text); font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }
-body.chat-session #chat > .ans-under.ans-done > .ans-card { border-left-color: var(--idle); }
-body.chat-session #chat > .ans-under p.ans-head { display: block; width: 100%; min-width: 0; box-sizing: border-box; margin: 0; padding: 0; font: inherit; font-weight: 600; color: var(--text); text-align: left; }
+body.chat-session #chat > .ans-under > .ans-card { position: relative; box-sizing: border-box; min-width: 0; max-width: 100%; margin: 0; padding: 0; list-style: none; color: var(--text); font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }   /* the box is the strip's row (style.css), drawn by app.js */
 body.chat-session #chat > .ans-under a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-body.chat-session #chat > .ans-under .ans-card .wait-id { margin-inline-end: 8px; font-variant-numeric: tabular-nums; }   /* the id is drawn as the title is: size, weight and color come from the title (p.ans-head) */
-body.chat-session #chat > .ans-under .wait-link { min-width: 0; color: inherit; overflow-wrap: anywhere; text-decoration: none; }
+body.chat-session #chat > .ans-under .ans-cbody { min-width: 0; margin-top: 8px; padding-bottom: 4px; }
+body.chat-session #chat > .ans-under .ans-cbody > :empty { display: none; }
+/* a step's words: the owner's step as the board wrote it, line breaks kept, in the row's own text color on its own fill; the same box stands in an open strip row */
+body.chat-session #chat > .ans-under .ans-step, :is(body.chat-session, body) #chat-strip-wait .wait-row .ans-step { min-width: 0; margin: 0 0 8px; font-size: 13px; font-weight: 400; line-height: 20px; color: var(--text); background: transparent; white-space: pre-wrap; overflow-wrap: anywhere; }
+body.chat-session #chat > .ans-under .ans-step[hidden], :is(body.chat-session, body) #chat-strip-wait .wait-row .ans-step[hidden] { display: none; }
+body.chat-session #chat > .ans-under .ans-step a, :is(body.chat-session, body) #chat-strip-wait .wait-row .ans-step a { color: var(--link); text-decoration: underline; }
+:is(body.chat-session, body) #chat-strip-wait .wait-row:not(.v3-open) > .ans-step { display: none; }
 body.chat-session #chat > .ans-under p.ans-line { margin: 4px 0 0; font-size: 13px; line-height: 20px; color: var(--text); }
 body.chat-session #chat > .ans-under p.ans-line[hidden] { display: none; }
 body.chat-session #chat > .ans-under p.ans-line.ans-ok::before { content: "\2713\00a0"; color: var(--idle); }
@@ -52,7 +55,6 @@ body.chat-session #chat > .ans-under + .msg.user { margin-top: 16px; }
   :is(body.chat-session, body) #chat-strip-wait .wait-row .ans-toggle { width: 44px; height: 44px; margin-right: -4px; border-radius: 0; }
   :is(body.chat-session, body) #chat-strip-wait .wait-row .ans-toggle::after { content: none; }
   :is(body.chat-session, body) #chat-strip-wait .wait-row .ans-board { padding: 12px 0; }
-  body.chat-session #chat > .ans-under .wait-link { padding-block: 12px; }
 }
 
 /* THE KEYBOARD UP with a row open (body.ans-kbd, chatanswer.js layout): the strip takes the pane but about three lines of the thread, its list scrolls inside, and

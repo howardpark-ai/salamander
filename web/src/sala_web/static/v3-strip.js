@@ -82,6 +82,7 @@
     else if (title.getAttribute("aria-expanded") !== String(open)) title.setAttribute("aria-expanded", String(open));
     let more = row.querySelector(":scope > .v3-more");
     if (!open) { if (more) more.remove(); return; }
+    if (window.SalaAnswerFrame) SalaAnswerFrame.show(title.dataset.id);   // a step row's words are read now (chatanswer.js), shown above this link
     if (!more) {
       more = document.createElement("p");
       more.className = "v3-more";

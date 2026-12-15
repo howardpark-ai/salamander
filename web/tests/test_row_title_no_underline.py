@@ -27,7 +27,7 @@ def rules(css: str, selector: str) -> list[str]:
 
 
 def test_a_row_title_in_the_panel_has_no_underline_at_rest_or_on_hover():
-    general = STYLE.index("#chat-strip-wait .wait-link {")
+    general = STYLE.index("#chat-strip-wait .wait-link, ")
     for sel in ("#chat-strip-wait .wait-subj .wait-link", "#chat-strip-wait .wait-subj .wait-link:hover"):
         bodies = rules(STYLE, sel)
         assert bodies and all("text-decoration: none" in b for b in bodies), (sel, bodies)
@@ -40,5 +40,8 @@ def test_the_panels_other_links_keep_their_underline():
 
 
 def test_the_title_of_a_row_opened_under_the_strip_has_no_underline_and_stays_a_link():
-    body = rules(ANSWER, "body.chat-session #chat > .ans-under .wait-link")[0]   # the second is the touch screen's padding
-    assert "underline" not in body and "text-decoration: none" in body and "color: inherit" in body, body
+    # a card under a reply is the panel's own row: its title takes the row's rules (style.css), the same two
+    body = rules(STYLE, "body.chat-session #chat > .ans-under .wait-subj .wait-link")[0]
+    assert "underline" not in body and "text-decoration: none" in body, body
+    (general,) = rules(STYLE, "body.chat-session #chat > .ans-under .wait-link")
+    assert "color: inherit" in general, general

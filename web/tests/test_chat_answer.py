@@ -57,8 +57,9 @@ def test_the_shared_script_and_the_layer_hand_over_in_one_place_each():
     for f in sorted(STATIC.glob("*.js")):
         if f.name not in ("app.js", "chatlayer.js", "chatanswer.js", "v3-item.js", "v3-strip.js"):
             assert "SalaAnswerFrame" not in f.read_text(encoding="utf-8"), f.name
-    # the /v3 strip's open row asks the module for the link to the item's brief page, once
+    # the /v3 strip's open row asks the module for the link to the item's brief page, and for the step's words, once each
     assert [line.strip() for line in code("v3-strip.js") if "SalaAnswerFrame" in line] == [
+        "if (window.SalaAnswerFrame) SalaAnswerFrame.show(title.dataset.id);",
         "const page = window.SalaAnswerFrame ? SalaAnswerFrame.briefPage(title.dataset.url) : title.dataset.url;"]
     # the /v3 item sheet asks the module for a frame of its own, once (the one new place; the strip's rows and cards are not touched by it)
     assert [line.strip() for line in code("v3-item.js") if "SalaAnswerFrame" in line] == [
@@ -120,7 +121,7 @@ const fs = require('fs');
 const made = [], heard = {}, BOARD = process.argv[2];
 function node(tag, props) {
   const attrs = {}, on = {}, kids = {};
-  const n = { tag, attrs, on, style: { setProperty() {}, removeProperty() {} }, children: [], hidden: false, isConnected: true,
+  const n = { tag, attrs, on, dataset: {}, style: { setProperty() {}, removeProperty() {} }, children: [], hidden: false, isConnected: true,
     classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
     setAttribute(k, v) { attrs[k] = String(v); }, getAttribute: (k) => (k in attrs ? attrs[k] : null), removeAttribute(k) { delete attrs[k]; },
     addEventListener(k, f) { on[k] = f; }, append() {}, replaceChildren() {}, replaceWith() {}, remove() {}, insertBefore() {},
@@ -351,3 +352,74 @@ def test_the_open_rows_link_goes_to_the_items_brief_page():
         ("", ""),
     ]
     assert run(brief=[u for u, _ in cases])["brief"] == [w for _, w in cases]
+
+
+# ── a step's words, in the card and in the open strip row ───────────────────────
+STEPS = STUB + r"""
+document.createTextNode = (t) => ({ text: t });
+const mode = process.argv[3], out = {};
+let flying = 0, peak = 0;
+const asked = [];
+globalThis.apiFetch = async (url) => {
+  asked.push(url);
+  flying++; peak = Math.max(peak, flying);
+  await new Promise((r) => setImmediate(r));
+  flying--;
+  if (mode === 'down') return { ok: false, status: 502, json: async () => ({}) };
+  return { ok: true, status: 200, json: async () => ({ step: 'Run the check in /srv/u/alpha' }) };
+};
+const rows = [];
+for (let i = 1; i <= 30; i++) rows.push({ id: 'item#' + i, subject: 'Step ' + i, url: BOARD + '/items/' + i, kind: 'step' });
+rows.push({ id: 'item#31', subject: 'Pick one', url: BOARD + '/items/31', kind: 'decision' });
+A.strip(node('ul'), rows, () => node('li'));
+const text = rows.map((r) => '[card: ' + r.id + ']').join('\n');
+const messages = [{ uuid: 'u1', role: 'assistant', blocks: [{ kind: 'text', text }] }];
+A.thread(messages, () => {});
+out.frames = frames().length;
+const settle = async () => { for (let i = 0; i < 200; i++) await new Promise((r) => setImmediate(r)); };
+(async () => {
+  await settle();
+  A.thread(messages, () => {});
+  A.show('item#1');
+  await settle();
+  out.asked = asked.length;
+  out.distinct = new Set(asked).size;
+  out.peak = peak;
+  out.first = asked[0];
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+def steps(mode: str) -> dict:
+    return json.loads(subprocess.run([NODE, "-e", STEPS, str(JS), BOARD, mode], capture_output=True, text=True, check=True, timeout=60).stdout)
+
+
+@needs_node
+@pytest.mark.parametrize("mode", ["up", "down"])
+def test_thirty_step_cards_read_each_item_once_two_at_a_time_and_make_no_frame_for_a_step(mode):
+    """A chat of 30 step cards is 30 reads of the item's own read at most, 2 in flight, none again within the server's 15 s, and a card of a step never holds a frame
+    (the one decision in the list does). A board that cannot be read changes nothing but the words."""
+    got = steps(mode)
+    assert got["frames"] == 1, got
+    assert got["asked"] == got["distinct"] == 30 and got["peak"] <= 2, got
+    assert got["first"] == "api/v3/item/1", got
+
+
+@needs_node
+def test_the_words_of_a_step_are_split_at_its_links_and_a_read_is_asked_by_the_items_number():
+    program = STUB + r"""
+    const A2 = window.SalaAnswerFrame;
+    console.log(JSON.stringify({
+      parts: A2.stepParts('Open [the page](https://x.example/a) then run it, [no](ftp://x) done'),
+      none: A2.stepParts(''), bad: A2.stepParts(null),
+      home: A2.readOf('item#7', {}), other: A2.readOf('pier#s7', { ref: 'pier#s7' }), letter: A2.readOf('s9', { ref: 's9', home: true }), id: A2.readOf('tmp-x', {}),
+    }));
+    """
+    got = json.loads(subprocess.run([NODE, "-e", program, str(JS), BOARD], capture_output=True, text=True, check=True, timeout=60).stdout)
+    assert got["parts"] == [{"text": "Open "}, {"text": "the page", "url": "https://x.example/a"}, {"text": " then run it, [no](ftp://x) done"}]
+    assert got["none"] == got["bad"] == []
+    assert got["home"] == {"key": "7", "ref": "", "home": False, "ck": "7"}
+    assert got["other"]["key"] == "7" and got["other"]["ref"] == "pier#s7" and got["other"]["ck"] == "pier#s7"
+    assert got["letter"]["home"] is True and got["letter"]["ck"] == "~s9"
+    assert got["id"] is None

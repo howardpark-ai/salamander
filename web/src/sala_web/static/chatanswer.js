@@ -1,6 +1,6 @@
 "use strict";
 /* Answering an item that waits on the owner from the chat session's page: the board's own frame, in the strip's row of the item (opened by a tap or a click on its arrow or title: the row's line never changes, its body opens under it) and
-   under the reply that marks it (a line `[card: <id>]`, see markers()). The page draws the item's id, title and link; the frame draws the question, its choices and Send, and sends them
+   under the reply that marks it (a line `[card: <id>]`, see markers()). The card is the strip's own row (app.js's maker, given to strip()) with its body always open: a step's words (read once from api/v3/item/<key>, see "a step's words"), or, for a decision, the frame, which draws the question, its choices and Send, and sends them
    to the board itself. Nothing here writes anything. The page always holds this file and chatanswer.css. app.js calls strip() in place of drawing the first list's rows itself; chatlayer.js asks thread() what stands under each reply, and
    hands it the redraw to call when the known items change. Neither part needs the other: with one of them absent the other works as it does.
 
@@ -31,6 +31,7 @@
 window.SalaAnswerFrame = (() => {
   const timing = { silent: 8000, again: 10000 };   // ms: no message by then shows the plain link; the least time between two reloads for a changed question
   const FIRST = 160, LOW = 40, HIGH = 2000;        // a frame's height before it says one, and the range a said one is held to
+  const STEP_FRESH = 15000, STEP_PARALLEL = 2, STEP_KEEP = 80;   // the server keeps an item's read as long as STEP_FRESH, so a copy younger than that is shown as it is
   const THREAD = 72;                               // about three lines
   const STATES = new Set(["open", "sending", "answered", "changed", "closed", "signed_out"]);
   const ASKS = new Set(["open", "sending", "changed"]);   // the states of a frame that has shown a question
@@ -88,6 +89,25 @@ window.SalaAnswerFrame = (() => {
     const gone = new Set(markers(text).map((k) => k.i));
     return String(text || "").split("\n").filter((_, i) => !gone.has(i)).join("\n");
   }
+  // the pieces of a step's words: [{ text }] and [{ text, url }] for each [text](url) with an http(s) address, in order; nothing else is read as markup
+  function stepParts(text) {
+    const out = [], re = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, s = typeof text === "string" ? text : "";
+    let at = 0, m;
+    while ((m = re.exec(s))) {
+      if (m.index > at) out.push({ text: s.slice(at, m.index) });
+      out.push({ text: m[1], url: m[2] });
+      at = m.index + m[0].length;
+    }
+    if (at < s.length) out.push({ text: s.slice(at) });
+    return out;
+  }
+  // how the page asks for an item's words (api/v3/item/<key>, which the item sheet reads too): the item's number as digits and, for an item of another board, its reference; null when the id holds no number
+  function readOf(id, w) {
+    const m = /(\d+)$/.exec(String(id || ""));
+    if (!m) return null;
+    const ref = w && typeof w.ref === "string" && /^(?:[A-Za-z][A-Za-z0-9_-]{0,39}#)?[a-z]?[1-9][0-9]{0,8}$/.test(w.ref) ? w.ref : "";
+    return { key: m[1], ref, home: !!ref && w.home === true, ck: (ref && w.home === true ? "~" : "") + (ref || m[1]) };
+  }
   // what a message from the frame of `item` says, or null when it is not one
   function read(d, item) {
     if (!d || typeof d !== "object" || d.source !== "stackshot" || d.kind !== "answer-frame" || d.v !== 1 || d.item !== item || !STATES.has(d.state)) return null;
@@ -99,7 +119,10 @@ window.SalaAnswerFrame = (() => {
   const items = new Map();    // id -> {id, subject, url, at, listed, state, row}
   const cards = new Map();    // "<message uuid>\n<id>" -> a card under a reply: {it, node, title, line, slot, newest, box, seq, sent}; sent: its frame once said "sending"
   const frames = new Map();   // iframe element -> its box: the only frames that are listened to
-  let openId = null, made = 0, redraw = null, ui = null;
+  const steps = new Map();    // read key -> {text, at, busy}: the step words of an item whose card shows them, each read at most once in STEP_FRESH ms
+  const waits = [];           // reads waiting for a turn (STEP_PARALLEL at a time)
+  let reading = 0;
+  let openId = null, made = 0, redraw = null, ui = null, makeRow = null;   // makeRow: app.js's row maker, given to strip(): a card is drawn with it
 
   const theme = () => {
     const t = document.documentElement.getAttribute("data-theme");
@@ -231,11 +254,14 @@ window.SalaAnswerFrame = (() => {
     c.node.classList.toggle("ans-newest", c.newest);   // a card without it is an earlier one still sending: not shown (chatanswer.css)
     c.node.classList.toggle("ans-plain", off);
     c.node.classList.toggle("ans-done", s === "answered" && !(c.box && c.box.quiet));
-    const words = it.id + "\n" + it.subject + "\n" + it.url;
+    const words = it.id + "\n" + it.subject + "\n" + it.url + "\n" + (typeof chatView !== "undefined" && chatView.fresh && chatView.fresh.has(it.id));
     if (c.words !== words) {
+      const had = c.words !== undefined;
       c.words = words;
-      c.title.replaceChildren(...(it.subject ? [el("span", { class: "wait-id", text: itemIdLabel(it.id) })] : []), link("wait-link", it.url, { text: it.subject || it.id }));
+      const fresh = makeRow(it.w);
+      if (had) c.li.querySelector(":scope > .wait-line").replaceWith(fresh.querySelector(":scope > .wait-line"));
     }
+    paintStep(c.step, it);
     say(c.line, !off && s === "changed" ? LINES.changed : null);
   }
   // an earlier card is here only while its frame is sending (thread()): once that is over it goes
@@ -247,9 +273,64 @@ window.SalaAnswerFrame = (() => {
   function repaint(it) {
     settle(it);
     if (it.row) keepPlace(it.row.li, () => paintRow(it));
+    if (it.stepBox) keepPlace(it.stepBox, () => paintStep(it.stepBox, it));
     for (const c of cardsOf(it)) keepPlace(c.node, () => paintCard(c));
     for (const b of boxesOf(it)) if (b.said) b.said(plain(it, b));
     layoutSoon();
+  }
+
+  /* ---------- a step's words ---------- */
+  // A step has nothing to pick, so it has no frame: its words are what the owner is to do. They come from the item's own read (api/v3/item/<key>, the one the item
+  // sheet makes, kept by the server for STEP_FRESH ms and answered stale when the board cannot be reached). One read per item per STEP_FRESH, STEP_PARALLEL at
+  // a time, made only for a card under a reply or an open strip row, never on a timer; a read that fails leaves the words as they were (none: the line alone).
+  const stepText = (it) => {
+    const e = it.kind === "step" && it.listed ? steps.get(it.stepKey) : null;
+    return e ? e.text : "";
+  };
+  function paintStep(node, it) {
+    const text = stepText(it);
+    if (node.dataset.text !== text) {
+      node.dataset.text = text;
+      node.replaceChildren(...stepParts(text).map((p) => (p.url ? link("ans-step-link", p.url, { text: p.text }) : document.createTextNode(p.text))));
+    }
+    node.hidden = !text;
+  }
+  const stepBoxOf = (it) => it.stepBox || (it.stepBox = el("div", { class: "ans-step", hidden: true }));
+  async function readStep(it, e) {
+    const r = e.r;
+    try {
+      if (typeof apiFetch !== "function") throw new Error("no api");
+      const res = await apiFetch("api/v3/item/" + r.key + (r.ref ? "?ref=" + encodeURIComponent(r.ref) + (r.home ? "&home=1" : "") : ""), { cache: "no-store" }, { tries: 1 });
+      if (res.ok) {
+        const d = await res.json();
+        if (d && typeof d.step === "string") e.text = d.step.trim();
+      }
+    } catch { /* the words stay as they were */ }
+    e.at = Date.now();
+    e.busy = false;
+    if (items.get(it.id) === it) repaint(it);
+  }
+  function pump() {
+    while (reading < STEP_PARALLEL && waits.length) {
+      const [it, e] = waits.shift();
+      reading++;
+      readStep(it, e).finally(() => { reading--; pump(); });
+    }
+  }
+  function wantStep(it) {
+    const r = it.kind === "step" && it.listed ? readOf(it.id, it.w) : null;
+    if (!r) return;
+    let e = steps.get(r.ck);
+    if (!e) {
+      e = { text: "", at: 0, busy: false, r };
+      steps.set(r.ck, e);
+      while (steps.size > STEP_KEEP) steps.delete(steps.keys().next().value);
+    }
+    it.stepKey = r.ck;
+    if (e.busy || Date.now() - e.at < STEP_FRESH) return;
+    e.busy = true;
+    waits.push([it, e]);
+    pump();
   }
 
   /* ---------- a sheet's frame ---------- */
@@ -340,15 +421,19 @@ window.SalaAnswerFrame = (() => {
       if (!at) continue;
       listed.add(w.id);
       let it = items.get(w.id);
+      if (it && it.kind !== (w.kind || "")) news = true;
       if (it && it.at.page !== at.page) { forget(it); it = null; }   // another page of the board: nothing of the old frame holds for it
       if (!it) {
-        items.set(w.id, { id: w.id, subject: w.subject || "", url: w.url, at, listed: true, state: "", row: null });
+        it = { id: w.id, subject: w.subject || "", url: w.url, at, listed: true, state: "", row: null, w, kind: "", stepKey: "", stepBox: null };
+        items.set(w.id, it);
         news = true;
       } else if (!it.listed || it.subject !== (w.subject || "") || it.url !== w.url) {
         Object.assign(it, { subject: w.subject || "", url: w.url, listed: true });
         news = true;
         refresh(it);
       }
+      it.w = w;
+      it.kind = w.kind || "";
     }
     // an item that left the list: its row goes, as every row does, and its cards go with their frames, except one the owner sent from in this page session (his
     // receipt), whose frame is told to read the item again
@@ -362,13 +447,19 @@ window.SalaAnswerFrame = (() => {
     return news;
   }
   /* app.js hands over the first list (`list`) with what the last read holds (`waiting`) and its own row maker. A row that cannot be answered is that row. */
-  function strip(list, waiting, makeRow) {
+  function strip(list, waiting, rowMaker) {
     wire();
+    makeRow = rowMaker;
     const news = learn(waiting), want = [];
     for (const w of waiting) {
-      const fresh = makeRow(w), it = w.id && address(w.url) ? items.get(w.id) : null;
-      // a step has nothing to pick: its frame would only say `closed`, so its row is never given one (a row of unknown kind is, and the frame says)
-      if (!it || w.kind === "step") { if (it) dropRow(it); want.push(fresh); continue; }
+      const fresh = rowMaker(w), it = w.id && address(w.url) ? items.get(w.id) : null;
+      // a step has nothing to pick: its frame would only say `closed`, so its row is never given one (a row of unknown kind is, and the frame says). Its words
+      // stand in the row under the line, drawn when the row is open (v3-strip.js; chatanswer.css), and are read then (show())
+      if (!it || w.kind === "step") {
+        if (it) { dropRow(it); paintStep(stepBoxOf(it), it); fresh.append(it.stepBox); }
+        want.push(fresh);
+        continue;
+      }
       const words = fresh.innerHTML;
       if (!it.row) it.row = buildRow(it, fresh);
       if (it.row.words !== words) fillRow(it, fresh, words);
@@ -419,12 +510,16 @@ window.SalaAnswerFrame = (() => {
       if (!top && !(c && sending(c))) continue;   // one card an item; an earlier one is kept only while its frame is sending
       used.add(key);
       if (!c) {
-        const title = el("p", { class: "ans-head" }), line = el("p", { class: "ans-line", hidden: true }), slot = el("div", { class: "ans-slot" });
-        c = { it, node: el("div", { class: "ans-under" }, el("div", { class: "ans-card" }, title, line, slot)), title, line, slot, newest: false, box: null, seq: ++made, sent: false };
+        // the card is the strip's own row (app.js's maker), its body always open: the step's words or the board's frame, and the one line of the item's state
+        const line = el("p", { class: "ans-line", hidden: true }), slot = el("div", { class: "ans-slot" }), step = el("div", { class: "ans-step", hidden: true });
+        const li = makeRow(it.w);
+        li.append(el("div", { class: "ans-cbody" }, step, line, slot));
+        c = { it, node: el("div", { class: "ans-under" }, el("ul", { class: "ans-card" }, li)), li, line, slot, step, newest: false, box: null, seq: ++made, sent: false };
         cards.set(key, c);
       }
       c.newest = top;
-      if (top && !c.box && it.listed) { c.box = make(it, "sala-chat-card"); c.slot.append(c.box.frame); }   // no frame is made for an item off the list
+      if (top && it.kind === "step") wantStep(it);
+      if (top && !c.box && it.listed && it.kind !== "step") { c.box = make(it, "sala-chat-card"); c.slot.append(c.box.frame); }   // no frame is made for an item off the list
       if (!here.has(uuid)) here.set(uuid, []);
       here.get(uuid).push(c);
     }
@@ -486,5 +581,7 @@ window.SalaAnswerFrame = (() => {
     measure();
   }
 
-  return { strip, thread, attach, timing, address, briefPage, markers, hideMarks, read, itemIdLabel, legacyId };
+  // the strip's open step row asks for its words (v3-strip.js)
+  const show = (id) => { const it = items.get(id); if (it) wantStep(it); };
+  return { strip, thread, show, stepParts, readOf, attach, timing, address, briefPage, markers, hideMarks, read, itemIdLabel, legacyId };
 })();
