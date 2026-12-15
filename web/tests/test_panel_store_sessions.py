@@ -5,13 +5,15 @@ Held here:
   - sessions read in turn through ONE cache, each with a growing transcript and an unchanged store: after the first round no store line is parsed or drawn
     again (counted, not timed);
   - the work of one session is not thrown out by another: the cache keeps at most panelstore.SLOTS sets, the least recently used first;
-  - the rows a shared cache gives are the rows a cold cache gives, with a void line and a half line in a store (a whole read) and a store that grew.
+  - the rows a shared cache gives are the rows a cold cache gives, with a void line and a half line in a store (a whole read) and a store that grew;
+  - two requests of the same session at once on one cache (the page's threadpool) give what each gives alone: one waits while the other works on the slot.
 Names and texts are invented; every temporary folder is removed as the test ends."""
 
 from __future__ import annotations
 
 import json
 import shutil
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -175,3 +177,65 @@ def test_a_shared_cache_gives_the_rows_a_cold_cache_gives_void_and_half_lines_in
     assert any(r.get("void") for r in facts_with_store(many, void_name, {})[1]["replies"])      # the void line took a reply off the screen
     plain, done = facts_with_store(many, grown, {})
     assert len(done["replies"]) == len(plain["replies"]) + 1      # the store's own line (no copy in the transcript) is a reply of the facts
+
+
+def test_two_requests_of_one_session_at_once_give_what_each_gives_alone(many, monkeypatch):
+    """The page assembles in a threadpool on one cache. Request "first" reads the session's facts before its owner's newest message reached the transcript
+    (the store holds it: the panel adds it); request "second" reads them after (the transcript's copy is the line: nothing is added). "first" stops after its
+    match and waits for "second" to finish: a request that could work on the slot meanwhile would leave "first" to take the plan made for the other facts."""
+    name = NAMES[0]
+    path, sess = many.tr[name], many.sess[name]
+    put_store(many.state, name, N)      # his message, in the store only
+    at = T0 + N + 2
+
+    def facts_now():
+        return SSRC.gather(path, many.state, sess, at, {}), (str(path), path.stat().st_size)
+
+    early, early_key = facts_now()
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(transcript_line(name, N))
+    late, late_key = facts_now()
+    alone = {"first": SSRC._with_store(early, many.state, name, at, {}, early_key), "second": SSRC._with_store(late, many.state, name, at, {}, late_key)}
+    assert len(alone["first"]["messages"]) == len(alone["second"]["messages"]) == len(late["messages"])      # one by the store, one by the transcript
+    assert alone["first"]["messages"] != alone["second"]["messages"]      # the two answers differ: the run below can tell them apart
+
+    paired, second_done = threading.Event(), threading.Event()
+    calls: dict[str, int] = {}
+    real = PS._Pairing.update
+
+    def update(self, *a):
+        got = real(self, *a)
+        me = threading.current_thread().name
+        calls[me] = calls.get(me, 0) + 1
+        if me == "first" and calls[me] == 2:      # both matches of "first" made, the plan not read yet
+            paired.set()
+            second_done.wait(1.0)
+        return got
+
+    monkeypatch.setattr(PS._Pairing, "update", update)
+    cache: dict = {}
+    got: dict = {}
+    failed: list = []
+
+    def run(who, facts, key, before=None, after=None):
+        try:
+            if before is not None:
+                before.wait(5.0)
+            got[who] = SSRC._with_store(facts, many.state, name, at, cache, key)
+        except BaseException as ex:      # noqa: BLE001 - raised again below, in the test's own thread
+            failed.append(ex)
+        finally:
+            if after is not None:
+                after.set()
+
+    threads = [threading.Thread(target=run, name="first", args=("first", early, early_key)),
+               threading.Thread(target=run, name="second", args=("second", late, late_key, paired, second_done))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10.0)
+    assert not failed, failed
+    assert paired.is_set() and calls.get("second") == 2
+    for who in ("first", "second"):
+        assert got[who]["messages"] == alone[who]["messages"]
+        assert got[who]["replies"] == alone[who]["replies"]

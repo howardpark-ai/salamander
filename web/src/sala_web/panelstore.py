@@ -13,7 +13,9 @@ written. The facts passed in are never changed: the lists and the dicts of a cha
 
 from __future__ import annotations
 
+import itertools
 import json
+import operator
 import re
 import threading
 from pathlib import Path
@@ -41,21 +43,25 @@ def stamp(root: Path | None, session: str | None):
 
 
 SLOTS = 64      # the sessions (store and transcript pairs) whose store work a caller's cache keeps at once
+_SLOTS_LOCK = threading.Lock()      # the slots of every cache: taking one, making one and dropping the oldest are one step
 
 
 def slot(cache: dict, root: Path | None, session: str, path: str) -> dict:
     """The part of the caller's `cache` that holds the store work of ONE (store, session, transcript) alone: the screen's reading of the store's lines, what it
     continues from and the pairing (lines_of, apply). A poll that goes round many sessions finds each one's work where it left it; a cache that held one set
-    would have each session throw out the one before it and read the whole store again. The least recently used set is dropped past SLOTS."""
-    slots = cache.setdefault("store-slots", {})
-    key = (str(root), session, path)
-    got = slots.pop(key, None)
-    if got is None:
-        got = {}
-        while len(slots) >= SLOTS:
-            del slots[next(iter(slots))]
-    slots[key] = got
-    return got
+    would have each session throw out the one before it and read the whole store again. The least recently used set is dropped past SLOTS.
+    The slot's "lock" is held by whoever works on it (lines_of and apply read and replace what it keeps in several steps): the page's requests run in a
+    threadpool on one cache, and two of the same session must not interleave. A slot dropped while a request works on it is that request's alone till it ends."""
+    with _SLOTS_LOCK:
+        slots = cache.setdefault("store-slots", {})
+        key = (str(root), session, path)
+        got = slots.pop(key, None)
+        if got is None:
+            got = {"lock": threading.Lock()}
+            while len(slots) >= SLOTS:
+                del slots[next(iter(slots))]
+        slots[key] = got
+        return got
 
 
 _DECODER = json.JSONDecoder()      # the decoder json.loads uses (no hooks)
@@ -274,8 +280,15 @@ def _word_list(known: dict, role: str, texts: list[str]) -> list[str]:
         out = [" ".join(t.split()) if type(t) is str and "<" not in t else _words(role, t) for t in texts]
         known.update(zip(texts, out))
         return out
-    get = known.get
-    out = [w if (w := get(t)) is not None else _new_words(known, role, t) for t in texts]
+    out = list(map(known.get, texts))      # in C: a day is thousands of texts, and a call adds a few
+    if None in out:
+        k = out.index(None)
+        while True:
+            out[k] = _new_words(known, role, texts[k])
+            try:
+                k = out.index(None, k + 1)
+            except ValueError:
+                break
     if len(known) > 2 * len(texts) + 64:
         live = set(texts)
         for t in [t for t in known if t not in live]:
@@ -288,6 +301,24 @@ def _new_words(known: dict, role: str, t) -> str:
     return w
 
 
+_TS = operator.itemgetter("ts")
+_TEXT = operator.methodcaller("get", "text")
+
+
+def _times(items: list) -> tuple:
+    """`tuple(x["ts"] * 1000 for x in items)`, in C: apply reads every line of the facts on each call, and a day has thousands."""
+    return tuple(map(operator.mul, map(_TS, items), itertools.repeat(1000)))
+
+
+def _texts(items: list) -> list:
+    """`[x.get("text") or "" for x in items]`, in C (as _times)."""
+    out = list(map(_TEXT, items))
+    if not all(out):
+        for k in [*itertools.compress(itertools.count(), map(operator.not_, out))]:
+            out[k] = ""
+    return out
+
+
 class _Pairing:
     """{index of a transcript line: the store line it is the copy of} for lines of ONE role: chatview._match's rule (the unused one with the same words, or one
     inside the other, nearest in time and within MATCH_MS, a store line taking its turn in order), found by the words first so that a day of lines costs one
@@ -297,10 +328,10 @@ class _Pairing:
     the growth cannot reach is what it was: a call with the earlier lines and the earlier transcript lines as its prefix redoes the store lines from the first
     one an added transcript line can reach (the same words within MATCH_MS, or, for a line that took no copy of its own words, the words inside one another)
     and the lines added; any other call starts again. The answer is what a call that starts again gives. `version` moves whenever the answer may have
-    changed, so a caller that keeps what it made of the answer knows when to make it again."""
+    changed, so a caller that keeps what it made of the answer knows when to make it again.
+    One caller at a time: apply's pairings live in a slot, and its lock is held around them (slot)."""
 
     def __init__(self) -> None:
-        self.lock = threading.Lock()
         self.version = 0
         self._reset()
 
@@ -344,13 +375,16 @@ class _Pairing:
 
     def run_cols(self, lw, lt, ts, texts) -> dict[int, int]:
         """The match for store lines given as their words and times (sequences): {transcript line: index of its store line}."""
+        return dict(self.update(lw, lt, ts, texts))
+
+    def update(self, lw, lt, ts, texts) -> dict[int, int]:
+        """run_cols' match, as the dict it keeps: read it before the next call (which changes it in place), never change it."""
         lw, lt, ts, texts = tuple(lw), tuple(lt), tuple(ts), tuple(texts)
-        with self.lock:
-            try:
-                return self._run(lw, lt, ts, texts)
-            except BaseException:
-                self._reset()      # a call cut short leaves nothing half done for the next one
-                raise
+        try:
+            return self._run(lw, lt, ts, texts)
+        except BaseException:
+            self._reset()      # a call cut short leaves nothing half done for the next one
+            raise
 
     def _run(self, lw: tuple, lt: tuple, ts: tuple, texts: tuple) -> dict[int, int]:
         import bisect
@@ -360,7 +394,7 @@ class _Pairing:
             self._reset()
             nl = nt = 0
         if nl == len(lw) and nt == len(ts):      # nothing added: the match is the one kept
-            return dict(self.out)
+            return self.out
         first = nl
         if first:
             for i in range(nt, len(ts)):
@@ -457,7 +491,7 @@ class _Pairing:
         self.lw, self.lt, self.ts, self.texts = lw, lt, ts, texts
         self.out, self.by_line, self.by_text = out, by_line, by_text
         self.assign, self.fb, self.order, self.all_ts = tuple(assign), tuple(fb), tuple(order), tuple(all_ts)
-        return dict(out)
+        return out
 
 
 def _grouped(words: tuple, base: int) -> dict[str, tuple[int, ...]]:
@@ -475,65 +509,106 @@ def _pair(lines: list, ts: list[float], texts: list[str]) -> dict[int, object]:
     return _Pairing().run(lines, ts, texts)
 
 
+def _unpaired(took: tuple) -> itertools.compress:
+    """The store lines (by their place) that took no transcript line, from a pairing's `assign`; in C, as most took one."""
+    return itertools.compress(range(len(took)), map(operator.is_, took, itertools.repeat(None)))
+
+
+def _store_side(lines: _Lines, lo: float, was: tuple | None) -> tuple:
+    """apply's side of the match that is the store's alone, for `lines` from `lo` on: (lines, lo, how many lines are from `lo` on, the assistant's lines and the
+    owner's (by index), the words and times of each, then by place in those: whether an assistant's line is one apply adds when it takes no transcript line
+    (drawn, with words), whether an owner's line is (drawn, with words, no click: chatturns.is_click), the lines of any other role that are (by index), and the
+    assistant's lines the screen does not draw (a transcript reply that is the copy of one is void)).
+    Grown from `was`, the one made for the lines before, when these are those lines with more after them (the store's file only grows, and a busy turn adds a
+    line on each request): the new lines alone are looked at, and the answer is the one a start from nothing gives."""
+    from . import chatturns as CT
+    at, role, words, shown = lines.ts, lines.role, lines.words, lines.shown
+    n = 0
+    if was is not None and was[1] == lo:
+        old = was[0]
+        n = len(old.ts)
+        if not (len(at) >= n and at[:n] == old.ts and role[:n] == old.role and words[:n] == old.words and shown[:n] == old.shown):
+            n = 0
+    if n:
+        _, _, kept, asst, owner, lw_a, lt_a, lw_o, lt_o, ok_r, ok_m, others, hide_r = was
+    else:
+        kept, asst, owner, lw_a, lt_a, lw_o, lt_o, ok_r, ok_m, others, hide_r = 0, (), (), (), (), (), (), (), (), (), ()
+    new = [k for k in range(n, len(at)) if at[k] >= lo]
+    if new:
+        a = tuple(k for k in new if role[k] == "assistant")
+        o = tuple(k for k in new if role[k] == "user")
+        hide_r += tuple(len(asst) + x for x, k in enumerate(a) if not shown[k])
+        ok_r += tuple(bool(shown[k] and words[k]) for k in a)
+        ok_m += tuple(bool(shown[k] and words[k] and not CT.is_click(words[k])) for k in o)
+        others += tuple(k for k in new if role[k] != "assistant" and role[k] != "user" and shown[k] and words[k] and not CT.is_click(words[k]))
+        kept += len(new)
+        asst, owner = asst + a, owner + o
+        lw_a, lt_a = lw_a + tuple(words[k] for k in a), lt_a + tuple(at[k] for k in a)
+        lw_o, lt_o = lw_o + tuple(words[k] for k in o), lt_o + tuple(at[k] for k in o)
+    return (lines, lo, kept, asst, owner, lw_a, lt_a, lw_o, lt_o, ok_r, ok_m, others, hide_r)
+
+
 def apply(facts: dict, lines: list, since: float, memo: dict | None = None) -> dict:
     """`facts` (stripfacts.read_facts, with its `messages` and `replies`) corrected by the store's lines as the module text says (`lines`: lines_of). `since`: epoch
     seconds, the start of the time the facts cover; a store line older than that (less the screen's own slack) is left out of the match. `memo`: a dict the caller
     keeps between calls, which holds what the match found, so that a call with a little more transcript or store than the last redoes a little (_Pairing), and
     what was made of it, so that a call whose match did not change makes nothing again. The facts themselves when nothing in them changes."""
-    from . import chatturns as CT
     from . import chatview as CV
     lo = (since - CV.SLACK_S) * 1000
     if not isinstance(lines, _Lines):
         lines = _Lines.of(lines)
     if memo is None:
         memo = {}
-    at, role, shown, words, ids = lines.ts, lines.role, lines.shown, lines.words, lines.ids
+    at, words, ids = lines.ts, lines.words, lines.ids
     cols = memo.get("cols")      # the store's side of the match: the same while the lines are the same objects
     if cols is None or cols[0] is not lines or cols[1] != lo:
-        keep = tuple(k for k in range(len(at)) if at[k] >= lo)
-        asst = tuple(k for k in keep if role[k] == "assistant")
-        owner = tuple(k for k in keep if role[k] == "user")
-        cols = memo["cols"] = (lines, lo, keep, asst, owner, tuple(words[k] for k in asst), tuple(at[k] for k in asst), tuple(words[k] for k in owner),
-                               tuple(at[k] for k in owner))
-    _, _, keep, asst, owner, lw_a, lt_a, lw_o, lt_o = cols
-    if not keep:
+        cols = memo["cols"] = _store_side(lines, lo, cols)
+    _, _, kept, asst, owner, lw_a, lt_a, lw_o, lt_o, ok_r, ok_m, others, hide_r = cols
+    if not kept:
         return facts
     replies, messages = facts.get("replies", []), facts.get("messages", [])
-    pairs = memo.setdefault("pairing", {})
-    known = memo.setdefault("words", {"assistant": {}, "user": {}})
-    by_r, by_m = pairs.setdefault("assistant", _Pairing()), pairs.setdefault("user", _Pairing())
-    got_r = by_r.run_cols(lw_a, lt_a, [r["ts"] * 1000 for r in replies], _word_list(known["assistant"], "assistant", [r.get("text") or "" for r in replies]))
-    got_m = by_m.run_cols(lw_o, lt_o, [m["ts"] * 1000 for m in messages], _word_list(known["user"], "user", [m.get("text") or "" for m in messages]))
+    if "pairing" not in memo:
+        memo["pairing"] = {"assistant": _Pairing(), "user": _Pairing()}
+        memo["words"] = {"assistant": {}, "user": {}}
+    pairs, known = memo["pairing"], memo["words"]
+    by_r, by_m = pairs["assistant"], pairs["user"]
+    by_r.update(lw_a, lt_a, _times(replies), _word_list(known["assistant"], "assistant", _texts(replies)))
+    by_m.update(lw_o, lt_o, _times(messages), _word_list(known["user"], "user", _texts(messages)))
     plan = memo.get("plan")      # what the match makes of the facts: the same while the store's side and the match are
     if plan is None or plan[0] is not cols or plan[1] is not by_r or plan[2] != by_r.version or plan[3] is not by_m or plan[4] != by_m.version:
-        held = {asst[j] for j in got_r.values()} | {owner[j] for j in got_m.values()}
-        voids = tuple(i for i, j in got_r.items() if not shown[asst[j]])
-        add_r: list[int] = []
+        # what each store line took is in its pairing's `assign` (None: no transcript line): the lines a call looks at are the few that took none, and the
+        # few the screen does not draw, and not every line of the day
+        took_r, took_m = by_r.assign, by_m.assign
+        voids = tuple(took_r[j] for j in hide_r if took_r[j] is not None)
+        add_r = [asst[j] for j in _unpaired(took_r) if ok_r[j]]
+        ks = [owner[j] for j in _unpaired(took_m) if ok_m[j]]
+        if others:
+            ks = sorted(ks + list(others))
         add_m: list[tuple[int, int | None]] = []      # (the line, the earlier line of the same message it takes the place of)
         twin: list[int] = []      # the shown owner's lines the transcript has no copy of, so far: two of the same words within DUP_MS are one message the store wrote twice (the longer is kept)
-        for k in keep:
-            if k in held or not shown[k] or not words[k]:
+        for k in ks:
+            near = next((x for x in reversed(twin) if at[k] - at[x] <= CV.DUP_MS and CV._same_words(words[x], words[k])), None)
+            if near is not None and len(words[near]) >= len(words[k]):
                 continue
-            if role[k] == "assistant":
-                add_r.append(k)
-            elif not CT.is_click(words[k]):      # a click on a ready row is no message of his (chatturns.is_click)
-                near = next((x for x in reversed(twin) if at[k] - at[x] <= CV.DUP_MS and CV._same_words(words[x], words[k])), None)
-                if near is not None and len(words[near]) >= len(words[k]):
-                    continue
-                twin.append(k)
-                add_m.append((k, near))
-        plan = memo["plan"] = (cols, by_r, by_r.version, by_m, by_m.version, voids, tuple(add_r), tuple(add_m))
+            twin.append(k)
+            add_m.append((k, near))
+        # the lines added are made once a plan (the store's lines and the match are the same while it is) and handed to every call it answers: no call
+        # changes a line of the facts it is given, and a request a second makes a hundred of them on a day with many relayed lines
+        plan = memo["plan"] = (cols, by_r, by_r.version, by_m, by_m.version, voids,
+                               tuple({"uuid": ids[k], "ts": at[k] / 1000, "turn": ids[k], "text": words[k]} for k in add_r),
+                               tuple((None if near is None else ids[near], {"id": ids[k], "ts": at[k] / 1000, "text": words[k], "turn": ids[k]}) for k, near in add_m))
     voids, add_r, add_m = plan[5], plan[6], plan[7]
     if not (voids or add_r or add_m):
         return facts
     replies = list(replies)      # a line that changes is replaced by a copy: the facts' own dicts are the cache's
     messages = list(messages)
     for i in voids:
-        replies[i] = {**{k: v for k, v in replies[i].items() if k != "text"}, "void": True}
-    for k in add_r:
-        replies.append({"uuid": ids[k], "ts": at[k] / 1000, "turn": ids[k], "text": words[k]})
-    for k, near in add_m:
+        void = {k: v for k, v in replies[i].items() if k != "text"}
+        void["void"] = True
+        replies[i] = void
+    replies.extend(add_r)
+    for near, line in add_m:
         if near is not None:
-            messages[:] = [m for m in messages if m.get("id") != ids[near]]
-        messages.append({"id": ids[k], "ts": at[k] / 1000, "text": words[k], "turn": ids[k]})
+            messages[:] = [m for m in messages if m.get("id") != near]
+        messages.append(line)
     return {**facts, "messages": messages, "replies": replies}

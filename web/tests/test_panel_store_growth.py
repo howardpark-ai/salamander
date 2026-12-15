@@ -6,7 +6,8 @@ Held here:
     make a whole read, with the lines the whole read gives;
   - the panel's read of the file's rows (panelstore._rows_of) is the store's own, on lines of every kind, and its one-pass read of the rows (panelstore._cols)
     is the store's fold and the screen's reading of the lines;
-  - the facts the panel corrects with a memo kept from call to call (panelstore.apply) are the facts a call from nothing gives;
+  - the facts the panel corrects with a memo kept from call to call (panelstore.apply) are the facts a call from nothing gives and the module text's rule
+    done line by line, and no later call changes an answer given before;
   - the match of the store's lines to the transcript's, kept from one call to the next (panelstore._Pairing), is the match a call from nothing gives, for any
     mix of added transcript lines, added store lines, repeated words and words inside one another, and the match from nothing is the rule done line by line.
 Names and texts are invented; every temporary folder is removed as the test ends."""
@@ -323,13 +324,63 @@ REPLY_WORDS = ["done", "done it", "the build is green", "", "yes"]
 OWNER_TEXTS = ["go on", "go on please", "<system-reminder>a note</system-reminder> go on", "[open-reply r1] yes", "stop", ""]
 
 
+def apply_line_by_line(facts: dict, lines, since: float) -> dict:
+    """panelstore.apply as the module text says it, with nothing kept and no index: each role's store lines from `since` (less the screen's slack) matched by
+    the rule line by line (by_the_rule), a transcript reply that took a line the screen does not draw made void, and every drawn line with words that took no
+    transcript line added in the store's order (an owner's that is no click, and not the shorter of two of the same words within DUP_MS)."""
+    lo = (since - CV.SLACK_S) * 1000
+    keep = [k for k in range(len(lines)) if lines.ts[k] >= lo]
+    if not keep:
+        return facts
+    replies, messages = facts.get("replies", []), facts.get("messages", [])
+    held: set[int] = set()
+    voids: set[int] = set()
+    for role, items in (("assistant", replies), ("user", messages)):
+        ks = [k for k in keep if lines.role[k] == role]
+        rows = [line(lines.words[k], lines.ts[k]) for k in ks]
+        place = {id(r): k for r, k in zip(rows, ks)}
+        got = by_the_rule(rows, [x["ts"] * 1000 for x in items], [PS._words(role, x.get("text") or "") for x in items])
+        for i, r in got.items():
+            held.add(place[id(r)])
+            if role == "assistant" and not lines.shown[place[id(r)]]:
+                voids.add(i)
+    add_r: list[int] = []
+    add_m: list[tuple[int, int | None]] = []
+    twin: list[int] = []
+    for k in keep:
+        words = lines.words[k]
+        if k in held or not lines.shown[k] or not words:
+            continue
+        if lines.role[k] == "assistant":
+            add_r.append(k)
+        elif not CT.is_click(words):
+            near = next((x for x in reversed(twin) if lines.ts[k] - lines.ts[x] <= CV.DUP_MS and CV._same_words(lines.words[x], words)), None)
+            if near is not None and len(lines.words[near]) >= len(words):
+                continue
+            twin.append(k)
+            add_m.append((k, near))
+    if not (voids or add_r or add_m):
+        return facts
+    out_r = [{**{k: v for k, v in r.items() if k != "text"}, "void": True} if i in voids else r for i, r in enumerate(replies)]
+    out_r += [{"uuid": lines.ids[k], "ts": lines.ts[k] / 1000, "turn": lines.ids[k], "text": lines.words[k]} for k in add_r]
+    out_m = list(messages)
+    for k, near in add_m:
+        if near is not None:
+            out_m = [m for m in out_m if m.get("id") != lines.ids[near]]
+        out_m.append({"id": lines.ids[k], "ts": lines.ts[k] / 1000, "text": lines.words[k], "turn": lines.ids[k]})
+    return {**facts, "messages": out_m, "replies": out_r}
+
+
 @pytest.mark.parametrize("seed", range(30))
 def test_the_facts_a_kept_memo_gives_are_the_facts_from_nothing(seed):
-    """panelstore.apply with the memo a slot keeps from call to call gives what a call with no memo gives, as the transcript and the store grow, the store is
-    read again as new objects or cut, and the time the facts start moves; the facts passed in are left as they were."""
+    """panelstore.apply with the memo a slot keeps from call to call gives what a call with no memo gives, and both give the module text's rule done line by
+    line, as the transcript and the store grow, the store is read again as new objects, cut, or changed in a line before its end (a line voided, worded or
+    written by another), two lines of the same words come close together, and the time the facts start moves; the facts passed in are left as they were, and
+    so is every answer given before (the lines a plan adds are handed to each call it answers)."""
     rnd = random.Random(2000 + seed)
     span = CV.MATCH_MS * rnd.choice([0.5, 3.0])
     memo: dict = {}
+    given: list[tuple[dict, str]] = []
     replies: list[dict] = []
     messages: list[dict] = []
     cols = {"ids": [], "ts": [], "words": [], "role": [], "shown": []}
@@ -340,16 +391,33 @@ def test_the_facts_a_kept_memo_gives_are_the_facts_from_nothing(seed):
             n = len(replies) + len(messages)
             if rnd.random() < 0.5:
                 replies.append({"uuid": f"t{n}", "ts": rnd.uniform(0, span) / 1000, "turn": f"t{n}", "text": rnd.choice(REPLY_WORDS)})
+                if rnd.random() < 0.05:
+                    del replies[-1]["text"]      # a void reply has no text
+                elif rnd.random() < 0.05:
+                    replies[-1]["text"] = None
             else:
-                messages.append({"id": f"t{n}", "ts": rnd.uniform(0, span) / 1000, "text": rnd.choice(OWNER_TEXTS), "turn": f"t{n}"})
+                messages.append({"id": f"t{n}", "ts": rnd.uniform(0, span) / 1000, "text": rnd.choice(OWNER_TEXTS + [None]), "turn": f"t{n}"})
         grew = False
         for _ in range(rnd.randint(0, 3)):
             asst = rnd.random() < 0.5
             cols["ids"].append(f"s{step}-{len(cols['ids'])}")
-            cols["ts"].append(rnd.uniform(0, span))
-            cols["role"].append("assistant" if asst else "user")
+            close = cols["ts"] and rnd.random() < 0.3      # a line written just after the one before (within DUP_MS or a little past it)
+            cols["ts"].append(cols["ts"][-1] + rnd.uniform(0, 2 * CV.DUP_MS) if close else rnd.uniform(0, span))
+            cols["role"].append("other" if rnd.random() < 0.05 else "assistant" if asst else "user")
             cols["words"].append(rnd.choice(REPLY_WORDS) if asst else CS._norm(rnd.choice(OWNER_TEXTS)))
             cols["shown"].append(rnd.random() < 0.8)
+            grew = True
+        if cols["ids"] and rnd.random() < 0.15:      # a line before the end read otherwise (a whole read after a void line, an edit)
+            k = rnd.randrange(len(cols["ids"]))
+            what = rnd.choice(["shown", "words", "role", "ts"])
+            if what == "shown":
+                cols["shown"][k] = not cols["shown"][k]
+            elif what == "words":
+                cols["words"][k] = rnd.choice(REPLY_WORDS + [CS._norm(t) for t in OWNER_TEXTS])
+            elif what == "role":
+                cols["role"][k] = rnd.choice(["assistant", "user", "other"])
+            else:
+                cols["ts"][k] = rnd.uniform(0, span)
             grew = True
         if rnd.random() < 0.05:
             cut = rnd.randint(0, len(cols["ids"]))
@@ -364,6 +432,9 @@ def test_the_facts_a_kept_memo_gives_are_the_facts_from_nothing(seed):
         facts = {"replies": [dict(r) for r in replies], "messages": [dict(m) for m in messages], "other": step}
         before = json.dumps(facts, sort_keys=True)
         want = PS.apply(facts, lines, since)
+        assert want == apply_line_by_line(facts, lines, since)
         got = PS.apply(facts, lines, since, memo)
         assert got == want
         assert json.dumps(facts, sort_keys=True) == before
+        given.append((got, json.dumps(got, sort_keys=True)))
+    assert [json.dumps(g, sort_keys=True) for g, _ in given] == [s for _, s in given]

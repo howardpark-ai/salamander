@@ -120,24 +120,29 @@ def shape(r: SP.Row) -> dict:
 
 def _with_store(facts: dict, state_dir: Path, name: str | None, now: float, cache: dict, tkey: tuple) -> dict:
     """`facts` with their lines as the chat store says the screen draws them (panelstore.apply); the facts as they are when no store is asked for, there is none, or
-    it cannot be read (a store that fails must not blank the panel). Kept in `cache` by the transcript's stamp, the store's stamp and the hour, so a poll that
-    finds the same files costs a stat."""
+    it cannot be read (a store that fails must not blank the panel). A poll that finds the same files in the same hour as the last call, when that call changed
+    nothing, costs a stat; any other call asks apply, whose work kept in the session's slot makes a call with the same match cheap.
+    Nothing of the facts is kept from one call to the next: a transcript that grew gives new reply dicts on every call, and a kept answer held the last call's
+    ones until the next call read past them, so they died where the collector could not count them against new ones (that, and not the match, made the
+    panel's oldest-generation passes come every 19 calls where the transcript alone has them every 22).
+    The threadpool serves several requests at once on ONE cache: a session's slot is worked on by one of them at a time (its lock), so what one request keeps
+    is never read half made by another (panelstore.slot)."""
     stamp = PS.stamp(state_dir, name) if name else None
     if stamp is None:
         return facts
     since = now // 3600 * 3600 - SP.DAY      # by the hour: the memo of this part does not move with every 5-second bucket
     key = (str(state_dir), name, tkey, stamp, since)
-    hit = cache.get("store")      # the last answer only: one kept a session would hold every session's facts alive, and the match below is kept a session anyway
-    if hit is None or hit[0] != key:
+    if cache.get("store") == key:      # the last call, on these files in this hour, changed nothing
+        return facts
+    try:
         mine = PS.slot(cache, state_dir, name, tkey[0])      # the work of this session's store and transcript: a round of sessions does not throw it out
-        try:
+        with mine["lock"]:
             done = PS.apply(facts, PS.lines_of(state_dir, name, mine), since, mine)
-            hit = (key, done["messages"], done["replies"]) if done is not facts else (key, facts["messages"], facts["replies"])
-        except Exception as ex:      # noqa: BLE001 - the transcript's facts are still right for the rows
-            log.warning("strip-source: store lines not applied: %s", type(ex).__name__)
-            return facts
-        cache["store"] = hit
-    return {**facts, "messages": hit[1], "replies": hit[2]}
+    except Exception as ex:      # noqa: BLE001 - the transcript's facts are still right for the rows
+        log.warning("strip-source: store lines not applied: %s", type(ex).__name__)
+        return facts
+    cache["store"] = key if done is facts else None
+    return done
 
 
 def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None, facts_lock, done: dict | None = None) -> tuple[list[dict], frozenset, list, dict, list] | None:
