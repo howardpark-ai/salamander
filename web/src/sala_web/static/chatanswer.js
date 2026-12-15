@@ -215,8 +215,9 @@ window.SalaAnswerFrame = (() => {
     updateJump();
   }
   // every place of an item shows the last state any of its frames said (a shut row's frame need not say it again); silence is each frame's own
-  // nothing to pick, or no frame to show (`box`, this place's own, is silent or quiet): the title link, as with no frame at all
-  const plain = (it, box) => it.state === "closed" || !!(box && (box.silent || box.quiet));
+  // nothing to pick, or no frame to show (`box`, this place's own, is silent, quiet or signed out): the title link, as with no frame at all
+  // (a viewer who is signed out of the board signs in on the item's page, which the title opens)
+  const plain = (it, box) => it.state === "closed" || !!(box && (box.silent || box.quiet || box.state === "signed_out"));
   function say(node, key) {
     node.hidden = !key;
     if (key) node.setAttribute("data-i18n", key); else node.removeAttribute("data-i18n");

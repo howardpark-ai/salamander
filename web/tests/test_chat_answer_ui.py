@@ -353,6 +353,25 @@ def test_signed_out_then_an_answer_shows_the_item_plain_as_a_fresh_answer_does(s
     assert browser.evaluate(f"{SHOWN}({card_frame(0)})") is False
 
 
+SLOT = "((c) => c.querySelector('.ans-slot').getBoundingClientRect().height)"
+
+
+def test_a_card_whose_frame_says_signed_out_is_the_plain_title_link_with_no_slot(served, browser, monkeypatch, frames):
+    frames.first["1"] = {"state": "signed_out", "height": 200}
+    open_answer(browser, served, monkeypatch, [frames.row(1)], replies=("item#1 is ready.\n[card: item#1]",), size=PHONE)
+    ready(frames, "1")
+    wait(browser, f"{card(0)}.classList.contains('ans-plain') && {SLOT}({card(0)}) === 0", timeout=1.0)
+    assert browser.evaluate(f"[{SHOWN}({card_frame(0)}), {SHOWN}({card(0)}.querySelector('.wait-title, .wait-link')), document.documentElement.scrollWidth <= innerWidth]") == [False, True, True]
+
+
+def test_a_card_whose_frame_says_open_keeps_its_frame_shown(served, browser, monkeypatch, frames):
+    frames.first["1"] = {"state": "open", "height": 200}
+    open_answer(browser, served, monkeypatch, [frames.row(1)], replies=("item#1 is ready.\n[card: item#1]",), size=PHONE)
+    ready(frames, "1")
+    wait(browser, f"{SHOWN}({card_frame(0)}) && {card_frame(0)}.style.height === '200px' && !{card(0)}.classList.contains('ans-plain')")
+    assert browser.evaluate(f"{SLOT}({card(0)})") >= 200
+
+
 def test_a_frame_that_has_not_spoken_is_hidden_until_its_first_word(served, browser, monkeypatch, frames):
     frames.first["1"] = None
     open_answer(browser, served, monkeypatch, [frames.row(1)], replies=("item#1 is ready.\n[card: item#1]",))
