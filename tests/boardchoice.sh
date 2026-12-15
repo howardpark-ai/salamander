@@ -403,5 +403,60 @@ export SALA_CHOICE_BOARD=off; mkwin po "$S/pm2"; q0=$(qn); inst po; wtick po
 export SALA_CHOICE_BOARD=on
 
 echo "== no secret in what the board path sent"
-if grep -qE 'sk-ant|hooks\.slack\.com' "$CALLS" 2>/dev/null; then bad "a secret-looking value reached the client"; else ok "no key or webhook in any call"; fi
+if grep -qE 'sk-ant|hooks\.slack\.com' "$CALLS" 2>/dev/null; then bad "a secret-looking value reached the client: $(grep -oE '.{60}(sk-ant|hooks\.slack\.com).{30}' "$CALLS" | head -3)"; else ok "no key or webhook in any call"; fi
+# (the stuck watch's own "Your move" row and instant alert take the dialog's text through scrub_text, as before; they come after the check above, so the wrapped fixtures below do not trip it)
+echo "== a secret the pane wraps across a line break is masked whole (the reader's output, then the item, its subject, ask, options and the log)"
+WD="$HOME/wrapdlg"; mkdir -p "$WD"
+# invented values, built here: none of them is a real credential
+WV_C="q7Zk2mXp9Lr4"; WV_S="w8Nb3vTc5Yh1"; WV_CODE="d4Fg6hJk8Qa2"; WV_STATE="e9Rt1uIo3Pz7"
+WV_TOK="Ab3dE6gH9jK2mN5pQ8sT1vX4zC7fI0lO3rU6wY9aBd"; WV_KEY="sk-ant-api03-Zq8Wx3Lm7Vb2Nc5Hd9Tf1Rg4Ky6Jp0Sa"
+export WV_C WV_S WV_CODE WV_STATE WV_TOK WV_KEY RULE WD
+python3 - <<'PY'
+import os
+E = os.environ
+vals = {"c": E["WV_C"], "s": E["WV_S"], "code": E["WV_CODE"], "state": E["WV_STATE"], "tok": E["WV_TOK"], "key": E["WV_KEY"]}
+def cmd(kind, v):
+    if kind in ("c", "s", "code", "state"): return "curl -s https://api.example.test/v1/run?x=1&%s=%s&y=2 -o /work/alpha/out.json" % (kind, v)
+    if kind == "tok": return 'curl -s -H "X-Id: %s" https://api.example.test/v1/run -o /work/alpha/out.json' % v
+    return "run-job --label nightly --key %s --out /work/alpha/out.json" % v
+for kind, v in vals.items():
+    for w in range(14, 81):
+        c = cmd(kind, v)   # the pane cuts the line at the width, mid-word
+        with open("%s/%s.%d" % (E["WD"], kind, w), "w") as f:
+            f.write("● Working on it.\n\n%s\n Bash command\n\n" % E["RULE"])
+            for i in range(0, len(c), w): f.write("   %s\n" % c[i:i + w])
+            f.write("\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again for similar commands in /work/alpha\n   3. No\n\n Esc to cancel · Tab to amend\n")
+PY
+WRAPFILE=""
+wrap_read() { ( tmux() { if [ "$1" = capture-pane ]; then cat "$WRAPFILE"; fi; }; sq_perm_read x ); }   # the reader on a screen read from a file
+for k in c s code state tok key; do for w in $(seq 14 80); do WRAPFILE="$WD/$k.$w"; wrap_read > "$WD/out.$k.$w" 2>/dev/null; done; done
+WRES=$(python3 - "$WD" <<'PY'
+import os, sys
+E = os.environ; d = sys.argv[1]
+vals = {"c": E["WV_C"], "s": E["WV_S"], "code": E["WV_CODE"], "state": E["WV_STATE"], "tok": E["WV_TOK"], "key": E["WV_KEY"]}
+n = unread = 0; bad = []
+for k, v in vals.items():
+    for w in range(14, 81):
+        n += 1; t = open("%s/out.%s.%d" % (d, k, w)).read()
+        if "\ncmd\t" not in "\n" + t: unread += 1; continue
+        if any(v[i:i + 5] in t for i in range(len(v) - 4)): bad.append("%s@%d" % (k, w))
+print("%d %d %d %s" % (n, unread, len(bad), " ".join(bad[:10])))
+PY
+)
+[ "${WRES%% *}" = 402 ] && [ "$(echo "$WRES" | cut -d' ' -f2)" = 0 ] && ok "402 wrapped dialogs (6 kinds, widths 14 to 80) were all read as permission dialogs" || bad "wrapped fixtures: $WRES"
+[ "$(echo "$WRES" | cut -d' ' -f3)" = 0 ] && ok "no 5-character piece of a wrapped c=, s=, code=, state= value, 42-character token or sk-ant- key is in the reader's command, file or summary" || bad "wrapped secrets leaked: $WRES"
+wrap_read_cmd() { WRAPFILE="$WD/$1.$2"; wrap_read | sed -n 's/^cmd\t//p'; }
+WRC=$(wrap_read_cmd c 17); case $WRC in *"c=…"*) ok "the wrapped value reads as c=… in the command" ;; *) bad "wrapped c= command: $WRC" ;; esac
+WRP=$(wrap_read_cmd tok 80); case $WRP in *"X-Id: …"*"/work/alpha/out.json"*) ok "the words around a masked wrapped value stay readable" ;; *) bad "wrapped token command: $WRP" ;; esac
+for kw in c:14 s:31 code:60 state:23 tok:14 tok:37 key:14 key:45; do
+    k=${kw%%:*}; w=${kw##*:}; n="e$k$w"
+    mkwin "$n" "$WD/$k.$w"; q0=$(qn); inst "$n"; WI=$(sk "$n" bitem)
+    [ "$(qn)" = $((q0 + 1)) ] && [ -n "$WI" ] || { bad "wrapped $k at $w: no item raised"; continue; }
+    V=$(eval "echo \$WV_$(echo "$k" | tr a-z A-Z)"); [ "$k" = tok ] && V=$WV_TOK; [ "$k" = key ] && V=$WV_KEY; export V
+    lq 'not any(__import__("os").environ["V"][i:i + 5] in " ".join([text, o["subject"], o["ask"]] + options) for i in range(len(__import__("os").environ["V"]) - 4))' && ok "wrapped $k at width $w: nothing of the value on the item (text, subject, ask, options)" || bad "wrapped $k at $w leaked: $(lastq 'o["subject"]') / $(lastq 'text')"
+    grep "raised $WI for $n" "$WLOG" | python3 -c 'import os, sys
+v = os.environ["V"]; t = sys.stdin.read(); sys.exit(0 if t and not any(v[i:i + 5] in t for i in range(len(v) - 4)) else 1)' && ok "wrapped $k at width $w: nothing of the value in the log line" || bad "wrapped $k at $w: log $(grep "raised $WI for $n" "$WLOG")"
+done
+[ "$(grep -c "raised .* for e.*: " "$WLOG")" = 0 ] && grep "raised .* for ec14" "$WLOG" | grep -q "(a permission dialog)$" && ok "the raise log line of a permission card carries the item and the session only, no screen text" || bad "raise log lines: $(grep 'raised .* for e' "$WLOG" | head -2)"
+
 exit "$fail"

@@ -205,7 +205,10 @@ but with two buttons only: **Allow once** (the dialog's "Yes" row) and **Deny** 
 "Yes, and don't ask again" row is never a button and is never typed: a standing grant is not decided from a tap.
 The item's text carries the full command (or the request) as the dialog shows it, one line, and the files it touches (the path of an
 Edit, Write or Read, else the path-like words of a command), with every secret masked: sala's usual scrub, the values after `c=`, `s=`,
-`code=` and `state=`, and any key-shaped string. The Slack post and the "Your move" row are the stuck watch's own and read as before.
+`code=` and `state=`, and any key-shaped string. This holds for a value the pane wraps across a line break too: the lines are masked
+joined (each run of consecutive lines glued with nothing, the rest with a space, and all glued and all spaced), and every character any
+joined form masked is gone from the line it came from, so the command, the file, the summary, the card's subject and its ask never carry a
+piece of a secret cut in two. (The instant alert's own scrub, a different path, is as before.) The Slack post and the "Your move" row are the stuck watch's own and read as before.
 
 A tap is typed into the pane (the digit of the Yes or No row as the screen draws it now, never a stored number) only if ALL hold:
 
@@ -225,8 +228,8 @@ table), or the text above the dialog cannot be read, the first tap on Allow once
 allow types the Yes row if the arming is at most `SALA_PERM_ARM` seconds old (300). A second tap after that arms again with a new item and types
 nothing. Deny is always one tap. The time is when the watch tick reads the answer, not when the button was pressed.
 
-One log line per answer (`choice: permission dialog of <session>: <item> answered from the board: allow|deny (typed row N)`), and one at an
-arming; no screen text in either. The board's click is the only identity. Test: `tests/boardchoice.sh`.
+One log line per answer (`choice: permission dialog of <session>: <item> answered from the board: allow|deny (typed row N)`), one at an
+arming, and one at the raise (`choice: raised <item> for <session> (a permission dialog)`); no screen text in any of them. The board's click is the only identity. Test: `tests/boardchoice.sh`.
 
 **What the tests do not prove.** They run a fake board client and a pane that draws dialogs from files. The footers and rows of a real CLI
 dialog (a version that draws no footer is skipped, not answered), and a real board's button taps, are not exercised.

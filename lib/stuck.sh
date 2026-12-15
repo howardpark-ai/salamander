@@ -444,6 +444,47 @@ def mask(s):
     s = _scrub(s)
     s = re.sub(r"(?i)(?<![A-Za-z0-9_])(c|s|code|state)=[^\s&\"]*", lambda m: m.group(1) + "=…", s)
     return re.sub(r"(?<![A-Za-z0-9+=_/.-])(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{24,}(?![A-Za-z0-9+=_/.-])", "…", s)
+# The pane wraps a long line mid-word, so a secret can be cut in two by a line break and never be whole on either line. The masking therefore reads
+# the lines JOINED, every way a wrap can have cut them: each run of consecutive lines glued with nothing (the wrap cut a word) and the rest joined with
+# a space, plus all glued and all spaced. _Tr stands in for re while mask runs and records which source characters (line, column) each substitution
+# replaced; every line is then shown with those characters gone ("…" for a run), whichever joined form found them.
+_re = re
+class _Tr:
+    def sub(self, pat, repl, text):
+        out, ids, pos = [], [], 0
+        for m in _re.finditer(pat, text):
+            a, b = m.span(); r = repl(m) if callable(repl) else m.expand(repl); mt = m.group(0); k = 0
+            while k < min(len(r), len(mt)) and r[k] == mt[k]: k += 1
+            out += [text[pos:a], r]; ids += self.ids[pos:a] + self.ids[a:a + k] + [None] * (len(r) - k)
+            self.hit.update(x for x in self.ids[a + k:b] if x is not None)
+            pos = b
+        out.append(text[pos:]); ids += self.ids[pos:]; self.ids = ids
+        return "".join(out)
+def _hits(text, ids):
+    global re
+    tr = _Tr(); tr.ids = ids; tr.hit = set(); re = tr
+    try: mask(text)
+    finally: re = _re
+    return tr.hit
+def redact(lines):
+    n = len(lines); hit = set()
+    forms = [(0, -1), (0, n - 1)] + [(i, j) for i in range(n) for j in range(i + 1, n) if sum(map(len, lines[i:j + 1])) <= 400]
+    for i, j in forms:
+        text, ids = "", []
+        for k, l in enumerate(lines):
+            text += l; ids += [(k, c) for c in range(len(l))]
+            if k < n - 1 and not i <= k < j: text += " "; ids.append(None)
+        if mask(text) != text: hit |= _hits(text, ids)
+    out = []
+    for k, l in enumerate(lines):
+        o, prev = "", False
+        for c, ch in enumerate(l):
+            if (k, c) in hit:
+                if not prev: o += "…"
+                prev = True
+            else: o += ch; prev = False
+        out.append(o)
+    return out
 side = lambda l: re.sub(r"\s+", " ", l.replace("\xa0", " ").replace("│", " ").replace("┃", " ")).strip()
 ls = [side(l) for l in sys.stdin.read().split("\n")]
 nb = [i for i, l in enumerate(ls) if l][-30:]
@@ -465,12 +506,15 @@ for i in reversed([j for j in nb if j < t]):
     body.append(ls[i])
 body.reverse()
 hdr = re.compile(r"^(Bash|PowerShell|Edit|Update|Create|Write|Read|Fetch|Notebook|Delete|Search|Tool use)", re.I)
+red = redact(body)   # every line as it may be shown: a secret the pane wrapped is gone whole
 h = min([i for i, l in enumerate(body) if hdr.match(l)], default=None)
 header = body[h] if h is not None else ""
-if h is not None: body = body[h + 1:]
+rheader = red[h] if h is not None else ""
+if h is not None: body = body[h + 1:]; red = red[h + 1:]
 hl = header.lower()
 tool = "Bash" if hl.startswith(("bash", "powershell")) else "Edit" if hl.startswith(("edit", "update")) else "Write" if hl.startswith(("create", "write")) else "Read" if hl.startswith("read") else ""
-path = next((l for l in body if " " not in l and ("/" in l or "." in l)), "")
+pi = next((i for i, l in enumerate(body) if " " not in l and ("/" in l or "." in l)), None)
+path = body[pi] if pi is not None else ""
 prot = "nothing readable above the question" if not body else ""
 try:
     sp = importlib.util.spec_from_file_location("sala_permissions", os.path.join(os.environ.get("SALA_ROOT", ""), "lib", "permissions.py"))
@@ -487,16 +531,16 @@ try:
             if not ok and not prot: prot = why
 except Exception:
     prot = prot or "the permission rules could not be read"
-lines = [mask(l) for l in body]
+lines = red
 cmd = " ⏎ ".join(lines)
 if len(cmd) > 1400: cmd = cmd[:1399] + "…"
-files = [mask(path)] if tool and path else []
+files = [red[pi]] if tool and path else []
 if not files:
     for l in lines:
         for tok in re.split(r"[\s\x27\"`;|&<>(),=]+", l):
             if tok and not tok.startswith(("-", "http")) and len(tok) < 200 and ("/" in tok or tok.startswith(".") or re.search(r"\.[A-Za-z0-9]{1,6}$", tok)) and tok not in files: files.append(tok)
-summary = mask(header or "Permission") + " · " + (lines[0] if lines else "")
-print("yes\t" + yes[0]); print("no\t" + no[0]); print("tool\t" + mask(header)); print("cmd\t" + cmd)
+summary = (rheader or "Permission") + " · " + (lines[0] if lines else "")
+print("yes\t" + yes[0]); print("no\t" + no[0]); print("tool\t" + rheader); print("cmd\t" + cmd)
 print("file\t" + ", ".join(files[:8])); print("prot\t" + prot); print("summary\t" + summary[:120])
 '
 }
@@ -601,7 +645,7 @@ sq_board_raise() {  # <session> <key prefix> <pane> <hash> <summary> — raises 
     if [ "$rc" = 0 ] && [[ $item =~ ^[A-Za-z0-9#_.:-]+$ ]]; then
         sq_set "$k.bitem" "$item"; sq_set "$k.breq" "$req"; sq_set "$k.bhash" "$hash"; sq_set "$k.btries" ""; sq_set "$k.bkind" "$kind"
         sq_set "$k.sess" "$sess"; sq_set "$k.pane" "$pane"
-        sq_log "choice: raised $item for $sess: $sum"
+        if [ "$kind" = perm ]; then sq_log "choice: raised $item for $sess (a permission dialog)"; else sq_log "choice: raised $item for $sess: $sum"; fi
     else
         sq_set "$k.btries" "$hash:$(( n + 1 ))"; out=${out//$'\n'/ }
         sq_log "choice: raising for $sess failed (exit $rc), try $(( n + 1 )) of ${SALA_CHOICE_TRIES:-3}${out:+: ${out:0:300}}"
