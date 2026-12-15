@@ -25,6 +25,7 @@ address is left as written."""
 
 from __future__ import annotations
 
+import bisect
 import logging
 import os
 import re
@@ -46,6 +47,7 @@ SLACK_S = 3600.0               # seconds a transcript window reaches past a page
 MATCH_MS = CS.JOIN_MS          # a store line and a transcript message with the same words are one when they meet within this
 PROBE = 64 << 10               # the binary search for a time stops this close, then reads on line by line
 CACHE_MAX = CTH.CACHE_MAX
+TBASE = 1 << 44                # a page cursor from here up is a transcript byte position (TBASE + position), below it a store line's `seq`
 
 
 def from_transcript() -> bool:
@@ -72,7 +74,7 @@ def _link(text: str, webs: dict[str, str], ids) -> str:
         if not web:
             continue
         out.append(text[at:m.start()])
-        out.append(f"[{m.group(1)}#{m.group(3)}]({web}/items/{m.group(3)})")
+        out.append(f"[{m.group(1)}#{m.group(2)}{m.group(3)}]({web}/items/{m.group(3)})")
         at = m.end()
         while True:
             run = _RUN.match(text, at)
@@ -215,21 +217,38 @@ def _stamp_ms(m: dict) -> float:
     return CTH._epoch(m.get("ts")) * 1000
 
 
+def _same_words(a: str, b: str) -> bool:
+    """chatstore._same on words that are already normalized (`_norm`): the same, or one inside the other."""
+    return bool(a) and bool(b) and (a == b or a in b or b in a)
+
+
 def _match(lines: list[_Line], msgs: list[dict]) -> dict[int, _Line]:
     """{index in msgs: the store line it is the transcript's copy of}: per line in order, the unused message of the same role with the same words that is
-    nearest in time and within MATCH_MS."""
+    nearest in time and within MATCH_MS. A message's words are normalized once, and only when a line comes near it; the messages of a role are sorted by
+    time, so a line looks at those within MATCH_MS only."""
     out: dict[int, _Line] = {}
     stamps = [_stamp_ms(m) for m in msgs]
-    texts = [CS._norm(_words(m)) for m in msgs]
+    by_role: dict[str, tuple[list[float], list[int]]] = {}
+    for role in {m.get("role") for m in msgs}:
+        order = sorted((i for i, m in enumerate(msgs) if m.get("role") == role), key=lambda i: (stamps[i], i))
+        by_role[role] = ([stamps[i] for i in order], order)
+    texts: dict[int, str] = {}
     for ln in lines:
-        if not ln.words:
+        if not ln.words or ln.role not in by_role:
             continue
-        best = None
-        for i, m in enumerate(msgs):
-            if i in out or m.get("role") != ln.role or abs(stamps[i] - ln.ts) > MATCH_MS or not CS._same(texts[i], ln.words):
+        keys, order = by_role[ln.role]
+        best, gap = None, 0.0
+        for k in range(bisect.bisect_left(keys, ln.ts - MATCH_MS), bisect.bisect_right(keys, ln.ts + MATCH_MS)):
+            i = order[k]
+            if i in out:
                 continue
-            if best is None or abs(stamps[i] - ln.ts) < abs(stamps[best] - ln.ts):
-                best = i
+            if i not in texts:
+                texts[i] = CS._norm(_words(msgs[i]))
+            if not _same_words(texts[i], ln.words):
+                continue
+            d = abs(stamps[i] - ln.ts)
+            if best is None or d < gap or (d == gap and i < best):
+                best, gap = i, d
         if best is not None:
             out[best] = ln
     return out
@@ -241,19 +260,80 @@ def _cursor(v: object) -> int:
     return int(v)
 
 
+def _bounded(lines: list[_Line], page: list[_Line], lo_ms: float, hi_ms: float | None, n: int) -> list[_Line]:
+    """The store lines whose transcript copies a page can hold: those within SLACK_S of the page's time window, and no more than `n` lines past its first
+    and last line (the page's size bounds the work, whatever the window)."""
+    if not page:
+        return []
+    at = {id(ln): i for i, ln in enumerate(lines)}
+    i0, i1 = at[id(page[0])], at[id(page[-1])]
+    return [ln for ln in lines[max(0, i0 - n):i1 + n + 1]
+            if lo_ms - SLACK_S * 1000 <= ln.ts and (hi_ms is None or ln.ts < hi_ms + SLACK_S * 1000)]
+
+
+def _cursor_of(pos: int) -> int:
+    """The page cursor of a transcript position: a number no store line's `seq` reaches, and 0 for the transcript's start."""
+    return TBASE + pos if pos > 0 else 0
+
+
+def _finish(doc: dict, msgs: list[dict], host: str) -> dict:
+    out = OB.tap_view(CK.with_cards([dict(m) for m in msgs], host))
+    return {**doc, "messages": out, "cards": {m["uuid"]: m["cards"] for m in out if "cards" in m}}
+
+
+def _history(path: Path, sess, owner: str, store_start: float, held: set[str], n: int, rest: bool, draw: frozenset, pos: int | None = None):
+    """The transcript's messages older than the store's first line (`store_start`, epoch ms), read as the old path reads them, from byte `pos` back (None: from
+    the first store line's time): (messages, the cursor of the page before, whether the transcript's start is in). `held`: uuids the store part draws (or the
+    store keeps off the screen), left out so no message is drawn twice."""
+    if pos is None:
+        pos = _pos_at(path, store_start / 1000)
+    if pos <= 0:
+        return [], 0, True
+    msgs, cursor, start = CTH.read_before(path, sess.session_id, owner, pos, n, rest, draw)
+    return [m for m in msgs if m["uuid"] not in held], cursor, start
+
+
+def _older(*, name, sess, path, owner, n, pos, host, cache, rest, state_dir, webs, lines, store_start) -> dict:
+    """The page of transcript history older than the store's first line, from byte `pos` back (a cursor of `answer`'s `before` that TBASE marks)."""
+    draw = CC.draw(path, owner, state_dir=state_dir)
+    at = store_start / 1000
+    t_shown, t_held = _window(path, sess.session_id, owner, rest, draw, at - SLACK_S, at + SLACK_S, cache)
+    msgs = t_shown + t_held
+    near = [ln for ln in lines if store_start - SLACK_S * 1000 <= ln.ts < store_start + SLACK_S * 1000]
+    held = {msgs[i]["uuid"] for i in _match(near, msgs) if _stamp_ms(msgs[i]) < store_start}
+    got, cursor, start = _history(path, sess, owner, store_start, held, n, rest, draw, pos)
+    if getattr(draw, "late", None):
+        got = CTH._below(got, dict(draw.late))
+    if webs:
+        got = [_linked(m, webs) for m in got]
+    working = sess.status in ("busy", "waiting")
+    return _finish({"session": name, "busy": bool(working and CTH.is_open(path, sess.session_id, owner)), "before": _cursor_of(cursor), "start": start}, got, host)
+
+
 def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, after, host: str, cache: dict, rest: bool = False,
            state_dir: Path | None = None, webs: dict[str, str] | None = None) -> dict:
     """The answer of GET /api/chat/thread for the chat session `name` (module docstring); at most one of `before` and `after` is given, and a bad one raises
-    TR.BadCursor. `webs`: {board: web address} for the ids of a mid-turn line. `sess` may be None: the store alone is read."""
+    TR.BadCursor. `webs`: {board: web address} for the ids of a mid-turn line. `sess` may be None: the store alone is read. With no store line at all the old
+    path answers (chatthread.answer); transcript history older than the store's first line is paged by the old path's reads (cursors TBASE + a byte position)."""
     webs = {b: w for b, w in (webs or {}).items() if b and w}
     path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id) if sess is not None else None
     working = sess is not None and sess.status in ("busy", "waiting")
     mark = CT._mark_re(owner)
     lines = _lines(CS.lines(Path(state_dir), name), mark) if state_dir is not None else []
+    cut = _cursor(before) if before is not None else None
+    if not lines:       # no store line: the transcript alone, as the old path draws it
+        old = str(cut - TBASE) if cut is not None and cut >= TBASE else before
+        return CTH.answer(name=name, sess=sess, projects_dir=projects_dir, owner=owner, n=n, before=old, around=None, after=after, host=host, cache=cache,
+                          rest=rest, state_dir=state_dir)
+    store_start = min(ln.ts for ln in lines)
+    if cut is not None and cut >= TBASE:
+        if path is None:
+            return {"session": name, "messages": [], "before": 0, "start": True, "busy": False, "cards": {}}
+        return _older(name=name, sess=sess, path=path, owner=owner, n=n, pos=cut - TBASE, host=host, cache=cache, rest=rest, state_dir=state_dir, webs=webs,
+                      lines=lines, store_start=store_start)
     vis = [ln for ln in lines if ln.shown and ln.words]
     # the page's store lines, and the time it covers: from its first line to the next page's first
     if before is not None:
-        cut = _cursor(before)
         older = [ln for ln in vis if ln.seq < cut]
         page = older[-n:]
         nxt = next((ln for ln in vis if ln.seq >= cut), None)
@@ -265,24 +345,25 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
     else:
         page = vis[-n:]
         nxt = None
-    lo_ms = page[0].ts if page else 0
+    first = not page or page[0] is vis[0]      # the page reaches the store's first line
+    lo_ms = (store_start if first else page[0].ts) if page else 0     # the first page covers the time from the store's start
     hi_ms = nxt.ts if nxt is not None else None
     first_seq, last_seq = (page[0].seq, page[-1].seq) if page else (0, 0)
-    at_start = not page or page[0] is vis[0]
     at_end = nxt is None and (after is None or not page or page[-1] is vis[-1])
     on_page = {id(ln) for ln in page}
 
     t_shown: list[dict] = []
     t_held: list[dict] = []
+    draw = None
     if path is not None and page:
         draw = CC.draw(path, owner, state_dir=state_dir)
         t_shown, t_held = _window(path, sess.session_id, owner, rest, draw, lo_ms / 1000 - SLACK_S, None if hi_ms is None else hi_ms / 1000 + SLACK_S, cache)
-    near = [ln for ln in lines if lo_ms - SLACK_S * 1000 <= ln.ts and (hi_ms is None or ln.ts < hi_ms + SLACK_S * 1000)]
-    matched = _match(near, t_shown + t_held)
+    all_msgs = t_shown + t_held
+    matched = _match(_bounded(lines, page, lo_ms, hi_ms, n), all_msgs)
 
     kept: list[dict] = []
     got: set[int] = set()              # the store lines of this page that the transcript's messages stand for
-    for i, m in enumerate(t_shown + t_held):
+    for i, m in enumerate(all_msgs):
         ln = matched.get(i)
         if ln is not None:
             if id(ln) in on_page:
@@ -305,13 +386,24 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
         kept.insert(at, m)
         stamps.insert(at, ln.ts)
 
-    msgs = OB.tap_view(CK.with_cards([dict(m) for m in kept], host))
     open_ = bool(working and path is not None and CTH.is_open(path, sess.session_id, owner))
-    doc: dict = {"session": name, "messages": msgs, "busy": bool(working and open_), "cards": {m["uuid"]: m["cards"] for m in msgs if "cards" in m}}
+    doc: dict = {"session": name, "busy": bool(working and open_)}
     if after is not None:
         doc.update(after=last_seq, end=at_end)
     else:
-        doc.update(before=0 if at_start else first_seq, start=at_start)
+        back, start = first_seq, False
+        if first:      # the store's start: the transcript's history before it goes on, by the old path's reads
+            if path is None:
+                back, start = 0, True
+            else:
+                held = {all_msgs[i]["uuid"] for i in matched if _stamp_ms(all_msgs[i]) < store_start}
+                pos = _pos_at(path, store_start / 1000)
+                more = False
+                if pos > 0:      # is there a message older than the store's start (one read of one message)
+                    probe, cursor, _ = _history(path, sess, owner, store_start, held, 1, rest, draw if draw is not None else CC.draw(path, owner, state_dir=state_dir), pos)
+                    more = bool(probe) or cursor > 0
+                back, start = (_cursor_of(pos), False) if more else (0, True)
+        doc.update(before=back, start=start)
         if before is None:
             doc["offset"] = last_seq
-    return doc
+    return _finish(doc, kept, host)

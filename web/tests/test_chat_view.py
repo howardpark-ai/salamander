@@ -178,13 +178,15 @@ def test_a_page_of_the_old_thread_with_the_replies_the_old_path_hid_is_the_old_t
     assert new[:-1] == old and said(new)[-1] == ("assistant", RELAYED)
 
 
-def test_with_no_store_line_the_screen_is_empty_and_with_no_transcript_the_store_alone_draws(tmp_path):
+def test_with_no_store_line_the_transcript_is_drawn_as_the_old_path_draws_it_and_with_no_transcript_the_store_alone_draws(tmp_path):
     root, projects = home(tmp_path, ordinary_lines())
-    assert ask(root, projects)["messages"] == []
+    assert ask(root, projects)["messages"] == ask(root, projects, old=True)["messages"] != []
+    assert ask(root, projects, n=3)["before"] == ask(root, projects, n=3, old=True)["before"]
     ordinary_store(root)
     page = CV.answer(name=NAME, sess=None, projects_dir=projects, owner=OWNER, n=100, before=None, after=None, host="", cache={}, state_dir=root)
     assert said(page["messages"]) == [("user", "What is open?"), ("assistant", "Two things."), ("user", "And the second one?"),
                                       ("assistant", "It waits for review."), ("user", "[for x] noted"), ("assistant", "Thanks, closing.")]
+    assert page["start"] is True
 
 
 # ── mid-turn lines: from the transcript, ids linked ──────────────────────────────────────────────────────────
@@ -195,7 +197,7 @@ def test_link_ids_links_the_three_boards_by_shape_and_leaves_the_rest():
     link = lambda t: CV.link_ids(t, WEBS)       # noqa: E731
     assert link("see alpha-board\x2312.") == "see [alpha-board\x2312](https://board.example.test/alpha-board/items/12)."
     assert link("beta-board\x23s457 and gamma-board\x2359") == \
-        "[beta-board\x23457](https://board.example.test/dev/items/457) and [gamma-board\x2359](https://board.example.test/founder/items/59)"
+        "[beta-board\x23s457](https://board.example.test/dev/items/457) and [gamma-board\x2359](https://board.example.test/founder/items/59)"
     assert link("alpha-board\x237, #8 and #9") == ("[alpha-board\x237](https://board.example.test/alpha-board/items/7), [#8](https://board.example.test/alpha-board/items/8) and "
                                            "[#9](https://board.example.test/alpha-board/items/9)")
     for plain in ("`alpha-board\x2312`", "```\nalpha-board\x2312\n```", "[alpha-board\x2312](https://x.example/1)", "https://x.example/alpha-board\x2312", "myalpha-board\x2312", "alpha-board\x23012",
@@ -265,6 +267,95 @@ def test_pages_by_store_number_give_every_message_once_in_order(tmp_path):
     for bad in ("x", "-1", "1.5", ""):
         with pytest.raises(TR.BadCursor):
             ask(root, projects, before=bad)
+
+
+# ── transcript history older than the store's first line ─────────────────────────────────────────────────────
+def on_day(d, day: int, hour: int, minute: int):
+    d["timestamp"] = f"2026-10-{day:02d}T{hour:02d}:{minute:02d}:00.000Z"
+    return d
+
+
+def history_lines(days: int = 3):
+    """`days` turns on Oct 13, one a day apart in the same hours, which the store never held, then the turns of Oct 14 that it does."""
+    lines = []
+    for i in range(days):
+        lines += [on_day(human(f"old question {i}", 0), 13, 8 + i, 0), on_day(assistant(f"old answer {i}", 0), 13, 8 + i, 1)]
+    for i in range(3):
+        t = 1 + i * 3
+        lines += [human(f"q{i}", t), assistant(f"working {i}", t + 1, stop="tool_use", tool=True), TT.tool_result(t + 1), assistant(f"a{i}", t + 2)]
+    return lines
+
+
+def history_store(root, first_second: int = 0):
+    for i in range(3):
+        t = 1 + i * 3
+        CS.write_input(root, NAME, f"q{i}", "hook-prompt", ts_ms=ms(t, first_second if i == 0 else 0))
+        CS.write_reply(root, NAME, f"a{i}", ts_ms=ms(t + 2, 2))
+
+
+def back_to_start(root, projects, n: int, **first):
+    """Every page from the newest back to `start`: (all messages in order, the number of pages)."""
+    page = ask(root, projects, n=n, **first)
+    got, pages = page["messages"], 1
+    while not page["start"]:
+        assert pages < 60, "paging does not end"
+        page = ask(root, projects, n=n, before=str(page["before"]))
+        got = page["messages"] + got
+        pages += 1
+    return got, pages
+
+
+@pytest.mark.parametrize("n", [1, 2, 3, 5, 7, 100])
+def test_history_older_than_the_stores_first_line_is_paged_back_into(tmp_path, n):
+    root, projects = home(tmp_path, history_lines())
+    history_store(root)
+    old = ask(root, projects, old=True, n=1000)
+    assert len(old["messages"]) == 6 + 3 * 3 and old["start"] is True
+    got, pages = back_to_start(root, projects, n)
+    assert [m["uuid"] for m in got] == [m["uuid"] for m in old["messages"]], "every message once, in order"
+    assert said(got) == said(old["messages"])
+    assert pages > 1 and said(got)[0] == ("user", "old question 0")
+
+
+def test_the_page_that_reaches_the_stores_start_is_not_the_start_while_the_transcript_goes_back_further(tmp_path):
+    root, projects = home(tmp_path, history_lines())
+    history_store(root)
+    page = ask(root, projects, n=100)
+    assert page["start"] is False and page["before"] >= CV.TBASE and said(page["messages"])[0] == ("user", "q0")
+    older = ask(root, projects, n=100, before=str(page["before"]))
+    assert older["start"] is True and older["before"] == 0
+    assert said(older["messages"])[0] == ("user", "old question 0") and said(older["messages"])[-1] == ("assistant", "old answer 2")
+    for bad in ("x", "-1", "1.5", "", str(CV.TBASE + 3)):
+        with pytest.raises(TR.BadCursor):
+            ask(root, projects, before=bad)
+
+
+def test_with_no_history_before_the_store_the_first_page_is_the_start(tmp_path):
+    root, projects = home(tmp_path, history_lines(0))
+    history_store(root)
+    page = ask(root, projects, n=100)
+    assert page["start"] is True and page["before"] == 0 and len(page["messages"]) == 9
+
+
+def test_no_message_is_drawn_twice_or_lost_where_the_stores_first_line_meets_the_transcript(tmp_path):
+    # the store's first line is two seconds after the transcript's copy of it: the copy is older than the store, and still one message
+    root, projects = home(tmp_path, history_lines())
+    history_store(root, first_second=2)
+    old = ask(root, projects, old=True, n=1000)
+    for n in (1, 2, 4, 100):
+        got, _ = back_to_start(root, projects, n)
+        ids = [m["uuid"] for m in got]
+        assert len(ids) == len(set(ids)), n
+        assert ids == [m["uuid"] for m in old["messages"]], n
+
+
+def test_a_reply_a_turn_another_session_started_is_drawn_with_the_history_before_the_store(tmp_path):
+    lines = [on_day(human("old question", 0), 13, 9, 0), on_day(assistant("old answer", 0), 13, 9, 1)] + relay_lines()
+    root, projects = home(tmp_path, lines)
+    relay_store(root)
+    got, pages = back_to_start(root, projects, 100)
+    assert said(got) == [("user", "old question"), ("assistant", "old answer"), ("user", "hello"), ("assistant", "Hi."), ("assistant", RELAYED)] and pages == 2
+    assert ask(root, projects)["messages"][-1]["uuid"] == f"r:{NAME}:3"
 
 
 # ── the flag and the route ──────────────────────────────────────────────────────────────────────────────────────
