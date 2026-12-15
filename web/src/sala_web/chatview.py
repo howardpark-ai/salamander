@@ -227,11 +227,11 @@ class _Line:
         self.seq, self.ts = int(r.get("seq") or 0), int(r.get("ts") or 0)
 
 
-def void_ids(rows: list[dict]) -> set[str]:
+def void_ids(rows: list[dict], by: str = "human") -> set[str]:
     """The ids of the store lines the screen hides as a void reply: a reply with nothing to read (the stub, an empty body) of a turn the owner did not start. Kept in
-    the store, never drawn (as the transcript path draws none). The one place that decides it; chatstore.compare asks this too."""
+    the store, never drawn (as the transcript path draws none). The one place that decides it; chatstore.compare asks this too.
+    `by`: who started the turn the next reply answers: the last input line before it (a delivered message is another's; none yet: the owner's)."""
     out: set[str] = set()
-    by = "human"        # who started the turn the next reply answers: the last input line before it (a delivered message is another's; none yet: the owner's)
     for r in rows:
         if r.get("kind") != "text" or not isinstance(r.get("id"), str):
             continue
@@ -244,9 +244,9 @@ def void_ids(rows: list[dict]) -> set[str]:
     return out
 
 
-def _lines(rows: list[dict], mark) -> list[_Line]:
+def _lines(rows: list[dict], mark, by: str = "human") -> list[_Line]:
     out = []
-    hidden = void_ids(rows)
+    hidden = void_ids(rows, by)
     for r in rows:
         if r.get("kind") != "text" or not isinstance(r.get("id"), str) or r["from"] == "other":
             continue

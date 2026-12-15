@@ -130,7 +130,7 @@ def _with_store(facts: dict, state_dir: Path, name: str | None, now: float, cach
     hit = cache.get("store")
     if hit is None or hit[0] != key:
         try:
-            done = PS.apply(facts, PS.lines_of(state_dir, name, cache), since)
+            done = PS.apply(facts, PS.lines_of(state_dir, name, cache), since, cache)
             hit = (key, done["messages"], done["replies"]) if done is not facts else (key, facts["messages"], facts["replies"])
         except Exception as ex:      # noqa: BLE001 - the transcript's facts are still right for the rows
             log.warning("strip-source: store lines not applied: %s", type(ex).__name__)
