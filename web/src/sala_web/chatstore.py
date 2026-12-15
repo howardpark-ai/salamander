@@ -547,7 +547,7 @@ def _same(drawn: str, stored: str) -> bool:
 def compare(root: Path, session: str, *, sess, projects_dir: Path, owner: str, host: str = "") -> list[dict]:
     """Per store line: {"id", "from", "to", "status", "label", "drawn", "flag", "why"}. `drawn`: the screen path draws it (each drawn message answers one line, in
     order). `flag`: a line the screen should show and does not: a reply or the owner's input with status ok that is not drawn. Never flagged: a refused line
-    (never drawn, never filled in), a sessions-only reply, a delivered message (the screen leaves those out by design)."""
+    (never drawn, never filled in), a sessions-only reply, a delivered message, a void reply of a turn the owner did not start (the screen leaves those out by design)."""
     _check_root(root)
     msgs = _screen_messages(root, session, sess=sess, projects_dir=projects_dir, owner=owner, host=host)
     screen = [_words(m) for m in msgs]
@@ -556,7 +556,9 @@ def compare(root: Path, session: str, *, sess, projects_dir: Path, owner: str, h
     for r in lines(root, session):
         if r["kind"] == "text" and r["id"] in at:
             used[at[r["id"]]] = True
+    from . import chatview as V
     mark = CT._mark_re(owner)
+    void = V.void_ids(lines(root, session))      # the replies the screen hides on purpose: chatview's own rule
     out = []
     for r in lines(root, session):
         role = "user" if r["from"] == "user" else "assistant"
@@ -566,15 +568,15 @@ def compare(root: Path, session: str, *, sess, projects_dir: Path, owner: str, h
         else:      # the owner's words as the screen draws them: without Claude Code's pasted_content wrapper and any system-reminder block
             text = TR.PASTED_RE.sub("", TR.REMINDER_RE.sub("", text)).strip()
         hit = at.get(r["id"]) if r["kind"] == "text" else None
-        if hit is None and r["kind"] == "text" and r["status"] == "ok" and r["from"] != "other" and r["to"] != "sessions":      # a line the screen leaves out never takes a message
+        if hit is None and r["kind"] == "text" and r["status"] == "ok" and r["from"] != "other" and r["to"] != "sessions" and r["id"] not in void:      # a line the screen leaves out never takes a message
             hit = next((i for i, (ro, tx) in enumerate(screen) if not used[i] and ro == role and _same(tx, text)), None)
             if hit is not None:
                 used[hit] = True
             elif role == "user" and r["status"] == "ok":      # the same input stored twice (the typed words, then the hook's line with its chip): the screen draws it once
-                from . import chatview as V
                 hit = next((i for i, (ro, tx) in enumerate(screen) if ro == "user" and abs(V._stamp_ms(msgs[i]) - r["ts"]) <= V.DUP_MS and _same(tx, text)), None)
-        should = r["status"] == "ok" and r["kind"] == "text" and r["from"] != "other" and r["to"] != "sessions" and bool(_norm(text))      # a message of files only has no words to find
+        should = r["status"] == "ok" and r["kind"] == "text" and r["from"] != "other" and r["to"] != "sessions" and r["id"] not in void and bool(_norm(text))      # a message of files only has no words to find
         why = "drawn" if hit is not None else "refused: never drawn" if r["status"] != "ok" else "delivered message: not drawn by design" if r["from"] == "other" \
+            else "void reply of a delivered message's turn: not drawn by design" if r["id"] in void \
             else "sessions only" if r["to"] == "sessions" else "not drawn by the screen path"
         out.append({"id": r["id"], "from": r["from"], "to": r["to"], "status": r["status"], "label": r.get("label"), "drawn": hit is not None,
                     "flag": should and hit is None, "why": why})

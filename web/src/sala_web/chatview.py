@@ -227,20 +227,32 @@ class _Line:
         self.seq, self.ts = int(r.get("seq") or 0), int(r.get("ts") or 0)
 
 
-def _lines(rows: list[dict], mark) -> list[_Line]:
-    out = []
+def void_ids(rows: list[dict]) -> set[str]:
+    """The ids of the store lines the screen hides as a void reply: a reply with nothing to read (the stub, an empty body) of a turn the owner did not start. Kept in
+    the store, never drawn (as the transcript path draws none). The one place that decides it; chatstore.compare asks this too."""
+    out: set[str] = set()
     by = "human"        # who started the turn the next reply answers: the last input line before it (a delivered message is another's; none yet: the owner's)
     for r in rows:
         if r.get("kind") != "text" or not isinstance(r.get("id"), str):
             continue
         if r["from"] == "other":
             by = "other"
+        elif r["from"] == "user":
+            by = "human"
+        elif r["status"] == "ok" and r["to"] == "user" and by != "human" and isinstance(r["body"], str) and CK.is_void(r["body"], by):
+            out.add(r["id"])
+    return out
+
+
+def _lines(rows: list[dict], mark) -> list[_Line]:
+    out = []
+    hidden = void_ids(rows)
+    for r in rows:
+        if r.get("kind") != "text" or not isinstance(r.get("id"), str) or r["from"] == "other":
             continue
         ln = _Line(r, mark)
-        if ln.role == "user":
-            by = "human"
-        elif ln.shown and by != "human" and isinstance(r["body"], str) and CK.is_void(r["body"], by):
-            ln.shown = False        # a reply with nothing to read (the stub, an empty body) of a turn the owner did not start: kept in the store, never drawn (as the transcript path draws none)
+        if r["id"] in hidden:
+            ln.shown = False
         out.append(ln)
     return out
 
