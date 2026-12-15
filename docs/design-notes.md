@@ -128,3 +128,10 @@ The failure modes that shaped sala, and what each design choice answers.
 - **Least-recently-active first.** `revive` orders panes by transcript mtime so the session you are most likely
   to return to is disturbed last. A recycle checks and closes panes in parallel but types the resumes in that order, a fixed gap apart: claude.ai sorts
   sessions by last event and a resume is one, so the list comes back stacked as it was.
+- **The terminal view should never be a person's task.** A permission dialog is a yes or no about one command, and the owner should be able to
+  answer it where the rest of the owner's work already is, the board, not by finding the pane and typing a digit. With `SALA_CHOICE_BOARD` on, a
+  permission dialog on a pane nobody is at becomes a board item with Allow once and Deny, the command and the file it touches in its text and
+  its secrets masked. The standing grant ("don't ask again") is never a button: it changes what a session may do from now on, which a tap on a
+  phone should not decide. A dialog that touches a protected place (the surfaces the permission hook never approves: hooks, key and env files)
+  takes a second, deliberate tap, because the item is read quickly and a slip there is the costly one. Off by default, so nothing changes
+  until it is switched on (docs/stuck-question-recovery.md, *A permission dialog answered from the board*).

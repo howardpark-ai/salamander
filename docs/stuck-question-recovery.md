@@ -199,6 +199,43 @@ picked label on stdout, nothing for "not yet"), `SALA_CHOICE_CLOSE_CMD` (`SALA_C
 Also `SALA_CHOICE_SENDER` (`sala-choice`), `SALA_CHOICE_TRIES` (3 raise attempts per window), `SALA_CHOICE_TIMEOUT`, `SALA_QUESTION_PROJECT` as for the
 parked question. Test: `tests/boardchoice.sh`.
 
+## A permission dialog answered from the board
+
+Part of the board-decision path above, and under the same switch: with `SALA_CHOICE_BOARD` on (off by default) a pane that nobody is at and that
+shows a permission dialog ("Do you want to proceed?", "Do you want to make this edit to …?") gets ONE board item, as a choice window does,
+but with two buttons only: **Allow once** (the dialog's "Yes" row) and **Deny** (its "No" row, the recommended button). The dialog's
+"Yes, and don't ask again" row is never a button and is never typed: a standing grant is not decided from a tap.
+The item's text carries the full command (or the request) as the dialog shows it, one line, and the files it touches (the path of an
+Edit, Write or Read, else the path-like words of a command), with every secret masked: sala's usual scrub, the values after `c=`, `s=`,
+`code=` and `state=`, and any key-shaped string. This holds for a value the pane wraps across a line break too: the lines are masked
+joined (each run of consecutive lines glued with nothing, the rest with a space, and all glued and all spaced), and every character any
+joined form masked is gone from the line it came from, so the command, the file, the summary, the card's subject and its ask never carry a
+piece of a secret cut in two. (The instant alert's own scrub, a different path, is as before.) The Slack post and the "Your move" row are the stuck watch's own and read as before.
+
+A tap is typed into the pane (the digit of the Yes or No row as the screen draws it now, never a stored number) only if ALL hold:
+
+- the screen's hash is the one the item was raised for (otherwise nothing is typed, the item is closed as moot and a new one is raised: the
+  board's version of the web card's refused stale answer);
+- nobody is at the pane (`pane_watched`, the rule the board path and the other dialogs share);
+- the screen is still a permission dialog by the strict tail rule of `sq_heal_tail`, the reader the resume menu and the model picker use: the
+  title, its numbered rows in one run with a cursor on one, the footer ("Esc to cancel", "Enter to select") as the very last line, and here also
+  the title right above the first row, a row that is exactly "Yes" and a row that is "No". So the same words quoted above another dialog, a
+  dialog drawn without its footer, or a reworded one are no card. A footerless permission dialog that offers a standing grant gets no item
+  at all (logged once), so the standing-grant row is never offered by the ordinary choice item either.
+
+**A protected place needs a second tap.** When the command or file matches a rule of `lib/permissions.py` (the table in
+docs/permission-hook.md: the hooks folder, settings and instruction files, key files, env files, credential stores; the same `decide` the hook runs, so one
+table), or the text above the dialog cannot be read, the first tap on Allow once only arms it: nothing is typed, the item is closed
+(`armed: …`) and a second item is raised with the command and the file shown again and the buttons **Confirm allow** and **Deny**. Confirm
+allow types the Yes row if the arming is at most `SALA_PERM_ARM` seconds old (300). A second tap after that arms again with a new item and types
+nothing. Deny is always one tap. The time is when the watch tick reads the answer, not when the button was pressed.
+
+One log line per answer (`choice: permission dialog of <session>: <item> answered from the board: allow|deny (typed row N)`), one at an
+arming, and one at the raise (`choice: raised <item> for <session> (a permission dialog)`); no screen text in any of them. The board's click is the only identity. Test: `tests/boardchoice.sh`.
+
+**What the tests do not prove.** They run a fake board client and a pane that draws dialogs from files. The footers and rows of a real CLI
+dialog (a version that draws no footer is skipped, not answered), and a real board's button taps, are not exercised.
+
 ## Dialogs sala answers itself
 
 An ordinary user never solves a stuck prompt in the terminal. Two dialogs of the CLI have a mechanical answer, so the stuck watch
@@ -221,7 +258,7 @@ line to the watch log naming the dialog and the pane (no screen text); nothing i
 
 Not answered on purpose: the folder-trust dialog ("Do you trust the files in this folder?"). sala never makes the folder a pane starts in
 (`spawn --cwd` is the caller's folder, the default is `$HOME`; nothing in `lib/spawn.sh` creates or registers it), and trusting a folder lets
-its files run commands, which is the owner's call, so that dialog is posted like any other question. Test: `tests/stuckheal.sh`.
+its files run commands, which is the owner's call, so that dialog is posted like any other question. Tests: `tests/exitdialog.sh` (the startup dialogs and the folder-trust dialog, answered or left) and `tests/stuckpost.sh` (the posting).
 
 ## Settings entries needed
 

@@ -293,6 +293,170 @@ unset FAKE_CLIENT_FAIL
 [ -z "$(sk f bitem)" ] && [ -z "$(keys f)" ] && ok "a refused raise: no item, no key" || bad "refused: bitem '$(sk f bitem)' keys '$(keys f)'"
 [ "$(grep -c "raising for f failed" "$WLOG")" = 3 ] && ok "tried 3 times (SALA_CHOICE_TRIES) and then left alone" || bad "raise attempts logged: $(grep -c "raising for f failed" "$WLOG")"
 
+echo "== a permission dialog: the card (command, file, masked secrets, two buttons)"
+pdlg() {  # <file> <header> <line above the title>… → a permission dialog with its standing-grant row, as the CLI draws it
+    local f=$1 h=$2 l; shift 2
+    { echo "● Working on it."; echo; echo "$RULE"; echo " $h"; echo; for l in "$@"; do echo "   $l"; done; echo; echo " Do you want to proceed?"; echo " ❯ 1. Yes"
+      echo "   2. Yes, and don't ask again for similar commands in /work/alpha"; echo "   3. No"; echo; echo " Esc to cancel · Tab to amend"; } > "$f"
+}
+lq() { [ "$(lastq "$1")" = True ]; }   # a python expression over the last `post question` call that must be true
+KEYSECRET="sk-testkey1234567890ABCDEFGH"
+pdlg "$S/pm" "Bash command" "curl -s \"https://api.example.test/v1/items?c=abc123xyz&s=sekrit99&state=st4te&code=cd77&k=$KEYSECRET\" -o /work/alpha/out.json" "Fetch the items"
+pdlg "$S/pm2" "Bash command" "ls /work/beta" "List the beta folder"
+mkwin pm "$S/pm" "$S/pm2"; q0=$(qn); inst pm; PMI=$(sk pm bitem)
+[ "$(qn)" = $((q0 + 1)) ] && [ -n "$PMI" ] && ok "a permission dialog raised one item" || bad "permission: items $(( $(qn) - q0 )), bitem '$PMI'; log: $(tail -2 "$WLOG")"
+[ "$(lastq 'options')" = "[\"Allow once=Types the Yes row into the pane.\", \"Deny=Types the No row into the pane.\"]" ] || [ "$(lastq 'options')" = "['Allow once=Types the Yes row into the pane.', 'Deny=Types the No row into the pane.']" ] && ok "two buttons: Allow once and Deny, and no standing-grant row" || bad "permission options: $(lastq 'options')"
+lq '"ask again" not in " ".join(options).lower()' && ok "no \"don't ask again\" button on the item" || bad "a standing grant was offered: $(lastq 'options')"
+lq '"Command: curl -s" in text and "/work/alpha/out.json" in text.split("File:")[1] and "permission dialog" in text' && ok "the item text carries the full command and the file it touches" || bad "text: $(lastq 'text')"
+lq 'not any(x in text + o["subject"] + o["ask"] for x in ("abc123xyz", "sekrit99", "st4te", "cd77", "testkey1234567890"))' && ok "the c=, s=, state=, code= values and the key-shaped string are masked everywhere on the item" || bad "unmasked: $(lastq 'text')"
+[ "$(lastq 'o["recommended"]')" = Deny ] && ok "Deny is the item's recommended button" || bad "recommended: $(lastq 'o["recommended"]')"
+[ -z "$(keys pm)" ] && ok "nothing typed yet" || bad "keys: $(keys pm)"
+
+echo "== a permission dialog: a stale card, a watched pane, then the Yes row"
+answer_file "$PMI" 'decision\tAllow once\t\t2026-11-30T10:00:00\n'
+sendkey pm c; wtick pm
+[ "$(keys pm)" = "c," ] && ok "the screen changed after the card was made: the tap is refused, nothing typed (the item is closed as moot and raised again)" || bad "stale: keys '$(keys pm)'"
+PMI2=$(sk pm bitem); [ -n "$PMI2" ] && [ "$PMI2" != "$PMI" ] && ok "a new item for the new screen" || bad "stale: item '$PMI2' (was $PMI)"
+answer_file "$PMI2" 'decision\tAllow once\t\t2026-11-30T10:01:00\n'
+export FAKE_CLIENT_SESS=pm FAKE_CLIENT_ACT; FAKE_CLIENT_ACT=$(date +%s); wtick pm; inst pm
+[ "$(keys pm)" = "c," ] && [ "$(sk pm bitem)" = "$PMI2" ] && ok "somebody is attached: held, nothing typed, the item kept" || bad "watched: keys '$(keys pm)'"
+FAKE_CLIENT_ACT=$(( $(date +%s) - 400 )); c0=$(cn); wtick pm
+[ "$(keys pm)" = "c,1," ] && ok "nobody there, same screen: Allow once types the Yes row (1)" || bad "allow: keys '$(keys pm)'"
+[ "$(lastclose --reason)" = "pressed: allow" ] && ok "the item closed with the answer as its reason" || bad "close reason: $(lastclose --reason)"
+grep -q "permission dialog of pm: .* answered from the board: allow (typed row 1)" "$WLOG" && ! grep "permission dialog of pm" "$WLOG" | grep -q "ls /work/beta" && ok "one log line for the answer, no screen text in it" || bad "log: $(grep 'permission dialog of pm' "$WLOG")"
+wtick pm; wtick pm; [ "$(keys pm)" = "c,1," ] && ok "no second key at later ticks" || bad "repeat: keys '$(keys pm)'"
+unset FAKE_CLIENT_ACT
+
+echo "== a permission dialog: Deny is one tap and types the No row where the dialog draws it"
+mkwin pd "$S/pm2"; inst pd; PDI=$(sk pd bitem); answer_file "$PDI" 'decision\tDeny\t\t2026-11-30T10:00:00\n'; wtick pd
+[ "$(keys pd)" = "3," ] && ok "Deny typed 3, the No row of this dialog" || bad "deny: keys '$(keys pd)'"
+{ echo "● Working on it."; echo; echo "$RULE"; echo " Bash command"; echo; echo "   ls /work/gamma"; echo; echo " Do you want to proceed?"; echo " ❯ 1. Yes"; echo "   2. No, and tell Claude what to do differently (esc)"; echo; echo " Enter to select · Esc to cancel"; } > "$S/pm3"
+mkwin p3 "$S/pm3"; inst p3; P3I=$(sk p3 bitem); answer_file "$P3I" 'decision\tDeny\t\t2026-11-30T10:00:00\n'; wtick p3
+[ "$(keys p3)" = "2," ] && ok "a dialog without the standing-grant row: Deny is its row 2" || bad "deny 2 rows: keys '$(keys p3)'"
+mkwin p4 "$S/pm3"; inst p4; P4I=$(sk p4 bitem); answer_file "$P4I" 'decision\tYes, and don'"'"'t ask again\t\t2026-11-30T10:00:00\n'; wtick p4
+[ -z "$(keys p4)" ] && ok "a label the card does not have (the standing grant) types nothing" || bad "grant label: keys '$(keys p4)'"
+
+echo "== a permission dialog on a protected place needs a second tap"
+pdlg "$S/pe" "Bash command" "cat /work/alpha/.env.local" "Show the env file"
+mkwin pe "$S/pe"; inst pe; PEI=$(sk pe bitem); q0=$(qn)
+lq '"Protected place" in text and "/work/alpha/.env.local" in text.split("File:")[1] and "arms it" in options[0]' && ok "the first card shows the command, the file and why it is protected" || bad "protected card: $(lastq 'text') / $(lastq 'options')"
+answer_file "$PEI" 'decision\tAllow once\t\t2026-11-30T10:00:00\n'; wtick pe
+[ -z "$(keys pe)" ] && ok "the first tap on Allow once types nothing" || bad "first tap: keys '$(keys pe)'"
+PEI2=$(sk pe bitem); [ "$(qn)" = $((q0 + 1)) ] && [ -n "$PEI2" ] && [ "$PEI2" != "$PEI" ] && [ -n "$(sk pe barm)" ] && ok "it armed the dialog and raised the second item" || bad "arm: items $(( $(qn) - q0 )), item '$PEI2', barm '$(sk pe barm)'"
+lq 'options[0].startswith("Confirm allow=") and options[1].startswith("Deny=") and "Command: cat /work/alpha/.env.local" in text and "/work/alpha/.env.local" in text.split("File:")[1] and o["subject"].count("Second tap") == 1' && ok "the second card asks for the confirming tap with the command and the file shown again" || bad "second card: $(lastq 'options') $(lastq 'text')"
+grep -q "pe touches a protected place\|dialog of pe touches a protected place" "$WLOG" && ok "the arming is logged" || bad "no arm line"
+answer_file "$PEI2" 'decision\tConfirm allow\t\t2026-11-30T10:02:00\n'; wtick pe
+[ "$(keys pe)" = "1," ] && ok "the second tap within 5 minutes types the Yes row" || bad "second tap: keys '$(keys pe)'"
+
+echo "== a second tap after 5 minutes arms again instead of sending"
+mkwin pl "$S/pe"; inst pl; PLI=$(sk pl bitem); answer_file "$PLI" 'decision\tAllow once\t\t2026-11-30T10:00:00\n'; wtick pl
+PLI2=$(sk pl bitem); use pl; sq_set "$(sq_key pl).barm" $(( $(date +%s) - 400 )); q0=$(qn)
+answer_file "$PLI2" 'decision\tConfirm allow\t\t2026-11-30T10:09:00\n'; wtick pl
+PLI3=$(sk pl bitem)
+[ -z "$(keys pl)" ] && [ "$(qn)" = $((q0 + 1)) ] && [ -n "$PLI3" ] && [ "$PLI3" != "$PLI2" ] && ok "the late second tap typed nothing and asked again on a new item" || bad "late: keys '$(keys pl)', items $(( $(qn) - q0 )), item '$PLI3'"
+answer_file "$PLI3" 'decision\tConfirm allow\t\t2026-11-30T10:10:00\n'; wtick pl
+[ "$(keys pl)" = "1," ] && ok "a prompt second tap on the new item types the Yes row" || bad "re-armed second tap: keys '$(keys pl)'"
+mkwin pk "$S/pe"; inst pk; PKI=$(sk pk bitem); answer_file "$PKI" 'decision\tDeny\t\t2026-11-30T10:00:00\n'; wtick pk
+[ "$(keys pk)" = "3," ] && ok "Deny on a protected dialog is one tap" || bad "protected deny: keys '$(keys pk)'"
+
+echo "== a path the pane wraps mid-word is read whole: the protected place is still found"
+pdlg "$S/ww1" "Bash command" "cat /srv/u/.claude/ho" "oks/a.sh"
+pdlg "$S/ww2" "Bash command" "cat /work/alpha/.e" "nv.local"
+pdlg "$S/ww3" "Bash command" "cat /work/alpha/notes/rea" "dme.txt"
+mkwin w1 "$S/ww1"; mkwin w2 "$S/ww2"; mkwin w3 "$S/ww3"
+for w in w1 w2 w3; do use $w; sq_perm_load "$(pane $w)"; eval "WP_$w=\$SQ_PERM_PROT"; done
+[ -n "$WP_w1" ] && ok "a hooks-folder path cut mid-word is protected ($WP_w1)" || bad "wrapped hooks path read as not protected"
+[ -n "$WP_w2" ] && ok "a .env path cut mid-word is protected ($WP_w2)" || bad "wrapped .env path read as not protected"
+[ -z "$WP_w3" ] && ok "a plain path cut mid-word is not protected" || bad "plain wrapped path read as protected ($WP_w3)"
+for w in w1 w2; do
+    inst $w; WI1=$(sk $w bitem); answer_file "$WI1" 'decision\tAllow once\t\t2026-11-30T10:00:00\n'; wtick $w
+    [ -z "$(keys $w)" ] && [ -n "$(sk $w barm)" ] && ok "$w: the first tap on the wrapped path types nothing and arms" || bad "$w first tap: keys '$(keys $w)'"
+    WI2=$(sk $w bitem); answer_file "$WI2" 'decision\tConfirm allow\t\t2026-11-30T10:01:00\n'; wtick $w
+    [ "$(keys $w)" = "1," ] && ok "$w: the second tap types the Yes row" || bad "$w second tap: keys '$(keys $w)'"
+done
+inst w3; WI3=$(sk w3 bitem); answer_file "$WI3" 'decision\tAllow once\t\t2026-11-30T10:00:00\n'; wtick w3
+[ "$(keys w3)" = "1," ] && ok "the plain wrapped path: one tap types the Yes row" || bad "plain wrapped: keys '$(keys w3)'"
+
+echo "== an arm belongs to the screen it was made on"
+pdlg "$S/arA" "Bash command" "cat /work/alpha/.env.local" "Show the first env file"
+pdlg "$S/arB" "Bash command" "cat /work/beta/.env.local" "Show the second env file"
+mkwin ac "$S/arA" "$S/arB"; inst ac; ACI=$(sk ac bitem); answer_file "$ACI" 'decision\tAllow once\t\t2026-11-30T10:00:00\n'; wtick ac
+[ -z "$(keys ac)" ] && [ -n "$(sk ac barm)" ] && [ -n "$(sk ac bitem)" ] && ok "dialog A is armed and its confirming item is open" || bad "arm A: keys '$(keys ac)'"
+use ac; ack=$(sq_key ac); sq_set "$ack.bitem" ""; sq_set "$ack.breq" ""; sq_set "$ack.bhash" ""   # the confirming item never got raised
+sendkey ac c; q0=$(qn); wtick ac
+ACB=$(sk ac bitem)
+[ "$(qn)" = $((q0 + 1)) ] && [ -n "$ACB" ] && lq 'options[0].startswith("Allow once=") and "arms it" in options[0] and o["subject"].count("Second tap") == 0' && ok "a different protected dialog gets the first-tap card, not Confirm allow" || bad "carry: items $(( $(qn) - q0 )) $(lastq 'options')"
+answer_file "$ACB" 'decision\tAllow once\t\t2026-11-30T10:02:00\n'; wtick ac
+[ "$(keys ac)" = "c," ] && ok "its first tap types nothing" || bad "carry first tap: keys '$(keys ac)'"
+
+echo "== not a card: a permission dialog quoted above another dialog, one with no footer, the flag off"
+{ echo "● I asked before:"; echo " Do you want to proceed?"; echo "$RULE"; echo " Pick a fruit"; echo " ❯ 1. Yes"; echo "   2. No"; echo; echo " Enter to select · Esc to cancel"; } > "$S/quote"
+mkwin pq "$S/quote"; q0=$(qn); inst pq
+lq '"choice window" in text and "permission dialog" not in text' && ok "the quoted words above another dialog make no permission card (the ordinary choice item, as before)" || bad "quote: items $(( $(qn) - q0 )) $(lastq 'text')"
+sq_perm_load "$(pane pq)" && bad "sq_perm_load read a quote as a dialog" || ok "sq_perm_load refuses it"
+pdlg "$S/nofoot" "Bash command" "ls /work/delta"; sed -i '/Esc to cancel/d' "$S/nofoot"
+mkwin pn "$S/nofoot"; q0=$(qn); inst pn; wtick pn
+[ "$(qn)" = "$q0" ] && [ -z "$(sk pn bitem)" ] && ok "no footer: the strict reader refuses it and no item offers its standing-grant row" || bad "no footer: items $(( $(qn) - q0 ))"
+grep -q "a permission dialog the card reader does not take" "$WLOG" && ok "that is logged once" || bad "no skip line for the footerless dialog"
+export SALA_CHOICE_BOARD=off; mkwin po "$S/pm2"; q0=$(qn); inst po; wtick po
+[ "$(qn)" = "$q0" ] && [ -z "$(sk po bitem)" ] && ok "the flag off: a permission dialog gets no item at all" || bad "off: items $(( $(qn) - q0 ))"
+export SALA_CHOICE_BOARD=on
+
 echo "== no secret in what the board path sent"
-if grep -qE 'sk-ant|hooks\.slack\.com' "$CALLS" 2>/dev/null; then bad "a secret-looking value reached the client"; else ok "no key or webhook in any call"; fi
+if grep -qE 'sk-ant|hooks\.slack\.com' "$CALLS" 2>/dev/null; then bad "a secret-looking value reached the client: $(grep -oE '.{60}(sk-ant|hooks\.slack\.com).{30}' "$CALLS" | head -3)"; else ok "no key or webhook in any call"; fi
+# (the stuck watch's own "Your move" row and instant alert take the dialog's text through scrub_text, as before; they come after the check above, so the wrapped fixtures below do not trip it)
+echo "== a secret the pane wraps across a line break is masked whole (the reader's output, then the item, its subject, ask, options and the log)"
+WD="$HOME/wrapdlg"; mkdir -p "$WD"
+# invented values, built here: none of them is a real credential
+WV_C="q7Zk2mXp9Lr4"; WV_S="w8Nb3vTc5Yh1"; WV_CODE="d4Fg6hJk8Qa2"; WV_STATE="e9Rt1uIo3Pz7"
+WV_TOK="Ab3dE6gH9jK2mN5pQ8sT1vX4zC7fI0lO3rU6wY9aBd"; WV_KEY="sk-ant-api03-Zq8Wx3Lm7Vb2Nc5Hd9Tf1Rg4Ky6Jp0Sa"
+export WV_C WV_S WV_CODE WV_STATE WV_TOK WV_KEY RULE WD
+python3 - <<'PY'
+import os
+E = os.environ
+vals = {"c": E["WV_C"], "s": E["WV_S"], "code": E["WV_CODE"], "state": E["WV_STATE"], "tok": E["WV_TOK"], "key": E["WV_KEY"]}
+def cmd(kind, v):
+    if kind in ("c", "s", "code", "state"): return "curl -s https://api.example.test/v1/run?x=1&%s=%s&y=2 -o /work/alpha/out.json" % (kind, v)
+    if kind == "tok": return 'curl -s -H "X-Id: %s" https://api.example.test/v1/run -o /work/alpha/out.json' % v
+    return "run-job --label nightly --key %s --out /work/alpha/out.json" % v
+for kind, v in vals.items():
+    for w in range(14, 81):
+        c = cmd(kind, v)   # the pane cuts the line at the width, mid-word
+        with open("%s/%s.%d" % (E["WD"], kind, w), "w") as f:
+            f.write("● Working on it.\n\n%s\n Bash command\n\n" % E["RULE"])
+            for i in range(0, len(c), w): f.write("   %s\n" % c[i:i + w])
+            f.write("\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again for similar commands in /work/alpha\n   3. No\n\n Esc to cancel · Tab to amend\n")
+PY
+WRAPFILE=""
+wrap_read() { ( tmux() { if [ "$1" = capture-pane ]; then cat "$WRAPFILE"; fi; }; sq_perm_read x ); }   # the reader on a screen read from a file
+for k in c s code state tok key; do for w in $(seq 14 80); do WRAPFILE="$WD/$k.$w"; wrap_read > "$WD/out.$k.$w" 2>/dev/null; done; done
+WRES=$(python3 - "$WD" <<'PY'
+import os, sys
+E = os.environ; d = sys.argv[1]
+vals = {"c": E["WV_C"], "s": E["WV_S"], "code": E["WV_CODE"], "state": E["WV_STATE"], "tok": E["WV_TOK"], "key": E["WV_KEY"]}
+n = unread = 0; bad = []
+for k, v in vals.items():
+    for w in range(14, 81):
+        n += 1; t = open("%s/out.%s.%d" % (d, k, w)).read()
+        if "\ncmd\t" not in "\n" + t: unread += 1; continue
+        if any(v[i:i + 5] in t for i in range(len(v) - 4)): bad.append("%s@%d" % (k, w))
+print("%d %d %d %s" % (n, unread, len(bad), " ".join(bad[:10])))
+PY
+)
+[ "${WRES%% *}" = 402 ] && [ "$(echo "$WRES" | cut -d' ' -f2)" = 0 ] && ok "402 wrapped dialogs (6 kinds, widths 14 to 80) were all read as permission dialogs" || bad "wrapped fixtures: $WRES"
+[ "$(echo "$WRES" | cut -d' ' -f3)" = 0 ] && ok "no 5-character piece of a wrapped c=, s=, code=, state= value, 42-character token or sk-ant- key is in the reader's command, file or summary" || bad "wrapped secrets leaked: $WRES"
+wrap_read_cmd() { WRAPFILE="$WD/$1.$2"; wrap_read | sed -n 's/^cmd\t//p'; }
+WRC=$(wrap_read_cmd c 17); case $WRC in *"c=…"*) ok "the wrapped value reads as c=… in the command" ;; *) bad "wrapped c= command: $WRC" ;; esac
+WRP=$(wrap_read_cmd tok 80); case $WRP in *"X-Id: …"*"/work/alpha/out.json"*) ok "the words around a masked wrapped value stay readable" ;; *) bad "wrapped token command: $WRP" ;; esac
+for kw in c:14 s:31 code:60 state:23 tok:14 tok:37 key:14 key:45; do
+    k=${kw%%:*}; w=${kw##*:}; n="e$k$w"
+    mkwin "$n" "$WD/$k.$w"; q0=$(qn); inst "$n"; WI=$(sk "$n" bitem)
+    [ "$(qn)" = $((q0 + 1)) ] && [ -n "$WI" ] || { bad "wrapped $k at $w: no item raised"; continue; }
+    V=$(eval "echo \$WV_$(echo "$k" | tr a-z A-Z)"); [ "$k" = tok ] && V=$WV_TOK; [ "$k" = key ] && V=$WV_KEY; export V
+    lq 'not any(__import__("os").environ["V"][i:i + 5] in " ".join([text, o["subject"], o["ask"]] + options) for i in range(len(__import__("os").environ["V"]) - 4))' && ok "wrapped $k at width $w: nothing of the value on the item (text, subject, ask, options)" || bad "wrapped $k at $w leaked: $(lastq 'o["subject"]') / $(lastq 'text')"
+    grep "raised $WI for $n" "$WLOG" | python3 -c 'import os, sys
+v = os.environ["V"]; t = sys.stdin.read(); sys.exit(0 if t and not any(v[i:i + 5] in t for i in range(len(v) - 4)) else 1)' && ok "wrapped $k at width $w: nothing of the value in the log line" || bad "wrapped $k at $w: log $(grep "raised $WI for $n" "$WLOG")"
+done
+[ "$(grep -c "raised .* for e.*: " "$WLOG")" = 0 ] && grep "raised .* for ec14" "$WLOG" | grep -q "(a permission dialog)$" && ok "the raise log line of a permission card carries the item and the session only, no screen text" || bad "raise log lines: $(grep 'raised .* for e' "$WLOG" | head -2)"
+
 exit "$fail"

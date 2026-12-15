@@ -443,6 +443,157 @@ sq_opts_load() {  # <pane> → SQ_OPT_STATUS (ok|skip), SQ_OPT_WHY, SQ_OPT_KIND,
     done <<< "$out"
     [ -n "$SQ_OPT_STATUS" ]
 }
+# THE PERMISSION CARD (docs/stuck-question-recovery.md, *A permission dialog answered from the board*). With the board path on, a pane that shows
+# a permission dialog gets the same kind of item, with two buttons and no others: Allow once (the dialog's "Yes" row) and Deny (its "No" row);
+# the "don't ask again" row is never offered. The item's text carries the command and the file it touches, secrets masked. A dialog that
+# touches a protected place (the surfaces lib/permissions.py never auto-approves) needs a second tap: the first one only arms it (barm, the
+# time, with the screen's hash in barmh: an arm counts only for that screen) and raises a second item, "Confirm allow", good for SALA_PERM_ARM seconds (300); a second tap later than that arms again.
+: "${SALA_PERM_ARM:=300}"
+# sq_perm_read <pane> → rows for sq_perm_load, or exit 1 when the screen is no permission dialog this reader takes (the title "Do you want to…"
+# right above numbered rows, one of them exactly "Yes" and one "No"); prints yes/no (the row numbers), tool, cmd (the dialog's text above its
+# title, masked, one line), file (the paths in it, masked), prot (why it is protected, empty when it is not; lib/permissions.py's own rules)
+# and summary (masked). Whether the dialog fills the screen's tail is sq_heal_tail's call, made first by sq_perm_load.
+sq_perm_read() {
+    tmux capture-pane -p -t "$1" 2>/dev/null | SALA_ROOT="$SALA_ROOT" python3 -c "$SALA_SCRUB_PY"'
+import importlib.util, os, re, sys
+_scrub = scrub
+def mask(s):
+    s = _scrub(s)
+    s = re.sub(r"(?i)(?<![A-Za-z0-9_])(c|s|code|state)=[^\s&\"]*", lambda m: m.group(1) + "=…", s)
+    return re.sub(r"(?<![A-Za-z0-9+=_/.-])(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{24,}(?![A-Za-z0-9+=_/.-])", "…", s)
+# The pane wraps a long line mid-word, so a secret can be cut in two by a line break and never be whole on either line. The masking therefore reads
+# the lines JOINED, every way a wrap can have cut them: each run of consecutive lines glued with nothing (the wrap cut a word) and the rest joined with
+# a space, plus all glued and all spaced. _Tr stands in for re while mask runs and records which source characters (line, column) each substitution
+# replaced; every line is then shown with those characters gone ("…" for a run), whichever joined form found them.
+_re = re
+class _Tr:
+    def sub(self, pat, repl, text):
+        out, ids, pos = [], [], 0
+        for m in _re.finditer(pat, text):
+            a, b = m.span(); r = repl(m) if callable(repl) else m.expand(repl); mt = m.group(0); k = 0
+            while k < min(len(r), len(mt)) and r[k] == mt[k]: k += 1
+            out += [text[pos:a], r]; ids += self.ids[pos:a] + self.ids[a:a + k] + [None] * (len(r) - k)
+            self.hit.update(x for x in self.ids[a + k:b] if x is not None)
+            pos = b
+        out.append(text[pos:]); ids += self.ids[pos:]; self.ids = ids
+        return "".join(out)
+def _hits(text, ids):
+    global re
+    tr = _Tr(); tr.ids = ids; tr.hit = set(); re = tr
+    try: mask(text)
+    finally: re = _re
+    return tr.hit
+def redact(lines):
+    n = len(lines); hit = set()
+    forms = [(0, -1), (0, n - 1)] + [(i, j) for i in range(n) for j in range(i + 1, n) if sum(map(len, lines[i:j + 1])) <= 400]
+    for i, j in forms:
+        text, ids = "", []
+        for k, l in enumerate(lines):
+            text += l; ids += [(k, c) for c in range(len(l))]
+            if k < n - 1 and not i <= k < j: text += " "; ids.append(None)
+        if mask(text) != text: hit |= _hits(text, ids)
+    out = []
+    for k, l in enumerate(lines):
+        o, prev = "", False
+        for c, ch in enumerate(l):
+            if (k, c) in hit:
+                if not prev: o += "…"
+                prev = True
+            else: o += ch; prev = False
+        out.append(o)
+    return out
+side = lambda l: re.sub(r"\s+", " ", l.replace("\xa0", " ").replace("│", " ").replace("┃", " ")).strip()
+ls = [side(l) for l in sys.stdin.read().split("\n")]
+nb = [i for i, l in enumerate(ls) if l][-30:]
+t = next((i for i in reversed(nb) if ls[i].startswith("Do you want to ")), None)
+if t is None: sys.exit(1)
+rows = []
+for i in nb:
+    if i <= t: continue
+    m = re.match(r"^(?:❯\s*)?([0-9]+)\.\s+(.+)$", ls[i])
+    if not m: break
+    rows.append((m.group(1), m.group(2).strip()))
+yes = [n for n, x in rows if x.lower() == "yes"]
+no = [n for n, x in rows if re.match(r"no(,| \(|$)", x.lower())]
+if len(yes) != 1 or len(no) != 1: sys.exit(1)
+rule = lambda l: re.fullmatch(r"[\s─━═╭╮┌┐╰╯└┘▁█▔-]{3,}", l)
+body = []
+for i in reversed([j for j in nb if j < t]):
+    if rule(ls[i]) or len(body) >= 40: break
+    body.append(ls[i])
+body.reverse()
+hdr = re.compile(r"^(Bash|PowerShell|Edit|Update|Create|Write|Read|Fetch|Notebook|Delete|Search|Tool use)", re.I)
+red = redact(body)   # every line as it may be shown: a secret the pane wrapped is gone whole
+h = min([i for i, l in enumerate(body) if hdr.match(l)], default=None)
+header = body[h] if h is not None else ""
+rheader = red[h] if h is not None else ""
+if h is not None: body = body[h + 1:]; red = red[h + 1:]
+hl = header.lower()
+tool = "Bash" if hl.startswith(("bash", "powershell")) else "Edit" if hl.startswith(("edit", "update")) else "Write" if hl.startswith(("create", "write")) else "Read" if hl.startswith("read") else ""
+pi = next((i for i, l in enumerate(body) if " " not in l and ("/" in l or "." in l)), None)
+path = body[pi] if pi is not None else ""
+prot = "nothing readable above the question" if not body else ""
+try:
+    sp = importlib.util.spec_from_file_location("sala_permissions", os.path.join(os.environ.get("SALA_ROOT", ""), "lib", "permissions.py"))
+    P = importlib.util.module_from_spec(sp); sp.loader.exec_module(P)
+    # the pane wraps a long line mid-word, so a path can be cut by the join: the rules read the lines joined with a space and joined with nothing, and either one protected is protected
+    for raw in (" ".join(body), "".join(body)):
+        if tool == "Bash": d = {"tool_name": "Bash", "tool_input": {"command": raw}}
+        elif tool and path: d = {"tool_name": tool, "tool_input": {"file_path": path}}
+        else: d = {"tool_name": "PermissionDialog", "tool_input": {"text": raw}}
+        ok, why = P.decide(d)
+        if not ok and not prot: prot = why
+        if tool != "Bash" and tool and path:
+            ok, why = P.decide({"tool_name": "PermissionDialog", "tool_input": {"text": raw}})
+            if not ok and not prot: prot = why
+except Exception:
+    prot = prot or "the permission rules could not be read"
+lines = red
+cmd = " ⏎ ".join(lines)
+if len(cmd) > 1400: cmd = cmd[:1399] + "…"
+files = [red[pi]] if tool and path else []
+if not files:
+    for l in lines:
+        for tok in re.split(r"[\s\x27\"`;|&<>(),=]+", l):
+            if tok and not tok.startswith(("-", "http")) and len(tok) < 200 and ("/" in tok or tok.startswith(".") or re.search(r"\.[A-Za-z0-9]{1,6}$", tok)) and tok not in files: files.append(tok)
+summary = (rheader or "Permission") + " · " + (lines[0] if lines else "")
+print("yes\t" + yes[0]); print("no\t" + no[0]); print("tool\t" + rheader); print("cmd\t" + cmd)
+print("file\t" + ", ".join(files[:8])); print("prot\t" + prot); print("summary\t" + summary[:120])
+'
+}
+# sq_perm_load <pane> → 0 and SQ_PERM_YES, SQ_PERM_NO (the rows' numbers as the screen shows them now), SQ_PERM_TOOL, SQ_PERM_CMD, SQ_PERM_FILE,
+# SQ_PERM_PROT and SQ_PERM_SUMMARY when the pane's tail is a permission dialog: sq_heal_tail's strict rule (the title, its numbered rows in one run
+# with a cursor on one, the footer as the very last line), the title being the line right above the rows. Else 1 (a permission dialog quoted
+# above another dialog, one without a footer, any other screen).
+sq_perm_load() {
+    local out t a
+    SQ_PERM_YES=""; SQ_PERM_NO=""; SQ_PERM_TOOL=""; SQ_PERM_CMD=""; SQ_PERM_FILE=""; SQ_PERM_PROT=""; SQ_PERM_SUMMARY=""
+    sq_heal_tail "$1" '^ *Do you want to ' 'Esc to cancel|Enter to select' >/dev/null || return 1
+    out=$(sq_perm_read "$1") && [ -n "$out" ] || return 1
+    while IFS=$'\t' read -r t a; do
+        case $t in yes) SQ_PERM_YES=$a;; no) SQ_PERM_NO=$a;; tool) SQ_PERM_TOOL=$a;; cmd) SQ_PERM_CMD=$a;; file) SQ_PERM_FILE=$a;; prot) SQ_PERM_PROT=$a;; summary) SQ_PERM_SUMMARY=$a;; esac
+    done <<< "$out"
+    [ -n "$SQ_PERM_YES" ] && [ -n "$SQ_PERM_NO" ]
+}
+# sq_perm_lookalike <pane> → 0 when the screen says "Do you want to" and a row (SQ_OPT_L, loaded) offers a standing grant: no item for it
+sq_perm_lookalike() {
+    local l
+    tmux capture-pane -p -t "$1" 2>/dev/null | tail -n 30 | grep -q 'Do you want to ' || return 1
+    for l in "${SQ_OPT_L[@]}"; do case "${l,,}" in "yes, and"*|"yes, during"*|"yes, allow"*|*"ask again"*|*"keep allowing"*) return 0;; esac; done
+    return 1
+}
+sq_perm_rows() {  # <perm|protected|confirm> → the rows the raise seam reads for the card (sq_perm_load has run)
+    local what="Request (${SQ_PERM_TOOL:-unknown})" l1 l2
+    case "$SQ_PERM_TOOL" in [Bb]ash*|[Pp]ower[Ss]hell*) what=Command;; esac
+    printf 'mode\t%s\ndetail\t%s: %s\ndetail\tFile: %s\n' "$1" "$what" "${SQ_PERM_CMD:-none readable}" "${SQ_PERM_FILE:-none seen in the text}"
+    [ -z "$SQ_PERM_PROT" ] || printf 'detail\tProtected place: %s\n' "$SQ_PERM_PROT"
+    case "$1" in
+        confirm) l1="Confirm allow"; l2="Second tap: types the Yes row into the pane now." ;;
+        protected) l1="Allow once"; l2="First tap: arms it; a second item asks for the confirming tap." ;;
+        *) l1="Allow once"; l2="Types the Yes row into the pane." ;;
+    esac
+    printf 'opt\t%s\t%s\t%s\nopt\t%s\tDeny\tTypes the No row into the pane.\n' "$SQ_PERM_YES" "$l1" "$l2" "$SQ_PERM_NO"
+}
 # sq_board_cmd <RAISE|POLL|CLOSE> → the command text of that seam, 1 when there is none. SALA_CHOICE_<verb>_CMD names it (shell text), `off`
 # turns it off; unset or empty: the board script of contrib/question-board.py when the stackshot client exists.
 sq_board_cmd() {
@@ -485,22 +636,33 @@ sq_board_retire() {  # <session> <key prefix> <reason> — the open item is answ
     sq_board_flush "$1" "$k"
 }
 sq_board_raise() {  # <session> <key prefix> <pane> <hash> <summary> — raises the item for the window, once
-    local sess=$1 k=$2 pane=$3 hash=$4 sum=$5 skip t n=0 nonce req out rc item r
+    local sess=$1 k=$2 pane=$3 hash=$4 sum=$5 skip t n=0 nonce req out rc item r rows kind="" mode armed ahash now
     sq_get_r skip "$k.bskip"; [ "$skip" != "$hash" ] || return 0
     pane_watched "$sess" && return 0   # somebody is at the pane: raise nothing, ask again at the next tick
     r=$(sq_read "$pane") && [ "${r%%$'\t'*}" = "$hash" ] || return 0   # the screen moved on since this tick read it
-    sq_opts_load "$pane" || return 0
-    if [ "$SQ_OPT_STATUS" != ok ]; then sq_set "$k.bskip" "$hash"; sq_log "choice: $sess: no board item for this window (${SQ_OPT_WHY:-no options})"; return 0; fi
+    if sq_perm_load "$pane"; then   # a permission dialog: the card with Allow once and Deny only (the second tap of a protected one is asked on its own item)
+        kind=perm; sum=$SQ_PERM_SUMMARY; mode=perm; _now_r now; sq_get_r armed "$k.barm"
+        if [ -n "$SQ_PERM_PROT" ]; then
+            sq_get_r ahash "$k.barmh"   # an arm counts only for the screen it was made on
+            if [[ $armed =~ ^[0-9]+$ ]] && [ "$ahash" = "$hash" ] && [ $(( now - armed )) -le "$SALA_PERM_ARM" ]; then mode=confirm; sum="Second tap: $sum"; else mode=protected; sq_set "$k.barm" ""; sq_set "$k.barmh" ""; fi
+        fi
+        rows=$(sq_perm_rows "$mode")
+    else
+        sq_opts_load "$pane" || return 0
+        if [ "$SQ_OPT_STATUS" != ok ]; then sq_set "$k.bskip" "$hash"; sq_log "choice: $sess: no board item for this window (${SQ_OPT_WHY:-no options})"; return 0; fi
+        if sq_perm_lookalike "$pane"; then sq_set "$k.bskip" "$hash"; sq_log "choice: $sess: no board item for this window (a permission dialog the card reader does not take: no standing grant is offered)"; return 0; fi
+        rows=$SQ_OPT_ROWS
+    fi
     sq_get_r t "$k.btries"; [ "${t%%:*}" != "$hash" ] || n=${t#*:}
     [ "$n" -lt "${SALA_CHOICE_TRIES:-3}" ] || return 0
     sq_get_r nonce "$k.bnonce"; [ -n "$nonce" ] || { _now_r nonce; sq_set "$k.bnonce" "$nonce"; }
     req="sc-$hash-$nonce"
-    out=$({ printf 'session\t%s\nrequest\t%s\nsummary\t%s\n' "$sess" "$req" "$sum"; printf '%s' "$SQ_OPT_ROWS"; } | sq_board_run RAISE); rc=$?
+    out=$({ printf 'session\t%s\nrequest\t%s\nsummary\t%s\n' "$sess" "$req" "$sum"; printf '%s' "$rows"; } | sq_board_run RAISE); rc=$?
     item=${out%%$'\n'*}; item=${item%% *}
     if [ "$rc" = 0 ] && [[ $item =~ ^[A-Za-z0-9#_.:-]+$ ]]; then
-        sq_set "$k.bitem" "$item"; sq_set "$k.breq" "$req"; sq_set "$k.bhash" "$hash"; sq_set "$k.btries" ""
+        sq_set "$k.bitem" "$item"; sq_set "$k.breq" "$req"; sq_set "$k.bhash" "$hash"; sq_set "$k.btries" ""; sq_set "$k.bkind" "$kind"
         sq_set "$k.sess" "$sess"; sq_set "$k.pane" "$pane"
-        sq_log "choice: raised $item for $sess: $sum"
+        if [ "$kind" = perm ]; then sq_log "choice: raised $item for $sess (a permission dialog)"; else sq_log "choice: raised $item for $sess: $sum"; fi
     else
         sq_set "$k.btries" "$hash:$(( n + 1 ))"; out=${out//$'\n'/ }
         sq_log "choice: raising for $sess failed (exit $rc), try $(( n + 1 )) of ${SALA_CHOICE_TRIES:-3}${out:+: ${out:0:300}}"
@@ -516,13 +678,16 @@ sq_board_press() {  # <pane> <number> <preview 0|1> <label> → 0 when the key w
     return 0
 }
 sq_board_answer() {  # <session> <key prefix> <pane> <hash> — the item is open for this window: read the pick and press it when it is safe
-    local sess=$1 k=$2 pane=$3 hash=$4 item ans r i n="" lab want pv=0 raised
+    local sess=$1 k=$2 pane=$3 hash=$4 item ans r i n="" lab want pv=0 raised kind
     sq_get_r item "$k.bitem"
     ans=$(sq_board_run POLL SALA_QUESTION_ITEM="$item" </dev/null) || return 0
     ans=${ans%%$'\n'*}; [ -n "$ans" ] || return 0   # not answered yet
     if pane_watched "$sess"; then sq_board_note "$k" "$sess: $item is answered ($ans), held: somebody is at the pane"; return 0; fi
     sq_get_r raised "$k.bhash"   # the window the item was raised for, as the state recorded it: the screen is read again right before the key
     r=$(sq_read "$pane") && [ -n "$raised" ] && [ "${r%%$'\t'*}" = "$raised" ] || { sq_board_note "$k" "$sess: $item is answered, held: the window is not the one it was raised for"; return 0; }
+    sq_get_r kind "$k.bkind"
+    if [ "$kind" = perm ]; then sq_perm_answer "$sess" "$k" "$pane" "$item" "$ans"; return 0; fi
+    if sq_perm_load "$pane"; then sq_board_note "$k" "$sess: $item is answered, held: it was raised before permission dialogs got their own card"; return 0; fi
     sq_opts_load "$pane" && [ "$SQ_OPT_STATUS" = ok ] || { sq_board_note "$k" "$sess: $item is answered, held: the window is not one the board path answers"; return 0; }
     want=${ans,,}; want=${want//[[:space:]]/ }
     for i in "${!SQ_OPT_L[@]}"; do lab=${SQ_OPT_L[i]}; [ "$lab" = "$ans" ] && { n=${SQ_OPT_N[i]}; break; }; done
@@ -534,6 +699,31 @@ sq_board_answer() {  # <session> <key prefix> <pane> <hash> — the item is open
         sq_board_retire "$sess" "$k" "pressed: $ans"
     else sq_board_note "$k" "$sess: $item is answered, but the key could not be sent"; fi
 }
+sq_perm_arm() {  # <session> <key prefix> <pane> <item> — the first tap on a protected dialog (or a second one that came too late): nothing is typed; the item is retired and the confirming one raised
+    local sess=$1 k=$2 pane=$3 item=$4 now hash
+    _now_r now; sq_get_r hash "$k.bhash"
+    sq_log "choice: permission dialog of $sess touches a protected place ($SQ_PERM_PROT): $item arms it, nothing typed; a second tap within $SALA_PERM_ARM s sends it"
+    sq_board_retire "$sess" "$k" "armed: the second tap is asked on a new item"
+    sq_set "$k.barm" "$now"; sq_set "$k.barmh" "$hash"; sq_set "$k.bnonce" "$now$(( RANDOM % 90 + 10 ))"; sq_set "$k.bhash" ""; sq_set "$k.btries" ""
+    sq_board_raise "$sess" "$k" "$pane" "$hash" ""
+}
+sq_perm_answer() {  # <session> <key prefix> <pane> <item> <label> — the card was answered; the watched check and the window's hash are done. Types the Yes or No row only on the strict permission reading of the screen right now
+    local sess=$1 k=$2 pane=$3 item=$4 ans=$5 act armed ahash bh now key what
+    sq_perm_load "$pane" || { sq_board_note "$k" "$sess: $item is answered, held: the screen is no longer a permission dialog"; return 0; }
+    case "${ans,,}" in deny) act=deny;; "allow once") act=first;; "confirm allow") act=second;; *) sq_board_note "$k" "$sess: $item is answered ($ans), held: not one of the card's buttons"; return 0;; esac
+    _now_r now; sq_get_r armed "$k.barm"; [[ $armed =~ ^[0-9]+$ ]] || armed=""
+    sq_get_r ahash "$k.barmh"; sq_get_r bh "$k.bhash"; [ "$ahash" = "$bh" ] || armed=""   # the arm belongs to the screen the item was raised for
+    case $act in
+        deny) key=$SQ_PERM_NO; what=deny ;;
+        first) [ -z "$SQ_PERM_PROT" ] || { sq_perm_arm "$sess" "$k" "$pane" "$item"; return 0; }; key=$SQ_PERM_YES; what=allow ;;
+        second) if [ -n "$SQ_PERM_PROT" ] && { [ -z "$armed" ] || [ $(( now - armed )) -gt "$SALA_PERM_ARM" ]; }; then sq_perm_arm "$sess" "$k" "$pane" "$item"; return 0; fi
+                key=$SQ_PERM_YES; what=allow ;;
+    esac
+    if sq_board_press "$pane" "$key" 0 "$ans"; then
+        sq_log "choice: permission dialog of $sess: $item answered from the board: $what (typed row $key)"
+        sq_set "$k.barm" ""; sq_set "$k.barmh" ""; sq_board_retire "$sess" "$k" "pressed: $what"
+    else sq_board_note "$k" "$sess: $item is answered, but the key could not be sent"; fi
+}
 sq_board_step() {  # <session> <key prefix> <pane> <hash> [summary] — the one board step, under the stuck lock, for a pane whose question is posted
     sq_board_on || return 0
     on_fleet_server || return 0   # no board item for a pane on another tmux server
@@ -543,7 +733,7 @@ sq_board_step() {  # <session> <key prefix> <pane> <hash> [summary] — the one 
     sq_get_r item "$k.bitem"; sq_get_r bhash "$k.bhash"
     if [ -n "$item" ] && [ "$bhash" != "$hash" ]; then
         sq_log "choice: the window of $sess changed; closing $item and raising again"
-        sq_board_retire "$sess" "$k" "moot: the window changed"; item=""; bhash=""; sq_set "$k.bhash" ""; sq_set "$k.bnonce" ""
+        sq_board_retire "$sess" "$k" "moot: the window changed"; item=""; bhash=""; sq_set "$k.bhash" ""; sq_set "$k.bnonce" ""; sq_set "$k.barm" ""; sq_set "$k.barmh" ""
     fi
     if [ -z "$item" ]; then
         [ "$bhash" != "$hash" ] || return 0   # this window was raised once and is answered: never again
