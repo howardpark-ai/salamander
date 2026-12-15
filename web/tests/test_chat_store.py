@@ -10,6 +10,7 @@ the reader's root refusal; the command line. Names and texts are invented; every
 
 from __future__ import annotations
 
+import gzip
 import json
 import multiprocessing
 import os
@@ -35,6 +36,13 @@ CWD = "/w/demo"
 def _rm_tmp(tmp_path):
     yield
     shutil.rmtree(tmp_path, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _no_age_roll(monkeypatch):
+    """The older tests write lines stamped with small invented times; the age limits stay out of them (the limits' own tests set them)."""
+    monkeypatch.setattr(CS, "ROLL_DAYS", 10 ** 6)
+    monkeypatch.setattr(CS, "SIDE_DAYS", 10 ** 6)
 
 
 def state(tmp_path) -> Path:
@@ -158,6 +166,210 @@ def test_a_bad_session_name_writes_nothing(tmp_path):
     with pytest.raises(ValueError):
         CS.append(root, "../x", frm="a", to="user")
     assert not (root / "chat-record").exists()
+
+
+# ── limits and names ─────────────────────────────────────────────────────────────────────────────────────────
+DAY = 86400 * 1000
+
+
+def store(root, name=NAME) -> Path:
+    return root / "chat-record" / "store" / f"{CS._stem(name)}.jsonl"
+
+
+def rolled(root, name=NAME) -> list[Path]:
+    return [p for _, _, p in CS._archives(CS._dir(root), CS._stem(name))]
+
+
+def fill(root, n, name=NAME, body="x" * 400, **kw):
+    for i in range(n):
+        CS.append(root, name, frm=name, to="user", body=f"{i} {body}", src="hook-stop", **kw)
+
+
+def test_a_file_past_the_size_rolls_its_old_lines_and_no_line_is_lost_and_the_number_goes_on(tmp_path, monkeypatch):
+    monkeypatch.setattr(CS, "ROLL_BYTES", 20000)
+    monkeypatch.setattr(CS, "KEEP_BYTES", 8000)
+    root = state(tmp_path)
+    fill(root, 120)
+    assert rolled(root), "a roll happened"
+    assert store(root).stat().st_size <= 20000
+    live = CS.read(root, NAME)
+    both = CS.read(root, NAME, archive=True)
+    assert [r["seq"] for r in both] == list(range(1, 121)), "every number once, in order"
+    assert [r["body"][:3].split()[0] for r in both] == [str(i) for i in range(120)]
+    assert live and [r["seq"] for r in live] == [r["seq"] for r in both][-len(live):], "the live window is the end of the whole"
+    assert live[-1]["seq"] == 120 and CS.write_reply(root, NAME, "next") == f"r:{NAME}:121"
+
+
+def test_the_reader_of_the_live_window_does_not_open_the_gz_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(CS, "ROLL_BYTES", 20000)
+    monkeypatch.setattr(CS, "KEEP_BYTES", 8000)
+    root = state(tmp_path)
+    fill(root, 80)
+    for p in rolled(root):
+        p.write_bytes(b"not a gz at all")
+    assert CS.read(root, NAME)[-1]["seq"] == 80      # no failure on the damaged archive
+    assert [r["seq"] for r in CS.read(root, NAME, archive=True)][-1] == 80      # the damaged one is skipped, the live window still comes
+    store(root).with_name("x.jsonl.gz").write_bytes(b"stray")
+    assert CS.write_reply(root, NAME, "after") == f"r:{NAME}:81"
+
+
+def test_a_roll_that_died_between_its_two_steps_leaves_no_doubled_line(tmp_path, monkeypatch):
+    monkeypatch.setattr(CS, "ROLL_BYTES", 20000)
+    monkeypatch.setattr(CS, "KEEP_BYTES", 8000)
+    root = state(tmp_path)
+    fill(root, 60)
+    gz = rolled(root)[0]
+    # the rolled lines are back in the live file, as a roll that stopped after writing the gz and before replacing the live file leaves it
+    store(root).write_bytes(gzip.decompress(gz.read_bytes()) + store(root).read_bytes())
+    seqs = [r["seq"] for r in CS.read(root, NAME, archive=True)]
+    assert seqs == list(range(1, 61))
+
+
+def test_a_roll_by_age_keeps_the_days_inside_the_window(tmp_path, monkeypatch):
+    monkeypatch.setattr(CS, "ROLL_DAYS", 90)
+    monkeypatch.setattr(CS, "SIDE_DAYS", 14)
+    root = state(tmp_path)
+    now = int(CS.time.time() * 1000)
+    for i, age in enumerate((200, 150, 100, 20, 1)):
+        CS.append(root, NAME, frm=NAME, to="user", body=f"b{i}", ts_ms=now - age * DAY)
+    assert [r["body"] for r in CS.read(root, NAME)] == ["b3", "b4"]
+    assert [r["body"] for r in CS.read(root, NAME, archive=True)] == ["b0", "b1", "b2", "b3", "b4"]
+    assert len(rolled(root)) >= 1
+
+
+def test_the_newest_line_is_kept_even_when_it_alone_is_past_the_size(tmp_path, monkeypatch):
+    monkeypatch.setattr(CS, "ROLL_BYTES", 100)
+    monkeypatch.setattr(CS, "KEEP_BYTES", 50)
+    root = state(tmp_path)
+    CS.write_reply(root, NAME, "a" * 300)
+    CS.write_reply(root, NAME, "b" * 300)
+    assert [r["seq"] for r in CS.read(root, NAME)] == [2]
+    assert CS.write_reply(root, NAME, "c") == f"r:{NAME}:3"
+
+
+def test_a_roll_that_fails_is_logged_and_the_new_line_is_written_and_the_roll_is_retried(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(CS, "ROLL_BYTES", 20000)
+    monkeypatch.setattr(CS, "KEEP_BYTES", 8000)
+    root = state(tmp_path)
+    real = CS.os.replace
+    boom = {"on": True}
+
+    def replace(a, b):
+        if boom["on"]:
+            raise OSError("disk says no")
+        return real(a, b)
+
+    monkeypatch.setattr(CS.os, "replace", replace)
+    with caplog.at_level("WARNING", logger="sala.chatstore"):
+        fill(root, 70)
+    assert "roll failed" in caplog.text and not rolled(root)
+    assert [r["seq"] for r in CS.read(root, NAME)] == list(range(1, 71)), "every reply is in the file, none lost, none doubled"
+    assert not list(store(root).parent.glob("*.jsonl.gz")), "no gz left from the failed roll"
+    boom["on"] = False
+    assert CS.write_reply(root, NAME, "after") == f"r:{NAME}:71"
+    assert rolled(root) and [r["seq"] for r in CS.read(root, NAME, archive=True)] == list(range(1, 72))
+
+
+@pytest.mark.parametrize("name", ["a b", "ha llo/..", "with  two  spaces", "tab\x01", "x" * 100, "a.b c", "~tilde", ".dot"])
+def test_a_name_outside_the_name_rule_is_stored_and_read_back(tmp_path, name):
+    root = state(tmp_path)
+    if "/" in name or "\x01" in name or name.startswith("."):
+        with pytest.raises(ValueError):
+            CS.write_reply(root, name, "x")
+        return
+    assert CS.write_reply(root, name, "one") == f"r:{name}:1"
+    assert CS.write_reply(root, name, "two") == f"r:{name}:2"
+    assert [r["body"] for r in CS.read(root, name)] == ["one", "two"]
+    f = store(root, name)
+    assert f.is_file() and f.parent == root / "chat-record" / "store" and f.name == CS._stem(name) + ".jsonl" and f.name == f.name.strip()
+    assert CS._stem(name) == CS._stem(name) and "/" not in f.name
+
+
+def test_two_odd_names_never_share_a_file_and_a_plain_name_keeps_its_own(tmp_path):
+    root = state(tmp_path)
+    assert CS._stem("alpha-1") == "alpha-1"
+    assert CS._stem("a b") != CS._stem("a_b") != CS._stem("a  b") and CS._stem("a b") == CS._stem("a b")
+    CS.write_reply(root, "a b", "spaced")
+    CS.write_reply(root, "a_b", "under")
+    assert [r["body"] for r in CS.read(root, "a b")] == ["spaced"] and [r["body"] for r in CS.read(root, "a_b")] == ["under"]
+
+
+def test_an_odd_names_file_rolls_too_and_a_longer_name_is_not_mixed_in(tmp_path, monkeypatch):
+    monkeypatch.setattr(CS, "ROLL_BYTES", 20000)
+    monkeypatch.setattr(CS, "KEEP_BYTES", 8000)
+    root = state(tmp_path)
+    fill(root, 80, name="odd name")
+    fill(root, 80, name="alpha")
+    fill(root, 80, name="alpha.2026-01-01.5")      # a name that looks like alpha's archive
+    assert [r["seq"] for r in CS.read(root, "odd name", archive=True)] == list(range(1, 81))
+    assert [r["seq"] for r in CS.read(root, "alpha", archive=True)] == list(range(1, 81))
+    assert [r["seq"] for r in CS.read(root, "alpha.2026-01-01.5", archive=True)] == list(range(1, 81))
+
+
+def test_a_session_without_a_chat_screen_keeps_fourteen_days_live_and_the_chat_session_ninety(tmp_path, monkeypatch):
+    monkeypatch.setattr(CS, "ROLL_DAYS", 90)
+    monkeypatch.setattr(CS, "SIDE_DAYS", 14)
+    monkeypatch.setenv("SALA_CHAT_SESSION", "front-chat")
+    root = state(tmp_path)
+    now = int(CS.time.time() * 1000)
+    for name in ("front-chat", "side-one"):
+        for i, age in enumerate((60, 30, 20, 10, 1)):
+            CS.append(root, name, frm=name, to="user", body=f"b{i}", ts_ms=now - age * DAY)
+    assert [r["body"] for r in CS.read(root, "side-one")] == ["b3", "b4"]
+    assert [r["body"] for r in CS.read(root, "side-one", archive=True)] == ["b0", "b1", "b2", "b3", "b4"], "rolled to a gz, never dropped"
+    assert rolled(root, "side-one")
+    assert [r["body"] for r in CS.read(root, "front-chat")] == ["b0", "b1", "b2", "b3", "b4"], "inside 90 days: nothing rolls"
+    assert CS.write_reply(root, "side-one", "next") == "r:side-one:6", "the number goes on"
+
+
+def test_a_side_session_never_loses_an_archive_or_a_line_inside_the_window_to_a_size_roll(tmp_path, monkeypatch):
+    monkeypatch.setattr(CS, "ROLL_DAYS", 90)
+    monkeypatch.setattr(CS, "SIDE_DAYS", 14)
+    monkeypatch.setattr(CS, "ROLL_BYTES", 20000)
+    monkeypatch.setattr(CS, "KEEP_BYTES", 8000)
+    monkeypatch.setenv("SALA_CHAT_SESSION", "front-chat")
+    root = state(tmp_path)
+    now = int(CS.time.time() * 1000)
+    CS.append(root, "side-one", frm="side-one", to="user", body="ancient", ts_ms=now - 400 * DAY)
+    CS.append(root, "side-one", frm="side-one", to="user", body="old", ts_ms=now - 30 * DAY)
+    first = rolled(root, "side-one")
+    assert len(first) == 1
+    for i in range(80):
+        CS.append(root, "side-one", frm="side-one", to="user", body=f"n{i:03d}" + "x" * 400, ts_ms=now - 60000 + i)
+    assert first[0].exists(), "an older archive is never deleted"
+    assert len(rolled(root, "side-one")) > 1, "a side file over the size rolled to a gz"
+    got = [r["body"][:4] for r in CS.read(root, "side-one", archive=True)]
+    assert got == ["anci", "old"] + [f"n{i:03d}" for i in range(80)], "every line is still there"
+
+
+def test_the_archive_read_takes_a_gz_that_a_roll_finished_after_the_listing(tmp_path, monkeypatch):
+    monkeypatch.setattr(CS, "ROLL_BYTES", 20000)
+    monkeypatch.setattr(CS, "KEEP_BYTES", 8000)
+    root = state(tmp_path)
+    fill(root, 60)
+    assert rolled(root), "the writes rolled"
+    real = CS._archives
+    calls = {"n": 0}
+
+    def listing(d, stem):
+        calls["n"] += 1
+        # The first listing runs before the roll finished (no gz yet); the live file is read after it, and the roll's gz is there by the second listing.
+        return [] if calls["n"] == 1 else real(d, stem)
+
+    monkeypatch.setattr(CS, "_archives", listing)
+    assert [r["seq"] for r in CS.read(root, NAME, archive=True)] == list(range(1, 61))
+
+
+def test_with_no_chat_session_configured_every_session_keeps_the_long_window(tmp_path, monkeypatch):
+    monkeypatch.setattr(CS, "ROLL_DAYS", 90)
+    monkeypatch.setattr(CS, "SIDE_DAYS", 14)
+    monkeypatch.delenv("SALA_CHAT_SESSION", raising=False)
+    monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "none"))
+    root = state(tmp_path)
+    now = int(CS.time.time() * 1000)
+    for i, age in enumerate((60, 20, 1)):
+        CS.append(root, "any", frm="any", to="user", body=f"b{i}", ts_ms=now - age * DAY)
+    assert len(CS.read(root, "any")) == 3
 
 
 # ── labels, background count, refused ────────────────────────────────────────────────────────────────────────
