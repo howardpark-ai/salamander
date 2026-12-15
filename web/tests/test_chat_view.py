@@ -122,6 +122,58 @@ def test_a_message_delivered_to_the_session_is_not_drawn(tmp_path):
     assert asked(root, projects) == [("assistant", RELAYED)]
 
 
+# ── the stub: a reply that needs no answer ────────────────────────────────────────────────────────────────
+NO_REPLY = "No response requested."
+
+
+def stub_store(root, delivered: bool, text: str = NO_REPLY):
+    if delivered:
+        CS.write_input(root, NAME, RELAY + "FYI, the slides are drawn.", "hook-prompt", ts_ms=ms(5))
+    else:
+        CS.write_input(root, NAME, "Anything new?", "hook-prompt", ts_ms=ms(5))
+    CS.write_reply(root, NAME, text, ts_ms=ms(6, 3))
+
+
+def stub_lines(delivered: bool, text: str = NO_REPLY):
+    first = peer(RELAY + "FYI, the slides are drawn.", 5) if delivered else human("Anything new?", 5)
+    return [first, assistant(text, 6)]
+
+
+def test_the_stub_reply_of_a_delivered_message_is_not_drawn(tmp_path):
+    root, projects = home(tmp_path, stub_lines(True))
+    stub_store(root, True)
+    assert asked(root, projects) == []
+
+
+def test_the_stub_reply_with_spaces_around_it_is_not_drawn_and_a_later_reply_is(tmp_path):
+    root, projects = home(tmp_path, stub_lines(True, "  " + NO_REPLY + "\n") + [human("Status?", 7), assistant("Drawn.", 8)])
+    stub_store(root, True, "  " + NO_REPLY + "\n")
+    CS.write_input(root, NAME, "Status?", "hook-prompt", ts_ms=ms(7))
+    CS.write_reply(root, NAME, "Drawn.", ts_ms=ms(8, 3))
+    assert asked(root, projects) == [("user", "Status?"), ("assistant", "Drawn.")]
+
+
+def test_the_stub_reply_to_the_owners_own_message_is_drawn(tmp_path):
+    root, projects = home(tmp_path, stub_lines(False))
+    stub_store(root, False)
+    assert asked(root, projects) == [("user", "Anything new?"), ("assistant", NO_REPLY)]
+
+
+@pytest.mark.parametrize("text", [NO_REPLY + " Thanks", "Thanks. " + NO_REPLY, NO_REPLY + "\n\nSee item 7."])
+def test_a_reply_that_only_contains_the_stub_is_drawn(tmp_path, text):
+    root, projects = home(tmp_path, stub_lines(True, text))
+    stub_store(root, True, text)
+    assert asked(root, projects) == [("assistant", text)]
+
+
+def test_a_hidden_stub_stays_in_the_store_and_is_not_a_page_line(tmp_path):
+    root, projects = home(tmp_path, stub_lines(True))
+    stub_store(root, True)
+    assert any(r["body"] == NO_REPLY for r in CS.lines(root, NAME))
+    page = ask(root, projects)
+    assert page["messages"] == [] and page["offset"] == 0
+
+
 # ── a recovered line ───────────────────────────────────────────────────────────────────────────────────────
 def test_a_recovered_line_is_drawn_with_the_mark_when_the_transcript_has_no_copy(tmp_path):
     root, projects = home(tmp_path, [human("go", 1), peer(RELAY + "status?", 5)])

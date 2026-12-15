@@ -6,6 +6,8 @@ THE MESSAGES, in time order.
   1. Every store line that is the owner's input, or a reply to the owner (to "user", status ok), is drawn: a reply to a turn another session started (a relayed
      answer) too, which the transcript path leaves out unless it carries the owner's mark. A line the reconcile job wrote (`recovered`) is drawn with the key
      `recovered: true`, and the page puts a small note on it. A reply to sessions only, a refused line and a delivered message (`from` "other") are not drawn.
+     A reply with nothing to read (the stub `No response requested.`, or only the label and the footer: chatkeep.is_void) to a delivered message is not drawn either
+     (the store keeps the line); one to the owner's own message is.
   2. A store line that the transcript also holds (same words, same role, within MATCH_MS) is drawn as the transcript's message: its uuid, time, cards, images
      and files. An owner's line is compared and drawn without Claude Code's pasted_content wrapper and any system-reminder block (the transcript drops them
      too), so a line with an image chip or a paste is the transcript's message and never drawn twice, tags and all. A line the transcript does not hold (the relayed answer, a recovered one, a web message not yet delivered) is built from the line alone, its uuid
@@ -226,7 +228,21 @@ class _Line:
 
 
 def _lines(rows: list[dict], mark) -> list[_Line]:
-    return [_Line(r, mark) for r in rows if r.get("kind") == "text" and r["from"] != "other" and isinstance(r.get("id"), str)]
+    out = []
+    by = "human"        # who started the turn the next reply answers: the last input line before it (a delivered message is another's; none yet: the owner's)
+    for r in rows:
+        if r.get("kind") != "text" or not isinstance(r.get("id"), str):
+            continue
+        if r["from"] == "other":
+            by = "other"
+            continue
+        ln = _Line(r, mark)
+        if ln.role == "user":
+            by = "human"
+        elif ln.shown and by != "human" and isinstance(r["body"], str) and CK.is_void(r["body"], by):
+            ln.shown = False        # a reply with nothing to read (the stub, an empty body) of a turn the owner did not start: kept in the store, never drawn (as the transcript path draws none)
+        out.append(ln)
+    return out
 
 
 def _stamp_ms(m: dict) -> float:
