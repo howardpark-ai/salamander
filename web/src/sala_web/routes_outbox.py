@@ -26,6 +26,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import chatledger as LG
+from . import chatstore as CST
 from . import clientkind as CK
 from . import outbox as OB
 from . import sessions as S
@@ -122,6 +123,9 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             view = await enqueue(name, s, CK.stamp(text, client), names, cid)
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}")
+        if isinstance(view, dict) and view.get("id") and CST.enabled():
+            # the chat store (chatstore.py): what the owner typed is a line of that session's store, whichever session it is; a failure is a log line and nothing else
+            await run_in_threadpool(CST.safely, CST.write_input, settings.sala_state_dir, name, text, "web", TZ.zone())
         if name == chat_session() and isinstance(view, dict) and view.get("id"):
             try:     # the request ledger: a message typed in the chat is a request the moment sala holds it (chatledger.py), one small append
                 await run_in_threadpool(LG.open_web, settings.sala_state_dir, view["id"], text, int(time.time() * 1000), name, TZ.zone(), client)

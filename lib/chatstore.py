@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""The hooks' write into the chat store (web/src/sala_web/chatstore.py): `python3 -I -S lib/chatstore.py stop|prompt`, the hook payload on stdin. Standard library
+only, a file write and no network, so it works with the web server down. It never fails the turn: every error is one line on stderr and exit 0, and nothing is
+printed on stdout. Needs SALA_STATE_DIR (sala's state dir) and SALA_REG_DIR (the registry of live sessions, which names the session by its id).
+
+  stop     the payload's last_assistant_message is the session's final reply; background_tasks and session_crons give the count stored with it. A payload with
+           stop_hook_active true means the last reply was blocked and the session writes again: that earlier line is voided first.
+  prompt   the payload's prompt is what reached the session (a typed line, or a message delivered to it: chatstore.write_input tells them apart).
+
+SALA_CHAT_STORE=off turns it off. A session with no registry name writes nothing."""
+
+from __future__ import annotations
+
+import glob
+import json
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _name(reg: str, sid: str) -> str:
+    for f in glob.glob(os.path.join(reg, "*.json")):
+        try:
+            with open(f, encoding="utf-8") as fh:
+                r = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if isinstance(r, dict) and r.get("sessionId") == sid and isinstance(r.get("name"), str):
+            return r["name"]
+    return ""
+
+
+def run(verb: str) -> None:
+    sys.path.insert(0, os.path.join(ROOT, "web", "src"))
+    from sala_web import chatstore as CS
+    from sala_web import tz
+    if not CS.enabled():
+        return
+    d = json.load(sys.stdin)
+    sid = d.get("session_id") if isinstance(d, dict) else None
+    if not isinstance(sid, str) or not sid or "/" in sid or sid.startswith("."):
+        return
+    name = _name(os.environ.get("SALA_REG_DIR", ""), sid)
+    if not name:
+        return
+    state = os.environ.get("SALA_STATE_DIR", "")
+    try:
+        zone = tz.zone()
+    except Exception:      # noqa: BLE001 - no zone is the process's own: the day is still written
+        zone = None
+    if not state:
+        return
+    from pathlib import Path
+    if verb == "stop":
+        if d.get("stop_hook_active") is True:
+            CS.void_last(Path(state), name, zone)
+        bg = sum(len(d[k]) for k in ("background_tasks", "session_crons") if isinstance(d.get(k), list))
+        CS.write_reply(Path(state), name, d.get("last_assistant_message"), bg, zone)
+    elif verb == "prompt":
+        CS.write_input(Path(state), name, d.get("prompt"), "hook-prompt", zone)
+
+
+def main() -> int:
+    try:
+        if len(sys.argv) == 2 and sys.argv[1] in ("stop", "prompt"):
+            run(sys.argv[1])
+    except BaseException as e:      # noqa: BLE001 - a hook never fails a turn
+        print(f"chat store: {type(e).__name__}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

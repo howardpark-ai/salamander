@@ -65,6 +65,11 @@
 # on the write; a file keeps its last 500 records (only its last 256 KB is read, bytes-safe, a bad line is skipped) and a temporary file a crash left goes after
 # a day. No registry row (no name) or no background_tasks: no record. web/src/sala_web/replyclass.py reads it (the answer gate, web/src/sala_web/deliveryqueue.py).
 #
+# THE CHAT STORE (stage 1, written and not yet read by the screen): `stop` hands the payload to lib/chatstore.py, which appends the final reply
+# (last_assistant_message) to <state>/chat-record/store/<session name>.jsonl, and `prompt` does the same for the prompt, before its early exit. A file write, no
+# network. Any failure is one stderr line swallowed here: the hooks exit 0 and print nothing as before. SALA_CHAT_STORE=off turns it off.
+# web/src/sala_web/chatstore.py holds the format and the rules.
+#
 # THE FLIP, measured on 2.1.294 with a throwaway `claude -p`: the hook runs BEFORE the registry row flips to idle. At hook
 # time the row still says busy, stamped at the turn's start; it flips once every Stop hook has returned (0.2 s later with one
 # fast hook, up to a minute behind the slowest). So `stop` writes the record with the stamp it saw and leaves a detached
@@ -336,6 +341,12 @@ case "${1:-}" in
         _ev=PostToolUse; _wait=""
         if [ "$1" = prompt ]; then _ev=UserPromptSubmit; else _row_check; fi
         _sd="${XDG_STATE_HOME:-$HOME/.local/state}/salamander"; _wd="$_sd/waiting"; _nf="$_sd/notices.tsv"
+        if [ "$_ev" = UserPromptSubmit ] && [ "${SALA_CHAT_STORE:-on}" != off ] && [ ! -t 0 ]; then   # THE CHAT STORE: what reached the session as a prompt is appended to its store, before any early exit below
+            _pl=""; IFS= read -r -d '' _pl || :
+            _to=""; command -v timeout >/dev/null 2>&1 && _to=timeout
+            printf '%s' "$_pl" | SALA_STATE_DIR="$_sd" SALA_REG_DIR="${SALA_REG_DIR:-$HOME/.claude/sessions}" ${_to:+"$_to" 10} python3 -I -S "$SALA_ROOT/lib/chatstore.py" prompt 2>/dev/null || :
+            exec 0<<< "$_pl"                                           # the notice code below reads the payload from stdin as it always did
+        fi
         if [ "$_ev" = PostToolUse ]; then set -- "$_wd"/*; [ -e "$1" ] && _wait=1; fi
         _lane=""; if [ "$_ev" = UserPromptSubmit ]; then set -- "$_sd"/lane-ran/*.next; [ -e "$1" ] && _lane=1; fi
         [ -n "$_wait" ] || [ -s "$_nf" ] || [ -n "$_lane" ] || exit 0   # nothing waits for anyone, no notice is up, no lane note: the common case, done
@@ -466,6 +477,11 @@ PY
         [ -t 0 ] && { echo "salamander hook stop reads the Stop hook input on stdin (a settings.json hook)" >&2; exit 2; }
         _row_check
         . "$SALA_ROOT/lib/common.sh"
+        _pl=""; IFS= read -r -d '' _pl || :                              # all of stdin, by the shell: the store write and the program below each read it
+        if [ "${SALA_CHAT_STORE:-on}" != off ]; then                    # THE CHAT STORE: the final reply is appended to <state>/chat-record/store/<session>.jsonl (a file write, no network); never fails the turn
+            _to=""; command -v timeout >/dev/null 2>&1 && _to=timeout
+            printf '%s' "$_pl" | SALA_STATE_DIR="$SALA_STATE_DIR" SALA_REG_DIR="$SALA_REG_DIR" ${_to:+"$_to" 10} python3 -I -S "$SALA_ROOT/lib/chatstore.py" stop 2>/dev/null || :
+        fi
         IFS= read -r -d '' _py <<'PY' || true   # the program in a variable: python's stdin stays the hook's payload
 import json, os, sys, glob, time, random
 bd, rd, sd = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -531,7 +547,7 @@ try:                                                 # THE REPLY CLASS: one reco
 except Exception: pass
 print("\t".join([sid, str(len(tasks)), flip or "-", regf or "-", ident]))   # "-" for an empty field: `read` folds adjacent tabs
 PY
-        _out=$(python3 -c "$_py" "$SALA_BUSY_DIR" "$SALA_REG_DIR" "$SALA_STATE_DIR" 2>/dev/null) || exit 0
+        _out=$(printf '%s' "$_pl" | python3 -c "$_py" "$SALA_BUSY_DIR" "$SALA_REG_DIR" "$SALA_STATE_DIR" 2>/dev/null) || exit 0
         [ -n "$_out" ] || exit 0
         IFS=$'\t' read -r _sid _n _flip _regf _id <<< "$_out"; [ "$_flip" != - ] || _flip=""; [ "$_regf" != - ] || _regf=""
         _lane_turn "$SALA_STATE_DIR" "$_sid"
