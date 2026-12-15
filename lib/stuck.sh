@@ -98,8 +98,8 @@ sq_exit_dialog() {
 #   resume  the resume menu ("This session is Nh old and N k tokens", or "Resume this conversation?") shown on a pane sala did not just resume
 #           (a claude slow to register, or a resume typed by hand): the choice that resumes the FULL session, nothing lost, as the Full resume note says.
 #   picker  the "Select model" picker (a bare /model) with no `sala op model` for the session still to run: Esc, which closes it and changes nothing.
-# A key goes in only when the screen is exactly that dialog (title, a cursor on a numbered row, the footer as the screen's last line, so the same
-# words quoted above the input box are not it), at most two keys, each after a fresh look, a pane in copy mode taken out of it first. Any other screen,
+# A key goes in only when the screen is exactly that dialog and the dialog fills its tail (title, its text, its numbered rows in one run with a cursor on one, the footer as the last line, nothing else between: sq_heal_tail), so the same
+# words quoted above the input box or above another dialog are not it, at most two keys, each after a fresh look, a pane in copy mode taken out of it first. Any other screen,
 # a reworded dialog included, gets no key and is posted as before. The folder-trust dialog is NOT answered: sala never makes the folder a pane starts
 # in (spawn's --cwd is the caller's, the default is $HOME), and trusting a folder is the owner's call. One log line per answer names the dialog and the
 # pane, never its text. The dialog must have been on the screen for SALA_HEAL_AFTER seconds (60, the second tick), which leaves a relaunch's own
@@ -121,6 +121,31 @@ model_op_pending() {
     ( flock -n 9 ) 9>>"$SALA_RECYCLE_LOCK" 2>/dev/null || return 0
     return 1
 }
+# sq_heal_tail <pane> <title regex> <footer regex> → the one reader both matchers share: the dialog must fill the screen's tail. Of the last 30 non-blank
+# lines (side bars blanked) it takes the title line, then the dialog's own text lines (none a question or a footer), then its numbered rows in one
+# run, then its footer as the very last line. A second title, a `❯` line that is not a row, a row after the run has ended, a line ending in "?", a footer
+# that is not last and a footer before any row all void it, so the same words quoted higher up with another dialog (a permission prompt, say) drawn
+# below them are not it. On a match prints "<cursor row> <full-session row> <summary row> <row count>" (0 for none) and returns 0; else 1 and nothing.
+sq_heal_tail() {
+    tmux capture-pane -p -t "$1" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 30 | sed 's/\xc2\xa0/ /g; s/[│┃]/ /g' | awk -v title="$2" -v foot="$3" '
+        $0 ~ title { t = 1; cur = full = sum = rows = ended = isfoot = 0; next }
+        t && isfoot { t = 0 }
+        t && /^ *❯ *([^0-9 ]|$)/ { t = 0 }
+        t && /^ *(❯ +)?[0-9]+\. / {
+            if (ended) { t = 0; next }
+            rows++; n = $0; c = (n ~ /^ *❯/); sub(/^ *(❯ +)?/, "", n); num = n + 0; sub(/^[0-9]+\. +/, "", n)
+            if (c) cur = num
+            if (n ~ /^Resume full session/) full = num
+            if (n ~ /^Resume from summary/) sum = num
+            next
+        }
+        t {
+            if (rows) ended = 1
+            if ($0 ~ foot) { if (rows) isfoot = 1; else t = 0 }
+            else if ($0 ~ /\?[[:space:]]*$/) t = 0
+        }
+        END { if (t && isfoot && rows) { print cur + 0, full + 0, sum + 0, rows; exit 0 } exit 1 }'
+}
 # sq_heal_key <session> <pane> <resume|picker> → prints the key that answers that dialog and returns 0 when the pane shows exactly it; 1 and nothing for any other screen
 sq_heal_key() {
     local key
@@ -129,26 +154,15 @@ sq_heal_key() {
             # the menu: its title, rows "Resume from summary" and "Resume full session", the cursor on one, its footer as the last line. The key is
             # Enter when the cursor is on the full row, else that row's number (the CLI takes a number as the pick; if it only moves the cursor, the
             # second look finds the cursor on the full row and sends Enter)
-            key=$(tmux capture-pane -p -t "$2" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 30 | sed 's/\xc2\xa0/ /g; s/[│┃]/ /g' | awk '
-                /^ *This session is .* old and .* tokens[. ]*$/ { t = 1; cur = full = sum = 0; next }
-                t && /^ *❯ *([^0-9 ]|$)/ { t = 0 }
-                t && /^ *(❯ +)?[0-9]+\. / {
-                    n = $0; c = (n ~ /^ *❯/); sub(/^ *(❯ +)?/, "", n); num = n + 0; sub(/^[0-9]+\. +/, "", n)
-                    if (c) cur = num
-                    if (n ~ /^Resume full session/) full = num
-                    if (n ~ /^Resume from summary/) sum = num
-                }
-                { last = $0 }
-                END { if (t && cur && full && sum && last ~ /^ *Enter to (confirm|select)/) { print (cur == full ? "Enter" : full); exit 0 } exit 1 }') && { echo "$key"; return 0; }
+            local cur full sum rows
+            read -r cur full sum rows < <(sq_heal_tail "$2" '^ *This session is .* old and .* tokens[. ]*$' '^ *Enter to (confirm|select)') \
+                && [ "${cur:-0}" -gt 0 ] && [ "${full:-0}" -gt 0 ] && [ "${sum:-0}" -gt 0 ] \
+                && { [ "$cur" = "$full" ] && echo Enter || echo "$full"; return 0; }
             resume_dialog_up "$2" && { echo Enter; return 0; }   # "Resume this conversation?", the one resume_wait answers
             return 1 ;;
         picker)
-            tmux capture-pane -p -t "$2" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 30 | sed 's/\xc2\xa0/ /g; s/[│┃]/ /g' | awk '
-                /^ *Select model *$/ { t = 1; n = 0; next }
-                t && /^ *❯ *([^0-9 ]|$)/ { t = 0 }
-                t && /^ *(❯ +)?[0-9]+\. / { n++ }
-                { last = $0 }
-                END { exit !(t && n >= 2 && last ~ /Esc to cancel *$/) }' || return 1
+            local cur full sum rows
+            read -r cur full sum rows < <(sq_heal_tail "$2" '^ *Select model *$' 'Esc to cancel *$') && [ "${rows:-0}" -ge 2 ] || return 1
             model_op_pending "$1" && return 1
             echo Escape ;;
         *) return 1 ;;

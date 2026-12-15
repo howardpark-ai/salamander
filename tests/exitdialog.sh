@@ -184,6 +184,33 @@ $COMPOSER|the picker's text above the input box" \
     txt=${c#*|}; why=${txt##*|}; txt=${txt%|*}
     shows "$txt"; [ -z "$(key picker)" ] && ok "picker: no key for $why" || bad "picker: keyed for $why: '$(key picker)'"
 done
+echo "== the matchers: the dialog must fill the tail (a quote above another dialog gets no key)"
+PERM=$(printf '%s\n' "$RULE" " Bash command" "   rm -rf build/cache" "" " Do you want to proceed?" " ❯ 1. Yes" "   2. Yes, and don't ask again for rm commands in /work/alpha" "   3. No" "" " Enter to select · Esc to cancel")
+QUOTE_RESUME=$(printf '%s\n' '● The tool printed this:' '' '    This session is 6h 47m old and 165.4k tokens.' '' '      1. Resume from summary (instant, recommended)' '      2. Resume full session as-is' '      3. Dont ask again' '' '    Enter to select · Esc to cancel' '')
+QUOTE_PICK=$(printf '%s\n' '● The tool printed this:' '' '    Select model' '' '      1. Default' '      2. Sonnet 5.5' '' '    Esc to cancel' '')
+SHORT=$(printf '%s\n' "$RULE" " Edit file" "" " Apply this change?" " ❯ 1. Yes" "   2. No" "" " Esc to cancel")
+shows "$QUOTE_RESUME
+$PERM"; [ -z "$(key resume)" ] && ok "resume: no key for its quote above a permission dialog" || bad "resume quote over permission: '$(key resume)'"
+shows "$QUOTE_PICK
+$PERM"; [ -z "$(key picker)" ] && ok "picker: no key for its quote above a permission dialog" || bad "picker quote over permission: '$(key picker)'"
+shows "$QUOTE_PICK
+$SHORT"; [ -z "$(key picker)" ] && ok "picker: no key for its quote above a dialog that ends in Esc to cancel" || bad "picker quote over short dialog: '$(key picker)'"
+shows "$(printf '%s\n' '    Select model' '')
+$PERM"; [ -z "$(key picker)" ] && ok "picker: no key for the bare title quoted above a permission dialog" || bad "bare title over permission: '$(key picker)'"
+shows "$(printf '%s\n' '    This session is 6h 47m old and 165.4k tokens.' '')
+$PERM"; [ -z "$(key resume)" ] && ok "resume: no key for the bare title quoted above a permission dialog" || bad "bare resume title over permission: '$(key resume)'"
+shows "$(printf '%s\n' "${QUOTE_RESUME}" '' '' '' ''; printf '%s\n' "$PERM")"; [ -z "$(key resume)" ] && ok "resume: extra blank lines between the quote and the dialog change nothing" || bad "resume quote, blanks: '$(key resume)'"
+shows "$(printf '%s\n' "${QUOTE_PICK}" '' '' '' ''; printf '%s\n' "$SHORT")"; [ -z "$(key picker)" ] && ok "picker: extra blank lines between the quote and the dialog change nothing" || bad "picker quote, blanks: '$(key picker)'"
+shows "$QUOTE_RESUME
+$(resume_menu 2)"; [ "$(key resume)" = Enter ] && ok "resume: the real menu under a quote of itself is still answered" || bad "real menu under quote: '$(key resume)'"
+shows "$QUOTE_PICK
+$(picker)"; [ "$(key picker)" = Escape ] && ok "picker: the real picker under a quote of itself is still answered" || bad "real picker under quote: '$(key picker)'"
+shows "$(printf '%s\n' '● Done.' '')
+$(resume_menu 1)"; [ "$(key resume)" = 2 ] && ok "resume: the real menu with conversation above it is still answered" || bad "real menu: '$(key resume)'"
+shows "$(printf '%s\n' '● Done.' '')
+$(picker)"; [ "$(key picker)" = Escape ] && ok "picker: the real picker with conversation above it is still answered" || bad "real picker: '$(key picker)'"
+shows "$QUOTE_RESUME
+$PERM"; [ -z "$(sq_heal_kind alpha scr)" ] && ok "kind: a quote above a permission dialog is neither dialog (so it is still posted)" || bad "kind: '$(sq_heal_kind alpha scr)'"
 shows "$(resume_menu 1)"; $T copy-mode -t scr; [ "$(key resume)" = 2 ] && ok "a pane in copy mode reads as its screen (the answer takes it out first)" || bad "copy mode read: '$(key resume)'"
 
 echo "== the matchers: a pending model operation"

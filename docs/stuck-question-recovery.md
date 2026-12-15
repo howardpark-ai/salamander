@@ -210,7 +210,7 @@ resume sala typed, instead of posting them:
 
 How: the screen is read, and a key goes in only when it is exactly the dialog (the title, a cursor on a numbered row, the rows that name
 the answer, and the footer as the screen's last line, so the same words quoted above the input box, typed into the prompt or reworded are
-not it). At most two keys, each after a fresh look, and a second one only while the dialog is still there `SALA_STARTUP_ANSWER_WAIT` (3) seconds
+not it). The dialog must also fill the screen's tail: between its title and its footer there is only its own text and its rows in one run, so the same title and rows quoted higher up with another dialog (a permission prompt) drawn below them get no key. At most two keys, each after a fresh look, and a second one only while the dialog is still there `SALA_STARTUP_ANSWER_WAIT` (3) seconds
 after the first; a pane in copy mode is taken out of it first. Any other screen gets no key and is posted as before, and so is a dialog two keys
 did not clear (it is not keyed again until it has gone). The dialog must have been on the screen for `SALA_HEAL_AFTER` seconds (60, so the
 second tick), which leaves a relaunch's own answer first, and a pane someone is attached to (`SALA_PAUSE_QUIET`) is left to them. An answer writes one
