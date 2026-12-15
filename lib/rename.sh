@@ -115,6 +115,9 @@ case "$OLD" in -*|'') die "$usage";; esac
 case "$NEW" in -*|'') die "$usage";; esac
 shift 2; DRY=0; WORKER=0; DRYF=""
 while [ $# -gt 0 ]; do case "$1" in --dry-run) DRY=1; DRYF=--dry-run ;; --retry-worker) WORKER=1 ;; *) die "unknown option: $1" ;; esac; shift; done
+# THE WORKER'S PACE (a pane that is busy, a read-back that lags, a page busy with another rename): one try a minute, 120 tries (2 h); the suites shorten both
+RN_EVERY=${SALA_RENAME_RETRY_EVERY:-60}; RN_TRIES=${SALA_RENAME_RETRY_TRIES:-120}
+case "$RN_EVERY" in ''|*[!0-9]*) RN_EVERY=60;; esac; case "$RN_TRIES" in ''|*[!0-9]*|0) RN_TRIES=120;; esac
 ops_guard rename "$OLD" $DRYF
 [ "$DRY" = 1 ] || ledger_frozen_die rename   # a recycle or reboot holds the pane map: nothing typed, nothing renamed
 case "$NEW" in *[!A-Za-z0-9_-]*) die "invalid name '$NEW' (letters, digits, '-' and '_' only)";; esac
@@ -268,13 +271,51 @@ if [ "$DRY" = 1 ]; then
 fi
 
 # ── 0. NEW on its project's page: registered now that every refusal above has passed; it counts as listed from here on
+# Two answers are no refusal, and the worker below takes them on (the page may already be renamed): the record that has not caught up with stackshot's 200 yet
+# (it was seen to take 91 to 158 s, longer than the read-back waits), and a 409 "a rename of <page> is in progress" (stackshot serializes renames per page).
+# A direct run inside OLD's own pane (SELF) has no worker to hand to and refuses as it always did. rn_used counts the worker's tries, steps 0 and 1 together.
+rename_handoff() {  # <why> → a background worker (this verb, --retry-worker) carries on every minute; under the queue (SALA_OP_ID) exit 7 and the worker's pid on a line, so the op waits for it
+    local wp
+    setsid "$SALA_BIN" rename "$OLD" "$NEW" --retry-worker </dev/null >>"$SALA_LOG_DIR/salamander-rename.log" 2>&1 &
+    wp=$!
+    echo "⏳ $1; retrying every minute for 2 h in the background — the result is posted"
+    if [ -n "${SALA_OP_ID:-}" ]; then echo "RENAME-WORKER $wp"; exit 7; fi
+    exit 0
+}
+rename_gave_up() {  # <what> → the worker's failure post (the queue posts its own when it runs the worker) and the end
+    [ -n "${SALA_OP_ID:-}" ] || sala_post "⚠️ *Rename of $OLD gave up*" "$1" "it keeps its name; ask again when it is idle"
+    die "$1"
+}
+rn_used=0
 if [ "$RL" = 1 ]; then
-    rename_list_run "$OLD" "$NEW" || die "rename refused, nothing renamed: $RL_WHY"
-    if [ "$RL_RESULT" = renamed ]; then echo "ℹ '$OLD' is now '$NEW' on $RL_HUB's page (stackshot, in place): $RL_DETAIL"
-    else echo "ℹ '$NEW' was already listed on $RL_HUB's page in place of '$OLD' (stackshot: already renamed): taken as the retry of the rename sala started earlier ($RL_DETAIL)"; fi
-    # READ BACK (common.sh agent_record_read_back): the record must show NEW listed and OLD gone before anything is typed or renamed here
-    agent_record_read_back "$RL_HUB" "$NEW" "$OLD" || die "stackshot answered the rename of '$OLD' to '$NEW' on $RL_HUB, but the record does not show it ($ARB_WHY): nothing was typed or renamed here; run the rename again (stackshot's answer to a repeat is \"already renamed\"), or check it with: python3 $(stackshot_client) get project $RL_HUB"
-    echo "ℹ read back: the record lists '$NEW' on $RL_HUB and no longer '$OLD'"
+    rn_stage=list
+    while :; do
+        rn_why=""
+        if [ "$rn_stage" = list ]; then
+            if rename_list_run "$OLD" "$NEW"; then
+                if [ "$RL_RESULT" = renamed ]; then echo "ℹ '$OLD' is now '$NEW' on $RL_HUB's page (stackshot, in place): $RL_DETAIL"
+                else echo "ℹ '$NEW' was already listed on $RL_HUB's page in place of '$OLD' (stackshot: already renamed): taken as the retry of the rename sala started earlier ($RL_DETAIL)"; fi
+                rn_stage=readback
+            elif [ "$SELF" = 0 ] && [[ $RL_WHY == *"[409]"*"in progress"* ]]; then rn_why="stackshot is busy with another rename of $RL_HUB ($RL_WHY)"
+            else die "rename refused, nothing renamed: $RL_WHY"; fi
+        fi
+        if [ "$rn_stage" = readback ]; then
+            # READ BACK (common.sh agent_record_read_back): the record must show NEW listed and OLD gone before anything is typed or renamed here
+            if agent_record_read_back "$RL_HUB" "$NEW" "$OLD"; then
+                echo "ℹ read back: the record lists '$NEW' on $RL_HUB and no longer '$OLD'"; break
+            fi
+            case "$ARB_WHY" in *" as front"|*" as back") rn_stage=side ;; esac   # the other side is no lag: it does not heal by waiting
+            if [ "$rn_stage" = side ] || [ "$SELF" = 1 ]; then
+                die "stackshot answered the rename of '$OLD' to '$NEW' on $RL_HUB, but the record does not show it ($ARB_WHY): nothing was typed or renamed here; run the rename again (stackshot's answer to a repeat is \"already renamed\"), or check it with: python3 $(stackshot_client) get project $RL_HUB"
+            fi
+            rn_why="stackshot renamed the page's entry, but its record does not show it yet ($ARB_WHY)"
+        fi
+        [ -z "$rn_why" ] && break
+        if [ "$WORKER" = 0 ]; then rename_handoff "$rn_why"; fi
+        rn_used=$((rn_used + 1))
+        [ "$rn_used" -lt "$RN_TRIES" ] || rename_gave_up "'$OLD' could not be renamed in 2 h: $rn_why"
+        sleep "$RN_EVERY"
+    done
 fi
 
 # ── 1. wait for a pane that can take a keystroke (not needed when the session is already called NEW)
@@ -289,16 +330,11 @@ blocked() {  # → reason, or nothing when the pane can take /rename now
 }
 if [ "$SELF" = 0 ] && [ "$cur" != "$NEW" ]; then
     status_known || echo "ℹ '$OLD' reports no status (unknown, not busy): going ahead as for an idle pane; its screen is still checked for a prompt or unsent text"
-    why=$(blocked); tries=0; limit=4; [ "$WORKER" = 1 ] && limit=120
-    while [ -n "$why" ] && [ "$tries" -lt "$limit" ]; do sleep $([ "$WORKER" = 1 ] && echo 60 || echo 15); tries=$((tries+1)); why=$(blocked); done
+    why=$(blocked); tries=0; limit=4; [ "$WORKER" = 1 ] && limit=$((RN_TRIES - rn_used)); [ "$limit" -ge 1 ] || limit=1
+    while [ -n "$why" ] && [ "$tries" -lt "$limit" ]; do sleep $([ "$WORKER" = 1 ] && echo "$RN_EVERY" || echo 15); tries=$((tries+1)); why=$(blocked); done
     if [ -n "$why" ]; then
-        if [ "$WORKER" = 1 ]; then
-            sala_post "⚠️ *Rename of $OLD gave up*" "$OLD was never free to rename in 2 h: $why" "it keeps its name; ask again when it is idle"
-            die "'$OLD' never became free in 2 h: $why"
-        fi
-        setsid "$SALA_BIN" rename "$OLD" "$NEW" --retry-worker </dev/null >>"$SALA_LOG_DIR/salamander-rename.log" 2>&1 &
-        echo "⏳ '$OLD' can't take a rename now ($why); retrying every minute for 2 h in the background — the result is posted"
-        exit 0
+        if [ "$WORKER" = 1 ]; then rename_gave_up "'$OLD' never became free in 2 h: $why"; fi
+        rename_handoff "'$OLD' can't take a rename now ($why)"
     fi
 fi
 
@@ -384,5 +420,5 @@ msg="'$OLD' is now '$NEW'${url:+ · $url}"
 if [ "$ok" = 1 ]; then echo "✅ $msg"
 elif [ "$SELF" = 1 ] && [ "$cur" != "$NEW" ]; then echo "✅ sala's side done: $msg — the Claude session itself is still '${cur:-unset}' until /rename $NEW is typed in this pane"
 else echo "⚠ $msg, with the warnings above"; fi
-[ "$WORKER" = 1 ] && sala_post "✏️ *Renamed $OLD to $NEW*" "same conversation and claude.ai link"
+[ "$WORKER" = 1 ] && [ -z "${SALA_OP_ID:-}" ] && sala_post "✏️ *Renamed $OLD to $NEW*" "same conversation and claude.ai link"
 exit 0

@@ -110,6 +110,7 @@ if a[:2] != ["post", "project-agent-rename"] or len(a) < 5: print("usage: client
 project, old, new = a[2], a[3], a[4]
 refusals = {"409": f"stackshot: agent not renamed [409] {new} is already listed on {project}",
             "404": f"stackshot: agent not renamed [404] {old} is not listed on {project}",
+            "409busy": f"stackshot: agent not renamed [409] a rename of {project} is in progress",
             "403": "stackshot: agent not renamed [403] refused: only the web form may rename an agent's entry on a page: `sender` must be a label in [project_agent] form_senders and the token must be a machine in form_machines",
             "unreachable": "stackshot: agent not renamed [0] URLError: <urlopen error [Errno 111] Connection refused>"}
 if mode in refusals: print(refusals[mode], file=sys.stderr); sys.exit(1)
@@ -232,13 +233,25 @@ mode renamed
 
 echo "== the READ-BACK: after stackshot's yes the record must show the change, or nothing is typed or renamed here"
 export SALA_READBACK_WAIT=2 SALA_READBACK_POLL=1
-# (a) stackshot says renamed but its record still lists OLD and not NEW: the rename stops before anything is typed
-mode noshow; n0=$(calls); MAP_BEFORE=$(slurp "$MAP"); : > "$HOME/readback-calls.txt"
+# (a) stackshot says renamed but its record still lists OLD and not NEW (the record lags; it was seen to take 91 to 158 s): the pane step is handed to the background worker (the same path as a
+# busy pane); nothing is typed or renamed now and the run does not die; the worker reads back again each try, and gives up visibly (its post) when the record never shows it
+export SALA_RENAME_RETRY_EVERY=1 SALA_RENAME_RETRY_TRIES=2
+mode noshow; n0=$(calls); MAP_BEFORE=$(slurp "$MAP"); : > "$HOME/readback-calls.txt"; TYPED0=$(slurp "$TYPED"); : > "$POSTS"; : > "$SALA_LOG_DIR/salamander-rename.log"
 out=$("$SALA" rename gamma-foo-qux gamma-foo-quux 2>&1); rc=$?
 echo "$out" | sed 's/^/    /' | cut -c1-300
-[ "$rc" != 0 ] && has "$out" "stackshot answered the rename of 'gamma-foo-qux' to 'gamma-foo-quux' on projects/foo, but the record does not show it" && has "$out" "nothing was typed or renamed here" && [ "$(calls)" = $((n0 + 1)) ] \
-    && [ -s "$HOME/readback-calls.txt" ] && untouched gamma-foo-qux gamma-foo-quux && tmux has-session -t =gamma-foo-qux 2>/dev/null && ! tmux has-session -t =gamma-foo-quux 2>/dev/null \
-    && ok "read-back fails (the record lacks NEW): the rename stops with an error, the tmux session and the pane map unchanged" || bad "read-back failure: rc=$rc calls=$(calls) (was $n0)"
+[ "$rc" = 0 ] && has "$out" "its record does not show it yet" && has "$out" "retrying every minute for 2 h in the background" && ! has "$out" "RENAME-WORKER" \
+    && [ -s "$HOME/readback-calls.txt" ] && untouched gamma-foo-qux gamma-foo-quux && [ "$(slurp "$TYPED")" = "$TYPED0" ] \
+    && ok "read-back exhausted after a 200: handed to the retry worker (exit 0, no die), nothing typed, the tmux session and the pane map unchanged" || bad "read-back lag: rc=$rc calls=$(calls) (was $n0) — $out"
+waitfor "grep -q 'could not be renamed in 2 h' '$SALA_LOG_DIR/salamander-rename.log' 2>/dev/null" 60 \
+    && [ "$(nposts "Rename of gamma-foo-qux gave up")" = 1 ] && untouched gamma-foo-qux gamma-foo-quux && [ "$(slurp "$TYPED")" = "$TYPED0" ] \
+    && ok "the worker read back again each try, then gave up with the failure post; the pane still has its name" || bad "worker give-up: $(slurp "$SALA_LOG_DIR/salamander-rename.log" | tail -3) / posts: $(slurp "$POSTS")"
+# under the queue (SALA_OP_ID set) the hand-off exits 7 and names the worker's pid, so the op can wait for it; the worker posts nothing of its own then
+: > "$POSTS"
+out=$(SALA_OP_ID=1760000000-9 "$SALA" rename gamma-foo-qux gamma-foo-quux 2>&1); rc=$?
+wpid=$(sed -n 's/^RENAME-WORKER \([0-9][0-9]*\)$/\1/p' <<< "$out" | tail -1)
+[ "$rc" = 7 ] && [ -n "$wpid" ] && has "$out" "retrying every minute" && ok "under the queue: exit 7 and the worker's pid on a RENAME-WORKER line" || bad "queue hand-off: rc=$rc — $out"
+waitfor "! kill -0 '$wpid' 2>/dev/null" 60 && [ "$(nposts "gave up")" = 0 ] && untouched gamma-foo-qux gamma-foo-quux && ok "the queue's worker ended and posted nothing itself (the op's own post tells the result)" || bad "queue worker: pid $wpid posts: $(slurp "$POSTS")"
+unset SALA_RENAME_RETRY_EVERY SALA_RENAME_RETRY_TRIES
 # (b) the success path says it read the record back
 mode renamed; : > "$HOME/readback-calls.txt"; setname gamma-foo-qux gamma-foo-quux   # (what the CLI does once it takes /rename)
 out=$("$SALA" rename gamma-foo-qux gamma-foo-quux 2>&1); rc=$?
@@ -248,11 +261,46 @@ out=$("$SALA" rename gamma-foo-qux gamma-foo-quux 2>&1); rc=$?
 printf 'down\n' > "$HOME/readback-mode"; mode renamed; setname gamma-foo-quux gamma-foo-quuux
 out=$("$SALA" rename gamma-foo-quux gamma-foo-quuux 2>&1); rc=$?
 [ "$rc" = 0 ] && has "$out" "ℹ read back: the record lists 'gamma-foo-quuux'" && tmux has-session -t =gamma-foo-quuux 2>/dev/null && ok "live answer unreachable: read back from the published record file, the rename goes on" || bad "read-back via the file: rc=$rc — $out"
-# (d) neither the live answer nor the record shows it: refused (the file is stale or lacks it)
-mode noshow; n0=$(calls)
+# (d) neither the live answer nor the record shows it (the file is stale or lacks it): handed to the worker, nothing renamed
+mode noshow; export SALA_RENAME_RETRY_EVERY=1 SALA_RENAME_RETRY_TRIES=1
 out=$("$SALA" rename gamma-foo-quuux gamma-foo-quuuux 2>&1); rc=$?
-[ "$rc" != 0 ] && has "$out" "the record does not show it" && tmux has-session -t =gamma-foo-quuux 2>/dev/null && ok "live answer unreachable and the file lacks NEW: refused, nothing renamed" || bad "read-back down+noshow: rc=$rc — $out"
+[ "$rc" = 0 ] && has "$out" "its record does not show it yet" && tmux has-session -t =gamma-foo-quuux 2>/dev/null && ok "live answer unreachable and the file lacks NEW: handed to the worker, nothing renamed" || bad "read-back down+noshow: rc=$rc — $out"
+waitfor "grep -q 'could not be renamed in 2 h' '$SALA_LOG_DIR/salamander-rename.log' 2>/dev/null" 60; unset SALA_RENAME_RETRY_EVERY SALA_RENAME_RETRY_TRIES
 rm -f "$HOME/readback-mode"; mode renamed
+# the worker's way through: the record catches up while it is still trying, and a 409 "a rename of the page is in progress" is retried, not fatal (the plain 409 above, NEW already listed, stays a refusal)
+python3 - "$HOME/projects.json" <<'PY'
+import json, sys
+rec = json.load(open(sys.argv[1]))
+for pr in rec["projects"].values():
+    if pr["key"] == "projects/foo":
+        for n in ("sala-test-rn1", "sala-test-rn2"): pr["agents"][n] = {"front": True, "role": "builder", "mandate_line": "builds the foo things"}
+json.dump(rec, open(sys.argv[1], "w"))
+PY
+hand sala-test-rn1 cccccccc-0000-4000-8000-000000000061 "$HOME/work"; hand sala-test-rn2 cccccccc-0000-4000-8000-000000000062 "$HOME/work"; fake_up sala-test-rn1 sala-test-rn2
+"$SALA" adopt sala-test-rn1 >/dev/null 2>&1; "$SALA" adopt sala-test-rn2 >/dev/null 2>&1
+export SALA_RENAME_RETRY_EVERY=1 SALA_RENAME_RETRY_TRIES=30
+posted() { [ "$(nposts "Renamed $1 to $2")" = 1 ]; }   # <OLD> <NEW> → the worker posted the rename
+: > "$POSTS"; mode noshow; setname sala-test-rn1 gamma-foo-rn1   # (what the CLI does once it takes /rename)
+out=$("$SALA" rename sala-test-rn1 gamma-foo-rn1 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "retrying every minute" && tmux has-session -t =sala-test-rn1 2>/dev/null && ok "a lagging record: handed to the worker, the session keeps its name for now" || bad "lag hand-off: rc=$rc — $out"
+python3 - "$HOME/projects.json" sala-test-rn1 gamma-foo-rn1 <<'PY'
+import json, sys
+rp, old, new = sys.argv[1:4]; rec = json.load(open(rp))
+for pr in rec["projects"].values():
+    if pr["key"] == "projects/foo" and old in pr["agents"]: pr["agents"][new] = pr["agents"].pop(old)
+json.dump(rec, open(rp, "w"))
+PY
+waitfor "tmux has-session -t =gamma-foo-rn1 2>/dev/null && posted sala-test-rn1 gamma-foo-rn1" 90 && [ -z "$(row sala-test-rn1)" ] && [ -n "$(row gamma-foo-rn1)" ] \
+    && ok "the record caught up: the worker read it back, renamed the session and the map row, and posted" || bad "worker success: $(slurp "$SALA_LOG_DIR/salamander-rename.log" | tail -3) / $(slurp "$POSTS")"
+: > "$POSTS"; mode 409busy; setname sala-test-rn2 gamma-foo-rn2
+out=$("$SALA" rename sala-test-rn2 gamma-foo-rn2 2>&1); rc=$?
+echo "$out" | sed 's/^/    /' | cut -c1-300
+[ "$rc" = 0 ] && has "$out" "stackshot is busy with another rename of projects/foo" && has "$out" "retrying every minute" && ! has "$out" "rename refused" && tmux has-session -t =sala-test-rn2 2>/dev/null \
+    && ok "409 in progress on the first attempt: handed to the worker, no refusal, nothing renamed yet" || bad "409 busy: rc=$rc — $out"
+sleep 2; mode renamed
+waitfor "tmux has-session -t =gamma-foo-rn2 2>/dev/null && posted sala-test-rn2 gamma-foo-rn2" 90 && ok "the page freed up: the worker's next try renamed it" || bad "409 busy worker: $(slurp "$SALA_LOG_DIR/salamander-rename.log" | tail -3)"
+unset SALA_RENAME_RETRY_EVERY SALA_RENAME_RETRY_TRIES
+tmux kill-session -t =gamma-foo-rn1 2>/dev/null; tmux kill-session -t =gamma-foo-rn2 2>/dev/null
 # put the name back to what the sections below expect (o4's renamed session was gamma-foo-qux): none of them uses it, the session is closed
 tmux kill-session -t =gamma-foo-quuux 2>/dev/null; MAP_BEFORE=$(slurp "$MAP")
 
