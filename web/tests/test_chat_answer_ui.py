@@ -883,3 +883,92 @@ def test_the_open_row_of_a_step_shows_its_words_above_the_link_and_asks_once(ser
     assert browser.evaluate("window.__steps.length") == 1
     click(browser, f"{row(1)}.querySelector('button.v3-title')")
     assert browser.evaluate(f"{SHOWN}({row(1)}.querySelector('.ans-step'))") is False
+
+
+# ── a decision card whose frame shows nothing: the question and a link to the board ────────────────────────────
+# api/v3/item/<key> answered from this table ({} for a key it does not hold: 502); each read is counted in window.__reads
+ASK_STUB = """(() => { if (window.top !== window) return; const real = window.fetch.bind(window); window.__reads = []; window.__asks = %s;
+  window.fetch = (u, o) => { const m = /^api\\/v3\\/item\\/(\\d+)$/.exec(String(u)); if (!m) return real(u, o); window.__reads.push(m[1]);
+    const a = window.__asks[m[1]];
+    return Promise.resolve(a === undefined ? new Response('{}', { status: 502 }) : new Response(JSON.stringify({ ask: a, step: '' }), { headers: { 'Content-Type': 'application/json' } })); }; })()"""
+QUESTION = "Which venue should host the demo?"
+ASK = "c => c.querySelector('.ans-ask')"
+
+
+def open_decision(browser, served, monkeypatch, frames, asks: dict, theme: str = "dark", timing: dict | None = None) -> None:
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": ASK_STUB % json.dumps(asks)})
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": f"document.documentElement.setAttribute('data-theme', '{theme}')"})
+    rows = [{**frames.row(1, "Pick a venue"), "kind": "decision"}, {**frames.row(2, "Move the sample file"), "kind": "step"}]
+    open_answer(browser, served, monkeypatch, rows, replies=("Two are yours.\n[card: item#1]\n[card: item#2]",), size=PHONE, timing=timing)
+
+
+def ask_looks(browser, i: int = 0) -> dict:
+    """What a card shows of the question and the link, and how tall the card is."""
+    return browser.evaluate(f"""(() => {{ const c = {card(i)}, a = ({ASK})(c), t = a.querySelector('.ans-ask-text'), l = a.querySelector('a.ans-ask-link'), cs = getComputedStyle,
+      lh = l.getBoundingClientRect(), th = t && t.getBoundingClientRect();
+      return {{ shown: {SHOWN}(a), text: t && t.textContent, link: l.textContent, href: l.href, target: l.target, linkShown: {SHOWN}(l), frame: {SHOWN}(c.querySelector('iframe')),
+        height: c.getBoundingClientRect().height, wide: document.documentElement.scrollWidth <= innerWidth && a.scrollWidth <= a.clientWidth,
+        order: !t || th.bottom <= lh.top + 1, ink: cs(l).color !== cs(c.querySelector('li.wait-row')).backgroundColor, inkText: !t || cs(t).color !== cs(c.querySelector('li.wait-row')).backgroundColor }}; }})()""")
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_a_decision_card_whose_frame_says_signed_out_shows_the_question_and_the_link_to_the_board(served, browser, monkeypatch, frames, theme):
+    frames.first["1"] = {"state": "signed_out", "height": 200}
+    open_decision(browser, served, monkeypatch, frames, {"1": QUESTION}, theme)
+    ready(frames, "1")
+    wait(browser, f"{card(0)}.classList.contains('ans-plain') && {SHOWN}(({ASK})({card(0)}))")
+    wait(browser, f"!!({ASK})({card(0)}).querySelector('.ans-ask-text')")
+    got = ask_looks(browser)
+    assert got["text"] == QUESTION and got["link"] == "Open the board item to answer" and got["href"] == frames.url(1) + "/brief", got
+    assert got["linkShown"] and got["target"] == "_blank" and got["frame"] is False and got["wide"] and got["order"] and got["ink"] and got["inkText"], got
+    assert got["height"] < 200, got
+    assert browser.evaluate("window.__reads.filter((k) => k === '1').length") == 1, "one read for the decision"
+
+
+def test_a_decision_card_whose_frame_stays_silent_shows_the_question_and_the_link_to_the_board(served, browser, monkeypatch, frames):
+    frames.first["1"] = None
+    open_decision(browser, served, monkeypatch, frames, {"1": QUESTION}, timing={"silent": 700})
+    wait(browser, f"{card(0)}.classList.contains('ans-plain') && !!({ASK})({card(0)}).querySelector('.ans-ask-text')")
+    got = ask_looks(browser)
+    assert got["text"] == QUESTION and got["href"] == frames.url(1) + "/brief" and got["linkShown"] and got["frame"] is False and got["height"] < 200, got
+
+
+def test_a_decision_card_whose_frame_is_open_shows_its_frame_and_no_second_copy_of_the_question(served, browser, monkeypatch, frames):
+    frames.first["1"] = {"state": "open", "height": 200}
+    open_decision(browser, served, monkeypatch, frames, {"1": QUESTION})
+    ready(frames, "1")
+    wait(browser, f"{SHOWN}({card_frame(0)}) && {card_frame(0)}.style.height === '200px' && !{card(0)}.classList.contains('ans-plain')")
+    assert browser.evaluate(f"[{SHOWN}(({ASK})({card(0)})), ({ASK})({card(0)}).childElementCount, window.__reads.includes('1')]") == [False, 0, False]
+
+
+def test_a_later_open_word_from_the_frame_takes_the_question_and_the_link_away_again(served, browser, monkeypatch, frames):
+    frames.first["1"] = {"state": "signed_out", "height": 200}
+    open_decision(browser, served, monkeypatch, frames, {"1": QUESTION})
+    ready(frames, "1")
+    wait(browser, f"{SHOWN}(({ASK})({card(0)}))")
+    say(browser, card_frame(0), state="open", height=200)
+    wait(browser, f"!{card(0)}.classList.contains('ans-plain') && {SHOWN}({card_frame(0)}) && !{SHOWN}(({ASK})({card(0)}))")
+    assert browser.evaluate(f"({ASK})({card(0)}).childElementCount") == 0
+    say(browser, card_frame(0), state="signed_out", height=200)
+    wait(browser, f"{SHOWN}(({ASK})({card(0)}))")
+    assert browser.evaluate("window.__reads.filter((k) => k === '1').length") == 1, "the second showing is from the copy already read"
+
+
+def test_a_step_card_shows_its_step_and_no_question_block(served, browser, monkeypatch, frames):
+    frames.first["1"] = {"state": "signed_out", "height": 200}
+    open_decision(browser, served, monkeypatch, frames, {"1": QUESTION, "2": "Ignored for a step"})
+    wait(browser, f"{CARDS}.length === 2 && {SHOWN}(({ASK})({card(0)}))")
+    assert browser.evaluate(f"[{SHOWN}(({ASK})({card(1)})), ({ASK})({card(1)}).childElementCount, {card(1)}.querySelectorAll('iframe').length]") == [False, 0, 0]
+    assert browser.evaluate("window.__reads.sort().join(',')") == "1,2", "the step is read as before, the decision once for its question"
+
+
+def test_a_decision_with_no_question_text_shows_only_the_link(served, browser, monkeypatch, frames):
+    frames.first["1"] = {"state": "signed_out", "height": 200}
+    open_decision(browser, served, monkeypatch, frames, {"1": ""})
+    ready(frames, "1")
+    wait(browser, f"{SHOWN}(({ASK})({card(0)}))")
+    wait(browser, "window.__reads.length >= 1")
+    got = browser.evaluate(f"(() => {{ const a = ({ASK})({card(0)}); return [a.querySelector('.ans-ask-text'), [...a.children].map((n) => n.tagName), a.querySelector('a').href]; }})()")
+    assert got == [None, ["A"], frames.url(1) + "/brief"], got
+

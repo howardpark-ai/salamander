@@ -309,6 +309,7 @@ window.SALA_I18N_EN = {
   "app.wait.dialog": "answer Claude's question first",
   "app.working": "Working",
   "chat.answer.answered": "Answered",
+  "chat.answer.board": "Open the board item to answer",
   "chat.answer.changed": "The question changed. Open the item to read it again.",
   "chat.answer.changedShort": "Changed",
   "chat.answer.frame": "Answer {id}",

@@ -263,6 +263,10 @@ window.SalaAnswerFrame = (() => {
       if (had) c.li.querySelector(":scope > .wait-line").replaceWith(fresh.querySelector(":scope > .wait-line"));
     }
     paintStep(c.step, it);
+    // a decision whose frame shows nothing (plain): its question and the link to answer it on the board stand in the frame's place
+    const ask = off && c.newest && it.kind !== "step";
+    if (ask) wantStep(it, true);
+    paintAsk(c.ask, it, ask);
     say(c.line, !off && s === "changed" ? LINES.changed : null);
   }
   // an earlier card is here only while its frame is sending (thread()): once that is over it goes
@@ -296,6 +300,17 @@ window.SalaAnswerFrame = (() => {
     }
     node.hidden = !text;
   }
+  // the question of a decision (api/v3/item `ask`, from the same read and copy as a step's words) and the link to the item's brief page, where the board's
+  // own buttons answer it. The page writes nothing: it holds the question and the way to the board
+  const ASK_LINK = "chat.answer.board";
+  function paintAsk(node, it, on) {
+    const e = it.stepKey ? steps.get(it.stepKey) : null, text = on && e ? e.ask : "", page = on ? briefPage(it.url) : "", key = on ? text + "\n" + page : "";
+    if (node.dataset.key !== key) {
+      node.dataset.key = key;
+      node.replaceChildren(...(on ? [...(text ? [el("p", { class: "ans-ask-text", text })] : []), link("ans-ask-link", page, { "data-i18n": ASK_LINK, text: tl(ASK_LINK) })] : []));
+    }
+    node.hidden = !on;
+  }
   const stepBoxOf = (it) => it.stepBox || (it.stepBox = el("div", { class: "ans-step", hidden: true }));
   async function readStep(it, e) {
     const r = e.r;
@@ -305,6 +320,7 @@ window.SalaAnswerFrame = (() => {
       if (res.ok) {
         const d = await res.json();
         if (d && typeof d.step === "string") e.text = d.step.trim();
+        if (d && typeof d.ask === "string") e.ask = d.ask.trim();
       }
     } catch { /* the words stay as they were */ }
     e.at = Date.now();
@@ -318,12 +334,13 @@ window.SalaAnswerFrame = (() => {
       readStep(it, e).finally(() => { reading--; pump(); });
     }
   }
-  function wantStep(it) {
-    const r = it.kind === "step" && it.listed ? readOf(it.id, it.w) : null;
+  // `ask`: the card of a decision that shows no frame wants the question, which the item's read holds beside the step
+  function wantStep(it, ask) {
+    const r = (it.kind === "step" || ask) && it.listed ? readOf(it.id, it.w) : null;
     if (!r) return;
     let e = steps.get(r.ck);
     if (!e) {
-      e = { text: "", at: 0, busy: false, r };
+      e = { text: "", ask: "", at: 0, busy: false, r };
       steps.set(r.ck, e);
       while (steps.size > STEP_KEEP) steps.delete(steps.keys().next().value);
     }
@@ -512,10 +529,10 @@ window.SalaAnswerFrame = (() => {
       used.add(key);
       if (!c) {
         // the card is the strip's own row (app.js's maker), its body always open: the step's words or the board's frame, and the one line of the item's state
-        const line = el("p", { class: "ans-line", hidden: true }), slot = el("div", { class: "ans-slot" }), step = el("div", { class: "ans-step", hidden: true });
+        const line = el("p", { class: "ans-line", hidden: true }), slot = el("div", { class: "ans-slot" }), step = el("div", { class: "ans-step", hidden: true }), ask = el("div", { class: "ans-ask", hidden: true });
         const li = makeRow(it.w);
-        li.append(el("div", { class: "ans-cbody" }, step, line, slot));
-        c = { it, node: el("div", { class: "ans-under" }, el("ul", { class: "ans-card" }, li)), li, line, slot, step, newest: false, box: null, seq: ++made, sent: false };
+        li.append(el("div", { class: "ans-cbody" }, step, ask, line, slot));
+        c = { it, node: el("div", { class: "ans-under" }, el("ul", { class: "ans-card" }, li)), li, line, slot, step, ask, newest: false, box: null, seq: ++made, sent: false };
         cards.set(key, c);
       }
       c.newest = top;

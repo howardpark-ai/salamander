@@ -23,6 +23,12 @@ body.chat-session #chat > .ans-under .ans-step, :is(body.chat-session, body) #ch
 body.chat-session #chat > .ans-under .ans-step[hidden], :is(body.chat-session, body) #chat-strip-wait .wait-row .ans-step[hidden] { display: none; }
 body.chat-session #chat > .ans-under .ans-step a, :is(body.chat-session, body) #chat-strip-wait .wait-row .ans-step a { color: var(--link); text-decoration: underline; }
 :is(body.chat-session, body) #chat-strip-wait .wait-row:not(.v3-open) > .ans-step { display: none; }
+/* a decision whose frame shows nothing: its question (wrapped whole, never cut) and the link to the board, in the frame's place */
+body.chat-session #chat > .ans-under .ans-ask { min-width: 0; margin: 0 0 8px; font-size: 13px; line-height: 20px; color: var(--text); }
+body.chat-session #chat > .ans-under .ans-ask[hidden] { display: none; }
+body.chat-session #chat > .ans-under .ans-ask-text { margin: 0 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+body.chat-session #chat > .ans-under .ans-ask-link { display: inline-block; padding: 2px 0; color: var(--link); text-decoration: underline; overflow-wrap: anywhere; }
+@media (pointer: coarse) { body.chat-session #chat > .ans-under .ans-ask-link { padding: 12px 0; } }
 body.chat-session #chat > .ans-under p.ans-line { margin: 4px 0 0; font-size: 13px; line-height: 20px; color: var(--text); }
 body.chat-session #chat > .ans-under p.ans-line[hidden] { display: none; }
 body.chat-session #chat > .ans-under p.ans-line.ans-ok::before { content: "\2713\00a0"; color: var(--idle); }
