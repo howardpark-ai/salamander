@@ -319,6 +319,7 @@ window.SALA_I18N_EN = {
   "chat.ask.howMulti": "To answer, use the Terminal tab. To answer in your own words, send esc first, then your message.",
   "chat.ask.howTerm": "To answer, use the Terminal tab.",
   "chat.ask.multi": "You can pick more than one.",
+  "chat.recovered": "Recovered from the transcript after the session ended.",
   "chat.hit.borrowed": "Not in the chat's list; shown here as the transcript has it.",
   "chat.card.artifact": "Claude artifact",
   "chat.card.mockup": "Canvas {n}",

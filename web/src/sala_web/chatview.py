@@ -1,0 +1,443 @@
+"""The chat screen's thread drawn from the chat store (GET /api/chat/thread, stage P2e). What the owner wrote and what was answered to them is decided by the store
+(chatstore.py: one line per input and per final reply, `to` "user" or "sessions", status "ok" or "refused"); the transcript only lends what the store does not hold.
+The old path (chatthread.answer, the transcript alone) stays behind SALA_CHAT_FROM=transcript until a later stage deletes it.
+
+THE MESSAGES, in time order.
+  1. Every store line that is the owner's input, or a reply to the owner (to "user", status ok), is drawn: a reply to a turn another session started (a relayed
+     answer) too, which the transcript path leaves out unless it carries the owner's mark. A line the reconcile job wrote (`recovered`) is drawn with the key
+     `recovered: true`, and the page puts a small note on it. A reply to sessions only, a refused line and a delivered message (`from` "other") are not drawn.
+  2. A store line that the transcript also holds (same words, same role, within MATCH_MS) is drawn as the transcript's message: its uuid, time, cards, images
+     and files. An owner's line is compared and drawn without Claude Code's pasted_content wrapper and any system-reminder block (the transcript drops them
+     too), so a line with an image chip or a paste is the transcript's message and never drawn twice, tags and all. A line the transcript does not hold (the relayed answer, a recovered one, a web message not yet delivered) is built from the line alone, its uuid
+     the line's id.
+  3. The rest of what the thread shows is not in the store: the words a turn writes on the way to a tool call (a transcript block of type `thinking` the API
+     labels narration, drawn as text), the files and questions of a reply, an interrupt, a command's output. The store holds final replies and inputs only, so these
+     still come from the transcript (chatthread's selector over the page's time window), and the board ids in them are linked here: the reply-links mod
+     (outside this repo) links a reply's text as it streams and never sees these lines. A transcript message that is none of the store's (and is not held back by
+     the store: a reply to sessions only, a refused one) is kept, so no line the old screen draws goes missing.
+
+PAGES keep the keys the page reads: {"session", "messages", "offset", "before", "start", "busy", "cards"}; a cursor is a store line's `seq` (`before`: the first
+line of the page; `after`: its last). A page covers the time from its first store line to the next page's first. `later` is gone (the store line is written when
+the Stop hooks have passed, so nothing waits). A page looks for its lines' copies (and a message's line) by time, SLACK_S either side, never by a count of lines, so a message queued long before it was
+delivered is drawn once whatever the page size. `around` and `entry` (a Search result's transcript position) are the old path's.
+
+LINKING. `<board>#N` (or `<board>#sN`) for each board that has a web address (the boards file's, and the home board's own), by shape, in text outside code and
+links, the same shapes the reply-links mod links, with the run `<board>#1, #2 and #3` continuing its board. The address is never a fixed host; a board with no
+address is left as written."""
+
+from __future__ import annotations
+
+import bisect
+import logging
+import os
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import chatcausal as CC
+from . import chatkeep as CK
+from . import chatstore as CS
+from . import chatthread as CTH
+from . import chatturns as CT
+from . import outbox as OB
+from . import transcript as TR
+
+log = logging.getLogger("sala_web")
+
+FLAG = "SALA_CHAT_FROM"
+SLACK_S = 3600.0               # seconds a transcript window reaches past a page's store lines, to find the transcript's copy of a line (a message queued while busy)
+DUP_MS = 5000                  # two store lines of one role with the same words this close are one message the store wrote twice (a chip line after the words line)
+MATCH_MS = CS.JOIN_MS          # a store line and a transcript message with the same words are one when they meet within this
+PROBE = 64 << 10               # the binary search for a time stops this close, then reads on line by line
+CACHE_MAX = CTH.CACHE_MAX
+TBASE = 1 << 44                # a page cursor from here up is a transcript byte position (TBASE + position), below it a store line's `seq`
+
+
+def from_transcript() -> bool:
+    """Whether the old path is asked for (SALA_CHAT_FROM=transcript)."""
+    return os.environ.get(FLAG, "").strip().lower() == "transcript"
+
+
+# ── board ids in a mid-turn line ───────────────────────────────────────────────
+_PROTECT = re.compile(r"```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)|`[^`\n]*`|\[[^\]\n]*\]\([^)\n]*\)|https?://\S+", re.S)
+_RUN = re.compile(r"(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+|\s*/\s*)#([1-9][0-9]{0,8})(?![A-Za-z0-9_])")
+
+
+def _id_re(webs: dict[str, str]):
+    names = sorted(webs, key=len, reverse=True)
+    return re.compile(r"(?<![A-Za-z0-9_#/-])(" + "|".join(re.escape(b) for b in names) + r")#(s?)([1-9][0-9]{0,8})(?![A-Za-z0-9_])")
+
+
+def _link(text: str, webs: dict[str, str], ids) -> str:
+    out, at = [], 0
+    for m in ids.finditer(text):
+        if m.start() < at:
+            continue
+        web = webs.get(m.group(1))
+        if not web:
+            continue
+        out.append(text[at:m.start()])
+        out.append(f"[{m.group(1)}#{m.group(2)}{m.group(3)}]({web}/items/{m.group(3)})")
+        at = m.end()
+        while True:
+            run = _RUN.match(text, at)
+            if run is None:
+                break
+            out.append(text[at:run.start(1) - 1])
+            out.append(f"[#{run.group(1)}]({web}/items/{run.group(1)})")
+            at = run.end()
+    out.append(text[at:])
+    return "".join(out)
+
+
+def link_ids(text: str, webs: dict[str, str]) -> str:
+    """`text` with the board ids that name a board of `webs` ({board: web address}) as markdown links; code, links and bare addresses are left as they are."""
+    if not webs or "#" not in text:
+        return text
+    ids = _id_re(webs)
+    out, at = [], 0
+    for p in _PROTECT.finditer(text):
+        out.append(_link(text[at:p.start()], webs, ids))
+        out.append(p.group(0))
+        at = p.end()
+    out.append(_link(text[at:], webs, ids))
+    return "".join(out)
+
+
+def _linked(m: dict, webs: dict[str, str]) -> dict:
+    """The message with its text blocks linked (a copy; the transcript read's messages are the cache's own)."""
+    if m.get("role") != "assistant" or not any(b.get("kind") == "text" for b in m.get("blocks", [])):
+        return m
+    return {**m, "blocks": [{**b, "text": link_ids(b.get("text") or "", webs)} if b.get("kind") == "text" else b for b in m["blocks"]]}
+
+
+# ── the transcript's part ──────────────────────────────────────────────────────
+_TS = re.compile(rb'"timestamp":\s*"([^"]+)"')
+
+
+def _line_ts(line: bytes) -> float | None:
+    m = _TS.search(line)
+    return CTH._epoch(m.group(1).decode("ascii", "replace")) if m else None
+
+
+def _pos_at(path: Path, ts: float) -> int:
+    """The start of the first line whose time is `ts` or later (the complete end of the file when none is). A search by halves, then a read on from where it
+    stopped, so the cost is the same for a file of any size; a line with no time (a summary) takes its neighbor's."""
+    end = TR.complete_end(path)
+    lo, hi = 0, end
+    with path.open("rb") as f:
+        while hi - lo > PROBE:
+            mid = (lo + hi) // 2
+            f.seek(mid)
+            f.readline()
+            at = f.tell()
+            t = None
+            while t is None and f.tell() < hi:
+                line = f.readline()
+                if not line:
+                    break
+                t = _line_ts(line)
+            if t is None:
+                hi = mid          # nothing with a time between here and `hi`: look before
+            elif t < ts:
+                lo = at
+            else:
+                hi = mid
+        f.seek(lo)
+        while f.tell() < end:
+            at = f.tell()
+            line = f.readline()
+            t = _line_ts(line)
+            if t is not None and t >= ts:
+                return at
+    return end
+
+
+def _window(path: Path, sid: str, owner: str, rest: bool, draw: frozenset, lo: float, hi: float | None, cache: dict) -> tuple[list[dict], list[dict]]:
+    """(the messages the thread's selector shows, the final replies it still holds for their Stop hooks) of the lines from time `lo` (epoch seconds) up to `hi`
+    (None: the file's end), starting at the turn that holds `lo`. Kept in `cache` while the file is unchanged, as chatthread.tail keeps the newest page."""
+    st = path.stat()
+    key = ("view", str(path), rest, int(lo), None if hi is None else int(hi))
+    stamp = (st.st_size, st.st_mtime_ns, sid, owner, draw)
+    hit = cache.get(key)
+    if hit is not None and hit[0] == stamp and (hit[2] is None or hit[2] > CTH._now()):
+        return hit[1]
+    end = TR.complete_end(path)
+    stop = end if hi is None else _pos_at(path, hi)
+    start = CTH._turn_start(path, _pos_at(path, lo))
+    if stop <= start:
+        found: tuple[list[dict], list[dict]] = ([], [])
+        due = None
+    else:
+        groups, sel = CTH._scan(path, sid, owner, start, stop, rest, draw)
+        found = ([it["m"] for g in groups for it in g], [h["m"] for h in sel.hold])
+        due = sel.due()
+    if len(cache) >= CACHE_MAX:
+        cache.clear()
+    cache[key] = (stamp, found, due)
+    return found
+
+
+# ── the store's part ───────────────────────────────────────────────────────────
+def _iso(ts_ms: int) -> str:
+    return datetime.fromtimestamp(ts_ms / 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{int(ts_ms) % 1000:03d}Z"
+
+
+def _words(m: dict) -> str:
+    return "\n".join(b.get("text", "") for b in m.get("blocks", []) if b.get("kind") not in ("image", "file_image"))
+
+
+def _owner_words(text: str) -> str:
+    """An owner's store body as the transcript draws it: Claude Code's pasted_content wrapper and any system-reminder block (the "sent from" line the web
+    adds) are not the owner's words and never drawn; the words inside the wrapper stay."""
+    return TR.PASTED_RE.sub("", TR.REMINDER_RE.sub("", text)).strip()
+
+
+def _built(r: dict, role: str, mark) -> dict | None:
+    """The message a store line draws as when the transcript has no copy of it."""
+    body = r["body"]
+    if role == "user" and isinstance(body, str):
+        body = _owner_words(body)
+        if not body:
+            return None
+    m = {"uuid": r["id"], "role": role, "ts": _iso(int(r["ts"])), "blocks": [{"kind": "text", "text": body, "truncated": False}]}
+    if role == "assistant":
+        m = CK._strip_mark(m, mark)
+        if r.get("recovered"):
+            m["recovered"] = True
+    return m if m["blocks"] else None
+
+
+class _Line:
+    """One store line of the thread: the line, who wrote it, whether the screen draws it, and the words it is matched by."""
+    __slots__ = ("r", "role", "shown", "words", "seq", "ts")
+
+    def __init__(self, r: dict, mark):
+        self.r = r
+        self.role = "user" if r["from"] == "user" else "assistant"
+        self.shown = r["status"] == "ok" and (self.role == "user" or r["to"] == "user")
+        text = r["body"] if isinstance(r["body"], str) else ""
+        if self.role == "assistant":
+            text = CT.shown_text(text, mark) or re.sub(r"\A\s*\[for [^\]\n]*\]\s*", "", text)
+        else:
+            text = _owner_words(text)
+        self.words = CS._norm(text)
+        self.seq, self.ts = int(r.get("seq") or 0), int(r.get("ts") or 0)
+
+
+def _lines(rows: list[dict], mark) -> list[_Line]:
+    return [_Line(r, mark) for r in rows if r.get("kind") == "text" and r["from"] != "other" and isinstance(r.get("id"), str)]
+
+
+def _stamp_ms(m: dict) -> float:
+    return CTH._epoch(m.get("ts")) * 1000
+
+
+def _same_words(a: str, b: str) -> bool:
+    """chatstore._same on words that are already normalized (`_norm`): the same, or one inside the other."""
+    return bool(a) and bool(b) and (a == b or a in b or b in a)
+
+
+def _match(lines: list[_Line], msgs: list[dict], skip: set[int] | None = None) -> dict[int, _Line]:
+    """{index in msgs: the store line it is the transcript's copy of}: per line in order, the unused message of the same role with the same words that is
+    nearest in time and within MATCH_MS. A message's words are normalized once, and only when a line comes near it; the messages of a role are sorted by
+    time, so a line looks at those within MATCH_MS only. `skip`, when given, takes the id of each shown user line that is only a second store line of a message
+    (the same words within DUP_MS of a line that claimed the transcript's copy, or of a store-only line, of which the longer is kept): drawn nowhere."""
+    out: dict[int, _Line] = {}
+    stamps = [_stamp_ms(m) for m in msgs]
+    by_role: dict[str, tuple[list[float], list[int]]] = {}
+    for role in {m.get("role") for m in msgs}:
+        order = sorted((i for i, m in enumerate(msgs) if m.get("role") == role), key=lambda i: (stamps[i], i))
+        by_role[role] = ([stamps[i] for i in order], order)
+    texts: dict[int, str] = {}
+    seen: list[tuple[_Line, bool]] = []      # the shown user lines so far, and whether each claimed a transcript message
+    gone: set[int] = skip if skip is not None else set()
+    for ln in lines:
+        if not ln.words:
+            continue
+        best, gap = None, 0.0
+        if ln.role in by_role:
+            keys, order = by_role[ln.role]
+            for k in range(bisect.bisect_left(keys, ln.ts - MATCH_MS), bisect.bisect_right(keys, ln.ts + MATCH_MS)):
+                i = order[k]
+                if i in out:
+                    continue
+                if i not in texts:
+                    texts[i] = CS._norm(_words(msgs[i]))
+                if not _same_words(texts[i], ln.words):
+                    continue
+                d = abs(stamps[i] - ln.ts)
+                if best is None or d < gap or (d == gap and i < best):
+                    best, gap = i, d
+        if best is not None:
+            out[best] = ln
+        if ln.role != "user" or not ln.shown:
+            continue
+        twin = None
+        if best is None:
+            for x, claimed in reversed(seen):
+                if ln.ts - x.ts > DUP_MS:
+                    break
+                if id(x) not in gone and abs(ln.ts - x.ts) <= DUP_MS and _same_words(x.words, ln.words):
+                    twin = (x, claimed)
+                    break
+        if twin is None:
+            seen.append((ln, best is not None))
+        elif twin[1] or len(twin[0].words) >= len(ln.words):
+            gone.add(id(ln))
+        else:      # two store-only lines: the one with more words (the chip) is the one drawn
+            gone.add(id(twin[0]))
+            seen.append((ln, False))
+    return out
+
+
+def _cursor(v: object) -> int:
+    if isinstance(v, bool) or not isinstance(v, (int, str)) or (isinstance(v, str) and not (v.isascii() and v.isdigit() and len(v) <= 18)):
+        raise TR.BadCursor("cursor is not an integer")
+    return int(v)
+
+
+def _bounded(lines: list[_Line], lo_ms: float, hi_ms: float | None) -> list[_Line]:
+    """The store lines whose transcript copies a page can hold: those within SLACK_S of the page's time window, however many lines that is. A line count
+    would cut off a queued line whose delivery is further than that many lines on, and the later page would draw the delivery a second time; the time window
+    is the same for a line and its copy on every page, so a message is drawn once whatever the page size."""
+    return [ln for ln in lines if lo_ms - SLACK_S * 1000 <= ln.ts and (hi_ms is None or ln.ts < hi_ms + SLACK_S * 1000)]
+
+
+def _cursor_of(pos: int) -> int:
+    """The page cursor of a transcript position: a number no store line's `seq` reaches, and 0 for the transcript's start."""
+    return TBASE + pos if pos > 0 else 0
+
+
+def _finish(doc: dict, msgs: list[dict], host: str) -> dict:
+    out = OB.tap_view(CK.with_cards([dict(m) for m in msgs], host))
+    return {**doc, "messages": out, "cards": {m["uuid"]: m["cards"] for m in out if "cards" in m}}
+
+
+def _history(path: Path, sess, owner: str, store_start: float, held: set[str], n: int, rest: bool, draw: frozenset, pos: int | None = None):
+    """The transcript's messages older than the store's first line (`store_start`, epoch ms), read as the old path reads them, from byte `pos` back (None: from
+    the first store line's time): (messages, the cursor of the page before, whether the transcript's start is in). `held`: uuids the store part draws (or the
+    store keeps off the screen), left out so no message is drawn twice."""
+    if pos is None:
+        pos = _pos_at(path, store_start / 1000)
+    if pos <= 0:
+        return [], 0, True
+    msgs, cursor, start = CTH.read_before(path, sess.session_id, owner, pos, n, rest, draw)
+    return [m for m in msgs if m["uuid"] not in held], cursor, start
+
+
+def _older(*, name, sess, path, owner, n, pos, host, cache, rest, state_dir, webs, lines, store_start) -> dict:
+    """The page of transcript history older than the store's first line, from byte `pos` back (a cursor of `answer`'s `before` that TBASE marks)."""
+    draw = CC.draw(path, owner, state_dir=state_dir)
+    at = store_start / 1000
+    t_shown, t_held = _window(path, sess.session_id, owner, rest, draw, at - SLACK_S, at + SLACK_S, cache)
+    msgs = t_shown + t_held
+    near = [ln for ln in lines if store_start - SLACK_S * 1000 <= ln.ts < store_start + SLACK_S * 1000]
+    held = {msgs[i]["uuid"] for i in _match(near, msgs) if _stamp_ms(msgs[i]) < store_start}
+    got, cursor, start = _history(path, sess, owner, store_start, held, n, rest, draw, pos)
+    if getattr(draw, "late", None):
+        got = CTH._below(got, dict(draw.late))
+    if webs:
+        got = [_linked(m, webs) for m in got]
+    working = sess.status in ("busy", "waiting")
+    return _finish({"session": name, "busy": bool(working and CTH.is_open(path, sess.session_id, owner)), "before": _cursor_of(cursor), "start": start}, got, host)
+
+
+def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, after, host: str, cache: dict, rest: bool = False,
+           state_dir: Path | None = None, webs: dict[str, str] | None = None) -> dict:
+    """The answer of GET /api/chat/thread for the chat session `name` (module docstring); at most one of `before` and `after` is given, and a bad one raises
+    TR.BadCursor. `webs`: {board: web address} for the ids of a mid-turn line. `sess` may be None: the store alone is read. With no store line at all the old
+    path answers (chatthread.answer); transcript history older than the store's first line is paged by the old path's reads (cursors TBASE + a byte position)."""
+    webs = {b: w for b, w in (webs or {}).items() if b and w}
+    path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id) if sess is not None else None
+    working = sess is not None and sess.status in ("busy", "waiting")
+    mark = CT._mark_re(owner)
+    lines = _lines(CS.lines(Path(state_dir), name), mark) if state_dir is not None else []
+    cut = _cursor(before) if before is not None else None
+    if not lines:       # no store line: the transcript alone, as the old path draws it
+        old = str(cut - TBASE) if cut is not None and cut >= TBASE else before
+        return CTH.answer(name=name, sess=sess, projects_dir=projects_dir, owner=owner, n=n, before=old, around=None, after=after, host=host, cache=cache,
+                          rest=rest, state_dir=state_dir)
+    store_start = min(ln.ts for ln in lines)
+    if cut is not None and cut >= TBASE:
+        if path is None:
+            return {"session": name, "messages": [], "before": 0, "start": True, "busy": False, "cards": {}}
+        return _older(name=name, sess=sess, path=path, owner=owner, n=n, pos=cut - TBASE, host=host, cache=cache, rest=rest, state_dir=state_dir, webs=webs,
+                      lines=lines, store_start=store_start)
+    vis = [ln for ln in lines if ln.shown and ln.words]
+    # the page's store lines, and the time it covers: from its first line to the next page's first
+    if before is not None:
+        older = [ln for ln in vis if ln.seq < cut]
+        page = older[-n:]
+        nxt = next((ln for ln in vis if ln.seq >= cut), None)
+    elif after is not None:
+        cut = _cursor(after)
+        newer = [ln for ln in vis if ln.seq > cut]
+        page = newer[:n]
+        nxt = newer[n] if len(newer) > n else None
+    else:
+        page = vis[-n:]
+        nxt = None
+    first = not page or page[0] is vis[0]      # the page reaches the store's first line
+    lo_ms = (store_start if first else page[0].ts) if page else 0     # the first page covers the time from the store's start
+    hi_ms = nxt.ts if nxt is not None else None
+    first_seq, last_seq = (page[0].seq, page[-1].seq) if page else (0, 0)
+    at_end = nxt is None and (after is None or not page or page[-1] is vis[-1])
+    on_page = {id(ln) for ln in page}
+
+    t_shown: list[dict] = []
+    t_held: list[dict] = []
+    draw = None
+    if path is not None and page:
+        draw = CC.draw(path, owner, state_dir=state_dir)
+        t_shown, t_held = _window(path, sess.session_id, owner, rest, draw, lo_ms / 1000 - SLACK_S, None if hi_ms is None else hi_ms / 1000 + SLACK_S, cache)
+    all_msgs = t_shown + t_held
+    twins: set[int] = set()
+    matched = _match(_bounded(lines, lo_ms, hi_ms), all_msgs, twins)
+
+    kept: list[dict] = []
+    got: set[int] = set()              # the store lines of this page that the transcript's messages stand for
+    for i, m in enumerate(all_msgs):
+        ln = matched.get(i)
+        if ln is not None:
+            if id(ln) in on_page:
+                got.add(id(ln))
+                kept.append({**m, "recovered": True} if ln.r.get("recovered") else m)    # the store line is on this page: drawn as the transcript has it
+            continue                   # on another page, or the store keeps it off the screen
+        if i >= len(t_shown) or not (lo_ms <= _stamp_ms(m) and (hi_ms is None or _stamp_ms(m) < hi_ms)):
+            continue
+        kept.append(_linked(m, webs) if webs else m)
+    stamps = [_stamp_ms(m) for m in kept]
+    for ln in page:
+        if id(ln) in got or id(ln) in twins:
+            continue
+        m = _built(ln.r, ln.role, mark)
+        if m is None:
+            continue
+        at = len(kept)
+        while at > 0 and stamps[at - 1] > ln.ts:
+            at -= 1
+        kept.insert(at, m)
+        stamps.insert(at, ln.ts)
+
+    open_ = bool(working and path is not None and CTH.is_open(path, sess.session_id, owner))
+    doc: dict = {"session": name, "busy": bool(working and open_)}
+    if after is not None:
+        doc.update(after=last_seq, end=at_end)
+    else:
+        back, start = first_seq, False
+        if first:      # the store's start: the transcript's history before it goes on, by the old path's reads
+            if path is None:
+                back, start = 0, True
+            else:
+                held = {all_msgs[i]["uuid"] for i in matched if _stamp_ms(all_msgs[i]) < store_start}
+                pos = _pos_at(path, store_start / 1000)
+                more = False
+                if pos > 0:      # is there a message older than the store's start (one read of one message)
+                    probe, cursor, _ = _history(path, sess, owner, store_start, held, 1, rest, draw if draw is not None else CC.draw(path, owner, state_dir=state_dir), pos)
+                    more = bool(probe) or cursor > 0
+                back, start = (_cursor_of(pos), False) if more else (0, True)
+        doc.update(before=back, start=start)
+        if before is None:
+            doc["offset"] = last_seq
+    return _finish(doc, kept, host)

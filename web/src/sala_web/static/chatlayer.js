@@ -301,6 +301,7 @@ window.SalaThreadLayer = (() => {
       node.classList.add("cl-borrowed");
       node.prepend(el("div", { class: "cl-borrowed-note", ...tx("chat.hit.borrowed") }));
     }
+    if (m.recovered && node) node.append(el("div", { class: "cl-recovered-note", ...tx("chat.recovered") }));   // the reconcile job wrote it from the transcript (chatview.py)
     st.nodes.set(m.uuid, { sig, node });
     return node;
   }
