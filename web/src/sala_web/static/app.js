@@ -699,9 +699,9 @@ function chatBackRow(m, now) {
     row.classList.add("held");
     if (typeof m.reply_head === "string" && m.reply_head) row.append(el("div", { class: "back-head", text: m.reply_head }));
   }
-  // a row that comes from a board item says who holds it and how far it is, on one line under the title (set as text; the line is cut, never wrapped: style.css .back-head)
-  const mover = typeof m.mover === "string" ? m.mover : "", note = typeof m.progress === "string" ? m.progress : "";
-  if (mover || note) row.append(el("div", { class: "back-head", text: mover && note ? mover + " · " + note : mover || note }));
+  // a row that comes from a board item shows how far it is, on one line under the title (set as text; the line is cut, never wrapped: style.css .back-head); no session name, and no line without a note
+  const note = typeof m.progress === "string" ? m.progress : "";
+  if (note) row.append(el("div", { class: "back-head", text: note }));
   // a reply whose open the server took shows "Writing..." (quiet text, no press) for as long as the strip still lists it (pruneOpening)
   const writing = state === "held" && !!m.answer && chatView.opening.has(m.answer);
   const pressable = state === "held" && !!m.answer && m.pressable === true && !writing;     // the server names the one reply a press may open (deliveryqueue.head)
