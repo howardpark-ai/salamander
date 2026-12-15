@@ -215,16 +215,25 @@ class _Line:
     __slots__ = ("r", "role", "shown", "words", "seq", "ts")
 
     def __init__(self, r: dict, mark):
+        """`mark`: the owner's mark (CT._mark_re)."""
         self.r = r
         self.role = "user" if r["from"] == "user" else "assistant"
         self.shown = r["status"] == "ok" and (self.role == "user" or r["to"] == "user")
-        text = r["body"] if isinstance(r["body"], str) else ""
-        if self.role == "assistant":
-            text = CT.shown_text(text, mark) or re.sub(r"\A\s*\[for [^\]\n]*\]\s*", "", text)
-        else:
-            text = _owner_words(text)
-        self.words = CS._norm(text)
+        self.words = _line_words(self.role, r["body"], mark)
         self.seq, self.ts = int(r.get("seq") or 0), int(r.get("ts") or 0)
+
+
+def _line_words(role: str, body, mark) -> str:
+    """The words a store line of `role` is matched by (_Line.words): its `body` as the screen draws it, normalized. The one place that decides it.
+    The patterns are run only on a text that can hold what they take off: the urgent line and the mark open with "[", the owner's wrappers and the web's stamp
+    with "<". Any other text is its words as they are (a store holds thousands of lines, and this is read for each)."""
+    text = body if isinstance(body, str) else ""
+    if role == "assistant":
+        if "[" in text:
+            text = CT.shown_text(text, mark) or re.sub(r"\A\s*\[for [^\]\n]*\]\s*", "", text)
+    elif "<" in text:
+        text = _owner_words(text)
+    return CS._norm(text) if "<" in text else " ".join(text.split())
 
 
 def void_ids(rows: list[dict], by: str = "human") -> set[str]:

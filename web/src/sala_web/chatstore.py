@@ -383,7 +383,7 @@ def append_recovered(root: Path, session: str, text: str, ts_ms: int, zone=None)
 
 def looks_delivered(text: str) -> bool:
     t = CK.unstamp(text).lstrip()
-    return t.startswith(DELIVERED) or "<!-- sala -->" in t[:200] or ENVELOPE.match(t) is not None
+    return t.startswith(DELIVERED) or t.find("<!-- sala -->", 0, 200) >= 0 or (t.startswith("from: ") and ENVELOPE.match(t) is not None)
 
 
 def _norm(text: str) -> str:

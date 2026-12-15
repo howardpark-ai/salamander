@@ -70,5 +70,5 @@ def stamp(text: str, client: dict | None) -> str:
 
 
 def unstamp(text: str) -> str:
-    """`text` without the line `stamp` puts after it."""
-    return STAMP_RE.sub("", text) if isinstance(text, str) else text
+    """`text` without the line `stamp` puts after it (a text with no "<system-reminder>" in it has none: the pattern is not run on it)."""
+    return STAMP_RE.sub("", text) if isinstance(text, str) and "<system-reminder>" in text else text

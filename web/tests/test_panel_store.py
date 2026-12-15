@@ -185,4 +185,5 @@ def test_a_store_that_cannot_be_read_leaves_the_transcript_lines(w, monkeypatch)
         raise RuntimeError("unreadable")
 
     monkeypatch.setattr(CS, "lines", boom)
+    monkeypatch.setattr(PS, "_rows_of", boom)      # the panel's own read of the file's rows
     assert states(w, 30) == [(ASK, "deliver-now")]

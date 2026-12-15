@@ -126,11 +126,12 @@ def _with_store(facts: dict, state_dir: Path, name: str | None, now: float, cach
     if stamp is None:
         return facts
     since = now // 3600 * 3600 - SP.DAY      # by the hour: the memo of this part does not move with every 5-second bucket
-    key = (tkey, stamp, since)
-    hit = cache.get("store")
+    key = (str(state_dir), name, tkey, stamp, since)
+    hit = cache.get("store")      # the last answer only: one kept a session would hold every session's facts alive, and the match below is kept a session anyway
     if hit is None or hit[0] != key:
+        mine = PS.slot(cache, state_dir, name, tkey[0])      # the work of this session's store and transcript: a round of sessions does not throw it out
         try:
-            done = PS.apply(facts, PS.lines_of(state_dir, name, cache), since, cache)
+            done = PS.apply(facts, PS.lines_of(state_dir, name, mine), since, mine)
             hit = (key, done["messages"], done["replies"]) if done is not facts else (key, facts["messages"], facts["replies"])
         except Exception as ex:      # noqa: BLE001 - the transcript's facts are still right for the rows
             log.warning("strip-source: store lines not applied: %s", type(ex).__name__)
