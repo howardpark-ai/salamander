@@ -1,8 +1,8 @@
-"""A row of the "On it" list that comes from a board item (api/chat `motion`: text, state, mover, progress, item) is drawn with who holds it and the progress line,
+"""A row of the "On it" list that comes from a board item (api/chat `motion`: text, state, mover, progress, item) is drawn with its progress line only (never the session name),
 in a headless Chromium (skipped when none is installed; GitHub CI runs it). All names are invented.
 
 Held here, at 1280, 390 and 320 px:
-  - an open item is a "Working" line whose title opens the item (a link, or on the v3 page a button that carries its address), and under it one line says who holds it and the progress, cut with an ellipsis rather
+  - an open item is a "Working" line whose title opens the item (a link, or on the v3 page a button that carries its address), and under it one line says the progress, cut with an ellipsis rather
     than wrapped, inside the window and not wider than the list;
   - an item that is done is no row (it leaves the list at once), so no row says "Answered";
   - a line that came from the transcript (no mover, no progress) has no such line;
@@ -40,15 +40,15 @@ def items() -> list[dict]:
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_item_rows_say_who_holds_them_and_the_progress_on_one_line(served, browser, monkeypatch, size):
+def test_item_rows_show_the_progress_on_one_line_without_the_session_name(served, browser, monkeypatch, size):
     open_strip(browser, served, monkeypatch, size, hash_="v3/chat", motion=items())
     click(browser, ONIT_TAB)
     assert wait_for(browser, "!document.getElementById('chat-strip-onit-panel').hidden && document.querySelectorAll('#chat-strip-onit-panel .back-row').length === 3", 10.0)
     rows = browser.evaluate(ROWS)
     first, second, third = rows
     assert first["state"] == "Working" and first["href"] == "https://tracker.example.test/?item=demo/7" and "Check the nightly build" in first["text"], rows
-    assert first["head"].startswith("build-agent") and "running the slow nightly test" in first["head"] and first["oneLine"] and first["inside"] and first["listFits"], rows
-    assert second["state"] == "Working" and second["head"] == "docs-agent · the note is in the folder", rows
+    assert first["head"].startswith("running the slow nightly test") and "build-agent" not in first["head"] and first["oneLine"] and first["inside"] and first["listFits"], rows
+    assert second["state"] == "Working" and second["head"] == "the note is in the folder", rows
     assert third["head"] is None and third["state"] == "Working", rows
     assert all(r["inside"] and r["listFits"] for r in rows), rows
 

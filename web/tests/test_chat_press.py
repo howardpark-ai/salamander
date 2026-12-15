@@ -119,6 +119,14 @@ def test_the_reply_head_is_set_as_text_never_as_markup():
     assert "chatView.confirming.has(key)" in press and "chatView.opening.set(" in press and "drawOriginals(doc)" in press
 
 
+def test_an_item_row_shows_only_the_progress_note_never_the_session_name():
+    app = (STATIC / "app.js").read_text()
+    row = app[app.index("function chatBackRow("):app.index("// A row of the computed strip carries its own")]
+    assert 'if (note) row.append(el("div", { class: "back-head", text: note }));' in row
+    assert "mover" not in row and "m.mover" not in row and " · " not in row, "the row's text never joins a holder's name to the note"
+    assert "typeof m.progress" in row
+
+
 def test_the_originals_are_drawn_as_text_and_the_click_turn_is_a_short_tap():
     app = (STATIC / "app.js").read_text()
     orig = app[app.index("function drawOriginals("):app.index("const OPENING_MS")]
