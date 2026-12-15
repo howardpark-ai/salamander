@@ -480,3 +480,73 @@ def test_walks_at_several_page_sizes_give_the_same_messages(tmp_path):
         got, _ = back_to_start(root, projects, n)
         assert sorted(said(got)) == want, n
         assert len({m["uuid"] for m in got}) == len(got), n
+
+
+# ── one message the store wrote as two lines ─────────────────────────────────────────────────────────────────
+WORDS = "Rowan wrote the table again\nwhy is it broken?"
+WRAPPED = ('[Image #38]\n\n<pasted_content id="5">\n' + WORDS + '\n\n'
+           '<system-reminder>sent from: PC web, web build abc123</system-reminder>\n</pasted_content id="5">')
+
+
+def twin_store(root, first_ms: int, gap_ms: int = 150):
+    """The words line, then the chip line with the same words `gap_ms` later."""
+    CS.write_input(root, NAME, WORDS, "web", ts_ms=first_ms)
+    CS.write_input(root, NAME, WRAPPED, "web", ts_ms=first_ms + gap_ms)
+
+
+def users(msgs):
+    return [m for m in msgs if m["role"] == "user"]
+
+
+@pytest.mark.parametrize("n", [1, 2, 3, 7, 1000])
+def test_a_user_message_stored_as_two_lines_is_drawn_once_at_any_page_size(tmp_path, n):
+    lines = [human("hello", 1), assistant("Hi.", 2), human([{"type": "text", "text": WRAPPED}, PNG], 3), assistant("Fixed.", 4)]
+    root, projects = home(tmp_path, lines)
+    CS.write_input(root, NAME, "hello", "hook-prompt", ts_ms=ms(1))
+    CS.write_reply(root, NAME, "Hi.", ts_ms=ms(2, 3))
+    twin_store(root, ms(3, 1))
+    CS.write_reply(root, NAME, "Fixed.", ts_ms=ms(4, 3))
+    want = sorted(said(ask(root, projects, n=1000)["messages"]))
+    got, _ = back_to_start(root, projects, n)
+    ids = [m["uuid"] for m in got]
+    assert len(ids) == len(set(ids)) == 4, ids
+    assert len(users(got)) == 2 and not any(i.startswith("r:") for i in ids), "the transcript's copy is the one drawn"
+    assert sorted(said(got)) == want
+
+
+def test_two_store_lines_of_one_message_the_transcript_lacks_draw_the_one_with_the_chip(tmp_path):
+    root, projects = home(tmp_path, [assistant("Fixed.", 4)])
+    twin_store(root, ms(3, 1))
+    for n in (1, 2, 1000):
+        got, _ = back_to_start(root, projects, n)
+        found = users(got)
+        assert len(found) == 1, (n, said(got))
+        assert found[0]["uuid"].startswith("r:") and said(found)[0][1].startswith("[Image #38]")
+        no_tags(found)
+
+
+def test_identical_messages_minutes_apart_each_with_a_transcript_copy_are_both_drawn(tmp_path):
+    root, projects = home(tmp_path, [human(WORDS, 3), assistant("a", 4), human(WORDS, 13), assistant("b", 14)])
+    CS.write_input(root, NAME, WORDS, "web", ts_ms=ms(3, 1))
+    CS.write_input(root, NAME, WORDS, "web", ts_ms=ms(13, 1))
+    for n in (1, 2, 1000):
+        got, _ = back_to_start(root, projects, n)
+        assert len(users(got)) == 2 and len({m["uuid"] for m in got}) == len(got), (n, said(got))
+
+
+@pytest.mark.parametrize("n", [1, 2, 1000])
+def test_identical_messages_two_seconds_apart_each_with_a_transcript_copy_are_both_drawn(tmp_path, n):
+    root, projects = home(tmp_path, [human(WORDS, 3), human(WORDS, 3), assistant("a", 4)])
+    CS.write_input(root, NAME, WORDS, "web", ts_ms=ms(3, 1))
+    CS.write_input(root, NAME, WORDS, "web", ts_ms=ms(3, 3))
+    got, _ = back_to_start(root, projects, n)
+    assert len(users(got)) == 2 and not any(m["uuid"].startswith("r:") for m in got), said(got)
+
+
+def test_a_different_message_between_two_store_lines_leaves_them_drawn(tmp_path):
+    root, projects = home(tmp_path, [human(WORDS, 3), human("something else", 3), human(WORDS, 4)])
+    CS.write_input(root, NAME, WORDS, "web", ts_ms=ms(3, 1))
+    CS.write_input(root, NAME, "something else", "web", ts_ms=ms(3, 2))
+    CS.write_input(root, NAME, WORDS, "web", ts_ms=ms(3, 40))
+    got, _ = back_to_start(root, projects, 1000)
+    assert [t for _, t in said(got)].count(WORDS) == 2 and "something else" in [t for _, t in said(got)]

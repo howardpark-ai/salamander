@@ -46,6 +46,7 @@ log = logging.getLogger("sala_web")
 
 FLAG = "SALA_CHAT_FROM"
 SLACK_S = 3600.0               # seconds a transcript window reaches past a page's store lines, to find the transcript's copy of a line (a message queued while busy)
+DUP_MS = 5000                  # two store lines of one role with the same words this close are one message the store wrote twice (a chip line after the words line)
 MATCH_MS = CS.JOIN_MS          # a store line and a transcript message with the same words are one when they meet within this
 PROBE = 64 << 10               # the binary search for a time stops this close, then reads on line by line
 CACHE_MAX = CTH.CACHE_MAX
@@ -237,10 +238,11 @@ def _same_words(a: str, b: str) -> bool:
     return bool(a) and bool(b) and (a == b or a in b or b in a)
 
 
-def _match(lines: list[_Line], msgs: list[dict]) -> dict[int, _Line]:
+def _match(lines: list[_Line], msgs: list[dict], skip: set[int] | None = None) -> dict[int, _Line]:
     """{index in msgs: the store line it is the transcript's copy of}: per line in order, the unused message of the same role with the same words that is
     nearest in time and within MATCH_MS. A message's words are normalized once, and only when a line comes near it; the messages of a role are sorted by
-    time, so a line looks at those within MATCH_MS only."""
+    time, so a line looks at those within MATCH_MS only. `skip`, when given, takes the id of each shown user line that is only a second store line of a message
+    (the same words within DUP_MS of a line that claimed the transcript's copy, or of a store-only line, of which the longer is kept): drawn nowhere."""
     out: dict[int, _Line] = {}
     stamps = [_stamp_ms(m) for m in msgs]
     by_role: dict[str, tuple[list[float], list[int]]] = {}
@@ -248,24 +250,44 @@ def _match(lines: list[_Line], msgs: list[dict]) -> dict[int, _Line]:
         order = sorted((i for i, m in enumerate(msgs) if m.get("role") == role), key=lambda i: (stamps[i], i))
         by_role[role] = ([stamps[i] for i in order], order)
     texts: dict[int, str] = {}
+    seen: list[tuple[_Line, bool]] = []      # the shown user lines so far, and whether each claimed a transcript message
+    gone: set[int] = skip if skip is not None else set()
     for ln in lines:
-        if not ln.words or ln.role not in by_role:
+        if not ln.words:
             continue
-        keys, order = by_role[ln.role]
         best, gap = None, 0.0
-        for k in range(bisect.bisect_left(keys, ln.ts - MATCH_MS), bisect.bisect_right(keys, ln.ts + MATCH_MS)):
-            i = order[k]
-            if i in out:
-                continue
-            if i not in texts:
-                texts[i] = CS._norm(_words(msgs[i]))
-            if not _same_words(texts[i], ln.words):
-                continue
-            d = abs(stamps[i] - ln.ts)
-            if best is None or d < gap or (d == gap and i < best):
-                best, gap = i, d
+        if ln.role in by_role:
+            keys, order = by_role[ln.role]
+            for k in range(bisect.bisect_left(keys, ln.ts - MATCH_MS), bisect.bisect_right(keys, ln.ts + MATCH_MS)):
+                i = order[k]
+                if i in out:
+                    continue
+                if i not in texts:
+                    texts[i] = CS._norm(_words(msgs[i]))
+                if not _same_words(texts[i], ln.words):
+                    continue
+                d = abs(stamps[i] - ln.ts)
+                if best is None or d < gap or (d == gap and i < best):
+                    best, gap = i, d
         if best is not None:
             out[best] = ln
+        if ln.role != "user" or not ln.shown:
+            continue
+        twin = None
+        if best is None:
+            for x, claimed in reversed(seen):
+                if ln.ts - x.ts > DUP_MS:
+                    break
+                if id(x) not in gone and abs(ln.ts - x.ts) <= DUP_MS and _same_words(x.words, ln.words):
+                    twin = (x, claimed)
+                    break
+        if twin is None:
+            seen.append((ln, best is not None))
+        elif twin[1] or len(twin[0].words) >= len(ln.words):
+            gone.add(id(ln))
+        else:      # two store-only lines: the one with more words (the chip) is the one drawn
+            gone.add(id(twin[0]))
+            seen.append((ln, False))
     return out
 
 
@@ -370,7 +392,8 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
         draw = CC.draw(path, owner, state_dir=state_dir)
         t_shown, t_held = _window(path, sess.session_id, owner, rest, draw, lo_ms / 1000 - SLACK_S, None if hi_ms is None else hi_ms / 1000 + SLACK_S, cache)
     all_msgs = t_shown + t_held
-    matched = _match(_bounded(lines, lo_ms, hi_ms), all_msgs)
+    twins: set[int] = set()
+    matched = _match(_bounded(lines, lo_ms, hi_ms), all_msgs, twins)
 
     kept: list[dict] = []
     got: set[int] = set()              # the store lines of this page that the transcript's messages stand for
@@ -386,7 +409,7 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
         kept.append(_linked(m, webs) if webs else m)
     stamps = [_stamp_ms(m) for m in kept]
     for ln in page:
-        if id(ln) in got:
+        if id(ln) in got or id(ln) in twins:
             continue
         m = _built(ln.r, ln.role, mark)
         if m is None:
