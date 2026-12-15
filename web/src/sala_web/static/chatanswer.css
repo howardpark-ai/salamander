@@ -30,7 +30,9 @@ body.chat-session #chat > .ans-under .ans-slot > .ans-frame { display: block; wi
 :is(body.chat-session, body) #chat-strip-wait .wait-row .ans-body[hidden] { display: none; }
 :is(body.chat-session, body) #chat-strip-wait .wait-row p.ans-note { margin: 0 0 8px; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
 :is(body.chat-session, body) #chat-strip-wait .wait-row p.ans-note[hidden] { display: none; }
-:is(body.chat-session, body) #chat-strip-wait .wait-row .ans-slot { min-width: 0; }
+:is(body.chat-session, body) #chat-strip-wait .wait-row .ans-slot { position: relative; min-width: 0; }
+:is(body.chat-session, body) #chat-strip-wait .wait-row p.ans-loading { position: absolute; top: 0; left: 0; right: 0; margin: 0; padding: 4px 0; font-size: 13px; line-height: 20px; color: var(--muted); overflow-wrap: anywhere; }
+:is(body.chat-session, body) #chat-strip-wait .wait-row p.ans-loading[hidden] { display: none; }
 :is(body.chat-session, body) #chat-strip-wait .wait-row .ans-slot > .ans-frame { display: block; width: 100%; max-width: 100%; min-width: 0; margin: 0; border: 0; }
 :is(body.chat-session, body) #chat-strip-wait .wait-row p.ans-more { margin: 4px 0 0; font-size: 13px; line-height: 20px; }
 :is(body.chat-session, body) #chat-strip-wait .wait-row .ans-board { display: inline-block; padding: 4px 0; color: var(--link); }

@@ -112,7 +112,7 @@ def at(origin: str, item: str, path: str) -> dict:
 
 # Each screen's frame, made by the module's own functions over a page that holds only what they touch: the strip's row opened, a card under a reply, the
 # item sheet's frame, and the row's frame loaded again for a changed question.
-SCREENS = r"""
+STUB = r"""
 const fs = require('fs');
 const made = [], heard = {}, BOARD = process.argv[2];
 function node(tag, props) {
@@ -142,11 +142,15 @@ globalThis.$ = () => node('div');
 globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });
 globalThis.MutationObserver = globalThis.ResizeObserver = class { observe() {} };
 globalThis.requestAnimationFrame = () => 1;
-globalThis.setTimeout = () => 0;
+const timers = [];
+globalThis.setTimeout = (f) => timers.push(f);
 eval(fs.readFileSync(process.argv[1], 'utf8'));
 const A = window.SalaAnswerFrame;
 const frames = () => made.filter((n) => n.tag === 'iframe');
 const newest = () => frames()[frames().length - 1];
+"""
+
+SCREENS = STUB + r"""
 const out = {};
 
 A.strip(node('ul'), [{ id: 'item#7', subject: 'Pick a venue', url: BOARD + '/items/7' }], () => node('li'));
@@ -171,6 +175,31 @@ def test_each_screen_names_itself_in_its_frames_address_and_a_reload_keeps_the_n
     page = BOARD + "/items/7/answer-frame?lang=en&theme=dark&surface="
     assert got == {"row": page + "sala-progress", "card": page + "sala-chat-card", "sheet": page + "sala-item",
                    "reload": page + "sala-progress", "count": 3}
+
+
+LOADING = STUB + r"""
+const mode = process.argv[3], out = {};
+A.strip(node('ul'), [{ id: 'item#7', subject: 'Pick a venue', url: BOARD + '/items/7' }], () => node('li'));
+const loading = made.find((n) => n.attrs.class === 'ans-loading');
+out.before = loading.hidden;
+made.find((n) => n.attrs.class === 'ans-toggle').on.click();
+out.waiting = loading.hidden;
+out.key = loading.attrs['data-i18n'] || null;
+if (mode === 'frame') heard.message({ source: newest().contentWindow, origin: BOARD, data: { source: 'stackshot', kind: 'answer-frame', v: 1, item: '7', state: 'open', height: 300 } });
+if (mode === 'silent') timers.forEach((f) => f());
+out.after = loading.hidden;
+console.log(JSON.stringify(out));
+"""
+
+
+@needs_node
+@pytest.mark.parametrize("mode, after", [("none", False), ("frame", True), ("silent", True)])
+def test_an_opened_row_shows_a_loading_line_until_its_frame_reports_or_falls_silent(mode, after):
+    """A frame that has not reported is hidden, so the opened body must say it is loading instead of showing an empty box."""
+    got = json.loads(subprocess.run([NODE, "-e", LOADING, str(JS), BOARD, mode], capture_output=True, text=True, check=True, timeout=60).stdout)
+    assert got["before"] is True      # a shut row shows no loading line
+    assert got["waiting"] is False    # opened, nothing heard: the loading line stands in the frame's place
+    assert got["after"] is after
 
 
 @needs_node

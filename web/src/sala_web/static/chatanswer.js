@@ -209,6 +209,8 @@ window.SalaAnswerFrame = (() => {
     // the line has a word at most (the long sentence of a changed question is in the body); an open row's frame says the rest itself
     say(r.line, off ? null : s === "changed" || !open ? SHORT[s] : null);
     r.note.hidden = !(open && s === "changed");
+    // a frame that has not reported is hidden: say it is loading rather than leave an empty box (a loaded-again frame keeps showing its last page)
+    r.loading.hidden = !(open && r.box && !r.box.reported && !r.box.silent && !r.box.reloadedAt);
     r.line.classList.toggle("ans-ok", s === "answered");
   }
   const cardsOf = (it) => [...cards.values()].filter((c) => c.it === it);
@@ -269,7 +271,8 @@ window.SalaAnswerFrame = (() => {
   function buildRow(it, li) {
     const line = el("span", { class: "ans-line", hidden: true });
     const toggler = el("button", { type: "button", class: "ans-toggle", "aria-expanded": "false", ...tx("chat.answer.frame", { id: it.id }, "aria-label") }, el("span", { class: "chev", "aria-hidden": "true" }));
-    const note = el("p", { class: "ans-note", hidden: true, ...tx("chat.answer.changed") }), slot = el("div", { class: "ans-slot" });
+    const note = el("p", { class: "ans-note", hidden: true, ...tx("chat.answer.changed") }), loading = el("p", { class: "ans-loading", hidden: true, ...tx("chat.answer.loading") });
+    const slot = el("div", { class: "ans-slot" }, loading);   // the line sits over the top of the frame's hidden box until the frame reports
     const board = link("ans-board", it.url, tx("chat.answer.open"));
     const body = el("div", { class: "ans-body", hidden: true }, note, slot, el("p", { class: "ans-more" }, board));
     li.classList.add("ans");
@@ -283,7 +286,7 @@ window.SalaAnswerFrame = (() => {
       e.preventDefault();
       toggle(it);
     });
-    return { li, toggler, line, note, slot, board, body, box: null, words: null };
+    return { li, toggler, line, note, loading, slot, board, body, box: null, words: null };
   }
   // the row's words, from a row app.js just drew
   function fillRow(it, fresh, words) {
