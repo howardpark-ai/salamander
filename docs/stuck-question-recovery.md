@@ -49,7 +49,9 @@ does and posts at once.
   there too, so no board row or item is opened either. The wording is the watch's
   (`sq_compose`), so one question reads the same whichever sent it; the question text is built once, in `sq_read`, which drops
   border lines (only box-drawing characters, dashes, `=`, `_`, `·` and spaces, as in "╌╌╌╌" or "- - - -") before the
-  200-character cut, so neither post starts with the prompt box's border.
+  200-character cut, so neither post starts with the prompt box's border. A permission dialog's question is its last
+  "Do you want to ..." line: a long command that fills the 14-line window quotes that question alone, never a script line
+  that happens to end in "?"; a dialog that fits keeps its lines from the title to the question.
 - **No duplicate:** it writes the watch's keys in `stuck.state` (`hash`, `since`, `posted`, `tries`, and its own `instant`),
   under the watch's lock. The watch's later tick finds the question posted. If the watch posted first, the hook finds
   `posted` and does nothing. Once per question either way.

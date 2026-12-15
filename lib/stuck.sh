@@ -18,7 +18,8 @@ sq_panes() {  # "<session>|<pane id>|<claude pid>" for every claude under a tmux
 # lines), nothing otherwise. The dialog is the run of non-blank lines ending at the last line the pattern matches, cut at
 # the rule or box top above it and at 14 lines; its box characters are dropped. The summary is its lines from the title to
 # the question (the first line that asks something), joined with " · ", scrubbed (scrub_text), cut to 200 characters; the
-# hash is the whole dialog's scrubbed text, so another command in the same kind of dialog is another question.
+# hash is the whole dialog's scrubbed text, so another command in the same kind of dialog is another question. With a
+# "Do you want to ..." line (the last one) the question is that line, and a window cut mid-script quotes the question alone.
 sq_read() {
     # the last 30 lines up to the last non-blank one: a dialog on a fresh pane sits in the screen's upper half, with blank rows under it
     # that a plain `tail -30` would count (seen on 2.1.307 in a 50-row pane: AskUserQuestion's menu read as nothing)
@@ -59,6 +60,22 @@ lines = [l for l in lines if l]
 if not lines: sys.exit(1)
 q = next((i for i, l in enumerate(lines) if ask.search(l)), None)
 head = lines[: (q + 1) if q is not None else 1]
+# a permission dialog names its question "Do you want to ...": the LAST such line in the window is the question (a long command puts
+# script lines ending in "?" above it, and a quoted older dialog must not win). A window that reaches the dialog top keeps its lines
+# from the title to the question when they fit in 200 characters, else the title, as much of the command as leaves room, the question;
+# a window cut mid-script (14 lines) holds no title, so the question stands alone. The hash above is untouched.
+dq = [i for i, l in enumerate(lines) if re.match(r"Do you want to", l)]
+if dq:
+    qd = dq[-1]; top = (m - s < 14) and len(dq) == 1
+    full = scrub(" · ".join(lines[: qd + 1]))
+    if top and len(full) <= 200: head = lines[: qd + 1]
+    else:
+        parts = [scrub(lines[qd])]
+        if top and qd > 0:
+            title = scrub(lines[0]); mid = scrub(" · ".join(lines[1:qd])); room = 200 - len(title) - len(parts[0]) - 6
+            if mid and room > 1: parts = [title, mid[:room - 1] + "…" if len(mid) > room else mid] + parts
+            else: parts = [title] + parts
+        head = parts
 summary = scrub(" · ".join(head))
 if len(summary) > 200: summary = summary[:199] + "…"
 print(hashlib.sha1(scrub("\n".join(lines)).encode()).hexdigest()[:16] + "\t" + summary.replace("\t", " "))'
