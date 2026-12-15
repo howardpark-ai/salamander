@@ -56,6 +56,11 @@ window.SalaAnswerFrame = (() => {
     try { item = decodeURIComponent(item); } catch { /* as written */ }
     return { origin: u.origin, item, page: u.origin + m[1] };
   }
+  // the link that opens an item's brief page: <page>/brief for any address address() reads (`?item=<board>/<id>`, `<board>/items/<id>`, the older `/items/<n>`); any other address, an already-brief one included, as it came
+  function briefPage(url) {
+    const a = address(url);
+    return a ? a.page + "/brief" : url;
+  }
   // a marker written as the older board#N (an old reply's) names the one of `ids` that carries its number under a board's name (ops#N); null when none or several do
   function legacyId(id, ids) {
     const m = /^board#(\d+)$/.exec(String(id || ""));
@@ -481,5 +486,5 @@ window.SalaAnswerFrame = (() => {
     measure();
   }
 
-  return { strip, thread, attach, timing, address, markers, hideMarks, read, itemIdLabel, legacyId };
+  return { strip, thread, attach, timing, address, briefPage, markers, hideMarks, read, itemIdLabel, legacyId };
 })();
