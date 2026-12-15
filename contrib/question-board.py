@@ -240,15 +240,24 @@ def choice_sender():
     return trim(os.environ.get("SALA_CHOICE_SENDER") or CHOICE_SENDER, SENDER_MAX)
 
 
+PERM_NOTES = {   # lib/stuck.sh sq_perm_rows' modes: what a tap does
+    "perm": "Allow once or Deny is typed into the pane as the dialog's Yes or No row, only when nobody is at the pane and the screen is unchanged. The don't-ask-again row is never offered.",
+    "protected": "This touches a protected place, so Allow once only arms it: a second item then asks for the confirming tap, which must come within 5 minutes. Deny is one tap.",
+    "confirm": "Second tap: Confirm allow types the Yes row into the pane if it comes within 5 minutes of the first tap and the screen is unchanged; later than that it asks again. Deny is one tap.",
+}
+
+
 def read_choice_input():
     """The TSV lib/stuck.sh writes: session, request, summary, then one `opt<TAB>n<TAB>label<TAB>line` per option (sq_options' own rows)."""
-    meta, opts = {}, []
+    meta, opts = {"details": []}, []
     for raw in sys.stdin.read().splitlines():
         f = raw.split("\t")
         if f[0] == "opt" and len(f) >= 4:
             opts.append((f[2], f[3]))
-        elif f[0] in ("session", "request", "summary") and len(f) >= 2:
+        elif f[0] in ("session", "request", "summary", "mode") and len(f) >= 2:
             meta[f[0]] = f[1]
+        elif f[0] == "detail" and len(f) >= 2:
+            meta["details"].append(f[1])
     return meta, opts
 
 
@@ -266,9 +275,14 @@ def mode_choice_raise():
         return 2
     sess, question = meta["session"], one_line(meta.get("summary")) or "a choice window"
     rec_i = next((i for i, l in enumerate(labels) if "(recommended)" in l.lower()), 0)
-    text = "\n".join(fit_text(["The pane of %s waits on a choice window: %s" % (sess, question),
-                               "Your pick is typed into the window as its number, only when nobody is at the pane and the window is unchanged."],
-                              [], meta["request"]))
+    perm = PERM_NOTES.get(meta.get("mode", ""))
+    if perm:   # a permission dialog: the command and the file it touches (lib/stuck.sh masked them), the buttons' meaning, and Deny as the safe one
+        rec_i = labels.index("Deny") if "Deny" in labels else rec_i
+        lines = ["The pane of %s waits on a permission dialog: %s" % (sess, question)] + [trim(d, LINE_CAP) for d in meta["details"]] + [perm]
+    else:
+        lines = ["The pane of %s waits on a choice window: %s" % (sess, question),
+                 "Your pick is typed into the window as its number, only when nobody is at the pane and the window is unchanged."]
+    text = "\n".join(fit_text(lines, [], meta["request"]))
     args = ["post", "question", "--project", project,
             "--subject", trim("%s%s: %s" % (subject_prefix(), trim(sess, SUBJECT_LABEL_MAX), question), SUBJECT_MAX), "--request-id", meta["request"],
             "--ask", build_ask(question, 0), "--sender", choice_sender()]
