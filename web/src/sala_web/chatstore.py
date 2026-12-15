@@ -49,6 +49,9 @@ JOIN_MS = 6 * 3600 * 1000      # a web message and the terminal's copy of it are
 # harness's own: the timer prompt of an autonomous loop, a plugin's check note, and the summary a session starts with after its context was compacted.
 DELIVERED = ("<!-- sala -->", "<task-notification", "Another Claude session sent a message", "<cross-session-message", "[stackshot", "[sala ", "[anchor]",
              "[scheduled-turn]", "<system-reminder>", "# Autonomous loop check", "[write-up check]", "The write-up-check plugin", "This session is being continued from a previous conversation")
+# A message another session or a script sent arrives in an envelope: a first line "from: <sender>" and then a line that opens with a bracket tag. A typed line that
+# only begins with "from:" has no such second line.
+ENVELOPE = re.compile(r"from: \S[^\n]{0,199}\n\s*\[")
 
 
 def enabled() -> bool:
@@ -163,7 +166,7 @@ def void_last(root: Path, session: str, zone=None) -> str | None:
 
 def looks_delivered(text: str) -> bool:
     t = CK.unstamp(text).lstrip()
-    return t.startswith(DELIVERED) or "<!-- sala -->" in t[:200]
+    return t.startswith(DELIVERED) or "<!-- sala -->" in t[:200] or ENVELOPE.match(t) is not None
 
 
 def _norm(text: str) -> str:
@@ -241,6 +244,8 @@ def lines(root: Path, session: str) -> list[dict]:
         d.setdefault("to", "")
         if d["id"] in voided:
             d["status"] = "refused"
+        if d["from"] == "user" and d["src"] == "hook-prompt" and d.get("kind") == "text" and looks_delivered(d["body"]):
+            d["from"] = "other"      # stored as the owner's before the rules knew it; the file is append-only, so only what is read changes
         out.append(d)
     return out
 
