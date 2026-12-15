@@ -93,6 +93,120 @@ sq_exit_dialog() {
     sq_log "stuck: $sess: the exit dialog was still there after $(( now - since )) s: answered it with Esc (Stay), so no work is stopped; the relaunch tries again once the work is done"
     return 0
 }
+# THE SELF-HEAL (docs/stuck-question-recovery.md, *Dialogs sala answers itself*): two dialogs of the CLI have a mechanical answer, so the watch
+# answers them from the screen and never posts them, the way resume_wait answers "Resume this conversation?" (common.sh) for a resume sala typed:
+#   resume  the resume menu ("This session is Nh old and N k tokens", or "Resume this conversation?") shown on a pane sala did not just resume
+#           (a claude slow to register, or a resume typed by hand): the choice that resumes the FULL session, nothing lost, as the Full resume note says.
+#   picker  the "Select model" picker (a bare /model) with no `sala op model` for the session still to run: Esc, which closes it and changes nothing.
+# A key goes in only when the screen is exactly that dialog (title, a cursor on a numbered row, the footer as the screen's last line, so the same
+# words quoted above the input box are not it), at most two keys, each after a fresh look, a pane in copy mode taken out of it first. Any other screen,
+# a reworded dialog included, gets no key and is posted as before. The folder-trust dialog is NOT answered: sala never makes the folder a pane starts
+# in (spawn's --cwd is the caller's, the default is $HOME), and trusting a folder is the owner's call. One log line per answer names the dialog and the
+# pane, never its text. The dialog must have been on the screen for SALA_HEAL_AFTER seconds (60, the second tick), which leaves a relaunch's own
+# answer first, and a pane someone is attached to is left to them (as the exit dialog is).
+: "${SALA_HEAL_AFTER:=60}"
+# model_op_pending <session> → 0 when a `sala op model` that names the session has not ended (a marker in ops/ that is queued, running or waiting; an
+# ended one moves to ops/done/), or the recycle lock is held (a `sala model` run by hand, and every relaunch, holds it): a picker then may be the
+# operation's own, and it is not answered.
+model_op_pending() {
+    local f st
+    for f in "$SALA_STATE_DIR"/ops/*.op; do
+        [ -e "$f" ] || continue
+        [ "$(_kv_first "$f" verb)" = model ] || continue
+        st=$(_kv_first "$f" state); case "$st" in done|cancelled|absorbed) continue;; esac
+        grep -qxF "arg=$1" "$f" && return 0
+    done
+    command -v flock >/dev/null 2>&1 || return 0   # no way to tell whether a relaunch is running
+    mkdir -p "$SALA_LOG_DIR" 2>/dev/null
+    ( flock -n 9 ) 9>>"$SALA_RECYCLE_LOCK" 2>/dev/null || return 0
+    return 1
+}
+# sq_heal_key <session> <pane> <resume|picker> → prints the key that answers that dialog and returns 0 when the pane shows exactly it; 1 and nothing for any other screen
+sq_heal_key() {
+    local key
+    case "$3" in
+        resume)
+            # the menu: its title, rows "Resume from summary" and "Resume full session", the cursor on one, its footer as the last line. The key is
+            # Enter when the cursor is on the full row, else that row's number (the CLI takes a number as the pick; if it only moves the cursor, the
+            # second look finds the cursor on the full row and sends Enter)
+            key=$(tmux capture-pane -p -t "$2" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 30 | sed 's/\xc2\xa0/ /g; s/[│┃]/ /g' | awk '
+                /^ *This session is .* old and .* tokens[. ]*$/ { t = 1; cur = full = sum = 0; next }
+                t && /^ *❯ *([^0-9 ]|$)/ { t = 0 }
+                t && /^ *(❯ +)?[0-9]+\. / {
+                    n = $0; c = (n ~ /^ *❯/); sub(/^ *(❯ +)?/, "", n); num = n + 0; sub(/^[0-9]+\. +/, "", n)
+                    if (c) cur = num
+                    if (n ~ /^Resume full session/) full = num
+                    if (n ~ /^Resume from summary/) sum = num
+                }
+                { last = $0 }
+                END { if (t && cur && full && sum && last ~ /^ *Enter to (confirm|select)/) { print (cur == full ? "Enter" : full); exit 0 } exit 1 }') && { echo "$key"; return 0; }
+            resume_dialog_up "$2" && { echo Enter; return 0; }   # "Resume this conversation?", the one resume_wait answers
+            return 1 ;;
+        picker)
+            tmux capture-pane -p -t "$2" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 30 | sed 's/\xc2\xa0/ /g; s/[│┃]/ /g' | awk '
+                /^ *Select model *$/ { t = 1; n = 0; next }
+                t && /^ *❯ *([^0-9 ]|$)/ { t = 0 }
+                t && /^ *(❯ +)?[0-9]+\. / { n++ }
+                { last = $0 }
+                END { exit !(t && n >= 2 && last ~ /Esc to cancel *$/) }' || return 1
+            model_op_pending "$1" && return 1
+            echo Escape ;;
+        *) return 1 ;;
+    esac
+}
+# sq_heal_kind <session> <pane> → prints the dialog kind (resume or picker) the pane shows and sala answers; 1 for any other screen. The first look
+# is one capture and a word test: a pane that shows none of the three titles costs nothing more.
+sq_heal_kind() {
+    tmux capture-pane -p -t "$2" 2>/dev/null | tail -n 40 | grep -qE 'This session is|Resume this conversation\?|Select model' || return 1
+    sq_heal_key "$1" "$2" resume >/dev/null && { echo resume; return 0; }
+    sq_heal_key "$1" "$2" picker >/dev/null && { echo picker; return 0; }
+    return 1
+}
+# sq_heal_covers <session> <key prefix> <pane> → 0 when the pane shows a dialog the self-heal answers and has not already failed on in this episode
+sq_heal_covers() {
+    local tried; sq_get_r tried "$2.healtried"; [ -z "$tried" ] || return 1
+    sq_heal_kind "$1" "$3" >/dev/null
+}
+# sq_heal <session> <key prefix> <pane> → 0 when the pane shows such a dialog (answered, waiting for its time, or left to the person attached): nothing is
+# posted for it. 1 for any other screen, and for a dialog two keys did not clear (that one is posted, and not tried again until it has gone).
+sq_heal() {
+    local sess=$1 k=$2 pane=$3 kind now since tried tsess key i j cleared=0 wait=${SALA_STARTUP_ANSWER_WAIT:-3} name how
+    sq_get_r tried "$k.healtried"
+    if ! kind=$(sq_heal_kind "$sess" "$pane"); then   # no such dialog (any more): the next one starts its own clock
+        [ -z "$tried$(sq_get "$k.healdlg")" ] || [ "$SQ_DRY" = 1 ] || { sq_set "$k.healtried" ""; sq_set "$k.healdlg" ""; }
+        return 1
+    fi
+    [ -z "$tried" ] || return 1
+    case "$kind" in resume) name="resume dialog"; how="the full resume";; picker) name="model picker"; how="Esc";; esac
+    _now_r now; sq_get_r since "$k.healdlg"
+    if [ -z "$since" ]; then
+        [ "$SQ_DRY" = 1 ] && { echo "$sess: shows the $name; sala answers it with $how if it is still there after $SALA_HEAL_AFTER s"; return 0; }
+        sq_set "$k.healdlg" "$now"
+        sq_log "stuck: $sess shows the $name in pane $pane: not a question for the owner; sala answers it with $how if it is still there after $SALA_HEAL_AFTER s"
+        return 0
+    fi
+    [ $(( now - since )) -ge "$SALA_HEAL_AFTER" ] || return 0
+    tsess=$(tmux display -p -t "$pane" '#{session_name}' 2>/dev/null)
+    if [ -n "$tsess" ] && pane_watched "$tsess"; then
+        [ "$SQ_DRY" = 1 ] && echo "$sess: shows the $name; someone is attached ($PANE_WATCHED_AGO s ago), left to them"
+        return 0
+    fi
+    [ "$SQ_DRY" = 1 ] && { echo "$sess: would answer the $name with $how"; return 0; }
+    for i in 1 2; do
+        if [ "$(tmux display -p -t "$pane" '#{pane_in_mode}' 2>/dev/null)" = 1 ]; then tmux send-keys -t "$pane" -X cancel 2>/dev/null; sleep 0.3; fi
+        key=$(sq_heal_key "$sess" "$pane" "$kind") || { [ "$i" = 1 ] && return 1; cleared=1; break; }   # first look: it went by itself, nothing sent
+        tmux send-keys -t "$pane" "$key" 2>/dev/null
+        for ((j = 0; j < wait * 2; j++)); do
+            sleep 0.5
+            sq_heal_key "$sess" "$pane" "$kind" >/dev/null || { cleared=1; break; }
+        done
+        [ "$cleared" = 1 ] && break
+    done
+    sq_set "$k.healdlg" ""
+    if [ "$cleared" = 1 ]; then sq_log "stuck: $sess: answered the $name in pane $pane with $how"
+    else sq_set "$k.healtried" 1; sq_log "stuck: $sess: the $name in pane $pane was still showing after 2 keys: left as a question for the owner"; return 1; fi
+    return 0
+}
 sq_send() {  # <headline> [bullet…] → the notify command's exit code (sala_post swallows it; a failed post is retried here), 3 with none configured
     local cmd="${SALA_NOTIFY_CMD:-${SALA_WATCH_NOTIFY_CMD:-}}"
     [ -n "$cmd" ] || return 3
@@ -168,6 +282,7 @@ sq_instant() {
     local sess="$1" pane="$2" pid="$3" ntype="$4" msg="$5" dry="${6:-}" now k r hash sum prev since posted tries rc
     now=$(date +%s); k=$(sq_key "$sess")
     pane_exit_dialog "$pane" && return 0   # the exit dialog is sala's to answer (sq_exit_dialog, at the watch's tick), not an alert
+    sq_heal_covers "$sess" "$k" "$pane" && return 0   # the resume menu and the model picker too (sq_heal, at the watch's tick)
     if r=$(sq_read "$pane") && [ -n "$r" ]; then hash=${r%%$'\t'*}; sum=${r#*$'\t'}
     else
         sum=$(printf '%s' "${msg:-$ntype}" | scrub_text | tr -s '[:space:]' ' ' | cut -c1-200)
