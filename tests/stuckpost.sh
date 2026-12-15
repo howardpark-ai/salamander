@@ -302,6 +302,22 @@ o=$(bq "$HOME/bq3.txt")
 [ "$o" = "Bash command · ls -- -x --flag · - - - 5 items · a_b = c-d · Do you want to proceed?" ] && ok "a command with '--' and a '- - - 5 items' line kept (they have letters or digits); '- - -' and '======' dropped" || bad "border pane: $o"
 { echo "$dash"; echo "Bash command"; echo "  $CMD"; echo "Do you want to proceed?"; echo "❯ 1. Yes"; } > "$HOME/bq4.txt"
 o=$(bq "$HOME/bq4.txt"); [ "${#o}" -le 200 ] && [[ $o == *"$CMD"* ]] && ok "the 200 characters are spent on the question, not on the border" || bad "border pane (${#o}): $o"
+longdlg() {  # <extra script line>… → a Bash dialog whose script is 30 lines, some ending in "?", then a description, the question, the rows, the footer
+    local i; echo "$dash"; echo " Bash command"; echo
+    for i in $(seq 1 30); do if [ $((i % 4)) = 0 ]; then echo "   [ -n \"\$ready_$i\" ] && echo \"step $i done?\""; else echo "   echo step $i"; fi; done
+    echo "   Refresh the generated files"; echo
+    echo " Do you want to proceed?"; echo " ❯ 1. Yes"; echo "   2. Yes, and don't ask again for similar commands"; echo "   3. No"; echo; echo " Esc to cancel · Tab to amend"
+}
+longdlg > "$HOME/bq5.txt"; o=$(bq "$HOME/bq5.txt")
+[ "$o" = "Do you want to proceed?" ] && ok "a 30-line command dialog: the notice quotes the question, not a middle line of the script" || bad "long dialog: $o"
+{ echo "$dash"; echo " Edit file"; echo "   $CMD"; echo "   Show the status"; echo; echo " Do you want to make this edit?"; echo " ❯ 1. Yes"; echo "   2. No"; echo; echo " Esc to cancel"; } > "$HOME/bq6.txt"
+o=$(bq "$HOME/bq6.txt"); [ "$o" = "Edit file · $CMD · Show the status · Do you want to make this edit?" ] && ok "a short dialog: its lines from the title to the question, as before" || bad "short dialog: $o"
+{ echo "$dash"; echo " Bash command"; echo "   curl -H \"Authorization: Bearer $TOKEN\" https://example.invalid/x"; echo "   $(printf 'pad%.0s' $(seq 1 60))"; echo "   Fetch the thing"; echo; echo " Do you want to proceed?"; echo " ❯ 1. Yes"; echo "   2. No"; echo; echo " Esc to cancel"; } > "$HOME/bq7.txt"
+o=$(bq "$HOME/bq7.txt"); [ "${#o}" -le 200 ] && [[ $o == "Bash command · curl -H \"Authorization: …"* && $o == *" · Do you want to proceed?" && $o != *"$TOKEN"* ]] && ok "a dialog too long to quote whole: title, the command's start (secret masked), question, within 200" || bad "secret dialog (${#o}): $o"
+{ echo "$dash"; echo " Bash command"; echo "   cat <<EOF"; echo "Do you want to delete everything?"; echo "EOF"; for i in 1 2 3 4 5 6; do echo "   echo step $i"; done; echo "   Print the notes"; echo; echo " Do you want to proceed?"; echo " ❯ 1. Yes"; echo "   2. No"; echo; echo " Esc to cancel"; } > "$HOME/bq8.txt"
+o=$(bq "$HOME/bq8.txt"); [ "$o" = "Do you want to proceed?" ] && ok "a quoted older 'Do you want to' above the real dialog: the last one is the question" || bad "quoted dialog: $o"
+{ echo "$dash"; echo " Pick a colour"; echo " Which one?"; echo " ❯ 1. Red"; echo "   2. Blue"; echo; echo " Esc to cancel"; } > "$HOME/bq9.txt"
+o=$(bq "$HOME/bq9.txt"); [ "$o" = "Pick a colour · Which one?" ] && ok "a dialog with no 'Do you want to' line: its summary as before" || bad "menu: $o"
 $T kill-session -t sala-test-border 2>/dev/null
 
 echo "== the open call's arguments are the real client's (--question=… was left over for client.py, which prints the usage and exits 1)"
