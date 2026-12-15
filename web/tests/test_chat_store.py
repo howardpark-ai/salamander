@@ -234,6 +234,59 @@ def test_a_prompt_the_harness_wrote_is_delivered_not_the_owners_input(tmp_path, 
     assert [r["from"] for r in CS.read(root, NAME)] == ["other", "user"]
 
 
+ENVELOPES = ["from: demo-router\n[stackshot] you have had no turn for a while",
+             "from: demo-router (router)\n[stackshot] router: notice about a session",
+             "from: demo-peer\n[stackshot message] from demo-peer · 2026-01-02 03:04 KST\n\nhello",
+             "from: demo-script (a script on a host)\n[stackshot message] from demo-script",
+             "from: demo-hub\n[anchor] GitHub: a pull request was merged"]
+
+
+@pytest.mark.parametrize("text", ENVELOPES)
+def test_a_message_in_a_from_envelope_is_delivered_not_the_owners_input(tmp_path, text):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, text, "hook-prompt")
+    assert [(r["from"], r["body"]) for r in CS.read(root, NAME)] == [("other", text)]
+
+
+def test_a_typed_line_that_only_begins_with_from_stays_the_owners_input(tmp_path):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "from: mom, can you check this", "hook-prompt")
+    CS.write_input(root, NAME, "from: mom\nplease check this [one]", "hook-prompt")
+    assert [r["from"] for r in CS.read(root, NAME)] == ["user", "user"]
+
+
+def test_a_web_line_in_an_envelope_shape_is_never_reclassified(tmp_path):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "from: x\n[stackshot] typed in the page", "web")
+    [r] = CS.read(root, NAME)
+    assert (r["from"], r["src"]) == ("user", "web")
+
+
+def test_an_envelope_line_stored_as_the_owners_reads_back_as_other_and_is_not_flagged(tmp_path):
+    root = state(tmp_path)
+    old = ENVELOPES[0]
+    CS.append(root, NAME, frm="user", to=NAME, body=old, src="hook-prompt", ts_ms=1)
+    CS.append(root, NAME, frm="user", to=NAME, body="from: mom, can you check this", src="hook-prompt", ts_ms=2)
+    CS.append(root, NAME, frm="user", to=NAME, body=old, src="web", ts_ms=3)
+    assert [d["from"] for d in CS._raw(root, NAME)] == ["user", "user", "user"]      # the file is not rewritten
+    assert [r["from"] for r in CS.read(root, NAME)] == ["other", "user", "user"]
+    rows = cmp(tmp_path, root, [])
+    assert [(r["from"], r["flag"], r["why"]) for r in rows][0] == ("other", False, "delivered message: not drawn by design")
+    assert [r["flag"] for r in rows][1:] == [True, True]
+
+
+@pytest.mark.parametrize("body", [None, 7])
+def test_a_stored_body_that_is_not_text_skips_the_envelope_check_and_is_read_back(tmp_path, body):
+    root = state(tmp_path)
+    CS.write_reply(root, NAME, "one")
+    f = root / "chat-record" / "store" / f"{NAME}.jsonl"
+    line = {"id": "x-2", "from": "user", "to": NAME, "src": "hook-prompt", "kind": "text", "body": body}
+    f.write_bytes(f.read_bytes() + json.dumps(line).encode() + b"\n")
+    rows = CS.read(root, NAME)
+    assert [r["from"] for r in rows][-1] == "user"
+    assert rows[-1]["body"] == body
+
+
 SHOT = "/state/uploads/shot.png"
 DOC = "/state/uploads/ab12/notes.txt"
 
