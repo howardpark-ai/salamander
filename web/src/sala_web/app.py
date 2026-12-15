@@ -31,6 +31,7 @@ from starlette.staticfiles import StaticFiles
 
 from . import board as B
 from . import chatcapture as CCAP
+from . import chatreconcile as CRC
 from . import chatpage as CP
 from . import handoff as HO
 from . import notify as NF
@@ -761,6 +762,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         handoff_task = asyncio.create_task(HO.handoff_loop(st, settings, _handoff_rows, sala_setting, chat_name,
                                                            lambda project: HO.client_post(_stackshot_get_cmd(), project)))   # the move-list handoff (handoff.py)
         capture_task = asyncio.create_task(CCAP.capture_loop(st, settings))   # received information into the chat record as it arrives (chatcapture.py)
+        reconcile_task = asyncio.create_task(CRC.reconcile_loop(st, settings, TZ.zone))   # fills in the last reply of a session that died before its Stop hook ran (chatreconcile.py)
         yield
         st.shutting_down.set()
         st.outbox_kick.set()
@@ -773,6 +775,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         capture_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await capture_task
+        reconcile_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await reconcile_task
         handoff_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await handoff_task
