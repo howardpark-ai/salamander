@@ -21,6 +21,15 @@ off the owner's chat; a missing mark shows one more line and hides nothing. The 
 (they run side by side), so a refusal is learned the one way the payload shows it: the next Stop of that session arrives with stop_hook_active true, which means the last
 reply was blocked and the session is writing again; that line is voided (`void_last`). The writer takes `status="refused"` when the caller knows.
 
+LIMITS AND NAMES. The live file stays under ROLL_BYTES (8 MiB) and holds no day older than ROLL_DAYS (90): past either, the writer (right after it wrote its line, still
+under the lock) moves the old lines to <session>.<day>.<last seq>.jsonl.gz, gzip, byte for byte, and keeps the newest lines, at most KEEP_BYTES, in the live file. `seq`
+goes on (the live file's last line is never rolled). A rolled line sits in the gz and in no other file; if a roll dies between its two steps the lines are in both, and
+the reader that takes the archives drops a number it has already. `lines` reads the live window only (a read costs what the window costs); `lines(..., archive=True)`
+adds the gz files. A roll that fails is a log line and is tried again at the next write: the line being written is already in the file. A session that has no chat
+screen (the chat session is configured, and this is another) keeps SIDE_DAYS (14) days: its older lines are dropped, not archived. A session name outside NAME_RE
+(a space, any text but a slash or a control character, at most 256 characters) names its file `~<safe prefix>-<sha256 prefix>`: stable, safe in a path, and the line's id
+still holds the name itself. A name inside NAME_RE keeps its own name for the file.
+
 NO RAISE. `safely` runs a writer and turns any error into a log line and None: a store failure never reaches a session's turn (hooks) or a request (web).
 
 The module is stdlib only apart from chatrecord, chatturns and clientkind (also stdlib only), so lib/chatstore.py can run it under `python3 -I -S`."""
@@ -28,14 +37,18 @@ The module is stdlib only apart from chatrecord, chatturns and clientkind (also 
 from __future__ import annotations
 
 import fcntl
+import gzip
+import hashlib
 import json
 import logging
 import os
 import re
 import time
+import zlib
 from pathlib import Path
 
 from . import chatrecord as RC
+from . import config as CFG
 from . import chatturns as CT
 from . import clientkind as CK
 
@@ -43,6 +56,12 @@ log = logging.getLogger("sala.chatstore")
 
 DIR_NAME = "store"
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+ROLL_BYTES = 8 * 1024 * 1024    # a live file past this rolls its old lines to a gz
+KEEP_BYTES = 4 * 1024 * 1024    # what a roll leaves in the live file at most, so the next roll is far off
+ROLL_DAYS = 90                  # a live file whose first line is older than this rolls
+SIDE_DAYS = 14                  # a session with no chat screen keeps this many days
+DAY_MS = 86400 * 1000
+NAME_MAX = 256
 SESSIONS_ONLY = re.compile(r"\A\s*\[sessions only\]\s*", re.IGNORECASE)
 JOIN_MS = 6 * 3600 * 1000      # a web message and the terminal's copy of it are the same one when they meet within this
 # A prompt a hook sees that nobody typed: the first line says what delivered it. Kept as a list of starts, checked on the unstamped text. The last four are the
@@ -63,9 +82,29 @@ def _dir(root: Path) -> Path:
 
 
 def _check_session(session: str) -> str:
-    if not isinstance(session, str) or not NAME_RE.fullmatch(session):
+    """A session name: a string of 1 to NAME_MAX characters with no slash, no control character and no leading dot (the file name is made from it by `_stem`)."""
+    if not isinstance(session, str) or not 0 < len(session) <= NAME_MAX or session.strip() != session or session.startswith(".") \
+            or "/" in session or any(ord(c) < 32 or ord(c) == 127 for c in session):
         raise ValueError(f"not a session name: {session!r}")
     return session
+
+
+def _stem(session: str) -> str:
+    """The file name of a session, without its suffix: the name itself when NAME_RE takes it, else one stable encoding (`~`, the name's safe characters, a hash)."""
+    session = _check_session(session)
+    if NAME_RE.fullmatch(session):
+        return session
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", session)[:40]
+    return f"~{safe}-{hashlib.sha256(session.encode('utf-8')).hexdigest()[:16]}"
+
+
+def _has_screen(session: str) -> bool:
+    """False only for a session that has no chat screen: a chat session is configured and this is another. Nothing configured: unknown, the long window."""
+    try:
+        chat = CFG.chat_session()
+    except Exception:      # noqa: BLE001 - an unreadable setting is no reason to drop lines
+        return True
+    return not chat or chat == session
 
 
 def _check_root(root: Path) -> None:
@@ -105,16 +144,16 @@ def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind:
            src: str = "", ts_ms: int | None = None, zone=None, ref: str | None = None, uploads: list | None = None) -> str:
     """Add one line to `session`'s file and return its id. The number is the file's last plus one, taken under the lock the write happens under. Raises OSError when
     the file cannot be written and ValueError for a bad name, before anything is written."""
-    session = _check_session(session)
+    stem = _stem(session)
     if status not in ("ok", "refused"):
         raise ValueError(f"bad status {status!r}")
     ts_ms = int(time.time() * 1000) if ts_ms is None else int(ts_ms)
     d = _dir(root)
     d.mkdir(parents=True, exist_ok=True)
-    lock = os.open(d / f"{session}.lock", os.O_WRONLY | os.O_CREAT, 0o600)
+    lock = os.open(d / f"{stem}.lock", os.O_WRONLY | os.O_CREAT, 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        fd = os.open(d / f"{session}.jsonl", os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
+        fd = os.open(d / f"{stem}.jsonl", os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
         try:
             seq = _last_seq(fd) + 1
             line = {"v": 1, "id": f"r:{session}:{seq}", "seq": seq, "from": frm, "to": to, "kind": kind, "status": status, "label": label, "bg": int(bg),
@@ -128,7 +167,104 @@ def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind:
             os.write(fd, glue + (json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
         finally:
             os.close(fd)
+        try:
+            _roll_if_due(d, stem, session, int(time.time() * 1000))
+        except Exception as e:      # noqa: BLE001 - the line is written; a roll that failed is tried again at the next write
+            log.warning("chat store: roll failed: %s", type(e).__name__)
         return line["id"]
+    finally:
+        os.close(lock)
+
+
+# ── limits: rolling the old lines out of the live file ──────────────────────────────────────────────────────
+
+def _archives(d: Path, stem: str) -> list[tuple[int, str, Path]]:
+    """The rolled files of one session: (last seq, day, path), oldest first. The pattern is exact, so a session whose name starts with this one's is not mixed in."""
+    pat = re.compile(re.escape(stem) + r"\.(\d{4}-\d\d-\d\d)\.(\d+)\.jsonl\.gz")
+    out = []
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return []
+    for n in names:
+        m = pat.fullmatch(n)
+        if m:
+            out.append((int(m.group(2)), m.group(1), d / n))
+    return sorted(out)
+
+
+def _first_ts(path: Path) -> int | None:
+    with open(path, "rb") as f:
+        head = f.read(65536)
+    first = head.split(b"\n", 1)[0] if b"\n" in head else b""
+    r = _parse(first) if first.strip() else None
+    return r["ts"] if r and isinstance(r.get("ts"), int) else None
+
+
+def _roll_if_due(d: Path, stem: str, session: str, now_ms: int) -> bool:
+    """Roll the old lines of one live file when it is past ROLL_BYTES or holds a line older than its window. The caller holds the session's lock. True when it rolled."""
+    live = d / f"{stem}.jsonl"
+    try:
+        size = live.stat().st_size
+    except FileNotFoundError:
+        return False
+    side = not _has_screen(session)
+    cutoff = now_ms - (SIDE_DAYS if side else ROLL_DAYS) * DAY_MS
+    if size <= ROLL_BYTES:
+        first = _first_ts(live)
+        if first is None or first >= cutoff:
+            return False
+    items = []      # (raw line, ts, seq, day): blank lines go, a line that does not parse stays with its neighbors
+    for raw in live.read_bytes().split(b"\n"):
+        if raw.strip():
+            r = _parse(raw) or {}
+            items.append((raw, r.get("ts") if isinstance(r.get("ts"), int) else None, r.get("seq") if isinstance(r.get("seq"), int) else None,
+                          r.get("day") if isinstance(r.get("day"), str) and re.fullmatch(r"\d{4}-\d\d-\d\d", r["day"]) else None))
+    cut, kept = len(items), 0
+    for i in range(len(items) - 1, -1, -1):
+        raw, ts, _, _ = items[i]
+        if cut < len(items) and (kept + len(raw) + 1 > KEEP_BYTES or (ts is not None and ts < cutoff)):
+            break
+        kept += len(raw) + 1      # the newest line is always kept
+        cut = i
+    old = items[:cut]
+    if not old:
+        return False
+    if not side:
+        seq = max([s for _, _, s, _ in old if s is not None] or [0])
+        day = next((dy for _, _, _, dy in reversed(old) if dy), RC.day_of(now_ms, None))
+        tmp, final = d / f"{stem}.gz.tmp", d / f"{stem}.{day}.{seq}.jsonl.gz"
+        with open(tmp, "wb") as f:
+            with gzip.GzipFile(fileobj=f, mode="wb", mtime=0) as g:
+                g.write(b"".join(raw + b"\n" for raw, _, _, _ in old))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, final)
+    tmp = d / f"{stem}.jsonl.tmp"
+    with open(tmp, "wb") as f:
+        f.write(b"".join(raw + b"\n" for raw, _, _, _ in items[cut:]))
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, live)
+    if side:      # what an earlier setting archived is as old as the window now
+        gone = RC.day_of(cutoff, None)
+        for _, dy, p in _archives(d, stem):
+            if dy < gone:
+                p.unlink(missing_ok=True)
+    return True
+
+
+def roll(root: Path, session: str, now_ms: int | None = None) -> bool:
+    """Roll `session`'s live file now if it is due (see LIMITS AND NAMES), under its lock. Raises what the roll raises. True when it rolled."""
+    stem = _stem(session)
+    d = _dir(root)
+    if not d.is_dir():
+        return False
+    lock = os.open(d / f"{stem}.lock", os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _roll_if_due(d, stem, session, int(time.time() * 1000) if now_ms is None else int(now_ms))
     finally:
         os.close(lock)
 
@@ -220,17 +356,43 @@ def write_input(root: Path, session: str, text: str, src: str, zone=None, ts_ms:
 
 # ── the reader ──────────────────────────────────────────────────────────────────────────────────────────────
 
-def _raw(root: Path, session: str) -> list[dict]:
+def _gz_lines(path: Path) -> list[bytes]:
+    """The lines of one rolled file; what a damaged or cut-short file still yields is kept, the rest is skipped."""
+    buf = b""
     try:
-        data = (_dir(root) / f"{_check_session(session)}.jsonl").read_bytes()
+        with gzip.open(path, "rb") as g:
+            while chunk := g.read(1 << 20):
+                buf += chunk
+    except (OSError, EOFError, ValueError, zlib.error):
+        pass
+    return buf.split(b"\n")
+
+
+def _raw(root: Path, session: str, archive: bool = False) -> list[dict]:
+    d, stem = _dir(root), _stem(session)
+    parts: list[bytes] = []
+    if archive:
+        for _, _, p in _archives(d, stem):
+            parts += _gz_lines(p)
+    try:
+        parts += (d / f"{stem}.jsonl").read_bytes().split(b"\n")
     except FileNotFoundError:
-        return []
-    return [d for raw in data.split(b"\n") if raw.strip() and (d := _parse(raw)) is not None and isinstance(d.get("id"), str)]
+        pass
+    out, seen = [], set()
+    for raw in parts:
+        if raw.strip() and (r := _parse(raw)) is not None and isinstance(r.get("id"), str):
+            if archive and isinstance(r.get("seq"), int):      # a roll that died halfway leaves a line in the gz and the live file
+                if r["seq"] in seen:
+                    continue
+                seen.add(r["seq"])
+            out.append(r)
+    return out
 
 
-def lines(root: Path, session: str) -> list[dict]:
-    """The lines of `session` in order, control lines folded in (see the module docstring). An absent file, a bad line: skipped, never raised."""
-    raw = _raw(root, session)
+def lines(root: Path, session: str, archive: bool = False) -> list[dict]:
+    """The lines of `session` in order, control lines folded in (see the module docstring). An absent file, a bad line: skipped, never raised. The live window
+    only; `archive` adds the rolled gz files before it."""
+    raw = _raw(root, session, archive)
     voided = {d.get("ref") for d in raw if d.get("kind") == "void"}
     out = []
     for d in raw:
@@ -250,10 +412,10 @@ def lines(root: Path, session: str) -> list[dict]:
     return out
 
 
-def read(root: Path, session: str) -> list[dict]:
+def read(root: Path, session: str, archive: bool = False) -> list[dict]:
     """`lines`, for a caller outside this module: refuses a root that is not sala's state dir, as the ledger's `rows` does."""
     _check_root(root)
-    return lines(root, session)
+    return lines(root, session, archive)
 
 
 def drawn_by_screen(root: Path, session: str, *, sess, projects_dir: Path, owner: str, host: str = "") -> list[tuple[str, str]]:

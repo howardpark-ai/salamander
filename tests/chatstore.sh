@@ -77,5 +77,20 @@ hook stop '{"session_id":"nobody","last_assistant_message":"x","background_tasks
 [ "$(find "$ST" -type f | sort | tr '\n' ' ')" = "$before" ] && ok "no registry name, or a session id with a slash: nothing written" || bad "wrote for a nameless session"
 b=$(n alpha); SALA_CHAT_STORE=off hook stop "{\"session_id\":\"$U1\",\"last_assistant_message\":\"off\",\"background_tasks\":[]}" >/dev/null; SALA_CHAT_STORE=off hook prompt "{\"session_id\":\"$U1\",\"prompt\":\"off\"}" >/dev/null
 [ "$(n alpha)" = "$b" ] && ok "SALA_CHAT_STORE=off: nothing written" || bad "off still wrote"
+echo "== a name outside the name rule has a file; an old line rolls to a gz and the reply is still written"
+U4=$(uuid 4); row 104 "$U4" "odd one"
+hook stop "{\"session_id\":\"$U4\",\"last_assistant_message\":\"first\",\"background_tasks\":[]}" >/dev/null
+f=$(ls "$ST"/\~odd_one-*.jsonl 2>/dev/null | head -1)
+[ -n "$f" ] && [ "$(wc -l < "$f")" = 1 ] && grep -q '"id":"r:odd one:1"' "$f" && ok "a name with a space: one stable file, the id keeps the name" || bad "odd name: $(ls "$ST")"
+python3 -I - "$f" <<'PY'
+import json, sys
+p = sys.argv[1]
+old = {"v": 1, "id": "r:odd one:0", "seq": 0, "from": "odd one", "to": "user", "kind": "text", "status": "ok", "label": None, "bg": 0, "body": "ancient", "ts": 1000, "day": "1970-01-01", "src": "hook-stop"}
+keep = open(p).read()
+open(p, "w").write(json.dumps(old) + "\n" + keep)
+PY
+hook stop "{\"session_id\":\"$U4\",\"last_assistant_message\":\"second\",\"background_tasks\":[]}" >/dev/null; rc=$?
+g=$(ls "$ST"/\~odd_one-*.jsonl.gz 2>/dev/null | head -1)
+[ "$rc" = 0 ] && [ -n "$g" ] && [ "$(zcat "$g" | wc -l)" = 1 ] && [ "$(wc -l < "$f")" = 2 ] && grep -q '"id":"r:odd one:2"' "$f" && ok "the 1970 line rolled to a gz, the new reply is number 2 in the live file" || bad "roll: rc=$rc $(ls "$ST")"
 echo; [ "$fail" = 0 ] && echo "chatstore: pass" || echo "chatstore: FAIL"
 exit $fail
