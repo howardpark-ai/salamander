@@ -42,6 +42,8 @@ import logging
 from pathlib import Path
 
 from . import chatsuperseded as CS
+from . import config as CFG
+from . import panelstore as PS
 from . import panelrows as PR
 from . import stripfacts as SF
 from . import stripproject as SP
@@ -116,6 +118,27 @@ def shape(r: SP.Row) -> dict:
             **({"answer": r.answer} if r.state == SP.ANSWER_READY and r.answer else {})}
 
 
+def _with_store(facts: dict, state_dir: Path, name: str | None, now: float, cache: dict, tkey: tuple) -> dict:
+    """`facts` with their lines as the chat store says the screen draws them (panelstore.apply); the facts as they are when no store is asked for, there is none, or
+    it cannot be read (a store that fails must not blank the panel). Kept in `cache` by the transcript's stamp, the store's stamp and the hour, so a poll that
+    finds the same files costs a stat."""
+    stamp = PS.stamp(state_dir, name) if name else None
+    if stamp is None:
+        return facts
+    since = now // 3600 * 3600 - SP.DAY      # by the hour: the memo of this part does not move with every 5-second bucket
+    key = (tkey, stamp, since)
+    hit = cache.get("store")
+    if hit is None or hit[0] != key:
+        try:
+            done = PS.apply(facts, PS.lines_of(state_dir, name, cache), since)
+            hit = (key, done["messages"], done["replies"]) if done is not facts else (key, facts["messages"], facts["replies"])
+        except Exception as ex:      # noqa: BLE001 - the transcript's facts are still right for the rows
+            log.warning("strip-source: store lines not applied: %s", type(ex).__name__)
+            return facts
+        cache["store"] = hit
+    return {**facts, "messages": hit[1], "replies": hit[2]}
+
+
 def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None, facts_lock, done: dict | None = None) -> tuple[list[dict], frozenset, list, dict, list] | None:
     """(the shaped rows, the uuids of the replies of its ready rows, each row's hand-off message ids as (ids, only), the reply status of each message id, the board items to follow) for chat session `sess`, or None when anything failed (logged at most once a minute).
     `done`: the items the board says are done (`closed_ends`), {`board#N` lowercased: when it closed or None}.
@@ -136,10 +159,14 @@ def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: d
         gone_stamp, gone = CS.read(state_dir)      # the replies a click on their ready row superseded: their rows are closed (stripproject._row)
         facts["superseded"] = gone
         done = done or {}
-        key = (str(path), t[:2] if t else None, d[0] if d else None, facts["session"]["state"], int(now // BUCKET), gone_stamp, frozenset(done.items()))
+        store_on = PS.active()      # SALA_CHAT_FROM=transcript: the facts as the transcript gave them (panelstore.py)
+        name = CFG.chat_session() if store_on else None
+        key = (str(path), t[:2] if t else None, d[0] if d else None, facts["session"]["state"], int(now // BUCKET), gone_stamp, frozenset(done.items()),
+               PS.stamp(state_dir, name))
         memo = cache.setdefault("memo", {})
         if key not in memo:
             facts = {**facts, "ends": facts["ends"] + closed_ends(facts, done, now)} if done else facts
+            facts = _with_store(facts, state_dir, name, now, cache, (str(path), t[:2] if t else None))
             projected = SP.project(visible(facts), now)
             kept = list(reversed(projected))       # newest first, all of them: panelrows puts the ledger's rows, the lines and the items together and caps once
             out = [shape(r) for r in kept]
