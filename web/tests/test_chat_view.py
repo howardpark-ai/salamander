@@ -1,0 +1,304 @@
+"""The chat screen drawn from the chat store (chatview.py, GET /api/chat/thread by default; chatthread.py behind SALA_CHAT_FROM=transcript), without a browser.
+
+Held here: a reply to a turn another session started (a relayed answer, which the transcript path leaves out unless it carries the owner's mark) is drawn; a line the
+reconcile job filled in is drawn marked `recovered`, whether or not the transcript holds a copy; for an ordinary turn, whose store lines the hooks wrote, the new thread
+equals the old transcript thread message for message; a reply to sessions only is not drawn even where the transcript would draw it; the words a turn writes on
+the way to a tool call still come from the transcript and have their board ids linked (the rules of link_ids); pages by store number give every message once, in order;
+the flag and the route (the default, and SALA_CHAT_FROM=transcript). Names and texts are invented; every temporary folder is removed as the test ends."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import urllib.request
+from datetime import datetime, timezone
+
+import pytest
+
+import test_chatturns as TT
+from conftest import NAME as SERVED_NAME, transcript_file
+from sala_web import chatstore as CS
+from sala_web import chatthread as T
+from sala_web import chatview as CV
+from sala_web import sessions as S
+from sala_web import transcript as TR
+from test_chat_thread import said, write
+from test_chatturns import OWNER, assistant, human, peer
+
+SID = "11111111-2222-3333-4444-555555555555"
+NAME = "alpha"
+CWD = "/w/demo"
+RELAY = "Another Claude session sent a message:\nfrom: beta-dev\n\n"
+
+
+@pytest.fixture(autouse=True)
+def _rm_tmp(tmp_path):
+    yield
+    shutil.rmtree(tmp_path, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _no_age_roll(monkeypatch):
+    monkeypatch.setattr(CS, "ROLL_DAYS", 10 ** 6)
+    monkeypatch.setattr(CS, "SIDE_DAYS", 10 ** 6)
+
+
+def ms(minute: int, second: int = 0) -> int:
+    """The epoch milliseconds of the minute test_chatturns.ts(minute) writes."""
+    return int(datetime(2026, 10, 14, 10, minute, second, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def home(tmp_path, lines):
+    """(state dir, projects dir) with the transcript `lines` written."""
+    root = tmp_path / "state"
+    root.mkdir()
+    p = tmp_path / "projects" / TR.project_slug(CWD) / f"{SID}.jsonl"
+    p.parent.mkdir(parents=True)
+    write(p, lines)
+    return root, tmp_path / "projects"
+
+
+def sess(status: str = "idle"):
+    return S.Session(pid=1, session_id=SID, name=NAME, cwd=CWD, status=status, tmux="")
+
+
+def ask(root, projects, old: bool = False, n: int = 100, **page):
+    kw = dict(name=NAME, sess=sess(), projects_dir=projects, owner=OWNER, n=n, before=None, after=None, host="", cache={}, state_dir=root)
+    if old:
+        return T.answer(around=None, rest=False, **{**kw, **page})
+    return CV.answer(**{**kw, **page})
+
+
+def asked(root, projects, **page) -> list[tuple[str, str]]:
+    return said(ask(root, projects, **page)["messages"])
+
+
+# ── the case that started it: a relayed answer ─────────────────────────────────────────────────────────────
+RELAYED = "Option two is ready: the migration needs two steps."
+
+
+def relay_lines():
+    return [human("hello", 1), assistant("Hi.", 2), peer(RELAY + "which option?", 5), assistant(RELAYED, 6)]
+
+
+def relay_store(root):
+    CS.write_input(root, NAME, "hello", "hook-prompt", ts_ms=ms(1))
+    CS.write_reply(root, NAME, "Hi.", ts_ms=ms(2, 3))
+    CS.write_reply(root, NAME, RELAYED, ts_ms=ms(6, 3))
+
+
+def test_a_reply_in_a_turn_another_session_started_is_drawn(tmp_path):
+    root, projects = home(tmp_path, relay_lines())
+    relay_store(root)
+    assert ("assistant", RELAYED) not in said(ask(root, projects, old=True)["messages"]), "the old path hides it"
+    page = ask(root, projects)
+    assert said(page["messages"]) == [("user", "hello"), ("assistant", "Hi."), ("assistant", RELAYED)]
+    assert page["messages"][-1]["uuid"] == f"r:{NAME}:3", "built from the store line alone"
+    assert page["messages"][-1]["ts"].startswith("2026-10-14T10:06:03")
+    assert page["start"] is True and page["offset"] == 3 and page["busy"] is False
+
+
+def test_the_owners_mark_is_taken_off_a_reply_the_store_holds_alone(tmp_path):
+    root, projects = home(tmp_path, [peer(RELAY + "ping", 5)])
+    CS.write_reply(root, NAME, f"[for {OWNER}] [answer] Shipped.", ts_ms=ms(6))
+    assert asked(root, projects) == [("assistant", "Shipped.")]
+
+
+def test_a_reply_to_sessions_only_and_a_refused_one_are_not_drawn_even_where_the_transcript_draws_them(tmp_path):
+    lines = [human("go", 1), assistant("ack, done.", 2), human("again", 3), assistant("Second.", 4)]
+    root, projects = home(tmp_path, lines)
+    CS.write_input(root, NAME, "go", "hook-prompt", ts_ms=ms(1))
+    CS.write_reply(root, NAME, "[sessions only] ack, done.", ts_ms=ms(2, 2))
+    CS.write_input(root, NAME, "again", "hook-prompt", ts_ms=ms(3))
+    CS.write_reply(root, NAME, "Second.", ts_ms=ms(4, 2), status="refused")
+    assert ("assistant", "ack, done.") in said(ask(root, projects, old=True)["messages"])
+    assert asked(root, projects) == [("user", "go"), ("user", "again")]
+
+
+def test_a_message_delivered_to_the_session_is_not_drawn(tmp_path):
+    root, projects = home(tmp_path, relay_lines())
+    CS.write_input(root, NAME, RELAY + "which option?", "hook-prompt", ts_ms=ms(5))
+    CS.write_reply(root, NAME, RELAYED, ts_ms=ms(6, 3))
+    assert asked(root, projects) == [("assistant", RELAYED)]
+
+
+# ── a recovered line ───────────────────────────────────────────────────────────────────────────────────────
+def test_a_recovered_line_is_drawn_with_the_mark_when_the_transcript_has_no_copy(tmp_path):
+    root, projects = home(tmp_path, [human("go", 1), peer(RELAY + "status?", 5)])
+    CS.write_input(root, NAME, "go", "hook-prompt", ts_ms=ms(1))
+    CS.append_recovered(root, NAME, "The session stopped; the last step was the export.", ms(7))
+    msgs = ask(root, projects)["messages"]
+    assert said(msgs) == [("user", "go"), ("assistant", "The session stopped; the last step was the export.")]
+    assert [m.get("recovered") for m in msgs] == [None, True]
+
+
+def test_a_recovered_line_keeps_the_mark_when_the_transcript_draws_the_same_reply(tmp_path):
+    root, projects = home(tmp_path, [human("go", 1), assistant("Half done.", 2)])
+    CS.write_input(root, NAME, "go", "hook-prompt", ts_ms=ms(1))
+    CS.append_recovered(root, NAME, "Half done.", ms(2))
+    msgs = ask(root, projects)["messages"]
+    assert said(msgs) == [("user", "go"), ("assistant", "Half done.")]
+    assert msgs[1].get("recovered") is True and msgs[1]["uuid"] != f"r:{NAME}:2", "the transcript's own message, marked"
+    assert "recovered" not in msgs[0]
+
+
+# ── the same thread as the transcript's, for an ordinary turn ────────────────────────────────────────────────
+def ordinary_lines():
+    return [human("What is open?", 1), assistant("Looking.", 2, stop="tool_use", tool=True), TT.tool_result(3), assistant("Two things.", 4),
+            human("And the second one?", 5), assistant("It waits for review.", 6),
+            human("[for x] noted", 7), assistant(f"[for {OWNER}] [answer] Thanks, closing.", 8)]
+
+
+def ordinary_store(root):
+    CS.write_input(root, NAME, "What is open?", "hook-prompt", ts_ms=ms(1))
+    CS.write_reply(root, NAME, "Two things.", ts_ms=ms(4, 2))
+    CS.write_input(root, NAME, "And the second one?", "web", ts_ms=ms(5))
+    CS.write_input(root, NAME, "And the second one?", "hook-prompt", ts_ms=ms(5, 1))     # the terminal's copy: a claim, not a line
+    CS.write_reply(root, NAME, "It waits for review.", ts_ms=ms(6, 2))
+    CS.write_input(root, NAME, "[for x] noted", "hook-prompt", ts_ms=ms(7))
+    CS.write_reply(root, NAME, f"[for {OWNER}] [answer] Thanks, closing.", ts_ms=ms(8, 2))
+
+
+def test_for_an_ordinary_turn_the_new_thread_equals_the_old_one(tmp_path):
+    root, projects = home(tmp_path, ordinary_lines())
+    ordinary_store(root)
+    old, new = ask(root, projects, old=True), ask(root, projects)
+    assert new["messages"] == old["messages"] and len(new["messages"]) == 7, "narration included: it comes from the transcript"
+    assert said(new["messages"])[1] == ("assistant", "Looking.")
+    assert set(new) == set(old) - {"later"}
+    assert new["busy"] == old["busy"] and new["cards"] == old["cards"] and new["start"] is True
+
+
+def test_a_page_of_the_old_thread_with_the_replies_the_old_path_hid_is_the_old_thread_plus_them(tmp_path):
+    lines = ordinary_lines() + [peer(RELAY + "which option?", 9), assistant(RELAYED, 10)]
+    root, projects = home(tmp_path, lines)
+    ordinary_store(root)
+    CS.write_reply(root, NAME, RELAYED, ts_ms=ms(10, 2))
+    old, new = ask(root, projects, old=True)["messages"], ask(root, projects)["messages"]
+    assert new[:-1] == old and said(new)[-1] == ("assistant", RELAYED)
+
+
+def test_with_no_store_line_the_screen_is_empty_and_with_no_transcript_the_store_alone_draws(tmp_path):
+    root, projects = home(tmp_path, ordinary_lines())
+    assert ask(root, projects)["messages"] == []
+    ordinary_store(root)
+    page = CV.answer(name=NAME, sess=None, projects_dir=projects, owner=OWNER, n=100, before=None, after=None, host="", cache={}, state_dir=root)
+    assert said(page["messages"]) == [("user", "What is open?"), ("assistant", "Two things."), ("user", "And the second one?"),
+                                      ("assistant", "It waits for review."), ("user", "[for x] noted"), ("assistant", "Thanks, closing.")]
+
+
+# ── mid-turn lines: from the transcript, ids linked ──────────────────────────────────────────────────────────
+WEBS = {"alpha-board": "https://board.example.test/alpha-board", "beta-board": "https://board.example.test/dev", "gamma-board": "https://board.example.test/founder"}
+
+
+def test_link_ids_links_the_three_boards_by_shape_and_leaves_the_rest():
+    link = lambda t: CV.link_ids(t, WEBS)       # noqa: E731
+    assert link("see alpha-board\x2312.") == "see [alpha-board\x2312](https://board.example.test/alpha-board/items/12)."
+    assert link("beta-board\x23s457 and gamma-board\x2359") == \
+        "[beta-board\x23457](https://board.example.test/dev/items/457) and [gamma-board\x2359](https://board.example.test/founder/items/59)"
+    assert link("alpha-board\x237, #8 and #9") == ("[alpha-board\x237](https://board.example.test/alpha-board/items/7), [#8](https://board.example.test/alpha-board/items/8) and "
+                                           "[#9](https://board.example.test/alpha-board/items/9)")
+    for plain in ("`alpha-board\x2312`", "```\nalpha-board\x2312\n```", "[alpha-board\x2312](https://x.example/1)", "https://x.example/alpha-board\x2312", "myalpha-board\x2312", "alpha-board\x23012",
+                  "alpha-board\x2312abc", "other#12", "alpha-board\x23"):
+        assert link(plain) == plain, plain
+    assert CV.link_ids("alpha-board\x2312", {}) == "alpha-board\x2312" and CV.link_ids("alpha-board\x2312", {"alpha-board": ""}) == "alpha-board\x2312", "a board with no address is left as written"
+    assert link("alpha-board\x2312" + chr(0xACFC)).startswith("[alpha-board\x2312](https://board.example.test/alpha-board/items/12)" + chr(0xACFC))
+
+
+def test_the_words_written_on_the_way_to_a_tool_call_come_from_the_transcript_with_their_ids_linked(tmp_path):
+    lines = [human("go", 1), assistant("Checking alpha-board\x2312, #13 and `alpha-board\x239` now.", 2, stop="tool_use", tool=True), TT.tool_result(3),
+             assistant("Done: alpha-board\x2312 is closed.", 4)]
+    root, projects = home(tmp_path, lines)
+    CS.write_input(root, NAME, "go", "hook-prompt", ts_ms=ms(1))
+    CS.write_reply(root, NAME, "Done: alpha-board\x2312 is closed.", ts_ms=ms(4, 2))
+    msgs = ask(root, projects, webs=WEBS)["messages"]
+    assert said(msgs) == [("user", "go"),
+                          ("assistant", "Checking [alpha-board\x2312](https://board.example.test/alpha-board/items/12), [#13](https://board.example.test/alpha-board/items/13) "
+                                        "and `alpha-board\x239` now."),
+                          ("assistant", "Done: alpha-board\x2312 is closed.")], "a final reply is the reply-links mod's, drawn as the transcript has it"
+    assert said(ask(root, projects)["messages"])[1][1].startswith("Checking alpha-board\x2312, #13"), "no address known: as written"
+    assert said(ask(root, projects, old=True)["messages"])[1][1].startswith("Checking alpha-board\x2312,")
+
+
+def test_real_thinking_stays_out_of_the_thread_as_on_the_old_path(tmp_path):
+    narr = assistant("x", 2, stop="tool_use", tool=True)
+    narr["message"]["content"][0] = {"type": "thinking", "thinking": "Reading alpha-board\x235 first.", "signature": ""}
+    root, projects = home(tmp_path, [human("go", 1), narr, TT.tool_result(3), assistant("Done.", 4)])
+    CS.write_input(root, NAME, "go", "hook-prompt", ts_ms=ms(1))
+    CS.write_reply(root, NAME, "Done.", ts_ms=ms(4, 2))
+    got = asked(root, projects, webs=WEBS)
+    assert got == asked(root, projects, old=True) and got == [("user", "go"), ("assistant", "Done.")]
+
+
+# ── pages ─────────────────────────────────────────────────────────────────────────────────────────────────────
+def many(root, tmp_path, turns: int = 6):
+    lines, base = [], 1
+    for i in range(turns):
+        t = base + i * 3
+        lines += [human(f"q{i}", t), assistant(f"working {i}", t + 1, stop="tool_use", tool=True), TT.tool_result(t + 1), assistant(f"a{i}", t + 2)]
+    return lines
+
+
+def test_pages_by_store_number_give_every_message_once_in_order(tmp_path):
+    lines = many(None, tmp_path)
+    root, projects = home(tmp_path, lines)
+    for i in range(6):
+        t = 1 + i * 3
+        CS.write_input(root, NAME, f"q{i}", "hook-prompt", ts_ms=ms(t))
+        CS.write_reply(root, NAME, f"a{i}", ts_ms=ms(t + 2, 2))
+    whole = ask(root, projects)["messages"]
+    assert len(whole) == 18
+    got, page = [], ask(root, projects, n=4)
+    got = page["messages"]
+    assert page["start"] is False and page["before"] > 0
+    while not page["start"]:
+        page = ask(root, projects, n=4, before=str(page["before"]))
+        got = page["messages"] + got
+    assert [m["uuid"] for m in got] == [m["uuid"] for m in whole] and got == whole
+    fwd, cur = [], ask(root, projects, n=4, after="0")
+    while True:
+        fwd += cur["messages"]
+        if cur["end"]:
+            break
+        cur = ask(root, projects, n=4, after=str(cur["after"]))
+    assert fwd == whole
+    for bad in ("x", "-1", "1.5", ""):
+        with pytest.raises(TR.BadCursor):
+            ask(root, projects, before=bad)
+
+
+# ── the flag and the route ──────────────────────────────────────────────────────────────────────────────────────
+def test_the_flag_names_the_old_path(monkeypatch):
+    monkeypatch.delenv(CV.FLAG, raising=False)
+    assert CV.from_transcript() is False
+    for v in ("transcript", " Transcript "):
+        monkeypatch.setenv(CV.FLAG, v)
+        assert CV.from_transcript() is True
+    for v in ("", "store", "off"):
+        monkeypatch.setenv(CV.FLAG, v)
+        assert CV.from_transcript() is False
+
+
+def get(url: str) -> dict:
+    with urllib.request.urlopen(url, timeout=10) as r:
+        return json.load(r)
+
+
+def test_the_route_draws_from_the_store_by_default_and_from_the_transcript_with_the_flag(served, monkeypatch):
+    monkeypatch.setenv("SALA_CHAT_SESSION", SERVED_NAME)
+    monkeypatch.setenv("SALA_OWNER_NAME", OWNER)
+    write(transcript_file(served), relay_lines())
+    root = served["settings"].sala_state_dir
+    root.mkdir(parents=True, exist_ok=True)
+    CS.write_input(root, SERVED_NAME, "hello", "hook-prompt", ts_ms=ms(1))
+    CS.write_reply(root, SERVED_NAME, "Hi.", ts_ms=ms(2, 3))
+    CS.write_reply(root, SERVED_NAME, RELAYED, ts_ms=ms(6, 3))
+    url = served["url"] + "/api/chat/thread"
+    monkeypatch.delenv(CV.FLAG, raising=False)
+    assert said(get(url)["messages"])[-1] == ("assistant", RELAYED)
+    assert [t for r, t in said(get(url + "?before=999")["messages"])] == ["hello", "Hi.", RELAYED]
+    monkeypatch.setenv(CV.FLAG, "transcript")
+    old = said(get(url)["messages"])
+    assert ("assistant", RELAYED) not in old and old[:2] == [("user", "hello"), ("assistant", "Hi.")]
+    monkeypatch.delenv(CV.FLAG)
+    assert said(get(url + "?around=0")["messages"]) == old, "`around` is a transcript position: the old path answers"

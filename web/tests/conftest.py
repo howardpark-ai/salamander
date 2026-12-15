@@ -51,6 +51,9 @@ os.environ.pop("SALA_BRAND_SUFFIX", None)
 os.environ["SALA_HELP_SESSION"] = "help-session"
 # The owner's name in the words a form sends (config.owner_name): a made-up one, as a config line would set it. test_owner_name.py sets its own.
 os.environ["SALA_OWNER_NAME"] = "Rowan"
+# The chat thread route reads the chat store by default (chatview.py); the tests that write a transcript and read the thread from it keep the old path, which
+# stays behind this setting until it is deleted. test_chat_view.py turns it off for itself.
+os.environ["SALA_CHAT_FROM"] = "transcript"
 
 
 class _Guard:

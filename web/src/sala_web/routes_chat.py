@@ -23,6 +23,8 @@ from . import chatsuperseded as CS
 from . import deliveryqueue as DQ
 from . import chatrendered as RN
 from . import chatthread as CTH
+from . import chatview as CV
+from . import itemref as IR
 from . import stripsource as SS
 from . import transcript as TR
 from . import tmuxio as T
@@ -182,7 +184,7 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
 
     async def api_chat_thread(request: Request) -> Response:
-        # the chat session's own thread (chatthread.py): read-only. The session is the one SALA_CHAT_SESSION names and no other (nothing of the request names a
+        # the chat session's own thread (chatview.py; chatthread.py behind SALA_CHAT_FROM=transcript): read-only. The session is the one SALA_CHAT_SESSION names and no other (nothing of the request names a
         # session), found as GET /api/chat finds it, among the live and sleeping ones; with none set, that route's empty answer
         name = chat_session()
         if not name:
@@ -206,9 +208,17 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
                 return _err(400, str(e))
             return JSONResponse(doc, headers={"Cache-Control": "no-store"})
         try:
-            doc = await run_in_threadpool(lambda: CTH.answer(
-                name=name, sess=sess, projects_dir=settings.projects_dir, owner=owner_name(), n=n, before=before, around=around, after=after,
-                host=host, cache=st.thread_cache, rest=rest, state_dir=settings.sala_state_dir))
+            if around is not None or CV.from_transcript():   # the old path (chatthread.py): SALA_CHAT_FROM=transcript, and `around`, whose cursor is a transcript position
+                doc = await run_in_threadpool(lambda: CTH.answer(
+                    name=name, sess=sess, projects_dir=settings.projects_dir, owner=owner_name(), n=n, before=before, around=around, after=after,
+                    host=host, cache=st.thread_cache, rest=rest, state_dir=settings.sala_state_dir))
+            else:      # the store's lines, and the transcript's mid-turn lines (chatview.py)
+                webs = {b.name: b.web for b in IR.other_boards().values() if b.web}
+                if settings.home_board and settings.stackshot_web:
+                    webs.setdefault(settings.home_board, settings.stackshot_web)
+                doc = await run_in_threadpool(lambda: CV.answer(
+                    name=name, sess=sess, projects_dir=settings.projects_dir, owner=owner_name(), n=n, before=before, after=after,
+                    host=host, cache=st.thread_cache, rest=rest, state_dir=settings.sala_state_dir, webs=webs))
         except TR.BadCursor as e:
             return _err(400, str(e))
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
