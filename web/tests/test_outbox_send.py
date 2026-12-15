@@ -1320,3 +1320,26 @@ def test_a_direct_send_ending_in_a_backslash_is_submitted(env):
     env.pane.continuation = True
     assert env.client.post(f"/api/s/{env.pid}/send", json={"text": "what is this\\"}).status_code == 200
     assert env.pane.submitted == ["what is this\\ "]
+
+
+def test_two_posts_with_one_cid_make_one_entry_and_one_store_line(env):
+    from sala_web import chatstore as CST
+    root = env.settings.sala_state_dir
+    root.mkdir(parents=True, exist_ok=True)
+    for n in range(8):
+        cid = f"race-{n}"
+        gate = threading.Barrier(2)
+        got = []
+
+        def go():
+            gate.wait()
+            got.append(env.post(f"same text {n}", cid=cid))
+
+        ts = [threading.Thread(target=go) for _ in range(2)]
+        [t.start() for t in ts]
+        [t.join(30) for t in ts]
+        assert [r.status_code for r in got] == [200, 200]
+        assert len({r.json()["message"]["id"] for r in got}) == 1
+        assert [m["text"] for m in env.msgs()].count(f"same text {n}") == 1
+        stored = [ln for ln in CST.lines(root, NAME) if ln["from"] == "user" and ln["src"] == "web" and ln["body"] == f"same text {n}"]
+        assert len(stored) == 1

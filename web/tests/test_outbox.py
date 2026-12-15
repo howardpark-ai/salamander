@@ -459,3 +459,22 @@ def test_a_look_at_the_queue_and_the_read_after_it_see_every_line_once_even_a_ha
     later = OB.read_ops(f, 0, start=mark)
     assert [o["text"] for o in later] == ["second", OB.norm_text("third indented")] and later[1]["raw"] == "third\n  indented"
     assert OB.snapshot_ops(tmp_path / "none", 0, 100) == (0, [])
+
+
+def test_threads_adding_one_cid_make_one_entry(tmp_path):
+    import threading
+    b = OB.Outbox(tmp_path / "outbox")
+    for n in range(50):
+        gate = threading.Barrier(8)
+        out = []
+
+        def go():
+            gate.wait()
+            out.append(b.add("me", "hello", [], cid=f"c{n}"))
+
+        ts = [threading.Thread(target=go) for _ in range(8)]
+        [t.start() for t in ts]
+        [t.join(30) for t in ts]
+        assert sorted(created for _e, created in out) == [False] * 7 + [True]
+        assert len({e["id"] for e, _c in out}) == 1
+    assert len(b.entries("me")) == 50

@@ -16,6 +16,7 @@ create_app is unchanged (app.py splats this list where the Route lines were).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 import time
 from pathlib import Path
@@ -91,6 +92,26 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             return _err(404, "no such session")
         return JSONResponse({"ok": True, "messages": OB.public(st.outbox.entries(name)), "version": st.outbox.version(name)}, headers={"Cache-Control": "no-store"})
 
+    cid_turns: dict[tuple[str, str], list] = {}     # (session, cid) -> [lock, holders]: posts that carry one cid take turns, so the second finds the first one's entry
+
+    @contextlib.asynccontextmanager
+    async def _one_at_a_time(name: str, cid: str | None):
+        """A page that posts twice at once with one cid (a retry racing its first try) is one message: the second waits for the first to be stored and held,
+        then finds its entry (outbox.add) and skips the store. Lock order: this turn, then the store's file lock inside CST.write_input; outbox.add holds only
+        its own short lock. A post without a cid takes no turn."""
+        if not cid:
+            yield
+            return
+        slot = cid_turns.setdefault((name, cid), [asyncio.Lock(), 0])
+        slot[1] += 1
+        try:
+            async with slot[0]:
+                yield
+        finally:
+            slot[1] -= 1
+            if slot[1] == 0:
+                cid_turns.pop((name, cid), None)
+
     async def outbox_post(request: Request) -> Response:
         """A message from a page. 200 {ok, message, messages}: `message.state` says where it is (held with its reason, queued, delivered or failed);
         a lone option number or esc that answers a dialog open now is pressed at once and not kept ({ok, dialogAnswer}); a `!` command is refused
@@ -123,15 +144,16 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             # the chat store (chatstore.py): what the owner typed is a line of that session's store, whichever session it is; a failure is a log line and nothing else.
             # It goes in BEFORE enqueue: the session's prompt hook may fire while enqueue types the text in, and it claims a web line it finds instead of storing a second one
             # A page that asks again with the same cid gets the entry it already has (outbox.add), so it is not stored a second time
-            retry = bool(cid) and any(e.get("cid") == cid for e in st.outbox.entries(name))
-            stored = await run_in_threadpool(CST.safely, CST.write_input, settings.sala_state_dir, name, text, "web", TZ.zone(), None,
-                                                                    [(str(p), p.parent == settings.uploads_dir) for p in paths]) if CST.enabled() and not retry else None
-            try:
-                view = await enqueue(name, s, CK.stamp(text, client), names, cid)
-            except Exception:
-                if stored:     # the message did not go in: its line is voided, so it reads as refused and never as a typed line
-                    await run_in_threadpool(CST.safely, CST.append, settings.sala_state_dir, name, frm="user", to=name, kind="void", ref=stored, src="web", zone=TZ.zone())
-                raise
+            async with _one_at_a_time(name, cid):
+                retry = bool(cid) and any(e.get("cid") == cid for e in st.outbox.entries(name))
+                stored = await run_in_threadpool(CST.safely, CST.write_input, settings.sala_state_dir, name, text, "web", TZ.zone(), None,
+                                                                        [(str(p), p.parent == settings.uploads_dir) for p in paths]) if CST.enabled() and not retry else None
+                try:
+                    view = await enqueue(name, s, CK.stamp(text, client), names, cid)
+                except Exception:
+                    if stored:     # the message did not go in: its line is voided, so it reads as refused and never as a typed line
+                        await run_in_threadpool(CST.safely, CST.append, settings.sala_state_dir, name, frm="user", to=name, kind="void", ref=stored, src="web", zone=TZ.zone())
+                    raise
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}")
         if name == chat_session() and isinstance(view, dict) and view.get("id"):
