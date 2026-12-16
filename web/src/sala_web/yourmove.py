@@ -44,6 +44,7 @@ import json
 import time
 import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -61,10 +62,10 @@ GROUP_MAX = 40       # the longest word of the group's name taken, in characters
 WATCH_ONLY = ("askId", "rev", "source")# what a row holds for the notifier and not for the page
 
 
-def fetch_your_move(url: str, token: str) -> object:
-    """GET /client/your-move (blocking; run it in a thread). Raises board.Unauthorized on 401, RuntimeError otherwise, with a message
+def fetch_your_move(url: str, token: str, locale: str = "en") -> object:
+    """GET /client/your-move (blocking; run it in a thread); `locale` "ko" asks for the stored Korean text. Raises board.Unauthorized on 401, RuntimeError otherwise, with a message
     that carries neither the token nor the URL."""
-    req = urllib.request.Request(f"{url}/client/your-move", headers={"Authorization": f"Bearer {token}", "User-Agent": "sala-web"})
+    req = urllib.request.Request(f"{url}/client/your-move{'?' + urllib.parse.urlencode(B.locale_query(locale)) if locale == 'ko' else ''}", headers={"Authorization": f"Bearer {token}", "User-Agent": "sala-web"})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
             return json.loads(r.read())
@@ -160,11 +161,24 @@ class YourMoveCache:
         self.fetch = fetch
         self.home_name = home_name   # what this machine's own board is called, so a bare id of it is written `name#7` once there is another board; "" leaves its ids as sent
         self.boards = boards or IR.other_boards   # the other boards to read, name -> itemref.Board, asked at every refresh (the file may change)
-        self._swr = SWR.Revalidating(state_path, TTL, ERROR_RETRY, {"items": []}, valid=lambda d: isinstance(d.get("items"), list))
+        self._state_path = state_path
+        self._swr = self._new_swr("en")     # the English answer; the Korean one is made at the first Korean read (`_for`)
+        self._swr_ko: SWR.Revalidating | None = None
 
-    def _current(self) -> dict | None:
+    def _new_swr(self, lang: str) -> SWR.Revalidating:
+        return SWR.Revalidating(B.lang_path(self._state_path, lang), TTL, ERROR_RETRY, {"items": []}, valid=lambda d: isinstance(d.get("items"), list))
+
+    def _for(self, lang: object) -> SWR.Revalidating:
+        """The answer kept for a UI language: each language has its own, so a Korean page never gets the English text (or the reverse)."""
+        if lang != "ko":
+            return self._swr
+        if self._swr_ko is None:
+            self._swr_ko = self._new_swr("ko")
+        return self._swr_ko
+
+    def _current(self, lang: str = "en") -> dict | None:
         """The last good answer while it is no older than STALE_MAX (a refresh started when one is due, never waited for), else None."""
-        doc = self._swr.serve(self._refresh)
+        doc = self._for(lang).serve(lambda: self._refresh(lang))
         fetched = doc.get("fetchedAt")
         if not isinstance(fetched, int) or not isinstance(doc.get("items"), list):
             return None
@@ -172,15 +186,15 @@ class YourMoveCache:
             return None
         return doc
 
-    def items(self) -> list[dict] | None:
+    def items(self, lang: str = "en") -> list[dict] | None:
         """The list now (a refresh started when one is due, never waited for): the last good answer while it is no older than STALE_MAX,
         else None (never read, or the reads have been failing for too long) and the caller uses the board feed."""
-        rows = self.watched()
+        rows = self.watched(lang)
         return None if rows is None else [{k: v for k, v in r.items() if k not in WATCH_ONLY} for r in rows]
 
-    def watched(self) -> list[dict] | None:
+    def watched(self, lang: str = "en") -> list[dict] | None:
         """`items()` with what the notifier compares besides (WATCH_ONLY)."""
-        doc = self._current()
+        doc = self._current(lang)
         return None if doc is None else doc["items"]
 
     def boards_read(self) -> list[str]:
@@ -192,9 +206,9 @@ class YourMoveCache:
         parts = doc.get("parts")
         return ["", *(parts if isinstance(parts, dict) else ())]
 
-    def statuses(self) -> list[dict]:
+    def statuses(self, lang: str = "en") -> list[dict]:
         """The per-board statuses of the answer `items()` serves ([] with one board, or no answer)."""
-        doc = self._current()
+        doc = self._current(lang)
         rows = doc.get("boards") if doc is not None else None
         return [b for b in rows if isinstance(b, dict)] if isinstance(rows, list) else []
 
@@ -206,10 +220,10 @@ class YourMoveCache:
         ok = isinstance(g, dict) and _group_word(g.get("en")) is not None and _group_word(g.get("ko")) is not None   # a saved file is read again, not trusted
         return {"en": g["en"], "ko": g["ko"]} if ok else None
 
-    async def _read(self, src: B.Source, multi: bool) -> tuple[list[dict], dict | None]:
+    async def _read(self, src: B.Source, multi: bool, lang: str = "en") -> tuple[list[dict], dict | None]:
         """One board's list and group name; raises what a failed read raises (ConfigError, Unauthorized, RuntimeError)."""
         token, url = src.target()
-        body = await asyncio.to_thread(self.fetch, url, token)
+        body = await asyncio.to_thread(B.read_in, self.fetch, lang, url, token)
         return parse(body, src.name if multi else "", watch=True), parse_group(body)
 
     def _sources(self) -> list[B.Source]:
@@ -220,11 +234,11 @@ class YourMoveCache:
             others = {}
         return B.sources(self.home_name, self.token_path, self.url_path, "", others)
 
-    async def _refresh(self) -> dict:
+    async def _refresh(self, lang: str = "en") -> dict:
         home_src, *others = self._sources()
         multi = bool(others)
         try:
-            home, group = await self._read(home_src, multi)
+            home, group = await self._read(home_src, multi, lang)
         except B.ConfigError as e:
             raise SWR.Failed(str(e)) from None
         except B.Unauthorized:
@@ -233,7 +247,7 @@ class YourMoveCache:
             raise SWR.Failed(str(e)) from None
         except Exception as e:  # never str(e): an unexpected error could carry anything
             raise SWR.Failed(f"your move could not be read ({type(e).__name__})") from None
-        parts, statuses = await self._other_boards(others)
+        parts, statuses = await self._other_boards(others, lang)
         out: list[dict] = []
         seen: set[str] = set()
         # a row of another board carries its id as `ref`: the item sheet reads it on that board, never the home board's item of the same number; the home board's rows carry none
@@ -246,16 +260,16 @@ class YourMoveCache:
             doc["boards"] = [B.board_status(home_src.name, None), *statuses]
         return doc
 
-    async def _other_boards(self, srcs: list[B.Source]) -> tuple[dict, list[dict]]:
+    async def _other_boards(self, srcs: list[B.Source], lang: str = "en") -> tuple[dict, list[dict]]:
         """Each other board's items, {name: {"at": ms, "items": [entries]}}, and its status: read in parallel; a board that cannot be read keeps what it
         had while that is no older than STALE_MAX, else it has no part, and its status says why not (the class, B.reason_of). Never raises: the home
         board's answer stands without them."""
-        before = self._swr.state.get("parts")
+        before = self._for(lang).state.get("parts")
         before = before if isinstance(before, dict) else {}
 
         async def one(src: B.Source) -> tuple[str, dict | None, dict]:
             try:
-                items, _ = await self._read(src, True)
+                items, _ = await self._read(src, True, lang)
                 return src.name, {"at": int(time.time() * 1000), "items": items}, B.board_status(src.name, None)
             except Exception as e:   # a board that does not answer is left out of this read, whatever the reason; only the class is kept, never the error
                 old = before.get(src.name)

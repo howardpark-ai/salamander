@@ -161,10 +161,30 @@ def not_reached(*docs: object) -> list[dict]:
     return list(out.values())
 
 
-def fetch_items(url: str, token: str, key: str) -> dict:
-    """GET /client/items?key=<session> (blocking; run it in a thread). Raises Unauthorized on 401, RuntimeError
+def norm_lang(lang: object) -> str:
+    """The UI language a client-API read is made in: "ko" or "en" (anything else is English)."""
+    return "ko" if lang == "ko" else "en"
+
+
+def locale_query(lang: object) -> dict:
+    """The client API's `locale` parameter for a UI language. English asks for none: the read is the one stackshot always answered (English)."""
+    return {"locale": "ko"} if lang == "ko" else {}
+
+
+def read_in(fetch, lang: object, *args):
+    """Call a client-API read `fetch(*args)`, in Korean (`locale="ko"`) when the UI is Korean; for English the call is the one it always was."""
+    return fetch(*args, locale="ko") if lang == "ko" else fetch(*args)
+
+
+def lang_path(path: Path | None, lang: object) -> Path | None:
+    """The file a cache keeps its answer of one UI language in: the given one for English, `<name>-ko<suffix>` beside it for Korean."""
+    return path.with_name(f"{path.stem}-ko{path.suffix}") if path is not None and lang == "ko" else path
+
+
+def fetch_items(url: str, token: str, key: str, locale: str = "en") -> dict:
+    """GET /client/items?key=<session> (blocking; run it in a thread). `locale` "ko" asks for the stored Korean text. Raises Unauthorized on 401, RuntimeError
     otherwise, with a message that carries neither the token nor the URL."""
-    req = urllib.request.Request(f"{url}/client/items?{urllib.parse.urlencode({'key': key})}",
+    req = urllib.request.Request(f"{url}/client/items?{urllib.parse.urlencode({'key': key, **locale_query(locale)})}",
                                  headers={"Authorization": f"Bearer {token}", "User-Agent": "sala-web"})
     try:
         with urllib.request.urlopen(req, timeout=15) as r:
@@ -322,14 +342,28 @@ class BoardCache:
         self.fetch = fetch
         self.concurrency = max(1, concurrency)
         self._sources = sources or (lambda: [Source("", web_base, lambda: (read_token(token_path), read_url(url_path)))])
-        self._swr = SWR.Revalidating(state_path, TTL, ERROR_RETRY, {"sessions": {}},
-                                     valid=lambda d: isinstance(d.get("sessions"), dict))
+        self._state_path = state_path
+        self._swr = self._new_swr("en")     # the English answer; the Korean one is made at the first Korean read (`_for`)
+        self._swr_ko: SWR.Revalidating | None = None
 
-    async def get(self, names: list[str]) -> dict:
+    def _new_swr(self, lang: str) -> SWR.Revalidating:
+        return SWR.Revalidating(lang_path(self._state_path, lang), TTL, ERROR_RETRY, {"sessions": {}},
+                                valid=lambda d: isinstance(d.get("sessions"), dict))
+
+    def _for(self, lang: object) -> SWR.Revalidating:
+        """The answer kept for a UI language: each language has its own, so a Korean page never gets the English text (or the reverse)."""
+        if lang != "ko":
+            return self._swr
+        if self._swr_ko is None:
+            self._swr_ko = self._new_swr("ko")
+        return self._swr_ko
+
+    async def get(self, names: list[str], lang: str = "en") -> dict:
         names = list(dict.fromkeys(n for n in names if isinstance(n, str) and n))
-        return self._swr.serve(lambda: self._refresh(names))
+        swr = self._for(lang)
+        return swr.serve(lambda: self._refresh(names, lang, swr))
 
-    async def _read(self, src: Source, names: list[str], multi: bool) -> _Read:
+    async def _read(self, src: Source, names: list[str], multi: bool, lang: str = "en") -> _Read:
         try:
             token, url = src.target()
         except ConfigError as e:
@@ -339,7 +373,7 @@ class BoardCache:
         async def one(name: str) -> tuple[str, list[dict] | None, BaseException | None]:
             async with sem:
                 try:
-                    return name, parse_items(await asyncio.to_thread(self.fetch, url, token, name), src.web, src.name, multi), None
+                    return name, parse_items(await asyncio.to_thread(read_in, self.fetch, lang, url, token, name), src.web, src.name, multi), None
                 except (Unauthorized, RuntimeError) as e:
                     return name, None, e
                 except Exception as e:  # never str(e): an unexpected error could carry anything
@@ -352,11 +386,11 @@ class BoardCache:
     def _message(e: BaseException) -> str:
         return REFUSED if isinstance(e, Unauthorized) else (str(e) or "board could not be read")
 
-    async def _refresh(self, names: list[str]) -> dict:
+    async def _refresh(self, names: list[str], lang: str = "en", swr: SWR.Revalidating | None = None) -> dict:
         srcs = self._sources()
         multi = len(srcs) > 1
-        reads = await asyncio.gather(*(self._read(src, names, multi) for src in srcs))
-        prev = self._swr.state.get("sessions") or {}
+        reads = await asyncio.gather(*(self._read(src, names, multi, lang) for src in srcs))
+        prev = (swr or self._swr).state.get("sessions") or {}
         if not multi:
             r = reads[0]
             if r.config is not None:

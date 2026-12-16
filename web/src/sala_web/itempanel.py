@@ -34,6 +34,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
+from . import board as B
 from . import itemref as IR
 from . import projpick as PP
 
@@ -129,16 +130,17 @@ class ItemReader:
 
     def __init__(self, token_path: Path, url_path: Path, now=time.monotonic):
         self.token_path, self.url_path, self._now = token_path, url_path, now
-        self._good: dict[tuple[str, str], tuple[float, dict]] = {}
+        self._good: dict[tuple[str, ...], tuple[float, dict]] = {}   # (board, id), and "ko" after them for the Korean text of the same item
         self._lock = threading.Lock()
 
-    def _get(self, route: IR.Route, path: str | None = None, timeout: float | None = None) -> PP.Reply:
-        """One GET of the route's board: the item (`path` None) or another client path of the same board (previewpanel.py)."""
+    def _get(self, route: IR.Route, path: str | None = None, timeout: float | None = None, lang: str = "en") -> PP.Reply:
+        """One GET of the route's board: the item (`path` None) or another client path of the same board (previewpanel.py). `lang` "ko" asks for the item's stored Korean text."""
+        query = B.locale_query(lang) if path is None else None
         path = path or "items/" + urllib.parse.quote(route.id, safe="")
         timeout = TIMEOUT if timeout is None else timeout
         if route.board is None:
-            return PP._request(self.token_path, self.url_path, "GET", path, None, None, timeout)
-        return PP.board_get(route.board, path, None, timeout)
+            return PP._request(self.token_path, self.url_path, "GET", path, query or None, None, timeout)
+        return PP.board_get(route.board, path, query or None, timeout)
 
     def route_of(self, ref: object, home: bool = False) -> IR.Route | None | str:
         """Where a reference is read: its Route; None when it names no board sala can read; "bad" when it is no reference. No reference is the home board."""
@@ -164,7 +166,7 @@ class ItemReader:
         step = rep.data.get("step")
         return step if isinstance(step, str) else None
 
-    def read(self, key: object, ref: object = None, home: bool = False) -> tuple[int, dict]:
+    def read(self, key: object, ref: object = None, home: bool = False, lang: str = "en") -> tuple[int, dict]:
         """(status, body) for the route. Never raises. `key` is the item's number; `ref` (optional) the reference as written (itemref.py),
         which names the board and must carry the same number. `home`: the reference is an id the home board itself lists (`s9`): it is read
         on this machine's board by that exact id, whatever the boards file says of its letter."""
@@ -180,13 +182,13 @@ class ItemReader:
             route = IR.Route(None, f"{r.letter}{r.number}", r, "") if home and r.letter and not r.board else IR.boards().route(r)
             if route is None:
                 return 404, {"ok": False, "error": "That item was not found on this board."}
-        ck = route.key
+        ck = route.key + ("ko",) if lang == "ko" else route.key   # the kept answer is of one language
         now = self._now()
         with self._lock:
             hit = self._good.get(ck)
         if hit and now - hit[0] < TTL:
             return 200, _on(hit[1], route)
-        rep = self._get(route)
+        rep = self._get(route, lang=lang)
         item = parse(rep.data, route.ref.shown) if rep.status == 200 else None
         if item is not None:
             with self._lock:

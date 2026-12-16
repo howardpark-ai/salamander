@@ -108,6 +108,7 @@ from .apphelpers import (
     clean_name,
     display_name,
     link_compat_sockets,
+    ui_lang,
     log,
     valid_file_ref,
 )
@@ -275,15 +276,16 @@ def create_app(settings: Settings | None = None) -> Starlette:
     async def _chat_doc(name: str) -> dict:
         rows = await run_in_threadpool(_live_and_sleeping)
         sess = next((x for x in rows if x.name == name), None)
-        board_doc = await st.board.get([x.name for x in rows])
-        your_move = st.your_move_cache.items()   # the strip's list: stackshot's whole Your move read, None -> the board feed
+        lang = await run_in_threadpool(ui_lang, st.prefs_path)   # the texts of the board's items are asked for in the UI language (stackshot's `locale`), never translated here
+        board_doc = await st.board.get([x.name for x in rows], lang)
+        your_move = st.your_move_cache.items(lang)   # the strip's list: stackshot's whole Your move read, None -> the board feed
         group = st.your_move_cache.group()       # stackshot's own name for the group ({"en", "ko"}), None -> the page's own words
-        requests = st.request_items.items()      # the items hand-off messages filed (requestitems.py): the panel's rows from the board, None -> the chat's own lines alone
+        requests = st.request_items.items(lang)      # the items hand-off messages filed (requestitems.py): the panel's rows from the board, None -> the chat's own lines alone
         return await run_in_threadpool(lambda: CP.assemble(
             name=name, display=chat_name(), owner=owner_name(), sess=sess, projects_dir=settings.projects_dir, zone=TZ.zone(),
             now_ms=int(time.time() * 1000),
             board_doc=board_doc, cache=st.chat_cache, your_move=your_move, group=group, rendered_dir=settings.sala_state_dir, requests=requests, watch=st.request_items.watch,
-            not_reached=B.not_reached(board_doc, {"boards": st.your_move_cache.statuses()}, {"boards": st.request_items.statuses()})))
+            not_reached=B.not_reached(board_doc, {"boards": st.your_move_cache.statuses(lang)}, {"boards": st.request_items.statuses(lang)})))
 
 
     def _page(name: str, base: str = "./", ui: str = "", owner: bool = True) -> Response:
