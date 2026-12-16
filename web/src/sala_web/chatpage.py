@@ -150,7 +150,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                 counts[str(path)] = (stamp, kept_today, floor, kept_lines)
     # the panel's rows: ONE list from the lines of the transcript and the board's items (panelrows.py); a failed transcript read leaves the items alone
     done = {str(it["id"]).lower(): it.get("done_at") for it in requests or [] if it.get("state") == "done" and "#" in str(it.get("id"))}      # the items the board says are over (stripsource.closed_ends)
-    got = SS.linked(sess, projects_dir, rendered_dir, now_ms / 1000, cache.setdefault("strip", {}), CC._FACTS, CC._LOCK, done)
+    got = SS.linked(sess, projects_dir, rendered_dir, now_ms / 1000, cache.setdefault("strip", {}), CC._FACTS, CC._LOCK, done, owner)
     lines, links, follow = got if got is not None else ([], [], [])
     if watch is not None and follow:
         watch(follow)
@@ -171,6 +171,10 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
             log.warning("chat ledger: read failed: %s", type(ex).__name__)
             opened = None      # the lines alone, as with no state dir: [] would say "nothing is open" and blank the panel
     computed = PR.compute(lines, links, requests, opened, texts, answered)
+    held = SS.peers(sess, projects_dir, rendered_dir, now_ms / 1000, cache["strip"], CC._FACTS, CC._LOCK, owner, done) if sess is not None and rendered_dir is not None else []
+    if held:      # a held reply of a turn another session started has no line of the transcript's work: its row comes of the store (stripsource.peer_row); a tap releases it
+        computed = PR.newest(computed + [SS.peer_row(g) for g in held])
+        pressable = pressable | {g[0]["id"] for g in held}
     for row in computed:
         if row.get("state") == "answer-ready" and row.get("answer") in pressable:
             row["pressable"] = True

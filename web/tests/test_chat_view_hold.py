@@ -12,11 +12,16 @@ Held here, on made-up transcripts and stores under tmp_path (names are invented)
   - a held reply that digests an open row is (a) not in the chat view, (b) an answer-ready row on the strip, (c) drawn after the open (the fresh answer the open
     asks for; the held one stays superseded and is never drawn twice);
   - a reply the causal rule releases (gate open) is drawn, a line older than the rule's window and a line the reconcile job wrote are drawn;
-  - the hold costs no transcript read: one causal compute serves the view's two questions."""
+  - the hold costs no transcript read: one causal compute serves the view's two questions;
+  - every held reply of a peer-started turn is an answer-ready row on the strip, whether or not the transcript has a copy and whether or not the reply digests an
+    open row's notice (the digest case keeps its one row); a tap on it (POST /api/chat/open) releases the turn's replies into the chat and the row is gone; the
+    owner's mark and the urgent mark make no row; a row clears once its reply is drawn."""
 
 from __future__ import annotations
 
+import datetime
 import shutil
+import time
 
 import pytest
 
@@ -25,10 +30,13 @@ from sala_web import chatcausal as CC
 from sala_web import chatopen as CO
 from sala_web import chatstore as CS
 from sala_web import chatsuperseded as CSUP
+from sala_web import chatpage as CP
 from sala_web import chatview as CV
 from test_chat_causal import ASK, NAME, OTHER, OWNER, SID, World, relay_shape, task, two_works_then_another_question
 from test_chat_thread import said
 from test_chat_view import CWD, RELAY, home, sess
+from test_chat_open import live, open_      # noqa: F401 - the route's server fixture
+from helpers_chat_held import feed_ledger, shifted
 from test_strip_facts import T0, assistant, say, user
 
 PEER_NAME = "alpha"      # the chat store's session name in the plain cases
@@ -236,3 +244,133 @@ def test_the_hold_reads_the_transcript_no_more_than_the_view_did(w, monkeypatch)
     world_view(w)
     world_view(w)
     assert calls == [1]
+
+
+# ── the strip's row for every held reply of a peer-started turn, and the tap that releases it ───────────────────────────
+PEER_MSG = '<cross-session-message from-name="gamma-relay">\nwhich option?\n</cross-session-message>'
+HELD_ANSWER = "Option two is ready: the migration needs two steps."
+
+
+def peer_lines(reply=HELD_ANSWER):
+    """The owner's message and its answer, then a message another session sent and the reply to it: a turn the owner did not start, that digests no row."""
+    return [user("h1", 0, "hello"), assistant("a1", 1, say("Noted.")), user("c1", 10, PEER_MSG, origin="peer", isMeta=True), assistant("r1", 11, say(reply))]
+
+
+def peer_store(w, reply=HELD_ANSWER, copy=True):
+    """The store of `peer_lines`; with `copy` False the transcript stops before the reply (the reply is the store's alone)."""
+    s = w.state
+    CS.write_input(s, NAME, "hello", "hook-prompt", ts_ms=at_s(0))
+    CS.write_reply(s, NAME, "Noted.", ts_ms=at_s(1.5))
+    CS.write_input(s, NAME, RELAY + "which option?", "hook-prompt", ts_ms=at_s(10))
+    CS.write_reply(s, NAME, reply, ts_ms=at_s(11.5))
+    w.lines(*(peer_lines(reply) if copy else peer_lines()[:3]))
+
+
+@pytest.fixture
+def pw(w, monkeypatch):
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    monkeypatch.delenv("SALA_CHAT_FROM", raising=False)      # the tests' default is the old path (conftest): the strip reads the store here
+    return w
+
+
+def strip(w, now_s=60):
+    """GET /api/chat's rows, as chatpage.assemble gives them (the request ledger fed first, as the app does)."""
+    feed_ledger(w.state, w.path, T0 + now_s - 10)
+    doc = CP.assemble(name=NAME, display="Sala", owner=OWNER, sess=w.sess, projects_dir=w.projects, zone=datetime.timezone.utc, now_ms=int((T0 + now_s) * 1000), board_doc={},
+                      cache={}, rendered_dir=w.state)
+    return [r for r in doc["motion"] if r.get("state") == "answer-ready"]
+
+
+def test_a_held_reply_to_an_ordinary_peer_turn_is_an_answer_ready_row(pw):
+    peer_store(pw)
+    assert HELD_ANSWER not in world_texts(pw)
+    [row] = strip(pw)
+    assert row["text"].startswith("Option two is ready") and row["pressable"] is True and row["answer"] == next(x["id"] for x in CS.lines(pw.state, NAME) if x["body"] == HELD_ANSWER)
+
+
+def test_a_held_reply_the_transcript_has_no_copy_of_is_an_answer_ready_row(pw):
+    peer_store(pw, copy=False)
+    assert HELD_ANSWER not in world_texts(pw)
+    assert [r["text"][:10] for r in strip(pw)] == ["Option two"]
+
+
+def test_several_replies_of_one_peer_turn_are_one_row_and_one_tap_releases_them_all(pw):
+    peer_store(pw, copy=False)
+    CS.write_reply(pw.state, NAME, "A second note on the same question.", ts_ms=at_s(12.5))
+    [row] = strip(pw)
+    ids = [x["id"] for x in CS.lines(pw.state, NAME) if x["body"] in (HELD_ANSWER, "A second note on the same question.")]
+    assert row["answer"] == ids[0]
+    CSUP.add(pw.state, ids, key="released")
+    got = world_texts(pw)
+    assert HELD_ANSWER in got and "A second note on the same question." in got and strip(pw) == []
+
+
+def test_the_owners_mark_and_the_urgent_mark_make_no_row(pw):
+    peer_store(pw, reply="[for Rowan] urgent: the build is broken, look now", copy=False)
+    assert "the build is broken, look now" in " ".join(world_texts(pw)) and strip(pw) == []
+
+
+def test_the_owners_plain_mark_makes_no_row(pw):
+    peer_store(pw, reply="[for Rowan] the migration needs two steps", copy=False)
+    assert "the migration needs two steps" in " ".join(world_texts(pw)) and strip(pw) == []
+
+
+def test_the_row_clears_once_the_reply_is_released(pw):
+    peer_store(pw)
+    [row] = strip(pw)
+    CSUP.add(pw.state, [row["answer"]], key="released")
+    assert strip(pw) == [] and HELD_ANSWER in world_texts(pw)
+    assert CSUP.released(pw.state) == frozenset({row["answer"]}) and CSUP.uuids(pw.state) == frozenset()
+
+
+def test_a_digest_reply_keeps_its_one_row_and_gets_no_second_from_the_store(pw):
+    from sala_web import stripsource as SS
+    pw.lines(*two_works_then_another_question())
+    held_store(pw)
+    pw.draw("a3", 22)
+    rows = [r for r in pw.rows(100) if r["state"] == "answer-ready"]
+    assert [r["answer"] for r in rows] == ["rB"]                                       # the digest case: the transcript's row, as before
+    got = SS.peers(pw.sess, pw.projects, pw.state, T0 + 100, {}, CC._FACTS, CC._LOCK, OWNER)
+    assert [[m["text"] for m in g] for g in got] == [["The first agent is done."]]     # the store adds the reply to the first notice (it digests nothing), never "B finished" again
+
+
+def test_the_strip_reads_the_transcript_no_more_than_the_view_did(pw, monkeypatch):
+    peer_store(pw)
+    CC._MEMO.clear()
+    calls = []
+    real = CC.compute
+    monkeypatch.setattr(CC, "compute", lambda *a, **k: calls.append(1) or real(*a, **k))
+    world_view(pw)
+    strip(pw)
+    strip(pw)
+    assert calls == [1]
+
+
+def test_a_tap_on_the_row_releases_the_reply_into_the_chat_and_the_row_is_gone(live, monkeypatch):
+    monkeypatch.delenv("SALA_CHAT_FROM", raising=False)      # the tests' default is the old path (conftest)
+    base = time.time() - 600
+    live["put"](shifted(peer_lines(), base), notes=False)
+    state = live["state"]
+    CS.write_input(state, live["name"], "hello", "hook-prompt", ts_ms=int((base + 0) * 1000))
+    CS.write_reply(state, live["name"], "Noted.", ts_ms=int((base + 1.5) * 1000))
+    CS.write_input(state, live["name"], RELAY + "which option?", "hook-prompt", ts_ms=int((base + 10) * 1000))
+    CS.write_reply(state, live["name"], HELD_ANSWER, ts_ms=int((base + 11.5) * 1000))
+    uuid = next(x["id"] for x in CS.lines(state, live["name"]) if x["body"] == HELD_ANSWER)
+    from helpers_chat_held import call
+
+    def motion():
+        return [r for r in call(live["url"] + "/api/chat", method="GET")[1]["motion"] if r.get("state") == "answer-ready"]
+
+    def thread():
+        return [m for m in call(live["url"] + "/api/chat/thread", method="GET")[1]["messages"] if m["role"] == "assistant"]
+
+    assert [r["answer"] for r in motion()] == [uuid] and motion()[0]["pressable"] is True
+    assert HELD_ANSWER not in repr(thread())
+    code, doc = open_(live, uuid)
+    assert code == 200 and doc["ok"] is True and doc["again"] is False and doc["released"] == [uuid]
+    assert motion() == [] and HELD_ANSWER in repr(thread())
+    code, doc = open_(live, uuid)
+    assert code == 200 and doc["again"] is True
+    assert open_(live, "not-a-held-reply")[0] == 404
+
+

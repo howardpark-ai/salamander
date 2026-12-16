@@ -41,6 +41,7 @@ from pathlib import Path
 from . import chatcausal as CC
 from . import chatkeep as CK
 from . import chatstore as CS
+from . import chatsuperseded as SUP
 from . import chatthread as CTH
 from . import chatturns as CT
 from . import deliveryqueue as DQ
@@ -324,22 +325,36 @@ def _lines(rows: list[dict], mark, by: str = "human") -> list[_Line]:
     return out
 
 
-def _waits(ln: _Line, mark, owner: str, copy_uuid: str | None, drawable: frozenset, now: float) -> bool:
-    """Whether the reply store line `ln` waits (the module text): a reply to the owner, to a turn a delivered message started, that is not urgent, is not marked for
-    the owner and is not released. `copy_uuid`: the uuid of the transcript's copy of it (None: the transcript has none, or has not caught up yet); `drawable`: the
-    uuids the causal rule draws by any rule (CC.drawable); `now`: epoch seconds. The turn's start is the store's (the last input line before the reply), so a
-    transcript that lags does not change the answer: the line waits until its copy shows up and the rule says. A line the transcript has no copy of waits by
-    deliveryqueue.decide with the gate closed (the owner did not start the turn, so nothing opens it): only the urgent mark delivers it. A line the reconcile job
-    wrote, or older than the rule's window, is drawn: nothing else could show it."""
-    if not ln.peer or not ln.shown or ln.r["to"] != "user" or ln.r.get("recovered") or ln.ts / 1000 < now - CC.DAY:
+def peer_candidate(r: dict, peer: bool, shown: bool) -> str | None:
+    """The body of a store line `r` a hold may keep out of the chat: a reply the screen draws, to the owner, of a turn a delivered message started (`peer`), not
+    written by the reconcile job and with a text body; None for any other line."""
+    if not peer or not shown or r["to"] != "user" or r.get("recovered") or not isinstance(r["body"], str):
+        return None
+    return r["body"]
+
+
+def holds(ident: str, body: str, ts: int, copy_uuid: str | None, drawable: frozenset, released: frozenset, mark, owner: str, now: float) -> bool:
+    """Whether the candidate reply (`peer_candidate`) with store id `ident`, words `body` written at `ts` (ms) waits (the module text): it is not urgent, not marked for
+    the owner and not released. `copy_uuid`: the uuid of the transcript's copy of it (None: the transcript has none, or has not caught up yet); `drawable`: the
+    uuids the causal rule draws by any rule (CC.drawable); `released`: the ids a tap released (chatsuperseded.released); `now`: epoch seconds. The turn's start is the
+    store's (the last input line before the reply), so a transcript that lags does not change the answer: the line waits until its copy shows up and the rule says.
+    A line the transcript has no copy of waits by deliveryqueue.decide with the gate closed (the owner did not start the turn, so nothing opens it): only the urgent
+    mark delivers it. A line older than the rule's window is drawn: nothing else could show it. The strip's rows (panelstore.peer_held) ask this same function."""
+    if ts / 1000 < now - CC.DAY or ident in released or copy_uuid in released:
         return False
-    text = CT.unlabeled(ln.r["body"]) if isinstance(ln.r["body"], str) else ""
+    text = CT.unlabeled(body)
     if copy_uuid is not None:
         return copy_uuid not in drawable and not RA.urgent_mark(text, owner)      # the causal rule decided it (urgent: deliveryqueue.decide's, in groups_from)
     if CT.says(mark, text):
         return False
-    closed = DQ.Ctx({"by": "reply", "ts": ln.ts}, lambda _ts: "answer", None)
-    return DQ.decide(DQ.ReplyFacts(ln.r["id"], ln.ts, RA.urgent_mark(text, owner)), closed).kind == DQ.HOLD
+    closed = DQ.Ctx({"by": "reply", "ts": ts}, lambda _ts: "answer", None)
+    return DQ.decide(DQ.ReplyFacts(ident, ts, RA.urgent_mark(text, owner)), closed).kind == DQ.HOLD
+
+
+def _waits(ln: _Line, mark, owner: str, copy_uuid: str | None, drawable: frozenset, now: float, released: frozenset = frozenset()) -> bool:
+    """Whether the store line `ln` waits (`holds`); False for a line that is not a candidate (`peer_candidate`)."""
+    got = peer_candidate(ln.r, ln.peer, ln.shown)
+    return got is not None and holds(ln.r["id"], got, ln.ts, copy_uuid, drawable, released, mark, owner, now)
 
 
 def _stamp_ms(m: dict) -> float:
@@ -516,8 +531,9 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
     kept: list[dict] = []
     got: set[int] = set()              # the store lines of this page that the transcript's messages stand for, or that wait
     copy_of = {id(ln): all_msgs[i].get("uuid") for i, ln in matched.items()}
+    opened = SUP.released(state_dir)    # the held replies a tap on their ready row released
     for ln in page:                    # the hold: a waiting line is neither drawn as the transcript's message nor built from the line
-        if _waits(ln, mark, owner, copy_of.get(id(ln)), drawable, now):
+        if _waits(ln, mark, owner, copy_of.get(id(ln)), drawable, now, opened):
             got.add(id(ln))
     for i, m in enumerate(all_msgs):
         ln = matched.get(i)

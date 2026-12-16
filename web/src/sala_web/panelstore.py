@@ -110,24 +110,27 @@ class _Lines:
     thousands of objects the collector walks on every pass (that walk, and not the match, was what made a round of 24 sessions slower than the transcript alone).
     Tuples and not lists: the collector stops tracking a tuple of plain values once it has seen it, and walks every item of a list on each full pass.
     Iterating or indexing gives a row for each line looked at; the panel's own match reads the columns."""
-    __slots__ = ("ids", "ts", "words", "role", "shown")
+    __slots__ = ("ids", "ts", "words", "role", "shown", "peer")
 
-    def __init__(self, ids=(), ts=(), words=(), role=(), shown=()) -> None:
+    def __init__(self, ids=(), ts=(), words=(), role=(), shown=(), peer=()) -> None:
+        """`peer`: per line, the body of a reply a hold may keep out of the chat (chatview.peer_candidate), else "" (all "" when not given)."""
         self.ids, self.ts, self.words, self.role, self.shown = tuple(ids), tuple(ts), tuple(words), tuple(role), tuple(shown)
+        self.peer = tuple(peer) if peer else ("",) * len(self.ids)
 
     @classmethod
     def of(cls, lines) -> "_Lines":
-        return cls([ln.r["id"] for ln in lines], [ln.ts for ln in lines], [ln.words for ln in lines], [ln.role for ln in lines], [ln.shown for ln in lines])
+        return cls([ln.r["id"] for ln in lines], [ln.ts for ln in lines], [ln.words for ln in lines], [ln.role for ln in lines], [ln.shown for ln in lines],
+                   [_candidate(ln.r, ln.peer, ln.shown) for ln in lines])
 
     def __add__(self, lines) -> "_Lines":
         more = lines if isinstance(lines, _Lines) else _Lines.of(lines)
-        return _Lines(self.ids + more.ids, self.ts + more.ts, self.words + more.words, self.role + more.role, self.shown + more.shown)
+        return _Lines(self.ids + more.ids, self.ts + more.ts, self.words + more.words, self.role + more.role, self.shown + more.shown, self.peer + more.peer)
 
     def __len__(self) -> int:
         return len(self.ids)
 
     def _row(self, k: int) -> _Row:
-        return _Row(r={"id": self.ids[k]}, ts=self.ts[k], words=self.words[k], role=self.role[k], shown=self.shown[k])
+        return _Row(r={"id": self.ids[k]}, ts=self.ts[k], words=self.words[k], role=self.role[k], shown=self.shown[k], peer=self.peer[k])
 
     def __getitem__(self, k):
         if isinstance(k, slice):
@@ -136,6 +139,12 @@ class _Lines:
 
     def __iter__(self):
         return (self._row(k) for k in range(len(self)))
+
+
+def _candidate(r: dict, peer: bool, shown: bool) -> str:
+    """`chatview.peer_candidate` as a column entry: the body, or "" for a line that is not a candidate."""
+    from . import chatview as CV
+    return CV.peer_candidate(r, peer, shown) or ""
 
 
 def _cols(rows: list[dict], mark, by: str) -> tuple[_Lines, str]:
@@ -154,6 +163,7 @@ def _cols(rows: list[dict], mark, by: str) -> tuple[_Lines, str]:
     words: list[str] = []
     role: list[str] = []
     shown: list[bool] = []
+    peer: list[str] = []
     hidden: set[str] = set()      # void_ids: the replies of a turn the owner did not start that have nothing to read
     for d in rows:
         kind = d.get("kind")      # the fold: control lines out, the defaults set, a voided line refused, a delivered message another's
@@ -190,9 +200,11 @@ def _cols(rows: list[dict], mark, by: str) -> tuple[_Lines, str]:
         words.append(words_of(who, body, mark))
         role.append(who)
         shown.append(drawn)
+        peer.append(body if by == "other" and who == "assistant" and drawn and d["to"] == "user" and not d.get("recovered") and type(body) is str else "")
     if hidden:      # by id, as _lines hides them: every line of a hidden id
         shown = [s and i not in hidden for i, s in zip(ids, shown)]
-    return _Lines(ids, ts, words, role, shown), by
+        peer = [p if s else "" for p, s in zip(peer, shown)]
+    return _Lines(ids, ts, words, role, shown, peer), by
 
 
 def _whole(root: Path, session: str, path: Path) -> tuple[_Lines, dict | None]:
@@ -612,3 +624,35 @@ def apply(facts: dict, lines: list, since: float, memo: dict | None = None) -> d
             messages[:] = [m for m in messages if m.get("id") != near]
         messages.append(line)
     return {**facts, "messages": messages, "replies": replies}
+
+
+def peer_held(lines: "_Lines", memo: dict, replies: list, owner: str, now: float, drawable: frozenset, released: frozenset) -> list[list[dict]]:
+    """The replies the chat holds back that came of a turn another session started (chatview.holds, the screen's own rule), by turn, oldest first: each group is the
+    replies written since the owner's last message, [{"id": the store line's id, "ts": ms, "text": its body, "copy": the uuid of its transcript copy or None}].
+    The strip lists one answer-ready row for each. Read from the work the last `apply` kept in `memo` (the same `lines`, the pairing of the store's replies to the
+    transcript's `replies`, the facts' replies as `apply` was given them): no read of the transcript or the store, and a pass over the day's replies for the few that
+    are candidates. [] when `apply` has not worked on `lines` (no store line in the day). `drawable`: chatcausal.drawable; `released`: chatsuperseded.released."""
+    from . import chatturns as CT
+    from . import chatview as CV
+    cols, pairing = memo.get("cols"), memo.get("pairing")
+    if cols is None or cols[0] is not lines or pairing is None:
+        return []
+    asst, peers, ids, at, role = cols[3], lines.peer, lines.ids, lines.ts, lines.role
+    took = pairing["assistant"].assign
+    mark = CT._mark_re(owner)
+    out: list[list[dict]] = []
+    last = -1      # the line of the newest held reply so far
+    for p, k in enumerate(asst):
+        body = peers[k]
+        if not body:
+            continue
+        j = took[p] if p < len(took) else None
+        copy = replies[j].get("uuid") if j is not None and j < len(replies) else None
+        if not CV.holds(ids[k], body, at[k], copy, drawable, released, mark, owner, now):
+            continue
+        if out and "user" not in role[last + 1:k]:      # no message of the owner's between: the same turn
+            out[-1].append({"id": ids[k], "ts": at[k], "text": body, "copy": copy})
+        else:
+            out.append([{"id": ids[k], "ts": at[k], "text": body, "copy": copy}])
+        last = k
+    return out
