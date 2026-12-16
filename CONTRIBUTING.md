@@ -547,13 +547,13 @@ Part files are plainly not code, so `tests/suites.map` lists them as `none`: a c
 
 ## CI
 
-CI runs on GitHub's hosted runners unless a maintainer routes it elsewhere. `web-shard` always runs on them, because its browser tests and timing-sensitive tests flake on loaded self-hosted runners. `fast-check`, `pr-title-version` and `gate` have
+CI runs on GitHub's hosted runners unless a maintainer routes it elsewhere. `web-shard` reads the variable `WEB_RUNNER`, the light runners that also carry the `browser` label, set only while 2 or more of them are free (a runner takes one job at a time, and the `browser` label is on light runners only, so a shard never shares a runner with another job). `fast-check`, `pr-title-version` and `gate` have
 `runs-on: ubuntu-latest` and `smoke-macos` has `macos-latest`. The heavy jobs (`tests.yml`'s `suites-shard`, `smoke.yml`'s `smoke-linux`) read the
 repository variable `HEAVY_RUNNER`, the light ones (`tests.yml`'s `changes`, `suites` and `web`, `clean-text.yml`'s `clean-text`) read
 `LIGHT_RUNNER`: each a JSON list of runner labels, set while a self-hosted runner of that kind is online. Unset or empty, the job runs on
 `ubuntu-latest`, and a pull request from a fork always does, so a fork's pull request and an outside contributor's run CI with nothing to configure.
 A merge-queue entry (GitHub's queue, event `merge_group`, or a push to `queue/**`) runs `tests.yml`'s `changes`, `suites-shard`, `suites` and `web` on the variable `QUEUE_RUNNER`:
-our reserved queue runners while 2 or more of them are free, else hosted. (`web-shard`, `smoke.yml` and `clean-text.yml` still run a queue entry hosted.) The suites are written against Ubuntu 26.04's tmux 3.6
+our reserved queue runners while 2 or more of them are free, else hosted. (`web-shard` reads `WEB_RUNNER` for a queue entry too; `smoke.yml` and `clean-text.yml` still run a queue entry hosted.) The suites are written against Ubuntu 26.04's tmux 3.6
 (`hosted-setup.sh` warns on another). A `suites-shard` job, hosted or self-hosted, runs two suites per CPU at once and never more than 8 (passed as `tests/run.sh -j`), not all of them.
 Several runners can share one machine, so at most one `suites-shard` job per 10 CPUs (at least one) runs its suites on a machine at a time (`.github/scripts/suite-slot.sh`: a `flock` per slot, under the runners' shared `HOME`). A job with no free slot waits, says so in its log, and after 30 minutes runs anyway. A merge-queue job (event `merge_group`, or a push to `queue/**`) goes first: while one waits, no other job on that machine takes a slot. A hosted runner has one job and never waits. The limit holds between runners of one user; runners under different users do not see each other's slots.
 
@@ -564,7 +564,7 @@ A hosted runner is a bare image, so a job that needs tools asks the local action
 |---|---|
 | `changes`, `clean-text` | nothing (git, bash, gh and python3 are on the image) |
 | `suites-shard` (each of the two shards; the `suites` gate installs nothing) | Python 3.14 (`actions/setup-python`), uv (`astral-sh/setup-uv`, its cache keyed on `web/uv.lock`), tmux and lsof (apt), then `uv sync --frozen` in `web/` for `tests/neutral-install.sh`'s offline web check |
-| `web-shard` (each of the eight shards; the `web` gate installs nothing) | Python 3.14, uv, tmux (apt), ttyd 1.7.7 (the release's static binary, its sha256 pinned in `.github/scripts/hosted-setup.sh`), and a check that the image's Google Chrome is there (a missing browser fails the job; the page tests would otherwise skip and read as a pass) |
+| `web-shard` (each of the eight shards; the `web` gate installs nothing; a self-hosted runner installs nothing and must already have uv, node, tmux, ttyd and Chrome) | Python 3.14, uv, tmux (apt), ttyd 1.7.7 (the release's static binary, its sha256 pinned in `.github/scripts/hosted-setup.sh`), and a check that the image's Google Chrome is there (a missing browser fails the job; the page tests would otherwise skip and read as a pass) |
 | `smoke-linux` | tmux and lsof |
 
 `.github/scripts/hosted-setup.sh <tmux|lsof|ttyd|chrome>...` does the installing and exits 0 at once unless the runner sets
