@@ -12,7 +12,10 @@
 #   6. never a loop: once the regen commit is on main a second run finds no difference
 #   7. a branch of this name with no pull request is reused when it holds the same tree, refused when it does not
 #   8. the pull request call fails: exit 1, the pushed branch stays for the next run
-#   9. the real generator: the pushed branch passes the single-writer check as the regen pull request, and not under another branch name
+#   9. the push is refused (the pre-push scan gate can refuse after a long wait): tried up to 3 times in all, a pause between (REGEN_PUSH_PAUSE, 0 here); the first
+#      refused and the second taken gives the pull request; a refusal after which the branch is on the remote with the same tree is reused, not pushed again; all 3
+#      refused: exit 1, the one `skipped: the push of <branch> was refused` line, the gate's last lines on stderr before it, no pull request; never forced
+#  10. the real generator: the pushed branch passes the single-writer check as the regen pull request, and not under another branch name
 # Usage: bash tests/regenpr.sh
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -33,7 +36,14 @@ REALGIT=$(command -v git)
 mkdir -p "$T/bin"
 cat > "$T/bin/git" <<EOF
 #!/usr/bin/env bash
-case "\$*" in *" push "*|"push "*) echo "\$*" >> "$T/pushes" ;; esac
+case "\$*" in *" push "*|"push "*) echo "\$*" >> "$T/pushes"
+    case "\$*" in *HEAD:refs/heads/bot/regen-*)
+        # \$T/pushrefuse = how many pushes to refuse; \$T/pushland: the first refused one still lands on the remote (a gate that answers late)
+        n=\$(cat "$T/pushrefuse" 2>/dev/null || echo 0)
+        if [ "\$n" -gt 0 ]; then echo \$((n - 1)) > "$T/pushrefuse"
+            [ -e "$T/pushland" ] && { rm -f "$T/pushland"; "$REALGIT" "\$@" >/dev/null 2>&1; }
+            echo "scan gate: the scan lane is busy, run again" >&2; echo "scan gate: refused (line two)" >&2; exit 1
+        fi ;; esac ;; esac
 exec "$REALGIT" "\$@"
 EOF
 # the stub gh: `pr list` answers $T/prs.json (what the test put there), `pr create` and `pr close` are logged ($T/ghcalls) and answered
@@ -51,7 +61,7 @@ esac
 EOF
 chmod +x "$T/bin/git" "$T/bin/gh"
 export PATH="$T/bin:$PATH" T
-export REGEN_REPO=o/r
+export REGEN_REPO=o/r REGEN_PUSH_PAUSE=0
 
 # the stub generator: docs/subcommands.md = the parts one after the other; web/README.md likewise; tests/help-snapshots/ holds one file per part
 cat > "$T/stub.sh" <<'EOF'
@@ -82,7 +92,7 @@ mkfx() {  # <name>: $F = the fixture dir; main holds a part whose generated file
       bash "$T/stub.sh"; : > "$T/runs"
       git add -A; git commit -q -m "fixture: parts and their generated files"; git push -q origin main 2>/dev/null )
     stale() { ( cd "$F/w" && printf 'row two\n' > docs/subcommands/020-two.md && git add -A && git commit -q -m "a part without its generated files" && git push -q origin main 2>/dev/null ); : > "$T/pushes"; }   # the fixture's own push is not the job's
-    : > "$T/runs"; : > "$T/pushes"; : > "$T/ghcalls"; rm -f "$T/ghbad" "$T/createfail" "$T/lastbody"; echo '[]' > "$T/prs.json"
+    : > "$T/runs"; : > "$T/pushes"; : > "$T/ghcalls"; rm -f "$T/ghbad" "$T/createfail" "$T/lastbody" "$T/pushrefuse" "$T/pushland"; echo '[]' > "$T/prs.json"
 }
 main_tip() { git -C "$F/remote.git" rev-parse main; }
 branches() { git -C "$F/remote.git" for-each-ref --format='%(refname:short)' 'refs/heads/bot/regen-*' | tr '\n' ' '; }
@@ -187,7 +197,28 @@ out=$(job); rc=$?
 [ "$rc" != 0 ] && has "$out" "gh pr create failed" && [ "$(branches)" = "bot/regen-$(git -C "$F/remote.git" rev-parse --short main) " ] && ok "non-zero, the line says so, the pushed branch stays for the next run" || bad "rc=$rc branches=$(branches) $out"
 rm -f "$T/createfail"
 
-echo "== 9. the real generator: the pushed branch passes the single-writer check as the regen pull request"
+echo "== 9. the push is refused: tried 3 times in all"
+mkfx c10; stale
+echo 1 > "$T/pushrefuse"
+out=$(job); rc=$?
+short=$(git -C "$F/remote.git" rev-parse --short main)
+[ "$rc" = 0 ] && has "$out" "regen: opened PR #77" && [ "$(creates)" = 1 ] && [ "$(wc -l < "$T/pushes" | tr -d ' ')" = 2 ] && [ "$(branches)" = "bot/regen-$short " ] \
+    && ok "the first push refused, the second taken: one pull request, two pushes" || bad "rc=$rc pushes=$(cat "$T/pushes") $out"
+! has "$(cat "$T/pushes")" force && ! has "$(cat "$T/pushes")" " -f" && ! has "$(cat "$T/pushes")" " +" && ok "never forced" || bad "pushes: $(cat "$T/pushes")"
+mkfx c10b; stale
+echo 1 > "$T/pushrefuse"; : > "$T/pushland"
+out=$(job); rc=$?
+[ "$rc" = 0 ] && has "$out" "regen: opened PR #77" && [ "$(creates)" = 1 ] && [ "$(wc -l < "$T/pushes" | tr -d ' ')" = 1 ] \
+    && ok "a refusal after which the branch is on the remote with the same tree: reused, not pushed again" || bad "rc=$rc pushes=$(cat "$T/pushes") $out"
+mkfx c10c; stale
+echo 3 > "$T/pushrefuse"
+out=$(job); rc=$?
+[ "$rc" = 1 ] && [ "$(printf '%s\n' "$out" | grep -c 'regen: skipped')" = 1 ] && has "$out" "skipped: the push of bot/regen-$short was refused" && [ "$(wc -l < "$T/pushes" | tr -d ' ')" = 3 ] && [ "$(creates)" = 0 ] && [ -z "$(branches)" ] \
+    && ok "all 3 refused: exit 1, the one skipped line, 3 pushes, no branch, no pull request" || bad "rc=$rc pushes=$(cat "$T/pushes") $out"
+has "$out" "the scan lane is busy" && has "$out" "line two" && ok "the gate's text is kept in the output" || bad "gate text lost: $out"
+[ -z "$(leftovers)" ] && ok "no worktree or temporary folder is left" || bad "left: $(leftovers)"
+
+echo "== 10. the real generator: the pushed branch passes the single-writer check as the regen pull request"
 mkfx c9
 W=$F/w
 ( cd "$W" || exit 1
