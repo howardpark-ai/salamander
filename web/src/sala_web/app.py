@@ -62,6 +62,7 @@ from . import account as ACC
 from . import owner as OW
 from . import signin_guard as SG
 from .old_address import OldAddress
+from .key_door_guard import KeyDoorGuard
 from .prefix_header import PrefixHeader
 from . import lanenames as LNM
 from . import lanes as LN
@@ -804,7 +805,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):
             await asyncio.wait_for(sender, GRACEFUL_SHUTDOWN_S - 1)   # a message being typed is finished; else it is left typing and a restart fails it, never sends it twice
 
-    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(PrefixHeader), Middleware(OldAddress), Middleware(SG.SigninGuard, email_of=owners.email_of)])   # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN
+    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(KeyDoorGuard), Middleware(PrefixHeader), Middleware(OldAddress), Middleware(SG.SigninGuard, email_of=owners.email_of)])   # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN
     app.state.settings = settings
     app.state.shutting_down = st.shutting_down
     app.state.build_version = build_version

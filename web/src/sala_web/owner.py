@@ -99,6 +99,18 @@ def _proxy_state(request: Request) -> str:
     return "ok" if hmac.compare_digest(sent.strip().encode("latin-1", "replace"), secret) else "bad"
 
 
+def proxy_key_matches(headers) -> bool:
+    """True only when the key header carries the key file's secret (constant-time compare). Unlike `_proxy_state`, an unset setting, an empty or
+    unreadable file, and a missing header are all False: the key door (key_door_guard.py) refuses anything that is not a match."""
+    secret = _proxy_key()
+    if not secret:
+        return False
+    sent = headers.get(_key_header_name())
+    if sent is None:
+        return False
+    return hmac.compare_digest(sent.strip().encode("latin-1", "replace"), secret)
+
+
 def owners() -> frozenset[str] | None:
     """The configured owner addresses (lower case), or None when no list is set (every request is the owner's)."""
     found = frozenset(x for x in (p.strip().lower() for p in re.split(r"[,\s]+", sala_setting(OWNERS_ENV))) if x)
