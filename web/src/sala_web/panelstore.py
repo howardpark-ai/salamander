@@ -628,7 +628,7 @@ def apply(facts: dict, lines: list, since: float, memo: dict | None = None) -> d
 
 def peer_held(lines: "_Lines", memo: dict, replies: list, owner: str, now: float, drawable: frozenset, released: frozenset) -> list[list[dict]]:
     """The replies the chat holds back that came of a turn another session started (chatview.holds, the screen's own rule), by turn, oldest first: each group is the
-    replies written since the owner's last message, [{"id": the store line's id, "ts": ms, "text": its body, "copy": the uuid of its transcript copy or None}].
+    replies written since the owner's last message, none once he has written after the newest one (he has answered past it), [{"id": the store line's id, "ts": ms, "text": its body, "copy": the uuid of its transcript copy or None}].
     The strip lists one answer-ready row for each. Read from the work the last `apply` kept in `memo` (the same `lines`, the pairing of the store's replies to the
     transcript's `replies`, the facts' replies as `apply` was given them): no read of the transcript or the store, and a pass over the day's replies for the few that
     are candidates. [] when `apply` has not worked on `lines` (no store line in the day). `drawable`: chatcausal.drawable; `released`: chatsuperseded.released."""
@@ -655,4 +655,6 @@ def peer_held(lines: "_Lines", memo: dict, replies: list, owner: str, now: float
         else:
             out.append([{"id": ids[k], "ts": at[k], "text": body, "copy": copy}])
         last = k
+    if out and "user" in role[last + 1:]:      # the owner has written since the newest held reply: every group is covered, and the chat still hides them (chatview.holds)
+        return []
     return out
