@@ -46,6 +46,10 @@ def side_at(browser, served, monkeypatch, path="/chat", size=DESKTOP, scheme="li
     open_at(browser, served, monkeypatch, path, size, scheme, doc=api_chat(), scripts=[SESSIONS_STUB, *scripts], ready=CHAT_READY if path == "/chat" else "")
     assert wait_for(browser, "!!document.getElementById('v3-wordmark') && !!document.getElementById('v3-go-chat') && !!document.getElementById(%s)" % json.dumps("v3-advanced"), 20.0)
     assert wait_for(browser, "document.documentElement.hasAttribute('data-v3-side')", 10.0)
+    # data-v3-side is set when the script loads, before the saved prefs are read: the page is in step with the switch only when the gate has taken the Pages row
+    # out (off) or kept it (on) and the rail has set data-v3-advanced, which un-hides it
+    gate = f"!!document.getElementById('v3-go-pages') === {json.dumps(on)} && document.documentElement.hasAttribute('data-v3-advanced') === {json.dumps(on)}"
+    assert wait_for(browser, gate, 20.0), browser.evaluate("[...document.querySelectorAll('#v3-screens .v3-nav')].map((a) => a.id)")
 
 
 def reload(browser) -> None:
@@ -67,6 +71,19 @@ def fold(browser) -> None:
 
 
 # ── it is there ──────────────────────────────────────────────────────────────
+# the saved prefs answer late: the page has its sidebar (data-v3-side) well before its Advanced gate has run
+SLOW_PREFS = """(() => { const real = window.fetch.bind(window);
+  window.fetch = (input, init) => (typeof input === 'string' && /api\\/prefs/.test(input) && !(init && init.method && init.method !== 'GET')
+    ? new Promise((r) => setTimeout(r, 1500)).then(() => real(input, init)) : real(input, init)); })();"""
+
+
+@pytest.mark.parametrize("on", [False, True], ids=["advanced-off", "advanced-on"])
+def test_side_at_returns_only_after_the_advanced_gate_has_run(served, browser, monkeypatch, on):
+    side_at(browser, served, monkeypatch, "/v3/search?q=needle", DESKTOP, on=on, scripts=[SLOW_PREFS])
+    nav = browser.evaluate(f"[...document.querySelectorAll('#v3-screens .v3-nav:not(.v3-nav-folded)')].filter({SHOWN}).map((a) => a.id)")
+    assert nav == ["v3-go-chat", "v3-go-overview"] + (["v3-go-pages"] if on else []), nav
+
+
 @pytest.mark.parametrize("on", [False, True], ids=["advanced-off", "advanced-on"])
 @pytest.mark.parametrize("path", PAGES)
 def test_the_sidebar_is_on_the_chat_and_on_pages_that_are_not_the_chat_docked_on_a_wide_window(served, browser, monkeypatch, path, on):
