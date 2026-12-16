@@ -355,6 +355,10 @@
 #SALA_CHOICE_BOARD=off           # on = a pane stuck on a numbered, single-select choice window that nobody is at gets one board item whose options are the
                                  #   window's labels; the owner's pick is typed into the window as its number, only while nobody is at the pane and the window
                                  #   is unchanged (docs/stuck-question-recovery.md, *A choice window answered from the board*). Needs SALA_QUESTION_PROJECT and the stackshot client
+#SALA_LOGIN_CARD=off            # on = a pane stuck on Claude Code's sign-in screen gets a card in sala with one button: the owner signs in on the page, pastes
+                                 #   the code into the card, and sala types it into the pane once, notices the pane is back at its prompt, resumes it and marks the card
+                                 #   done. The link is one-use and expires after SALA_LOGIN_TTL seconds (900); it is shown only to the signed-in owner on sala's own page
+                                 #   (docs/stuck-question-recovery.md, *A login card*). SALA_LOGIN_RESUME_TEXT is what is typed once the sign-in is done (empty = nothing)
 #SALA_SUBAGENT_CLEANUP=on        # the SubagentStop hook (`sala hook subagent-stop`): once a subagent has handed back, SIGTERM the background shells
                                  #   it started and left running under the pane's claude (they hold the pane's relaunch for as long as they run), each one
                                  #   logged in ~/.claude/salamander-subagent.log. Needs the hook in settings.json (SubagentStop, matcher "*"). off or 0 = nothing

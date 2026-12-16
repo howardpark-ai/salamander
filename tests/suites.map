@@ -54,7 +54,7 @@ suite backlane lib/barepane.sh lib/continuedin.sh lib/lane.sh lib/op.sh lib/plug
 suite barepane lib/adopt.sh lib/barepane.sh lib/continuedin.sh lib/note.sh lib/op.sh lib/plugin-reload.sh lib/recycle-request.sh lib/rename.sh lib/revive.sh lib/roster.py lib/sessions.py lib/settings-apply.sh lib/stackshot_record.py lib/stuck.sh lib/watch.sh lib/where.py lib/where.sh lib/wrapup.sh
 suite bedrocklane lib/feedback.sh lib/lane.sh lib/op.sh lib/revive.sh lib/roster.py lib/sessions.py lib/spawn.sh lib/stackshot_record.py
 suite bgagents docs/bg-agents.md lib/bgagents.py lib/bgagents.sh lib/roster.py lib/stackshot_record.py
-suite boardchoice contrib/question-board.py lib/hook.sh lib/stuck.sh lib/watch.sh tests/fake-stackshot-client.py
+suite boardchoice contrib/question-board.py lib/hook.sh lib/permissions.py lib/stuck.sh lib/watch.sh tests/fake-stackshot-client.py
 suite boardlinks contrib/briefing/lib.sh lib/alert.sh
 suite boardseam contrib/question-board-answer.sh contrib/question-board-file.sh contrib/question-board.py lib/barepane.sh lib/continuedin.sh lib/hook.sh lib/op.sh lib/plugin-reload.sh lib/question.py lib/question.sh lib/settings-apply.sh lib/stuck.sh lib/watch.sh lib/wrapup.sh tests/fake-claude-p.py tests/fake-stackshot-client.py
 suite box lib/box.sh
@@ -105,6 +105,7 @@ suite laterlist lib/barepane.sh lib/continuedin.sh lib/feedback.sh lib/holders.p
 suite ledger lib/adopt.sh lib/barepane.sh lib/continuedin.sh lib/feedback.sh lib/heartbeat.sh lib/note.sh lib/op.sh lib/plugin-reload.sh lib/reboot.sh lib/recycle-request.sh lib/rename.sh lib/restore.sh lib/retire.sh lib/revive.sh lib/roster.py lib/sessions.py lib/settings-apply.sh lib/snapshot.sh lib/spawn.sh lib/stackshot_record.py lib/stuck.sh lib/watch.sh lib/where.py lib/where.sh lib/wrapup.sh
 suite ledger-recycle lib/adopt.sh lib/feedback.sh lib/forget-row.sh lib/heartbeat.sh lib/lanewords.py lib/note.sh lib/reboot.sh lib/rename.sh lib/retire.sh lib/revive.sh lib/roster.py lib/sessions.py lib/snapshot.sh lib/stackshot_record.py
 suite limitwatch lib/alert.sh lib/barepane.sh lib/continuedin.sh lib/op.sh lib/plugin-reload.sh lib/settings-apply.sh lib/stuck.sh lib/watch.sh lib/wrapup.sh tests/fixtures/limit-billing.jsonl tests/fixtures/limit-weekly.jsonl tests/fixtures/limit-workspace.jsonl
+suite logincard contrib/login-card.py lib/logincard.sh lib/stuck.sh
 suite machinefollow lib/machine-follow.py systemd/machine-follow.path systemd/machine-follow.service systemd/machine-follow.timer systemd/machine-follow@.service tests/machinefollow_scenario.py
 suite machines lib/machines.py lib/machines.sh
 suite machinespost config.example docs/heartbeat-store.md docs/stackshot-contracts.md lib/agentstate.py lib/heartbeat.sh lib/machines.py lib/machinespost.py
