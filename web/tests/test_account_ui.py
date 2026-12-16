@@ -5,9 +5,9 @@ put in the page before it loads (the route itself is test_account.py), so every 
 
 Held:
   - no account source on the server (`"source": false`, the default): the menu has no Account section at all, and nothing else of it moves;
-  - signed in: the section is the first of the menu, titled Account, with a letter in a circle and the address (shown whole when long, wrapping inside its row, never wider
-    than the menu, no sideways scroll), then Sign out and Switch account as links to the two paths the server named; no image is in the section;
-  - a source with no one signed in: one grey row "Not signed in here" and neither link;
+  - signed in: the section is the first of the account popup, named Account (no title over it), with the address (its letter in a circle is in the account row) (shown whole when long, wrapping inside its row, never wider
+    than the menu, no sideways scroll), then Switch account and, last in the popup, Sign out as links to the two paths the server named; no image is in the section;
+  - a source with no one signed in: one grey row "Not signed in here" and neither link, and the account row's circle holds a cog, not a letter;
   - the address row's explanation is a click tooltip: it opens on a click, closes on a second click, a click outside and Escape, and never on a hover alone;
   - every entry is at least 44 px high at 390 px, and the address row's (?) takes a press over 44 px; each menu entry of the sidebar's foot has its icon;
     the circle and the grey follow light and dark; Korean words come at once from the table.
@@ -58,13 +58,14 @@ SECTION = """(() => {
   const txt = (e) => e.textContent.replace(/\\s+/g, ' ').trim();
   const box = (e) => { const b = e.getBoundingClientRect(); return { t: b.top, b: b.bottom, l: b.left, r: b.right, h: b.height, w: b.width }; };
   const first = [...menu.children].find(shown);
-  const rows = s ? [...s.querySelectorAll('.v3-row')].filter(shown) : [];
-  const mail = s && s.querySelector('.v3-acc-mail'), dot = s && s.querySelector('.v3-acc-dot'), none = s && s.querySelector('.v3-acc-none');
+  const out = document.getElementById('v3-sec-signout');   // the popup's last section holds Sign out, apart from the account's own rows
+  const rows = s ? [...s.querySelectorAll('.v3-row'), ...(out ? out.querySelectorAll('.v3-row') : [])].filter(shown) : [];
+  const mail = s && s.querySelector('.v3-acc-mail'), dot = document.querySelector('#v3-acc-row .v3-acc-dot'), none = s && s.querySelector('.v3-acc-none');
   const cs = (e, p) => (e ? getComputedStyle(e)[p] : null);
-  return { shown: shown(s), firstId: first ? first.id : null, head: s && shown(s.querySelector('h3')) ? txt(s.querySelector('h3')) : null,
+  return { shown: shown(s), firstId: first ? first.id : null, head: s && shown(s.querySelector('h3')) ? txt(s.querySelector('h3')) : null, label: s ? s.getAttribute('aria-label') : null,
     rows: rows.map((r) => ({ text: txt(r), cls: r.className, h: r.getBoundingClientRect().height, href: r.getAttribute('href'), box: box(r) })),
     mail: mail && shown(mail) ? { text: mail.textContent, over: mail.scrollWidth > mail.clientWidth, overflow: cs(mail, 'textOverflow'), box: box(mail) } : null,
-    dot: dot && shown(dot) ? { text: dot.textContent, bg: cs(dot, 'backgroundColor'), w: dot.getBoundingClientRect().width, h: dot.getBoundingClientRect().height, radius: cs(dot, 'borderRadius') } : null,
+    dot: shown(dot) ? { cog: dot.querySelectorAll('svg').length, text: dot.textContent, bg: cs(dot, 'backgroundColor'), w: dot.getBoundingClientRect().width, h: dot.getBoundingClientRect().height, radius: cs(dot, 'borderRadius') } : null,
     none: none && shown(none) ? { text: txt(none), color: cs(none, 'color'), muted: getComputedStyle(document.documentElement).getPropertyValue('--muted').trim() } : null,
     imgs: s ? s.querySelectorAll('img, image, picture, [style*="url("]').length : 0, menu: box(menu), w: innerWidth, scrollW: document.documentElement.scrollWidth,
     menuScrollW: menu.scrollWidth, menuClientW: menu.clientWidth,
@@ -79,7 +80,7 @@ def test_with_no_source_the_menu_has_no_account_section(served, browser, monkeyp
     time.sleep(0.4)
     m = browser.evaluate(SECTION)
     assert m["shown"] is False and "v3-sec-account" not in m["ids"], m["ids"]
-    assert m["ids"] == ["v3-sec-view", "v3-sec-settings", "v3-sec-advanced", "v3-version"], m["ids"]
+    assert m["ids"] == ["v3-sec-settings", "v3-sec-advanced"], m["ids"]   # the popup: Settings then the Advanced switch; the version line is in the foot, outside it
     assert "v3.menu.accountTip" not in m["tipBtns"]
 
 
@@ -88,10 +89,10 @@ def test_with_no_source_the_menu_has_no_account_section(served, browser, monkeyp
 def test_signed_in_the_account_is_the_first_section_with_a_letter_the_address_and_two_links(served, browser, monkeypatch, size, scheme):
     account_menu(browser, served, monkeypatch, size, signed("a@example.com"), scheme)
     m = browser.evaluate(SECTION)
-    assert m["firstId"] == "v3-sec-account" and m["head"] == "Account", (m["firstId"], m["head"])
-    assert [r["text"].replace("?", "").strip() for r in m["rows"]] == ["Aa@example.com", "Sign out", "Switch account"], m["rows"]
-    assert [r["href"] for r in m["rows"][1:]] == [OUT, SWITCH], "the paths come from the server's settings"
-    assert m["dot"]["text"] == "A" and m["dot"]["w"] == m["dot"]["h"] and m["dot"]["radius"] != "0px", m["dot"]
+    assert m["firstId"] == "v3-sec-account" and m["head"] is None and m["label"] == "Account", (m["firstId"], m["head"], m["label"])   # no title over the address: the section is named for a screen reader
+    assert [r["text"].replace("?", "").strip() for r in m["rows"]] == ["a@example.com", "Switch account", "Sign out"], m["rows"]   # Sign out is the popup's last row
+    assert [r["href"] for r in m["rows"][1:]] == [SWITCH, OUT], "the paths come from the server's settings"
+    assert m["dot"]["text"] == "A" and m["dot"]["cog"] == 0 and m["dot"]["w"] == m["dot"]["h"] and m["dot"]["radius"] != "0px", m["dot"]   # the letter is the circle in the account row
     assert m["imgs"] == 0, "a letter in a circle, no picture"
     assert m["tipBtns"][0] == "v3.menu.accountTip"
     assert all(r["h"] >= 43.9 for r in m["rows"] if "v3-acc-id" not in r["cls"]), m["rows"]
@@ -102,7 +103,7 @@ def test_signed_in_the_account_is_the_first_section_with_a_letter_the_address_an
     assert m["menu"]["r"] <= m["w"] and m["scrollW"] <= m["w"] and m["menuScrollW"] <= m["menuClientW"] + 1, m
 
 
-ICONS = """[...document.querySelectorAll('#v3-acc-pop .v3-row')].filter((r) => r.getClientRects().length).map((r) => {
+ICONS = """[...document.querySelectorAll('#v3-side-foot .v3-row, #v3-acc-pop .v3-row')].filter((r) => r.getClientRects().length).map((r) => {
   const i = [...r.querySelectorAll(':scope > svg.v3-row-ic')];
   return i.map((s) => [s.dataset.ic, s.getBoundingClientRect().width, s.getBoundingClientRect().height]); })"""
 
@@ -112,13 +113,14 @@ def test_each_of_the_ten_menu_rows_has_a_20_px_icon_and_keeps_it_in_the_other_la
     urllib.request.urlopen(urllib.request.Request(served["url"] + "/api/prefs", data=b'{"v3Advanced": true}', method="PUT", headers={"Content-Type": "application/json"}), timeout=10).read()
     account_menu(browser, served, monkeypatch, size, {**signed("a@example.com"), "name": "Sam"})
     assert wait_for(browser, "!!document.getElementById('v3-sec-fleet')", 5.0)
-    names = ["name", "signOut", "switchAccount", "theme", "language", "notifications", "advanced", "schedules", "machines", "usage"]
+    # the Fleet tools are in the foot, above the account row; the rest are in the popup, Sign out last
+    names = ["schedules", "machines", "usage", None, "name", "switchAccount", "theme", "language", "notifications", "advanced", "signOut"]
     for lang in ("en", "ko"):
         browser.evaluate(f"SalaI18n.setLang({lang!r}); ''")
         assert wait_for(browser, f"document.documentElement.lang === {lang!r}", 5.0)
         got = browser.evaluate(ICONS)
-        # the first row is the address: a letter in a circle, not an entry, no icon
-        assert got == [[]] + [[[n, 20, 20]] for n in names], (lang, got)
+        # the popup's first row is the address: a letter in a circle, not an entry, no icon
+        assert got == [[] if n is None else [[n, 20, 20]] for n in names], (lang, got)
 
 
 def test_a_long_address_is_shown_whole_wrapping_and_the_menu_stays_in_the_window(served, browser, monkeypatch):
@@ -163,10 +165,10 @@ def test_when_the_account_turns_signed_out_the_hidden_row_keeps_no_address(serve
 def test_a_source_with_no_one_signed_in_is_one_grey_row_and_neither_link(served, browser, monkeypatch, scheme):
     account_menu(browser, served, monkeypatch, PHONE, {"email": None, "source": True, "signOut": OUT, "switch": SWITCH}, scheme)
     m = browser.evaluate(SECTION)
-    assert m["head"] == "Account" and [r["text"] for r in m["rows"]] == ["Not signed in here"], m["rows"]
+    assert m["label"] == "Account" and [r["text"] for r in m["rows"]] == ["Not signed in here"], m["rows"]
     assert m["none"]["color"] != "" and m["none"]["muted"], m["none"]
     assert browser.evaluate("(() => { const n = document.querySelector('.v3-acc-none'); const p = document.createElement('i'); p.style.color = getComputedStyle(document.documentElement).getPropertyValue('--muted'); document.body.append(p); const ok = getComputedStyle(p).color === getComputedStyle(n).color; p.remove(); return ok; })()"), "the row is the page's grey"
-    assert m["mail"] is None and m["dot"] is None and "v3.menu.accountTip" not in m["tipBtns"]
+    assert m["mail"] is None and m["dot"]["text"] == "" and m["dot"]["cog"] == 1 and "v3.menu.accountTip" not in m["tipBtns"]   # no letter: the row's circle holds a small cog
     assert browser.evaluate("document.getElementById('v3-acc-out').getClientRects().length + document.getElementById('v3-acc-switch').getClientRects().length") == 0
 
 
@@ -199,7 +201,7 @@ def test_the_explanation_is_a_click_tooltip_that_opens_on_a_click_and_never_on_a
     assert tip_state(browser)["shown"] is False
     click(browser, SEL)
     assert tip_state(browser)["shown"]
-    click(browser, "#v3-sec-account .menu-head")   # a press elsewhere in the menu
+    click(browser, "#v3-sec-account .v3-acc-mail")   # a press elsewhere in the popup
     assert tip_state(browser)["shown"] is False
     click(browser, SEL)
     key(browser, "Escape", "Escape", 27)
@@ -214,5 +216,5 @@ def test_korean_words_come_from_the_table_at_once(served, browser, monkeypatch):
     assert wait_for(browser, "document.documentElement.lang === 'ko'", 5.0)
     m = browser.evaluate(SECTION)
     want = browser.evaluate("['v3.menu.account', 'v3.menu.signOut', 'v3.menu.switchAccount'].map((k) => SalaI18n.t(k))")
-    assert m["head"] == want[0] and [r["text"].replace("?", "").strip() for r in m["rows"][1:]] == want[1:], (m["head"], m["rows"], want)
+    assert m["label"] == want[0] and [r["text"].replace("?", "").strip() for r in m["rows"][1:]] == [want[2], want[1]], (m["label"], m["rows"], want)
     assert want[0] != "Account" and all(w and not w.startswith("v3.menu") for w in want), want

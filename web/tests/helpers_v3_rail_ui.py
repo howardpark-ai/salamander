@@ -90,6 +90,13 @@ def press(browser, selector: str) -> None:
     browser.evaluate(f"document.querySelector({json.dumps(selector)}).click(); ''")
 
 
+def open_account_pop(browser) -> None:
+    """The account row's popup (#v3-acc-pop) is open: the theme, language, Notifications, Advanced and the account's own rows are in it."""
+    if browser.evaluate("document.getElementById('v3-acc-pop').hidden"):
+        press(browser, "#v3-acc-row")
+    assert wait_for(browser, "!document.getElementById('v3-acc-pop').hidden", 5.0)
+
+
 def open_drawer(browser) -> None:
     press(browser, "#v3-rail-open")
     assert wait_for(browser, "document.body.classList.contains('side-open')", 5.0)

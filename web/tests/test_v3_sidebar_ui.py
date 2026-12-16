@@ -27,7 +27,7 @@ from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import DESKTOP, PHONE, api_chat
 from helpers_v3_bar_ui import SCHEMES, STRIP_UP, key, open_at, steady
 from helpers_v3_menu_ui import CONFIG, VERSION, click, click_at, ctrl_k
-from helpers_v3_rail_ui import CONTRAST, SESSIONS_STUB, SHOWN, add_peers, open_drawer, press, reap, save_advanced  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
+from helpers_v3_rail_ui import CONTRAST, SESSIONS_STUB, SHOWN, add_peers, open_account_pop, open_drawer, press, reap, save_advanced  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 
 MID = (800, 800)
@@ -269,7 +269,9 @@ def test_every_target_in_the_sidebar_is_44_px_and_the_toggle_says_whether_it_is_
         fold(browser)
     assert browser.evaluate("document.getElementById('v3-side-fold').getAttribute('aria-expanded')") == ("false" if folded else "true")
     assert browser.evaluate("document.getElementById('v3-side-fold').getAttribute('aria-controls')") == "sidebar" and browser.evaluate("!!document.getElementById('v3-side-fold').getAttribute('aria-label')")
-    small = browser.evaluate(f"""[...document.querySelectorAll('#v3-wordmark, #v3-side-fold, #v3-screens .v3-nav, #v3-sec-search .v3-search, #v3-side-foot a, #v3-sec-advanced .v3-row, #v3-theme')]
+    if not folded:
+        open_account_pop(browser)   # the theme, language and Advanced rows are in the popup the account row opens
+    small = browser.evaluate(f"""[...document.querySelectorAll('#v3-wordmark, #v3-side-fold, #v3-screens .v3-nav, #v3-sec-search .v3-search, #v3-side-foot a, #v3-acc-row, #v3-sec-advanced .v3-row, #v3-theme')]
       .filter({SHOWN}).map((e) => ({{ id: e.id || e.className, h: e.getBoundingClientRect().height, w: e.getBoundingClientRect().width }})).filter((r) => r.h < 43.9 || (r.id.includes('fold') && r.w < 43.9))""")
     assert small == [], small
     if not folded:
@@ -285,7 +287,9 @@ def test_every_target_in_the_sidebar_is_44_px_and_the_toggle_says_whether_it_is_
 def test_a_keyboard_focus_is_drawn_on_every_kind_of_entry_and_the_colours_are_set_for_the_scheme(served, browser, monkeypatch, scheme):
     side_at(browser, served, monkeypatch, "/chat", DESKTOP, scheme, on=True, peers=True)
     key(browser, "Shift", "ShiftLeft", 16)                                          # the last input is a key: a script's focus() then draws a keyboard ring
-    for sel in ("#v3-wordmark", "#v3-side-fold", "#v3-go-overview", "#v3-theme", "#v3-advanced"):
+    for sel in ("#v3-wordmark", "#v3-side-fold", "#v3-go-overview", "#v3-acc-row", "#v3-theme", "#v3-advanced"):
+        if sel == "#v3-theme":
+            open_account_pop(browser)   # the theme button and the switch are in the popup (focus moving out of the popup shuts it: they come last)
         ring = browser.evaluate(f"(() => {{ const e = document.querySelector({json.dumps(sel)}); e.focus(); const s = getComputedStyle(e); return [e.matches(':focus-visible'), s.outlineStyle, s.outlineWidth, s.outlineColor]; }})()")
         assert ring[0] and ring[1] != "none" and float(ring[2].rstrip("px")) >= 2 and ring[3] not in ("rgba(0, 0, 0, 0)", "transparent"), (sel, ring)
     pairs = [["#v3-go-overview", "#sidebar"], ["#v3-go-chat", "#v3-go-chat"], ["#v3-wordmark", "#sidebar"], ["#v3-side-fold", "#sidebar"], ["#v3-side-foot .v3-grow", "#sidebar"]]

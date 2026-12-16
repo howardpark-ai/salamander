@@ -1,5 +1,5 @@
 """The sidebar in a headless Chromium (skipped when none is installed; GitHub CI runs it): inside the Android app a `window.SalaAppBridge`
-(state(), check(), install(); synchronous, returning strings) lets the foot draw the app's update row (#v3-app-update) under the version rows.
+(state(), check(), install(); synchronous, returning strings) lets the foot draw the app's update row (#v3-app-update) above the account row, which is above the version rows (the version lines are the very bottom of the panel).
 The tests give the page a fake bridge before its scripts run. No bridge, no row; the row shows the app's text (a Korean default when the app sent
 none) and, when the app names an action, a button that calls install(); the state is read when the drawer opens and about every second while an
 update is under way, and no longer once it settles or the drawer is shut. All names are invented."""
@@ -105,13 +105,13 @@ def test_each_state_draws_its_text_and_button(served, browser, st, text, button,
 
 
 @pytest.mark.parametrize("served", [FRONT], indirect=True)
-def test_the_row_sits_under_the_version_rows_and_is_tappable_at_phone_width(served, browser):
+def test_the_row_sits_above_the_account_row_and_the_version_rows_and_is_tappable_at_phone_width(served, browser):
     open_page(browser, served, state("available", action="Update"))
     browser.wait_ready(f"!!{ROW}")
     browser.wait_ready("document.getElementById('sidebar').getBoundingClientRect().left >= 0")   # the drawer has slid in
-    got = browser.evaluate(f"""(() => {{ const r = {ROW}, b = r.querySelector('button'), v = document.getElementById('v3-app-version');
-      const box = (e) => e.getBoundingClientRect(); const rb = box(r), bb = box(b), vb = box(v);
-      return {{ below: rb.top >= vb.bottom, btnH: bb.height, rowH: rb.height, inside: rb.left >= 0 && rb.right <= innerWidth && bb.right <= rb.right + 0.5,
+    got = browser.evaluate(f"""(() => {{ const r = {ROW}, b = r.querySelector('button'), v = document.getElementById('v3-app-version'), a = document.getElementById('v3-acc-row'), n = document.getElementById('v3-version');
+      const box = (e) => e.getBoundingClientRect(); const rb = box(r), bb = box(b), vb = box(v), ab = box(a);
+      return {{ below: rb.bottom <= ab.top + 0.5 && ab.bottom <= vb.top + 0.5 && (!n || (rb.bottom <= box(n).top + 0.5 && box(n).bottom <= vb.top + 0.5)), btnH: bb.height, rowH: rb.height, inside: rb.left >= 0 && rb.right <= innerWidth && bb.right <= rb.right + 0.5,
         scroll: document.documentElement.scrollWidth <= innerWidth, bg: getComputedStyle(b).backgroundColor, fg: getComputedStyle(b).color,
         accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() }}; }})()""")
     assert got["below"] and got["inside"] and got["scroll"], got

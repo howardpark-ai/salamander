@@ -11,13 +11,13 @@ Held, no browser:
     what the page must not have); every word the script names is in both tables (test_i18n.py holds the rest).
 
 Held, in a browser (the chat session open, as the bar's tests have it):
-  - the sections, in order: Screens (Chat, Overview), the search box (no title), View (Theme), Settings (Language), Advanced (no title), then
-    the version line; the session's facts and the Chat / Terminal switch are not drawn; `/` still draws them and keeps the search box in its sidebar;
+  - the sidebar: Screens (Chat, Overview), the search box (no title), then the foot with the account row and the version line under it; the row opens ONE popup
+    (the account, when the server has a source; Settings: Theme, Language, Notifications; Advanced, no title; Sign out), which holds every control the menu had; the session's facts and the Chat / Terminal switch are not drawn; `/` still draws them and keeps the search box in its sidebar;
   - a title is never said again: no word is both a section's title and its first row's label, and no label is in the menu twice; each section's rows sit
     in ONE box, the gap between two sections is wider than the gap between two rows; Theme is one button; Advanced is said once;
   - the thinking and tool-call toggle is not in the menu, and /v3 hides thinking and tool folds even with showTools saved true (the old page keeps its
     toggle and its saved choice);
-  - the menu is inside the window at 390 px, and in a window 360 px high the sidebar's lower part scrolls inside itself; every row, and every control in it, is at least 44 px high
+  - the popup is inside the window at 390 px, and in a window 360 px high it stays inside it, scrolling inside itself where it is too tall; every row, and every control in it, is at least 44 px high
     (the language segment is drawn small and takes its 44 px tap through its ::after);
     the colours of the tooltip and the buttons are set for each scheme;
   - the switch: a tap saves `v3Advanced` on the server, it is checked after a reload, and another client reads it; a saved value is in the page after a
@@ -50,6 +50,7 @@ from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import DESKTOP, PHONE, api_chat
 from helpers_v3_bar_ui import SCHEMES, SIZES, STRIP_UP, key, open_at, steady
 from helpers_v3_shell import INDEX, NODE, app_client, needs_node, visits  # noqa: F401  (visits: the autouse fixture that keeps visits off this box)
+from test_account_ui import account_menu, signed
 from helpers_v3_menu_ui import center, click, click_at, ctrl_k, IS_OPEN, menu_at, mouse, open_menu, SIDE_OPEN, tip_state, VERSION
 
 MENU_JS = A.STATIC / "v3-menu.js"
@@ -147,7 +148,7 @@ def test_the_menu_has_no_thinking_toggle_and_keeps_the_page_s_class_on_hide_tool
     assert "show-tools" not in src and "tipButton(\"ui.hdr.toolsTip\")" not in src and "v3-tools" not in src
     assert 'classList.add("hide-tools")' in src and "MutationObserver" in src, "the class is put back whenever the page changes the body's classes"
     css = re.sub(r"/\*.*?\*/", "", MENU_CSS.read_text(), flags=re.S)
-    assert re.search(r":is\(#top-tools, #sidebar\) #show-tools[^{]*\{[^}]*display: none", css), "the page's own checkbox stays in the document, out of sight"
+    assert re.search(r":is\(#top-tools, #sidebar, #v3-acc-pop\) #show-tools[^{]*\{[^}]*display: none", css), "the page's own checkbox stays in the document, out of sight"
     assert 'id="show-tools"' in INDEX.read_text(), "the old page keeps its toggle"
 
 
@@ -170,18 +171,18 @@ ROWS = r"""(() => {
   });
   const mb = menu.getBoundingClientRect();
   return { ids: kids.map((e) => e.id), heads, rows, controls, menu: { t: mb.top, b: mb.bottom, l: mb.left, r: mb.right, sh: menu.scrollHeight, ch: menu.clientHeight, oy: getComputedStyle(menu).overflowY },
-           w: innerWidth, h: innerHeight, scrollW: document.documentElement.scrollWidth, version: [...menu.querySelectorAll('.v3-version')].map(txt),
+           w: innerWidth, h: innerHeight, scrollW: document.documentElement.scrollWidth, version: [...(q('#v3-side-foot') || menu).querySelectorAll('.v3-version')].filter(shown).map(txt),
            session: shown(q('#menu-session')), tabs: shown(q('#menu-view .tabs')), searchInMenu: !!q('#top-tools #side-search'), searchInSide: !!q('#sidebar #side-search'), searchInSection: !!q('#sidebar #v3-sec-search #side-search'), screens: [...document.querySelectorAll('#sidebar nav#v3-screens a')].filter(shown).map((a) => [a.id, txt(a)]) }; })()"""
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)
 @pytest.mark.parametrize("size", SIZES)
 def test_the_sidebar_holds_the_screens_the_search_box_and_three_sections_with_the_version_line_last(served, browser, monkeypatch, size, scheme):
-    """The ⋯ menu's entries are in the sidebar: the Screens (Chat, Overview) on top, the search box under them, then the lower part (View, Settings, Advanced, version)."""
+    """The ⋯ menu's entries are in the sidebar: the Screens (Chat, Overview) on top, the search box under them, then the foot (the account row, whose popup holds Settings and Advanced; the version line)."""
     menu_at(browser, served, monkeypatch, size, scheme)
     m = browser.evaluate(ROWS)
-    assert m["heads"] == ["View", "Settings"], m["heads"]   # the Advanced switch is a row with no title over it; the Screens and the search box sit above the lower part
-    assert m["ids"] == ["v3-sec-view", "v3-sec-settings", "v3-sec-advanced", "v3-version"], m["ids"]
+    assert m["heads"] == ["Settings"], m["heads"]   # the Advanced switch is a row with no title over it; the Screens and the search box sit above the foot
+    assert m["ids"] == ["v3-sec-settings", "v3-sec-advanced"], m["ids"]   # the popup's sections (no account source here); the version line is in the foot, outside it
     assert [r["cls"] for r in m["rows"]] == ["v3-color", "v3-lang", "v3-push", "v3-adv"], [r["cls"] for r in m["rows"]]
     by = {r["cls"]: r["text"].replace("?", "").strip() for r in m["rows"]}
     assert m["screens"] == [["v3-go-chat", "Chat"], ["v3-go-overview", "Overview"]], m["screens"]   # Screens has no row to another page (Pages is Advanced)
@@ -227,10 +228,12 @@ def test_in_a_window_360_px_high_the_menu_scrolls_inside_itself(served, browser,
     assert wait_for(browser, "innerHeight === 360", 10.0)
     # the page fits its shell to the visual viewport in a frame (app.js fitShell) or 350 ms after the last resize: the drawer is as tall as the window by then
     assert wait_for(browser, "document.getElementById('sidebar').getBoundingClientRect().height <= 360", 10.0)
+    # the popup is placed again from the row's new place once the shell has been fitted (the row moved up with the window's foot)
+    assert wait_for(browser, "(() => { const p = document.getElementById('v3-acc-pop').getBoundingClientRect(), r = document.getElementById('v3-acc-row').getBoundingClientRect(); return p.bottom <= r.top; })()", 10.0)
     m = browser.evaluate(ROWS)
-    assert m["menu"]["b"] <= 360 and m["menu"]["oy"] in ("auto", "scroll") and m["menu"]["sh"] > m["menu"]["ch"], m["menu"]
-    last = browser.evaluate("(() => { const m = document.getElementById('v3-side-foot'); m.scrollTop = m.scrollHeight; const a = document.querySelector('#v3-sec-advanced .v3-adv').getBoundingClientRect(); return [a.top, a.bottom, innerHeight]; })()")
-    assert 0 <= last[0] and last[1] <= last[2], last
+    assert m["menu"]["t"] >= 0 and m["menu"]["b"] <= 360 and m["menu"]["oy"] in ("auto", "scroll"), m["menu"]
+    last = browser.evaluate("(() => { const m = document.getElementById('v3-acc-pop'); m.scrollTop = m.scrollHeight; const a = document.querySelector('#v3-sec-advanced .v3-adv').getBoundingClientRect(), p = m.getBoundingClientRect(); return [a.top, a.bottom, innerHeight, p.top, p.bottom]; })()")
+    assert last[3] <= last[0] and last[1] <= last[4] and 0 <= last[0] and last[1] <= last[2], last   # the last row is reachable inside the popup, inside the window
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)
@@ -262,6 +265,7 @@ def test_the_advanced_switch_is_off_saves_on_the_server_and_is_there_after_a_rel
     assert prefs_of(served)["v3Advanced"] is False and browser.evaluate("document.getElementById('v3-advanced').checked") is False
     assert browser.evaluate("document.getElementById('v3-advanced').getAttribute('role')") == "switch"
     before = browser.evaluate(ROWS)["ids"]
+    assert browser.evaluate("document.querySelector('#v3-side-foot > #v3-sec-fleet')") is None
     click(browser, "#v3-advanced")
     assert wait_for(browser, "document.getElementById('v3-advanced').checked === true", 5.0)
     end = time.time() + 10
@@ -270,7 +274,8 @@ def test_the_advanced_switch_is_off_saves_on_the_server_and_is_there_after_a_rel
     assert prefs_of(served)["v3Advanced"] is True, "saved on the server"
     assert json.loads((served["settings"].state_dir / "prefs.json").read_text())["v3Advanced"] is True
     # the switch now brings back what Advanced holds (v3-advanced.js GATE): the session's facts above the groups and the Fleet tools group after Advanced; nothing else moves
-    assert browser.evaluate(ROWS)["ids"] == [*before[:-1], "v3-sec-fleet", before[-1]], "with Advanced on the sidebar's lower part gains the Fleet tools group"
+    assert browser.evaluate(ROWS)["ids"] == before, "the popup's sections do not move"
+    assert wait_for(browser, "!!document.querySelector('#v3-side-foot > #v3-sec-fleet')", 5.0), "with Advanced on the sidebar's foot gains the Fleet tools group, above the account row"
     assert wait_for(browser, "document.getElementById('top-tools').contains(document.getElementById('menu-session')) && document.getElementById('top-menu-btn').getClientRects().length > 0", 5.0), "and the ⋯ menu (the session's facts, Chat / Terminal) is back on the bar"
     browser.evaluate("window.__stale = true; location.reload(); ''")
     browser.wait_ready(f"{CHAT_READY} && !window.__stale")
@@ -314,7 +319,7 @@ def test_ctrl_k_and_slash_put_the_cursor_in_the_box_inside_the_open_menu_and_ent
 
 
 # ── the tooltips ─────────────────────────────────────────────────────────────
-TIPS = "[...document.querySelectorAll('#sidebar .v3-tip-btn')]"
+TIPS = "[...document.querySelectorAll('#sidebar .v3-tip-btn, #v3-acc-pop .v3-tip-btn')]"   # the search box's, then the popup's
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)
@@ -324,8 +329,9 @@ def test_every_tooltip_opens_on_a_click_and_closes_on_a_second_click_a_click_out
     keys = browser.evaluate(f"{TIPS}.map((b) => b.dataset.tip)")
     assert keys == ["ui.side.searchTip", "v3.push.tip", "v3.menu.advancedTip"], keys
     assert browser.evaluate(f"{TIPS}.every((b) => b.getAttribute('aria-expanded') === 'false' && b.getAttribute('aria-controls') === 'v3-tip' && !!b.getAttribute('aria-label'))")
-    assert not browser.evaluate("document.querySelector('#sidebar [title]')"), "no native title tip in the menu"
+    assert not browser.evaluate("document.querySelector('#sidebar [title], #v3-acc-pop [title]')"), "no native title tip in the menu"
     for i, k in enumerate(keys):
+        open_menu(browser)   # a press on the search box's button, or outside, shuts the popup: it is open again for each
         sel = f".v3-tip-btn[data-tip='{k}']"
         words = browser.evaluate(f"SalaI18n.t({k!r})")
         # a hover alone: the mouse over the button, the page told of it, nothing opens
@@ -335,7 +341,7 @@ def test_every_tooltip_opens_on_a_click_and_closes_on_a_second_click_a_click_out
         time.sleep(0.3)
         s = tip_state(browser)
         assert s["shown"] is False and s["open"] == [], (k, s)
-        assert words not in browser.evaluate("document.getElementById('sidebar').innerText"), "no explanation inline"
+        assert words not in browser.evaluate("document.getElementById('sidebar').innerText + ' ' + document.getElementById('v3-acc-pop').innerText"), "no explanation inline"
         # a click opens it, in the window, in the table's words
         click(browser, sel)
         s = tip_state(browser)
@@ -359,7 +365,10 @@ def test_every_tooltip_opens_on_a_click_and_closes_on_a_second_click_a_click_out
         s = tip_state(browser)
         assert s["shown"] is False and s["open"] == [] and s["menu"] is True, (k, s)
         assert browser.evaluate(f"document.activeElement === document.querySelector({sel!r})"), "the focus is back on its button"
-    # a second Escape is the page's own: on a phone the drawer closes; the docked sidebar of a desktop stays
+    # a second Escape shuts the popup and only the popup; a third is the page's own: on a phone the drawer closes; the docked sidebar of a desktop stays
+    key(browser, "Escape", "Escape", 27)
+    assert wait_for(browser, "document.getElementById('v3-acc-pop').hidden", 5.0)
+    assert browser.evaluate(SIDE_OPEN)
     key(browser, "Escape", "Escape", 27)
     if size == PHONE:
         assert wait_for(browser, "!document.body.classList.contains('side-open')", 5.0)
@@ -370,7 +379,8 @@ def test_every_tooltip_opens_on_a_click_and_closes_on_a_second_click_a_click_out
 
 def test_opening_one_tooltip_closes_the_other_and_the_menu_closing_closes_the_box(served, browser, monkeypatch):
     menu_at(browser, served, monkeypatch, PHONE)
-    click(browser, ".v3-tip-btn[data-tip='ui.side.searchTip']")
+    click(browser, ".v3-tip-btn[data-tip='v3.push.tip']")   # both are in the popup: opening the popup shuts a box, so the other box is one of its own
+    assert tip_state(browser)["open"] == ["v3.push.tip"]
     click(browser, ".v3-tip-btn[data-tip='v3.menu.advancedTip']")
     s = tip_state(browser)
     assert s["open"] == ["v3.menu.advancedTip"] and s["shown"], s
@@ -385,11 +395,11 @@ def test_the_language_switch_words_the_menu_at_once_with_no_reload(served, brows
     menu_at(browser, served, monkeypatch, PHONE)
     browser.evaluate("window.__same = true; ''")
     heads = lambda: browser.evaluate("[...document.querySelectorAll('#v3-acc-pop h3.menu-head')].filter((h) => h.getClientRects().length).map((h) => h.textContent)")  # noqa: E731
-    assert heads()[0] == "View" and browser.evaluate("document.getElementById('v3-screens').getAttribute('aria-label')") == "Screens"
+    assert heads() == ["Settings"] and browser.evaluate("document.getElementById('v3-screens').getAttribute('aria-label')") == "Screens"
     click(browser, ".side-lang [data-lang='ko']")
     assert wait_for(browser, "document.documentElement.lang === 'ko'", 5.0)
-    want = browser.evaluate("['ui.hdr.view', 'v3.menu.settings'].map((k) => SalaI18n.t(k))")
-    assert heads() == want and want[0] != "View" and browser.evaluate("document.getElementById('v3-screens').getAttribute('aria-label') === SalaI18n.t('v3.menu.screens')") and browser.evaluate("SalaI18n.t('v3.menu.screens')") != "Screens", want
+    want = browser.evaluate("['v3.menu.settings'].map((k) => SalaI18n.t(k))")
+    assert heads() == want and want[0] != "Settings" and browser.evaluate("document.getElementById('v3-screens').getAttribute('aria-label') === SalaI18n.t('v3.menu.screens')") and browser.evaluate("SalaI18n.t('v3.menu.screens')") != "Screens", want
     assert browser.evaluate("document.getElementById('v3-theme').getAttribute('aria-label').startsWith(SalaI18n.t('v3.menu.color'))") and browser.evaluate("document.getElementById('v3-color-l').textContent") == browser.evaluate("SalaI18n.t('v3.menu.color')")
     assert browser.evaluate("document.getElementById('shell-btn').getAttribute('aria-label')") == browser.evaluate("SalaI18n.t('v3.bar.shell')")
     assert browser.evaluate("window.__same === true && document.getElementById('v3-go-overview').textContent === SalaI18n.t('common.overview')"), "no reload, the links worded again"
@@ -447,12 +457,12 @@ def test_the_theme_button_s_name_says_where_it_stands_and_what_a_press_does_in_b
 
 # ── the redesign: what belongs to what ───────────────────────────────────────
 STRUCT = r"""(() => {
-  const menu = document.getElementById('sidebar'), shown = (e) => !!e && e.getClientRects().length > 0;
+  const shown = (e) => !!e && e.getClientRects().length > 0;
   const txt = (e) => e.textContent.replace(/\s+/g, ' ').replace(/\?$/, '').trim();
   const box = (e) => { const b = e.getBoundingClientRect(); return { t: b.top, b: b.bottom, l: b.left, r: b.right }; };
-  const secs = [...menu.querySelectorAll('section.v3-sec')].filter(shown).map((s) => {
+  const secs = [...document.querySelectorAll('#sidebar section.v3-sec, #v3-acc-pop section.v3-sec')].filter(shown).map((s) => {
     const h = s.querySelector(':scope > h3.menu-head'), grps = [...s.querySelectorAll('.v3-grp')], rows = [...s.querySelectorAll('.v3-row')].filter(shown);
-    return { id: s.id, title: h ? txt(h) : null, grps: grps.length, rowsInGrp: rows.every((r) => grps.length === 1 && grps[0].contains(r)), rows: rows.map((r) => txt(r.querySelector('.v3-grow') || r)),
+    return { id: s.id, pop: !!s.closest('#v3-acc-pop'), title: h ? txt(h) : null, grps: grps.length, rowsInGrp: rows.every((r) => grps.length === 1 && grps[0].contains(r)), rows: rows.map((r) => txt(r.querySelector('.v3-grow') || r)),
              first: rows.length ? txt(rows[0].querySelector('.v3-grow') || rows[0]) : null, box: box(s), grp: grps.length ? box(grps[0]) : null, rowBoxes: rows.map(box), head: h ? box(h) : null,
              rowsInside: grps.length === 1 && rows.every((r) => { const b = box(r), g = box(grps[0]); return b.t >= g.t - 0.5 && b.b <= g.b + 0.5 && b.l >= g.l - 0.5 && b.r <= g.r + 0.5; }) };
   });
@@ -462,7 +472,8 @@ STRUCT = r"""(() => {
 
 
 def all_sections(browser) -> list[dict]:
-    """Every section the sidebar draws below the Screens (the search box, View, Settings, Advanced, and the account and the Fleet tools when they are on), top to bottom."""
+    """Every section drawn below the Screens: the sidebar's (the search box, and the Fleet tools when Advanced is on) then the account popup's (the account and Sign out when
+    the server has an account source, Settings, Advanced), each in the page's order."""
     return browser.evaluate(STRUCT)["secs"]
 
 
@@ -476,7 +487,7 @@ def test_a_title_is_never_said_again_by_its_first_row_and_no_label_is_in_the_men
     menu_at(browser, served, monkeypatch, size, scheme)
     secs = all_sections(browser)
     titled = [s for s in secs if s["title"]]
-    assert [s["title"] for s in titled] == ["View", "Settings"], titled
+    assert [s["title"] for s in titled] == ["Settings"], titled
     for s in titled:
         assert s["first"] and words(s["title"]).isdisjoint(words(s["first"])), f"the title {s['title']!r} is said again by its first row {s['first']!r}"
         assert s["title"].lower() != s["first"].lower()
@@ -486,8 +497,8 @@ def test_a_title_is_never_said_again_by_its_first_row_and_no_label_is_in_the_men
     assert len(low) == len(set(low)), f"a label is in the menu twice: {labels}"
     assert sum(1 for x in low if x == "advanced") == 1 and browser.evaluate("document.querySelector('#v3-sec-advanced h3') === null"), "Advanced is said once"
     # a word of a title that a row says again (checked on the real text in the page, in both languages: the tables hold the words)
-    en = browser.evaluate("['v3.menu.screens', 'ui.hdr.view', 'v3.menu.settings'].map((k) => SalaI18n.t(k))")
-    assert en == ["Screens", "View", "Settings"]
+    en = browser.evaluate("['v3.menu.screens', 'v3.menu.settings'].map((k) => SalaI18n.t(k))")
+    assert en == ["Screens", "Settings"]
 
 
 def test_a_title_is_not_said_again_by_its_first_row_with_advanced_on_and_in_korean(served, browser, monkeypatch):
@@ -506,9 +517,10 @@ def test_a_title_is_not_said_again_by_its_first_row_with_advanced_on_and_in_kore
 @pytest.mark.parametrize("scheme", SCHEMES)
 @pytest.mark.parametrize("size", SIZES)
 def test_each_section_s_rows_sit_in_one_group_and_a_titled_section_starts_further_down_under_a_line(served, browser, monkeypatch, size, scheme):
-    menu_at(browser, served, monkeypatch, size, scheme)
+    # a signed-in account, so the popup holds all four of its sections: the account, Settings, Advanced, Sign out
+    account_menu(browser, served, monkeypatch, size, signed("a@example.com"), scheme)
     secs = all_sections(browser)
-    assert len(secs) == 4, [s["id"] for s in secs]
+    assert [s["id"] for s in secs] == ["v3-sec-search", "v3-sec-account", "v3-sec-settings", "v3-sec-advanced", "v3-sec-signout"], [s["id"] for s in secs]
     for s in secs:
         assert s["grps"] == 1 and s["rowsInGrp"] and s["rowsInside"], s
         if s["title"]:
@@ -517,13 +529,14 @@ def test_each_section_s_rows_sit_in_one_group_and_a_titled_section_starts_furthe
     assert len(nav) >= 2, nav
     rows_gap = [b["t"] - a["b"] for s in secs for a, b in zip(s["rowBoxes"], s["rowBoxes"][1:])] + [b["t"] - a["b"] for a, b in zip(nav, nav[1:])]
     assert rows_gap and max(rows_gap) <= 1.5, f"two rows of one group are 1 px apart at most: {rows_gap}"
-    gaps = [b["head"]["t"] - a["grp"]["b"] for a, b in zip(secs, secs[1:]) if b["head"]]
+    in_pop = [s for s in secs if s["pop"]]
+    gaps = [b["head"]["t"] - a["grp"]["b"] for a, b in zip(in_pop, in_pop[1:]) if b["head"]]
     assert gaps and min(gaps) >= 12 and min(gaps) > max(rows_gap) + 8, f"sections are further apart than rows: {gaps} vs {rows_gap}"
-    # a line over each titled section of the foot but the first one drawn, which has the foot's own line above it; no frame around a group, no line between rows
+    # a line over each titled section of the popup but the first one drawn, and over Sign out; no frame around a group, no line between rows
     lines = browser.evaluate("""(() => { const f = document.getElementById('v3-acc-pop'), top = (e) => getComputedStyle(e).borderTopWidth;
       return { secs: [...f.querySelectorAll('section.v3-sec')].filter((s) => s.getClientRects().length).map((s) => [s.id, top(s)]),
                grps: [...f.querySelectorAll('.v3-grp, .v3-grp > *')].map(top) }; })()""")
-    assert lines["secs"] == [["v3-sec-view", "0px"], ["v3-sec-settings", "1px"], ["v3-sec-advanced", "0px"]], lines
+    assert lines["secs"] == [["v3-sec-account", "0px"], ["v3-sec-settings", "1px"], ["v3-sec-advanced", "0px"], ["v3-sec-signout", "1px"]], lines
     assert set(lines["grps"]) == {"0px"}, lines
 
 

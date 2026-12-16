@@ -367,6 +367,15 @@
   // Tab out: focus that moves to something outside both the popup and the row (the popup is the body's last child, so Tab from its last control leaves the page's order) shuts it
   const leaves = (e) => { const to = e.relatedTarget; if (!pop.hidden && to && !pop.contains(to) && !row.contains(to) && !tip.contains(to)) closePop(true); };
   pop.addEventListener("focusout", leaves);
+  // Tab past the last control (or Shift+Tab before the first) leaves the page's order with no element to take the focus (the popup is the body's last child, so the
+  // focus goes on to the browser and focusout has no relatedTarget): the popup shuts and the focus goes to the row
+  pop.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab" || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+    const all = [...pop.querySelectorAll("a[href], button, input")].filter((n) => n.getClientRects().length && !n.disabled);
+    if (!all.length || e.target !== all[e.shiftKey ? 0 : all.length - 1]) return;
+    e.preventDefault();
+    closePop(true);
+  });
   row.addEventListener("focusout", leaves);
   document.addEventListener("click", (e) => { if (!pop.hidden && !pop.contains(e.target) && !row.contains(e.target) && !tip.contains(e.target)) closePop(); }, true);
   // Escape: the tip's own handler (above, first in line) takes it while a tip is open; the name's edit takes its own; else the popup closes and only the popup
@@ -377,6 +386,8 @@
     closePop(true);
   }, true);
   window.addEventListener("resize", () => { if (!pop.hidden) placePop(); });
+  // the page fits the shell to the window a little after a resize (app.js fitShell), which moves the row: the popup is placed from the row's new box then
+  if (window.ResizeObserver) new window.ResizeObserver(() => { if (!pop.hidden) placePop(); }).observe(side);
   side.addEventListener("scroll", () => closePop(), { passive: true });
 
   /* ---- the sidebar: the search box under the Screens (v3-rail.js puts the wordmark and the Screens above it), the foot below

@@ -22,7 +22,7 @@ import pytest
 from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import DESKTOP, PHONE
 from helpers_v3_bar_ui import SCHEMES, key
-from helpers_v3_rail_ui import SHOWN, add_peers, open_drawer, press, reap, save_advanced  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
+from helpers_v3_rail_ui import SHOWN, add_peers, open_account_pop, open_drawer, press, reap, save_advanced  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 from test_v3_sidebar_ui import fold, side_at
 
@@ -153,6 +153,7 @@ NAME_STUB = """(() => { const real = window.fetch.bind(window); let name = 'a'; 
 def test_the_header_shows_only_the_display_name_and_the_account_row_edits_it_in_place(served, browser, monkeypatch):
     side_at(browser, served, monkeypatch, "/chat", DESKTOP, "light", on=False, scripts=[NAME_STUB])
     assert wait_for(browser, "document.getElementById('v3-wordmark').innerText.trim() === 'a'", 10.0), browser.evaluate("document.getElementById('v3-wordmark').innerText")
+    open_account_pop(browser)
     assert wait_for(browser, f"{SHOWN}(document.getElementById('v3-acc-name'))", 10.0)
     assert browser.evaluate("document.getElementById('v3-acc-name').innerText.replace(/\\s+/g, ' ').trim()") == "Display name a"
     press(browser, "#v3-acc-name")
