@@ -859,6 +859,36 @@ def test_a_queued_message_with_an_upload_is_not_taken_back_and_nothing_is_presse
     assert r.status_code == 409 and "upload" in r.json()["error"] and env.pane.ups == 0
 
 
+def test_cancel_of_a_queued_video_the_transcript_shows_far_back_is_too_late_and_the_chip_clears(env):
+    e = queued_before(env, "", env.pid, S.proc_start(env.pid), uploads=(VIDEO_REF,))
+    append(transcript(env), [user_line(f"/srv/u/uploads/{VIDEO_REF}", e["sentAt"] + 400, "00000000-0000-4000-8000-0000000fffff")]
+           + filler(300, e["sentAt"] + 1000))
+    r = cancel(env, e["id"])
+    assert r.status_code == 409 and r.json()["tooLate"] is True and r.json()["state"] == "delivered", r.text
+    assert env.pane.ups == 0 and env.pane.keys == [] and [m["state"] for m in env.msgs()] == ["delivered"]
+
+
+def test_cancel_of_a_queued_video_that_the_queue_does_not_hold_is_withdrawn_and_nothing_is_pressed(env):
+    e = queued_before(env, "", env.pid, S.proc_start(env.pid), uploads=(VIDEO_REF,))
+    env.app.state.outbox.update(NAME, e["id"], sentAt=int(time.time() * 1000) - 120_000)      # long past the pane's grace for its line
+    append(transcript(env), filler(5, int(time.time() * 1000) - 60_000))
+    r = cancel(env, e["id"])
+    assert r.status_code == 200 and r.json()["message"]["state"] == "withdrawn", r.text
+    assert env.pane.ups == 0 and env.pane.keys == [] and env.pane.submitted == [] and [m["state"] for m in env.msgs()] == ["withdrawn"]
+
+
+def test_cancel_of_a_queued_video_the_queue_holds_is_refused_with_a_reason_and_nothing_is_pressed(env):
+    up = env.client.post("/api/upload?name=clip.mp4", content=b"\x00\x00\x00\x18ftypmp42 fake", headers={"Content-Type": "video/mp4"}).json()["name"]
+    env.pane.busy = True
+    m = env.post("", uploads=[up]).json()["message"]
+    assert m["state"] == "queued" and env.pane.queue, env.pane.queue
+    r = cancel(env, m["id"])
+    assert r.status_code == 409 and r.json()["busy"] is True and "can not be pulled back" in r.json()["error"], r.text
+    assert "nothing was sent again" in r.json()["error"]
+    assert env.pane.ups == 0 and env.pane.keys == [] and env.pane.edits == [] and len(env.pane.submitted) == 1
+    assert [x["state"] for x in env.msgs()] == ["queued"]
+
+
 # ── a queued message whose line the CLI has not written yet: an Up pulls it too ───────────────────────────────
 def late_c(env) -> list[str]:
     """A and B are queued with their lines; C was just typed and has none yet."""
@@ -1240,6 +1270,50 @@ def test_a_queued_video_message_whose_row_is_not_there_stays_queued_and_is_not_t
     append(transcript(env), [user_line("/srv/u/uploads/ffffffffffffffffffffffffffffffff/other.mp4", int(time.time() * 1000), "00000000-0000-4000-8000-000000000022")])
     time.sleep(0.6)
     assert [m["state"] for m in env.msgs()] == ["queued"] and env.pane.submitted == []
+
+
+def filler(n: int, start_ms: int, tag: str = "demo-a") -> list[dict]:
+    """n owner lines after start_ms, one ms apart: a long turn's worth of transcript."""
+    return [user_line(f"{tag} line {i}", start_ms + i, f"00000000-0000-4000-8000-{i:012d}") for i in range(n)]
+
+
+def read_before_spy(env) -> list:
+    """The calls TR.read_before gets (the older pages a delivered check reads)."""
+    calls: list = []
+    real = TR.read_before
+    env.monkeypatch.setattr(TR, "read_before", lambda *a, **k: (calls.append(a), real(*a, **k))[1])
+    return calls
+
+
+def test_a_video_message_whose_row_is_far_back_in_a_long_transcript_becomes_delivered(env):
+    """The row for the stored path is more than 120 messages back: the tail page alone never shows it."""
+    e = queued_before(env, "", env.pid, S.proc_start(env.pid), uploads=(VIDEO_REF,))
+    append(transcript(env), [user_line(f"/srv/u/uploads/{VIDEO_REF}", e["sentAt"] + 400, "00000000-0000-4000-8000-0000000fffff")]
+           + filler(300, e["sentAt"] + 1000))
+    assert until(lambda: [m["state"] for m in env.msgs()] == ["delivered"]), env.msgs()
+    assert env.pane.submitted == []
+
+
+def test_a_video_message_never_delivered_stays_queued_and_the_read_back_stops_at_the_bound(env):
+    queued_before(env, "", env.pid, S.proc_start(env.pid), uploads=(VIDEO_REF,))
+    calls = read_before_spy(env)
+    n = OB.PAGE_N * (OB.BACK_PAGES + 5)
+    append(transcript(env), filler(n, int(time.time() * 1000) + 5000))        # every line is newer than the message: no start to find
+    assert until(lambda: len(calls) >= OB.BACK_PAGES)
+    time.sleep(0.6)
+    assert len(calls) == OB.BACK_PAGES, "the pages read back are bounded"
+    assert [m["state"] for m in env.msgs()] == ["queued"]
+    append(transcript(env), filler(1, int(time.time() * 1000) + 90_000, "demo-b"))      # the file changed: read again, but not back again
+    time.sleep(0.6)
+    assert len(calls) == OB.BACK_PAGES and [m["state"] for m in env.msgs()] == ["queued"]
+
+
+def test_a_message_newer_than_the_page_reads_no_older_page(env):
+    queued_before(env, "", env.pid, S.proc_start(env.pid), uploads=(VIDEO_REF,))
+    calls = read_before_spy(env)
+    append(transcript(env), filler(300, int(time.time() * 1000) - 600_000))
+    time.sleep(0.8)
+    assert calls == [] and [m["state"] for m in env.msgs()] == ["queued"]
 
 
 def test_a_message_with_no_evidence_stays_queued_and_is_not_sent_again(env):

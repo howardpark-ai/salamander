@@ -195,7 +195,15 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
         if st.track_seen.get(name) == key:
             return
         st.track_seen[name] = key
-        msgs, _cur, _end = await run_in_threadpool(TR.read_tail_page, path, s.session_id, 120)
+        msgs, cur, _end = await run_in_threadpool(TR.read_tail_page, path, s.session_id, OB.PAGE_N)
+        # a message typed before the page's first line (a long turn since) is looked for further back: once per entry, so that one never
+        # delivered does not read the transcript again at each pump
+        done = st.track_deep.setdefault(name, set())
+        done &= {e["id"] for e in queued}
+        deep = [e["sentAt"] for e in queued if e.get("sentAt") and e["id"] not in done]
+        if deep and OB.needs_back(msgs, cur, min(deep) - OB.SLACK_MS):
+            msgs = await run_in_threadpool(OB.read_back_to, path, s.session_id, msgs, cur, min(deep) - OB.SLACK_MS)
+        done.update(e["id"] for e in queued)
         rows = OB.rows_from_messages(msgs)
         # a message typed before a /clear (another conversation, the same live process) is matched apart, so that it never stands in the way
         # of the ones typed after it
