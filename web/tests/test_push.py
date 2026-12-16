@@ -29,7 +29,9 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from starlette.testclient import TestClient
 
 from sala_web import chatcausal as CC
+from sala_web import chatstore as CS
 from sala_web import chatthread as TH
+from sala_web import chatunread as CU
 from sala_web import itempanel as IP
 from sala_web import itemref as IR
 from sala_web import notify as NF
@@ -199,6 +201,8 @@ def service():
 
 @pytest.fixture
 def rig(tmp_path, monkeypatch, service):
+    CU._KEPT.clear()      # a store file of a test before may have this test's folder name and a freed inode number
+    CU._BAD.clear()
     r = Rig(tmp_path, monkeypatch, service)
     r.subscribe()
     return r
@@ -1293,3 +1297,463 @@ def test_the_service_worker_shows_a_push_and_a_tap_opens_its_address():
     assert got["shown"][1][0] == "sala", "a push that cannot be read still shows"
     assert got["shown"][2][1]["silent"] is True and got["shown"][2][1]["renotify"] is False
     assert got["opened"] == ["https://sala.example.test/chat", "https://board.example.test/pier/1"] and got["focused"] == ["open"]
+
+
+# ── the chat session: what the chat store holds for the owner ────────────────
+@pytest.fixture
+def stored(rig, monkeypatch):
+    """The chat session read from the chat store (SALA_CHAT_FROM unset). The rig's clock is a fixed day, so the store's window is widened to keep its lines."""
+    monkeypatch.delenv("SALA_CHAT_FROM", raising=False)
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    monkeypatch.setattr(CS, "ROLL_DAYS", 10 ** 6)
+    root = rig.settings.sala_state_dir
+
+    def put(kind: str, text: str, later: float = 0.5):
+        ms = int((rig.clock + later) * 1000)
+        if kind == "typed":
+            CS.write_input(root, NAME, text, "web", ts_ms=ms)
+        elif kind == "delivered":
+            CS.write_input(root, NAME, text, "hook-prompt", ts_ms=ms)
+        else:
+            CS.write_reply(root, NAME, text, ts_ms=ms)
+
+    rig.put = put
+    rig.tick()      # the first read of the store: what is there now is not news
+    return rig
+
+
+def test_a_relayed_answer_the_transcript_hid_rings_once(stored):
+    stored.put("typed", "any news?")
+    stored.put("delivered", "Another Claude session sent a message:\nfrom: helper\n\nThe build finished.")
+    stored.put("reply", "The build is green.")
+    got = stored.tick()
+    assert [(m["body"], m["url"]) for m in got] == [("The build is green.", "chat")]
+    assert stored.tick() == [] and stored.tick(later=600) == []
+
+
+def test_a_reply_to_sessions_only_rings_nothing(stored):
+    stored.put("delivered", "Another Claude session sent a message:\nfrom: helper\n\nping")
+    stored.put("reply", "[sessions only] Noted, nothing for the owner.")
+    assert stored.tick() == []
+    stored.put("reply", "[sessions only] Still nothing.")
+    assert stored.tick() == []
+
+
+def test_two_replies_between_two_ticks_ring_once_and_a_later_one_rings_again(stored):
+    stored.put("typed", "status?")
+    stored.put("reply", "First part.", later=0.2)
+    stored.put("reply", "Second part.", later=0.4)
+    assert [m["body"] for m in stored.tick()] == ["Second part."]
+    stored.put("reply", "One more thing.")
+    assert [m["body"] for m in stored.tick()] == ["One more thing."]
+
+
+def test_a_scheduled_turns_reply_follows_its_own_setting_in_the_store_path(stored):
+    stored.put("delivered", "[scheduled-turn] morning report")
+    stored.put("reply", "Report: all quiet.")
+    stored.set(scheduled="off")
+    assert stored.tick() == []
+    stored.set(scheduled="on")
+    stored.put("delivered", "[scheduled-turn] evening report")
+    stored.put("reply", "Report: still quiet.")
+    assert [(m["body"]) for m in stored.tick()] == ["Report: still quiet."]
+
+
+@pytest.mark.parametrize("tool,given,body", [
+    ("AskUserQuestion", QUESTION, "Which plan do we take?"),
+    ("SendUserFile", {"files": ["/srv/demo/work/build_log.txt"], "caption": "The log of the build"}, "The log of the build"),
+    ("SendUserFile", {"files": ["/srv/demo/work/chart.png"]}, "chart.png"),
+])
+def test_a_question_card_and_a_sent_file_ring_once_when_the_replies_come_from_the_store(stored, tool, given, body):
+    stored.typed()
+    stored.call(tool, given)
+    assert [m["body"] for m in stored.tick()] == [body]
+    assert stored.tick(later=600) == []
+
+
+def test_an_api_errors_line_rings_once_when_the_replies_come_from_the_store(stored):
+    stored.typed()
+    stored._line({"type": "assistant", "isApiErrorMessage": True, "message": {"role": "assistant", "model": "<synthetic>", "stop_reason": "stop_sequence",
+                                                                           "content": [{"type": "text", "text": "API Error: the service is overloaded"}]}})
+    assert [m["body"] for m in stored.tick()] == ["API Error: the service is overloaded"]
+    assert stored.tick(later=600) == []
+
+
+def test_a_final_text_reply_rings_once_whether_the_transcript_or_the_store_line_comes_first(stored):
+    stored.typed()
+    stored.reply("All done.")
+    stored.hooks_passed()
+    assert [m["body"] for m in stored.tick()] == ["All done."]       # the store has no file yet: the transcript rings it
+    stored.put("reply", "All done.")
+    assert stored.tick() == [] and stored.tick(later=THREAD_PAST) == []     # the store line that comes after is no second ring
+
+
+# ── the ring rule of a store reply is main's table (notify.Notifier._store_rings) ──
+PEER = "Another Claude session sent a message:\nfrom: helper\n\nThe build finished."
+
+
+def test_a_reply_of_a_turn_the_owner_typed_rings(stored):
+    stored.put("typed", "is the build done?")
+    stored.put("reply", "Yes, it is done.")
+    assert [m["body"] for m in stored.tick()] == ["Yes, it is done."]
+
+
+def test_a_scheduled_turns_reply_rings(stored):
+    stored.put("delivered", "[scheduled-turn] morning report")
+    stored.put("reply", "Report: all quiet.")
+    assert [m["body"] for m in stored.tick()] == ["Report: all quiet."]
+
+
+def test_a_plain_reply_of_a_turn_a_peer_started_rings_nothing_and_still_counts(stored):
+    stored.put("delivered", PEER)
+    stored.put("reply", "[for Rowan] The build is green, no action needed.")
+    assert stored.tick() == []
+    assert CU.store_count_since(stored.settings.sala_state_dir, NAME, 0) == 1
+
+
+def test_an_urgent_reply_of_a_turn_a_peer_started_rings(stored):
+    stored.put("delivered", PEER)
+    stored.put("reply", "[for Rowan] urgent: the disk is full.")
+    assert len(stored.tick()) == 1
+
+
+def test_a_message_delivered_into_a_turn_the_owner_typed_does_not_make_it_a_peers_turn(stored):
+    stored.put("typed", "is the build done?", later=0.1)
+    stored.put("delivered", PEER, later=0.2)
+    stored.put("reply", "Yes, the build is done.", later=0.3)
+    assert [m["body"] for m in stored.tick()] == ["Yes, the build is done."]
+
+
+def test_the_owner_speaking_into_a_peers_turn_makes_it_theirs(stored):
+    stored.put("delivered", PEER, later=0.1)
+    stored.put("typed", "tell me more", later=0.2)
+    stored.put("reply", "The build had 3 steps.", later=0.3)
+    assert len(stored.tick()) == 1
+
+
+def test_a_store_that_cannot_be_read_hands_the_tick_to_the_transcript_and_says_so_once(stored, caplog):
+    root = stored.settings.sala_state_dir
+    d = CS._dir(root)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{NAME}.jsonl").mkdir()          # a store that cannot be opened
+    stored.typed()
+    with caplog.at_level(logging.WARNING):
+        got = said(stored, "All done.") + stored.tick(later=THREAD_PAST) + stored.tick()
+    assert [m["body"] for m in got] == ["All done."]
+    assert len([r for r in caplog.records if "chat store could not be read" in r.getMessage()]) == 1
+    assert stored.tick(later=600) == []
+
+
+# ── the store's ring rule is the transcript's: one table, run through both ──
+TASK = "<task-notification><summary>Background command finished</summary></task-notification>"
+SCHEDULED = "[scheduled-turn] morning report"
+URGENT = "[for Rowan] urgent: the disk is full."
+RUNG = "the disk is full."         # what its push says: the mark is cut
+FEEDBACK = "Stop hook feedback:\nsay it again"
+# (what is said and written, what rings): ("typed" | "peer" | "feedback" | "reply", text); one tick at the end
+ROWS = {
+    "typed reply": ([("typed", "status?"), ("reply", "Done.")], ["Done."]),
+    "peer plain": ([("peer", PEER), ("reply", "The build is green.")], []),
+    "peer urgent": ([("peer", PEER), ("reply", URGENT)], [RUNG]),
+    "peer for owner plain": ([("peer", PEER), ("reply", "[for Rowan] The build is green, no action needed.")], []),
+    "urgent for another name": ([("peer", PEER), ("reply", "[for Mara] urgent: the disk is full.")], []),
+    "urgent too short": ([("peer", PEER), ("reply", "[for Rowan] urgent: no")], []),
+    "urgent on the second line": ([("peer", PEER), ("reply", "Checked.\n[for Rowan] urgent: the disk is full.")], []),
+    "task plain": ([("peer", TASK), ("reply", "The command finished.")], []),
+    "task urgent": ([("peer", TASK), ("reply", URGENT)], [RUNG]),
+    "stackshot plain": ([("peer", "[stackshot message] from board-x\n\nnote"), ("reply", "Noted.")], []),
+    "peer then typed": ([("peer", PEER), ("reply", "Plain."), ("typed", "and?"), ("reply", "Answer.")], ["Answer."]),
+    "typed then peer": ([("typed", "and?"), ("reply", "Answer."), ("peer", PEER), ("reply", "Plain.")], ["Answer."]),
+    "scheduled plain": ([("peer", SCHEDULED), ("reply", "Report: all quiet.")], ["Report: all quiet."]),
+    "scheduled then closed": ([("peer", SCHEDULED), ("reply", "Report: all quiet."), ("peer", PEER), ("reply", "Plain.")], ["Report: all quiet."]),
+    "split replies": ([("typed", "status?"), ("reply", "First."), ("reply", "Second.")], ["Second."]),
+    "many between ticks": ([("typed", "a?"), ("reply", "One."), ("typed", "b?"), ("reply", "Two."), ("typed", "c?"), ("reply", "Three.")], ["Three."]),
+    "hook feedback after a peer turn then plain": ([("peer", PEER), ("reply", "Plain."), ("feedback", FEEDBACK), ("reply", "Plain again.")], []),
+    "reply with no input line after a peer turn": ([("peer", PEER), ("reply", "Plain."), ("reply", "Plain too.")], []),
+    "scheduled with a from header": ([("peer", "from: helper\n[scheduled-turn] morning report"), ("reply", "Report: all quiet.")], ["Report: all quiet."]),
+    "scheduled with a stackshot header": ([("peer", "[stackshot message] from board-x\n[scheduled-turn] morning report"), ("reply", "Report: all quiet.")], ["Report: all quiet."]),
+    "scheduled with sala's mark": ([("sala", "<!-- sala --> [scheduled-turn] morning report"), ("reply", "Report: all quiet.")], ["Report: all quiet."]),
+    "sessions only in a typed turn": ([("typed", "status?"), ("reply", "[sessions only] Filed.")], ["[sessions only] Filed."]),
+}
+
+
+def _run_row(rig, steps, mode):
+    root = rig.settings.sala_state_dir
+    for kind, text in steps:
+        if mode == "transcript":
+            if kind == "typed":
+                rig.typed(text)
+            elif kind == "reply":
+                rig.reply(text)
+                rig.hooks_passed()
+            elif kind == "feedback":
+                rig.refused()
+            else:
+                rig.delivered(text)
+        elif kind in ("typed", "reply"):
+            rig.put(kind, text)
+        else:
+            rig.put("delivered", text)
+    return [m["body"] for m in rig.tick(later=THREAD_PAST)]
+
+
+@pytest.mark.parametrize("mode", ["transcript", "store"])
+@pytest.mark.parametrize("row", list(ROWS))
+def test_the_store_rings_what_the_transcript_rings(row, mode, request):
+    rig = request.getfixturevalue("chat" if mode == "transcript" else "stored")
+    steps, rings = ROWS[row]
+    assert _run_row(rig, steps, mode) == rings
+
+
+def test_an_urgent_reply_written_while_the_store_cannot_be_read_rings_once_when_it_can_again(stored):
+    root = stored.settings.sala_state_dir
+    path = CS._dir(root) / f"{NAME}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.symlink_to("/srv/none/store.jsonl")                      # a store that cannot be read
+    assert stored.tick() == []
+    path.unlink()
+    CS.write_input(root, NAME, PEER, "hook-prompt", ts_ms=int((stored.clock + 0.5) * 1000))
+    CS.write_reply(root, NAME, URGENT, ts_ms=int((stored.clock + 0.6) * 1000))   # the store is whole again
+    assert [m["body"] for m in stored.tick()] == [RUNG]
+    assert stored.tick() == [] and stored.tick(later=600) == []
+
+
+def test_the_first_read_of_a_store_after_a_deploy_rings_an_urgent_reply_nobody_rang_once(rig, monkeypatch):
+    monkeypatch.delenv("SALA_CHAT_FROM", raising=False)
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    monkeypatch.setattr(CS, "ROLL_DAYS", 10 ** 6)
+    root = rig.settings.sala_state_dir
+    ms = int(rig.clock * 1000)
+    CS.write_input(root, NAME, PEER, "hook-prompt", ts_ms=ms + 500)
+    CS.write_reply(root, NAME, URGENT, ts_ms=ms + 600)
+    assert [m["body"] for m in rig.tick()] == [RUNG]
+    assert rig.tick() == [] and rig.tick(later=600) == []
+
+
+def test_the_first_read_of_a_store_after_a_deploy_does_not_ring_again_what_the_transcript_rang(rig, monkeypatch):
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    monkeypatch.setattr(CS, "ROLL_DAYS", 10 ** 6)
+    monkeypatch.setenv("SALA_CHAT_FROM", "transcript")
+    rig.typed("status?")
+    rig.reply("Done.")
+    rig.hooks_passed()
+    assert [m["body"] for m in rig.tick(later=THREAD_PAST)] == ["Done."]
+    root = rig.settings.sala_state_dir
+    ms = int((rig.clock - THREAD_PAST) * 1000)                    # when the transcript's reply was written
+    CS.write_input(root, NAME, "status?", "web", ts_ms=ms)
+    CS.write_reply(root, NAME, "Done.", ts_ms=ms + 2000)         # the Stop hook's line, a moment after the transcript's
+    monkeypatch.delenv("SALA_CHAT_FROM")
+    assert rig.tick() == [] and rig.tick(later=600) == []
+
+
+def test_a_stop_hook_feedback_line_of_a_peers_turn_does_not_make_the_next_plain_reply_ring(stored):
+    stored.put("delivered", PEER)
+    stored.put("reply", "Plain.")
+    stored.put("delivered", FEEDBACK)                  # written as the terminal's own input, the way the real writer does
+    stored.put("reply", "Plain again.")
+    assert stored.tick() == []
+    rows = [json.loads(ln) for ln in (CS._dir(stored.settings.sala_state_dir) / f"{NAME}.jsonl").read_text().splitlines()]
+    assert any(r["from"] == "user" and r["body"].startswith("Stop hook feedback:") for r in rows)       # the premise: the writer stores it as the owner's
+
+
+# ── the real order of a refused reply: the store line is ok until the next Stop voids it ──
+class Both:
+    """One chat session written the way the real hooks write it: the transcript line first, the store line after.
+    `mode` picks which of the two the notifier reads; the events and the ticks are the same."""
+
+    def __init__(self, rig, mode, monkeypatch):
+        self.rig, self.mode = rig, mode
+        monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+        if mode == "transcript":
+            monkeypatch.setenv("SALA_CHAT_FROM", "transcript")
+        else:
+            monkeypatch.delenv("SALA_CHAT_FROM", raising=False)
+            monkeypatch.setattr(CS, "ROLL_DAYS", 10 ** 6)
+        self.root = rig.settings.sala_state_dir
+        self.last = None
+        rig.tick()
+
+    def _ms(self):
+        return int((self.rig.clock + 0.5) * 1000)
+
+    def typed(self, text="status?"):
+        self.rig.typed(text)
+        CS.write_input(self.root, NAME, text, "web", ts_ms=self._ms())
+
+    def delivered(self, text):
+        self.rig.delivered(text)
+        CS.write_input(self.root, NAME, text, "hook-prompt", ts_ms=self._ms())
+
+    def reply(self, text):
+        if self.last == "reply":
+            CS.void_last(self.root, NAME)            # the next Stop runs with stop_hook_active and voids the refused one
+        self.rig.reply(text)
+        CS.write_reply(self.root, NAME, text, ts_ms=self._ms())
+        self.last = "reply"
+
+    def passed(self):
+        self.rig.hooks_passed()
+
+    def refused(self):
+        self.rig.refused()
+        CS.write_input(self.root, NAME, "Stop hook feedback:\nsay it again", "hook-prompt", ts_ms=self._ms())
+        self.last = "feedback"
+
+    def tick(self, later=1.0):
+        return [m["body"] for m in self.rig.tick(later=later)]
+
+
+@pytest.fixture(params=["transcript", "store"])
+def both(request, rig, monkeypatch):
+    return Both(rig, request.param, monkeypatch)
+
+
+def test_a_reply_a_stop_hook_refused_rings_nothing_until_the_retry_on_either_path(both):
+    both.typed()
+    both.reply("First try.")
+    assert both.tick() == []
+    both.refused()
+    assert both.tick() == []
+    both.reply("Second try.")
+    assert both.tick() == []
+    both.passed()
+    assert both.tick() == ["Second try."]
+    assert both.tick(later=THREAD_PAST) == []
+
+
+def test_an_urgent_peer_reply_a_stop_hook_refused_rings_nothing_until_the_retry_on_either_path(both):
+    both.delivered(PEER)
+    both.reply(URGENT)
+    assert both.tick() == []
+    both.refused()
+    assert both.tick() == []
+    both.reply(URGENT)
+    both.passed()
+    assert both.tick() == [RUNG]
+    assert both.tick(later=THREAD_PAST) == []
+
+
+def test_a_reply_whose_stop_hooks_passed_rings_before_a_later_refusal_on_either_path(both):
+    both.typed()
+    both.reply("First try.")
+    both.passed()
+    assert both.tick() == ["First try."]
+    both.refused()
+    both.reply("Second try.")
+    both.passed()
+    assert both.tick() == ["Second try."]
+
+
+def test_what_the_transcript_rang_is_not_rung_again_when_the_store_is_read_again_after_it_failed(both):
+    if both.mode == "transcript":
+        pytest.skip("the store path only")
+    rig = both.rig
+    path = CS._dir(both.root) / f"{NAME}.jsonl"
+    both.delivered(PEER)
+    both.reply(URGENT)
+    both.passed()
+    saved = path.read_bytes()
+    path.unlink()
+    path.symlink_to("/srv/none/store.jsonl")                      # the store cannot be read: the transcript path rings
+    assert both.tick() == [RUNG]
+    path.unlink()
+    path.write_bytes(saved)                                       # the store is whole again
+    assert both.tick() == [] and both.tick(later=THREAD_PAST) == []
+
+
+# ── a store that cannot be read, or that is not there, between two ticks ─────
+@pytest.fixture
+def stored_both(rig, monkeypatch):
+    return Both(rig, "store", monkeypatch)
+
+
+def _break(both):
+    """The store file replaced by a link to nothing (a file that is there and cannot be read); the bytes it held are returned for healing."""
+    path = CS._dir(both.root) / f"{NAME}.jsonl"
+    saved = path.read_bytes()
+    path.unlink()
+    path.symlink_to("/srv/none/store.jsonl")
+    return path, saved
+
+
+def _heal(path, saved):
+    path.unlink()
+    path.write_bytes(saved)
+
+
+def _say(both, kind):
+    if kind == "typed":
+        both.typed()
+        both.reply("A.")
+        return "A."
+    both.delivered(PEER)
+    both.reply(URGENT)
+    return RUNG
+
+
+@pytest.mark.parametrize("kind", ["typed", "urgent"])
+def test_a_reply_rung_from_the_store_is_not_rung_again_when_the_store_cannot_be_read(stored_both, kind):
+    both = stored_both
+    body = _say(both, kind)
+    both.passed()
+    assert both.tick() == [body]
+    path, saved = _break(both)
+    assert both.tick() == [] and both.tick(later=THREAD_PAST) == []
+
+
+@pytest.mark.parametrize("kind", ["typed", "urgent"])
+def test_a_reply_the_transcript_rang_while_the_store_could_not_be_read_is_not_rung_when_it_can(stored_both, kind):
+    both = stored_both
+    body = _say(both, kind)
+    both.passed()
+    path, saved = _break(both)                         # unreadable before the reply is rung at all
+    assert both.tick() == [body]
+    _heal(path, saved)
+    assert both.tick() == [] and both.tick(later=THREAD_PAST) == []
+
+
+@pytest.mark.parametrize("kind", ["typed", "urgent"])
+def test_a_store_that_breaks_and_heals_gives_one_ring_in_all(stored_both, kind):
+    both = stored_both
+    body = _say(both, kind)
+    both.passed()
+    rung = both.tick()
+    path, saved = _break(both)
+    rung += both.tick()
+    _heal(path, saved)
+    rung += both.tick() + both.tick(later=THREAD_PAST)
+    assert rung == [body]
+
+
+@pytest.mark.parametrize("kind", ["typed", "urgent"])
+def test_a_reply_with_no_store_file_rings_from_the_transcript_in_store_mode(rig, monkeypatch, kind):
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    monkeypatch.delenv("SALA_CHAT_FROM", raising=False)
+    monkeypatch.setattr(CS, "ROLL_DAYS", 10 ** 6)
+    rig.tick()
+    if kind == "typed":
+        rig.typed()
+        rig.reply("A.")
+    else:
+        rig.delivered(PEER)
+        rig.reply(URGENT)
+    rig.hooks_passed()
+    assert not (CS._dir(rig.settings.sala_state_dir) / f"{NAME}.jsonl").exists()
+    assert [m["body"] for m in rig.tick()] == ["A." if kind == "typed" else RUNG]
+    assert rig.tick() == [] and rig.tick(later=THREAD_PAST) == []
+
+
+def test_a_store_file_that_appears_after_the_transcript_rang_the_reply_rings_nothing_more(rig, monkeypatch):
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    monkeypatch.delenv("SALA_CHAT_FROM", raising=False)
+    monkeypatch.setattr(CS, "ROLL_DAYS", 10 ** 6)
+    rig.tick()
+    rig.typed()
+    rig.reply("A.")
+    rig.hooks_passed()
+    assert [m["body"] for m in rig.tick(later=THREAD_PAST)] == ["A."]       # no store file: the transcript rings
+    root = rig.settings.sala_state_dir
+    ms = int((rig.clock - THREAD_PAST) * 1000)
+    CS.write_input(root, NAME, "what is left to do?", "web", ts_ms=ms)
+    CS.write_reply(root, NAME, "A.", ts_ms=ms + 2000)                       # the store file appears with the same reply
+    assert rig.tick() == [] and rig.tick(later=THREAD_PAST) == []

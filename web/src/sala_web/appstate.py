@@ -59,7 +59,7 @@ class AppState:
         self.roles = S.RolesCache(settings)
         self.models = TR.ModelCache()
         # which front agents have a reply the owner has not opened yet (unread.py): the sidebar's orange count
-        self.read_state = UR.ReadState(settings.state_dir / UR.FILE_NAME, settings.projects_dir)
+        self.read_state = UR.ReadState(settings.state_dir / UR.FILE_NAME, settings.projects_dir, store_root=settings.sala_state_dir)
         self.catalogs = S.CatalogCache()  # each claude binary's model catalog, scanned once: resolves a bare --model alias
         self.wake_plans = S.WakePlans(SP.resolve_cmd(settings.sala_cmd))  # what a wake would launch each sleeper on (sala sleep --list --json), asked only while one sleeps
         # the account lanes that have a quota: subscription-1 is the login in claude_dir (~/.claude), subscription-2 is sala's second login

@@ -13,7 +13,12 @@ ASKS_MAX), so the same ask coming back is silent, whether the item was away or i
 rings if it is new, and the step is read again at the next tick. What is on a board the first time that board is read is not news: each board
 has its own first read, so one that is unreachable when a browser subscribes, or is added to the boards file later, does not ring all it holds.
 
-WHICH REPLIES. With replies = chat, the chat session sends one ring a turn: the final reply of a finished turn, among the messages the chat page draws, asked of the
+WHICH REPLIES. With replies = chat, the chat session rings for each reply the chat store holds (chatunread.store_replies: a line from the session, status ok, not a void reply)
+that the table below lets ring (Notifier._store_rings, the one place of the rule): one ring per reply, however many came between two ticks (a conversation has one
+notification). A store line is `ok` until the next Stop voids it, so a reply rings only once the chat thread draws it (the Stop hooks passed, the transcript's rule: a reply
+a hook sent back never rings), `_store_events`. The turn is told from the store's input lines as the transcript's turns are. A scheduled turn's reply rings under SALA_PUSH_SCHEDULED. The sidebar
+count (unread.py) follows the Keeper's rule from the same lines. SALA_CHAT_FROM=transcript keeps the older rule, which follows:
+With replies = chat, the chat session sends one ring a turn: the final reply of a finished turn, among the messages the chat page draws, asked of the
 thread's own selector (chatthread.py, with the rest of a reply, as the page asks for it); the progress lines and the earlier replies of a turn
 stay silent. Question cards, sent files and an API error's line are no reply and ring once as drawn (the preview of a card is the
 question's first line); never the owner's own messages. What
@@ -54,6 +59,7 @@ from urllib.parse import quote
 from starlette.concurrency import run_in_threadpool
 
 from . import chatturns as CT
+from . import chatunread as CU
 from . import replyclass as RC
 from . import sessions as S
 from . import transcript as TR
@@ -79,6 +85,7 @@ LINE_MAX = 140
 LINES_SHOWN = 5
 PAIR_S = 120.0                # an item that opens the chat and a chat reply this close are one ring
 THREAD_WAIT_S = 120.0         # how long a reply the chat thread does not draw yet is asked about again (it waits for the Stop hooks, 90 s at most)
+THREAD_PAIR_S = 600.0         # a store line and the transcript line of the same reply are this close at most (the Stop hook writes it a moment after)
 THREAD_MESSAGES = 60          # how far back the thread is read
 
 WORDS = {
@@ -179,6 +186,11 @@ def first_line(text: str, owner: str, by: str | None = "human") -> str:
     return ""
 
 
+class _StoreTurn(NamedTuple):
+    by: str
+    scheduled: bool
+
+
 def rings_for_owner(turn, text: str, owner: str) -> bool:
     """Whether a reply may ring the phone, decided by who started its turn and by the label, never by its words. A turn the owner typed, a scheduled turn and a
     reply whose turn is not known (a card, a sent file) ring as before. A reply of any other turn (a peer's message, a notice, a background task's result) rings
@@ -216,6 +228,7 @@ class Notifier:
         self.step_of = step_of or (lambda item_id, other_board: None)     # itempanel.ItemReader.owner_step
         self.path = settings.state_dir / STATE_FILE
         self._ready_at = now() + grace
+        self._store_bad: dict[str, tuple | None] = {}     # session name -> its store file's signature at the last failed read (logged once for each)
         self._seen: dict[str, tuple] = {}     # session id -> its transcript's stamp at the last read that left nothing waiting
 
     # ---- state ----
@@ -355,6 +368,19 @@ class Notifier:
         for s in S.read_live_sessions(self.settings):
             if not s.name:
                 continue
+            by_store = self._by_store(s, prefs)
+            pending = False
+            if by_store:
+                try:
+                    pending = self._store_events(s, state, floor, prefs, out)
+                    self._store_bad.pop(s.name, None)
+                except Exception as e:     # a store that cannot be read: this tick reads the transcript's replies, as the older rule does
+                    by_store, pending = False, False
+                    self._seen.pop(s.session_id, None)      # the transcript is read again this tick, changed or not
+                    sig = CU.signature(self.settings.sala_state_dir, s.name)
+                    if self._store_bad.get(s.name) != sig:     # said once for each change of the file
+                        self._store_bad[s.name] = sig
+                        log.warning("push: the chat store could not be read, the transcript is used: %s", type(e).__name__)
             try:
                 path = TR.transcript_path(self.settings.projects_dir, s.cwd, s.session_id)
                 if path is None:
@@ -363,15 +389,23 @@ class Notifier:
                 stamp = (st.st_size, st.st_mtime_ns, s.status)
                 if st.st_mtime < floor or self._seen.get(s.session_id) == stamp:
                     continue
-                waiting = self._session_events(s, path, st.st_size, state, floor, prefs, out)
+                waiting = self._session_events(s, path, st.st_size, state, floor, prefs, out, by_store)
             except Exception as e:     # one unreadable transcript never stops the others
                 log.warning("push: could not read a session: %s", type(e).__name__)
                 continue
-            if not waiting:
+            if not waiting and not pending:
                 self._seen[s.session_id] = stamp
         return list({e["tag"]: e for e in out}.values())     # a conversation has one notification: its newest
 
-    def _session_events(self, s, path, size: int, state: dict, floor: float, prefs: Prefs, out: list[dict]) -> bool:
+    def _by_store(self, s, prefs: Prefs) -> bool:
+        """Whether the chat session's replies come from the chat store (the cards, files and error lines of its turns still come from the transcript)."""
+        if prefs.replies != "chat" or s.name != chat_session() or not CU.from_store(self.settings.sala_state_dir):
+            return False
+        # No store file (the Stop hook's write failed or never ran) or one that cannot be stat'ed: the transcript rings, as for a store that cannot be parsed.
+        # A reply missing from a store file that EXISTS is not covered: the store is the source of truth there.
+        return CU.signature(self.settings.sala_state_dir, s.name) is not None
+
+    def _session_events(self, s, path, size: int, state: dict, floor: float, prefs: Prefs, out: list[dict], by_store: bool = False) -> bool:
         """Adds the events of one session to `out`; True when a reply is not yet known to be final or drawn, so the session is read again."""
         window = CT.WINDOW_FIRST
         while True:
@@ -384,7 +418,7 @@ class Notifier:
         waiting, drawn = False, None
         owner = owner_name()
         if prefs.replies == "chat" and s.name == chat_session():
-            return self._thread_events(s, path, turns, lines, state, floor, prefs, owner, out)
+            return self._thread_events(s, path, turns, lines, state, floor, prefs, owner, out, cards_only=by_store)
         for n, turn in enumerate(turns):
             reply = next((r for r in reversed(turn.replies) if r["text"]), None)
             if reply is None or reply["ts"] is None or not reply["uuid"]:
@@ -421,8 +455,84 @@ class Notifier:
                 out.append(self._reply_event(s, kind, reply["uuid"], line))
         return waiting
 
-    def _thread_events(self, s, path, turns: list, lines: list, state: dict, floor: float, prefs: Prefs, owner: str, out: list[dict]) -> bool:
-        """_session_events for the chat session with replies = chat: its messages are the ones the chat thread draws from the session."""
+    @staticmethod
+    def _store_rings(reply: dict, owner: str) -> bool:
+        """THE RING RULE of a store reply, the same table as main's (rings_for_owner): a reply of a turn the owner typed rings, a scheduled turn's rings (under
+        SALA_PUSH_SCHEDULED, asked by the caller), and a reply of any other turn (a peer's message, a notice, a board's) rings only when it opens with the urgent mark
+        `[for <owner>] urgent: <reason>`. The turn is the one chatunread._replies tells from the store's input lines (reply["by"], reply["scheduled"]); a card or a
+        sent file has no store line and rings from the transcript (_thread_events, turn unknown). Differs from the transcript rule in one way: a reply with no input
+        line before it in the store (a store that starts mid-turn) is taken as the owner's turn, where the transcript's turn is the real one."""
+        return rings_for_owner(_StoreTurn(reply["by"], reply["scheduled"]), reply["body"], owner)
+
+    def _store_events(self, s, state: dict, floor: float, prefs: Prefs, out: list[dict]) -> bool:
+        """_session_events for the chat session with replies = chat, read from the store: each reply the owner is to read that no ring was made for yet and that
+        _store_rings lets ring. Its `id` is what is remembered as done. A reply rings only when the chat thread (the transcript, as the older rule asks it) draws it:
+        the store line is `ok` from the moment the Stop hook writes it, and a hook that refuses the reply is learned only at the next Stop, so a store line alone
+        could ring a draft the Stop hooks sent back. The thread's message for the line is looked for (`_thread_has`): none yet and the reply younger than
+        THREAD_WAIT_S, and the reply is asked about again at the next tick (True is returned: the caller reads again); none after that, and it was refused or kept back,
+        as for the older rule: no ring. A thread message that the transcript path already handled (its uuid is in `done`: a ring made before a deploy, or while this store
+        was unreadable) is no news. A session with no transcript to ask rings from the store alone.
+        Nothing is changed in `state` and `out` when the read raises, so the caller can read the transcript for this tick."""
+        owner = owner_name()
+        replies = CU.store_replies(self.settings.sala_state_dir, s.name)
+        marks: dict[str, float] = {}
+        found: list[dict] = []
+        pending = False
+        thread = None
+        for r in replies:
+            at = r["ts"] / 1000
+            if at < floor or r["id"] in state["done"]:
+                continue
+            line = first_line(r["body"], owner, r["by"])
+            if (r["scheduled"] and not prefs.scheduled) or not line or not self._store_rings(r, owner):
+                marks[r["id"]] = at
+                continue
+            if thread is None:
+                thread = self._thread_messages(s, owner)
+            if thread is not False:
+                got = self._thread_has(thread, first_line(r["body"], owner), at)
+                if got is None:
+                    if self.now() - at < THREAD_WAIT_S:
+                        pending = True
+                        continue
+                    marks[r["id"]] = at      # refused or kept back
+                    continue
+                marks[r["id"]] = at
+                if got in state["done"]:
+                    continue                 # the transcript path handled it already
+                marks[got] = at              # and the transcript path must not ring this thread message when the store cannot be read next tick
+            else:
+                marks[r["id"]] = at
+            found.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line))
+        state["done"].update(marks)
+        out.extend(found)
+        return pending
+
+    def _thread_messages(self, s, owner: str):
+        """The assistant messages the chat thread draws now, [(uuid, epoch second, first line)]; False when there is no transcript to ask (or it cannot be read)."""
+        from . import chatcausal as CC     # here, not at the top: these build on chatkeep, which imports the chat page
+        from . import chatthread as TH
+        try:
+            path = TR.transcript_path(self.settings.projects_dir, s.cwd, s.session_id)
+            if path is None:
+                return False
+            draw = CC.draw(path, owner, state_dir=self.settings.sala_state_dir)
+            page = TH.read_tail_page(path, s.session_id, owner, THREAD_MESSAGES, True, draw)[0]
+            return [(m.get("uuid"), TH._epoch(m.get("ts")), message_line(m, owner)) for m in page if m["role"] == "assistant" and m.get("uuid")]
+        except Exception as e:     # noqa: BLE001 - a transcript that cannot be read leaves the store to ring alone
+            log.warning("push: could not ask the chat thread: %s", type(e).__name__)
+            return False
+
+    @staticmethod
+    def _thread_has(thread: list, line: str, at: float):
+        """The uuid of the thread message that is the store reply (the same first line, the nearest in time within THREAD_PAIR_S), None when there is none."""
+        near = [(abs(t - at), u) for u, t, ln in thread if ln == line and abs(t - at) <= THREAD_PAIR_S]
+        return min(near)[1] if near else None
+
+    def _thread_events(self, s, path, turns: list, lines: list, state: dict, floor: float, prefs: Prefs, owner: str, out: list[dict], cards_only: bool = False) -> bool:
+        """_session_events for the chat session with replies = chat: its messages are the ones the chat thread draws from the session. `cards_only`: the replies are
+        the store's (_store_events), so a reply of a turn is left to it and what rings here is what the store does not hold: a question card, a sent file, an
+        API error's line."""
         from . import chatcausal as CC     # here, not at the top: these build on chatkeep, which imports the chat page
         from . import chatthread as TH
         draw = CC.draw(path, owner, state_dir=self.settings.sala_state_dir)
@@ -446,13 +556,15 @@ class Notifier:
                 continue
             if uuid in unfinished:     # it may still turn out to be the final reply of its turn
                 continue
+            if cards_only and uuid in replies:
+                continue       # the store rings it (_store_events), which asks the thread whether it is drawn; the id stays unmarked so that ask can tell a ring made here
             state["done"][uuid] = at
             # a progress line stays silent unless its call drew a question card or a file (those are urgent notices and ring as drawn);
             # a reply of a turn rings only as the final one. What is neither (an API error's line, a message that belongs to no turn of the
             # owner) cannot be told apart from a final reply, so it keeps ringing as before.
             if uuid in progress and not any(b["kind"] in ("question", "file_image", "file_sent") for b in message["blocks"]):
                 continue
-            if uuid in replies and uuid not in final:
+            if uuid in replies and (cards_only or uuid not in final):
                 continue
             if uuid in scheduled and not prefs.scheduled:
                 continue
@@ -460,6 +572,8 @@ class Notifier:
             turn, text = replies.get(uuid, (None, ""))
             if line and rings_for_owner(turn, text, owner):
                 out.append(self._reply_event(s, "scheduled" if uuid in scheduled else "reply", uuid, line))
+        if cards_only:
+            return False
         # a final reply the thread does not draw yet (its Stop hooks still run) is asked about again, for THREAD_WAIT_S at most
         waiting = False
         for reply in (r for turn in turns for r in turn.replies):
