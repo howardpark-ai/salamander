@@ -396,7 +396,7 @@ if preview:
         else: break
     focus = next((str(n + 1) for n, i in enumerate(idx) if cells[i].startswith(P)), None)
     if focus is None: sys.exit(1)
-    texts = [cells[i] for i in idx]; descs = [""] * len(idx)
+    texts = [cells[i] for i in idx]; descs = [[] for _ in idx]
 else:
     for i in range(top, len(lines)):
         m = opt.match(lines[i])
@@ -415,17 +415,23 @@ else:
         for j in range(i + 1, end):
             if not lines[j] or rule(raw[j].strip()): break
             d.append(lines[j])
-        descs.append(" ".join(scrub_lines(d)))
+        descs.append(d)
 if not 2 <= len(idx) <= 6: skip("%d options (the board takes 2 to 6)" % len(idx))
-rows, seen = [], set()
+rows, seen, shown = [], set(), set()
 for n, t in enumerate(texts):
     body = re.sub(r"^(?:" + P + r"\s*)?[1-9]\.\s+", "", t)
     parts = re.split(r"\s{2,}", body, maxsplit=1)
-    label = scrub(col(parts[0])).replace("=", "-")
-    desc = scrub(col((parts[1] if len(parts) > 1 else "") + " " + descs[n]))
+    raw = col(parts[0]).replace("=", "-")   # the collision check reads the label as the window draws it; only what is sent goes through the scrub
+    if len(raw) > 40: raw = raw[:39].rstrip() + "…"
+    if not raw or raw.lower() in seen: skip("a label is empty or collides with another once cut to 40 characters")
+    seen.add(raw.lower())
+    # the label, its own description and the lines under it are read together (a label can end in NAME= with the value on the next line), then split back
+    own = col(parts[1]) if len(parts) > 1 else ""
+    sl = scrub_lines([col(parts[0])] + ([own] if own else []) + descs[n])
+    label = sl[0].replace("=", "-"); desc = col(" ".join(sl[1:]))
     if len(label) > 40: label = label[:39].rstrip() + "…"
-    if not label or label.lower() in seen: skip("a label is empty or collides with another once cut to 40 characters")
-    seen.add(label.lower()); rows.append((str(n + 1), label, desc[:160]))
+    if label.lower() in shown: label = label[:34].rstrip() + " (%d)" % (n + 1)   # two labels that read the same once masked stay two rows
+    shown.add(label.lower()); rows.append((str(n + 1), label, desc[:160]))
 print("ok\t" + ("preview" if preview else "choice")); print("focus\t" + focus)
 for n, label, desc in rows: print("opt\t%s\t%s\t%s" % (n, label, desc))
 '

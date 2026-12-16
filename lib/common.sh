@@ -7675,18 +7675,21 @@ pane_exit_dialog() { tmux capture-pane -p -t "$1" 2>/dev/null | exit_dialog_in; 
 # digits, 40+ base64-ish characters with no "/": a path is never one). The stuck-question watch passes a dialog's text
 # through it before hashing, logging or posting it: a permission dialog shows the command as typed, secrets included.
 SALA_SCRUB_PY='import re
+_re = re
+_Q = r"\"[^\"]*\"|\x27[^\x27]*\x27|“[^”]*”|‘[^’]*’"   # a value in quotes (straight or curly) is one value, spaces and all
+_KW = r"token|secret|passw(?:or)?d|pass(?:phrase)?|pwd|key|auth(?:orization)?|cred(?:ential)?s?"   # a name holds one of these as the end of a word: keyboard, passenger and author do not
+_NAME = r"(?<![A-Za-z0-9_.-])(?![A-Za-z0-9_.-]*[_.-](?:file|files|path|dir|policy|mode|name)=)([A-Za-z0-9_.-]*?(?:" + _KW + r")s?\d*(?:[_.-][A-Za-z0-9]+)*=)"
 def scrub(t):
-    t = re.sub(r"(?i)((?:api[_-]?key|access[_-]?key|secret|token|password|passwd|pwd|credential|authorization|code)s?)(\s*[=:]\s*)(?:bearer\s+)?\S+", r"\1\2…", t)
+    t = re.sub(r"(?i)((?:api[_-]?key|access[_-]?key|secret|token|password|passwd|pwd|credential|authorization|code)s?)(\s*[=:]\s*)(?:bearer\s+)?(?:" + _Q + r"|\S+)", r"\1\2…", t)
     t = re.sub(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}", "bearer …", t)
     t = re.sub(r"https://hooks\.slack\.com/\S+", "https://hooks.slack.com/…", t)
     t = re.sub(r"\b(?:sk-ant-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{16,}|xox[abeoprs]-[A-Za-z0-9-]{8,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})", "…", t)
     t = re.sub(r"\b[A-Fa-f0-9]{32,}\b", "…", t)
     t = re.sub(r"(?<![A-Za-z0-9+=_/.-])(?=[A-Za-z0-9+=_-]*\d)(?=[A-Za-z0-9+=_-]*[A-Za-z])[A-Za-z0-9+=_-]{40,}(?![A-Za-z0-9+=_/.-])", "…", t)
-    t = re.sub(r"(?i)(?<![A-Za-z0-9_])((?:c|s|code|state|nonce)=)[\"\x27]?[^\s&\"\x27]+", r"\1…", t)
-    t = re.sub(r"(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token|secret|key|pass|pwd|auth(?!or)|cred)[A-Za-z0-9_-]*=)(?:\"[^\"]*\"|\x27[^\x27]*\x27|\S+)", r"\1…", t)
-    t = re.sub(r"(?i)(?<![A-Za-z0-9_-])(--?(?:[a-z0-9]+[-_])*(?:token|secret|password|passwd|passphrase|pwd|pass|api[-_]?key|key|auth|credentials?|cred))(?![A-Za-z0-9_-])(\s+)(?!-)(?:\"[^\"]*\"|\x27[^\x27]*\x27|\S+)", r"\1\2…", t)
+    t = re.sub(r"(?i)(?<![A-Za-z0-9_])((?:c|s|code|state|nonce)=)(?:" + _Q + r"|[^\s&\"\x27]+)", r"\1…", t)
+    t = re.sub(r"(?i)" + _NAME + r"(?:" + _Q + r"|\S+)", r"\1…", t)
+    t = re.sub(r"(?i)(?<![A-Za-z0-9_-])(--?(?:[a-z0-9]+[-_])*(?:token|secret|password|passwd|passphrase|pwd|pass|api[-_]?key|key|auth|credentials?|cred))(?![A-Za-z0-9_-])(\s+)(?!--[A-Za-z]|-[A-Za-z](?![A-Za-z0-9_]))(?:" + _Q + r"|\S+)", r"\1\2…", t)
     return t
-_re = re
 class _Tr:   # stands in for re while a masking function runs: it records which source characters (index into ids) each substitution replaced
     def sub(self, pat, repl, text):
         out, ids, pos = [], [], 0
@@ -7700,21 +7703,39 @@ class _Tr:   # stands in for re while a masking function runs: it records which 
         return "".join(out)
 def scrub_lines(lines, fn=None):
     # A pane wraps a long line mid-word, so a secret can be cut in two by a line break and never be whole on either line. fn (scrub) therefore
-    # reads the lines JOINED every way a wrap can have cut them: each run of consecutive lines glued with nothing (the wrap cut a word) and the
-    # rest joined with a space, plus all glued and all spaced. Every line is then returned with the characters any form replaced gone ("…" for a run).
+    # reads the lines joined every way a wrap can have cut them: each line alone, all spaced, all glued and each run of consecutive lines glued
+    # with nothing and the rest spaced. Every line is returned with the characters any form replaced gone ("…" for a run). A glued form may
+    # not eat the first word of the next line unless the line before it is still open (no secret ends at its end), the word looks like part
+    # of a secret (a digit, a symbol, a capital inside it) or the line before it is as long as the pane draws: a secret whole on its own
+    # line leaves the line under it as it was.
     global re
     fn = fn or scrub
-    n = len(lines); hit = set()
-    forms = [(0, -1), (0, n - 1)] + [(i, j) for i in range(n) for j in range(i + 1, n) if sum(map(len, lines[i:j + 1])) <= 400]
-    for i, j in forms:
+    n = len(lines); longest = max(map(len, lines), default=0)
+    def run(text, ids):
+        global re
+        tr = _Tr(); tr.ids = ids; tr.hit = set(); re = tr
+        try: same = fn(text) == text
+        finally: re = _re
+        return set() if same else tr.hit
+    def form(i, j):
         text, ids = "", []
         for k, l in enumerate(lines):
             text += l; ids += [(k, c) for c in range(len(l))]
             if k < n - 1 and not i <= k < j: text += " "; ids.append(None)
-        tr = _Tr(); tr.ids = ids; tr.hit = set(); re = tr
-        try: same = fn(text) == text
-        finally: re = _re
-        if not same: hit |= tr.hit
+        return run(text, ids)
+    base = form(0, -1)
+    for k, l in enumerate(lines): base |= run(l, [(k, c) for c in range(len(l))])
+    hit = set(base)
+    for i, j in [(0, n - 1)] + [(i, j) for i in range(n) for j in range(i + 1, n) if sum(map(len, lines[i:j + 1])) <= 400]:
+        extra = form(i, j) - base
+        for b in range(i, j):
+            nxt = lines[b + 1]; t = next((c for c, ch in enumerate(nxt) if ch.isspace()), len(nxt))
+            word = {(b + 1, c) for c in range(t)} & extra
+            if not word: continue
+            open_ = not lines[b] or (b, len(lines[b]) - 1) not in base
+            full = len(lines[b]) >= 40 and len(lines[b]) >= 0.85 * longest
+            if not (open_ or full or _re.search(r"[0-9_+/=-]|.[A-Z]", nxt[:t])): extra -= word
+        hit |= extra
     out = []
     for k, l in enumerate(lines):
         o, prev = "", False
@@ -7730,12 +7751,27 @@ def scrub_all(t):   # a text of a few lines: each line, the lines joined and the
     if 1 < len(L) <= 30: t = "\n".join(scrub_lines(L))
     return scrub(t)'
 _has_nonascii() { local LC_ALL=C; [[ $1 == *[!$'\001'-$'\177']* ]]; }   # any byte above 0x7f (python's (?i) folds ſ onto s and ı onto i, which the fast path's ASCII words would miss)
+# _scrub_sed — scrub_text's fallback when python3 is missing or fails: the same shapes through sed, so a text is never passed on whole or lost
+_scrub_sed() {
+    sed -E \
+        -e 's/((api[_-]?key|access[_-]?key|secret|token|password|passwd|pwd|credential|authorization|code)s?[[:space:]]*[=:][[:space:]]*)(bearer[[:space:]]+)?("[^"]*"|[^[:space:]]+)/\1…/Ig' \
+        -e 's/\bbearer[[:space:]]+[A-Za-z0-9._~+\/=-]{8,}/bearer …/Ig' \
+        -e 's#https://hooks\.slack\.com/[^[:space:]]+#https://hooks.slack.com/…#g' \
+        -e 's/\b(sk-ant-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{16,}|xox[abeoprs]-[A-Za-z0-9-]{8,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|AKIA[0-9A-Z]{16})/…/g' \
+        -e 's/\b[A-Fa-f0-9]{32,}\b/…/g' \
+        -e 's/(^|[^A-Za-z0-9_])((c|s|code|state|nonce)=)[^[:space:]&]+/\1\2…/Ig' \
+        -e 's/(^|[^A-Za-z0-9_.-])([A-Za-z0-9_.-]*(token|secret|key|pass|pwd|auth|cred)[A-Za-z0-9_.-]*=)[^[:space:]]+/\1\2…/Ig' \
+        -e 's/(--?[A-Za-z0-9_-]*(token|secret|password|passwd|pwd|pass|key|auth|cred)[[:space:]]+)[^-[:space:]][^[:space:]]*/\1…/Ig'
+}
 scrub_text() {   # text that holds none of the words or shapes the patterns need goes through as it is, with no python start
-    local t; IFS= read -r -d '' t || :
+    local t out; IFS= read -r -d '' t || :
     if [[ ${t,,} =~ api|access|secret|token|passw|pwd|credential|authorization|code|bearer|hooks\.slack|sk-|xox|gh[pousr]_|github_pat_|akia|eyj|=|--|key|pass|auth|cred ]] \
         || [[ $t =~ [A-Za-z0-9+=_-]{32} ]] || [[ $t == *$'\n'* ]] || [[ $t == *$'\r'* ]] || _has_nonascii "$t"; then
-        printf '%s' "$t" | python3 -c "$SALA_SCRUB_PY"$'\nimport sys\nsys.stdout.write(scrub_all(sys.stdin.read()))'
+        # (the x after the python's output keeps its last newlines through $( ); a python that is missing or fails sends the text through sed instead, and this returns 0 either way)
+        if out=$(printf '%s' "$t" | python3 -c "$SALA_SCRUB_PY"$'\nimport sys\nsys.stdout.write(scrub_all(sys.stdin.read()))' 2>/dev/null && printf x) && [[ $out == *x ]]; then printf '%s' "${out%x}"
+        else printf '%s' "$t" | _scrub_sed; fi
     else printf '%s' "$t"; fi
+    return 0
 }
 # send_feedback_drafts <pane> [uuid] — drain queued Claude-drafted feedback through the /feedback panel, report only
 # (no transcript) BEFORE /exit; see lib/feedback.sh. Fails when that conversation still has a queued draft afterwards:
