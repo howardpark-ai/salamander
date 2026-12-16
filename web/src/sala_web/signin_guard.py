@@ -13,17 +13,20 @@ the whole app, so the HTTP routes and the websockets, and any route added later,
 
 The allowed requests are the ones the sign-in proxy's own site file leaves open (GET and HEAD of the manifest, four icons and one script; POST of the
 three app sign-in doors), plus the questions the sign-in screen asks: GET /api/account, GET /app-signin/verify (it answers 401 itself) and the
-service worker file. Paths are compared exactly, as the path the app sees (a strip-prefix proxy has removed its prefix).
+service worker file. Two more are open only on the app-only door (door.py: the proxy sets `X-Sala-Door: app` there and deletes it on every other door):
+GET /app-update/latest and GET /app-update/apk. Paths are compared exactly, as the path the app sees (a strip-prefix proxy has removed its prefix).
 """
 
 from __future__ import annotations
 
+from starlette.datastructures import Headers
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .config import sala_setting
+from .door import is_app_door
 
 SETTING = "SALA_REQUIRE_SIGNIN"
 ON_VALUES = ("1", "true", "on", "yes")
@@ -46,12 +49,24 @@ ALLOWED: dict[str, tuple[str, ...]] = {
 }
 
 
+# open only on the app-only door (door.py): the public Android package and its version file. Keyed by path like ALLOWED, but a request passes only
+# with the proxy's door header; the same path on any other door is not allowed here.
+APP_DOOR_ALLOWED: dict[str, tuple[str, ...]] = {
+    "/app-update/latest": ("GET",),
+    "/app-update/apk": ("GET",),
+}
+
+
 def required() -> bool:
     return sala_setting(SETTING).strip().lower() in ON_VALUES
 
 
 def is_allowed(method: str, path: str) -> bool:
     return method in ALLOWED.get(path, ())
+
+
+def is_allowed_at_door(method: str, path: str, headers) -> bool:
+    return method in APP_DOOR_ALLOWED.get(path, ()) and is_app_door(headers)
 
 
 class SigninGuard:
@@ -66,7 +81,7 @@ class SigninGuard:
         if kind not in ("http", "websocket") or not required():
             await self.app(scope, receive, send)
             return
-        if kind == "http" and is_allowed(scope["method"], scope["path"]):
+        if kind == "http" and (is_allowed(scope["method"], scope["path"]) or is_allowed_at_door(scope["method"], scope["path"], Headers(scope=scope))):
             await self.app(scope, receive, send)
             return
         if await run_in_threadpool(self.email_of, HTTPConnection(scope)):

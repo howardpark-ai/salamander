@@ -334,6 +334,14 @@ the four icons under `/static/icons/` (`icon-192.png`, `icon-512.png`, `icon-512
 `/static/vendor/cm6-composer.min.js`; `GET /api/account` (it answers `"email": null`); `GET /app-signin/verify` (it answers its own 401); and
 `POST /app-signin/pickup`, `/app-signin/nonce` and `/app-signin/google`.
 
+Allowed with no identity on the app-only door alone (*The app door*, below): `GET /app-update/latest` and `GET /app-update/apk`. The same paths on any other door
+are not on the list.
+
+**The app door.** A proxy may serve one address for the Android app alone. It must set the request header `X-Sala-Door: app` on a request that came in
+through that address and delete any `X-Sala-Door` the client sent on every other door; sala-web trusts the header on that condition. Only the exact value
+`app` counts (`App`, `APP`, `app,x`, an empty value or a repeated header do not). The header opens just the two app-update GET routes (the public Android
+package and its version file, whose install re-checks the signature, so nothing secret is served); every other route keeps its own sign-in and owner check.
+
 Leave it off on a host whose only sign-in is the proxy while another door bypasses that proxy: turning it on there would shut that door for everyone,
 including you, until the door has a sign-in of its own (the app's Google sign-in, or a gate cookie the source vouches for). Turn it on once every way in
 carries an identity.
