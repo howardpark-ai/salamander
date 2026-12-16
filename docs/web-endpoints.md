@@ -155,6 +155,12 @@ none itself):
                                   flags}], "counts": {timers, cron, flagged, byReason, packaged (the package-shipped timers left out of the list)}, "scopes": {user, system} (whether each
                                   scope's timers could be listed without sudo)}. Only jobs that are ours are listed. The flag codes: failed,
                                   no-service, not-git, git-differs, no-lane, bad-lane, no-project, cron
+                                  Each timer row also has "record": the newest line of the job's run record ({result: ok | failed | skipped, summary, reason, start}), null when it has none.
+  GET  /api/schedules/<job>/runs  one job's run history (jobruns.py), owner only, read only, never cached, read at each request in a thread; <job> is the timer's name without ".timer",
+                                  a name that is not a job on this machine and has no record file is a 404. {"job", "source": "record" | "logs" | "none", "runs": [{start, end} (zone times, end null when
+                                  unknown), seconds, result (ok | failed | skipped | unknown), exit (null from logs), summary, reason (a failure's last line), source}], newest first. "record": the job's own
+                                  file <state folder>/job-runs/<unit>.jsonl, written by lib/jobrun.py (the last 100 are sent); "logs": a job with no record, read from its journal (the last 30 runs, one per systemd
+                                  invocation; no exit status); "none": no record and nothing in the journal. Text is clipped and has secrets starred; nothing is written and no notification is sent
   GET  /api/machines              the Overview's Machines tab (machines.py), stackshot's last readings, read from its state folder at each
                                   request (nothing written, nothing asked of GitHub or a machine): {"generated" (epoch s), "tzLabel", "updated"
                                   (epoch s of the versions file, null when there is none), "machines": {"ok", "reason",

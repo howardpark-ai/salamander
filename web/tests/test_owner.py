@@ -29,7 +29,7 @@ from sala_web.config import Settings
 OWNER = "owner@example.test"
 OTHER = "trial@example.test"
 HEADER = "X-Test-Identity"
-GATED_GET = ["/api/schedules", "/api/machines", "/api/usage", "/api/usage?week=1", "/api/usage/digest", "/api/usage/replies"]
+GATED_GET = ["/api/schedules", "/api/schedules/some-job/runs", "/api/machines", "/api/usage", "/api/usage?week=1", "/api/usage/digest", "/api/usage/replies"]
 
 
 @pytest.fixture

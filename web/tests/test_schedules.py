@@ -1139,7 +1139,7 @@ def test_a_row_has_its_columns_and_no_links(served, browser):
       return { cells: [...r.querySelectorAll("td")].map((c) => c.innerText), links: r.querySelectorAll("a").length,
                title: r.querySelector(".sc-name").title, text: r.textContent }; })()""")
     # one When cell holds the schedule, the next and the last run on three lines (a running job's result stays under "last")
-    assert row["cells"] == ["relay-cache", "projects/misc", "Relay cache: board items and session links",
+    assert row["cells"] == ["relay-cache\nHistory", "projects/misc", "Relay cache: board items and session links",
                             "every 5 min\nnext tomorrow 08:15\nlast today 00:05\nrunning now", "none"], row["cells"]
     assert row["links"] == 0 and "via " not in row["text"] and row["title"].endswith("relay-cache.sh")   # the script path is the hover title
     # a job that never ran says so in neutral words; flags stay as chips under the description

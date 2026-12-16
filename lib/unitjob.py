@@ -11,6 +11,8 @@ Standard library only, no model call anywhere; run as `python3 -I -S unitjob.py 
                                  --unplaced: only the jobs with no valid placement
   set-project NAME PROJECT [--checkout DIR] [--quiet]   write X-Project=PROJECT into the service's git file (replacing one, or after X-Model-Lane=); prints what to commit
   set-runs-with NAME PLACEMENT [--checkout DIR] [--quiet]   write X-Runs-With=PLACEMENT (servers | sessions | home) into the service's git file (replacing one, or after X-Project=); prints what to commit
+  set-record NAME|--all [--checkout DIR] [--quiet]   run the job's ExecStart= through the run-record wrapper (lib/jobrun.py), in the service's git file; prints what to commit;
+                                 unset-record NAME|--all takes the wrapper out again
   remove NAME [--checkout DIR]   disable, unlink (skipping a link disable already removed), daemon-reload, reset-failed, delete the files from the repo checkout; prints what to commit
   relink NAME                    point a job's links at the production checkout once its pull request is deployed
   check [--post] [--quiet]       the gap watcher: our timers with no Description=, no X-Model-Lane=, no X-Project= or not in git; --post opens each gap as one
@@ -29,6 +31,7 @@ no systemctl call.
 import fcntl, os, re, shlex, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # run with -I -S: the script's folder is not on the path by itself
 import jobalert   # the failure alert's two unit lines (lib/jobalert.py)
+import jobrun   # the run record's wrapper words in a service's ExecStart= (lib/jobrun.py)
 import lanewords   # the lane words (lib/lanewords.py): an X-Model-Lane= still saying max or team is read as subscription-1 or subscription-2
 
 # where a job runs when the fleet moves: with the servers (they go to another box), with the sessions and sala (they stay), or only on the home box;
@@ -70,6 +73,8 @@ USAGE = {
     "list": "usage: sala job list [--unplaced]",
     "check": "usage: sala job check [--post] [--quiet]",
     "set-project": "usage: sala job set-project NAME PROJECT [--checkout DIR] [--quiet]",
+    "set-record": "usage: sala job set-record NAME|--all [--checkout DIR] [--quiet]",
+    "unset-record": "usage: sala job unset-record NAME|--all [--checkout DIR] [--quiet]",
     "set-runs-with": "usage: sala job set-runs-with NAME PLACEMENT [--checkout DIR] [--quiet]\n  PLACEMENT  " + " | ".join(RUNS_WITH),
 }
 
@@ -112,7 +117,16 @@ def say(*a):
     print(*a)
 
 
+class Skip(Exception):
+    """What die raises while SOFT is set: `set-record --all` goes on to the next job and reports why this one was left."""
+
+
+SOFT = [False]
+
+
 def die(msg, verb=None, code=2):
+    if SOFT[0]:
+        raise Skip(msg)
     print("sala job%s: %s" % (" " + verb if verb else "", msg), file=sys.stderr)
     if verb in USAGE and code == 2:
         print(USAGE[verb].replace("%s", repos_phrase()), file=sys.stderr)
@@ -254,6 +268,7 @@ def find_script(service_text, repos):
     for k, v in unit_sections(service_text).get("Service", []):
         if k != "ExecStart":
             continue
+        v = jobrun.WRAPPED.sub("", v, count=1)   # the run record's wrapper is not the job's script either
         v = LANE_WRAPPER.sub("", v.lstrip("-@:+!"), count=1)   # `salamander lane exec LANE --` is the launcher, not the job's script
         try:
             toks = shlex.split(v)
@@ -804,6 +819,8 @@ def cmd_add(args):
         die("--script %s is not executable and is neither .py nor .sh: chmod +x it" % tilde(script), "add")
     if o["lane"] in WRAPPED_LANES:
         ex = LANE_EXEC % o["lane"] + ex   # the run goes through the lane's login (salamander lane exec), not bare
+    if scope == "user":   # a system unit has no user home: %h is /root there, so the wrapper's path would not exist (docs/units.md, "The run record")
+        ex = jobrun.RECORD_PREFIX + ex   # every run leaves one line in the job's record (lib/jobrun.py; `sala job unset-record NAME` takes it out)
     sched = []
     for s in o["schedule"]:
         line, err = valid_schedule(s)
@@ -842,6 +859,7 @@ def cmd_add(args):
     if not any(re.search(r"\b\d{1,2}:\d{2}\b.*\b[A-Za-z]+/[A-Za-z_]+\b", s) for s in sched if s.startswith("OnCalendar=")) and any(s.startswith("OnCalendar=") for s in sched):
         say("note: an OnCalendar time with no zone runs on the box clock; add a zone name after the time (for example UTC) to pin it to that zone")
     if scope == "system":
+        say("no run record: " + SYSTEM_RECORD_WHY)
         say("system scope: sala never uses root. Run this yourself, as root, in the web UI's Shell, to install it:")
         say("  sudo install -m 0644 %s /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now %s.timer" %
             (" ".join(shlex.quote(p) for p in written), name))
@@ -1011,9 +1029,15 @@ def with_runs_with(text, placement):
     return with_unit_key(text, "X-Runs-With", placement, ("X-Project=", "X-Model-Lane=", "Description="))
 
 
-def set_unit_key(verb, name, key, value, make, o, quiet):
+SYSTEM_RECORD_WHY = "a system-scope unit gets no run-record wrapper (its %h is /root, where lib/jobrun.py is not)"
+
+
+def set_unit_key(verb, name, key, value, make, o, quiet, what=None, edits=None, pr_checkout_only=False, user_only=False):
     """The work of set-project and set-runs-with: write `<key>=<value>` (make(text, value) gives the new text) into the job's service file in its repo and
-    print what to commit. A user-scope job's link is followed to its file in the repo; a system-scope job whose unit file links to it is edited the same way."""
+    print what to commit. A user-scope job's link is followed to its file in the repo; a system-scope job whose unit file links to it is edited the same way.
+    what: the words for the change when it is no `key=value` (set-record); make may raise ValueError(why) for a unit it does not fit; edits: a list that gets
+    (ck, rec, repo, target, name) for each file written; pr_checkout_only: --checkout is for the repos that go by pull request, the others use their own checkout;
+    user_only: the change is for a user-scope unit (set-record: %h in the wrapper is the user's home), a system-scope one is refused (left and named under --all)."""
     repos = load_repos()
     svc, scope = os.path.join(user_dir(), name + ".service"), "user"
     if not os.path.lexists(svc):   # a system-scope job whose unit file links to its repo file is edited the same way (no root: the repo file is the user's)
@@ -1023,6 +1047,8 @@ def set_unit_key(verb, name, key, value, make, o, quiet):
     real = os.path.realpath(svc)
     if is_packaged(real):
         die("%s is a package's unit, not ours" % name, verb, 1)
+    if user_only and scope == "system":
+        die("%s is a system-scope unit: %s" % (name, SYSTEM_RECORD_WHY), verb, 1)
     if not os.path.islink(svc) or not git_root(real):
         why = in_git(svc, repos, None)[1] or "its unit file is not a link into a git repo"
         die("%s: %s; put it in git first (`sala job check` says how), or, for a unit rendered from a template, edit the template" % (name, why), verb, 1)
@@ -1038,26 +1064,31 @@ def set_unit_key(verb, name, key, value, make, o, quiet):
             die("--checkout is the production checkout of %s; use a worktree" % repo, verb)
         target = os.path.join(ck, os.path.relpath(real, git_root(real)))
     else:
-        ck = os.path.realpath(os.path.expanduser(o["checkout"])) if o.get("checkout") else rec["checkout"]
+        ck = os.path.realpath(os.path.expanduser(o["checkout"])) if o.get("checkout") and not pr_checkout_only else rec["checkout"]
         target = real
     if not os.path.isfile(target):
         die("%s is not in %s (the worktree is not on a branch that has the job)" % (tilde(target), tilde(ck)), verb, 1)
     text = read_text(target)
-    out = make(text, value)
+    try:
+        out = make(text, value)
+    except ValueError as e:
+        die("%s: %s" % (name, e), verb, 1)
     if out is None:
         die("%s has no [Unit] section" % tilde(target), verb, 1)
     if out == text:
-        say("%s already has %s=%s: nothing to do" % (name, key, value))
+        say("%s already has %s: nothing to do" % (name, what or "%s=%s" % (key, value)))
         return 0
     tmp = target + ".tmp.%d" % os.getpid()
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(out)
     os.replace(tmp, target)
-    say("set %s=%s in %s" % (key, value, tilde(target)))
-    if scope == "user":   # (systemd reads no X- key: the reload only keeps `systemctl cat` current; a system unit needs root for it and does not need it)
+    say("%s in %s" % ("set " + (what or "%s=%s" % (key, value)), tilde(target)))
+    if edits is not None:
+        edits.append((ck, rec, repo, target, name))
+    if scope == "user" and edits is None:   # (systemd reads no X- key: the reload only keeps `systemctl cat` current; a system unit needs root for it and does not need it)
         ctl("daemon-reload")
     if not quiet:
-        git_steps(ck, rec, repo, [target], "%s: %s=%s (sala job %s)" % (name, key, value, verb), name)
+        git_steps(ck, rec, repo, [target], "%s: %s (sala job %s)" % (name, what or "%s=%s" % (key, value), verb), name)
     return 0
 
 
@@ -1083,12 +1114,58 @@ def cmd_set_runs_with(args):
     return set_unit_key("set-runs-with", name, "X-Runs-With", placement, with_runs_with, o, quiet)
 
 
+def cmd_set_record(args, undo=False):
+    """`set-record NAME` (or `--all`): the job's ExecStart= goes through lib/jobrun.py, in the service file in git, like set-project; `unset-record` (undo) takes it out.
+    --all walks the same list `sala job list` prints, leaves a unit the wrapper does not fit (say why) and prints ONE set of commit steps per repo."""
+    verb = "unset-record" if undo else "set-record"
+    quiet = "--quiet" in args
+    allj = "--all" in args
+    pos, o = parse_flags([a for a in args if a not in ("--quiet", "--all")], {"--checkout": ("checkout", 0)}, verb)
+    make = (lambda text, _v: jobrun.without_record(text)) if undo else (lambda text, _v: jobrun.with_record(text))
+    what = "the run record's wrapper taken out of ExecStart=" if undo else "the run record's wrapper in ExecStart="
+    if not allj:
+        if len(pos) != 1:
+            die("give the job's name (or --all)", verb)
+        return set_unit_key(verb, pos[0], "ExecStart", "", make, o, quiet, what=what, user_only=not undo)
+    if pos:
+        die("--all takes no job name", verb)
+    edits, left, same = [], [], 0
+    SOFT[0] = True
+    try:
+        for row in scan(load_repos()):
+            name = row["timer"][:-6]
+            try:
+                n = len(edits)
+                set_unit_key(verb, name, "ExecStart", "", make, o, True, what=what, edits=edits, pr_checkout_only=True, user_only=not undo)
+                same += 0 if len(edits) > n else 1
+            except Skip as e:
+                left.append((name, str(e)))
+    finally:
+        SOFT[0] = False
+    if edits:
+        ctl("daemon-reload")
+    say("%s: %d changed, %d already so, %d left as they are" % (verb, len(edits), same, len(left)))
+    for name, why in left:
+        say("  left: %s" % why if why.startswith(name) else "  left: %s: %s" % (name, why))
+    if not quiet:
+        by = {}
+        for ck, rec, repo, target, name in edits:
+            by.setdefault((ck, repo), (rec, []))[1].append((target, name))
+        for (ck, repo), (rec, items) in by.items():
+            git_steps(ck, rec, repo, [t for t, _ in items], "%d jobs: %s (sala job %s --all)" % (len(items), what, verb), items[0][1])
+    return 0
+
+
+def cmd_unset_record(args):
+    return cmd_set_record(args, undo=True)
+
+
 def main(argv):
     verb = argv[0] if argv else ""
     fn = {"add": cmd_add, "list": cmd_list, "remove": cmd_remove, "relink": cmd_relink, "check": cmd_check, "set-project": cmd_set_project,
-          "set-runs-with": cmd_set_runs_with}.get(verb)
+          "set-runs-with": cmd_set_runs_with, "set-record": cmd_set_record, "unset-record": cmd_unset_record}.get(verb)
     if fn is None:
-        print("usage: sala job add|list|remove|relink|check|set-project|set-runs-with …  (sala job --help)", file=sys.stderr)
+        print("usage: sala job add|list|remove|relink|check|set-project|set-runs-with|set-record|unset-record …  (sala job --help)", file=sys.stderr)
         return 2
     return fn(argv[1:]) or 0
 

@@ -118,3 +118,32 @@
   /* the When card: one label, then the three lines under it */
   #ov-schedules .sc-table td.sc-c-when::before { content: attr(data-label); display: block; }
 }
+
+/* the run history: a History button under the job's name, the newest run's one line in When, the list of runs in a row under the job's own. The
+   colors are the page's tokens, so light and dark are each stated by the theme (style.css), and every text wraps: nothing here scrolls sideways */
+#ov-schedules .sc-hist-btn { display: inline-flex; align-items: center; min-height: 28px; margin-top: 4px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--panel); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+#ov-schedules .sc-hist-btn:hover { background: var(--hover); }
+#ov-schedules .sc-hist-btn[aria-expanded="true"] { border-color: var(--accent); }
+#ov-schedules .sc-hist-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#ov-schedules .sc-when-rec { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+#ov-schedules .sc-when-rec .sc-rec-res { font-weight: 600; }
+#ov-schedules .sc-rec-failed .sc-rec-res { color: var(--error); }
+#ov-schedules .sc-hist-cell { padding: 0 12px 12px; background: var(--hover); }
+#ov-schedules .sc-hist { min-width: 0; max-width: 100%; }
+#ov-schedules .sc-hist-note { margin: 8px 0 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+#ov-schedules .sc-hist-err { color: var(--error); }
+#ov-schedules .sc-fromlogs { border-color: color-mix(in srgb, var(--text) 40%, transparent); background: var(--panel); font-weight: 600; }
+#ov-schedules .sc-hist-list { list-style: none; margin: 8px 0 0; padding: 0; }
+#ov-schedules .sc-run { padding: 8px 0; border-top: 1px solid var(--border); font-size: 13px; overflow-wrap: anywhere; }
+#ov-schedules .sc-run:first-child { border-top: 0; }
+#ov-schedules .sc-run-res { font-weight: 600; }
+#ov-schedules .sc-run-failed .sc-run-res { color: var(--error); }
+#ov-schedules .sc-run-skipped .sc-run-res, #ov-schedules .sc-run-unknown .sc-run-res { color: var(--muted); }
+#ov-schedules .sc-run-why { margin-top: 2px; color: var(--error); font-size: 12px; }
+#ov-schedules .sc-hist-row.sc-hist-row td { border-bottom: 1px solid var(--border); }
+@media (max-width: 760px) {
+  #ov-schedules .sc-table tbody tr.sc-hist-row { padding: 0; margin-top: -4px; }
+  #ov-schedules .sc-table td.sc-hist-cell { padding: 0 12px 8px; }
+  #ov-schedules .sc-hist-btn { min-height: 36px; }
+}
