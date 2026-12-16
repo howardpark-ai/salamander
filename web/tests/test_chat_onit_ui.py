@@ -765,3 +765,17 @@ def test_a_tap_in_the_thread_closes_the_open_list_and_a_tap_on_a_tab_or_a_scroll
     assert state(browser)["open"] == []
     click(browser, MOVE_TAB)
     assert state(browser)["open"] == [MOVE_PANEL]
+
+
+@pytest.mark.parametrize("width", WIDTHS)
+def test_twelve_rows_are_counted_twelve_and_the_last_is_reached_by_scrolling_the_panel(served, browser, monkeypatch, width):
+    open_strip(browser, served, monkeypatch, (width, 800 if width > 700 else 844), motion=[line(f"row {n}", 60 + n) for n in range(12)])
+    if width < 700:
+        phone(browser, width)
+    assert wait_for(browser, f"{ONIT_TAB}.textContent.trim() === 'On it · 12'", 10.0)
+    click(browser, ONIT_TAB)
+    browser.settle(PIN)
+    got = browser.evaluate("""(() => { const w = document.querySelector('#chat-strip-onit-panel'); w.style.scrollBehavior = 'auto'; w.scrollTop = w.scrollHeight;
+      const rows = w.querySelectorAll('.wait-row'), box = w.getBoundingClientRect(), last = rows[rows.length - 1].getBoundingClientRect();
+      return { rows: rows.length, seen: last.top >= box.top && last.bottom <= box.bottom + 0.5 }; })()""")
+    assert got == {"rows": 12, "seen": True}, got

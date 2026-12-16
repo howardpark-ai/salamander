@@ -24,8 +24,8 @@ The stackshot-message guard. A stackshot message to a peer is work only when its
 day's end drops it. `visible` takes those launches out of the facts before the projection: the row is not drawn at all (not drawn for a day). A turn that also launched an Agent or a background Bash keeps its row, for that work. A message with ids stays work, and a row of it closes
 as the reply arrives.
 
-The cap is not here: `rows` and `linked` give every row, newest first, and panelrows.compute puts the board's items beside them and keeps the newest
-PR.ROWS_MAX once. A turn whose replies at or after the end have no words (the stub) makes no row (stripproject).
+The cap is not here: `rows` and `linked` give every row, newest first, and panelrows.compute puts the board's items beside them and orders them all with
+PR.newest. A turn whose replies at or after the end have no words (the stub) makes no row (stripproject).
 
 The memo. `rows` keeps the last few results in the caller's cache dict, by (the transcript's stamp and how far back it was read, the drawn logs' stamp, the session
 state, `now` in 5-second buckets), so a poll that finds the same files and the same session state in the same bucket costs the facts' stat and a dict lookup, not a

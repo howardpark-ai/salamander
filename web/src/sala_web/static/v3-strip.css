@@ -85,3 +85,8 @@ html[data-ui="v3"] #chat-strip-wait .back-row .wait-meta > span:not(.wait-exact)
 @media (min-width: 921px) {
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait[role="tabpanel"] { grid-column: 2; }
 }
+
+/* up to 920 px the open list spans the bar, where the strip's 40vh bounds nothing (a subgrid's rows): the list is cut here, so a long one scrolls; a wide screen keeps its column uncapped */
+@media (max-width: 920px) {
+  html[data-ui="v3"] #v3-bar #chat-strip-wait .wait[role="tabpanel"] { max-height: 40vh; }
+}
