@@ -102,7 +102,7 @@ The failure modes that shaped sala, and what each design choice answers.
   watch instead: `sq_heal` (`lib/stuck.sh`) answers the "This session is Nh old and N k tokens" menu with the row "Resume full session as-is"
   (Enter when the cursor is on it, else its number) and the "Select model" picker with Esc, only when the screen is exactly that dialog
   and, for the picker, no `sala op model` for the session is pending (a marker under `ops/`, or the recycle lock held), with at most two keys,
-  and logs one line naming the dialog and the pane. The folder-trust dialog is left to the owner: sala does not make the folder it asks about.
+  and logs one line naming the dialog and the pane. The folder-trust dialog is not answered by the watch: sala does not make the folder it asks about. With `SALA_CHOICE_BOARD` on, the owner answers it with a board button (Trust this folder, Do not trust), by the same strict screen rules as the permission buttons.
 - **Permission-mode re-pass.** `claude --resume` restores the permission mode its transcript recorded, not the
   settings' `permissions.defaultMode`. Every relaunch (recycle, revive, unpark, restore, the retry workers, and `spawn --fork`) passes that
   `defaultMode` as `--permission-mode` (`permission_mode_args` in `lib/common.sh`, appended by `resume_cmd`); read from the lane's

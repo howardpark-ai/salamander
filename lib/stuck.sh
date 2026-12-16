@@ -118,8 +118,9 @@ sq_exit_dialog() {
 #   picker  the "Select model" picker (a bare /model) with no `sala op model` for the session still to run: Esc, which closes it and changes nothing.
 # A key goes in only when the screen is exactly that dialog and the dialog fills its tail (title, its text, its numbered rows in one run with a cursor on one, the footer as the last line, nothing else between: sq_heal_tail), so the same
 # words quoted above the input box or above another dialog are not it, at most two keys, each after a fresh look, a pane in copy mode taken out of it first. Any other screen,
-# a reworded dialog included, gets no key and is posted as before. The folder-trust dialog is NOT answered: sala never makes the folder a pane starts
-# in (spawn's --cwd is the caller's, the default is $HOME), and trusting a folder is the owner's call. One log line per answer names the dialog and the
+# a reworded dialog included, gets no key and is posted as before. The folder-trust dialog is NOT answered by the watch: sala never makes the folder a pane
+# starts in (spawn's --cwd is the caller's, the default is $HOME), and trusting a folder is the owner's call; with SALA_CHOICE_BOARD on the owner
+# answers it with a board button (sq_trust_load, below). One log line per answer names the dialog and the
 # pane, never its text. The dialog must have been on the screen for SALA_HEAL_AFTER seconds (60, the second tick), which leaves a relaunch's own
 # answer first, and a pane someone is attached to is left to them (as the exit dialog is).
 : "${SALA_HEAL_AFTER:=60}"
@@ -562,6 +563,64 @@ sq_perm_rows() {  # <perm|protected|confirm> → the rows the raise seam reads f
     esac
     printf 'opt\t%s\t%s\t%s\nopt\t%s\tDeny\tTypes the No row into the pane.\n' "$SQ_PERM_YES" "$l1" "$l2" "$SQ_PERM_NO"
 }
+# THE FOLDER-TRUST CARD (docs/stuck-question-recovery.md, *The folder-trust dialog answered from the board*). With the board path on, a pane that
+# shows the folder-trust dialog ("Do you trust the files in this folder?", or "Quick safety check: Is this a project you created or one you trust?")
+# gets an item of its own with two buttons: Trust this folder (the dialog's "Yes" row) and Do not trust (exit) (its "No, exit" row, the recommended
+# one). The item's text carries the folder the dialog names, masked as everything on a card is. The dialog must fill the screen's tail (sq_heal_tail:
+# title, its text, exactly two numbered rows in one run, the footer as the last line), so the same words quoted above another dialog are no card.
+# sq_trust_read <pane> → rows for sq_trust_load, or exit 1 when the screen is not the dialog this reader takes (exactly one row "Yes, proceed" or
+# "Yes, I trust this folder" and one row "No, exit"); prints yes/no (the row numbers), folder (the path the dialog names, masked, one line, "" when
+# none is shown) and summary.
+sq_trust_read() {
+    tmux capture-pane -p -t "$1" 2>/dev/null | python3 -c "$SALA_SCRUB_PY"'
+import re, sys
+_scrub = scrub
+def mask(s):
+    s = _scrub(s)
+    s = re.sub(r"(?i)(?<![A-Za-z0-9_])(c|s|code|state)=[^\s&\"]*", lambda m: m.group(1) + "=…", s)
+    return re.sub(r"(?<![A-Za-z0-9+=_/.-])(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{24,}(?![A-Za-z0-9+=_/.-])", "…", s)
+side = lambda l: re.sub(r"\s+", " ", l.replace("\xa0", " ").replace("│", " ").replace("┃", " ")).strip()
+ls = [side(l) for l in sys.stdin.read().split("\n")]
+nb = [i for i, l in enumerate(ls) if l][-30:]
+title = re.compile(r"^(Do you trust the files in this folder\?|Quick safety check: Is this a project you created or one you trust)")
+t = next((i for i in reversed(nb) if title.match(ls[i])), None)
+if t is None: sys.exit(1)
+rows = []
+for i in nb:
+    if i <= t: continue
+    m = re.match(r"^(?:❯\s*)?([0-9]+)\.\s+(.+)$", ls[i])
+    if m: rows.append((m.group(1), m.group(2).strip()))
+yes = [n for n, x in rows if re.fullmatch(r"Yes, (proceed|I trust this folder)", x)]
+no = [n for n, x in rows if x == "No, exit"]
+if len(rows) != 2 or len(yes) != 1 or len(no) != 1: sys.exit(1)
+near = [i for i in nb if t - 6 <= i <= t + 6]
+lines = scrub_lines([ls[i] for i in near], mask)   # a secret the pane wrapped is gone whole
+folder = next((l for l in lines if re.fullmatch(r"(~|/)[^\s]*", l)), "")[:200]
+print("yes\t" + yes[0]); print("no\t" + no[0]); print("folder\t" + folder)
+print("summary\tFolder trust" + ((" · " + folder) if folder else ""))
+'
+}
+# sq_trust_load <pane> → 0 and SQ_TRUST_YES, SQ_TRUST_NO (the rows' numbers as the screen shows them now), SQ_TRUST_FOLDER and SQ_TRUST_SUMMARY when the
+# pane's tail is that dialog by the strict rule; else 1 (a quote above another dialog, one with no footer, a reworded one, any other screen).
+sq_trust_load() {
+    local out t a
+    SQ_TRUST_YES=""; SQ_TRUST_NO=""; SQ_TRUST_FOLDER=""; SQ_TRUST_SUMMARY=""
+    sq_heal_tail "$1" '^ *(Do you trust the files in this folder[?]|Quick safety check: Is this a project you created or one you trust)' 'Enter to confirm|Esc to cancel' >/dev/null || return 1
+    out=$(sq_trust_read "$1") && [ -n "$out" ] || return 1
+    while IFS=$'\t' read -r t a; do
+        case $t in yes) SQ_TRUST_YES=$a;; no) SQ_TRUST_NO=$a;; folder) SQ_TRUST_FOLDER=$a;; summary) SQ_TRUST_SUMMARY=$a;; esac
+    done <<< "$out"
+    [ -n "$SQ_TRUST_YES" ] && [ -n "$SQ_TRUST_NO" ]
+}
+# sq_trust_lookalike <pane> → 0 when the screen's tail names the trust dialog and sq_trust_load did not take it: no item, so the ordinary choice item
+# never offers a trust dialog this strict reader refused
+sq_trust_lookalike() {
+    tmux capture-pane -p -t "$1" 2>/dev/null | tail -n 30 | grep -qE 'Do you trust the files in this folder|Is this a project you created or one you trust'
+}
+sq_trust_rows() {  # → the rows the raise seam reads for the card (sq_trust_load has run)
+    printf 'mode\ttrust\ndetail\tFolder: %s\n' "${SQ_TRUST_FOLDER:-not shown by the dialog}"
+    printf 'opt\t%s\tTrust this folder\tTypes the Yes row into the pane.\nopt\t%s\tDo not trust (exit)\tTypes the No row into the pane: the session exits.\n' "$SQ_TRUST_YES" "$SQ_TRUST_NO"
+}
 # sq_board_cmd <RAISE|POLL|CLOSE> → the command text of that seam, 1 when there is none. SALA_CHOICE_<verb>_CMD names it (shell text), `off`
 # turns it off; unset or empty: the board script of contrib/question-board.py when the stackshot client exists.
 sq_board_cmd() {
@@ -615,7 +674,10 @@ sq_board_raise() {  # <session> <key prefix> <pane> <hash> <summary> — raises 
             if [[ $armed =~ ^[0-9]+$ ]] && [ "$ahash" = "$hash" ] && [ $(( now - armed )) -le "$SALA_PERM_ARM" ]; then mode=confirm; sum="Second tap: $sum"; else mode=protected; sq_set "$k.barm" ""; sq_set "$k.barmh" ""; fi
         fi
         rows=$(sq_perm_rows "$mode")
+    elif sq_trust_load "$pane"; then   # the folder-trust dialog: Trust this folder and Do not trust (exit) only
+        kind=trust; sum=$SQ_TRUST_SUMMARY; rows=$(sq_trust_rows)
     else
+        if sq_trust_lookalike "$pane"; then sq_set "$k.bskip" "$hash"; sq_log "choice: $sess: no board item for this window (a folder-trust dialog the card reader does not take)"; return 0; fi
         sq_opts_load "$pane" || return 0
         if [ "$SQ_OPT_STATUS" != ok ]; then sq_set "$k.bskip" "$hash"; sq_log "choice: $sess: no board item for this window (${SQ_OPT_WHY:-no options})"; return 0; fi
         if sq_perm_lookalike "$pane"; then sq_set "$k.bskip" "$hash"; sq_log "choice: $sess: no board item for this window (a permission dialog the card reader does not take: no standing grant is offered)"; return 0; fi
@@ -630,7 +692,9 @@ sq_board_raise() {  # <session> <key prefix> <pane> <hash> <summary> — raises 
     if [ "$rc" = 0 ] && [[ $item =~ ^[A-Za-z0-9#_.:-]+$ ]]; then
         sq_set "$k.bitem" "$item"; sq_set "$k.breq" "$req"; sq_set "$k.bhash" "$hash"; sq_set "$k.btries" ""; sq_set "$k.bkind" "$kind"
         sq_set "$k.sess" "$sess"; sq_set "$k.pane" "$pane"
-        if [ "$kind" = perm ]; then sq_log "choice: raised $item for $sess (a permission dialog)"; else sq_log "choice: raised $item for $sess: $sum"; fi
+        if [ "$kind" = perm ]; then sq_log "choice: raised $item for $sess (a permission dialog)"
+        elif [ "$kind" = trust ]; then sq_log "choice: raised $item for $sess (the folder-trust dialog)"
+        else sq_log "choice: raised $item for $sess: $sum"; fi
     else
         sq_set "$k.btries" "$hash:$(( n + 1 ))"; out=${out//$'\n'/ }
         sq_log "choice: raising for $sess failed (exit $rc), try $(( n + 1 )) of ${SALA_CHOICE_TRIES:-3}${out:+: ${out:0:300}}"
@@ -655,6 +719,8 @@ sq_board_answer() {  # <session> <key prefix> <pane> <hash> — the item is open
     r=$(sq_read "$pane") && [ -n "$raised" ] && [ "${r%%$'\t'*}" = "$raised" ] || { sq_board_note "$k" "$sess: $item is answered, held: the window is not the one it was raised for"; return 0; }
     sq_get_r kind "$k.bkind"
     if [ "$kind" = perm ]; then sq_perm_answer "$sess" "$k" "$pane" "$item" "$ans"; return 0; fi
+    if [ "$kind" = trust ]; then sq_trust_answer "$sess" "$k" "$pane" "$item" "$ans"; return 0; fi
+    if sq_trust_load "$pane"; then sq_board_note "$k" "$sess: $item is answered, held: it was raised before the folder-trust dialog got its own card"; return 0; fi
     if sq_perm_load "$pane"; then sq_board_note "$k" "$sess: $item is answered, held: it was raised before permission dialogs got their own card"; return 0; fi
     sq_opts_load "$pane" && [ "$SQ_OPT_STATUS" = ok ] || { sq_board_note "$k" "$sess: $item is answered, held: the window is not one the board path answers"; return 0; }
     want=${ans,,}; want=${want//[[:space:]]/ }
@@ -690,6 +756,15 @@ sq_perm_answer() {  # <session> <key prefix> <pane> <item> <label> — the card 
     if sq_board_press "$pane" "$key" 0 "$ans"; then
         sq_log "choice: permission dialog of $sess: $item answered from the board: $what (typed row $key)"
         sq_set "$k.barm" ""; sq_set "$k.barmh" ""; sq_board_retire "$sess" "$k" "pressed: $what"
+    else sq_board_note "$k" "$sess: $item is answered, but the key could not be sent"; fi
+}
+sq_trust_answer() {  # <session> <key prefix> <pane> <item> <label> — the card was answered; the watched check and the window's hash are done. Types the Yes or No row only on the strict reading of the screen right now
+    local sess=$1 k=$2 pane=$3 item=$4 ans=$5 key what
+    sq_trust_load "$pane" || { sq_board_note "$k" "$sess: $item is answered, held: the screen is no longer the folder-trust dialog"; return 0; }
+    case "${ans,,}" in "trust this folder") key=$SQ_TRUST_YES; what=trust ;; "do not trust (exit)") key=$SQ_TRUST_NO; what="do not trust" ;; *) sq_board_note "$k" "$sess: $item is answered ($ans), held: not one of the card's buttons"; return 0 ;; esac
+    if sq_board_press "$pane" "$key" 0 "$ans"; then
+        sq_log "choice: folder-trust dialog of $sess: $item answered from the board: $what (typed row $key)"
+        sq_board_retire "$sess" "$k" "pressed: $what"
     else sq_board_note "$k" "$sess: $item is answered, but the key could not be sent"; fi
 }
 sq_board_step() {  # <session> <key prefix> <pane> <hash> [summary] — the one board step, under the stuck lock, for a pane whose question is posted

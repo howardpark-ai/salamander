@@ -256,9 +256,21 @@ second tick), which leaves a relaunch's own answer first, and a pane someone is 
 line to the watch log naming the dialog and the pane (no screen text); nothing is posted and no board row opens, and the instant alert
 (`sq_instant`) stays quiet for these two dialogs for the same reason. The exit dialog is the older case of the same rule (`sq_exit_dialog`).
 
-Not answered on purpose: the folder-trust dialog ("Do you trust the files in this folder?"). sala never makes the folder a pane starts in
+Not answered by the watch on purpose: the folder-trust dialog ("Do you trust the files in this folder?"). sala never makes the folder a pane starts in
 (`spawn --cwd` is the caller's folder, the default is `$HOME`; nothing in `lib/spawn.sh` creates or registers it), and trusting a folder lets
-its files run commands, which is the owner's call, so that dialog is posted like any other question. Tests: `tests/exitdialog.sh` (the startup dialogs and the folder-trust dialog, answered or left) and `tests/stuckpost.sh` (the posting).
+its files run commands, which is the owner's call, so that dialog is posted like any other question, and with `SALA_CHOICE_BOARD` on the owner answers it
+with a board button (next section). Tests: `tests/exitdialog.sh` (the startup dialogs and the folder-trust dialog, answered or left), `tests/stuckpost.sh` (the posting) and `tests/boardchoice.sh` (the button).
+
+## The folder-trust dialog answered from the board
+
+Part of the board-decision path, under the same switch: with `SALA_CHOICE_BOARD` on (off by default) a pane that nobody is at and that shows the
+folder-trust dialog ("Do you trust the files in this folder?", or "Quick safety check: Is this a project you created or one you trust?") gets ONE board
+item with two buttons: **Trust this folder** (the dialog's "Yes" row) and **Do not trust (exit)** (its "No, exit" row, the recommended one). The item's text
+names the folder the dialog shows, masked like every card (sala's scrub, `c=`/`s=`/`code=`/`state=` values, key-shaped strings, wrapped lines joined).
+A tap is typed as the digit of that row as the screen draws it now, only if the hash is the one the item was raised for, nobody is at the pane, and the
+screen is still the dialog by the strict tail rule of `sq_heal_tail` (title, text, exactly the two rows "Yes, proceed" or "Yes, I trust this folder" and "No, exit",
+the footer as the last line). Words quoted above another dialog, a dialog with no footer or a reworded one get no card, and the ordinary choice item
+never offers such a window either (logged once). Any other label types nothing. Test: `tests/boardchoice.sh`.
 
 ## Settings entries needed
 
