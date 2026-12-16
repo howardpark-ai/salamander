@@ -4,7 +4,7 @@
    answer came from the proxy, and the way back in is to load the page again, once. With no such proxy nothing here ever acts.
 
    - Every fetch of api/... is watched (window.fetch is wrapped; the caller gets the same answer). A 401 is confirmed with a read of api/config,
-     and only a 401 there too reloads. A stream or an upload that failed asks for the same read (SalaSignin.check()).
+     and only a 401 there too, or a redirect (a sign-in on another origin fails a followed fetch with a bare TypeError), reloads. A stream or an upload that failed asks for the same read (SalaSignin.check()).
    - A terminal frame (ttyd, on this origin): ttyd reads /tty/token before each reconnect, so the frame's own fetches are watched too, and a
      frame that came up without a terminal asks for the read.
    - No loop: after a reload nothing reloads again until api/config has answered 2xx since, and REARM_MS has passed. Where that cannot be
@@ -80,21 +80,27 @@
     if (probing || !mayReload()) return;
     probing = true;
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), PROBE_MS);
-    realFetch("api/config", { cache: "no-store", signal: ctl.signal })
-      .then((r) => { if (r.status === 401) reload(); else if (r.ok) confirmed(); })
+    // redirect "manual": a sign-in that answers with a redirect (to another origin, which a followed fetch fails on with a bare TypeError, the
+    // same as a dropped connection) comes back as an opaque redirect, and that is the sign-in having ended
+    realFetch("api/config", { cache: "no-store", signal: ctl.signal, redirect: "manual" })
+      .then((r) => { if (r.status === 401 || r.type === "opaqueredirect") reload(); else if (r.ok) confirmed(); })
       .catch(() => {})   // no answer: that is the connection, not the sign-in
       .finally(() => { clearTimeout(timer); probing = false; });
   }
-  function seen(input, response) {
+  function seen(input, response, failed) {
     const at = new URL(input && input.url !== undefined ? input.url : input, document.baseURI), api = new URL("api/", document.baseURI);
     if (at.origin !== api.origin || !at.pathname.startsWith(api.pathname)) return;
-    if (response.status === 401) check();
+    if (failed || response.status === 401 || response.type === "opaqueredirect") check();
     else if (response.ok && at.pathname === api.pathname + "config") confirmed();
+  }
+  // a fetch of api/... that fails outright (TypeError) may be a redirect to a sign-in on another origin: ask, and the caller still gets the failure
+  function failed(input) {
+    try { seen(input, { status: 0, ok: false, type: "error" }, true); } catch { /* the caller gets its failure whatever happens here */ }
   }
   window.fetch = (input, init) => realFetch(input, init).then((response) => {
     try { seen(input, response); } catch { /* the caller gets its answer whatever happens here */ }
     return response;
-  });
+  }, (err) => { failed(input); throw err; });
 
   // every frame of these pages is a terminal; a frame's load does not bubble, so it is heard on the way down
   document.addEventListener("load", (e) => {
@@ -102,7 +108,7 @@
     if (!(frame instanceof HTMLIFrameElement)) return;
     try {
       const win = frame.contentWindow, own = win.fetch;
-      win.fetch = (...args) => own.apply(win, args).then((r) => { if (r.status === 401) check(); return r; });
+      win.fetch = (...args) => own.apply(win, args).then((r) => { if (r.status === 401) check(); return r; }, (err) => { check(); throw err; });
     } catch { return; }   // a ttyd on another origin: nothing to see
     setTimeout(() => { try { if (frame.isConnected && !frame.contentWindow.term) check(); } catch { /* it went to another origin */ } }, FRAME_MS);
   }, true);
