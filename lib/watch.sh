@@ -1220,6 +1220,7 @@ sw_locked() {
 STUCK_ONLY=0; [ "${1:-}" = --stuck ] && STUCK_ONLY=1
 SQ_DRY=0; [ "$STUCK_ONLY" = 1 ] && [ "${2:-}" = --dry-run ] && SQ_DRY=1
 . "$SALA_ROOT/lib/stuck.sh"   # sq_get/set/drop/key/on, sq_panes, sq_read, sq_send, sq_message (the instant alert, `hook notify`, shares them)
+. "$SALA_ROOT/lib/logincard.sh"   # lc_step: the login card's tick, off unless SALA_LOGIN_CARD is on (docs/stuck-question-recovery.md, *A login card*)
 stuck_tick() {
     sq_on || return 0
     [ -d "$SALA_STATE_DIR" ] || mkdir -p "$SALA_STATE_DIR" 2>/dev/null; [ -e "$SQ_STATE" ] || >> "$SQ_STATE"   # (mkdir and touch each tick: two processes)
@@ -1232,6 +1233,7 @@ sq_locked() {
         [ -n "$sess" ] && [ "$sess" != "${SALA_RC_SESSION:-}" ] || continue
         case "$seen" in *" $sess "*) continue;; esac; seen="$seen$sess "
         sq_key_r k "$sess"; seenk="$seenk$k "
+        if [ "$SQ_DRY" != 1 ] && declare -F lc_step >/dev/null && lc_step "$sess" "$k" "$pane"; then continue; fi   # a pane on the sign-in screen has a login card, not a question (lib/logincard.sh)
         if sq_exit_dialog "$sess" "$k" "$pane"; then continue; fi   # the CLI's exit dialog: answered here, never posted (lib/stuck.sh)
         sq_get_r prev "$k.exitdlg"; [ -z "$prev" ] || [ "$SQ_DRY" = 1 ] || sq_set "$k.exitdlg" ""   # it is gone: the next one starts its own clock
         if sq_heal "$sess" "$k" "$pane"; then continue; fi   # the resume menu and the model picker: answered here from the screen, never posted (lib/stuck.sh)

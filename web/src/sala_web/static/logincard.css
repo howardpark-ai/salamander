@@ -1,0 +1,6 @@
+/* The login card (logincard.js): a .q-card (dialogcard.css) with one big button. NO SIDEWAYS SCROLL: every box shrinks and every run of text breaks anywhere. A tap target is at least 44 px tall. */
+:is(#chat, #v3-choice) > .q-card.lc-card { display: flex; flex-direction: column; gap: 8px; }
+:is(#chat, #v3-choice) > .q-card.lc-card .lc-big { width: 100%; min-height: 56px; font-size: 17px; }
+:is(#chat, #v3-choice) > .q-card.lc-card .lc-code { box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg); color: var(--text); font: inherit; }
+:is(#chat, #v3-choice) > .q-card.lc-card .lc-note:empty { display: none; }

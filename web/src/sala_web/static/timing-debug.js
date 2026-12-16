@@ -21,7 +21,9 @@
 window.salaTiming = (() => {
   const CAP = 1000;
   const FLUSH_MS = 300;
-  const RESOURCE_CAP = 80;
+  // the page's own files come first (index.html names ~70 under static/) and the first api calls follow them; a cap near that count
+  // dropped api/sessions as soon as two more files were added, so the cap leaves room for the files and for the polls after them
+  const RESOURCE_CAP = 200;
   const cfg = { api: "api/debug/timing" };
   let queue = [], timer = null, count = 0, seq = 0, started = false, capped = false, seenMarks = new Map(), resources = 0;
 

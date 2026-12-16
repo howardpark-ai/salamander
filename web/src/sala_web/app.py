@@ -45,6 +45,7 @@ from . import routes_callrecord
 from . import routes_chat
 from . import routes_debug
 from . import routes_dialog
+from . import routes_logincard
 from . import routes_item
 from . import routes_outbox
 from . import routes_pages
@@ -741,6 +742,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         *routes_send.routes(st, _session, upload_path, _duplicate, _send_locked, lambda: LINE_PATIENCE),   # the page's send to a session (routes_send.py)
         *routes_stop.routes(st, settings, _session, _own_pane, _bang_screen, _readiness, lambda: STOP_WAIT, lambda: SEND_NOW_WINDOW),   # stop a ! command, send the waiting messages now (routes_stop.py)
         *routes_dialog.routes(st, settings, _session, _own_pane),   # the question or dialog card and its answer (routes_dialog.py)
+        *routes_logincard.routes(st, settings, _session, _own_pane, owned),   # the login card: its state, the one-use link, the code (routes_logincard.py; off unless SALA_LOGIN_CARD)
         *routes_outbox.routes(st, settings, upload_path, _session_named, _view, _enqueue, _readiness, _release, _track, _box_kept, _box_emptied,
                               _own_pane, _answer_dialog, _log_cleared, lambda: TAKE_BACK_WAIT, lambda: TAKE_BACK_LINE_WAIT,
                               lambda: TAKE_BACK_LINE_POLL, lambda: LINE_PATIENCE),   # the outbox: list, a message from a page, cancel and edit (routes_outbox.py)
