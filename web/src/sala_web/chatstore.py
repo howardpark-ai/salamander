@@ -320,9 +320,10 @@ def turn_mark(path: Path) -> tuple[str, int] | None:
         return None
     try:
         size = os.fstat(fd).st_size
-        end, carry = size, b""
+        end, carry, step = size, b"", 2048      # the mark is nearly always in the last lines: a small first read, doubling to 64 KiB
         while end > 0 and size - end < MARK_SCAN:
-            start = max(0, end - min(65536, MARK_SCAN))
+            start = max(0, end - min(step, MARK_SCAN))
+            step = min(step * 2, 65536)
             parts = (os.pread(fd, end - start, start) + carry).split(b"\n")
             carry = parts[0] if start > 0 else b""
             for raw in reversed(parts[1:] if start > 0 else parts):
