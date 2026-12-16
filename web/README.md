@@ -2840,17 +2840,16 @@ the same: a `busy` row whose last turn is over reads `idle`. Nothing on screen m
 the registry says, and the chat's entry and its working mark also show for `waiting`, a question to answer. sala's own busy checks (recycle, sleep, retire,
 the typing guards), where background work counts, do not read this.
 
-The source is the transcript, where the CLI records how a turn ended; the pane's screen text changes between CLI versions and is cut in a narrow pane, and
-the registry's `statusUpdatedAt` also moves without a turn. A turn is over when the last main-chain line that says anything of it is a `system` line of subtype
-`turn_duration`, the interrupt line (unless a message written within 2 s before it went into the turn with it, which then goes on) or the line of a request that
-ended in an API error. A later `user` or `assistant` line is a turn running, whoever started it (a typed message, a task notification, another session's
-message). A subagent's lines, a compaction's, and a slash command the CLI ran by itself (its name line and its output) say nothing either way.
+The source is the chat store (`<state>/chat-record/store/<session>.jsonl`): the Stop hook writes a `turn_end` line into the session's file for every Stop, after the
+reply's own line. A turn is over when the newest line that speaks of the turn is that `turn_end` line. A later line that reached the session (a typed or web message, a
+task notification, another session's message) is a turn running; the session's own replies and the control lines say nothing either way. Background work writes
+neither, so it reads `idle` only after the `turn_end` line.
 
-**When the file does not say, the registry stands and the wheel spins:** no transcript, no such line within the last 32 MB, or a turn whose end the CLI did not
-write (it holds `turn_duration` back while an in-process teammate runs). A row that turned `busy` after the end, less than 30 s ago, is believed too, because a
-new turn's first line may not be written yet. Two cases can read wrong: a compaction in a session with background work writes nothing until it is done, so past
-those 30 s the wheel is off while it runs; and a new turn in such a session, whose row was `busy` all along, shows when its first line is written. Cost: only a
-`busy` row is looked at, an unchanged transcript costs one `stat`, and a grown one is read from its end back to where the last look stopped.
+**When the store does not say, the registry stands and the wheel spins:** no store file, no such line within the last 4 MiB of it, a session the hook could not name, or
+a turn that ended without a Stop (an interrupt, a request that ended in an API error: the hook does not run). A row that turned `busy` after the end, less than 30 s
+ago, is believed too, because a new turn's first line may not be written yet. A new turn in a session with background work, whose row was `busy` all along and which
+no message started, shows when its first line is written. A Stop that another hook blocks writes its `turn_end` line too, so the wheel is off until the session's
+next Stop. Cost: only a `busy` row is looked at, an unchanged file costs one `stat`, and a grown one is read from its end back to the newest mark.
 `tests/test_turn_state.py` covers it.
 
 ## Run
