@@ -713,3 +713,47 @@ def test_signout_expires_every_gate_cookie_the_request_carries(client):
     assert names == sorted([AG.COOKIE, "CF_Authorization", "__Host-sala_signin_1"]), names
     assert all(c.split("=", 1)[1].startswith(";") and "Max-Age=0" in c and "Secure" in c and "HttpOnly" in c and "Path=/" in c for c in cleared)
     assert not any("theme" in c for c in cleared), "only the sign-in cookies"
+
+
+# --- sign-out ends the app's notifications ----------------------------------------------------------------------------------------------------
+
+def _sub(name, device):
+    return {"endpoint": f"https://push.example.test/{name}", "p256dh": "k", "auth": "a", "lang": "en", "device": device}
+
+
+def _seed(client, *subs):
+    store = client.app.state.notifier.store
+    store.subs_path.parent.mkdir(parents=True, exist_ok=True)
+    store._save(list(subs))
+    return store
+
+
+def _devices(store):
+    return sorted(s["device"] for s in store.subscriptions())
+
+
+def test_an_identified_signout_drops_the_app_subscription_and_keeps_the_browser_one(client, clock):
+    store = _seed(client, _sub("demo-a", "app"), _sub("demo-b", "browser"))
+    c = cookie_of(sign_in(client, clock))
+    r = client.get("/app-signin/signout", headers={"cookie": f"{AG.COOKIE}={c}"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    assert _devices(store) == ["browser"]
+    assert json.loads(store.subs_path.read_text())[0]["endpoint"].endswith("demo-b")
+
+
+def test_an_unidentified_signout_removes_nothing(client):
+    store = _seed(client, _sub("demo-a", "app"), _sub("demo-b", "browser"))
+    for headers in ({}, {"cookie": f"{AG.COOKIE}=not-a-good-cookie"}):
+        r = client.get("/app-signin/signout", headers=headers, follow_redirects=False)
+        assert r.status_code == 303
+    assert _devices(store) == ["app", "browser"]
+
+
+def test_the_signout_answer_is_the_same_with_or_without_a_subscription(client, clock):
+    c = cookie_of(sign_in(client, clock))
+    headers = {"cookie": f"{AG.COOKIE}={c}"}
+    bare = client.get("/app-signin/signout", headers=headers, follow_redirects=False)
+    _seed(client, _sub("demo-a", "app"))
+    held = client.get("/app-signin/signout", headers=headers, follow_redirects=False)
+    assert (held.status_code, held.headers.get_list("set-cookie"), held.headers["location"], held.text) == \
+           (bare.status_code, bare.headers.get_list("set-cookie"), bare.headers["location"], bare.text)

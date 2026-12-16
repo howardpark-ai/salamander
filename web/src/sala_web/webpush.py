@@ -200,6 +200,15 @@ class Store:
             self._save(kept)
             return True
 
+    def remove_device(self, device: str) -> int:
+        """Removes every subscription of one device kind ("app", "browser") and returns how many went. The file is read on each call, never held."""
+        with self._lock:
+            subs = self.subscriptions()
+            kept = [s for s in subs if s.get("device") != device]
+            if len(kept) < len(subs):
+                self._save(kept)
+            return len(subs) - len(kept)
+
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):

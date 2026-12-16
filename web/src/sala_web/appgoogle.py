@@ -312,7 +312,8 @@ def refuse(status: int, text: str, reason: str) -> Response:
     return PlainTextResponse(text, status_code=status, headers=appsignin.HEADERS)
 
 
-def routes(g: AppGoogle) -> list[Route]:
+def routes(g: AppGoogle, on_signout: Callable[[Request], None] | None = None) -> list[Route]:
+    """`on_signout` runs (blocking, in a thread) on each sign-out; it decides by itself whether the request is an identified owner's."""
     def off() -> Response:
         return PlainTextResponse("not found", status_code=404, headers=appsignin.HEADERS)
 
@@ -353,7 +354,12 @@ def routes(g: AppGoogle) -> list[Route]:
         # the app's Sign out and Switch account: the WebView cannot take the gate's sign-in (Google refuses it there), so both end the app's own session and
         # land on "/", where the gate answers 401 and the app shows its own sign-in. Nothing is stored; a cookie that is not good clears the same way. The
         # browser sign-in leaves the gate's cookies in the WebView instead (HttpOnly: only this answer can expire them), so each one the request carries goes too.
-        # It needs no app Google sign-in: it only expires cookies.
+        # It needs no app Google sign-in: it only expires cookies, and drops the app's push subscription when the request is an identified owner's.
+        if on_signout is not None:
+            try:
+                await run_in_threadpool(on_signout, request)
+            except Exception:
+                log.warning("app-google: sign-out: push cleanup failed")
         resp = Response(status_code=303, headers={**appsignin.HEADERS, "Location": path_prefix() + "/"})
         names = [COOKIE] + [n for n, _ in appsignin.gate_cookies(request.headers.get("cookie"))]
         for name in dict.fromkeys(names):
