@@ -371,6 +371,52 @@ done
 [ -z "$sc_bad" ] && ok "ſ and ı spellings of secret, password, authorization, credential are masked like the ASCII ones" || bad "not masked:$sc_bad"
 [ "$(printf '%s' 'plain 日本語 note' | scrub_text)" = 'plain 日本語 note' ] && [ "$(printf '%s' 'plain note' | scrub_text)" = 'plain note' ] && ok "text without a secret passes unchanged, with and without non-ASCII" || bad "plain text changed"
 
+echo "== scrub_text and sq_read: short key names, secret-ish names, flags with a value, and a secret the pane wrapped over two lines"
+SV="abcd1234efgh5678"; SV1="abcd1234"; SV2="efgh5678"   # invented values
+$T new-session -d -s sala-test-border -x 160 -y 40 -c "$HOME" "cat $BD; sleep 600"   # the border pane again (killed above)
+leaks() { case $1 in *"$SV1"*|*"$SV2"*) return 0;; esac; return 1; }
+sc_bad=""
+for sc in "c=$SV" "s=$SV" "code=$SV" "state=$SV" "nonce=$SV" "open https://x.test/cb?c=$SV&n=1" "MY_SERVICE_TOKEN=$SV" "DB_PASS=$SV" "db-pass=$SV" "API_KEY=$SV" "Some-Secret-Name=$SV" "AUTH_HEADER=$SV" "SVC_CRED=$SV" "export SIGNING_KEY=\"$SV1 $SV2\"" \
+          "run --token $SV" "run --password $SV" "run --api-key $SV" "run --db-password $SV" "run --token '$SV1 $SV2' now" "run -token $SV"; do
+    sc_out=$(printf '%s' "$sc" | scrub_text); leaks "$sc_out" && sc_bad+=" [$sc → $sc_out]"
+done
+[ -z "$sc_bad" ] && ok "scrub_text masks c= s= code= state= nonce=, a bare NAME=value with token/secret/key/pass/auth/cred in the name, and --token/--password/--api-key flags with a spaced value" || bad "not masked:$sc_bad"
+sc_bad=""
+for sc in "KEY=" "ls -la /srv/u/project/notes.txt" "https://example.test/docs?page=2&lang=en" "the author wrote a note about a passport" "git log --oneline -5" "npx jest --passWithNoTests src" "cat /srv/u/keys.txt" "x=1 y=2 name=value" "run --token-file /srv/u/t.txt" "git status --short"; do
+    sc_out=$(printf '%s' "$sc" | scrub_text); [ "$sc_out" = "$sc" ] || sc_bad+=" [$sc → $sc_out]"
+done
+[ -z "$sc_bad" ] && ok "harmless text (paths, URLs without a secret parameter, ordinary words, flags that name no secret) passes unchanged" || bad "changed:$sc_bad"
+sc_bad=""
+for sc in "run DB_KEY=
+$SV" "run API_KE
+Y=$SV" "run DB_KEY=$SV1
+$SV2" "run --token
+$SV" "run s=$SV1
+$SV2" "run code=
+$SV" "run --api-key
+$SV1$SV2 now"; do
+    sc_out=$(printf '%s' "$sc" | scrub_text); leaks "$sc_out" && sc_bad+=" [${sc//$'\n'/⏎} → ${sc_out//$'\n'/⏎}]"
+done
+[ -z "$sc_bad" ] && ok "scrub_text: a secret wrapped over two lines (NAME= then the value, a split name, a split value, a flag then its value) is masked" || bad "wrapped, not masked:$sc_bad"
+wd() {  # <command line 1> [<line 2>] → a permission dialog around those lines in the border pane; prints the summary sq_read gives
+    { echo "$dash"; echo "Bash command"; echo; echo "  $1"; [ -z "${2:-}" ] || echo "  $2"; echo "  Run it"; echo "$dash"; echo; echo "Do you want to proceed?"; echo "❯ 1. Yes"; echo "  2. No, and tell Claude what to do differently (esc)"; } > "$HOME/wd.txt"
+    bq "$HOME/wd.txt"
+}
+sc_bad=""
+for pair in "run DB_KEY=|$SV" "run API_KE|Y=$SV" "run DB_KEY=$SV1|$SV2" "run --token|$SV" "run --api-key $SV1|$SV2" "curl https://x.test/cb?s=$SV1|$SV2" "run --password|$SV1$SV2" "run SVC_SECRET|=$SV" "open https://x.test/cb?c=$SV&n=1|" "run NONCE=$SV|" "run --password $SV|"; do
+    o=$(wd "${pair%%|*}" "${pair#*|}")
+    case $o in "Bash command ·"*"Do you want to proceed?") ;; *) sc_bad+=" [no summary for ${pair//|/ / }: $o]";; esac
+    leaks "$o" && sc_bad+=" [${pair//|/ / } → $o]"
+done
+[ -z "$sc_bad" ] && ok "sq_read: a secret on one pane line or wrapped over two (each way) is gone from the summary the Slack post, the board row and the alert carry" || bad "sq_read leaks:$sc_bad"
+o1=$(wd "run DB_KEY=" "$SV"); o2=$(wd "run DB_KEY=" "$SV")
+[ -n "$o1" ] && [ "$o1" = "$o2" ] && ok "sq_read: the summary of a wrapped secret is steady from one read to the next" || bad "unsteady: $o1 / $o2"
+{ echo "$dash"; echo " Which fruit do you want?"; echo; echo " ❯ 1. Zebra DB_KEY=$SV"; echo "      run with --token"; echo "      $SV"; echo "   2. Apple"; echo "      Show it from c=$SV1"; echo; echo " Enter to select · Esc to cancel"; } > "$HOME/ow.txt"
+cp "$HOME/ow.txt" "$BD"; $T respawn-pane -k -t sala-test-border "cat $BD; sleep 600"; waitfor bd_drawn
+sq_opts_load "$(pane border)"
+{ [ "$SQ_OPT_STATUS" = ok ] && ! leaks "$SQ_OPT_ROWS${SQ_OPT_L[*]}"; } && ok "sq_options: an option's label and description (also one wrapped over two lines) go through the scrub before they reach the board" || bad "options: '$SQ_OPT_STATUS' ${SQ_OPT_ROWS//$'\n'/⏎}"
+$T kill-session -t sala-test-border 2>/dev/null
+
 echo "== a pane on another tmux server (a probe's) never posts to the owner or opens a board row; on the fleet's own server it does"
 SOCK2="sala-stuckpost-probe-$$"; T2="tmux -L $SOCK2 -f /dev/null"; MARK="$HOME/probe-marker.txt"; PLOG="$HOME/probe-log.txt"; PDLG="$HOME/probe-dialog.txt"
 bash_q "ls /srv/stp" "List it" > "$PDLG"

@@ -7682,13 +7682,59 @@ def scrub(t):
     t = re.sub(r"\b(?:sk-ant-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{16,}|xox[abeoprs]-[A-Za-z0-9-]{8,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})", "…", t)
     t = re.sub(r"\b[A-Fa-f0-9]{32,}\b", "…", t)
     t = re.sub(r"(?<![A-Za-z0-9+=_/.-])(?=[A-Za-z0-9+=_-]*\d)(?=[A-Za-z0-9+=_-]*[A-Za-z])[A-Za-z0-9+=_-]{40,}(?![A-Za-z0-9+=_/.-])", "…", t)
-    return t'
+    t = re.sub(r"(?i)(?<![A-Za-z0-9_])((?:c|s|code|state|nonce)=)[\"\x27]?[^\s&\"\x27]+", r"\1…", t)
+    t = re.sub(r"(?i)(?<![A-Za-z0-9_-])([A-Za-z0-9_-]*(?:token|secret|key|pass|pwd|auth(?!or)|cred)[A-Za-z0-9_-]*=)(?:\"[^\"]*\"|\x27[^\x27]*\x27|\S+)", r"\1…", t)
+    t = re.sub(r"(?i)(?<![A-Za-z0-9_-])(--?(?:[a-z0-9]+[-_])*(?:token|secret|password|passwd|passphrase|pwd|pass|api[-_]?key|key|auth|credentials?|cred))(?![A-Za-z0-9_-])(\s+)(?!-)(?:\"[^\"]*\"|\x27[^\x27]*\x27|\S+)", r"\1\2…", t)
+    return t
+_re = re
+class _Tr:   # stands in for re while a masking function runs: it records which source characters (index into ids) each substitution replaced
+    def sub(self, pat, repl, text):
+        out, ids, pos = [], [], 0
+        for m in _re.finditer(pat, text):
+            a, b = m.span(); r = repl(m) if callable(repl) else m.expand(repl); mt = m.group(0); k = 0
+            while k < min(len(r), len(mt)) and r[k] == mt[k]: k += 1
+            out += [text[pos:a], r]; ids += self.ids[pos:a] + self.ids[a:a + k] + [None] * (len(r) - k)
+            self.hit.update(x for x in self.ids[a + k:b] if x is not None)
+            pos = b
+        out.append(text[pos:]); ids += self.ids[pos:]; self.ids = ids
+        return "".join(out)
+def scrub_lines(lines, fn=None):
+    # A pane wraps a long line mid-word, so a secret can be cut in two by a line break and never be whole on either line. fn (scrub) therefore
+    # reads the lines JOINED every way a wrap can have cut them: each run of consecutive lines glued with nothing (the wrap cut a word) and the
+    # rest joined with a space, plus all glued and all spaced. Every line is then returned with the characters any form replaced gone ("…" for a run).
+    global re
+    fn = fn or scrub
+    n = len(lines); hit = set()
+    forms = [(0, -1), (0, n - 1)] + [(i, j) for i in range(n) for j in range(i + 1, n) if sum(map(len, lines[i:j + 1])) <= 400]
+    for i, j in forms:
+        text, ids = "", []
+        for k, l in enumerate(lines):
+            text += l; ids += [(k, c) for c in range(len(l))]
+            if k < n - 1 and not i <= k < j: text += " "; ids.append(None)
+        tr = _Tr(); tr.ids = ids; tr.hit = set(); re = tr
+        try: same = fn(text) == text
+        finally: re = _re
+        if not same: hit |= tr.hit
+    out = []
+    for k, l in enumerate(lines):
+        o, prev = "", False
+        for c, ch in enumerate(l):
+            if (k, c) in hit:
+                if not prev: o += "…"
+                prev = True
+            else: o += ch; prev = False
+        out.append(o)
+    return out
+def scrub_all(t):   # a text of a few lines: each line, the lines joined and the lines glued are read (scrub_lines), then the whole as it is
+    L = t.split("\n")
+    if 1 < len(L) <= 30: t = "\n".join(scrub_lines(L))
+    return scrub(t)'
 _has_nonascii() { local LC_ALL=C; [[ $1 == *[!$'\001'-$'\177']* ]]; }   # any byte above 0x7f (python's (?i) folds ſ onto s and ı onto i, which the fast path's ASCII words would miss)
 scrub_text() {   # text that holds none of the words or shapes the patterns need goes through as it is, with no python start
     local t; IFS= read -r -d '' t || :
-    if [[ ${t,,} =~ api|access|secret|token|passw|pwd|credential|authorization|code|bearer|hooks\.slack|sk-|xox|gh[pousr]_|github_pat_|akia|eyj ]] \
-        || [[ $t =~ [A-Za-z0-9+=_-]{32} ]] || [[ $t == *$'\r'* ]] || _has_nonascii "$t"; then
-        printf '%s' "$t" | python3 -c "$SALA_SCRUB_PY"$'\nimport sys\nsys.stdout.write(scrub(sys.stdin.read()))'
+    if [[ ${t,,} =~ api|access|secret|token|passw|pwd|credential|authorization|code|bearer|hooks\.slack|sk-|xox|gh[pousr]_|github_pat_|akia|eyj|=|--|key|pass|auth|cred ]] \
+        || [[ $t =~ [A-Za-z0-9+=_-]{32} ]] || [[ $t == *$'\n'* ]] || [[ $t == *$'\r'* ]] || _has_nonascii "$t"; then
+        printf '%s' "$t" | python3 -c "$SALA_SCRUB_PY"$'\nimport sys\nsys.stdout.write(scrub_all(sys.stdin.read()))'
     else printf '%s' "$t"; fi
 }
 # send_feedback_drafts <pane> [uuid] — drain queued Claude-drafted feedback through the /feedback panel, report only

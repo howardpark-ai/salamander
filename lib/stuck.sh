@@ -58,6 +58,7 @@ side = re.compile(r"^[\s\u2500-\u257f]+|[\s\u2500-\u257f]+$"); border = re.compi
 lines = [re.sub(r"\s+", " ", side.sub("", l)) for l in raw[s:m + 1] if not border.fullmatch(l) and not rule(l)]
 lines = [l for l in lines if l]
 if not lines: sys.exit(1)
+lines = scrub_lines(lines)   # a secret the pane wrapped over two lines is whole in none of them: each line is read alone and joined with its neighbours (spaced and glued)
 q = next((i for i, l in enumerate(lines) if ask.search(l)), None)
 head = lines[: (q + 1) if q is not None else 1]
 # a permission dialog names its question "Do you want to ...": the LAST such line in the window is the question (a long command puts
@@ -359,7 +360,7 @@ sq_board_on() { case "$SALA_CHOICE_BOARD" in 1|on|yes|true) return 0;; esac; ret
 #   ok<TAB>choice|preview          then focus<TAB><the focused number> and opt<TAB><number><TAB><label><TAB><its description> per option, in
 #                                   the order the window draws them (a label is cut to 40 characters, a "=" in it turned to "-")
 sq_options() {
-    tmux capture-pane -p -t "$1" 2>/dev/null | python3 -c '
+    tmux capture-pane -p -t "$1" 2>/dev/null | python3 -c "$SALA_SCRUB_PY"'
 import re, sys
 P = "❯"; SIDES = "│┃|"; BLOCK = "▁-█▔"
 raw = sys.stdin.read().split("\n")
@@ -414,14 +415,14 @@ else:
         for j in range(i + 1, end):
             if not lines[j] or rule(raw[j].strip()): break
             d.append(lines[j])
-        descs.append(" ".join(d))
+        descs.append(" ".join(scrub_lines(d)))
 if not 2 <= len(idx) <= 6: skip("%d options (the board takes 2 to 6)" % len(idx))
 rows, seen = [], set()
 for n, t in enumerate(texts):
     body = re.sub(r"^(?:" + P + r"\s*)?[1-9]\.\s+", "", t)
     parts = re.split(r"\s{2,}", body, maxsplit=1)
-    label = col(parts[0]).replace("=", "-")
-    desc = col((parts[1] if len(parts) > 1 else "") + " " + descs[n])
+    label = scrub(col(parts[0])).replace("=", "-")
+    desc = scrub(col((parts[1] if len(parts) > 1 else "") + " " + descs[n]))
     if len(label) > 40: label = label[:39].rstrip() + "…"
     if not label or label.lower() in seen: skip("a label is empty or collides with another once cut to 40 characters")
     seen.add(label.lower()); rows.append((str(n + 1), label, desc[:160]))
@@ -461,47 +462,8 @@ def mask(s):
     s = _scrub(s)
     s = re.sub(r"(?i)(?<![A-Za-z0-9_])(c|s|code|state)=[^\s&\"]*", lambda m: m.group(1) + "=…", s)
     return re.sub(r"(?<![A-Za-z0-9+=_/.-])(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{24,}(?![A-Za-z0-9+=_/.-])", "…", s)
-# The pane wraps a long line mid-word, so a secret can be cut in two by a line break and never be whole on either line. The masking therefore reads
-# the lines JOINED, every way a wrap can have cut them: each run of consecutive lines glued with nothing (the wrap cut a word) and the rest joined with
-# a space, plus all glued and all spaced. _Tr stands in for re while mask runs and records which source characters (line, column) each substitution
-# replaced; every line is then shown with those characters gone ("…" for a run), whichever joined form found them.
-_re = re
-class _Tr:
-    def sub(self, pat, repl, text):
-        out, ids, pos = [], [], 0
-        for m in _re.finditer(pat, text):
-            a, b = m.span(); r = repl(m) if callable(repl) else m.expand(repl); mt = m.group(0); k = 0
-            while k < min(len(r), len(mt)) and r[k] == mt[k]: k += 1
-            out += [text[pos:a], r]; ids += self.ids[pos:a] + self.ids[a:a + k] + [None] * (len(r) - k)
-            self.hit.update(x for x in self.ids[a + k:b] if x is not None)
-            pos = b
-        out.append(text[pos:]); ids += self.ids[pos:]; self.ids = ids
-        return "".join(out)
-def _hits(text, ids):
-    global re
-    tr = _Tr(); tr.ids = ids; tr.hit = set(); re = tr
-    try: mask(text)
-    finally: re = _re
-    return tr.hit
-def redact(lines):
-    n = len(lines); hit = set()
-    forms = [(0, -1), (0, n - 1)] + [(i, j) for i in range(n) for j in range(i + 1, n) if sum(map(len, lines[i:j + 1])) <= 400]
-    for i, j in forms:
-        text, ids = "", []
-        for k, l in enumerate(lines):
-            text += l; ids += [(k, c) for c in range(len(l))]
-            if k < n - 1 and not i <= k < j: text += " "; ids.append(None)
-        if mask(text) != text: hit |= _hits(text, ids)
-    out = []
-    for k, l in enumerate(lines):
-        o, prev = "", False
-        for c, ch in enumerate(l):
-            if (k, c) in hit:
-                if not prev: o += "…"
-                prev = True
-            else: o += ch; prev = False
-        out.append(o)
-    return out
+# The pane wraps a long line mid-word, so a secret can be cut in two by a line break: mask reads the lines joined every way a wrap can cut them (scrub_lines, common.sh).
+redact = lambda lines: scrub_lines(lines, mask)
 side = lambda l: re.sub(r"\s+", " ", l.replace("\xa0", " ").replace("│", " ").replace("┃", " ")).strip()
 ls = [side(l) for l in sys.stdin.read().split("\n")]
 nb = [i for i, l in enumerate(ls) if l][-30:]
