@@ -12,11 +12,15 @@
 # dropped from the queue or forgotten: it is closed with a comment (its branch deleted) and this run opens a fresh one, so a stuck PR never blocks the next.
 # A bot/regen-* branch whose pull request is closed or merged is deleted on every run. It never releases the PR it opens (the release feeder or a person does),
 # and never loops: after the release of a regen PR it runs again, finds no difference, and makes nothing.
+# The push is tried up to 3 times (the pre-push scan gate can refuse after a long wait when its lane is busy), with REGEN_PUSH_PAUSE seconds between; before each new
+# try the open pull requests and the remote branch are looked at again. If all 3 are refused the gate's last lines are printed on stderr (`regen: push refused: ...`)
+# and then the one `skipped:` line; a push is never forced.
 # Prints one line, `regen: opened PR #N` | `regen: nothing to regenerate` | `regen: skipped: <why>`, and exits 0 (opened, nothing, or skipped for a PR already open) or 1.
 # Usage: bash .github/scripts/regen-pr.sh [<remote> [<main sha>]]     (remote defaults to origin; the sha to the fetched tip of its main)
 #   REGEN_CMD          the generator command, run in the worktree (default `bash .github/scripts/regen-generated.sh`); tests/regenpr.sh sets a stub
 #   REGEN_REPO         owner/name for gh (default: from the remote's url)
 #   REGEN_STALE_HOURS  how old an open regen PR must be to be replaced (default 6)
+#   REGEN_PUSH_PAUSE   seconds between the tries of a refused push (default 180); tests/regenpr.sh sets 0
 # It works on the repository it sits in, touching only .git (the fetch, the worktree, the one commit): the checkout's files are never written.
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -24,6 +28,7 @@ cd "$ROOT" || exit 2
 REMOTE=${1:-origin}; PIN=${2:-}
 REGEN_CMD=${REGEN_CMD:-bash .github/scripts/regen-generated.sh}
 STALE=${REGEN_STALE_HOURS:-6}
+PUSH_TRIES=3; PUSH_PAUSE=${REGEN_PUSH_PAUSE:-180}
 SUBJECT="chore: regenerate the generated files"
 NAME="salamander contributors"; EMAIL="noreply@example.invalid"
 LIST=.github/single-writer-files
@@ -45,7 +50,7 @@ else BASE=$(git rev-parse FETCH_HEAD); fi
 SHORT=$(git rev-parse --short "$BASE"); BRANCH="bot/regen-$SHORT"
 
 # the regen pull requests that exist: "<number> <state> <hours old> <branch>" a line (state OPEN, CLOSED or MERGED)
-prs=$(gh pr list --repo "$REPO" --state all --limit 200 --json number,state,headRefName,createdAt 2>/dev/null | python3 -c '
+list_prs() { prs=$(gh pr list --repo "$REPO" --state all --limit 200 --json number,state,headRefName,createdAt 2>/dev/null | python3 -c '
 import json, sys, datetime
 try: rows = json.load(sys.stdin)
 except Exception: sys.exit(1)
@@ -54,7 +59,8 @@ for r in rows:
     b = r.get("headRefName", "")
     if b.startswith("bot/regen-"):
         t = datetime.datetime.fromisoformat(r["createdAt"].replace("Z", "+00:00"))
-        print(r["number"], r["state"], int((now - t).total_seconds() // 3600), b)') || stop 1 "skipped: cannot list the pull requests of $REPO"
+        print(r["number"], r["state"], int((now - t).total_seconds() // 3600), b)') || stop 1 "skipped: cannot list the pull requests of $REPO"; }
+list_prs
 
 # a regen branch whose pull request is closed or merged (and has none open) is deleted
 while read -r b; do
@@ -65,12 +71,16 @@ while read -r b; do
 done < <(git ls-remote --heads "$REMOTE" 'bot/regen-*' 2>/dev/null | sed -n 's#.*\trefs/heads/##p')
 
 # one open regen pull request at a time
-while read -r num state hours b; do
-    [ "$state" = OPEN ] || continue
-    if [ "$hours" -lt "$STALE" ]; then stop 0 "skipped: PR #$num ($b) is already open; the run after it merges covers what main gained since"; fi
-    gh pr close "$num" --repo "$REPO" --delete-branch --comment "Closed: it sat open for $hours hours without merging (the queue dropped it or it was forgotten), so the next regeneration replaces it." >/dev/null 2>&1 \
-        || stop 1 "skipped: PR #$num has been open $hours hours and could not be closed"
-done <<< "$prs"
+one_open() {
+    local num state hours b
+    while read -r num state hours b; do
+        [ "$state" = OPEN ] || continue
+        if [ "$hours" -lt "$STALE" ]; then stop 0 "skipped: PR #$num ($b) is already open; the run after it merges covers what main gained since"; fi
+        gh pr close "$num" --repo "$REPO" --delete-branch --comment "Closed: it sat open for $hours hours without merging (the queue dropped it or it was forgotten), so the next regeneration replaces it." >/dev/null 2>&1 \
+            || stop 1 "skipped: PR #$num has been open $hours hours and could not be closed"
+    done <<< "$prs"
+}
+one_open
 
 W=$(mktemp -d "${TMPDIR:-/tmp}/regen-pr.XXXXXX") || stop 1 "skipped: no temporary folder"
 exec 9>"$W.lock"; flock 9   # the folder is in use while this runs (systemd-tmpfiles ageing honors the lock)
@@ -101,13 +111,27 @@ git -C "$WT" add -A -- "${changed[@]}" || stop 1 "skipped: cannot stage the chan
 GIT_AUTHOR_NAME=$NAME GIT_AUTHOR_EMAIL=$EMAIL GIT_COMMITTER_NAME=$NAME GIT_COMMITTER_EMAIL=$EMAIL \
     git -C "$WT" commit -q -m "$SUBJECT" -m "Made by .github/scripts/regen-generated.sh on main at $SHORT." || stop 1 "skipped: cannot commit"
 
-# a branch of this name with no pull request (an earlier run pushed it and the PR call failed) is reused when it holds exactly this tree
-if git ls-remote --exit-code --heads "$REMOTE" "$BRANCH" >/dev/null 2>&1; then
-    git fetch -q "$REMOTE" "$BRANCH" || stop 1 "skipped: cannot fetch $BRANCH"
-    [ "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$(git -C "$WT" rev-parse 'HEAD^{tree}')" ] || stop 1 "skipped: $BRANCH exists on $REMOTE with other content and no pull request"
-else
-    git -C "$WT" push -q "$REMOTE" "HEAD:refs/heads/$BRANCH" >/dev/null 2>&1 || stop 1 "skipped: the push of $BRANCH was refused"
-fi
+# a branch of this name with no pull request (an earlier run pushed it and the PR call failed) is reused when it holds exactly this tree; else it is pushed, plainly.
+# The pre-push scan gate can refuse a push after a long wait (a busy scan lane), so a refused push is tried again, PUSH_TRIES in all with PUSH_PAUSE seconds between;
+# before each new try the open pull requests and the remote branch are looked at again (the refused push may have landed, or another run opened the pull request).
+push_err=
+attempt=1
+while :; do
+    if git ls-remote --exit-code --heads "$REMOTE" "$BRANCH" >/dev/null 2>&1; then
+        git fetch -q "$REMOTE" "$BRANCH" || stop 1 "skipped: cannot fetch $BRANCH"
+        [ "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$(git -C "$WT" rev-parse 'HEAD^{tree}')" ] || stop 1 "skipped: $BRANCH exists on $REMOTE with other content and no pull request"
+        break
+    fi
+    push_err=$(git -C "$WT" push -q "$REMOTE" "HEAD:refs/heads/$BRANCH" 2>&1 >/dev/null) && break
+    if [ "$attempt" -ge "$PUSH_TRIES" ]; then
+        # the gate's last lines go to stderr, each cut to 300 characters; stdout keeps the one line
+        printf '%s\n' "$push_err" | tail -n 8 | cut -c1-300 | sed 's/^/regen: push refused: /' >&2
+        stop 1 "skipped: the push of $BRANCH was refused"
+    fi
+    sleep "$PUSH_PAUSE"
+    attempt=$((attempt + 1))
+    list_prs; one_open
+done
 
 n=${#changed[@]}
 {
