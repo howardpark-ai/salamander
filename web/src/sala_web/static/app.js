@@ -1479,6 +1479,7 @@ function updateInflight() {
   const chat = $("#chat");
   if (window.SalaQuestionCard) SalaQuestionCard.sync(ahead.active ? null : state.current);   // the card of a question the session waits on (dialogcard.js)
   if (window.SalaLoginCard) SalaLoginCard.sync(ahead.active ? null : state.current);   // the login card of a session on the sign-in screen (logincard.js; the server answers none while SALA_LOGIN_CARD is off)
+  if (window.SalaUsageCard) SalaUsageCard.sync(ahead.active ? null : state.current);   // the usage card of a session stopped on its usage limit (usagecard.js; the server answers none while SALA_USAGE_CARD is off)
   let n = chat.querySelector(":scope > .inflight");
   if (!(state.current && state.current.status === "busy") || ahead.active) { if (n) n.remove(); return; }   // far back: it shows at the live end
   if (!n) chat.append(el("div", { class: "inflight", role: "status", title: tl("app.working"), "aria-label": tl("app.working") }, el("span", { class: "spinner" })));
