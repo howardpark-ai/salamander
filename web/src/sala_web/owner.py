@@ -18,10 +18,20 @@ The identity of a request, first one that answers:
      that does not set that header itself would let any client write it. Turn it on only behind a gate that overwrites it on every request;
   3. the gate's own cookie, asked of the sign-in proxy (account.py, the way the menu's account row is).
 A source that fails or is not set is "no identity", never an error.
+
+A trusted proxy on another box can send the identity header together with a shared secret. SALA_TRUSTED_PROXY_KEY_FILE names a file that holds
+the secret (read at startup and again whenever its mtime changes); SALA_TRUSTED_PROXY_KEY_HEADER names the header that carries it (default
+X-Stackshot-Proxy-Key). With the file setting on, the identity header counts only on a request whose key header matches (constant-time compare).
+A request that carries the identity header or a key header without a matching key has the identity header ignored and is not the owner, even
+when SALA_OWNER_EMAILS is unset. A request that carries neither header (the sign-in doors with their own cookie) is judged as before. An empty
+or unreadable key file lets no request pass the key check. With the file setting unset, nothing here changes.
 """
 
 from __future__ import annotations
 
+import hmac
+import logging
+import os
 import re
 
 from starlette.requests import Request
@@ -34,6 +44,59 @@ HEADER_ENV = "SALA_OWNER_IDENTITY_HEADER"
 HEADER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]{0,63}$")
 EMAIL_RE = re.compile(r"[^\s\x00-\x1f\x7f@<>\"']{1,64}@[A-Za-z0-9.-]{1,190}")
 REFUSED = "owner only"
+KEY_FILE_ENV = "SALA_TRUSTED_PROXY_KEY_FILE"
+KEY_HEADER_ENV = "SALA_TRUSTED_PROXY_KEY_HEADER"
+KEY_HEADER_DEFAULT = "X-Stackshot-Proxy-Key"
+
+log = logging.getLogger("sala_web.owner")
+_key_cache: dict[str, tuple[int, bytes]] = {}   # path -> (mtime_ns, secret); (-1, b"") after a failed read
+_key_warned: set[tuple[str, int]] = set()
+
+
+def _proxy_key() -> bytes | None:
+    """The trusted-proxy secret: None when the setting is off, b"" when the file is empty or unreadable (no request passes). Re-read on an mtime change."""
+    path = sala_setting(KEY_FILE_ENV).strip()
+    if not path:
+        return None
+    try:
+        mtime = os.stat(path).st_mtime_ns
+    except OSError:
+        mtime = -1
+    cached = _key_cache.get(path)
+    if cached is not None and cached[0] == mtime:
+        return cached[1]
+    secret = b""
+    if mtime != -1:
+        try:
+            with open(path, "rb") as f:
+                secret = f.read(4096).strip()
+        except OSError:
+            mtime = -1
+    _key_cache[path] = (mtime, secret)
+    if not secret and (path, mtime) not in _key_warned:
+        _key_warned.add((path, mtime))
+        log.warning("%s is empty or unreadable: no request passes the trusted-proxy key check", KEY_FILE_ENV)
+    return secret
+
+
+def _key_header_name() -> str:
+    name = sala_setting(KEY_HEADER_ENV).strip() or KEY_HEADER_DEFAULT
+    return name if HEADER_RE.fullmatch(name) else KEY_HEADER_DEFAULT
+
+
+def _proxy_state(request: Request) -> str:
+    """"off" (no key setting), "none" (key setting on, the request carries neither the identity header nor a key header), "ok" or "bad"."""
+    secret = _proxy_key()
+    if secret is None:
+        return "off"
+    sent = request.headers.get(_key_header_name())
+    name = sala_setting(HEADER_ENV).strip()
+    has_identity = bool(name and HEADER_RE.fullmatch(name) and (request.headers.get(name) or "").strip())
+    if sent is None and not has_identity:
+        return "none"
+    if sent is None or not secret:
+        return "bad"
+    return "ok" if hmac.compare_digest(sent.strip().encode("latin-1", "replace"), secret) else "bad"
 
 
 def owners() -> frozenset[str] | None:
@@ -60,7 +123,7 @@ class Owner:
                 if email:
                     return email.lower()
         name = sala_setting(HEADER_ENV).strip()
-        if name and HEADER_RE.fullmatch(name):
+        if name and HEADER_RE.fullmatch(name) and _proxy_state(request) in ("off", "ok"):
             v = (request.headers.get(name) or "").strip()
             if EMAIL_RE.fullmatch(v):
                 return v.lower()
@@ -71,7 +134,7 @@ class Owner:
         """True when no list is configured, else when the request's identity is on it. Blocking (may ask the proxy): call it in a thread."""
         listed = owners()
         if listed is None:
-            return True
+            return _proxy_state(request) != "bad"
         email = self.email_of(request)
         return email is not None and email in listed
 
