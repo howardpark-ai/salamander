@@ -934,6 +934,7 @@ window.SALA_I18N_KO = {
   "v3.bar.call": "\uc804\ud654",
   "v3.bar.home": "sala, \ucc44\ud305\uc73c\ub85c \ub3cc\uc544\uac00\uae30",
   "v3.bar.homeTip": "\ucc44\ud305\uc73c\ub85c \ub3cc\uc544\uac00\uae30",
+  "v3.bar.board": "\ubcf4\ub4dc",
   "v3.bar.shell": "\uc178",
   "v3.dots.idle": "\ub300\uae30",
   "v3.dots.legend": "\uc810 \ud45c\uc2dc \uc124\uba85",

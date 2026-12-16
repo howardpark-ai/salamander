@@ -61,6 +61,7 @@ from .appstate import AppState
 from . import account as ACC
 from . import owner as OW
 from . import signin_guard as SG
+from .old_address import OldAddress
 from .prefix_header import PrefixHeader
 from . import lanenames as LNM
 from . import lanes as LN
@@ -83,7 +84,7 @@ from . import tmuxio as T
 from . import webpush as WP
 from . import transcript as TR
 from . import usage as USG
-from .config import SHELL_SESSION, Settings, _stackshot_get_cmd, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting
+from .config import SHELL_SESSION, Settings, _stackshot_get_cmd, board_url, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting
 from .appconst import (
     GRACEFUL_SHUTDOWN_S,
     IMAGE_HEADERS,
@@ -309,6 +310,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # there is no chat to go back to, so the link is not in the page (the Overview is what a launch opens then)
         html = (html.replace("{{home}}", "chat").replace("<!--home-->", "").replace("<!--/home-->", "") if chat
                 else re.sub(r"<!--home-->.*?<!--/home-->", "", html, flags=re.S))
+        # the Board link at the right end of the bar (index.html #v3-board) goes to the address SALA_BOARD_URL names; with none set the link is not in the page
+        board = board_url()
+        html = (html.replace("{{boardUrl}}", htmllib.escape(board)).replace("<!--board-->", "").replace("<!--/board-->", "") if board
+                else re.sub(r"<!--board-->.*?<!--/board-->", "", html, flags=re.S))
         return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
     async def sessions_page(request: Request) -> Response:
@@ -797,7 +802,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):
             await asyncio.wait_for(sender, GRACEFUL_SHUTDOWN_S - 1)   # a message being typed is finished; else it is left typing and a restart fails it, never sends it twice
 
-    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(PrefixHeader), Middleware(SG.SigninGuard, email_of=owners.email_of)])   # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN
+    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(PrefixHeader), Middleware(OldAddress), Middleware(SG.SigninGuard, email_of=owners.email_of)])   # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN
     app.state.settings = settings
     app.state.shutting_down = st.shutting_down
     app.state.build_version = build_version

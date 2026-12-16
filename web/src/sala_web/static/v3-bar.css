@@ -132,3 +132,15 @@ html[data-ui="v3"] #v3-bar #v3-home:focus-visible { outline: 2px solid var(--acc
 html[data-ui="v3"] #v3-bar #v3-home .brand-icon { display: block; width: 20px; height: 20px; flex: none; }
 
 /* the session's facts (role, lane, the tmux name) are the header's chips in the menu: not in the page with Advanced off (v3-advanced.js takes the section out) */
+
+/* THE BOARD LINK, at the left of the bar's buttons (index.html #v3-board; the server puts it in the page only when SALA_BOARD_URL is set). A plain link that opens in the same
+   tab: 36 px high like the buttons, the text colour, the page's own hover. No tooltip. */
+html[data-ui="v3"] #v3-bar #v3-board {
+  display: inline-flex; align-items: center; flex: none;
+  box-sizing: border-box; height: 36px; margin: 0 4px 0 0; padding: 0 12px;
+  border-radius: 8px; color: var(--text); text-decoration: none;
+  font-size: 15px; font-weight: 400; line-height: 1; white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+html[data-ui="v3"] #v3-bar #v3-board:hover { background: var(--hover); color: var(--text); }
+html[data-ui="v3"] #v3-bar #v3-board:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

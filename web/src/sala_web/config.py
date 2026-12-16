@@ -89,6 +89,24 @@ def app_origins() -> frozenset[str]:
     return frozenset(o for o in sala_setting("SALA_APP_ORIGINS").lower().replace(",", " ").split() if o)
 
 
+def _web_address(name: str) -> str:
+    """A web address setting (read on each call, so no restart): the value of `name` when it is an http or https URL with a host, no space and
+    no `#`, without a trailing "/"; else "" (off). Anything else, a `javascript:` link included, is never put into a page or a redirect."""
+    v = sala_setting(name).strip().rstrip("/")
+    return v if re.fullmatch(r"https?://[^\s/?#]+(?:/[^\s?#]*)?", v) else ""
+
+
+def board_url() -> str:
+    """SALA_BOARD_URL: where the bar's Board link goes (the same tab). Empty (the default) = no link in the page."""
+    return _web_address("SALA_BOARD_URL")
+
+
+def redirect_old_address_to() -> str:
+    """SALA_REDIRECT_OLD_ADDRESS_TO: the base URL a page request on the old direct address is sent to, as <base>/sessions<path> (old_address.py).
+    Empty (the default) = no redirect."""
+    return _web_address("SALA_REDIRECT_OLD_ADDRESS_TO")
+
+
 def _config_value(raw: str) -> str:
     raw = raw.strip()
     if raw[:1] in ("'", '"'):
