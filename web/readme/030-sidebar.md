@@ -330,7 +330,7 @@ the take-back's transcript check), with the sender in `app.py`; the page's side 
   the working mark is what has reached Claude, below it what still waits, so a reply and a message Claude has just read go in above the mark (while
   Claude asks, the waiting ones stand above the question card). A bubble goes when the transcript shows its message, 3 s after the list says `delivered` when no such line came, or when the
   message is withdrawn. A message asked for with a `cid` is one message however often it is asked.
-- **Tests.** `tests/test_outbox.py` (the store and the transcript matching), `tests/test_outbox_send.py` (the routes and the sender against a made-up pane), `tests/test_waiting_ui.py` (the page, in a headless Chromium).
+- **Tests.** `tests/test_outbox.py` (the store and the transcript matching), `tests/test_outbox_send_hold.py`, `tests/test_outbox_send_takeback.py` and `tests/test_outbox_send_delivery.py` (the routes and the sender against a made-up pane), `tests/test_waiting_ui.py` (the page, in a headless Chromium).
 
 ### Send now: the waiting messages read at once
 

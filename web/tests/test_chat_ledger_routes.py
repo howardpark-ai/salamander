@@ -26,7 +26,7 @@ from sala_web import chatsuperseded as CS
 from sala_web import tz as TZ
 from helpers_chat_held import call, two_rows_held
 from test_chat_open import MIN, live, open_, outbox      # noqa: F401  (live is a fixture)
-from test_outbox_send import NAME as SEND_NAME, env                         # noqa: F401  (env is a fixture)
+from helpers_outbox_send import NAME as SEND_NAME, env                         # noqa: F401  (env is a fixture)
 
 BROKEN = [OSError, RuntimeError, ValueError, KeyError]      # an OSError is what a full disk gives, the rest are a bug in the ledger: none may reach the route
 

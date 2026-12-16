@@ -22,7 +22,7 @@ import time
 
 from sala_web import outbox as OB
 from sala_web import search as SE
-from test_outbox_send import NAME, SID, append, env, iso, transcript, until, user_line  # noqa: F401  (env: a fixture)
+from helpers_outbox_send import NAME, SID, append, env, iso, transcript, until, user_line  # noqa: F401  (env: a fixture)
 
 LINE = "research on the cache"
 HINT = "The owner tapped this ready row. Answer now about this line from live reads, not from memory of what was written earlier: start by naming the line in a few words, and give every time relative to now."
