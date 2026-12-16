@@ -16,18 +16,21 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import colors as CLR
+from .apphelpers import ui_lang
 
 
 def routes(st, _live_and_sleeping, read_json_post) -> list[Route]:
     async def get_board_items(request: Request) -> Response:
         # the live sessions' names are the keys the board knows them by (the pane name, as the sidebar lists them)
         live = await run_in_threadpool(_live_and_sleeping)   # a sleeping session still has its items
-        return JSONResponse(await st.board.get([s.name for s in live]), headers={"Cache-Control": "no-store"})
+        lang = await run_in_threadpool(ui_lang, st.prefs_path)
+        return JSONResponse(await st.board.get([s.name for s in live], lang), headers={"Cache-Control": "no-store"})
 
     # One board item for the v3 item panel (itempanel.py); nothing in either page calls it yet. GET only (the router answers 405 to
     # the rest); the key is checked before it reaches a URL, so a bad one costs no request to the board.
     async def get_v3_item(request: Request) -> Response:
-        status, body = await run_in_threadpool(st.item_reader.read, request.path_params["key"], request.query_params.get("ref"), request.query_params.get("home") == "1")
+        lang = await run_in_threadpool(ui_lang, st.prefs_path)
+        status, body = await run_in_threadpool(st.item_reader.read, request.path_params["key"], request.query_params.get("ref"), request.query_params.get("home") == "1", lang)
         return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
     # One canvas for the item sheet's inline view (previewpanel.py), read from the board of the item named by ?ref= (the home board with none).
     async def get_v3_canvas(request: Request) -> Response:

@@ -26,6 +26,7 @@ import math
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -48,10 +49,10 @@ _REF = re.compile(r"[a-z][\w-]*#\d+")
 CREATE_KEY = "create:"      # the `message_id` of an item the session made itself: `create:board#N` (the key stripfacts gives the line of that create)
 
 
-def fetch_requests(url: str, token: str, hours: int = DONE_HOURS) -> object:
-    """GET /client/requests?done_hours=<hours> (blocking; run it in a thread). A 404 is an older server with no such call: {"items": []}. Raises board.Unauthorized
+def fetch_requests(url: str, token: str, hours: int = DONE_HOURS, locale: str = "en") -> object:
+    """GET /client/requests?done_hours=<hours> (blocking; run it in a thread); `locale` "ko" asks for the stored Korean text. A 404 is an older server with no such call: {"items": []}. Raises board.Unauthorized
     on 401 and 403, RuntimeError otherwise, with a message that carries neither the token nor the URL."""
-    req = urllib.request.Request(f"{url}/client/requests?done_hours={int(hours)}", headers={"Authorization": f"Bearer {token}", "User-Agent": "sala-web"})
+    req = urllib.request.Request(f"{url}/client/requests?{urllib.parse.urlencode({'done_hours': int(hours), **B.locale_query(locale)})}", headers={"Authorization": f"Bearer {token}", "User-Agent": "sala-web"})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
             return json.loads(r.read())
@@ -69,10 +70,10 @@ def fetch_requests(url: str, token: str, hours: int = DONE_HOURS) -> object:
         raise RuntimeError("stackshot sent an unreadable answer") from None
 
 
-def fetch_item(url: str, token: str, number: int) -> dict:
+def fetch_item(url: str, token: str, number: int, locale: str = "en") -> dict:
     """GET /client/items/<number>: {state, title, mover, updated, ...} of one item (blocking). `state` is "closed" for a finished item, else the list the item is in:
     "agents" (worked), "waiting" (parked on news or a date) or "your-move" (the owner's). Errors as `fetch_requests`; a 404 is RuntimeError too (no such item)."""
-    req = urllib.request.Request(f"{url}/client/items/{int(number)}", headers={"Authorization": f"Bearer {token}", "User-Agent": "sala-web"})
+    req = urllib.request.Request(f"{url}/client/items/{int(number)}{'?' + urllib.parse.urlencode(B.locale_query(locale)) if locale == 'ko' else ''}", headers={"Authorization": f"Bearer {token}", "User-Agent": "sala-web"})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
             body = json.loads(r.read())
@@ -139,19 +140,32 @@ class RequestItemsCache:
         self._watch: dict[str, float] = {}      # item `board#N` (lowercased) -> when the page last asked for it (monotonic)
         self.home_name = home_name
         self.boards = boards or IR.other_boards
-        self._swr = SWR.Revalidating(state_path, TTL, ERROR_RETRY, {"parts": {}}, valid=lambda d: isinstance(d.get("parts"), dict))
+        self._state_path = state_path
+        self._swr = self._new_swr("en")     # the English answer; the Korean one is made at the first Korean read (`_for`)
+        self._swr_ko: SWR.Revalidating | None = None
 
-    def _current(self) -> dict | None:
-        doc = self._swr.serve(self._refresh)
+    def _new_swr(self, lang: str) -> SWR.Revalidating:
+        return SWR.Revalidating(B.lang_path(self._state_path, lang), TTL, ERROR_RETRY, {"parts": {}}, valid=lambda d: isinstance(d.get("parts"), dict))
+
+    def _for(self, lang: object) -> SWR.Revalidating:
+        """The answer kept for a UI language: each language has its own, so a Korean page never gets the English text (or the reverse)."""
+        if lang != "ko":
+            return self._swr
+        if self._swr_ko is None:
+            self._swr_ko = self._new_swr("ko")
+        return self._swr_ko
+
+    def _current(self, lang: str = "en") -> dict | None:
+        doc = self._for(lang).serve(lambda: self._refresh(lang))
         fetched = doc.get("fetchedAt")
         if not isinstance(fetched, int) or not isinstance(doc.get("parts"), dict):
             return None
         return doc
 
-    def items(self) -> list[dict] | None:
+    def items(self, lang: str = "en") -> list[dict] | None:
         """The items now (a refresh started when one is due, never waited for): each board's last good items that are no older than STALE_MAX, the home board's
         first, each id once; None when nothing was ever read, or every board has failed for too long."""
-        doc = self._current()
+        doc = self._current(lang)
         if doc is None:
             return None
         out: list[dict] = []
@@ -184,7 +198,7 @@ class RequestItemsCache:
         while len(self._watch) > WATCH_MAX:
             del self._watch[next(iter(self._watch))]
 
-    async def _states(self, src: B.Source, token: str, url: str, items: list[dict], multi: bool) -> list[dict]:
+    async def _states(self, src: B.Source, token: str, url: str, items: list[dict], multi: bool, lang: str = "en") -> list[dict]:
         """`items` with the state of each open one read from the board (`phase`: "agents", "waiting", "your-move"), and an item for each followed ref of this board that is not in
         them (`message_id` `create:board#N`; done when the board says closed). A read that fails leaves its item as it was (no phase: worked) or out (a followed one)."""
         if self.read_item is None:
@@ -203,7 +217,7 @@ class RequestItemsCache:
             b, _, n = bare.partition("#")
             if b == name and bare not in have and (ref.startswith(CREATE_KEY) or bare not in made):
                 todo.append((None, ref, int(n)))
-        got = await asyncio.gather(*(asyncio.to_thread(read, url, token, n) for _, _, n in todo[:READS_MAX]), return_exceptions=True)
+        got = await asyncio.gather(*(asyncio.to_thread(B.read_in, read, lang, url, token, n) for _, _, n in todo[:READS_MAX]), return_exceptions=True)
         out = list(items)
         for (it, ident, n), body in zip(todo, got):
             quiet = it is None and not ident.startswith(CREATE_KEY)
@@ -224,9 +238,9 @@ class RequestItemsCache:
                         "message_id": "" if quiet else f"{CREATE_KEY}{ident.lower()}", "phase": phase, **({"quiet": True} if quiet else {})})
         return out
 
-    def statuses(self) -> list[dict]:
+    def statuses(self, lang: str = "en") -> list[dict]:
         """The per-board statuses of the answer `items()` serves ([] with one board, or no answer)."""
-        doc = self._current()
+        doc = self._current(lang)
         rows = doc.get("boards") if doc is not None else None
         return [b for b in rows if isinstance(b, dict)] if isinstance(rows, list) else []
 
@@ -237,17 +251,17 @@ class RequestItemsCache:
             others = {}
         return B.sources(self.home_name, self.token_path, self.url_path, "", others)
 
-    async def _refresh(self) -> dict:
+    async def _refresh(self, lang: str = "en") -> dict:
         srcs = self._sources()
         multi = len(srcs) > 1
-        before = self._swr.state.get("parts")
+        before = self._for(lang).state.get("parts")
         before = before if isinstance(before, dict) else {}
 
         async def one(src: B.Source) -> tuple[str, dict | None, dict]:
             try:
                 token, url = src.target()
-                body = await asyncio.to_thread(self.fetch, url, token)
-                items = await self._states(src, token, url, parse(body, src.name, multi), multi)
+                body = await asyncio.to_thread(B.read_in, self.fetch, lang, url, token)
+                items = await self._states(src, token, url, parse(body, src.name, multi), multi, lang)
                 return src.name, {"at": int(time.time() * 1000), "items": items}, B.board_status(src.name, None)
             except Exception as e:   # never the error's text: only its class is kept
                 old = before.get(src.name)

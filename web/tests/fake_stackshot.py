@@ -96,6 +96,8 @@ class FakeStackshot:
         self.items: dict[str, object] = {}
         self.item_reply: tuple[int, object] | None = None
         self.item_delay = 0.0
+        # answers by (path, locale) of a GET, locale "en" when the call carries none: {("/client/items/7", "ko"): body}; checked before every other GET answer
+        self.by_locale: dict[tuple[str, str], object] = {}
         # one canvas (`GET /client/canvases/<n>`, bodies keyed by the number as text: {number, title, html}), a forced answer and a delay; an unknown number is a 404
         self.canvases: dict[str, object] = {}
         self.canvas_reply: tuple[int, object] | None = None
@@ -127,6 +129,9 @@ class FakeStackshot:
                     return
                 q = {k: v[0] for k, v in parse_qs(u.query).items()}
                 outer.requests.append({"method": "GET", "path": u.path, "query": q})
+                got = outer.by_locale.get((u.path, q.get("locale", "en")))
+                if got is not None:   # a read whose answer depends on the `locale` it asked for
+                    return self._send(200, got)
                 if u.path == "/client/your-move":
                     if outer.your_move_reply:
                         return self._send(*outer.your_move_reply)

@@ -252,6 +252,11 @@ def _read_prefs(path: Path) -> dict:
     return prefs
 
 
+def ui_lang(path: Path) -> str:
+    """The UI language the owner saved ("en" or "ko"): the language stackshot's client API is asked for."""
+    return "ko" if _read_prefs(path).get("lang") == "ko" else "en"
+
+
 def _write_prefs(path: Path, prefs: dict) -> None:
     """Write to a temp file in the same directory, fsync, then rename over the old file: a reader sees the old
     prefs or the new ones, never half a file."""
