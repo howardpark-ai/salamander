@@ -5,6 +5,7 @@ its writers. Inputs have the shape of the real chat record and transcript; every
 from __future__ import annotations
 
 import datetime
+import os
 import threading
 import time
 from pathlib import Path
@@ -394,6 +395,11 @@ def test_answers_pins_the_windows_and_the_item_results_on_a_mixed_ledger():
 
 # ── `sala chat log --check` prints the open rows (lib/chatlog.py) ─────────────────────────────────────────────
 
+def _zone():
+    """The zone `sala chat log` reads the ledger days in (SALA_TZ), which is not the process's own zone: the check tests write the day file in it."""
+    return ZoneInfo(os.environ["SALA_TZ"])
+
+
 def _check_cli():
     import importlib.util
     spec = importlib.util.spec_from_file_location("chatlog_check_cli", Path(__file__).resolve().parents[2] / "lib" / "chatlog.py")
@@ -413,7 +419,7 @@ def test_check_says_found_for_an_open_row_with_an_item_and_not_found_for_one_wit
     now = int(time.time() * 1000)
     LG.append(tmp_path, [LG.event("open", "p:demo-a", now - 2 * MIN, src="terminal", session=SESSION),
                          LG.event("link", "p:demo-a", now - MIN, item="demo#7"),
-                         LG.event("open", "p:demo-b", now - MIN, src="terminal", session=SESSION)])
+                         LG.event("open", "p:demo-b", now - MIN, src="terminal", session=SESSION)], _zone())
     rc, out = _run_check(tmp_path)
     assert out.splitlines() == ["found p:demo-a item demo#7 state open", "not found p:demo-b", "check not found"]
     assert rc == 1      # nothing matched "never drawn": the last line says so
@@ -423,7 +429,7 @@ def test_check_lists_no_closed_row_and_no_row_of_another_session(tmp_path):
     now = int(time.time() * 1000)
     LG.append(tmp_path, [LG.event("open", "p:demo-a", now - 2 * MIN, src="terminal", session=SESSION),
                          LG.event("close", "p:demo-a", now - MIN, why="click"),
-                         LG.event("open", "p:demo-b", now - MIN, src="terminal", session="chat-other")])
+                         LG.event("open", "p:demo-b", now - MIN, src="terminal", session="chat-other")], _zone())
     assert _run_check(tmp_path) == (1, "check not found\n")
 
 
@@ -443,7 +449,7 @@ def _append_raw(path: Path, *lines: str) -> None:
 
 def test_check_prints_an_error_line_for_a_corrupt_line_of_an_open_row_of_this_session(tmp_path):
     now = int(time.time() * 1000)
-    LG.append(tmp_path, [LG.event("open", "p:demo-a", now - MIN, src="terminal", session=SESSION)])
+    LG.append(tmp_path, [LG.event("open", "p:demo-a", now - MIN, src="terminal", session=SESSION)], _zone())
     _append_raw(_day_file(tmp_path), '{"kind":"open","id":"p:demo-a","ts":"not a number"}')
     rc, out = _run_check(tmp_path)
     assert out.splitlines() == ["not found p:demo-a", "error p:demo-a unreadable ledger line", "check error p:demo-a unreadable ledger line"]
@@ -454,24 +460,24 @@ def test_check_ignores_a_corrupt_line_of_another_session_or_with_no_readable_id(
     now = int(time.time() * 1000)
     LG.append(tmp_path, [LG.event("open", "p:demo-a", now - 2 * MIN, src="terminal", session=SESSION),
                          LG.event("close", "p:demo-a", now - MIN, why="click"),
-                         LG.event("open", "p:demo-b", now - MIN, src="terminal", session="chat-other")])
+                         LG.event("open", "p:demo-b", now - MIN, src="terminal", session="chat-other")], _zone())
     _append_raw(_day_file(tmp_path), '{"kind":"open","id":"p:demo-b","ts":"x"}', '{"kind":"open","id":"p:demo-a","ts":"x"}', '{"kind":"open","ts":', "not json at all")
     assert _run_check(tmp_path) == (1, "check not found\n")
-    LG.append(tmp_path, [LG.event("open", "p:demo-c", now, src="terminal", session=SESSION)])
+    LG.append(tmp_path, [LG.event("open", "p:demo-c", now, src="terminal", session=SESSION)], _zone())
     _append_raw(_day_file(tmp_path), '{"kind":"open","id":"p:demo-b","ts":"x"}', "not json at all")
     assert _run_check(tmp_path) == (1, "not found p:demo-c\ncheck not found\n")
 
 
 def test_check_scans_only_the_day_files_the_reader_reads(tmp_path):
     now = int(time.time() * 1000)
-    LG.append(tmp_path, [LG.event("open", "p:demo-a", now - MIN, src="terminal", session=SESSION)])
+    LG.append(tmp_path, [LG.event("open", "p:demo-a", now - MIN, src="terminal", session=SESSION)], _zone())
     d = tmp_path / "chat-record" / "ledger"
     today = _day_file(tmp_path).name
     bad = '{"kind":"open","id":"p:demo-a","ts":"x"}\n'
-    tomorrow = datetime.datetime.fromtimestamp(now / 1000 + 2 * 86400).strftime("%Y-%m-%d")
+    tomorrow = datetime.datetime.fromtimestamp(now / 1000 + 2 * 86400, _zone()).strftime("%Y-%m-%d")
     for name in ("notes.jsonl", "backup-2026-01-01.jsonl", tomorrow + ".jsonl", "2000-01-01.jsonl"):
         (d / name).write_text(bad)
-    assert LG.day_files(tmp_path, now) == [today]
+    assert LG.day_files(tmp_path, now, zone=_zone()) == [today]
     rc, out = _run_check(tmp_path)
     assert out.splitlines() == ["not found p:demo-a", "check not found"]
     assert rc == 1
@@ -479,11 +485,11 @@ def test_check_scans_only_the_day_files_the_reader_reads(tmp_path):
 
 def test_check_treats_a_boolean_ts_as_the_reader_does(tmp_path):
     now = int(time.time() * 1000)
-    LG.append(tmp_path, [LG.event("open", "p:demo-a", now - MIN, src="terminal", session=SESSION)])
+    LG.append(tmp_path, [LG.event("open", "p:demo-a", now - MIN, src="terminal", session=SESSION)], _zone())
     _append_raw(_day_file(tmp_path), '{"kind":"open","id":"p:demo-b","ts":true,"session":"%s"}' % SESSION, '{"kind":"close","id":"p:demo-a","ts":true}')
     assert not LG.valid({"kind": "open", "id": "p:demo-b", "ts": True})
     assert LG.valid({"kind": "open", "id": "p:demo-b", "ts": 5})
-    assert [e["id"] for e in LG.events(tmp_path, now)] == ["p:demo-a"]      # the reader dropped both lines
+    assert [e["id"] for e in LG.events(tmp_path, now, zone=_zone())] == ["p:demo-a"]      # the reader dropped both lines
     rc, out = _run_check(tmp_path)
     assert out.splitlines() == ["not found p:demo-a", "error p:demo-a unreadable ledger line", "check error p:demo-a unreadable ledger line"]      # the scan counts the line the reader dropped
     assert rc == 2
@@ -491,7 +497,7 @@ def test_check_treats_a_boolean_ts_as_the_reader_does(tmp_path):
 
 def test_check_exits_2_on_an_error_even_when_the_message_was_drawn(tmp_path):
     now = int(time.time() * 1000)
-    LG.append(tmp_path, [LG.event("open", "p:demo-a", now - MIN, src="terminal", session=SESSION, item=7)])
+    LG.append(tmp_path, [LG.event("open", "p:demo-a", now - MIN, src="terminal", session=SESSION, item=7)], _zone())
     (tmp_path / "chat-rendered.log").write_text("2026-12-04T18:00:00+09:00\t%s\tmsg-demo\tassistant\tabc123abc123\tnever drawn\n" % SESSION)
     rc, out = _run_check(tmp_path)
     assert out.splitlines() == ["error p:demo-a item unreadable", "check error p:demo-a item unreadable"]
@@ -580,3 +586,19 @@ def test_check_exits_2_when_the_store_cannot_be_read(tmp_path):
     rc, out = _run_check(tmp_path)
     assert out.splitlines() == ["error store NotADirectoryError", "check error store NotADirectoryError"]
     assert rc == 2
+
+
+@pytest.mark.parametrize("tz", ["UTC", "Asia/Seoul", "America/Los_Angeles"])
+@pytest.mark.parametrize("hour_utc", [10, 15, 20])
+def test_check_reads_the_day_file_in_the_sala_zone_whatever_the_process_zone_and_hour(tmp_path, monkeypatch, tz, hour_utc):
+    monkeypatch.setenv("TZ", tz)
+    time.tzset()
+    try:
+        now = int(datetime.datetime(2026, 10, 14, hour_utc, 30, tzinfo=datetime.timezone.utc).timestamp() * 1000)
+        LG.append(tmp_path, [LG.event("open", "p:demo-a", now - MIN, src="terminal", session=SESSION, item="demo#7")], _zone())
+        lines, bad = _check_cli().ledger_lines(str(tmp_path), SESSION, _zone(), now_ms=now)
+        assert lines == ["found p:demo-a item demo#7 state open"]
+        assert not bad
+    finally:
+        monkeypatch.undo()
+        time.tzset()
