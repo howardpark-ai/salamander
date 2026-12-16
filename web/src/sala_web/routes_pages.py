@@ -14,7 +14,7 @@ from starlette.responses import RedirectResponse, Response
 from starlette.routing import Route
 
 from . import wheresight as WS
-from .config import chat_session
+from .config import chat_session, prefix_or
 
 
 def routes(settings, owners, owned, _page) -> list[Route]:
@@ -22,7 +22,7 @@ def routes(settings, owners, owned, _page) -> list[Route]:
         # ui "v3" (every view of the page): the page's <html data-ui> and its v3 script and style sheet
         # /?arg=<tmux session> was ttyd's own URL before sala-web took the host: keep those links working
         if "arg" in request.query_params:
-            return RedirectResponse(settings.path_prefix + "/terminal?" + request.scope["query_string"].decode("latin-1"), status_code=302)   # as sent: request.url is rebuilt from the decoded path, where a "?" or "#" of a name would cut the query off
+            return RedirectResponse(prefix_or(settings.path_prefix) + "/terminal?" + request.scope["query_string"].decode("latin-1"), status_code=302)   # as sent: request.url is rebuilt from the decoded path, where a "?" or "#" of a name would cut the query off
         WS.note(request, settings)   # `sala where`: the box this visit came from (wheresight.py); background, throttled, never fails the page
         # every view's address serves this page. s/<name> and lane/<id> are a folder below the app's root, so the page's <base> climbs back up;
         # counted on the path as sent, where a %2F inside a name is no step
