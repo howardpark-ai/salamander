@@ -44,6 +44,12 @@ def path_prefix() -> str:
     return "/" + v if v and re.fullmatch(r"[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*", v) else ""
 
 
+def app_origins() -> frozenset[str]:
+    """Extra origins a POST may carry besides the Host it came in on: sala's setting SALA_APP_ORIGINS, full origins (scheme, host and
+    port, no path) separated by commas or spaces, lowercased. Default empty = only the Host's own origin. Read on each call."""
+    return frozenset(o for o in sala_setting("SALA_APP_ORIGINS").lower().replace(",", " ").split() if o)
+
+
 def _config_value(raw: str) -> str:
     raw = raw.strip()
     if raw[:1] in ("'", '"'):
