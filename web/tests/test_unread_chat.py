@@ -816,3 +816,44 @@ def test_a_stub_reply_of_a_turn_the_owner_typed_counts_as_it_does_on_the_transcr
     from_store.typed("anything?", AT(1))
     from_store.reply("No response requested.", AT(2))
     assert from_store.count() == 1
+
+
+# ---------- a session with no store file is read from the transcript ----------
+
+def test_a_finished_reply_with_no_store_file_counts_as_the_transcript_counts_it(store, from_store, monkeypatch):
+    store.write([human("hi", 1), assistant("From the transcript.", 3)])
+    assert not (CS._dir(from_store.root_dir) / f"{CHAT}.jsonl").exists()
+    assert from_store.count() == 1
+    assert from_store.st.reply_ts(CWD, SID, name=CHAT) == MS(3)
+    monkeypatch.setenv("SALA_CHAT_FROM", "transcript")                      # the old path over the same lines
+    assert (from_store.count(), from_store.st.reply_ts(CWD, SID, name=CHAT)) == (1, MS(3))
+
+
+def test_a_link_to_nothing_is_read_from_the_transcript_and_the_store_counts_again_when_it_is_whole(store, from_store):
+    store.write([human("hi", 1), assistant("From the transcript.", 3)])
+    path = CS._dir(from_store.root_dir) / f"{CHAT}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.symlink_to("/srv/none/store.jsonl")
+    assert from_store.count() == 1
+    path.unlink()
+    from_store.typed("hi", MS(1))
+    from_store.reply("From the transcript.", MS(3) + 2000)
+    assert from_store.count() == 1
+
+
+def test_a_store_file_that_appears_later_does_not_count_the_reply_the_transcript_counted_twice(store, from_store):
+    store.write([human("hi", 1), assistant("From the transcript.", 3)])
+    s = sd()
+    from_store.st.annotate(scopes_of(s), AT(20))                              # first sight, no store file: the marker is the transcript's
+    store.append([human("again", 7), assistant("Second.", 8)])
+    s = sd()
+    from_store.st.annotate(scopes_of(s), AT(20))
+    assert (s["unread"], s["unread_count"]) == (True, 1)
+    assert "store" not in json.loads(store.path.read_text())["sessions"][CHAT]   # the row is not flagged while the transcript answers
+    from_store.typed("hi", MS(1))                                              # the Stop hook's lines arrive, a moment after the transcript's
+    from_store.reply("From the transcript.", MS(3) + 2000)
+    from_store.typed("again", MS(7))
+    from_store.reply("Second.", MS(8) + 2000)
+    s = sd()
+    from_store.st.annotate(scopes_of(s), AT(20))
+    assert s["unread_count"] == 1                                              # the same one reply, not two

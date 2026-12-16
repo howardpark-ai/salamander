@@ -169,7 +169,9 @@ class ReadState:
             chat = bool(c) and name == c
         if store is None:
             store = chat and CU.from_store(self.store_root)
-        return chat, bool(store and chat)
+        # A session with no store file (or one that cannot be stat'ed) is read from the transcript, as a store that cannot be parsed is. A reply missing from a
+        # store file that EXISTS is not covered: the store is the source of truth there.
+        return chat, bool(store and chat and CU.signature(self.store_root, name) is not None)
 
     def _ts(self, cwd: str, session_id: str, fresh: bool, name: str, chat: bool | None, store: bool | None) -> tuple[int | None, bool]:
         """(the time of the latest reply, whether it came from the store). A store that cannot be read gives the transcript's time."""
@@ -237,7 +239,7 @@ class ReadState:
                         is_chat = bool(chat) and name == chat
                         if is_chat and store_on is None:
                             store_on = CU.from_store(self.store_root)
-                        use = is_chat and bool(store_on)
+                        use = self._kind(name, is_chat, bool(store_on))[1]
                         cwd, sid = s.get("cwd") or "", s.get("sessionId") or ""
                         e = rows.get(name)
                         if e is None:

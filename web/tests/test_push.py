@@ -1379,14 +1379,13 @@ def test_an_api_errors_line_rings_once_when_the_replies_come_from_the_store(stor
     assert stored.tick(later=600) == []
 
 
-def test_a_final_text_reply_rings_from_the_store_alone_and_not_a_second_time_from_the_transcript(stored):
+def test_a_final_text_reply_rings_once_whether_the_transcript_or_the_store_line_comes_first(stored):
     stored.typed()
     stored.reply("All done.")
     stored.hooks_passed()
-    assert stored.tick() == []                       # the store holds no line for it yet: the transcript's copy does not ring
+    assert [m["body"] for m in stored.tick()] == ["All done."]       # the store has no file yet: the transcript rings it
     stored.put("reply", "All done.")
-    assert [m["body"] for m in stored.tick()] == ["All done."]
-    assert stored.tick(later=THREAD_PAST) == []
+    assert stored.tick() == [] and stored.tick(later=THREAD_PAST) == []     # the store line that comes after is no second ring
 
 
 # ── the ring rule of a store reply is main's table (notify.Notifier._store_rings) ──
@@ -1660,3 +1659,101 @@ def test_what_the_transcript_rang_is_not_rung_again_when_the_store_is_read_again
     path.unlink()
     path.write_bytes(saved)                                       # the store is whole again
     assert both.tick() == [] and both.tick(later=THREAD_PAST) == []
+
+
+# ── a store that cannot be read, or that is not there, between two ticks ─────
+@pytest.fixture
+def stored_both(rig, monkeypatch):
+    return Both(rig, "store", monkeypatch)
+
+
+def _break(both):
+    """The store file replaced by a link to nothing (a file that is there and cannot be read); the bytes it held are returned for healing."""
+    path = CS._dir(both.root) / f"{NAME}.jsonl"
+    saved = path.read_bytes()
+    path.unlink()
+    path.symlink_to("/srv/none/store.jsonl")
+    return path, saved
+
+
+def _heal(path, saved):
+    path.unlink()
+    path.write_bytes(saved)
+
+
+def _say(both, kind):
+    if kind == "typed":
+        both.typed()
+        both.reply("A.")
+        return "A."
+    both.delivered(PEER)
+    both.reply(URGENT)
+    return RUNG
+
+
+@pytest.mark.parametrize("kind", ["typed", "urgent"])
+def test_a_reply_rung_from_the_store_is_not_rung_again_when_the_store_cannot_be_read(stored_both, kind):
+    both = stored_both
+    body = _say(both, kind)
+    both.passed()
+    assert both.tick() == [body]
+    path, saved = _break(both)
+    assert both.tick() == [] and both.tick(later=THREAD_PAST) == []
+
+
+@pytest.mark.parametrize("kind", ["typed", "urgent"])
+def test_a_reply_the_transcript_rang_while_the_store_could_not_be_read_is_not_rung_when_it_can(stored_both, kind):
+    both = stored_both
+    body = _say(both, kind)
+    both.passed()
+    path, saved = _break(both)                         # unreadable before the reply is rung at all
+    assert both.tick() == [body]
+    _heal(path, saved)
+    assert both.tick() == [] and both.tick(later=THREAD_PAST) == []
+
+
+@pytest.mark.parametrize("kind", ["typed", "urgent"])
+def test_a_store_that_breaks_and_heals_gives_one_ring_in_all(stored_both, kind):
+    both = stored_both
+    body = _say(both, kind)
+    both.passed()
+    rung = both.tick()
+    path, saved = _break(both)
+    rung += both.tick()
+    _heal(path, saved)
+    rung += both.tick() + both.tick(later=THREAD_PAST)
+    assert rung == [body]
+
+
+@pytest.mark.parametrize("kind", ["typed", "urgent"])
+def test_a_reply_with_no_store_file_rings_from_the_transcript_in_store_mode(rig, monkeypatch, kind):
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    monkeypatch.delenv("SALA_CHAT_FROM", raising=False)
+    monkeypatch.setattr(CS, "ROLL_DAYS", 10 ** 6)
+    rig.tick()
+    if kind == "typed":
+        rig.typed()
+        rig.reply("A.")
+    else:
+        rig.delivered(PEER)
+        rig.reply(URGENT)
+    rig.hooks_passed()
+    assert not (CS._dir(rig.settings.sala_state_dir) / f"{NAME}.jsonl").exists()
+    assert [m["body"] for m in rig.tick()] == ["A." if kind == "typed" else RUNG]
+    assert rig.tick() == [] and rig.tick(later=THREAD_PAST) == []
+
+
+def test_a_store_file_that_appears_after_the_transcript_rang_the_reply_rings_nothing_more(rig, monkeypatch):
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    monkeypatch.delenv("SALA_CHAT_FROM", raising=False)
+    monkeypatch.setattr(CS, "ROLL_DAYS", 10 ** 6)
+    rig.tick()
+    rig.typed()
+    rig.reply("A.")
+    rig.hooks_passed()
+    assert [m["body"] for m in rig.tick(later=THREAD_PAST)] == ["A."]       # no store file: the transcript rings
+    root = rig.settings.sala_state_dir
+    ms = int((rig.clock - THREAD_PAST) * 1000)
+    CS.write_input(root, NAME, "what is left to do?", "web", ts_ms=ms)
+    CS.write_reply(root, NAME, "A.", ts_ms=ms + 2000)                       # the store file appears with the same reply
+    assert rig.tick() == [] and rig.tick(later=THREAD_PAST) == []

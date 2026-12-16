@@ -399,7 +399,11 @@ class Notifier:
 
     def _by_store(self, s, prefs: Prefs) -> bool:
         """Whether the chat session's replies come from the chat store (the cards, files and error lines of its turns still come from the transcript)."""
-        return prefs.replies == "chat" and s.name == chat_session() and CU.from_store(self.settings.sala_state_dir)
+        if prefs.replies != "chat" or s.name != chat_session() or not CU.from_store(self.settings.sala_state_dir):
+            return False
+        # No store file (the Stop hook's write failed or never ran) or one that cannot be stat'ed: the transcript rings, as for a store that cannot be parsed.
+        # A reply missing from a store file that EXISTS is not covered: the store is the source of truth there.
+        return CU.signature(self.settings.sala_state_dir, s.name) is not None
 
     def _session_events(self, s, path, size: int, state: dict, floor: float, prefs: Prefs, out: list[dict], by_store: bool = False) -> bool:
         """Adds the events of one session to `out`; True when a reply is not yet known to be final or drawn, so the session is read again."""
@@ -496,6 +500,7 @@ class Notifier:
                 marks[r["id"]] = at
                 if got in state["done"]:
                     continue                 # the transcript path handled it already
+                marks[got] = at              # and the transcript path must not ring this thread message when the store cannot be read next tick
             else:
                 marks[r["id"]] = at
             found.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line))
