@@ -104,3 +104,33 @@ def test_the_theme_and_language_controls_work_from_the_popup(served, browser, mo
     assert browser.evaluate(OPEN)   # a press inside the popup does not close it
     click(browser, ".side-lang [data-lang=en]")
     time.sleep(0.2)
+
+
+def tab(browser, shift=False) -> None:
+    mod = 8 if shift else 0
+    browser.send("Input.dispatchKeyEvent", {"type": "rawKeyDown", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9, "modifiers": mod})
+    browser.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9, "modifiers": mod})
+
+
+FOCUSABLE = "[...document.getElementById('v3-acc-pop').querySelectorAll('a[href], button, input')].filter((n) => n.getClientRects().length && !n.disabled)"
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_tab_inside_the_popup_keeps_it_open_and_tab_out_of_it_closes_it(served, browser, monkeypatch, size):
+    pressed_open(browser, size, "light", served, monkeypatch)
+    click(browser, "#v3-acc-row")
+    assert wait_for(browser, OPEN, 5.0)
+    n = browser.evaluate(f"{FOCUSABLE}.length")
+    assert n >= 2
+    assert wait_for(browser, f"document.activeElement === {FOCUSABLE}[0]", 5.0)
+    tab(browser)   # the next control, inside the popup
+    assert wait_for(browser, f"document.activeElement === {FOCUSABLE}[1]", 5.0)
+    assert browser.evaluate(OPEN)
+    tab(browser, shift=True)   # and back
+    assert wait_for(browser, f"document.activeElement === {FOCUSABLE}[0]", 5.0)
+    assert browser.evaluate(OPEN)
+    browser.evaluate(f"{FOCUSABLE}[{n} - 1].focus(); ''")
+    tab(browser)   # out of the last control: the popup is the body's last child, so focus leaves it
+    assert wait_for(browser, SHUT, 5.0)
+    assert browser.evaluate("document.getElementById('v3-acc-row').getAttribute('aria-expanded')") == "false"
+    assert browser.evaluate("document.activeElement && document.activeElement.id") == "v3-acc-row"

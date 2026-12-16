@@ -364,6 +364,10 @@
     if (focus) row.focus({ preventScroll: true });
   }
   row.addEventListener("click", () => (pop.hidden ? openPop() : closePop()));
+  // Tab out: focus that moves to something outside both the popup and the row (the popup is the body's last child, so Tab from its last control leaves the page's order) shuts it
+  const leaves = (e) => { const to = e.relatedTarget; if (!pop.hidden && to && !pop.contains(to) && !row.contains(to) && !tip.contains(to)) closePop(true); };
+  pop.addEventListener("focusout", leaves);
+  row.addEventListener("focusout", leaves);
   document.addEventListener("click", (e) => { if (!pop.hidden && !pop.contains(e.target) && !row.contains(e.target) && !tip.contains(e.target)) closePop(); }, true);
   // Escape: the tip's own handler (above, first in line) takes it while a tip is open; the name's edit takes its own; else the popup closes and only the popup
   document.addEventListener("keydown", (e) => {

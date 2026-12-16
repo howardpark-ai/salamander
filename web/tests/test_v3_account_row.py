@@ -65,6 +65,16 @@ def test_the_popup_opens_on_the_row_and_closes_outside_and_on_escape():
     assert "vh - r.top" in MENU_CODE and "pop.style.bottom" in MENU_CODE
 
 
+def test_focus_leaving_the_popup_and_the_row_closes_it_and_returns_to_the_row():
+    assert 'pop.addEventListener("focusout", leaves)' in MENU_CODE and 'row.addEventListener("focusout", leaves)' in MENU_CODE
+    line = next(l for l in MENU_CODE.splitlines() if "const leaves" in l)
+    # only a focus that lands outside the popup, the row and the tip counts; a null target (the window losing focus) leaves it as it is
+    assert "e.relatedTarget" in line and "to &&" in line
+    for inside in ("pop.contains(to)", "row.contains(to)", "tip.contains(to)"):
+        assert "!" + inside in line, inside
+    assert "closePop(true)" in line
+
+
 def test_the_old_foot_rules_for_the_moved_controls_are_gone():
     for old in ("#sidebar .v3-side-foot .v3-acc-dot", "#sidebar .v3-side-foot .v3-acc-id {", "#sidebar .v3-side-foot .v3-color"):
         assert old not in MENU_CSS, old
