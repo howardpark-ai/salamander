@@ -315,6 +315,29 @@ sala-web then sends the request's own gate cookie to `/oauth2/userinfo` of that 
 `GET /oauth2/sign_out?rd=%2Foauth2%2Fstart` (oauth2-proxy answers a 302 to the relative `rd`, and ignores a full address there). Caddy already sends `/oauth2/*` to the proxy.
 It adds a line to `signins.log` in sala-web's state folder for each cookie it sees for the first time (not the login moment: the proxy's own journal has that).
 
+## Require a sign-in in sala-web itself
+
+The proxy is the door, but the server behind it answers whoever reaches it. A second door that skips the proxy (a socket or port a local
+program can open, a second site block, a tunnel with no login) reaches the same server, and a request with no identity was answered there:
+the page said "not signed in" and the server still served the chat, the session list, board items, transcripts, images and the upload.
+
+`SALA_REQUIRE_SIGNIN=1` (the environment, else sala's config file; `1`, `true`, `on` or `yes`; read on each request, no restart) puts one guard in front of
+every route and every websocket, including any route added later. It is off by default, and with it off nothing changes. With it on, a request is served
+only when it is on the list below or it carries an identity: the app's own session cookie, the header named by `SALA_OWNER_IDENTITY_HEADER`, or a gate
+cookie the proxy vouches for through `SALA_ACCOUNT_SOURCE` (the same lookup the owner check uses; the proxy's answer is kept in memory for 60 s, so it is asked
+once per cookie a minute, not once per request). Whether `SALA_OWNER_EMAILS` is set does not matter: the guard asks only whether there is an identity, and the
+owner-only routes keep their own `403` for an identity that is not on the owner list. Any other request gets `401` with a one-line JSON body (no redirect, no
+page), and a websocket is closed before it is accepted (code 1008).
+
+Allowed with no identity, the same open paths as the proxy's own site file and nothing more of the app: `GET`/`HEAD` of `/manifest.webmanifest`, `/sw.js`,
+the four icons under `/static/icons/` (`icon-192.png`, `icon-512.png`, `icon-512-maskable.png`, `apple-touch-icon.png`) and
+`/static/vendor/cm6-composer.min.js`; `GET /api/account` (it answers `"email": null`); `GET /app-signin/verify` (it answers its own 401); and
+`POST /app-signin/pickup`, `/app-signin/nonce` and `/app-signin/google`.
+
+Leave it off on a host whose only sign-in is the proxy while another door bypasses that proxy: turning it on there would shut that door for everyone,
+including you, until the door has a sign-in of its own (the app's Google sign-in, or a gate cookie the source vouches for). Turn it on once every way in
+carries an identity.
+
 ## Another way: cloudflared with Cloudflare Access
 
 Cloudflare's tunnel needs no open port and no certificate on the machine, and Access is the login (a one-time code mailed to an address

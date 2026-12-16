@@ -115,9 +115,10 @@ def test_both_pages_load_it_before_what_asks_and_sala_itself_sends_no_401():
         text = (A.STATIC / name).read_text(encoding="utf-8")
         assert text.count(tag) == 1 and all(text.index(tag) < text.index(s) for s in later), name
     # signin.js takes a 401 for the proxy's: an answer of sala's own with that status would reload the page
-    # (appgoogle.py is the one exception: /app-signin/verify answers 401 to the gate's forward_auth call, which no page of sala ever makes)
+    # (appgoogle.py: /app-signin/verify answers 401 to the gate's forward_auth call, which no page of sala ever makes; signin_guard.py answers 401 only
+    # where SALA_REQUIRE_SIGNIN is on and the request has no identity, which is the sign-in's end the page is meant to take for the proxy's)
     for f in A.STATIC.parent.glob("*.py"):
-        if f.name == "appgoogle.py":
+        if f.name in ("appgoogle.py", "signin_guard.py"):
             continue
         assert not re.search(r"status_code\s*=\s*401|_err\(\s*401|return \(?401\b", f.read_text(encoding="utf-8")), f.name
 
