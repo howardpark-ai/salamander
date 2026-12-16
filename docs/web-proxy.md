@@ -341,6 +341,22 @@ ingress:
 
 `<uid>` is your user id (`id -u`; write the number in); cloudflared's file takes no `%t`. The ttyd rule comes first because the first rule that matches wins.
 
+## A trusted proxy on another box: a shared key
+
+A proxy on another box can reach sala-web through a listener that has no sign-in of its own (for example one bound to a private network
+address). It sends the owner's address in the header named by `SALA_OWNER_IDENTITY_HEADER` (for example `X-Forwarded-User`) and a shared
+secret in a second header. sala-web trusts the address only when the secret matches:
+
+- `SALA_TRUSTED_PROXY_KEY_FILE`: the path of a file that holds the secret. Unset (the default) means this feature is off and nothing
+  changes. The file is read at startup and again whenever its modification time changes, so a rotation is a rewrite of the file, with no restart.
+- `SALA_TRUSTED_PROXY_KEY_HEADER`: the header that carries the secret. Default `X-Stackshot-Proxy-Key`.
+
+With the file set, a request whose key header matches (constant-time compare) is identified by the identity header as usual. A request that
+sends the identity header or a key header without a matching key has the identity header ignored and is not the owner, even when
+`SALA_OWNER_EMAILS` is unset, so owner-only routes answer 403. A request with neither header (the sign-in doors above, which use their own
+cookie) is judged as before. Do not point `SALA_OWNER_IDENTITY_HEADER` at a header that a sign-in door above also sends, because that door would then need the key too.
+An empty or unreadable key file fails closed for this path only: no request passes the key check, and one log line (never the secret) says so.
+
 ## Under a path prefix
 
 The app can be one path of a site, for example `https://sala.example.com/sessions/`, behind a reverse proxy that **strips the prefix** before it reaches
