@@ -62,13 +62,15 @@
     // a message in the pane (the terminal's queue) is sent now, unless a dialog is open (the line above says why); the server refuses
     // what it can not send safely and says why, so an upload or a slash command in the way does not hide it
     if (inPane(p) && !dialogOpen(p.session) && !isReadyTap(p)) out.buttons.push([tl("app.sendnow.button"), (ev) => sendNow(p.session, ev.currentTarget), "send-now"]);
-    // one in the pane is taken back by pulling the pane's whole queue: not under a dialog, nor with an upload or a slash command in the way
-    if (inPane(p) && (dialogOpen(p.session) || isSlash(p.text) || mine(p.session).some((x) => inPane(x) && x.images.length))) return out;
+    // one in the pane is taken back by pulling the pane's whole queue: not under a dialog, nor with an upload or a slash command in the way.
+    // One with an upload itself has Cancel alone (no Edit): the server withdraws it when the pane's queue does not hold it, and says so when it does
+    const upload = p.images.length > 0;
+    if (inPane(p) && (dialogOpen(p.session) || isSlash(p.text) || (!upload && mine(p.session).some((x) => inPane(x) && x.images.length)))) return out;
     if (p.state === "held" && isSleeping(state.byName.get(p.session))) {
       const w = waking.get(p.session);
       if (!w || w.state === "failed") out.buttons.push([tl(w ? "app.sleeping.retry" : "app.sleeping.wake"), () => wakeSleeper(p.session)]);
     }
-    if (!isReadyTap(p)) out.buttons.push([tl("app.pend.edit"), () => takeBack(p, true)]);   // a tap's turn is Cancel only: its words are not the owner's to edit
+    if (!isReadyTap(p) && !(inPane(p) && upload)) out.buttons.push([tl("app.pend.edit"), () => takeBack(p, true)]);   // a tap's turn is Cancel only: its words are not the owner's to edit
     out.buttons.push([tl("app.wait.cancel"), () => takeBack(p, false)]);
     return out;
   }
@@ -230,13 +232,15 @@
   }
 
   const cancel = (p) => nsPost(url(p.session, `/${encodeURIComponent(p.mid)}/cancel`), {});
-  const tooLate = (out, edit) => (out.status === 409 && out.d.tooLate ? (edit ? "app.st.lateEdit" : "app.st.lateCancel") : "app.st.takeBusy");
+  // 409 busy for a message with an upload: the file can not be pulled out of the pane's queue, which the words say (the server's `error` says it in English)
+  const tooLate = (out, edit, p) => (out.status === 409 && out.d.tooLate ? (edit ? "app.st.lateEdit" : "app.st.lateCancel")
+    : p && p.images.length && out.status === 409 && out.d.busy ? "app.st.takeBusyUpload" : "app.st.takeBusy");
 
   // Cancel and Edit under a waiting bubble
   async function takeBack(p, edit) {
     if (p.acting || p.merged) return;
     p.acting = true; p.back = "back";
-    const others = inPane(p) ? mine(p.session).filter((x) => x !== p && x.status === "waiting" && inPane(x) && !x.back) : [];
+    const others = inPane(p) && !p.images.length ? mine(p.session).filter((x) => x !== p && x.status === "waiting" && inPane(x) && !x.back) : [];
     for (const x of others) x.back = "again";
     repaint(p.session);
     const out = await cancel(p);
@@ -249,7 +253,7 @@
       setStatus(() => tl(edit ? "app.st.tookBack" : "app.st.cancelled"), "ok");
     } else {
       if (out.status === 409 && out.d.tooLate) p.taken = true;
-      setStatus(() => tl(tooLate(out, edit)), "error");
+      setStatus(() => tl(tooLate(out, edit, p)), "error");
     }
     if (out.d.messages) sync(p.session, out.d.messages);
     else await refresh(p.session);

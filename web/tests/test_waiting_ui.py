@@ -22,7 +22,7 @@ from test_composer_editable import enter, typed
 from helpers_sleeper_transcript import SPY, open_sleeper, readable, sent  # noqa: F401  (readable: a fixture)
 from helpers_sleeping_sessions import NAME as SLEEPER
 from helpers_sleeping_sessions import OP, V3_READY, slept, wake  # noqa: F401  (fixtures)
-from helpers_waiting_ui import msg, opened, show, STATUS
+from helpers_waiting_ui import msg, opened, settle, show, STATUS
 
 BUBBLES = """[...document.querySelectorAll("#chat > .msg.local")].map((n) => ({ text: n.querySelector(".bubble")?.textContent, cls: n.className,
   line: n.querySelector(".waiting-line .st span")?.textContent || "", buttons: [...n.querySelectorAll(".note-actions button:not(.send-now-help)")].map((b) => b.textContent),
@@ -79,12 +79,40 @@ def test_a_menu_claude_did_not_open_gives_no_reason(served, browser):
     assert [b["buttons"] for b in got] == [[], ["Edit", "Cancel"]], got
 
 
-@pytest.mark.parametrize("queued", [msg(1, "with a file", uploads=("a/b.txt",)), msg(1, "/cost")], ids=["upload", "slash"])
-def test_what_can_not_be_pulled_out_of_the_pane_offers_nothing(served, browser, queued):
+@pytest.mark.parametrize("queued, want", [(msg(1, "with a file", uploads=("a/b.txt",)), ["Send now", "Cancel"]), (msg(1, "/cost"), ["Send now"])],
+                         ids=["upload", "slash"])
+def test_what_can_not_be_pulled_out_of_the_pane_offers_cancel_for_an_upload_and_nothing_to_edit(served, browser, queued, want):
     opened(browser, served)
     show(browser, queued, msg(2, "not typed yet", "held", "ahead"))
-    # the one in the pane can not be taken back, but it can be sent now (test_send_now_ui.py)
-    assert [b["buttons"] for b in bubbles(browser)] == [["Send now"], ["Edit", "Cancel"]]
+    # the one in the pane can be sent now (test_send_now_ui.py); a slash command can not be cancelled, an upload can (no Edit: its file can not be put back)
+    assert [b["buttons"] for b in bubbles(browser)] == [want, ["Edit", "Cancel"]]
+
+
+def test_a_text_message_beside_a_queued_upload_is_sent_now_only(served, browser):
+    opened(browser, served)
+    show(browser, msg(1, "with a file", uploads=("a/b.mp4",)), msg(2, "plain text"))
+    settle(browser)      # a video's first load stalls a headless Chromium
+    assert [b["buttons"] for b in bubbles(browser)] == [["Send now", "Cancel"], ["Send now"]]
+
+
+@pytest.mark.parametrize("status, answer, words, left", [      # left: the buttons of each bubble that is still drawn
+    (200, {"ok": True}, "Cancelled. Claude did not get it.", []),
+    (409, {"ok": False, "busy": True}, "It has a file, which cannot be pulled back out of the queue until Claude has read it. Nothing was changed.",
+     [["Send now", "Cancel"]]),
+    (409, {"ok": False, "tooLate": True}, "Claude had already read it, so it was not cancelled.", [[]]),
+], ids=["withdrawn", "in-queue", "too-late"])
+def test_cancel_of_a_queued_upload_asks_the_same_route_and_says_what_came_of_it(served, browser, status, answer, words, left):
+    opened(browser, served)
+    one = msg(1, "", uploads=("a/b.mp4",))
+    show(browser, one)
+    settle(browser)      # a video's first load stalls a headless Chromium
+    browser.evaluate(
+        "document.querySelectorAll('.note-actions button').forEach((b) => { if (b.textContent === 'Cancel') b.click(); }); ''")
+    assert browser.evaluate("__posts.map((p) => p.url)") == [f"api/outbox/{NAME}/m1/cancel"]
+    body = {**answer, "messages": [{**one, "state": "withdrawn"}] if status == 200 else [one], "error": "x"}
+    browser.evaluate(f"__answer({status}, {json.dumps(body)}); ''")
+    assert wait_for(browser, f"{STATUS} === {json.dumps(words)}", 5.0), browser.evaluate(STATUS)
+    assert [b["buttons"] for b in bubbles(browser)] == left
 
 
 def test_cancel_says_the_others_move_and_then_that_claude_did_not_get_it(served, browser):

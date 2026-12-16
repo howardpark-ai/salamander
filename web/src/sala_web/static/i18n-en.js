@@ -274,6 +274,7 @@ window.SALA_I18N_EN = {
   "app.st.notIn": "That entry is not in this chat; it opens at the latest messages.",
   "app.st.notShown": "That entry is not shown in this chat; it opens where it was.",
   "app.st.takeBusy": "It could not be taken back just now. Try again in a moment.",
+  "app.st.takeBusyUpload": "It has a file, which cannot be pulled back out of the queue until Claude has read it. Nothing was changed.",
   "app.st.tookBack": "Taken back. Sent again, it goes to the end of the line.",
   "app.thinking": "Thinking",
   "app.toolResult": "Tool result",

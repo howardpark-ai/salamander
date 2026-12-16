@@ -46,6 +46,7 @@ from pathlib import Path
 
 from . import chatturns as CT
 from . import clientkind as CK
+from . import transcript as TR
 
 HELD, TYPING, QUEUED, DELIVERED, WITHDRAWN, FAILED = "held", "typing", "queued", "delivered", "withdrawn", "failed"
 STATES = (HELD, TYPING, QUEUED, DELIVERED, WITHDRAWN, FAILED)
@@ -411,6 +412,46 @@ def rows_from_messages(msgs: list[dict]) -> list[tuple[int, str, int]]:
     return rows
 
 
+# How far back a delivered check reads for a message typed before the tail page's first line. A page is PAGE_N messages; at most
+# BACK_PAGES older pages are read (about 2000 messages in all), each up to BACK_PAGE_BYTES, so a transcript of any size costs at most
+# 16 MB of reading once per queued entry (the caller remembers it did), and never an unbounded read.
+PAGE_N = 120
+BACK_PAGES = 16
+BACK_PAGE_BYTES = 1 << 20
+
+
+def _first_ms(msgs: list[dict]) -> int | None:
+    for m in msgs:
+        t = ts_ms(m.get("ts"))
+        if t is not None:
+            return t
+    return None
+
+
+def needs_back(msgs: list[dict], cursor: int, since_ms: int) -> bool:
+    """Whether the page `msgs` (read back to byte `cursor`; 0 is the file's start) may lack lines of `since_ms` on: it began after that time
+    and the file has more before it."""
+    first = _first_ms(msgs)
+    return bool(cursor) and (first is None or first > since_ms)
+
+
+def read_back_to(path: Path, session_id: str, msgs: list[dict], cursor: int, since_ms: int) -> list[dict]:
+    """`msgs` (a tail page, read back to byte `cursor`) with the older pages read before it until the oldest message is not after
+    `since_ms`, the file's start is reached, or BACK_PAGES pages have been read."""
+    for _ in range(BACK_PAGES):
+        if not needs_back(msgs, cursor, since_ms):
+            break
+        older, cursor, _start = TR.read_before(path, session_id, cursor, PAGE_N, BACK_PAGE_BYTES)
+        msgs = older + msgs
+    return msgs
+
+
+def read_messages_since(path: Path, session_id: str, since_ms: int) -> list[dict]:
+    """The transcript's last PAGE_N messages and, when they begin after `since_ms`, the older ones back to it (read_back_to's bounds)."""
+    msgs, cursor, _end = TR.read_tail_page(path, session_id, PAGE_N)
+    return read_back_to(path, session_id, msgs, cursor, since_ms)
+
+
 def _after_files(rest: str, e: dict) -> str | None:
     """`rest` (a transcript row's words) without the stored paths of the message's files that are no image, which the terminal types first, one per file in
     order (a path ends in the file's "<folder>/<name>" reference; an image's is a chip, which norm_text has taken off). None when the message has no such
@@ -577,6 +618,22 @@ def queue_items(ops: list[dict]) -> list[str | None]:
             elif q:
                 del q[next((i for i, t in enumerate(q) if not system_item(t)), 0)]
     return q
+
+
+def upload_in_queue(items: list[str | None], e: dict) -> bool:
+    """Whether the CLI's queue `items` hold the message `e` with an upload, whose line is its files' paths and its text (match_queue reads
+    the text alone). A message that has no words and no path to be known by (images alone) is taken to be there while the queue holds
+    anything that is no notice of the CLI's: refusing is the safe side, since nothing is pressed either way."""
+    want = norm_text(e["text"])
+    refs = [u for u in e.get("uploads") or [] if isinstance(u, str) and "/" in u]
+    own = [t for t in items if t and not system_item(t)]
+    if not want and not refs:
+        return bool(own)
+    for t in own:
+        rest = _after_files(t, e) if refs else t
+        if rest is not None and (rest == want or (want and rest.endswith(want))):
+            return True
+    return False
 
 
 def match_queue(items: list[str | None], queued: list[dict]) -> tuple[list[tuple[str, str]], list[str | None]]:

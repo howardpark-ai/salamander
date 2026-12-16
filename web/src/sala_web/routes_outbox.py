@@ -227,7 +227,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         left = [e for e in OB.unaccounted(typed, ops) if e["state"] != OB.DELIVERED]
         if not left:
             return []
-        msgs, _cur, _end = await run_in_threadpool(TR.read_tail_page, path, s.session_id, 120)
+        msgs = await run_in_threadpool(OB.read_messages_since, path, s.session_id, min(e["sentAt"] for e in left) - OB.SLACK_MS)
         shown = set(OB.delivered_ids(left, OB.rows_from_messages(msgs)))
         commands = [(OB.ts_ms(m.get("ts")) or 0, OB.norm_text(b.get("text")).lstrip("! "))
                     for m in msgs for b in m.get("blocks") or [] if b.get("kind") == "command"]
@@ -293,8 +293,6 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                 if path is None:
                     return _busy(name, mid, "the session's transcript can not be read to find its queue")
                 uploaded = "a queued message has an upload, which can not be taken back"    # its queue line holds a file path too
-                if e["uploads"]:
-                    return _busy(name, mid, uploaded)
                 if not await _unshown(path, s, _typed_lately(name, s)):
                     break
                 if time.monotonic() >= deadline:      # an Up now could pull a message nothing here knows to be in the queue
@@ -304,6 +302,9 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             since = (s.started_at or min(x.get("sentAt") or 0 for x in queued)) - OB.SLACK_MS
             mark, ops = await run_in_threadpool(OB.snapshot_ops, path, since, OB.TAKE_BACK_MAX_BYTES)
             wanted, foreign = OB.match_queue(OB.queue_items(ops), queued)
+            if e["uploads"] and (mid in {i for i, _t in wanted} or OB.upload_in_queue(OB.queue_items(ops), e)):      # waiting in the CLI's queue: its file's path can not be put back, no Up is pressed
+                return _busy(name, mid, "the message has an upload, which can not be pulled back out of the queue while Claude has not read it "
+                             "(no key was pressed and nothing was sent again); wait until Claude has read it")
             if mid not in {i for i, _t in wanted}:
                 seen = [o for o in ops if o["text"] == OB.norm_text(e["text"]) and o["ts"] >= (e.get("sentAt") or 0) - OB.SLACK_MS]
                 if any(o["op"] == "enqueue" for o in seen):
