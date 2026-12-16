@@ -371,6 +371,105 @@ done
 [ -z "$sc_bad" ] && ok "ſ and ı spellings of secret, password, authorization, credential are masked like the ASCII ones" || bad "not masked:$sc_bad"
 [ "$(printf '%s' 'plain 日本語 note' | scrub_text)" = 'plain 日本語 note' ] && [ "$(printf '%s' 'plain note' | scrub_text)" = 'plain note' ] && ok "text without a secret passes unchanged, with and without non-ASCII" || bad "plain text changed"
 
+echo "== scrub_text and sq_read: short key names, secret-ish names, flags with a value, and a secret the pane wrapped over two lines"
+SV="abcd1234efgh5678"; SV1="abcd1234"; SV2="efgh5678"   # invented values
+$T new-session -d -s sala-test-border -x 160 -y 40 -c "$HOME" "cat $BD; sleep 600"   # the border pane again (killed above)
+leaks() { case $1 in *"$SV1"*|*"$SV2"*) return 0;; esac; return 1; }
+sc_bad=""
+for sc in "c=$SV" "s=$SV" "code=$SV" "state=$SV" "nonce=$SV" "open https://x.test/cb?c=$SV&n=1" "MY_SERVICE_TOKEN=$SV" "DB_PASS=$SV" "db-pass=$SV" "API_KEY=$SV" "Some-Secret-Value=$SV" "AUTH_HEADER=$SV" "SVC_CRED=$SV" "export SIGNING_KEY=\"$SV1 $SV2\"" \
+          "run --token $SV" "run --password $SV" "run --api-key $SV" "run --db-password $SV" "run --token '$SV1 $SV2' now" "run -token $SV"; do
+    sc_out=$(printf '%s' "$sc" | scrub_text); leaks "$sc_out" && sc_bad+=" [$sc → $sc_out]"
+done
+[ -z "$sc_bad" ] && ok "scrub_text masks c= s= code= state= nonce=, a bare NAME=value with token/secret/key/pass/auth/cred in the name, and --token/--password/--api-key flags with a spaced value" || bad "not masked:$sc_bad"
+sc_bad=""
+for sc in "KEY=" "ls -la /srv/u/project/notes.txt" "https://example.test/docs?page=2&lang=en" "the author wrote a note about a passport" "git log --oneline -5" "npx jest --passWithNoTests src" "cat /srv/u/keys.txt" "x=1 y=2 name=value" "run --token-file /srv/u/t.txt" "git status --short" "keyboard=us" "passenger=2" "password_policy=strict" "KEY_FILE=/srv/u/a.pem" "author=bob" "run --token --other-flag" "run --token -v now"; do
+    sc_out=$(printf '%s' "$sc" | scrub_text); [ "$sc_out" = "$sc" ] || sc_bad+=" [$sc → $sc_out]"
+done
+[ -z "$sc_bad" ] && ok "harmless text (paths, URLs without a secret parameter, ordinary words, flags that name no secret) passes unchanged" || bad "changed:$sc_bad"
+sc_bad=""
+for sc in "run DB_KEY=
+$SV" "run API_KE
+Y=$SV" "run DB_KEY=$SV1
+$SV2" "run --token
+$SV" "run s=$SV1
+$SV2" "run code=
+$SV" "run --api-key
+$SV1$SV2 now"; do
+    sc_out=$(printf '%s' "$sc" | scrub_text); leaks "$sc_out" && sc_bad+=" [${sc//$'\n'/⏎} → ${sc_out//$'\n'/⏎}]"
+done
+[ -z "$sc_bad" ] && ok "scrub_text: a secret wrapped over two lines (NAME= then the value, a split name, a split value, a flag then its value) is masked" || bad "wrapped, not masked:$sc_bad"
+wd() {  # <command line 1> [<line 2>] → a permission dialog around those lines in the border pane; prints the summary sq_read gives
+    { echo "$dash"; echo "Bash command"; echo; echo "  $1"; [ -z "${2:-}" ] || echo "  $2"; echo "  Run it"; echo "$dash"; echo; echo "Do you want to proceed?"; echo "❯ 1. Yes"; echo "  2. No, and tell Claude what to do differently (esc)"; } > "$HOME/wd.txt"
+    bq "$HOME/wd.txt"
+}
+sc_bad=""
+for pair in "run DB_KEY=|$SV" "run API_KE|Y=$SV" "run DB_KEY=$SV1|$SV2" "run --token|$SV" "run --api-key $SV1|$SV2" "curl https://x.test/cb?s=$SV1|$SV2" "run --password|$SV1$SV2" "run SVC_SECRET|=$SV" "open https://x.test/cb?c=$SV&n=1|" "run NONCE=$SV|" "run --password $SV|"; do
+    o=$(wd "${pair%%|*}" "${pair#*|}")
+    case $o in "Bash command ·"*"Do you want to proceed?") ;; *) sc_bad+=" [no summary for ${pair//|/ / }: $o]";; esac
+    leaks "$o" && sc_bad+=" [${pair//|/ / } → $o]"
+done
+[ -z "$sc_bad" ] && ok "sq_read: a secret on one pane line or wrapped over two (each way) is gone from the summary the Slack post, the board row and the alert carry" || bad "sq_read leaks:$sc_bad"
+o1=$(wd "run DB_KEY=" "$SV"); o2=$(wd "run DB_KEY=" "$SV")
+[ -n "$o1" ] && [ "$o1" = "$o2" ] && ok "sq_read: the summary of a wrapped secret is steady from one read to the next" || bad "unsteady: $o1 / $o2"
+{ echo "$dash"; echo " Which fruit do you want?"; echo; echo " ❯ 1. Zebra DB_KEY=$SV"; echo "      run with --token"; echo "      $SV"; echo "   2. Apple"; echo "      Show it from c=$SV1"; echo; echo " Enter to select · Esc to cancel"; } > "$HOME/ow.txt"
+cp "$HOME/ow.txt" "$BD"; $T respawn-pane -k -t sala-test-border "cat $BD; sleep 600"; waitfor bd_drawn
+sq_opts_load "$(pane border)"
+{ [ "$SQ_OPT_STATUS" = ok ] && ! leaks "$SQ_OPT_ROWS${SQ_OPT_L[*]}"; } && ok "sq_options: an option's label and description (also one wrapped over two lines) go through the scrub before they reach the board" || bad "options: '$SQ_OPT_STATUS' ${SQ_OPT_ROWS//$'\n'/⏎}"
+QV1="zk4Qw9Tr"; QV2="Lm2Xv8Nb"   # a value with a space in it, in quotes (invented)
+qleaks() { case $1 in *"$QV1"*|*"$QV2"*) return 0;; esac; return 1; }
+sc_bad=""
+for sc in "API_TOKEN=\"$QV1 $QV2\"" "PASSWORD='$QV1 $QV2'" "SECRET=\"$QV1 $QV2\"" "TOKEN=\"$QV1 $QV2\"" "db_password=\"$QV1 $QV2\" next" "run --password=\"$QV1 $QV2\" now" "run --password='$QV1 $QV2'" "API_TOKEN=“$QV1 $QV2”" "SECRET=‘$QV1 $QV2’" "token: \"$QV1 $QV2\"" "AUTH_HEADER=\"$QV1 $QV2\"" "run --token \"$QV1 $QV2\" now" "code=\"$QV1 $QV2\"" "MY_KEY='$QV1 $QV2' x"; do
+    sc_out=$(printf '%s' "$sc" | scrub_text); qleaks "$sc_out" && sc_bad+=" [$sc → $sc_out]"
+done
+[ -z "$sc_bad" ] && ok "scrub_text: a quoted value with a space in it (TOKEN, PASSWORD, SECRET, KEY names, --password=, straight and curly quotes) is masked whole, the closing quote with it" || bad "quoted value:$sc_bad"
+sc_out=$(printf '%s' "API_TOKEN=\"$QV1 $QV2\" and more" | scrub_text); [ "$sc_out" = "API_TOKEN=… and more" ] && ok "scrub_text: the text after a quoted value is left as it was" || bad "after a quoted value: $sc_out"
+sc_bad=""
+for sc in "run API_TOKEN=\"$QV1
+$QV2\"" "run PASSWORD='$QV1
+$QV2'" "run SECRET=\"
+$QV1 $QV2\"" "run --password=\"$QV1
+$QV2\" now"; do
+    sc_out=$(printf '%s' "$sc" | scrub_text); qleaks "$sc_out" && sc_bad+=" [${sc//$'\n'/⏎} → ${sc_out//$'\n'/⏎}]"
+done
+[ -z "$sc_bad" ] && ok "scrub_text: a quoted value with a space that is also wrapped over two lines is masked" || bad "wrapped quoted value:$sc_bad"
+sc_bad=""
+for pair in "run API_TOKEN=\"$QV1|$QV2\"" "run PASSWORD='$QV1|$QV2'" "run SECRET=\"|$QV1 $QV2\""; do
+    o=$(wd "${pair%%|*}" "${pair#*|}")
+    case $o in "Bash command ·"*"Do you want to proceed?") ;; *) sc_bad+=" [no summary for ${pair//|/ / }: $o]";; esac
+    qleaks "$o" && sc_bad+=" [${pair//|/ / } → $o]"
+done
+[ -z "$sc_bad" ] && ok "sq_read: a wrapped quoted value with a space is gone from the summary" || bad "sq_read quoted:$sc_bad"
+sc_out=$(printf 'export API_KEY=abc123xyz\nDo you want to proceed?' | scrub_text)
+[ "$sc_out" = $'export API_KEY=…\nDo you want to proceed?' ] && ok "scrub_text: a secret whole on its line leaves the next line as it was (export API_KEY=… above the question)" || bad "neighbour: ${sc_out//$'\n'/⏎}"
+sc_out=$(printf 'run --token abc123\nDo it' | scrub_text)
+[ "$sc_out" = $'run --token …\nDo it' ] && ok "scrub_text: --token abc123 above a line leaves that line as it was" || bad "neighbour: ${sc_out//$'\n'/⏎}"
+for pair in "export API_KEY=abc123xyz|Do you want to proceed?" "run --token abc123|Do you want to proceed?"; do
+    o=$(wd "${pair%%|*}" "${pair#*|}")
+    case $o in *"Do you want to proceed?") ok "sq_read: the question line under a one-line secret is read whole (${pair%%|*})";; *) bad "sq_read neighbour (${pair%%|*}): $o";; esac
+done
+sc_out=$(printf 'run --token -abc123xyz now' | scrub_text); case $sc_out in *abc123xyz*) bad "a flag value that starts with a dash: $sc_out";; *) ok "scrub_text: --token -abc123xyz is masked (a value that starts with a dash)";; esac
+sc_out=$(printf 'run --password -x1y2z3w4 now' | scrub_text); case $sc_out in *x1y2z3w4*) bad "a password with a dash: $sc_out";; *) ok "scrub_text: --password -x1y2z3w4 is masked";; esac
+sc_out=$(python3() { return 127; }; printf 'token=%s and k=v' "$SV" | scrub_text; echo "rc=$?")
+case $sc_out in *"$SV"*) bad "python3 missing: not masked: $sc_out";; *"k=v"*"rc=0") ok "scrub_text with python3 missing: masks as before, prints the rest and returns 0";; *) bad "python3 missing: $sc_out";; esac
+sc_out=$(set -e; python3() { return 127; }; printf 'MY_KEY=%s' "$SV" | scrub_text; echo " alive")
+case $sc_out in *"$SV"*) bad "python3 missing: MY_KEY not masked: $sc_out";; *" alive") ok "scrub_text with python3 missing under set -e: masked, caller not aborted";; *) bad "python3 missing under set -e: $sc_out";; esac
+optwin() {  # <label 1> <desc 1> <label 2> <desc 2> [<label 3> <desc 3>] → a choice window in the border pane, read into SQ_OPT_*
+    { echo "$dash"; echo " Which one?"; echo; echo " ❯ 1. $1"; [ -z "$2" ] || echo "      $2"; echo "   2. $3"; [ -z "$4" ] || echo "      $4"; [ -z "${5:-}" ] || echo "   3. $5"; [ -z "${6:-}" ] || echo "      $6"; echo; echo " Enter to select · Esc to cancel"; } > "$HOME/ow2.txt"
+    cp "$HOME/ow2.txt" "$BD"; $T respawn-pane -k -t sala-test-border "cat $BD; sleep 600"; waitfor bd_drawn
+    sq_opts_load "$(pane border)"
+}
+$T new-session -d -s sala-test-border -x 160 -y 40 -c "$HOME" "cat $BD; sleep 600"
+optwin "Zebra DB_KEY=" "zk4Qw9TrLm2Xv8Nb" "Apple" "A red one"
+{ [ "$SQ_OPT_STATUS" = ok ] && ! qleaks "$SQ_OPT_ROWS${SQ_OPT_L[*]}" && [[ ${SQ_OPT_ROWS} != *"zk4Qw9TrLm2Xv8Nb"* ]]; } && ok "sq_options: a label that ends in NAME= with the value on the first description line is masked" || bad "label wrap: '$SQ_OPT_STATUS' ${SQ_OPT_ROWS//$'\n'/⏎}"
+[[ $SQ_OPT_ROWS == *$'opt\t2\tApple\tA red one'* ]] && ok "sq_options: an option with nothing to mask keeps its label and description as they were" || bad "plain option changed: ${SQ_OPT_ROWS//$'\n'/⏎}"
+optwin "state=open" "" "state=closed" "" "state=all" ""
+{ [ "$SQ_OPT_STATUS" = ok ] && [ "${#SQ_OPT_L[@]}" = 3 ] && [ "${SQ_OPT_L[0]}" != "${SQ_OPT_L[1]}" ] && [ "${SQ_OPT_L[1]}" != "${SQ_OPT_L[2]}" ] && [ "${SQ_OPT_L[0]}" != "${SQ_OPT_L[2]}" ]; } && ok "sq_options: state=open, state=closed and state=all stay three rows with three different labels (status ok, so the card is raised)" || bad "state labels: '$SQ_OPT_STATUS' $SQ_OPT_WHY ${SQ_OPT_L[*]}"
+optwin "Set SECRET_KEY=prod" "" "Set SECRET_KEY=dev" ""
+{ [ "$SQ_OPT_STATUS" = ok ] && [ "${#SQ_OPT_L[@]}" = 2 ] && [ "${SQ_OPT_L[0]}" != "${SQ_OPT_L[1]}" ]; } && ok "sq_options: two labels that read the same once the value is masked stay two rows" || bad "secret_key labels: '$SQ_OPT_STATUS' $SQ_OPT_WHY ${SQ_OPT_L[*]}"
+optwin "Same" "" "Same" ""
+[ "$SQ_OPT_STATUS" = skip ] && [[ $SQ_OPT_WHY == *collides* ]] && ok "sq_options: two labels that are the same as drawn still collide" || bad "same labels: '$SQ_OPT_STATUS' $SQ_OPT_WHY"
+$T kill-session -t sala-test-border 2>/dev/null
+
 echo "== a pane on another tmux server (a probe's) never posts to the owner or opens a board row; on the fleet's own server it does"
 SOCK2="sala-stuckpost-probe-$$"; T2="tmux -L $SOCK2 -f /dev/null"; MARK="$HOME/probe-marker.txt"; PLOG="$HOME/probe-log.txt"; PDLG="$HOME/probe-dialog.txt"
 bash_q "ls /srv/stp" "List it" > "$PDLG"
