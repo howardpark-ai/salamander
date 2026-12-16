@@ -164,7 +164,8 @@ def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset)
 
     async def get_job_runs(request: Request) -> Response:
         # one job's run history (jobruns.py): its own record file, else what its journal shows; read-only, read at each request in a thread, never cached.
-        # The name must be a job of the last reading or have a record file: no other name reaches a file or a journalctl call.
+        # The name must be a job of the last reading or have a record file; only a job of the last reading reaches journalctl, any other name is
+        # answered from its own record file alone (so with no reading yet, a name from the URL never reaches journalctl).
         job = request.path_params["job"]
         head = {"Cache-Control": "no-store"}
         if not JR.NAME_RE.match(job):
@@ -174,10 +175,10 @@ def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset)
         service = (row.get("service") if row else "") or f"{job}.service"
         file_job = service.removesuffix(".service")
         runs_dir = settings.sala_state_dir / "job-runs"
-        # (no reading yet, a web restart a moment ago: the name is not checked against a list that is not there; it is still a plain unit name)
+        # (no reading yet, a web restart a moment ago: the name is not checked against a list that is not there, so it gets its record file or nothing)
         if row is None and reading.get("generated") and not (runs_dir / f"{file_job}.jsonl").is_file():
             return JSONResponse({"error": "no such job"}, status_code=404, headers=head)
-        out = await run_in_threadpool(lambda: JR.history(runs_dir, file_job, (row or {}).get("scope", "user"), service))
+        out = await run_in_threadpool(lambda: JR.history(runs_dir, file_job, (row or {}).get("scope", "user"), service, journal=row is not None))
         out["job"] = job
         return JSONResponse(out, headers=head)
 

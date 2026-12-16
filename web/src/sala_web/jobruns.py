@@ -133,10 +133,10 @@ def logs_rows(scope: str, service: str, run: Callable[[list[str]], tuple[int, st
     return rows
 
 
-def history(runs_dir: Path, job: str, scope: str, service: str, run: Callable[[list[str]], tuple[int, str]] = SCH.run_cmd, now: float | None = None) -> dict:
-    """{"job", "source": record | logs | none, "runs": [...]}: the record when the job has one, else what the journal shows."""
+def history(runs_dir: Path, job: str, scope: str, service: str, run: Callable[[list[str]], tuple[int, str]] = SCH.run_cmd, now: float | None = None, journal: bool = True) -> dict:
+    """{"job", "source": record | logs | none, "runs": [...]}: the record when the job has one, else what the journal shows (never, with journal=False)."""
     recs = read_records(runs_dir, job)
     if recs:
         return {"job": job, "source": "record", "runs": [run_row(r, now) for r in recs]}
-    rows = logs_rows(scope, service, run, now)
+    rows = logs_rows(scope, service, run, now) if journal else []
     return {"job": job, "source": "logs" if rows else "none", "runs": rows}

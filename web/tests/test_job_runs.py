@@ -404,6 +404,55 @@ def test_a_job_with_no_record_and_a_quiet_journal_says_so(env):
     assert got["job"] == "mover" and got["source"] in ("none", "logs") and isinstance(got["runs"], list)
 
 
+@pytest.fixture
+def no_reading(tmp_path, monkeypatch):
+    """The app a moment after a restart: the first schedules reading has not come in (collect waits until the test ends); the journal read is a spy."""
+    import threading
+    gate = threading.Event()
+    monkeypatch.setattr(SCH, "collect", lambda *a, **k: gate.wait(30) and {**FAKE, "timers": [], "cron": []})
+    journal = []
+    monkeypatch.setattr(JR, "logs_rows", lambda scope, service, *a, **k: journal.append(service) or [{"result": "failed", "summary": "journal line"}])
+    claude = tmp_path / "claude"
+    (claude / "sessions").mkdir(parents=True)
+    (claude / "projects").mkdir()
+    app = create_app(Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude, sala_state_dir=tmp_path / "sala",
+                              tmux_socket_name="salaweb-pytest-unused", roles_cmd=["false"]))
+    try:
+        with TestClient(app) as c:
+            assert not c.get("/api/schedules").json().get("generated")
+            yield {"client": c, "runs": tmp_path / "sala" / "job-runs", "journal": journal}
+    finally:
+        gate.set()
+
+
+def test_with_no_reading_yet_a_name_is_never_read_from_the_journal(no_reading):
+    got = no_reading["client"].get("/api/schedules/sshd/runs")
+    assert got.status_code == 200 and got.json() == {"job": "sshd", "source": "none", "runs": []}
+    assert no_reading["journal"] == []
+
+
+def test_with_no_reading_yet_a_job_with_a_record_file_is_served_from_it(no_reading):
+    put(no_reading["runs"], "mover", rec(1000), rec(2000, "failed", reason="no route to host"))
+    body = no_reading["client"].get("/api/schedules/mover/runs").json()
+    assert body["source"] == "record" and [x["result"] for x in body["runs"]] == ["failed", "ok"]
+    assert no_reading["journal"] == []
+
+
+def test_a_job_of_the_reading_with_no_record_still_reads_its_journal(env, monkeypatch):
+    seen = []
+    monkeypatch.setattr(JR, "logs_rows", lambda scope, service, *a, **k: seen.append(service) or [{"result": "failed", "summary": "journal line"}])
+    got = env["client"].get("/api/schedules/mover/runs").json()
+    assert got["source"] == "logs" and seen == ["mover.service"]
+
+
+def test_a_name_with_only_an_empty_record_file_never_reaches_the_journal(env, monkeypatch):
+    seen = []
+    monkeypatch.setattr(JR, "logs_rows", lambda *a, **k: seen.append(a) or [])
+    env["runs"].mkdir(parents=True)
+    (env["runs"] / "sshd.jsonl").write_text("", encoding="utf-8")
+    assert env["client"].get("/api/schedules/sshd/runs").json()["source"] == "none" and seen == []
+
+
 @pytest.mark.parametrize("method", ["post", "put", "delete"])
 def test_the_route_reads_only(env, method):
     assert getattr(env["client"], method)("/api/schedules/mover/runs").status_code == 405

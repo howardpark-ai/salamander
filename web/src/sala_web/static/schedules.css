@@ -1,4 +1,4 @@
-/* the Overview's Schedules tab (index.html's #ov-schedules; one sortable table in a tab); colors and fonts
+/* the Overview's Schedules tab (index.html's #ov-schedules; one sortable table in a tab); colours and fonts
    come from style.css's variables. Every rule is scoped to #ov-schedules, so none of it can reach the Agents tab, the chat, the sidebar
    or the composer. One table: Job | Category | What it does | When | Lane (When: the schedule, the next and the last run, three lines); a heading sorts it and a second
    click reverses (the arrow shows which). On a phone the rows become cards with a Category chip and the sort menu above them does the
@@ -52,7 +52,7 @@
 /* what happens on a failure, under the project; the table's box clips (sessions.css), so it lets an open reason out */
 #ov-schedules .sc-flow { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
 #ov-schedules #sc-timers:has(.exp-help[aria-expanded="true"]) { overflow: visible; }
-#ov-schedules .sc-res-never { color: var(--faint); }   /* no last run on record: neutral grey, never the failed color */
+#ov-schedules .sc-res-never { color: var(--faint); }   /* no last run on record: neutral grey, never the failed colour */
 #ov-schedules .sc-res-failed { color: var(--error); font-weight: 600; }
 #ov-schedules .sc-res-running { color: var(--busy); }
 #ov-schedules .sc-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
