@@ -415,8 +415,8 @@ def test_check_says_found_for_an_open_row_with_an_item_and_not_found_for_one_wit
                          LG.event("link", "p:demo-a", now - MIN, item="demo#7"),
                          LG.event("open", "p:demo-b", now - MIN, src="terminal", session=SESSION)])
     rc, out = _run_check(tmp_path)
-    assert out.splitlines() == ["found p:demo-a item demo#7 state open", "not found p:demo-b"]
-    assert rc == 1      # the exit code is still the message check's: nothing matched "never drawn"
+    assert out.splitlines() == ["found p:demo-a item demo#7 state open", "not found p:demo-b", "check not found"]
+    assert rc == 1      # nothing matched "never drawn": the last line says so
 
 
 def test_check_lists_no_closed_row_and_no_row_of_another_session(tmp_path):
@@ -424,11 +424,11 @@ def test_check_lists_no_closed_row_and_no_row_of_another_session(tmp_path):
     LG.append(tmp_path, [LG.event("open", "p:demo-a", now - 2 * MIN, src="terminal", session=SESSION),
                          LG.event("close", "p:demo-a", now - MIN, why="click"),
                          LG.event("open", "p:demo-b", now - MIN, src="terminal", session="chat-other")])
-    assert _run_check(tmp_path) == (1, "")
+    assert _run_check(tmp_path) == (1, "check not found\n")
 
 
-def test_check_with_no_ledger_stays_quiet(tmp_path):
-    assert _run_check(tmp_path) == (1, "")
+def test_check_with_no_ledger_prints_only_the_check_line(tmp_path):
+    assert _run_check(tmp_path) == (1, "check not found\n")
 
 
 def _day_file(root: Path) -> Path:
@@ -446,8 +446,8 @@ def test_check_prints_an_error_line_for_a_corrupt_line_of_an_open_row_of_this_se
     LG.append(tmp_path, [LG.event("open", "p:demo-a", now - MIN, src="terminal", session=SESSION)])
     _append_raw(_day_file(tmp_path), '{"kind":"open","id":"p:demo-a","ts":"not a number"}')
     rc, out = _run_check(tmp_path)
-    assert out.splitlines() == ["not found p:demo-a", "error p:demo-a unreadable ledger line"]
-    assert rc == 1
+    assert out.splitlines() == ["not found p:demo-a", "error p:demo-a unreadable ledger line", "check error p:demo-a unreadable ledger line"]
+    assert rc == 2
 
 
 def test_check_ignores_a_corrupt_line_of_another_session_or_with_no_readable_id(tmp_path):
@@ -456,10 +456,10 @@ def test_check_ignores_a_corrupt_line_of_another_session_or_with_no_readable_id(
                          LG.event("close", "p:demo-a", now - MIN, why="click"),
                          LG.event("open", "p:demo-b", now - MIN, src="terminal", session="chat-other")])
     _append_raw(_day_file(tmp_path), '{"kind":"open","id":"p:demo-b","ts":"x"}', '{"kind":"open","id":"p:demo-a","ts":"x"}', '{"kind":"open","ts":', "not json at all")
-    assert _run_check(tmp_path) == (1, "")
+    assert _run_check(tmp_path) == (1, "check not found\n")
     LG.append(tmp_path, [LG.event("open", "p:demo-c", now, src="terminal", session=SESSION)])
     _append_raw(_day_file(tmp_path), '{"kind":"open","id":"p:demo-b","ts":"x"}', "not json at all")
-    assert _run_check(tmp_path) == (1, "not found p:demo-c\n")
+    assert _run_check(tmp_path) == (1, "not found p:demo-c\ncheck not found\n")
 
 
 def test_check_scans_only_the_day_files_the_reader_reads(tmp_path):
@@ -473,7 +473,7 @@ def test_check_scans_only_the_day_files_the_reader_reads(tmp_path):
         (d / name).write_text(bad)
     assert LG.day_files(tmp_path, now) == [today]
     rc, out = _run_check(tmp_path)
-    assert out.splitlines() == ["not found p:demo-a"]
+    assert out.splitlines() == ["not found p:demo-a", "check not found"]
     assert rc == 1
 
 
@@ -485,14 +485,98 @@ def test_check_treats_a_boolean_ts_as_the_reader_does(tmp_path):
     assert LG.valid({"kind": "open", "id": "p:demo-b", "ts": 5})
     assert [e["id"] for e in LG.events(tmp_path, now)] == ["p:demo-a"]      # the reader dropped both lines
     rc, out = _run_check(tmp_path)
-    assert out.splitlines() == ["not found p:demo-a", "error p:demo-a unreadable ledger line"]      # the scan counts the line the reader dropped
-    assert rc == 1
+    assert out.splitlines() == ["not found p:demo-a", "error p:demo-a unreadable ledger line", "check error p:demo-a unreadable ledger line"]      # the scan counts the line the reader dropped
+    assert rc == 2
 
 
-def test_check_exits_1_on_an_error_even_when_the_message_was_drawn(tmp_path):
+def test_check_exits_2_on_an_error_even_when_the_message_was_drawn(tmp_path):
     now = int(time.time() * 1000)
     LG.append(tmp_path, [LG.event("open", "p:demo-a", now - MIN, src="terminal", session=SESSION, item=7)])
     (tmp_path / "chat-rendered.log").write_text("2026-12-04T18:00:00+09:00\t%s\tmsg-demo\tassistant\tabc123abc123\tnever drawn\n" % SESSION)
     rc, out = _run_check(tmp_path)
-    assert out.splitlines() == ["error p:demo-a item unreadable"]
+    assert out.splitlines() == ["error p:demo-a item unreadable", "check error p:demo-a item unreadable"]
+    assert rc == 2
+
+
+# ── the item id a row is opened with (chatledger.item_in) ─────────────────────────────────────────────────
+
+def _items(root: Path) -> dict[str, str]:
+    return {r["id"]: r["item"] for r in LG.fold(LG.events(root, NOW, zone=ZONE))}
+
+
+def test_a_row_opened_from_text_carries_the_one_item_the_text_names(tmp_path):
+    LG.open_web(tmp_path, "ab12", "please look at demo#42 today", NOW, SESSION, ZONE)
+    LG.open_web(tmp_path, "cd34", "what is the state of s9?", NOW + MIN, SESSION, ZONE)
+    LG.open_from_record(tmp_path, [prompt("u1", NOW + 2 * MIN, "check (demo#7) and tell me")], SESSION, ZONE, NOW + 2 * MIN)
+    assert _items(tmp_path) == {"o:ab12": "demo#42", "o:cd34": "s9", "p:u1": "demo#7"}
+
+
+def test_a_row_opened_from_text_stays_unlinked_for_no_item_or_two_and_a_link_still_fills_it(tmp_path):
+    LG.open_web(tmp_path, "ab12", "no reference here, only 3 files", NOW, SESSION, ZONE)
+    LG.open_web(tmp_path, "cd34", "compare demo#1 with demo#2", NOW + MIN, SESSION, ZONE)
+    LG.open_web(tmp_path, "ef56", "demo#5 and again demo#5", NOW + 2 * MIN, SESSION, ZONE)
+    assert _items(tmp_path) == {"o:ab12": "", "o:cd34": "", "o:ef56": "demo#5"}
+    LG.append(tmp_path, [LG.event("link", "o:ab12", NOW + 3 * MIN, item="demo#8")])
+    assert _items(tmp_path)["o:ab12"] == "demo#8"
+
+
+def test_a_prompt_that_takes_over_a_web_row_keeps_the_item_of_its_text(tmp_path):
+    LG.open_web(tmp_path, "ab12", "look at demo#3", NOW, SESSION, ZONE)
+    LG.open_from_record(tmp_path, [prompt("u1", NOW + 1000, "look at demo#3")], SESSION, ZONE, NOW + 1000)
+    assert _items(tmp_path) == {"p:u1": "demo#3"}
+
+
+# ── `sala chat log --check` and a relay the front session answered only in its own pane ────────────────────
+
+def _store(root: Path):
+    from sala_web import chatstore as CS
+    return CS
+
+
+def _relay(root: Path, ms: int) -> None:
+    _store(root).append(root, SESSION, frm="other", to=SESSION, body="[stackshot message] from demo-back: it is ready", src="hook-prompt", ts_ms=ms)
+
+
+def test_check_flags_a_relay_whose_turn_ended_with_no_line_to_the_owner(tmp_path):
+    now = int(time.time() * 1000)
+    _relay(tmp_path, now - 3 * MIN)
+    _store(tmp_path).write_turn_end(tmp_path, SESSION, ts_ms=now - 2 * MIN)
+    rc, out = _run_check(tmp_path)
+    assert out.splitlines() == ["row r:%s:1 relay-unanswered" % SESSION, "check not found"]
     assert rc == 1
+
+
+def test_check_does_not_flag_a_relay_the_front_agent_answered_to_the_owner(tmp_path):
+    now = int(time.time() * 1000)
+    _relay(tmp_path, now - 4 * MIN)
+    _store(tmp_path).write_reply(tmp_path, SESSION, "[answer] demo-back says it is ready", ts_ms=now - 3 * MIN)
+    _store(tmp_path).write_turn_end(tmp_path, SESSION, ts_ms=now - 2 * MIN)
+    assert _run_check(tmp_path) == (1, "check not found\n")
+
+
+def test_check_does_not_flag_a_relay_whose_turn_has_not_ended(tmp_path):
+    now = int(time.time() * 1000)
+    _relay(tmp_path, now - 3 * MIN)
+    assert _run_check(tmp_path) == (1, "check not found\n")
+
+
+def test_check_says_found_and_exits_0_for_a_drawn_message_with_nothing_wrong(tmp_path):
+    (tmp_path / "chat-rendered.log").write_text("2026-12-04T18:00:00+09:00\t%s\tmsg-demo\tassistant\tabc123abc123\tnever drawn\n" % SESSION)
+    assert _run_check(tmp_path) == (0, "check found\n")
+
+
+def test_check_says_not_found_for_a_drawn_message_when_a_relay_is_unanswered(tmp_path):
+    now = int(time.time() * 1000)
+    (tmp_path / "chat-rendered.log").write_text("2026-12-04T18:00:00+09:00\t%s\tmsg-demo\tassistant\tabc123abc123\tnever drawn\n" % SESSION)
+    _relay(tmp_path, now - 3 * MIN)
+    _store(tmp_path).write_turn_end(tmp_path, SESSION, ts_ms=now - 2 * MIN)
+    rc, out = _run_check(tmp_path)
+    assert out.splitlines()[-1] == "check not found" and rc == 1
+
+
+def test_check_exits_2_when_the_store_cannot_be_read(tmp_path):
+    (tmp_path / "chat-record").mkdir()
+    (tmp_path / "chat-record" / "store").write_text("a file where the store folder should be")
+    rc, out = _run_check(tmp_path)
+    assert out.splitlines() == ["error store NotADirectoryError", "check error store NotADirectoryError"]
+    assert rc == 2

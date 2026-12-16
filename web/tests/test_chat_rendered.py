@@ -234,9 +234,9 @@ def test_a_damaged_line_is_skipped_not_fatal(tmp_path):
 @pytest.mark.parametrize("want,rc", [("m-first-one", 0), ("m-first-o", 1), ("m-fir", 1), ("m-zzzz-one", 1), ("the deck is due", 1), ("due at noon", 1), ("THE DECK IS  DUE at noon.", 0),
                                      ("What is due on Friday?", 0), ("drawing slide 4", 0), ("The deck is due at noon.", 0), ("never shown", 1), ("", 1),
                                      ("u-other", 1), ("Elsewhere", 1)])
-def test_check_exits_0_for_a_message_that_was_shown_and_1_for_none(tmp_path, want, rc):
+def test_check_exits_0_for_a_message_that_was_shown_and_1_for_none_with_one_check_line(tmp_path, want, rc):
     seed(tmp_path)
-    assert run(tmp_path, "log", "--session", "chat-a", "--check", want) == (rc, "", "")
+    assert run(tmp_path, "log", "--session", "chat-a", "--check", want) == (rc, "check found\n" if rc == 0 else "check not found\n", "")
 
 
 def test_check_takes_a_text_whole_not_as_a_piece_of_one(tmp_path):

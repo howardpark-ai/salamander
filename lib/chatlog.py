@@ -6,12 +6,13 @@ Read-only. Times are shown in SALA_TZ (an IANA name), else this machine's own zo
   chat log --session NAME [--since T] [--until T] [--json]       the lines of the session, oldest first
   chat log --session NAME --check TEXT_OR_ID [--since T] [--until T]
                                                                  prints a line for each open request row of the session: `found ROW item ID state open`,
-                                                                 `not found ROW` (no item), or `error ROW reason`; exit 1 when any error line is printed,
-                                                                 else 0 when a rendered message matches and 1 when none does
+                                                                 `not found ROW` (no item), or `error ROW reason`, and `row ROW relay-unanswered` for a
+                                                                 relay the front session ended its turn on with no line to the owner; then one last line:
+                                                                 `check found`, `check not found` or `check error REASON`
   chat delivered --session NAME [--json] <message-id>...         per hand-off message id: was the reply that carried it drawn, and when (lib/chatdelivered.py)
 
 T is HH:MM (today in that zone) or an ISO date or date and time (2026-12-04, 2026-12-04T18:35, with an offset or without: without, the zone's own).
-Exit: 0 done (a match for --check and no error line), 1 no match for --check or an error line, 2 a call that is wrong.
+Exit: 0 done (--check: a match, no unanswered relay and no error line), 1 --check found no match or an unanswered relay, 2 a call that is wrong or a --check that could not run to an answer (an error line).
 """
 
 from __future__ import annotations
@@ -144,6 +145,38 @@ def ledger_lines(root, session, z, now_ms=None):
     return lines, any(l.startswith("error ") for l in lines)
 
 
+def relay_lines(root, session, now_ms=None, lo=None, hi=None):
+    """(lines, bad): `row ROW relay-unanswered` for each relay that reached `session` (a store line from "other" to the session: a message a back session sent it) when the
+    session's turn then ended (a `turn_end` line after the relay) and no store line addressed to "user" came after the relay: the front agent answered in its own pane
+    only. A voided (refused) reply does not count as an answer. Only relays of the ledger's look-back (and of --since/--until, when given) are read. `error store <ExceptionName>`
+    (bad) when the store cannot be read. Read-only."""
+    sys.dont_write_bytecode = True
+    src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "src")
+    if src not in sys.path:
+        sys.path.insert(0, src)
+    now = now_ms if now_ms is not None else int(datetime.datetime.now().timestamp() * 1000)
+    try:
+        from pathlib import Path
+        from sala_web import chatledger, chatrecord, chatstore
+        raw = chatstore._raw(Path(root), session)
+        voided = {d.get("ref") for d in raw if d.get("kind") == "void"}
+        floor = now - chatledger.LOOKBACK_DAYS * chatrecord.DAY_MS
+        out = []
+        for i, d in enumerate(raw):
+            ts = d.get("ts")
+            if d.get("kind") != "text" or d.get("from") != "other" or d.get("to") != session or not isinstance(ts, int) or isinstance(ts, bool) or ts < floor:
+                continue
+            if (lo is not None and ts < lo.timestamp() * 1000) or (hi is not None and ts > hi.timestamp() * 1000):
+                continue
+            later = raw[i + 1:]
+            owner = any(x.get("to") == "user" and x.get("kind") not in ("turn_end", "void", "claim") and x.get("id") not in voided and x.get("status") != "refused" for x in later)
+            if not owner and any(x.get("kind") == "turn_end" for x in later):
+                out.append("row %s relay-unanswered" % fold(d.get("id")))
+        return out, False
+    except Exception as x:
+        return ["error store %s" % fold(type(x).__name__)], True
+
+
 def main(argv, root, out=sys.stdout, err=sys.stderr):
     if len(argv) >= 1 and argv[0] in ("-h", "--help", "help"):
         print(USAGE, file=out)
@@ -213,9 +246,18 @@ def main(argv, root, out=sys.stdout, err=sys.stderr):
     rows = [r for r in read(root, session) if (lo is None or r["time"] >= lo) and (hi is None or r["time"] <= hi)]
     if check is not None:
         lines, bad = ledger_lines(root, session, z)
+        more, bad2 = relay_lines(root, session, None, lo, hi)
+        lines += more
         for line in lines:
             print(line, file=out)
-        return 0 if any(matches(r, check) for r in rows) and not bad else 1
+        if bad or bad2:
+            print("check error %s" % fold(next(l for l in lines if l.startswith("error "))[len("error "):]), file=out)
+            return 2
+        if any(l.endswith(" relay-unanswered") for l in lines) or not any(matches(r, check) for r in rows):
+            print("check not found", file=out)
+            return 1
+        print("check found", file=out)
+        return 0
     if as_json:
         print(json.dumps([{"time": r["time"].astimezone(z).isoformat(timespec="seconds"), "session": r["session"], "id": r["id"], "kind": r["kind"],
                            "hash": r["hash"], "text": r["text"]} for r in rows], ensure_ascii=False), file=out)
