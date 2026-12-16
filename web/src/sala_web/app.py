@@ -61,6 +61,7 @@ from .appstate import AppState
 from . import account as ACC
 from . import owner as OW
 from . import signin_guard as SG
+from .prefix_header import PrefixHeader
 from . import lanenames as LNM
 from . import lanes as LN
 from . import lanestate as LS
@@ -82,7 +83,7 @@ from . import tmuxio as T
 from . import webpush as WP
 from . import transcript as TR
 from . import usage as USG
-from .config import SHELL_SESSION, Settings, _stackshot_get_cmd, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, sala_setting
+from .config import SHELL_SESSION, Settings, _stackshot_get_cmd, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting
 from .appconst import (
     GRACEFUL_SHUTDOWN_S,
     IMAGE_HEADERS,
@@ -377,7 +378,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # chatName: the name the chat session's entry shows (config.chat_name; one line of at most 40 characters); the page names the sender with it. No key when none is set
         page, styles = page_versions()
         version = await run_in_threadpool(st.sala_version.get)   # the very first read runs the command
-        return JSONResponse({"terminalUrl": settings.terminal_url, "version": page, "styles": styles, "commit": st.commit,
+        return JSONResponse({"terminalUrl": (prefix_or(settings.path_prefix) + "/tty/?arg=") if settings.terminal_url == settings.path_prefix + "/tty/?arg=" else settings.terminal_url, "version": page, "styles": styles, "commit": st.commit,
                              "shellSession": SHELL_SESSION, "host": socket.gethostname().split(".")[0], "brand": brand_suffix(),
                              "scopes": SC.names(), "defaultScope": SC.default(), **TZ.info(), **({"salaVersion": version} if version else {}),
                              **({"chatName": shown} if (shown := chat_name()) else {})},
@@ -796,7 +797,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):
             await asyncio.wait_for(sender, GRACEFUL_SHUTDOWN_S - 1)   # a message being typed is finished; else it is left typing and a restart fails it, never sends it twice
 
-    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(SG.SigninGuard, email_of=owners.email_of)])   # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN
+    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(PrefixHeader), Middleware(SG.SigninGuard, email_of=owners.email_of)])   # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN
     app.state.settings = settings
     app.state.shutting_down = st.shutting_down
     app.state.build_version = build_version

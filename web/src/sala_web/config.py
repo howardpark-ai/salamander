@@ -7,6 +7,8 @@ server address (the board items') in $XDG_CONFIG_HOME/stackshot/, where stacksho
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import os
 import re
 from dataclasses import dataclass, field
@@ -36,12 +38,49 @@ def sala_setting(name: str, default: str = "") -> str:
     return found or default
 
 
+PREFIX_RE = re.compile(r"[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*")
+PREFIX_MAX = 100
+_request_prefix: contextvars.ContextVar[str | None] = contextvars.ContextVar("sala_web_request_prefix", default=None)
+
+
 def path_prefix() -> str:
-    """The path the app is served under behind a strip-prefix proxy (SALA_WEB_PATH_PREFIX, `/sessions` for `https://host/sessions/`), or "" (the
-    default: served at the root). Normalized to a leading "/" and no trailing one; a value with a character a path segment cannot hold is "" (off).
-    The proxy removes it before the app sees the path, so no route changes: only the absolute links and redirects the app builds carry it."""
+    """The path the app is served under behind a strip-prefix proxy, or "" (the default: served at the root). It is the prefix of the request being
+    served when a trusted proxy sent one (request_prefix below), else SALA_WEB_PATH_PREFIX (`/sessions` for `https://host/sessions/`). Normalized to
+    a leading "/" and no trailing one; a value with a character a path segment cannot hold is "" (off). The proxy removes it before the app sees the
+    path, so no route changes: only the absolute links and redirects the app builds carry it."""
+    per_request = _request_prefix.get()
+    if per_request is not None:
+        return per_request
     v = sala_setting("SALA_WEB_PATH_PREFIX").strip().strip("/")
-    return "/" + v if v and re.fullmatch(r"[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*", v) else ""
+    return "/" + v if v and PREFIX_RE.fullmatch(v) else ""
+
+
+def prefix_or(default: str) -> str:
+    """The request's prefix when a trusted proxy sent one, else `default` (a value read once at startup, such as Settings.path_prefix)."""
+    per_request = _request_prefix.get()
+    return default if per_request is None else per_request
+
+
+def header_prefix(raw: str | None) -> str | None:
+    """A prefix a proxy sent in X-Forwarded-Prefix, normalized the way the setting is, or None when it is not usable: empty, over 100 characters,
+    a character a path segment cannot hold, or a `.` or `..` segment."""
+    if raw is None or len(raw) > PREFIX_MAX or raw.startswith("//"):
+        return None
+    v = raw.strip().strip("/")
+    if not v or not PREFIX_RE.fullmatch(v) or any(seg in (".", "..") for seg in v.split("/")):
+        return None
+    return "/" + v
+
+
+@contextlib.contextmanager
+def request_prefix(value: str | None):
+    """Make path_prefix() answer `value` (a header_prefix result) for the code run inside, in this task and the threads and tasks it starts; None
+    leaves the setting in force. The previous value is restored on exit."""
+    token = _request_prefix.set(value)
+    try:
+        yield
+    finally:
+        _request_prefix.reset(token)
 
 
 def app_origins() -> frozenset[str]:
@@ -316,7 +355,7 @@ class Settings:
     sala_models: Path = field(default_factory=lambda: Path(
         os.environ.get("SALA_WEB_SALA_MODELS") or _state_home() / "salamander" / "models.tsv"))
     terminal_url: str = field(default_factory=lambda: os.environ.get(
-        "SALA_WEB_TERMINAL_URL", path_prefix() + "/tty/?arg="))  # ttyd behind the same host and Access app (under the path prefix, when one is set)
+        "SALA_WEB_TERMINAL_URL", path_prefix() + "/tty/?arg="))   # an explicit value is kept; the default follows the request's prefix (app.py /api/config)  # ttyd behind the same host and Access app (under the path prefix, when one is set)
     path_prefix: str = field(default_factory=path_prefix)   # SALA_WEB_PATH_PREFIX, read once: "" or "/sessions"
     max_upload_bytes: int = 20 * 1024 * 1024   # an image
     # any other file: streamed to disk, refused past this size or when it would leave under min_free_bytes free
