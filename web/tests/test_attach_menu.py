@@ -1,4 +1,4 @@
-"""The attach button on Android: a two-entry menu (photos and videos, files and camera), and every other platform's single tap
+"""The attach button on a touch-first device (Android, or a coarse primary pointer): a menu (photos and videos, files and camera), and every other platform's single tap
 straight to the file chooser as before (attach.js: the attach button, #attach-menu and the two file inputs).
 
 The page parts run in a headless Chromium when one is installed (conftest.py: `served`, `browser`); without one they are
@@ -69,8 +69,10 @@ CHAT_STILL = """new Promise((res) => { const t0 = Date.now(); let last = "", sin
   })(); })"""
 
 
-def open_page(served, browser, ua: str) -> None:
+def open_page(served, browser, ua: str, pointer: str | None = None) -> None:
     browser.send("Emulation.setUserAgentOverride", {"userAgent": ua})
+    if pointer is not None:   # touch emulation is what makes Chrome's primary pointer coarse (off: the mouse, fine)
+        browser.send("Emulation.setTouchEmulationEnabled", {"enabled": pointer == "coarse", "maxTouchPoints": 5})
     browser.open(f"{served['url']}/#s={NAME}")
     browser.wait_ready(CHAT_READY)
     browser.evaluate(CHAT_STILL)
@@ -186,3 +188,30 @@ def test_other_platforms_tap_goes_straight_to_the_chooser(served, browser):
         # a pick through the chooser's input attaches as before
         pick_into(browser, "file-input", "shot.png", "image/png", PNG)
         assert browser.evaluate(WAIT_CHIPS % 1)["chips"] == 1, ua
+
+
+def test_tablet_with_a_desktop_user_agent_and_a_coarse_pointer_gets_the_menu(served, browser):
+    # a Galaxy Tab's Chrome sends a desktop user agent (no "Android"): the coarse primary pointer still means touch
+    open_page(served, browser, DESKTOP_UA, pointer="coarse")
+    assert browser.evaluate("matchMedia('(pointer: coarse)').matches") is True
+    before = browser.evaluate(STATE)
+    assert before["haspopup"] == "menu" and before["expanded"] == "false", before
+    tap_attach(browser)
+    got = browser.evaluate(STATE)
+    assert got["shown"] is True and got["expanded"] == "true" and got["picks"] == [], got
+    assert [i["text"] for i in got["items"]] == ["Photos and videos", "Files and camera", "Paste image"]
+
+
+def test_desktop_user_agent_with_a_fine_pointer_opens_the_chooser_directly(served, browser):
+    open_page(served, browser, DESKTOP_UA, pointer="fine")
+    assert browser.evaluate("matchMedia('(pointer: coarse)').matches") is False   # a mouse, not a touch screen
+    tap_attach(browser)
+    got = browser.evaluate(STATE)
+    assert got["picks"] == [["file-input", None, True]] and got["shown"] is False and got["expanded"] is None, got
+
+
+def test_android_user_agent_gets_the_menu_whatever_the_pointer(served, browser):
+    open_page(served, browser, ANDROID_UA, pointer="fine")
+    tap_attach(browser)
+    got = browser.evaluate(STATE)
+    assert got["shown"] is True and got["picks"] == [], got

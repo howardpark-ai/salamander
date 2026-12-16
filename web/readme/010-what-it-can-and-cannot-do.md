@@ -156,7 +156,7 @@
     box in the pane"), and the terminal tab is the way to type to it.
 - Sending is allowed while the session is busy: Claude Code queues the prompt.
 - Images and files: pasted into the composer, dropped on the page, or picked with the attach button beside it (a file chooser
-  for any file; on Android the attach button opens a three-entry menu instead: "Photos and videos" (`#photo-input`,
+  for any file; on Android (its user agent) or any touch-first device (a coarse primary pointer, as a tablet whose Chrome sends a desktop agent has) the attach button opens a three-entry menu instead: "Photos and videos" (`#photo-input`,
   `accept="image/*,video/*"`, which Chrome shows as the photo picker), "Files and camera" (`#file-input`, no accept
   list, the chooser with the camera) and "Paste image" (`#attach-paste`: `navigator.clipboard.read()` inside the tap, one
   picture per clipboard item, the same upload path; an empty clipboard, a refused read and a browser with no clipboard API each
