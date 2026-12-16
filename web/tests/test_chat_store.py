@@ -758,7 +758,8 @@ def test_a_delivered_message_does_not_take_the_screen_message_of_a_short_reply(t
     CS.write_input(root, NAME, "Another Claude session sent a message:\nfrom: demo-other\n\nplease say ok when you are done", "hook-prompt", ts_ms=ms(1))
     CS.write_reply(root, NAME, "ok", ts_ms=ms(2))
     rows = CS.compare(root, NAME, sess=None, projects_dir=tmp_path / "projects", owner=OWNER)
-    assert [(r["from"], r["drawn"], r["flag"]) for r in rows] == [("other", False, False), (NAME, True, False)]
+    # the short reply stays held (no day release): flagged, not drawn, and the delivered message did not take its screen message
+    assert [(r["from"], r["drawn"], r["flag"]) for r in rows] == [("other", False, False), (NAME, False, True)]
 
 
 def test_an_input_stored_twice_and_a_pasted_wrapper_are_one_drawn_message(tmp_path, screen_from_store):
