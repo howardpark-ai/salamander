@@ -45,7 +45,7 @@ html[data-ui="v3"] #v3-bar-end { grid-column: 4; grid-row: 1; position: relative
 html[data-ui="v3"] #v3-bar #chat-strip-wait { position: static; z-index: auto; background: none; border-bottom: 0; box-shadow: none; grid-column: 1 / -1; grid-row: 1 / span 2; display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; }
 html[data-ui="v3"] #v3-bar #chat-strip-wait[hidden] { display: none; }
 html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-bar { grid-column: 2; }
-html[data-ui="v3"] #v3-bar #chat-strip-wait .wait[role="tabpanel"] { grid-column: 1 / -1; max-height: 40vh; }   /* the strip's 40vh does not bound a subgrid's rows: the list is cut here, so a long one scrolls */
+html[data-ui="v3"] #v3-bar #chat-strip-wait .wait[role="tabpanel"] { grid-column: 1 / -1; }
 /* (from 921 px the open list goes back to the tabs' column: the last rule of v3-strip.css) */
 
 /* the two buttons: the same elements as the header's, a square each, both as high as a tab. The overview and the New session page hide them in
