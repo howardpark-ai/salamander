@@ -75,6 +75,13 @@ def test_the_tap_is_behind_the_pages_mark_and_posts_to_one_address():
     assert len(posts) == 1 and len(re.findall(r"method: \"POST\"", SOURCE)) == 1
 
 
+def test_the_cards_class_toggles_are_given_a_boolean_never_a_missing_value():
+    """classList.toggle(name, undefined) flips the class instead of setting it, so a card with no tap state (the flag off) lost its plain look every other paint."""
+    body = SOURCE[SOURCE.index("function paintCard(c)"):]
+    body = body[:body.index("\n  }\n")]
+    assert "const off = plain(it, c.box) || !!tap || !!c.tapDone;" in body
+
+
 def test_a_refused_tap_reads_the_ask_again_from_the_board_not_the_copy():
     assert '"fresh=1"' in SOURCE and 'code === "stale"' in SOURCE and "e.fresh = true; e.at = 0;" in SOURCE
 

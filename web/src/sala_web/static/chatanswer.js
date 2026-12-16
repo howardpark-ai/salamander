@@ -281,7 +281,7 @@ window.SalaAnswerFrame = (() => {
     const tapWant = tapOn() && c.newest && it.kind !== "step" && it.listed && !c.tapDone && WAITING.has(s) && !(c.box && c.box.quiet);
     if (tapWant) wantStep(it, true);
     const read = it.stepKey ? steps.get(it.stepKey) : null, tap = tapWant && read && read.ref ? read : null;
-    const off = plain(it, c.box) || !!tap || c.tapDone;
+    const off = plain(it, c.box) || !!tap || !!c.tapDone;   // a boolean always: classList.toggle(name, undefined) flips the class instead of setting it
     c.node.classList.toggle("ans-newest", c.newest);   // a card without it is an earlier one still sending: not shown (chatanswer.css)
     c.node.classList.toggle("ans-plain", off);
     c.node.classList.toggle("ans-done", c.tapDone || (s === "answered" && !(c.box && c.box.quiet)));
