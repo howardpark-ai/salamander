@@ -595,3 +595,79 @@ def test_a_store_reply_just_after_a_transcripts_marker_is_that_reply_and_a_later
     s = sd()
     from_store.st.annotate(scopes_of(s), AT(20))
     assert s["unread_count"] == 1
+
+
+# ---------- the grace is spent once; the store flag follows the store; a poisoned file is parsed once; the others cost no store work ----------
+
+def _legacy_marker(store, at):
+    store.path.parent.mkdir(parents=True, exist_ok=True)
+    store.path.write_text(json.dumps({"version": 1, "sessions": {CHAT: {"read": at, "seen": at}}}))
+
+
+def test_the_grace_of_a_transcripts_marker_is_spent_by_the_first_read_of_the_store(store, from_store):
+    marker = AT(10)
+    _legacy_marker(store, marker)
+    from_store.reply("The reply the owner already read.", marker + 5_000)
+    s = sd()
+    from_store.st.annotate(scopes_of(s), marker + 10_000)           # no mark_read anywhere
+    assert (s["unread"], s["unread_count"]) == (False, 0)
+    assert json.loads(store.path.read_text())["sessions"][CHAT]["store"] is True
+    from_store.reply("New, one minute after the marker.", marker + 60_000)
+    s = sd()
+    from_store.st.annotate(scopes_of(s), marker + 70_000)
+    assert (s["unread"], s["unread_count"]) == (True, 1)
+
+
+def test_the_store_flag_is_set_only_for_a_time_that_came_from_the_store(store, from_store):
+    store.write([human("hi", 1), assistant("From the transcript.", 3)])
+    _hand_written(from_store.root_dir, CHAT, [_line(1, CHAT, "user", "Hello.", AT(1)),
+                                              {"v": 1, "id": f"r:{CHAT}:2", "seq": 2, "kind": "void", "ref": ["x"], "ts": AT(2)}])
+    s = sd()
+    from_store.st.annotate(scopes_of(s), AT(20))                                  # first sight, the transcript answers
+    assert "store" not in json.loads(store.path.read_text())["sessions"][CHAT]
+    store.append([human("again", 7), assistant("Second.", 8)])
+    assert from_store.st.mark_read(CHAT, CWD, SID, AT(21)) is True
+    assert "store" not in json.loads(store.path.read_text())["sessions"][CHAT]    # the time was the transcript's
+
+
+def test_a_file_that_cannot_be_parsed_is_parsed_once_for_each_change(store, from_store, monkeypatch):
+    _hand_written(from_store.root_dir, CHAT, [_line(1, CHAT, "user", "Hello.", AT(1)),
+                                              {"v": 1, "id": f"r:{CHAT}:2", "seq": 2, "kind": "void", "ref": ["x"], "ts": AT(2)}])
+    folds = []
+    real = CS._fold
+    monkeypatch.setattr(CS, "_fold", lambda rows: (folds.append(1), real(rows))[1])
+    for _ in range(4):
+        assert from_store.count() == 0                                            # no transcript: 0, and no failure
+    assert len(folds) == 1
+    with (CS._dir(from_store.root_dir) / f"{CHAT}.jsonl").open("a") as f:
+        f.write(json.dumps(_line(3, CHAT, "user", "More.", AT(3))) + "\n")
+    from_store.count()
+    from_store.count()
+    assert len(folds) == 2
+
+
+def test_a_store_file_that_cannot_be_opened_falls_back_like_a_corrupt_one(store, from_store):
+    store.write([human("hi", 1), assistant("From the transcript.", 3)])
+    (CS._dir(from_store.root_dir) / f"{CHAT}.jsonl").mkdir(parents=True)          # stat works, open does not
+    assert from_store.count() == 1
+    assert from_store.st.reply_ts(CWD, SID, name=CHAT) == MS(3)
+
+
+def test_a_timestamp_that_is_a_bool_is_no_reply_time(store, from_store):
+    _hand_written(from_store.root_dir, CHAT, [_line(1, CHAT, "user", "Hi.", AT(1)), _line(2, CHAT, "user", "Odd.", True), _line(3, CHAT, "user", "Fine.", AT(3))])
+    assert from_store.count() == 2                                                # the line with a bool for its time is none of them
+    assert from_store.st.reply_ts(CWD, SID, name=CHAT) == AT(3)
+
+
+def test_the_other_sessions_cost_no_store_work_and_the_chat_name_is_read_once(store, from_store, monkeypatch):
+    names = []
+    state = UR.ReadState(store.path, store.transcript.parent.parent, chat=lambda: (names.append(1), CHAT)[1], owner=lambda: OWNER, store_root=from_store.root_dir)
+    store.write([human("hi", 1), assistant("Hello.", 2)])
+    from_store.reply("Hello.", AT(2))
+    checked = []
+    real = CU.from_store
+    monkeypatch.setattr(CU, "from_store", lambda root: (checked.append(1), real(root))[1])
+    state.annotate(scopes_of(*[sd(CHAT)] + [sd(f"demo-{n}") for n in range(6)]), AT(20))
+    names.clear(), checked.clear()
+    state.annotate(scopes_of(*[sd(CHAT)] + [sd(f"demo-{n}") for n in range(6)]), AT(20))
+    assert len(names) == 1 and len(checked) == 1

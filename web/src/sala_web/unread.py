@@ -17,7 +17,7 @@ ended stay counted. A session with no entry yet is on first sight: its entry is 
 nothing is unread on the first list after a deploy, and only a reply after that is.
 
 The CHAT SESSION (SALA_CHAT_SESSION) is the one exception. Its count is read from the chat store (chatstore.py), not the transcript: the replies the session wrote
-to the owner (a store line from the session, `to` "user", status ok) after the marker; a reply to sessions only adds nothing, and a reply of a turn another session started
+to the owner (a store line from the session, `to` "user", status ok) after the marker (a marker the transcript made is moved up once, over STORE_GRACE_MS, to the store reply that stands for it: `_adopt`); a reply to sessions only adds nothing, and a reply of a turn another session started
 adds one as the page draws it (chatunread.py: store_count_since; SALA_CHAT_FROM=transcript keeps the rule below, with the transcript's tail and the Keeper).
 The rule below is that older one: Its page shows every reply the session writes, whatever started the turn (chatthread.py), so for that
 session alone `unread_count` counts, and "read" moves to, the replies the owner would see (chatunread.py: the same Keeper the page runs, the same owner name), a reply
@@ -159,45 +159,70 @@ class ReadState:
         self._paths[key] = (path, time.monotonic())
         return path
 
-    def _from_store(self, name: str) -> bool:
-        """Whether `name` is the chat session and its replies are read from the chat store (chatunread.from_store)."""
-        chat = self._chat()
-        return bool(chat) and name == chat and CU.from_store(self.store_root)
+    def _cache(self, chat: bool) -> TR.ReplyCache:
+        return self.chat_replies if chat else self.replies
 
-    def _entry(self, read: int, seen: int, name: str) -> dict:
-        """A marker row; `store` is set when the chat session's marker is a store line's time (the grace for a transcript's time is then not needed)."""
-        return {"read": read, "seen": seen, **({"store": True} if self._from_store(name) else {})}
+    def _kind(self, name: str, chat: bool | None, store: bool | None) -> tuple[bool, bool]:
+        """(is the chat session, are its replies read from the store) for `name`; annotate knows both and passes them, so the others cost no store work."""
+        if chat is None:
+            c = self._chat()
+            chat = bool(c) and name == c
+        if store is None:
+            store = chat and CU.from_store(self.store_root)
+        return chat, bool(store and chat)
 
-    def _cache(self, name: str) -> TR.ReplyCache:
-        chat = self._chat()
-        return self.chat_replies if chat and name == chat else self.replies
-
-    def reply_ts(self, cwd: str, session_id: str, fresh: bool = False, name: str = "") -> int | None:
-        """The time (epoch ms) of the session's latest reply (for the chat session `name`: the latest the owner would see), None when it has none (or no
-        transcript). `fresh` looks for a transcript again even when a recent look found none (opening a session is not a poll)."""
-        if self._from_store(name):
+    def _ts(self, cwd: str, session_id: str, fresh: bool, name: str, chat: bool | None, store: bool | None) -> tuple[int | None, bool]:
+        """(the time of the latest reply, whether it came from the store). A store that cannot be read gives the transcript's time."""
+        chat, store = self._kind(name, chat, store)
+        if store:
             try:
-                return CU.store_latest(self.store_root, name)
+                return CU.store_latest(self.store_root, name), True
             except Exception as e:      # noqa: BLE001 - a store that cannot be read never fails a request: this call reads the transcript
-                log.warning("unread: the chat store could not be read: %s", type(e).__name__)
+                log.debug("unread: the chat store could not be read: %s", type(e).__name__)
         path = self._path(cwd, session_id, fresh)
-        got = self._cache(name).get(path) if path else None
-        return got["ts"] if got else None
+        got = self._cache(chat).get(path) if path else None
+        return (got["ts"] if got else None), False
 
-    def reply_count(self, cwd: str, session_id: str, since_ms: int, strict: bool = False, name: str = "") -> int:
+    def reply_ts(self, cwd: str, session_id: str, fresh: bool = False, name: str = "", chat: bool | None = None, store: bool | None = None) -> int | None:
+        """The time (epoch ms) of the session's latest reply (for the chat session `name`: the latest the owner would see), None when it has none (or no
+        transcript). `fresh` looks for a transcript again even when a recent look found none (opening a session is not a poll). `chat` and `store` (is `name` the
+        chat session, and is it read from the store) are looked up when not given."""
+        return self._ts(cwd, session_id, fresh, name, chat, store)[0]
+
+    def reply_count(self, cwd: str, session_id: str, since_ms: int, strict: bool = False, name: str = "", chat: bool | None = None, store: bool | None = None) -> int:
         """The replies of the session newer than `since_ms` (for the chat session `name`: those the owner would see), at most COUNT_MAX; 0 with no transcript."""
-        if self._from_store(name):
+        chat, store = self._kind(name, chat, store)
+        if store:
             try:
                 return CU.store_count_since(self.store_root, name, since_ms, COUNT_MAX)
-            except Exception as e:      # noqa: BLE001 - as in reply_ts
-                log.warning("unread: the chat store could not be read: %s", type(e).__name__)
+            except Exception as e:      # noqa: BLE001 - as in _ts
+                log.debug("unread: the chat store could not be read: %s", type(e).__name__)
         path = self._path(cwd, session_id)
-        return self._cache(name).count_since(path, since_ms, strict) if path else 0
+        return self._cache(chat).count_since(path, since_ms, strict) if path else 0
+
+    def _adopt(self, e: dict, name: str) -> bool:
+        """The first time the chat session is read from the store with a marker the transcript made (no `store` flag): a store reply up to STORE_GRACE_MS after
+        that time is the reply the marker stands for (the Stop hook writes it a moment after the transcript's line), so the marker moves up to the latest such reply
+        and is flagged `store`; from then on a reply newer than the marker is new, the grace is spent. True when the row changed. Nothing is changed when the store
+        cannot be read (the transcript answers then, and the next read tries again)."""
+        try:
+            replies = CU.store_replies(self.store_root, name)
+        except Exception as ex:      # noqa: BLE001
+            log.debug("unread: the chat store could not be read: %s", type(ex).__name__)
+            return False
+        if e["read"]:
+            within = [r["ts"] for r in replies if r["ts"] <= e["read"] + STORE_GRACE_MS]
+            if within:
+                e["read"] = max(e["read"], max(within))
+        e["store"] = True
+        return True
 
     def annotate(self, scopes: list[dict], now_ms: int | None = None) -> None:
         """Set `unread_count` (an int) and `unread` (a bool, count > 0) on every session dict of group_sessions()'s result,
         making the entry of a front agent seen for the first time (read: nothing is unread on first sight)."""
         now = int(time.time() * 1000) if now_ms is None else now_ms
+        chat = self._chat()      # read once: only the chat session has store work, the others none
+        store_on: bool | None = None
         with self._lock:
             rows = self._load()
             dirty = False
@@ -208,18 +233,29 @@ class ReadState:
                         s["unread_count"] = 0
                         if not counts_unread(s):
                             continue
+                        name = s["name"]
+                        is_chat = bool(chat) and name == chat
+                        if is_chat and store_on is None:
+                            store_on = CU.from_store(self.store_root)
+                        use = is_chat and bool(store_on)
                         cwd, sid = s.get("cwd") or "", s.get("sessionId") or ""
-                        e = rows.get(s["name"])
+                        e = rows.get(name)
                         if e is None:
-                            rows[s["name"]] = self._entry(self.reply_ts(cwd, sid, name=s["name"]) or 0, now, s["name"])
+                            ts, from_store = self._ts(cwd, sid, False, name, is_chat, use)
+                            rows[name] = {"read": ts or 0, "seen": now, **({"store": True} if from_store else {})}
                             dirty = True
                             continue
                         if now - e["seen"] > SEEN_REFRESH_MS:
                             e["seen"] = now
                             dirty = True
-                        # a marker made before the store was read is the transcript's time; the store line of that reply is a little later
-                        since = e["read"] + (STORE_GRACE_MS if e["read"] and not e.get("store") and self._from_store(s["name"]) else 0)
-                        n = self.reply_count(cwd, sid, since, strict=s.get("status") != "idle", name=s["name"])
+                        if use and not e.get("store") and self._adopt(e, name):
+                            dirty = True
+                        strict = s.get("status") != "idle"
+                        if is_chat:
+                            n = self.reply_count(cwd, sid, e["read"], strict=strict, name=name, chat=True, store=use)
+                        else:      # the plain path, as before the store: no more work than that for each of the other sessions
+                            path = self._path(cwd, sid)
+                            n = self.replies.count_since(path, e["read"], strict) if path else 0
                         s["unread_count"] = n
                         s["unread"] = n > 0
             if dirty:
@@ -230,10 +266,11 @@ class ReadState:
         now = int(time.time() * 1000) if now_ms is None else now_ms
         with self._lock:
             rows = self._load()
-            ts = self.reply_ts(cwd, session_id, fresh=True, name=name) or 0
+            got, from_store = self._ts(cwd, session_id, True, name, None, None)
+            ts = got or 0
             e = rows.get(name)
             if e is not None and ts <= e["read"]:
                 return False
-            rows[name] = self._entry(max(ts, e["read"] if e else 0), now, name)
+            rows[name] = {"read": max(ts, e["read"] if e else 0), "seen": now, **({"store": True} if from_store else {})}
             self._save(rows, now)
             return True

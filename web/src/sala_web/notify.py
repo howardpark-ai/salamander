@@ -184,6 +184,11 @@ def first_line(text: str, owner: str, by: str | None = "human") -> str:
     return ""
 
 
+class _StoreTurn(NamedTuple):
+    by: str
+    scheduled: bool
+
+
 def rings_for_owner(turn, text: str, owner: str) -> bool:
     """Whether a reply may ring the phone, decided by who started its turn and by the label, never by its words. A turn the owner typed, a scheduled turn and a
     reply whose turn is not known (a card, a sent file) ring as before. A reply of any other turn (a peer's message, a notice, a background task's result) rings
@@ -221,6 +226,7 @@ class Notifier:
         self.step_of = step_of or (lambda item_id, other_board: None)     # itempanel.ItemReader.owner_step
         self.path = settings.state_dir / STATE_FILE
         self._ready_at = now() + grace
+        self._store_bad: dict[str, tuple | None] = {}     # session name -> its store file's signature at the last failed read (logged once for each)
         self._seen: dict[str, tuple] = {}     # session id -> its transcript's stamp at the last read that left nothing waiting
 
     # ---- state ----
@@ -360,11 +366,20 @@ class Notifier:
         for s in S.read_live_sessions(self.settings):
             if not s.name:
                 continue
-            if self._by_store(s, prefs):
+            by_store = self._by_store(s, prefs)
+            if by_store:
                 try:
                     self._store_events(s, state, floor, prefs, out)
-                except Exception as e:     # one unreadable store never stops the others
-                    log.warning("push: could not read a session: %s", type(e).__name__)
+                    self._store_bad.pop(s.name, None)
+                except Exception as e:     # a store that cannot be read: this tick reads the transcript's replies, as the older rule does
+                    by_store = False
+                    self._seen.pop(s.session_id, None)      # the transcript is read again this tick, changed or not
+                    if s.name in state.get("stored", ()):
+                        state["stored"].remove(s.name)      # the store is read as a first one when it comes back: what the transcript rang for is not news again
+                    sig = CU.signature(self.settings.sala_state_dir, s.name)
+                    if self._store_bad.get(s.name) != sig:     # said once for each change of the file
+                        self._store_bad[s.name] = sig
+                        log.warning("push: the chat store could not be read, the transcript is used: %s", type(e).__name__)
             try:
                 path = TR.transcript_path(self.settings.projects_dir, s.cwd, s.session_id)
                 if path is None:
@@ -373,7 +388,7 @@ class Notifier:
                 stamp = (st.st_size, st.st_mtime_ns, s.status)
                 if st.st_mtime < floor or self._seen.get(s.session_id) == stamp:
                     continue
-                waiting = self._session_events(s, path, st.st_size, state, floor, prefs, out)
+                waiting = self._session_events(s, path, st.st_size, state, floor, prefs, out, by_store)
             except Exception as e:     # one unreadable transcript never stops the others
                 log.warning("push: could not read a session: %s", type(e).__name__)
                 continue
@@ -385,7 +400,7 @@ class Notifier:
         """Whether the chat session's replies come from the chat store (the cards, files and error lines of its turns still come from the transcript)."""
         return prefs.replies == "chat" and s.name == chat_session() and CU.from_store(self.settings.sala_state_dir)
 
-    def _session_events(self, s, path, size: int, state: dict, floor: float, prefs: Prefs, out: list[dict]) -> bool:
+    def _session_events(self, s, path, size: int, state: dict, floor: float, prefs: Prefs, out: list[dict], by_store: bool = False) -> bool:
         """Adds the events of one session to `out`; True when a reply is not yet known to be final or drawn, so the session is read again."""
         window = CT.WINDOW_FIRST
         while True:
@@ -398,7 +413,7 @@ class Notifier:
         waiting, drawn = False, None
         owner = owner_name()
         if prefs.replies == "chat" and s.name == chat_session():
-            return self._thread_events(s, path, turns, lines, state, floor, prefs, owner, out, cards_only=self._by_store(s, prefs))
+            return self._thread_events(s, path, turns, lines, state, floor, prefs, owner, out, cards_only=by_store)
         for n, turn in enumerate(turns):
             reply = next((r for r in reversed(turn.replies) if r["text"]), None)
             if reply is None or reply["ts"] is None or not reply["uuid"]:
@@ -435,27 +450,39 @@ class Notifier:
                 out.append(self._reply_event(s, kind, reply["uuid"], line))
         return waiting
 
+    @staticmethod
+    def _store_rings(reply: dict, owner: str) -> bool:
+        """THE RING RULE of a store reply, the same table as main's (rings_for_owner): a reply of a turn the owner typed rings, a scheduled turn's rings (under
+        SALA_PUSH_SCHEDULED, asked by the caller), and a reply of any other turn (a peer's message, a notice, a board's) rings only when it opens with the urgent mark
+        `[for <owner>] urgent: <reason>`. The turn is the one chatunread._replies tells from the store's input lines (reply["by"], reply["scheduled"]); a card or a
+        sent file has no store line and rings from the transcript (_thread_events, turn unknown). Differs from the transcript rule in one way: a reply with no input
+        line before it in the store (a store that starts mid-turn) is taken as the owner's turn, where the transcript's turn is the real one."""
+        return rings_for_owner(_StoreTurn(reply["by"], reply["scheduled"]), reply["body"], owner)
+
     def _store_events(self, s, state: dict, floor: float, prefs: Prefs, out: list[dict]) -> None:
-        """_session_events for the chat session with replies = chat, read from the store: each reply the owner is to read that no ring was made for yet. A store line
-        is final when it exists (the Stop hooks have passed), so nothing waits. Its `id` is what is remembered as done. The first read of a session's store (a start
-        after the transcript path rang for these replies, whose ids are not the store's) rings nothing: what is there is not news."""
+        """_session_events for the chat session with replies = chat, read from the store: each reply the owner is to read that no ring was made for yet and that
+        _store_rings lets ring. A store line is final when it exists (the Stop hooks have passed), so nothing waits. Its `id` is what is remembered as done. The first
+        read of a session's store (a start after the transcript path rang for these replies, whose ids are not the store's) rings nothing: what is there is not news.
+        Nothing is changed in `state` and `out` when the read raises, so the caller can read the transcript for this tick."""
         owner = owner_name()
         replies = CU.store_replies(self.settings.sala_state_dir, s.name)
-        first = s.name not in state.setdefault("stored", [])
-        if first:
-            state["stored"].append(s.name)
+        first = s.name not in state.get("stored", [])
+        marks: dict[str, float] = {}
+        found: list[dict] = []
         for r in replies:
             at = r["ts"] / 1000
             if at < floor or r["id"] in state["done"]:
                 continue
-            state["done"][r["id"]] = at
-            if first:
-                continue
-            if r["scheduled"] and not prefs.scheduled:
+            marks[r["id"]] = at
+            if first or (r["scheduled"] and not prefs.scheduled) or not self._store_rings(r, owner):
                 continue
             line = first_line(r["body"], owner, r["by"])
             if line:
-                out.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line))
+                found.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line))
+        state["done"].update(marks)
+        if first:
+            state.setdefault("stored", []).append(s.name)
+        out.extend(found)
 
     def _thread_events(self, s, path, turns: list, lines: list, state: dict, floor: float, prefs: Prefs, owner: str, out: list[dict], cards_only: bool = False) -> bool:
         """_session_events for the chat session with replies = chat: its messages are the ones the chat thread draws from the session. `cards_only`: the replies are

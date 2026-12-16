@@ -31,6 +31,7 @@ from starlette.testclient import TestClient
 from sala_web import chatcausal as CC
 from sala_web import chatstore as CS
 from sala_web import chatthread as TH
+from sala_web import chatunread as CU
 from sala_web import itempanel as IP
 from sala_web import itemref as IR
 from sala_web import notify as NF
@@ -1384,3 +1385,62 @@ def test_a_final_text_reply_rings_from_the_store_alone_and_not_a_second_time_fro
     stored.put("reply", "All done.")
     assert [m["body"] for m in stored.tick()] == ["All done."]
     assert stored.tick(later=THREAD_PAST) == []
+
+
+# ── the ring rule of a store reply is main's table (notify.Notifier._store_rings) ──
+PEER = "Another Claude session sent a message:\nfrom: helper\n\nThe build finished."
+
+
+def test_a_reply_of_a_turn_the_owner_typed_rings(stored):
+    stored.put("typed", "is the build done?")
+    stored.put("reply", "Yes, it is done.")
+    assert [m["body"] for m in stored.tick()] == ["Yes, it is done."]
+
+
+def test_a_scheduled_turns_reply_rings(stored):
+    stored.put("delivered", "[scheduled-turn] morning report")
+    stored.put("reply", "Report: all quiet.")
+    assert [m["body"] for m in stored.tick()] == ["Report: all quiet."]
+
+
+def test_a_plain_reply_of_a_turn_a_peer_started_rings_nothing_and_still_counts(stored):
+    stored.put("delivered", PEER)
+    stored.put("reply", "[for Rowan] The build is green, no action needed.")
+    assert stored.tick() == []
+    assert CU.store_count_since(stored.settings.sala_state_dir, NAME, 0) == 1
+
+
+def test_an_urgent_reply_of_a_turn_a_peer_started_rings(stored):
+    stored.put("delivered", PEER)
+    stored.put("reply", "[for Rowan] urgent: the disk is full.")
+    assert len(stored.tick()) == 1
+
+
+def test_a_message_delivered_into_a_turn_the_owner_typed_does_not_make_it_a_peers_turn(stored):
+    stored.put("typed", "is the build done?", later=0.1)
+    stored.put("delivered", PEER, later=0.2)
+    stored.put("reply", "Yes, the build is done.", later=0.3)
+    assert [m["body"] for m in stored.tick()] == ["Yes, the build is done."]
+
+
+def test_the_owner_speaking_into_a_peers_turn_makes_it_theirs(stored):
+    stored.put("delivered", PEER, later=0.1)
+    stored.put("typed", "tell me more", later=0.2)
+    stored.put("reply", "The build had 3 steps.", later=0.3)
+    assert len(stored.tick()) == 1
+
+
+def test_a_store_that_cannot_be_read_hands_the_tick_to_the_transcript_and_says_so_once(stored, caplog):
+    root = stored.settings.sala_state_dir
+    d = CS._dir(root)
+    d.mkdir(parents=True, exist_ok=True)
+    row = {"v": 1, "id": f"r:{NAME}:1", "seq": 1, "from": NAME, "to": "user", "kind": "text", "status": "ok", "label": None, "bg": 0, "body": "x",
+           "ts": int(stored.clock * 1000), "day": "2026-10-14", "src": "hook-stop"}
+    bad = {"v": 1, "id": f"r:{NAME}:2", "seq": 2, "kind": "void", "ref": ["x"], "ts": int(stored.clock * 1000)}
+    (d / f"{NAME}.jsonl").write_text(json.dumps(row) + "\n" + json.dumps(bad) + "\n")
+    stored.typed()
+    with caplog.at_level(logging.WARNING):
+        got = said(stored, "All done.") + stored.tick(later=THREAD_PAST) + stored.tick()
+    assert [m["body"] for m in got] == ["All done."]
+    assert len([r for r in caplog.records if "chat store could not be read" in r.getMessage()]) == 1
+    assert stored.tick(later=600) == []

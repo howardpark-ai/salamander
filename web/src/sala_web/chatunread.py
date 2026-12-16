@@ -32,6 +32,7 @@ holds the owner name, so a changed SALA_OWNER_NAME changes the answer without a 
 from __future__ import annotations
 
 import bisect
+import logging
 import threading
 from pathlib import Path
 
@@ -41,6 +42,7 @@ from . import chatturns as CT
 from . import clientkind as CLK
 from . import transcript as TR
 
+log = logging.getLogger("sala.chatunread")
 CHAT_TTL = 15.0   # seconds a widened scan's answer is kept (see above)
 STORE_SLOTS = 8   # the (store, session) pairs whose reading is kept at once
 SCHEDULED_MARK = "[scheduled-turn]"
@@ -61,15 +63,44 @@ _LOCK = threading.Lock()
 _KEPT: dict[tuple[str, str], dict] = {}
 
 
+_BAD: dict[tuple[str, str], tuple] = {}     # the (inode, size, mtime) of a file that could not be read or parsed: it is not parsed again until it changes
+
+
+class StoreUnreadable(Exception):
+    """A session's store file that cannot be read or parsed; the caller reads the transcript instead."""
+
+
+def signature(root: Path, session: str) -> tuple | None:
+    """The (inode, size, mtime_ns) of the session's live store file, None when it is absent (or the name is one the store rejects)."""
+    try:
+        st = (CS._dir(Path(root)) / f"{CS._stem(session)}.jsonl").stat()
+    except (OSError, ValueError):
+        return None
+    return (st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+def _remember_bad(key: tuple[str, str], sig: tuple, why: BaseException) -> None:
+    while len(_BAD) >= STORE_SLOTS * 4:
+        del _BAD[next(iter(_BAD))]
+    _BAD[key] = sig
+    log.warning("chat store: a session's file could not be read: %s", type(why).__name__)
+
+
 def _read(root: Path, session: str) -> dict | None:
-    """The kept reading of one session's live file, brought up to date. None when the file is absent."""
+    """The kept reading of one session's live file, brought up to date. None when the file is absent; StoreUnreadable when it cannot be opened or parsed (a file
+    that failed is not tried again until its size or time changes)."""
     key = (str(root), session)
     path = CS._dir(Path(root)) / f"{CS._stem(session)}.jsonl"
     try:
         st = path.stat()
     except OSError:
         _KEPT.pop(key, None)
+        _BAD.pop(key, None)
         return None
+    sig = (st.st_ino, st.st_size, st.st_mtime_ns)
+    if _BAD.get(key) == sig:
+        raise StoreUnreadable("unchanged since it failed")
+    _BAD.pop(key, None)
     kept = _KEPT.pop(key, None)
     if kept is not None and (kept["ino"] != st.st_ino or kept["size"] > st.st_size):
         kept = None                       # another file (a roll), or one that shrank: read it whole
@@ -81,11 +112,12 @@ def _read(root: Path, session: str) -> dict | None:
         with open(path, "rb") as f:
             f.seek(start)
             data = f.read()
-    except OSError:
-        return None
-    whole = data[:data.rfind(b"\n") + 1]          # a half line at the end is read when it is finished
-    raw = ([] if kept is None else kept["raw"]) + [r for r in map(CS._parse, whole.split(b"\n")) if r is not None and isinstance(r.get("id"), str)]
-    replies = _replies(raw, session)
+        whole = data[:data.rfind(b"\n") + 1]          # a half line at the end is read when it is finished
+        raw = ([] if kept is None else kept["raw"]) + [r for r in map(CS._parse, whole.split(b"\n")) if r is not None and isinstance(r.get("id"), str)]
+        replies = _replies(raw, session)
+    except Exception as e:
+        _remember_bad(key, sig, e)
+        raise StoreUnreadable(type(e).__name__) from e
     times = [r["ts"] for r in replies]
     kept = {"ino": st.st_ino, "size": start + len(whole), "raw": raw, "replies": replies, "times": times, "ordered": times == sorted(times)}
     while len(_KEPT) >= STORE_SLOTS:
@@ -97,22 +129,28 @@ def _read(root: Path, session: str) -> dict | None:
 def _replies(raw: list[dict], session: str) -> list[dict]:
     """The replies of `session` that its owner is to read, oldest first: a store line from the session, to "user", status ok (a voided line is refused), that the
     screen does not hide as a void reply (chatview.void_ids). A reply to sessions only is none. Each is {"id", "ts", "body", "by", "scheduled"}: `by` is who
-    started the turn it answers ("human" or "other": the last input line before it), `scheduled` whether that was a scheduled turn."""
+    started the turn it answers ("human" or "other"), `scheduled` whether that was a scheduled turn. The turns are told as chatturns.build_turns tells them: an input
+    line of the owner opens a turn (or takes an open one), a delivered line opens one only when none is open, and a line of the session closes it. A reply with no
+    input line before it is a turn of the owner's."""
     from . import chatview as CV      # here, not at the top: chatview builds on the chat page
     rows = CS._fold(raw)
     hidden = CV.void_ids(rows)
     out: list[dict] = []
-    by, scheduled = "human", False
+    by, scheduled, live = "human", False, False       # who started the turn in hand, whether it was a scheduled one, whether it is still open
     for r in rows:
         if r.get("kind", "text") != "text":
             continue
         if r["from"] == "user":
-            by, scheduled = "human", False
+            by, scheduled, live = "human", False, True      # the owner starts a turn, or speaks into one something else started: it is theirs now
         elif r["from"] == "other":
-            by = "other"
+            if live:
+                continue                                    # a message delivered into an open turn is part of it, as in chatturns._turns_of
+            by, live = "other", True
             scheduled = CLK.unstamp(r["body"] if isinstance(r["body"], str) else "").lstrip().startswith(SCHEDULED_MARK)
-        elif r["from"] == session and r["to"] == "user" and r["status"] == "ok" and r["id"] not in hidden and isinstance(r.get("ts"), int):
-            out.append({"id": r["id"], "ts": r["ts"], "body": r["body"] if isinstance(r["body"], str) else "", "by": by, "scheduled": scheduled})
+        elif r["from"] == session:
+            live = False                                    # a reply of the session closes its turn
+            if r["to"] == "user" and r["status"] == "ok" and r["id"] not in hidden and type(r.get("ts")) is int:
+                out.append({"id": r["id"], "ts": r["ts"], "body": r["body"] if isinstance(r["body"], str) else "", "by": by, "scheduled": scheduled})
     return out
 
 
