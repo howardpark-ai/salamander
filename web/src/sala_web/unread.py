@@ -16,7 +16,10 @@ says it ended its turn counts, so the text being written at this moment is left 
 ended stay counted. A session with no entry yet is on first sight: its entry is made at the latest reply's time, so
 nothing is unread on the first list after a deploy, and only a reply after that is.
 
-The CHAT SESSION (SALA_CHAT_SESSION) is the one exception. Its page shows every reply the session writes, whatever started the turn (chatthread.py), so for that
+The CHAT SESSION (SALA_CHAT_SESSION) is the one exception. Its count is read from the chat store (chatstore.py), not the transcript: the replies the session wrote
+to the owner (a store line from the session, `to` "user", status ok) after the marker; a reply to sessions only adds nothing, and a reply of a turn another session started
+adds one as the page draws it (chatunread.py: store_count_since; SALA_CHAT_FROM=transcript keeps the rule below, with the transcript's tail and the Keeper).
+The rule below is that older one: Its page shows every reply the session writes, whatever started the turn (chatthread.py), so for that
 session alone `unread_count` counts, and "read" moves to, the replies the owner would see (chatunread.py: the same Keeper the page runs, the same owner name), a reply
 of a turn another session, the board, sala, a task notice or a hook started included. Every other session keeps the plain rule above.
 
@@ -84,10 +87,12 @@ def counts_unread(s: dict) -> bool:
 class ReadState:
     """The per-session read markers (see the module docstring); safe to call from several threads."""
 
-    def __init__(self, path: Path, projects_dir: Path, chat=None, owner=None):
-        """`chat` and `owner` return the chat session's name (SALA_CHAT_SESSION, "" = none) and its owner's name; read on each use, as the page reads them."""
+    def __init__(self, path: Path, projects_dir: Path, chat=None, owner=None, store_root: Path | None = None):
+        """`chat` and `owner` return the chat session's name (SALA_CHAT_SESSION, "" = none) and its owner's name; read on each use, as the page reads them.
+        `store_root` is sala's state dir, the folder that holds the chat store: with it the chat session is counted from the store (see the module docstring)."""
         self.path = path
         self.projects_dir = projects_dir
+        self.store_root = store_root
         self._chat = chat or CFG.chat_session
         self._owner = owner or CFG.owner_name
         self.replies = TR.ReplyCache()
@@ -151,6 +156,11 @@ class ReadState:
         self._paths[key] = (path, time.monotonic())
         return path
 
+    def _from_store(self, name: str) -> bool:
+        """Whether `name` is the chat session and its replies are read from the chat store (chatunread.from_store)."""
+        chat = self._chat()
+        return bool(chat) and name == chat and CU.from_store(self.store_root)
+
     def _cache(self, name: str) -> TR.ReplyCache:
         chat = self._chat()
         return self.chat_replies if chat and name == chat else self.replies
@@ -158,12 +168,16 @@ class ReadState:
     def reply_ts(self, cwd: str, session_id: str, fresh: bool = False, name: str = "") -> int | None:
         """The time (epoch ms) of the session's latest reply (for the chat session `name`: the latest the owner would see), None when it has none (or no
         transcript). `fresh` looks for a transcript again even when a recent look found none (opening a session is not a poll)."""
+        if self._from_store(name):
+            return CU.store_latest(self.store_root, name)
         path = self._path(cwd, session_id, fresh)
         got = self._cache(name).get(path) if path else None
         return got["ts"] if got else None
 
     def reply_count(self, cwd: str, session_id: str, since_ms: int, strict: bool = False, name: str = "") -> int:
         """The replies of the session newer than `since_ms` (for the chat session `name`: those the owner would see), at most COUNT_MAX; 0 with no transcript."""
+        if self._from_store(name):
+            return CU.store_count_since(self.store_root, name, since_ms, COUNT_MAX)
         path = self._path(cwd, session_id)
         return self._cache(name).count_since(path, since_ms, strict) if path else 0
 

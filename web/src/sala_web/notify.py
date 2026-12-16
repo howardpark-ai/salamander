@@ -13,7 +13,11 @@ ASKS_MAX), so the same ask coming back is silent, whether the item was away or i
 rings if it is new, and the step is read again at the next tick. What is on a board the first time that board is read is not news: each board
 has its own first read, so one that is unreachable when a browser subscribes, or is added to the boards file later, does not ring all it holds.
 
-WHICH REPLIES. With replies = chat, the chat session sends one ring a turn: the final reply of a finished turn, among the messages the chat page draws, asked of the
+WHICH REPLIES. With replies = chat, the chat session rings for each reply the chat store holds for the owner (chatunread.store_replies: a line from the session, `to`
+"user", status ok, not a void reply): one ring per reply, however many came between two ticks (a conversation has one notification). A reply of a turn another session
+started rings like any other, since the page draws it; a reply to sessions only is no line to the owner and rings nothing; a scheduled turn's rings under
+SALA_PUSH_SCHEDULED. The same lines make the sidebar count (unread.py). SALA_CHAT_FROM=transcript keeps the older rule, which follows:
+With replies = chat, the chat session sends one ring a turn: the final reply of a finished turn, among the messages the chat page draws, asked of the
 thread's own selector (chatthread.py, with the rest of a reply, as the page asks for it); the progress lines and the earlier replies of a turn
 stay silent. Question cards, sent files and an API error's line are no reply and ring once as drawn (the preview of a card is the
 question's first line); never the owner's own messages. What
@@ -54,6 +58,7 @@ from urllib.parse import quote
 from starlette.concurrency import run_in_threadpool
 
 from . import chatturns as CT
+from . import chatunread as CU
 from . import replyclass as RC
 from . import sessions as S
 from . import transcript as TR
@@ -355,6 +360,12 @@ class Notifier:
         for s in S.read_live_sessions(self.settings):
             if not s.name:
                 continue
+            if prefs.replies == "chat" and s.name == chat_session() and CU.from_store(self.settings.sala_state_dir):
+                try:
+                    self._store_events(s, state, floor, prefs, out)
+                except Exception as e:     # one unreadable store never stops the others
+                    log.warning("push: could not read a session: %s", type(e).__name__)
+                continue
             try:
                 path = TR.transcript_path(self.settings.projects_dir, s.cwd, s.session_id)
                 if path is None:
@@ -420,6 +431,28 @@ class Notifier:
             if line:
                 out.append(self._reply_event(s, kind, reply["uuid"], line))
         return waiting
+
+    def _store_events(self, s, state: dict, floor: float, prefs: Prefs, out: list[dict]) -> None:
+        """_session_events for the chat session with replies = chat, read from the store: each reply the owner is to read that no ring was made for yet. A store line
+        is final when it exists (the Stop hooks have passed), so nothing waits. Its `id` is what is remembered as done. The first read of a session's store (a start
+        after the transcript path rang for these replies, whose ids are not the store's) rings nothing: what is there is not news."""
+        owner = owner_name()
+        replies = CU.store_replies(self.settings.sala_state_dir, s.name)
+        first = s.name not in state.setdefault("stored", [])
+        if first:
+            state["stored"].append(s.name)
+        for r in replies:
+            at = r["ts"] / 1000
+            if at < floor or r["id"] in state["done"]:
+                continue
+            state["done"][r["id"]] = at
+            if first:
+                continue
+            if r["scheduled"] and not prefs.scheduled:
+                continue
+            line = first_line(r["body"], owner, r["by"])
+            if line:
+                out.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line))
 
     def _thread_events(self, s, path, turns: list, lines: list, state: dict, floor: float, prefs: Prefs, owner: str, out: list[dict]) -> bool:
         """_session_events for the chat session with replies = chat: its messages are the ones the chat thread draws from the session."""

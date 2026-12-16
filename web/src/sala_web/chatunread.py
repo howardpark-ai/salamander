@@ -31,13 +31,115 @@ holds the owner name, so a changed SALA_OWNER_NAME changes the answer without a 
 
 from __future__ import annotations
 
+import bisect
+import threading
 from pathlib import Path
 
 from . import chatkeep as CK
+from . import chatstore as CS
 from . import chatturns as CT
+from . import clientkind as CLK
 from . import transcript as TR
 
 CHAT_TTL = 15.0   # seconds a widened scan's answer is kept (see above)
+STORE_SLOTS = 8   # the (store, session) pairs whose reading is kept at once
+SCHEDULED_MARK = "[scheduled-turn]"
+
+
+def from_store(root: Path | None) -> bool:
+    """Whether the chat session's count and bell read the chat store: a store root is known, the store is on, and the old path (SALA_CHAT_FROM=transcript) is not asked for."""
+    if root is None or not CS.enabled():
+        return False
+    from . import chatview as CV      # here, not at the top: chatview builds on the chat page
+    return not CV.from_transcript()
+
+
+# ── the store's replies ──────────────────────────────────────────────────────
+# One reading per (store, session), kept while the file is the same one and grown by its new whole lines when it only grew (a count is asked at every poll of the
+# session list, and a bell at every tick; neither parses the file again for a file that did not change).
+_LOCK = threading.Lock()
+_KEPT: dict[tuple[str, str], dict] = {}
+
+
+def _read(root: Path, session: str) -> dict | None:
+    """The kept reading of one session's live file, brought up to date. None when the file is absent."""
+    key = (str(root), session)
+    path = CS._dir(Path(root)) / f"{CS._stem(session)}.jsonl"
+    try:
+        st = path.stat()
+    except OSError:
+        _KEPT.pop(key, None)
+        return None
+    kept = _KEPT.pop(key, None)
+    if kept is not None and (kept["ino"] != st.st_ino or kept["size"] > st.st_size):
+        kept = None                       # another file (a roll), or one that shrank: read it whole
+    if kept is not None and kept["size"] == st.st_size:
+        _KEPT[key] = kept
+        return kept
+    start = 0 if kept is None else kept["size"]
+    try:
+        with open(path, "rb") as f:
+            f.seek(start)
+            data = f.read()
+    except OSError:
+        return None
+    whole = data[:data.rfind(b"\n") + 1]          # a half line at the end is read when it is finished
+    raw = ([] if kept is None else kept["raw"]) + [r for r in map(CS._parse, whole.split(b"\n")) if r is not None and isinstance(r.get("id"), str)]
+    replies = _replies(raw, session)
+    times = [r["ts"] for r in replies]
+    kept = {"ino": st.st_ino, "size": start + len(whole), "raw": raw, "replies": replies, "times": times, "ordered": times == sorted(times)}
+    while len(_KEPT) >= STORE_SLOTS:
+        del _KEPT[next(iter(_KEPT))]
+    _KEPT[key] = kept
+    return kept
+
+
+def _replies(raw: list[dict], session: str) -> list[dict]:
+    """The replies of `session` that its owner is to read, oldest first: a store line from the session, to "user", status ok (a voided line is refused), that the
+    screen does not hide as a void reply (chatview.void_ids). A reply to sessions only is none. Each is {"id", "ts", "body", "by", "scheduled"}: `by` is who
+    started the turn it answers ("human" or "other": the last input line before it), `scheduled` whether that was a scheduled turn."""
+    from . import chatview as CV      # here, not at the top: chatview builds on the chat page
+    rows = CS._fold(raw)
+    hidden = CV.void_ids(rows)
+    out: list[dict] = []
+    by, scheduled = "human", False
+    for r in rows:
+        if r.get("kind", "text") != "text":
+            continue
+        if r["from"] == "user":
+            by, scheduled = "human", False
+        elif r["from"] == "other":
+            by = "other"
+            scheduled = CLK.unstamp(r["body"] if isinstance(r["body"], str) else "").lstrip().startswith(SCHEDULED_MARK)
+        elif r["from"] == session and r["to"] == "user" and r["status"] == "ok" and r["id"] not in hidden and isinstance(r.get("ts"), int):
+            out.append({"id": r["id"], "ts": r["ts"], "body": r["body"] if isinstance(r["body"], str) else "", "by": by, "scheduled": scheduled})
+    return out
+
+
+def store_replies(root: Path, session: str) -> list[dict]:
+    """The replies of `session` the owner is to read, from the chat store (`_replies`), oldest first; [] when the session has no store file."""
+    with _LOCK:
+        kept = _read(root, session)
+        return [] if kept is None else kept["replies"]
+
+
+def store_count_since(root: Path, session: str, since_ms: int, limit: int = TR.REPLY_COUNT_MAX) -> int:
+    """How many store replies are newer than `since_ms`, at most `limit`. The times are in order unless a recovered reply (timed as its transcript timed it) sits out of place:
+    then every one is looked at."""
+    with _LOCK:
+        kept = _read(root, session)
+        if kept is None:
+            return 0
+        times = kept["times"]
+        if kept["ordered"]:
+            return min(limit, len(times) - bisect.bisect_right(times, since_ms))
+        return min(limit, sum(1 for t in times if t > since_ms))
+
+
+def store_latest(root: Path, session: str) -> int | None:
+    """The time (epoch ms) of the session's latest store reply, None when it has none."""
+    got = store_replies(root, session)
+    return got[-1]["ts"] if got else None
 
 
 def _feed(lines: list[dict], owner: str, strict: bool, draw: frozenset = frozenset()) -> list[dict]:

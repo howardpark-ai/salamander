@@ -28,6 +28,7 @@ import pytest
 
 from conftest import transcript_file
 from sala_web import chatkeep as CK
+from sala_web import chatstore as CS
 from sala_web import chatturns as CT
 from sala_web import chatunread as CU
 from sala_web import transcript as TR
@@ -429,3 +430,107 @@ def test_the_chat_sessions_list_entry_and_post_read_follow_the_page(served, monk
     put([stamped(peer("Another Claude session sent a message:\nfrom: chat-other\n\nagain", 0), 64), stamped(assistant("Fine.", 0), 65)])
     assert me(served)["unread_count"] == 0
     assert call(served["url"], "POST", "/api/read", {"name": served["name"]})[1]["moved"] is False   # nothing the owner would see is newer
+
+
+# ---------- the count reads the chat store (SALA_CHAT_FROM unset) ----------
+# The store's times are made from now (a line older than the store's window rolls out of the live file, so a fixed date would break one day).
+# The chat session's count is the store lines the session wrote to the owner (`to` "user") after the marker; the transcript is not read at all for it.
+
+NOW = int(time.time() * 1000)
+AT = lambda minute: NOW - 3600_000 + minute * 60_000    # noqa: E731  (the epoch ms of a minute, an hour before the test started)
+
+
+@pytest.fixture
+def from_store(store, tmp_path, monkeypatch):
+    monkeypatch.delenv("SALA_CHAT_FROM", raising=False)
+    root = tmp_path / "sala"
+    root.mkdir()
+    store.st.store_root = root
+
+    class F:
+        st, root_dir = store.st, root
+
+        @staticmethod
+        def typed(text, at):
+            CS.append(root, CHAT, frm="user", to=CHAT, body=text, src="web", ts_ms=at)
+
+        @staticmethod
+        def delivered(text, at):
+            CS.append(root, CHAT, frm="other", to=CHAT, body=text, src="hook-prompt", ts_ms=at)
+
+        @staticmethod
+        def reply(text, at):
+            CS.write_reply(root, CHAT, text, ts_ms=at)
+
+        @staticmethod
+        def count(since=0):
+            return store.st.reply_count(CWD, SID, since, name=CHAT)
+
+    return F
+
+
+def test_a_relayed_answer_the_transcript_hides_adds_one_to_the_count(store, from_store):
+    # the 02:11 case: another session's message starts the turn and the reply to the owner does not open with his mark; the transcript rule hides it
+    store.write([peer("Another Claude session sent a message:\nfrom: chat-other\n\nbuild green", 1), assistant("The build is green.", 2)])
+    from_store.typed("anything new?", AT(0))
+    from_store.delivered("Another Claude session sent a message:\nfrom: chat-other\n\nbuild green", AT(1))
+    from_store.reply("The build is green.", AT(2))
+    assert from_store.count() == 1
+    assert from_store.st.reply_ts(CWD, SID, name=CHAT) == AT(2)
+
+
+def test_a_reply_to_sessions_only_adds_nothing_and_moves_no_marker(store, from_store):
+    from_store.typed("hi", AT(1))
+    from_store.reply("Hello.", AT(2))
+    from_store.delivered("Another Claude session sent a message:\nfrom: chat-other\n\nping", AT(3))
+    from_store.reply("[sessions only] Acknowledged, nothing for the owner.", AT(4))
+    assert from_store.count() == 1
+    assert from_store.st.reply_ts(CWD, SID, name=CHAT) == AT(2)
+    assert from_store.count(since=AT(2)) == 0
+
+
+def test_the_marker_and_the_count_follow_the_store_lines(store, from_store):
+    s = sd()
+    from_store.reply("Reply one.", AT(2))
+    from_store.st.annotate(scopes_of(s), AT(20))                        # first sight: nothing is unread
+    assert json.loads(store.path.read_text())["sessions"][CHAT]["read"] == AT(2)
+    from_store.reply("Reply two.", AT(5))
+    from_store.delivered("Another Claude session sent a message:\nfrom: chat-other\n\nnote", AT(6))
+    from_store.reply("[sessions only] Filed.", AT(7))
+    s = sd()
+    from_store.st.annotate(scopes_of(s), AT(20))
+    assert (s["unread"], s["unread_count"]) == (True, 1)
+    assert from_store.st.mark_read(CHAT, CWD, SID, AT(20)) is True
+    assert json.loads(store.path.read_text())["sessions"][CHAT]["read"] == AT(5)
+    assert from_store.st.mark_read(CHAT, CWD, SID, AT(21)) is False       # the sessions-only line moves nothing
+    s = sd()
+    from_store.st.annotate(scopes_of(s), AT(20))
+    assert (s["unread"], s["unread_count"]) == (False, 0)
+
+
+def test_a_refused_reply_and_a_void_reply_to_a_delivered_message_are_not_counted(store, from_store):
+    from_store.typed("hi", AT(1))
+    from_store.reply("Hello.", AT(2))
+    CS.write_reply(from_store.root_dir, CHAT, "Draft.", ts_ms=AT(3), status="refused")
+    from_store.delivered("Another Claude session sent a message:\nfrom: chat-other\n\nping", AT(4))
+    from_store.reply("No response requested.", AT(5))
+    assert from_store.count() == 1
+
+
+def test_a_store_that_grows_is_counted_again_and_a_rolled_file_is_read_whole(store, from_store):
+    from_store.reply("One.", AT(1))
+    assert from_store.count() == 1
+    from_store.reply("Two.", AT(2))
+    assert from_store.count() == 2                                       # the new line only was read
+    live = CS._dir(from_store.root_dir) / f"{CHAT}.jsonl"
+    keep = live.read_bytes().split(b"\n")[1] + b"\n"
+    live.write_bytes(keep)                                               # a roll left a shorter file
+    assert from_store.count() == 1
+
+
+def test_the_old_path_is_kept_behind_the_flag(store, from_store, monkeypatch):
+    from_store.reply("Only in the store.", AT(2))
+    store.write([human("hi", 1), assistant("In the transcript.", 3)])
+    assert from_store.count() == 1
+    monkeypatch.setenv("SALA_CHAT_FROM", "transcript")
+    assert from_store.st.reply_ts(CWD, SID, name=CHAT) == MS(3)

@@ -29,6 +29,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from starlette.testclient import TestClient
 
 from sala_web import chatcausal as CC
+from sala_web import chatstore as CS
 from sala_web import chatthread as TH
 from sala_web import itempanel as IP
 from sala_web import itemref as IR
@@ -1293,3 +1294,63 @@ def test_the_service_worker_shows_a_push_and_a_tap_opens_its_address():
     assert got["shown"][1][0] == "sala", "a push that cannot be read still shows"
     assert got["shown"][2][1]["silent"] is True and got["shown"][2][1]["renotify"] is False
     assert got["opened"] == ["https://sala.example.test/chat", "https://board.example.test/pier/1"] and got["focused"] == ["open"]
+
+
+# ── the chat session: what the chat store holds for the owner ────────────────
+@pytest.fixture
+def stored(rig, monkeypatch):
+    """The chat session read from the chat store (SALA_CHAT_FROM unset). The rig's clock is a fixed day, so the store's window is widened to keep its lines."""
+    monkeypatch.delenv("SALA_CHAT_FROM", raising=False)
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    monkeypatch.setattr(CS, "ROLL_DAYS", 10 ** 6)
+    root = rig.settings.sala_state_dir
+
+    def put(kind: str, text: str, later: float = 0.5):
+        ms = int((rig.clock + later) * 1000)
+        if kind == "typed":
+            CS.write_input(root, NAME, text, "web", ts_ms=ms)
+        elif kind == "delivered":
+            CS.write_input(root, NAME, text, "hook-prompt", ts_ms=ms)
+        else:
+            CS.write_reply(root, NAME, text, ts_ms=ms)
+
+    rig.put = put
+    rig.tick()      # the first read of the store: what is there now is not news
+    return rig
+
+
+def test_a_relayed_answer_the_transcript_hid_rings_once(stored):
+    stored.put("typed", "any news?")
+    stored.put("delivered", "Another Claude session sent a message:\nfrom: helper\n\nThe build finished.")
+    stored.put("reply", "The build is green.")
+    got = stored.tick()
+    assert [(m["body"], m["url"]) for m in got] == [("The build is green.", "chat")]
+    assert stored.tick() == [] and stored.tick(later=600) == []
+
+
+def test_a_reply_to_sessions_only_rings_nothing(stored):
+    stored.put("delivered", "Another Claude session sent a message:\nfrom: helper\n\nping")
+    stored.put("reply", "[sessions only] Noted, nothing for the owner.")
+    assert stored.tick() == []
+    stored.put("reply", "[sessions only] Still nothing.")
+    assert stored.tick() == []
+
+
+def test_two_replies_between_two_ticks_ring_once_and_a_later_one_rings_again(stored):
+    stored.put("typed", "status?")
+    stored.put("reply", "First part.", later=0.2)
+    stored.put("reply", "Second part.", later=0.4)
+    assert [m["body"] for m in stored.tick()] == ["Second part."]
+    stored.put("reply", "One more thing.")
+    assert [m["body"] for m in stored.tick()] == ["One more thing."]
+
+
+def test_a_scheduled_turns_reply_follows_its_own_setting_in_the_store_path(stored):
+    stored.put("delivered", "[scheduled-turn] morning report")
+    stored.put("reply", "Report: all quiet.")
+    stored.set(scheduled="off")
+    assert stored.tick() == []
+    stored.set(scheduled="on")
+    stored.put("delivered", "[scheduled-turn] evening report")
+    stored.put("reply", "Report: still quiet.")
+    assert [(m["body"]) for m in stored.tick()] == ["Report: still quiet."]
