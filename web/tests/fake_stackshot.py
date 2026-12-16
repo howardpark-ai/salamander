@@ -92,6 +92,8 @@ class FakeStackshot:
         # done_at, outcome, progress, progress_at, message_id, from_request}]}), a forced answer (an older server answers 404) and the done_hours each read asked for
         self.request_items: list[dict] = []
         self.request_items_reply: tuple[int, object] | None = None
+        # the answer verb (`POST /client/answer`, a tap on a decision card): a forced answer; with none it takes the answer ({"sent": "decision"})
+        self.answer_reply: tuple[int, object] | None = None
         # one board item (`GET /client/items/<key>`, bodies keyed by the number as text), a forced answer and a delay; an unknown key is a 404
         self.items: dict[str, object] = {}
         self.item_reply: tuple[int, object] | None = None
@@ -216,6 +218,8 @@ class FakeStackshot:
 
     def _post(self, path: str, b: dict) -> tuple[int, dict]:
         path = unquote(path)
+        if path == "/client/answer":
+            return self.answer_reply or (200, {"sent": "decision"})
         if path in ("/client/colors/combos", "/client/colors/combos/delete"):
             return self._combos_reply(b, path.endswith("/delete"))
         if path == "/client/project":

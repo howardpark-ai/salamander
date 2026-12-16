@@ -16,10 +16,11 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import colors as CLR
-from .apphelpers import ui_lang
+from . import tapanswer as TAP
+from .apphelpers import _err, ui_lang
 
 
-def routes(st, _live_and_sleeping, read_json_post) -> list[Route]:
+def routes(st, _live_and_sleeping, read_json_post, owned) -> list[Route]:
     async def get_board_items(request: Request) -> Response:
         # the live sessions' names are the keys the board knows them by (the pane name, as the sidebar lists them)
         live = await run_in_threadpool(_live_and_sleeping)   # a sleeping session still has its items
@@ -30,8 +31,18 @@ def routes(st, _live_and_sleeping, read_json_post) -> list[Route]:
     # the rest); the key is checked before it reaches a URL, so a bad one costs no request to the board.
     async def get_v3_item(request: Request) -> Response:
         lang = await run_in_threadpool(ui_lang, st.prefs_path)
-        status, body = await run_in_threadpool(st.item_reader.read, request.path_params["key"], request.query_params.get("ref"), request.query_params.get("home") == "1", lang)
+        status, body = await run_in_threadpool(st.item_reader.read, request.path_params["key"], request.query_params.get("ref"), request.query_params.get("home") == "1", lang, request.query_params.get("fresh") == "1")
         return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
+    # A tap on a decision card in the chat (tapanswer.py), the owner's, behind SALA_CHAT_TAP_ANSWER (default off: 404, as if the route were not there)
+    async def post_v3_item_answer(request: Request) -> Response:
+        body = await read_json_post(request)
+        if isinstance(body, Response):
+            return body
+        status, out = await run_in_threadpool(TAP.answer, request.path_params["key"], body, st.item_reader.token_path, st.item_reader.url_path)
+        return JSONResponse(out, status_code=status, headers={"Cache-Control": "no-store"})
+
+    async def tap_answer(request: Request) -> Response:
+        return await owned(post_v3_item_answer)(request) if TAP.enabled() else _err(404, "not found")
     # One canvas for the item sheet's inline view (previewpanel.py), read from the board of the item named by ?ref= (the home board with none).
     async def get_v3_canvas(request: Request) -> Response:
         status, body = await run_in_threadpool(st.canvas_reader.read, request.path_params["n"], request.query_params.get("ref"), request.query_params.get("home") == "1")
@@ -75,6 +86,7 @@ def routes(st, _live_and_sleeping, read_json_post) -> list[Route]:
 
     return [
         Route("/api/board-items", get_board_items),
+        Route("/api/v3/item/{key}/answer", tap_answer, methods=["POST"]),
         Route("/api/v3/item/{key:path}", get_v3_item, methods=["GET"]),
         Route("/api/v3/canvas/{n}", get_v3_canvas, methods=["GET"]),
         Route("/api/colors/combos", get_colors_combos),
