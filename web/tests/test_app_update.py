@@ -246,6 +246,15 @@ def test_a_malformed_range_is_ignored(root, spec):
     assert "content-range" not in r.headers
 
 
+@pytest.mark.parametrize("spec", ["bytes={d}-", "bytes=-{d}", "bytes=0-{d}", "bytes={e}-", "bytes=0-{e}"])
+def test_a_long_number_in_a_range_is_ignored(root, spec):
+    client, folder = make(root)
+    publish(folder)
+    r = get_apk(client, spec.format(d="9" * 5000, e="9" * 19))
+    assert r.status_code == 200 and r.content == APK
+    assert "content-range" not in r.headers
+
+
 def test_ranges_on_the_app_door_need_no_sign_in_and_elsewhere_stay_refused(root, monkeypatch):
     monkeypatch.setenv("SALA_OWNER_EMAILS", OWNER)
     monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)

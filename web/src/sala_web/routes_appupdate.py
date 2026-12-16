@@ -37,7 +37,7 @@ CHUNK = 1024 * 1024
 MAX_LATEST_BYTES = 4096
 SHA_RE = re.compile(r"[0-9a-f]{64}")
 HEADERS = {"Cache-Control": "no-store"}
-RANGE_RE = re.compile(r"bytes=(\d*)-(\d*)")
+RANGE_RE = re.compile(r"bytes=(\d{0,18})-(\d{0,18})")
 
 
 def _reply(status: int, error: str) -> JSONResponse:
@@ -136,13 +136,13 @@ def routes(settings: Settings, owned) -> list[Route]:
             return _reply(503, BROKEN)
         if meta is None:
             return _reply(404, NONE_PUBLISHED)
+        size = meta["size"]
+        want = parse_range(request.headers.get("range"), size)
         f = await run_in_threadpool(_open_checked, folder, meta)
         if f is None:
             log.warning("app update: the apk is missing or is not the one latest.json describes (version %d)", meta["versionCode"])
             return _reply(503, BROKEN)
 
-        size = meta["size"]
-        want = parse_range(request.headers.get("range"), size)
         if want == "unsatisfiable":
             f.close()
             return Response(status_code=416, headers={**HEADERS, "Content-Range": f"bytes */{size}", "Accept-Ranges": "bytes"})
