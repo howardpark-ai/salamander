@@ -799,7 +799,7 @@ function pruneOpening(d) {
 // a row's since text, painted again in place (the minute refresh, refreshChatOnit): the same row is kept, so the list keeps its scroll and its open state
 // the time a row shows: when he sent the message (a computed row's `sent`, the time its bubble shows), else when the stored line was set
 // a row that stands for a board item (`item`) shows its last progress, said so ("last progress 5 min ago"), and only when the row has one (`at`); with only the time it was
-// asked or made (`sent`) it says "asked 5 min ago", never "last progress". A request's row shows when the request was sent, in the relative words alone.
+// asked or made (`sent`) it says "asked 5 min ago", never "last progress"; with both, and the asked time older, it says both ("asked 3 hours ago \u00b7 last progress 5 min ago"). A request's row shows when the request was sent, in the relative words alone.
 // The times mean different things and the words tell them apart; a row with none shows none.
 function chatRowAt(m) { return m.item ? m.at || m.sent : m.sent || m.at; }
 function chatRowWords(m, now) {
@@ -807,7 +807,10 @@ function chatRowWords(m, now) {
   if (!at) return "";
   const ago = relTime(at * 1000, now);
   if (!m.item) return ago;
-  return tl(m.at ? "chat.onit.lastProgress" : "chat.onit.asked", { time: ago });
+  if (!m.at) return tl("chat.onit.asked", { time: ago });
+  // an item row with both times says both ("asked 3 hours ago · last progress 5 min ago"), unless they read the same (then the last progress alone)
+  const asked = m.sent && m.sent < m.at ? relTime(m.sent * 1000, now) : "";
+  return asked && asked !== ago ? tl("chat.onit.askedLast", { asked, time: ago }) : tl("chat.onit.lastProgress", { time: ago });
 }
 function paintBackRow(row, now) {
   const m = row.line, kids = [], at = chatRowAt(m);

@@ -129,9 +129,11 @@ const words = (m) => chatBackRow(m, now).meta.kids.map((k) => k.text);
 console.log(JSON.stringify([
   words({ text: "t", item: { id: "demo#1" }, sent: s - 15 * 3600, at: s - 3600 }),
   words({ text: "t", item: { id: "demo#2" }, sent: s - 15 * 3600 }),
+  words({ text: "t", item: { id: "demo#3" }, sent: s - 3600 - 20, at: s - 3600 }),
+  words({ text: "t", item: { id: "demo#4" }, sent: s - 3600, at: s - 15 * 3600 }),
 ]));
 """)
-    assert got == [["last progress 1 hour ago"], ["asked 15 hours ago"]]
+    assert got == [["asked 15 hours ago \u00b7 last progress 1 hour ago"], ["asked 15 hours ago"], ["last progress 1 hour ago"], ["last progress 15 hours ago"]]
 
 
 @needs_node

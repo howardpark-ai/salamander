@@ -103,6 +103,13 @@ def test_an_item_row_from_a_hand_off_message_has_its_last_progress_as_at_and_the
     assert quiet[0]["sent"] == NOW - 3000 and "at" not in quiet[0]      # no progress yet: only the time it was asked, which is not a progress time
 
 
+def test_a_ledger_rows_item_row_carries_both_the_asked_time_and_the_last_progress_time():
+    it = {**board_item(5, message_id="m-00000005", ago=7200), "progress_at": NOW - 120, "progress": "step"}
+    opened = [{"id": "p:m-00000005", "aliases": [], "pts": (NOW - 7000) * 1000, "t": "x", "item": "demo#5"}]
+    got = PR.compute([], [], [it], opened=opened)
+    assert len(got) == 1 and got[0]["sent"] == NOW - 7200 and got[0]["at"] == NOW - 120 and got[0]["sent"] < got[0]["at"]
+
+
 def test_an_item_with_no_asked_time_but_a_progress_time_has_that_time_and_sorts_by_it():
     got = PR.compute([line("old request", 5000)], [((), False)], [made_item(1, progress_at=NOW - 60)])
     assert [r["text"] for r in got] == ["Made 1", "old request"]
