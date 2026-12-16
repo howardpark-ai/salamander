@@ -213,6 +213,7 @@ out=$(job); rc=$?
 mkfx c10c; stale
 echo 3 > "$T/pushrefuse"
 out=$(job); rc=$?
+short=$(git -C "$F/remote.git" rev-parse --short main)
 [ "$rc" = 1 ] && [ "$(printf '%s\n' "$out" | grep -c 'regen: skipped')" = 1 ] && has "$out" "skipped: the push of bot/regen-$short was refused" && [ "$(wc -l < "$T/pushes" | tr -d ' ')" = 3 ] && [ "$(creates)" = 0 ] && [ -z "$(branches)" ] \
     && ok "all 3 refused: exit 1, the one skipped line, 3 pushes, no branch, no pull request" || bad "rc=$rc pushes=$(cat "$T/pushes") $out"
 has "$out" "the scan lane is busy" && has "$out" "line two" && ok "the gate's text is kept in the output" || bad "gate text lost: $out"
