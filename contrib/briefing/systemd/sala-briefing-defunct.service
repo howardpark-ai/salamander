@@ -17,5 +17,5 @@ Environment=BRIEFING_CLAUDE_CONFIG_DIR=
 # the script appends its own output to cron.log in its log directory (lib.sh: BRIEFING_CRON_LOG; BRIEFING_LOGDIR, the sala config's line)
 Environment=BRIEFING_CRON_LOG=1
 UnsetEnvironment=ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS
-ExecStart=%h/.local/bin/salamander lane exec bedrock -- %h/salamander/contrib/briefing/defunct.sh
+ExecStart=/usr/bin/python3 -I -S %h/salamander/lib/jobrun.py run %n -- %h/.local/bin/salamander lane exec bedrock -- %h/salamander/contrib/briefing/defunct.sh
 ExecStopPost=-%h/salamander/bin/salamander job alert ok %n

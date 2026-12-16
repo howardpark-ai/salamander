@@ -11,5 +11,5 @@ OnFailure=sala-job-failed@%n.service
 [Service]
 Type=oneshot
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=%h/.local/bin/uv run --script %h/salamander/.github/scripts/trim_report.py --root %h/salamander --fresh-timings
+ExecStart=/usr/bin/python3 -I -S %h/salamander/lib/jobrun.py run %n -- %h/.local/bin/uv run --script %h/salamander/.github/scripts/trim_report.py --root %h/salamander --fresh-timings
 ExecStopPost=-%h/salamander/bin/salamander job alert ok %n

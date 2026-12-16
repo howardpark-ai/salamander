@@ -7,5 +7,5 @@ OnFailure=sala-job-failed@%n.service
 
 [Service]
 Type=oneshot
-ExecStart=%h/salamander/bin/salamander bg-agents
+ExecStart=/usr/bin/python3 -I -S %h/salamander/lib/jobrun.py run %n -- %h/salamander/bin/salamander bg-agents
 ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
