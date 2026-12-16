@@ -367,7 +367,7 @@ def test_the_units_agree_with_the_script_and_the_data_file(env):
 def test_the_dispatcher_is_quick_and_the_template_runs_one_machine_within_its_limit(env):
     _, machines = mf.load_machines(env.data)
     disp = (UNITS / "machine-follow.service").read_text()
-    assert "Type=oneshot" in disp and "ExecStart=/usr/bin/python3 %h/salamander/lib/machine-follow.py\n" in disp and "--host" not in disp.split("[Service]")[1]
+    assert "Type=oneshot" in disp and "ExecStart=/usr/bin/python3 -I -S %h/salamander/lib/jobrun.py run %n -- /usr/bin/python3 %h/salamander/lib/machine-follow.py\n" in disp and "--host" not in disp.split("[Service]")[1]
     assert secs(disp) <= 600                                                    # it only starts instances
     tmpl = (UNITS / "machine-follow@.service").read_text()
     assert "Type=oneshot" in tmpl and "ExecStart=/usr/bin/python3 %h/salamander/lib/machine-follow.py --host %i\n" in tmpl and not re.search(r"^\[Install\]", tmpl, re.M)
