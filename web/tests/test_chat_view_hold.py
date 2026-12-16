@@ -294,6 +294,20 @@ def test_a_held_reply_the_transcript_has_no_copy_of_is_an_answer_ready_row(pw):
     assert [(r["text"], r["reply_head"][:10]) for r in strip(pw)] == [("beta-dev which option?", "Option two")]
 
 
+def test_a_held_reply_the_owner_wrote_after_is_no_row(pw):
+    """He has written since, so the reply is covered: the chat still hides it, the strip lists no row for it."""
+    peer_store(pw)
+    CS.write_input(pw.state, NAME, "and what about the other one?", "hook-prompt", ts_ms=at_s(30))
+    assert strip(pw) == []
+    assert HELD_ANSWER not in world_texts(pw)
+
+
+def test_a_held_reply_with_no_copy_and_over_a_day_old_the_owner_wrote_after_is_no_row(pw):
+    peer_store(pw, copy=False)
+    CS.write_input(pw.state, NAME, "and what about the other one?", "hook-prompt", ts_ms=at_s(30))
+    assert strip(pw, now_s=CC.DAY + 60) == []
+
+
 def test_several_replies_of_one_peer_turn_are_one_row_and_one_tap_releases_them_all(pw):
     peer_store(pw, copy=False)
     CS.write_reply(pw.state, NAME, "A second note on the same question.", ts_ms=at_s(12.5))
