@@ -7677,8 +7677,8 @@ pane_exit_dialog() { tmux capture-pane -p -t "$1" 2>/dev/null | exit_dialog_in; 
 SALA_SCRUB_PY='import re
 _re = re
 _Q = r"\"[^\"]*\"|\x27[^\x27]*\x27|“[^”]*”|‘[^’]*’"   # a value in quotes (straight or curly) is one value, spaces and all
-_KW = r"token|secret|passw(?:or)?d|pass(?:phrase)?|pwd|key|auth(?:orization)?|cred(?:ential)?s?"   # a name holds one of these as the end of a word: keyboard, passenger and author do not
-_NAME = r"(?<![A-Za-z0-9_.-])(?![A-Za-z0-9_.-]*[_.-](?:file|files|path|dir|policy|mode|name)=)([A-Za-z0-9_.-]*?(?:" + _KW + r")s?\d*(?:[_.-][A-Za-z0-9]+)*=)"
+_KW = r"tokenvalue|secretvalue|secrettext|secretkeybase|token|secret|passw(?:or)?d|pass(?:phrase)?|pwd|key|auth(?:orization)?|cred(?:ential)?s?"   # a name holds one of these as the end of a word: keyboard, passenger and author do not
+_NAME = r"(?<![A-Za-z0-9_.-])(?![A-Za-z0-9_.-]{0,120}[_.-](?:file|files|path|dir|policy|mode|name)=)([A-Za-z0-9_.-]{0,120}?(?:" + _KW + r")s?\d*(?:[_.-][A-Za-z0-9]{1,40}){0,6}=)"   # every repeat is bounded, so a long run of name characters with no = after it is read in a fixed number of steps (a name longer than that is not matched)
 def scrub(t):
     t = re.sub(r"(?i)((?:api[_-]?key|access[_-]?key|secret|token|password|passwd|pwd|credential|authorization|code)s?)(\s*[=:]\s*)(?:bearer\s+)?(?:" + _Q + r"|\S+)", r"\1\2…", t)
     t = re.sub(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}", "bearer …", t)
@@ -7708,8 +7708,30 @@ def scrub_lines(lines, fn=None):
     # not eat the first word of the next line unless the line before it is still open (no secret ends at its end), the word looks like part
     # of a secret (a digit, a symbol, a capital inside it) or the line before it is as long as the pane draws: a secret whole on its own
     # line leaves the line under it as it was.
-    global re
+    # A text of more than 40 lines is read in windows of 40 lines that overlap by 10 (a secret wraps over two or three lines, so every run of up
+    # to 10 lines is whole in one window); a text of more than 3000 lines is read line by line and as one whole text only.
     fn = fn or scrub
+    n = len(lines); hit = set()
+    if n > 3000: hit = _hits(lines, fn, True)
+    elif n <= 40: hit = _hits(lines, fn)
+    else:
+        w = 0
+        while True:
+            hit |= {(w + k, c) for k, c in _hits(lines[w:w + 40], fn)}
+            if w + 40 >= n: break
+            w += 30
+    out = []
+    for k, l in enumerate(lines):
+        o, prev = "", False
+        for c, ch in enumerate(l):
+            if (k, c) in hit:
+                if not prev: o += "…"
+                prev = True
+            else: o += ch; prev = False
+        out.append(o)
+    return out
+def _hits(lines, fn, single=False):   # the (line, column) of every character fn replaces in the lines, read the ways scrub_lines says
+    global re
     n = len(lines); longest = max(map(len, lines), default=0)
     def run(text, ids):
         global re
@@ -7723,33 +7745,33 @@ def scrub_lines(lines, fn=None):
             text += l; ids += [(k, c) for c in range(len(l))]
             if k < n - 1 and not i <= k < j: text += " "; ids.append(None)
         return run(text, ids)
-    base = form(0, -1)
+    base = set() if single else form(0, -1)
     for k, l in enumerate(lines): base |= run(l, [(k, c) for c in range(len(l))])
     hit = set(base)
+    if single: return hit
     for i, j in [(0, n - 1)] + [(i, j) for i in range(n) for j in range(i + 1, n) if sum(map(len, lines[i:j + 1])) <= 400]:
         extra = form(i, j) - base
         for b in range(i, j):
             nxt = lines[b + 1]; t = next((c for c, ch in enumerate(nxt) if ch.isspace()), len(nxt))
             word = {(b + 1, c) for c in range(t)} & extra
             if not word: continue
-            open_ = not lines[b] or (b, len(lines[b]) - 1) not in base
+            if not lines[b]: extra -= word; continue   # a pane never wraps a line onto a blank one: the word after a blank line is a new paragraph
+            open_ = (b, len(lines[b]) - 1) not in base
             full = len(lines[b]) >= 40 and len(lines[b]) >= 0.85 * longest
-            if not (open_ or full or _re.search(r"[0-9_+/=-]|.[A-Z]", nxt[:t])): extra -= word
+            cont = b > i and any((b, c) in extra for c in range(len(lines[b])))   # this line is itself the middle of the secret: it goes on only if the pane filled it
+            if cont: ok = full
+            else: ok = open_ or full or _re.search(r"[0-9_+/=-]|.[A-Z]", nxt[:t])
+            if not ok: extra -= word
         hit |= extra
-    out = []
-    for k, l in enumerate(lines):
-        o, prev = "", False
-        for c, ch in enumerate(l):
-            if (k, c) in hit:
-                if not prev: o += "…"
-                prev = True
-            else: o += ch; prev = False
-        out.append(o)
-    return out
-def scrub_all(t):   # a text of a few lines: each line, the lines joined and the lines glued are read (scrub_lines), then the whole as it is
-    L = t.split("\n")
-    if 1 < len(L) <= 30: t = "\n".join(scrub_lines(L))
-    return scrub(t)'
+    return hit
+def scrub_all(t):   # a text of lines: each line, the lines joined and the lines glued are read (scrub_lines), then the whole as it is
+    crlf = "\r\n" in t and "\n" not in t.replace("\r\n", "")   # every line break is CRLF: read as LF (a \r would end a value early), written back as CRLF
+    if crlf: t = t.replace("\r\n", "\n")
+    L = t.split("\n"); tail = 0
+    while len(L) > 1 and L[-1] == "": L.pop(); tail += 1   # a text that ends in a line break has no last line of its own
+    if len(L) > 1: t = "\n".join(scrub_lines(L)) + "\n" * tail
+    t = scrub(t)
+    return t.replace("\n", "\r\n") if crlf else t'
 _has_nonascii() { local LC_ALL=C; [[ $1 == *[!$'\001'-$'\177']* ]]; }   # any byte above 0x7f (python's (?i) folds ſ onto s and ı onto i, which the fast path's ASCII words would miss)
 # _scrub_sed — scrub_text's fallback when python3 is missing or fails: the same shapes through sed, so a text is never passed on whole or lost
 _scrub_sed() {
@@ -7766,7 +7788,7 @@ _scrub_sed() {
 scrub_text() {   # text that holds none of the words or shapes the patterns need goes through as it is, with no python start
     local t out; IFS= read -r -d '' t || :
     if [[ ${t,,} =~ api|access|secret|token|passw|pwd|credential|authorization|code|bearer|hooks\.slack|sk-|xox|gh[pousr]_|github_pat_|akia|eyj|=|--|key|pass|auth|cred ]] \
-        || [[ $t =~ [A-Za-z0-9+=_-]{32} ]] || [[ $t == *$'\n'* ]] || [[ $t == *$'\r'* ]] || _has_nonascii "$t"; then
+        || [[ $t =~ [A-Za-z0-9+=_-]{32} ]] || [[ ${t%$'\n'} == *$'\n'* ]] || [[ ${t%$'\r\n'} == *$'\r'* ]] || _has_nonascii "$t"; then
         # (the x after the python's output keeps its last newlines through $( ); a python that is missing or fails sends the text through sed instead, and this returns 0 either way)
         if out=$(printf '%s' "$t" | python3 -c "$SALA_SCRUB_PY"$'\nimport sys\nsys.stdout.write(scrub_all(sys.stdin.read()))' 2>/dev/null && printf x) && [[ $out == *x ]]; then printf '%s' "${out%x}"
         else printf '%s' "$t" | _scrub_sed; fi

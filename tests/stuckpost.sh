@@ -470,6 +470,51 @@ optwin "Same" "" "Same" ""
 [ "$SQ_OPT_STATUS" = skip ] && [[ $SQ_OPT_WHY == *collides* ]] && ok "sq_options: two labels that are the same as drawn still collide" || bad "same labels: '$SQ_OPT_STATUS' $SQ_OPT_WHY"
 $T kill-session -t sala-test-border 2>/dev/null
 
+echo "== scrub_text: a trailing line break, CRLF, long texts, blank lines, names that end in value/text/keybase, and a long run of name characters"
+SV="abcd1234efgh5678"; SV1="abcd1234"; SV2="efgh5678"   # invented values
+leaks() { case $1 in *"$SV1"*|*"$SV2"*) return 0;; esac; return 1; }
+sc_out=$(python3() { : > "$HOME/py.called"; return 127; }; rm -f "$HOME/py.called"; printf 'just some words\n' | scrub_text; printf 'x'; [ ! -e "$HOME/py.called" ] && printf 'nopy')
+[ "$sc_out" = $'just some words\nxnopy' ] && ok "scrub_text: a text whose only line break is the last one takes the shell's fast path (no python start)" || bad "trailing newline starts python: ${sc_out//$'\n'/⏎}"
+sc_out=$(python3() { : > "$HOME/py.called"; return 127; }; rm -f "$HOME/py.called"; printf 'just some words\r\n' | scrub_text; printf 'x'; [ ! -e "$HOME/py.called" ] && printf 'nopy')
+[ "$sc_out" = $'just some words\r\nxnopy' ] && ok "scrub_text: a text whose only line break is a final CRLF takes the fast path too" || bad "trailing CRLF starts python: ${sc_out//$'\n'/⏎}"
+sc_out=$(printf 'export API_KEY=%s\n\nDo it now\n' "$SV" | scrub_text)
+[ "$sc_out" = $'export API_KEY=…\n\nDo it now' ] || [ "$sc_out" = $'export API_KEY=…\n\nDo it now\n' ] && ok "scrub_text: a secret whole on its line leaves the first word after a blank line as it was" || bad "blank line neighbour: ${sc_out//$'\n'/⏎}"
+sc_out=$(printf 'run --token\n%s\n' "$SV" | scrub_text); leaks "$sc_out" && bad "trailing line break after a wrapped secret: ${sc_out//$'\n'/⏎}" || { [ "${sc_out%$'\n'}" = $'run --token\n…' ] && ok "scrub_text: a wrapped secret followed by the final line break is masked, the break kept" || bad "trailing break: ${sc_out//$'\n'/⏎}"; }
+sc_bad=""
+for sc in $'run DB_KEY=\r\n'"$SV"$'\r\n' $'run --token\r\n'"$SV"$'\r\n' $'run DB_KEY='"$SV1"$'\r\n'"$SV2"$'\r\nok\r\n'; do
+    sc_out=$(printf '%s' "$sc" | scrub_text); leaks "$sc_out" && sc_bad+=" [${sc//$'\r'/␍} → ${sc_out//$'\r'/␍}]"
+done
+[ -z "$sc_bad" ] && ok "scrub_text: a secret wrapped over two CRLF lines is masked" || bad "CRLF wrapped:$sc_bad"
+sc_out=$(printf 'export API_KEY=%s\r\nDo it\r\n' "$SV" | scrub_text)
+[ "$sc_out" = $'export API_KEY=…\r\nDo it\r' ] && ok "scrub_text: CRLF line breaks come back as CRLF, the next line as it was" || bad "CRLF kept: ${sc_out//$'\r'/␍}"
+sc_bad=""
+for at in 5 60 90; do   # the wrapped secret sits at line $at of a 100-line text, far past the first 30 lines
+    sc=""; for i in $(seq 1 100); do
+        if [ "$i" = "$at" ]; then sc+="run DB_KEY=$SV1"$'\n'; elif [ "$i" = $((at + 1)) ]; then sc+="$SV2"$'\n'; else sc+="plain line $i"$'\n'; fi
+    done
+    sc_out=$(printf '%s' "$sc" | scrub_text); leaks "$sc_out" && sc_bad+=" [at line $at]"
+    [ "$(printf '%s\n' "$sc_out" | grep -c '^plain line ')" = 98 ] || sc_bad+=" [at line $at: a plain line changed]"
+done
+[ -z "$sc_bad" ] && ok "scrub_text: a secret wrapped over two lines is masked anywhere in a long text (no 30-line limit), and the lines around it stay" || bad "long text:$sc_bad"
+sc_bad=""
+for sc in "run TOKENVALUE=$SV now" "SECRETKEYBASE=$SV" "secrettext=$SV" "secretvalue=$SV" "export SECRET_KEY_BASE=$SV" "tokenvalue=\"$SV1 $SV2\""; do
+    sc_out=$(printf '%s' "$sc" | scrub_text); leaks "$sc_out" && sc_bad+=" [$sc → $sc_out]"
+done
+[ -z "$sc_bad" ] && ok "scrub_text: tokenvalue=, secretvalue=, secrettext= and secretkeybase= are masked" || bad "name not masked:$sc_bad"
+sc_bad=""
+for sc in "tokenizer=bpe" "secretary=bob" "textvalue=3"; do
+    sc_out=$(printf '%s' "$sc" | scrub_text); [ "$sc_out" = "$sc" ] || sc_bad+=" [$sc → $sc_out]"
+done
+[ -z "$sc_bad" ] && ok "scrub_text: tokenizer=, secretary= and textvalue= are still left as they were" || bad "changed:$sc_bad"
+LONGF="$HOME/long-name.txt"; python3 -c "import sys; sys.stdout.write('key_' * 40000)" > "$LONGF"
+timeout 10 python3 -c "$SALA_SCRUB_PY"$'\nimport sys\nsys.stdout.write(scrub_all(sys.stdin.read()))' < "$LONGF" > /dev/null; sc_rc=$?
+[ "$sc_rc" = 0 ] && ok "scrub: 160,000 characters of key_key_… with no = are read in under 10 s (main needs minutes) (the name pattern's backtracking is bounded)" || bad "long name run: rc=$sc_rc (124 = timed out)"
+python3 -c "import sys; sys.stdout.write('a_' * 300 + 'x' * 5000 + 'token=' + 'y' * 20)" > "$LONGF"
+timeout 20 python3 -c "$SALA_SCRUB_PY"$'\nimport sys\nsys.stdout.write(scrub_all(sys.stdin.read()))' < "$LONGF" > /dev/null; sc_rc=$?
+[ "$sc_rc" = 0 ] && ok "scrub: a name run far longer than the name pattern's bound ends in a read, not a hang" || bad "very long name: rc=$sc_rc"
+rm -f "$LONGF"
+sc_out=$(printf 'MY_SERVICE_TOKEN=%s' "$SV" | scrub_text); [ "$sc_out" = "MY_SERVICE_TOKEN=…" ] && ok "scrub_text: an ordinary secret-ish name is still masked after the bound" || bad "bound: $sc_out"
+
 echo "== a pane on another tmux server (a probe's) never posts to the owner or opens a board row; on the fleet's own server it does"
 SOCK2="sala-stuckpost-probe-$$"; T2="tmux -L $SOCK2 -f /dev/null"; MARK="$HOME/probe-marker.txt"; PLOG="$HOME/probe-log.txt"; PDLG="$HOME/probe-dialog.txt"
 bash_q "ls /srv/stp" "List it" > "$PDLG"
