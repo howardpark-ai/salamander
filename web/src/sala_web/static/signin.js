@@ -109,7 +109,7 @@
     try {
       const win = frame.contentWindow, own = win.fetch;
       win.fetch = (...args) => own.apply(win, args).then((r) => { if (r.status === 401) check(); return r; }, (err) => { check(); throw err; });
-    } catch { return; }   // a ttyd on another origin: nothing to see
+    } catch { check(); return; }   // gone to another origin (a sign-in or gate page): nothing to see, so ask whether the sign-in ended
     setTimeout(() => { try { if (frame.isConnected && !frame.contentWindow.term) check(); } catch { /* it went to another origin */ } }, FRAME_MS);
   }, true);
 
