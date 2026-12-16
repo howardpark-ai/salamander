@@ -272,6 +272,9 @@ none itself):
   POST /api/upload                raw body -> stored under uploads/: an image (Content-Type image/png|jpeg|gif|webp) under a
                                   random name; any other file (?name=<its name>) streamed to disk, 500 MB at most, as
                                   uploads/<random folder>/<its name made safe> -> {"ok", "name", "path", ...}
+  GET  /api/upload/<hex>/<name>   the owner's only. A stored file read back, with byte ranges (200, 206, 416): a video (.mp4 .m4v
+                                  .webm .mov) inline, any other file as a download; <hex> is the 32 lowercase hex characters of
+                                  its folder; a bad reference is a 400 and a missing file, or a path leaving uploads/, a 404
   POST /api/call-record           the owner's only. A phone app's record of a voice call, a zip (Content-Type application/zip,
                                   500 MB at most) -> stored 0600 under <sala's state dir>/call-records/ as
                                   call-<time received, UTC>-<digest of its contents>.zip -> {"ok", "name"}; the same record

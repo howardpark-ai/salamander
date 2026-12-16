@@ -13,7 +13,7 @@ import urllib.request
 import pytest
 
 from conftest import CHAT_READY, NAME
-from helpers_waiting_ui import STUB, msg
+from helpers_waiting_ui import STUB, msg, settle
 
 HEX = "0123456789abcdef0123456789abcdef"
 REF = f"{HEX}/demo-clip.mp4"
@@ -38,18 +38,6 @@ MEASURE = """(() => {
                         under: getComputedStyle(a.querySelector('.sf-name')).textDecorationLine },
            capClipped: v.querySelector('.sv-name').scrollWidth > v.querySelector('.sv-name').clientWidth + 1 && getComputedStyle(v.querySelector('.sv-name')).textOverflow !== 'ellipsis' };
 })()"""
-
-
-def settle(browser):
-    """A headless Chromium without media codecs stalls the page for about a minute when a `<video>` first loads (nothing of ours: a bare
-    page does it too); each call that waits out the 30 s is answered late, and the next one is matched by its id. Wait until it answers."""
-    for _ in range(5):
-        try:
-            return browser.evaluate("1")
-        except RuntimeError as e:
-            if "did not answer" not in str(e):
-                raise
-    raise AssertionError("the page did not answer for 150 s")
 
 
 def store(served):
@@ -96,3 +84,21 @@ def test_the_page_reads_a_stored_video_back_with_a_byte_range(served, browser):
     got = browser.evaluate("""fetch(%s, { headers: { Range: "bytes=0-9" } }).then(async (r) => ({ status: r.status, type: r.headers.get("content-type"),
       range: r.headers.get("content-range"), n: (await r.arrayBuffer()).byteLength }))""" % json.dumps("api/upload/" + ref))
     assert got == {"status": 206, "type": "video/mp4", "range": f"bytes 0-9/{len(MP4)}", "n": 10}, got
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+def test_a_file_chip_keeps_its_own_height_beside_a_video_card_and_stacks_on_a_phone(served, browser, width):
+    browser.width = width
+    ref = store(served)
+    browser.open(f"{served['url']}/#s={NAME}")
+    browser.wait_ready(CHAT_READY)
+    assert browser.evaluate(DRAW % (json.dumps(ref), json.dumps(PDF)))
+    settle(browser)
+    got = browser.evaluate("""(() => { const v = document.querySelector('#chat .sent-video').getBoundingClientRect(), f = document.querySelector('#chat .sent-file').getBoundingClientRect();
+      return { vTop: v.top, vBottom: v.bottom, vH: v.height, fTop: f.top, fH: f.height, vw: innerWidth }; })()""")
+    assert got["vw"] == width, got
+    assert got["fH"] < 60 and got["fH"] < got["vH"], got                    # not stretched to the card's height
+    if width >= 1000:
+        assert abs(got["fTop"] - got["vTop"]) < 1, got                      # side by side, the chip at the card's top
+    else:
+        assert got["fTop"] >= got["vBottom"] - 1, got                       # stacked under it

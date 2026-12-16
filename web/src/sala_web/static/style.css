@@ -863,7 +863,7 @@ details.notice { background: transparent; }
 /* the idle Send: in the light theme the solid button faded to .45; in the dark theme --dis-bg, --dis-fg and --dis-op (1) are set above and the button is exactly those two colors, no fade on top (the color tool sets them too when a disabled field is picked) */
 .send-btn:disabled { opacity: var(--dis-op, .45); background: var(--dis-bg, var(--accent-solid, var(--accent))); color: var(--dis-fg, var(--accent-on-solid, var(--accent-text))); cursor: default; }
 .sent-files { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0; }
-.sent-file { display: inline-flex; align-items: center; gap: 8px; max-width: 260px; padding: 8px 8px; border: 1px solid var(--border);
+.sent-file { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; max-width: 260px; padding: 8px 8px; border: 1px solid var(--border);
   border-radius: 8px; background: var(--panel); font-size: 13px; }
 .sent-file .fc-icon { flex: none; color: var(--muted); }
 .sf-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
