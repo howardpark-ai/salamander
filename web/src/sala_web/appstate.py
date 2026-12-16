@@ -109,7 +109,7 @@ class AppState:
         self.chat_cache: dict = {}
         self.rendered_rate = RN.Rate()
         self.open_rate = RN.Rate()
-        self.schedules = SCH.SchedulesCache()
+        self.schedules = SCH.SchedulesCache(runs_dir=settings.sala_state_dir / "job-runs")
         self.search_gate = asyncio.Semaphore(search_parallel)
         self.keylog = KL.KeyLog(settings.state_dir / KL.FILE_NAME)
         self.debug_logs = {"timing": DL.DebugLog(settings.state_dir / TD.LOG_NAME)}

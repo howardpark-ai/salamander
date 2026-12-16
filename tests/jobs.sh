@@ -125,7 +125,8 @@ SVC=$T/hub/units/nightly/systemd/nightly.service; TMR=$T/hub/units/nightly/syste
 [ "$rc" = 0 ] && [ -f "$SVC" ] && [ -f "$TMR" ] && ok "add wrote the service and the timer into the repo's unit folder" || bad "add failed (exit $rc): $out"
 [ "$(grep -c '^Description=nightly thing$' "$SVC")" = 1 ] && [ "$(grep -c '^X-Model-Lane=none$' "$SVC")" = 1 ] && [ "$(grep -c '^X-Model-Note=no model$' "$SVC")" = 1 ] && ok "service: Description=, X-Model-Lane= and X-Model-Note= in [Unit]" || bad "service text: $(cat "$SVC")"
 [ "$(grep -c '^X-Project=projects/example$' "$SVC")" = 1 ] && [ "$(sed -n '1,/^\[Service\]/p' "$SVC" | grep -c '^X-Project=')" = 1 ] && ok "service: X-Project= once, in [Unit]" || bad "service has no X-Project= in [Unit]: $(cat "$SVC")"
-grep -q "^ExecStart=$T/hub/scripts/job.sh\$" "$SVC" && grep -q '^Type=oneshot$' "$SVC" && ok "service: oneshot, ExecStart is the script" || bad "ExecStart: $(grep ExecStart "$SVC")"
+REC='/usr/bin/python3 -I -S %h/salamander/lib/jobrun.py run %n -- '   # what every new job's ExecStart= starts with (lib/jobrun.py: the run record)
+grep -qxF "ExecStart=${REC}$T/hub/scripts/job.sh" "$SVC" && grep -q '^Type=oneshot$' "$SVC" && ok "service: oneshot, ExecStart is the script behind the run-record wrapper" || bad "ExecStart: $(grep ExecStart "$SVC")"
 grep -q '^OnCalendar=\*-\*-\* 03:30:00 UTC$' "$TMR" && grep -q '^Persistent=true$' "$TMR" && grep -q '^Unit=nightly.service$' "$TMR" && grep -q '^WantedBy=timers.target$' "$TMR" && ok "timer: OnCalendar, Persistent, Unit, [Install]" || bad "timer text: $(cat "$TMR")"
 [ "$(readlink "$T/u/nightly.service")" = "$SVC" ] && [ "$(readlink "$T/u/nightly.timer")" = "$TMR" ] && ok "linked into the user unit folder" || bad "links: $(ls -l "$T/u")"
 grep -qx -- '--user daemon-reload' "$T/ctl.log" && grep -qx -- '--user enable --now nightly.timer' "$T/ctl.log" && ok "daemon-reload, then enable --now the timer" || bad "systemctl calls: $(cat "$T/ctl.log")"
@@ -137,11 +138,11 @@ refused "a taken name" 1 "is taken" nightly "${ADD[@]}"
 # --lane wraps ExecStart in `salamander lane exec LANE --`; none, api and sdk (no environment for a job) stay bare; max is read as subscription-1
 LANEARGS=(--repo hub --script "$T/hub/scripts/job.sh" --schedule daily --description 'lane thing' --project projects/example --runs-with home)
 $S job add laned "${LANEARGS[@]}" --lane subscription-1 >/dev/null 2>&1; LS=$T/hub/units/laned/systemd/laned.service
-grep -qx "ExecStart=%h/.local/bin/salamander lane exec subscription-1 -- $T/hub/scripts/job.sh" "$LS" && grep -qx 'X-Model-Lane=subscription-1' "$LS" && ok "add --lane subscription-1: ExecStart runs the script through salamander lane exec" || bad "laned ExecStart: $(grep -E 'ExecStart|X-Model' "$LS" 2>&1)"
+grep -qxF "ExecStart=${REC}%h/.local/bin/salamander lane exec subscription-1 -- $T/hub/scripts/job.sh" "$LS" && grep -qx 'X-Model-Lane=subscription-1' "$LS" && ok "add --lane subscription-1: ExecStart runs the script through salamander lane exec" || bad "laned ExecStart: $(grep -E 'ExecStart|X-Model' "$LS" 2>&1)"
 $S job add laned-py --repo hub --script "$T/hub/scripts/run.py" --schedule daily --description 'lane py' --project projects/example --runs-with home --lane bedrock --args merge >/dev/null 2>&1
-grep -qx "ExecStart=%h/.local/bin/salamander lane exec bedrock -- %h/.local/bin/uv run --script $T/hub/scripts/run.py merge" "$T/hub/units/laned-py/systemd/laned-py.service" && ok "add --lane bedrock: the uv line and its arguments follow the wrapper" || bad "laned-py ExecStart: $(grep ExecStart "$T/hub/units/laned-py/systemd/laned-py.service" 2>&1)"
+grep -qxF "ExecStart=${REC}%h/.local/bin/salamander lane exec bedrock -- %h/.local/bin/uv run --script $T/hub/scripts/run.py merge" "$T/hub/units/laned-py/systemd/laned-py.service" && ok "add --lane bedrock: the uv line and its arguments follow the wrapper" || bad "laned-py ExecStart: $(grep ExecStart "$T/hub/units/laned-py/systemd/laned-py.service" 2>&1)"
 $S job add laned-max "${LANEARGS[@]}" --lane max >/dev/null 2>&1
-grep -qx "ExecStart=%h/.local/bin/salamander lane exec subscription-1 -- $T/hub/scripts/job.sh" "$T/hub/units/laned-max/systemd/laned-max.service" && ok "add --lane max: the wrapper names the current lane code" || bad "laned-max: $(grep ExecStart "$T/hub/units/laned-max/systemd/laned-max.service" 2>&1)"
+grep -qxF "ExecStart=${REC}%h/.local/bin/salamander lane exec subscription-1 -- $T/hub/scripts/job.sh" "$T/hub/units/laned-max/systemd/laned-max.service" && ok "add --lane max: the wrapper names the current lane code" || bad "laned-max: $(grep ExecStart "$T/hub/units/laned-max/systemd/laned-max.service" 2>&1)"
 ! grep -q 'lane exec' "$SVC" && ok "add --lane none: ExecStart has no lane wrapper" || bad "lane none was wrapped: $(grep ExecStart "$SVC")"
 $S job add laned-sdk "${LANEARGS[@]}" --lane sdk >/dev/null 2>&1
 ! grep -q 'lane exec' "$T/hub/units/laned-sdk/systemd/laned-sdk.service" && grep -qx 'X-Model-Lane=sdk' "$T/hub/units/laned-sdk/systemd/laned-sdk.service" && ok "add --lane sdk: no wrapper (lane exec has no environment for it)" || bad "sdk: $(cat "$T/hub/units/laned-sdk/systemd/laned-sdk.service" 2>&1)"
@@ -159,7 +160,7 @@ own-wrapped.timer $T/hub/scripts/job.sh hub"
 # a python script and the other schedule forms
 out=$($S job add pyjob --repo hub --script "$T/hub/scripts/run.py" --schedule OnBootSec=5min --schedule OnUnitActiveSec=1h --description 'py thing' --lane api --project projects/example --args 'merge' 2>&1)
 PYS=$T/hub/units/pyjob/systemd
-grep -qx "ExecStart=%h/.local/bin/uv run --script $T/hub/scripts/run.py merge" "$PYS/pyjob.service" && grep -qx 'OnBootSec=5min' "$PYS/pyjob.timer" && grep -qx 'OnUnitActiveSec=1h' "$PYS/pyjob.timer" \
+grep -qxF "ExecStart=${REC}%h/.local/bin/uv run --script $T/hub/scripts/run.py merge" "$PYS/pyjob.service" && grep -qx 'OnBootSec=5min' "$PYS/pyjob.timer" && grep -qx 'OnUnitActiveSec=1h' "$PYS/pyjob.timer" \
     && ! grep -q 'Persistent' "$PYS/pyjob.timer" && ok "a .py goes through uv; monotonic schedules are written as given (no Persistent)" || bad "pyjob: $out"
 
 # ---- list -----------------------------------------------------------------------------------------------------------------------------
@@ -576,6 +577,38 @@ out=$(env -u SALA_JOB_GITHUB SALA_JOB_REPOS=$T/repos-nogh.tsv $S job check --pos
 [ "$rc" = 0 ] && [ ! -s "$T/client.log" ] && case "$out" in *"not posted: no GitHub owner/name"*"SALA_JOB_GITHUB"*) true;; *) false;; esac \
     && ok "check --post with no GitHub owner/name for a gap posts nothing and says what is unset" || bad "no github: exit $rc, calls $(calls): $out"
 : > "$T/client.log"; rm -f "$T/client.items" "$T/client.fail" "$T/state/salamander/unit-gaps.tsv"
+
+# ---- the run record: add writes the wrapper, set-record / unset-record move an existing job's ExecStart= in and out of it (lib/jobrun.py) ------------------
+BARE="ExecStart=$T/hub/scripts/job.sh"
+$S job add recjob "${ADD[@]}" --runs-with home >/dev/null 2>&1; SVC=$T/hub/units/recjob/systemd/recjob.service
+$S job add reclane "${LANEARGS[@]}" --lane subscription-1 >/dev/null 2>&1; LS=$T/hub/units/reclane/systemd/reclane.service
+out=$($S job set-record recjob --quiet 2>&1); rc=$?
+[ "$rc" = 0 ] && case "$out" in *"already has the run record's wrapper in ExecStart=: nothing to do"*) true;; *) false;; esac && ok "set-record on a job that has the wrapper (add wrote it): nothing to do" || bad "set-record again (exit $rc): $out"
+out=$($S job unset-record recjob --quiet 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qxF "$BARE" "$SVC" && [ "$(grep -c '^ExecStart=' "$SVC")" = 1 ] && ok "unset-record: the wrapper words are off the ExecStart=, the script alone is left" || bad "unset-record (exit $rc): $out; $(grep ExecStart "$SVC")"
+cp "$SVC" "$T/recjob.service.bare"
+out=$($S job set-record recjob 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qxF "ExecStart=${REC}$T/hub/scripts/job.sh" "$SVC" && [ -z "$(diff <(grep -v '^ExecStart=' "$SVC") <(grep -v '^ExecStart=' "$T/recjob.service.bare"))" ] \
+    && case "$out" in *"git -C $T/hub add -- units/recjob/systemd/recjob.service"*"(sala job set-record)"*) true;; *) false;; esac && ok "set-record: only the ExecStart= line changes, and the commit steps are printed" || bad "set-record (exit $rc): $out; $(cat "$SVC")"
+# a lane-wrapped job keeps its lane wrapper inside the record's, and unset-record gives the line back exactly as it was
+cp "$LS" "$T/reclane.service.orig"
+$S job unset-record reclane --quiet >/dev/null 2>&1; grep -qxF 'ExecStart=%h/.local/bin/salamander lane exec subscription-1 -- '"$T/hub/scripts/job.sh" "$LS" \
+    && $S job set-record reclane --quiet >/dev/null 2>&1 && cmp -s "$LS" "$T/reclane.service.orig" && ok "unset-record then set-record on a lane-wrapped job: the file is byte for byte what add wrote" || bad "laned round trip: $(grep ExecStart "$LS")"
+# a unit the wrapper does not fit is refused by name, and --all leaves it and says why
+mkdir -p "$T/hub/units/dashed/systemd"; printf '[Unit]\nDescription=ex\nX-Model-Lane=none\nX-Project=projects/example\n[Service]\nType=oneshot\nExecStart=-%s\n' "$T/hub/scripts/job.sh" > "$T/hub/units/dashed/systemd/dashed.service"
+printf '[Unit]\nDescription=ex\n[Timer]\nOnCalendar=daily\nUnit=dashed.service\n' > "$T/hub/units/dashed/systemd/dashed.timer"
+ln -sf "$T/hub/units/dashed/systemd/dashed.service" "$T/u/dashed.service"; ln -sf "$T/hub/units/dashed/systemd/dashed.timer" "$T/u/dashed.timer"
+out=$($S job set-record dashed --quiet 2>&1); rc=$?
+[ "$rc" = 1 ] && case "$out" in *"dashed: its ExecStart= starts with '-'"*) true;; *) false;; esac && grep -q '^ExecStart=-' "$T/hub/units/dashed/systemd/dashed.service" && ok "set-record refuses an ExecStart= with a systemd prefix and writes nothing" || bad "dashed (exit $rc): $out"
+out=$($S job unset-record --all --quiet 2>&1); rc=$?
+[ "$rc" = 0 ] && case "$out" in *"unset-record: "*" changed, "*" already so, "*" left as they are"*) true;; *) false;; esac && grep -qxF "$BARE" "$SVC" && grep -q "lane exec subscription-1 -- $T/hub/scripts/job.sh\$" "$LS" && ! grep -q jobrun.py "$LS" && ok "unset-record --all: every wrapped job is bare" || bad "unset-record --all (exit $rc): $out"
+out=$($S job set-record --all --quiet 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qxF "ExecStart=${REC}$T/hub/scripts/job.sh" "$SVC" && grep -q "jobrun.py" "$LS" && grep -q "^ExecStart=-" "$T/hub/units/dashed/systemd/dashed.service" && case "$out" in *"left: dashed: its ExecStart= starts with '-'"*) true;; *) false;; esac && ok "set-record --all: the jobs are wrapped again, the dashed one is left and named" || bad "set-record --all (exit $rc): $out"
+out=$($S job set-record 2>&1); rc=$?
+[ "$rc" = 2 ] && case "$out" in *"give the job's name (or --all)"*"usage: sala job set-record"*) true;; *) false;; esac && ok "set-record with no name: usage" || bad "set-record no name (exit $rc): $out"
+out=$($S job set-record nosuchjob 2>&1); rc=$?
+[ "$rc" != 0 ] && ok "set-record on a job that does not exist is refused" || bad "set-record nosuchjob: $out"
+rm -rf "$T/u/dashed.service" "$T/u/dashed.timer" "$T/hub/units/dashed"
 
 # ---- the units ---------------------------------------------------------------------------------------------------------------------
 grep -q '^PathChanged=%h/.config/systemd/user$' "$ROOT/systemd/sala-unit-gaps.path" && grep -q '^PathChanged=/etc/systemd/system$' "$ROOT/systemd/sala-unit-gaps.path" && grep -q '^Unit=sala-unit-gaps.service$' "$ROOT/systemd/sala-unit-gaps.path" \

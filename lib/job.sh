@@ -8,6 +8,8 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
        sala job list [--unplaced]
        sala job set-project NAME PROJECT [--checkout DIR] [--quiet]
        sala job set-runs-with NAME PLACEMENT [--checkout DIR] [--quiet]
+       sala job set-record NAME|--all [--checkout DIR] [--quiet]
+       sala job unset-record NAME|--all [--checkout DIR] [--quiet]
        sala job remove NAME [--checkout DIR]
        sala job relink NAME
        sala job check [--post] [--quiet]
@@ -35,6 +37,14 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
           commit (--quiet: not that); a flow-pr repo (salamander) needs the worktree as --checkout. A system-scope job (its unit file in /etc/systemd/system links to the git file) is edited the same way, with no root. A unit rendered from a template (stackshot's) is refused: edit the template.
   set-runs-with  writes X-Runs-With=PLACEMENT (servers | sessions | home) into a job's service file in git (replaces the line, or adds it after X-Project=) and
           prints what to commit, as set-project does (--checkout, --quiet, system scope, a template-rendered unit refused); any other PLACEMENT is refused.
+  set-record  every run of the job leaves one line (start, end, result, exit status, a one-line summary, a failure reason) in
+          <state folder>/job-runs/NAME.jsonl, the last 500 runs, which the Schedules tab shows: puts the wrapper `/usr/bin/python3 -I -S
+          %h/salamander/lib/jobrun.py run %n --` in front of the job's ExecStart= in its service file in git (`add` writes it into every new job) and prints what to
+          commit, as set-project does (--checkout for a repo that goes by pull request, --quiet, system scope, a template-rendered unit refused). --all does every
+          job `list` shows in one pass: a unit it does not fit (not Type=oneshot, no or several ExecStart= lines, an ExecStart= with a -, @, :, + or ! prefix, a
+          template-rendered unit) is left and named, one set of commit steps per repo. The wrapper ends with the job's own exit status and passes its output on.
+          A job may print one line `sala-run-summary: TEXT` to be its summary, or `sala-run-skipped: WHY` (exit 0) for a run that did nothing.
+  unset-record  takes the wrapper out of the ExecStart= again (the same walk, NAME or --all); the record files stay.
   remove  disable and stop the timer, unlink the files, delete them from the repo checkout; prints what to commit.
   relink  once a pull request that added a job is deployed, point its links at the production checkout.
   check   the gap watcher's pass: our timers with no Description=, no X-Model-Lane=, no X-Project= or not in git. --post opens each gap as one board
@@ -68,7 +78,7 @@ USAGE
 }
 case "${1:-}" in
     ''|-h|--help|help) job_usage; [ -n "${1:-}" ] || exit 2; exit 0 ;;
-    add|list|remove|relink|check|set-project|set-runs-with)   # the stackshot client's place and the state folder go to python only when the config sets them (python defaults the same way)
+    add|list|remove|relink|check|set-project|set-runs-with|set-record|unset-record)   # the stackshot client's place and the state folder go to python only when the config sets them (python defaults the same way)
         [ -n "${SALA_STACKSHOT_DIR+x}" ] && export SALA_STACKSHOT_DIR; [ -n "${SALA_STACKSHOT_CLIENT+x}" ] && export SALA_STACKSHOT_CLIENT; export SALA_STATE_DIR; [ -n "${SALA_JOB_GITHUB+x}" ] && export SALA_JOB_GITHUB; [ -n "${SALA_UNIT_PROJECT_MAP+x}" ] && export SALA_UNIT_PROJECT_MAP
         exec python3 -I -S "$SALA_ROOT/lib/unitjob.py" "$@" ;;
     alert|set-alert|check-alerts)   # lib/jobalert.py. A green run with no failed marker is the common case (every job's ExecStopPost=): it ends here, in no python

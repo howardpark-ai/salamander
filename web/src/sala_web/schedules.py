@@ -256,6 +256,15 @@ def parse_execstart(value: str) -> list[str]:
     return m.group(1).split() if m and m.group(1).strip() else []
 
 
+def unwrap_record(argv: list[str]) -> list[str]:
+    """The job's own command: an ExecStart= that runs it through the run-record wrapper (`… jobrun.py run UNIT -- COMMAND…`, lib/jobrun.py) gives the words after the `--`."""
+    if "--" in argv:
+        i = argv.index("--")
+        if any(a.endswith("/jobrun.py") for a in argv[:i]):
+            return argv[i + 1:]
+    return argv
+
+
 def redact(text: str) -> str:
     return _SECRET.sub(lambda m: m.group(1) + "***", text)
 
@@ -915,10 +924,12 @@ def _scope_args(scope: str) -> list[str]:
     return ["systemctl", "--user"] if scope == "user" else ["systemctl"]
 
 
-def collect_scope(scope: str, run: Runner, repos: Repos, roots: list[str], repo_roots: list[str] | None = None, now: float | None = None) -> tuple[list[dict], int] | None:
+def collect_scope(scope: str, run: Runner, repos: Repos, roots: list[str], repo_roots: list[str] | None = None, now: float | None = None, runs_dir: Path | None = None) -> tuple[list[dict], int] | None:
     """(the scope's timers that are ours, as rows; how many packaged ones were left out); None when the scope's timers cannot be
     listed (no systemd, or not readable without sudo). repo_roots: extra repos a copied unit file's source is looked up in
-    (besides ~/salamander, ~/stackshot, the unit-repo table's checkouts and the repo of the unit's script). now: the moment "today" in a time's `when` is read at (default: now)."""
+    (besides ~/salamander, ~/stackshot, the unit-repo table's checkouts and the repo of the unit's script). now: the moment "today" in a time's `when` is read at (default: now).
+    runs_dir: where the run records are (jobruns.py): each row's `record` is the newest of its job's."""
+    from . import jobruns as JR   # (jobruns reads this module's zone_time and redact)
     ctl = _scope_args(scope)
     rc, out = run([*ctl, "list-timers", "--all", "--output=json", "--no-pager"])
     if rc != 0:
@@ -958,7 +969,7 @@ def collect_scope(scope: str, run: Runner, repos: Repos, roots: list[str], repo_
         svc = sshow.get(sname, {})
         tcat = cats.get(t["unit"], "")
         scat = cats.get(sname, "") if sname else ""
-        argv = parse_execstart(svc.get("ExecStart", ""))
+        argv = unwrap_record(parse_execstart(svc.get("ExecStart", "")))   # the job's own command, whether or not the run record's wrapper is in front of it
         script = pick_script(argv, repos)
         script_root = repos.root_of(script) if script else None
         uroots = [*roots, *([script_root] if script_root else [])]
@@ -997,7 +1008,7 @@ def collect_scope(scope: str, run: Runner, repos: Repos, roots: list[str], repo_
             "runs": {"command": os.path.basename(argv[0]) if argv else "", "script": tilde(script) if script else "",
                      "line": tilde(runs) if runs else ""},
             "schedule": sched, "plain": plain, "plain_parts": plain_parts,
-            "next": zone_time(t["next"], now), "last": zone_time(last, now), "result": result, "lane": lane,
+            "next": zone_time(t["next"], now), "last": zone_time(last, now), "result": result, "record": JR.last_record(runs_dir, sname.removesuffix(".service")) if sname else None, "lane": lane,
             "lane_note": model_note(scat),
             "flow": failure_flow(sname, scat, flows, scope=scope, service_type=svc.get("Type", ""), watched=watched) if scat else None,   # None: the unit's text could not be read, so nothing is claimed
             "links": {"script": repos.link(script) if script else None, "service": sfile["link"], "timer": tfile["link"]},
@@ -1028,7 +1039,7 @@ def parse_crontab(text: str) -> list[dict]:
     return jobs
 
 
-def collect(run: Runner = run_cmd, now: float | None = None, render_roots: list[str] | None = None) -> dict:
+def collect(run: Runner = run_cmd, now: float | None = None, render_roots: list[str] | None = None, runs_dir: Path | None = None) -> dict:
     """{"generated", "timers": [...], "cron": [...], "counts", "scopes"}: the user timers, the system timers when they are readable
     without sudo (ours only: packaged ones are counted in counts.packaged, not listed), and the user's crontab. render_roots: where a "units/x.in" template is looked up (default ~/stackshot)."""
     repos = Repos(run)
@@ -1036,7 +1047,7 @@ def collect(run: Runner = run_cmd, now: float | None = None, render_roots: list[
     timers, scopes, packaged = [], {}, 0
     groups, rules = job_groups()
     for scope in ("user", "system"):
-        got = collect_scope(scope, run, repos, roots, now=now)
+        got = collect_scope(scope, run, repos, roots, now=now, runs_dir=runs_dir)
         scopes[scope] = got is not None
         timers += got[0] if got else []
         packaged += got[1] if got else 0
@@ -1060,8 +1071,9 @@ class SchedulesCache:
     at once, with the old reading and `refreshing`, and the page asks again for the new one. With no reading yet the answer is
     {"pending": true, ...} and the first read runs. A read that fails keeps the last reading and puts "error" on it."""
 
-    def __init__(self, collector: Callable[[], dict] | None = None):
+    def __init__(self, collector: Callable[[], dict] | None = None, runs_dir: Path | None = None):
         self._collector = collector
+        self.runs_dir = runs_dir   # where the run records are read (jobruns.py)
         self._swr = SWR.Revalidating(None, TTL, ERROR_RETRY, {"generated": None, "timezone": "", "tzLabel": "", "timers": [], "cron": [],
                                                               "counts": {"timers": 0, "cron": 0, "packaged": 0, "flagged": 0, "byReason": {}},
                                                               "scopes": {}})
@@ -1072,4 +1084,4 @@ class SchedulesCache:
         return self._swr.serve(self._refresh)
 
     async def _refresh(self) -> dict:
-        return await asyncio.to_thread(self._collector or collect)
+        return await asyncio.to_thread(self._collector or (lambda: collect(runs_dir=self.runs_dir)))

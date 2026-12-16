@@ -21,7 +21,7 @@ const COLUMN_COUNT = 5;   // Job | Category | What it does | When | Lane (the he
 const SORT_OPTIONS = [["name", "ui.sc.job"], ["category", "ui.sc.category"], ["desc", "ui.sc.whatItDoes"], ["next", "sch.sort.next"], ["last", "sch.sort.last"], ["lane", "common.lane"]];   // the phone's sort menu
 const DEFAULT_KEY = "category";
 /* key null: no sort picked yet. open: the headings the reader has clicked (group title, "" for Other) -> open or not */
-const sc = { data: null, error: null, flaggedOnly: false, active: false, seq: 0, key: null, dir: 1, timer: 0, tries: 0, open: new Map() };
+const sc = { data: null, error: null, flaggedOnly: false, active: false, seq: 0, key: null, dir: 1, timer: 0, tries: 0, open: new Map(), hist: new Map() };
 const grouped = () => !!(sc.data && sc.data.groups && sc.data.groups.length);
 const sortKey = () => sc.key || (grouped() ? "name" : DEFAULT_KEY);
 const $in = (sel) => document.querySelector("#ov-schedules " + sel);
@@ -58,9 +58,11 @@ function whenCell(t) {
   const line = (cls, label, ...kids) => el("div", { class: "sc-when-" + cls }, el("span", { class: "sc-when-k", text: label }), " ", ...kids);
   const last = [t.last ? runTime(t.last) : el("span", { class: "sc-res-never", text: (r.state === "never" && scheduleWords.result(r)) || tl("sch.when.never") })];
   if (r.state === "failed" || r.state === "running") last.push(el("div", { class: "sc-res-" + r.state, text: scheduleWords.result(r) || r.state }));
+  const rec = t.record;   // the newest line of the job's own record: how it ended and what it did, in one line
+  const recLine = rec ? el("div", { class: "sc-when-rec sc-rec-" + rec.result }, el("span", { class: "sc-rec-res", text: runWord(rec.result) }), " ", el("span", { class: "sc-rec-sum", text: rec.summary || "" })) : null;
   return [el("div", { class: "sc-when-plain sc-plain", title: raw || null, text: scheduleWords.schedule(t) || raw || tl("sch.when.noSchedule") }),
           line("next", tl("app.ns.pr.next"), t.next ? runTime(t.next) : el("span", { class: "sc-muted", text: tl("ov.common.none") })),
-          line("last", tl("sch.when.last"), ...last)];
+          line("last", tl("sch.when.last"), ...last), recLine];
 }
 
 /* the value `none` (X-Model-Lane=none: the job makes no model call) is an outlined chip; a unit with no X-Model-Lane at all reads
@@ -88,6 +90,67 @@ function flowLine(f) {
   if (cause) line.append(expEl(cause));
   else if (why) line.append(expEl(["sch.flow.why", { why }]));
   return line;
+}
+
+/* ---------- run history ----------
+   A job's runs (api/schedules/<job>/runs: its own record file, else its journal, "from logs"), read when its History button is pressed and again at each
+   press that opens it; sc.hist keeps {open, state: loading | ok | error, data, err} by job name. The list sits in a row under the job's own. */
+const RUN_WORDS = { ok: "sch.hist.ok", failed: "sch.hist.failed", skipped: "sch.hist.skipped", unknown: "sch.hist.unknown" };
+const runWord = (r) => tl(Object.hasOwn(RUN_WORDS, r) ? RUN_WORDS[r] : RUN_WORDS.unknown);
+
+function histButton(t) {
+  const h = sc.hist.get(jobName(t));
+  const open = !!(h && h.open);
+  const b = el("button", { type: "button", class: "sc-hist-btn", "aria-expanded": String(open), text: tl("sch.hist.btn") });
+  b.addEventListener("click", () => toggleHist(t));
+  return b;
+}
+
+async function toggleHist(t) {
+  const key = jobName(t);
+  const h = sc.hist.get(key) || { open: false, state: "loading" };
+  h.open = !h.open;
+  sc.hist.set(key, h);
+  const refocus = () => document.querySelector('#sc-body .sc-row[data-job="' + CSS.escape(t.name) + '"] .sc-hist-btn')?.focus({ preventScroll: true });
+  if (!h.open) { render(); refocus(); return; }
+  h.state = "loading";
+  render();
+  refocus();
+  try {
+    const r = await apiFetch("api/schedules/" + encodeURIComponent(key) + "/runs", { cache: "no-store" }, { tries: 2 });
+    if (!r.ok) throw Object.assign(new Error("the server answered " + r.status), { status: r.status });
+    h.data = await r.json();
+    h.state = "ok";
+  } catch (e) {
+    h.state = "error";
+    h.err = e && e.status ? tl("common.serverAnswered", { status: e.status }) : (e && e.message ? e.message : String(e));
+  }
+  if (sc.active) render();
+}
+
+/* one run: when it began, how it ended, what it did in one line, and for a failure the reason under it */
+function runItem(r) {
+  const li = el("li", { class: "sc-run sc-run-" + r.result });
+  li.append(el("span", { class: "sc-run-time" }, runTime(r.start)), " ", el("span", { class: "sc-run-res", text: runWord(r.result) }), " ",
+            el("span", { class: "sc-run-sum", text: r.summary || (r.exit !== null && r.exit !== undefined ? tl("sch.res.exit", { n: r.exit }) : "") }));
+  if (r.result === "failed" && r.reason && r.reason !== r.summary) li.append(el("div", { class: "sc-run-why", text: tl("sch.hist.why", { why: r.reason }) }));
+  return li;
+}
+
+function histRow(t) {
+  const h = sc.hist.get(jobName(t));
+  if (!h || !h.open) return null;
+  const box = el("div", { class: "sc-hist" });
+  if (h.state === "loading") box.append(el("p", { class: "sc-hist-note", text: tl("sch.hist.loading") }));
+  else if (h.state === "error") box.append(el("p", { class: "sc-hist-note sc-hist-err", text: tl("sch.hist.err", { error: h.err }) }));
+  else if (!h.data.runs.length) box.append(el("p", { class: "sc-hist-note", text: tl("sch.hist.none") }));
+  else {
+    if (h.data.source === "logs") box.append(el("p", { class: "sc-hist-note sc-hist-src" }, el("span", { class: "sc-chip sc-fromlogs", text: tl("sch.hist.logs") }), " ", expEl("sch.hist.logsWhy")));
+    box.append(el("ul", { class: "sc-hist-list" }, ...h.data.runs.map(runItem)));
+  }
+  const td = el("td", { class: "sc-hist-cell" }, box);
+  td.colSpan = COLUMN_COUNT;
+  return el("tr", { class: "sc-hist-row", "data-job": t.name }, td);
 }
 
 /* ---------- sorting ---------- */
@@ -125,7 +188,7 @@ function pick(key) {   // a heading's click: the same column reverses, another s
 }
 
 /* ---------- groups ---------- */
-const failed = (t) => !!(t.result && t.result.state === "failed");
+const failed = (t) => !!((t.result && t.result.state === "failed") || (t.record && t.record.result === "failed"));
 /* the groups with a job in `list` (already sorted), in the file's order, "Other" (id "") last */
 function inGroups(list) {
   const known = new Set(sc.data.groups.map((g) => g.title));
@@ -161,11 +224,11 @@ function tableRows(list) {
   const all = $in("#sc-all");
   const groups = grouped() ? inGroups(list) : [];
   all.hidden = !groups.length;
-  if (!grouped()) return list.map(jobRow);
+  if (!grouped()) return list.flatMap(jobRows);
   const every = groups.every(isOpen);
   all.textContent = tl(every ? "sch.group.collapseAll" : "sch.group.expandAll");
   all.onclick = () => { for (const g of groups) sc.open.set(g.id, !every); render(); };
-  return groups.flatMap((g) => [groupRow(g), ...(isOpen(g) ? g.jobs.map(jobRow) : [])]);
+  return groups.flatMap((g) => [groupRow(g), ...(isOpen(g) ? g.jobs.flatMap(jobRows) : [])]);
 }
 
 /* ---------- rows ---------- */
@@ -173,16 +236,19 @@ const cell = (cls, label, ...kids) => el("td", { class: "sc-c sc-c-" + cls, "dat
 function jobRow(t) {
   const path = (t.runs && (t.runs.script || t.runs.line)) || "";   // the script is only a tooltip
   const flagged = t.flags.length > 0;
+  const recFailed = !!(t.record && t.record.result === "failed");
   const desc = scheduleWords.description(t);
   const tr = el("tr", { class: "sc-row" + (flagged ? " sc-flagged" : ""), "data-job": t.name });
   tr.append(
-    cell("name", "", el("div", { class: "sc-name", title: path || null }, ...nameParts(jobName(t)))),
+    cell("name", "", el("div", { class: "sc-name", title: path || null }, ...nameParts(jobName(t))), histButton(t)),
     cell("cat", "", t.project ? el("span", { class: "sc-cat", title: "X-Project=" + t.project, text: t.project }) : el("span", { class: "sc-muted sc-nocat", title: tl("sch.cat.noneTip"), text: "—" }), flowLine(t.flow)),
-    cell("desc", "", desc ? el("div", { class: "sc-desctext", text: desc }) : null, flagged ? el("div", { class: "sc-chips" }, ...chips(t.flags)) : null),
+    cell("desc", "", desc ? el("div", { class: "sc-desctext", text: desc }) : null, flagged || recFailed ? el("div", { class: "sc-chips" }, ...(recFailed && !t.flags.some((f) => f.code === "failed") ? [el("span", { class: "sc-chip sc-failed", text: tl("sch.rec.failed") })] : []), ...chips(t.flags)) : null),
     cell("when", tl("ui.sc.when"), ...whenCell(t)),
     cell("lane", "", laneChip(t)));
   return tr;
 }
+/* the job's row, and under it the history list while its History button is pressed in */
+const jobRows = (t) => [jobRow(t), histRow(t)].filter(Boolean);
 function cronRow(c) {
   const tr = el("tr", { class: "sc-flagged" });
   tr.append(el("td", { "data-label": tl("ui.sc.schedule") }, el("span", { class: "sc-sched", text: c.schedule })),

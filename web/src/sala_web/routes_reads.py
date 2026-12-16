@@ -18,6 +18,7 @@ from starlette.routing import Route
 
 from . import apicredit as AC
 from . import harness as HX
+from . import jobruns as JR
 from . import lanedays as LD
 from . import machines as MCH
 from . import sessions as S
@@ -161,6 +162,25 @@ def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset)
         out = st.schedules.get(fresh=request.query_params.get("fresh") == "1")
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
+    async def get_job_runs(request: Request) -> Response:
+        # one job's run history (jobruns.py): its own record file, else what its journal shows; read-only, read at each request in a thread, never cached.
+        # The name must be a job of the last reading or have a record file: no other name reaches a file or a journalctl call.
+        job = request.path_params["job"]
+        head = {"Cache-Control": "no-store"}
+        if not JR.NAME_RE.match(job):
+            return JSONResponse({"error": "no such job"}, status_code=404, headers=head)
+        reading = st.schedules.get()
+        row = next((t for t in reading.get("timers", []) if t.get("name", "").removesuffix(".timer") == job), None)
+        service = (row.get("service") if row else "") or f"{job}.service"
+        file_job = service.removesuffix(".service")
+        runs_dir = settings.sala_state_dir / "job-runs"
+        # (no reading yet, a web restart a moment ago: the name is not checked against a list that is not there; it is still a plain unit name)
+        if row is None and reading.get("generated") and not (runs_dir / f"{file_job}.jsonl").is_file():
+            return JSONResponse({"error": "no such job"}, status_code=404, headers=head)
+        out = await run_in_threadpool(lambda: JR.history(runs_dir, file_job, (row or {}).get("scope", "user"), service))
+        out["job"] = job
+        return JSONResponse(out, headers=head)
+
     async def get_machines(request: Request) -> Response:
         # the Machines tab (machines.py): stackshot's last reading of the machines' versions, a few small files read at each request
         # (in a thread), never cached, never a call to GitHub or to a machine; a missing file is "no reading yet"
@@ -181,6 +201,7 @@ def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset)
         Route("/api/credit", get_credit),
         Route("/api/spend", get_spend),
         Route("/api/schedules", owned(get_schedules)),
+        Route("/api/schedules/{job}/runs", owned(get_job_runs)),
         Route("/api/machines", owned(get_machines)),
         Route("/api/harness", owned(get_harness)),
         Route("/api/usage", owned(get_usage)),
