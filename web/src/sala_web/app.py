@@ -47,6 +47,7 @@ from . import routes_debug
 from . import routes_dialog
 from . import routes_logincard
 from . import routes_item
+from . import tapanswer as TAP
 from . import routes_outbox
 from . import routes_pages
 from . import routes_prefs
@@ -298,7 +299,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         html = ((STATIC / name).read_text().replace("{{build}}", page).replace("{{v}}", page).replace("{{sv}}", styles)
                 .replace("{{brand}}", brand).replace("{{owner}}", htmllib.escape(owner_name()))
                 .replace("{{lang}}", _read_prefs(st.prefs_path)["lang"])   # the saved language is in the served page: no flash of the other
-                .replace("{{base}}", base).replace("{{ui}}", (f' data-ui="{ui}"' if ui else "") + ("" if owner else ' data-owner="0"')))
+                .replace("{{base}}", base).replace("{{ui}}", (f' data-ui="{ui}"' if ui else "") + ("" if owner else ' data-owner="0"')
+                + (' data-tap="1"' if owner and TAP.enabled() else "")))   # data-tap: the chat's decision cards can be tapped (tapanswer.py), the owner's page only
         # the v3 script and style sheet are in the page's v3 blocks, which a page with no ui (the terminal's) is served without
         if ui != "v3":
             html = re.sub(r"<!--v3-->.*?<!--/v3-->\n", "", html, flags=re.S)
@@ -737,7 +739,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         *routes_reads.routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset),   # the read-only JSON APIs (routes_reads.py)
         Route("/api/search", get_search),
         Route("/api/lanes/{lane}", owned(get_lane)),
-        *routes_item.routes(st, _live_and_sleeping, read_json_post),   # the board items, v3 item and canvas, color combos (routes_item.py)
+        *routes_item.routes(st, _live_and_sleeping, read_json_post, owned),   # the board items, v3 item and canvas, color combos (routes_item.py)
         *routes_transcript.routes(st, settings, _session, _own_pane, _bang_screen, page_versions),   # the transcript and stream routes (routes_transcript.py)
         *routes_send.routes(st, _session, upload_path, _duplicate, _send_locked, lambda: LINE_PATIENCE),   # the page's send to a session (routes_send.py)
         *routes_stop.routes(st, settings, _session, _own_pane, _bang_screen, _readiness, lambda: STOP_WAIT, lambda: SEND_NOW_WINDOW),   # stop a ! command, send the waiting messages now (routes_stop.py)

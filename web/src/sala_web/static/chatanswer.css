@@ -31,6 +31,20 @@ body.chat-session #chat > .ans-under .ans-ask-text a { color: var(--link); text-
 body.chat-session #chat > .ans-under .ans-ask-more { margin: 0 0 4px; font-size: 13px; font-weight: 400; line-height: 20px; overflow-wrap: anywhere; }
 body.chat-session #chat > .ans-under .ans-ask-rec { font-weight: 600; }
 body.chat-session #chat > .ans-under .ans-ask-stakes, body.chat-session #chat > .ans-under .ans-ask-by { color: var(--muted); }
+/* a card that can be tapped (SALA_CHAT_TAP_ANSWER): the choices as buttons, the recommended one marked, and a line of free words. Every button is a finger's 44 px on a touch screen */
+body.chat-session #chat > .ans-under .ans-tap-opts { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; min-width: 0; }
+body.chat-session #chat > .ans-under .ans-tap-opt { display: inline-flex; align-items: baseline; gap: 8px; max-width: 100%; min-width: 0; min-height: 32px; box-sizing: border-box; padding: 4px 12px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 13px; line-height: 20px; text-align: start; overflow-wrap: anywhere; cursor: pointer; }
+body.chat-session #chat > .ans-under .ans-tap-opt:hover:not(:disabled) { background: var(--hover); }
+body.chat-session #chat > .ans-under .ans-tap-rec { border-color: var(--accent); font-weight: 600; }
+body.chat-session #chat > .ans-under .ans-tap-mark { font-size: 12px; font-weight: 400; color: var(--muted); white-space: nowrap; }
+body.chat-session #chat > .ans-under .ans-tap-form { display: flex; gap: 8px; min-width: 0; margin: 0 0 4px; }
+body.chat-session #chat > .ans-under .ans-tap-input { flex: 1 1 8em; min-width: 0; box-sizing: border-box; min-height: 32px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 16px; }
+body.chat-session #chat > .ans-under .ans-tap-send { flex: none; min-height: 32px; padding: 4px 12px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+body.chat-session #chat > .ans-under .ans-tap-send:hover:not(:disabled) { background: var(--hover); }
+body.chat-session #chat > .ans-under :is(.ans-tap-opt, .ans-tap-send):disabled { opacity: .5; cursor: default; }
+body.chat-session #chat > .ans-under :is(.ans-tap-opt, .ans-tap-send, .ans-tap-input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+body.chat-session #chat > .ans-under p.ans-tap-note { margin: 0 0 4px; font-size: 13px; line-height: 20px; color: var(--warn, var(--text)); overflow-wrap: anywhere; }
+@media (pointer: coarse) { body.chat-session #chat > .ans-under :is(.ans-tap-opt, .ans-tap-input, .ans-tap-send) { min-height: 44px; } }
 body.chat-session #chat > .ans-under .ans-ask-link { display: inline-block; padding: 2px 0; color: var(--link); text-decoration: underline; overflow-wrap: anywhere; }
 @media (pointer: coarse) { body.chat-session #chat > .ans-under .ans-ask-link { padding: 12px 0; } }
 body.chat-session #chat > .ans-under p.ans-line { margin: 4px 0 0; font-size: 13px; line-height: 20px; color: var(--text); }

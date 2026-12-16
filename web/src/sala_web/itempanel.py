@@ -37,6 +37,7 @@ from pathlib import Path
 from . import board as B
 from . import itemref as IR
 from . import projpick as PP
+from . import tapanswer as TAP
 
 TTL = 15.0            # a read of one key is reused this long (seconds)
 STALE_MAX = 600.0     # a failed read answers the last good copy this long
@@ -97,14 +98,27 @@ def _links(raw: object) -> list[dict]:
     return out
 
 
-def parse(body: object, asked: str) -> dict | None:
+def _options(raw: object) -> list[str]:
+    """The labels of the options a decision offers (`ask_options` of the board's item read, strings or {label}); [] when the board sends none."""
+    out: list[str] = []
+    for o in raw if isinstance(raw, list) else []:
+        label = _text(o.get("label") if isinstance(o, dict) else o, SHORT_MAX)
+        if label and label not in out:
+            out.append(label)
+    return out[:12]
+
+
+def parse(body: object, asked: str, tap: bool = False) -> dict | None:
     """The panel's eleven fields of one board answer, or None when the answer is no item at all (not a JSON object). `asked` stands in for
     a missing or odd `key`."""
     if not isinstance(body, dict):
         return None
     key = body.get("key")
     updated = body.get("updated")
+    # a card that can be tapped (tapanswer.py, SALA_CHAT_TAP_ANSWER) also needs the ask's reference and its options; with the flag off the eleven fields are all there is
+    more = {"ask_ref": _text(body.get("ask_ref"), 400), "options": _options(body.get("ask_options"))} if tap else {}
     return {
+        **more,
         "key": str(key) if isinstance(key, int) and not isinstance(key, bool) else (_text(key, 80) or asked),
         "title": " ".join(_text(body.get("title"), SHORT_MAX).split()),
         "state": _text(body.get("state"), 80),
@@ -166,7 +180,7 @@ class ItemReader:
         step = rep.data.get("step")
         return step if isinstance(step, str) else None
 
-    def read(self, key: object, ref: object = None, home: bool = False, lang: str = "en") -> tuple[int, dict]:
+    def read(self, key: object, ref: object = None, home: bool = False, lang: str = "en", fresh: bool = False) -> tuple[int, dict]:
         """(status, body) for the route. Never raises. `key` is the item's number; `ref` (optional) the reference as written (itemref.py),
         which names the board and must carry the same number. `home`: the reference is an id the home board itself lists (`s9`): it is read
         on this machine's board by that exact id, whatever the boards file says of its letter."""
@@ -186,10 +200,10 @@ class ItemReader:
         now = self._now()
         with self._lock:
             hit = self._good.get(ck)
-        if hit and now - hit[0] < TTL:
+        if hit and not fresh and now - hit[0] < TTL:   # `fresh`: a card whose answer was refused as stale reads the ask again, not the copy
             return 200, _on(hit[1], route)
         rep = self._get(route, lang=lang)
-        item = parse(rep.data, route.ref.shown) if rep.status == 200 else None
+        item = parse(rep.data, route.ref.shown, TAP.enabled()) if rep.status == 200 else None
         if item is not None:
             with self._lock:
                 self._good.pop(ck, None)

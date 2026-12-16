@@ -1,7 +1,7 @@
 "use strict";
 /* Answering an item that waits on the owner from the chat session's page: the board's own frame, in the strip's row of the item (opened by a tap or a click on its arrow or title: the row's line never changes, its body opens under it) and
    under the reply that marks it (a line `[card: <id>]`, see markers()). The card is the strip's own row (app.js's maker, given to strip()) with its body always open: a step's words (read once from api/v3/item/<key>, see "a step's words"), or, for a decision, the frame, which draws the question, its choices and Send, and sends them
-   to the board itself. Nothing here writes anything. The page always holds this file and chatanswer.css. app.js calls strip() in place of drawing the first list's rows itself; chatlayer.js asks thread() what stands under each reply, and
+   to the board itself. Nothing here writes anything, except behind the flag SALA_CHAT_TAP_ANSWER (off unless the page says data-tap="1", see "a tap on a card"). The page always holds this file and chatanswer.css. app.js calls strip() in place of drawing the first list's rows itself; chatlayer.js asks thread() what stands under each reply, and
    hands it the redraw to call when the known items change. Neither part needs the other: with one of them absent the other works as it does.
 
    WHICH ITEMS. A row of the first list with an id and the address of a board item's page (.../items/<n>), unless the list says it is a step (`kind`). Its
@@ -123,6 +123,21 @@ window.SalaAnswerFrame = (() => {
     if (!d || typeof d !== "object" || d.source !== "stackshot" || d.kind !== "answer-frame" || d.v !== 1 || d.item !== item || !STATES.has(d.state)) return null;
     const height = Number.isFinite(d.height) && d.height > 0 ? Math.min(HIGH, Math.max(LOW, Math.ceil(d.height))) : null;
     return { state: d.state, height, typing: d.typing === true };
+  }
+
+  // The choices a card offers when it can be tapped: the labels the board sent (api/v3/item `options`) as {label, rec}, `rec` the one the ask recommends (its `Recommend:` words, compared
+  // with case and spacing ignored). A board that sends no labels still offers the recommended one, if the ask names it; the free text is always there
+  const norm = (x) => String(x || "").replace(/\s+/g, " ").trim().toLowerCase();
+  function tapOptions(ask, options) {
+    const rec = askParts(ask).filter((p) => p.field === "recommend").map((p) => p.parts.map((x) => x.text).join("").trim())[0] || "";
+    const labels = (Array.isArray(options) ? options : []).filter((x) => typeof x === "string" && x.trim());
+    if (!labels.length && rec) labels.push(rec);
+    return labels.map((label) => ({ label, rec: !!rec && norm(label) === norm(rec) }));
+  }
+  // the body a tap posts: a label or free words (exactly one) and the ask's reference, which the card was drawn from
+  function tapBody(kind, value, ref) {
+    const v = typeof value === "string" ? value.trim() : "";
+    return v && ref && (kind === "choice" || kind === "text") ? JSON.stringify({ [kind]: v, ref }) : null;
   }
 
   /* ---------- state ---------- */
@@ -261,10 +276,15 @@ window.SalaAnswerFrame = (() => {
     cards.delete(key);
   }
   function paintCard(c) {
-    const it = c.it, s = it.state, off = plain(it, c.box);
+    const it = c.it, s = it.state;
+    // a card that can be tapped (flag on, the newest card of a decision still waiting, its ask's reference read) shows the choices as buttons in the frame's place; the frame keeps running, hidden
+    const tapWant = tapOn() && c.newest && it.kind !== "step" && it.listed && !c.tapDone && WAITING.has(s) && !(c.box && c.box.quiet);
+    if (tapWant) wantStep(it, true);
+    const read = it.stepKey ? steps.get(it.stepKey) : null, tap = tapWant && read && read.ref ? read : null;
+    const off = plain(it, c.box) || !!tap || !!c.tapDone;   // a boolean always: classList.toggle(name, undefined) flips the class instead of setting it
     c.node.classList.toggle("ans-newest", c.newest);   // a card without it is an earlier one still sending: not shown (chatanswer.css)
     c.node.classList.toggle("ans-plain", off);
-    c.node.classList.toggle("ans-done", s === "answered" && !(c.box && c.box.quiet));
+    c.node.classList.toggle("ans-done", c.tapDone || (s === "answered" && !(c.box && c.box.quiet)));
     const words = it.id + "\n" + it.subject + "\n" + it.url + "\n" + (typeof chatView !== "undefined" && chatView.fresh && chatView.fresh.has(it.id));
     if (c.words !== words) {
       const had = c.words !== undefined;
@@ -277,8 +297,8 @@ window.SalaAnswerFrame = (() => {
     // and the link to answer it on the board stand in the frame's place. A closed or answered item (or one whose answer is on its way, or a quiet answer) has none
     const ask = off && c.newest && it.kind !== "step" && WAITING.has(it.state) && WAITING.has(c.box ? c.box.state : "") && !(c.box && c.box.quiet);
     if (ask) wantStep(it, true);
-    paintAsk(c.ask, it, ask);
-    say(c.line, !off && s === "changed" ? LINES.changed : null);
+    paintAsk(c.ask, it, ask || !!tap || c.tapDone, c, tap);
+    say(c.line, c.tapDone ? LINES.answered : c.tapBusy ? LINES.sending : !off && s === "changed" ? LINES.changed : null);
   }
   // an earlier card is here only while its frame is sending (thread()): once that is over it goes
   function settle(it) {
@@ -326,24 +346,73 @@ window.SalaAnswerFrame = (() => {
     if (by.by && !/^no date$/i.test(by.by.text)) more("chat.answer.by", "date", by.by, "ans-ask-by");
     return out;
   }
-  function paintAsk(node, it, on) {
-    const e = it.stepKey ? steps.get(it.stepKey) : null, text = on && e ? e.ask : "", page = on ? briefPage(it.url) : "", key = on ? text + "\n" + page : "";
+  // `tap` (the item's read, with the ask's reference) puts the choices where the link to the board stands; the link stays, last. A card whose answer was taken (`c.tapDone`) shows the question alone
+  function paintAsk(node, it, on, c, tap) {
+    const e = it.stepKey ? steps.get(it.stepKey) : null, text = on && e ? e.ask : "", page = on ? briefPage(it.url) : "";
+    const t = c && tap ? c.tapView || (c.tapView = { note: "" }) : null;
+    const key = on ? [text, page, tap ? tap.ref + "\n" + (tap.options || []).join("\n") + "\n" + t.note + "\n" + !!c.tapBusy : "", c && c.tapDone].join("\n") : "";
     if (node.dataset.key !== key) {
       node.dataset.key = key;
-      node.replaceChildren(...(on ? [...askLines(text), link("ans-ask-link", page, { "data-i18n": ASK_LINK, text: tl(ASK_LINK) })] : []));
+      node.replaceChildren(...(on ? [...askLines(text), ...(t ? tapControls(c, it, tap) : []), ...(c && c.tapDone ? [] : [link("ans-ask-link", page, { "data-i18n": ASK_LINK, text: tl(ASK_LINK) })])] : []));
     }
     node.hidden = !on;
+  }
+  /* ---------- a tap on a card ---------- */
+  // Behind the flag SALA_CHAT_TAP_ANSWER: the server marks the page data-tap="1" only then, for the owner. A tap posts to api/v3/item/<id>/answer with the ask's reference
+  // (the question the card was drawn from). The server answers 200 (taken), 409 (the question changed or the item closed: nothing was written) or 502 (the board did not take it)
+  const tapOn = () => document.documentElement.dataset.tap === "1";
+  const TAP_NOTES = { stale: "chat.answer.tapStale", failed: "chat.answer.tapFailed" };
+  async function tapSend(c, it, e, kind, value) {
+    const body = tapBody(kind, value, e.ref);
+    if (!body || c.tapBusy || c.tapDone) return;
+    c.tapBusy = true;
+    c.tapView.note = "";
+    repaint(it);
+    let code = "failed";
+    try {
+      const res = await fetch("api/v3/item/" + encodeURIComponent(it.id) + "/answer", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+      let d = null;
+      try { d = await res.json(); } catch { /* no words */ }
+      if (res.ok && d && d.ok) code = "";
+      else if (res.status === 409) code = "stale";
+    } catch { /* the network: failed */ }
+    c.tapBusy = false;
+    if (!code) { c.tapDone = true; refresh(it); }
+    else {
+      c.tapView.note = code;
+      // a changed question is read again at once (not from the copy the server keeps), and the card is drawn from it
+      if (code === "stale") { e.fresh = true; e.at = 0; }
+    }
+    if (items.get(it.id) === it) repaint(it);
+  }
+  function tapControls(c, it, e) {
+    const busy = !!c.tapBusy, note = c.tapView.note;
+    const out = [];
+    if (note) out.push(el("p", { class: "ans-tap-note", role: "status", ...tx(TAP_NOTES[note] || TAP_NOTES.failed) }));
+    const opts = tapOptions(e.ask, e.options);
+    if (opts.length) {
+      out.push(el("div", { class: "ans-tap-opts", role: "group" }, ...opts.map((o) => el("button", { type: "button", class: "ans-tap-opt" + (o.rec ? " ans-tap-rec" : ""), disabled: busy, onclick: () => tapSend(c, it, e, "choice", o.label) },
+      el("span", { class: "ans-tap-label", text: o.label }), o.rec ? el("span", { class: "ans-tap-mark", ...tx("chat.answer.tapRec") }) : null))));
+    }
+    const input = el("input", { type: "text", class: "ans-tap-input", maxlength: "4000", autocomplete: "off", disabled: busy, ...tx("chat.answer.tapOther", null, "placeholder"), ...tx("chat.answer.tapOther", null, "aria-label") });
+    const send = el("button", { type: "submit", class: "ans-tap-send", disabled: busy, ...tx("chat.answer.tapSend") });
+    out.push(el("form", { class: "ans-tap-form", onsubmit: (ev) => { ev.preventDefault(); tapSend(c, it, e, "text", input.value); } }, input, send));
+    return out;
   }
   const stepBoxOf = (it) => it.stepBox || (it.stepBox = el("div", { class: "ans-step", hidden: true }));
   async function readStep(it, e) {
     const r = e.r;
     try {
       if (typeof apiFetch !== "function") throw new Error("no api");
-      const res = await apiFetch("api/v3/item/" + r.key + (r.ref ? "?ref=" + encodeURIComponent(r.ref) + (r.home ? "&home=1" : "") : ""), { cache: "no-store" }, { tries: 1 });
+      const q = (r.ref ? "ref=" + encodeURIComponent(r.ref) + (r.home ? "&home=1" : "") : "") + (e.fresh ? (r.ref ? "&" : "") + "fresh=1" : "");   // fresh: the ask changed under a tap, so the server's copy is not the ask
+      e.fresh = false;
+      const res = await apiFetch("api/v3/item/" + r.key + (q ? "?" + q : ""), { cache: "no-store" }, { tries: 1 });
       if (res.ok) {
         const d = await res.json();
         if (d && typeof d.step === "string") e.text = d.step.trim();
         if (d && typeof d.ask === "string") e.ask = d.ask.trim();
+        // only a page with the flag on gets these (the server leaves them out otherwise)
+        if (d && typeof d.ask_ref === "string") { e.ref = d.ask_ref; e.options = Array.isArray(d.options) ? d.options.filter((x) => typeof x === "string") : []; }
       }
     } catch { /* the words stay as they were */ }
     e.at = Date.now();
@@ -624,5 +693,5 @@ window.SalaAnswerFrame = (() => {
 
   // the strip's open step row asks for its words (v3-strip.js)
   const show = (id) => { const it = items.get(id); if (it) wantStep(it); };
-  return { strip, thread, show, stepParts, askParts,readOf, attach, timing, address, briefPage, markers, hideMarks, read, itemIdLabel, legacyId };
+  return { strip, thread, show, stepParts, askParts, tapOptions, tapBody, readOf, attach, timing, address, briefPage, markers, hideMarks, read, itemIdLabel, legacyId };
 })();
