@@ -215,23 +215,32 @@ class _Line:
     __slots__ = ("r", "role", "shown", "words", "seq", "ts")
 
     def __init__(self, r: dict, mark):
+        """`mark`: the owner's mark (CT._mark_re)."""
         self.r = r
         self.role = "user" if r["from"] == "user" else "assistant"
         self.shown = r["status"] == "ok" and (self.role == "user" or r["to"] == "user")
-        text = r["body"] if isinstance(r["body"], str) else ""
-        if self.role == "assistant":
-            text = CT.shown_text(text, mark) or re.sub(r"\A\s*\[for [^\]\n]*\]\s*", "", text)
-        else:
-            text = _owner_words(text)
-        self.words = CS._norm(text)
+        self.words = _line_words(self.role, r["body"], mark)
         self.seq, self.ts = int(r.get("seq") or 0), int(r.get("ts") or 0)
 
 
-def void_ids(rows: list[dict]) -> set[str]:
+def _line_words(role: str, body, mark) -> str:
+    """The words a store line of `role` is matched by (_Line.words): its `body` as the screen draws it, normalized. The one place that decides it.
+    The patterns are run only on a text that can hold what they take off: the urgent line and the mark open with "[", the owner's wrappers and the web's stamp
+    with "<". Any other text is its words as they are (a store holds thousands of lines, and this is read for each)."""
+    text = body if isinstance(body, str) else ""
+    if role == "assistant":
+        if "[" in text:
+            text = CT.shown_text(text, mark) or re.sub(r"\A\s*\[for [^\]\n]*\]\s*", "", text)
+    elif "<" in text:
+        text = _owner_words(text)
+    return CS._norm(text) if "<" in text else " ".join(text.split())
+
+
+def void_ids(rows: list[dict], by: str = "human") -> set[str]:
     """The ids of the store lines the screen hides as a void reply: a reply with nothing to read (the stub, an empty body) of a turn the owner did not start. Kept in
-    the store, never drawn (as the transcript path draws none). The one place that decides it; chatstore.compare asks this too."""
+    the store, never drawn (as the transcript path draws none). The one place that decides it; chatstore.compare asks this too.
+    `by`: who started the turn the next reply answers: the last input line before it (a delivered message is another's; none yet: the owner's)."""
     out: set[str] = set()
-    by = "human"        # who started the turn the next reply answers: the last input line before it (a delivered message is another's; none yet: the owner's)
     for r in rows:
         if r.get("kind") != "text" or not isinstance(r.get("id"), str):
             continue
@@ -244,9 +253,9 @@ def void_ids(rows: list[dict]) -> set[str]:
     return out
 
 
-def _lines(rows: list[dict], mark) -> list[_Line]:
+def _lines(rows: list[dict], mark, by: str = "human") -> list[_Line]:
     out = []
-    hidden = void_ids(rows)
+    hidden = void_ids(rows, by)
     for r in rows:
         if r.get("kind") != "text" or not isinstance(r.get("id"), str) or r["from"] == "other":
             continue

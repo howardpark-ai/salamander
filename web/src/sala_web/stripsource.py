@@ -39,9 +39,12 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import threading
 from pathlib import Path
 
 from . import chatsuperseded as CS
+from . import config as CFG
+from . import panelstore as PS
 from . import panelrows as PR
 from . import stripfacts as SF
 from . import stripproject as SP
@@ -52,6 +55,7 @@ log = logging.getLogger("sala_web")      # apphelpers' own logger by name: this 
 LOG_EVERY = 60.0
 BUCKET = 5.0              # seconds: the `now` of the memo's key
 MEMO_ENTRIES = 4
+_MEMO_LOCK = threading.Lock()      # the threadpool serves several requests at once on ONE cache: a memo's eviction and insert are one step (_read)
 
 
 def session_state(s) -> str:
@@ -116,6 +120,33 @@ def shape(r: SP.Row) -> dict:
             **({"answer": r.answer} if r.state == SP.ANSWER_READY and r.answer else {})}
 
 
+def _with_store(facts: dict, state_dir: Path, name: str | None, now: float, cache: dict, tkey: tuple) -> dict:
+    """`facts` with their lines as the chat store says the screen draws them (panelstore.apply); the facts as they are when no store is asked for, there is none, or
+    it cannot be read (a store that fails must not blank the panel). A poll that finds the same files in the same hour as the last call, when that call changed
+    nothing, costs a stat; any other call asks apply, whose work kept in the session's slot makes a call with the same match cheap.
+    Nothing of the facts is kept from one call to the next: a transcript that grew gives new reply dicts on every call, and a kept answer held the last call's
+    ones until the next call read past them, so they died where the collector could not count them against new ones (that, and not the match, made the
+    panel's oldest-generation passes come every 19 calls where the transcript alone has them every 22).
+    The threadpool serves several requests at once on ONE cache: a session's slot is worked on by one of them at a time (its lock), so what one request keeps
+    is never read half made by another (panelstore.slot)."""
+    stamp = PS.stamp(state_dir, name) if name else None
+    if stamp is None:
+        return facts
+    since = now // 3600 * 3600 - SP.DAY      # by the hour: the memo of this part does not move with every 5-second bucket
+    key = (str(state_dir), name, tkey, stamp, since)
+    if cache.get("store") == key:      # the last call, on these files in this hour, changed nothing
+        return facts
+    try:
+        mine = PS.slot(cache, state_dir, name, tkey[0])      # the work of this session's store and transcript: a round of sessions does not throw it out
+        with mine["lock"]:
+            done = PS.apply(facts, PS.lines_of(state_dir, name, mine), since, mine)
+    except Exception as ex:      # noqa: BLE001 - the transcript's facts are still right for the rows
+        log.warning("strip-source: store lines not applied: %s", type(ex).__name__)
+        return facts
+    cache["store"] = key if done is facts else None
+    return done
+
+
 def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None, facts_lock, done: dict | None = None) -> tuple[list[dict], frozenset, list, dict, list] | None:
     """(the shaped rows, the uuids of the replies of its ready rows, each row's hand-off message ids as (ids, only), the reply status of each message id, the board items to follow) for chat session `sess`, or None when anything failed (logged at most once a minute).
     `done`: the items the board says are done (`closed_ends`), {`board#N` lowercased: when it closed or None}.
@@ -136,19 +167,28 @@ def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: d
         gone_stamp, gone = CS.read(state_dir)      # the replies a click on their ready row superseded: their rows are closed (stripproject._row)
         facts["superseded"] = gone
         done = done or {}
-        key = (str(path), t[:2] if t else None, d[0] if d else None, facts["session"]["state"], int(now // BUCKET), gone_stamp, frozenset(done.items()))
+        store_on = PS.active()      # SALA_CHAT_FROM=transcript: the facts as the transcript gave them (panelstore.py)
+        name = CFG.chat_session() if store_on else None
+        key = (str(path), t[:2] if t else None, d[0] if d else None, facts["session"]["state"], int(now // BUCKET), gone_stamp, frozenset(done.items()),
+               PS.stamp(state_dir, name))
         memo = cache.setdefault("memo", {})
-        if key not in memo:
+        got = memo.get(key)
+        if got is None:
             facts = {**facts, "ends": facts["ends"] + closed_ends(facts, done, now)} if done else facts
+            facts = _with_store(facts, state_dir, name, now, cache, (str(path), t[:2] if t else None))
             projected = SP.project(visible(facts), now)
             kept = list(reversed(projected))       # newest first, all of them: panelrows puts the ledger's rows, the lines and the items together and caps once
             out = [shape(r) for r in kept]
             links = [(r.handoffs, r.only_handoffs) for r in kept]
             owed = frozenset(r.answer for r in PR.newest(list(reversed(projected)), key=lambda r: r.sent or 0) if r.state in (SP.DELIVER_NOW, SP.ANSWER_READY) and r.answer)
-            while len(memo) >= MEMO_ENTRIES:
-                del memo[next(iter(memo))]
-            memo[key] = (out, owed, links, SP.reply_status(facts, now), watch_refs(visible(facts)))
-        out, owed, links, replied, watch = memo[key]
+            got = (out, owed, links, SP.reply_status(facts, now), watch_refs(visible(facts)))
+            with _MEMO_LOCK:      # two requests that both missed would drop the same oldest entry (KeyError: no rows) or drop the other's new one
+                if key not in memo:
+                    while len(memo) >= MEMO_ENTRIES:
+                        del memo[next(iter(memo))]
+                    memo[key] = got
+                got = memo[key]      # the first answer of a key is the one every request of its bucket gets
+        out, owed, links, replied, watch = got
         return [dict(r) for r in out], owed, links, replied, watch
     except Exception as ex:
         if now - cache.get("logged", float("-inf")) >= LOG_EVERY or now < cache.get("logged", float("-inf")):

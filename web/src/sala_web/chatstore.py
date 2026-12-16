@@ -383,7 +383,7 @@ def append_recovered(root: Path, session: str, text: str, ts_ms: int, zone=None)
 
 def looks_delivered(text: str) -> bool:
     t = CK.unstamp(text).lstrip()
-    return t.startswith(DELIVERED) or "<!-- sala -->" in t[:200] or ENVELOPE.match(t) is not None
+    return t.startswith(DELIVERED) or t.find("<!-- sala -->", 0, 200) >= 0 or (t.startswith("from: ") and ENVELOPE.match(t) is not None)
 
 
 def _norm(text: str) -> str:
@@ -490,7 +490,11 @@ def _raw(root: Path, session: str, archive: bool = False) -> list[dict]:
 def lines(root: Path, session: str, archive: bool = False) -> list[dict]:
     """The lines of `session` in order, control lines folded in (see the module docstring). An absent file, a bad line: skipped, never raised. The live window
     only; `archive` adds the rolled gz files before it."""
-    raw = _raw(root, session, archive)
+    return _fold(_raw(root, session, archive))
+
+
+def _fold(raw: list[dict]) -> list[dict]:
+    """`lines`' control-line folding on the rows `_raw` read: a void line refuses the line it names, a claim line is dropped, the defaults are set."""
     voided = {d.get("ref") for d in raw if d.get("kind") == "void"}
     out = []
     for d in raw:
