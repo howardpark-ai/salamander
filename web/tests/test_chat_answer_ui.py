@@ -937,6 +937,31 @@ def test_a_decision_card_whose_frame_stays_silent_shows_the_question_and_the_lin
     assert got["text"] == QUESTION and got["href"] == frames.url(1) + "/brief" and got["linkShown"] and got["frame"] is False and got["height"] < 200, got
 
 
+RAW_ASK = "Decide: Which venue, per [the plan](https://x.example/plan)? \u00b7 Recommend: Hall A \u00b7 Stakes: the demo slips \u00b7 By: 2030-01-02"
+
+
+def test_a_decision_card_draws_the_raw_ask_in_plain_words_with_the_label_as_a_link(served, browser, monkeypatch, frames):
+    frames.first["1"] = {"state": "signed_out", "height": 200}
+    open_decision(browser, served, monkeypatch, frames, {"1": RAW_ASK})
+    ready(frames, "1")
+    wait(browser, f"{card(0)}.classList.contains('ans-plain') && !!({ASK})({card(0)}).querySelector('.ans-ask-text')")
+    got = browser.evaluate(f"""(() => {{ const a = ({ASK})({card(0)}), l = a.querySelector('.ans-ask-text a');
+      return {{ text: a.textContent, label: l.textContent, href: l.href, target: l.target, rel: l.rel, cls: l.className, lines: [...a.querySelectorAll('p')].map((p) => p.textContent) }}; }})()""")
+    assert got["label"] == "the plan" and got["href"] == "https://x.example/plan" and got["target"] == "_blank" and "noopener" in got["rel"] and "ans-step-link" in got["cls"], got
+    assert got["lines"] == ["Which venue, per the plan?", "Recommended: Hall A", "Stakes: the demo slips", "By 2030-01-02"], got
+    for raw in ("Decide:", "Recommend:", "](", "[the plan]", "\u00b7"):
+        assert raw not in got["text"], (raw, got)
+    assert browser.evaluate(f"({ASK})({card(0)}).querySelector('a.ans-ask-link').href") == frames.url(1) + "/brief"
+
+
+def test_a_decision_card_with_no_date_draws_no_due_line(served, browser, monkeypatch, frames):
+    frames.first["1"] = {"state": "signed_out", "height": 200}
+    open_decision(browser, served, monkeypatch, frames, {"1": "Decide: Pick one \u00b7 By: no date"})
+    ready(frames, "1")
+    wait(browser, f"!!({ASK})({card(0)}).querySelector('.ans-ask-text')")
+    assert browser.evaluate(f"[...({ASK})({card(0)}).querySelectorAll('p')].map((p) => p.textContent)") == ["Pick one"]
+
+
 def test_a_decision_card_whose_frame_is_open_shows_its_frame_and_no_second_copy_of_the_question(served, browser, monkeypatch, frames):
     frames.first["1"] = {"state": "open", "height": 200}
     open_decision(browser, served, monkeypatch, frames, {"1": QUESTION})

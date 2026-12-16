@@ -102,6 +102,15 @@ window.SalaAnswerFrame = (() => {
     if (at < s.length) out.push({ text: s.slice(at) });
     return out;
   }
+  // the fields of a decision's ask line `Decide: <question> · Recommend: <option> · Stakes: <text> · By: <date or "no date">`: [{ field, text, parts }] in order, `parts` being the
+  // stepParts of the text. An ask whose first field is not one of these names, or that names one twice, is one part with field "" and the whole text, so nothing is lost
+  const ASK_FIELD = /^(Decide|Recommend|Stakes|By):[ \t]*([\s\S]*)$/;
+  function askParts(text) {
+    const s = typeof text === "string" ? text : "", whole = [{ field: "", text: s, parts: stepParts(s) }];
+    const got = s.split(/ · (?=(?:Recommend|Stakes|By):)/).map((x) => ASK_FIELD.exec(x.trim()));
+    if (got.some((m) => !m) || new Set(got.map((m) => m[1])).size !== got.length) return whole;
+    return got.map((m) => ({ field: m[1].toLowerCase(), text: m[2].trim(), parts: stepParts(m[2].trim()) }));
+  }
   // how the page asks for an item's words (api/v3/item/<key>, which the item sheet reads too): the item's number as digits and, for an item of another board, its reference; null when the id holds no number
   function readOf(id, w) {
     const m = /(\d+)$/.exec(String(id || ""));
@@ -305,11 +314,23 @@ window.SalaAnswerFrame = (() => {
   // the question of a decision (api/v3/item `ask`, from the same read and copy as a step's words) and the link to the item's brief page, where the board's
   // own buttons answer it. The page writes nothing: it holds the question and the way to the board
   const ASK_LINK = "chat.answer.board";
+  // the lines of an ask: the question (its links drawn as links), then the recommended option, the stakes and, unless it says "no date", the due date, each in the page's language
+  function askLines(text) {
+    const out = [], by = {}, words = (p) => p.parts.map((x) => x.text).join("");
+    for (const p of askParts(text)) if (p.text) by[p.field] = p;
+    const q = by[""] || by.decide;
+    if (q) out.push(el("p", { class: "ans-ask-text" }, ...q.parts.map((x) => (x.url ? link("ans-step-link", x.url, { text: x.text }) : document.createTextNode(x.text)))));
+    const more = (key, name, p, cls) => out.push(el("p", { class: "ans-ask-more " + cls, ...tx(key, { [name]: words(p) }) }));
+    if (by.recommend) more("chat.answer.recommend", "label", by.recommend, "ans-ask-rec");
+    if (by.stakes) more("chat.answer.stakes", "text", by.stakes, "ans-ask-stakes");
+    if (by.by && !/^no date$/i.test(by.by.text)) more("chat.answer.by", "date", by.by, "ans-ask-by");
+    return out;
+  }
   function paintAsk(node, it, on) {
     const e = it.stepKey ? steps.get(it.stepKey) : null, text = on && e ? e.ask : "", page = on ? briefPage(it.url) : "", key = on ? text + "\n" + page : "";
     if (node.dataset.key !== key) {
       node.dataset.key = key;
-      node.replaceChildren(...(on ? [...(text ? [el("p", { class: "ans-ask-text", text })] : []), link("ans-ask-link", page, { "data-i18n": ASK_LINK, text: tl(ASK_LINK) })] : []));
+      node.replaceChildren(...(on ? [...askLines(text), link("ans-ask-link", page, { "data-i18n": ASK_LINK, text: tl(ASK_LINK) })] : []));
     }
     node.hidden = !on;
   }
@@ -603,5 +624,5 @@ window.SalaAnswerFrame = (() => {
 
   // the strip's open step row asks for its words (v3-strip.js)
   const show = (id) => { const it = items.get(id); if (it) wantStep(it); };
-  return { strip, thread, show, stepParts, readOf, attach, timing, address, briefPage, markers, hideMarks, read, itemIdLabel, legacyId };
+  return { strip, thread, show, stepParts, askParts,readOf, attach, timing, address, briefPage, markers, hideMarks, read, itemIdLabel, legacyId };
 })();
