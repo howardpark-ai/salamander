@@ -43,6 +43,8 @@ from . import chatthread as CTH
 from . import chatturns as CT
 from . import outbox as OB
 from . import transcript as TR
+from .appconst import VIDEO_TYPES
+from .apphelpers import valid_file_ref
 
 log = logging.getLogger("sala_web")
 
@@ -183,6 +185,51 @@ def _window(path: Path, sid: str, owner: str, rest: bool, draw: frozenset, lo: f
 # ── the store's part ───────────────────────────────────────────────────────────
 def _iso(ts_ms: int) -> str:
     return datetime.fromtimestamp(ts_ms / 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{int(ts_ms) % 1000:03d}Z"
+
+
+def _file_lines(lines: list[_Line]) -> list[_Line]:
+    """The owner's store lines that carry a file that is no image (a video, a PDF): the terminal types such a file's path as plain text, so the transcript's
+    copy of the message opens with the path."""
+    return [ln for ln in lines if ln.role == "user" and any(not u.get("image") for u in CS._uploads_of(ln.r))]
+
+
+def _upload_block(path: str) -> dict | None:
+    """The attachment block of a stored file, named by the last two parts of its path ("<hex>/<name>"), or None for a path that is not one."""
+    parts = path.replace("\\", "/").rsplit("/", 2)[-2:]
+    ref = "/".join(parts)
+    if len(parts) != 2 or not valid_file_ref(ref):
+        return None
+    return {"kind": "upload", "ref": ref, "name": parts[1], "video": os.path.splitext(parts[1])[1].lower() in VIDEO_TYPES}
+
+
+def _fold_files(msgs: list[dict], files: list[_Line]) -> list[dict]:
+    """The owner's transcript messages whose text opens with the path of a file the web sent (the store line's uploads: one token per upload in order, then the
+    line's own words) drawn without those paths and with one attachment block per file instead, so a video is a player and a file a chip, and the stored
+    path is never shown as a message. A path holds a random folder, so a line is told by it alone, whatever the time. Any other message is returned as it is."""
+    if not files:
+        return msgs
+    out = []
+    for m in msgs:
+        blocks = m.get("blocks") or []
+        i = next((k for k, b in enumerate(blocks) if b.get("kind") == "text"), None)
+        if m.get("role") != "user" or i is None:
+            out.append(m)
+            continue
+        text = blocks[i].get("text") or ""
+        for ln in files:
+            ups = CS._uploads_of(ln.r)
+            rest = CS.after_uploads(text.lstrip(), ups)
+            if rest is None or " ".join(rest.split()) != ln.words:
+                continue
+            made = [b for u in ups if not u.get("image") and (b := _upload_block(u["path"]))]
+            if not made:
+                break
+            keep = [{**blocks[i], "text": rest}] if rest.strip() else []
+            out.append({**m, "blocks": made + keep + blocks[:i] + blocks[i + 1:]})
+            break
+        else:
+            out.append(m)
+    return out
 
 
 def _words(m: dict) -> str:
@@ -376,6 +423,7 @@ def _older(*, name, sess, path, owner, n, pos, host, cache, rest, state_dir, web
         got = CTH._below(got, dict(draw.late))
     if webs:
         got = [_linked(m, webs) for m in got]
+    got = _fold_files(got, _file_lines(lines))
     working = sess.status in ("busy", "waiting")
     return _finish({"session": name, "busy": bool(working and CTH.is_open(path, sess.session_id, owner)), "before": _cursor_of(cursor), "start": start}, got, host)
 
@@ -457,6 +505,7 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
         kept.insert(at, m)
         stamps.insert(at, ln.ts)
 
+    kept = _fold_files(kept, _file_lines(lines))
     open_ = bool(working and path is not None and CTH.is_open(path, sess.session_id, owner))
     doc: dict = {"session": name, "busy": bool(working and open_)}
     if after is not None:

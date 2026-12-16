@@ -318,6 +318,29 @@ def test_a_file_s_path_before_the_text_and_an_image_chip_do_not_hide_the_message
     assert OB.delivered_ids([only], [row(2000, "", 1)]) == ["m3"]
 
 
+def test_a_video_alone_is_delivered_by_its_path_row(box):
+    only = entry(1, "", 1000, ["abc/clip.mp4"])
+    assert OB.delivered_ids([only], [row(2000, "/srv/u/uploads/abc/clip.mp4")]) == ["m1"]
+    assert OB.delivered_ids([only], [row(2000, "/srv/u/uploads/abc/other.mp4")]) == []        # another file's path is not this message's
+    assert OB.delivered_ids([only], [row(2000, "/srv/u/uploads/abc/clip.mp4 and some words")]) == []   # a row with more is not a video alone
+    assert OB.delivered_ids([only], [row(2000, "")]) == []
+    late = entry(2, "", 100_000, ["abc/clip.mp4"])
+    assert OB.delivered_ids([late], [row(1000, "/srv/u/uploads/abc/clip.mp4")]) == []          # before the message's own time (less the slack)
+
+
+def test_two_files_then_the_text_are_one_delivery_and_an_image_beside_a_video_counts(box):
+    two = entry(1, "both", 1000, ["abc/a.mp4", "def/b.pdf"])
+    assert OB.delivered_ids([two], [row(2000, "/srv/u/uploads/abc/a.mp4 /srv/u/uploads/def/b.pdf both")]) == ["m1"]
+    mixed = entry(2, "", 1000, ["x.png", "abc/clip.mp4"])
+    assert OB.delivered_ids([mixed], [row(2000, "[Image #1] /srv/u/uploads/abc/clip.mp4", 1)]) == ["m2"]
+
+
+def test_a_video_message_does_not_take_the_row_of_the_next_one(box):
+    a, b = entry(1, "", 1000, ["abc/a.mp4"]), entry(2, "next words", 1100)
+    assert OB.delivered_ids([a, b], [row(2000, "next words")]) == ["m2"]
+    assert OB.delivered_ids([a, b], [row(2000, "/srv/u/uploads/abc/a.mp4"), row(2100, "next words")]) == ["m1", "m2"]
+
+
 def test_the_pasted_content_wrapper_is_taken_off_both_sides(box):
     wrapped = '<pasted_content id="3"> line one\nline two</pasted_content>'
     assert OB.norm_text(wrapped) == "line one line two"

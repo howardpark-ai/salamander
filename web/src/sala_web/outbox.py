@@ -411,13 +411,29 @@ def rows_from_messages(msgs: list[dict]) -> list[tuple[int, str, int]]:
     return rows
 
 
+def _after_files(rest: str, e: dict) -> str | None:
+    """`rest` (a transcript row's words) without the stored paths of the message's files that are no image, which the terminal types first, one per file in
+    order (a path ends in the file's "<folder>/<name>" reference; an image's is a chip, which norm_text has taken off). None when the message has no such
+    file or the row does not open with them all."""
+    refs = [u for u in e.get("uploads") or [] if isinstance(u, str) and "/" in u]
+    if not refs:
+        return None
+    for ref in refs:
+        end = "/" + ref
+        i = rest.find(end)
+        if i < 0 or (i + len(end) < len(rest) and not rest[i + len(end)].isspace()) or any(c.isspace() for c in rest[:i]):
+            return None
+        rest = rest[i + len(end):].lstrip()
+    return rest
+
+
 def delivered_ids(queued: list[dict], rows: list[tuple[int, str, int]]) -> list[str]:
     """The ids among `queued` (oldest first, each with a sentAt) that the transcript rows show the session took.
 
     Claude Code may join messages queued together into one line ("T1 T2"), and a file's path is written before the text, so a row is
     read as the messages that begin it, in the order they were sent: the oldest undelivered message whose text is the start of the row
     (or its end, for a file's path before it) takes that part, and the rest of the row goes to the next. A message of images alone
-    takes a row with no text. Nothing is matched earlier than the message's own time (less SLACK_MS). An older message that matches
+    takes a row with no text, and one of files alone (a video) a row that is only their paths. Nothing is matched earlier than the message's own time (less SLACK_MS). An older message that matches
     nothing does not stop the ones after it; one found past it must start the row with whole words (the row's end counts only for a
     message with an upload)."""
     out: list[str] = []
@@ -430,17 +446,20 @@ def delivered_ids(queued: list[dict], rows: list[tuple[int, str, int]]) -> list[
             if t < e["sentAt"] - SLACK_MS:
                 break
             want = norm_text(e["text"])
+            files = _after_files(rest, e)       # a file that is no image has no chip: its path opens the row
+            left = rest if files is None else files
             if want:
-                if rest.startswith(want) and (i == 0 or rest == want or rest.startswith(want + " ")):
-                    rest = rest[len(want):].strip()
-                elif rest.endswith(want) and (i == 0 or e.get("uploads")):
-                    rest = rest[:-len(want)].strip()
+                if left.startswith(want) and (i == 0 or left == want or left.startswith(want + " ")):
+                    left = left[len(want):].strip()
+                elif left.endswith(want) and (i == 0 or e.get("uploads")):
+                    left = left[:-len(want)].strip()
                 else:
                     i += 1
                     continue
-            elif not (e.get("uploads") and n and not rest):
+            elif not (e.get("uploads") and (n or files is not None) and not left):
                 i += 1
                 continue
+            rest = left
             out.append(e["id"])
             todo.pop(i)
             if not rest:

@@ -125,7 +125,7 @@
 
   function fromServer(name, m) {
     const p = { id: ++pendingSeq, session: name, ob: true, restored: true, mid: m.id, cid: m.cid, text: m.text, status: "waiting", state: m.state, sentAt: m.created,
-                images: (m.uploads || []).map((n) => ({ name: n, url: null, file: { name: n, size: 0 } })) };
+                images: (m.uploads || []).map((n) => ({ name: n, url: null, file: { name: String(n).split("/").pop(), size: 0 } })) };
     state.pending.push(p);
     apply(p, m);
     redraw(p);

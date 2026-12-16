@@ -165,7 +165,12 @@ def test_a_non_image_file_shows_as_a_file_chip_and_send_carries_its_path_referen
     assert sent == [{"text": "", "uploads": got["names"]}], sent
     bubble = browser.evaluate("""[...document.querySelectorAll("#chat .msg.local .sent-file")].map((n) =>
       n.querySelector(".sf-name").textContent + "|" + n.querySelector(".sf-size").textContent)""")
-    assert bubble == ["my holiday clip.mp4|1.5 KB", "notes.pdf|2.0 KB"], bubble
+    assert bubble == ["notes.pdf|2.0 KB"], bubble      # the video is a player card, the pdf a chip
+    video = browser.evaluate("""[...document.querySelectorAll("#chat .msg.local .sent-video")].map((n) => { const v = n.querySelector("video");
+      return { name: n.querySelector(".sv-name").textContent, controls: v.controls, preload: v.getAttribute("preload"), inline: v.hasAttribute("playsinline"),
+               src: v.getAttribute("src") }; })""")
+    assert video == [{"name": "my holiday clip.mp4", "controls": True, "preload": "metadata", "inline": True,
+                      "src": "api/upload/" + got["names"][0] + "#t=0.1"}], video
     assert browser.evaluate("document.querySelectorAll('#chips .chip').length") == 0
 
 

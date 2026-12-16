@@ -1170,13 +1170,13 @@ def dead_pid() -> int:
     return p.pid
 
 
-def queued_before(env, text: str, pid: int, proc_start: str | None) -> dict:
+def queued_before(env, text: str, pid: int, proc_start: str | None, uploads: tuple = ()) -> dict:
     """An entry the outbox typed earlier, by a process that is gone (or is this one)."""
     # The entry is made apart and put into the running outbox already queued, in one step. `box.add` then `box.update` leaves a held entry in
     # the outbox between the two, and a tick of the running loop landing there (a slow runner) types it into the pane.
     box = env.app.state.outbox
     with tempfile.TemporaryDirectory() as scratch:
-        e, _ = OB.Outbox(Path(scratch)).add(NAME, text, [])
+        e, _ = OB.Outbox(Path(scratch)).add(NAME, text, list(uploads))
     e.update(state=OB.QUEUED, sentAt=int(time.time() * 1000), pid=pid, procStart=proc_start, sessionId=SID)
     box._load(NAME).append(e)
     box._save(NAME)
@@ -1218,6 +1218,28 @@ def test_a_message_the_transcript_shows_is_not_sent_again_even_if_its_process_en
     assert until(lambda: env.states() == [("Z2", "delivered", None)])
     time.sleep(0.4)
     assert env.pane.submitted == []
+
+
+VIDEO_REF = "0123456789abcdef0123456789abcdef/clip.mp4"
+
+
+@pytest.mark.parametrize("alive", [True, False], ids=["process-alive", "process-gone"])
+def test_a_stored_video_message_whose_row_is_in_the_transcript_clears_by_itself_and_is_never_typed_again(env, alive):
+    """The entry as it sits in the outbox file after the bug: queued, one attempt, one mp4, no text. The transcript row is only the stored path."""
+    e = queued_before(env, "", env.pid if alive else dead_pid(), S.proc_start(env.pid) if alive else "1", uploads=(VIDEO_REF,))
+    env.app.state.outbox.update(NAME, e["id"], attempts=1)
+    assert env.msgs()[0]["state"] == "queued" and env.msgs()[0]["attempts"] == 1 and env.msgs()[0]["uploads"] == [VIDEO_REF]
+    append(transcript(env), [user_line(f"/srv/u/uploads/{VIDEO_REF}", e["sentAt"] + 400, "00000000-0000-4000-8000-000000000021")])
+    assert until(lambda: [m["state"] for m in env.msgs()] == ["delivered"]), env.msgs()
+    time.sleep(0.5)
+    assert env.pane.submitted == [] and env.pane.draft == "" and [m["state"] for m in env.msgs()] == ["delivered"]
+
+
+def test_a_queued_video_message_whose_row_is_not_there_stays_queued_and_is_not_typed_again(env):
+    queued_before(env, "", env.pid, S.proc_start(env.pid), uploads=(VIDEO_REF,))
+    append(transcript(env), [user_line("/srv/u/uploads/ffffffffffffffffffffffffffffffff/other.mp4", int(time.time() * 1000), "00000000-0000-4000-8000-000000000022")])
+    time.sleep(0.6)
+    assert [m["state"] for m in env.msgs()] == ["queued"] and env.pane.submitted == []
 
 
 def test_a_message_with_no_evidence_stays_queued_and_is_not_sent_again(env):

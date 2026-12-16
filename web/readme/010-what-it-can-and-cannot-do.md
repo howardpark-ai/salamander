@@ -230,8 +230,17 @@
   leading dot; at most 120 characters and 240 bytes, cut from the stem so the extension (up to 20 characters) stays;
   nothing left means `file`. So `a b(c).pdf` is `a_b_c_.pdf` and the path needs no quoting in the pane. `send` takes the
   reference `<hex>/<name>` back only when `valid_file_ref` accepts it (32 lowercase hex, one `/`, a name
-  `safe_upload_name` would have made, no `..`) and the resolved path lies inside `uploads/` and is a file. Nothing is
-  served back: there is no route that reads `uploads/`. Not verified: behind an access proxy (the *Hosts* setup) a request body may also be capped by the proxy's own plan, so a file over that size is refused at the edge before it reaches the app, whatever `max_file_upload_bytes` says. The folders are deleted after 30 days (their own mtime), a
+  `safe_upload_name` would have made, no `..`) and the resolved path lies inside `uploads/` and is a file. The owner's
+  chat reads a stored file back with `GET /api/upload/<hex>/<name>` (the owner only, like the call record; the same reference check, and
+  a path that resolves outside `uploads/` or is no file is refused: 400 for a bad reference, 404 for a missing file). A **video** (`.mp4`,
+  `.m4v`, `.webm`, `.mov`) is answered inline with its video type and byte ranges (200, `206` with `Accept-Ranges`, `416` out of range),
+  which is what a player seeks with; any other file is answered as a download of type `application/octet-stream`, never as a page, and
+  every answer carries `nosniff` and a policy that lets nothing run. In the chat thread the message that carried the file is drawn with the
+  file instead of its stored path (the terminal types the path as plain text, so the transcript's copy of the message opens with it, which the
+  thread takes off by the store line's `uploads`): a video as a player (`<video controls preload="metadata" playsinline>` whose first
+  frame is its poster, as wide as the bubble column and 320 px at most), any other file as a chip with its name that downloads it. A
+  waiting message with a file shows the same card, and is marked delivered when the transcript has its row (the path or paths, then the text).
+  Not verified: behind an access proxy (the *Hosts* setup) a request body may also be capped by the proxy's own plan, so a file over that size is refused at the edge before it reaches the app, whatever `max_file_upload_bytes` says. The folders are deleted after 30 days (their own mtime), a
   half-written one (holding `.partial`) after one day, by the same prune at startup.
 - **Images a session sends show inline in its reply.** A session delivers a file to the owner with the `SendUserFile` tool: the transcript holds
   the paths as the call's input (`files`, `caption`), the file stays on disk. The parser gives an assistant `SendUserFile`
