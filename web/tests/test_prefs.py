@@ -165,6 +165,37 @@ def test_cross_origin_and_wrong_content_type_refused(env):
     assert c.put("/api/prefs", json={"showAll": True}, headers={"Origin": "http://testserver"}).status_code == 200
 
 
+APP_ORIGIN = "https://app.example.test"
+
+
+def _put_from(env, origin):
+    return env["client"].put("/api/prefs", json={"showAll": True}, headers={"Origin": origin}).status_code
+
+
+def test_app_origin_refused_when_setting_unset(env, monkeypatch):
+    monkeypatch.delenv("SALA_APP_ORIGINS", raising=False)
+    monkeypatch.setenv("SALA_CONFIG", str(env["dir"] / "no-such-config"))
+    assert _put_from(env, APP_ORIGIN) == 403
+    assert not env["file"].exists()
+
+
+def test_app_origin_exact_match_accepted_near_misses_refused(env, monkeypatch):
+    monkeypatch.setenv("SALA_APP_ORIGINS", APP_ORIGIN + ", https://other.example.test:8443")
+    assert _put_from(env, APP_ORIGIN) == 200
+    assert _put_from(env, "https://APP.Example.Test") == 200   # lowercased
+    assert _put_from(env, "https://other.example.test:8443") == 200
+    for bad in (APP_ORIGIN + ".evil.test", "http://app.example.test", "https://app.example.test:8443",
+                "https://evil.app.example.test", "https://app.example.test/", "https://app.example.tes", "null"):
+        assert _put_from(env, bad) == 403, bad
+
+
+def test_app_origin_setting_does_not_loosen_null_or_host_match(env, monkeypatch):
+    monkeypatch.setenv("SALA_APP_ORIGINS", APP_ORIGIN)
+    assert _put_from(env, "null") == 403
+    assert _put_from(env, "https://evil.example") == 403
+    assert _put_from(env, "http://testserver") == 200
+
+
 def test_write_is_atomic(env, monkeypatch):
     c = env["client"]
     assert c.put("/api/prefs", json={"groupOrder": ["old"]}).status_code == 200

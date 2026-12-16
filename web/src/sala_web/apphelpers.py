@@ -19,7 +19,7 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response
 
 from .appconst import (NAME_MAX, PREFS_AGENT_GROUPS, PREFS_BOOLS, PREFS_DEFAULTS, PREFS_LANGS, PREFS_LISTS, PREFS_MAX_GROUPS, SD_LISTEN_FDS_START, SHELL_HEIGHT_RANGE, UPLOAD_DIR_RE, UPLOAD_NAME_MAX_BYTES, UPLOAD_NAME_MAX_CHARS)
-from .config import Settings
+from .config import Settings, app_origins
 
 
 def _systemd_listen_fd() -> int | None:
@@ -166,10 +166,13 @@ def logged(what: str, handler):
 def _cross_origin(request: Request) -> bool:
     """A POST from another site. With the JSON / image content types required below, a browser must preflight a
     cross-site request (which fails: no CORS headers), and a request that carries an Origin must match the Host.
-    The Host it came in on, not a fixed hostname: whatever host the page was served from posts to its own."""
+    The Host it came in on, not a fixed hostname: whatever host the page was served from posts to its own.
+    An Origin that exactly equals (lowercased) one entry of SALA_APP_ORIGINS is also accepted: an address whose proxy rewrites the Host."""
     origin = request.headers.get("origin")
     if not origin or origin == "null":
         return origin == "null"
+    if origin.lower() in app_origins():
+        return False
     return urlsplit(origin).netloc.lower() != (request.headers.get("host") or "").lower()
 
 
