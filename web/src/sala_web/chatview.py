@@ -8,6 +8,7 @@ THE MESSAGES, in time order.
      `recovered: true`, and the page puts a small note on it. A reply to sessions only, a refused line and a delivered message (`from` "other") are not drawn.
      A reply with nothing to read (the stub `No response requested.`, or only the label and the footer: chatkeep.is_void) to a delivered message is not drawn either
      (the store keeps the line); one to the owner's own message is.
+     The hold is asked only inside the causal rule's window (a day back, CC.DAY): older replies are drawn, since the rule no longer knows whether one was released.
   2. A store line that the transcript also holds (same words, same role, within MATCH_MS) is drawn as the transcript's message: its uuid, time, cards, images
      and files. An owner's line is compared and drawn without Claude Code's pasted_content wrapper and any system-reminder block (the transcript drops them
      too), so a line with an image chip or a paste is the transcript's message and never drawn twice, tags and all. A line the transcript does not hold (the relayed answer, a recovered one, a web message not yet delivered) is built from the line alone, its uuid
@@ -33,6 +34,7 @@ import bisect
 import logging
 import os
 import re
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -41,7 +43,9 @@ from . import chatkeep as CK
 from . import chatstore as CS
 from . import chatthread as CTH
 from . import chatturns as CT
+from . import deliveryqueue as DQ
 from . import outbox as OB
+from . import readyauto as RA
 from . import transcript as TR
 from .appconst import VIDEO_TYPES
 from .apphelpers import valid_file_ref
@@ -259,7 +263,7 @@ def _built(r: dict, role: str, mark) -> dict | None:
 
 class _Line:
     """One store line of the thread: the line, who wrote it, whether the screen draws it, and the words it is matched by."""
-    __slots__ = ("r", "role", "shown", "words", "seq", "ts")
+    __slots__ = ("r", "role", "shown", "words", "seq", "ts", "peer")
 
     def __init__(self, r: dict, mark):
         """`mark`: the owner's mark (CT._mark_re)."""
@@ -268,6 +272,7 @@ class _Line:
         self.shown = r["status"] == "ok" and (self.role == "user" or r["to"] == "user")
         self.words = _line_words(self.role, r["body"], mark)
         self.seq, self.ts = int(r.get("seq") or 0), int(r.get("ts") or 0)
+        self.peer = False      # a reply of a turn a delivered message started (set by `_lines`)
 
 
 def _line_words(role: str, body, mark) -> str:
@@ -304,13 +309,37 @@ def _lines(rows: list[dict], mark, by: str = "human") -> list[_Line]:
     out = []
     hidden = void_ids(rows, by)
     for r in rows:
-        if r.get("kind") != "text" or not isinstance(r.get("id"), str) or r["from"] == "other":
+        if r.get("kind") != "text" or not isinstance(r.get("id"), str):
             continue
+        if r["from"] == "other":
+            by = "other"
+            continue
+        if r["from"] == "user":
+            by = "human"
         ln = _Line(r, mark)
+        ln.peer = by == "other" and ln.role == "assistant"
         if r["id"] in hidden:
             ln.shown = False
         out.append(ln)
     return out
+
+
+def _waits(ln: _Line, mark, owner: str, copy_uuid: str | None, drawable: frozenset, now: float) -> bool:
+    """Whether the reply store line `ln` waits (the module text): a reply to the owner, to a turn a delivered message started, that is not urgent, is not marked for
+    the owner and is not released. `copy_uuid`: the uuid of the transcript's copy of it (None: the transcript has none, or has not caught up yet); `drawable`: the
+    uuids the causal rule draws by any rule (CC.drawable); `now`: epoch seconds. The turn's start is the store's (the last input line before the reply), so a
+    transcript that lags does not change the answer: the line waits until its copy shows up and the rule says. A line the transcript has no copy of waits by
+    deliveryqueue.decide with the gate closed (the owner did not start the turn, so nothing opens it): only the urgent mark delivers it. A line the reconcile job
+    wrote, or older than the rule's window, is drawn: nothing else could show it."""
+    if not ln.peer or not ln.shown or ln.r["to"] != "user" or ln.r.get("recovered") or ln.ts / 1000 < now - CC.DAY:
+        return False
+    text = CT.unlabeled(ln.r["body"]) if isinstance(ln.r["body"], str) else ""
+    if copy_uuid is not None:
+        return copy_uuid not in drawable and not RA.urgent_mark(text, owner)      # the causal rule decided it (urgent: deliveryqueue.decide's, in groups_from)
+    if CT.says(mark, text):
+        return False
+    closed = DQ.Ctx({"by": "reply", "ts": ln.ts}, lambda _ts: "answer", None)
+    return DQ.decide(DQ.ReplyFacts(ln.r["id"], ln.ts, RA.urgent_mark(text, owner)), closed).kind == DQ.HOLD
 
 
 def _stamp_ms(m: dict) -> float:
@@ -429,10 +458,12 @@ def _older(*, name, sess, path, owner, n, pos, host, cache, rest, state_dir, web
 
 
 def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, after, host: str, cache: dict, rest: bool = False,
-           state_dir: Path | None = None, webs: dict[str, str] | None = None) -> dict:
+           state_dir: Path | None = None, webs: dict[str, str] | None = None, now: float | None = None) -> dict:
     """The answer of GET /api/chat/thread for the chat session `name` (module docstring); at most one of `before` and `after` is given, and a bad one raises
     TR.BadCursor. `webs`: {board: web address} for the ids of a mid-turn line. `sess` may be None: the store alone is read. With no store line at all the old
-    path answers (chatthread.answer); transcript history older than the store's first line is paged by the old path's reads (cursors TBASE + a byte position)."""
+    path answers (chatthread.answer); transcript history older than the store's first line is paged by the old path's reads (cursors TBASE + a byte position).
+    `now`: epoch seconds for the hold's window (None: the clock; a test gives its own)."""
+    now = time.time() if now is None else now
     webs = {b: w for b, w in (webs or {}).items() if b and w}
     path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id) if sess is not None else None
     working = sess is not None and sess.status in ("busy", "waiting")
@@ -473,19 +504,27 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
     t_shown: list[dict] = []
     t_held: list[dict] = []
     draw = None
+    drawable: frozenset = frozenset()
     if path is not None and page:
-        draw = CC.draw(path, owner, state_dir=state_dir)
+        draw = CC.draw(path, owner, now, state_dir=state_dir)
+        drawable = CC.drawable(path, owner, state_dir, now)      # the same memo as `draw`: no second read
         t_shown, t_held = _window(path, sess.session_id, owner, rest, draw, lo_ms / 1000 - SLACK_S, None if hi_ms is None else hi_ms / 1000 + SLACK_S, cache)
     all_msgs = t_shown + t_held
     twins: set[int] = set()
     matched = _match(_bounded(lines, lo_ms, hi_ms), all_msgs, twins)
 
     kept: list[dict] = []
-    got: set[int] = set()              # the store lines of this page that the transcript's messages stand for
+    got: set[int] = set()              # the store lines of this page that the transcript's messages stand for, or that wait
+    copy_of = {id(ln): all_msgs[i].get("uuid") for i, ln in matched.items()}
+    for ln in page:                    # the hold: a waiting line is neither drawn as the transcript's message nor built from the line
+        if _waits(ln, mark, owner, copy_of.get(id(ln)), drawable, now):
+            got.add(id(ln))
     for i, m in enumerate(all_msgs):
         ln = matched.get(i)
         if ln is not None:
             if id(ln) in on_page:
+                if id(ln) in got:
+                    continue
                 got.add(id(ln))
                 kept.append({**m, "recovered": True} if ln.r.get("recovered") else m)    # the store line is on this page: drawn as the transcript has it
             continue                   # on another page, or the store keeps it off the screen
@@ -505,6 +544,8 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
         kept.insert(at, m)
         stamps.insert(at, ln.ts)
 
+    if getattr(draw, "late", None):      # a reply that waited and was released draws right below the owner's message that released it
+        kept = CTH._below(kept, dict(draw.late))
     kept = _fold_files(kept, _file_lines(lines))
     open_ = bool(working and path is not None and CTH.is_open(path, sess.session_id, owner))
     doc: dict = {"session": name, "busy": bool(working and open_)}
