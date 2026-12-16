@@ -8,7 +8,7 @@
 #   delivered  `chat delivered` through the registry and projects folder the dispatcher passes: a wrong id, no id and an unknown session exit 2; a made-up
 #           transcript gives waiting (sent), answered (the peer's reply landed), then drawn (the digesting reply is in the delivered log), in SALA_TZ
 #   check   exit 0 for a message that was rendered (by its whole text, its whole id or hash), 1 for one that was not, a session with no log, and a message of another
-#           session; --check is silent; a wrong call exits 2
+#           session; --check prints one last line (check found / check not found); a wrong call exits 2
 # Usage: bash tests/chat.sh   (exit 0 = pass; a second)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
@@ -70,7 +70,8 @@ $S log --session chat-a --check "def456" >/dev/null 2>&1; rc=$?; [ "$rc" = 1 ] &
 $S log --session chat-a --check "the deck" >/dev/null 2>&1; rc=$?; [ "$rc" = 1 ] && ok "check: a piece of a text is not the message: exit 1" || bad "check piece: rc=$rc"
 $S log --session chat-a --check "never shown" >/dev/null 2>&1; rc=$?; [ "$rc" = 1 ] && ok "check: a message that was not shown: exit 1" || bad "check none: rc=$rc"
 $S log --session chat-a --check "Another chat only." >/dev/null 2>&1; rc=$?; [ "$rc" = 1 ] && ok "check: another session's message is not this session's: exit 1" || bad "check other: rc=$rc"
-out=$($S log --session chat-a --check "the deck is due at noon." 2>&1); [ -z "$out" ] && ok "check: prints nothing" || bad "check printed [$out]"
+out=$($S log --session chat-a --check "the deck is due at noon." 2>&1); [ "$out" = "check found" ] && ok "check: prints exactly the one line check found" || bad "check printed [$out]"
+out=$($S log --session chat-a --check "never shown" 2>&1); [ "$out" = "check not found" ] && ok "check: a message not shown prints exactly the one line check not found" || bad "check none printed [$out]"
 $S log --session chat-a --check "the deck is due at noon." --since 2026-12-04T18:15 >/dev/null 2>&1; rc=$?; [ "$rc" = 1 ] && ok "check: a message before --since does not count: exit 1" || bad "check since: rc=$rc"
 printf '2026-12-04T18:40:00+09:00\tchat-a\tmsg-ok-ok-ok\tuser\t%s\tok then\n' 777777777777 >> "$L"
 $S log --session chat-a --check "ok" >/dev/null 2>&1; rc=$?; [ "$rc" = 1 ] && ok "check: ok does not match a message that only has ok in it: exit 1" || bad "check ok: rc=$rc"

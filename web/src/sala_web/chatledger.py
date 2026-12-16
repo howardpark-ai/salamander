@@ -36,6 +36,7 @@ from pathlib import Path
 from . import chatrecord as RC
 from . import chatrendered as CR
 from . import chatturns as CT
+from . import itemref as IR
 from . import outbox as OB
 from . import stripproject as SP
 
@@ -241,6 +242,18 @@ def _skip(text: str) -> bool:
     return CT.is_click(t) or t.startswith("!")      # a click on a ready row is no request of his, nor is a shell command
 
 
+def item_in(text: str) -> str:
+    """The board item id the request text names, or "" when it names none or more than one. An id is a word of the text that is, whole (edge punctuation off), an
+    itemref.REF_RE reference with a board name or a letter (`demo#12`, `s9`; a bare number is a count, not an item), compared as written, lowercase."""
+    found = set()
+    for w in (text or "").split():
+        w = w.strip("()[]{}<>,.;:!?\"'`")
+        m = IR.REF_RE.fullmatch(w) if w.isascii() else None
+        if m and (m.group(1) or m.group(2)):
+            found.add(w.lower())
+    return found.pop() if len(found) == 1 else ""
+
+
 def open_web(root: Path, outbox_id: str, text: str, ts: int, session: str, zone=None, client: dict | None = None) -> int:
     """A message typed in the web chat reached the outbox: its row opens now, as `o:<outbox id>`. Returns 1 when written. `client` is where it was sent from
     (clientkind.client_from_user_agent), kept on the open as `client`."""
@@ -249,7 +262,7 @@ def open_web(root: Path, outbox_id: str, text: str, ts: int, session: str, zone=
     mine = "o:" + outbox_id
     if any(mine in (r["id"], *r["aliases"]) for r in _rows(root, ts, zone=zone)):
         return 0
-    return append(root, [event("open", "o:" + outbox_id, ts, src="web", session=session, h=text_hash(text), c=cut_hash(text), t=SP._cut(text), client=client)], zone)
+    return append(root, [event("open", "o:" + outbox_id, ts, src="web", session=session, h=text_hash(text), c=cut_hash(text), t=SP._cut(text), client=client, item=item_in(text))], zone)
 
 
 def open_from_record(root: Path, evs: list[dict], session: str, zone=None, now_ms: int | None = None) -> int:
@@ -275,9 +288,9 @@ def open_from_record(root: Path, evs: list[dict], session: str, zone=None, now_m
                           and -JOIN_SLACK_MS <= e["ts"] - r["ts"] <= JOIN_MAX_MS), None)
             if claim is not None:
                 taken.add(claim["id"])
-                out.append(event("open", e["id"], claim["ts"], src="web", session=session, h=claim["h"], c=cut_hash(e.get("text") or ""), t=SP._cut(e.get("text") or ""), pts=e["ts"], alias=claim["id"]))
+                out.append(event("open", e["id"], claim["ts"], src="web", session=session, h=claim["h"], c=cut_hash(e.get("text") or ""), t=SP._cut(e.get("text") or ""), pts=e["ts"], alias=claim["id"], item=item_in(e.get("text") or "")))
                 continue
-            extra = {"src": "terminal", "h": text_hash(e.get("text") or ""), "c": cut_hash(e.get("text") or ""), "t": SP._cut(e.get("text") or "")}
+            extra = {"src": "terminal", "h": text_hash(e.get("text") or ""), "c": cut_hash(e.get("text") or ""), "t": SP._cut(e.get("text") or ""), "item": item_in(e.get("text") or "")}
         else:
             extra = {"src": e.get("src") or ""}
         out.append(event("open", e["id"], e["ts"], session=session, **extra))
