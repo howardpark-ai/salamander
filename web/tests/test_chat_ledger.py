@@ -390,3 +390,109 @@ def test_answers_pins_the_windows_and_the_item_results_on_a_mixed_ledger():
     open_ = [{"id": "p:u1", "ts": NOW, "item": "demo#7"}, {"id": "p:u2", "ts": NOW + 2 * MIN, "item": ""}, {"id": "p:u3", "ts": NOW + 3 * MIN, "item": "Demo#9"}]
     assert LG.answers(r, open_) == {"d:r1": ["p:u1"], "d:r2": ["p:u2"], "d:r3": ["p:u1"], "d:r4": [], "d:r5": [], "d:r6": [], "d:r7": ["p:u2", "p:u1", "p:u3"]}
     assert LG.answers(r, []) == LG.windows(r) == LG.answers(r, [open_[1]])
+
+
+# ── `sala chat log --check` prints the open rows (lib/chatlog.py) ─────────────────────────────────────────────
+
+def _check_cli():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("chatlog_check_cli", Path(__file__).resolve().parents[2] / "lib" / "chatlog.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _run_check(root: Path, session: str = SESSION) -> tuple[int, str]:
+    import io
+    out = io.StringIO()
+    rc = _check_cli().main(["log", "--session", session, "--check", "never drawn"], str(root), out=out, err=io.StringIO())
+    return rc, out.getvalue()
+
+
+def test_check_says_found_for_an_open_row_with_an_item_and_not_found_for_one_without(tmp_path):
+    now = int(time.time() * 1000)
+    LG.append(tmp_path, [LG.event("open", "p:demo-a", now - 2 * MIN, src="terminal", session=SESSION),
+                         LG.event("link", "p:demo-a", now - MIN, item="demo#7"),
+                         LG.event("open", "p:demo-b", now - MIN, src="terminal", session=SESSION)])
+    rc, out = _run_check(tmp_path)
+    assert out.splitlines() == ["found p:demo-a item demo#7 state open", "not found p:demo-b"]
+    assert rc == 1      # the exit code is still the message check's: nothing matched "never drawn"
+
+
+def test_check_lists_no_closed_row_and_no_row_of_another_session(tmp_path):
+    now = int(time.time() * 1000)
+    LG.append(tmp_path, [LG.event("open", "p:demo-a", now - 2 * MIN, src="terminal", session=SESSION),
+                         LG.event("close", "p:demo-a", now - MIN, why="click"),
+                         LG.event("open", "p:demo-b", now - MIN, src="terminal", session="chat-other")])
+    assert _run_check(tmp_path) == (1, "")
+
+
+def test_check_with_no_ledger_stays_quiet(tmp_path):
+    assert _run_check(tmp_path) == (1, "")
+
+
+def _day_file(root: Path) -> Path:
+    return next((root / "chat-record" / "ledger").glob("*.jsonl"))
+
+
+def _append_raw(path: Path, *lines: str) -> None:
+    with open(path, "a", encoding="utf-8") as f:
+        for line in lines:
+            f.write(line + "\n")
+
+
+def test_check_prints_an_error_line_for_a_corrupt_line_of_an_open_row_of_this_session(tmp_path):
+    now = int(time.time() * 1000)
+    LG.append(tmp_path, [LG.event("open", "p:demo-a", now - MIN, src="terminal", session=SESSION)])
+    _append_raw(_day_file(tmp_path), '{"kind":"open","id":"p:demo-a","ts":"not a number"}')
+    rc, out = _run_check(tmp_path)
+    assert out.splitlines() == ["not found p:demo-a", "error p:demo-a unreadable ledger line"]
+    assert rc == 1
+
+
+def test_check_ignores_a_corrupt_line_of_another_session_or_with_no_readable_id(tmp_path):
+    now = int(time.time() * 1000)
+    LG.append(tmp_path, [LG.event("open", "p:demo-a", now - 2 * MIN, src="terminal", session=SESSION),
+                         LG.event("close", "p:demo-a", now - MIN, why="click"),
+                         LG.event("open", "p:demo-b", now - MIN, src="terminal", session="chat-other")])
+    _append_raw(_day_file(tmp_path), '{"kind":"open","id":"p:demo-b","ts":"x"}', '{"kind":"open","id":"p:demo-a","ts":"x"}', '{"kind":"open","ts":', "not json at all")
+    assert _run_check(tmp_path) == (1, "")
+    LG.append(tmp_path, [LG.event("open", "p:demo-c", now, src="terminal", session=SESSION)])
+    _append_raw(_day_file(tmp_path), '{"kind":"open","id":"p:demo-b","ts":"x"}', "not json at all")
+    assert _run_check(tmp_path) == (1, "not found p:demo-c\n")
+
+
+def test_check_scans_only_the_day_files_the_reader_reads(tmp_path):
+    now = int(time.time() * 1000)
+    LG.append(tmp_path, [LG.event("open", "p:demo-a", now - MIN, src="terminal", session=SESSION)])
+    d = tmp_path / "chat-record" / "ledger"
+    today = _day_file(tmp_path).name
+    bad = '{"kind":"open","id":"p:demo-a","ts":"x"}\n'
+    tomorrow = datetime.datetime.fromtimestamp(now / 1000 + 2 * 86400).strftime("%Y-%m-%d")
+    for name in ("notes.jsonl", "backup-2026-01-01.jsonl", tomorrow + ".jsonl", "2000-01-01.jsonl"):
+        (d / name).write_text(bad)
+    assert LG.day_files(tmp_path, now) == [today]
+    rc, out = _run_check(tmp_path)
+    assert out.splitlines() == ["not found p:demo-a"]
+    assert rc == 1
+
+
+def test_check_treats_a_boolean_ts_as_the_reader_does(tmp_path):
+    now = int(time.time() * 1000)
+    LG.append(tmp_path, [LG.event("open", "p:demo-a", now - MIN, src="terminal", session=SESSION)])
+    _append_raw(_day_file(tmp_path), '{"kind":"open","id":"p:demo-b","ts":true,"session":"%s"}' % SESSION, '{"kind":"close","id":"p:demo-a","ts":true}')
+    assert not LG.valid({"kind": "open", "id": "p:demo-b", "ts": True})
+    assert LG.valid({"kind": "open", "id": "p:demo-b", "ts": 5})
+    assert [e["id"] for e in LG.events(tmp_path, now)] == ["p:demo-a"]      # the reader dropped both lines
+    rc, out = _run_check(tmp_path)
+    assert out.splitlines() == ["not found p:demo-a", "error p:demo-a unreadable ledger line"]      # the scan counts the line the reader dropped
+    assert rc == 1
+
+
+def test_check_exits_1_on_an_error_even_when_the_message_was_drawn(tmp_path):
+    now = int(time.time() * 1000)
+    LG.append(tmp_path, [LG.event("open", "p:demo-a", now - MIN, src="terminal", session=SESSION, item=7)])
+    (tmp_path / "chat-rendered.log").write_text("2026-12-04T18:00:00+09:00\t%s\tmsg-demo\tassistant\tabc123abc123\tnever drawn\n" % SESSION)
+    rc, out = _run_check(tmp_path)
+    assert out.splitlines() == ["error p:demo-a item unreadable"]
+    assert rc == 1

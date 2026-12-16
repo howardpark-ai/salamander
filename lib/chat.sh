@@ -16,7 +16,8 @@ usage: sala chat log --session NAME [--since T] [--until T] [--json]
                 only the lines from / up to T: HH:MM (today in that zone), an ISO date (2026-12-04) or an ISO date and time (2026-12-04T18:35,
                 with an offset or without one)
   --json        one JSON array: {time, session, id, kind, hash, text} for each line
-  --check X     prints nothing; exit 0 when a rendered message matches X, 1 when none does. X matches a message's whole id, its hash (the 12 digits,
+  --check X     prints a line for each open request row of the session: `found ROW item ID state open`, `not found ROW`, or `error ROW reason`; exit 1 when
+                any error line is printed, else 0 when a rendered message matches X and 1 when none does. X matches a message's whole id, its hash (the 12 digits,
                 whole), or its whole text: X, cut at 80 characters, is the text the log kept (case and white space folded), so `--check ok` matches a
                 message that is only "ok" and not "ok then". With --since/--until, only the messages in that range count
 
