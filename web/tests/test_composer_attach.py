@@ -13,6 +13,7 @@ import json
 from conftest import CHAT_READY, NAME
 from sala_web.app import STATIC
 from send_stub import spy_send
+from helpers_waiting_ui import settle
 
 INDEX = (STATIC / "index.html").read_text()
 ATTACH_JS = (STATIC / "attach.js").read_text()   # the module that builds the button and the inputs
@@ -160,12 +161,18 @@ def test_a_non_image_file_shows_as_a_file_chip_and_send_carries_its_path_referen
     # send: the references go in the request, the sent bubble shows the files by name and size, the chips clear
     assert browser.evaluate(CAPTURE_SEND)
     browser.evaluate("document.querySelector('#send').click()")
+    settle(browser)   # the sent bubble holds a video card; see settle
     sent = browser.evaluate("""new Promise((res) => { const t0 = Date.now(); (function poll() {
       if (window.__sent.length || Date.now() - t0 > 5000) res(window.__sent); else setTimeout(poll, 50); })(); })""")
     assert sent == [{"text": "", "uploads": got["names"]}], sent
     bubble = browser.evaluate("""[...document.querySelectorAll("#chat .msg.local .sent-file")].map((n) =>
       n.querySelector(".sf-name").textContent + "|" + n.querySelector(".sf-size").textContent)""")
-    assert bubble == ["my holiday clip.mp4|1.5 KB", "notes.pdf|2.0 KB"], bubble
+    assert bubble == ["notes.pdf|2.0 KB"], bubble      # the video is a player card, the pdf a chip
+    video = browser.evaluate("""[...document.querySelectorAll("#chat .msg.local .sent-video")].map((n) => { const v = n.querySelector("video");
+      return { name: n.querySelector(".sv-name").textContent, controls: v.controls, preload: v.getAttribute("preload"), inline: v.hasAttribute("playsinline"),
+               src: v.getAttribute("src") }; })""")
+    assert video == [{"name": "my holiday clip.mp4", "controls": True, "preload": "metadata", "inline": True,
+                      "src": "api/upload/" + got["names"][0] + "#t=0.1"}], video
     assert browser.evaluate("document.querySelectorAll('#chips .chip').length") == 0
 
 

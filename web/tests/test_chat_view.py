@@ -602,3 +602,64 @@ def test_a_different_message_between_two_store_lines_leaves_them_drawn(tmp_path)
     CS.write_input(root, NAME, WORDS, "web", ts_ms=ms(3, 40))
     got, _ = back_to_start(root, projects, 1000)
     assert [t for _, t in said(got)].count(WORDS) == 2 and "something else" in [t for _, t in said(got)]
+
+
+# ── a file that is no image, sent from the web: the terminal types its path as plain text ───────────────────────
+HEX = "0123456789abcdef0123456789abcdef"
+VIDEO = f"/srv/u/uploads/{HEX}/clip.mp4"
+PDF = f"/srv/u/uploads/{HEX[::-1]}/report.pdf"
+
+
+def file_thread(tmp_path, body: str, typed: str, uploads, transcript_extra=()):
+    root, projects = home(tmp_path, [human(typed, 1), *transcript_extra, assistant("Seen.", 2)])
+    CS.write_input(root, NAME, body, "web", ts_ms=ms(1), uploads=uploads)
+    CS.write_reply(root, NAME, "Seen.", ts_ms=ms(2, 3))
+    return ask(root, projects)["messages"]
+
+
+def kinds(m) -> list[str]:
+    return [b["kind"] for b in m["blocks"]]
+
+
+def test_a_video_alone_is_one_message_with_a_player_block_and_its_path_is_never_the_message(tmp_path):
+    msgs = file_thread(tmp_path, "", VIDEO, [(VIDEO, False)])
+    assert [m["role"] for m in msgs] == ["user", "assistant"]
+    user = msgs[0]
+    assert kinds(user) == ["upload"] and user["blocks"][0] == {"kind": "upload", "ref": f"{HEX}/clip.mp4", "name": "clip.mp4", "video": True}
+    assert VIDEO not in json.dumps(msgs) and "/srv/u" not in json.dumps(msgs)
+
+
+def test_a_video_with_words_keeps_the_words_and_drops_the_path(tmp_path):
+    msgs = file_thread(tmp_path, "look at this", f"{VIDEO} look at this", [(VIDEO, False)])
+    assert kinds(msgs[0]) == ["upload", "text"] and msgs[0]["blocks"][1]["text"] == "look at this"
+    assert msgs[0]["blocks"][0]["video"] is True and VIDEO not in json.dumps(msgs)
+
+
+def test_two_files_in_order_are_two_blocks_and_a_pdf_is_no_video(tmp_path):
+    msgs = file_thread(tmp_path, "both", f"{VIDEO} {PDF} both", [(VIDEO, False), (PDF, False)])
+    assert [(b["name"], b["video"]) for b in msgs[0]["blocks"] if b["kind"] == "upload"] == [("clip.mp4", True), ("report.pdf", False)]
+    assert [b["text"] for b in msgs[0]["blocks"] if b["kind"] == "text"] == ["both"]
+
+
+def test_a_path_the_owner_typed_that_no_web_line_sent_is_left_as_text(tmp_path):
+    root, projects = home(tmp_path, [human(VIDEO, 1), assistant("Seen.", 2)])
+    CS.write_input(root, NAME, "hello", "web", ts_ms=ms(1))
+    msgs = ask(root, projects)["messages"]
+    assert VIDEO in [b["text"] for m in msgs for b in m["blocks"] if b["kind"] == "text" and m["role"] == "user"]
+    assert not any(b["kind"] == "upload" for m in msgs for b in m["blocks"])
+
+
+def test_a_row_that_opens_with_the_path_but_has_other_words_than_the_line_is_left_alone(tmp_path):
+    root, projects = home(tmp_path, [human(f"{VIDEO} something else", 1), assistant("Seen.", 2)])
+    CS.write_input(root, NAME, "", "web", ts_ms=ms(1), uploads=[(VIDEO, False)])
+    msgs = ask(root, projects)["messages"]
+    assert not any(b["kind"] == "upload" for m in msgs for b in m["blocks"])
+
+
+def test_an_image_message_is_unchanged_by_the_fold(tmp_path):
+    img = "/srv/u/uploads/" + HEX + ".png"
+    root, projects = home(tmp_path, [human("[Image #1] see", 1), assistant("Seen.", 2)])
+    CS.write_input(root, NAME, "see", "web", ts_ms=ms(1), uploads=[(img, True)])
+    msgs = ask(root, projects)["messages"]
+    assert [b["text"] for b in msgs[0]["blocks"] if b["kind"] == "text"] == ["[Image #1] see"]
+    assert not any(b["kind"] == "upload" for b in msgs[0]["blocks"])

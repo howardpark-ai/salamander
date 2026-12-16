@@ -9,6 +9,8 @@ IMAGE_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "ima
 IMAGE_HEADERS = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox"}
 UPLOAD_RE = re.compile(r"^[0-9a-f]{32}\.(png|jpg|gif|webp)$")
 UPLOAD_MAX_AGE_DAYS = 30
+# the videos the chat plays inline (by the stored name's extension); a stored file of any other kind is only offered as a download
+VIDEO_TYPES = {".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime"}
 # Any other file: stored as uploads/<32 hex>/<safe name>, the folder random per upload, the name the file's own
 # made safe by safe_upload_name(); the reference the page sends back is "<hex>/<name>" (valid_file_ref()).
 UPLOAD_DIR_RE = re.compile(r"^[0-9a-f]{32}$")

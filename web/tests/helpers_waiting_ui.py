@@ -41,3 +41,15 @@ def opened(browser, served, stub: bool = True) -> None:
 def show(browser, *messages: dict) -> None:
     """The server's list is now `messages`, and the page is told."""
     browser.evaluate(f"window.__box = {json.dumps(list(messages))}; SalaWaiting.sync({json.dumps(NAME)}, __box, true); ''")
+
+
+def settle(browser):
+    """A headless Chromium without media codecs stalls the page for about a minute when a `<video>` first loads (nothing of ours: a bare
+    page does it too); each call that waits out the 30 s is answered late, and the next one is matched by its id. Wait until it answers."""
+    for _ in range(5):
+        try:
+            return browser.evaluate("1")
+        except RuntimeError as e:
+            if "did not answer" not in str(e):
+                raise
+    raise AssertionError("the page did not answer for 150 s")

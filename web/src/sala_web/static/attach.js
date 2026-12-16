@@ -93,6 +93,35 @@
     return svg;
   }
 
+  // A file sent to a session is read back from GET api/upload/<folder>/<name> (routes_upload.py). A video is a player card: the browser's own first
+  // frame is its poster (preload="metadata", and #t=0.1 so a phone that shows no frame before play shows one), the card as wide as its bubble and no wider.
+  // Any other file is a chip that downloads it. `ref` is the stored "<folder>/<name>".
+  const VIDEO_EXT = /\.(mp4|m4v|webm|mov)$/i;
+  const isVideoName = (name) => VIDEO_EXT.test(name || "");
+  const uploadUrl = (ref) => "api/upload/" + String(ref).split("/").map(encodeURIComponent).join("/");
+  function videoCard(ref, name) {
+    const v = document.createElement("video");
+    v.className = "sv-video"; v.controls = true; v.playsInline = true; v.preload = "metadata";
+    v.setAttribute("playsinline", ""); v.setAttribute("aria-label", name);
+    v.src = uploadUrl(ref) + "#t=0.1";
+    const card = document.createElement("div");
+    card.className = "sent-video";
+    const cap = document.createElement("div");
+    cap.className = "sv-name"; cap.textContent = name; cap.title = name;
+    card.append(v, cap);
+    return card;
+  }
+  function fileLink(ref, name) {
+    const a = document.createElement("a");
+    a.className = "sent-file"; a.href = uploadUrl(ref); a.download = name; a.target = "_blank"; a.rel = "noopener"; a.title = name;
+    const nm = document.createElement("span");
+    nm.className = "sf-name"; nm.textContent = name;
+    a.append(fileIcon(), nm);
+    return a;
+  }
+  // the card a sent file draws as: a video's player, any other file's download chip
+  const uploadNode = (ref, name) => isVideoName(name) ? videoCard(ref, name) : fileLink(ref, name);
+
   // An image goes up whole when it is within the limit (limits.perImageSource), its long side is at
   // most IMAGE_MAX_SIDE px, and it is not a big PNG or WebP (below). Otherwise it is redrawn on a canvas at that size and
   // re-encoded before it is sent: Claude scales an image down itself, so the session sees the same picture. PNG is kept only
@@ -637,5 +666,5 @@
     };
   }
 
-  window.SalaAttach = { create, humanSize, fileIcon, clipboardFiles, clipboardImages, sniffImageType, IMAGE_EXT };
+  window.SalaAttach = { create, humanSize, fileIcon, isVideoName, uploadUrl, videoCard, fileLink, uploadNode, clipboardFiles, clipboardImages, sniffImageType, IMAGE_EXT };
 })();

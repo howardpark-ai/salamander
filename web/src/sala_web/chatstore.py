@@ -448,23 +448,33 @@ def _carries(prompt: str, web: dict) -> bool:
     tokens alone. Never a bare suffix: a short message must not claim a longer prompt that happens to end with it. Unsure is no match (a duplicate line, never
     a lost message)."""
     body = _norm(web.get("body"))
-    ups = [u for u in web.get("uploads") or [] if isinstance(u, dict) and isinstance(u.get("path"), str)]
+    ups = _uploads_of(web)
     if not body and not ups:
         return False
     if body and prompt == body:
         return True
     if not ups:
         return False
+    return after_uploads(prompt, ups) == body
+
+
+def _uploads_of(web: dict) -> list[dict]:
+    return [u for u in web.get("uploads") or [] if isinstance(u, dict) and isinstance(u.get("path"), str)]
+
+
+def after_uploads(prompt: str, ups: list[dict]) -> str | None:
+    """What is left of `prompt` once one leading token per upload (in order) is taken off: a path (whole, spaces in it included) or, for an image, an
+    "[Image #N]" chip. None when the prompt does not open with them all. The rest has its leading space off and is otherwise as given."""
     rest = prompt
     for u in ups:
         path = _norm(u["path"])
-        if path and rest.startswith(path) and (len(rest) == len(path) or rest[len(path)] == " "):
+        if path and rest.startswith(path) and (len(rest) == len(path) or rest[len(path)].isspace()):
             rest = rest[len(path):].lstrip()
         elif u.get("image") and (m := CHIP.match(rest)):
             rest = rest[m.end():].lstrip()
         else:
-            return False
-    return rest == body
+            return None
+    return rest
 
 
 def write_input(root: Path, session: str, text: str, src: str, zone=None, ts_ms: int | None = None,

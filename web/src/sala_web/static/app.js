@@ -3965,7 +3965,7 @@ function renderMessage(m, { live = false, into = null, tools = null, older = fal
   // a message made only of thinking and tool calls/results disappears whole when they are hidden (no empty gap)
   const toolsOnly = m.blocks.length > 0 && m.blocks.every((b) => b.kind === "tool_use" || b.kind === "tool_result" || b.kind === "thinking");
   const box = el("div", { class: "msg " + m.role + (toolsOnly ? " tools-only" : ""), "data-uuid": m.uuid });
-  const images = [];
+  const images = [], files = [];
   const texts = [];
   const lastText = m.blocks.filter((b) => b.kind === "text").pop();  // the one that may end in a footer
   for (const b of m.blocks) {
@@ -4015,7 +4015,14 @@ function renderMessage(m, { live = false, into = null, tools = null, older = fal
       case "file_image":
         box.append(sentImage(b));
         break;
+      case "upload":   // a file the web sent with the message (chatview._fold_files): a video plays in place, any other file downloads
+        files.push(SalaAttach.uploadNode(b.ref, b.name));
+        break;
     }
+  }
+  if (files.length) {
+    const f = el("div", { class: "sent-files" }, ...files);
+    if (m.role === "user") box.prepend(f); else box.append(f);
   }
   if (images.length) {
     const t = thumbs(images);
@@ -4148,6 +4155,7 @@ function pendingNode(p) {
   if (t) box.append(t);
   const sentFiles = p.images.filter((im) => im.file);
   if (sentFiles.length) box.append(el("div", { class: "sent-files" }, ...sentFiles.map((im) =>
+    im.name.includes("/") && SalaAttach.isVideoName(im.file.name) ? SalaAttach.videoCard(im.name, im.file.name) :
     el("div", { class: "sent-file", title: im.file.name }, SalaAttach.fileIcon(), el("span", { class: "sf-name", text: im.file.name }),
       im.file.size ? el("span", { class: "sf-size", text: SalaAttach.humanSize(im.file.size) }) : null))));
   const shown = p.sent || p.text;   // a reply shows the line it answers, quoted, as the transcript's copy will

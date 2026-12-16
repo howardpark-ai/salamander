@@ -13,14 +13,14 @@ import shutil
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
-from .appconst import IMAGE_TYPES, UPLOAD_CHUNK, UPLOAD_DISK_CHECK_EVERY, UPLOAD_PARTIAL
-from .apphelpers import _cross_origin, _err, logged, safe_upload_name
+from .appconst import IMAGE_TYPES, UPLOAD_CHUNK, UPLOAD_DISK_CHECK_EVERY, UPLOAD_PARTIAL, VIDEO_TYPES
+from .apphelpers import _cross_origin, _err, logged, safe_upload_name, valid_file_ref
 
 
-def routes(settings) -> list[Route]:
+def routes(settings, owned) -> list[Route]:
     def _human_bytes(n: int) -> str:
         """A byte count in plain words for a refusal: 20 MB, 512 KB, 900 bytes."""
         if n >= 1048576:
@@ -107,6 +107,27 @@ def routes(settings) -> list[Route]:
         return JSONResponse({"ok": True, "name": f"{folder.name}/{safe}", "path": str(dest), "file": True,
                              "fileName": safe, "size": size})
 
+    async def serve_upload(request: Request) -> Response:
+        """GET /api/upload/<hex folder>/<name>: a stored file read back, so the chat can play a video and offer any file for download. The
+        reference is checked as the upload route made it (valid_file_ref) and the resolved path must lie inside the uploads folder. A video
+        (by its extension) is answered inline with its video type and byte ranges (FileResponse: 206, Accept-Ranges, 416), which is what a
+        player seeks with; any other file is answered as a download of unknown type, never as a page, and with a policy that lets nothing run."""
+        ref = f"{request.path_params['folder']}/{request.path_params['name']}"
+        if not valid_file_ref(ref):
+            return _err(400, "bad file reference")
+        root = settings.uploads_dir.resolve()
+        path = (root / ref).resolve()
+        if not path.is_relative_to(root) or not path.is_file():
+            return _err(404, "no such file")
+        mt = VIDEO_TYPES.get(path.suffix.lower())
+        headers = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox",
+                   "Cache-Control": "private, max-age=300"}
+        if mt:
+            return FileResponse(path, media_type=mt, headers=headers, content_disposition_type="inline")
+        return FileResponse(path, media_type="application/octet-stream", headers=headers, filename=path.name,
+                            content_disposition_type="attachment")
+
     return [
         Route("/api/upload", logged("upload", upload), methods=["POST"]),
+        Route("/api/upload/{folder}/{name}", owned(serve_upload), methods=["GET"]),
     ]

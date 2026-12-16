@@ -269,14 +269,104 @@ def test_images_keep_their_flat_random_name_and_their_limit(tmp_path):
     assert r.status_code == 200
 
 
-def test_no_route_serves_an_upload_back(tmp_path):
+def stored(c, name: str, data: bytes, ctype: str = "application/octet-stream") -> str:
+    r = c.post("/api/upload", params={"name": name}, content=data, headers={"Content-Type": ctype})
+    assert r.status_code == 200, r.text
+    return r.json()["name"]
+
+
+def test_a_stored_video_is_read_back_whole_and_by_range(tmp_path):
     c, _ = make(tmp_path)
-    ref = c.post("/api/upload", params={"name": "page.html"}, content=b"<script>alert(1)</script>", headers=OCTET).json()["name"]
-    routes = [getattr(r, "path", "") for r in c.app.routes]
-    assert [p for p in routes if "upload" in p] == ["/api/upload"]
-    for url in (f"/uploads/{ref}", f"/api/uploads/{ref}", f"/api/upload/{ref}", f"/static/uploads/{ref}"):
-        r = c.get(url)
-        assert b"alert(1)" not in r.content, url
+    ref = stored(c, "demo clip.mp4", MP4, "video/mp4")
+    whole = c.get(f"/api/upload/{ref}")
+    assert whole.status_code == 200 and whole.content == MP4 and whole.headers["content-type"] == "video/mp4"
+    assert whole.headers["accept-ranges"] == "bytes" and "content-disposition" not in whole.headers
+    assert whole.headers["x-content-type-options"] == "nosniff" and "sandbox" in whole.headers["content-security-policy"]
+    part = c.get(f"/api/upload/{ref}", headers={"Range": "bytes=0-9"})
+    assert part.status_code == 206 and part.content == MP4[:10] and part.headers["content-range"] == f"bytes 0-9/{len(MP4)}"
+    assert part.headers["content-type"] == "video/mp4" and part.headers["content-length"] == "10"
+    tail = c.get(f"/api/upload/{ref}", headers={"Range": "bytes=-5"})
+    assert tail.status_code == 206 and tail.content == MP4[-5:]
+    assert c.get(f"/api/upload/{ref}", headers={"Range": f"bytes={len(MP4) + 50}-"}).status_code == 416
+
+
+@pytest.mark.parametrize("name, ctype", [("a.webm", "video/webm"), ("a.MOV", "video/quicktime"), ("a.m4v", "video/mp4")])
+def test_each_video_extension_is_answered_with_its_type(tmp_path, name, ctype):
+    c, _ = make(tmp_path)
+    ref = stored(c, name, MP4)
+    r = c.get(f"/api/upload/{ref}")
+    assert r.status_code == 200 and r.headers["content-type"] == ctype
+
+
+def test_any_other_file_is_a_download_of_unknown_type_never_a_page(tmp_path):
+    c, _ = make(tmp_path)
+    ref = stored(c, "page.html", b"<script>alert(1)</script>")
+    r = c.get(f"/api/upload/{ref}")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/octet-stream"
+    assert r.headers["content-disposition"].startswith("attachment") and "page.html" in r.headers["content-disposition"]
+    assert r.headers["x-content-type-options"] == "nosniff" and "sandbox" in r.headers["content-security-policy"]
+    # a page named like a video is still sent with the video type, which nosniff keeps from being read as a page
+    vid = stored(c, "page.mp4", b"<script>alert(1)</script>")
+    assert c.get(f"/api/upload/{vid}").headers["content-type"] == "video/mp4"
+
+
+@pytest.mark.parametrize("url", [
+    "/api/upload/..%2F..%2Fetc/passwd",
+    "/api/upload/%2Fetc/passwd",
+    "/api/upload/0123456789abcdef0123456789abcdef/..%2F..%2Fsecret.mp4",
+    "/api/upload/0123456789abcdef0123456789abcdef/..",
+    "/api/upload/0123456789abcdef0123456789abcdef/.hidden",
+    "/api/upload/short/name.mp4",
+    "/api/upload/0123456789ABCDEF0123456789ABCDEF/name.mp4",
+    "/api/upload/%2e%2e/%2e%2e",
+])
+def test_a_bad_reference_or_a_path_that_leaves_the_folder_is_refused(tmp_path, url):
+    c, st = make(tmp_path)
+    stored(c, "x.mp4", MP4)
+    (st.uploads_dir.parent / "secret.mp4").write_bytes(b"secret")
+    r = c.get(url)
+    assert r.status_code in (400, 404, 405) and b"secret" not in r.content
+
+
+def test_a_well_formed_reference_to_no_file_is_404_and_a_symlink_out_of_the_folder_is_not_followed(tmp_path):
+    c, st = make(tmp_path)
+    ref = stored(c, "x.mp4", MP4)
+    assert c.get("/api/upload/0123456789abcdef0123456789abcdef/missing.mp4").status_code == 404
+    outside = tmp_path / "outside.mp4"
+    outside.write_bytes(b"outside")
+    folder = "f" * 32
+    (st.uploads_dir / folder).mkdir()
+    (st.uploads_dir / folder / "link.mp4").symlink_to(outside)
+    r = c.get(f"/api/upload/{folder}/link.mp4")
+    assert r.status_code == 404 and b"outside" not in r.content
+    assert c.get(f"/api/upload/{ref}").status_code == 200
+
+
+def test_the_flat_image_names_are_not_read_back_by_this_route(tmp_path):
+    c, _ = make(tmp_path)
+    name = c.post("/api/upload", content=PNG_BYTES, headers={"Content-Type": "image/png"}).json()["name"]
+    assert c.get(f"/api/upload/{name}").status_code == 404
+
+
+@pytest.mark.parametrize("identity", [None, "someone-else@example.test"])
+def test_the_read_back_is_the_owners_like_the_neighboring_routes(tmp_path, monkeypatch, identity):
+    monkeypatch.setenv("SALA_OWNER_EMAILS", "owner@example.test")
+    monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", "X-Demo-Email")
+    c, _ = make(tmp_path)
+    ref = stored(c, "x.mp4", MP4)
+    r = c.get(f"/api/upload/{ref}", headers={"X-Demo-Email": identity} if identity else {})
+    assert r.status_code == 403 and r.text == "owner only"
+    ok = c.get(f"/api/upload/{ref}", headers={"X-Demo-Email": "owner@example.test"})
+    assert ok.status_code == 200 and ok.content == MP4
+
+
+def test_no_other_route_serves_an_upload_back(tmp_path):
+    c, _ = make(tmp_path)
+    ref = stored(c, "page.html", b"<script>alert(1)</script>")
+    routes = sorted(getattr(r, "path", "") for r in c.app.routes if "upload" in getattr(r, "path", ""))
+    assert routes == ["/api/upload", "/api/upload/{folder}/{name}"]
+    for url in (f"/uploads/{ref}", f"/api/uploads/{ref}", f"/static/uploads/{ref}"):
+        assert b"alert(1)" not in c.get(url).content, url
 
 
 def test_prune_removes_an_old_folder_and_a_half_written_one_and_keeps_a_new_one(tmp_path):
