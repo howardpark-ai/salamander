@@ -13,10 +13,10 @@ ASKS_MAX), so the same ask coming back is silent, whether the item was away or i
 rings if it is new, and the step is read again at the next tick. What is on a board the first time that board is read is not news: each board
 has its own first read, so one that is unreachable when a browser subscribes, or is added to the boards file later, does not ring all it holds.
 
-WHICH REPLIES. With replies = chat, the chat session rings for each reply the chat store holds for the owner (chatunread.store_replies: a line from the session, `to`
-"user", status ok, not a void reply): one ring per reply, however many came between two ticks (a conversation has one notification). A reply of a turn another session
-started rings like any other, since the page draws it; a reply to sessions only is no line to the owner and rings nothing; a scheduled turn's rings under
-SALA_PUSH_SCHEDULED. The same lines make the sidebar count (unread.py). SALA_CHAT_FROM=transcript keeps the older rule, which follows:
+WHICH REPLIES. With replies = chat, the chat session rings for each reply the chat store holds (chatunread.store_replies: a line from the session, status ok, not a void reply)
+that the table below lets ring (Notifier._store_rings, the one place of the rule): one ring per reply, however many came between two ticks (a conversation has one
+notification). The turn is told from the store's input lines as the transcript's turns are. A scheduled turn's reply rings under SALA_PUSH_SCHEDULED. The sidebar
+count (unread.py) follows the Keeper's rule from the same lines. SALA_CHAT_FROM=transcript keeps the older rule, which follows:
 With replies = chat, the chat session sends one ring a turn: the final reply of a finished turn, among the messages the chat page draws, asked of the
 thread's own selector (chatthread.py, with the rest of a reply, as the page asks for it); the progress lines and the earlier replies of a turn
 stay silent. Question cards, sent files and an API error's line are no reply and ring once as drawn (the preview of a card is the
@@ -76,6 +76,7 @@ PAGES_MAX = 100
 RECORD_WAIT_S = 90.0          # an unlabelled reply waits this long for the Stop hook's record; with none by then it is an answer
 RECORD_WITHIN_S = 300         # a record this long after a reply is still that reply's
 MAX_AGE_S = 6 * 3600.0        # a reply older than this is no news (the server was down)
+STORE_GRACE_S = 120          # the Stop hook writes a store line a moment after the transcript's line: at a first read, a reply of the owner's or a scheduled turn up to this long after the last ring of the transcript's path is that ring, not news
 ASKS_MAX = 2000               # the items whose asks are remembered; the longest unlisted is forgotten first
 PAST_ASKS = 8                 # the earlier asks remembered for each item
 UNKNOWN_ASKS = ("?", "d?", "s?")     # an ask whose words are not known (same_ask)
@@ -367,12 +368,13 @@ class Notifier:
             if not s.name:
                 continue
             by_store = self._by_store(s, prefs)
+            fell = False
             if by_store:
                 try:
                     self._store_events(s, state, floor, prefs, out)
                     self._store_bad.pop(s.name, None)
                 except Exception as e:     # a store that cannot be read: this tick reads the transcript's replies, as the older rule does
-                    by_store = False
+                    by_store, fell = False, True
                     self._seen.pop(s.session_id, None)      # the transcript is read again this tick, changed or not
                     if s.name in state.get("stored", ()):
                         state["stored"].remove(s.name)      # the store is read as a first one when it comes back: what the transcript rang for is not news again
@@ -380,6 +382,7 @@ class Notifier:
                     if self._store_bad.get(s.name) != sig:     # said once for each change of the file
                         self._store_bad[s.name] = sig
                         log.warning("push: the chat store could not be read, the transcript is used: %s", type(e).__name__)
+            had = set(state["done"]) if fell else ()
             try:
                 path = TR.transcript_path(self.settings.projects_dir, s.cwd, s.session_id)
                 if path is None:
@@ -392,6 +395,12 @@ class Notifier:
             except Exception as e:     # one unreadable transcript never stops the others
                 log.warning("push: could not read a session: %s", type(e).__name__)
                 continue
+            finally:
+                if fell:       # what the transcript rang for while the store was unreadable: when the store comes back, only a reply after it is news
+                    new = [at for u, at in state["done"].items() if u not in had]
+                    if new:
+                        rung = state.setdefault("rung", {})
+                        rung[s.name] = max([rung.get(s.name, 0), *new])
             if not waiting:
                 self._seen[s.session_id] = stamp
         return list({e["tag"]: e for e in out}.values())     # a conversation has one notification: its newest
@@ -462,11 +471,16 @@ class Notifier:
     def _store_events(self, s, state: dict, floor: float, prefs: Prefs, out: list[dict]) -> None:
         """_session_events for the chat session with replies = chat, read from the store: each reply the owner is to read that no ring was made for yet and that
         _store_rings lets ring. A store line is final when it exists (the Stop hooks have passed), so nothing waits. Its `id` is what is remembered as done. The first
-        read of a session's store (a start after the transcript path rang for these replies, whose ids are not the store's) rings nothing: what is there is not news.
+        read of a session's store (a start after the transcript path rang for these replies, whose ids are not the store's) does not ring what the transcript's path
+        handled (`baseline`, with STORE_GRACE_S for a reply of the owner's turn): a reply after that was never rung, and rings like any other.
         Nothing is changed in `state` and `out` when the read raises, so the caller can read the transcript for this tick."""
         owner = owner_name()
         replies = CU.store_replies(self.settings.sala_state_dir, s.name)
         first = s.name not in state.get("stored", [])
+        # a first read (a deploy, or the store back from unreadable) does not ring what the transcript's path has already handled: the time of its last ring (kept while the
+        # store was unreadable), else the newest thing done at all; a reply after that was never rung and goes through the table like any other
+        rung = state.get("rung", {}).get(s.name)
+        baseline = (rung if rung is not None else max(state["done"].values(), default=0)) if first else 0
         marks: dict[str, float] = {}
         found: list[dict] = []
         for r in replies:
@@ -474,7 +488,7 @@ class Notifier:
             if at < floor or r["id"] in state["done"]:
                 continue
             marks[r["id"]] = at
-            if first or (r["scheduled"] and not prefs.scheduled) or not self._store_rings(r, owner):
+            if (first and at <= baseline + STORE_GRACE_S and (at <= baseline or r["by"] == "human" or r["scheduled"])) or (r["scheduled"] and not prefs.scheduled) or not self._store_rings(r, owner):
                 continue
             line = first_line(r["body"], owner, r["by"])
             if line:
@@ -482,6 +496,7 @@ class Notifier:
         state["done"].update(marks)
         if first:
             state.setdefault("stored", []).append(s.name)
+            state.get("rung", {}).pop(s.name, None)
         out.extend(found)
 
     def _thread_events(self, s, path, turns: list, lines: list, state: dict, floor: float, prefs: Prefs, owner: str, out: list[dict], cards_only: bool = False) -> bool:

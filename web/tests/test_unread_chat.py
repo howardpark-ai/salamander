@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import shutil
 import time
+from datetime import datetime, timezone
 
 import pytest
 
@@ -46,6 +47,14 @@ MS = lambda minute: CT._ms(ts(minute))    # noqa: E731  (the epoch ms of a made-
 def _rm_tmp(tmp_path):
     yield
     shutil.rmtree(tmp_path, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_store_reads():
+    """Each test's store file is a new one that may take a freed inode number and the folder name a test before had: nothing of a test before is kept."""
+    CU._KEPT.clear()
+    CU._BAD.clear()
+    yield
 
 
 def task_notice(minute):
@@ -671,3 +680,122 @@ def test_the_other_sessions_cost_no_store_work_and_the_chat_name_is_read_once(st
     names.clear(), checked.clear()
     state.annotate(scopes_of(*[sd(CHAT)] + [sd(f"demo-{n}") for n in range(6)]), AT(20))
     assert len(names) == 1 and len(checked) == 1
+
+
+# ---------- the count is the transcript's (the Keeper's rule), from the store's lines ----------
+
+TURNS = {
+    "typed": [("human", "status?"), ("reply", "Done.")],
+    "peer plain": [("peer", "Another Claude session sent a message:\nfrom: demo-a\n\nbuild green"), ("reply", "The build is green.")],
+    "peer for owner": [("peer", "Another Claude session sent a message:\nfrom: demo-a\n\nbuild green"), ("reply", "[for Rowan] The build is green.")],
+    "peer urgent": [("peer", "Another Claude session sent a message:\nfrom: demo-a\n\nbuild red"), ("reply", "[for Rowan] urgent: the disk is full.")],
+    "task plain": [("task", "<task-notification><summary>Background command finished</summary></task-notification>"), ("reply", "The command finished.")],
+    "task for owner": [("task", "<task-notification><summary>Background command finished</summary></task-notification>"), ("reply", "[for Rowan] It finished.")],
+    "stackshot plain": [("peer", "[stackshot message] from board-x\n\nnote"), ("reply", "Noted.")],
+    "scheduled": [("peer", "[scheduled-turn] morning report"), ("reply", "Report: all quiet.")],
+    "scheduled sala-marked": [("sala", "<!-- sala --> [scheduled-turn] morning report"), ("reply", "Report: all quiet.")],
+    "scheduled from header": [("peer", "from: demo-a\n[scheduled-turn] morning report"), ("reply", "Report: all quiet.")],
+    "scheduled stackshot header": [("peer", "[stackshot message] from board-x\n[scheduled-turn] morning report"), ("reply", "Report: all quiet.")],
+    "sessions only in a typed turn": [("human", "status?"), ("reply", "[sessions only] Filed.")],
+    "sessions only in a peer turn": [("peer", "Another Claude session sent a message:\nfrom: demo-a\n\nping"), ("reply", "[sessions only] Filed.")],
+    "peer then typed": [("peer", "Another Claude session sent a message:\nfrom: demo-a\n\nping"), ("reply", "Plain."), ("human", "and?"), ("reply", "Answer.")],
+    "hook feedback after a peer turn": [("peer", "Another Claude session sent a message:\nfrom: demo-a\n\nping"), ("reply", "Plain."),
+                                        ("hook", "Stop hook feedback:\nsay it again"), ("reply", "Plain again.")],
+}
+
+
+@pytest.mark.parametrize("name", list(TURNS))
+def test_the_store_count_is_the_transcripts(name, store, from_store, tmp_path):
+    lines, minute = [], 0
+    for kind, text in TURNS[name]:
+        minute += 1
+        if kind == "human":
+            lines.append(human(text, minute))
+            from_store.typed(text, AT(minute))
+        elif kind == "reply":
+            lines.append(assistant(text, minute))
+            from_store.reply(text, AT(minute))
+        elif kind == "sala":
+            lines.append(human(text, minute))
+            from_store.delivered(text, AT(minute))
+        elif kind == "task":
+            lines.append(task_notice(minute))
+            CS.write_input(from_store.root_dir, CHAT, text, "hook-prompt", ts_ms=AT(minute))
+        elif kind == "hook":
+            lines.append({"type": "user", "uuid": f"h-{minute}", "timestamp": ts(minute), "isMeta": True, "message": {"role": "user", "content": text}})
+            CS.write_input(from_store.root_dir, CHAT, text, "hook-prompt", ts_ms=AT(minute))
+        else:
+            lines.append(peer(text, minute))
+            from_store.delivered(text, AT(minute))
+    store.write(lines)
+    plain = UR.ReadState(tmp_path / "state" / "plain.json", store.transcript.parent.parent, chat=lambda: CHAT, owner=lambda: OWNER)
+    assert from_store.count() == plain.reply_count(CWD, SID, 0, name=CHAT)
+
+
+def test_a_peers_plain_reply_adds_nothing_and_an_urgent_or_marked_one_adds_one(from_store):
+    from_store.delivered("Another Claude session sent a message:\nfrom: demo-a\n\nping", AT(1))
+    from_store.reply("Plain.", AT(2))
+    assert from_store.count() == 0
+    from_store.reply("[for Rowan] urgent: the disk is full.", AT(3))
+    assert from_store.count() == 1 and from_store.st.reply_ts(CWD, SID, name=CHAT) == AT(3)
+
+
+def test_a_stop_hook_feedback_line_does_not_make_the_next_reply_the_owners(from_store):
+    CS.write_input(from_store.root_dir, CHAT, "Another Claude session sent a message:\nfrom: demo-a\n\nping", "hook-prompt", ts_ms=AT(1))
+    from_store.reply("Plain.", AT(2))
+    CS.write_input(from_store.root_dir, CHAT, "Stop hook feedback:\nsay it again", "hook-prompt", ts_ms=AT(3))
+    from_store.reply("Plain again.", AT(4))
+    assert from_store.count() == 0
+    from_store.typed("what now?", AT(5))                       # the owner's own words are his
+    from_store.reply("This.", AT(6))
+    assert from_store.count() == 1
+
+
+def test_a_reply_timed_far_ahead_is_no_reply_and_cannot_make_the_marker_unreachable(from_store):
+    from_store.typed("hi", AT(1))
+    from_store.reply("Real.", AT(2))
+    from_store.reply("Odd.", AT(0) + 400 * 86400 * 1000)
+    assert from_store.count() == 1
+    assert from_store.st.reply_ts(CWD, SID, name=CHAT) == AT(2)
+
+
+def test_mark_read_keeps_the_store_flag_when_the_transcript_gave_the_time(store, from_store):
+    s = sd()
+    from_store.typed("hi", AT(1))
+    from_store.reply("Hello.", AT(2))
+    from_store.st.annotate(scopes_of(s), AT(20))
+    assert json.loads(store.path.read_text())["sessions"][CHAT]["store"] is True
+    from_store.st.mark_read(CHAT, CWD, SID, AT(21))
+    later = assistant("From the transcript.", 3)
+    later["timestamp"] = datetime.fromtimestamp(AT(10) / 1000, timezone.utc).isoformat().replace("+00:00", "Z")
+    store.write([human("hi", 1), later])
+    (CS._dir(from_store.root_dir) / f"{CHAT}.jsonl").unlink()
+    (CS._dir(from_store.root_dir) / f"{CHAT}.jsonl").mkdir()          # the store cannot be read now: the transcript's time is used
+    assert from_store.st.mark_read(CHAT, CWD, SID, AT(22)) is True
+    assert json.loads(store.path.read_text())["sessions"][CHAT]["store"] is True
+
+
+def test_a_torn_last_line_is_waited_for_and_the_store_is_not_read_again_from_the_start(from_store, monkeypatch):
+    from_store.typed("hi", AT(1))
+    from_store.reply("Hello.", AT(2))
+    path = CS._dir(from_store.root_dir) / f"{CHAT}.jsonl"
+    with path.open("ab") as f:
+        f.write(b'{"v": 1, "id": "r:x')                           # a line being written
+    folds = []
+    real = CU._replies
+    monkeypatch.setattr(CU, "_replies", lambda *a, **k: (folds.append(1), real(*a, **k))[1])
+    assert from_store.count() == 1
+    n = len(folds)
+    from_store.count()
+    from_store.count()
+    assert len(folds) == n                                          # the torn tail is not a reason to read it all again
+
+
+@pytest.mark.parametrize("kind", ["loop", "dangling"])
+def test_a_store_path_that_is_a_broken_link_falls_back_to_the_transcript(kind, store, from_store):
+    store.write([human("hi", 1), assistant("From the transcript.", 3)])
+    link = CS._dir(from_store.root_dir) / f"{CHAT}.jsonl"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(link.name if kind == "loop" else "/srv/none/absent.jsonl")
+    assert from_store.count() == 1
+    assert from_store.st.reply_ts(CWD, SID, name=CHAT) == MS(3)

@@ -17,8 +17,8 @@ ended stay counted. A session with no entry yet is on first sight: its entry is 
 nothing is unread on the first list after a deploy, and only a reply after that is.
 
 The CHAT SESSION (SALA_CHAT_SESSION) is the one exception. Its count is read from the chat store (chatstore.py), not the transcript: the replies the session wrote
-to the owner (a store line from the session, `to` "user", status ok) after the marker (a marker the transcript made is moved up once, over STORE_GRACE_MS, to the store reply that stands for it: `_adopt`); a reply to sessions only adds nothing, and a reply of a turn another session started
-adds one as the page draws it (chatunread.py: store_count_since; SALA_CHAT_FROM=transcript keeps the rule below, with the transcript's tail and the Keeper).
+the owner would see (a store line from the session, status ok, of a turn the owner typed or a scheduled one, or opening with his `[for <owner>]` mark: the Keeper's rule, so a peer's plain reply adds nothing) after the marker (a marker the transcript made is moved up once, over STORE_GRACE_MS, to the store reply that stands for it: `_adopt`);
+counted in chatunread.py: store_count_since; SALA_CHAT_FROM=transcript keeps the rule below, with the transcript's tail and the Keeper).
 The rule below is that older one: Its page shows every reply the session writes, whatever started the turn (chatthread.py), so for that
 session alone `unread_count` counts, and "read" moves to, the replies the owner would see (chatunread.py: the same Keeper the page runs, the same owner name), a reply
 of a turn another session, the board, sala, a task notice or a hook started included. Every other session keeps the plain rule above.
@@ -176,7 +176,7 @@ class ReadState:
         chat, store = self._kind(name, chat, store)
         if store:
             try:
-                return CU.store_latest(self.store_root, name), True
+                return CU.store_latest(self.store_root, name, self._owner()), True
             except Exception as e:      # noqa: BLE001 - a store that cannot be read never fails a request: this call reads the transcript
                 log.debug("unread: the chat store could not be read: %s", type(e).__name__)
         path = self._path(cwd, session_id, fresh)
@@ -194,7 +194,7 @@ class ReadState:
         chat, store = self._kind(name, chat, store)
         if store:
             try:
-                return CU.store_count_since(self.store_root, name, since_ms, COUNT_MAX)
+                return CU.store_count_since(self.store_root, name, since_ms, COUNT_MAX, self._owner())
             except Exception as e:      # noqa: BLE001 - as in _ts
                 log.debug("unread: the chat store could not be read: %s", type(e).__name__)
         path = self._path(cwd, session_id)
@@ -206,12 +206,12 @@ class ReadState:
         and is flagged `store`; from then on a reply newer than the marker is new, the grace is spent. True when the row changed. Nothing is changed when the store
         cannot be read (the transcript answers then, and the next read tries again)."""
         try:
-            replies = CU.store_replies(self.store_root, name)
+            shown = CU.store_shown(self.store_root, name, self._owner())
         except Exception as ex:      # noqa: BLE001
             log.debug("unread: the chat store could not be read: %s", type(ex).__name__)
             return False
         if e["read"]:
-            within = [r["ts"] for r in replies if r["ts"] <= e["read"] + STORE_GRACE_MS]
+            within = [t for t in shown if t <= e["read"] + STORE_GRACE_MS]
             if within:
                 e["read"] = max(e["read"], max(within))
         e["store"] = True
@@ -271,6 +271,6 @@ class ReadState:
             e = rows.get(name)
             if e is not None and ts <= e["read"]:
                 return False
-            rows[name] = {"read": max(ts, e["read"] if e else 0), "seen": now, **({"store": True} if from_store else {})}
+            rows[name] = {"read": max(ts, e["read"] if e else 0), "seen": now, **({"store": True} if from_store or (e and e.get("store")) else {})}
             self._save(rows, now)
             return True

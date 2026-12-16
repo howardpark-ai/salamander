@@ -34,6 +34,7 @@ from __future__ import annotations
 import bisect
 import logging
 import threading
+import time
 from pathlib import Path
 
 from . import chatkeep as CK
@@ -45,7 +46,7 @@ from . import transcript as TR
 log = logging.getLogger("sala.chatunread")
 CHAT_TTL = 15.0   # seconds a widened scan's answer is kept (see above)
 STORE_SLOTS = 8   # the (store, session) pairs whose reading is kept at once
-SCHEDULED_MARK = "[scheduled-turn]"
+SESSIONS_MARK = "[sessions only] "
 
 
 def from_store(root: Path | None) -> bool:
@@ -93,91 +94,152 @@ def _read(root: Path, session: str) -> dict | None:
     path = CS._dir(Path(root)) / f"{CS._stem(session)}.jsonl"
     try:
         st = path.stat()
-    except OSError:
+    except OSError as e:
         _KEPT.pop(key, None)
         _BAD.pop(key, None)
-        return None
+        if isinstance(e, FileNotFoundError) and not path.is_symlink():
+            return None                   # no file: the session has no store yet
+        raise StoreUnreadable(type(e).__name__) from e      # a dangling link, a link loop, a folder in the way: the file is there and cannot be read
     sig = (st.st_ino, st.st_size, st.st_mtime_ns)
     if _BAD.get(key) == sig:
         raise StoreUnreadable("unchanged since it failed")
     _BAD.pop(key, None)
     kept = _KEPT.pop(key, None)
-    if kept is not None and (kept["ino"] != st.st_ino or kept["size"] > st.st_size):
-        kept = None                       # another file (a roll), or one that shrank: read it whole
-    if kept is not None and kept["size"] == st.st_size:
-        _KEPT[key] = kept
+    if kept is not None and (kept["ino"] != st.st_ino or kept["size"] > st.st_size or (kept["seen"] == st.st_size and kept["mtime"] != st.st_mtime_ns)):
+        kept = None                       # another file (a roll), one that shrank, or one rewritten to the same size: read it whole
+    if kept is not None and kept["seen"] == st.st_size:
+        _KEPT[key] = kept                 # nothing came since the last read (a torn last line is waited for, not read again at each call)
         return kept
-    start = 0 if kept is None else kept["size"]
     try:
         with open(path, "rb") as f:
+            start = 0 if kept is None else kept["size"]
             f.seek(start)
             data = f.read()
         whole = data[:data.rfind(b"\n") + 1]          # a half line at the end is read when it is finished
         raw = ([] if kept is None else kept["raw"]) + [r for r in map(CS._parse, whole.split(b"\n")) if r is not None and isinstance(r.get("id"), str)]
-        replies = _replies(raw, session)
+        memo = {} if kept is None else kept["memo"]
+        replies = _replies(raw, session, memo)
     except Exception as e:
         _remember_bad(key, sig, e)
         raise StoreUnreadable(type(e).__name__) from e
-    times = [r["ts"] for r in replies]
-    kept = {"ino": st.st_ino, "size": start + len(whole), "raw": raw, "replies": replies, "times": times, "ordered": times == sorted(times)}
+    kept = {"ino": st.st_ino, "size": start + len(whole), "seen": st.st_size, "mtime": st.st_mtime_ns, "raw": raw, "replies": replies, "memo": memo, "shown": {}}
     while len(_KEPT) >= STORE_SLOTS:
         del _KEPT[next(iter(_KEPT))]
     _KEPT[key] = kept
     return kept
 
 
-def _replies(raw: list[dict], session: str) -> list[dict]:
-    """The replies of `session` that its owner is to read, oldest first: a store line from the session, to "user", status ok (a voided line is refused), that the
-    screen does not hide as a void reply (chatview.void_ids). A reply to sessions only is none. Each is {"id", "ts", "body", "by", "scheduled"}: `by` is who
-    started the turn it answers ("human" or "other"), `scheduled` whether that was a scheduled turn. The turns are told as chatturns.build_turns tells them: an input
-    line of the owner opens a turn (or takes an open one), a delivered line opens one only when none is open, and a line of the session closes it. A reply with no
-    input line before it is a turn of the owner's."""
+FUTURE_MS = 24 * 3600 * 1000   # a reply timed later than this ahead of now is a damaged line: it is no reply (it would make the read marker unreachable)
+
+
+def _input(r: dict) -> tuple[str, bool, bool]:
+    """(who started a turn, whether it is a scheduled turn, whether it is a hook's follow-up to the turn before) for an input line of the store, told from its words
+    as chatturns.classify_user tells a transcript line: sala's own mark at the start is delivered (and its text past the mark says whether the turn is scheduled),
+    a delivered message is `other`, a message typed in the web chat is the owner's whatever it says, and a terminal prompt (`hook-prompt`) that is a Stop hook's
+    feedback or a background task's notice is delivered, not the owner's typing."""
+    body = CLK.unstamp(r["body"] if isinstance(r["body"], str) else "").strip()
+    marked = CT._SALA_MARK_AT_START.match(body)
+    if marked:
+        return "other", CT.is_scheduled(body[marked.end():].strip()), False
+    cont = body.startswith(CT._CONTINUATION_TEXT)
+    if r["from"] == "other":
+        return "other", CT.is_scheduled(body), cont
+    if r.get("src") != "web" and (cont or body.startswith("<task-notification")):
+        return "other", False, cont
+    return "human", False, False
+
+
+def _replies(raw: list[dict], session: str, memo: dict | None = None) -> list[dict]:
+    """The replies of `session` that the chat draws, oldest first: a store line from the session (to the owner or to sessions only: the turn decides what it is,
+    as in the transcript), status ok (a voided line is refused), that the screen does not hide as a void reply (chatview.void_ids, chatkeep.is_void). Each is
+    {"id", "ts", "body", "by", "scheduled"}: `by` is who started the turn it answers ("human" or "other"), `scheduled` whether that was a scheduled turn. The turns
+    are told as chatturns._turns_of tells them: an input line of the owner opens a turn (or takes an open one), a delivered line opens one only when none is open,
+    a hook's follow-up reopens the turn that closed (and changes nothing else), and a line of the session closes it. A reply with no input line before it (the
+    store's window starts after its turn) is taken as the owner's turn; the transcript would know the real one. `memo` keeps the void test of each reply between reads."""
     from . import chatview as CV      # here, not at the top: chatview builds on the chat page
+    memo = {} if memo is None else memo
     rows = CS._fold(raw)
     hidden = CV.void_ids(rows)
+    horizon = int(time.time() * 1000) + FUTURE_MS
     out: list[dict] = []
-    by, scheduled, live = "human", False, False       # who started the turn in hand, whether it was a scheduled one, whether it is still open
+    by, scheduled, live, replied, have = "human", False, False, False, False   # the turn in hand: who started it, scheduled, open, has a reply, exists
     for r in rows:
         if r.get("kind", "text") != "text":
             continue
-        if r["from"] == "user":
-            by, scheduled, live = "human", False, True      # the owner starts a turn, or speaks into one something else started: it is theirs now
-        elif r["from"] == "other":
-            if live:
-                continue                                    # a message delivered into an open turn is part of it, as in chatturns._turns_of
-            by, live = "other", True
-            scheduled = CLK.unstamp(r["body"] if isinstance(r["body"], str) else "").lstrip().startswith(SCHEDULED_MARK)
+        if r["from"] in ("user", "other"):
+            who, sched, cont = _input(r)
+            if who == "human":
+                replied = replied and live
+                by, scheduled, live, have = "human", False, True, True      # the owner starts a turn, or speaks into one: it is theirs now
+            elif live:
+                continue                                    # a message delivered into an open turn is part of it
+            elif cont and have and replied:
+                live = True                                 # a hook's follow-up: the same turn goes on
+            else:
+                by, scheduled, live, replied, have = "other", sched, True, False, True
         elif r["from"] == session:
-            live = False                                    # a reply of the session closes its turn
-            if r["to"] == "user" and r["status"] == "ok" and r["id"] not in hidden and type(r.get("ts")) is int:
-                out.append({"id": r["id"], "ts": r["ts"], "body": r["body"] if isinstance(r["body"], str) else "", "by": by, "scheduled": scheduled})
+            live, replied = False, True                     # a reply of the session closes its turn
+            ts = r.get("ts")
+            if r["status"] != "ok" or r["id"] in hidden or type(ts) is not int or ts > horizon:
+                continue
+            body = r["body"] if isinstance(r["body"], str) else ""
+            if r.get("to") == "sessions":
+                body = SESSIONS_MARK + body                 # the transcript's text, as the writer cut the mark off (chatstore.write_reply)
+            void = memo.get(r["id"])
+            if void is None:
+                void = memo[r["id"]] = CK.is_void(body, by)
+            if not void:
+                out.append({"id": r["id"], "ts": ts, "body": body, "by": by, "scheduled": scheduled})
     return out
 
 
+def _shown(kept: dict, owner: str) -> list[int]:
+    """The times, oldest first, of the replies the owner would see (the rule of chatkeep.Keeper without the causal draw): a reply of a turn the owner started, of a
+    scheduled turn, or of any other turn when it opens with his mark and says more than the mark (chatturns.says). Kept for each owner name until the file grows."""
+    got = kept["shown"].get(owner)
+    if got is None:
+        mark = CT._mark_re(owner)
+        got = sorted(r["ts"] for r in kept["replies"] if r["by"] == "human" or r["scheduled"] or CT.says(mark, CT.unlabeled(r["body"])))
+        kept["shown"][owner] = got
+    return got
+
+
+def _owner(owner: str | None) -> str:
+    from .config import owner_name      # here, not at the top: config is only needed by a caller that gave no name
+    return owner_name() if owner is None else owner
+
+
 def store_replies(root: Path, session: str) -> list[dict]:
-    """The replies of `session` the owner is to read, from the chat store (`_replies`), oldest first; [] when the session has no store file."""
+    """Every reply of `session` the chat draws a message for (`_replies`), oldest first; [] when the session has no store file. What rings is decided from these by
+    notify.Notifier._store_rings; what counts is `store_count_since`."""
     with _LOCK:
         kept = _read(root, session)
         return [] if kept is None else kept["replies"]
 
 
-def store_count_since(root: Path, session: str, since_ms: int, limit: int = TR.REPLY_COUNT_MAX) -> int:
-    """How many store replies are newer than `since_ms`, at most `limit`. The times are in order unless a recovered reply (timed as its transcript timed it) sits out of place:
-    then every one is looked at."""
+def store_count_since(root: Path, session: str, since_ms: int, limit: int = TR.REPLY_COUNT_MAX, owner: str | None = None) -> int:
+    """How many replies the owner would see (`_shown`) are newer than `since_ms`, at most `limit`: the same count as the transcript's."""
     with _LOCK:
         kept = _read(root, session)
         if kept is None:
             return 0
-        times = kept["times"]
-        if kept["ordered"]:
-            return min(limit, len(times) - bisect.bisect_right(times, since_ms))
-        return min(limit, sum(1 for t in times if t > since_ms))
+        times = _shown(kept, _owner(owner))
+        return min(limit, len(times) - bisect.bisect_right(times, since_ms))
 
 
-def store_latest(root: Path, session: str) -> int | None:
-    """The time (epoch ms) of the session's latest store reply, None when it has none."""
-    got = store_replies(root, session)
-    return got[-1]["ts"] if got else None
+def store_shown(root: Path, session: str, owner: str | None = None) -> list[int]:
+    """The times of the replies the owner would see, oldest first ([] with no store file)."""
+    with _LOCK:
+        kept = _read(root, session)
+        return [] if kept is None else list(_shown(kept, _owner(owner)))
+
+
+def store_latest(root: Path, session: str, owner: str | None = None) -> int | None:
+    """The time (epoch ms) of the latest reply the owner would see, None when there is none (a time far ahead of now is no reply: `_replies`)."""
+    with _LOCK:
+        kept = _read(root, session)
+        times = [] if kept is None else _shown(kept, _owner(owner))
+        return times[-1] if times else None
 
 
 def _feed(lines: list[dict], owner: str, strict: bool, draw: frozenset = frozenset()) -> list[dict]:
