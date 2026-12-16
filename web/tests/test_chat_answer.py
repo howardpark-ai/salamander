@@ -423,3 +423,29 @@ def test_the_words_of_a_step_are_split_at_its_links_and_a_read_is_asked_by_the_i
     assert got["other"]["key"] == "7" and got["other"]["ref"] == "pier#s7" and got["other"]["ck"] == "pier#s7"
     assert got["letter"]["home"] is True and got["letter"]["ck"] == "~s9"
     assert got["id"] is None
+
+
+@needs_node
+def test_an_ask_line_is_split_at_its_field_names_and_nothing_is_lost():
+    full = "Decide: Which venue, see [the plan](https://x.example/p)? \u00b7 Recommend: Hall A \u00b7 Stakes: the demo slips \u00b7 By: 2030-01-02"
+    program = STUB + r"""
+    const A2 = window.SalaAnswerFrame, f = (p) => p.map((x) => [x.field, x.text]);
+    const full = JSON.parse(process.argv[3]);
+    console.log(JSON.stringify({
+      full: f(A2.askParts(full)), link: A2.askParts(full)[0].parts,
+      plain: A2.askParts('Which venue should host the demo?'), bad: A2.askParts('Decide: see [a](ftp://x/y) now').map((x) => x.parts),
+      only: f(A2.askParts('Decide: Pick one')), nodate: f(A2.askParts('Decide: Q \u00b7 By: no date')),
+      inner: f(A2.askParts('Decide: a \u00b7 b? \u00b7 Stakes: s')), twice: A2.askParts('Decide: a \u00b7 Stakes: s \u00b7 Stakes: t').length,
+      empty: A2.askParts(''), none: A2.askParts(null),
+    }));
+    """
+    got = json.loads(subprocess.run([NODE, "-e", program, str(JS), BOARD, json.dumps(full)], capture_output=True, text=True, check=True, timeout=60).stdout)
+    assert got["full"] == [["decide", "Which venue, see [the plan](https://x.example/p)?"], ["recommend", "Hall A"], ["stakes", "the demo slips"], ["by", "2030-01-02"]]
+    assert got["link"] == [{"text": "Which venue, see "}, {"text": "the plan", "url": "https://x.example/p"}, {"text": "?"}]
+    assert got["plain"] == [{"field": "", "text": "Which venue should host the demo?", "parts": [{"text": "Which venue should host the demo?"}]}]
+    assert got["bad"] == [[{"text": "see [a](ftp://x/y) now"}]]
+    assert got["only"] == [["decide", "Pick one"]]
+    assert got["nodate"] == [["decide", "Q"], ["by", "no date"]]
+    assert got["inner"] == [["decide", "a \u00b7 b?"], ["stakes", "s"]], "a separator before no field name stays in the question"
+    assert got["twice"] == 1, "a field named twice is an unknown shape: one part, whole"
+    assert got["empty"][0]["text"] == got["none"][0]["text"] == ""
