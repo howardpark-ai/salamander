@@ -25,6 +25,7 @@ from starlette.testclient import TestClient
 
 from fake_stackshot import FakeStackshot
 from sala_web.app import create_app
+from sala_web import projpick as PP
 from sala_web.config import Settings
 
 SAMPLE = json.loads((Path(__file__).parent / "fixtures" / "client-item-sample.json").read_text())
@@ -110,6 +111,23 @@ def test_a_tap_is_sent_to_the_board_as_the_boards_own_item_and_taken(world):
     assert r.status_code == 200 and r.json() == {"ok": True, "code": "sent", "sent": "decision"}
     plain(r, world["ss"])
     assert [p["body"] for p in posts(world["ss"])] == [{"key": "demo-a#7", "choice": "Paper", "text": "", "ref": "ref-1"}]
+
+
+def test_the_home_board_is_asked_with_the_machine_token_and_never_with_the_form_pass(world):
+    on(world)
+    asked, tokens = [], []
+    send = PP._send
+
+    def spy_send(url, method, token, data, timeout):
+        tokens.append(token)
+        return send(url, method, token, data, timeout)
+
+    world["mp"].setattr(PP.FP, "form_pass", lambda base: asked.append(base) or "a-form-pass")   # the pass is the New session form's alone
+    world["mp"].setattr(PP, "_send", spy_send)
+    r = world["client"].post(URL, json=BODY)
+    assert r.status_code == 200 and r.json() == {"ok": True, "code": "sent", "sent": "decision"}
+    assert asked == [] and tokens == [world["ss"].token]
+    assert len(posts(world["ss"])) == 1
 
 
 def test_free_words_are_sent_as_text(world):

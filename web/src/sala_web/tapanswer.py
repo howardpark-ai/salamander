@@ -2,8 +2,8 @@
 
 The page sends `{"choice": <an option's label>, "ref": <the ask_ref the card was drawn from>}` or `{"text": <free words>, "ref": ...}`. This module
 checks the shape, adds the item's id as the board names it, and forwards it to the board's `POST /client/answer` with the same client
-authentication as the other board calls (projpick.py `_request`: sala's pass, else this machine's token; another listed board is asked with its own
-token). The answer is the board's own; nothing is recorded here.
+authentication as a decision write: this machine's token (projpick.py `_request`, without sala's form pass, which is the New session form's
+alone; another listed board is asked with its own token). The answer is the board's own; nothing is recorded here.
 
 Answers, as (HTTP status, body), every body `{"ok": bool, "code": str}` and, when the board took the answer, `sent` (the board's own word for what it did):
   - 200 `{"ok": true, "code": "sent", "sent": "decision" | "comment" | ...}`
@@ -59,7 +59,7 @@ def check(key: object, body: object) -> tuple[IR.Ref, dict] | None:
 def _call(route: IR.Route, token_path, url_path, body: dict) -> PP.Reply:
     sent = {"key": route.id, **body}
     if route.board is None:
-        return PP._request(token_path, url_path, "POST", "answer", None, sent, TIMEOUT, form=True)
+        return PP._request(token_path, url_path, "POST", "answer", None, sent, TIMEOUT)
     try:
         token, base = B.board_target(route.board)
     except B.ConfigError as e:
