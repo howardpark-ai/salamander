@@ -558,10 +558,9 @@ def _line(seq, frm, to, body, at, **more):
             "day": "2026-12-01", "src": "hook-stop", **more}
 
 
-def test_a_void_line_with_a_list_ref_does_not_fail_the_list_and_the_transcript_is_read(store, from_store):
+def test_a_store_that_cannot_be_opened_does_not_fail_the_list_and_the_transcript_is_read(store, from_store):
     store.write([human("hi", 1), assistant("From the transcript.", 3)])
-    _hand_written(from_store.root_dir, CHAT, [_line(1, CHAT, "user", "Hello.", AT(1)),
-                                              {"v": 1, "id": f"r:{CHAT}:2", "seq": 2, "kind": "void", "ref": ["not", "an", "id"], "ts": AT(2)}])
+    (CS._dir(from_store.root_dir) / f"{CHAT}.jsonl").mkdir(parents=True)          # a store that cannot be opened
     s = sd()
     from_store.st.annotate(scopes_of(s), AT(20))                         # first sight
     store.append([peer("Another Claude session sent a message:\nfrom: chat-other\n\nlook", 4), assistant("[for Rowan] urgent: Look.", 5)])
@@ -629,8 +628,7 @@ def test_the_grace_of_a_transcripts_marker_is_spent_by_the_first_read_of_the_sto
 
 def test_the_store_flag_is_set_only_for_a_time_that_came_from_the_store(store, from_store):
     store.write([human("hi", 1), assistant("From the transcript.", 3)])
-    _hand_written(from_store.root_dir, CHAT, [_line(1, CHAT, "user", "Hello.", AT(1)),
-                                              {"v": 1, "id": f"r:{CHAT}:2", "seq": 2, "kind": "void", "ref": ["x"], "ts": AT(2)}])
+    (CS._dir(from_store.root_dir) / f"{CHAT}.jsonl").mkdir(parents=True)
     s = sd()
     from_store.st.annotate(scopes_of(s), AT(20))                                  # first sight, the transcript answers
     assert "store" not in json.loads(store.path.read_text())["sessions"][CHAT]
@@ -640,11 +638,13 @@ def test_the_store_flag_is_set_only_for_a_time_that_came_from_the_store(store, f
 
 
 def test_a_file_that_cannot_be_parsed_is_parsed_once_for_each_change(store, from_store, monkeypatch):
-    _hand_written(from_store.root_dir, CHAT, [_line(1, CHAT, "user", "Hello.", AT(1)),
-                                              {"v": 1, "id": f"r:{CHAT}:2", "seq": 2, "kind": "void", "ref": ["x"], "ts": AT(2)}])
+    _hand_written(from_store.root_dir, CHAT, [_line(1, CHAT, "user", "Hello.", AT(1))])
     folds = []
-    real = CS._fold
-    monkeypatch.setattr(CS, "_fold", lambda rows: (folds.append(1), real(rows))[1])
+
+    def broken(rows):
+        folds.append(1)
+        raise ValueError("a file that cannot be folded")
+    monkeypatch.setattr(CS, "_fold", broken)
     for _ in range(4):
         assert from_store.count() == 0                                            # no transcript: 0, and no failure
     assert len(folds) == 1
@@ -799,3 +799,20 @@ def test_a_store_path_that_is_a_broken_link_falls_back_to_the_transcript(kind, s
     link.symlink_to(link.name if kind == "loop" else "/srv/none/absent.jsonl")
     assert from_store.count() == 1
     assert from_store.st.reply_ts(CWD, SID, name=CHAT) == MS(3)
+
+
+def test_a_void_line_with_a_list_ref_is_skipped_and_the_rest_of_the_file_is_read(from_store):
+    from_store.typed("hi", AT(1))
+    from_store.reply("Hello.", AT(2))
+    with (CS._dir(from_store.root_dir) / f"{CHAT}.jsonl").open("a") as f:
+        f.write(json.dumps({"v": 1, "id": f"r:{CHAT}:3", "seq": 3, "kind": "void", "ref": ["not", "an", "id"], "ts": AT(3)}) + "\n")
+    from_store.typed("again", AT(4))
+    from_store.reply("Second.", AT(5))
+    assert from_store.count() == 2
+    assert from_store.st.reply_ts(CWD, SID, name=CHAT) == AT(5)
+
+
+def test_a_stub_reply_of_a_turn_the_owner_typed_counts_as_it_does_on_the_transcript(from_store):
+    from_store.typed("anything?", AT(1))
+    from_store.reply("No response requested.", AT(2))
+    assert from_store.count() == 1

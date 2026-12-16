@@ -116,7 +116,7 @@ def _read(root: Path, session: str) -> dict | None:
             f.seek(start)
             data = f.read()
         whole = data[:data.rfind(b"\n") + 1]          # a half line at the end is read when it is finished
-        raw = ([] if kept is None else kept["raw"]) + [r for r in map(CS._parse, whole.split(b"\n")) if r is not None and isinstance(r.get("id"), str)]
+        raw = ([] if kept is None else kept["raw"]) + [r for r in map(CS._parse, whole.split(b"\n")) if r is not None and isinstance(r.get("id"), str) and (r.get("kind") not in ("void", "claim") or isinstance(r.get("ref"), str))]
         memo = {} if kept is None else kept["memo"]
         replies = _replies(raw, session, memo)
     except Exception as e:
@@ -187,7 +187,7 @@ def _replies(raw: list[dict], session: str, memo: dict | None = None) -> list[di
                 body = SESSIONS_MARK + body                 # the transcript's text, as the writer cut the mark off (chatstore.write_reply)
             void = memo.get(r["id"])
             if void is None:
-                void = memo[r["id"]] = CK.is_void(body, by)
+                void = memo[r["id"]] = by != "human" and CK.is_void(body, by)       # a stub of a turn the owner typed is kept, as chatview.void_ids keeps it
             if not void:
                 out.append({"id": r["id"], "ts": ts, "body": body, "by": by, "scheduled": scheduled})
     return out

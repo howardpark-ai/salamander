@@ -1436,10 +1436,7 @@ def test_a_store_that_cannot_be_read_hands_the_tick_to_the_transcript_and_says_s
     root = stored.settings.sala_state_dir
     d = CS._dir(root)
     d.mkdir(parents=True, exist_ok=True)
-    row = {"v": 1, "id": f"r:{NAME}:1", "seq": 1, "from": NAME, "to": "user", "kind": "text", "status": "ok", "label": None, "bg": 0, "body": "x",
-           "ts": int(stored.clock * 1000), "day": "2026-10-14", "src": "hook-stop"}
-    bad = {"v": 1, "id": f"r:{NAME}:2", "seq": 2, "kind": "void", "ref": ["x"], "ts": int(stored.clock * 1000)}
-    (d / f"{NAME}.jsonl").write_text(json.dumps(row) + "\n" + json.dumps(bad) + "\n")
+    (d / f"{NAME}.jsonl").mkdir()          # a store that cannot be opened
     stored.typed()
     with caplog.at_level(logging.WARNING):
         got = said(stored, "All done.") + stored.tick(later=THREAD_PAST) + stored.tick()
@@ -1513,14 +1510,11 @@ def test_an_urgent_reply_written_while_the_store_cannot_be_read_rings_once_when_
     root = stored.settings.sala_state_dir
     path = CS._dir(root) / f"{NAME}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
-    bad = {"v": 1, "id": f"r:{NAME}:99", "seq": 99, "kind": "void", "ref": ["x"], "ts": int(stored.clock * 1000)}
-    with path.open("a") as f:
-        f.write(json.dumps(bad) + "\n")
-    stored.put("delivered", PEER)
-    stored.put("reply", URGENT)
-    assert stored.tick() == []                                   # the transcript knows nothing of it, the store cannot be read
-    lines = [ln for ln in path.read_text().splitlines() if json.loads(ln).get("id") != bad["id"]]
-    path.write_text("\n".join(lines) + "\n")                       # the store is whole again
+    path.symlink_to("/srv/none/store.jsonl")                      # a store that cannot be read
+    assert stored.tick() == []
+    path.unlink()
+    CS.write_input(root, NAME, PEER, "hook-prompt", ts_ms=int((stored.clock + 0.5) * 1000))
+    CS.write_reply(root, NAME, URGENT, ts_ms=int((stored.clock + 0.6) * 1000))   # the store is whole again
     assert [m["body"] for m in stored.tick()] == [RUNG]
     assert stored.tick() == [] and stored.tick(later=600) == []
 
@@ -1561,3 +1555,108 @@ def test_a_stop_hook_feedback_line_of_a_peers_turn_does_not_make_the_next_plain_
     assert stored.tick() == []
     rows = [json.loads(ln) for ln in (CS._dir(stored.settings.sala_state_dir) / f"{NAME}.jsonl").read_text().splitlines()]
     assert any(r["from"] == "user" and r["body"].startswith("Stop hook feedback:") for r in rows)       # the premise: the writer stores it as the owner's
+
+
+# ── the real order of a refused reply: the store line is ok until the next Stop voids it ──
+class Both:
+    """One chat session written the way the real hooks write it: the transcript line first, the store line after.
+    `mode` picks which of the two the notifier reads; the events and the ticks are the same."""
+
+    def __init__(self, rig, mode, monkeypatch):
+        self.rig, self.mode = rig, mode
+        monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+        if mode == "transcript":
+            monkeypatch.setenv("SALA_CHAT_FROM", "transcript")
+        else:
+            monkeypatch.delenv("SALA_CHAT_FROM", raising=False)
+            monkeypatch.setattr(CS, "ROLL_DAYS", 10 ** 6)
+        self.root = rig.settings.sala_state_dir
+        self.last = None
+        rig.tick()
+
+    def _ms(self):
+        return int((self.rig.clock + 0.5) * 1000)
+
+    def typed(self, text="status?"):
+        self.rig.typed(text)
+        CS.write_input(self.root, NAME, text, "web", ts_ms=self._ms())
+
+    def delivered(self, text):
+        self.rig.delivered(text)
+        CS.write_input(self.root, NAME, text, "hook-prompt", ts_ms=self._ms())
+
+    def reply(self, text):
+        if self.last == "reply":
+            CS.void_last(self.root, NAME)            # the next Stop runs with stop_hook_active and voids the refused one
+        self.rig.reply(text)
+        CS.write_reply(self.root, NAME, text, ts_ms=self._ms())
+        self.last = "reply"
+
+    def passed(self):
+        self.rig.hooks_passed()
+
+    def refused(self):
+        self.rig.refused()
+        CS.write_input(self.root, NAME, "Stop hook feedback:\nsay it again", "hook-prompt", ts_ms=self._ms())
+        self.last = "feedback"
+
+    def tick(self, later=1.0):
+        return [m["body"] for m in self.rig.tick(later=later)]
+
+
+@pytest.fixture(params=["transcript", "store"])
+def both(request, rig, monkeypatch):
+    return Both(rig, request.param, monkeypatch)
+
+
+def test_a_reply_a_stop_hook_refused_rings_nothing_until_the_retry_on_either_path(both):
+    both.typed()
+    both.reply("First try.")
+    assert both.tick() == []
+    both.refused()
+    assert both.tick() == []
+    both.reply("Second try.")
+    assert both.tick() == []
+    both.passed()
+    assert both.tick() == ["Second try."]
+    assert both.tick(later=THREAD_PAST) == []
+
+
+def test_an_urgent_peer_reply_a_stop_hook_refused_rings_nothing_until_the_retry_on_either_path(both):
+    both.delivered(PEER)
+    both.reply(URGENT)
+    assert both.tick() == []
+    both.refused()
+    assert both.tick() == []
+    both.reply(URGENT)
+    both.passed()
+    assert both.tick() == [RUNG]
+    assert both.tick(later=THREAD_PAST) == []
+
+
+def test_a_reply_whose_stop_hooks_passed_rings_before_a_later_refusal_on_either_path(both):
+    both.typed()
+    both.reply("First try.")
+    both.passed()
+    assert both.tick() == ["First try."]
+    both.refused()
+    both.reply("Second try.")
+    both.passed()
+    assert both.tick() == ["Second try."]
+
+
+def test_what_the_transcript_rang_is_not_rung_again_when_the_store_is_read_again_after_it_failed(both):
+    if both.mode == "transcript":
+        pytest.skip("the store path only")
+    rig = both.rig
+    path = CS._dir(both.root) / f"{NAME}.jsonl"
+    both.delivered(PEER)
+    both.reply(URGENT)
+    both.passed()
+    saved = path.read_bytes()
+    path.unlink()
+    path.symlink_to("/srv/none/store.jsonl")                      # the store cannot be read: the transcript path rings
+    assert both.tick() == [RUNG]
+    path.unlink()
+    path.write_bytes(saved)                                       # the store is whole again
+    assert both.tick() == [] and both.tick(later=THREAD_PAST) == []
