@@ -39,7 +39,7 @@
     let res;
     try { res = await call("code", { code }); } catch { res = { ok: false, d: {} }; }
     cur.busy = false;
-    if (!res.ok) note(node, tl("app.login.fail", { why: why(res.d && res.d.reason) }));
+    if (!res.ok) { btn.disabled = false; input.disabled = false; note(node, tl("app.login.fail", { why: why(res.d && res.d.reason) })); }
     poll();
   }
 
@@ -70,7 +70,9 @@
       const send = mk("button", "q-send", tl("app.login.send")); send.type = "button";
       send.addEventListener("click", () => sendCode(node, input, send));
       input.addEventListener("keydown", (e) => { if (e.key === "Enter") sendCode(node, input, send); });
-      node.append(input, send, mk("div", "q-hint", tl("app.login.hint")));
+      const again = mk("button", "q-send", tl("app.login.renew")); again.type = "button";   // a link whose answer never arrived is asked for again
+      again.addEventListener("click", () => renew(node, again));
+      node.append(input, send, mk("div", "q-hint", tl("app.login.hint")), again);
     } else if (card.state === "typed") {
       node.append(mk("div", "q-hint", tl("app.login.typed")));
     } else if (card.state === "done") {

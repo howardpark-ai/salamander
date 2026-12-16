@@ -376,8 +376,8 @@ def mode_rearm(args):
         rec = st.get(sess)
         if rec:
             expire_if_due(rec, now)
-        if not rec or rec["state"] != "expired":
-            return fail("none")   # only a card that ran out of time is renewed: a link handed out once is not handed out again
+        if not rec or rec["state"] not in ("expired", "opened"):
+            return fail("none")   # only a card that ran out of time, or one whose link was handed out and may not have arrived, is renewed; a card still holding its link is not
         kind, link = classify(capture(pane))
         if kind != "url" or not link:
             return fail("gone")

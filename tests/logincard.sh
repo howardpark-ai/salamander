@@ -114,6 +114,15 @@ r=$($LC open card-a "$(pid card-a)"); rc=$?; [ "$r" = used ] && [ "$rc" = 3 ] &&
 r=$(step card-a); [ "$r" = waiting ] && ok "the same link on the pane raises no new card after use" || bad "after use: '$r'"
 J=$($LC show card-a); case $J in *'"state": "opened"'*) ok "show: state opened";; *) bad "show: $J";; esac
 
+echo "== a lost response"
+mkpane lost-a "$S/url"; step lost-a >/dev/null
+r=$($LC rearm lost-a "$(pid lost-a)"); rc=$?; [ "$rc" = 3 ] && ok "a card whose link was not handed out is not renewed" || bad "rearm before open: '$r' rc=$rc"
+$LC open lost-a "$(pid lost-a)" >/dev/null   # the answer is dropped on the way: the owner never saw the link
+r=$($LC rearm lost-a "$(pid lost-a)"); [ "$r" = raised ] && ok "an opened card is renewed at once, no wait for the expiry" || bad "rearm of an opened card: '$r'"
+r=$($LC open lost-a "$(pid lost-a)"); [ "$r" = "$LINK" ] && ok "the new link is handed out once" || bad "open after rearm: '$r'"
+leaks "demo-token-a" && bad "the link is in the state folder after the second open" || ok "after the second open no file holds the link"
+r=$($LC open lost-a "$(pid lost-a)"); rc=$?; [ "$r" = used ] && [ "$rc" = 3 ] && ok "and not a third time" || bad "third open: '$r' rc=$rc"
+
 echo "== expiry"
 mkpane exp-a "$S/url"; step exp-a >/dev/null
 rec_edit exp-a 'r["expires"] = r["created"] - 5'

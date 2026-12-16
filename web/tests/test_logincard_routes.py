@@ -130,3 +130,10 @@ def test_owner_only(env):
         assert env["client"].post(f"{b}/{verb}", json={"code": CODE}, headers=h).status_code == 403
     assert env["calls"] == []
     assert env["client"].post(f"{b}/open", json={}, headers={HEADER: OWNER}).status_code == 200
+
+
+def test_rearm_is_passed_on_for_an_opened_card(env):
+    env["mp"].setenv("SALA_LOGIN_CARD", "on")
+    env["answer"] = (0, "raised")
+    r = env["client"].post(f"/api/s/{env['pid']}/logincard/rearm", json={})
+    assert r.status_code == 200 and r.json()["ok"] is True
