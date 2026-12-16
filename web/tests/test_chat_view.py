@@ -1,6 +1,7 @@
 """The chat screen drawn from the chat store (chatview.py, GET /api/chat/thread by default; chatthread.py behind SALA_CHAT_FROM=transcript), without a browser.
 
-Held here: a reply to a turn another session started (a relayed answer, which the transcript path leaves out unless it carries the owner's mark) is drawn; a line the
+Held here: a reply to a turn another session started (a relayed answer, which the transcript path leaves out unless it carries the owner's mark) is held inside the
+causal rule's day (tests/test_chat_view_hold.py has the rule) and drawn past it; a line the
 reconcile job filled in is drawn marked `recovered`, whether or not the transcript holds a copy; for an ordinary turn, whose store lines the hooks wrote, the new thread
 equals the old transcript thread message for message; a reply to sessions only is not drawn even where the transcript would draw it; the words a turn writes on
 the way to a tool call still come from the transcript and have their board ids linked (the rules of link_ids); pages by store number give every message once, in order;
@@ -87,7 +88,17 @@ def relay_store(root):
     CS.write_reply(root, NAME, RELAYED, ts_ms=ms(6, 3))
 
 
-def test_a_reply_in_a_turn_another_session_started_is_drawn(tmp_path):
+def test_a_reply_in_a_turn_another_session_started_waits_inside_the_rules_window(tmp_path):
+    """The owner's rule: a non-urgent reply to a turn he did not start is held (tests/test_chat_view_hold.py). Inside the causal rule's day it is not drawn."""
+    root, projects = home(tmp_path, relay_lines())
+    CS.write_input(root, NAME, "hello", "hook-prompt", ts_ms=ms(1))
+    CS.write_reply(root, NAME, "Hi.", ts_ms=ms(2, 3))
+    CS.write_input(root, NAME, RELAY + "which option?", "hook-prompt", ts_ms=ms(5))
+    CS.write_reply(root, NAME, RELAYED, ts_ms=ms(6, 3))
+    assert asked(root, projects, now=ms(7) / 1000) == [("user", "hello"), ("assistant", "Hi.")]
+
+
+def test_a_reply_in_a_turn_another_session_started_is_drawn_past_the_rules_window(tmp_path):
     root, projects = home(tmp_path, relay_lines())
     relay_store(root)
     assert ("assistant", RELAYED) not in said(ask(root, projects, old=True)["messages"]), "the old path hides it"
@@ -119,7 +130,8 @@ def test_a_message_delivered_to_the_session_is_not_drawn(tmp_path):
     root, projects = home(tmp_path, relay_lines())
     CS.write_input(root, NAME, RELAY + "which option?", "hook-prompt", ts_ms=ms(5))
     CS.write_reply(root, NAME, RELAYED, ts_ms=ms(6, 3))
-    assert asked(root, projects) == [("assistant", RELAYED)]
+    assert asked(root, projects, now=ms(7) / 1000) == [], "the message is not drawn and its reply waits"
+    assert asked(root, projects) == [("assistant", RELAYED)], "past the rule's day the reply is drawn"
 
 
 # ── the stub: a reply that needs no answer ────────────────────────────────────────────────────────────────
@@ -401,7 +413,7 @@ def test_no_message_is_drawn_twice_or_lost_where_the_stores_first_line_meets_the
         assert ids == [m["uuid"] for m in old["messages"]], n
 
 
-def test_a_reply_a_turn_another_session_started_is_drawn_with_the_history_before_the_store(tmp_path):
+def test_a_reply_a_turn_another_session_started_is_drawn_past_the_rules_window_with_the_history_before_the_store(tmp_path):
     lines = [on_day(human("old question", 0), 13, 9, 0), on_day(assistant("old answer", 0), 13, 9, 1)] + relay_lines()
     root, projects = home(tmp_path, lines)
     relay_store(root)

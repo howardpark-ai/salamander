@@ -147,18 +147,44 @@ def _with_store(facts: dict, state_dir: Path, name: str | None, now: float, cach
     return done
 
 
-def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None, facts_lock, done: dict | None = None) -> tuple[list[dict], frozenset, list, dict, list] | None:
-    """(the shaped rows, the uuids of the replies of its ready rows, each row's hand-off message ids as (ids, only), the reply status of each message id, the board items to follow) for chat session `sess`, or None when anything failed (logged at most once a minute).
+def _peers(base: dict, state_dir: Path, name: str, now: float, cache: dict, path: Path, owner: str, answers: frozenset) -> list[list[dict]]:
+    """The groups of held replies of a turn another session started (panelstore.peer_held), less the ones a row of the projection already stands for (a digest reply:
+    its row's `answer` is the reply's transcript uuid). `base`: the facts as the transcript gave them, which the store's work was paired against."""
+    from . import chatcausal as CC     # here, not at the top: chatcausal builds on this module
+    try:      # the rows of the transcript's work are right without these: a store that fails leaves them alone
+        drawable = CC.drawable(path, owner, state_dir, now)      # the causal rule's memo: no read of its own
+        released = CS.released(state_dir)
+        mine = PS.slot(cache, state_dir, name, str(path))
+        with mine["lock"]:
+            groups = PS.peer_held(PS.lines_of(state_dir, name, mine), mine, base.get("replies", []), owner, now, drawable, released)
+    except Exception as ex:      # noqa: BLE001
+        log.warning("strip-source: held replies of a peer's turn not listed: %s", type(ex).__name__)
+        return []
+    return [g for g in groups if not any(m["id"] in answers or m["copy"] in answers for m in g)]
+
+
+def peer_row(group: list[dict]) -> dict:
+    """The strip's answer-ready row of one group of held replies (`_peers`): the oldest reply's first words, the time it was written, and its store id as `answer`
+    (what a tap names, POST /api/chat/open)."""
+    m = group[0]
+    words = " ".join(m["text"].split())
+    at = int(m["ts"] / 1000)
+    return {"text": words if len(words) <= 80 else words[:79] + "\u2026", "state": SP.ANSWER_READY, "why": "", "at": at, "sent": at, "answer": m["id"]}
+
+
+def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None, facts_lock, done: dict | None = None,
+          owner: str | None = None) -> tuple[list[dict], frozenset, list, dict, list, list] | None:
+    """(the shaped rows, the uuids of the replies of its ready rows, each row's hand-off message ids as (ids, only), the reply status of each message id, the board items to follow, the groups of held replies of another session's turn (`_peers`; none unless `owner` is given)) for chat session `sess`, or None when anything failed (logged at most once a minute).
     `done`: the items the board says are done (`closed_ends`), {`board#N` lowercased: when it closed or None}.
     The result is memoised in `cache` (the module text, THE MEMO); a caller copies a row before it edits it."""
     try:
         if state_dir is None:
             return None        # no drawn-state record to read: no rows
         if sess is None:
-            return [], frozenset(), [], {}, []
+            return [], frozenset(), [], {}, [], []
         path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id)
         if path is None:
-            return [], frozenset(), [], {}, []
+            return [], frozenset(), [], {}, [], []
         fc = cache if facts_cache is None else facts_cache
         shared = facts_cache is not None
         with (facts_lock if facts_lock is not None else contextlib.nullcontext()):
@@ -170,26 +196,28 @@ def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: d
         store_on = PS.active()      # SALA_CHAT_FROM=transcript: the facts as the transcript gave them (panelstore.py)
         name = CFG.chat_session() if store_on else None
         key = (str(path), t[:2] if t else None, d[0] if d else None, facts["session"]["state"], int(now // BUCKET), gone_stamp, frozenset(done.items()),
-               PS.stamp(state_dir, name))
+               PS.stamp(state_dir, name), owner)
         memo = cache.setdefault("memo", {})
         got = memo.get(key)
         if got is None:
             facts = {**facts, "ends": facts["ends"] + closed_ends(facts, done, now)} if done else facts
+            base = facts
             facts = _with_store(facts, state_dir, name, now, cache, (str(path), t[:2] if t else None))
             projected = SP.project(visible(facts), now)
             kept = list(reversed(projected))       # newest first, all of them: panelrows puts the ledger's rows, the lines and the items together and caps once
             out = [shape(r) for r in kept]
             links = [(r.handoffs, r.only_handoffs) for r in kept]
             owed = frozenset(r.answer for r in PR.newest(list(reversed(projected)), key=lambda r: r.sent or 0) if r.state in (SP.DELIVER_NOW, SP.ANSWER_READY) and r.answer)
-            got = (out, owed, links, SP.reply_status(facts, now), watch_refs(visible(facts)))
+            held = _peers(base, state_dir, name, now, cache, path, owner, frozenset(r.answer for r in projected if r.answer)) if owner and name and PS.stamp(state_dir, name) else []
+            got = (out, owed, links, SP.reply_status(facts, now), watch_refs(visible(facts)), held)
             with _MEMO_LOCK:      # two requests that both missed would drop the same oldest entry (KeyError: no rows) or drop the other's new one
                 if key not in memo:
                     while len(memo) >= MEMO_ENTRIES:
                         del memo[next(iter(memo))]
                     memo[key] = got
                 got = memo[key]      # the first answer of a key is the one every request of its bucket gets
-        out, owed, links, replied, watch = got
-        return [dict(r) for r in out], owed, links, replied, watch
+        out, owed, links, replied, watch, held = got
+        return [dict(r) for r in out], owed, links, replied, watch, [[dict(m) for m in g] for g in held]
     except Exception as ex:
         if now - cache.get("logged", float("-inf")) >= LOG_EVERY or now < cache.get("logged", float("-inf")):
             cache["logged"] = now
@@ -206,12 +234,20 @@ def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: di
     return None if got is None else PR.compute(got[0], got[2], None)
 
 
-def linked(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None = None, facts_lock=None, done: dict | None = None) -> tuple[list[dict], list, list[str]] | None:
+def linked(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None = None, facts_lock=None, done: dict | None = None,
+           owner: str | None = None) -> tuple[list[dict], list, list[str]] | None:
     """The lines, newest first and not capped, with what panelrows needs to put the board's items beside them: (the lines, each one's hand-off message ids as
     (ids, only), the board items the open launches name or made: the ones whose state the caller asks the board for); None when the read failed. `done`: the items
-    the board says are done, which end a message that names them (`closed_ends`)."""
-    got = _read(sess, projects_dir, state_dir, now, cache, facts_cache, facts_lock, done)
+    the board says are done, which end a message that names them (`closed_ends`). `owner`: the owner's name, so that the read is the one `peers` makes (the same memo)."""
+    got = _read(sess, projects_dir, state_dir, now, cache, facts_cache, facts_lock, done, owner)
     return None if got is None else (got[0], got[2], got[4])
+
+
+def peers(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None, facts_lock, owner: str, done: dict | None = None) -> list[list[dict]]:
+    """The groups of replies held back that came of a turn another session started, oldest first (panelstore.peer_held; each reply {"id", "ts", "text", "copy"}), from
+    the same read and memo as `linked` called with the same `owner` and `done`; [] when there is none or the read failed. Each group is one answer-ready row (`peer_row`)."""
+    got = _read(sess, projects_dir, state_dir, now, cache, facts_cache, facts_lock, done, owner)
+    return [] if got is None else got[5]
 
 
 def replies(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None = None, facts_lock=None) -> dict | None:
