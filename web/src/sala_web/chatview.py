@@ -8,7 +8,7 @@ THE MESSAGES, in time order.
      `recovered: true`, and the page puts a small note on it. A reply to sessions only, a refused line and a delivered message (`from` "other") are not drawn.
      A reply with nothing to read (the stub `No response requested.`, or only the label and the footer: chatkeep.is_void) to a delivered message is not drawn either
      (the store keeps the line); one to the owner's own message is.
-     The hold is asked only inside the causal rule's window (a day back, CC.DAY): older replies are drawn, since the rule no longer knows whether one was released.
+     A held reply stays held however old it is, until the owner reads or answers it (a release).
   2. A store line that the transcript also holds (same words, same role, within MATCH_MS) is drawn as the transcript's message: its uuid, time, cards, images
      and files. An owner's line is compared and drawn without Claude Code's pasted_content wrapper and any system-reminder block (the transcript drops them
      too), so a line with an image chip or a paste is the transcript's message and never drawn twice, tags and all. A line the transcript does not hold (the relayed answer, a recovered one, a web message not yet delivered) is built from the line alone, its uuid
@@ -339,8 +339,8 @@ def holds(ident: str, body: str, ts: int, copy_uuid: str | None, drawable: froze
     uuids the causal rule draws by any rule (CC.drawable); `released`: the ids a tap released (chatsuperseded.released); `now`: epoch seconds. The turn's start is the
     store's (the last input line before the reply), so a transcript that lags does not change the answer: the line waits until its copy shows up and the rule says.
     A line the transcript has no copy of waits by deliveryqueue.decide with the gate closed (the owner did not start the turn, so nothing opens it): only the urgent
-    mark delivers it. A line older than the rule's window is drawn: nothing else could show it. The strip's rows (panelstore.peer_held) ask this same function."""
-    if ts / 1000 < now - CC.DAY or ident in released or copy_uuid in released:
+    mark delivers it. The strip's rows (panelstore.peer_held) ask this same function."""
+    if ident in released or copy_uuid in released:
         return False
     text = CT.unlabeled(body)
     if copy_uuid is not None:

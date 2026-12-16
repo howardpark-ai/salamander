@@ -149,9 +149,9 @@ def test_several_replies_of_one_peer_started_turn_are_all_held(tmp_path):
     assert texts(root, projects) == [("user", "hello"), ("assistant", "Hi."), ("user", "and now?"), ("assistant", "Now this.")]
 
 
-def test_a_reply_older_than_the_rules_window_is_drawn(tmp_path):
+def test_a_held_reply_stays_held_past_a_day(tmp_path):
     root, projects = plain(tmp_path, lambda r: peer_turn(r, [(ANSWER, 6, 3)]))
-    assert ("assistant", ANSWER) in texts(root, projects, now=NOW + CC.DAY + 60)
+    assert ("assistant", ANSWER) not in texts(root, projects, now=NOW + CC.DAY + 60)
 
 
 def test_a_line_the_reconcile_job_wrote_is_drawn(tmp_path):

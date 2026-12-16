@@ -89,7 +89,7 @@ def relay_store(root):
 
 
 def test_a_reply_in_a_turn_another_session_started_waits_inside_the_rules_window(tmp_path):
-    """The owner's rule: a non-urgent reply to a turn he did not start is held (tests/test_chat_view_hold.py). Inside the causal rule's day it is not drawn."""
+    """The owner's rule: a non-urgent reply to a turn he did not start is held (tests/test_chat_view_hold.py). It is not drawn."""
     root, projects = home(tmp_path, relay_lines())
     CS.write_input(root, NAME, "hello", "hook-prompt", ts_ms=ms(1))
     CS.write_reply(root, NAME, "Hi.", ts_ms=ms(2, 3))
@@ -131,7 +131,7 @@ def test_a_message_delivered_to_the_session_is_not_drawn(tmp_path):
     CS.write_input(root, NAME, RELAY + "which option?", "hook-prompt", ts_ms=ms(5))
     CS.write_reply(root, NAME, RELAYED, ts_ms=ms(6, 3))
     assert asked(root, projects, now=ms(7) / 1000) == [], "the message is not drawn and its reply waits"
-    assert asked(root, projects) == [("assistant", RELAYED)], "past the rule's day the reply is drawn"
+    assert asked(root, projects, now=ms(7) / 1000 + 3 * 86400) == [], "days later the reply still waits"
 
 
 # ── the stub: a reply that needs no answer ────────────────────────────────────────────────────────────────
@@ -174,7 +174,7 @@ def test_the_stub_reply_to_the_owners_own_message_is_drawn(tmp_path):
 @pytest.mark.parametrize("text", [NO_REPLY + " Thanks", "Thanks. " + NO_REPLY, NO_REPLY + "\n\nSee item 7."])
 def test_a_reply_that_only_contains_the_stub_is_drawn(tmp_path, text):
     root, projects = home(tmp_path, stub_lines(True, text))
-    stub_store(root, True, text)
+    stub_store(root, True, f"[for {OWNER}] {text}")
     assert asked(root, projects) == [("assistant", text)]
 
 

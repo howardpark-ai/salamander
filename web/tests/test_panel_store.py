@@ -84,9 +84,9 @@ def panel_lines(w, now_s: float) -> set[tuple[str, str]]:
             | {("assistant", words(r["text"])) for r in facts["replies"] if not r.get("void") and r.get("text")})
 
 
-def screen_lines(w) -> set[tuple[str, str]]:
+def screen_lines(w, now_s: float | None = None) -> set[tuple[str, str]]:
     sess = S.Session(pid=1, session_id=SID, name=NAME, cwd="/w", status="idle", tmux="")
-    page = CV.answer(name=NAME, sess=sess, projects_dir=w.projects, owner=OWNER, n=100, before=None, after=None, host="", cache={}, state_dir=w.state)
+    page = CV.answer(name=NAME, sess=sess, projects_dir=w.projects, owner=OWNER, n=100, before=None, after=None, host="", cache={}, state_dir=w.state, now=None if now_s is None else T0 + now_s)
     return {(m["role"], words("\n".join(b.get("text", "") for b in m["blocks"] if b.get("kind") == "text"))) for m in page["messages"]}
 
 
@@ -108,9 +108,9 @@ def test_the_panel_draws_the_lines_the_screen_draws_for_the_same_store(w):
     CS.write_reply(w.state, NAME, "[sessions only] ack, noted.", ts_ms=at(51.5))
     CS.write_input(w.state, NAME, "typed on the web, not delivered yet", "web", ts_ms=at(60))
     CS.write_reply(w.state, NAME, "A relayed answer the transcript never held.", ts_ms=at(65))
-    screen = screen_lines(w)
-    assert ("assistant", words("Option two is ready.")) in screen and ("assistant", words("ack, noted.")) not in screen    # the store decides
-    assert panel_lines(w, 100) == screen
+    screen = screen_lines(w, 100)
+    assert ("assistant", words("Option two is ready.")) not in screen and ("assistant", words("ack, noted.")) not in screen    # the store decides: a held reply waits
+    assert panel_lines(w, 100) - {("assistant", words("Option two is ready."))} == screen    # the held reply is the strip's own row, not a line of the screen
     assert ("assistant", words("A relayed answer the transcript never held.")) in panel_lines(w, 100)
 
 
