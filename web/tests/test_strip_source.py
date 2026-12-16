@@ -447,3 +447,32 @@ def test_a_drawn_reply_to_a_task_notice_closes_nothing_of_his(w, monkeypatch):
     assert w.rows(30 - 1) == [(ASK, "deliver-now", "")]
     w.draw("a3", 30)
     assert w.rows(60) == [(ASK, "working", "")]
+
+
+# ── the words of an answer-ready row of a held peer reply (stripsource.peer_label) ──────────────────────────
+TRIGGER = ("from: demo-relay\n[stackshot message] from demo-relay at 10:05 id m-1\n"
+           "[demo-a#12](https://example.test/demo-a/items/12) needs a decision on the cache\nmore words")
+
+
+def test_the_label_is_the_item_ref_and_the_subject_of_the_message_that_started_the_turn():
+    got = SSRC.peer_label(TRIGGER, "Option two is ready")
+    assert got.startswith("demo-a#12") and "needs a decision on the cache" in got
+
+
+def test_the_label_is_the_sender_when_the_message_names_no_item():
+    assert SSRC.peer_label("from: demo-relay\n[stackshot message] from demo-relay id m-2\nwhich option?", "x") == "demo-relay which option?"
+    tag = '<cross-session-message from-name="demo-relay">\nwhich option?\n</cross-session-message>'
+    assert SSRC.peer_label(tag, "x") == "demo-relay which option?"
+
+
+def test_the_label_is_the_reply_head_with_no_message_and_never_markup_or_an_address():
+    got = SSRC.peer_label("", "[demo-a#12](https://example.test/demo-a/items/12) is done, see https://example.test/x")
+    assert got.startswith("demo-a#12 is done")
+    for text in (got, SSRC.peer_label(TRIGGER, "r"), SSRC.peer_label("", "**bold** `code` text")):
+        assert "](" not in text and "http" not in text and "*" not in text and "`" not in text
+    assert len(SSRC.peer_label(TRIGGER + "x" * 300, "r")) <= SSRC.LABEL_MAX
+
+
+def test_a_peer_row_has_the_reply_head_in_plain_words():
+    row = SSRC.peer_row([{"id": "m-9", "ts": 5000, "text": "[demo-a#12](https://example.test/demo-a/items/12)'s fix is in", "copy": None, "trigger": TRIGGER}])
+    assert row["answer"] == "m-9" and row["reply_head"] == "demo-a#12's fix is in" and row["text"].startswith("demo-a#12 ")

@@ -472,6 +472,36 @@ def _older(*, name, sess, path, owner, n, pos, host, cache, rest, state_dir, web
     return _finish({"session": name, "busy": bool(working and CTH.is_open(path, sess.session_id, owner)), "before": _cursor_of(cursor), "start": start}, got, host)
 
 
+def _released_tail(vis: list[_Line], state_dir, n: int) -> list[_Line]:
+    """The lines of `vis` a tap released (chatsuperseded.released_at) at or after the start of the newest page (n lines): they are drawn at the time of the tap, at
+    the bottom of the live page, so the owner sees the reply they asked for; a release older than that page leaves its line where the store has it."""
+    got = SUP.released_at(state_dir) if state_dir is not None else {}
+    if not got or not vis:
+        return []
+    start = vis[-n:][0].ts
+    return [ln for ln in vis if ln.r["id"] in got and got[ln.r["id"]] * 1000 >= start]
+
+
+def _with_released(kept: list[dict], tail: list[_Line], copies: dict[int, dict], mark, when: dict) -> list[dict]:
+    """`kept` with the replies of `tail` (`_released_tail`) put in by the time of their tap: the transcript's message of the line, or the line built alone, stamped
+    with that time. A new list."""
+    out = list(kept)
+    stamps = [_stamp_ms(m) for m in out]
+    for ln in sorted(tail, key=lambda x: (when[x.r["id"]], x.seq)):
+        m = copies.get(id(ln))
+        m = _built(ln.r, ln.role, mark) if m is None else dict(m)
+        if m is None:
+            continue
+        at_ms = int(when[ln.r["id"]]) * 1000
+        m["ts"] = _iso(at_ms)
+        at = len(out)
+        while at > 0 and stamps[at - 1] > at_ms:
+            at -= 1
+        out.insert(at, m)
+        stamps.insert(at, at_ms)
+    return out
+
+
 def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, after, host: str, cache: dict, rest: bool = False,
            state_dir: Path | None = None, webs: dict[str, str] | None = None, now: float | None = None) -> dict:
     """The answer of GET /api/chat/thread for the chat session `name` (module docstring); at most one of `before` and `after` is given, and a bad one raises
@@ -496,6 +526,10 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
         return _older(name=name, sess=sess, path=path, owner=owner, n=n, pos=cut - TBASE, host=host, cache=cache, rest=rest, state_dir=state_dir, webs=webs,
                       lines=lines, store_start=store_start)
     vis = [ln for ln in lines if ln.shown and ln.words]
+    tail = _released_tail(vis, state_dir, n) if before is None else []      # a reply a tap released: drawn at the tap, at the bottom (the live page)
+    if tail:
+        gone = {id(ln) for ln in tail}
+        vis = [ln for ln in vis if id(ln) not in gone]
     # the page's store lines, and the time it covers: from its first line to the next page's first
     if before is not None:
         older = [ln for ln in vis if ln.seq < cut]
@@ -562,6 +596,8 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
 
     if getattr(draw, "late", None):      # a reply that waited and was released draws right below the owner's message that released it
         kept = CTH._below(kept, dict(draw.late))
+    if tail and at_end:
+        kept = _with_released(kept, tail, {id(ln): all_msgs[i] for i, ln in matched.items()}, mark, SUP.released_at(state_dir))
     kept = _fold_files(kept, _file_lines(lines))
     open_ = bool(working and path is not None and CTH.is_open(path, sess.session_id, owner))
     doc: dict = {"session": name, "busy": bool(working and open_)}

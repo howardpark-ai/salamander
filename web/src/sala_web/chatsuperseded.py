@@ -43,6 +43,7 @@ def _entry(state_dir, f: Path, stamp) -> tuple:
         return hit
     ids: set = set()
     rel: set = set()
+    when: dict = {}
     try:
         with open(f, encoding="utf-8", errors="replace") as fh:
             for line in fh:
@@ -54,11 +55,15 @@ def _entry(state_dir, f: Path, stamp) -> tuple:
                     ids.update(u for u in d["uuids"] if isinstance(u, str))
                 if isinstance(d, dict) and isinstance(d.get("released"), list):
                     rel.update(u for u in d["released"] if isinstance(u, str))
+                    if isinstance(d.get("t"), (int, float)) and not isinstance(d["t"], bool):
+                        for u in d["released"]:
+                            if isinstance(u, str):
+                                when[u] = max(when.get(u, 0), d["t"])
     except OSError:
-        return None, frozenset(), frozenset()
+        return None, frozenset(), frozenset(), {}
     if len(_CACHE) >= 8:
         _CACHE.clear()
-    _CACHE[str(state_dir)] = got = (stamp, frozenset(ids), frozenset(rel))
+    _CACHE[str(state_dir)] = got = (stamp, frozenset(ids), frozenset(rel), when)
     return got
 
 
@@ -82,6 +87,18 @@ def released(state_dir) -> frozenset:
     except OSError:
         return frozenset()
     return _entry(state_dir, f, (st.st_size, st.st_mtime_ns, st.st_ino))[2]
+
+
+def released_at(state_dir) -> dict:
+    """{store id: epoch seconds of the tap that released it} (a line without a time names none): the chat draws a released reply at that time."""
+    if state_dir is None:
+        return {}
+    f = Path(state_dir) / FILE
+    try:
+        st = f.stat()
+    except OSError:
+        return {}
+    return dict(_entry(state_dir, f, (st.st_size, st.st_mtime_ns, st.st_ino))[3])
 
 
 def add(state_dir, replies, now: float | None = None, key: str = "uuids") -> None:

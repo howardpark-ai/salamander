@@ -558,7 +558,16 @@ function buildChatStrip() {
   const onitList = el("ul", { class: "wait-list" }), onitNone = el("p", { class: "wait-empty", ...tx("chat.onit.none") });
   // the help line of this list is not drawn under it: it sits behind a (?) in the bar and shows only while that is pressed (chatHelp)
   const onitNote = el("p", { class: "wait-err", role: "status" });   // a press that could not be taken says so here (pressHeld)
-  const openOrig = el("section", { class: "open-orig", hidden: true, "aria-live": "polite" });   // the original messages of a reply when no session is running (pressHeld, drawOriginals): text only
+  const openOrig = el("section", { class: "open-orig", hidden: true, "aria-live": "polite" });   // the reply a tap released draws at the bottom of the thread (it is stamped with the time of the tap): the thread follows the bottom and lights it for a moment (litAgain)
+function showReleased(uuid) {
+  const lit = state.lit = { uuid, until: Date.now() + 4000 };
+  chatScroll.pinned = true; chatScroll.unseen = false;
+  setTimeout(() => {
+    if (state.lit === lit) state.lit = null;
+    for (const x of $("#chat").querySelectorAll(":scope > .msg.search-hit")) x.classList.remove("search-hit");
+  }, 4000);
+}
+// the original messages of a reply when no session is running (pressHeld, drawOriginals): text only
   const onit = el("section", { class: "wait", id: "chat-strip-onit-panel", hidden: true, role: "tabpanel", "aria-labelledby": "chat-strip-tab-onit" }, onitList, onitNone, onitNote, openOrig);
   const tab = (key, panel, ...kids) => {
     // each tab carries its own chevron, drawn inside it after its words (down while its list is shut, up while it is the open one) and said by the tab's aria-expanded
@@ -757,6 +766,7 @@ function pressHeld(m) {
       if (u.openOrig) { u.openOrig.hidden = true; u.openOrig.replaceChildren(); }      // an open that was taken ends an earlier originals block
       chatView.opening.set(m.answer, Date.now());      // again:true too: it was sent before, and the row still waits for its end
       chatView.drawn = "";
+      if (Array.isArray(doc.released) && doc.released.length) showReleased(doc.released[0]);      // a held reply of a peer's turn: it is the newest message now, so the thread goes to it and lights it
       chatGoChat();      // the fresh answer draws in the chat view: from another page the press takes him there (no-op where he is already)
     }))
     .catch(() => { u.onitNote.textContent = tl("chat.onit.pressFail"); })

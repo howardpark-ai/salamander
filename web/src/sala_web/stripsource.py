@@ -39,10 +39,13 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import re
 import threading
 from pathlib import Path
 
 from . import chatsuperseded as CS
+from . import chatstore as CST
+from . import chatturns as CT
 from . import config as CFG
 from . import panelstore as PS
 from . import panelrows as PR
@@ -157,19 +160,68 @@ def _peers(base: dict, state_dir: Path, name: str, now: float, cache: dict, path
         mine = PS.slot(cache, state_dir, name, str(path))
         with mine["lock"]:
             groups = PS.peer_held(PS.lines_of(state_dir, name, mine), mine, base.get("replies", []), owner, now, drawable, released)
+        groups = _with_triggers(groups, state_dir, name)
     except Exception as ex:      # noqa: BLE001
         log.warning("strip-source: held replies of a peer's turn not listed: %s", type(ex).__name__)
         return []
     return [g for g in groups if not any(m["id"] in answers or m["copy"] in answers for m in g)]
 
 
+def _with_triggers(groups: list[list[dict]], state_dir: Path, name: str) -> list[list[dict]]:
+    """`groups` with the first reply of each given the "trigger": the body of the delivered message (a store line `from` "other") nearest before it, the one that
+    started the turn ('' for none). A failed read gives the groups as they are."""
+    if not groups:
+        return groups
+    try:
+        other = sorted(((int(r.get("ts") or 0), r["body"]) for r in CST.lines(state_dir, name) if r.get("from") == "other" and isinstance(r.get("body"), str)),
+                       key=lambda x: x[0])
+    except Exception as ex:      # noqa: BLE001 - the rows are right without a label from it
+        log.warning("strip-source: delivered messages not read: %s", type(ex).__name__)
+        return groups
+    out = []
+    for g in groups:
+        before = [b for ts, b in other if ts <= g[0]["ts"]]
+        out.append([{**g[0], "trigger": before[-1] if before else ""}, *g[1:]])
+    return out
+
+
+_ITEM_REF = re.compile(r"\b[a-z][a-z0-9-]*#\d+\b")
+_SENDER = re.compile(r"(?m)^\s*from: *([A-Za-z0-9][A-Za-z0-9._-]*)|\bfrom-name=\"([^\"\n]+)\"|\[stackshot message\] from ([A-Za-z0-9][A-Za-z0-9._-]*)")
+LABEL_MAX = 80
+
+
+def _plain_words(text: str, n: int) -> str:
+    """The first line of `text` with no markup: a link keeps its text, an address and the marks of code and emphasis go, cut at `n` characters."""
+    line = next((ln for ln in text.split("\n") if ln.strip()), "")
+    line = CT._MD_LINK.sub(r"\1", line)
+    line = re.sub(r"https?://\S+|\]\(|[`*_<>]+", "", line)
+    line = re.sub(r"^[#>\-\s]+", "", " ".join(line.split()))
+    return line if len(line) <= n else line[:n - 1].rstrip() + "\u2026"
+
+
+def peer_label(body: str, reply_text: str) -> str:
+    """The words of a held reply's row, plain text: the delivered message `body` that started the turn gives "<item ref like demo-a#12, else the sender> <its first line
+    past the header>"; with none, the first line of the reply (`reply_text`). Never a link or an address."""
+    body = body or ""
+    ref = _ITEM_REF.search(CT._MD_LINK.sub(r"\1", body))
+    sent = _SENDER.search(body)
+    who = ref.group(0) if ref else next((g for g in sent.groups() if g), "") if sent else ""
+    subject = _plain_words(CT._phrase({"text": body}), 50) if body.strip() else ""
+    if subject.startswith(("from:", "[stackshot")) or subject == who:
+        subject = ""      # the phrase found no line past the header
+    label = " ".join(x for x in (who, subject.removeprefix(who).strip()) if x) or _plain_words(reply_text, LABEL_MAX)
+    return label if len(label) <= LABEL_MAX else label[:LABEL_MAX - 1].rstrip() + "\u2026"
+
+
 def peer_row(group: list[dict]) -> dict:
-    """The strip's answer-ready row of one group of held replies (`_peers`): the oldest reply's first words, the time it was written, and its store id as `answer`
-    (what a tap names, POST /api/chat/open)."""
+    """The strip's answer-ready row of one group of held replies (`_peers`): the words of the delivered message that started the turn (`peer_label`; the reply's first
+    words when the store has none), under them the oldest reply's first words (`reply_head`), the time it was written, and its store id as `answer` (what a tap names,
+    POST /api/chat/open)."""
     m = group[0]
-    words = " ".join(m["text"].split())
     at = int(m["ts"] / 1000)
-    return {"text": words if len(words) <= 80 else words[:79] + "\u2026", "state": SP.ANSWER_READY, "why": "", "at": at, "sent": at, "answer": m["id"]}
+    head = _plain_words(m["text"], 60)
+    return {"text": peer_label(m.get("trigger", ""), m["text"]), "state": SP.ANSWER_READY, "why": "", "at": at, "sent": at, "answer": m["id"],
+            **({"reply_head": head} if head else {})}
 
 
 def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None, facts_lock, done: dict | None = None,
