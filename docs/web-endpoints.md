@@ -285,7 +285,8 @@ none itself):
                                   500 MB at most) -> stored 0600 under <sala's state dir>/call-records/ as
                                   call-<time received, UTC>-<digest of its contents>.zip -> {"ok", "name"}; the same record
                                   sent again answers with the name it already has
-  GET  /app-update/latest         the owner's only, as the app's other calls. The Android app's update check -> {"versionCode",
+  GET  /app-update/latest         the owner's only, as the app's other calls, except on the app-only door (a request the proxy marked
+                                  `X-Sala-Door: app`, exactly that value), which needs no sign-in. The Android app's update check -> {"versionCode",
                                   "versionName", "size", "sha256"} from <sala's state dir>/app-update/latest.json (read on every
                                   request); 404 {"error": "none published"} with no file, 503 for a file that is no publication
   GET  /app-update/apk            the package, <sala's state dir>/app-update/app.apk, as application/vnd.android.package-archive
