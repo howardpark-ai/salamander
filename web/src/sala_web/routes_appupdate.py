@@ -37,6 +37,7 @@ CHUNK = 1024 * 1024
 MAX_LATEST_BYTES = 4096
 SHA_RE = re.compile(r"[0-9a-f]{64}")
 HEADERS = {"Cache-Control": "no-store"}
+RANGE_RE = re.compile(r"bytes=(\d{0,18})-(\d{0,18})")
 
 
 def _reply(status: int, error: str) -> JSONResponse:
@@ -96,6 +97,22 @@ def _open_checked(folder: Path, meta: dict):
         raise
 
 
+def parse_range(header: str | None, size: int):
+    """The one byte range a `Range` header asks of a file of `size` bytes: (first, last) inclusive, None for no usable header (the caller
+    answers the whole file), or "unsatisfiable". Only one `bytes=a-b`, `bytes=a-` or `bytes=-n` is honored; anything else is ignored."""
+    m = RANGE_RE.fullmatch((header or "").strip())
+    if not m or not (m[1] or m[2]):
+        return None
+    if not m[1]:
+        n = int(m[2])
+        return "unsatisfiable" if n == 0 or size == 0 else (max(size - n, 0), size - 1)
+    first = int(m[1])
+    last = min(int(m[2]), size - 1) if m[2] else size - 1
+    if m[2] and int(m[2]) < first:
+        return None
+    return "unsatisfiable" if first >= size else (first, last)
+
+
 def routes(settings: Settings, owned) -> list[Route]:
     folder = settings.sala_state_dir / FOLDER
 
@@ -119,20 +136,33 @@ def routes(settings: Settings, owned) -> list[Route]:
             return _reply(503, BROKEN)
         if meta is None:
             return _reply(404, NONE_PUBLISHED)
+        size = meta["size"]
+        want = parse_range(request.headers.get("range"), size)
         f = await run_in_threadpool(_open_checked, folder, meta)
         if f is None:
             log.warning("app update: the apk is missing or is not the one latest.json describes (version %d)", meta["versionCode"])
             return _reply(503, BROKEN)
 
+        if want == "unsatisfiable":
+            f.close()
+            return Response(status_code=416, headers={**HEADERS, "Content-Range": f"bytes */{size}", "Accept-Ranges": "bytes"})
+        first, last = want or (0, size - 1)
+        if first:
+            f.seek(first)
+
         def body():
+            left = last - first + 1
             try:
-                while chunk := f.read(CHUNK):
+                while left > 0 and (chunk := f.read(min(CHUNK, left))):
+                    left -= len(chunk)
                     yield chunk
             finally:
                 f.close()
 
-        return StreamingResponse(iterate_in_threadpool(body()), media_type=APK_TYPE,
-                                 headers={**HEADERS, "Content-Length": str(meta["size"])})
+        headers = {**HEADERS, "Accept-Ranges": "bytes", "Content-Length": str(last - first + 1)}
+        if want:
+            headers["Content-Range"] = f"bytes {first}-{last}/{size}"
+        return StreamingResponse(iterate_in_threadpool(body()), status_code=206 if want else 200, media_type=APK_TYPE, headers=headers)
 
     def door_or_owned(handler):
         """A GET that came in by the app-only door (door.py) needs no sign-in; any other door keeps the owner check."""

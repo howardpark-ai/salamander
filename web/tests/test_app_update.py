@@ -166,3 +166,100 @@ def test_only_a_get_is_answered(root):
     publish(folder)
     assert client.post("/app-update/apk").status_code == 405
     assert client.put("/app-update/latest").status_code == 405
+
+
+def get_apk(client, range_header=None, **headers):
+    if range_header is not None:
+        headers["Range"] = range_header
+    return client.get("/app-update/apk", headers=headers)
+
+
+def test_a_full_reply_offers_ranges(root):
+    client, folder = make(root)
+    publish(folder)
+    r = get_apk(client)
+    assert r.status_code == 200 and r.content == APK
+    assert r.headers["accept-ranges"] == "bytes"
+
+
+def test_an_open_ended_range_is_a_206_with_the_rest(root):
+    client, folder = make(root)
+    publish(folder)
+    r = get_apk(client, "bytes=10-")
+    assert r.status_code == 206, r.text
+    assert r.content == APK[10:]
+    assert r.headers["content-range"] == f"bytes 10-{len(APK) - 1}/{len(APK)}"
+    assert int(r.headers["content-length"]) == len(APK) - 10
+    assert r.headers["accept-ranges"] == "bytes"
+    assert r.headers["content-type"] == APK_TYPE
+
+
+def test_a_closed_range_is_that_slice(root):
+    client, folder = make(root)
+    publish(folder)
+    r = get_apk(client, "bytes=4-19")
+    assert r.status_code == 206 and r.content == APK[4:20]
+    assert r.headers["content-range"] == f"bytes 4-19/{len(APK)}" and r.headers["content-length"] == "16"
+
+
+def test_a_range_past_the_end_is_cut_to_the_end(root):
+    client, folder = make(root)
+    publish(folder)
+    r = get_apk(client, f"bytes=100-{len(APK) + 500}")
+    assert r.status_code == 206 and r.content == APK[100:]
+    assert r.headers["content-range"] == f"bytes 100-{len(APK) - 1}/{len(APK)}"
+
+
+def test_a_suffix_range_is_the_last_bytes(root):
+    client, folder = make(root)
+    publish(folder)
+    r = get_apk(client, "bytes=-5")
+    assert r.status_code == 206 and r.content == APK[-5:]
+    assert r.headers["content-range"] == f"bytes {len(APK) - 5}-{len(APK) - 1}/{len(APK)}"
+    assert r.headers["content-length"] == "5"
+
+
+def test_a_suffix_longer_than_the_file_is_the_whole_file_as_a_206(root):
+    client, folder = make(root)
+    publish(folder)
+    r = get_apk(client, f"bytes=-{len(APK) + 9}")
+    assert r.status_code == 206 and r.content == APK
+    assert r.headers["content-range"] == f"bytes 0-{len(APK) - 1}/{len(APK)}"
+
+
+@pytest.mark.parametrize("spec", ["bytes={n}-", "bytes={n}-{m}", "bytes=-0"])
+def test_an_unsatisfiable_range_is_a_416(root, spec):
+    client, folder = make(root)
+    publish(folder)
+    r = get_apk(client, spec.format(n=len(APK), m=len(APK) + 5))
+    assert r.status_code == 416
+    assert r.headers["content-range"] == f"bytes */{len(APK)}"
+    assert APK[:20] not in r.content
+
+
+@pytest.mark.parametrize("spec", ["bytes=abc", "bytes=5", "bytes=-", "items=0-4", "bytes=9-3", "bytes=0-4,8-9", "bytes=--5", ""])
+def test_a_malformed_range_is_ignored(root, spec):
+    client, folder = make(root)
+    publish(folder)
+    r = get_apk(client, spec)
+    assert r.status_code == 200 and r.content == APK
+    assert "content-range" not in r.headers
+
+
+@pytest.mark.parametrize("spec", ["bytes={d}-", "bytes=-{d}", "bytes=0-{d}", "bytes={e}-", "bytes=0-{e}"])
+def test_a_long_number_in_a_range_is_ignored(root, spec):
+    client, folder = make(root)
+    publish(folder)
+    r = get_apk(client, spec.format(d="9" * 5000, e="9" * 19))
+    assert r.status_code == 200 and r.content == APK
+    assert "content-range" not in r.headers
+
+
+def test_ranges_on_the_app_door_need_no_sign_in_and_elsewhere_stay_refused(root, monkeypatch):
+    monkeypatch.setenv("SALA_OWNER_EMAILS", OWNER)
+    monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
+    client, folder = make(root)
+    publish(folder)
+    r = get_apk(client, "bytes=-5", **{"X-Sala-Door": "app"})
+    assert r.status_code == 206 and r.content == APK[-5:]
+    assert get_apk(client, "bytes=-5").status_code == 403
