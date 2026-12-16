@@ -322,6 +322,7 @@
 #SALA_CUT_WAIT=40               # the lane fallback of a lane held by a monthly usage cap sends a pane that is mid-turn one Escape, then waits up to this many seconds for it to be idle before it is relaunched
 #SALA_WEB_STATE_DIR=             # sala-web's state directory, where the watch reads its saved usage answers (quota-<lane>.json; a 403 'refused' is the seat-based lane's signal) and the web UI keeps them. Default $XDG_STATE_HOME/sala-web
 #SALA_WEB_SOCKET=                # the web UI's socket path: install.sh --web writes it as sala-web.socket's ListenStream=, so an instance can pin it. Default $XDG_RUNTIME_DIR/sala-web/sala-web.sock
+#SALA_WEB_PATH_PREFIX=          # the path the web UI is served under behind a strip-prefix reverse proxy, e.g. /sessions for https://host/sessions/ (docs/web-proxy.md, *Under a path prefix*). Empty (the default): served at the root
 #SALA_SIGNIN_API_EVERY=3600      # seconds between two API requests for the api lane's key: one of max_tokens 1 to SALA_SIGNIN_API_MODEL, the
                                  #   key and the workspace id read from the lane's files by the request itself (never on a command line). A 400
                                  #   (the credit used up) is a key the API accepted, not a sign-in change; 429, 5xx and no network decide nothing

@@ -32,11 +32,11 @@ import threading
 import time
 from collections import OrderedDict
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from . import appsignin, tz
 from . import clientkind as CK
-from .config import sala_setting
+from .config import path_prefix, sala_setting
 
 log = logging.getLogger("sala_web")
 
@@ -46,6 +46,7 @@ SWITCH_ENV = "SALA_ACCOUNT_SWITCH_PATH"
 DEFAULT_SIGN_OUT = "/oauth2/sign_out"
 APP_SIGN_OUT = "/app-signin/signout"   # appgoogle.py: clears the app's cookie, 303 to "/"
 DEFAULT_SWITCH = "/oauth2/sign_out?rd=%2Foauth2%2Fstart"
+# these three are links the page follows, so under SALA_WEB_PATH_PREFIX each one starts with it; USERINFO is a call the server makes, never prefixed
 USERINFO = "/oauth2/userinfo"
 OK_TTL = 60.0
 FAIL_TTL = 5.0
@@ -66,6 +67,11 @@ def source() -> str:
         return v
     u = urlsplit(v)
     return v if u.scheme in ("http", "https") and u.hostname else ""
+
+
+def prefixed(path: str) -> str:
+    """An absolute path of this site, under the path prefix when one is set ("" = the path as it is)."""
+    return path_prefix() + path
 
 
 def path_setting(env: str, default: str) -> str:
@@ -200,8 +206,8 @@ class Account:
         # the app's own session, or any request from the app's WebView (its User-Agent ends in `salaapp/<version>`: the browser sign-in leaves gate cookies there,
         # no app cookie): both rows end it and land on the app's own sign-in (the WebView cannot take the gate's, and the app never loads the gate's sign-out page)
         if src and (app or CK.client_from_user_agent(user_agent)["kind"] == "android-app"):
-            out["signOut"] = out["switch"] = APP_SIGN_OUT
+            out["signOut"] = out["switch"] = prefixed(APP_SIGN_OUT)
         elif src:
-            out["signOut"] = path_setting(SIGN_OUT_ENV, DEFAULT_SIGN_OUT)
-            out["switch"] = path_setting(SWITCH_ENV, DEFAULT_SWITCH)
+            out["signOut"] = path_setting(SIGN_OUT_ENV, prefixed(DEFAULT_SIGN_OUT))
+            out["switch"] = path_setting(SWITCH_ENV, prefixed(DEFAULT_SWITCH.replace("rd=%2F", "rd=" + quote(path_prefix() + "/", safe=""))))
         return out

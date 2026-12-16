@@ -94,7 +94,7 @@
     return t.content.firstChild;
   }
   // an account link: its words in a span of their own, so a language change rewrites the span and leaves the icon
-  const accLink = (id, key, icon) => el("a", { class: "v3-row v3-acc-link", id, href: "/oauth2/sign_out", hidden: "" }, rowIcon(icon), el("span", { class: "v3-grow", text: key }));
+  const accLink = (id, key, icon) => el("a", { class: "v3-row v3-acc-link", id, href: new URL("oauth2/sign_out", document.baseURI).pathname, hidden: "" }, rowIcon(icon), el("span", { class: "v3-grow", text: key }));
 
   /* ---- the tooltip: one box, opened by the small button that names it ---- */
   const tip = el("div", { id: "v3-tip", class: "v3-tip", role: "note", hidden: "" });

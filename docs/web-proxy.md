@@ -341,6 +341,29 @@ ingress:
 
 `<uid>` is your user id (`id -u`; write the number in); cloudflared's file takes no `%t`. The ttyd rule comes first because the first rule that matches wins.
 
+## Under a path prefix
+
+The app can be one path of a site, for example `https://sala.example.com/sessions/`, behind a reverse proxy that **strips the prefix** before it reaches
+the app. Set `SALA_WEB_PATH_PREFIX=/sessions` (the environment, or sala's config file; no trailing slash) in the unit's environment. It is read once at start. Unset
+(the default), nothing changes: the app is served at the root, byte for byte as before.
+
+What the proxy must do:
+
+- **Strip the prefix**: `/sessions/api/config` reaches the app as `/api/config`. The app has no route of its own for the prefix. `/sessions/` arrives as `/` and answers the page.
+- **Redirect the bare prefix** `/sessions` to `/sessions/` itself. The page's `<base>` and every link in it are relative, so the browser needs the slash to resolve them.
+- **Pass `Host` unchanged.** The app (and ttyd's `--check-origin`) compare the `Origin` of a write with the `Host` of the request; an `Origin` has no path, so the prefix takes no part. A proxy that rewrites `Host` makes every write a 403.
+- **Not buffer the event stream**: `/sessions/api/s/<pid>/stream` must be flushed as it is written (Caddy: `flush_interval -1`; nginx: `proxy_buffering off`).
+- **Send the terminal to ttyd.** The terminal frame loads `<prefix>/tty/` (the default of `SALA_WEB_TERMINAL_URL` becomes `/sessions/tty/?arg=`), so give `/sessions/tty/*` its own rule, in front of the strip-prefix one, that reaches ttyd (started with `--base-path /sessions/tty`, so its own websocket address is under the prefix too; not checked here against a real ttyd). A value of `SALA_WEB_TERMINAL_URL` that you set yourself is used as written.
+
+What the app adds the prefix to: the links and redirects it builds with an absolute path (`/?arg=` to `<prefix>/terminal?arg=`, the app sign-in's sign-out back to `<prefix>/`), the Sign out and Switch account rows
+of the menu (`<prefix>/oauth2/sign_out`, and `<prefix>/app-signin/signout` for the app's own session; `SALA_ACCOUNT_SIGN_OUT_PATH` and `SALA_ACCOUNT_SWITCH_PATH`, when set, are used as written, so write the
+prefix in them if the sign-in proxy sits under it), and the terminal address. The script of the page takes its own two root links from the page's `<base>`, so nothing is set twice.
+
+Two things stay as they are:
+
+- **The cookies stay `Path=/`.** `__Host-sala_app` and `__Host-sala_signin` carry the `__Host-` prefix, which a browser accepts only with `Path=/`. They are sent to every path of the host, the prefix's siblings included, and a sibling app on the same host can overwrite or clear them. Give each app on the host its own cookie names or its own host name if that matters.
+- **The app's own `/sessions` route** (a redirect to the Overview) becomes `/sessions/sessions` under that prefix.
+
 ## Check it
 
 From a machine that is not this one, or at least not through a saved login:
