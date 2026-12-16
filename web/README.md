@@ -194,7 +194,7 @@ sala is, *Deploying* below.
     box in the pane"), and the terminal tab is the way to type to it.
 - Sending is allowed while the session is busy: Claude Code queues the prompt.
 - Images and files: pasted into the composer, dropped on the page, or picked with the attach button beside it (a file chooser
-  for any file; on Android the attach button opens a three-entry menu instead: "Photos and videos" (`#photo-input`,
+  for any file; on Android (its user agent) or any touch-first device (a coarse primary pointer, as a tablet whose Chrome sends a desktop agent has) the attach button opens a three-entry menu instead: "Photos and videos" (`#photo-input`,
   `accept="image/*,video/*"`, which Chrome shows as the photo picker), "Files and camera" (`#file-input`, no accept
   list, the chooser with the camera) and "Paste image" (`#attach-paste`: `navigator.clipboard.read()` inside the tap, one
   picture per clipboard item, the same upload path; an empty clipboard, a refused read and a browser with no clipboard API each
@@ -871,12 +871,17 @@ the take-back's transcript check), with the sender in `app.py`; the page's side 
   message whose line is not written yet, so the take-back waits up to 12 s (`TAKE_BACK_LINE_WAIT`; a send into that pane waits behind
   it), then answers busy. The `queue-operation` lines must show the asked message in the
   queue and nothing there that sala-web did not send (Claude Code's own notices, a task's or another session's, are passed over); no queued
-  message may have an upload; no permission or question dialog may be open; text in the input line is cleared first (kept as below), and
+  message may have an upload (a message that has one is not pulled back: it is asked, below); no permission or question dialog may be open; text in the input line is cleared first (kept as below), and
   the Up is pressed only into a line read empty just before it. The
   messages about to be pulled are marked `typing`, then Up is pressed. The lines written after it and the input box say what happened: the
   asked message is withdrawn; the others that came back (`popAll`, or found in the box) are cleared out of the box and typed again, in their
   order; one that Claude took first stays its own (and the answer for it is `tooLate`). Otherwise the answer is **409 `busy`** with why and
-  nothing changed. When no line accounts for a message after the Up, it is `failed` with its text kept and never typed again by sala-web.
+  nothing changed. A queued message that has an upload (a video or an image) has *Cancel* too, and no *Edit*; the Up is never pressed for it,
+  since its file's path can not be put back into the box. The server first reads the transcript back to the time the message was sent (in
+  pages, up to `BACK_PAGES` of them, once for each queued message, so a long turn since does not hide its line): when Claude has it, the
+  answer is `tooLate`; when the CLI's queue does not hold it either, and the grace for its line is over, it is withdrawn (nothing is typed
+  again, and a line of the pane's box that is this message is cleared as above); when the queue does hold it, the answer is 409 `busy` and the
+  status line says the file can not be pulled back until Claude has read it (nothing was pressed or sent again). When no line accounts for a message after the Up, it is `failed` with its text kept and never typed again by sala-web.
   Text in the box that is none of these messages becomes a `failed` message of its own and goes into `outbox-cleared.jsonl` before the box
   is cleared. Two things keep the box from showing each message as typed (as drawn by 2.1.332). A long paste is **folded** into one row:
   `[Pasted text #1 +5 lines]` for 5 line breaks (3 or more, or more than 800 characters in all), `[Pasted text #1]` for more than 800
@@ -910,7 +915,7 @@ the take-back's transcript check), with the sender in `app.py`; the page's side 
   one way: a dashed bubble, *Waiting* under it, no time, *Edit* and *Cancel*. While Claude asks something (a question or a
   permission: the session's `waiting` status) the line adds *answer Claude's question first*, and a message already in the pane offers no button; nor
   does it while another dialog or menu is open in the pane (no reason is written for that). Otherwise a message in the pane also has *Send now*
-  (below); one that is a slash command, or any in the pane while one of them has an upload, has only that, no *Edit* or *Cancel*. Cancel and Edit ask the server to take the message back (Edit puts it in the composer: sent again, it joins at the
+  (below); one that is a slash command, or a text-only one in the pane while another has an upload, has only that, no *Edit* or *Cancel*; one with an upload has *Send now* and *Cancel* (no *Edit*). Cancel and Edit ask the server to take the message back (Edit puts it in the composer: sent again, it joins at the
   end), and the status line says when Claude had read it first (that bubble then offers no
   button while its transcript line is on the way), or when it could not be taken back. A failed one keeps *Retry* and *Edit*, which
   withdraw it on the server first. The list comes from the stream's `outbox` event (`{"messages": [...]}`, at open and at each change) and, for a
@@ -2886,7 +2891,8 @@ Settings (environment):
 | `SALA_WEB_ROLES_CMD` | `python3 $SALA_STACKSHOT_DIR/stackshot/fleet/client.py get roles` (`$SALA_STACKSHOT_DIR/client.py` on a checkout from before stackshot's package) |
 | `SALA_STACKSHOT_DIR` | `~/stackshot`: where stackshot's checkout is, sala's one knob for it (`config.example`). Read from the environment here, not from sala's config file, so a unit that needs another path sets it in its own `Environment=`. Set empty on a machine with no stackshot: no roles command |
 | `SALA_WEB_SALA_MODELS` | `$XDG_STATE_HOME/salamander/models.tsv` (sala's model record; missing or unreadable = none) |
-| `SALA_WEB_TERMINAL_URL` | `/tty/?arg=` (ttyd on the same host, `--base-path /tty`; the tmux session name is appended) |
+| `SALA_WEB_TERMINAL_URL` | `/tty/?arg=` (ttyd on the same host, `--base-path /tty`; the tmux session name is appended); with `SALA_WEB_PATH_PREFIX` set, the prefix first. A value set here is used as written |
+| `SALA_WEB_PATH_PREFIX` | empty = served at the root. `/sessions` when a strip-prefix reverse proxy serves the app at `https://host/sessions/` (`docs/web-proxy.md`, *Under a path prefix*); also read from sala's config file |
 | `SALA_WEB_STACKSHOT_TOKEN` | `$XDG_CONFIG_HOME/stackshot/client.token`: stackshot's client token file, sent as the bearer and never kept or logged (*Board items*) |
 | `SALA_WEB_STACKSHOT_URL` | `$XDG_CONFIG_HOME/stackshot/client.url`: the file with stackshot's server address; `STACKSHOT_URL` in the environment wins, as for stackshot's own client |
 | `SALA_WEB_HOME_BOARD` | the name the Overview's Board column gives an agent of stackshot's project record. Unset: the last segment of `[instance] board_url` (`https://host/home` is `home`), else `[instance] name`, else empty |

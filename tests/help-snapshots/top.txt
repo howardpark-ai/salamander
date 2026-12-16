@@ -198,6 +198,8 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      --scope system prints the root command, sala never uses sudo; no model call
   salamander job list [--unplaced] | remove NAME [--checkout DIR] | relink NAME   our timers (repo, schedule, lane, runs with, in git; --unplaced: the ones with no placement) · disable and delete one · after its PR deployed
   salamander job set-runs-with NAME servers|sessions|home [--checkout DIR] [--quiet]   write the job's placement (X-Runs-With=: with the servers, with the sessions and sala, or home only)
+  salamander job set-record NAME|--all [--checkout DIR] [--quiet] | unset-record NAME|--all   run a job's ExecStart= through the run-record wrapper (lib/jobrun.py: one line a run in
+                                     <state folder>/job-runs/NAME.jsonl, the last 500 runs; `job add` writes it into every new user-scope job; a system-scope unit gets none), in the service file in git; prints what to commit
   salamander job check [--post] [--quiet]   the unit-gap pass (sala-unit-gaps.path, the watch tick): a timer of ours with no Description=, no X-Model-Lane=
                                      or not in git is opened once as a board item (client.py post job-gap open; stackshot moves it by the builder of
                                      the repo that owns its script) and closed when it is fixed (post job-gap clear)
