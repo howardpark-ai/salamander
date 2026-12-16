@@ -14,11 +14,14 @@ import json
 import os
 import time
 
+from datetime import datetime, timezone
+
 import pytest
 from starlette.testclient import TestClient
 
 from sala_web import chatstore as CS
 from sala_web import sessions as S
+from sala_web import transcript as TR
 from sala_web import turnstate as TS
 from sala_web.app import create_app
 from sala_web.config import Settings
@@ -109,8 +112,8 @@ def test_replies_and_control_lines_say_nothing_either_way(tmp_path, settings):
     end(settings, 200)
     reply(settings, 100, "a late reply")                     # the session's own line after the end
     assert status(settings) == "idle"
-    CS.append(settings.sala_state_dir, NAME, frm="user", to="user", kind="void", ref="r:x:1", src="hook-stop", ts_ms=ms(90))
-    CS.append(settings.sala_state_dir, NAME, frm="user", to=NAME, kind="claim", ref="r:x:2", src="hook-prompt", ts_ms=ms(80))
+    CS.append(settings.sala_state_dir, NAME, frm="user", to="user", kind="void", ref="r:x:1", src="hook-stop", ts_ms=just(90))
+    CS.append(settings.sala_state_dir, NAME, frm="user", to=NAME, kind="claim", ref="r:x:2", src="hook-prompt", ts_ms=just(80))
     assert status(settings) == "idle"
 
 
@@ -138,7 +141,7 @@ def test_unsure_stays_busy(tmp_path, settings, monkeypatch):
     reply(settings, 100)
     assert status(settings) == "busy"                       # only the session's own reply
     with live(settings).open("a") as f:
-        f.write(json.dumps({"kind": "turn_end", "ts": ms(50)})[:20])      # a line still being written
+        f.write(json.dumps({"kind": "turn_end", "ts": just(50)})[:20])      # a line still being written
     assert status(settings) == "busy"
     end(settings, 40)
     for i in range(30):
@@ -184,7 +187,7 @@ def test_a_growing_store_is_followed_and_a_quiet_one_not_reread(tmp_path, settin
     stop(settings, 100)
     assert status(settings) == "idle" and len(looks) == 3
     other = live(settings).with_suffix(".new")              # another file in its place is read whole
-    other.write_text(json.dumps({"kind": "text", "from": "user", "to": NAME, "ts": ms(5), "id": "r:x:9"}, separators=(",", ":")) + "\n")
+    other.write_text(json.dumps({"kind": "text", "from": "user", "to": NAME, "ts": just(5), "id": "r:x:9"}, separators=(",", ":")) + "\n")
     os.replace(other, live(settings))
     assert status(settings) == "busy" and len(looks) == 4
 
@@ -205,6 +208,10 @@ def test_every_page_gives_the_same_answer(tmp_path, settings, monkeypatch, busy)
     stop(settings, 300)
     if busy:
         prompt(settings, 5)
+        t = tmp_path / "claude" / "projects" / TR.project_slug(CWD) / f"{SID}.jsonl"      # the thread's open turn is still read from the transcript
+        t.parent.mkdir(parents=True)
+        t.write_text(json.dumps({"type": "user", "uuid": "u1", "timestamp": datetime.fromtimestamp(time.time() - 5, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                                 "origin": {"kind": "human"}, "message": {"role": "user", "content": "go"}}) + "\n")
     word = "busy" if busy else "idle"
     client = TestClient(create_app(settings))
     listed = [s for scope in client.get("/api/sessions").json()["scopes"] for g in scope["groups"] for s in g["sessions"]]
