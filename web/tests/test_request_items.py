@@ -353,10 +353,10 @@ def test_a_line_with_no_message_id_is_never_taken_for_an_item():
     assert len(got) == 2
 
 
-def test_the_rows_are_capped_once_newest_first_and_a_done_item_takes_no_place():
+def test_the_rows_are_all_there_newest_first_and_a_done_item_takes_no_place():
     items = [done(n) for n in range(10, 20)] + [item(1, asked_at=NOW - 99999, progress_at=None)] + [item(n, asked_at=NOW - 100 * n, progress_at=None) for n in range(30, 40)]
     got = rows_of(items)
-    assert len(got) == PR.ROWS_MAX and [r["text"] for r in got] == [f"Check the nightly build {n}" for n in range(30, 38)]
+    assert [r["text"] for r in got] == [f"Check the nightly build {n}" for n in range(30, 40)] + ["Check the nightly build 1"]
 
 
 def test_no_internal_field_reaches_the_page():

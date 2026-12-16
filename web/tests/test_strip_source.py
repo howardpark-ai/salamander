@@ -228,11 +228,11 @@ def test_an_arrived_row_nothing_closed_stays_past_two_hours(w, monkeypatch):
     assert w.rows(7200) != [] and w.rows(7230) != [] and w.rows(20 * 3600) != []        # no ARRIVED_KEEP any more
 
 
-def test_the_panel_shows_at_most_eight_rows_newest_first(w, monkeypatch):
+def test_the_panel_shows_every_row_newest_first(w, monkeypatch):
     w.lines(*background_agent_turn())
     projected = [SP.Row(f"m{i}", f"ask {i}", "working", "", float(i), sent=float(i)) for i in range(11)]
     monkeypatch.setattr(SP, "project", lambda facts, now: projected)
-    assert [r["text"] for r in SSRC.rows(w.sess, w.projects, w.state, T0 + 30, w.cache)] == [f"ask {i}" for i in range(10, 2, -1)]
+    assert [r["text"] for r in SSRC.rows(w.sess, w.projects, w.state, T0 + 30, w.cache)] == [f"ask {i}" for i in range(10, -1, -1)]
 
 
 def test_the_page_draws_arrived_and_working_rows_from_the_computed_shape():

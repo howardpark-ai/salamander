@@ -422,3 +422,15 @@ def test_a_reply_released_before_the_log_kept_times_keeps_its_own_time(tmp_path)
     got = next(m for m in page["messages"] if m["uuid"] == ident)
     assert CV._stamp_ms(got) == was
     assert CSUP.released_at(root) == {}
+
+def test_held_rows_beyond_eight_are_all_listed_and_counted_with_the_computed_ones(pw, monkeypatch):
+    peer_store(pw)
+    groups = [[{"id": f"held-{n:02d}", "text": f"Held answer number {n}", "ts": int((T0 + 100 + n) * 1000)}] for n in range(21)]
+    monkeypatch.setattr(CP.SS, "peers", lambda *a, **k: groups)
+    feed_ledger(pw.state, pw.path, T0 + 50)
+    doc = CP.assemble(name=NAME, display="Sala", owner=OWNER, sess=pw.sess, projects_dir=pw.projects, zone=datetime.timezone.utc, now_ms=int((T0 + 200) * 1000), board_doc={},
+                      cache={}, rendered_dir=pw.state)
+    ready = [r["answer"] for r in doc["motion"] if r.get("state") == "answer-ready"]
+    assert sorted(ready) == [f"held-{n:02d}" for n in range(21)]
+    assert doc["count"] == len(doc["motion"]) >= 21
+    assert ready == [f"held-{n:02d}" for n in range(20, -1, -1)]      # newest first

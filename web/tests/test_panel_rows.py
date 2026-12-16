@@ -49,13 +49,21 @@ def test_a_row_is_never_in_a_closed_state():
     assert {r["state"] for r in got} == {"working"} and "closed" not in {r["state"] for r in got}
 
 
-def test_the_cap_is_one_slice_newest_first_and_keeps_working_rows():
+def test_no_cap_every_row_stays_newest_first_and_the_count_is_the_true_total():
     lines = [line(f"line {n}", ago=1000 + n) for n in range(6)]
     items = [board_item(n, ago=10 * n + 1) for n in range(1, 8)]
     got = PR.compute(lines, [((), False)] * 6, items)
-    assert len(got) == PR.ROWS_MAX == 8
+    assert len(got) == 13
     assert [r["sent"] for r in got] == sorted((r["sent"] for r in got), reverse=True)
     assert [r["item"]["id"] for r in got[:7]] == [f"demo#{n}" for n in range(1, 8)] and got[7]["text"] == "line 0"
+    assert got[-1]["text"] == "line 5"
+
+
+def test_thirty_rows_are_thirty_rows_newest_first():
+    lines = [line(f"line {n}", ago=100 + n) for n in range(30)]
+    got = PR.compute(lines, [((), False)] * 30, [])
+    assert [r["text"] for r in got] == [f"line {n}" for n in range(30)]
+    assert len(PR.newest(got + [dict(r, text="more") for r in got])) == 60
 
 
 def test_answer_ready_rows_keep_the_newest_first_order_the_press_reads():

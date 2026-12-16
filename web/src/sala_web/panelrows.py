@@ -21,7 +21,7 @@ only `sent` is there, which is the creation, no progress: the page words it "ask
 Every row carries a time, `sent` or `at` (a request's row `sent`, when the message was sent; an item's row `at`, its last progress: the page says "last progress" on the
 item's rows, so one is never read for the other). A row is drawn with no time only when there is none anywhere to be had.
 
-The cap is one sort and one slice over the final list: newest first (by the message's time), at most ROWS_MAX. Every row is live, so no row outranks another.
+The order is one sort over the final list: newest first (by the message's time). There is no cap: the header counts every open row and the panel scrolls. Every row is live, so no row outranks another.
 """
 
 from __future__ import annotations
@@ -30,7 +30,6 @@ from . import itemref as IR
 from . import stripproject as SP
 
 PARKED = ("waiting", "your-move")     # the board's own lists an open item is in when it is not being worked: it waits on news or on a decision (requestitems.py `phase`)
-ROWS_MAX = 8        # the panel shows at most this many rows, newest first (by his message's time)
 
 
 def shown_at(r: dict) -> float:
@@ -39,8 +38,8 @@ def shown_at(r: dict) -> float:
 
 
 def newest(rows: list, key=shown_at) -> list:
-    """`rows` newest first (a stable sort: rows of one time keep their order), at most ROWS_MAX."""
-    return sorted(rows, key=lambda r: -key(r))[:ROWS_MAX]
+    """`rows` newest first (a stable sort: rows of one time keep their order), all of them."""
+    return sorted(rows, key=lambda r: -key(r))
 
 
 def parked(it: dict) -> bool:
@@ -84,7 +83,7 @@ def compute(lines: list[dict], links: list, items: list[dict] | None, opened: li
     when there is no ledger to read (then each line is a request of its own, `_as_open`). Each open row is drawn as its line (the one whose `mid` is the row's `p:` id: the
     state, the reply, the time), else as a working row of the ledger's own words (`t`, else `texts[row id]`, a row with no words is not drawn); when the board item it
     is linked to (`item`) is not done and the row has no line or only hand-off messages, the item's row stands in for it (parked or not: the request is still unreceived while its row is open); a done item ends the row.
-    Then the items no row stands for, newest first and capped: `answered` is the set of lowercased item ids whose request row was closed by the answer reaching the chat
+    Then the items no row stands for, newest first: `answered` is the set of lowercased item ids whose request row was closed by the answer reaching the chat
     (chatledger.answered_items), which are no row. The caller's `lines` are not changed."""
     if opened is None:
         opened = _as_open(lines, links, items)
