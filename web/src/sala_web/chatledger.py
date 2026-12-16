@@ -84,6 +84,11 @@ def event(kind: str, ident: str, ts: int, **extra) -> dict:
     return {"kind": kind, "id": ident, "ts": ts, **{k: v for k, v in extra.items() if v not in (None, "")}}
 
 
+def valid(e) -> bool:
+    """Whether a parsed ledger line is an event the reader keeps: a dict with a known kind, a string id and an integer `ts` (a bool is not one)."""
+    return isinstance(e, dict) and e.get("kind") in KINDS and isinstance(e.get("id"), str) and isinstance(e.get("ts"), int) and not isinstance(e.get("ts"), bool)
+
+
 def _read(path: Path) -> list[dict]:
     out: list[dict] = []
     try:
@@ -93,7 +98,7 @@ def _read(path: Path) -> list[dict]:
                     e = json.loads(line)
                 except ValueError:
                     continue
-                if isinstance(e, dict) and e.get("kind") in KINDS and isinstance(e.get("id"), str) and isinstance(e.get("ts"), int):
+                if valid(e):
                     out.append(e)
     except OSError:
         pass
@@ -137,12 +142,17 @@ def append(root: Path, events: list[dict], zone=None) -> int:
 _cache: dict = {}
 
 
+def day_files(root: Path, now_ms: int, back: int = LOOKBACK_DAYS, zone=None) -> list[str]:
+    """The names of the day files `events` reads: dated files from `back` days before today up to today, oldest first. Raises OSError when the folder cannot be listed."""
+    first, last = RC.day_of(now_ms - back * RC.DAY_MS, zone), RC.day_of(now_ms, zone)
+    return sorted(p.name for p in _dir(root).iterdir() if p.name.endswith(".jsonl") and RC.DAY_RE.fullmatch(p.name[:-6]) and first <= p.name[:-6] <= last)
+
+
 def events(root: Path, now_ms: int, back: int = LOOKBACK_DAYS, zone=None) -> list[dict]:
     """The ledger events of the last `back` days up to today, oldest day first. Kept by the files' sizes and times: an unchanged set costs the stats."""
     d = _dir(root)
-    first, last = RC.day_of(now_ms - back * RC.DAY_MS, zone), RC.day_of(now_ms, zone)
     try:
-        names = sorted(p.name for p in d.iterdir() if p.name.endswith(".jsonl") and RC.DAY_RE.fullmatch(p.name[:-6]) and first <= p.name[:-6] <= last)
+        names = day_files(root, now_ms, back, zone)
     except OSError:
         return []
     stamp = []

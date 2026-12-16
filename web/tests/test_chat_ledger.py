@@ -431,14 +431,61 @@ def test_check_with_no_ledger_stays_quiet(tmp_path):
     assert _run_check(tmp_path) == (1, "")
 
 
-def test_check_prints_an_error_line_for_a_corrupt_ledger_line_and_exits_1(tmp_path):
+def _day_file(root: Path) -> Path:
+    return next((root / "chat-record" / "ledger").glob("*.jsonl"))
+
+
+def _append_raw(path: Path, *lines: str) -> None:
+    with open(path, "a", encoding="utf-8") as f:
+        for line in lines:
+            f.write(line + "\n")
+
+
+def test_check_prints_an_error_line_for_a_corrupt_line_of_an_open_row_of_this_session(tmp_path):
     now = int(time.time() * 1000)
     LG.append(tmp_path, [LG.event("open", "p:demo-a", now - MIN, src="terminal", session=SESSION)])
-    day = next((tmp_path / "chat-record" / "ledger").glob("*.jsonl"))
-    with open(day, "a", encoding="utf-8") as f:
-        f.write('{"kind":"open","id":"p:demo-c","ts":"not a number"\n')
+    _append_raw(_day_file(tmp_path), '{"kind":"open","id":"p:demo-a","ts":"not a number"}')
     rc, out = _run_check(tmp_path)
-    assert out.splitlines() == ["not found p:demo-a", "error p:demo-c unreadable ledger line"]
+    assert out.splitlines() == ["not found p:demo-a", "error p:demo-a unreadable ledger line"]
+    assert rc == 1
+
+
+def test_check_ignores_a_corrupt_line_of_another_session_or_with_no_readable_id(tmp_path):
+    now = int(time.time() * 1000)
+    LG.append(tmp_path, [LG.event("open", "p:demo-a", now - 2 * MIN, src="terminal", session=SESSION),
+                         LG.event("close", "p:demo-a", now - MIN, why="click"),
+                         LG.event("open", "p:demo-b", now - MIN, src="terminal", session="chat-other")])
+    _append_raw(_day_file(tmp_path), '{"kind":"open","id":"p:demo-b","ts":"x"}', '{"kind":"open","id":"p:demo-a","ts":"x"}', '{"kind":"open","ts":', "not json at all")
+    assert _run_check(tmp_path) == (1, "")
+    LG.append(tmp_path, [LG.event("open", "p:demo-c", now, src="terminal", session=SESSION)])
+    _append_raw(_day_file(tmp_path), '{"kind":"open","id":"p:demo-b","ts":"x"}', "not json at all")
+    assert _run_check(tmp_path) == (1, "not found p:demo-c\n")
+
+
+def test_check_scans_only_the_day_files_the_reader_reads(tmp_path):
+    now = int(time.time() * 1000)
+    LG.append(tmp_path, [LG.event("open", "p:demo-a", now - MIN, src="terminal", session=SESSION)])
+    d = tmp_path / "chat-record" / "ledger"
+    today = _day_file(tmp_path).name
+    bad = '{"kind":"open","id":"p:demo-a","ts":"x"}\n'
+    tomorrow = datetime.datetime.fromtimestamp(now / 1000 + 2 * 86400).strftime("%Y-%m-%d")
+    for name in ("notes.jsonl", "backup-2026-01-01.jsonl", tomorrow + ".jsonl", "2000-01-01.jsonl"):
+        (d / name).write_text(bad)
+    assert LG.day_files(tmp_path, now) == [today]
+    rc, out = _run_check(tmp_path)
+    assert out.splitlines() == ["not found p:demo-a"]
+    assert rc == 1
+
+
+def test_check_treats_a_boolean_ts_as_the_reader_does(tmp_path):
+    now = int(time.time() * 1000)
+    LG.append(tmp_path, [LG.event("open", "p:demo-a", now - MIN, src="terminal", session=SESSION)])
+    _append_raw(_day_file(tmp_path), '{"kind":"open","id":"p:demo-b","ts":true,"session":"%s"}' % SESSION, '{"kind":"close","id":"p:demo-a","ts":true}')
+    assert not LG.valid({"kind": "open", "id": "p:demo-b", "ts": True})
+    assert LG.valid({"kind": "open", "id": "p:demo-b", "ts": 5})
+    assert [e["id"] for e in LG.events(tmp_path, now)] == ["p:demo-a"]      # the reader dropped both lines
+    rc, out = _run_check(tmp_path)
+    assert out.splitlines() == ["not found p:demo-a", "error p:demo-a unreadable ledger line"]      # the scan counts the line the reader dropped
     assert rc == 1
 
 
