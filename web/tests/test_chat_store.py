@@ -403,6 +403,31 @@ def test_a_stop_that_continues_a_blocked_one_voids_the_reply_before_it(tmp_path)
     assert CS.void_last(root, NAME) is not None and CS.void_last(root, NAME) is None, "a reply is voided once"
 
 
+def test_a_turn_end_line_takes_a_number_and_is_no_message(tmp_path):
+    root = state(tmp_path)
+    CS.write_reply(root, NAME, "Done.", 2)
+    assert CS.write_turn_end(root, NAME, 2) == f"r:{NAME}:2"      # a control line takes a number too
+    CS.write_input(root, NAME, "next", "web")
+    assert [(r["id"], r["body"]) for r in CS.read(root, NAME)] == [(f"r:{NAME}:1", "Done."), (f"r:{NAME}:3", "next")]
+    raw = [json.loads(x) for x in CS.live_path(root, NAME).read_text().splitlines()]
+    assert (raw[1]["kind"], raw[1]["bg"], raw[1]["from"], raw[1]["src"]) == ("turn_end", 2, NAME, "hook-stop")
+
+
+def test_turn_mark_is_the_newest_line_that_speaks_of_the_turn(tmp_path):
+    root = state(tmp_path)
+    path = CS.live_path(root, NAME)
+    assert CS.turn_mark(path) is None                              # no file
+    CS.write_input(root, NAME, "go", "hook-prompt", ts_ms=1000)
+    assert CS.turn_mark(path) == ("input", 1000)
+    CS.write_reply(root, NAME, "Done.", ts_ms=2000)
+    assert CS.turn_mark(path) == ("input", 1000)                   # the session's own reply says nothing
+    CS.write_turn_end(root, NAME, ts_ms=2001)
+    CS.void_last(root, NAME)
+    assert CS.turn_mark(path) == ("end", 2001)
+    CS.write_input(root, NAME, "Another Claude session sent a message:\nfrom: demo-x\n\nhi", "hook-prompt", ts_ms=3000)
+    assert CS.turn_mark(path) == ("input", 3000)                   # a delivered message starts a turn too
+
+
 def test_an_empty_reply_writes_nothing(tmp_path):
     root = state(tmp_path)
     assert CS.write_reply(root, NAME, "  \n") is None and CS.write_reply(root, NAME, None) is None
