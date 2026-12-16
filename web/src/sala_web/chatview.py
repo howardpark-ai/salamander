@@ -529,7 +529,11 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
     tail = _released_tail(vis, state_dir, n) if before is None else []      # a reply a tap released: drawn at the tap, at the bottom (the live page)
     if tail:
         gone = {id(ln) for ln in tail}
-        vis = [ln for ln in vis if id(ln) not in gone]
+        rest_vis = [ln for ln in vis if id(ln) not in gone]
+        if after is not None and sum(1 for ln in rest_vis if ln.seq > _cursor(after)) > n:
+            tail = []      # this page stops short of the end: the reply stays where the store has it, and the page that reaches the end draws it at the bottom
+        else:
+            vis = rest_vis
     # the page's store lines, and the time it covers: from its first line to the next page's first
     if before is not None:
         older = [ln for ln in vis if ln.seq < cut]

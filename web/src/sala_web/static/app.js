@@ -558,16 +558,7 @@ function buildChatStrip() {
   const onitList = el("ul", { class: "wait-list" }), onitNone = el("p", { class: "wait-empty", ...tx("chat.onit.none") });
   // the help line of this list is not drawn under it: it sits behind a (?) in the bar and shows only while that is pressed (chatHelp)
   const onitNote = el("p", { class: "wait-err", role: "status" });   // a press that could not be taken says so here (pressHeld)
-  const openOrig = el("section", { class: "open-orig", hidden: true, "aria-live": "polite" });   // the reply a tap released draws at the bottom of the thread (it is stamped with the time of the tap): the thread follows the bottom and lights it for a moment (litAgain)
-function showReleased(uuid) {
-  const lit = state.lit = { uuid, until: Date.now() + 4000 };
-  chatScroll.pinned = true; chatScroll.unseen = false;
-  setTimeout(() => {
-    if (state.lit === lit) state.lit = null;
-    for (const x of $("#chat").querySelectorAll(":scope > .msg.search-hit")) x.classList.remove("search-hit");
-  }, 4000);
-}
-// the original messages of a reply when no session is running (pressHeld, drawOriginals): text only
+  const openOrig = el("section", { class: "open-orig", hidden: true, "aria-live": "polite" });   // the original messages of a reply when no session is running (pressHeld, drawOriginals): text only
   const onit = el("section", { class: "wait", id: "chat-strip-onit-panel", hidden: true, role: "tabpanel", "aria-labelledby": "chat-strip-tab-onit" }, onitList, onitNone, onitNote, openOrig);
   const tab = (key, panel, ...kids) => {
     // each tab carries its own chevron, drawn inside it after its words (down while its list is shut, up while it is the open one) and said by the tab's aria-expanded
@@ -3441,6 +3432,17 @@ function litAgain(chat) {
   if (!lit || Date.now() >= lit.until) return;
   const m = chat.querySelector(`:scope > .msg[data-uuid="${CSS.escape(lit.uuid)}"]`);
   if (m) m.classList.add("search-hit");
+}
+// a taken open released a held reply of a peer's turn (it is stamped with the time of the tap, so it is the newest message): the thread follows the bottom and lights it
+// for a moment (litAgain draws the light again when the message is drawn as another node). Safe on a page with no thread or a reply not on it: it only sets the state.
+function showReleased(uuid) {
+  const lit = state.lit = { uuid, until: Date.now() + 4000 };
+  chatScroll.pinned = true; chatScroll.unseen = false;
+  setTimeout(() => {
+    if (state.lit === lit) state.lit = null;
+    const chat = $("#chat");
+    if (chat) for (const x of chat.querySelectorAll(":scope > .msg.search-hit")) x.classList.remove("search-hit");
+  }, 4000);
 }
 
 const lastUuid = () => { const xs = $("#chat").querySelectorAll(":scope > .msg[data-uuid]"); return xs.length ? xs[xs.length - 1].dataset.uuid : null; };

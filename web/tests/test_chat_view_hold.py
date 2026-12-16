@@ -403,6 +403,17 @@ def test_a_released_old_reply_is_the_last_message_at_the_time_of_the_tap(tmp_pat
     assert ident not in [m["uuid"] for m in older["messages"]], "drawn once: not again where the store has it"
 
 
+def test_a_page_that_stops_short_of_the_end_keeps_a_released_reply_where_the_store_has_it(tmp_path):
+    root, projects = plain(tmp_path, lambda r: None, lines=[TT.human("hello", 1), TT.assistant("Hi.", 2)])
+    ident, was = old_held_store(root)
+    CSUP.add(root, [ident], now=int(NOW) - 5, key="released")
+    page = view(root, projects, n=10, after=0)
+    assert page["end"] is False, "the page is a middle one"
+    assert ident in [m["uuid"] for m in page["messages"]], "a page that is not the end does not lose the released reply"
+    tail = view(root, projects, n=10)
+    assert tail["messages"][-1]["uuid"] == ident, "the page that reaches the end still draws it at the bottom"
+
+
 def test_a_reply_released_before_the_log_kept_times_keeps_its_own_time(tmp_path):
     root, projects = plain(tmp_path, lambda r: None, lines=[TT.human("hello", 1), TT.assistant("Hi.", 2)])
     ident, was = old_held_store(root, newer=3)
