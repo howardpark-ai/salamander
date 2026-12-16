@@ -211,3 +211,17 @@ def check_rows_above_a_long_thread(browser, rows: int = ROWS) -> None:
     top = browser.evaluate(f"(document.querySelector('#chat-pane').scrollTop = 0, {PANE})")     # one call: nothing scrolls between the two
     assert top["barBottom"] - 1 <= top["stripTop"] <= top["stripBottom"] <= top["paneBottom"], top
     assert 0 <= top["paneTop"] - top["barBottom"] <= 1, top
+
+
+LANGS = ["en", "ko"]
+
+
+def steps(seen: list[dict]) -> list[tuple[str, str]]:
+    """What was on screen, in order: (header, thread), a step shorter than 150 ms (between two scripts of one load) left out."""
+    runs: list[tuple[tuple[str, str], float]] = []
+    for f in seen:
+        key = (f["head"], f["chat"])
+        if not runs or runs[-1][0] != key:
+            runs.append((key, f["t"]))
+    kept = [k for i, (k, t) in enumerate(runs) if i == len(runs) - 1 or runs[i + 1][1] - t >= 150]
+    return [k for i, k in enumerate(kept) if i == 0 or kept[i - 1] != k]
