@@ -285,13 +285,13 @@ def test_a_held_reply_to_an_ordinary_peer_turn_is_an_answer_ready_row(pw):
     peer_store(pw)
     assert HELD_ANSWER not in world_texts(pw)
     [row] = strip(pw)
-    assert row["text"].startswith("Option two is ready") and row["pressable"] is True and row["answer"] == next(x["id"] for x in CS.lines(pw.state, NAME) if x["body"] == HELD_ANSWER)
+    assert row["text"] == "beta-dev which option?" and row["reply_head"].startswith("Option two is ready") and row["pressable"] is True and row["answer"] == next(x["id"] for x in CS.lines(pw.state, NAME) if x["body"] == HELD_ANSWER)
 
 
 def test_a_held_reply_the_transcript_has_no_copy_of_is_an_answer_ready_row(pw):
     peer_store(pw, copy=False)
     assert HELD_ANSWER not in world_texts(pw)
-    assert [r["text"][:10] for r in strip(pw)] == ["Option two"]
+    assert [(r["text"], r["reply_head"][:10]) for r in strip(pw)] == [("beta-dev which option?", "Option two")]
 
 
 def test_several_replies_of_one_peer_turn_are_one_row_and_one_tap_releases_them_all(pw):
@@ -374,3 +374,51 @@ def test_a_tap_on_the_row_releases_the_reply_into_the_chat_and_the_row_is_gone(l
     assert open_(live, "not-a-held-reply")[0] == 404
 
 
+
+
+def old_held_store(root, newer=60):
+    """A peer-started turn whose non-urgent reply is three hours old, then `newer` owner messages with their answers; (the reply's id, its time in ms)."""
+    base = int(NOW * 1000) - 3 * 3600 * 1000
+    CS.write_input(root, PEER_NAME, PEER_ASKS, "hook-prompt", ts_ms=base)
+    CS.write_reply(root, PEER_NAME, ANSWER, ts_ms=base + 1000)
+    for i in range(newer):
+        CS.write_input(root, PEER_NAME, f"question {i}", "hook-prompt", ts_ms=base + 60_000 + i * 1000)
+        CS.write_reply(root, PEER_NAME, f"answer {i}", ts_ms=base + 60_500 + i * 1000)
+    return next(x["id"] for x in CS.lines(root, PEER_NAME) if x["body"] == ANSWER), base + 1000
+
+
+def test_a_released_old_reply_is_the_last_message_at_the_time_of_the_tap(tmp_path):
+    root, projects = plain(tmp_path, lambda r: None, lines=[TT.human("hello", 1), TT.assistant("Hi.", 2)])
+    ident, was = old_held_store(root)
+    held = view(root, projects, n=40)
+    assert ANSWER not in repr(held["messages"])
+    tap = int(NOW) - 5
+    CSUP.add(root, [ident], now=tap, key="released")
+    page = view(root, projects, n=40)
+    last = page["messages"][-1]
+    assert last["uuid"] == ident and last["blocks"][0]["text"] == ANSWER
+    assert CV._stamp_ms(last) == tap * 1000 and tap * 1000 > was
+    assert [m["uuid"] for m in page["messages"]].count(ident) == 1
+    older = view(root, projects, n=40, before=page["before"])
+    assert ident not in [m["uuid"] for m in older["messages"]], "drawn once: not again where the store has it"
+
+
+def test_a_page_that_stops_short_of_the_end_keeps_a_released_reply_where_the_store_has_it(tmp_path):
+    root, projects = plain(tmp_path, lambda r: None, lines=[TT.human("hello", 1), TT.assistant("Hi.", 2)])
+    ident, was = old_held_store(root)
+    CSUP.add(root, [ident], now=int(NOW) - 5, key="released")
+    page = view(root, projects, n=10, after=0)
+    assert page["end"] is False, "the page is a middle one"
+    assert ident in [m["uuid"] for m in page["messages"]], "a page that is not the end does not lose the released reply"
+    tail = view(root, projects, n=10)
+    assert tail["messages"][-1]["uuid"] == ident, "the page that reaches the end still draws it at the bottom"
+
+
+def test_a_reply_released_before_the_log_kept_times_keeps_its_own_time(tmp_path):
+    root, projects = plain(tmp_path, lambda r: None, lines=[TT.human("hello", 1), TT.assistant("Hi.", 2)])
+    ident, was = old_held_store(root, newer=3)
+    (root / CSUP.FILE).write_text('{"released": ["%s"]}\n' % ident)
+    page = view(root, projects, n=40)
+    got = next(m for m in page["messages"] if m["uuid"] == ident)
+    assert CV._stamp_ms(got) == was
+    assert CSUP.released_at(root) == {}

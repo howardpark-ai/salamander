@@ -757,6 +757,7 @@ function pressHeld(m) {
       if (u.openOrig) { u.openOrig.hidden = true; u.openOrig.replaceChildren(); }      // an open that was taken ends an earlier originals block
       chatView.opening.set(m.answer, Date.now());      // again:true too: it was sent before, and the row still waits for its end
       chatView.drawn = "";
+      if (Array.isArray(doc.released) && doc.released.length) showReleased(doc.released[0]);      // a held reply of a peer's turn: it is the newest message now, so the thread goes to it and lights it
       chatGoChat();      // the fresh answer draws in the chat view: from another page the press takes him there (no-op where he is already)
     }))
     .catch(() => { u.onitNote.textContent = tl("chat.onit.pressFail"); })
@@ -3431,6 +3432,17 @@ function litAgain(chat) {
   if (!lit || Date.now() >= lit.until) return;
   const m = chat.querySelector(`:scope > .msg[data-uuid="${CSS.escape(lit.uuid)}"]`);
   if (m) m.classList.add("search-hit");
+}
+// a taken open released a held reply of a peer's turn (it is stamped with the time of the tap, so it is the newest message): the thread follows the bottom and lights it
+// for a moment (litAgain draws the light again when the message is drawn as another node). Safe on a page with no thread or a reply not on it: it only sets the state.
+function showReleased(uuid) {
+  const lit = state.lit = { uuid, until: Date.now() + 4000 };
+  chatScroll.pinned = true; chatScroll.unseen = false;
+  setTimeout(() => {
+    if (state.lit === lit) state.lit = null;
+    const chat = $("#chat");
+    if (chat) for (const x of chat.querySelectorAll(":scope > .msg.search-hit")) x.classList.remove("search-hit");
+  }, 4000);
 }
 
 const lastUuid = () => { const xs = $("#chat").querySelectorAll(":scope > .msg[data-uuid]"); return xs.length ? xs[xs.length - 1].dataset.uuid : null; };

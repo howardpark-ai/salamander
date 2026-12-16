@@ -16,6 +16,8 @@ All names are invented. Each test writes under its own tmp_path, which pytest re
 from __future__ import annotations
 
 import datetime
+import shutil
+import subprocess
 import json
 import time
 from pathlib import Path
@@ -317,3 +319,38 @@ def test_the_panel_and_the_rule_share_one_transcript_parse_and_the_facts_are_the
     drawn = CC.draw(w.path, OWNER, now=now, state_dir=w.state)
     assert len(reads) == 1 and second == [], (reads, second)                 # panel and rule: one parse between them
     assert [r["state"] for r in rows] == ["answer-ready"] and drawn == CC.draw(w.path, OWNER, now=now, state_dir=w.state)
+
+
+# ---------- app.js: every function the press path calls is one the page has at top level ----------
+
+NODE = shutil.which("node")
+
+
+def _app_scope() -> set:
+    """Runs the whole static/app.js in node on a stub page (any name it meets is a harmless stand-in) and returns what it declared at top level: a function
+    declared inside another function (a misplaced block) is not among them, which is how the press path once threw a ReferenceError."""
+    prog = r"""
+const vm = require("vm"), fs = require("fs");
+const src = fs.readFileSync(0, "utf8");
+const stub = () => new Proxy(function () {}, {
+  get: (t, k) => (k === Symbol.toPrimitive ? () => "" : k === "then" ? undefined : k === "length" ? 0 : stub()),
+  apply: () => stub(), construct: () => stub(), has: () => true, set: () => true });
+const store = {};
+const sandbox = new Proxy(store, { has: () => true, get: (t, k) => (k in t ? t[k] : k === Symbol.unscopables ? undefined : stub()), set: (t, k, v) => ((t[k] = v), true) });
+try { vm.runInContext(src, vm.createContext(sandbox)); } catch (e) { /* the page's own start-up meets the stub; the declarations are hoisted before it runs */ }
+console.log(JSON.stringify(Object.keys(store).filter((k) => typeof store[k] === "function")));
+"""
+    out = subprocess.run([NODE, "-e", prog], input=(STATIC / "app.js").read_text(), capture_output=True, text=True, check=True, timeout=60).stdout
+    return set(json.loads(out))
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_every_function_the_press_path_calls_is_declared_at_the_top_level_of_the_page():
+    import re
+    app = (STATIC / "app.js").read_text()
+    declared = set(re.findall(r"^\s*(?:async\s+)?function\s+(\w+)\s*\(", app, re.M))
+    press = app[app.index("function pressHeld("):app.index("function drawOriginals(")]
+    called = {n for n in re.findall(r"(?<![.\w])(\w+)\(", press) if n in declared and n not in ("pressHeld",)}
+    assert {"showReleased", "drawOriginals", "chatGoChat"} <= called
+    missing = called - _app_scope()
+    assert not missing, f"called by pressHeld but not declared at the top level of app.js: {sorted(missing)}"
