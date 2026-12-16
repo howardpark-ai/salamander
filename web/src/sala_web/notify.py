@@ -360,12 +360,11 @@ class Notifier:
         for s in S.read_live_sessions(self.settings):
             if not s.name:
                 continue
-            if prefs.replies == "chat" and s.name == chat_session() and CU.from_store(self.settings.sala_state_dir):
+            if self._by_store(s, prefs):
                 try:
                     self._store_events(s, state, floor, prefs, out)
                 except Exception as e:     # one unreadable store never stops the others
                     log.warning("push: could not read a session: %s", type(e).__name__)
-                continue
             try:
                 path = TR.transcript_path(self.settings.projects_dir, s.cwd, s.session_id)
                 if path is None:
@@ -382,6 +381,10 @@ class Notifier:
                 self._seen[s.session_id] = stamp
         return list({e["tag"]: e for e in out}.values())     # a conversation has one notification: its newest
 
+    def _by_store(self, s, prefs: Prefs) -> bool:
+        """Whether the chat session's replies come from the chat store (the cards, files and error lines of its turns still come from the transcript)."""
+        return prefs.replies == "chat" and s.name == chat_session() and CU.from_store(self.settings.sala_state_dir)
+
     def _session_events(self, s, path, size: int, state: dict, floor: float, prefs: Prefs, out: list[dict]) -> bool:
         """Adds the events of one session to `out`; True when a reply is not yet known to be final or drawn, so the session is read again."""
         window = CT.WINDOW_FIRST
@@ -395,7 +398,7 @@ class Notifier:
         waiting, drawn = False, None
         owner = owner_name()
         if prefs.replies == "chat" and s.name == chat_session():
-            return self._thread_events(s, path, turns, lines, state, floor, prefs, owner, out)
+            return self._thread_events(s, path, turns, lines, state, floor, prefs, owner, out, cards_only=self._by_store(s, prefs))
         for n, turn in enumerate(turns):
             reply = next((r for r in reversed(turn.replies) if r["text"]), None)
             if reply is None or reply["ts"] is None or not reply["uuid"]:
@@ -454,8 +457,10 @@ class Notifier:
             if line:
                 out.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line))
 
-    def _thread_events(self, s, path, turns: list, lines: list, state: dict, floor: float, prefs: Prefs, owner: str, out: list[dict]) -> bool:
-        """_session_events for the chat session with replies = chat: its messages are the ones the chat thread draws from the session."""
+    def _thread_events(self, s, path, turns: list, lines: list, state: dict, floor: float, prefs: Prefs, owner: str, out: list[dict], cards_only: bool = False) -> bool:
+        """_session_events for the chat session with replies = chat: its messages are the ones the chat thread draws from the session. `cards_only`: the replies are
+        the store's (_store_events), so a reply of a turn is left to it and what rings here is what the store does not hold: a question card, a sent file, an
+        API error's line."""
         from . import chatcausal as CC     # here, not at the top: these build on chatkeep, which imports the chat page
         from . import chatthread as TH
         draw = CC.draw(path, owner, state_dir=self.settings.sala_state_dir)
@@ -485,7 +490,7 @@ class Notifier:
             # owner) cannot be told apart from a final reply, so it keeps ringing as before.
             if uuid in progress and not any(b["kind"] in ("question", "file_image", "file_sent") for b in message["blocks"]):
                 continue
-            if uuid in replies and uuid not in final:
+            if uuid in replies and (cards_only or uuid not in final):
                 continue
             if uuid in scheduled and not prefs.scheduled:
                 continue
@@ -493,6 +498,8 @@ class Notifier:
             turn, text = replies.get(uuid, (None, ""))
             if line and rings_for_owner(turn, text, owner):
                 out.append(self._reply_event(s, "scheduled" if uuid in scheduled else "reply", uuid, line))
+        if cards_only:
+            return False
         # a final reply the thread does not draw yet (its Stop hooks still run) is asked about again, for THREAD_WAIT_S at most
         waiting = False
         for reply in (r for turn in turns for r in turn.replies):

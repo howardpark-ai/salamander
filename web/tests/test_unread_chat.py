@@ -534,3 +534,64 @@ def test_the_old_path_is_kept_behind_the_flag(store, from_store, monkeypatch):
     assert from_store.count() == 1
     monkeypatch.setenv("SALA_CHAT_FROM", "transcript")
     assert from_store.st.reply_ts(CWD, SID, name=CHAT) == MS(3)
+
+
+# ---------- a store that cannot be read never fails the list ----------
+
+def _hand_written(root, name, rows):
+    d = CS._dir(root)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{CS._stem(name)}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
+def _line(seq, frm, to, body, at, **more):
+    return {"v": 1, "id": f"r:{CHAT}:{seq}", "seq": seq, "from": frm, "to": to, "kind": "text", "status": "ok", "label": None, "bg": 0, "body": body, "ts": at,
+            "day": "2026-12-01", "src": "hook-stop", **more}
+
+
+def test_a_void_line_with_a_list_ref_does_not_fail_the_list_and_the_transcript_is_read(store, from_store):
+    store.write([human("hi", 1), assistant("From the transcript.", 3)])
+    _hand_written(from_store.root_dir, CHAT, [_line(1, CHAT, "user", "Hello.", AT(1)),
+                                              {"v": 1, "id": f"r:{CHAT}:2", "seq": 2, "kind": "void", "ref": ["not", "an", "id"], "ts": AT(2)}])
+    s = sd()
+    from_store.st.annotate(scopes_of(s), AT(20))                         # first sight
+    store.append([peer("Another Claude session sent a message:\nfrom: chat-other\n\nlook", 4), assistant("[for Rowan] urgent: Look.", 5)])
+    s = sd()
+    from_store.st.annotate(scopes_of(s), AT(20))
+    assert (s["unread"], s["unread_count"]) == (True, 1)                 # the transcript's answer for this call
+    assert from_store.st.mark_read(CHAT, CWD, SID, AT(20)) is True
+
+
+def test_a_session_name_the_store_rejects_does_not_fail_the_list(store, from_store):
+    bad = ".bad-name"
+    state = UR.ReadState(store.path, store.transcript.parent.parent, chat=lambda: bad, owner=lambda: OWNER, store_root=from_store.root_dir)
+    store.write([human("hi", 1), assistant("Hello.", 2)])
+    s = sd(bad)
+    state.annotate(scopes_of(s), AT(20))
+    store.append([human("again", 7), assistant("Second.", 8)])
+    s = sd(bad)
+    state.annotate(scopes_of(s), AT(20))
+    assert (s["unread"], s["unread_count"]) == (True, 1)
+    assert state.mark_read(bad, CWD, SID, AT(21)) is True
+
+
+# ---------- the marker a transcript made, at the first read of the store ----------
+
+def test_a_store_reply_just_after_a_transcripts_marker_is_that_reply_and_a_later_one_is_new(store, from_store):
+    marker = AT(10)
+    store.path.parent.mkdir(parents=True, exist_ok=True)
+    store.path.write_text(json.dumps({"version": 1, "sessions": {CHAT: {"read": marker, "seen": marker}}}))
+    from_store.reply("The reply the owner already read.", marker + 5_000)
+    s = sd()
+    from_store.st.annotate(scopes_of(s), AT(20))
+    assert (s["unread"], s["unread_count"]) == (False, 0)
+    from_store.reply("A new one.", marker + 300_000)
+    s = sd()
+    from_store.st.annotate(scopes_of(s), AT(20))
+    assert (s["unread"], s["unread_count"]) == (True, 1)
+    from_store.st.mark_read(CHAT, CWD, SID, AT(20))
+    assert json.loads(store.path.read_text())["sessions"][CHAT]["store"] is True      # the marker is a store time now: no grace
+    from_store.reply("Right after it.", marker + 300_000 + 5_000)
+    s = sd()
+    from_store.st.annotate(scopes_of(s), AT(20))
+    assert s["unread_count"] == 1

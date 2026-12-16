@@ -1354,3 +1354,33 @@ def test_a_scheduled_turns_reply_follows_its_own_setting_in_the_store_path(store
     stored.put("delivered", "[scheduled-turn] evening report")
     stored.put("reply", "Report: still quiet.")
     assert [(m["body"]) for m in stored.tick()] == ["Report: still quiet."]
+
+
+@pytest.mark.parametrize("tool,given,body", [
+    ("AskUserQuestion", QUESTION, "Which plan do we take?"),
+    ("SendUserFile", {"files": ["/srv/demo/work/build_log.txt"], "caption": "The log of the build"}, "The log of the build"),
+    ("SendUserFile", {"files": ["/srv/demo/work/chart.png"]}, "chart.png"),
+])
+def test_a_question_card_and_a_sent_file_ring_once_when_the_replies_come_from_the_store(stored, tool, given, body):
+    stored.typed()
+    stored.call(tool, given)
+    assert [m["body"] for m in stored.tick()] == [body]
+    assert stored.tick(later=600) == []
+
+
+def test_an_api_errors_line_rings_once_when_the_replies_come_from_the_store(stored):
+    stored.typed()
+    stored._line({"type": "assistant", "isApiErrorMessage": True, "message": {"role": "assistant", "model": "<synthetic>", "stop_reason": "stop_sequence",
+                                                                           "content": [{"type": "text", "text": "API Error: the service is overloaded"}]}})
+    assert [m["body"] for m in stored.tick()] == ["API Error: the service is overloaded"]
+    assert stored.tick(later=600) == []
+
+
+def test_a_final_text_reply_rings_from_the_store_alone_and_not_a_second_time_from_the_transcript(stored):
+    stored.typed()
+    stored.reply("All done.")
+    stored.hooks_passed()
+    assert stored.tick() == []                       # the store holds no line for it yet: the transcript's copy does not ring
+    stored.put("reply", "All done.")
+    assert [m["body"] for m in stored.tick()] == ["All done."]
+    assert stored.tick(later=THREAD_PAST) == []
