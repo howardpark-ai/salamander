@@ -5,7 +5,9 @@ Read-only. Times are shown in SALA_TZ (an IANA name), else this machine's own zo
 
   chat log --session NAME [--since T] [--until T] [--json]       the lines of the session, oldest first
   chat log --session NAME --check TEXT_OR_ID [--since T] [--until T]
-                                                                 exit 0 when a rendered message matches, 1 when none does
+                                                                 exit 0 when a rendered message matches, 1 when none does; prints a line for each open
+                                                                 request row of the session: `found ROW item ID state open`, or `not found ROW` with no item,
+                                                                 or `error ROW reason` (exit 1) when a row or ledger line cannot be read
   chat delivered --session NAME [--json] <message-id>...         per hand-off message id: was the reply that carried it drawn, and when (lib/chatdelivered.py)
 
 T is HH:MM (today in that zone) or an ISO date or date and time (2026-12-04, 2026-12-04T18:35, with an offset or without: without, the zone's own).
@@ -97,6 +99,52 @@ def matches(r, want):
     return bool(t) and w[:PREFIX].rstrip().casefold() == t.casefold()
 
 
+def ledger_lines(root, session, z, now_ms=None):
+    """(lines, bad): one line per open row of the request ledger (<sala state>/chat-record/ledger, web/src/sala_web/chatledger.py) of `session`, oldest first, and
+    whether any of them is an error. `found <row id> item <item id> state <state>` is a row the work was handed over for (the ledger holds its item id; `state` is the
+    row's own, "open"), `not found <row id>` a row with none, `error <row id> <reason>` a row whose item cannot be read, or a ledger line that is not an event (its id
+    when it still shows one, else `ledger`), or `error ledger <reason>` a ledger that cannot be read at all. No open row, or no ledger, gives no line. Read-only: no
+    network, no board call, no write."""
+    d = os.path.join(root, "chat-record", "ledger")
+    if not os.path.isdir(d):
+        return [], False
+    sys.dont_write_bytecode = True
+    src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "src")
+    if src not in sys.path:
+        sys.path.insert(0, src)
+    now = now_ms if now_ms is not None else int(datetime.datetime.now().timestamp() * 1000)
+    lines = []
+    try:
+        from sala_web import chatledger
+        rows = chatledger.fold(chatledger.events(root, now, zone=z))
+        closed = {i for r in rows if r["state"] == "closed" for i in (r["id"], *r["aliases"])}
+        for r in rows:
+            if r["state"] != "open" or r["session"] != session:
+                continue
+            if not isinstance(r["item"], str):
+                lines.append("error %s item unreadable" % r["id"])
+            else:
+                lines.append("found %s item %s state %s" % (r["id"], r["item"], r["state"]) if r["item"] else "not found %s" % r["id"])
+        names = sorted(n for n in os.listdir(d) if n.endswith(".jsonl"))[-(chatledger.LOOKBACK_DAYS + 1):]
+        for n in names:
+            with open(os.path.join(d, n), encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if not line.strip():
+                        continue
+                    try:
+                        e = json.loads(line)
+                    except ValueError:
+                        e = None
+                    if isinstance(e, dict) and e.get("kind") in chatledger.KINDS and isinstance(e.get("id"), str) and isinstance(e.get("ts"), int):
+                        continue
+                    m = re.search(r'"id"\s*:\s*"([^"]{1,160})"', line)
+                    if m is None or m.group(1) not in closed:
+                        lines.append("error %s unreadable ledger line" % (m.group(1) if m else "ledger"))
+    except Exception as x:
+        lines.append("error ledger %s" % fold(type(x).__name__))
+    return lines, any(l.startswith("error ") for l in lines)
+
+
 def main(argv, root, out=sys.stdout, err=sys.stderr):
     if len(argv) >= 1 and argv[0] in ("-h", "--help", "help"):
         print(USAGE, file=out)
@@ -165,7 +213,10 @@ def main(argv, root, out=sys.stdout, err=sys.stderr):
             hi = t
     rows = [r for r in read(root, session) if (lo is None or r["time"] >= lo) and (hi is None or r["time"] <= hi)]
     if check is not None:
-        return 0 if any(matches(r, check) for r in rows) else 1
+        lines, bad = ledger_lines(root, session, z)
+        for line in lines:
+            print(line, file=out)
+        return 0 if any(matches(r, check) for r in rows) and not bad else 1
     if as_json:
         print(json.dumps([{"time": r["time"].astimezone(z).isoformat(timespec="seconds"), "session": r["session"], "id": r["id"], "kind": r["kind"],
                            "hash": r["hash"], "text": r["text"]} for r in rows], ensure_ascii=False), file=out)
