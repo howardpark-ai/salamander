@@ -16,7 +16,7 @@ async function openShellSession() {
 }
 (async function () {
   const arg = new URLSearchParams(location.search).get("arg") || "";
-  let base = "/tty/?arg=", shellSession = "";
+  let base = ((u) => u.pathname + u.search)(new URL("tty/?arg=", document.baseURI)), shellSession = "";   // the page's own base: a path prefix is in it
   try {
     const r = await fetch("api/config", { cache: "no-store" });
     const c = r.ok ? await r.json() : {};

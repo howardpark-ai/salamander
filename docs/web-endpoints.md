@@ -13,7 +13,7 @@ command runs there, POST /api/s/<pid>/send-now, whose only write to tmux is Ctrl
 behind one running step, and POST /api/spawn, which queues a new session through sala's operation queue, `sala op spawn`, and makes
 none itself):
 
-  GET  /                          the page (v3; /?arg=<tmux session> redirects to /terminal first)
+  GET  /                          the page (v3; /?arg=<tmux session> redirects to /terminal first; under SALA_WEB_PATH_PREFIX, to <prefix>/terminal)
   GET  /s/<name>, /overview,      the same page: each view of it has an address of its own (static/address.js): a session, the sessions overview (every live
        /schedules, /machines,     session's role, status, model and lane, with account usage and API spend above them) and its other tabs, a lane's details,
        /usage, /lane/<id>,        the New session page and its quick form, the search results and the Harness page (/harness). /list is a relative 302 to overview. /s/ with no name is a 404. An
@@ -116,7 +116,7 @@ none itself):
                                   the file the briefing job keeps in sala's state dir (spend.py read_api_limit; null when it is
                                   missing or unreadable)
   GET  /api/account               the signed-in account of this request (account.py), asked of the sign-in proxy with the request's gate cookie:
-                                  {"email": addr | null, "source": bool} (+ "signOut", "switch": the menu rows' paths, when source; both /app-signin/signout for the app's own session); source is false (SALA_ACCOUNT_SOURCE
+                                  {"email": addr | null, "source": bool} (+ "signOut", "switch": the menu rows' paths, when source; both /app-signin/signout for the app's own session; every path starts with SALA_WEB_PATH_PREFIX when one is set); source is false (SALA_ACCOUNT_SOURCE
                                   unset, the default) -> no call, email null. Read-only, no-store; a source that fails is a null email
                                   With an address, "name" too: the display name saved for it, else the part of the address before the @
   PUT  /api/account/name          {"name": text}: save the display name of the signed-in account of this request (the sidebar header shows it); one line, at most

@@ -34,6 +34,7 @@ from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 
 from . import wheresight
+from .config import path_prefix
 
 log = logging.getLogger("sala_web")
 
@@ -181,7 +182,7 @@ def routes(signin: AppSignin) -> list[Route]:
             cookies = signin.take(code, verifier if VERIFIER_RE.fullmatch(verifier) else "")
         if not cookies:
             return refuse(400, FAILED, "no match")
-        resp = Response(status_code=303, headers={**HEADERS, "Location": "/"})
+        resp = Response(status_code=303, headers={**HEADERS, "Location": path_prefix() + "/"})
         for name, value in cookies:
             resp.headers.append("set-cookie", f"{name}={value}; Secure; HttpOnly; Path=/; SameSite=Lax; {COOKIE_AGE_ATTR}={COOKIE_MAX_AGE}")
         log.info("app-signin: picked up")

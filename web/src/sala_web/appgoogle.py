@@ -40,7 +40,7 @@ from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 
 from . import appsignin
-from .config import sala_setting
+from .config import path_prefix, sala_setting
 
 log = logging.getLogger("sala_web")
 
@@ -354,7 +354,7 @@ def routes(g: AppGoogle) -> list[Route]:
         # land on "/", where the gate answers 401 and the app shows its own sign-in. Nothing is stored; a cookie that is not good clears the same way. The
         # browser sign-in leaves the gate's cookies in the WebView instead (HttpOnly: only this answer can expire them), so each one the request carries goes too.
         # It needs no app Google sign-in: it only expires cookies.
-        resp = Response(status_code=303, headers={**appsignin.HEADERS, "Location": "/"})
+        resp = Response(status_code=303, headers={**appsignin.HEADERS, "Location": path_prefix() + "/"})
         names = [COOKIE] + [n for n, _ in appsignin.gate_cookies(request.headers.get("cookie"))]
         for name in dict.fromkeys(names):
             resp.headers.append("set-cookie", f"{name}=; Secure; HttpOnly; Path=/; SameSite=Lax; {appsignin.COOKIE_AGE_ATTR}=0")

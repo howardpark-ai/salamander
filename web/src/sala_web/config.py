@@ -36,6 +36,14 @@ def sala_setting(name: str, default: str = "") -> str:
     return found or default
 
 
+def path_prefix() -> str:
+    """The path the app is served under behind a strip-prefix proxy (SALA_WEB_PATH_PREFIX, `/sessions` for `https://host/sessions/`), or "" (the
+    default: served at the root). Normalized to a leading "/" and no trailing one; a value with a character a path segment cannot hold is "" (off).
+    The proxy removes it before the app sees the path, so no route changes: only the absolute links and redirects the app builds carry it."""
+    v = sala_setting("SALA_WEB_PATH_PREFIX").strip().strip("/")
+    return "/" + v if v and re.fullmatch(r"[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*", v) else ""
+
+
 def _config_value(raw: str) -> str:
     raw = raw.strip()
     if raw[:1] in ("'", '"'):
@@ -302,7 +310,8 @@ class Settings:
     sala_models: Path = field(default_factory=lambda: Path(
         os.environ.get("SALA_WEB_SALA_MODELS") or _state_home() / "salamander" / "models.tsv"))
     terminal_url: str = field(default_factory=lambda: os.environ.get(
-        "SALA_WEB_TERMINAL_URL", "/tty/?arg="))  # ttyd behind the same host and Access app
+        "SALA_WEB_TERMINAL_URL", path_prefix() + "/tty/?arg="))  # ttyd behind the same host and Access app (under the path prefix, when one is set)
+    path_prefix: str = field(default_factory=path_prefix)   # SALA_WEB_PATH_PREFIX, read once: "" or "/sessions"
     max_upload_bytes: int = 20 * 1024 * 1024   # an image
     # any other file: streamed to disk, refused past this size or when it would leave under min_free_bytes free
     max_file_upload_bytes: int = 500 * 1024 * 1024
