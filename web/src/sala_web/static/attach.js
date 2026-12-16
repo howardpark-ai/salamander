@@ -588,9 +588,9 @@
     // (no accept: any file, multiple; on Android the chooser offers camera, gallery and files), feeding the same
     // addAttachment path as a paste. The value is cleared after each pick, so the same photo can be chosen
     // again (a "change" would not fire for it otherwise).
-    // On Android (its user agent) the button opens a two-entry menu instead: "Photos and videos" opens the photo input (accept image
+    // On Android (its user agent) or any touch-first device (coarse pointer) the button opens a two-entry menu instead: "Photos and videos" opens the photo input (accept image
     // and video, which Android Chrome shows as its photo picker), "Files and camera" opens the chooser above (no accept). Every
-    // other platform keeps the single tap straight to the chooser. The menu closes on a tap outside, Escape, or focus leaving it.
+    // other device keeps the single tap straight to the chooser. The menu closes on a tap outside, Escape, or focus leaving it.
     const takePicks = (input) => {
       const files = [...(input.files || [])];
       input.value = "";
@@ -598,8 +598,11 @@
     };
     fileInput.addEventListener("change", () => takePicks(fileInput));
     photoInput.addEventListener("change", () => takePicks(photoInput));
-    const onAndroid = /\bAndroid\b/.test(navigator.userAgent || "");
-    if (!onAndroid) {
+    // A touch-first device gets the menu: Android in the user agent, or a coarse primary pointer (a tablet whose Chrome sends a
+    // desktop agent; a touchscreen laptop's primary pointer is fine, so it keeps the direct chooser).
+    const wantsAttachMenu = () => /\bAndroid\b/.test(navigator.userAgent || "")
+      || !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+    if (!wantsAttachMenu()) {
       attachBtn.addEventListener("click", () => { if (!isBusy()) fileInput.click(); });
     } else {
       let attachOpen = false;
