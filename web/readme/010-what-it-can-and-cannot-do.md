@@ -217,7 +217,9 @@
   Any other file shows as a
   chip with a generic file icon, its name and its size (the bar and "Uploading 42% of 640 MB" while it goes up, from an
   `XMLHttpRequest`'s progress; "Failed: <reason>" on the chip when it does not), with the same remove button (which
-  also stops an upload still going). It goes up as the raw body of `POST /api/upload?name=<its name>` and is
+  also stops an upload still going). It goes up as the raw body of `POST /api/upload?name=<its name>` (a file over 32 MiB in
+  pieces of 8 MiB through `/api/upload/chunked`, because a proxy in front may refuse one request over 100 MB; the same stored
+  file and answer) and is
   **streamed to disk** in 1 MB pieces, never held whole in memory: at most **500 MB** (`max_file_upload_bytes`; the
   page refuses a bigger file before sending it), refused with 413 the moment the running size passes the limit, and
   with 507 when it would leave under **2 GB** free (`min_free_bytes`, checked up front and every 64 MB); the folder

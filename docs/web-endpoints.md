@@ -278,6 +278,11 @@ none itself):
   POST /api/upload                raw body -> stored under uploads/: an image (Content-Type image/png|jpeg|gif|webp) under a
                                   random name; any other file (?name=<its name>) streamed to disk, 500 MB at most, as
                                   uploads/<random folder>/<its name made safe> -> {"ok", "name", "path", ...}
+  POST /api/upload/chunked        ?name=&size= -> {"ok", "id", ...}: opens a file sent in pieces (the page does so over 32 MiB; a proxy in
+                                  front may refuse a body over 100 MB). PUT /api/upload/chunked/<id>?offset=N appends one piece (64 MB
+                                  at most; another offset is a 409 with "held"), GET gives {"held", "size"}, POST finishes (the single
+                                  POST's answer, once the declared size is held), DELETE ends it. Same name, size, disk and empty
+                                  rules and the same access as POST /api/upload; an abandoned one is swept after a day
   GET  /api/upload/<hex>/<name>   the owner's only. A stored file read back, with byte ranges (200, 206, 416): a video (.mp4 .m4v
                                   .webm .mov) inline, any other file as a download; <hex> is the 32 lowercase hex characters of
                                   its folder; a bad reference is a 400 and a missing file, or a path leaving uploads/, a 404
