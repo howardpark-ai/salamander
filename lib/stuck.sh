@@ -279,7 +279,7 @@ sq_row_open() {  # <session> <key prefix> <pane id> <summary> — opens (or upda
 }
 sq_settle() {  # <session> <key prefix> — the pane shows no question any more: close its row and its board item and drop its record (a failed clear or close keeps what the retry needs, four tries at most)
     local sess=$1 k=$2 row pane bpend bpendn
-    sq_board_retire "$sess" "$k" "moot: the pane no longer shows the window (answered in the terminal)"   # one flush of the close per tick, made inside the retire
+    sq_board_retire "$sess" "$k" "moot: the window was answered in the terminal, so nothing was typed; a tap now is too late"   # one flush of the close per tick, made inside the retire
     sq_get_r bpend "$k.bpend"; sq_get_r bpendn "$k.bpendn"
     sq_get_r row "$k.row"; sq_get_r pane "$k.pane"
     if [ -n "$row" ]; then
@@ -709,6 +709,16 @@ sq_board_press() {  # <pane> <number> <preview 0|1> <label> → 0 when the key w
     else sq_log "choice: the focus did not move to option $2 of the preview card; Enter not pressed"; fi
     return 0
 }
+sq_board_late() {  # <session> <key prefix> <log text> <reason> — a tap came after its window was gone: nothing is typed, the item is closed with the reason (plain words, shown on the item) and forgotten with its window, so what the pane shows now is raised fresh
+    sq_board_note "$2" "$1: $3"
+    sq_board_retire "$1" "$2" "$4"
+    sq_set "$2.bhash" ""; sq_set "$2.bnonce" ""; sq_set "$2.barm" ""; sq_set "$2.barmh" ""; sq_set "$2.btries" ""
+}
+sq_perm_what() {  # → " · command: …; file: …" for a permission log line: the card's own masked text (sq_perm_read), one line, each cut to 200 characters
+    local c=${SQ_PERM_CMD//[[:cntrl:]]/ } f=${SQ_PERM_FILE//[[:cntrl:]]/ }
+    [ "${#c}" -le 200 ] || c="${c:0:199}…"; [ "${#f}" -le 200 ] || f="${f:0:199}…"
+    printf ' · command: %s; file: %s' "${c:-none}" "${f:-none}"
+}
 sq_board_answer() {  # <session> <key prefix> <pane> <hash> — the item is open for this window: read the pick and press it when it is safe
     local sess=$1 k=$2 pane=$3 hash=$4 item ans r i n="" lab want pv=0 raised kind
     sq_get_r item "$k.bitem"
@@ -716,7 +726,7 @@ sq_board_answer() {  # <session> <key prefix> <pane> <hash> — the item is open
     ans=${ans%%$'\n'*}; [ -n "$ans" ] || return 0   # not answered yet
     if pane_watched "$sess"; then sq_board_note "$k" "$sess: $item is answered ($ans), held: somebody is at the pane"; return 0; fi
     sq_get_r raised "$k.bhash"   # the window the item was raised for, as the state recorded it: the screen is read again right before the key
-    r=$(sq_read "$pane") && [ -n "$raised" ] && [ "${r%%$'\t'*}" = "$raised" ] || { sq_board_note "$k" "$sess: $item is answered, held: the window is not the one it was raised for"; return 0; }
+    r=$(sq_read "$pane") && [ -n "$raised" ] && [ "${r%%$'\t'*}" = "$raised" ] || { sq_board_late "$sess" "$k" "$item is answered, held: the window is not the one it was raised for" "moot: too late, the window changed before your tap, so nothing was typed"; return 0; }
     sq_get_r kind "$k.bkind"
     if [ "$kind" = perm ]; then sq_perm_answer "$sess" "$k" "$pane" "$item" "$ans"; return 0; fi
     if [ "$kind" = trust ]; then sq_trust_answer "$sess" "$k" "$pane" "$item" "$ans"; return 0; fi
@@ -733,28 +743,29 @@ sq_board_answer() {  # <session> <key prefix> <pane> <hash> — the item is open
         sq_board_retire "$sess" "$k" "pressed: $ans"
     else sq_board_note "$k" "$sess: $item is answered, but the key could not be sent"; fi
 }
-sq_perm_arm() {  # <session> <key prefix> <pane> <item> — the first tap on a protected dialog (or a second one that came too late): nothing is typed; the item is retired and the confirming one raised
-    local sess=$1 k=$2 pane=$3 item=$4 now hash
+sq_perm_arm() {  # <session> <key prefix> <pane> <item> [late] — the first tap on a protected dialog (or a second one that came too late): nothing is typed; the item is retired and the confirming one raised
+    local sess=$1 k=$2 pane=$3 item=$4 late=${5:-} now hash why="armed: nothing was typed; the confirming tap is asked on a new item"
     _now_r now; sq_get_r hash "$k.bhash"
-    sq_log "choice: permission dialog of $sess touches a protected place ($SQ_PERM_PROT): $item arms it, nothing typed; a second tap within $SALA_PERM_ARM s sends it"
-    sq_board_retire "$sess" "$k" "armed: the second tap is asked on a new item"
+    [ -z "$late" ] || why="moot: too late, the confirming tap came more than $SALA_PERM_ARM seconds after the first, so nothing was typed; asked again on a new item"
+    sq_log "choice: permission dialog of $sess touches a protected place ($SQ_PERM_PROT): $item arms it, nothing typed; a second tap within $SALA_PERM_ARM s sends it$(sq_perm_what)"
+    sq_board_retire "$sess" "$k" "$why"
     sq_set "$k.barm" "$now"; sq_set "$k.barmh" "$hash"; sq_set "$k.bnonce" "$now$(( RANDOM % 90 + 10 ))"; sq_set "$k.bhash" ""; sq_set "$k.btries" ""
     sq_board_raise "$sess" "$k" "$pane" "$hash" ""
 }
 sq_perm_answer() {  # <session> <key prefix> <pane> <item> <label> — the card was answered; the watched check and the window's hash are done. Types the Yes or No row only on the strict permission reading of the screen right now
     local sess=$1 k=$2 pane=$3 item=$4 ans=$5 act armed ahash bh now key what
-    sq_perm_load "$pane" || { sq_board_note "$k" "$sess: $item is answered, held: the screen is no longer a permission dialog"; return 0; }
+    sq_perm_load "$pane" || { sq_board_late "$sess" "$k" "$item is answered, held: the screen is no longer a permission dialog" "moot: too late, the permission dialog is gone, so nothing was typed"; return 0; }
     case "${ans,,}" in deny) act=deny;; "allow once") act=first;; "confirm allow") act=second;; *) sq_board_note "$k" "$sess: $item is answered ($ans), held: not one of the card's buttons"; return 0;; esac
     _now_r now; sq_get_r armed "$k.barm"; [[ $armed =~ ^[0-9]+$ ]] || armed=""
     sq_get_r ahash "$k.barmh"; sq_get_r bh "$k.bhash"; [ "$ahash" = "$bh" ] || armed=""   # the arm belongs to the screen the item was raised for
     case $act in
         deny) key=$SQ_PERM_NO; what=deny ;;
         first) [ -z "$SQ_PERM_PROT" ] || { sq_perm_arm "$sess" "$k" "$pane" "$item"; return 0; }; key=$SQ_PERM_YES; what=allow ;;
-        second) if [ -n "$SQ_PERM_PROT" ] && { [ -z "$armed" ] || [ $(( now - armed )) -gt "$SALA_PERM_ARM" ]; }; then sq_perm_arm "$sess" "$k" "$pane" "$item"; return 0; fi
+        second) if [ -n "$SQ_PERM_PROT" ] && { [ -z "$armed" ] || [ $(( now - armed )) -gt "$SALA_PERM_ARM" ]; }; then sq_perm_arm "$sess" "$k" "$pane" "$item" late; return 0; fi
                 key=$SQ_PERM_YES; what=allow ;;
     esac
     if sq_board_press "$pane" "$key" 0 "$ans"; then
-        sq_log "choice: permission dialog of $sess: $item answered from the board: $what (typed row $key)"
+        sq_log "choice: permission dialog of $sess: $item answered from the board: $what (typed row $key)$(sq_perm_what)"
         sq_set "$k.barm" ""; sq_set "$k.barmh" ""; sq_board_retire "$sess" "$k" "pressed: $what"
     else sq_board_note "$k" "$sess: $item is answered, but the key could not be sent"; fi
 }
@@ -776,7 +787,7 @@ sq_board_step() {  # <session> <key prefix> <pane> <hash> [summary] — the one 
     sq_get_r item "$k.bitem"; sq_get_r bhash "$k.bhash"
     if [ -n "$item" ] && [ "$bhash" != "$hash" ]; then
         sq_log "choice: the window of $sess changed; closing $item and raising again"
-        sq_board_retire "$sess" "$k" "moot: the window changed"; item=""; bhash=""; sq_set "$k.bhash" ""; sq_set "$k.bnonce" ""; sq_set "$k.barm" ""; sq_set "$k.barmh" ""
+        sq_board_retire "$sess" "$k" "moot: the window changed, so this item is closed and nothing was typed; a tap now is too late"; item=""; bhash=""; sq_set "$k.bhash" ""; sq_set "$k.bnonce" ""; sq_set "$k.barm" ""; sq_set "$k.barmh" ""
     fi
     if [ -z "$item" ]; then
         [ "$bhash" != "$hash" ] || return 0   # this window was raised once and is answered: never again
