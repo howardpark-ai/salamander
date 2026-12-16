@@ -157,7 +157,7 @@ def enter(browser) -> None:
 
 
 ROWS = r"""(() => {
-  const q = (s) => document.querySelector(s), menu = q('#v3-side-foot') || q('#top-tools');
+  const q = (s) => document.querySelector(s), menu = q('#v3-acc-pop') || q('#top-tools');
   const shown = (e) => !!e && e.getClientRects().length > 0;
   const kids = [...menu.children].filter(shown);
   const txt = (e) => e.textContent.replace(/\s+/g, ' ').trim();
@@ -210,7 +210,7 @@ def test_at_390_the_menu_fits_the_window_and_every_row_and_control_is_44_px_high
     small = [c for c in m["controls"] if c["tag"] in ("a", "button") and c["h"] < 43.9 and not c["seg"]]
     assert not small, small
     # the language segment is drawn small (a tab inside a 36 px track); each button takes a press 20 px above and below its centre (its ::after is 44 px high)
-    taps = browser.evaluate("""[...document.querySelectorAll('#v3-side-foot .side-lang button')].map((b) => { const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    taps = browser.evaluate("""[...document.querySelectorAll('#v3-acc-pop .side-lang button')].map((b) => { const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
       return [-20, 0, 20].map((d) => { const n = document.elementFromPoint(x, y + d); return !!n && b.contains(n); }); })""")
     assert len(taps) == 2 and all(all(t) for t in taps), taps
     search = browser.evaluate("['side-q', 'side-search'].map((i) => { const e = document.getElementById(i); return e && [i, e.getBoundingClientRect().height]; })")   # the box is above the lower part now
@@ -238,7 +238,7 @@ def test_the_colours_of_what_is_new_are_set_for_the_scheme(served, browser, monk
     menu_at(browser, served, monkeypatch, PHONE, scheme)
     click(browser, ".v3-tip-btn")
     got = browser.evaluate("""(() => { const s = (e, p) => getComputedStyle(e)[p], t = document.getElementById('v3-tip'), q = document.querySelector('.v3-tip-q'),
-      on = document.querySelector('#v3-side-foot .side-lang button[aria-pressed=true]'), sw = document.getElementById('v3-advanced'), th = document.getElementById('v3-theme');
+      on = document.querySelector('#v3-acc-pop .side-lang button[aria-pressed=true]'), sw = document.getElementById('v3-advanced'), th = document.getElementById('v3-theme');
       return { tip: [s(t, 'backgroundColor'), s(t, 'color')], q: s(q, 'borderTopColor'), seg: [s(on, 'backgroundColor'), s(on, 'color')], sw: s(sw, 'backgroundColor'), menu: s(document.getElementById('sidebar'), 'backgroundColor'),
                theme: s(th, 'color') }; })()""")
     rgb = lambda c: [float(x) for x in re.findall(r"[\d.]+", c)[:3]]  # noqa: E731
@@ -384,7 +384,7 @@ def test_opening_one_tooltip_closes_the_other_and_the_menu_closing_closes_the_bo
 def test_the_language_switch_words_the_menu_at_once_with_no_reload(served, browser, monkeypatch):
     menu_at(browser, served, monkeypatch, PHONE)
     browser.evaluate("window.__same = true; ''")
-    heads = lambda: browser.evaluate("[...document.querySelectorAll('#v3-side-foot h3.menu-head')].filter((h) => h.getClientRects().length).map((h) => h.textContent)")  # noqa: E731
+    heads = lambda: browser.evaluate("[...document.querySelectorAll('#v3-acc-pop h3.menu-head')].filter((h) => h.getClientRects().length).map((h) => h.textContent)")  # noqa: E731
     assert heads()[0] == "View" and browser.evaluate("document.getElementById('v3-screens').getAttribute('aria-label')") == "Screens"
     click(browser, ".side-lang [data-lang='ko']")
     assert wait_for(browser, "document.documentElement.lang === 'ko'", 5.0)
@@ -409,8 +409,8 @@ def test_the_theme_button_steps_auto_light_dark_sets_the_page_s_theme_and_keeps_
     bg = lambda: browser.evaluate("getComputedStyle(document.body).backgroundColor")  # noqa: E731
     state_of = lambda: browser.evaluate("(() => { const b = document.getElementById('v3-theme'); return [b.dataset.pref, b.getAttribute('aria-label')]; })()")  # noqa: E731
     light = bg()
-    assert browser.evaluate("document.querySelectorAll('#v3-side-foot .v3-theme-btn').length") == 1, "one button, not three"
-    assert browser.evaluate("document.getElementById('v3-side-foot').querySelector('.v3-seg, .v3-seg-btn') === null")
+    assert browser.evaluate("document.querySelectorAll('#v3-acc-pop .v3-theme-btn').length") == 1, "one button, not three"
+    assert browser.evaluate("document.getElementById('v3-acc-pop').querySelector('.v3-seg, .v3-seg-btn') === null")
     assert browser.evaluate("document.documentElement.getAttribute('data-theme')") is None
     assert state_of() == ["system", "Theme: Auto. Press for Light"]
     click(browser, "#v3-theme")
@@ -520,7 +520,7 @@ def test_each_section_s_rows_sit_in_one_group_and_a_titled_section_starts_furthe
     gaps = [b["head"]["t"] - a["grp"]["b"] for a, b in zip(secs, secs[1:]) if b["head"]]
     assert gaps and min(gaps) >= 12 and min(gaps) > max(rows_gap) + 8, f"sections are further apart than rows: {gaps} vs {rows_gap}"
     # a line over each titled section of the foot but the first one drawn, which has the foot's own line above it; no frame around a group, no line between rows
-    lines = browser.evaluate("""(() => { const f = document.getElementById('v3-side-foot'), top = (e) => getComputedStyle(e).borderTopWidth;
+    lines = browser.evaluate("""(() => { const f = document.getElementById('v3-acc-pop'), top = (e) => getComputedStyle(e).borderTopWidth;
       return { secs: [...f.querySelectorAll('section.v3-sec')].filter((s) => s.getClientRects().length).map((s) => [s.id, top(s)]),
                grps: [...f.querySelectorAll('.v3-grp, .v3-grp > *')].map(top) }; })()""")
     assert lines["secs"] == [["v3-sec-view", "0px"], ["v3-sec-settings", "1px"], ["v3-sec-advanced", "0px"]], lines
@@ -529,7 +529,7 @@ def test_each_section_s_rows_sit_in_one_group_and_a_titled_section_starts_furthe
 
 def test_the_theme_is_one_button_and_the_old_three_buttons_are_gone(served, browser, monkeypatch):
     menu_at(browser, served, monkeypatch, PHONE)
-    got = browser.evaluate("""(() => { const m = document.getElementById('v3-side-foot'), row = m.querySelector('.v3-color');
+    got = browser.evaluate("""(() => { const m = document.getElementById('v3-acc-pop'), row = m.querySelector('.v3-color');
       return { buttons: [...row.querySelectorAll('button')].map((b) => b.id), text: row.textContent.replace(/\\s+/g, ' ').trim(),
                words: [...m.querySelectorAll('button')].map((b) => b.textContent.trim()).filter((t) => ['Auto', 'Light', 'Dark'].includes(t)), svg: row.querySelectorAll('button svg').length }; })()""")
     assert got == {"buttons": ["v3-theme"], "text": "Theme", "words": [], "svg": 3}, got

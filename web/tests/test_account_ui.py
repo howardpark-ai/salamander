@@ -53,7 +53,7 @@ def account_menu(browser, served, monkeypatch, size, doc, scheme="dark"):
 
 
 SECTION = """(() => {
-  const s = document.getElementById('v3-sec-account'), menu = document.getElementById('v3-side-foot');
+  const s = document.getElementById('v3-sec-account'), menu = document.getElementById('v3-acc-pop');
   const shown = (e) => !!e && e.getClientRects().length > 0;
   const txt = (e) => e.textContent.replace(/\\s+/g, ' ').trim();
   const box = (e) => { const b = e.getBoundingClientRect(); return { t: b.top, b: b.bottom, l: b.left, r: b.right, h: b.height, w: b.width }; };
@@ -102,7 +102,7 @@ def test_signed_in_the_account_is_the_first_section_with_a_letter_the_address_an
     assert m["menu"]["r"] <= m["w"] and m["scrollW"] <= m["w"] and m["menuScrollW"] <= m["menuClientW"] + 1, m
 
 
-ICONS = """[...document.querySelectorAll('#v3-side-foot .v3-row')].filter((r) => r.getClientRects().length).map((r) => {
+ICONS = """[...document.querySelectorAll('#v3-acc-pop .v3-row')].filter((r) => r.getClientRects().length).map((r) => {
   const i = [...r.querySelectorAll(':scope > svg.v3-row-ic')];
   return i.map((s) => [s.dataset.ic, s.getBoundingClientRect().width, s.getBoundingClientRect().height]); })"""
 

@@ -72,7 +72,7 @@ def test_with_advanced_off_the_fleet_pieces_are_not_in_the_page(served, browser,
     assert browser.evaluate("document.getElementById('v3-go-pages') === null")
     assert browser.evaluate("!!document.getElementById('shell-btn') && !!document.getElementById('shell-drawer')"), "the Shell button and its drawer are not gated"
     assert browser.evaluate("[...document.querySelectorAll('#v3-screens a')].map((a) => a.id)") == ["v3-go-chat", "v3-go-overview"], "Chat and Overview are the daily rows"
-    assert browser.evaluate("[...document.querySelectorAll('#v3-side-foot h3.menu-head')].map((h) => h.id).includes('v3-h-fleet')") is False
+    assert browser.evaluate("[...document.querySelectorAll('#v3-acc-pop h3.menu-head')].map((h) => h.id).includes('v3-h-fleet')") is False
 
 
 @pytest.mark.parametrize("size", SIZES)

@@ -126,10 +126,12 @@ def test_the_entries_the_menu_held_are_reachable_inside_the_sidebar_and_work_the
     side_at(browser, served, monkeypatch, "/chat", size, scripts=[CONFIG])
     if size == PHONE:
         open_drawer(browser)
-    got = browser.evaluate(f"""(() => {{ const f = document.getElementById('v3-side-foot'), q = (s) => document.querySelector(s);
-      const ids = ['v3-theme', 'v3-advanced', 'v3-version'], inFoot = (s) => !!q(s) && f.contains(q(s));
-      return {{ side: {{ foot: !!f && document.getElementById('sidebar').contains(f), theme: inFoot('#v3-theme'), lang: [...document.querySelectorAll('.side-lang button')].every((b) => f.contains(b)),
-        adv: inFoot('#v3-advanced'), version: inFoot('#v3-version'), account: inFoot('#v3-sec-account') }},
+    click(browser, "#v3-acc-row")   # the controls are in the popup the account row opens; the version line stays in the foot
+    assert wait_for(browser, "!document.getElementById('v3-acc-pop').hidden", 5.0)
+    got = browser.evaluate(f"""(() => {{ const f = document.getElementById('v3-side-foot'), pop = document.getElementById('v3-acc-pop'), q = (s) => document.querySelector(s);
+      const ids = ['v3-theme', 'v3-advanced', 'v3-version'], inFoot = (s) => !!q(s) && (s === '#v3-version' ? f : pop).contains(q(s));
+      return {{ side: {{ foot: !!f && document.getElementById('sidebar').contains(f), theme: inFoot('#v3-theme'), lang: [...document.querySelectorAll('.side-lang button')].every((b) => pop.contains(b)),
+        adv: inFoot('#v3-advanced'), version: inFoot('#v3-version'), account: inFoot('#v3-sec-account') && f.contains(q('#v3-acc-row')) }},
         shown: ids.map((i) => [i, {SHOWN}(document.getElementById(i))]), inMenu: !!q('#top-tools #v3-theme, #top-tools #v3-advanced, #top-tools .side-lang, #top-tools #v3-version, #top-tools #side-search'),
         search: !!q('#sidebar #side-search'), dots: q('#v3-version') && q('#v3-version').textContent }} }})()""")
     assert got["side"] == {"foot": True, "theme": True, "lang": True, "adv": True, "version": True, "account": True}, got
@@ -271,10 +273,10 @@ def test_every_target_in_the_sidebar_is_44_px_and_the_toggle_says_whether_it_is_
       .filter({SHOWN}).map((e) => ({{ id: e.id || e.className, h: e.getBoundingClientRect().height, w: e.getBoundingClientRect().width }})).filter((r) => r.h < 43.9 || (r.id.includes('fold') && r.w < 43.9))""")
     assert small == [], small
     if not folded:
-        taps = browser.evaluate("""[...document.querySelectorAll('#v3-side-foot .side-lang button')].map((b) => { const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+        taps = browser.evaluate("""[...document.querySelectorAll('#v3-acc-pop .side-lang button')].map((b) => { const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
           return [-20, 0, 20].map((d) => { const n = document.elementFromPoint(x, y + d); return !!n && b.contains(n); }); })""")
         assert len(taps) == 2 and all(all(t) for t in taps), taps
-        assert browser.evaluate("[...document.querySelectorAll('#v3-side-foot .v3-row')].filter(%s).every((r) => r.getBoundingClientRect().height >= 43.9)" % SHOWN)
+        assert browser.evaluate("[...document.querySelectorAll('#v3-acc-pop .v3-row')].filter(%s).every((r) => r.getBoundingClientRect().height >= 43.9)" % SHOWN)
     names = browser.evaluate("[...document.querySelectorAll('#sidebar a, #sidebar button')].filter(%s).filter((e) => !(e.textContent.trim() || e.getAttribute('aria-label') || e.labels)).map((e) => e.id || e.className)" % SHOWN)
     assert names == [], names
 
