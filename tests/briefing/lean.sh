@@ -395,7 +395,7 @@ HOME="$T/home" BRIEFING_LOGDIR="$T/logs" "$D/lean-compare.sh" 2026-10-22 >/dev/n
 for f in summary-lean.sh lean-compare.sh gmail_fetch.py; do [ -x "$D/$f" ] && ok "$f is executable" || bad "$f is not executable"; done
 bash -n "$D/summary-lean.sh" && bash -n "$D/lean-compare.sh" && python3 -I -c 'import ast,sys;ast.parse(open(sys.argv[1]).read())' "$D/gmail_fetch.py" && ok "bash -n and a Python parse of the three scripts" || bad "syntax"
 U=$D/systemd; s=$U/sala-briefing-summary-lean.service; t=$U/sala-briefing-summary-lean.timer
-grep -qxF 'OnCalendar=*-*-* 06:00:00 UTC' "$t" && grep -qxF 'Persistent=true' "$t" && grep -qxF 'ExecStart=%h/.local/bin/salamander lane exec bedrock -- %h/salamander/contrib/briefing/summary-lean.sh --post' "$s" \
+grep -qxF 'OnCalendar=*-*-* 06:00:00 UTC' "$t" && grep -qxF 'Persistent=true' "$t" && grep -qxF 'ExecStart=/usr/bin/python3 -I -S %h/salamander/lib/jobrun.py run %n -- %h/.local/bin/salamander lane exec bedrock -- %h/salamander/contrib/briefing/summary-lean.sh --post' "$s" \
     && grep -qxF 'X-Model-Lane=bedrock' "$s" \
     && grep -q '^Description=.*posts the morning email summary to #briefing' "$s" \
     && ok "units: the lean service runs summary-lean.sh --post and its Description says it posts to #briefing; the timer fires at 06:00 UTC" || bad "lean units"

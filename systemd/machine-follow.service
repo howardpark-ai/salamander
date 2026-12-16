@@ -17,7 +17,7 @@ Type=oneshot
 WorkingDirectory=%h
 Environment=PYTHONUNBUFFERED=1
 Environment=PATH=%h/.bun/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=/usr/bin/python3 %h/salamander/lib/machine-follow.py
+ExecStart=/usr/bin/python3 -I -S %h/salamander/lib/jobrun.py run %n -- /usr/bin/python3 %h/salamander/lib/machine-follow.py
 # a few git calls and a few systemctl calls
 TimeoutStartSec=5min
 ExecStopPost=-%h/salamander/bin/salamander job alert ok %n

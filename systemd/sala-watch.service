@@ -15,5 +15,5 @@ OnFailure=sala-job-failed@%n.service
 [Service]
 Type=oneshot
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=%h/.local/bin/salamander watch
+ExecStart=/usr/bin/python3 -I -S %h/salamander/lib/jobrun.py run %n -- %h/.local/bin/salamander watch
 ExecStopPost=-%h/salamander/bin/salamander job alert ok %n

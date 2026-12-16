@@ -10,7 +10,7 @@ for job in defunct release summary-lean; do
     s=$U/sala-briefing-$job.service; t=$U/sala-briefing-$job.timer
     [ -f "$s" ] && [ -f "$t" ] || { bad "sala-briefing-$job.{service,timer} missing"; continue; }
     # the unit itself runs the briefing with no SDK try (no drop-in needed): on the bedrock lane, from sala's lane config
-    grep -qE "^ExecStart=%h/.local/bin/salamander lane exec bedrock -- %h/salamander/contrib/briefing/" "$s" && grep -qxF "X-Model-Lane=bedrock" "$s" && ok "sala-briefing-$job.service: bedrock lane through salamander lane exec" || bad "sala-briefing-$job.service: not on bedrock through lane exec"
+    grep -qE "^ExecStart=/usr/bin/python3 -I -S %h/salamander/lib/jobrun.py run %n -- %h/.local/bin/salamander lane exec bedrock -- %h/salamander/contrib/briefing/" "$s" && grep -qxF "X-Model-Lane=bedrock" "$s" && ok "sala-briefing-$job.service: bedrock lane through salamander lane exec" || bad "sala-briefing-$job.service: not on bedrock through lane exec"
     for line in 'Environment=BRIEFING_CLAUDE_CONFIG_DIR=' 'Environment=BRIEFING_CRON_LOG=1' \
                 'UnsetEnvironment=ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS'; do
         grep -qxF "$line" "$s" && ok "sala-briefing-$job.service: $line" || bad "sala-briefing-$job.service lacks: $line"

@@ -20,5 +20,5 @@ Environment=BRIEFING_CRON_LOG=1
 UnsetEnvironment=ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS
 # this is the posting digest: --post delivers like summary.sh (the script's default writes a file and posts nothing). See
 # contrib/briefing/README.md, "The lean summary".
-ExecStart=%h/.local/bin/salamander lane exec bedrock -- %h/salamander/contrib/briefing/summary-lean.sh --post
+ExecStart=/usr/bin/python3 -I -S %h/salamander/lib/jobrun.py run %n -- %h/.local/bin/salamander lane exec bedrock -- %h/salamander/contrib/briefing/summary-lean.sh --post
 ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
