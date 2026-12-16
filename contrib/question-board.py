@@ -246,6 +246,8 @@ PERM_NOTES = {   # lib/stuck.sh sq_perm_rows' modes: what a tap does
     "confirm": "Second tap: Confirm allow types the Yes row into the pane if it comes within 5 minutes of the first tap and the screen is unchanged; later than that it asks again. Deny is one tap.",
 }
 
+TRUST_NOTE = "Trusting a folder lets the files in it run commands. Trust this folder types the dialog's Yes row into the pane, Do not trust (exit) its No row (the session exits), only when nobody is at the pane and the screen is unchanged."
+
 
 def read_choice_input():
     """The TSV lib/stuck.sh writes: session, request, summary, then one `opt<TAB>n<TAB>label<TAB>line` per option (sq_options' own rows)."""
@@ -276,7 +278,10 @@ def mode_choice_raise():
     sess, question = meta["session"], one_line(meta.get("summary")) or "a choice window"
     rec_i = next((i for i, l in enumerate(labels) if "(recommended)" in l.lower()), 0)
     perm = PERM_NOTES.get(meta.get("mode", ""))
-    if perm:   # a permission dialog: the command and the file it touches (lib/stuck.sh masked them), the buttons' meaning, and Deny as the safe one
+    if meta.get("mode") == "trust":   # the folder-trust dialog: the folder it names (lib/stuck.sh masked it), the buttons' meaning, and not trusting as the safe one
+        rec_i = labels.index("Do not trust (exit)") if "Do not trust (exit)" in labels else rec_i
+        lines = ["The pane of %s waits on the folder-trust dialog: %s" % (sess, question)] + [trim(d, LINE_CAP) for d in meta["details"]] + [TRUST_NOTE]
+    elif perm:   # a permission dialog: the command and the file it touches (lib/stuck.sh masked them), the buttons' meaning, and Deny as the safe one
         rec_i = labels.index("Deny") if "Deny" in labels else rec_i
         lines = ["The pane of %s waits on a permission dialog: %s" % (sess, question)] + [trim(d, LINE_CAP) for d in meta["details"]] + [perm]
     else:

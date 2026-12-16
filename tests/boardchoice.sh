@@ -402,6 +402,60 @@ export SALA_CHOICE_BOARD=off; mkwin po "$S/pm2"; q0=$(qn); inst po; wtick po
 [ "$(qn)" = "$q0" ] && [ -z "$(sk po bitem)" ] && ok "the flag off: a permission dialog gets no item at all" || bad "off: items $(( $(qn) - q0 ))"
 export SALA_CHOICE_BOARD=on
 
+echo "== the folder-trust dialog: the card (folder, masked secrets, two buttons)"
+tdlg() {  # <file> <folder line> [old|new] → the folder-trust dialog as the CLI draws it, the Yes row focused
+    local f=$1 p=$2
+    if [ "${3:-old}" = new ]; then
+        { echo "● Working on it."; echo; echo "$RULE"; echo " Accessing workspace:"; echo; echo " $p"; echo; echo " Quick safety check: Is this a project you created or one you trust?"; echo " Claude Code'll be able to read, edit, and execute files here."; echo
+          echo " ❯ 1. Yes, I trust this folder"; echo "   2. No, exit"; echo; echo " Enter to confirm · Esc to cancel"; } > "$f"
+    else
+        { echo "● Working on it."; echo; echo "$RULE"; echo " Do you trust the files in this folder?"; echo; echo " $p"; echo
+          echo " ❯ 1. Yes, proceed"; echo "   2. No, exit"; echo; echo " Enter to confirm · Esc to cancel"; } > "$f"
+    fi
+}
+tdlg "$S/tr" "/srv/u/demo-a/work?c=abc123xyz&state=st4te&k=$KEYSECRET"
+tdlg "$S/tr2" "/srv/u/demo-b"
+mkwin tr "$S/tr" "$S/tr2"; q0=$(qn); inst tr; TRI=$(sk tr bitem)
+[ "$(qn)" = $((q0 + 1)) ] && [ -n "$TRI" ] && ok "the folder-trust dialog raised one item" || bad "trust: items $(( $(qn) - q0 )), bitem '$TRI'; log: $(tail -2 "$WLOG")"
+lq 'len(options) == 2 and options[0].startswith("Trust this folder=") and options[1].startswith("Do not trust (exit)=")' && ok "two buttons: Trust this folder and Do not trust (exit)" || bad "trust options: $(lastq 'options')"
+[ "$(lastq 'o["recommended"]')" = "Do not trust (exit)" ] && ok "not trusting is the recommended button" || bad "trust recommended: $(lastq 'o["recommended"]')"
+lq '"folder-trust dialog" in text and "/srv/u/demo-a/work" in text.split("Folder:")[1]' && ok "the item text names the folder" || bad "trust text: $(lastq 'text')"
+lq 'not any(x in text + o["subject"] + o["ask"] for x in ("abc123xyz", "st4te", "testkey1234567890"))' && ok "no secret in the item, its subject or its ask" || bad "trust unmasked: $(lastq 'text')"
+[ -z "$(keys tr)" ] && ok "nothing typed yet" || bad "trust keys: $(keys tr)"
+answer_file "$TRI" 'decision\tTrust this folder\t\t2026-11-30T10:00:00\n'
+sendkey tr c; wtick tr
+[ "$(keys tr)" = "c," ] && ok "the screen changed after the card was made: the tap is refused, nothing typed" || bad "trust stale: keys '$(keys tr)'"
+TRI2=$(sk tr bitem); [ -n "$TRI2" ] && [ "$TRI2" != "$TRI" ] && ok "a new item for the new screen" || bad "trust stale: item '$TRI2'"
+answer_file "$TRI2" 'decision\tTrust this folder\t\t2026-11-30T10:01:00\n'
+export FAKE_CLIENT_SESS=tr FAKE_CLIENT_ACT; FAKE_CLIENT_ACT=$(date +%s); wtick tr
+[ "$(keys tr)" = "c," ] && [ "$(sk tr bitem)" = "$TRI2" ] && ok "somebody is attached: held, nothing typed" || bad "trust watched: keys '$(keys tr)'"
+FAKE_CLIENT_ACT=$(( $(date +%s) - 400 )); wtick tr
+[ "$(keys tr)" = "c,1," ] && ok "nobody there, same screen: Trust this folder types the Yes row (1)" || bad "trust yes: keys '$(keys tr)'"
+[ "$(lastclose --reason)" = "pressed: trust" ] && ok "the item closed with the answer as its reason" || bad "trust close: $(lastclose --reason)"
+grep -q "folder-trust dialog of tr: .* answered from the board: trust (typed row 1)" "$WLOG" && ! grep "folder-trust dialog of tr" "$WLOG" | grep -q "demo-a" && ok "one log line, no folder in it" || bad "trust log: $(grep 'folder-trust dialog of tr' "$WLOG")"
+wtick tr; wtick tr; [ "$(keys tr)" = "c,1," ] && ok "no second key at later ticks" || bad "trust repeat: keys '$(keys tr)'"
+unset FAKE_CLIENT_ACT
+echo "== the folder-trust dialog: the other wording, Do not trust, a label the card lacks"
+tdlg "$S/tn" "/srv/u/demo-c" new
+mkwin tn "$S/tn"; inst tn; TNI=$(sk tn bitem); answer_file "$TNI" 'decision\tDo not trust (exit)\t\t2026-11-30T10:00:00\n'; wtick tn
+[ -n "$TNI" ] && [ "$(keys tn)" = "2," ] && ok "the newer wording is read too: Do not trust types the No row (2)" || bad "trust new: item '$TNI' keys '$(keys tn)'"
+mkwin tn2 "$S/tn"; inst tn2; TN2=$(sk tn2 bitem); answer_file "$TN2" 'decision\tTrust everything\t\t2026-11-30T10:00:00\n'; wtick tn2
+[ -z "$(keys tn2)" ] && ok "a label the card does not have types nothing" || bad "trust odd label: keys '$(keys tn2)'"
+echo "== the folder-trust dialog: a quote above another dialog, a quote above the real one, no footer, the flag off"
+{ echo "● I saw this earlier:"; echo " Do you trust the files in this folder?"; echo " /srv/u/demo-d"; echo " ❯ 1. Yes, proceed"; echo "   2. No, exit"; echo "$RULE"; echo " Pick a fruit"; echo " ❯ 1. Yes"; echo "   2. No"; echo; echo " Enter to select · Esc to cancel"; } > "$S/tq"
+mkwin tq "$S/tq"; q0=$(qn); inst tq; TQI=$(sk tq bitem)
+sq_trust_load "$(pane tq)" && bad "sq_trust_load read a quote as the dialog" || ok "sq_trust_load refuses a trust dialog quoted above another dialog"
+[ "$(qn)" = "$q0" ] && [ -z "$TQI" ] && ok "no item at all for it (no trust card, no ordinary card)" || bad "trust quote: items $(( $(qn) - q0 ))"
+{ echo " Do you trust the files in this folder?"; echo " /srv/u/quoted"; echo " ❯ 1. No, exit"; echo "   2. Yes, proceed"; echo "$RULE"; } > "$S/tr3"; tdlg "$S/tr3b" "/srv/u/real"; cat "$S/tr3b" >> "$S/tr3"
+mkwin t3 "$S/tr3"; inst t3; T3I=$(sk t3 bitem); answer_file "$T3I" 'decision\tTrust this folder\t\t2026-11-30T10:00:00\n'; wtick t3
+[ "$(keys t3)" = "1," ] && lq '"/srv/u/real" in text and "quoted" not in text' && ok "a quote above the real dialog: the card is the real one's, the key is its Yes row" || bad "trust quote above real: keys '$(keys t3)' $(lastq 'text')"
+tdlg "$S/tf" "/srv/u/demo-e"; sed -i '/Esc to cancel/d' "$S/tf"
+mkwin tf "$S/tf"; q0=$(qn); inst tf; wtick tf
+[ "$(qn)" = "$q0" ] && [ -z "$(sk tf bitem)" ] && ok "no footer: no item" || bad "trust nofoot: items $(( $(qn) - q0 ))"
+export SALA_CHOICE_BOARD=off; mkwin to "$S/tr2"; q0=$(qn); inst to; wtick to
+[ "$(qn)" = "$q0" ] && [ -z "$(sk to bitem)" ] && [ -z "$(keys to)" ] && ok "the flag off: a trust dialog gets no item and no key" || bad "trust off: items $(( $(qn) - q0 ))"
+export SALA_CHOICE_BOARD=on
+
 echo "== no secret in what the board path sent"
 if grep -qE 'sk-ant|hooks\.slack\.com' "$CALLS" 2>/dev/null; then bad "a secret-looking value reached the client: $(grep -oE '.{60}(sk-ant|hooks\.slack\.com).{30}' "$CALLS" | head -3)"; else ok "no key or webhook in any call"; fi
 # (the stuck watch's own "Your move" row and instant alert take the dialog's text through scrub_text, as before; they come after the check above, so the wrapped fixtures below do not trip it)
