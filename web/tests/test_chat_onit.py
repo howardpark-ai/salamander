@@ -109,7 +109,7 @@ console.log(JSON.stringify([
   words({ text: "t", item: { id: "demo#4" } }),
 ]));
 """)
-    assert got == [["2 hours ago"], ["last progress 5 min ago"], ["last progress just now"], ["asked 10 min ago"], []]
+    assert got == [["2 hours ago"], ["asked 2 hours ago \u00b7 last progress 5 min ago"], ["last progress just now"], ["asked 10 min ago"], []]
 
 
 @needs_node
