@@ -121,7 +121,7 @@
 
 /* the run history: a History button under the job's name, the newest run's one line in When, the list of runs in a row under the job's own. The
    colors are the page's tokens, so light and dark are each stated by the theme (style.css), and every text wraps: nothing here scrolls sideways */
-#ov-schedules .sc-hist-btn { display: inline-flex; align-items: center; min-height: 28px; margin-top: 4px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px;
+#ov-schedules .sc-hist-btn { display: inline-flex; align-items: center; min-height: 28px; margin-top: 4px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px;
   background: var(--panel); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
 #ov-schedules .sc-hist-btn:hover { background: var(--hover); }
 #ov-schedules .sc-hist-btn[aria-expanded="true"] { border-color: var(--accent); }
@@ -133,9 +133,9 @@
 #ov-schedules .sc-hist { min-width: 0; max-width: 100%; }
 #ov-schedules .sc-hist-note { margin: 8px 0 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 #ov-schedules .sc-hist-err { color: var(--error); }
-#ov-schedules .sc-fromlogs { border-color: color-mix(in srgb, var(--text) 40%, transparent); background: var(--panel); font-weight: 500; }
+#ov-schedules .sc-fromlogs { border-color: color-mix(in srgb, var(--text) 40%, transparent); background: var(--panel); font-weight: 600; }
 #ov-schedules .sc-hist-list { list-style: none; margin: 8px 0 0; padding: 0; }
-#ov-schedules .sc-run { padding: 6px 0; border-top: 1px solid var(--border); font-size: 13px; overflow-wrap: anywhere; }
+#ov-schedules .sc-run { padding: 8px 0; border-top: 1px solid var(--border); font-size: 13px; overflow-wrap: anywhere; }
 #ov-schedules .sc-run:first-child { border-top: 0; }
 #ov-schedules .sc-run-res { font-weight: 600; }
 #ov-schedules .sc-run-failed .sc-run-res { color: var(--error); }

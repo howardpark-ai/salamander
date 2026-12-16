@@ -819,7 +819,8 @@ def cmd_add(args):
         die("--script %s is not executable and is neither .py nor .sh: chmod +x it" % tilde(script), "add")
     if o["lane"] in WRAPPED_LANES:
         ex = LANE_EXEC % o["lane"] + ex   # the run goes through the lane's login (salamander lane exec), not bare
-    ex = jobrun.RECORD_PREFIX + ex   # every run leaves one line in the job's record (lib/jobrun.py; `sala job unset-record NAME` takes it out)
+    if scope == "user":   # a system unit has no user home: %h is /root there, so the wrapper's path would not exist (docs/units.md, "The run record")
+        ex = jobrun.RECORD_PREFIX + ex   # every run leaves one line in the job's record (lib/jobrun.py; `sala job unset-record NAME` takes it out)
     sched = []
     for s in o["schedule"]:
         line, err = valid_schedule(s)
@@ -858,6 +859,7 @@ def cmd_add(args):
     if not any(re.search(r"\b\d{1,2}:\d{2}\b.*\b[A-Za-z]+/[A-Za-z_]+\b", s) for s in sched if s.startswith("OnCalendar=")) and any(s.startswith("OnCalendar=") for s in sched):
         say("note: an OnCalendar time with no zone runs on the box clock; add a zone name after the time (for example UTC) to pin it to that zone")
     if scope == "system":
+        say("no run record: " + SYSTEM_RECORD_WHY)
         say("system scope: sala never uses root. Run this yourself, as root, in the web UI's Shell, to install it:")
         say("  sudo install -m 0644 %s /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now %s.timer" %
             (" ".join(shlex.quote(p) for p in written), name))
@@ -1027,11 +1029,15 @@ def with_runs_with(text, placement):
     return with_unit_key(text, "X-Runs-With", placement, ("X-Project=", "X-Model-Lane=", "Description="))
 
 
-def set_unit_key(verb, name, key, value, make, o, quiet, what=None, edits=None, pr_checkout_only=False):
+SYSTEM_RECORD_WHY = "a system-scope unit gets no run-record wrapper (its %h is /root, where lib/jobrun.py is not)"
+
+
+def set_unit_key(verb, name, key, value, make, o, quiet, what=None, edits=None, pr_checkout_only=False, user_only=False):
     """The work of set-project and set-runs-with: write `<key>=<value>` (make(text, value) gives the new text) into the job's service file in its repo and
     print what to commit. A user-scope job's link is followed to its file in the repo; a system-scope job whose unit file links to it is edited the same way.
     what: the words for the change when it is no `key=value` (set-record); make may raise ValueError(why) for a unit it does not fit; edits: a list that gets
-    (ck, rec, repo, target, name) for each file written; pr_checkout_only: --checkout is for the repos that go by pull request, the others use their own checkout."""
+    (ck, rec, repo, target, name) for each file written; pr_checkout_only: --checkout is for the repos that go by pull request, the others use their own checkout;
+    user_only: the change is for a user-scope unit (set-record: %h in the wrapper is the user's home), a system-scope one is refused (left and named under --all)."""
     repos = load_repos()
     svc, scope = os.path.join(user_dir(), name + ".service"), "user"
     if not os.path.lexists(svc):   # a system-scope job whose unit file links to its repo file is edited the same way (no root: the repo file is the user's)
@@ -1041,6 +1047,8 @@ def set_unit_key(verb, name, key, value, make, o, quiet, what=None, edits=None, 
     real = os.path.realpath(svc)
     if is_packaged(real):
         die("%s is a package's unit, not ours" % name, verb, 1)
+    if user_only and scope == "system":
+        die("%s is a system-scope unit: %s" % (name, SYSTEM_RECORD_WHY), verb, 1)
     if not os.path.islink(svc) or not git_root(real):
         why = in_git(svc, repos, None)[1] or "its unit file is not a link into a git repo"
         die("%s: %s; put it in git first (`sala job check` says how), or, for a unit rendered from a template, edit the template" % (name, why), verb, 1)
@@ -1118,7 +1126,7 @@ def cmd_set_record(args, undo=False):
     if not allj:
         if len(pos) != 1:
             die("give the job's name (or --all)", verb)
-        return set_unit_key(verb, pos[0], "ExecStart", "", make, o, quiet, what=what)
+        return set_unit_key(verb, pos[0], "ExecStart", "", make, o, quiet, what=what, user_only=not undo)
     if pos:
         die("--all takes no job name", verb)
     edits, left, same = [], [], 0
@@ -1128,7 +1136,7 @@ def cmd_set_record(args, undo=False):
             name = row["timer"][:-6]
             try:
                 n = len(edits)
-                set_unit_key(verb, name, "ExecStart", "", make, o, True, what=what, edits=edits, pr_checkout_only=True)
+                set_unit_key(verb, name, "ExecStart", "", make, o, True, what=what, edits=edits, pr_checkout_only=True, user_only=not undo)
                 same += 0 if len(edits) > n else 1
             except Skip as e:
                 left.append((name, str(e)))

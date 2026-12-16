@@ -280,12 +280,14 @@ exit status (a signal that ended it is raised again on the wrapper), and then ap
 
 - **Summary.** The text of the last line the job printed that starts `sala-run-summary: `, else the last line of its output, else `exit status N`. A job that did nothing prints
   `sala-run-skipped: WHY` and exits 0, and the run is `skipped`. For a failed run `reason` is the last line of its stderr.
-- **Capped.** The file keeps the last 500 runs (`RUN_KEEP`): once it holds 600 lines (`TRIM_AT`) the oldest are cut off under a lock, so a job that runs every 2 minutes stays small.
+- **Capped.** The file keeps the last 500 runs (`RUN_KEEP`): once it holds 600 lines (`TRIM_AT`) the oldest are cut off under a lock, so a job that runs every 2 minutes stays small. The lock is on a sidecar file, `<unit>.lock`, so a cut (a rename) never leaves a waiting run appending to the file it replaced. The folder is mode 0700 and the files 0600.
 - **Never in the way.** The record is a courtesy. Any error writing it is one line on stderr and the job still ends with its own status and output. A command that cannot be started ends 127
   and leaves a failed record. A run killed with SIGKILL leaves no line.
 - **Where it comes from.** `sala job add` writes the wrapper into every new job. An existing job picks it up the way `set-alert` does: `sala job set-record NAME|--all [--checkout DIR]` rewrites the
   `ExecStart=` in the service file in git (never an installed file by hand, no restart) and prints the commit steps; once that is deployed and the user manager has reloaded, the job's next run writes a line. A unit it
-  does not fit (not `Type=oneshot`, no or several `ExecStart=`, a `-@:+!` prefix, rendered from a template) is left and named.
+  does not fit (system scope, not `Type=oneshot`, no or several `ExecStart=`, a `-@:+!` prefix, rendered from a template) is left and named.
+- **User scope only.** `%h` is `/root` in a system unit, where `lib/jobrun.py` is not, so the wrapper would stop the job from starting. `sala job add --scope system` writes none (and says so), and
+  `set-record` refuses a system-scope unit by name (`--all` leaves it and names it). `unset-record` still works on one.
 - **Undo.** `sala job unset-record NAME|--all` takes the wrapper words out again (the record files stay and can be deleted by hand).
 - **No record yet.** The History list of a job with no record is read from its journal and marked "from logs" (no exit status); with nothing there either it says "No record yet."
 

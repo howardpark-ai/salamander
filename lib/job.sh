@@ -40,8 +40,8 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
   set-record  every run of the job leaves one line (start, end, result, exit status, a one-line summary, a failure reason) in
           <state folder>/job-runs/NAME.jsonl, the last 500 runs, which the Schedules tab shows: puts the wrapper `/usr/bin/python3 -I -S
           %h/salamander/lib/jobrun.py run %n --` in front of the job's ExecStart= in its service file in git (`add` writes it into every new job) and prints what to
-          commit, as set-project does (--checkout for a repo that goes by pull request, --quiet, system scope, a template-rendered unit refused). --all does every
-          job `list` shows in one pass: a unit it does not fit (not Type=oneshot, no or several ExecStart= lines, an ExecStart= with a -, @, :, + or ! prefix, a
+          commit, as set-project does (--checkout for a repo that goes by pull request, --quiet; a template-rendered unit and a system-scope unit are refused: %h is /root in a system unit, so `add --scope system` writes no wrapper either). --all does every
+          job `list` shows in one pass: a unit it does not fit (a system-scope unit, not Type=oneshot, no or several ExecStart= lines, an ExecStart= with a -, @, :, + or ! prefix, a
           template-rendered unit) is left and named, one set of commit steps per repo. The wrapper ends with the job's own exit status and passes its output on.
           A job may print one line `sala-run-summary: TEXT` to be its summary, or `sala-run-skipped: WHY` (exit 0) for a run that did nothing.
   unset-record  takes the wrapper out of the ExecStart= again (the same walk, NAME or --all); the record files stay.

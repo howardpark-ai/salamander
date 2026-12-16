@@ -15,7 +15,7 @@ Standard library only, no model call. A unit's ExecStart= is
   The record is a courtesy: any error in writing it is one line on stderr, nothing else, and never changes the status the job ends with. A job whose command
   cannot be started ends 127 (a shell's code for it) and leaves a failed record.
 
-The file keeps the last RUN_KEEP runs: once it holds more than TRIM_AT lines the oldest are dropped (under a lock, by a rename), so a job that runs every two
+The file keeps the last RUN_KEEP runs: once it holds more than TRIM_AT lines the oldest are dropped (under a lock on <job>.lock, by a rename), so a job that runs every two
 minutes (sala-watch: 720 lines a day) cannot grow without bound. A run killed outright (SIGKILL of this process) leaves no record.
 
 SALA_STATE_DIR (else $XDG_STATE_HOME/salamander, else ~/.local/state/salamander) is where job-runs/ lives; the web UI reads it from the same place (schedules.py).
@@ -59,34 +59,53 @@ def clip(text, n=TEXT_MAX):
 # ---- the record file ---------------------------------------------------------------------------------------------------------------------
 
 def append_record(job, rec):
-    """Append one line to the job's file and cut the file back when it is TRIM_AT lines long; raises on any failure (the caller says so and goes on)."""
+    """Append one line to the job's file and cut the file back when it is TRIM_AT lines long; raises on any failure (the caller says so and goes on).
+    The lock is on a sidecar file, <job>.lock, never on the data file: the cut replaces the data file by a rename, and a process that waited on the old
+    file's lock would then append to a file nobody reads. The folder is 0700 and the files 0600 (set with chmod, whatever the umask)."""
     if not UNIT_RE.match(job):
         raise ValueError("%r is not a unit name" % job)
-    os.makedirs(runs_dir(), exist_ok=True)
-    path = os.path.join(runs_dir(), job + ".jsonl")
+    d = runs_dir()
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    if os.stat(d).st_mode & 0o777 != 0o700:
+        os.chmod(d, 0o700)
+    path = os.path.join(d, job + ".jsonl")
     line = json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n"
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o644)
+    lock = os.open(path[:-len(".jsonl")] + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        os.write(fd, line.encode("utf-8"))
-        data = b""
-        if os.fstat(fd).st_size > TRIM_AT * 64:   # a record is rarely shorter than 64 bytes: a smaller file cannot have TRIM_AT lines, so most runs read nothing
-            os.lseek(fd, 0, os.SEEK_SET)
-            chunks = []
-            while True:
-                b = os.read(fd, 1 << 20)
-                if not b:
-                    break
-                chunks.append(b)
-            data = b"".join(chunks)
-        lines = data.splitlines(keepends=True)
-        if len(lines) > TRIM_AT:
-            tmp = path + ".tmp.%d" % os.getpid()
-            with open(tmp, "wb") as f:
-                f.write(b"".join(lines[-RUN_KEEP:]))
-            os.replace(tmp, path)   # the open descriptor now names the old file; the lock held on it ends with this process
+        os.fchmod(lock, 0o600)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            os.write(fd, line.encode("utf-8"))
+            data = b""
+            if os.fstat(fd).st_size > TRIM_AT * 64:   # a record is rarely shorter than 64 bytes: a smaller file cannot have TRIM_AT lines, so most runs read nothing
+                os.lseek(fd, 0, os.SEEK_SET)
+                chunks = []
+                while True:
+                    b = os.read(fd, 1 << 20)
+                    if not b:
+                        break
+                    chunks.append(b)
+                data = b"".join(chunks)
+            lines = data.splitlines(keepends=True)
+            if len(lines) > TRIM_AT:
+                tmp = path + ".tmp.%d" % os.getpid()
+                try:
+                    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+                        os.fchmod(f.fileno(), 0o600)
+                        f.write(b"".join(lines[-RUN_KEEP:]))
+                    os.replace(tmp, path)   # every writer holds the sidecar lock, so none appends to the file this replaces
+                except BaseException:
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
+                    raise
+        finally:
+            os.close(fd)
     finally:
-        os.close(fd)
+        os.close(lock)   # the lock ends with the descriptor
 
 
 def read_records(job, limit=None):

@@ -167,6 +167,79 @@ def test_the_file_keeps_the_last_runs_only(tmp_path, monkeypatch):
     assert not list((tmp_path / "state" / "job-runs").glob("*.tmp.*"))
 
 
+def mode_of(path: Path) -> int:
+    return path.stat().st_mode & 0o777
+
+
+def test_the_record_folder_is_0700_and_the_files_0600_whatever_the_umask(tmp_path, monkeypatch):
+    runs = tmp_path / "state" / "job-runs"
+    runs.mkdir(parents=True)
+    runs.chmod(0o755)
+    (runs / "demo.jsonl").write_text("")   # a file an earlier version left world-readable
+    (runs / "demo.jsonl").chmod(0o644)
+    old = os.umask(0)
+    try:
+        p = wrapped(tmp_path, "print('x')")
+        assert p.returncode == 0 and not p.stderr
+        assert (mode_of(runs), mode_of(runs / "demo.jsonl"), mode_of(runs / "demo.lock")) == (0o700, 0o600, 0o600)
+        monkeypatch.setattr(JRUN, "RUN_KEEP", 3)
+        monkeypatch.setattr(JRUN, "TRIM_AT", 5)
+        monkeypatch.setenv("SALA_STATE_DIR", str(tmp_path / "state"))
+        for n in range(20):   # past a trim, the rewritten file (made as a temp file, then renamed) is 0600 too
+            JRUN.append_record("demo", {"v": 1, "job": "demo", "start": 2000 + n, "end": 2001 + n, "result": "ok", "exit": 0, "summary": "run %d, padded to be a real line" % n})
+        assert mode_of(runs / "demo.jsonl") == 0o600 and len(records(tmp_path)) <= 5 and not list(runs.glob("*.tmp.*"))
+    finally:
+        os.umask(old)
+
+
+def test_a_run_waits_on_the_sidecar_lock_not_on_the_file_a_trim_replaces(tmp_path):
+    import fcntl
+    runs = tmp_path / "state" / "job-runs"
+    runs.mkdir(parents=True)
+    fd = os.open(runs / "demo.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    env = {"PATH": os.environ.get("PATH", ""), "SALA_STATE_DIR": str(tmp_path / "state")}
+    proc = subprocess.Popen([sys.executable, "-I", "-S", str(JOBRUN), "run", "demo", "--", sys.executable, "-c", "pass"], env=env, stderr=subprocess.PIPE, text=True)
+    try:
+        time.sleep(1.0)
+        assert proc.poll() is None, "the run did not wait for the lock: its append could land in a file a trim has replaced"
+        assert not (runs / "demo.jsonl").exists() or (runs / "demo.jsonl").read_text() == ""
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+    assert proc.wait(timeout=30) == 0 and len(records(tmp_path)) == 1
+    proc.stderr.close()
+
+
+def test_many_runs_at_once_lose_no_line_and_a_trim_among_them_keeps_the_file_whole(tmp_path, monkeypatch):
+    import threading
+    env = {"PATH": os.environ.get("PATH", ""), "SALA_STATE_DIR": str(tmp_path / "state")}
+    procs = [subprocess.Popen([sys.executable, "-I", "-S", str(JOBRUN), "run", "demo", "--", sys.executable, "-c", "pass"], env=env, stderr=subprocess.PIPE, text=True) for _ in range(40)]
+    assert [p.wait(timeout=120) for p in procs] == [0] * 40
+    for p in procs:
+        p.stderr.close()
+    assert len(records(tmp_path)) == 40   # all forty, once each, while they all started together
+    monkeypatch.setattr(JRUN, "RUN_KEEP", 10)
+    monkeypatch.setattr(JRUN, "TRIM_AT", 14)
+    monkeypatch.setenv("SALA_STATE_DIR", str(tmp_path / "trim"))
+    errors = []
+
+    def go(t):
+        try:
+            for n in range(40):
+                JRUN.append_record("busy", {"v": 1, "job": "busy", "start": 5000 + t * 100 + n, "end": 5001 + t * 100 + n, "result": "ok", "exit": 0, "summary": "thread %d run %d, padded to be a real line" % (t, n)})
+        except Exception as e:   # noqa: BLE001
+            errors.append(e)
+    threads = [threading.Thread(target=go, args=(t,)) for t in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=120)
+    lines = (tmp_path / "trim" / "job-runs" / "busy.jsonl").read_text().splitlines()
+    assert not errors and 10 <= len(lines) <= 14 and all(json.loads(x)["job"] == "busy" for x in lines)
+    assert not list((tmp_path / "trim" / "job-runs").glob("*.tmp.*"))
+
+
 # ---- the unit's ExecStart= ---------------------------------------------------------------------------------------------------
 
 UNIT = "[Unit]\nDescription=d\n\n[Service]\nType=oneshot\nExecStart=%h/.local/bin/salamander lane exec bedrock -- /srv/u/job.sh --flag\n"

@@ -609,6 +609,22 @@ out=$($S job set-record 2>&1); rc=$?
 out=$($S job set-record nosuchjob 2>&1); rc=$?
 [ "$rc" != 0 ] && ok "set-record on a job that does not exist is refused" || bad "set-record nosuchjob: $out"
 rm -rf "$T/u/dashed.service" "$T/u/dashed.timer" "$T/hub/units/dashed"
+# a system-scope unit gets no wrapper (%h is /root in a system unit, where lib/jobrun.py is not): add leaves it out and says so, set-record refuses it by name,
+# --all leaves it and names it, and unset-record still takes a wrapper out of one
+out=$($S job add sysrec "${ADD[@]}" --scope system 2>&1); SYSR=$T/hub/units/systemd-system/sysrec.service
+[ -f "$SYSR" ] && grep -qxF "ExecStart=$T/hub/scripts/job.sh" "$SYSR" && ! grep -q jobrun "$SYSR" && case "$out" in *"no run record: a system-scope unit gets no run-record wrapper"*) true;; *) false;; esac \
+    && ok "add --scope system: no wrapper in the ExecStart=, and the output says why" || bad "add system: $(grep ExecStart= "$SYSR"): $out"
+ln -sf "$SYSR" "$T/s/sysrec.service"; ln -sf "$T/hub/units/systemd-system/sysrec.timer" "$T/s/sysrec.timer"; cp "$SYSR" "$T/sysrec.service.orig"
+out=$($S job set-record sysrec --quiet 2>&1); rc=$?
+[ "$rc" = 1 ] && case "$out" in *"sysrec is a system-scope unit: a system-scope unit gets no run-record wrapper"*) true;; *) false;; esac && cmp -s "$SYSR" "$T/sysrec.service.orig" \
+    && ok "set-record on a system-scope unit: refused with the reason, the file untouched" || bad "set-record system (exit $rc): $out"
+out=$($S job set-record --all --quiet 2>&1); rc=$?
+[ "$rc" = 0 ] && cmp -s "$SYSR" "$T/sysrec.service.orig" && case "$out" in *"left: sysrec is a system-scope unit"*) true;; *) false;; esac \
+    && ok "set-record --all leaves a system-scope unit and names it" || bad "set-record --all system (exit $rc): $out"
+sed -i "s|^ExecStart=|ExecStart=${REC}|" "$SYSR"
+out=$($S job unset-record sysrec --quiet 2>&1); rc=$?
+[ "$rc" = 0 ] && cmp -s "$SYSR" "$T/sysrec.service.orig" && ok "unset-record still takes a wrapper out of a system-scope unit" || bad "unset-record system (exit $rc): $out"
+rm -f "$T/s/sysrec.service" "$T/s/sysrec.timer" "$SYSR" "$T/hub/units/systemd-system/sysrec.timer" "$T/sysrec.service.orig"
 
 # ---- the units ---------------------------------------------------------------------------------------------------------------------
 grep -q '^PathChanged=%h/.config/systemd/user$' "$ROOT/systemd/sala-unit-gaps.path" && grep -q '^PathChanged=/etc/systemd/system$' "$ROOT/systemd/sala-unit-gaps.path" && grep -q '^Unit=sala-unit-gaps.service$' "$ROOT/systemd/sala-unit-gaps.path" \
