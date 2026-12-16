@@ -13,7 +13,8 @@ exclusive lock (<session>.lock beside it), so two writers never take the same nu
   stored then, never recomputed), body, ts (epoch ms), day (the owner's day, YYYY-MM-DD, in the zone sala is set to), src ("hook-stop", "hook-prompt", "web" or "reconcile"). A reply the reconcile job filled in (`append_recovered`: the session died before its Stop hook ran, the words come from its transcript) also holds `recovered`: true. A web line with files also holds `uploads`: [{"path", "image"}], read only by the claim match (write_input); a reader that does not know it ignores it.
 Two kinds of control line sit in the same file and take a number too: {"kind": "void", "ref": id} (the reply `ref` was refused after it was stored) and
 {"kind": "claim", "ref": id} (the terminal's copy of a web message already stored as `ref`). `lines` folds them in: a voided line reads as status "refused", a claim is
-dropped. A line is never rewritten.
+dropped. A line is never rewritten. A third kind, {"kind": "turn_end"}, is the Stop hook's mark that the session's turn is over (`write_turn_end`, bg as at that Stop); it
+is no message, `lines` drops it, and `turn_mark` reads it for the wheel (turnstate.py).
 
 WHO WRITES. The Stop hook (`write_reply`): the session's final reply, to the owner unless it opens with `[sessions only]`, which is the one mark that keeps a reply
 off the owner's chat; a missing mark shows one more line and hides nothing. The UserPromptSubmit hook and the web input route (`write_input`): what the owner typed.
@@ -288,12 +289,58 @@ def write_reply(root: Path, session: str, text: str, bg: int = 0, zone=None, ts_
     return append(root, session, frm=session, to=to, body=body.strip(), label=label, bg=bg, status=status, src="hook-stop", ts_ms=ts_ms, zone=zone)
 
 
+def write_turn_end(root: Path, session: str, bg: int = 0, zone=None, ts_ms: int | None = None) -> str | None:
+    """The Stop hook's mark that the session's turn is over, written for every Stop (a reply or not, to the owner or not) after the reply's own line."""
+    return append(root, session, frm=session, to="user", kind="turn_end", bg=bg, src="hook-stop", ts_ms=ts_ms, zone=zone)
+
+
 def void_last(root: Path, session: str, zone=None) -> str | None:
     """A Stop that arrives with stop_hook_active true: the session's last stored reply was blocked. Appends a void line for it when it is still `ok`."""
     last = [r for r in lines(root, session) if r["from"] == session and r["kind"] == "text" and r["to"] != session and r.get("src") == "hook-stop"]
     if not last or last[-1]["status"] != "ok":
         return None
     return append(root, session, frm=session, to="user", kind="void", ref=last[-1]["id"], src="hook-stop", zone=zone)
+
+
+MARK_SCAN = 4 * 1024 * 1024     # how far back from the end `turn_mark` looks for a line that says whether a turn runs
+
+
+def live_path(root: Path, session: str) -> Path:
+    """The live file of `session`. Raises ValueError for a bad name."""
+    return _dir(root) / f"{_stem(session)}.jsonl"
+
+
+def turn_mark(path: Path) -> tuple[str, int] | None:
+    """What the newest line that speaks of the turn says, read from the end of a live file: ("end", ts) for a turn_end line, ("input", ts) for something that reached
+    the session (the owner's line, a web line, a delivered message), which starts a turn. The session's own replies, void and claim lines say nothing. None when the
+    file is absent or no such line lies within MARK_SCAN of its end, and for a line still being written (it is read when it is whole). No lock is taken."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        size = os.fstat(fd).st_size
+        end, carry = size, b""
+        while end > 0 and size - end < MARK_SCAN:
+            start = max(0, end - min(65536, MARK_SCAN))
+            parts = (os.pread(fd, end - start, start) + carry).split(b"\n")
+            carry = parts[0] if start > 0 else b""
+            for raw in reversed(parts[1:] if start > 0 else parts):
+                if b'"kind":"turn_end"' not in raw and b'"kind":"text"' not in raw:
+                    continue
+                d = _parse(raw)
+                if d is None or not isinstance(d.get("ts"), int):
+                    continue
+                if d.get("kind") == "turn_end":
+                    return "end", d["ts"]
+                if d.get("kind") == "text" and d.get("from") in ("user", "other"):
+                    return "input", d["ts"]
+            end = start
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    return None
 
 
 TAIL_BYTES = 512 * 1024         # how much of the live file's end a recovery looks through for a reply already stored
@@ -498,7 +545,7 @@ def _fold(raw: list[dict]) -> list[dict]:
     voided = {d.get("ref") for d in raw if d.get("kind") == "void"}
     out = []
     for d in raw:
-        if d.get("kind") in ("void", "claim"):
+        if d.get("kind") in ("void", "claim", "turn_end"):
             continue
         d = dict(d)
         d.setdefault("status", "ok")

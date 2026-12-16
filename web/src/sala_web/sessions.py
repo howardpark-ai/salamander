@@ -247,7 +247,7 @@ def read_live_sessions(settings: Settings) -> list[Session]:
             session_id=sid,
             name=d.get("name") or f"pid-{pid}",
             cwd=d.get("cwd", ""),
-            status=TS.shown_status(settings.projects_dir, d.get("cwd", ""), sid, status, since),
+            status=TS.shown_status(settings.sala_state_dir, d.get("name") or "", status, since),
             tmux=_with_live_name(d.get("tmux", ""), names),
             updated_at=updated,
             lane=proc_lane(pid),

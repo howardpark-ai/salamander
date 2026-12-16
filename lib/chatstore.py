@@ -3,7 +3,8 @@
 only, a file write and no network, so it works with the web server down. It never fails the turn: every error is one line on stderr and exit 0, and nothing is
 printed on stdout. Needs SALA_STATE_DIR (sala's state dir) and SALA_REG_DIR (the registry of live sessions, which names the session by its id).
 
-  stop     the payload's last_assistant_message is the session's final reply; background_tasks and session_crons give the count stored with it. A payload with
+  stop     the payload's last_assistant_message is the session's final reply; background_tasks and session_crons give the count stored with it. A turn_end line
+           follows, for every Stop. A payload with
            stop_hook_active true means the last reply was blocked and the session writes again: that earlier line is voided first.
   prompt   the payload's prompt is what reached the session (a typed line, or a message delivered to it: chatstore.write_input tells them apart).
 
@@ -58,6 +59,7 @@ def run(verb: str) -> None:
             CS.void_last(Path(state), name, zone)
         bg = sum(len(d[k]) for k in ("background_tasks", "session_crons") if isinstance(d.get(k), list))
         CS.write_reply(Path(state), name, d.get("last_assistant_message"), bg, zone)
+        CS.write_turn_end(Path(state), name, bg, zone)      # every Stop: the turn is over (the wheel reads this), whether or not there was a reply
     elif verb == "prompt":
         CS.write_input(Path(state), name, d.get("prompt"), "hook-prompt", zone)
 

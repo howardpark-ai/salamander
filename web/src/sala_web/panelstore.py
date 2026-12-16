@@ -157,7 +157,7 @@ def _cols(rows: list[dict], mark, by: str) -> tuple[_Lines, str]:
     hidden: set[str] = set()      # void_ids: the replies of a turn the owner did not start that have nothing to read
     for d in rows:
         kind = d.get("kind")      # the fold: control lines out, the defaults set, a voided line refused, a delivered message another's
-        if kind == "void" or kind == "claim":
+        if kind == "void" or kind == "claim" or kind == "turn_end":
             continue
         if not ("status" in d and "src" in d and "body" in d and "from" in d and "to" in d):
             d.setdefault("status", "ok")

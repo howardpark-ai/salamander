@@ -20,8 +20,9 @@ fail=0
 STATE="$HOME/.local/state/salamander"; ST="$STATE/chat-record/store"
 row() { printf '{"pid":%s,"sessionId":"%s","name":"%s","status":"idle","statusUpdatedAt":%s000,"version":"9.9.9"}\n' "$1" "$2" "$3" "$(date +%s)" > "$HOME/.claude/sessions/$1.json"; }
 hook() { printf '%s' "$2" | "$SALA" hook "$1"; }
-n() { wc -l < "$ST/$1.jsonl" 2>/dev/null || echo 0; }
-field() { python3 -I -c 'import json,sys; print(json.loads(open(sys.argv[1]).read().splitlines()[int(sys.argv[3])])[sys.argv[2]])' "$ST/$1.jsonl" "$2" "${3:--1}"; }   # <name> <key> [line]
+n() { { grep -v '"kind":"turn_end"' "$ST/$1.jsonl" 2>/dev/null || true; } | wc -l; }   # the lines but the turn_end marks
+ends() { { grep '"kind":"turn_end"' "$ST/$1.jsonl" 2>/dev/null || true; } | wc -l; }
+field() { python3 -I -c 'import json,sys; print(json.loads([l for l in open(sys.argv[1]).read().splitlines() if "\"turn_end\"" not in l][int(sys.argv[3])])[sys.argv[2]])' "$ST/$1.jsonl" "$2" "${3:--1}"; }   # <name> <key> [line]
 U1=$(uuid 1); U2=$(uuid 2); U3=$(uuid 3)
 row 101 "$U1" alpha
 
@@ -32,22 +33,32 @@ out=$(hook stop "{\"session_id\":\"$U1\",\"last_assistant_message\":\"[pre-answe
     && [ "$(field alpha to)" = user ] && [ "$(field alpha from)" = alpha ] && [ "$(field alpha day)" = "$(date -u +%F)" ] && ok "one line: id, label, background count and body stored; to the owner" || bad "line: $(cat "$ST/alpha.jsonl" 2>/dev/null)"
 [ -s "$STATE/replyclass/$U1.jsonl" ] && [ -s "$STATE/busy/$U1" ] && ok "the reply class record and the busy record are written as before" || bad "records missing"
 hook stop "{\"session_id\":\"$U1\",\"last_assistant_message\":\"[answer] Done.\",\"background_tasks\":[],\"session_crons\":[]}" >/dev/null
-[ "$(field alpha id)" = "r:alpha:2" ] && [ "$(field alpha label)" = answer ] && [ "$(field alpha bg)" = 0 ] && ok "the next Stop is number 2, an answer" || bad "second: $(tail -1 "$ST/alpha.jsonl")"
+[ "$(field alpha id)" = "r:alpha:3" ] && [ "$(field alpha label)" = answer ] && [ "$(field alpha bg)" = 0 ] && ok "the next Stop is number 3 (the first Stop's turn_end line took 2), an answer" || bad "second: $(tail -1 "$ST/alpha.jsonl")"
 hook stop "{\"session_id\":\"$U1\",\"last_assistant_message\":\"[sessions only] ack\",\"background_tasks\":[]}" >/dev/null
 [ "$(field alpha to)" = sessions ] && [ "$(field alpha body)" = ack ] && ok "[sessions only] keeps the reply off the owner" || bad "sessions: $(tail -1 "$ST/alpha.jsonl")"
+e=$(ends alpha)
 hook stop "{\"session_id\":\"$U1\",\"last_assistant_message\":\"\",\"background_tasks\":[]}" >/dev/null
-[ "$(n alpha)" = 3 ] && ok "an empty reply writes nothing" || bad "empty: lines=$(n alpha)"
+[ "$(n alpha)" = 3 ] && [ "$(ends alpha)" = $((e + 1)) ] && ok "an empty reply writes no reply line, and the turn still ends" || bad "empty: lines=$(n alpha)"
 hook stop "{\"session_id\":\"$U1\",\"last_assistant_message\":\"No count field.\"}" >/dev/null
 [ "$(n alpha)" = 4 ] && [ "$(field alpha bg)" = 0 ] && ok "a payload with no background_tasks still stores the reply (the class record is the one that needs the field)" || bad "nofield: lines=$(n alpha)"
+
+python3 -I - "$ST/alpha.jsonl" <<'PY' && ok "every Stop wrote a turn_end line after its reply (bg stored; a sessions-only reply and an empty one too)" || bad "turn_end: $(cat "$ST/alpha.jsonl")"
+import json, sys
+r = [json.loads(l) for l in open(sys.argv[1])]
+e = [x for x in r if x["kind"] == "turn_end"]
+assert [x["bg"] for x in e[:2]] == [1, 0] and len(e) == 5 and all(x["from"] == "alpha" and x["src"] == "hook-stop" for x in e)
+assert r[0]["kind"] == "text" and r[1]["kind"] == "turn_end" and r[1]["seq"] == r[0]["seq"] + 1
+PY
 
 echo "== Stop with stop_hook_active: the reply before it was blocked"
 row 102 "$U2" beta
 hook stop "{\"session_id\":\"$U2\",\"last_assistant_message\":\"First try.\",\"background_tasks\":[]}" >/dev/null
 hook stop "{\"session_id\":\"$U2\",\"stop_hook_active\":true,\"last_assistant_message\":\"Second try.\",\"background_tasks\":[]}" >/dev/null
-python3 -I - "$ST/beta.jsonl" <<'PY' && ok "first try voided by line 2, second try is line 3" || bad "void: $(cat "$ST/beta.jsonl")"
+python3 -I - "$ST/beta.jsonl" <<'PY' && ok "first try voided by the next line, then the second try" || bad "void: $(cat "$ST/beta.jsonl")"
 import json, sys
 r = [json.loads(l) for l in open(sys.argv[1])]
-assert [x["seq"] for x in r] == [1, 2, 3] and r[1]["kind"] == "void" and r[1]["ref"] == "r:beta:1" and r[2]["body"] == "Second try."
+r = [x for x in r if x["kind"] != "turn_end"]
+assert [x["seq"] for x in r] == [1, 3, 4] and r[1]["kind"] == "void" and r[1]["ref"] == "r:beta:1" and r[2]["body"] == "Second try."
 PY
 
 echo "== UserPromptSubmit: terminal input, on the early-exit path"
@@ -81,7 +92,7 @@ echo "== a name outside the name rule has a file; an old line rolls to a gz and 
 U4=$(uuid 4); row 104 "$U4" "odd one"
 hook stop "{\"session_id\":\"$U4\",\"last_assistant_message\":\"first\",\"background_tasks\":[]}" >/dev/null
 f=$(ls "$ST"/\~odd_one-*.jsonl 2>/dev/null | head -1)
-[ -n "$f" ] && [ "$(wc -l < "$f")" = 1 ] && grep -q '"id":"r:odd one:1"' "$f" && ok "a name with a space: one stable file, the id keeps the name" || bad "odd name: $(ls "$ST")"
+[ -n "$f" ] && [ "$(wc -l < "$f")" = 2 ] && grep -q '"id":"r:odd one:1"' "$f" && ok "a name with a space: one stable file, the id keeps the name" || bad "odd name: $(ls "$ST")"
 python3 -I - "$f" <<'PY'
 import json, sys
 p = sys.argv[1]
@@ -91,6 +102,6 @@ open(p, "w").write(json.dumps(old) + "\n" + keep)
 PY
 hook stop "{\"session_id\":\"$U4\",\"last_assistant_message\":\"second\",\"background_tasks\":[]}" >/dev/null; rc=$?
 g=$(ls "$ST"/\~odd_one-*.jsonl.gz 2>/dev/null | head -1)
-[ "$rc" = 0 ] && [ -n "$g" ] && [ "$(zcat "$g" | wc -l)" = 1 ] && [ "$(wc -l < "$f")" = 2 ] && grep -q '"id":"r:odd one:2"' "$f" && ok "the 1970 line rolled to a gz, the new reply is number 2 in the live file" || bad "roll: rc=$rc $(ls "$ST")"
+[ "$rc" = 0 ] && [ -n "$g" ] && [ "$(zcat "$g" | wc -l)" = 1 ] && [ "$(wc -l < "$f")" = 4 ] && grep -q '"id":"r:odd one:3"' "$f" && ok "the 1970 line rolled to a gz, the new reply is number 3 in the live file, its turn_end line number 4" || bad "roll: rc=$rc $(ls "$ST")"
 echo; [ "$fail" = 0 ] && echo "chatstore: pass" || echo "chatstore: FAIL"
 exit $fail

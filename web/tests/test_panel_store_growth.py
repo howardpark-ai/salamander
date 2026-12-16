@@ -189,7 +189,7 @@ BODIES = ["go on", "  go   on  ", "<!-- sala --> a relayed line", "[stackshot de
 def a_row(rnd: random.Random, ids: list[str]) -> dict:
     """A store row as chatstore._raw reads it (a string id), any field missing or odd, and now and then one whose number or time no reader can read."""
     d = {"id": rnd.choice(ids)}
-    for key, values in (("kind", ["text"] * 6 + ["void", "claim", "note", 3]), ("from", ["user", "user", "demo-a", "other", ""]), ("to", ["user", "demo-a"]),
+    for key, values in (("kind", ["text"] * 6 + ["void", "claim", "turn_end", "note", 3]), ("from", ["user", "user", "demo-a", "other", ""]), ("to", ["user", "demo-a"]),
                         ("status", ["ok", "ok", "ok", "refused", None]), ("src", ["hook-prompt", "web", "hook-stop", ""]), ("body", BODIES),
                         ("seq", [1, 2, 0, None, "7", 2.5, True]), ("ts", [1000, 2000, 1500.5, None, "12", True, 0]), ("ref", ids)):
         if rnd.random() < 0.9:
