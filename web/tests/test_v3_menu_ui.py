@@ -381,7 +381,9 @@ def test_opening_one_tooltip_closes_the_other_and_the_menu_closing_closes_the_bo
     menu_at(browser, served, monkeypatch, PHONE)
     click(browser, ".v3-tip-btn[data-tip='v3.push.tip']")   # both are in the popup: opening the popup shuts a box, so the other box is one of its own
     assert tip_state(browser)["open"] == ["v3.push.tip"]
-    click(browser, ".v3-tip-btn[data-tip='v3.menu.advancedTip']")
+    # the open box sits under its button, over the next row's button (the Advanced one) at this height: a hand shuts it by its own button, the keyboard reaches the other
+    assert browser.evaluate("(() => { const b = document.querySelector(\".v3-tip-btn[data-tip='v3.menu.advancedTip']\"); b.focus(); b.click(); return document.activeElement === b; })()")
+    assert wait_for(browser, "[...document.querySelectorAll('.v3-tip-btn')].filter((x) => x.getAttribute('aria-expanded') === 'true').map((x) => x.dataset.tip).join() === 'v3.menu.advancedTip'", 5.0)
     s = tip_state(browser)
     assert s["open"] == ["v3.menu.advancedTip"] and s["shown"], s
     browser.evaluate("setDrawer(false); ''")   # the drawer shuts by the page's own code: no click on the box's button or outside it
