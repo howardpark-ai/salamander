@@ -1,0 +1,100 @@
+"""The phone's tab bar in a headless Chromium (skipped when none is installed; GitHub CI runs it). The files and the sheet are test_v3_tabs.py. All names and the
+address are invented.
+
+Held, at 390 x 844 in the light and the dark scheme unless said:
+  - the bar is at the bottom of the window with three tabs, Chat, Overview and Board, each at least 44 px high, nothing sideways, and the page's composer sits
+    above it (the bar covers nothing);
+  - a tap on Overview opens the Overview and moves the mark to it, a tap on Chat brings the chat back and the mark with it; the Board tab is a link to the
+    address the server was given and is never the marked one; there is no tab for the recurring jobs;
+  - the drawer holds no Chat and no Overview entry; the search icon of the bar opens it with the cursor in the search box; the account foot is still in it;
+  - the bar is not drawn while the composer has the focus (the keyboard's room), and is back when it leaves;
+  - a desktop window draws no bar and no search icon, and its sidebar keeps its Chat and Overview entries.
+Not held here: a real keyboard's resize (the focus rule is the one the page has)."""
+
+from __future__ import annotations
+
+import pytest
+
+from helpers_board_items_ui import wait_for
+from helpers_chat_session_view_ui import DESKTOP, PHONE
+from helpers_v3_bar_ui import SCHEMES
+from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
+from helpers_v3_rail_ui import SHOWN, press, rail_at, reap  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
+
+BOARD = "https://board.example.test"
+TABS = "[...document.querySelectorAll('#v3-tabs .v3-tab')]"
+MARKED = "(" + TABS + ".find((a) => a.getAttribute('aria-current') === 'page') || { id: '' }).id"
+
+
+def phone_at(browser, served, monkeypatch, scheme="dark", size=PHONE, board=True):
+    if board:
+        monkeypatch.setenv("SALA_BOARD_URL", BOARD)
+    rail_at(browser, served, monkeypatch, size, scheme, on=False)
+    assert wait_for(browser, "!!document.getElementById('v3-tabs')", 20.0)
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+def test_the_bar_is_at_the_bottom_with_three_tabs_and_covers_nothing(served, browser, monkeypatch, scheme):
+    phone_at(browser, served, monkeypatch, scheme)
+    m = browser.evaluate("""(() => { const r = (e) => { const b = e.getBoundingClientRect(); return { t: b.top, b: b.bottom, l: b.left, r: b.right, h: b.height }; };
+      const bar = document.getElementById('v3-tabs');
+      return { bar: r(bar), tabs: [...bar.querySelectorAll('.v3-tab')].map((a) => ({ id: a.id, ...r(a) })), composer: r(document.getElementById('composer')), win: innerHeight,
+        over: document.documentElement.scrollWidth - innerWidth, shown: getComputedStyle(bar).display }; })()""")
+    assert m["shown"] == "flex" and abs(m["bar"]["b"] - m["win"]) <= 1, m
+    assert [t["id"] for t in m["tabs"]] == ["v3-tab-chat", "v3-tab-overview", "v3-tab-board"], m
+    assert all(t["h"] >= 44 and t["l"] >= 0 and t["r"] <= 390 for t in m["tabs"]) and m["over"] <= 0, m
+    assert m["composer"]["b"] <= m["bar"]["t"] + 1, m
+
+
+def test_a_tap_on_each_tab_changes_the_screen_and_the_mark(served, browser, monkeypatch):
+    phone_at(browser, served, monkeypatch)
+    assert browser.evaluate(MARKED) == "v3-tab-chat"
+    press(browser, "#v3-tab-overview")
+    assert wait_for(browser, "document.body.classList.contains('overview-open')", 15.0)
+    assert wait_for(browser, f"{MARKED} === 'v3-tab-overview'", 5.0), browser.evaluate(MARKED)
+    press(browser, "#v3-tab-chat")
+    assert wait_for(browser, "!document.body.classList.contains('overview-open')", 15.0)
+    assert wait_for(browser, f"{MARKED} === 'v3-tab-chat'", 5.0), browser.evaluate(MARKED)
+
+
+def test_the_board_tab_is_a_link_to_the_given_address_and_is_never_marked(served, browser, monkeypatch):
+    phone_at(browser, served, monkeypatch)
+    assert browser.evaluate("document.getElementById('v3-tab-board').href") == BOARD + "/"
+    press(browser, "#v3-tab-overview")
+    assert wait_for(browser, "document.body.classList.contains('overview-open')", 15.0)
+    assert browser.evaluate("document.getElementById('v3-tab-board').hasAttribute('aria-current')") is False
+    assert not browser.evaluate(SHOWN + "(document.getElementById('v3-board'))"), "the bar's own Board link is the tab on a phone"
+
+
+def test_with_no_board_address_there_are_two_tabs_and_no_recurring_jobs_tab(served, browser, monkeypatch):
+    monkeypatch.delenv("SALA_BOARD_URL", raising=False)
+    phone_at(browser, served, monkeypatch, board=False)
+    assert browser.evaluate(f"{TABS}.map((a) => a.id)") == ["v3-tab-chat", "v3-tab-overview"]
+
+
+def test_the_drawer_holds_no_chat_or_overview_and_the_search_icon_opens_it_on_the_box(served, browser, monkeypatch):
+    phone_at(browser, served, monkeypatch)
+    assert browser.evaluate(SHOWN + "(document.getElementById('v3-bar-search'))")
+    press(browser, "#v3-bar-search")
+    assert wait_for(browser, "document.body.classList.contains('side-open') && document.activeElement === document.getElementById('side-q')", 5.0)
+    assert wait_for(browser, "(document.getAnimations().forEach((a) => a.finish()), document.getElementById('sidebar').getBoundingClientRect().left === 0)", 5.0)
+    shown = browser.evaluate("[...document.querySelectorAll('#sidebar a, #sidebar button')].filter((e) => e.getClientRects().length > 0).map((e) => e.id)")
+    assert "v3-go-chat" not in shown and "v3-go-overview" not in shown, shown
+    assert browser.evaluate(SHOWN + "(document.querySelector('#sidebar #v3-sec-account, #sidebar .v3-sec'))"), "the foot is still in the drawer"
+
+
+def test_the_bar_is_not_drawn_while_the_composer_has_the_focus(served, browser, monkeypatch):
+    phone_at(browser, served, monkeypatch)
+    assert browser.evaluate("getComputedStyle(document.getElementById('v3-tabs')).display") == "flex"
+    browser.evaluate("document.querySelector('#input').focus(); ''")
+    assert wait_for(browser, "getComputedStyle(document.getElementById('v3-tabs')).display === 'none'", 5.0)
+    browser.evaluate("document.activeElement.blur(); ''")
+    assert wait_for(browser, "getComputedStyle(document.getElementById('v3-tabs')).display === 'flex'", 5.0)
+
+
+def test_a_desktop_window_draws_no_bar_and_keeps_its_entries(served, browser, monkeypatch):
+    phone_at(browser, served, monkeypatch, size=DESKTOP)
+    assert browser.evaluate("getComputedStyle(document.getElementById('v3-tabs')).display") == "none"
+    assert not browser.evaluate(SHOWN + "(document.getElementById('v3-bar-search'))")
+    assert browser.evaluate(SHOWN + "(document.getElementById('v3-go-chat'))") and browser.evaluate(SHOWN + "(document.getElementById('v3-go-overview'))")
+    assert browser.evaluate(SHOWN + "(document.getElementById('v3-board'))"), "the desktop keeps the bar's Board link"

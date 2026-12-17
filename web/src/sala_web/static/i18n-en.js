@@ -1022,6 +1022,7 @@ window.SALA_I18N_EN = {
   "v3.push.tip": "Notifies this device when there is something for you to see. Nothing is sent while a sala page is visible on any device.",
   "v3.strip.open": "Open {title}",
   "v3.rail.open": "Show the menu",
+  "v3.rail.tabs": "Main places",
   "v3.strip.page": "Open item page",
   "v3.side.home": "sala, go to the chat",
   "v3.side.toggle": "Sidebar",

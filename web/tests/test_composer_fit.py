@@ -43,6 +43,18 @@ APP_JS = (STATIC / "app.js").read_text()
 CSS = (STATIC / "style.css").read_text()
 RECORDER_JS = (STATIC / "timing-debug.js").read_text()
 
+NO_TABS = ("(() => { const put = () => { if (!document.head) return false; const s = document.createElement('style'); s.textContent = '#v3-tabs { display: none !important; }'; document.head.append(s); return true; };"
+           " if (!put()) { const o = new MutationObserver(() => { if (put()) o.disconnect(); }); o.observe(document, { childList: true, subtree: true }); } })()")
+
+
+@pytest.fixture
+def no_tabs(browser):
+    """These checks are the shell's viewport arithmetic (the composer ends where the visible screen ends); the phone's tab bar, which sits under the composer, is
+    test_v3_tabs_ui.py's and is not drawn here."""
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": NO_TABS})
+
+
 FIT = """(() => {
   const box = (s) => { const n = document.querySelector(s); if (!n || n.hidden) return null; const b = n.getBoundingClientRect();
     return { top: Math.round(b.top * 10) / 10, bottom: Math.round(b.bottom * 10) / 10, left: Math.round(b.left * 10) / 10, right: Math.round(b.right * 10) / 10 }; };
@@ -151,7 +163,7 @@ def test_the_stylesheet_and_the_script_size_the_shell_from_the_visible_area():
         assert why in RECORDER_JS, why
 
 
-def test_the_composer_stays_on_the_screen_through_keyboard_paste_bars_and_a_stale_layout_viewport(served, browser):
+def test_the_composer_stays_on_the_screen_through_keyboard_paste_bars_and_a_stale_layout_viewport(served, browser, no_tabs):
     browser.open(f"{served['url']}/#s={NAME}")
     browser.wait_ready(CHAT_READY)
     assert browser.evaluate(WAIT_MODEL)
@@ -224,7 +236,7 @@ def test_the_composer_stays_on_the_screen_through_keyboard_paste_bars_and_a_stal
     browser.evaluate(UNSTAGE_LAG)
 
 
-def test_the_shell_follows_the_visual_viewports_offset_on_ios(served, browser):
+def test_the_shell_follows_the_visual_viewports_offset_on_ios(served, browser, no_tabs):
     """iOS WebKit with the keyboard up (staged, see the module docstring): the visual viewport is `top` px below the layout
     viewport's top, `h` px tall. #app covers exactly it: the title bar starts at `top`, the composer ends at top + h."""
     browser.open(f"{served['url']}/#s={NAME}")
@@ -456,7 +468,7 @@ def test_the_desktop_layout_is_unchanged(served):
         c.close()
 
 
-def test_the_timing_log_records_the_viewports(served, browser):
+def test_the_timing_log_records_the_viewports(served, browser, no_tabs):
     browser.open(f"{served['url']}/?debug=timing#s={NAME}")
     browser.wait_ready(CHAT_READY)
     assert browser.evaluate(WAIT_MODEL)

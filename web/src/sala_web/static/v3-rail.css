@@ -211,3 +211,42 @@ html[data-ui="v3"] #v3-bar.v3-has-call { --v3-fixed: 156px; }
 @media (max-width: 360px) {
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab .chev { display: none; }
 }
+
+/* THE PHONE'S TAB BAR (#v3-tabs, v3-rail.js): Chat, Overview and the Board, at the foot of the main column; not drawn from 761 px up, where the docked sidebar holds them.
+   Icon over a 12 px label, 56 px high, the open one marked (the selection fill, 600 weight). It is in the column's flow, so nothing sits behind it, and it keeps the
+   home-indicator's room. The search icon of the bar is drawn on a phone only. */
+html[data-ui="v3"] #v3-tabs { display: none; }
+html[data-ui="v3"] #v3-bar #v3-bar-search { display: none; }
+
+@media (max-width: 760px) {
+  html[data-ui="v3"] #v3-tabs {
+    display: flex; flex: none; box-sizing: border-box; padding: 0 4px env(safe-area-inset-bottom);
+    background: var(--bar-bg); border-top: 1px solid var(--v3r-rule);
+  }
+  html[data-ui="v3"] #v3-tabs .v3-tab {
+    position: relative; flex: 1 1 0; min-width: 0; min-height: 56px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    padding: 4px; margin: 4px 4px; border-radius: 8px; color: var(--v3r-btn-fg); font-size: 12px; font-weight: 400; line-height: 1.2; text-decoration: none; -webkit-tap-highlight-color: transparent;
+  }
+  html[data-ui="v3"] #v3-tabs .v3-tab[aria-current="page"] { background: var(--v3r-sel-bg); color: var(--v3r-sel-fg); font-weight: 600; }
+  html[data-ui="v3"] #v3-tabs .v3-tab:focus-visible { outline: 2px solid var(--v3r-ring); outline-offset: -2px; }
+  html[data-ui="v3"] #v3-tabs .v3-ic { display: inline-flex; width: 20px; height: 20px; flex: none; }
+  html[data-ui="v3"] #v3-tabs .v3-ic svg { display: block; }
+  html[data-ui="v3"] #v3-tabs .v3-tab-t { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  html[data-ui="v3"] #v3-tabs .v3-nav-count { position: absolute; top: 2px; left: calc(50% + 4px); margin: 0; min-width: 20px; height: 20px; padding: 0 4px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; background: var(--v3r-count-bg); color: var(--v3r-count-fg); font-size: 12px; font-weight: 600; line-height: 1; }
+  html[data-ui="v3"] #v3-tabs .v3-nav-count[hidden] { display: none; }
+  /* the keyboard is open (the editor has the focus; a press on the Send button must not move the column): the column is as tall as what the keyboard leaves, so the bar would float over the composer; it is not drawn */
+  html[data-ui="v3"] #main:has(#composer-editor:focus-within) #v3-tabs { display: none; }
+  /* what the bar holds is not in the drawer; the Board link of the bar is the tab; Search is the bar's icon */
+  html[data-ui="v3"] #sidebar #v3-go-chat,
+  html[data-ui="v3"] #sidebar #v3-go-overview,
+  html[data-ui="v3"] #v3-bar #v3-board { display: none; }
+  html[data-ui="v3"]:not([data-v3-advanced]) #sidebar #v3-screens { display: none; }
+  html[data-ui="v3"] #v3-bar #v3-bar-search {
+    display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; width: 44px; height: 44px; margin: 0; padding: 0; border: 0; border-radius: 8px;
+    background: none; color: var(--v3r-btn-fg); cursor: pointer; -webkit-tap-highlight-color: transparent;
+  }
+  html[data-ui="v3"] #v3-bar #v3-bar-search:hover { background: var(--hover); }
+  html[data-ui="v3"] #v3-bar #v3-bar-search:focus-visible { outline: 2px solid var(--v3r-ring); outline-offset: -2px; }
+  html[data-ui="v3"] #v3-bar #v3-bar-search .v3-ic { display: inline-flex; width: 20px; height: 20px; }
+  html[data-ui="v3"] #v3-bar #v3-bar-search .v3-ic svg { display: block; }
+}

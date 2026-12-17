@@ -13,6 +13,10 @@
      the foot        Account, Theme, Language, the Advanced switch, with Advanced on the Fleet tools, the version line (v3-menu.js, v3-advanced.js, v3.js).
                      What the ⋯ menu held and the page itself does not need to keep in a menu moved here; the menu keeps the open session's facts and the Chat / Terminal switch.
 
+   On a phone (under 760 px) Chat, Overview and the Board are a tab bar at the bottom of the main column (#v3-tabs), and Search is an icon in the bar (#v3-bar-search,
+   which opens the drawer on its box); the drawer keeps what the bar does not hold (Pages with Advanced on, the search box, the foot). The bar is hidden while the
+   composer's editor has the focus, so the keyboard never leaves it floating over the composer.
+
    The sidebar lists no session: the sessions are on the Overview's Agents tab. renderSidebar (app.js) hands the drawing to paint() here, and
    the old sidebar's grouped list is not drawn: no project grouping, no drag, no fold, no fork, no Unread-only or Show-all, no New session row, no colour foot.
 
@@ -73,6 +77,7 @@
     chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
     overview: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
     pages: '<path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20z"/><path d="M14 3.5V8h4M9.5 12.5h5M9.5 16h5"/>',
+    board: '<rect x="3.5" y="4.5" width="4.5" height="15" rx="1.5"/><rect x="9.75" y="4.5" width="4.5" height="10" rx="1.5"/><rect x="16" y="4.5" width="4.5" height="12.5" rx="1.5"/>',
     search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
     fold: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9.5 4.5v15"/>',
   };
@@ -116,6 +121,8 @@
     let n = 0;
     try { n = front ? unreadOf(front) : 0; } catch { n = 0; }
     chatCount.hidden = !(n > 0);
+    tabCount.hidden = !(n > 0);
+    tabCount.textContent = n > 9 ? "9+" : String(n);
     if (!(n > 0)) { links[0].removeAttribute("aria-describedby"); return; }
     chatCount.textContent = n > 9 ? "9+" : String(n);
     chatCount.setAttribute("aria-label", I.t("app.unread.count", { n }));
@@ -123,6 +130,26 @@
     chatCount.setAttribute("data-i18n-vars", JSON.stringify({ n }));
     links[0].setAttribute("aria-describedby", chatCount.id);
   }
+  /* ---- the phone's tab bar: Chat, Overview and, when the page has a Board link (#v3-board, SALA_BOARD_URL), the Board, at the bottom of the main column (v3-rail.css
+     draws it under 760 px only; the drawer then holds what the bar does not). The first two are the Screens' own links, kept in step by paintScreens; the Board tab
+     has the bar link's address and is never the open one (the Board is another page) ---- */
+  const tabs = el("nav", { id: "v3-tabs", class: "v3-tabs", label: "v3.rail.tabs" });
+  const tabOf = (key, name, href) => el("a", { class: "v3-tab", id: "v3-tab-" + name, href }, icon(IC[name]), el("span", { class: "v3-tab-t", text: key }));
+  const tabChat = tabOf("ui.hdr.chat", "chat", links[0].getAttribute("href"));
+  const tabOvw = tabOf("common.overview", "overview", links[1].getAttribute("href"));
+  const boardLink = $("#v3-board");
+  tabs.append(tabChat, tabOvw);
+  if (boardLink && boardLink.getAttribute("href")) tabs.append(tabOf("v3.bar.board", "board", boardLink.getAttribute("href")));
+  const tabCount = el("span", { id: "v3-tab-unread", class: "v3-nav-count", hidden: "", "aria-hidden": "true" });
+  tabChat.append(tabCount);
+  const mainCol = $("#main");
+  if (mainCol) mainCol.append(tabs);
+  // search is an icon in the bar on a phone: it opens the drawer on its search box
+  const barEnd = $("#v3-bar-end");
+  const barSearch = el("button", { type: "button", id: "v3-bar-search", class: "v3-bar-search", label: "common.search" }, icon(IC.search));
+  if (barEnd) barEnd.prepend(barSearch);
+  barSearch.addEventListener("click", () => { showSearch(); const q = $("#side-q"); if (q) q.focus({ preventScroll: true }); });
+
   // the icon rail's entry that needs room: it opens the sidebar for this page (the saved choice stays)
   const searchIc = el("button", { type: "button", id: "v3-nav-search", class: "v3-nav v3-nav-folded", label: "common.search" }, icon(IC.search));
   screens.append(searchIc);
@@ -168,10 +195,12 @@
     try { chat = !!(chatView.data && chatView.data.session); } catch { /* not read yet */ }
     const chatHref = addr ? addr.path(chat ? "#chat" : "") || "./" : "./";
     links[0].setAttribute("href", chatHref);
+    tabChat.setAttribute("href", chatHref);
     mark.setAttribute("href", chatHref);
     const here = addr ? addr.here() : "";
     const on = here === "" || here === "#chat" || here.startsWith("#s=") ? "chat" : here === "#sessions" ? "overview" : here === "#schedules" ? "pages" : "";
     for (const a of links) { if (a.id === "v3-go-" + on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
+    for (const a of [tabChat, tabOvw]) { if (a.id === "v3-tab-" + on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
   }
   mark.addEventListener("click", () => { if (typeof setDrawer === "function") setDrawer(false); });
   window.addEventListener("popstate", paintScreens);
