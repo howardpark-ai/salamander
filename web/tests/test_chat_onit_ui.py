@@ -46,6 +46,7 @@ from helpers_board_items_ui import wait_for
 from helpers_v3_strip_ui import cap_lists
 from helpers_chat_session_view_ui import DESKTOP, MEASURE, MEASURE_PARITY, SIZES, URL, WORD, api_chat, check, code_transcript, drawer_open, open_page
 from helpers_chat_onit_ui import (
+    open_drawer,
     change,
     click,
     CUT,
@@ -62,8 +63,10 @@ from helpers_chat_onit_ui import (
     MOVE_TAB,
     NOTE,
     NOTE_TEXT,
+    on_phone,
     ONIT_PANEL,
     ONIT_TAB,
+    open_list,
     open_states as _open_states,
     open_strip as _open_strip,
     phone,
@@ -127,28 +130,43 @@ def test_closed_the_bar_shows_both_counts_one_line_high(served, browser, monkeyp
 
 @pytest.mark.parametrize("size", SIZES)
 def test_a_tab_opens_its_list_one_at_a_time_and_a_second_press_closes_it(served, browser, monkeypatch, size):
+    """From 761 px the strip's tabs. On a phone the strip draws no tab: the drawer's rows open the lists (the Your move row where the bar has no Board tab), one at a time, and a
+    second press on the open list's row leaves it open (a list is closed by a tap in the thread, test_a_tap_in_the_thread_closes_the_open_list_and_a_tap_on_a_tab_or_a_scroll_does_not)."""
     open_strip(browser, served, monkeypatch, size)
-    click(browser, ONIT_TAB)
+    phone_ = on_phone(browser)
+    if phone_:
+        assert browser.evaluate("[...document.querySelectorAll('#chat-strip-wait .wait-tab')].filter((t) => t.getClientRects().length).length") == 0, "no tab is drawn on a phone"
+    open_list(browser, "onit")
     s = state(browser)
     assert s["open"] == [ONIT_PANEL] and selected(s) == ["false", "true"] and [t["index"] for t in s["tabs"]] == ["-1", "0"], s
-    assert [(t["expanded"], t["up"]) for t in s["tabs"]] == [("false", False), ("true", True)], "the chevron points up on the open tab alone"
+    assert [(t["expanded"], t["up"] or (phone_ and t["expanded"] == "true")) for t in s["tabs"]] == [("false", False), ("true", True)], "the chevron points up on the open tab alone (a phone draws no tab, so no chevron: its aria-expanded is read)"
     assert [(w["id"], w["role"], w["by"], w["rows"]) for w in s["panels"]] == [(MOVE_PANEL, "tabpanel", "chat-strip-tab-move", 2),
                                                                              (ONIT_PANEL, "tabpanel", "chat-strip-tab-onit", 4)], s
-    click(browser, MOVE_TAB)
+    open_list(browser, "move")
     s = state(browser)
     assert s["open"] == [MOVE_PANEL] and selected(s) == ["true", "false"], s
-    assert [(t["expanded"], t["up"]) for t in s["tabs"]] == [("true", True), ("false", False)], s
-    click(browser, MOVE_TAB)                       # a press on the open one's tab closes it
-    s = state(browser)
+    assert [(t["expanded"], t["up"] or (phone_ and t["expanded"] == "true")) for t in s["tabs"]] == [("true", True), ("false", False)], s
+    if phone_:
+        open_list(browser, "move")                 # a second press on the open list's row leaves it open
+        s = state(browser)
+        assert s["open"] == [MOVE_PANEL] and selected(s) == ["true", "false"], s
+        click(browser, "document.querySelector('#chat')")   # a tap in the thread closes it
+        assert wait_for(browser, f"!document.querySelector('#{MOVE_PANEL}:not([hidden])')", 5.0)
+        s = state(browser)
+    else:
+        click(browser, MOVE_TAB)                       # a press on the open one's tab closes it
+        s = state(browser)
     assert s["open"] == [] and selected(s) == ["false", "false"] and [(t["expanded"], t["up"]) for t in s["tabs"]] == [("false", False)] * 2, s
     assert not s["farChev"] and s["bar"], "no chevron button at the far end, before or after"
-    click(browser, ONIT_TAB)
+    open_list(browser, "onit")
     assert state(browser)["open"] == [ONIT_PANEL]
     # a read changes the counts and keeps the open list
     change(browser, motion=promises() + [line("one more")])
     assert wait_for(browser, f"{ONIT_TAB}.textContent.trim() === 'On it · 5'", 10.0)
     s = state(browser)
     assert s["open"] == [ONIT_PANEL] and selected(s) == ["false", "true"] and s["panels"][1]["rows"] == 5, s
+    if phone_:
+        assert browser.evaluate("document.querySelector('#v3-nav-onit .v3-nav-count').textContent") == "5", "the drawer's On it row says the same count"
 
 
 def test_the_keyboard_moves_between_the_tabs_and_opens_the_one_reached(served, browser, monkeypatch):
@@ -535,14 +553,22 @@ def test_no_sideways_scroll_with_the_bar_closed_and_on_each_tab_and_hostile_text
     assert wait_for(browser, f"{PIN}.querySelectorAll('#{ONIT_PANEL} .wait-row').length === 12", 10.0)
     if width < 700:
         phone(browser, width)
-        if drawer:
-            drawer_open(browser)
     if which != "closed":
-        click(browser, MOVE_TAB if which == "move" else ONIT_TAB)
+        open_list(browser, which)   # on a phone the drawer's row (it closes the drawer); from 761 px the tab
+    if width < 700 and drawer:
+        open_drawer(browser)
     browser.settle(PIN)
     where = f"{width} px, drawer {'open' if drawer else 'shut'}, {which}"
     got = browser.evaluate(WIDE)
-    assert got["vw"] == width and got["parts"] == (2 if which == "closed" else 3) and got["open"] == {"closed": [], "move": [MOVE_PANEL], "onit": [ONIT_PANEL]}[which], (where, got)
+    # the parts the strip draws: two tabs and the (?) of an open list from 761 px; on a phone no tab, the (?) of an open list alone
+    drawn = (0 if which == "closed" else 1) if width < 700 else (2 if which == "closed" else 3)
+    want_open = {"closed": [], "move": [MOVE_PANEL], "onit": [ONIT_PANEL]}[which]
+    if width < 700 and drawer:
+        # the drawer is a layer over the page: opening it closes the open list, so what is held with it open is the drawer's own rows (the long group name of the Your move
+        # row is cut inside the drawer: no part of the page or the drawer is wider than its place)
+        drawn, want_open = 0, []
+        assert browser.evaluate("[...document.querySelectorAll('#v3-waits .v3-nav')].filter((e) => e.getClientRects().length).every((e) => e.getBoundingClientRect().right <= document.getElementById('sidebar').getBoundingClientRect().right + 0.5)"), where
+    assert got["vw"] == width and got["parts"] == drawn and got["open"] == want_open, (where, got)
     assert got["doc"][0] <= got["doc"][1] and got["body"][0] <= got["body"][1] and got["pane"][0] <= got["pane"][1], f"{where}: the page or the pane scrolls sideways: {got}"
     assert got["over"] == [] and got["wide"] == [] and got["outRow"] == [] and not got["overlap"], f"{where}: something of the strip is wider than its place: {got}"
     check(browser.evaluate(MEASURE), where)
@@ -550,22 +576,27 @@ def test_no_sideways_scroll_with_the_bar_closed_and_on_each_tab_and_hostile_text
 
 @pytest.mark.parametrize("width", [390, 360, 320])
 def test_on_a_touch_screen_the_tabs_and_every_row_give_a_44px_target(served, browser, monkeypatch, width):
+    """A phone's strip draws no tab: what a finger meets is the drawer's two rows (the Your move row where the bar has no Board tab), the (?) and the list's rows."""
     open_strip(browser, served, monkeypatch, (width, 844))
     phone(browser, width)
     browser.touch()
     assert wait_for(browser, "matchMedia('(pointer: coarse)').matches", 10.0)
     read = """(() => { const p = document.querySelector('#chat-strip-wait'), box = (n) => n.getBoundingClientRect(), shown = (n) => n.getClientRects().length > 0;
-      return { tabs: [...p.querySelectorAll('.wait-tab')].map((t) => box(t).height),
+      return { tabs: [...p.querySelectorAll('.wait-tab')].filter(shown).map((t) => box(t).height),
                help: shown(p.querySelector('.wait-help')) ? [box(p.querySelector('.wait-help')).width, box(p.querySelector('.wait-help')).height] : null,
                rows: [...p.querySelectorAll('.wait-row')].filter(shown).map((r) => box(r).height), links: [...p.querySelectorAll('.wait-link')].filter(shown).map((a) => box(a).height) }; })()"""
-    for tab, rows, links in ((ONIT_TAB, 4, 0), (MOVE_TAB, 2, 2)):
-        click(browser, tab)
+    for which, rows, links in (("onit", 4, 0), ("move", 2, 2)):
+        open_list(browser, which)
         browser.settle(PIN)
         got = browser.evaluate(read)
-        assert len(got["tabs"]) == 2 and all(h >= 43.9 for h in got["tabs"] + got["rows"]), got
+        assert got["tabs"] == [] and all(h >= 43.9 for h in got["rows"]), got
         assert len(got["rows"]) == rows and len(got["links"]) == links and all(h >= 44 for h in got["links"]), got
         # the (?) is there on either list, and gives a finger 44 px too
         assert got["help"] is not None and all(v >= 43.9 for v in got["help"]), got
+    # the drawer's two rows are the way to the lists: each gives a finger 44 px
+    open_drawer(browser)
+    rows = browser.evaluate("['v3-nav-onit', 'v3-nav-move'].map((i) => { const b = document.getElementById(i).getBoundingClientRect(); return [b.width, b.height]; })")
+    assert all(w > 0 and h >= 43.9 for w, h in rows), rows
 
 
 # The first list's title links as a finger meets them (the second list has none). Each link is scrolled to the middle of the list; at five places along each of its
@@ -628,8 +659,8 @@ def test_a_list_scrolled_to_its_end_is_cut_below_the_selected_tabs_underline_not
     if size[0] < 700:
         phone(browser, size[0])
     cap_lists(browser)   # v3 does not cut the open list at 40vh by itself (see cap_lists): put the cap on it, so the list scrolls
-    for tab, panel in ((MOVE_TAB, MOVE_PANEL), (ONIT_TAB, ONIT_PANEL)):
-        click(browser, tab)
+    for which, panel in (("move", MOVE_PANEL), ("onit", ONIT_PANEL)):
+        open_list(browser, which)
         browser.settle(PIN)
         got = browser.evaluate(CUT.replace("__PANEL__", panel))
         assert got["scrolled"] > 0 and got["gap"] >= 3.5 and got["inside"] == [] and got["below"] == 3, (panel, got)
@@ -749,21 +780,21 @@ def test_a_press_or_a_key_on_the_oldest_ready_row_posts_its_reply_to_the_open_ro
 @pytest.mark.parametrize("size", SIZES)
 def test_a_tap_in_the_thread_closes_the_open_list_and_a_tap_on_a_tab_or_a_scroll_does_not(served, browser, monkeypatch, size):
     open_strip(browser, served, monkeypatch, size)
-    click(browser, ONIT_TAB)
+    open_list(browser, "onit")
     assert state(browser)["open"] == [ONIT_PANEL]
     # a scroll by wheel over the thread makes no click
     browser.send("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": 200, "y": 400, "deltaX": 0, "deltaY": 300})
     browser.evaluate("(() => { const c = document.querySelector('#chat'); c.scrollTop = c.scrollTop + 50; return ''; })()")
     assert state(browser)["open"] == [ONIT_PANEL]
     # a tap on the other tab switches (no close); a tap on the open list's own panel keeps it
-    click(browser, MOVE_TAB)
+    open_list(browser, "move")
     assert state(browser)["open"] == [MOVE_PANEL]
     click(browser, "document.querySelector('#chat-strip-wait-panel')")
     assert state(browser)["open"] == [MOVE_PANEL]
     # a tap in the thread closes it, and a press on the tab then opens it again as before
     click(browser, "document.querySelector('#chat')")
     assert state(browser)["open"] == []
-    click(browser, MOVE_TAB)
+    open_list(browser, "move")
     assert state(browser)["open"] == [MOVE_PANEL]
 
 

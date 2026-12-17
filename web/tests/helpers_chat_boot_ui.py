@@ -41,7 +41,7 @@ RECORDER = """(() => {
       pick: !!document.querySelector('#chat > [data-i18n="ui.chat.pick"]'), msgs: document.querySelectorAll("#chat > .msg").length,
       loading: !!document.querySelector('#chat > .empty[data-i18n="app.loadingTranscript"]'), on: !!strip && !strip.hidden,
       rows: strip ? [...strip.querySelectorAll(".kept-row")].filter(seen).length : 0, bar: !!bar && seen(bar),
-      tabs: bar ? [...bar.querySelectorAll("[role=tab]")].filter(seen).length : 0,
+      tabs: bar ? [...bar.querySelectorAll("[role=tab]")].filter(seen).length : 0, narrow: root.clientWidth <= 760,
       below: pane ? Math.round(pane.scrollHeight - pane.scrollTop - pane.clientHeight) : 0, wide: pane ? pane.scrollWidth - pane.clientWidth : 0,
       hold: root.hasAttribute("data-chat-boot"), over: root.scrollWidth - root.clientWidth });
     requestAnimationFrame(read);
@@ -176,7 +176,12 @@ LATE_STREAM_MS = 1200
 
 ROWS = 1     # the kept-back switch
 
-TABS = 2     # the pinned part is a bar of two tabs
+TABS = 2     # the pinned part is a bar of two tabs (from 761 px; a phone's strip draws none: the drawer's rows open the lists)
+
+
+def tabs_drawn(f: dict) -> int:
+    """The tabs a frame `f` shows: two from 761 px, none on a phone."""
+    return 0 if f["narrow"] else TABS
 
 PANE = """(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), p = document.querySelector('#chat-pane');
   return { paneTop: box('#chat-pane').top, paneBottom: box('#chat-pane').bottom, stripTop: box('#chat-strip').top, stripBottom: box('#chat-strip').bottom,
@@ -198,7 +203,7 @@ def check_rows(seen: list[dict]) -> None:
     # the case was staged: the strip was on (api/chat had answered) while the loading line stood, which is where its rows showed; the pinned part stood there too
     waited = [f for f in seen if f["loading"] and f["on"]]
     assert waited, "the strip was never on while the thread loaded"
-    assert all(f["bar"] and f["tabs"] == TABS for f in waited), waited[:3]
+    assert all(f["bar"] and f["tabs"] == tabs_drawn(f) for f in waited), waited[:3]
 
 
 def check_rows_above_a_long_thread(browser, rows: int = ROWS) -> None:

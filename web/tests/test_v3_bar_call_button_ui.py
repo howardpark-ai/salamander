@@ -17,7 +17,7 @@ from sala_web import app as A
 from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import api_chat
 from helpers_v3_bar_ui import SCHEMES, chat_at, open_at, steady
-from helpers_v3_menu_ui import click
+from helpers_v3_menu_ui import click, open_menu
 
 # "first" is the first of the right-hand buttons the app adds to: nothing but the bar's own buttons may stand before the call button (the phone's search icon is gone)
 BRIDGE = "window.__posts = []; window.salaApp = { postMessage: (m) => { window.__posts.push(m); } };"
@@ -28,7 +28,7 @@ BOXES = r"""(() => {
   const call = q('#call-btn'), after = getComputedStyle(call, '::after');
   const line = q('#chat-strip-wait .wait-tab[data-list="move"] .wait-tab-line'), range = document.createRange();
   range.selectNodeContents(line);
-  return { call: b(call), shell: b(q('#top-menu-btn')), bar: b(q('#v3-bar')), afterW: parseFloat(after.width), afterH: parseFloat(after.height),
+  return { call: b(call), shell: b(q('#v3-rail-open')), bar: b(q('#v3-bar')), afterW: parseFloat(after.width), afterH: parseFloat(after.height),
            first: [...q('#v3-bar-end').children].slice(0, [...q('#v3-bar-end').children].indexOf(call)).every((e) => e.id === 'v3-bar-search'), label: call.getAttribute('aria-label'), has: q('#v3-bar').classList.contains('v3-has-call'),
            lineRects: range.getClientRects().length, strip: q('#v3-bar-strip').getBoundingClientRect().width,
            scrollW: document.documentElement.scrollWidth, innerW: innerWidth, barR: q('#v3-bar').getBoundingClientRect().right }; })()"""
@@ -47,7 +47,7 @@ def test_inside_the_app_the_call_button_is_first_with_a_big_tap_area_and_centred
     assert m["first"] and m["has"], m
     assert round(m["call"]["w"], 1) == 36 and round(m["call"]["h"], 1) == 36, m
     assert m["afterW"] >= 44 and m["afterH"] >= 44, m
-    assert abs(m["call"]["cy"] - m["shell"]["cy"]) <= 1, m
+    assert abs(m["call"]["cy"] - m["shell"]["cy"]) <= 1, m   # "shell" is the drawer's button, the bar's one other control drawn on a phone (the menu button is not drawn with Advanced off)
     assert m["label"] == browser.evaluate("SalaI18n.t('v3.bar.call')") and m["label"], m
 
 
@@ -91,9 +91,8 @@ def test_on_a_phone_the_apps_bar_is_the_browsers_bar_with_the_call_button_added_
         got[where] = browser.evaluate(BAR)
     web, app = got["browser"], got["app"]
     assert app["h"] == web["h"] and app["text"] == web["text"], got
-    assert web["controls"].count("menu-reload") == 1, got
-    at = web["controls"].index("menu-reload")
-    assert app["controls"] == web["controls"][:at] + ["call-btn"] + web["controls"][at:], got   # the app adds the call button and nothing else, right before Reload
+    assert "menu-reload" not in web["controls"] and "menu-reload" not in app["controls"], got   # a phone's Reload is the account popup's row, in the browser and in the app alike
+    assert app["controls"] == web["controls"] + ["call-btn"] if not advanced else app["controls"] == web["controls"][:-1] + ["call-btn"] + web["controls"][-1:], got   # the app adds the call button and nothing else, before the menu button where the bar has it
     assert app["reloadIcon"] == web["reloadIcon"] and app["reloadName"] == web["reloadName"] and app["reloadName"], got
     assert app["reloadAtEnd"] and not app["reloadInMenu"] and not web["reloadInMenu"], got
 
@@ -119,7 +118,7 @@ def test_in_the_app_the_bar_with_reload_is_one_row_at_360_px_with_two_digit_coun
     steady(browser, "#chat-pane")
     m = browser.evaluate(ROW)
     ids = [p["id"] for p in m["parts"]]
-    assert ids[-3:] == ["call-btn", "menu-reload", "top-menu-btn"] or ids[-2:] == ["call-btn", "menu-reload"], m   # call, reload, then the ⋯ button where the bar has it
+    assert "menu-reload" not in ids and (ids[-2:] == ["call-btn", "top-menu-btn"] if advanced else ids[-1:] == ["call-btn"]), m   # call, then the ⋯ button where the bar has it (Reload is the popup's row)
     assert m["bar"]["h"] <= 46 and m["scroll"][0] <= m["scroll"][1] and m["page"][0] <= m["page"][1], m
     assert [t.rsplit(" ", 1)[-1] for t in m["text"]] == [str(counts[0]), str(counts[1])], m
     top = min(p["t"] for p in m["parts"])
@@ -152,12 +151,14 @@ def test_on_every_page_the_app_has_one_button_more_than_a_browser_and_reload_is_
         assert count["app", page] == count["browser", page] + 1, (page, count)
 
 
-def test_in_the_app_the_reload_button_beside_the_call_button_reloads_the_page(served, browser, monkeypatch):
+def test_in_the_app_the_popups_reload_row_reloads_the_page(served, browser, monkeypatch):
     open_at(browser, served, monkeypatch, "/v3/chat", (390, 844), "light", ready="", scripts=[BRIDGE])
-    assert wait_for(browser, "!!document.querySelector('#call-btn') && document.querySelector('#menu-reload').getClientRects().length > 0", 15.0)
+    assert wait_for(browser, "!!document.querySelector('#call-btn') && !!document.querySelector('#menu-reload')", 15.0)
     steady(browser, "#v3-bar-end")
+    assert browser.evaluate("document.querySelector('#menu-reload').getClientRects().length") == 0, "a phone's bar draws no Reload button"
+    open_menu(browser)   # the account popup's Reload row is the phone's reload
     browser.evaluate("window.__stale = true; ''")
-    click(browser, "#menu-reload")
+    click(browser, "#v3-acc-reload")
     assert wait_for(browser, "window.__stale === undefined && !!document.querySelector('#menu-reload')", 15.0)
 
 

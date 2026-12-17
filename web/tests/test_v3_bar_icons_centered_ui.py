@@ -27,14 +27,18 @@ def test_the_icons_are_centred_on_the_tabs_and_the_question_mark(served, browser
     assert wait_for(browser, "!!document.querySelector('#chat-strip-wait .wait-help') && document.querySelector('#chat-strip-wait .wait-help').getClientRects().length > 0", 5.0)
     steady(browser, "#chat-pane")
     m = browser.evaluate(CENTRES)
+    phone = size[0] <= 640
+    if phone:
+        # the strip draws no tab and the bar no Reload, Shell or menu button (Advanced off): the (?) of the open list is centred on the bar's row
+        assert m["tab"] is None and m["tab2"] is None and m["reload"] is None and m["shell"] is None and m["more"] is None, m
+        rail = browser.evaluate("(() => { const b = document.querySelector('#v3-rail-open').getBoundingClientRect(); return b.top + b.height / 2; })()")   # the open list is in the bar: its first row is the reference
+        assert m["help"] is not None and abs(m["help"] - rail) <= 1, (m, rail)
+        return
     off = offsets(m, "tab")
     assert abs(off["tab2"]) <= 1 and abs(off["help"]) <= 1, off
-    phone = size[0] <= 640
-    for k in ("reload", "more") if phone else ("shell", "reload"):
+    for k in ("shell", "reload"):
         assert abs(off[k]) <= 1, (off, m)
-    if phone:
-        assert off["shell"] is None, "on a phone the Shell button is in the menu, not on the bar"
-    else:
+    if True:
         assert off["more"] is None, "no \u22ef button with Advanced off on a desktop (its menu is empty)"
 
 
@@ -47,7 +51,10 @@ def test_with_no_strip_the_icons_are_centred_in_the_row(served, browser, monkeyp
     steady(browser, "#v3-bar")
     m = browser.evaluate(CENTRES)
     off = offsets(m, "bar")
-    assert abs(off["reload"]) <= 1, off
+    if size[0] <= 640:
+        assert off["reload"] is None, "a phone's bar draws no Reload (the account popup has it)"
+    else:
+        assert abs(off["reload"]) <= 1, off
     if advanced:
         assert abs(off["more"]) <= 1, off
     else:
@@ -81,6 +88,5 @@ def test_with_advanced_on_the_icons_are_centred_on_the_drawer_button(served, bro
     steady(browser, "#chat-pane")
     m = browser.evaluate(CENTRES)
     rail = browser.evaluate("(() => { const b = document.querySelector('#v3-rail-open').getBoundingClientRect(); return b.top + b.height / 2; })()")
-    assert m["shell"] is None, "on a phone the Shell button is in the menu, not on the bar"
-    for k in ("reload", "more"):
-        assert abs(m[k] - rail) <= 1, (m, rail)
+    assert m["shell"] is None and m["reload"] is None, "on a phone the Shell and Reload buttons are rows of the account popup, not on the bar"
+    assert abs(m["more"] - rail) <= 1, (m, rail)

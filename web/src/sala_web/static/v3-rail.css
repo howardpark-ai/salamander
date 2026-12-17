@@ -241,6 +241,7 @@ html[data-ui="v3"] #v3-tabs { display: none; }
   /* the drawer's list rows (On it, and Your move where the Board has no tab): the Screens' own look (the class v3-screens), a count at the end; drawn on a phone only, and while a chat session is set */
   html[data-ui="v3"] #sidebar #v3-waits { display: flex; }
   html[data-ui="v3"] #sidebar #v3-waits[hidden], html[data-ui="v3"] #sidebar #v3-waits .v3-nav[hidden] { display: none; }
+  html[data-ui="v3"] #sidebar #v3-waits .v3-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* a long group name (the Your move row) is cut with an ellipsis, the count stays at the end */
   /* what the bar holds is not in the drawer; the Board link of the bar is the tab */
   html[data-ui="v3"] #sidebar #v3-go-chat,
   html[data-ui="v3"] #sidebar #v3-go-overview,
