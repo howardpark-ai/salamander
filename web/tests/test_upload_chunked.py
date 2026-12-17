@@ -208,3 +208,47 @@ def test_a_small_file_through_the_single_post_is_unchanged(tmp_path):
     assert [p.name for p in (st.uploads_dir / folder).iterdir()] == ["notes.pdf"]
     over = make(tmp_path / "small", max_file_upload_bytes=100)[0]
     assert over.post("/api/upload", params={"name": "a.bin"}, content=BODY, headers={"Content-Type": "application/octet-stream"}).status_code == 413
+
+
+OWNER = "owner@example.test"
+IDENTITY = "X-Demo-Email"
+KEY_HEADER = "X-Stackshot-Proxy-Key"
+ROUTES = [("POST", BASE), ("GET", f"{BASE}/{'a' * 32}"), ("PUT", f"{BASE}/{'a' * 32}"), ("POST", f"{BASE}/{'a' * 32}"),
+          ("DELETE", f"{BASE}/{'a' * 32}"), ("POST", "/api/upload"), ("GET", f"/api/upload/{'a' * 32}/x.mp4")]
+
+
+def owners_on(tmp_path, monkeypatch, key=False):
+    monkeypatch.setenv("SALA_OWNER_EMAILS", OWNER)
+    monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", IDENTITY)
+    monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-config"))
+    if key:
+        (tmp_path / "proxy-key").write_text("test-proxy-secret\n")
+        monkeypatch.setenv("SALA_TRUSTED_PROXY_KEY_FILE", str(tmp_path / "proxy-key"))
+
+
+def call(c, method, path, headers):
+    return c.request(method, path, headers=headers, params={"name": "clip.mp4", "size": 10, "offset": 0}, content=b"x")
+
+
+def test_every_upload_route_is_the_owners(tmp_path, monkeypatch):
+    owners_on(tmp_path, monkeypatch, key=True)
+    c, st = make(tmp_path)
+    for who in ({}, {IDENTITY: "someone-else@example.test"}, {IDENTITY: "someone-else@example.test", KEY_HEADER: "test-proxy-secret"},
+                {IDENTITY: OWNER, KEY_HEADER: "wrong-secret"}):
+        for method, path in ROUTES:
+            r = call(c, method, path, who)
+            assert r.status_code == 403 and r.text == "owner only", (method, path, who, r.status_code)
+    assert not st.uploads_dir.exists() or list(st.uploads_dir.iterdir()) == []
+
+
+def test_the_owner_passes_every_upload_route(tmp_path, monkeypatch):
+    owners_on(tmp_path, monkeypatch, key=True)
+    c, _ = make(tmp_path)
+    for who in ({IDENTITY: OWNER, KEY_HEADER: "test-proxy-secret"},):
+        for method, path in ROUTES:
+            assert call(c, method, path, who).status_code != 403, (method, path)
+    assert start_as_owner(c).status_code == 200
+
+
+def start_as_owner(c):
+    return c.post(BASE, params={"name": "clip.mp4", "size": 10}, headers={IDENTITY: OWNER, KEY_HEADER: "test-proxy-secret"})
