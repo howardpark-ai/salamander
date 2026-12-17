@@ -657,6 +657,12 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # the signed-in account of THIS request, asked of the sign-in proxy (account.py): {"email": addr | null, "source": whether a source is set}, plus the two
         # paths the menu's rows go to when a source is set. Read-only, no-store; a source that fails is a null email, never an error.
         doc = await run_in_threadpool(account.answer, request.headers.get("cookie"), request.headers.get("user-agent"))
+        if not doc.get("email") and OW.proxy_key_matches(request.headers):
+            # no cookie of ours: the board's relay sends the owner's address in the identity header with the proxy key (owner.py checks both). That page has
+            # no sign-in of its own to leave, so the menu gets no sign-out and no switch link
+            ident = await run_in_threadpool(owners.email_of, request)   # only after the key matched: with no key set the header is anyone's to send
+            if ident:
+                doc = {"email": ident, "source": True}
         if doc.get("email"):
             doc["name"] = display_name(await run_in_threadpool(_read_prefs, st.prefs_path), doc["email"])   # the header's name: the saved one, else the address before the @
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
@@ -681,6 +687,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if name is None:
             return _err(400, f'body must be {{"name": text}}, one line of at most {NAME_MAX} characters')
         email = (await run_in_threadpool(account.answer, request.headers.get("cookie"))).get("email")
+        if not email and OW.proxy_key_matches(request.headers):
+            email = await run_in_threadpool(owners.email_of, request)   # the board's relay: the owner's address with the proxy key, as in api_account
         if not email:
             return _err(403, "not signed in")
         async with st.prefs_lock:
