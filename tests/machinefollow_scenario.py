@@ -743,6 +743,82 @@ def test_an_unreadable_thing_has_a_stable_fingerprint_that_cannot_make_a_machine
     assert mf.fingerprint("salamander") == "unreadable"
 
 
+def live_command(home, monkeypatch, out):
+    """The setting that names the live-version command: a script that prints the file `out` (the version, then maybe an age) or fails (out None)."""
+    f = home / "live.out"
+    (home / "live.sh").write_text('#!/bin/sh\ncat "$1" || exit 3\n')
+    os.chmod(home / "live.sh", 0o755)
+    if out is not None:
+        f.write_text(out)
+    else:
+        f.unlink(missing_ok=True)
+    monkeypatch.setenv("SALA_MACHINE_FOLLOW_GBRAIN_PROBE", f"{home / 'live.sh'} {f}")
+    return f
+
+
+@case
+def test_with_no_live_command_the_gbrain_fingerprint_is_this_hosts_install_as_before(real_things, monkeypatch):
+    monkeypatch.setenv("SALA_MACHINE_FOLLOW_GBRAIN_PROBE", "")
+    home, _ = real_things
+    assert mf.fingerprint("gbrain").startswith("0.60.1:")
+
+
+@case
+def test_a_live_version_that_differs_makes_a_follower_due_with_a_gbrain_reason_and_the_same_one_does_not(real_things, monkeypatch):
+    home, _ = real_things
+    monkeypatch.setenv("MACHINE_FOLLOW_STATE", str(home / "state"))
+    f = live_command(home, monkeypatch, "0.60.9\n")
+    m = mf.Machine("beta-box", ["gbrain"], ["main"], 15)
+    assert mf.fingerprint("gbrain") == "0.60.9"
+    mf.record_success(m, {"gbrain": mf.fingerprint("gbrain")})
+    assert mf.due_reasons(m, {"gbrain": mf.fingerprint("gbrain")}, time.time()) == ([], None)          # same: nothing due
+    (home / ".bun/install/global/bun.lock").write_text("lock-2\n")                                    # this host's install is not read
+    assert mf.due_reasons(m, {"gbrain": mf.fingerprint("gbrain")}, time.time()) == ([], None)
+    f.write_text("0.60.10\n")                                                                          # the live one moved
+    assert mf.due_reasons(m, {"gbrain": mf.fingerprint("gbrain")}, time.time()) == (["gbrain changed"], None)
+
+
+@case
+def test_a_failing_or_empty_live_command_is_unreadable_like_a_missing_bun_lock_and_never_changed_on_every_run(real_things, monkeypatch):
+    home, _ = real_things
+    monkeypatch.setenv("MACHINE_FOLLOW_STATE", str(home / "state"))
+    m = mf.Machine("beta-box", ["gbrain"], ["main"], 15)
+    f = live_command(home, monkeypatch, "0.60.9\n")
+    mf.record_success(m, {"gbrain": mf.fingerprint("gbrain")})
+    live_command(home, monkeypatch, None)                                                               # the command fails (exit 3)
+    assert mf.fingerprint("gbrain") == "unreadable"
+    live_command(home, monkeypatch, "\n")                                                              # it prints nothing
+    assert mf.fingerprint("gbrain") == "unreadable"
+    monkeypatch.setenv("SALA_MACHINE_FOLLOW_GBRAIN_PROBE", str(home / "no-such-command"))              # it cannot start
+    assert mf.fingerprint("gbrain") == "unreadable"
+    # the file's convention: the value is stable (equal to itself on every run), so a machine whose recorded value is also
+    # 'unreadable' is not due run after run; the catch-up still makes it due, and the local install is never consulted instead
+    mf.record_success(m, {"gbrain": "unreadable"})
+    for _ in range(3):
+        assert mf.due_reasons(m, {"gbrain": mf.fingerprint("gbrain")}, time.time()) == ([], None)
+    assert mf.fingerprint("gbrain") != mf.fingerprint("stackshot") and not mf.fingerprint("gbrain").startswith("0.60.1")
+
+
+@case
+def test_settled_uses_the_live_installs_age_when_given_and_this_hosts_files_when_not(real_things, monkeypatch):
+    home, _ = real_things
+    g = home / ".bun/install/global"
+    now = time.time()
+    for p in (g / "bun.lock", g / "node_modules/gbrain/package.json"):
+        os.utime(p, (now, now))                                                                         # this host's install: just written
+    live_command(home, monkeypatch, "0.60.9\n5\n")
+    assert not mf.settled()                                                                             # the live install changed 5 s ago
+    live_command(home, monkeypatch, "0.60.9\n%d\n" % mf.SETTLE)
+    assert mf.settled()                                                                                 # still for SETTLE s, whatever this host's files say
+    live_command(home, monkeypatch, "0.60.9\n")
+    assert not mf.settled()                                                                             # no age: this host's files, written just now
+    for p in (g / "bun.lock", g / "node_modules/gbrain/package.json"):
+        os.utime(p, (now - 100, now - 100))
+    assert mf.settled()
+    live_command(home, monkeypatch, None)
+    assert not mf.settled()                                                                             # a failed command is not settled
+
+
 @case
 def test_the_script_as_a_command_with_an_isolated_home(tmp_path):
     """The real file run the way the units run it (python3 + the path), HOME and the config under the scratch folder: the data file found by the
