@@ -75,6 +75,17 @@ html[data-ui="v3"] #chat-strip-wait .v3-facts > .v3-ago:empty { display: none; }
 /* the second list's own since text (app.js draws it) is shown by .v3-ago, so it is drawn once; its exact time on a long press stays */
 html[data-ui="v3"] #chat-strip-wait .back-row .wait-meta > span:not(.wait-exact) { display: none; }
 
+/* the second list's first line, which holds the number and how long ago (both times in the longest wording: Korean "asked ... \u00b7 last progress ..." is 178 px, English 248 px,
+   more than a phone's line leaves after the number) and which used to hold the state word as well: the end-aligned time overflowed its track to the left, over the state word
+   and the number. A row of this list has no arrow, so its end track is the state word's own, on the title's line (the title is cut with an ellipsis, as it was); the time takes
+   the free track and that one, at the line's right end, and where it does not fit it wraps onto a second line, so the first line grows by a line instead of drawing over a word. */
+html[data-ui="v3"] #chat-strip-wait .back-row .wait-line { grid-template-columns: auto auto auto auto minmax(0, 1fr) auto; grid-template-rows: minmax(20px, auto) minmax(20px, auto); }
+html[data-ui="v3"] #chat-strip-wait .back-row .wait-line > .v3-facts { grid-column: 5 / 7; margin-inline-end: 0; }
+html[data-ui="v3"] #chat-strip-wait .back-row .v3-facts > .v3-ago { flex: 0 1 auto; white-space: normal; text-align: end; overflow-wrap: anywhere; }
+html[data-ui="v3"] #chat-strip-wait .back-row .back-state { grid-column: 6; grid-row: 2; align-self: center; margin-inline: 4px 0; }
+html[data-ui="v3"] #chat-strip-wait .back-row .wait-id { margin-inline-end: 4px; }   /* the number and the state word share the track's width on a 320 px phone: 4 px each, not 8 */
+html[data-ui="v3"] #chat-strip-wait .back-row:not(.show-exact) .wait-meta { margin-inline-end: 0; }   /* its text is not drawn here (the time is .v3-ago), so it holds no track */
+
 /* under a finger (and at a phone's width) the title's row is 44 px high, so the button is a target of that height */
 @media (max-width: 640px), (pointer: coarse) {
   html[data-ui="v3"] #chat-strip-wait .wait-line { grid-template-rows: 20px minmax(20px, auto); }
