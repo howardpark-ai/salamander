@@ -92,6 +92,9 @@ TT="refuse a Co-Authored-By line, a Claude-Session: line and \"$GEN\""
 BD=$'This refuses Co-Authored-By: and Claude-Session: trailers.\n`Co-Authored-By:` lines are refused.\n`Claude-Session:` too.\n"Generated with [Claude Code]" is refused.\nGenerated with care, not by [Claude Code] alone.\nA session URL looks like https://claude.ai/code/session_... and claude.ai/code/artifact/0a1b is not one.'
 ci; expect_clean "the words in ordinary prose (mid-line, in backticks or quotes) and the URL form with ... for the id pass"
 TT="a clean title"; BD="a clean body"
+B="fix/thing-bx-abcdefgh"; BD=$'a clean body\n\npr ref: bx-abcdefgh'
+ci; expect_clean "the server's pr ref line (bx- and 8 characters) in the body and a branch ending -bx-abcdefgh pass"
+B=topic; TT="a clean title"; BD="a clean body"
 
 echo "== each rule, in each place (the owner's name and domain are deny lines)"
 DENY="$OWN"
