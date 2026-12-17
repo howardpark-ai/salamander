@@ -1,4 +1,4 @@
-"""The image and file upload route (POST /api/upload), moved out of app.py's create_app.
+"""The image and file upload routes (POST /api/upload, and the chunked flow under /api/upload/chunked), moved out of app.py's create_app.
 
 `routes(settings)` takes the settings (create_app's); the upload handler and the three helpers only it uses (`_human_bytes`,
 `_free_bytes`, `upload_file`) moved with it. `upload_path`, which the send routes use too, stays in create_app. The route order in create_app is
@@ -7,16 +7,20 @@ unchanged: app.py splats this list where the Route line was.
 
 from __future__ import annotations
 
+import fcntl
+import json
 import os
 import secrets
 import shutil
+from pathlib import Path
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
-from .appconst import IMAGE_TYPES, UPLOAD_CHUNK, UPLOAD_DISK_CHECK_EVERY, UPLOAD_PARTIAL, VIDEO_TYPES
+from .appconst import (IMAGE_TYPES, UPLOAD_CHUNK, UPLOAD_DIR_RE, UPLOAD_DISK_CHECK_EVERY, UPLOAD_META, UPLOAD_PART_MAX, UPLOAD_PARTIAL,
+                       VIDEO_TYPES)
 from .apphelpers import _cross_origin, _err, logged, safe_upload_name, valid_file_ref
 
 
@@ -52,19 +56,12 @@ def routes(settings, owned) -> list[Route]:
     def _free_bytes() -> int:
         return shutil.disk_usage(settings.uploads_dir).free
 
-    async def upload_file(request: Request, raw_name: str) -> Response:
-        """Any file, streamed to uploads/<random folder>/<safe name> in pieces, never held whole in memory. Refused as soon
-        as the running size passes the limit or the disk would be left under the free-space floor; the folder of a
-        refused or broken upload is removed. The file is written under a temporary name and renamed when complete, so a
-        reference that exists is a whole file."""
+    def _new_folder(raw_name: str, declared: int) -> tuple[Path, Path, str] | Response:
+        """The rules every stored file starts under, for the single POST and the chunked one: over the limit (413), too little disk
+        left (507), a name made safe and kept inside its own random folder (400), the folder made. Returns (folder, dest, safe name)."""
         limit, floor = settings.max_file_upload_bytes, settings.min_free_bytes
-        mb = f"{limit / 1048576:g} MB"
-        try:
-            declared = int(request.headers.get("content-length") or 0)
-        except ValueError:
-            declared = 0
         if declared > limit:
-            return _err(413, f"file too large (limit {mb})")
+            return _err(413, f"file too large (limit {limit / 1048576:g} MB)")
         root = settings.uploads_dir
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         if _free_bytes() - declared < floor:
@@ -76,6 +73,24 @@ def routes(settings, owned) -> list[Route]:
         if dest.resolve().parent != folder.resolve() or not folder.resolve().is_relative_to(root.resolve()):
             return _err(400, "bad file name")
         folder.mkdir(mode=0o700)
+        return folder, dest, safe
+
+    async def upload_file(request: Request, raw_name: str) -> Response:
+        """Any file, streamed to uploads/<random folder>/<safe name> in pieces, never held whole in memory. Refused as soon
+        as the running size passes the limit or the disk would be left under the free-space floor; the folder of a
+        refused or broken upload is removed. The file is written under a temporary name and renamed when complete, so a
+        reference that exists is a whole file."""
+        limit = settings.max_file_upload_bytes
+        mb = f"{limit / 1048576:g} MB"
+        try:
+            declared = int(request.headers.get("content-length") or 0)
+        except ValueError:
+            declared = 0
+        made = _new_folder(raw_name, declared)
+        if isinstance(made, Response):
+            return made
+        folder, dest, safe = made
+        floor = settings.min_free_bytes
         part = folder / UPLOAD_PARTIAL
         size = checked = 0
         ok = False
@@ -107,6 +122,176 @@ def routes(settings, owned) -> list[Route]:
         return JSONResponse({"ok": True, "name": f"{folder.name}/{safe}", "path": str(dest), "file": True,
                              "fileName": safe, "size": size})
 
+    # ---- a big file in pieces: the page sends one past a threshold as start -> pieces at their offsets -> finish, each piece a request of
+    # its own (a proxy in front may refuse a body over 100 MB). The folder is the one a single POST makes, with the declared size and safe
+    # name in UPLOAD_META; the pieces are appended to UPLOAD_PARTIAL, which finish renames to the file, so a reference that exists is a
+    # whole file, and prune_uploads (app.py) sweeps a folder whose temporary file has sat for a day. The access rule is the single POST's.
+
+    def _held(part: Path) -> int:
+        try:
+            return part.stat().st_size
+        except OSError:
+            return 0
+
+    def _chunked(request: Request):
+        """The folder, temporary file and meta of the upload this request names, or a 404 Response."""
+        ident = request.path_params["folder"]
+        if not UPLOAD_DIR_RE.match(ident):
+            return _err(404, "no such upload")
+        root = settings.uploads_dir
+        folder = root / ident
+        try:
+            meta = json.loads((folder / UPLOAD_META).read_text())
+            size, safe = int(meta["size"]), str(meta["name"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return _err(404, "no such upload")
+        if folder.is_symlink() or not (folder / UPLOAD_PARTIAL).is_file() or not folder.resolve().is_relative_to(root.resolve()):
+            return _err(404, "no such upload")
+        return folder, size, safe
+
+    def _out_of_step(held: int, size: int, why: str) -> Response:
+        return JSONResponse({"ok": False, "error": why, "held": held, "size": size}, status_code=409)
+
+    async def chunk_start(request: Request) -> Response:
+        if _cross_origin(request):
+            return _err(403, "cross-origin request refused")
+        try:
+            size = int(request.query_params.get("size") or "")
+        except ValueError:
+            return _err(400, "size must be the file's size in bytes")
+        if size <= 0:
+            return _err(400, "empty file")
+        made = _new_folder(request.query_params.get("name") or "", size)
+        if isinstance(made, Response):
+            return made
+        folder, _dest, safe = made
+        try:
+            (folder / UPLOAD_META).write_text(json.dumps({"size": size, "name": safe}))
+            os.close(os.open(folder / UPLOAD_PARTIAL, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        except OSError:
+            await run_in_threadpool(shutil.rmtree, folder, True)
+            raise
+        return JSONResponse({"ok": True, "id": folder.name, "size": size, "held": 0, "partMax": UPLOAD_PART_MAX})
+
+    async def chunk_status(request: Request) -> Response:
+        found = _chunked(request)
+        if isinstance(found, Response):
+            return found
+        folder, size, _safe = found
+        return JSONResponse({"ok": True, "size": size, "held": _held(folder / UPLOAD_PARTIAL)})
+
+    async def chunk_put(request: Request) -> Response:
+        """One piece, at ?offset=<bytes held so far>: a piece at any other offset is a 409 that says how many bytes the server holds, so a
+        page that lost an answer asks where to go on from. A piece that passes the declared size or the cap, or leaves the disk under the
+        floor, ends the whole upload (its folder is removed); a piece that breaks off half way is cut back to the offset."""
+        if _cross_origin(request):
+            return _err(403, "cross-origin request refused")
+        found = _chunked(request)
+        if isinstance(found, Response):
+            return found
+        folder, size, _safe = found
+        part = folder / UPLOAD_PARTIAL
+        try:
+            offset = int(request.query_params.get("offset") or "")
+        except ValueError:
+            return _err(400, "offset must be the bytes the server holds")
+        try:
+            declared = int(request.headers.get("content-length") or 0)
+        except ValueError:
+            declared = 0
+        if declared > UPLOAD_PART_MAX:
+            await run_in_threadpool(shutil.rmtree, folder, True)
+            return _err(413, f"piece too large (limit {UPLOAD_PART_MAX // 1048576} MB)")
+        try:
+            fd = os.open(part, os.O_WRONLY)
+        except OSError:
+            return _err(404, "no such upload")
+        ok = writing = False
+        refused: Response | None = None
+        end = offset
+        try:
+            with os.fdopen(fd, "r+b") as f:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    return _out_of_step(_held(part), size, "another piece of this upload is still arriving")
+                held = _held(part)
+                if offset != held:
+                    return _out_of_step(held, size, f"the server holds {held} bytes; send from there")
+                limit, floor = settings.max_file_upload_bytes, settings.min_free_bytes
+                writing = True
+                f.seek(offset)
+                buf = bytearray()
+                async for piece in request.stream():
+                    buf += piece
+                    end += len(piece)
+                    if end > size or end > limit or end - offset > UPLOAD_PART_MAX:
+                        refused = _err(413, "more bytes than the upload declared" if end > min(size, limit)
+                                       else f"piece too large (limit {UPLOAD_PART_MAX // 1048576} MB)")
+                        return refused
+                    if len(buf) >= UPLOAD_CHUNK:
+                        await run_in_threadpool(f.write, bytes(buf))
+                        buf.clear()
+                if buf:
+                    await run_in_threadpool(f.write, bytes(buf))
+                if end == offset:
+                    return _err(400, "empty piece")
+                f.flush()
+                if _free_bytes() < floor:
+                    refused = _err(507, f"the server's disk is nearly full; stopped at {end // 1048576} MB")
+                    return refused
+                ok = True
+        finally:
+            if refused is not None:   # the whole upload ends: no partial file stays
+                await run_in_threadpool(shutil.rmtree, folder, True)
+            elif writing and not ok and _held(part) > offset:   # a dropped connection or a write error: back to the last whole piece
+                try:
+                    os.truncate(part, offset)
+                except OSError:
+                    pass
+        try:
+            os.utime(folder)   # the sweep goes by the folder's age: a live upload keeps it fresh
+        except OSError:
+            pass
+        return JSONResponse({"ok": True, "held": end, "size": size})
+
+    async def chunk_finish(request: Request) -> Response:
+        """The file is whole when the server holds the declared size: renamed to uploads/<folder>/<safe name>, answered as the single POST answers."""
+        if _cross_origin(request):
+            return _err(403, "cross-origin request refused")
+        found = _chunked(request)
+        if isinstance(found, Response):
+            return found
+        folder, size, safe = found
+        part, dest = folder / UPLOAD_PARTIAL, folder / safe
+        try:
+            fd = os.open(part, os.O_RDONLY)
+        except OSError:
+            return _err(404, "no such upload")
+        with os.fdopen(fd, "rb") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return _out_of_step(_held(part), size, "a piece of this upload is still arriving")
+            held = _held(part)
+            if held != size:
+                return _out_of_step(held, size, f"the server holds {held} of {size} bytes")
+            os.replace(part, dest)
+        try:
+            (folder / UPLOAD_META).unlink()
+        except OSError:
+            pass
+        return JSONResponse({"ok": True, "name": f"{folder.name}/{safe}", "path": str(dest), "file": True, "fileName": safe, "size": size})
+
+    async def chunk_abort(request: Request) -> Response:
+        if _cross_origin(request):
+            return _err(403, "cross-origin request refused")
+        found = _chunked(request)
+        if isinstance(found, Response):
+            return found
+        await run_in_threadpool(shutil.rmtree, found[0], True)
+        return JSONResponse({"ok": True})
+
     async def serve_upload(request: Request) -> Response:
         """GET /api/upload/<hex folder>/<name>: a stored file read back, so the chat can play a video and offer any file for download. The
         reference is checked as the upload route made it (valid_file_ref) and the resolved path must lie inside the uploads folder. A video
@@ -129,5 +314,11 @@ def routes(settings, owned) -> list[Route]:
 
     return [
         Route("/api/upload", logged("upload", upload), methods=["POST"]),
+        # before the read-back below, whose pattern these paths also fit; no owned(), as the single POST has none (the sign-in guard covers both)
+        Route("/api/upload/chunked", logged("upload", chunk_start), methods=["POST"]),
+        Route("/api/upload/chunked/{folder}", logged("upload", chunk_status), methods=["GET"]),
+        Route("/api/upload/chunked/{folder}", logged("upload", chunk_put), methods=["PUT"]),
+        Route("/api/upload/chunked/{folder}", logged("upload", chunk_finish), methods=["POST"]),
+        Route("/api/upload/chunked/{folder}", logged("upload", chunk_abort), methods=["DELETE"]),
         Route("/api/upload/{folder}/{name}", owned(serve_upload), methods=["GET"]),
     ]

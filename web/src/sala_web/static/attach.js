@@ -317,7 +317,7 @@
   const GESTURE_MS = 1000;
 
   function create(hostEl, cfg = {}) {
-    const limits = { perFile: 500 * MB, perImageSource: 20 * MB, reencodeOver: 5 * MB, maxFiles: Infinity, totalBytes: Infinity, ...cfg.limits };
+    const limits = { perFile: 500 * MB, perImageSource: 20 * MB, reencodeOver: 5 * MB, maxFiles: Infinity, totalBytes: Infinity, chunkOver: 32 * MB, chunkSize: 8 * MB, ...cfg.limits };
     const endpoint = cfg.endpoint || "api/upload";
     const doFetch = cfg.fetch || ((...a) => window.fetch(...a));
     const isBusy = cfg.isBusy || (() => false);
@@ -446,24 +446,75 @@
       };
       render();
       if (file.size > limits.perFile) { fail(() => tr("app.up.tooLarge", { size: humanSize(file.size), max: humanSize(limits.perFile) })); return Promise.resolve(); }
-      return new Promise((resolve) => {
+      const done = (d) => { u.name = d.name; u.uploading = false; u.xhr = null; u.loaded = u.size; render(); };
+      return (file.size > limits.chunkOver ? sendInPieces(u, file) : sendWhole(u, file)).then((d) => { if (d) done(d); }, (e) => { if (e) fail(e.message); });
+    }
+    // One request of an upload, in an XMLHttpRequest for its progress: resolves { status, d } (d the JSON answer, {} for a proxy's page),
+    // rejects with Error(the words for a lost connection), and resolves null when the chip's remove button aborted it.
+    function xhrSend(u, method, url, body, onProgress) {
+      return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         u.xhr = xhr;
-        xhr.open("POST", endpoint + "?name=" + encodeURIComponent(u.fileName));
-        xhr.setRequestHeader("Content-Type", "application/octet-stream");
-        xhr.upload.onprogress = (e) => { u.loaded = e.loaded; paintFileChip(u); };
+        xhr.open(method, url);
+        if (body) xhr.setRequestHeader("Content-Type", "application/octet-stream");
+        if (onProgress) xhr.upload.onprogress = (e) => onProgress(e.loaded);
         xhr.onload = () => {
           if (xhr.status === 401 && cfg.onUnauthorized) cfg.onUnauthorized();
           let d = {};
           try { d = JSON.parse(xhr.responseText); } catch (e) { /* not JSON: a proxy's page */ }
-          if (xhr.status >= 200 && xhr.status < 300 && d.ok) { u.name = d.name; u.uploading = false; u.xhr = null; u.loaded = u.size; render(); }
-          else fail(d.error || xhr.statusText || "HTTP " + xhr.status);
-          resolve();
+          resolve({ status: xhr.status, d, text: xhr.statusText });
         };
-        xhr.onerror = () => { fail(() => tr("app.up.lost")); resolve(); };
-        xhr.onabort = () => resolve();
-        xhr.send(file);
+        xhr.onerror = () => reject(new Error(tr("app.up.lost")));
+        xhr.onabort = () => resolve(null);
+        xhr.send(body || null);
       });
+    }
+    const okAnswer = (r) => r.status >= 200 && r.status < 300 && r.d.ok;
+    const whyNot = (r) => r.d.error || r.text || "HTTP " + r.status;
+    async function sendWhole(u, file) {
+      const r = await xhrSend(u, "POST", endpoint + "?name=" + encodeURIComponent(u.fileName), file, (n) => { u.loaded = n; paintFileChip(u); });
+      if (!r) return null;
+      if (!okAnswer(r)) throw new Error(whyNot(r));
+      return r.d;
+    }
+    // A file over limits.chunkOver goes up in pieces of limits.chunkSize (a proxy in front may refuse one request over 100 MB):
+    // POST <endpoint>/chunked?name=&size= opens it, PUT <endpoint>/chunked/<id>?offset= sends a piece, POST <endpoint>/chunked/<id>
+    // closes it with the same answer a whole upload gets. A piece that fails on the connection is tried again from the byte the server
+    // holds (GET <endpoint>/chunked/<id>), twice at most; any other refusal ends the upload and the server drops what it holds.
+    async function sendInPieces(u, file) {
+      const base = endpoint + "/chunked";
+      const open = await xhrSend(u, "POST", base + "?name=" + encodeURIComponent(u.fileName) + "&size=" + file.size);
+      if (!open) return null;
+      if (!okAnswer(open)) throw new Error(whyNot(open));
+      const url = base + "/" + open.d.id;
+      let held = 0, lost = 0, aborted = false;
+      try {
+        while (held < file.size) {
+          if (!uploads.includes(u)) { aborted = true; break; }   // the chip was removed between two pieces
+          const end = Math.min(file.size, held + limits.chunkSize);
+          let r;
+          try {
+            r = await xhrSend(u, "PUT", url + "?offset=" + held, file.slice(held, end), (n) => { u.loaded = held + n; paintFileChip(u); });
+          } catch (e) {
+            if (++lost > 2) throw e;
+            const st = await xhrSend(u, "GET", url).catch(() => null);
+            if (st && okAnswer(st)) held = st.d.held;
+            continue;
+          }
+          if (!r) { aborted = true; break; }
+          if (r.status === 409 && typeof r.d.held === "number" && ++lost <= 2) { held = r.d.held; continue; }
+          if (!okAnswer(r)) throw new Error(whyNot(r));
+          held = r.d.held;
+          u.loaded = held; paintFileChip(u);
+        }
+        const fin = aborted ? null : await xhrSend(u, "POST", url);
+        if (!fin) { doFetch(url, { method: "DELETE" }).catch(() => {}); return null; }
+        if (!okAnswer(fin)) throw new Error(whyNot(fin));
+        return fin.d;
+      } catch (e) {
+        doFetch(url, { method: "DELETE" }).catch(() => {});   // nothing partial stays on the server (an abandoned one is swept after a day)
+        throw e;
+      }
     }
     // A file of no type that is in fact a png, jpeg, gif or webp (told by its bytes) goes up as an image, thumbnail and all.
     async function addAttachment(file) {

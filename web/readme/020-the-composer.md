@@ -127,7 +127,7 @@ one host; a page that copies the two files is another (`tests/test_attach_module
 
 `cfg` (every key is optional): `endpoint` (the upload address, default `api/upload`: an image is POSTed whole, any other file to
 `<endpoint>?name=<name>`), `fetch` (the host's authenticated fetch, used for an image), `limits` (bytes: `perFile` 500 MB,
-`perImageSource` 20 MB, `maxFiles` and `totalBytes` unlimited, `reencodeOver` 5 MB; the handle's `limits` is the live object),
+`perImageSource` 20 MB, `maxFiles` and `totalBytes` unlimited, `reencodeOver` 5 MB, `chunkOver` 32 MiB and `chunkSize` 8 MiB: a file over `chunkOver` goes up in pieces to `<endpoint>/chunked`; the handle's `limits` is the live object),
 `onChange(uploads)` (after the chips were drawn: the host's send button reads it), `onChosen(file)`, `onStatus(message, kind)` (a
 notice; default a line under the chips), `onUnauthorized()` (a file upload answered 401), `t(key, vars)` (the words; English is built
 in, a key the host does not know falls back to it), `isBusy()` (the host is sending: the attach button is disabled), `dropTarget`

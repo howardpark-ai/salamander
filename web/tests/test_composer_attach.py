@@ -176,6 +176,36 @@ def test_a_non_image_file_shows_as_a_file_chip_and_send_carries_its_path_referen
     assert browser.evaluate("document.querySelectorAll('#chips .chip').length") == 0
 
 
+def test_a_file_over_the_chunk_threshold_goes_up_in_pieces_and_ends_as_the_same_stored_file(served, browser):
+    """A second attach module on a scratch row, its threshold at 1000 bytes and its pieces 700 bytes: a 2500-byte file is six requests
+    (start, four pieces, finish), the chip shows the same progress and ends with the reference the single POST gives; a file under
+    the threshold is one POST."""
+    browser.open(f"{served['url']}/#s={NAME}")
+    browser.wait_ready(CHAT_READY)
+    data = bytes(range(250)) * 10
+    browser.evaluate("""(() => {
+      const row = document.createElement("div"), chips = document.createElement("div");
+      document.body.append(chips, row);
+      window.__reqs = [];
+      window.__small = SalaAttach.create(row, { endpoint: "api/upload", chipsEl: chips, limits: { chunkOver: 1000, chunkSize: 700 } });
+      const open = XMLHttpRequest.prototype.open;
+      XMLHttpRequest.prototype.open = function (m, u) { window.__reqs.push(m + " " + u.split("?")[0].replace(/[0-9a-f]{32}/, "<id>")); return open.apply(this, arguments); };
+      return 1; })()""")
+    got = browser.evaluate(f"""(async () => {{
+      const bytes = Uint8Array.from(atob({json.dumps(base64.b64encode(data).decode())}), (c) => c.charCodeAt(0));
+      await window.__small.add([new File([bytes], "big clip.bin", {{ type: "application/octet-stream" }})]);
+      await window.__small.add([new File([bytes.slice(0, 900)], "small.bin", {{ type: "application/octet-stream" }})]);
+      const up = window.__small.getUploads();
+      return {{ names: up.map((u) => u.name), errors: up.map((u) => u.error), reqs: window.__reqs, loaded: up.map((u) => u.loaded) }}; }})()""")
+    assert got["errors"] == ["", ""] and got["loaded"] == [2500, 900], got
+    assert got["reqs"] == ["POST api/upload/chunked", *["PUT api/upload/chunked/<id>"] * 4,
+                           "POST api/upload/chunked/<id>", "POST api/upload"], got["reqs"]
+    uploads = served["settings"].uploads_dir
+    assert got["names"][0].endswith("/big_clip.bin") and (uploads / got["names"][0]).read_bytes() == data
+    assert got["names"][1].endswith("/small.bin") and (uploads / got["names"][1]).read_bytes() == data[:900]
+    assert sorted(p.name for p in (uploads / got["names"][0]).parent.iterdir()) == ["big_clip.bin"]
+
+
 def test_a_file_chip_shows_progress_and_an_error_and_remove_stops_the_upload(served, browser):
     browser.open(f"{served['url']}/#s={NAME}")
     browser.wait_ready(CHAT_READY)
