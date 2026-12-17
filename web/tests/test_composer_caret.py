@@ -77,9 +77,10 @@ def png_pixels(data: bytes) -> tuple[int, int, int, bytes]:
 def red_columns(browser) -> list[int]:
     """The columns, counted from the editable's left edge, in which the red caret is painted (the native caret blinks about once a second: the test style turns the animation off where Chromium honors `caret-animation`,
     and the loop looks for 3 seconds where it does not)."""
-    r = browser.evaluate("(() => { const r = document.querySelector('#input').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()")
-    left, top, width, height = r
     for _ in range(30):
+        # the box is read again on every try: the app's late layout pass (fitShell, 350 ms after a viewport change) moves the composer, and
+        # the screenshot's clip is in page coordinates, so the scroll offset is added to the viewport-relative rect
+        left, top, width, height = browser.evaluate("(() => { const r = document.querySelector('#input').getBoundingClientRect(); return [r.left + scrollX, r.top + scrollY, r.width, r.height]; })()")
         shot = browser.send("Page.captureScreenshot", {"format": "png", "clip": {"x": left - 4, "y": top, "width": width + 8, "height": height, "scale": 1}})
         w, h, bpp, px = png_pixels(base64.b64decode(shot["data"]))
         cols = sorted({x for y in range(h) for x in range(w)
