@@ -105,10 +105,13 @@ def test_on_a_phone_the_sidebar_is_the_drawer_the_bars_button_opens_on_the_chat_
     assert shut == {"side": False, "button": True, "overflow": 0}, shut
     open_drawer(browser)
     got = browser.evaluate(f"""({{ mark: {SHOWN}(document.getElementById('v3-wordmark')), label: {SHOWN}(document.querySelector('#v3-go-chat .v3-lbl')),
-      nav: [...document.querySelectorAll('#v3-screens .v3-nav:not(.v3-nav-folded)')].map((a) => a.id), fold: {SHOWN}(document.getElementById('v3-side-fold')),
-      close: {SHOWN}(document.getElementById('side-close')), search: {SHOWN}(document.getElementById('side-q')), overflow: {OVERFLOW} }})""")
-    assert got["mark"] and got["label"] and got["fold"] and got["search"] and not got["close"] and got["overflow"] == 0, got
-    assert got["nav"] == ["v3-go-chat", "v3-go-overview"] + (["v3-go-pages"] if on else []), got
+      nav: [...document.querySelectorAll('#v3-screens .v3-nav:not(.v3-nav-folded)')].filter({SHOWN}).map((a) => a.id), fold: {SHOWN}(document.getElementById('v3-side-fold')),
+      tabs: [...document.querySelectorAll('#v3-tabs .v3-tab')].filter({SHOWN}).map((a) => a.id), search: {SHOWN}(document.getElementById('side-q')),
+      close: {SHOWN}(document.getElementById('side-close')), overflow: {OVERFLOW} }})""")
+    assert got["mark"] and got["fold"] and got["search"] and not got["close"] and got["overflow"] == 0, got
+    # Chat and Overview are the bar's tabs on a phone: the drawer holds Pages (Advanced), the search box and the foot
+    assert got["label"] is False and got["nav"] == (["v3-go-pages"] if on else []), got
+    assert got["tabs"] == ["v3-tab-chat", "v3-tab-overview"], got
 
 
 # ── the wordmark ─────────────────────────────────────────────────────────────
@@ -127,6 +130,8 @@ def test_the_wordmark_goes_to_the_chat_from_a_page_that_is_not_the_chat(served, 
     assert browser.evaluate("window.__same") is True, "in place, no reload"
     assert wait_for(browser, "!document.body.classList.contains('side-open')", 5.0), "a phone's drawer closes behind it"
     assert browser.evaluate("document.getElementById('v3-go-chat').getAttribute('aria-current')") == "page"
+    if size == PHONE:
+        assert browser.evaluate("document.getElementById('v3-tab-chat').getAttribute('aria-current')") == "page", "the bar's Chat tab is the open one"
 
 
 def test_the_wordmark_goes_to_the_chat_session_not_to_the_session_that_is_open(served, browser, monkeypatch):
@@ -241,7 +246,7 @@ def test_the_phone_drawer_opens_from_the_bar_and_closes_on_escape_and_on_a_tap_o
     open_drawer(browser)
     got = browser.evaluate(f"""({{ expanded: document.getElementById('v3-rail-open').getAttribute('aria-expanded'), width: {WIDTH}, label: {SHOWN}(document.querySelector('#v3-go-overview .v3-lbl')),
       search: {SHOWN}(document.getElementById('side-q')), foot: {SHOWN}(document.getElementById('v3-side-foot')), scrim: {SHOWN}(document.getElementById('scrim')), overflow: {OVERFLOW} }})""")
-    assert got["expanded"] == "true" and got["label"] and got["search"] and got["foot"] and got["scrim"] and 200 <= got["width"] <= 300 and got["overflow"] == 0, got
+    assert got["expanded"] == "true" and not got["label"] and got["search"] and got["foot"] and got["scrim"] and 200 <= got["width"] <= 300 and got["overflow"] == 0, got
     key(browser, "Escape", "Escape", 27)                                            # Escape
     assert wait_for(browser, "!document.body.classList.contains('side-open')", 5.0)
     assert wait_for(browser, "document.activeElement && document.activeElement.id === 'v3-rail-open'", 5.0), "the focus is back on the bar's button"

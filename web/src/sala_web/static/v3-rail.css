@@ -234,8 +234,8 @@ html[data-ui="v3"] #v3-bar #v3-bar-search { display: none; }
   html[data-ui="v3"] #v3-tabs .v3-tab-t { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   html[data-ui="v3"] #v3-tabs .v3-nav-count { position: absolute; top: 2px; left: calc(50% + 4px); margin: 0; min-width: 20px; height: 20px; padding: 0 4px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; background: var(--v3r-count-bg); color: var(--v3r-count-fg); font-size: 12px; font-weight: 600; line-height: 1; }
   html[data-ui="v3"] #v3-tabs .v3-nav-count[hidden] { display: none; }
-  /* the keyboard is open (the editor has the focus; a press on the Send button must not move the column): the column is as tall as what the keyboard leaves, so the bar would float over the composer; it is not drawn */
-  html[data-ui="v3"] #main:has(#composer-editor:focus-within) #v3-tabs { display: none; }
+  /* the keyboard is open (the composer has the focus, the editor or, in a press, its Send button: the bar must not come back between the press and the click, or the column moves under the finger): the column is as tall as what the keyboard leaves, so the bar would float over the composer; it is not drawn */
+  html[data-ui="v3"] #main:has(#composer:focus-within) #v3-tabs { display: none; }
   /* what the bar holds is not in the drawer; the Board link of the bar is the tab; Search is the bar's icon */
   html[data-ui="v3"] #sidebar #v3-go-chat,
   html[data-ui="v3"] #sidebar #v3-go-overview,

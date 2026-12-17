@@ -185,7 +185,12 @@ def test_the_sidebar_holds_the_screens_the_search_box_and_three_sections_with_th
     assert m["ids"] == ["v3-sec-settings", "v3-sec-advanced"], m["ids"]   # the popup's sections (no account source here); the version line is in the foot, outside it
     assert [r["cls"] for r in m["rows"]] == ["v3-color", "v3-lang", "v3-push", "v3-adv"], [r["cls"] for r in m["rows"]]
     by = {r["cls"]: r["text"].replace("?", "").strip() for r in m["rows"]}
-    assert m["screens"] == [["v3-go-chat", "Chat"], ["v3-go-overview", "Overview"]], m["screens"]   # Screens has no row to another page (Pages is Advanced)
+    if size == PHONE:   # Chat and Overview are the bar's tabs; the drawer has no row to a screen (Pages is Advanced)
+        assert m["screens"] == [], m["screens"]
+        tabs = browser.evaluate("[...document.querySelectorAll('#v3-tabs .v3-tab')].filter((a) => a.getClientRects().length).map((a) => [a.id, a.querySelector('.v3-tab-t').textContent.trim()])")
+        assert tabs == [["v3-tab-chat", "Chat"], ["v3-tab-overview", "Overview"]], tabs
+    else:
+        assert m["screens"] == [["v3-go-chat", "Chat"], ["v3-go-overview", "Overview"]], m["screens"]   # Screens has no row to another page (Pages is Advanced)
     assert by["v3-color"] == "Theme" and by["v3-lang"].startswith("Language") and by["v3-push"] == "Notifications" and by["v3-adv"] == "Advanced", by
     assert "Thinking" not in browser.evaluate("document.getElementById('sidebar').innerText"), "the thinking and tool-call toggle is not in the sidebar"
     tops = [r["t"] for r in m["rows"]]
@@ -194,10 +199,12 @@ def test_the_sidebar_holds_the_screens_the_search_box_and_three_sections_with_th
     assert m["session"] is False and m["tabs"] is False, "the session's facts and the Chat / Terminal switch are not drawn"
     assert m["searchInSection"] is True and m["searchInSide"] is True and m["searchInMenu"] is False, "the search box is the sidebar's own form, in its own section above the lower part"
     # the order down the sidebar: the screens, the search box, the lower part
-    order = browser.evaluate("['#v3-screens', '#v3-sec-search', '#v3-side-foot'].map((s) => document.querySelector(s).getBoundingClientRect().top)")
+    parts = ['#sidebar .side-head', '#v3-sec-search', '#v3-side-foot'] if size == PHONE else ['#v3-screens', '#v3-sec-search', '#v3-side-foot']   # a phone's Screens nav holds no row (Advanced off): it is not drawn
+    order = browser.evaluate(f"{json.dumps(parts)}.map((s) => document.querySelector(s).getBoundingClientRect().top)")
     assert order == sorted(order) and len(set(order)) == 3, order
     # Chat is where the page is
-    assert browser.evaluate("document.getElementById('v3-go-chat').getAttribute('aria-current')") == "page"
+    here = "v3-tab-chat" if size == PHONE else "v3-go-chat"
+    assert browser.evaluate(f"document.getElementById({json.dumps(here)}).getAttribute('aria-current')") == "page"
     assert browser.evaluate("document.getElementById('v3-screens').getAttribute('aria-label')") == "Screens", "the Screens have a name for a screen reader (no visible title)"
 
 
@@ -217,7 +224,9 @@ def test_at_390_the_menu_fits_the_window_and_every_row_and_control_is_44_px_high
     search = browser.evaluate("['side-q', 'side-search'].map((i) => { const e = document.getElementById(i); return e && [i, e.getBoundingClientRect().height]; })")   # the box is above the lower part now
     assert all(search) and all(h >= 43.9 for _, h in search), search
     screens = browser.evaluate("[...document.querySelectorAll('#v3-screens a')].filter((a) => a.getClientRects().length).map((a) => [a.id, a.getBoundingClientRect().height])")
-    assert len(screens) == 2 and all(h >= 43.9 for _, h in screens), screens
+    assert screens == [], screens   # Chat and Overview are not in the drawer; they are the bar's tabs, and a tab takes 56 px
+    tabs = browser.evaluate("[...document.querySelectorAll('#v3-tabs .v3-tab')].filter((a) => a.getClientRects().length).map((a) => [a.id, a.getBoundingClientRect().height, a.getBoundingClientRect().width])")
+    assert len(tabs) == 2 and all(h >= 43.9 and w >= 43.9 for _, h, w in tabs), tabs
     assert all(c["h"] >= 43.9 for c in m["controls"] if c["tag"] == "label"), [c for c in m["controls"] if c["tag"] == "label"]
 
 
@@ -404,7 +413,7 @@ def test_the_language_switch_words_the_menu_at_once_with_no_reload(served, brows
     assert heads() == want and want[0] != "Settings" and browser.evaluate("document.getElementById('v3-screens').getAttribute('aria-label') === SalaI18n.t('v3.menu.screens')") and browser.evaluate("SalaI18n.t('v3.menu.screens')") != "Screens", want
     assert browser.evaluate("document.getElementById('v3-theme').getAttribute('aria-label').startsWith(SalaI18n.t('v3.menu.color'))") and browser.evaluate("document.getElementById('v3-color-l').textContent") == browser.evaluate("SalaI18n.t('v3.menu.color')")
     assert browser.evaluate("document.getElementById('shell-btn').getAttribute('aria-label')") == browser.evaluate("SalaI18n.t('v3.bar.shell')")
-    assert browser.evaluate("window.__same === true && document.getElementById('v3-go-overview').textContent === SalaI18n.t('common.overview')"), "no reload, the links worded again"
+    assert browser.evaluate("window.__same === true && document.getElementById('v3-go-overview').textContent === SalaI18n.t('common.overview') && document.getElementById('v3-tab-overview').textContent === SalaI18n.t('common.overview')"), "no reload, the links worded again"
     click(browser, ".v3-tip-btn[data-tip='v3.menu.advancedTip']")
     assert tip_state(browser)["text"] == browser.evaluate("SalaI18n.t('v3.menu.advancedTip')")
     # the box opens under its button, over the language row (the sidebar's foot is narrow): its button shuts it, as a hand would, then the language is pressed
@@ -528,7 +537,7 @@ def test_each_section_s_rows_sit_in_one_group_and_a_titled_section_starts_furthe
         if s["title"]:
             assert 0 < s["grp"]["t"] - s["head"]["b"] <= 10, ("the title sits just over its rows", s["id"], s["head"], s["grp"])
     nav = browser.evaluate(STRUCT)["nav"]   # the Screens' links (Chat, Overview) are the rows of one group, as the Screens section's rows were in the menu
-    assert len(nav) >= 2, nav
+    assert len(nav) >= (0 if size == PHONE else 2), nav   # on a phone the Screens' Chat and Overview are the bar's tabs; with Advanced off the drawer has no such row
     rows_gap = [b["t"] - a["b"] for s in secs for a, b in zip(s["rowBoxes"], s["rowBoxes"][1:])] + [b["t"] - a["b"] for a, b in zip(nav, nav[1:])]
     assert rows_gap and max(rows_gap) <= 1.5, f"two rows of one group are 1 px apart at most: {rows_gap}"
     in_pop = [s for s in secs if s["pop"]]
@@ -595,12 +604,13 @@ def test_v3_hides_thinking_and_tool_folds_with_show_tools_saved_true_and_leaves_
 def test_a_screen_row_opens_its_view_in_place_and_closes_the_menu(served, browser, monkeypatch):
     menu_at(browser, served, monkeypatch, PHONE)
     browser.evaluate("window.__same = true; ''")
-    click(browser, "#v3-go-overview")
+    browser.evaluate("closeDrawer(); document.getAnimations().forEach((a) => a.finish()); ''")   # the open drawer is over the bar; a headless page has no frame to finish its slide
+    assert wait_for(browser, "!document.body.classList.contains('side-open')", 5.0)
+    click(browser, "#v3-tab-overview")   # a phone's Overview is the bar's tab, not a drawer row
     assert wait_for(browser, "document.body.classList.contains('overview-open') && location.pathname.endsWith('/overview')", 10.0), browser.evaluate("location.href")
     assert wait_for(browser, "!document.body.classList.contains('side-open')", 5.0) and browser.evaluate("window.__same") is True
-    open_menu(browser)
-    assert browser.evaluate("document.getElementById('v3-go-overview').getAttribute('aria-current')") == "page"
-    click(browser, "#v3-go-chat")
+    assert browser.evaluate("document.getElementById('v3-tab-overview').getAttribute('aria-current')") == "page"
+    click(browser, "#v3-tab-chat")
     assert wait_for(browser, "!document.body.classList.contains('overview-open') && document.getElementById('chat-pane').getClientRects().length > 0", 10.0), browser.evaluate("location.href")
     assert browser.evaluate("window.__same") is True
 

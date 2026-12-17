@@ -453,12 +453,14 @@ def settled_rect(browser):
   look(); })""" % RECT)
 
 
-def chip_after_select(browser, served, monkeypatch, end_at=None, start_at=None):
+def chip_after_select(browser, served, monkeypatch, end_at=None, start_at=None, above_floor=None):
     """Opens a long reply on a phone, scrolls so the selection's end line bottom is at `end_at` (or its start line top at
     `start_at`), selects SELSTART..SELEND there, and returns (the chip's touch area, the selection's boxes). The pane is
     scrolled first and the selection made after it: a headless run sends no scroll event for a script's scroll."""
     monkeypatch.setitem(globals(), "REPLY", long_reply())
     open_reply(browser, served, monkeypatch, PHONE, touch=True)
+    if above_floor is not None:   # `above_floor` px over the lowest line the chip may sit on: the bottom band, or the chat's own bottom where that is higher (the phone's tab bar and the composer are under it)
+        end_at = min(PHONE[1] - BAR_H, browser.evaluate("document.getElementById('chat-pane').getBoundingClientRect().bottom")) - above_floor
     # the page opens at the end of the chat: bring the marked paragraph to the middle, select, and measure where it is
     browser.evaluate("""(() => { const p = [...document.querySelectorAll('.msg.assistant .md p')].find((x) => x.textContent.includes('SELSTART'));
       document.getElementById('chat-pane').scrollBy(0, p.getBoundingClientRect().top - 350); })()""")
@@ -487,8 +489,8 @@ def test_on_a_phone_the_chip_is_out_of_the_menu_strips_for_a_two_line_selection_
 
 
 def test_on_a_phone_the_chip_is_out_of_the_menu_strips_for_a_selection_near_the_bottom(served, browser, monkeypatch):
-    # the end line sits just above the bottom band: no spot below it exists, so the chip goes above the start's strip
-    b, s = chip_after_select(browser, served, monkeypatch, end_at=PHONE[1] - BAR_H - 10)
+    # the end line sits just above the bottom band (or the chat's bottom, where the tab bar and the composer make that higher): no spot below it exists, so the chip goes above the start's strip
+    b, s = chip_after_select(browser, served, monkeypatch, above_floor=10)
     assert b["cls"] == "quote-chip", (b, s)
     assert b["bottom"] <= b["vh"] - BAR_H and b["top"] >= s["paneTop"], (b, s)
     assert_out_of_the_menu_strips(b, s)

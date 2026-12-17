@@ -19,6 +19,7 @@ from helpers_chat_session_view_ui import api_chat
 from helpers_v3_bar_ui import SCHEMES, chat_at, open_at, steady
 from helpers_v3_menu_ui import click
 
+# "first" is the first of the right-hand buttons the app adds to: only the phone's search icon (#v3-bar-search, not drawn from 761 px up) may stand before the call button
 BRIDGE = "window.__posts = []; window.salaApp = { postMessage: (m) => { window.__posts.push(m); } };"
 
 BOXES = r"""(() => {
@@ -28,7 +29,7 @@ BOXES = r"""(() => {
   const line = q('#chat-strip-wait .wait-tab[data-list="move"] .wait-tab-line'), range = document.createRange();
   range.selectNodeContents(line);
   return { call: b(call), shell: b(q('#top-menu-btn')), bar: b(q('#v3-bar')), afterW: parseFloat(after.width), afterH: parseFloat(after.height),
-           first: q('#v3-bar-end').firstElementChild === call, label: call.getAttribute('aria-label'), has: q('#v3-bar').classList.contains('v3-has-call'),
+           first: [...q('#v3-bar-end').children].slice(0, [...q('#v3-bar-end').children].indexOf(call)).every((e) => e.id === 'v3-bar-search'), label: call.getAttribute('aria-label'), has: q('#v3-bar').classList.contains('v3-has-call'),
            lineRects: range.getClientRects().length, strip: q('#v3-bar-strip').getBoundingClientRect().width,
            scrollW: document.documentElement.scrollWidth, innerW: innerWidth, barR: q('#v3-bar').getBoundingClientRect().right }; })()"""
 

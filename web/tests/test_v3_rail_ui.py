@@ -43,6 +43,11 @@ def thread_has(browser, text: str) -> bool:
     return wait_for(browser, f"document.getElementById('chat').textContent.includes({json.dumps(text)})", 20.0)
 
 
+def go_to(browser, size, name: str) -> None:
+    """A tap on Chat or Overview: the bar's tab on a phone (the drawer has no such row), the sidebar's entry on a desktop."""
+    press(browser, f"#v3-tab-{name}" if size == PHONE else f"#v3-go-{name}")
+
+
 def count(browser):
     """What the Chat entry's count shows: {text, label}, or None when none is drawn."""
     return browser.evaluate(f"(() => {{ const c = {COUNT}; return {SHOWN}(c) ? {{ text: c.textContent, label: c.getAttribute('aria-label') }} : null; }})()")
@@ -61,7 +66,11 @@ def test_the_sidebar_lists_no_session(served, browser, monkeypatch, size):
       old: document.querySelectorAll('#session-list *').length,
       text: document.getElementById('sidebar').innerText }})""")
     assert got["blocks"] == ["side-head", "v3-screens", "v3-sec-search", "v3-side-foot"], got
-    assert got["entries"] == ["v3-go-chat", "v3-go-overview", "v3-go-pages"], got
+    if size == PHONE:   # Chat and Overview are the tab bar's, the drawer keeps Pages (Advanced)
+        assert got["entries"] == ["v3-go-pages"], got
+        assert browser.evaluate(f"[...document.querySelectorAll('#v3-tabs .v3-tab')].filter({SHOWN}).map((e) => e.id)") == ["v3-tab-chat", "v3-tab-overview"], "the bar holds Chat and Overview"
+    else:
+        assert got["entries"] == ["v3-go-chat", "v3-go-overview", "v3-go-pages"], got
     assert got["sessionLinks"] == 0 and got["old"] == 0 and "peer-" not in got["text"] and "Ada" not in got["text"], got
 
 
@@ -73,11 +82,13 @@ FIELD = r"""(() => {
   const lum = (s) => rgb(s).map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((t, x, i) => t + x * [0.2126, 0.7152, 0.0722][i], 0);
   const ratio = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
   const field = q('#v3-sec-search .v3-search'), input = q('#side-q'), style = getComputedStyle(field), ground = style.backgroundColor, side = getComputedStyle(q('#sidebar')).backgroundColor;
-  const entries = [...document.querySelectorAll('#v3-screens .v3-nav')].filter(shown), word = document.createRange();
-  word.selectNodeContents(q('#v3-go-chat .v3-lbl'));
+  // on a phone Chat and Overview are the tab bar's: the drawer's entries are Pages (Advanced) or none; with none the field is measured against the entries' column (8 px in from the sidebar's left, 9 from its right, as Pages is) and the head
+  const entries = [...document.querySelectorAll('#v3-screens .v3-nav')].filter(shown), word = document.createRange(), lead = entries[0], lead_ic = lead && lead.querySelector('.v3-ic'), lead_lbl = lead && lead.querySelector('.v3-lbl'), sb = box(q('#sidebar'));
+  if (lead_lbl) word.selectNodeContents(lead_lbl);
+  const prev = entries.length ? box(entries[entries.length - 1]).b : box(q('#sidebar .side-head')).b;
   return {
-    field: box(field), first: box(entries[0]), above: box(field).t - box(entries[entries.length - 1]).b, below: box(q('#v3-side-foot')).t - box(field).b,
-    icon: box(q('#side-search svg')), entryIcon: box(q('#v3-go-chat .v3-ic')), textLeft: box(input).l, wordLeft: word.getBoundingClientRect().left,
+    field: box(field), first: lead ? box(lead) : { l: sb.l + 8, r: sb.r - 9 }, above: box(field).t - prev, below: box(q('#v3-side-foot')).t - box(field).b,
+    icon: box(q('#side-search svg')), entryIcon: lead_ic ? box(lead_ic) : null, textLeft: box(input).l, wordLeft: lead_lbl ? word.getBoundingClientRect().left : null,
     tip: box(q('#v3-sec-search .v3-tip-btn')), borderWidth: parseFloat(style.borderTopWidth),
     edgeOnSidebar: ratio(style.borderTopColor, side), edgeOnGround: ratio(style.borderTopColor, ground),
     placeholder: ratio(getComputedStyle(input, '::placeholder').color, ground), words: input.getAttribute('placeholder'),
@@ -96,8 +107,9 @@ def test_the_search_box_is_as_wide_as_the_entries_reads_in_both_schemes_and_has_
     m = browser.evaluate(FIELD)
     assert m["field"]["l"] == pytest.approx(m["first"]["l"], abs=0.6) and m["field"]["r"] == pytest.approx(m["first"]["r"], abs=0.6), m
     assert m["field"]["h"] == pytest.approx(44, abs=0.6), m
-    assert m["icon"]["l"] == pytest.approx(m["entryIcon"]["l"], abs=0.6) and m["icon"]["r"] == pytest.approx(m["entryIcon"]["r"], abs=0.6), m
-    assert m["textLeft"] == pytest.approx(m["wordLeft"], abs=1.0), m
+    if m["entryIcon"]:   # a phone with Advanced off has no entry in the drawer above the box to line up with
+        assert m["icon"]["l"] == pytest.approx(m["entryIcon"]["l"], abs=0.6) and m["icon"]["r"] == pytest.approx(m["entryIcon"]["r"], abs=0.6), m
+        assert m["textLeft"] == pytest.approx(m["wordLeft"], abs=1.0), m
     assert m["field"]["l"] < m["tip"]["l"] and m["tip"]["r"] <= m["field"]["r"] + 0.5, ("the (?) is inside the field", m)
     assert m["above"] >= 11.5 and m["below"] >= 11.5, m
     assert m["borderWidth"] >= 1 and m["edgeOnSidebar"] >= 3 and m["edgeOnGround"] >= 3, m
@@ -129,8 +141,15 @@ def test_a_keyboard_in_the_search_box_draws_a_ring_around_the_whole_field(served
 @pytest.mark.parametrize("size", SIZES)
 def test_the_chat_entry_counts_the_front_agents_unread_replies_while_another_view_is_open(served, browser, monkeypatch, size):
     rail_at(browser, served, monkeypatch, size, path="/v3/s/peer-1")
-    if size == PHONE:
-        open_drawer(browser)
+    if size == PHONE:   # the count is on the bar's Chat tab (the drawer has no Chat row); its name carries the count, the chip is aria-hidden
+        got = browser.evaluate(f"(() => {{ const c = document.getElementById('v3-tab-unread'), t = document.getElementById('v3-tab-chat'); return {{ shown: {SHOWN}(c), text: c.textContent, hidden: c.getAttribute('aria-hidden'), label: t.getAttribute('aria-label'), in: c.closest('a') === t }}; }})()")
+        assert got == {"shown": True, "text": str(UNREAD), "hidden": "true", "label": f"Chat, {UNREAD} unread replies", "in": True}, got
+        inside = browser.evaluate("(() => { const c = document.getElementById('v3-tab-unread').getBoundingClientRect(), a = document.getElementById('v3-tab-chat').getBoundingClientRect(); return c.right <= a.right && c.left > a.left + a.width / 2 - 1; })()")
+        assert inside, "over the icon's upper right, inside the tab"
+        press(browser, "#v3-tab-chat")
+        assert wait_for(browser, f"state.selected === {json.dumps(NAME)} && !{SHOWN}(document.getElementById('v3-tab-unread'))", 10.0), "the front agent is open: read, no count"
+        assert browser.evaluate("document.getElementById('v3-tab-chat').hasAttribute('aria-label')") is False
+        return
     assert count(browser) == {"text": str(UNREAD), "label": f"{UNREAD} unread replies"}
     assert browser.evaluate(f"{COUNT}.closest('a').id") == "v3-go-chat"
     assert browser.evaluate("document.getElementById('v3-go-chat').getAttribute('aria-describedby')") == "v3-chat-unread"
@@ -167,9 +186,7 @@ def test_the_folded_icon_rail_draws_no_count_and_its_icons_stay_in_place(served,
 @pytest.mark.parametrize("size", SIZES)
 def test_the_overview_is_the_way_to_another_session_and_chat_brings_the_daily_look_back(served, browser, monkeypatch, size):
     rail_at(browser, served, monkeypatch, size)
-    if size == PHONE:
-        open_drawer(browser)
-    press(browser, "#v3-go-overview")
+    go_to(browser, size, "overview")
     link = "document.querySelector('#overview-pane #sp-table a[href$=\"s/peer-1\"]')"
     assert wait_for(browser, f"!!{link}", 20.0), browser.evaluate("[location.href, document.body.className]")
     assert browser.evaluate(f"!!document.querySelector('#overview-pane #sp-table a[href$=\"s/{NAME}\"]')"), "the front agent's session is listed too"
@@ -179,9 +196,7 @@ def test_the_overview_is_the_way_to_another_session_and_chat_brings_the_daily_lo
     assert wait_for(browser, "[...document.querySelectorAll('#chat .v3-who .v3-name')].map((n) => n.textContent).join() === 'peer-1'", 10.0), browser.evaluate("document.getElementById('chat').innerHTML")
     assert browser.evaluate("document.getElementById('v3-bar').contains(document.getElementById('v3-rail-who')) && document.getElementById('v3-rail-who').textContent") == "peer-1"
     assert browser.evaluate("document.documentElement.hasAttribute('data-advanced')")
-    if size == PHONE:
-        open_drawer(browser)
-    press(browser, "#v3-go-chat")
+    go_to(browser, size, "chat")
     assert wait_for(browser, f"location.pathname.endsWith('/chat') && state.selected === {json.dumps(NAME)}", 10.0)
     assert wait_for(browser, "!document.documentElement.hasAttribute('data-advanced') && document.getElementById('v3-rail-who').hidden", 5.0)
 
@@ -209,6 +224,7 @@ def test_with_advanced_off_the_sidebar_is_there_with_no_count_and_no_pages(serve
     else:
         assert got["button"] != "none" and got["main"] == 0 and got["stops"] == 0, got   # a phone: the drawer's button is drawn, the shut drawer takes no tab stop
         open_drawer(browser)
+        assert not browser.evaluate(f"{SHOWN}(document.getElementById('v3-tab-unread'))"), "no count on the bar's Chat tab either"
     assert count(browser) is None
 
 
@@ -246,7 +262,7 @@ def test_when_the_phone_drawer_closes_the_focus_goes_back_to_the_bars_button(ser
         elif how == "scrim":
             press(browser, "#scrim")
         elif how == "entry":
-            press(browser, "#v3-go-chat")
+            press(browser, "#v3-wordmark")   # the sidebar's wordmark goes to the chat and closes the drawer (Chat itself is the bar's tab)
         else:
             browser.evaluate("history.back(); ''")
         assert wait_for(browser, "!document.body.classList.contains('side-open')", 5.0), how
@@ -270,8 +286,9 @@ def test_the_words_follow_the_language_in_place(served, browser, monkeypatch):
 @pytest.mark.parametrize("size", SIZES)
 def test_the_count_and_the_bars_label_read_at_4_5_to_1_in_both_schemes(served, browser, monkeypatch, size, scheme):
     rail_at(browser, served, monkeypatch, size, scheme, path="/v3/s/peer-1")
-    if size == PHONE:
-        open_drawer(browser)
-    pairs = [["#v3-chat-unread", "#v3-chat-unread"], ["#v3-rail-who", "#v3-rail-who"]]
+    if size == PHONE:   # the count is the bar's Chat tab's
+        pairs = [["#v3-tab-unread", "#v3-tab-unread"], ["#v3-rail-who", "#v3-rail-who"]]
+    else:
+        pairs = [["#v3-chat-unread", "#v3-chat-unread"], ["#v3-rail-who", "#v3-rail-who"]]
     for r in browser.evaluate(f"{CONTRAST}({json.dumps(pairs)})"):
         assert r["bgAlpha"] == 1 and r["ratio"] >= 4.5, r

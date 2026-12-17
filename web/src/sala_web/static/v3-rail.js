@@ -123,6 +123,8 @@
     chatCount.hidden = !(n > 0);
     tabCount.hidden = !(n > 0);
     tabCount.textContent = n > 9 ? "9+" : String(n);
+    // the tab's own name carries the count (the chip is aria-hidden): "Chat, 4 unread replies"
+    if (n > 0) tabChat.setAttribute("aria-label", I.t("ui.hdr.chat") + ", " + I.t("app.unread.count", { n })); else tabChat.removeAttribute("aria-label");
     if (!(n > 0)) { links[0].removeAttribute("aria-describedby"); return; }
     chatCount.textContent = n > 9 ? "9+" : String(n);
     chatCount.setAttribute("aria-label", I.t("app.unread.count", { n }));

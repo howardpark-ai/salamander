@@ -90,7 +90,7 @@ def test_the_bar_is_in_the_columns_flow_keeps_the_home_indicator_and_hides_with_
     rule = re.search(r'#v3-tabs \{([^}]*)\}', phone).group(1)
     assert not re.search(r"position:\s*(fixed|absolute|sticky)", rule)
     assert "env(safe-area-inset-bottom)" in rule
-    assert re.search(r'#main:has\(#composer-editor:focus-within\) #v3-tabs \{ display: none; \}', phone)
+    assert re.search(r'#main:has\(#composer:focus-within\) #v3-tabs \{ display: none; \}', phone)
     assert re.search(r"\.v3-tab \{[^}]*min-height: 56px", phone), "a tap target well over 44 px"
 
 
