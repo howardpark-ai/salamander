@@ -91,6 +91,38 @@ expect "$w4" "$w5" true true "alpha beta" "a lib file and a file under web/: the
 expect "$w5" "$w6" true false "gamma" "a comment-only change to a file a web test names: no web test" ""
 expect "$w0" "$w0" false false "" "no change: no web test" ""
 
+echo "== changed.sh: a merge-queue entry (suites in full on 'none HEAD', the web decision on the entry's own base_sha..head_sha)"
+qexpect() {  # <webfrom> <webto> <web> <webtests> <label>: changed.sh none HEAD <webfrom> <webto>; sala=true suites=all always
+    local out rc; out=$(cd "$R" && bash "$CHANGED" none HEAD "$1" "$2" 2>"$HOME/changed.err"); rc=$?
+    [ "$rc" = 0 ] && [ "$out" = "sala=true"$'\n'"web=$3"$'\n'"suites=all"$'\n'"webtests=$4" ] && ok "queue: $5: web=$3 webtests=${4:-<none>}, suites=all" \
+        || bad "queue: $5: rc=$rc out=$(echo "$out" | paste -sd' ') log=$(paste -sd' ' "$HOME/changed.err")"
+}
+q0=$(git -C "$R" rev-parse HEAD)
+q1=$(commit qdocs README.md); q2=$(commit qweb web/src/x.py); q3=$(commit qci .github/workflows/tests.yml)
+q4=$(commit qlibnamed lib/a.sh); q5=$(commit qlibfree lib/b.sh)
+q6=$(commit qplan .github/scripts/web-shard.sh); q7=$(commit qselect tests/suitemap.sh); q8=$(commit qmap tests/suites.map)   # the map goes last: this commit overwrites the fixture's own
+qexpect "$q0" "$q1" false "" "a docs-only entry: the web shards are skipped"
+qexpect "$q1" "$q2" true all "a web/ file: the web shards run"
+qexpect "$q2" "$q3" true all "tests.yml: the web shards run"
+qexpect "$q3" "$q4" true tests/test_a.py "a lib/ file a web test names: that web test runs"
+qexpect "$q4" "$q5" false "" "a lib/ file no web test names: skipped"
+qexpect "$q5" "$q6" true all "the shard plan script: the web shards run"
+qexpect "$q6" "$q7" true all "tests/suitemap.sh: the web shards run"
+qexpect "$q7" "$q8" true all "tests/suites.map: the web shards run"
+qexpect "$q0" "$q8" true all "a range holding several of the above: the web shards run"
+qexpect "" "$q1" true all "an empty base_sha: the web shards run"
+qexpect "$q0" "" true all "an empty head_sha: the web shards run"
+qexpect 0000000000000000000000000000000000000000 "$q1" true all "an unresolvable base: the web shards run"
+qexpect "$q0" deadbeefdeadbeefdeadbeefdeadbeefdeadbeef true all "an unresolvable head: the web shards run"
+out=$(cd "$R" && bash "$CHANGED" none HEAD 2>/dev/null); [ "$out" = "sala=true"$'\n'"web=true"$'\n'"suites=all"$'\n'"webtests=all" ] \
+    && ok "queue: no web range given (a push to queue/**): everything, as before" || bad "queue: no web range given: $(echo "$out" | paste -sd' ')"
+out=$(cd "$R" && bash "$CHANGED" "$q0" "$q1" 2>/dev/null); [ "$out" = "sala=false"$'\n'"web=false"$'\n'"suites="$'\n'"webtests=" ] \
+    && ok "pull request form (two arguments): unchanged by the web range" || bad "pull request form: $(echo "$out" | paste -sd' ')"
+grep -q 'changed.sh "\$from" "\$to" \${wargs\[@\]+"\${wargs\[@\]}"}' "$ROOT/.github/workflows/tests.yml" \
+    && grep -q 'wargs=("\$QUEUE_BASE" "\$QUEUE_HEAD")' "$ROOT/.github/workflows/tests.yml" \
+    && grep -q 'QUEUE_BASE: \${{ github.event.merge_group.base_sha }}' "$ROOT/.github/workflows/tests.yml" \
+    && ok "tests.yml gives changed.sh the merge_group base_sha and head_sha" || bad "tests.yml does not pass the merge_group shas to changed.sh"
+
 echo "== suitemap.sh"
 TOOL="$ROOT/tests/suitemap.sh"
 S="$HOME/sm"; git init -q -b main "$S"; git -C "$S" config user.email t@t; git -C "$S" config user.name t

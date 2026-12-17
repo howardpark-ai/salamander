@@ -39,6 +39,8 @@
 # THE LAYOUT, and why. The usual one: the merge queue is the full gate on the exact tree that lands, a pull request gets fast feedback, and a push to main
 # tests nothing again.
 # - A MERGE-QUEUE ENTRY RUNS EVERY SUITE AND THE WEB TESTS IN FULL (event `merge_group`, GitHub's queue; or a push to `queue/**`, sala's queue, docs/merge-queues.md).
+#   One exception, GitHub's queue only: the web shards (the slowest leg) are skipped when the entry's own change, merge_group.base_sha..head_sha, touches nothing the web
+#   tests read (changed.sh, its header: web/, .github/, tests/suites.map, tests/suitemap.sh, a lib/ or bin/ file a web test names); an empty or unresolvable sha runs them. The suites stay full.
 #   The checkout is the commit that main becomes, so what passes there is what lands: main stays green without a second run, and a suite that
 #   tests/suites.map missed on a pull request fails here, before the merge, instead of after it.
 # - A PULL REQUEST RUNS ONLY WHAT THE CHANGE REACHES, for quick feedback. `changes` first runs `tests/suitemap.sh --check` (a suite without a line, a tracked file
@@ -132,7 +134,10 @@ jobs:
           EVENT: ${{ github.event_name }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           FAST: ${{ steps.fast.outputs.fast }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          QUEUE_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
+          wargs=()
           if [ "$FAST" = true ]; then
             # the fast lane: no suite and no web shard; the `fast-check` job runs instead and `gate` waits for it
             echo "a fast-lane change: no suite and no web test; fast-check runs instead"
@@ -147,13 +152,16 @@ jobs:
             # a queue entry (GitHub's merge_group, or a push to a queue/** branch of sala's queue): the full gate on the tree that lands. `none` is a range changed.sh
             # cannot resolve, which it reads as everything changed: every suite, and the web tests when web/pyproject.toml exists
             from=none; to=HEAD
+            # GitHub's queue only: the web shards (the slowest leg of a queue run) run when this entry's own change, merge_group.base_sha..head_sha (what the entries
+            # ahead already tested in their own runs are not in it), touches what the web tests read (changed.sh, its header); an empty or unresolvable sha runs them. The suites stay full.
+            if [ "$EVENT" = merge_group ]; then wargs=("$QUEUE_BASE" "$QUEUE_HEAD"); fi
           else
             # a push to main: the commit was tested in the queue, so nothing runs again (the map check above still ran)
             echo "a push to main: no suite and no web test run again; the queue tested this commit"
             printf 'sala=false\nweb=false\nsuites=\nwebtests=\n' | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
-          .github/scripts/changed.sh "$from" "$to" | tee -a "$GITHUB_OUTPUT"
+          .github/scripts/changed.sh "$from" "$to" ${wargs[@]+"${wargs[@]}"} | tee -a "$GITHUB_OUTPUT"
   suites-shard:
     # The shell suites, tests/*.sh, in two shards that run side by side. Each runs its share of the suites, dealt by their recorded
     # times (tests/run.sh --shard K/N → .github/scripts/deal.py, tests/timings.json: SHARDING BY RECORDED TIMES above), the longest first,
