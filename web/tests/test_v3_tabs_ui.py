@@ -13,8 +13,11 @@ Not held here: a real keyboard's resize (the focus rule is the one the page has)
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
+from send_stub import spy_send
 from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import DESKTOP, PHONE
 from helpers_v3_bar_ui import SCHEMES
@@ -90,6 +93,29 @@ def test_the_bar_is_not_drawn_while_the_composer_has_the_focus(served, browser, 
     assert wait_for(browser, "getComputedStyle(document.getElementById('v3-tabs')).display === 'none'", 5.0)
     browser.evaluate("document.activeElement.blur(); ''")
     assert wait_for(browser, "getComputedStyle(document.getElementById('v3-tabs')).display === 'flex'", 5.0)
+
+
+@pytest.mark.parametrize("editor_focused", [False, True])
+def test_a_press_on_send_does_not_move_the_bar_or_the_composer_and_the_message_is_sent(served, browser, monkeypatch, editor_focused):
+    phone_at(browser, served, monkeypatch)
+    assert wait_for(browser, "!!state.current", 20.0)
+    browser.evaluate(spy_send())
+    browser.evaluate("document.querySelector('#input').focus(); ''")
+    browser.send("Input.insertText", {"text": "hello from a phone"})
+    if not editor_focused:
+        browser.evaluate("document.activeElement.blur(); ''")
+        assert wait_for(browser, "getComputedStyle(document.getElementById('v3-tabs')).display === 'flex'", 5.0)
+    assert wait_for(browser, "!!document.getElementById('send').getBoundingClientRect().height", 5.0)
+    time.sleep(1.0)   # a late font re-flow is over
+    box = browser.evaluate("""(() => { const r = document.getElementById('send').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()""")
+    layout = """(() => { const r = (id) => { const b = document.getElementById(id).getBoundingClientRect(); return [b.top, b.height]; };
+      return { bar: getComputedStyle(document.getElementById('v3-tabs')).display, composer: r('composer'), send: r('send') }; })()"""
+    before = browser.evaluate(layout)
+    browser.send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": box[0], "y": box[1], "button": "left", "clickCount": 1})
+    pressed = browser.evaluate(layout)
+    browser.send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": box[0], "y": box[1], "button": "left", "clickCount": 1})
+    assert pressed == before, ("the press moved the bar or the composer", before, pressed)
+    assert wait_for(browser, "__sent.length === 1 && __sent[0].text === 'hello from a phone'", 5.0), browser.evaluate("window.__sent")
 
 
 def test_a_desktop_window_draws_no_bar_and_keeps_its_entries(served, browser, monkeypatch):
