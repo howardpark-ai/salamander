@@ -688,6 +688,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return _err(400, f'body must be {{"name": text}}, one line of at most {NAME_MAX} characters')
         email = (await run_in_threadpool(account.answer, request.headers.get("cookie"))).get("email")
         if not email:
+            email = await run_in_threadpool(owners.email_of, request)   # the board's relay: the owner's address with the proxy key, as in api_account
+        if not email:
             return _err(403, "not signed in")
         async with st.prefs_lock:
             prefs = await run_in_threadpool(_read_prefs, st.prefs_path)

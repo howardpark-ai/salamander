@@ -66,3 +66,21 @@ def test_no_header_is_the_cookie_answer_as_before(client):
 def test_the_key_door_without_the_key_stays_a_bare_401(client):
     r = client.get("/api/account", headers={**DOOR, IDENT: WHO})
     assert r.status_code == 401 and r.content == b""
+
+
+def _put(client, headers):
+    return client.put("/api/account/name", json={"name": "Demo Owner"}, headers=headers)
+
+
+def test_the_owner_through_the_relay_can_save_a_name(client):
+    ok = {**DOOR, IDENT: WHO, KEY_HEADER: KEY}
+    assert _put(client, ok).status_code == 200
+    assert client.get("/api/account", headers=ok).json()["name"] == "Demo Owner"
+
+
+def test_saving_a_name_with_the_identity_but_no_key_is_refused(client):
+    assert _put(client, {IDENT: WHO}).status_code == 403
+
+
+def test_saving_a_name_with_a_wrong_key_is_refused(client):
+    assert _put(client, {IDENT: WHO, KEY_HEADER: "wrong-key"}).status_code == 403
