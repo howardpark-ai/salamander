@@ -97,11 +97,12 @@ qexpect() {  # <webfrom> <webto> <web> <webtests> <label>: changed.sh none HEAD 
     [ "$rc" = 0 ] && [ "$out" = "sala=true"$'\n'"web=$3"$'\n'"suites=all"$'\n'"webtests=$4" ] && ok "queue: $5: web=$3 webtests=${4:-<none>}, suites=all" \
         || bad "queue: $5: rc=$rc out=$(echo "$out" | paste -sd' ') log=$(paste -sd' ' "$HOME/changed.err")"
 }
+printf 'DOC = "docs/web-endpoints.md"\nREADME = "README.md"\n' > "$R/web/tests/test_docs.py"; git -C "$R" add -A; git -C "$R" commit -q -m "web test reading docs"
 q0=$(git -C "$R" rev-parse HEAD)
-q1=$(commit qdocs README.md); q2=$(commit qweb web/src/x.py); q3=$(commit qci .github/workflows/tests.yml)
+q1=$(commit qdocs docs/zz-unnamed-note.md); q2=$(commit qweb web/src/x.py); q3=$(commit qci .github/workflows/tests.yml)
 q4=$(commit qlibnamed lib/a.sh); q5=$(commit qlibfree lib/b.sh)
 q6=$(commit qplan .github/scripts/web-shard.sh); q7=$(commit qselect tests/suitemap.sh); q8=$(commit qmap tests/suites.map)   # the map goes last: this commit overwrites the fixture's own
-qexpect "$q0" "$q1" false "" "a docs-only entry: the web shards are skipped"
+qexpect "$q0" "$q1" false "" "a docs-only entry whose basename no web test names: the web shards are skipped"
 qexpect "$q1" "$q2" true all "a web/ file: the web shards run"
 qexpect "$q2" "$q3" true all "tests.yml: the web shards run"
 qexpect "$q3" "$q4" true tests/test_a.py "a lib/ file a web test names: that web test runs"
@@ -110,6 +111,16 @@ qexpect "$q5" "$q6" true all "the shard plan script: the web shards run"
 qexpect "$q6" "$q7" true all "tests/suitemap.sh: the web shards run"
 qexpect "$q7" "$q8" true all "tests/suites.map: the web shards run"
 qexpect "$q0" "$q8" true all "a range holding several of the above: the web shards run"
+q9=$(commit qendpoints docs/web-endpoints.md); q10=$(commit qreadme README.md); q11=$(remove docs/zz-unnamed-note.md); q12=$(commit qmoved docs/zz-other.md)
+qexpect "$q8" "$q9" true all "docs/web-endpoints.md, a file a web test names: the web shards run"
+qexpect "$q9" "$q10" true all "the root README.md, named by a web test: the web shards run"
+qexpect "$q10" "$q11" false "" "a deleted docs file no web test names: skipped"
+qexpect "$q11" "$q12" false "" "another docs file no web test names: skipped"
+git -C "$R" mv docs/web-endpoints.md docs/zz-renamed.md; git -C "$R" commit -q -m "rename"; q13=$(git -C "$R" rev-parse HEAD)
+qexpect "$q12" "$q13" true all "a docs file a web test names, renamed to an unnamed one: the old name counts, the web shards run"
+mv "$R/web/tests" "$R/web/tests.off"
+qexpect "$q11" "$q12" true all "web/tests absent (the name search cannot run): the web shards run"
+mv "$R/web/tests.off" "$R/web/tests"
 qexpect "" "$q1" true all "an empty base_sha: the web shards run"
 qexpect "$q0" "" true all "an empty head_sha: the web shards run"
 qexpect 0000000000000000000000000000000000000000 "$q1" true all "an unresolvable base: the web shards run"

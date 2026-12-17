@@ -17,7 +17,8 @@
 # A MERGE-QUEUE ENTRY'S WEB TESTS. tests.yml gives a queue entry the range `none HEAD` (every suite, in full) plus a second range, <webfrom> <webto>:
 # the entry's base_sha and head_sha, that is its own change on top of what the queue already tested. Only the web decision (`web`, `webtests`) is
 # made on that range, and the web tests are skipped (web=false) when it touches nothing they read: nothing under web/ or .github/ (the shard plan
-# scripts live there), not tests/suites.map or tests/suitemap.sh, and no lib/ or bin/ file a web test names. A <webfrom> or <webto> that is empty or
+# scripts live there), not tests/suites.map or tests/suitemap.sh, no lib/ or bin/ file a web test names, and no other file (docs, README.md, tests/*.sh, install.sh…) whose basename appears
+# anywhere in web/tests/ (grep -rlF; a docstring mention over-triggers, which errs toward running them; a grep that fails, or no web/tests, runs them; a deleted or moved file counts by both names). A <webfrom> or <webto> that is empty or
 # cannot be resolved, or a failed selection, runs them in full, as before. The suites are never touched by it.
 # Usage: changed.sh <from> <to> [<webfrom> <webto>]   two commits of the checkout it runs in. A <from> it cannot resolve (a new branch's zero
 # sha, a shallow clone, `none`) counts as everything changed. The file list and the verdict go to stderr, for the log.
@@ -45,6 +46,14 @@ if has "$wfrom" && has "$wto" && wfiles="$(git diff --name-only --no-renames "$w
         case "$f" in '') ;; web/*|.github/*) web=true; webtests=all ;; esac
         if [ "$queueweb" = true ]; then case "$f" in tests/suites.map|tests/suitemap.sh) web=true; webtests=all ;; esac; fi
     done <<< "$wfiles"
+    if [ "$queueweb" = true ] && [ "$web" != true ]; then   # any other file (docs, README, tests/, install.sh…) that a web test reads, often by a path built from pieces: its basename in web/tests/
+        wtd="$(git rev-parse --show-toplevel)/web/tests"
+        while IFS= read -r f; do
+            case "$f" in ''|web/*|.github/*|lib/*|bin/*) continue ;; esac
+            rc=0; grep -rlF -e "$(basename "$f")" "$wtd" >/dev/null 2>&1 || rc=$?
+            [ "$rc" = 1 ] || { [ "$rc" = 0 ] || echo "changed: grep of web/tests failed (exit $rc): the web tests run" >&2; web=true; webtests=all; break; }
+        done <<< "$wfiles"
+    fi
     if [ "$web" != true ]; then   # nothing under web/ or .github/: only the web tests that name a changed lib/ or bin/ file
         webtests="$(SUITEMAP_ROOT="$(git rev-parse --show-toplevel)" bash "$(dirname "$0")/../../tests/suitemap.sh" --select-web "$wfrom" "$wto")" \
             || { echo "changed: tests/suitemap.sh --select-web failed: every web test runs" >&2; webtests=all; }
