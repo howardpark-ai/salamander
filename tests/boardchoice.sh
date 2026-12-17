@@ -218,7 +218,7 @@ answer_file "$CI" 'decision\tApple\t\t2026-11-30T10:00:00\n'
 sendkey c c   # the pane's window is replaced by another one
 wtick c
 [ "$(keys c)" = "c," ] && ok "the owner's answer for the old window typed nothing into the new one" || bad "changed window, keys: '$(keys c)'"
-[ "$(cn)" = $((c0 + 1)) ] && [ "$(lastclose --reason)" = "moot: the window changed" ] && ok "the old item was closed as moot" || bad "changed: closes $(( $(cn) - c0 )) reason '$(lastclose --reason)'"
+[ "$(cn)" = $((c0 + 1)) ] && [ "$(lastclose --reason)" = "moot: the window changed, so this item is closed and nothing was typed; a tap now is too late" ] && ok "the old item was closed as moot" || bad "changed: closes $(( $(cn) - c0 )) reason '$(lastclose --reason)'"
 [ "$(qn)" = $((q0 + 1)) ] && [ "$(sk c bitem)" != "$CI" ] && [ -n "$(sk c bitem)" ] && ok "a new item was raised for the new window" || bad "changed: items $(( $(qn) - q0 )), bitem '$(sk c bitem)'"
 [ "$(lastq 'options')" = "['Mango=Pick “Mango”.', 'Apple=Pick “Apple”.', 'Plum=Pick “Plum”.']" ] && [ "$(lastq 'o["request-id"]')" != "$R1" ] && ok "its options are the new window's, under a request id of its own" || bad "new item: $(lastq 'options') $(lastq 'o["request-id"]')"
 wtick c; inst c
@@ -229,7 +229,7 @@ mkwin h "$S/fruit"; inst h; HI=$(sk h bitem); c0=$(cn)
 sendkey h x   # the person answers in the terminal
 wtick h
 [ "$(keys h)" = "x," ] && ok "the hand's own key is the only key the pane got" || bad "hand, keys: '$(keys h)'"
-[ "$(cn)" = $((c0 + 1)) ] && [ "$(lastclose --reason)" = "moot: the pane no longer shows the window (answered in the terminal)" ] && ok "the item was closed as moot" || bad "hand: closes $(( $(cn) - c0 )) reason '$(lastclose --reason)'"
+[ "$(cn)" = $((c0 + 1)) ] && [ "$(lastclose --reason)" = "moot: the window was answered in the terminal, so nothing was typed; a tap now is too late" ] && ok "the item was closed as moot" || bad "hand: closes $(( $(cn) - c0 )) reason '$(lastclose --reason)'"
 [ -z "$(sk h bitem)" ] && [ -z "$(sk h bhash)" ] && ok "its record is dropped" || bad "hand: state left: bitem '$(sk h bitem)' bhash '$(sk h bhash)'"
 answer_file "$HI" 'decision\tApple\t\t2026-11-30T10:00:00\n'; wtick h; inst h
 [ "$(keys h)" = "x," ] && ok "a late answer on the closed item types nothing" || bad "late answer, keys: '$(keys h)'"
@@ -272,7 +272,7 @@ echo "-- the verb appears before the fourth try"
 export FAKE_CLIENT_NOCLOSE=1
 mkwin mu "$S/fruit"; inst mu; sendkey mu x; c0=$(cn); wtick mu; wtick mu
 unset FAKE_CLIENT_NOCLOSE; wtick mu
-[ "$(cn)" = $((c0 + 3))  ] && [ -z "$(sk mu bpend)" ] && [ "$(lastclose --reason)" = "moot: the pane no longer shows the window (answered in the terminal)" ] && ok "two failed ticks, then the close goes through" || bad "moot late: $(( $(cn) - c0 )) calls, bpend '$(sk mu bpend)'"
+[ "$(cn)" = $((c0 + 3))  ] && [ -z "$(sk mu bpend)" ] && [ "$(lastclose --reason)" = "moot: the window was answered in the terminal, so nothing was typed; a tap now is too late" ] && ok "two failed ticks, then the close goes through" || bad "moot late: $(( $(cn) - c0 )) calls, bpend '$(sk mu bpend)'"
 
 echo "== the hook leaves the board step to the watch tick"
 mkwin hd "$S/fruit"; q0=$(qn); SQ_BOARD_DEFER=1 inst hd
@@ -323,7 +323,7 @@ export FAKE_CLIENT_SESS=pm FAKE_CLIENT_ACT; FAKE_CLIENT_ACT=$(date +%s); wtick p
 FAKE_CLIENT_ACT=$(( $(date +%s) - 400 )); c0=$(cn); wtick pm
 [ "$(keys pm)" = "c,1," ] && ok "nobody there, same screen: Allow once types the Yes row (1)" || bad "allow: keys '$(keys pm)'"
 [ "$(lastclose --reason)" = "pressed: allow" ] && ok "the item closed with the answer as its reason" || bad "close reason: $(lastclose --reason)"
-grep -q "permission dialog of pm: .* answered from the board: allow (typed row 1)" "$WLOG" && ! grep "permission dialog of pm" "$WLOG" | grep -q "ls /work/beta" && ok "one log line for the answer, no screen text in it" || bad "log: $(grep 'permission dialog of pm' "$WLOG")"
+grep -q "permission dialog of pm: .* answered from the board: allow (typed row 1) · command: ls /work/beta ⏎ List the beta folder; file: /work/beta" "$WLOG" && ok "one log line for the answer, with the command and the file the tap allowed" || bad "log: $(grep 'permission dialog of pm' "$WLOG")"
 wtick pm; wtick pm; [ "$(keys pm)" = "c,1," ] && ok "no second key at later ticks" || bad "repeat: keys '$(keys pm)'"
 unset FAKE_CLIENT_ACT
 
@@ -512,5 +512,128 @@ for kw in c:14 s:31 code:60 state:23 tok:14 tok:37 key:14 key:45; do
 v = os.environ["V"]; t = sys.stdin.read(); sys.exit(0 if t and not any(v[i:i + 5] in t for i in range(len(v) - 4)) else 1)' && ok "wrapped $k at width $w: nothing of the value in the log line" || bad "wrapped $k at $w: log $(grep "raised $WI for $n" "$WLOG")"
 done
 [ "$(grep -c "raised .* for e.*: " "$WLOG")" = 0 ] && grep "raised .* for ec14" "$WLOG" | grep -q "(a permission dialog)$" && ok "the raise log line of a permission card carries the item and the session only, no screen text" || bad "raise log lines: $(grep 'raised .* for e' "$WLOG" | head -2)"
+
+echo "== a permission dialog: the log says which command and file were allowed (masked, cut, one line)"
+PAD1="pad001 pad002 pad003 pad004 pad005 pad006 pad007 pad008 pad009 pad010 pad011 pad012 pad013 pad014 pad015 pad016"
+PAD2="pad101 pad102 pad103 pad104 pad105 pad106 pad107 pad108 pad109 pad110 pad111 pad112 pad113 pad114 pad115 pad116"
+PAD3="pad201 pad202 pad203 pad204 pad205 pad206 pad207 pad208 pad209 pad210 pad211 pad212 pad213 pad214 pad215 padEND"
+pdlg "$S/qw" "Bash command" "curl -s \"https://api.example.test/v1/items?c=abc123xyz&s=sekrit99\" -o /work/alpha/out.json?s=sekrit99" "$PAD1" "$PAD2" "$PAD3" "Fetch the items"
+mkwin qw "$S/qw" "$S/pm2"; inst qw; PWI=$(sk qw bitem)
+answer_file "$PWI" 'decision\tAllow once\t\t2026-11-30T10:00:00\n'; wtick qw
+[ "$(keys qw)" = "1," ] && ok "Allow once typed the Yes row" || bad "long command: keys '$(keys qw)'"
+PWL=$(grep "permission dialog of qw: .* answered from the board: allow" "$WLOG")
+printf '%s' "$PWL" | python3 -c 'import re, sys
+t = sys.stdin.read(); m = re.search(r"· command: (.*); file: (.*)$", t)
+sys.exit(0 if m and "\n" not in t and not re.search(r"[\x00-\x08\x0b-\x1f]", t) and m.group(1).startswith("curl -s") and "api.example.test" in m.group(1) and "/work/alpha/out.json" in m.group(2) else 1)' && ok "the answer line holds the command and the file, on one line" || bad "no command and file in: $PWL"
+case $PWL in *abc123xyz*|*sekrit99*) bad "a secret value is in the answer line: $PWL";; *) ok "the c= and s= values are masked in the answer line";; esac
+printf '%s' "$PWL" | python3 -c 'import re, sys
+m = re.search(r"· command: (.*); file: (.*)$", sys.stdin.read())
+sys.exit(0 if m and len(m.group(1)) <= 200 and m.group(1).endswith("…") and "padEND" not in m.group(1) and len(m.group(2)) <= 200 else 1)' && ok "a long command is cut to 200 characters and says so" || bad "the command is not cut: $PWL"
+
+pdlg "$S/qg" "Bash command" "cat /work/alpha/.env.local c=abc123xyz" "Show the env file"
+mkwin qg "$S/qg"; inst qg; PGI=$(sk qg bitem); c0=$(cn)
+answer_file "$PGI" 'decision\tAllow once\t\t2026-11-30T10:00:00\n'; wtick qg
+[ -z "$(keys qg)" ] && [ "$(lastclose --reason)" = "armed: nothing was typed; the confirming tap is asked on a new item" ] && ok "the first tap on a protected dialog: nothing typed, the item says so" || bad "first tap: keys '$(keys qg)' reason '$(lastclose --reason)'"
+PGL=$(grep "dialog of qg touches a protected place" "$WLOG")
+case $PGL in *"· command: cat /work/alpha/.env.local c=… ⏎ Show the env file; file: /work/alpha/.env.local"*) ok "the arm line holds the masked command and the file";; *) bad "arm line: $PGL";; esac
+PGI2=$(sk qg bitem); answer_file "$PGI2" 'decision\tConfirm allow\t\t2026-11-30T10:02:00\n'; wtick qg
+PGL=$(grep "permission dialog of qg: .* answered from the board: allow" "$WLOG")
+case $PGL in *"· command: cat /work/alpha/.env.local c=… ⏎ Show the env file; file: /work/alpha/.env.local"*) ok "the second-tap allow line holds the masked command and the file";; *) bad "second tap line: $PGL";; esac
+mkwin qj "$S/qg"; inst qj; PJI=$(sk qj bitem); answer_file "$PJI" 'decision\tDeny\t\t2026-11-30T10:00:00\n'; wtick qj
+case $(grep "permission dialog of qj: .* answered from the board: deny" "$WLOG") in *"· command: cat /work/alpha/.env.local c=… ⏎ Show the env file; file: /work/alpha/.env.local"*) ok "the deny line holds the masked command and the file";; *) bad "deny line: $(grep 'dialog of qj' "$WLOG")";; esac
+
+echo "== a tap that came too late says so on the item, in plain words"
+[ "$(lastclose --reason)" = "pressed: deny" ] && ok "a tap in time closes with what was pressed" || bad "in time: $(lastclose --reason)"
+LATE_ARM="moot: too late, the confirming tap came more than 300 seconds after the first, so nothing was typed; asked again on a new item"
+LATE_WIN="moot: too late, the window changed before your tap, so nothing was typed"
+LATE_GONE="moot: too late, the permission dialog is gone, so nothing was typed"
+mkwin qr "$S/qg"; inst qr; PRI=$(sk qr bitem); answer_file "$PRI" 'decision\tAllow once\t\t2026-11-30T10:00:00\n'; wtick qr
+PRI2=$(sk qr bitem); use qr; sq_set "$(sq_key qr).barm" $(( $(date +%s) - 400 ))
+answer_file "$PRI2" 'decision\tConfirm allow\t\t2026-11-30T10:09:00\n'; wtick qr
+[ -z "$(keys qr)" ] && [ "$(lastclose --reason)" = "$LATE_ARM" ] && ok "a confirming tap after 5 minutes: nothing typed, the item says it was too late" || bad "late second tap: keys '$(keys qr)' reason '$(lastclose --reason)'"
+
+mkwin qt "$S/qw" "$S/pm2"; inst qt; PTI=$(sk qt bitem); c0=$(cn)
+answer_file "$PTI" 'decision\tAllow once\t\t2026-11-30T10:00:00\n'; sendkey qt c
+use qt; sq_board_answer qt "$(sq_key qt)" "$(pane qt)" x
+[ "$(keys qt)" = "c," ] && [ "$(cn)" = $((c0 + 1)) ] && [ "$(lastclose --reason)" = "$LATE_WIN" ] && [ -z "$(sk qt bitem)" ] && ok "a tap after the window changed: nothing typed, the item closed with the too-late words" || bad "window gone: keys '$(keys qt)' closes $(( $(cn) - c0 )) reason '$(lastclose --reason)' item '$(sk qt bitem)'"
+
+mkwin qv "$S/qw"; inst qv; PVI=$(sk qv bitem); c0=$(cn)
+answer_file "$PVI" 'decision\tAllow once\t\t2026-11-30T10:00:00\n'
+eval "$(declare -f sq_perm_load | sed '1s/^sq_perm_load/real_perm_load/')"; sq_perm_load() { return 1; }   # the reader says the screen is no dialog (the one stand-in here)
+use qv; sq_board_answer qv "$(sq_key qv)" "$(pane qv)" x
+eval "$(declare -f real_perm_load | sed '1s/^real_perm_load/sq_perm_load/')"
+[ -z "$(keys qv)" ] && [ "$(cn)" = $((c0 + 1)) ] && [ "$(lastclose --reason)" = "$LATE_GONE" ] && ok "a tap when the screen is no permission dialog: nothing typed, the item says the dialog is gone" || bad "dialog gone: keys '$(keys qv)' closes $(( $(cn) - c0 )) reason '$(lastclose --reason)'"
+grep -q "qv: $PVI is answered, held: the screen is no longer a permission dialog" "$WLOG" && ok "the late tap is still logged" || bad "no late log line for qv"
+
+echo "== a read that fails is not a changed window and not a gone dialog: the item is held, not closed"
+swap() {  # <function> <stand-in body> → keeps the real function as real_<function> and puts the stand-in in its place
+    eval "$(declare -f "$1" | sed "1s/^$1/real_$1/")"; eval "$1() { $2; }"
+}
+unswap() { eval "$(declare -f "real_$1" | sed "1s/^real_$1/$1/")"; }
+mkwin qa "$S/qw"; inst qa; PAI=$(sk qa bitem); c0=$(cn); PAH=$(sk qa bhash)
+answer_file "$PAI" 'decision\tAllow once\t\t2026-11-30T10:00:00\n'
+swap sq_read 'return 1'; use qa; sq_board_answer qa "$(sq_key qa)" "$(pane qa)" x; unswap sq_read
+[ -z "$(keys qa)" ] && [ "$(cn)" = "$c0" ] && [ "$(sk qa bitem)" = "$PAI" ] && [ "$(sk qa bhash)" = "$PAH" ] && [ -n "$PAH" ] && ok "a pane read that fails: nothing typed, the item not closed, its state kept" || bad "failed read: keys '$(keys qa)' closes $(( $(cn) - c0 )) item '$(sk qa bitem)' hash '$(sk qa bhash)'"
+grep -q "qa: $PAI is answered, held" "$WLOG" && ok "the held tap is noted in the log" || bad "no held note for qa"
+use qa; sq_board_answer qa "$(sq_key qa)" "$(pane qa)" x
+[ "$(keys qa)" = "1," ] && ok "the next poll, with the pane readable, types the answer" || bad "retry: keys '$(keys qa)'"
+
+mkwin qb "$S/qw"; inst qb; PBI=$(sk qb bitem); c0=$(cn)
+answer_file "$PBI" 'decision\tAllow once\t\t2026-11-30T10:00:00\n'
+swap sq_perm_load 'return 2'; use qb; sq_board_answer qb "$(sq_key qb)" "$(pane qb)" x; unswap sq_perm_load
+[ -z "$(keys qb)" ] && [ "$(cn)" = "$c0" ] && [ "$(sk qb bitem)" = "$PBI" ] && [ -n "$(sk qb bhash)" ] && ok "a dialog read that fails: nothing typed, the item held open with its state" || bad "failed dialog read: keys '$(keys qb)' closes $(( $(cn) - c0 )) item '$(sk qb bitem)'"
+swap sq_perm_load 'return 1'; use qb; sq_board_answer qb "$(sq_key qb)" "$(pane qb)" x; unswap sq_perm_load
+[ -z "$(keys qb)" ] && [ "$(cn)" = $((c0 + 1)) ] && [ "$(lastclose --reason)" = "$LATE_GONE" ] && ok "a read that shows no dialog closes the item with the dialog-is-gone reason" || bad "no dialog: keys '$(keys qb)' closes $(( $(cn) - c0 )) reason '$(lastclose --reason)'"
+sq_perm_load "%99999"; PRC=$?
+[ "$PRC" = 2 ] && ok "sq_perm_load says 2 for a pane tmux cannot read" || bad "sq_perm_load on a missing pane: $PRC"
+sq_perm_load "$(pane qb)"; PRC=$?
+[ "$PRC" = 0 ] && ok "sq_perm_load says 0 for a permission dialog" || bad "sq_perm_load on a dialog: $PRC"
+sq_perm_load "$(pane rd)"; PRC=$?
+[ "$PRC" = 1 ] && ok "sq_perm_load says 1 for a screen with no permission dialog" || bad "sq_perm_load on a choice window: $PRC"
+
+echo "== a second tap with no first tap on record says so; an expired first tap says how long"
+LATE_NOARM="moot: too late, no first tap is on record for this window, so nothing was typed; asked again on a new item"
+mkwin qn1 "$S/qg"; inst qn1; PN1=$(sk qn1 bitem); q0=$(qn)
+answer_file "$PN1" 'decision\tConfirm allow\t\t2026-11-30T10:00:00\n'; wtick qn1
+[ -z "$(keys qn1)" ] && [ "$(lastclose --reason)" = "$LATE_NOARM" ] && [ "$(qn)" = $((q0 + 1)) ] && ok "a second tap with no arm: nothing typed, the no-first-tap reason, asked again" || bad "no arm: keys '$(keys qn1)' reason '$(lastclose --reason)' items $(( $(qn) - q0 ))"
+case $(lastclose --reason) in *"more than"*) bad "the no-arm reason claims a delay";; *) ok "the no-arm reason does not claim a delay";; esac
+[ "${#LATE_NOARM}" -lt 160 ] && [ "${#LATE_ARM}" -lt 160 ] && ok "both reasons are under 160 characters" || bad "reason lengths ${#LATE_NOARM} ${#LATE_ARM}"
+mkwin qn2 "$S/qg"; inst qn2; PN2=$(sk qn2 bitem); answer_file "$PN2" 'decision\tAllow once\t\t2026-11-30T10:00:00\n'; wtick qn2
+PN3=$(sk qn2 bitem); use qn2; sq_set "$(sq_key qn2).barm" $(( $(date +%s) - 400 ))
+answer_file "$PN3" 'decision\tConfirm allow\t\t2026-11-30T10:09:00\n'; wtick qn2
+[ -z "$(keys qn2)" ] && [ "$(lastclose --reason)" = "$LATE_ARM" ] && ok "an expired first tap: the more-than-N-seconds reason" || bad "expired arm: keys '$(keys qn2)' reason '$(lastclose --reason)'"
+
+echo "== the answer log masks more than c= and s=: Authorization values, tokens, password pairs, env assignments, curl -u"
+FS=fake-secret-value; FB=ZmFrZS1zZWNyZXQtdmFsdWU
+MI=0
+for cmdline in \
+    "curl -H \"Authorization: Basic $FB=\" https://h.example.test/x" \
+    "curl -H \"Authorization: Bearer $FS\" https://h.example.test/x" \
+    "curl -H \"authorization: $FS\" https://h.example.test/x" \
+    "curl -H \"AUTHORIZATION=Token $FS\" https://h.example.test/x" \
+    "echo the header is Bearer $FS now" \
+    "echo password: $FS" \
+    "echo Passwd=$FS" \
+    "curl --data '{\"passwd\": \"$FS\"}' https://h.example.test/x" \
+    "echo API_KEY: $FS" \
+    "echo secret=$FS" \
+    "MY_API_TOKEN=$FS ./run.sh" \
+    "export DB_PASS=$FS" \
+    "SERVICE_SECRET=$FS make" \
+    "curl -u admin:$FS https://h.example.test/x" \
+    "curl --user \"admin:$FS\" https://h.example.test/x" \
+    "curl https://admin:$FS@h.example.test/x"; do
+    MI=$((MI + 1)); n=mk$MI
+    pdlg "$S/$n" "Bash command" "$cmdline" "Call it"
+    mkwin "$n" "$S/$n"; q0=$(qn); inst "$n"; MKI=$(sk "$n" bitem)
+    [ "$(qn)" = $((q0 + 1)) ] || { bad "mask form $MI: no item raised"; continue; }
+    answer_file "$MKI" 'decision\tAllow once\t\t2026-11-30T10:00:00\n'; wtick "$n"
+    ML=$(grep "dialog of $n[: ]" "$WLOG")
+    case $ML in *"command: "*) ;; *) bad "mask form $MI: no command in the log line: $ML"; continue;; esac
+    case $ML in *"$FS"*|*"$FB"*) bad "mask form $MI is in the log line in clear: $ML";; *) ok "mask form $MI: the secret is not in the log line";; esac
+    lq 'not any(x in text + o["subject"] + o["ask"] for x in ("fake-secret-value", "ZmFrZS1zZWNyZXQtdmFsdWU"))' && ok "mask form $MI: nor on the item" || bad "mask form $MI on the item: $(lastq 'text')"
+done
+mkwin mkn "$S/qg"; inst mkn; MKN=$(sk mkn bitem); answer_file "$MKN" 'decision\tDeny\t\t2026-11-30T10:00:00\n'; wtick mkn
+case $(grep "dialog of mkn[: ]" "$WLOG") in *"command: cat /work/alpha/.env.local c=… ⏎ Show the env file; file: /work/alpha/.env.local"*) ok "a command with nothing secret in it is still logged whole";; *) bad "plain command: $(grep 'dialog of mkn' "$WLOG")";; esac
 
 exit "$fail"
