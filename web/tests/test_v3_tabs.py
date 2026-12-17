@@ -85,12 +85,12 @@ def test_the_bar_is_drawn_in_the_phone_rule_only():
     assert "#v3-go-pages" not in phone, "Pages has no other home: the drawer keeps it"
 
 
-def test_the_bar_is_in_the_columns_flow_keeps_the_home_indicator_and_hides_with_the_composer_focused():
+def test_the_bar_is_in_the_columns_flow_keeps_the_home_indicator_and_hides_with_the_editor_focused():
     phone = phone_rule(code(RAIL_CSS))
     rule = re.search(r'#v3-tabs \{([^}]*)\}', phone).group(1)
     assert not re.search(r"position:\s*(fixed|absolute|sticky)", rule)
     assert "env(safe-area-inset-bottom)" in rule
-    assert re.search(r'#main:has\(#composer:focus-within\) #v3-tabs \{ display: none; \}', phone)
+    assert re.search(r'#main:has\(#composer-editor:focus-within\) #v3-tabs \{ display: none; \}', phone)
     assert re.search(r"\.v3-tab \{[^}]*min-height: 56px", phone), "a tap target well over 44 px"
 
 
