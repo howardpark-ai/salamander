@@ -19,7 +19,7 @@ from helpers_chat_session_view_ui import api_chat
 from helpers_v3_bar_ui import SCHEMES, chat_at, open_at, steady
 from helpers_v3_menu_ui import click, open_menu
 
-# "first" is the first of the right-hand buttons the app adds to: nothing but the bar's own buttons may stand before the call button (the phone's search icon is gone)
+# "first" is the first of the right-hand buttons the app adds to: nothing but the bar's own buttons may stand before the call button (the phone's search icon is gone, so the call button is the first child)
 BRIDGE = "window.__posts = []; window.salaApp = { postMessage: (m) => { window.__posts.push(m); } };"
 
 BOXES = r"""(() => {
@@ -29,7 +29,7 @@ BOXES = r"""(() => {
   const line = q('#chat-strip-wait .wait-tab[data-list="move"] .wait-tab-line'), range = document.createRange();
   range.selectNodeContents(line);
   return { call: b(call), shell: b(q('#v3-rail-open')), bar: b(q('#v3-bar')), afterW: parseFloat(after.width), afterH: parseFloat(after.height),
-           first: [...q('#v3-bar-end').children].slice(0, [...q('#v3-bar-end').children].indexOf(call)).every((e) => e.id === 'v3-bar-search'), label: call.getAttribute('aria-label'), has: q('#v3-bar').classList.contains('v3-has-call'),
+           first: [...q('#v3-bar-end').children].indexOf(call) === 0, label: call.getAttribute('aria-label'), has: q('#v3-bar').classList.contains('v3-has-call'),
            lineRects: range.getClientRects().length, strip: q('#v3-bar-strip').getBoundingClientRect().width,
            scrollW: document.documentElement.scrollWidth, innerW: innerWidth, barR: q('#v3-bar').getBoundingClientRect().right }; })()"""
 

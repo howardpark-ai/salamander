@@ -224,7 +224,7 @@ def test_at_390_the_menu_fits_the_window_and_every_row_and_control_is_44_px_high
     search = browser.evaluate("['side-q', 'side-search'].map((i) => { const e = document.getElementById(i); return e && [i, e.getBoundingClientRect().height]; })")   # the box is above the lower part now
     assert all(search) and all(h >= 43.9 for _, h in search), search
     screens = browser.evaluate("[...document.querySelectorAll('#v3-screens a')].filter((a) => a.getClientRects().length).map((a) => [a.id, a.getBoundingClientRect().height])")
-    assert screens == [], screens   # Chat and Overview are not in the drawer; they are the bar's tabs, and a tab takes 56 px
+    assert screens == [], screens   # Chat and Overview are not in the drawer; they are the bar's tabs, and a tab is 48 px (57 px with its margin and rule, 81 px with a 24 px inset)
     tabs = browser.evaluate("[...document.querySelectorAll('#v3-tabs .v3-tab')].filter((a) => a.getClientRects().length).map((a) => [a.id, a.getBoundingClientRect().height, a.getBoundingClientRect().width])")
     assert len(tabs) == 2 and all(h >= 43.9 and w >= 43.9 for _, h, w in tabs), tabs
     assert all(c["h"] >= 43.9 for c in m["controls"] if c["tag"] == "label"), [c for c in m["controls"] if c["tag"] == "label"]

@@ -300,7 +300,6 @@ KBD_PADS = """(() => { const pad = (s) => parseFloat(getComputedStyle(document.q
   const out = { on: document.documentElement.classList.contains("kbd-up"), composer: pad("#composer"), ns: pad("#ns-form"), drawer: pad("#shell-drawer"),
                 focus: document.activeElement ? document.activeElement.id : null }; d.hidden = was; return out; })()"""
 KBD_DOWN = {"on": False, "composer": 10, "ns": 58, "drawer": 34}   # no keyboard: the 34 px inset counts everywhere (the composer over the tab bar leaves it to the bar)
-KBD_DOWN_FOCUSED = {**KBD_DOWN, "composer": 44}   # the editor focused: the tab bar is hidden, so the composer pads the inset itself
 KBD_UP = {"on": True, "composer": 10, "ns": 24, "drawer": 0}       # the soft keyboard up: it does not
 
 
@@ -308,7 +307,7 @@ def test_the_keyboard_drops_the_bottom_inset_on_ios(served, browser):
     """An iPhone with the soft keyboard up keeps reporting the 34 px home-bar inset while the keyboard covers the bar: with an
     editable element focused and the visual viewport 336 px shorter than the layout viewport (staged), html.kbd-up takes the
     inset off the composer (10), the New session form (24) and the shell drawer (0); with the keyboard down, with nothing
-    editable focused when it comes up (a hardware keyboard), on Android's ~50 px lag and under a zoom, nothing changes (10, 58, 34: the composer's 34 px is the tab bar's, under it)."""
+    editable focused when it comes up (a hardware keyboard), on Android's ~50 px lag and under a zoom, nothing changes (10, 58, 34: the composer's 34 px is the tab bar's, under it). The tab bar hides only while html.kbd-shown (the soft keyboard is up), not on focus: with the editor focused and the keyboard down the bar is drawn and the composer pads 10 px, as it does unfocused."""
     browser.open(f"{served['url']}/#s={NAME}")
     browser.wait_ready(CHAT_READY)
     assert browser.evaluate(WAIT_MODEL)
@@ -366,13 +365,13 @@ def test_the_keyboard_drops_the_bottom_inset_on_ios(served, browser):
     assert browser.evaluate(WAIT_KBD % "false") is False
     assert abs(browser.evaluate(WAIT_APP % 844) - 844) < 0.6
     f = browser.evaluate(KBD_PADS)
-    assert {k: f[k] for k in KBD_DOWN_FOCUSED} == KBD_DOWN_FOCUSED and f["focus"] == "input", f
+    assert {k: f[k] for k in KBD_DOWN} == KBD_DOWN and f["focus"] == "input", f
     # Android Chrome: the visual viewport lags the layout viewport by about 50 px (a bar still showing), the input focused: off
     assert browser.evaluate(STAGE_LAG % 788) == 844
     assert abs(browser.evaluate(WAIT_APP % 788) - 788) < 0.6
     assert browser.evaluate(SETTLE) is False
     f = browser.evaluate(KBD_PADS)
-    assert {k: f[k] for k in KBD_DOWN_FOCUSED} == KBD_DOWN_FOCUSED and f["focus"] == "input", f
+    assert {k: f[k] for k in KBD_DOWN} == KBD_DOWN and f["focus"] == "input", f
     # the threshold: 100 px shorter is not a keyboard, 101 is
     assert browser.evaluate(STAGE_LAG % 744) == 844
     assert abs(browser.evaluate(WAIT_APP % 744) - 744) < 0.6
@@ -390,7 +389,7 @@ def test_the_keyboard_drops_the_bottom_inset_on_ios(served, browser):
     assert browser.evaluate(WAIT_KBD % "false") is False
     assert browser.evaluate(WAIT_VAR % '""') == ""
     f = browser.evaluate(KBD_PADS)
-    assert {k: f[k] for k in KBD_DOWN_FOCUSED} == KBD_DOWN_FOCUSED, f
+    assert {k: f[k] for k in KBD_DOWN} == KBD_DOWN, f
     # the zoom back to 1 with the keyboard still up: on again; then the keyboard closes
     browser.evaluate(STAGE_IOS % (336, 508, 1))
     assert browser.evaluate(WAIT_KBD % "true") is True
