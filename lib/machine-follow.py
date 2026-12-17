@@ -31,6 +31,11 @@ repository: it is the owner's data. Its path is the setting SALA_MACHINE_FOLLOW_
 config file, `~/.config/salamander/config`), default `~/.config/salamander/machine-follow.toml`. A missing file is one line and exit 2.
 Environment (tests): MACHINE_FOLLOW_MACHINES (the data file, wins over the setting), MACHINE_FOLLOW_STATE (the state folder),
 MACHINE_FOLLOW_SETTLE, MACHINE_FOLLOW_SETTLE_MAX, MACHINE_FOLLOW_POLL (seconds).
+
+When the live gbrain runs on another box, SALA_MACHINE_FOLLOW_GBRAIN_PROBE (same lookup: the process environment, else sala's config file;
+unset = this host's own install, as before) names a command (no shell) that prints the live version on its first line and, optionally,
+the whole seconds that install has been still on a second. The gbrain fingerprint is that version and the settle wait uses that age
+(without an age, this host's files). A command that fails or prints nothing makes the fingerprint 'unreadable', as a missing bun.lock does.
 """
 from __future__ import annotations
 
@@ -40,6 +45,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import signal
 import socket
 import subprocess
@@ -179,6 +185,34 @@ def gbrain_dir() -> Path:
     return home() / ".bun/install/global"
 
 
+def live_gbrain() -> tuple[str, int | None]:
+    """The live gbrain install when it is not this host's: the setting SALA_MACHINE_FOLLOW_GBRAIN_PROBE (the process environment, else
+    the line in sala's config file; unset or empty = this host's own install) is a command, run without a shell, that prints the live
+    version on its first line and, optionally, on a second line the whole seconds the install has been still. -> (version, seconds or
+    None); raises OSError, ValueError or SubprocessError when the command cannot run, fails, times out or prints no version."""
+    argv = live_gbrain_command()
+    r = subprocess.run(argv, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+    lines = r.stdout.strip().splitlines() if r.returncode == 0 else []
+    ver = " ".join(lines[0].split()) if lines else ""
+    if not ver:
+        raise ValueError("the live gbrain command printed no version")
+    age = None
+    if len(lines) > 1 and lines[1].strip().isascii() and lines[1].strip().isdecimal():
+        age = int(lines[1].strip())
+    return ver, age
+
+
+def probe_configured() -> bool:
+    """A non-blank SALA_MACHINE_FOLLOW_GBRAIN_PROBE: the live install is read through it, never from this host (even if it cannot be parsed)."""
+    return bool(sala_setting("SALA_MACHINE_FOLLOW_GBRAIN_PROBE").strip())
+
+
+def live_gbrain_command() -> list[str]:
+    """The setting split into a command; raises ValueError when it does not parse (so it reads as a command that fails)."""
+    argv = shlex.split(sala_setting("SALA_MACHINE_FOLLOW_GBRAIN_PROBE"))
+    return [str(home()) + a[1:] if a.startswith("~/") else a for a in argv]
+
+
 def _git_head(repo: Path) -> str:
     r = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=30)
     return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else "unreadable"
@@ -186,13 +220,15 @@ def _git_head(repo: Path) -> str:
 
 def fingerprint(thing: str) -> str:
     """A string that changes when the thing changed on this host; 'unreadable' when it cannot be read (it then equals itself and
-    cannot make a machine due, the catch-up still can)."""
+    cannot make a machine due, the catch-up still can). gbrain reads the live install when SALA_MACHINE_FOLLOW_GBRAIN_PROBE is set."""
     try:
         if thing in ("stackshot", "salamander"):
             return _git_head(home() / thing)
         if thing == "claude-cli":
             link = home() / ".local/bin/claude"
             return os.path.basename(os.path.realpath(link)) if link.exists() else "unreadable"
+        if probe_configured():
+            return live_gbrain()[0]     # a failed read raises into 'unreadable' below, like a missing bun.lock: never a guess
         g = gbrain_dir()
         ver = json.loads((g / "node_modules/gbrain/package.json").read_text(encoding="utf-8")).get("version", "?")
         return f"{ver}:{hashlib.sha256((g / 'bun.lock').read_bytes()).hexdigest()[:16]}"
@@ -201,7 +237,15 @@ def fingerprint(thing: str) -> str:
 
 
 def settled() -> bool:
-    """this host's gbrain install has been still for SETTLE s: bun.lock and the installed package, which a cutover writes after it."""
+    """the gbrain install has been still for SETTLE s. With SALA_MACHINE_FOLLOW_GBRAIN_PROBE and an age on the command's second line,
+    that age; a failed command is not settled. Otherwise this host's: bun.lock and the installed package, which a cutover writes after it."""
+    if probe_configured():
+        try:
+            live = live_gbrain()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return False
+        if live[1] is not None:
+            return live[1] >= SETTLE
     g, now = gbrain_dir(), time.time()
     try:
         return all(now - p.stat().st_mtime >= SETTLE for p in (g / "bun.lock", g / "node_modules/gbrain/package.json"))
@@ -246,9 +290,17 @@ def attempt_path(host: str) -> Path:
     return state_dir() / f"{host}.attempt.json"
 
 
+def failed_probe(thing: str, value: str) -> bool:
+    """The live gbrain read failed just now: unknown, so neither a reason to follow nor a value to record over a good one."""
+    return thing == "gbrain" and value == "unreadable" and probe_configured()
+
+
 def record_success(m: Machine, seen: dict[str, str]) -> None:
     now = time.time()
-    write_json(state_path(m.host), {"machine": m.host, "followed": {t: seen[t] for t in m.follows}, "at": datetime.now().astimezone().isoformat(timespec="seconds"), "at_epoch": int(now)})
+    old = (read_json(state_path(m.host)) or {}).get("followed")
+    old = old if isinstance(old, dict) else {}
+    followed = {t: old[t] if failed_probe(t, seen[t]) and old.get(t) not in (None, "unreadable") else seen[t] for t in m.follows}
+    write_json(state_path(m.host), {"machine": m.host, "followed": followed, "at": datetime.now().astimezone().isoformat(timespec="seconds"), "at_epoch": int(now)})
     attempt_path(m.host).unlink(missing_ok=True)
 
 
@@ -266,7 +318,7 @@ def due_reasons(m: Machine, cur: dict[str, str], now: float, force: bool = False
     elif state is None or not isinstance(state.get("followed"), dict):
         reasons.append("never followed")
     else:
-        reasons += [f"{t} changed" for t in m.follows if state["followed"].get(t) != cur[t]]
+        reasons += [f"{t} changed" for t in m.follows if state["followed"].get(t) != cur[t] and not failed_probe(t, cur[t])]
         if m.catch_up_minutes and now - state.get("at_epoch", 0) >= m.catch_up_minutes * 60:
             reasons.append(f"last followed more than {m.catch_up_minutes} min ago")
     if reasons and not force:

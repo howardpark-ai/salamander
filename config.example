@@ -502,6 +502,10 @@
                                  #   [machines.<hostname>] entry per machine it keeps level with this one. The data is yours, not sala's, so it lives outside this
                                  #   repository. The units carry no sala environment: the script reads this line from this file as text (a leading ~ or $HOME is
                                  #   understood). Unset or empty (the default): ~/.config/salamander/machine-follow.toml; a missing file is one line and exit 2
+#SALA_MACHINE_FOLLOW_GBRAIN_PROBE=   # when the live gbrain runs on another box: a command (no shell) machine-follow runs to read it. It prints the live version on its
+                                 #   first line and, optionally, the whole seconds that install has been still on a second; the gbrain fingerprint is that version and
+                                 #   the settle wait uses that age. A command that fails or prints nothing reads as unreadable, like a missing bun.lock. Unset or empty
+                                 #   (the default): this host's own bun install of gbrain, as before
 #SALA_SETTINGS_STEPS=           # the settings-class steps of the spec's provision scripts that the service runs (`provision --only`), space-separated. Empty (the default):
                                  #   no step, so the tick and the run apply nothing; set it together with SALA_SETTINGS_SPEC_DIR and SALA_SETTINGS_INPUTS. Example (steps your own
                                  #   provision scripts list; sala names none of them): SALA_SETTINGS_STEPS="settings deny-rules guard-hook"
