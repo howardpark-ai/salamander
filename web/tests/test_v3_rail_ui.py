@@ -32,7 +32,7 @@ from test_i18n import EN, KO
 from helpers_v3_bar_ui import SCHEMES, SIZES, key
 from helpers_v3_menu_ui import ctrl_k
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
-from helpers_v3_rail_ui import CONTRAST, SHOWN, UNREAD, open_drawer, press, rail_at, reap  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
+from helpers_v3_rail_ui import CONTRAST, SHOWN, UNREAD, open_account_pop, open_drawer, press, rail_at, reap  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
 
 
 SAVED = "document.documentElement.hasAttribute('data-v3-advanced')"
@@ -107,8 +107,8 @@ def test_the_search_box_is_as_wide_as_the_entries_reads_in_both_schemes_and_has_
 
 def test_in_a_short_window_the_search_box_keeps_its_room_and_the_lower_part_scrolls(served, browser, monkeypatch):
     rail_at(browser, served, monkeypatch)
-    browser.send("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 480, "deviceScaleFactor": 1, "mobile": False})
-    assert wait_for(browser, "innerHeight === 480 && document.getElementById('sidebar').getBoundingClientRect().height <= 480.5", 10.0), browser.evaluate("[innerHeight, document.getElementById('sidebar').getBoundingClientRect().height]")
+    browser.send("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 400, "deviceScaleFactor": 1, "mobile": False})
+    assert wait_for(browser, "innerHeight === 400 && document.getElementById('sidebar').getBoundingClientRect().height <= 400.5", 10.0), browser.evaluate("[innerHeight, document.getElementById('sidebar').getBoundingClientRect().height]")
     m = browser.evaluate(FIELD)
     assert m["below"] == pytest.approx(12, abs=0.6) and m["above"] == pytest.approx(12, abs=0.6) and m["field"]["h"] == pytest.approx(44, abs=0.6), m
     assert browser.evaluate("(() => { const f = document.getElementById('v3-side-foot'); return f.scrollHeight > f.clientHeight && f.getBoundingClientRect().bottom <= innerHeight + 0.5; })()")
@@ -214,7 +214,8 @@ def test_with_advanced_off_the_sidebar_is_there_with_no_count_and_no_pages(serve
 
 def test_the_switch_in_the_sidebar_brings_the_count_and_takes_it_away_in_place_twice(served, browser, monkeypatch):
     rail_at(browser, served, monkeypatch, path="/v3/s/peer-1", on=False)
-    assert browser.evaluate(f"{SHOWN}(document.getElementById('v3-advanced'))"), "the switch is in the docked sidebar's lower part"
+    open_account_pop(browser)
+    assert browser.evaluate(f"{SHOWN}(document.getElementById('v3-advanced'))"), "the switch is in the account popup the docked sidebar's foot opens"
     for _ in range(2):
         press(browser, "#v3-advanced")
         assert wait_for(browser, f"{SAVED} && {SHOWN}({COUNT}) && {SHOWN}(document.getElementById('v3-go-pages'))", 10.0), browser.evaluate(SAVED)

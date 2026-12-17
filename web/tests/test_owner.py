@@ -171,7 +171,7 @@ def test_with_no_list_the_page_has_no_owner_mark(env):
 
 def test_the_menu_script_keeps_the_switch_out_of_the_page_on_data_owner_0():
     src = (A.STATIC / "v3-menu.js").read_text()
-    assert 'dataset.owner !== "0"' in src and "foot.append(sAdvanced)" in src
+    assert 'dataset.owner !== "0"' in src and "pop.append(sAdvanced)" in src
 
 
 # -- the other routes behind Advanced: a lane's details, the Harness page, the Shell drawer -----------------------

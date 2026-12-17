@@ -16,19 +16,19 @@ CONFIG = """(() => { const real = window.fetch.bind(window);
 
 
 # ── the menu, drawn ──────────────────────────────────────────────────────────
-def menu_at(browser, served, monkeypatch, size, scheme="dark", v3=True, config=True):
+def menu_at(browser, served, monkeypatch, size, scheme="dark", v3=True, config=True, popup=True):
     """The chat session's page with the menu open."""
     open_at(browser, served, monkeypatch, ("/chat" if v3 else f"/s/{NAME}"), size, scheme, doc=api_chat(), scripts=[CONFIG] if config and v3 else ())
     assert wait_for(browser, STRIP_UP, 15.0)
     steady(browser, "#chat-pane")
-    open_menu(browser, v3)
+    open_menu(browser, v3, popup)
 
 # the entries the ⋯ menu held live in the sidebar's lower part (#v3-side-foot); on a phone the sidebar is the drawer the ☰ button opens, on a desktop it is docked
 SIDE_OPEN = ("(() => { const f = document.getElementById('v3-side-foot'); return !!f && f.getClientRects().length > 0 && "
              "(innerWidth > 760 || document.body.classList.contains('side-open')); })()")
 
 
-def open_menu(browser, v3=True) -> None:
+def open_menu(browser, v3=True, popup=True) -> None:
     """The entries are reachable: the sidebar's lower part on /v3 (the drawer opened on a phone), the page's own ⋯ menu on the old page."""
     if not v3:
         if not browser.evaluate(IS_OPEN):
@@ -38,6 +38,10 @@ def open_menu(browser, v3=True) -> None:
     if not browser.evaluate(SIDE_OPEN):
         browser.evaluate("document.getElementById('v3-rail-open').click(); ''")
     assert wait_for(browser, f"(document.getAnimations().forEach((a) => a.finish()), {SIDE_OPEN})", 5.0)
+    # the controls (theme, language, notifications, advanced, account) are in the one popup the account row opens
+    if popup and browser.evaluate("!!document.getElementById('v3-acc-pop') && document.getElementById('v3-acc-pop').hidden"):
+        browser.evaluate("document.getElementById('v3-acc-row').click(); ''")
+    assert not popup or wait_for(browser, "!document.getElementById('v3-acc-pop') || !document.getElementById('v3-acc-pop').hidden", 5.0)
 
 
 def center(browser, selector: str) -> tuple[float, float]:

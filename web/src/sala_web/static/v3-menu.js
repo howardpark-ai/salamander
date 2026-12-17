@@ -7,12 +7,17 @@
 
      (search)    the sidebar's box, #side-q       no title: the box is the row, one bordered field. The same form and input, moved: Ctrl+K and "/" and Enter work as they did
    and in the foot of the sidebar (#v3-side-foot, the last block, pinned to the bottom of a tall window and scrolling with the list in a short one):
-     Account     the signed-in email, the display name (a small inline edit), Sign out, Switch account   only where the server has an account source (api/account, account.py); see below
-     View        Theme                            one icon button that steps Auto, Light, Dark
-     Settings    Language                         the sidebar foot's switch, moved, drawn small
-                 Notifications                    one switch, only in a browser that can take a push, or in the Android app (v3-push.js)
-     (advanced)  one switch, no title             the saved setting v3Advanced (api/prefs, saved by the page's savePrefs)
-     Fleet tools Schedules, Machines, Usage analysis   Advanced only (v3-advanced.js), then the version line (v3.js)
+     the account row (#v3-acc-row)   ONE row at the bottom: a letter in a circle and the display name (or "Settings" where there is no account source). A press opens
+                 ONE popup (#v3-acc-pop) upward, which an outside press or Escape closes. It is drawn in the body, fixed over the window, so the sidebar's clip does not cut it:
+       Account     the signed-in email, the display name (a small inline edit), Switch account   only where the server has an account source (api/account, account.py); see below
+       Settings    a group in the same popup:
+                   Theme            one icon button that steps Auto, Light, Dark
+                   Language         the sidebar foot's switch, moved, drawn small
+                   Notifications    one switch, only in a browser that can take a push, or in the Android app (v3-push.js)
+       (advanced)  one switch, no title, joined to Settings   the saved setting v3Advanced (api/prefs, saved by the page's savePrefs)
+       Sign out
+     Fleet tools Schedules, Machines, Usage analysis   Advanced only (v3-advanced.js), a section of the foot above the account row
+     the version lines and the app's update row (v3.js) stay in the foot, outside the popup, under the row
 
    The ⋯ menu (#top-tools, which v3-bar.js put under the bar's buttons) keeps what cannot move into the sidebar because it belongs to the open session and
    not to the page: the Session facts and the Chat / Terminal switch (the page's own #menu-session and #menu-view), both Advanced only. With Advanced off the
@@ -111,7 +116,7 @@
   }
   function placeTip() {
     if (!tipBtn) return;
-    const b = tipBtn.getBoundingClientRect(), m = (tipBtn.closest("#top-tools, #sidebar, #overview-pane") || menu).getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = window.innerHeight;
+    const b = tipBtn.getBoundingClientRect(), m = (tipBtn.closest("#top-tools, #sidebar, #v3-acc-pop, #overview-pane") || menu).getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = window.innerHeight;
     const w = Math.min(280, Math.max(160, m.width - 16), vw - 16);
     tip.style.width = w + "px";
     const h = tip.getBoundingClientRect().height;
@@ -168,12 +173,14 @@
      A source with no one signed in = one grey row. The two rows go to the proxy's own paths, which the server hands over (settings, not written here). A letter in a
      circle, never a picture: a provider's picture would be a request to a third party ---- */
   const accId = el("div", { class: "v3-row v3-acc-id" });
-  const accDot = el("span", { class: "v3-acc-dot", "aria-hidden": "true" });
+  const accDot = el("span", { class: "v3-acc-dot", "aria-hidden": "true" });   // in the account row (below)
+  const GEAR = svg('<circle cx="12" cy="12" r="3"/><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.3 5.3L7 7M17 17l1.7 1.7M5.3 18.7L7 17M17 7l1.7-1.7"/>');
+  const setDot = (letter) => { if (letter) accDot.textContent = letter; else accDot.innerHTML = GEAR; };   // with no signed-in address the circle holds a small cog
   const accMail = el("span", { class: "v3-grow v3-acc-mail" });
   const accNone = el("div", { class: "v3-row v3-acc-none", text: "v3.menu.notSignedIn", hidden: "" });
   const accOut = accLink("v3-acc-out", "v3.menu.signOut", "signOut");
   const accSwitch = accLink("v3-acc-switch", "v3.menu.switchAccount", "switchAccount");
-  accId.append(accDot, accMail);
+  accId.append(accMail);
   const accTip = tipButton("v3.menu.accountTip");   // in the row only while someone is signed in
   accId.hidden = true;
   /* the display name, the sidebar header's text: a row with the name on a button; a press turns it into a small inline edit (Enter or Save keeps it, Escape
@@ -196,6 +203,7 @@
   function showName(name) {
     accNameNow = name;
     nameShown.textContent = name;
+    paintRow();
     try { keepName(localStorage, accEmail, name); } catch { /* not kept; it still shows */ }   // the header's name (v3-rail.js) reads it at start
     document.dispatchEvent(new CustomEvent("sala-v3-name", { detail: name }));
   }
@@ -215,8 +223,9 @@
     if (e.key === "Enter") { e.preventDefault(); saveName(); }
     else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); nameMode(false); }
   });
-  const sAccount = section("account", "v3.menu.account", accId, accName, accNone, accOut, accSwitch);
-  sAccount.hidden = true;
+  const sAccount = named(section("account", null, accId, accName, accNone, accSwitch), "v3.menu.account");
+  const sOut = named(section("signout", null, accOut), "v3.menu.signOut");
+  sAccount.hidden = sOut.hidden = true;
   // leaving the account (both links are full navigations) drops the kept name, so the next person to open this page does not see it before the answer comes
   for (const a of [accOut, accSwitch]) a.addEventListener("click", () => { try { keepName(localStorage, "", ""); } catch { /* not kept anyway */ } });
   let accSeq = 0, accAt = 0;
@@ -232,17 +241,19 @@
     const email = typeof doc.email === "string" && doc.email ? doc.email : "";
     accEmail = email;
     sAccount.hidden = !doc.source;
+    sOut.hidden = !(doc.source && email);
     accId.hidden = !email;
     accName.hidden = !(email && typeof doc.name === "string" && doc.name);   // the server names every signed-in address (the saved name, else the part before the @)
     accNone.hidden = !!email;
     accOut.hidden = accSwitch.hidden = !email;
-    if (!email) { if (tipBtn === accTip) closeTip(); accTip.remove(); nameMode(false); showName(""); accMail.replaceChildren(); accMail.removeAttribute("title"); accDot.textContent = ""; return; }
+    if (!email) { if (tipBtn === accTip) closeTip(); accTip.remove(); nameMode(false); showName(""); accMail.replaceChildren(); accMail.removeAttribute("title"); setDot(""); paintRow(); return; }
     accId.append(accTip);
     if (typeof doc.name === "string" && doc.name && !nameEdit.contains(document.activeElement)) showName(doc.name);
     /* break points after @ and each dot (a <wbr> between the pieces, no zero-width character, so the text is still the address); overflow-wrap:anywhere in the css is the fallback for one piece too long */
     accMail.replaceChildren(...email.split(/(?<=[@.])/).flatMap((piece, i) => (i ? [document.createElement("wbr"), piece] : [piece])));
     accMail.title = email;
-    accDot.textContent = (Array.from(email)[0] || "").toUpperCase();
+    setDot((Array.from(email)[0] || "").toUpperCase());
+    paintRow();
     if (typeof doc.signOut === "string") accOut.setAttribute("href", doc.signOut);
     if (typeof doc.switch === "string") accSwitch.setAttribute("href", doc.switch);
   }
@@ -275,7 +286,7 @@
     input.select();
   }, true);
 
-  /* ---- View: one box with one row, Theme, with one icon button (the Chat / Terminal switch stays in the ⋯ menu, for Advanced) ---- */
+  /* ---- Theme: a row of the Settings group, with one icon button (the Chat / Terminal switch stays in the ⋯ menu, for Advanced) ---- */
   const THEME = "sala-v3-theme", MODES = [["", "v3.menu.colorAuto"], ["light", "v3.menu.colorLight"], ["dark", "v3.menu.colorDark"]];
   const stored = () => { try { const v = localStorage.getItem(THEME); return v === "light" || v === "dark" ? v : ""; } catch { return ""; } };
   function paintMode() {
@@ -293,7 +304,7 @@
   const themeBtn = el("button", { type: "button", class: "v3-theme-btn", id: "v3-theme" });
   themeBtn.innerHTML = Object.entries(ICON).map(([mode, inner]) => svg(inner).replace("<svg ", '<svg data-m="' + (mode || "system") + '" ')).join("");
   themeBtn.addEventListener("click", () => { const i = MODES.findIndex(([m]) => m === stored()); setMode(MODES[(i + 1) % MODES.length][0]); });
-  const sView = section("view", "ui.hdr.view", el("div", { class: "v3-row v3-color" }, rowIcon("theme"), el("span", { class: "v3-grow", id: "v3-color-l", text: "v3.menu.color" }), themeBtn));
+  const themeRow = el("div", { class: "v3-row v3-color" }, rowIcon("theme"), el("span", { class: "v3-grow", id: "v3-color-l", text: "v3.menu.color" }), themeBtn);
   setMode(stored());
   I.onChange(paintMode);
 
@@ -301,8 +312,8 @@
   const pinHidden = () => { if (!document.body.classList.contains("hide-tools")) document.body.classList.add("hide-tools"); };
   pinHidden();
 
-  /* ---- Settings: the language switch, moved ---- */
-  const sSettings = section("settings", "v3.menu.settings", el("div", { class: "v3-row v3-lang" }, rowIcon("language"), el("span", { class: "v3-grow", id: "v3-lang-l", text: "side.lang" }), lang));
+  /* ---- Settings: a group of the popup: Theme, the language switch (moved), then Notifications (v3-push.js) ---- */
+  const sSettings = section("settings", "v3.menu.settings", themeRow, el("div", { class: "v3-row v3-lang" }, rowIcon("language"), el("span", { class: "v3-grow", id: "v3-lang-l", text: "side.lang" }), lang));
 
   /* ---- Advanced: one switch, no title, saved on the server (v3Advanced) ---- */
   const adv = el("input", { type: "checkbox", id: "v3-advanced", role: "switch", class: "v3-switch" });
@@ -313,15 +324,83 @@
     if (typeof savePrefs === "function") savePrefs({ v3Advanced: adv.checked });
   });
 
+  /* ---- the account row and its one popup. The row is the last thing in the sidebar's foot but the version lines; the popup is in the body (the sidebar clips what is
+     inside it), fixed over the window and placed above the row from its box. An outside press or Escape closes it; a press on the row opens and closes it ---- */
+  const rowLabel = el("span", { class: "v3-grow v3-acc-row-l" });
+  const chev = el("span", { class: "v3-acc-chev", "aria-hidden": "true" });
+  chev.innerHTML = svg('<path d="M6 15l6-6 6 6"/>');
+  const row = el("button", { type: "button", id: "v3-acc-row", class: "v3-acc-row", "aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": "v3-acc-pop", label: "v3.menu.accountRow" }, accDot, rowLabel, chev);
+  setDot("");
+  // the row says the display name; with none (no account source, nobody signed in) it says "Settings"
+  function paintRow() {
+    const name = accNameNow || (accEmail ? accEmail.split("@")[0] : "");
+    if (name) { rowLabel.textContent = name; rowLabel.removeAttribute("data-i18n"); }
+    else { rowLabel.textContent = I.t("v3.menu.settings"); rowLabel.setAttribute("data-i18n", "v3.menu.settings"); }
+  }
+  paintRow();
+  const pop = el("div", { id: "v3-acc-pop", class: "v3-acc-pop", role: "dialog", label: "v3.menu.accountRow", hidden: "" });
+  function placePop() {
+    const r = row.getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = window.innerHeight;
+    const w = Math.min(272, vw - 16);
+    pop.style.width = w + "px";
+    pop.style.left = Math.max(8, Math.min(r.left, vw - w - 8)) + "px";
+    pop.style.bottom = Math.max(8, vh - r.top + 4) + "px";   // opens upward from the row
+    pop.style.maxHeight = Math.max(120, r.top - 12) + "px";
+  }
+  function openPop() {
+    closeTip();
+    pop.hidden = false;
+    row.setAttribute("aria-expanded", "true");
+    placePop();
+    const first = [...pop.querySelectorAll("a[href], button, input")].find((n) => n.getClientRects().length);
+    if (first) first.focus({ preventScroll: true });
+  }
+  function closePop(focus) {
+    if (pop.hidden) return;
+    if (tipBtn && pop.contains(tipBtn)) closeTip();
+    if (!nameEdit.hidden) nameMode(false);
+    pop.hidden = true;
+    row.setAttribute("aria-expanded", "false");
+    if (focus) row.focus({ preventScroll: true });
+  }
+  row.addEventListener("click", () => (pop.hidden ? openPop() : closePop()));
+  // Tab out: focus that moves to something outside both the popup and the row (the popup is the body's last child, so Tab from its last control leaves the page's order) shuts it
+  const leaves = (e) => { const to = e.relatedTarget; if (!pop.hidden && to && !pop.contains(to) && !row.contains(to) && !tip.contains(to)) closePop(true); };
+  pop.addEventListener("focusout", leaves);
+  // Tab past the last control (or Shift+Tab before the first) leaves the page's order with no element to take the focus (the popup is the body's last child, so the
+  // focus goes on to the browser and focusout has no relatedTarget): the popup shuts and the focus goes to the row
+  pop.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab" || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+    const all = [...pop.querySelectorAll("a[href], button, input")].filter((n) => n.getClientRects().length && !n.disabled);
+    if (!all.length || e.target !== all[e.shiftKey ? 0 : all.length - 1]) return;
+    e.preventDefault();
+    closePop(true);
+  });
+  row.addEventListener("focusout", leaves);
+  document.addEventListener("click", (e) => { if (!pop.hidden && !pop.contains(e.target) && !row.contains(e.target) && !tip.contains(e.target)) closePop(); }, true);
+  // Escape: the tip's own handler (above, first in line) takes it while a tip is open; the name's edit takes its own; else the popup closes and only the popup
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.isComposing || pop.hidden || tipBtn || nameEdit.contains(e.target)) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    closePop(true);
+  }, true);
+  window.addEventListener("resize", () => { if (!pop.hidden) placePop(); });
+  // the page fits the shell to the window a little after a resize (app.js fitShell), which moves the row: the popup is placed from the row's new box then
+  if (window.ResizeObserver) new window.ResizeObserver(() => { if (!pop.hidden) placePop(); }).observe(side);
+  side.addEventListener("scroll", () => closePop(), { passive: true });
+
   /* ---- the sidebar: the search box under the Screens (v3-rail.js puts the wordmark and the Screens above it), the foot below
      everything. The tip box is in the body: the sidebar and the menu both open it, and the sidebar clips what is inside it ---- */
   side.append(sSearch, foot);
   // Advanced is the owner's (owner.py): the server marks the page data-owner="0" for any other account, and then the switch is not in the page at all
-  // (v3-advanced.js builds the Fleet tools after it, so with no switch there is no group either)
-  foot.append(sAccount, sView, sSettings);   // the Fleet tools (v3-advanced.js) follow the switch, the version line (v3.js) is last
-  if (document.documentElement.dataset.owner !== "0") foot.append(sAdvanced);
+  // (v3-advanced.js builds the Fleet tools in the foot, so with no switch there is no group either)
+  pop.append(sAccount, sSettings);   // the Advanced switch joins Settings, Sign out is the last
+  if (document.documentElement.dataset.owner !== "0") pop.append(sAdvanced);
+  pop.append(sOut);
+  foot.append(row);   // the Fleet tools (v3-advanced.js) come before it, the version lines and the app's update row (v3.js) after it
   if (window.SalaPush) SalaPush.mount(sSettings.querySelector(".v3-grp"), tipButton, rowIcon);   // the Notifications switch, under Language (v3-push.js)
-  document.body.append(tip);
+  document.body.append(pop, tip);
 
   // what the entries show is read when the sidebar is painted (v3-rail.js calls it): the saved switch (the page's copy of the prefs), the pressed colour, the account
   function refresh() {
@@ -332,6 +411,8 @@
   function sync() {
     pinHidden();
     if (tipBtn && tipBtn.closest("#overview-pane") && !tipBtn.getClientRects().length) closeTip();   /* another view took the pane */
+    // the popup goes with its row: a folded rail or a phone's drawer shut takes the row away
+    if (typeof pop !== "undefined" && !pop.hidden && (!row.getClientRects().length || (!document.body.classList.contains("side-open") && window.matchMedia("(max-width: 760px)").matches))) closePop();
     if (!tipBtn) return;
     if (!document.body.classList.contains("top-menu-open") && tipBtn.closest("#top-tools")) closeTip();
     if (!document.body.classList.contains("side-open") && window.matchMedia("(max-width: 760px)").matches && tipBtn.closest("#sidebar")) closeTip();   /* a phone's drawer shut */

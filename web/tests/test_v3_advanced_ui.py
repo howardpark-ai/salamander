@@ -81,8 +81,8 @@ def test_with_advanced_on_each_of_them_is_in_the_page_and_the_shell_button_stays
     assert found(browser, PIECES) == PIECES
     assert browser.evaluate("document.getElementById('shell-btn').parentElement.id") == "v3-bar-end"
     got = browser.evaluate("""({ links: [...document.querySelectorAll('#v3-sec-fleet a.v3-link')].map((a) => a.id + ' ' + a.textContent.trim() + ' ' + new URL(a.href).pathname),
-      head: document.getElementById('v3-h-fleet').textContent, after: document.getElementById('v3-sec-advanced').nextElementSibling.id })""")
-    assert got["head"] == "Fleet tools" and got["after"] == "v3-sec-fleet", got
+      head: document.getElementById('v3-h-fleet').textContent, foot: document.getElementById('v3-sec-fleet').parentElement.id, after: document.getElementById('v3-sec-fleet').nextElementSibling.id })""")
+    assert got["head"] == "Fleet tools" and got["foot"] == "v3-side-foot" and got["after"] == "v3-acc-row", got   # the group is the foot's first section, over the account row
     assert [x.split(" ")[0] for x in got["links"]] == ["v3-go-schedules", "v3-go-machines", "v3-go-usage"], got
     assert all(x.endswith(p) for x, p in zip(got["links"], ("/schedules", "/machines", "/usage"))), got
 

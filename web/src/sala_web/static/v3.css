@@ -17,7 +17,7 @@ html[data-ui="v3"] #sidebar #v3-side-foot .v3-version.v3-app-version { order: 10
 
 /* the app's update (v3.js, only with window.SalaAppBridge): text and, when the app names an action, a button; 44 px tap target; the accent only while an update is available */
 html[data-ui="v3"] #sidebar #v3-side-foot .v3-app-update {
-  order: 101;
+  order: 80;   /* above the account row (90) and the version lines (99, 100) */
   display: flex;
   align-items: center;
   gap: 8px;

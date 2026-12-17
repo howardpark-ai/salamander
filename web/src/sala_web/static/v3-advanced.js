@@ -93,10 +93,10 @@
     a.addEventListener("click", () => { if (typeof setDrawer === "function") setDrawer(false); });
     return a;
   };
-  const after = $("#v3-sec-advanced");   // in the sidebar's foot (v3-menu.js)
-  if (after) {
+  const foot = $("#v3-side-foot");   // the sidebar's foot (v3-menu.js); the group is its first section, above the account row
+  if (foot && $("#v3-sec-advanced")) {   // the Advanced switch (the owner's) is in the account popup (v3-menu.js): with none, no group
     const h = el("h3", { class: "menu-head", id: "v3-h-fleet", text: "v3.adv.fleetTools" });
-    after.after(el("section", { class: "menu-sec v3-sec", id: "v3-sec-fleet", "aria-labelledby": h.id }, h,
+    foot.prepend(el("section", { class: "menu-sec v3-sec", id: "v3-sec-fleet", "aria-labelledby": h.id }, h,
       el("div", { class: "v3-grp" },
         link("v3-go-schedules", "ui.ov.schedules", "#schedules", "schedules"), link("v3-go-machines", "common.machines", "#machines", "machines"),
         link("v3-go-usage", "ui.ov.usage", "#usage", "usage"))));   // The New session page (/new) has no menu entry
