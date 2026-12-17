@@ -631,6 +631,12 @@ function chatPickList(key) {
   Object.assign(chatView, { waitTab: key, waitRove: key, waitOpen: !again });
   paintChatWait();
 }
+// the phone's drawer rows (v3-rail.js) open a list outright; a press on the one already open leaves it open
+function chatOpenList(key) {
+  if (!chatView.ui) return;
+  Object.assign(chatView, { waitTab: key, waitRove: key, waitOpen: true });
+  paintChatWait();
+}
 // the arrow keys, Home and End move between the tabs, as in a tab list; Enter or Space (a button's own click) opens the one reached
 function chatTabKeys(e) {
   const tabs = [chatView.ui.moveTab, chatView.ui.onitTab], i = tabs.indexOf(e.target);
@@ -654,6 +660,7 @@ function paintChatWait() {
   u.moveNone.textContent = tl("chat.wait.none", { group });
   u.wait.setAttribute("aria-label", u.moveLine.textContent);
   paintChatBar(onIt, onCount, n, group, open);
+  if (window.SalaV3Waits) SalaV3Waits.paint({ on: chatEntryOn(), n, onit: onCount, group });   // the phone's drawer rows say the same counts the (hidden) tabs do
 }
 // the two tabs, their counts and each tab's chevron; the second list's own lines
 function paintChatBar(onIt, onCount, n, group, open) {

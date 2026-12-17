@@ -135,7 +135,7 @@ def test_safe_area_insets_pad_what_reaches_the_screens_edges(served, browser):
     except RuntimeError as e:
         pytest.skip(f"this Chromium cannot emulate safe-area insets: {e}")
     after = browser.evaluate(PADS)
-    assert after["composer"] == before["composer"] + 34 and after["sideBottom"] == before["sideBottom"] + 34, (before, after)
+    assert after["composer"] == before["composer"] and after["sideBottom"] == before["sideBottom"] + 34, (before, after)   # the composer sits over the tab bar, which pads the inset once (v3-rail.css)
     assert after["sideTop"] == before["sideTop"] + 24 and after["mainTop"] == before["mainTop"] + 24, (before, after)
     assert after["rowBottom"] <= after["h"] - 34, after  # the composer's row ends above the gesture bar
 

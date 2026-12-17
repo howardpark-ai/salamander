@@ -19,7 +19,7 @@ from helpers_chat_session_view_ui import api_chat
 from helpers_v3_bar_ui import SCHEMES, chat_at, open_at, steady
 from helpers_v3_menu_ui import click
 
-# "first" is the first of the right-hand buttons the app adds to: only the phone's search icon (#v3-bar-search, not drawn from 761 px up) may stand before the call button
+# "first" is the first of the right-hand buttons the app adds to: nothing but the bar's own buttons may stand before the call button (the phone's search icon is gone)
 BRIDGE = "window.__posts = []; window.salaApp = { postMessage: (m) => { window.__posts.push(m); } };"
 
 BOXES = r"""(() => {

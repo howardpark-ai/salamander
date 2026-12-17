@@ -92,6 +92,8 @@
     schedules: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     machines: '<path d="M4 4.5h16v6H4zM4 13.5h16v6H4zM7.5 7.5h.01M7.5 16.5h.01"/>',
     usage: '<path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/>',
+    shell: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>',
+    reload: '<path d="M20 12a8 8 0 1 1-2.6-5.9M20 4.5V9h-4.5"/>',
   };
   function rowIcon(name) {
     const t = document.createElement("template");
@@ -396,7 +398,25 @@
   side.append(sSearch, foot);
   // Advanced is the owner's (owner.py): the server marks the page data-owner="0" for any other account, and then the switch is not in the page at all
   // (v3-advanced.js builds the Fleet tools in the foot, so with no switch there is no group either)
-  pop.append(sAccount, sSettings);   // the Advanced switch joins Settings, Sign out is the last
+  // Shell and Reload, a phone's two (v3-menu.css draws the section up to 760 px only: the bar has Shell and Reload buttons from 761 px): each presses the page's own button (hidden on a
+  // phone, its one handler and its aria-expanded stay the page's), after the popup shuts; a key press (detail 0) leaves the focus on the account row
+  const shellBtn = $("#shell-btn"), reloadBtn = $("#menu-reload");
+  const toolRow = (id, icon, key, target) => {
+    const b = el("button", { type: "button", class: "v3-row v3-acc-tool", id }, rowIcon(icon), el("span", { class: "v3-grow", text: key }));
+    b.addEventListener("click", (e) => { closePop(e.detail === 0); if (icon === "shell" && typeof closeDrawer === "function") closeDrawer(); target.click(); });
+    return b;
+  };
+  const toolRows = [];
+  if (shellBtn) toolRows.push(toolRow("v3-acc-shell", "shell", "common.shell", shellBtn));
+  if (shellBtn) { toolRows[0].setAttribute("aria-controls", "shell-drawer"); toolRows[0].setAttribute("aria-expanded", shellBtn.getAttribute("aria-expanded") || "false"); }
+  if (reloadBtn) toolRows.push(toolRow("v3-acc-reload", "reload", "common.reload", reloadBtn));
+  if (shellBtn && window.MutationObserver) {
+    const shellRow = toolRows[0];
+    new window.MutationObserver(() => shellRow.setAttribute("aria-expanded", shellBtn.getAttribute("aria-expanded") || "false")).observe(shellBtn, { attributes: true, attributeFilter: ["aria-expanded"] });
+  }
+  pop.append(sAccount);
+  if (toolRows.length) pop.append(section("tools", null, ...toolRows));
+  pop.append(sSettings);   // the Advanced switch joins Settings, Sign out is the last
   if (document.documentElement.dataset.owner !== "0") pop.append(sAdvanced);
   pop.append(sOut);
   foot.append(row);   // the Fleet tools (v3-advanced.js) come before it, the version lines and the app's update row (v3.js) after it

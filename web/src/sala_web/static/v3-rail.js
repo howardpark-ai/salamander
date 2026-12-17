@@ -13,8 +13,8 @@
      the foot        Account, Theme, Language, the Advanced switch, with Advanced on the Fleet tools, the version line (v3-menu.js, v3-advanced.js, v3.js).
                      What the ⋯ menu held and the page itself does not need to keep in a menu moved here; the menu keeps the open session's facts and the Chat / Terminal switch.
 
-   On a phone (under 760 px) Chat, Overview and the Board are a tab bar at the bottom of the main column (#v3-tabs), and Search is an icon in the bar (#v3-bar-search,
-   which opens the drawer on its box); the drawer keeps what the bar does not hold (Pages with Advanced on, the search box, the foot). The bar is hidden while the
+   On a phone (under 760 px) Chat, Overview and the Board are a tab bar at the bottom of the main column (#v3-tabs), and Search is the drawer's own box (the bar has no icon for it). The chat strip has no tabs on a phone: the drawer's top has an "On it" row (and a "Your move" row where
+   the bar has no Board tab), and the account popup has Shell and Reload (v3-menu.js); the drawer keeps what the bar does not hold (Pages with Advanced on, the search box, the foot). The bar is hidden while the
    composer's editor has the focus, so the keyboard never leaves it floating over the composer.
 
    The sidebar lists no session: the sessions are on the Overview's Agents tab. renderSidebar (app.js) hands the drawing to paint() here, and
@@ -77,6 +77,8 @@
     chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
     overview: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
     pages: '<path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20z"/><path d="M14 3.5V8h4M9.5 12.5h5M9.5 16h5"/>',
+    onit: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    move: '<circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="8.5"/>',
     board: '<rect x="3.5" y="4.5" width="4.5" height="15" rx="1.5"/><rect x="9.75" y="4.5" width="4.5" height="10" rx="1.5"/><rect x="16" y="4.5" width="4.5" height="12.5" rx="1.5"/>',
     search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
     fold: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9.5 4.5v15"/>',
@@ -146,11 +148,7 @@
   tabChat.append(tabCount);
   const mainCol = $("#main");
   if (mainCol) mainCol.append(tabs);
-  // search is an icon in the bar on a phone: it opens the drawer on its search box
-  const barEnd = $("#v3-bar-end");
-  const barSearch = el("button", { type: "button", id: "v3-bar-search", class: "v3-bar-search", label: "common.search" }, icon(IC.search));
-  if (barEnd) barEnd.prepend(barSearch);
-  barSearch.addEventListener("click", () => { showSearch(); const q = $("#side-q"); if (q) q.focus({ preventScroll: true }); });
+  // Search on a phone is the drawer's own search box (the bar has no icon for it)
 
   // the icon rail's entry that needs room: it opens the sidebar for this page (the saved choice stays)
   const searchIc = el("button", { type: "button", id: "v3-nav-search", class: "v3-nav v3-nav-folded", label: "common.search" }, icon(IC.search));
@@ -158,6 +156,41 @@
   const searchSec = $("#v3-sec-search");
   if (head) head.after(screens); else side.prepend(screens);
   if (searchSec) screens.after(searchSec);
+
+  /* ---- the phone's drawer rows for the chat strip's two lists (the strip has no tabs on a phone): "On it" at the top of the drawer with the count the tab showed, and "Your move"
+     only where the bar has no Board tab (the Board is the Your move list's home; with no Board address a phone would have no way to it). A press closes the drawer and opens
+     that list in the strip (app.js chatOpenList). app.js paints them with each read of the strip (SalaV3Waits.paint); drawn on a phone only (v3-rail.css), and while a chat session is set ---- */
+  const waitRow = (id, ic, label) => {
+    const count = el("span", { class: "v3-nav-count", "aria-hidden": "true", raw: "0" });
+    const b = el("button", { type: "button", id, class: "v3-nav" }, icon(IC[ic]), label, count);
+    return { b, count };
+  };
+  const hasBoardTab = !!(boardLink && boardLink.getAttribute("href"));
+  const moveName = el("span", { class: "v3-lbl", text: "chat.group" });
+  const onitRow = waitRow("v3-nav-onit", "onit", el("span", { class: "v3-lbl", text: "v3.side.onit" }));
+  const moveRow = waitRow("v3-nav-move", "move", moveName);
+  const waits = el("nav", { id: "v3-waits", class: "v3-screens", label: "chat.onit.tabs", hidden: "" }, onitRow.b);
+  if (!hasBoardTab) waits.append(moveRow.b);
+  screens.after(waits);
+  for (const [row, key] of [[onitRow, "onit"], [moveRow, "move"]]) {
+    row.b.addEventListener("click", () => {
+      if (typeof closeDrawer === "function") closeDrawer();
+      // after this click has reached the document: a press outside the strip shuts an open list (app.js shouldCloseStrip), and this one must not
+      setTimeout(() => { if (typeof chatOpenList === "function") chatOpenList(key); }, 0);
+    });
+  }
+  window.SalaV3Waits = {
+    // on: a chat session is set (the strip is drawn); n: the Your move count; onit: the On it count; group: the Your move list's name (the group's, as the tab said it)
+    paint({ on, n, onit, group }) {
+      waits.hidden = !on;
+      onitRow.count.textContent = String(onit);
+      moveRow.count.textContent = String(n);
+      if (group) { moveName.textContent = group; moveName.removeAttribute("data-i18n"); }
+      moveRow.b.setAttribute("aria-label", moveName.textContent + ", " + n);
+      onitRow.b.setAttribute("aria-label", I.t("v3.side.onit") + ", " + onit);
+      onitRow.b.removeAttribute("data-i18n-aria-label");
+    },
+  };
 
   /* ---- the fold: "open" (260 px) or "folded" (56 px, icons) on a wide screen; a phone has the drawer. The saved choice is this browser's (localStorage, like the
      theme); with none, open from 1100 px and folded below. `forced`: the icon rail opened for this page only ---- */

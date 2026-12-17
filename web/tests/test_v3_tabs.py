@@ -4,8 +4,8 @@ Held:
   - the script builds #v3-tabs in the main column with a Chat tab and an Overview tab that take the Screens' own addresses, and a Board tab only when the page
     has the Board link (#v3-board), with that link's address; none for the recurring jobs (the Schedules page) and none for Pages;
   - the open tab is marked with aria-current, for Chat and Overview and never for the Board (another page);
-  - the bar is not drawn by its base rule and is drawn (flex) only inside the 760 px phone rule; the search icon of the bar and the hiding of the
-    drawer's Chat and Overview entries are in that rule too; the bar is out of the flow of nothing (it is in the column: no fixed position), keeps the
+  - the bar is not drawn by its base rule and is drawn (flex) only inside the 760 px phone rule; the hiding of the
+    drawer's Chat and Overview entries is in that rule too (the bar has no search icon any more); the bar is out of the flow of nothing (it is in the column: no fixed position), keeps the
     home indicator's room, and is not drawn while the composer has the focus;
   - the bar's label, the three tab words and the search word are in both string tables, the Korean as escapes;
   - the rules stay on the scale (test_look_scale.py holds the weights and the grid) and v3-bar.css, which may hold no at-rule, got none.
@@ -79,7 +79,7 @@ def test_the_bar_is_drawn_in_the_phone_rule_only():
     assert re.search(r'#v3-tabs \{ display: none; \}', outside)
     assert not re.search(r"#v3-tabs[^{]*\{[^}]*display:\s*flex", outside)
     assert re.search(r'#v3-tabs \{[^}]*display: flex', phone)
-    assert re.search(r'#v3-bar #v3-bar-search \{[^}]*display: inline-flex', phone) and re.search(r'#v3-bar #v3-bar-search \{ display: none; \}', outside)
+    assert "v3-bar-search" not in css and "v3-bar-search" not in RAIL_JS.read_text(), "the bar has no search icon: the drawer's box is the way to Search"
     for gone in ("#sidebar #v3-go-chat", "#sidebar #v3-go-overview", "#v3-bar #v3-board"):
         assert gone in phone and gone not in outside, gone
     assert "#v3-go-pages" not in phone, "Pages has no other home: the drawer keeps it"
@@ -92,7 +92,7 @@ def test_the_bar_is_in_the_columns_flow_keeps_the_home_indicator_and_hides_with_
     assert "env(safe-area-inset-bottom)" in rule
     assert re.search(r'html\[data-ui="v3"\]\.kbd-shown #v3-tabs \{ display: none; \}', phone)
     assert "focus-within" not in phone, "the editor's focus alone does not hide the bar: Back closes the keyboard and leaves the focus"
-    assert re.search(r"\.v3-tab \{[^}]*min-height: 56px", phone), "a tap target well over 44 px"
+    assert re.search(r"\.v3-tab \{[^}]*min-height: 48px", phone), "a tap target of 48 px, Android's least (iOS's is 44)"
 
 
 def test_the_open_tab_is_drawn_apart_without_colour_alone():
