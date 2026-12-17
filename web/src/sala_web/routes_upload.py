@@ -313,12 +313,12 @@ def routes(settings, owned) -> list[Route]:
                             content_disposition_type="attachment")
 
     return [
-        Route("/api/upload", logged("upload", upload), methods=["POST"]),
-        # before the read-back below, whose pattern these paths also fit; no owned(), as the single POST has none (the sign-in guard covers both)
-        Route("/api/upload/chunked", logged("upload", chunk_start), methods=["POST"]),
-        Route("/api/upload/chunked/{folder}", logged("upload", chunk_status), methods=["GET"]),
-        Route("/api/upload/chunked/{folder}", logged("upload", chunk_put), methods=["PUT"]),
-        Route("/api/upload/chunked/{folder}", logged("upload", chunk_finish), methods=["POST"]),
-        Route("/api/upload/chunked/{folder}", logged("upload", chunk_abort), methods=["DELETE"]),
+        Route("/api/upload", owned(logged("upload", upload)), methods=["POST"]),
+        # every upload route is the owner's (owned(), as the call-record and push routes are), not only the read-back; the chunked paths come before the read-back, whose pattern they also fit
+        Route("/api/upload/chunked", owned(logged("upload", chunk_start)), methods=["POST"]),
+        Route("/api/upload/chunked/{folder}", owned(logged("upload", chunk_status)), methods=["GET"]),
+        Route("/api/upload/chunked/{folder}", owned(logged("upload", chunk_put)), methods=["PUT"]),
+        Route("/api/upload/chunked/{folder}", owned(logged("upload", chunk_finish)), methods=["POST"]),
+        Route("/api/upload/chunked/{folder}", owned(logged("upload", chunk_abort)), methods=["DELETE"]),
         Route("/api/upload/{folder}/{name}", owned(serve_upload), methods=["GET"]),
     ]

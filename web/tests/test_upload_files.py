@@ -350,10 +350,10 @@ def test_the_flat_image_names_are_not_read_back_by_this_route(tmp_path):
 
 @pytest.mark.parametrize("identity", [None, "someone-else@example.test"])
 def test_the_read_back_is_the_owners_like_the_neighboring_routes(tmp_path, monkeypatch, identity):
+    c, _ = make(tmp_path)
+    ref = stored(c, "x.mp4", MP4)   # stored first, while no owner list is set: the upload routes are the owner's too
     monkeypatch.setenv("SALA_OWNER_EMAILS", "owner@example.test")
     monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", "X-Demo-Email")
-    c, _ = make(tmp_path)
-    ref = stored(c, "x.mp4", MP4)
     r = c.get(f"/api/upload/{ref}", headers={"X-Demo-Email": identity} if identity else {})
     assert r.status_code == 403 and r.text == "owner only"
     ok = c.get(f"/api/upload/{ref}", headers={"X-Demo-Email": "owner@example.test"})
