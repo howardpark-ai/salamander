@@ -4,3 +4,4 @@
 :is(#chat, #v3-choice) > .q-card.lc-card .lc-code { box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px;
   background: var(--bg); color: var(--text); font: inherit; }
 :is(#chat, #v3-choice) > .q-card.lc-card .lc-note:empty { display: none; }
+:is(#chat, #v3-choice) > .q-card.lc-card a.lc-big { box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; text-decoration: none; overflow-wrap: anywhere; }
