@@ -14,6 +14,8 @@
    goes on writing the title, the badge and the status into it (updateHeader), for whatever reads the same source later.
 
    Where the thread's pane is not drawn (the overview, a page, the terminal) the strip is not drawn either, and the bar holds the two buttons alone, unless a chat session is set: then the strip is the shell's and drawn on every page (app.js marks the bar v3-strip-global).
+   On a phone (up to 760 px, v3-rail.css) the strip has no tabs and the bar has no Reload, Shell or search button: the drawer holds the lists' rows (v3-rail.js) and the account popup
+   holds Shell and Reload (v3-menu.js); the buttons stay in the page (hidden) and the popup's rows press them.
    Loaded before app.js, so the move is done before the page's first paint of the bar. */
 (function () {
   const $ = (s) => document.querySelector(s);
@@ -47,19 +49,6 @@
     call.addEventListener("click", () => window.salaApp.postMessage('{"type":"call"}'));
     end.prepend(call);
     bar.classList.add("v3-has-call");
-  }
-
-  // On a phone (v3-rail.css, up to 640 px) the bar has no room for the Shell button, so the menu has an entry for it (#v3-shell-row, in the page's markup). It is drawn by that
-  // query alone: from 641 px it is display: none, so the menu has no second Shell. It is a plain button that presses the bar's Shell button (hidden then, but its one handler, and
-  // its aria-expanded, stay the page's): the same drawer opens. The menu closes first, as for Reload, and a key press (detail 0) leaves the focus on the menu's button.
-  const row = $("#v3-shell-row");
-  if (shellBtn && row) {
-    row.addEventListener("click", (e) => {
-      if (typeof setTopMenu === "function") setTopMenu(false);
-      if (e.detail === 0) button.focus();
-      shellBtn.click();
-    });
-    if (window.MutationObserver) new window.MutationObserver(() => row.setAttribute("aria-expanded", shellBtn.getAttribute("aria-expanded") || "false")).observe(shellBtn, { attributes: true, attributeFilter: ["aria-expanded"] });
   }
 
   // the strip is the pane's: where the chat pane has no box (display: none under the overview, a page, the terminal) the bar shows the buttons alone

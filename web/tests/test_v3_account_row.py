@@ -46,7 +46,7 @@ def test_the_foot_holds_the_row_and_none_of_the_old_separate_sections():
     assert "foot.append(row)" in MENU_CODE
     for old in ("foot.append(sAccount", "foot.append(sView", "foot.append(sSettings", "foot.append(sAdvanced", "const sView", 'section("view"'):
         assert old not in MENU_CODE, old
-    assert "pop.append(sAccount, sSettings)" in MENU_CODE and "pop.append(sAdvanced)" in MENU_CODE and "pop.append(sOut)" in MENU_CODE
+    assert "pop.append(sAccount)" in MENU_CODE and "pop.append(sSettings)" in MENU_CODE and "pop.append(sAdvanced)" in MENU_CODE and "pop.append(sOut)" in MENU_CODE
     # the controls themselves are drawn once, in the popup's sections: theme and language in Settings, sign out in its own, the switch after Settings
     assert MENU_CODE.count("themeRow") == 2 and "themeRow, el(" in MENU_CODE
     assert 'section("signout", null, accOut)' in MENU_CODE

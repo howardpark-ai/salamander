@@ -1009,6 +1009,7 @@ window.SALA_I18N_KO = {
   "v3.rail.tabs": "\uc8fc\uc694 \ud654\uba74",
   "v3.strip.page": "\ud56d\ubaa9 \ud398\uc774\uc9c0 \uc5f4\uae30",
   "v3.side.home": "sala, \ucc44\ud305\uc73c\ub85c \uc774\ub3d9",
+  "v3.side.onit": "\uc9c4\ud589 \uc911",
   "v3.side.toggle": "\uc0ac\uc774\ub4dc\ubc14",
   "v3.work.label": "\uc791\uc5c5 \uc911",
   "ui.hx.lastFired": "\ub9c8\uc9c0\ub9c9 \ubc1c\ub3d9",

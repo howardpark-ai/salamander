@@ -48,6 +48,13 @@ def test_the_chips_are_centred_on_the_bar(served, browser, monkeypatch, size, sc
         browser.evaluate(SQUEEZE)
         steady(browser, "#chat-strip-wait")
     m = browser.evaluate(MEASURE_CENTERS)
+    if size == PHONE:
+        # a phone's strip draws no chip and the bar no Shell, Reload or menu button (Advanced off): what is on the row is the drawer's button, centred on the bar, and a bar
+        # of one 44 px row however long the counts and the squeezed tab are (the tabs are not drawn to wrap)
+        assert len(m["chips"]) == 2 and all(c["h"] == 0 for c in m["chips"]) and m["icons"] == [], m
+        rail = browser.evaluate("(() => { const b = document.getElementById('v3-rail-open').getBoundingClientRect(); return (b.top + b.bottom) / 2; })()")
+        assert abs(rail - m["bar"]) <= 1 and m["barH"] <= 46, (rail, m)
+        return
     assert len(m["chips"]) == 2 and m["icons"], m
     if squeeze:
         if size == PHONE:

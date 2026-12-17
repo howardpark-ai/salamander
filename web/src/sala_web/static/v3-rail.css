@@ -95,6 +95,7 @@ html[data-ui="v3"] #sidebar #v3-nav-search { margin-top: calc(12px - 1px); }   /
 html[data-ui="v3"] #sidebar .v3-ic { flex: none; width: 20px; height: 20px; display: inline-flex; }
 html[data-ui="v3"] #sidebar .v3-ic svg { display: block; }
 html[data-ui="v3"] #sidebar #v3-sec-search { box-sizing: border-box; padding: 0 8px; margin: 12px 0; flex: none; }
+html[data-ui="v3"] #sidebar #v3-waits { display: none; }   /* the phone's drawer only (below) */
 /* the front agent's unread count, at the Chat entry's right end (Advanced) */
 html[data-ui="v3"] #sidebar .v3-nav-count {
   flex: none; margin-left: auto; min-width: 20px; height: 20px; padding: 0 8px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
@@ -188,18 +189,9 @@ html[data-ui="v3"] #v3-bar.v3-has-call { --v3-fixed: 156px; }
   html[data-ui="v3"] #v3-bar.v3-has-call { --v3-fixed: 200px; }   /* the call button (the Android app) is one button more: 36 px more */
   html[data-ui="v3"][data-v3-advanced] #v3-bar.v3-has-call { --v3-fixed: 240px; }
 }
-/* a narrow phone, up to 640 px: the bar is one row, whatever Advanced is: the drawer's button, the tabs, Reload and the ⋯ button (the Shell button is an entry of that menu here:
-   v3-bar.css). The tabs' 196 px minimum goes (the column takes what the buttons leave), each tab has less padding and a smaller gap and 12 px type, and its words and count are
-   one line (a face too wide for the room ends in an ellipsis, so the row never grows taller). The session's label (Advanced) is not drawn beside the tabs: there is no room for
-   it; where the bar has no tabs (the label's own pages) it is drawn as before. */
+/* a narrow phone, up to 640 px: an open list stops short of the window's end. (The thread's two tabs are not drawn up to 760 px: see the phone's tab bar below; their
+   narrow-phone rules here only apply to a tab that is shown.) */
 @media (max-width: 640px) {
-  /* the Shell button is an entry of the menu here (v3-bar.js builds it, v3-bar.css draws it); the pages that hide the menu keep the button on the bar, and with Advanced off the
-     menu's button is drawn, as the entry is all the menu holds */
-  html[data-ui="v3"] body:not(.overview-open):not(.new-open):not(.search-open):not(.harness-open) #v3-bar #shell-btn { display: none; }
-  html[data-ui="v3"] body:not(.overview-open):not(.new-open):not(.search-open):not(.harness-open) #v3-bar #v3-sec-shell { display: block; }
-  html[data-ui="v3"]:not([data-v3-advanced]) body:not(.overview-open):not(.new-open):not(.search-open):not(.harness-open) #v3-bar #top-menu-btn { display: inline-flex; }
-  html[data-ui="v3"] #v3-bar:not(.v3-nostrip) { grid-template-columns: auto minmax(0, 1fr) 0 auto; }
-  html[data-ui="v3"] #v3-bar:not(.v3-nostrip) #v3-rail-who { display: none; }
   /* an open list stops short of the window's end (the bar's row and room for the composer) and scrolls: the strip's 40vh bounds nothing in this bar (a subgrid), so without this the list was as tall as its rows and ran past the window */
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait[role="tabpanel"] { max-height: calc(var(--app-h, 100dvh) - 170px); }
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab { padding-inline: 4px; gap: 4px; font-size: 12px; overflow: hidden; }   /* a tab never draws past its box: the words give way first (an ellipsis), the box then clips */
@@ -213,10 +205,11 @@ html[data-ui="v3"] #v3-bar.v3-has-call { --v3-fixed: 156px; }
 }
 
 /* THE PHONE'S TAB BAR (#v3-tabs, v3-rail.js): Chat, Overview and the Board, at the foot of the main column; not drawn from 761 px up, where the docked sidebar holds them.
-   Icon over a 12 px label, 56 px high, the open one marked (the selection fill, 600 weight). It is in the column's flow, so nothing sits behind it, and it keeps the
-   home-indicator's room. The search icon of the bar is drawn on a phone only. */
+   Icon over a 12 px label, 48 px high (the tap target; Android's least is 48 dp, iOS's 44 pt), a 4 px margin round it and a 1 px rule: 57 px, 81 with the 24 px gesture bar's
+   inset that is padded under it. The open one is marked (the selection fill, 600 weight). It is in the column's flow, so nothing sits behind it, and it keeps the
+   home-indicator's room (the chat's composer, which sits right over the bar, does not pad that inset a second time: see below). On a phone the top strip holds the drawer's
+   button, the session's label and the Android call button only: the Your move and On it tabs, Reload, Shell and Search are in the drawer and its account popup. */
 html[data-ui="v3"] #v3-tabs { display: none; }
-html[data-ui="v3"] #v3-bar #v3-bar-search { display: none; }
 
 @media (max-width: 760px) {
   html[data-ui="v3"] #v3-tabs {
@@ -224,7 +217,7 @@ html[data-ui="v3"] #v3-bar #v3-bar-search { display: none; }
     background: var(--bar-bg); border-top: 1px solid var(--v3r-rule);
   }
   html[data-ui="v3"] #v3-tabs .v3-tab {
-    position: relative; flex: 1 1 0; min-width: 0; min-height: 56px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    position: relative; flex: 1 1 0; min-width: 0; min-height: 48px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
     padding: 4px; margin: 4px 4px; border-radius: 8px; color: var(--v3r-btn-fg); font-size: 12px; font-weight: 400; line-height: 1.2; text-decoration: none; -webkit-tap-highlight-color: transparent;
   }
   html[data-ui="v3"] #v3-tabs .v3-tab[aria-current="page"] { background: var(--v3r-sel-bg); color: var(--v3r-sel-fg); font-weight: 600; }
@@ -236,17 +229,22 @@ html[data-ui="v3"] #v3-bar #v3-bar-search { display: none; }
   html[data-ui="v3"] #v3-tabs .v3-nav-count[hidden] { display: none; }
   /* the soft keyboard is up with the editor focused (html.kbd-shown, app.js): the column is as tall as what the keyboard leaves, so the bar would float over the composer; it is not drawn. It is the keyboard that hides it, not the focus: Android's Back closes the keyboard and leaves the focus on the editor, and the bar comes back. Only the editor counts, not a button of the composer: a press on one never takes the focus (app.js), and a focused attach or Send button is no keyboard */
   html[data-ui="v3"].kbd-shown #v3-tabs { display: none; }
-  /* what the bar holds is not in the drawer; the Board link of the bar is the tab; Search is the bar's icon */
+  /* THE CLEARED TOP STRIP: the Your move and On it tabs, Reload and Shell are not drawn (the ⋯ button only with Advanced on: line 60 hides it otherwise). The two lists stay in the strip
+     (they are the strip's panels, opened from the drawer's rows: v3-rail.js) and open in the bar's second row; the bar's first row is the drawer's button, the session's label and the call button. */
+  html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tabs,
+  html[data-ui="v3"] #v3-bar #menu-reload:not([hidden]),
+  html[data-ui="v3"] #v3-bar #shell-btn { display: none; }
+  html[data-ui="v3"] #v3-bar { grid-template-columns: auto minmax(0, 1fr) 0 auto; }
+  html[data-ui="v3"] #v3-bar #v3-rail-who { grid-column: 2; }
+  /* the composer sits right over the tab bar, which pads the gesture bar's inset under itself: the composer pads its own 10 px only, while the bar is drawn. With the keyboard up (html.kbd-shown, app.js) the bar is hidden, so the composer pads the inset itself. It is the keyboard that decides, not the focus: after Android's Back the editor keeps the focus, the keyboard is closed and the bar is drawn again. A calc, as style.css writes the same 10 px, so the 4 px grid test leaves it alone */
+  html[data-ui="v3"]:not(.kbd-shown) #main:has(> #v3-tabs) #composer { padding-bottom: calc(10px); }
+  /* the drawer's list rows (On it, and Your move where the Board has no tab): the Screens' own look (the class v3-screens), a count at the end; drawn on a phone only, and while a chat session is set */
+  html[data-ui="v3"] #sidebar #v3-waits { display: flex; }
+  html[data-ui="v3"] #sidebar #v3-waits[hidden], html[data-ui="v3"] #sidebar #v3-waits .v3-nav[hidden] { display: none; }
+  html[data-ui="v3"] #sidebar #v3-waits .v3-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* a long group name (the Your move row) is cut with an ellipsis, the count stays at the end */
+  /* what the bar holds is not in the drawer; the Board link of the bar is the tab */
   html[data-ui="v3"] #sidebar #v3-go-chat,
   html[data-ui="v3"] #sidebar #v3-go-overview,
   html[data-ui="v3"] #v3-bar #v3-board { display: none; }
   html[data-ui="v3"]:not([data-v3-advanced]) #sidebar #v3-screens { display: none; }
-  html[data-ui="v3"] #v3-bar #v3-bar-search {
-    display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; width: 44px; height: 44px; margin: 0; padding: 0; border: 0; border-radius: 8px;
-    background: none; color: var(--v3r-btn-fg); cursor: pointer; -webkit-tap-highlight-color: transparent;
-  }
-  html[data-ui="v3"] #v3-bar #v3-bar-search:hover { background: var(--hover); }
-  html[data-ui="v3"] #v3-bar #v3-bar-search:focus-visible { outline: 2px solid var(--v3r-ring); outline-offset: -2px; }
-  html[data-ui="v3"] #v3-bar #v3-bar-search .v3-ic { display: inline-flex; width: 20px; height: 20px; }
-  html[data-ui="v3"] #v3-bar #v3-bar-search .v3-ic svg { display: block; }
 }

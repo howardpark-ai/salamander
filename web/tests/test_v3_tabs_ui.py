@@ -6,8 +6,8 @@ Held, at 390 x 844 in the light and the dark scheme unless said:
     above it (the bar covers nothing);
   - a tap on Overview opens the Overview and moves the mark to it, a tap on Chat brings the chat back and the mark with it; the Board tab is a link to the
     address the server was given and is never the marked one; there is no tab for the recurring jobs;
-  - the drawer holds no Chat and no Overview entry; the search icon of the bar opens it with the cursor in the search box; the account foot is still in it;
-  - the bar is not drawn while the composer has the focus (the keyboard's room), and is back when it leaves;
+  - the drawer holds no Chat and no Overview entry; the bar's drawer button opens it and its search box takes the cursor (the bar has no search icon); the account foot is still in it;
+  - the bar is not drawn while the soft keyboard is up (the keyboard's room), and is back when it closes; the composer pads its own inset only then;
   - a desktop window draws no bar and no search icon, and its sidebar keeps its Chat and Overview entries.
 Not held here: a real keyboard's resize (the focus rule is the one the page has)."""
 
@@ -77,9 +77,11 @@ def test_with_no_board_address_there_are_two_tabs_and_no_recurring_jobs_tab(serv
 
 def test_the_drawer_holds_no_chat_or_overview_and_the_search_icon_opens_it_on_the_box(served, browser, monkeypatch):
     phone_at(browser, served, monkeypatch)
-    assert browser.evaluate(SHOWN + "(document.getElementById('v3-bar-search'))")
-    press(browser, "#v3-bar-search")
-    assert wait_for(browser, "document.body.classList.contains('side-open') && document.activeElement === document.getElementById('side-q')", 5.0)
+    assert browser.evaluate("!document.getElementById('v3-bar-search')"), "the bar has no search icon: the menu button opens the drawer and the box is in it"
+    press(browser, "#side-open")
+    assert wait_for(browser, "document.body.classList.contains('side-open')", 5.0)
+    browser.evaluate("document.getElementById('side-q').focus(); ''")
+    assert wait_for(browser, "document.activeElement === document.getElementById('side-q')", 5.0)
     assert wait_for(browser, "(document.getAnimations().forEach((a) => a.finish()), document.getElementById('sidebar').getBoundingClientRect().left === 0)", 5.0)
     shown = browser.evaluate("[...document.querySelectorAll('#sidebar a, #sidebar button')].filter((e) => e.getClientRects().length > 0).map((e) => e.id)")
     assert "v3-go-chat" not in shown and "v3-go-overview" not in shown, shown
@@ -94,6 +96,7 @@ def test_the_bar_stays_when_the_composer_has_the_focus_and_no_keyboard_covers_th
     time.sleep(0.8)   # past the page's late pass (350 ms)
     assert browser.evaluate("document.activeElement.id") == "input"
     assert browser.evaluate("getComputedStyle(document.getElementById('v3-tabs')).display") == "flex"
+    assert browser.evaluate("getComputedStyle(document.getElementById('composer')).paddingBottom") == "10px", "the bar is drawn, so the composer pads no second inset, focus or not"
 
 
 @pytest.mark.parametrize("editor_focused", [False, True])

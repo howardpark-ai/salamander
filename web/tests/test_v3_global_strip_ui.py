@@ -18,6 +18,7 @@ import pytest
 from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import DESKTOP, api_chat
 from helpers_v3_bar_ui import MEASURE, STRIP_UP, open_at
+from helpers_v3_menu_ui import open_menu
 
 PAGES = [pytest.param("/overview", "overview-open", id="overview"), pytest.param("/search", "search-open", id="search"), pytest.param("/harness", "harness-open", id="harness")]
 
@@ -116,27 +117,30 @@ def test_the_answer_ready_press_from_another_page_opens_the_reply_and_the_chat_v
 # ── one row on a phone ───────────────────────────────────────────────────────
 ONE_ROW = """(() => { const q = (s) => document.querySelector(s), bar = q('#v3-bar').getBoundingClientRect();
   const shown = (e) => !!e && e.getClientRects().length > 0, mid = (e) => { const b = e.getBoundingClientRect(); return (b.top + b.bottom) / 2 - bar.top; };
-  const parts = [...document.querySelectorAll('#v3-bar .wait-tab')].concat(['#menu-reload', '#top-menu-btn', '#shell-btn', '#v3-rail-open'].map(q).filter(shown));
-  const tabs = [...document.querySelectorAll('#v3-bar .wait-tab')].map((t) => t.getBoundingClientRect()), btns = ['#menu-reload', '#top-menu-btn', '#shell-btn'].map(q).filter(shown).map((b) => b.getBoundingClientRect());
-  return { barH: bar.height, mids: parts.map(mid), n: tabs.length, tabsRight: Math.max(...tabs.map((t) => t.right)), tabsLeft: Math.min(...tabs.map((t) => t.left)), btnsLeft: Math.min(...btns.map((b) => b.left)),
+  const tabs = [...document.querySelectorAll('#v3-bar .wait-tab')];
+  const parts = ['#top-menu-btn', '#v3-rail-open', '#v3-home'].map(q).filter(shown);
+  return { barH: bar.height, mids: parts.map(mid), n: tabs.length, tabsDrawn: tabs.filter(shown).length, drawn: ['#menu-reload', '#shell-btn'].map(q).filter(shown).map((e) => e.id),
            drawerRight: shown(q('#v3-rail-open')) ? q('#v3-rail-open').getBoundingClientRect().right : 0, scrollW: document.documentElement.scrollWidth, innerW: innerWidth,
-           tabsH: Math.max(...tabs.map((t) => t.height)), home: shown(q('#v3-home')) }; })()"""
+           home: shown(q('#v3-home')) }; })()"""
 
 
 @pytest.mark.parametrize("advanced", [False, True], ids=["advanced-off", "advanced-on"])
 @pytest.mark.parametrize("path, mark", PAGES[:2])
 @pytest.mark.parametrize("size", [pytest.param((320, 640), id="320"), pytest.param((360, 740), id="360"), pytest.param((390, 844), id="390"), pytest.param((412, 915), id="412")])
 def test_a_phones_bar_stays_one_row_with_the_strip_on_the_overview_and_search(served, browser, monkeypatch, size, path, mark, advanced):
+    """A phone's bar holds the drawer's button, the logo and the menu's button on one row: the strip's tabs, Reload and Shell are not drawn there (the drawer's On it row and
+    the account popup's Shell and Reload rows hold them, held in test_v3_strip_cleared_ui)."""
     show(browser, served, monkeypatch, path, mark, size, advanced=advanced)
     time.sleep(0.5)
     g = browser.evaluate(ONE_ROW)
-    assert g["n"] == 2 and g["barH"] <= 46 and g["tabsH"] <= 46, g
+    assert g["barH"] <= 46 and g["drawn"] == [], g
+    assert g["n"] == 2 and g["tabsDrawn"] == 0, g          # the tabs stay in the page for the drawer's rows, drawn none
     assert all(0 <= m <= 46 for m in g["mids"]) and max(g["mids"]) - min(g["mids"]) <= 6, g          # every control on the one row
-    assert g["tabsRight"] <= g["btnsLeft"] + 0.5 and g["tabsLeft"] >= g["drawerRight"] - 0.5 and g["home"], g   # the tabs between the drawer's button and the buttons; the logo is the icon alone beside the drawer's button
+    assert g["drawerRight"] > 0 and g["home"], g   # the logo is the icon alone beside the drawer's button
     assert g["scrollW"] <= g["innerW"], g
     m = browser.evaluate(MEASURE)
-    assert m["reloadShown"] and m["hit"]["reload"] and m["reload"]["r"] <= m["innerW"] + 0.5, m
-    assert m["shellShown"] and m["hit"]["shell"], "the pages that hide the menu keep the Shell button on the bar"
+    assert not m["reloadShown"] and not m["shellShown"], "a phone's bar draws neither Reload nor Shell"
+    assert browser.evaluate("!document.getElementById('v3-bar-search') && !!document.getElementById('v3-nav-onit')"), "the drawer holds the On it row"
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
@@ -146,4 +150,8 @@ def test_the_menu_and_the_shell_button_work_beside_the_strip_on_the_overview(ser
     assert wait_for(browser, "document.body.classList.contains('top-menu-open') && document.getElementById('top-tools').getClientRects().length > 0", 5.0)
     t = browser.evaluate("(() => { const r = document.getElementById('top-tools').getBoundingClientRect(); return [r.left, r.right, r.bottom, innerWidth, innerHeight]; })()")
     assert t[0] >= 0 and t[1] <= t[3] and t[2] <= t[4], t
-    assert browser.evaluate("document.getElementById('shell-btn').getClientRects().length > 0 && document.getElementById('v3-bar').contains(document.getElementById('chat-strip-wait'))")
+    assert browser.evaluate("document.getElementById('shell-btn').getClientRects().length === 0 && document.getElementById('v3-bar').contains(document.getElementById('chat-strip-wait'))"), "a phone's bar draws no Shell button"
+    open_menu(browser)   # the Shell row of the account popup is the phone's way to the shell
+    assert browser.evaluate("document.getElementById('v3-acc-shell').getClientRects().length > 0")
+    browser.evaluate("document.getElementById('v3-acc-shell').click(); ''")
+    assert wait_for(browser, "shell.open === true && document.body.classList.contains('shell-open')", 10.0)

@@ -62,7 +62,7 @@ from test_bang_live import STATE as LIVE_BLOCK
 from helpers_board_items_ui import wait_for
 from test_chat_layer import OTHER, add_session
 from helpers_chat_link_cards_ui import ART, reply_text
-from helpers_chat_onit_ui import MOVE_PANEL, MOVE_TAB, ONIT_PANEL, ONIT_TAB, PIN, WIDE_V3, click, cp, key, promises, state, waiting
+from helpers_chat_onit_ui import MOVE_PANEL, MOVE_TAB, ONIT_PANEL, ONIT_TAB, PIN, WIDE_V3, click, cp, key, on_phone, open_list, promises, state, waiting
 from helpers_chat_onit_ui import hostile as onit_hostile
 from helpers_chat_session_view_ui import CODE, DESKTOP, MEASURE, PHONE, SIZES, TABLE, URL, WORD, api_chat, check, open_page
 from test_chat_thread import ASK, OVERLOADED, answered, api_error, asked, banged, call, command_output, interrupt, local, passed, refusal, task
@@ -798,12 +798,19 @@ def bar_walk(browser) -> list:
         seen.append((step, state(browser), browser.evaluate(PINNED)))
 
     note("closed")
-    for step, node in (("On it", ONIT_TAB), ("Your move", MOVE_TAB), ("its tab closes", MOVE_TAB), ("its tab opens", MOVE_TAB), ("its tab closes", MOVE_TAB)):
-        click(browser, node)
+    phone = on_phone(browser)   # a phone's strip draws no tab: the drawer's rows open the lists and a tap in the thread closes the open one
+    for step, which in (("On it", "onit"), ("Your move", "move"), ("its tab closes", "move"), ("its tab opens", "move"), ("its tab closes", "move")):
+        if "closes" in step:
+            click(browser, "document.querySelector('#chat')" if phone else MOVE_TAB)
+        else:
+            open_list(browser, which)
         note(step)
-    browser.evaluate(MOVE_TAB + ".focus(); ''")
-    key(browser, "ArrowRight", "ArrowRight", 39)
-    key(browser, "Enter", "Enter", 13, "\r")
+    if phone:
+        open_list(browser, "onit")
+    else:
+        browser.evaluate(MOVE_TAB + ".focus(); ''")
+        key(browser, "ArrowRight", "ArrowRight", 39)
+        key(browser, "Enter", "Enter", 13, "\r")
     assert wait_for(browser, f"{ONIT_TAB}.getAttribute('aria-selected') === 'true'", 5.0), state(browser)
     note("the keyboard")
     return seen
@@ -858,12 +865,13 @@ def test_no_sideways_scroll_with_the_pinned_bar_closed_and_on_each_tab(served, b
                              "!!document.querySelector('#chat .msg img') && "
                              "[...document.querySelectorAll('#chat .msg img')].every((i) => i.complete && i.naturalWidth > 0) && "
                              "document.querySelectorAll('#chat-strip-wait .wait-row').length === 24", 30.0), browser.evaluate(INSIDE)
-    for which, node, panels in (("closed", None, []), ("Your move", MOVE_TAB, [MOVE_PANEL]), ("On it", ONIT_TAB, [ONIT_PANEL])):
+    for which, node, panels in (("closed", None, []), ("Your move", "move", [MOVE_PANEL]), ("On it", "onit", [ONIT_PANEL])):
         if node:
-            click(browser, node)
+            open_list(browser, node)
         browser.settle(PIN)
         got, where = browser.evaluate(WIDE_V3), f"{width} px, {which}"
-        assert got["vw"] == width and got["parts"] == (2 if which == "closed" else 3) and got["open"] == panels, (where, got)    # the two tabs; the (?) help button joins them on an open list
+        drawn = (0 if which == "closed" else 1) if width < 700 else (2 if which == "closed" else 3)
+        assert got["vw"] == width and got["parts"] == drawn and got["open"] == panels, (where, got)    # the two tabs (none on a phone); the (?) help button joins them on an open list
         assert got["doc"][0] <= got["doc"][1] and got["body"][0] <= got["body"][1] and got["pane"][0] <= got["pane"][1], (where, got)
         assert got["over"] == [] and got["wide"] == [] and got["outRow"] == [] and not got["overlap"], (where, got)
         check_layer(browser, width)

@@ -138,17 +138,31 @@ def test_the_keyboard_reaches_the_button_and_enter_opens_and_closes_it(served, b
 
 @pytest.mark.parametrize("size", SIZES)
 def test_with_both_lists_empty_the_bar_and_both_tabs_are_still_drawn_and_a_move_counts_up(served, browser, monkeypatch, size):
+    """From 761 px the bar and both tabs are drawn at 0. A phone's strip draws no tab (the drawer's rows are the way to the lists): the tabs still count in the page, and the drawer's
+    two rows say 0 and then the move."""
     open_pin(browser, served, monkeypatch, size, waiting=[])
     assert wait_for(browser, f"!{PIN}.hidden", 10.0)
     s = state(browser)
-    assert not s["hidden"] and s["pinShown"] and s["pinH"] > 0 and s["text"] == "Your move · 0", s
+    phone = size != DESKTOP
     tabs = browser.evaluate("[...document.querySelectorAll('#chat-strip-wait .wait-tab')].map((t) => [t.textContent.trim(), t.getClientRects().length > 0])")
-    assert len(tabs) == 2 and all(shown for _, shown in tabs) and tabs[1][0].endswith("· 0"), tabs
+    if phone:
+        assert not s["hidden"], s
+        assert len(tabs) == 2 and not any(shown for _, shown in tabs) and [t for t, _ in tabs] == ["Your move · 0", "On it · 0"], tabs
+        drawer_open(browser)
+        rows = browser.evaluate("['v3-nav-move', 'v3-nav-onit'].map((i) => { const r = document.getElementById(i); return [r.getClientRects().length > 0, r.querySelector('.v3-nav-count').textContent]; })")
+        assert rows == [[True, "0"], [True, "0"]], rows
+    else:
+        assert not s["hidden"] and s["pinShown"] and s["pinH"] > 0 and s["text"] == "Your move · 0", s
+        assert len(tabs) == 2 and all(shown for _, shown in tabs) and tabs[1][0].endswith("· 0"), tabs
     errors = browser.evaluate("window.__errs = []; addEventListener('error', (e) => window.__errs.push(String(e.message))); document.querySelector('#chat-strip-tab-onit').click(); document.querySelector('#chat-strip-tab-move').click(); window.__errs")
     assert errors == [], errors
     browser.evaluate("window.__chat = Object.assign({}, window.__chat, { waiting: [{ id: 'item#1', subject: 'One move', url: '' }] }); loadChatMarks(); ''")
     assert wait_for(browser, f"!{PIN}.hidden", 10.0)
-    assert state(browser)["text"] == "Your move · 1"
+    if phone:
+        assert wait_for(browser, "document.querySelector('#v3-nav-move .v3-nav-count').textContent === '1'", 10.0)
+        assert browser.evaluate("document.querySelector('#chat-strip-tab-move').textContent.trim()") == "Your move · 1"
+    else:
+        assert state(browser)["text"] == "Your move · 1"
 
 ROWS = """(() => [...document.querySelectorAll('#chat-strip-wait .wait-row')].map((row) => { const id = row.querySelector('.wait-id'), a = row.querySelector('button.v3-title'), t = row.querySelector('.wait-title');
   return { id: id ? id.textContent : null, idText: id ? id.firstChild.nodeType === 3 : null, link: a ? a.textContent : null, url: a ? a.dataset.url : null, dataId: a ? a.dataset.id : null,

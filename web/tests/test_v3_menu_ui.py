@@ -182,8 +182,8 @@ def test_the_sidebar_holds_the_screens_the_search_box_and_three_sections_with_th
     menu_at(browser, served, monkeypatch, size, scheme)
     m = browser.evaluate(ROWS)
     assert m["heads"] == ["Settings"], m["heads"]   # the Advanced switch is a row with no title over it; the Screens and the search box sit above the foot
-    assert m["ids"] == ["v3-sec-settings", "v3-sec-advanced"], m["ids"]   # the popup's sections (no account source here); the version line is in the foot, outside it
-    assert [r["cls"] for r in m["rows"]] == ["v3-color", "v3-lang", "v3-push", "v3-adv"], [r["cls"] for r in m["rows"]]
+    assert m["ids"] == (["v3-sec-tools"] if size == PHONE else []) + ["v3-sec-settings", "v3-sec-advanced"], m["ids"]   # a phone's popup also holds the Shell and Reload rows (Tools)   # the popup's sections (no account source here); the version line is in the foot, outside it
+    assert [r["cls"] for r in m["rows"]] == (["v3-acc-tool"] * 2 if size == PHONE else []) + ["v3-color", "v3-lang", "v3-push", "v3-adv"], [r["cls"] for r in m["rows"]]   # a phone's Shell and Reload rows lead
     by = {r["cls"]: r["text"].replace("?", "").strip() for r in m["rows"]}
     if size == PHONE:   # Chat and Overview are the bar's tabs; the drawer has no row to a screen (Pages is Advanced)
         assert m["screens"] == [], m["screens"]
@@ -224,7 +224,7 @@ def test_at_390_the_menu_fits_the_window_and_every_row_and_control_is_44_px_high
     search = browser.evaluate("['side-q', 'side-search'].map((i) => { const e = document.getElementById(i); return e && [i, e.getBoundingClientRect().height]; })")   # the box is above the lower part now
     assert all(search) and all(h >= 43.9 for _, h in search), search
     screens = browser.evaluate("[...document.querySelectorAll('#v3-screens a')].filter((a) => a.getClientRects().length).map((a) => [a.id, a.getBoundingClientRect().height])")
-    assert screens == [], screens   # Chat and Overview are not in the drawer; they are the bar's tabs, and a tab takes 56 px
+    assert screens == [], screens   # Chat and Overview are not in the drawer; they are the bar's tabs, and a tab is 48 px (57 px with its margin and rule, 81 px with a 24 px inset)
     tabs = browser.evaluate("[...document.querySelectorAll('#v3-tabs .v3-tab')].filter((a) => a.getClientRects().length).map((a) => [a.id, a.getBoundingClientRect().height, a.getBoundingClientRect().width])")
     assert len(tabs) == 2 and all(h >= 43.9 and w >= 43.9 for _, h, w in tabs), tabs
     assert all(c["h"] >= 43.9 for c in m["controls"] if c["tag"] == "label"), [c for c in m["controls"] if c["tag"] == "label"]
@@ -531,7 +531,7 @@ def test_each_section_s_rows_sit_in_one_group_and_a_titled_section_starts_furthe
     # a signed-in account, so the popup holds all four of its sections: the account, Settings, Advanced, Sign out
     account_menu(browser, served, monkeypatch, size, signed("a@example.com"), scheme)
     secs = all_sections(browser)
-    assert [s["id"] for s in secs] == ["v3-sec-search", "v3-sec-account", "v3-sec-settings", "v3-sec-advanced", "v3-sec-signout"], [s["id"] for s in secs]
+    assert [s["id"] for s in secs] == ["v3-sec-search", "v3-sec-account"] + (["v3-sec-tools"] if size == PHONE else []) + ["v3-sec-settings", "v3-sec-advanced", "v3-sec-signout"], [s["id"] for s in secs]
     for s in secs:
         assert s["grps"] == 1 and s["rowsInGrp"] and s["rowsInside"], s
         if s["title"]:
@@ -547,7 +547,7 @@ def test_each_section_s_rows_sit_in_one_group_and_a_titled_section_starts_furthe
     lines = browser.evaluate("""(() => { const f = document.getElementById('v3-acc-pop'), top = (e) => getComputedStyle(e).borderTopWidth;
       return { secs: [...f.querySelectorAll('section.v3-sec')].filter((s) => s.getClientRects().length).map((s) => [s.id, top(s)]),
                grps: [...f.querySelectorAll('.v3-grp, .v3-grp > *')].map(top) }; })()""")
-    assert lines["secs"] == [["v3-sec-account", "0px"], ["v3-sec-settings", "1px"], ["v3-sec-advanced", "0px"], ["v3-sec-signout", "1px"]], lines
+    assert lines["secs"] == [["v3-sec-account", "0px"]] + ([["v3-sec-tools", "0px"]] if size == PHONE else []) + [["v3-sec-settings", "1px"], ["v3-sec-advanced", "0px"], ["v3-sec-signout", "1px"]], lines
     assert set(lines["grps"]) == {"0px"}, lines
 
 

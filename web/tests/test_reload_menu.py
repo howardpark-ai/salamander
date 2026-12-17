@@ -46,10 +46,9 @@ def test_reload_from_the_menu_keeps_the_draft_and_loads_the_fresh_build(served, 
     browser.open(f"{served['url']}/#s={NAME}")
     browser.wait_ready(CHAT_READY)
     bar = browser.evaluate(MENU)
-    # an icon in the bar, one tap away: no word, its name is the label and the tooltip, a target of at least 32 px
-    assert bar["width"] == 390 and bar["inBar"] and not bar["inMenu"] and bar["shown"] and not bar["open"], bar
-    assert bar["text"] == "" and bar["word"] in ("none", "normal"), bar
-    assert bar["label"] == "Reload the page" and bar["title"] == "Reload the page" and bar["h"] >= 32 and bar["w"] >= 32, bar
+    # on a phone the bar has no Reload icon: the button stays in the page (hidden), and the account popup has a "Reload" row that presses it (test_v3_strip_cleared_ui.py)
+    assert bar["width"] == 390 and bar["inBar"] and not bar["inMenu"] and not bar["shown"] and not bar["open"], bar
+    assert bar["text"] == "" and bar["label"] == "Reload the page" and bar["title"] == "Reload the page", bar
     # a draft in the composer, typed as from a keyboard; saved to storage a moment later
     browser.evaluate("document.querySelector('#input').focus(); ''")
     browser.send("Input.insertText", {"text": "draft 초안 kept"})

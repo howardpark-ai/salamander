@@ -70,6 +70,27 @@ def click(browser, node: str) -> None:
     browser.evaluate(node + ".click(); ''")
 
 
+def on_phone(browser) -> bool:
+    """The page is a phone's (up to 760 px): the strip has no tabs there, the drawer's rows open the lists."""
+    return bool(browser.evaluate("document.documentElement.clientWidth <= 760"))
+
+
+def open_list(browser, which: str) -> None:
+    """Open one list the way a person does: on a phone with the drawer's row ("move" is the Your move row, there on a page with no Board address; "onit" the On it row),
+    which closes the drawer and opens that list in the strip; from 761 px with the strip's tab."""
+    if not on_phone(browser):
+        click(browser, MOVE_TAB if which == "move" else ONIT_TAB)
+        return
+    assert wait_for(browser, "!nav.busy", 10.0)   # the last drawer's close (a step back in the history) has landed: a new open then stands
+    browser.evaluate("(() => { if (!document.body.classList.contains('side-open')) document.getElementById('v3-rail-open').click(); return ''; })()")   # the class, not the box: a drawer just shut is still on its way out
+    assert wait_for(browser, "(document.getAnimations().forEach((a) => { try { a.finish(); } catch (e) {} }), document.body.classList.contains('side-open') && document.getElementById('sidebar').getBoundingClientRect().left === 0)", 10.0), browser.evaluate(
+        "[document.body.className, document.getElementById('sidebar').getBoundingClientRect().left, !!document.getElementById('v3-rail-open')]")
+    click(browser, f"document.getElementById('v3-nav-{'move' if which == 'move' else 'onit'}')")
+    panel = MOVE_PANEL if which == "move" else ONIT_PANEL
+    assert wait_for(browser, f"(document.getAnimations().forEach((a) => {{ try {{ a.finish(); }} catch (e) {{}} }}), !document.body.classList.contains('side-open') && document.getElementById('sidebar').getBoundingClientRect().right <= 0 && "
+                             f"!!document.querySelector('#{panel}:not([hidden])') && !nav.busy)", 10.0)   # the drawer is wholly away: it does not cover the strip
+
+
 def phone(browser, width: int) -> None:
     browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": True})
     assert wait_for(browser, f"document.documentElement.clientWidth === {width}", 10.0)
@@ -141,7 +162,9 @@ WIDE = """(() => { const root = document.scrollingElement, p = document.querySel
 # not a probe that finds nothing anywhere. elementFromPoint answers for the 1 px square that starts at its point, so the last place wholly in the gap is 3 px
 # under the underline: from 3.5 the square already reaches the list.
 CUT = """(() => { const w = document.getElementById('__PANEL__'); w.style.scrollBehavior = 'auto'; w.scrollTop = 0;
-  const under = document.querySelector('#chat-strip-wait .wait-tab[aria-selected="true"]').getBoundingClientRect().bottom;
+  // the selected tab's underline; a phone's strip draws no tab, and the bar that holds the (?) is what the list sits under
+  const tab = document.querySelector('#chat-strip-wait .wait-tab[aria-selected="true"]'), bar = document.querySelector('#chat-strip-wait .wait-bar');
+  const under = (tab.getClientRects().length ? tab : bar).getBoundingClientRect().bottom;
   const first = [...w.children].find((n) => n.getClientRects().length).getBoundingClientRect().top;
   w.scrollTop = w.scrollHeight; const r = w.getBoundingClientRect(), inside = []; let below = 0;
   const list = (x, y) => { const n = document.elementFromPoint(x, y); return n && n.closest('.wait') ? n : null; };
@@ -208,3 +231,11 @@ def open_states(browser, served, monkeypatch, size, motion=None, hash_=None):
 _OUT = "for (const n of row.querySelectorAll('.wait-id, .wait-link, .wait-title, .wait-meta, .wait-meta > span')) { const r"
 assert _OUT in WIDE
 WIDE_V3 = WIDE.replace(_OUT, "for (const n of [...row.querySelectorAll('.wait-id, .wait-link, .wait-title, .wait-meta, .wait-meta > span, .v3-title, .v3-ago')].filter(shown)) { const r")
+
+
+def open_drawer(browser) -> None:
+    """The drawer open on a phone, from the bar's button: after a list was opened by a drawer row the drawer is still on its way out and its step back in the history is in flight,
+    so the page is waited for first (drawer_open reads the sidebar's box, which a drawer on its way out has not left yet)."""
+    assert wait_for(browser, "!nav.busy", 10.0)
+    browser.evaluate("(() => { if (!document.body.classList.contains('side-open')) document.getElementById('v3-rail-open').click(); return ''; })()")
+    assert wait_for(browser, "(document.getAnimations().forEach((a) => { try { a.finish(); } catch (e) {} }), document.body.classList.contains('side-open') && document.getElementById('sidebar').getBoundingClientRect().left === 0)", 10.0)

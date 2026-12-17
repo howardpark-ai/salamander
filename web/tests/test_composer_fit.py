@@ -43,7 +43,7 @@ APP_JS = (STATIC / "app.js").read_text()
 CSS = (STATIC / "style.css").read_text()
 RECORDER_JS = (STATIC / "timing-debug.js").read_text()
 
-NO_TABS = ("(() => { const put = () => { if (!document.head) return false; const s = document.createElement('style'); s.textContent = '#v3-tabs { display: none !important; }'; document.head.append(s); return true; };"
+NO_TABS = ("(() => { const put = () => { if (!document.head) return false; const s = document.createElement('style'); s.textContent = '#v3-tabs { display: none !important; } html[data-ui=v3] #main #composer { padding-bottom: calc(10px + env(safe-area-inset-bottom)) !important; }'; document.head.append(s); return true; };"
            " if (!put()) { const o = new MutationObserver(() => { if (put()) o.disconnect(); }); o.observe(document, { childList: true, subtree: true }); } })()")
 
 
@@ -299,7 +299,7 @@ KBD_PADS = """(() => { const pad = (s) => parseFloat(getComputedStyle(document.q
   const d = document.querySelector("#shell-drawer"), was = d.hidden; d.hidden = false;
   const out = { on: document.documentElement.classList.contains("kbd-up"), composer: pad("#composer"), ns: pad("#ns-form"), drawer: pad("#shell-drawer"),
                 focus: document.activeElement ? document.activeElement.id : null }; d.hidden = was; return out; })()"""
-KBD_DOWN = {"on": False, "composer": 44, "ns": 58, "drawer": 34}   # no keyboard: the 34 px inset counts everywhere
+KBD_DOWN = {"on": False, "composer": 10, "ns": 58, "drawer": 34}   # no keyboard: the 34 px inset counts everywhere (the composer over the tab bar leaves it to the bar)
 KBD_UP = {"on": True, "composer": 10, "ns": 24, "drawer": 0}       # the soft keyboard up: it does not
 
 
@@ -307,7 +307,7 @@ def test_the_keyboard_drops_the_bottom_inset_on_ios(served, browser):
     """An iPhone with the soft keyboard up keeps reporting the 34 px home-bar inset while the keyboard covers the bar: with an
     editable element focused and the visual viewport 336 px shorter than the layout viewport (staged), html.kbd-up takes the
     inset off the composer (10), the New session form (24) and the shell drawer (0); with the keyboard down, with nothing
-    editable focused when it comes up (a hardware keyboard), on Android's ~50 px lag and under a zoom, nothing changes (44, 58, 34)."""
+    editable focused when it comes up (a hardware keyboard), on Android's ~50 px lag and under a zoom, nothing changes (10, 58, 34: the composer's 34 px is the tab bar's, under it). The tab bar hides only while html.kbd-shown (the soft keyboard is up), not on focus: with the editor focused and the keyboard down the bar is drawn and the composer pads 10 px, as it does unfocused."""
     browser.open(f"{served['url']}/#s={NAME}")
     browser.wait_ready(CHAT_READY)
     assert browser.evaluate(WAIT_MODEL)

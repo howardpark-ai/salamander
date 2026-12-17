@@ -80,7 +80,8 @@ def test_with_no_source_the_menu_has_no_account_section(served, browser, monkeyp
     time.sleep(0.4)
     m = browser.evaluate(SECTION)
     assert m["shown"] is False and "v3-sec-account" not in m["ids"], m["ids"]
-    assert m["ids"] == ["v3-sec-settings", "v3-sec-advanced"], m["ids"]   # the popup: Settings then the Advanced switch; the version line is in the foot, outside it
+    # the popup: on a phone the Shell and Reload rows first (the bar has neither button there), then Settings and the Advanced switch; the version line is in the foot, outside it
+    assert m["ids"] == (["v3-sec-tools"] if size == PHONE else []) + ["v3-sec-settings", "v3-sec-advanced"], m["ids"]
     assert "v3.menu.accountTip" not in m["tipBtns"]
 
 
@@ -114,7 +115,8 @@ def test_each_of_the_ten_menu_rows_has_a_20_px_icon_and_keeps_it_in_the_other_la
     account_menu(browser, served, monkeypatch, size, {**signed("a@example.com"), "name": "Sam"})
     assert wait_for(browser, "!!document.getElementById('v3-sec-fleet')", 5.0)
     # the Fleet tools are in the foot, above the account row; the rest are in the popup, Sign out last
-    names = ["schedules", "machines", "usage", None, "name", "switchAccount", "theme", "language", "notifications", "advanced", "signOut"]
+    # (a phone's popup has the Shell and Reload rows between the account's rows and Settings: the bar has neither button there)
+    names = ["schedules", "machines", "usage", None, "name", "switchAccount"] + (["shell", "reload"] if size == PHONE else []) + ["theme", "language", "notifications", "advanced", "signOut"]
     for lang in ("en", "ko"):
         browser.evaluate(f"SalaI18n.setLang({lang!r}); ''")
         assert wait_for(browser, f"document.documentElement.lang === {lang!r}", 5.0)

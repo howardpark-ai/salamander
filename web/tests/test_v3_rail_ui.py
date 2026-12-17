@@ -65,7 +65,8 @@ def test_the_sidebar_lists_no_session(served, browser, monkeypatch, size):
       sessionLinks: [...document.querySelectorAll('#sidebar a[href]')].filter({SHOWN}).filter((a) => /(^|\\/)s\\/[^/]+$/.test(a.getAttribute('href'))).length,
       old: document.querySelectorAll('#session-list *').length,
       text: document.getElementById('sidebar').innerText }})""")
-    assert got["blocks"] == ["side-head", "v3-screens", "v3-sec-search", "v3-side-foot"], got
+    # a phone's drawer has the On it row's nav (v3-waits) between the Screens and the search box
+    assert got["blocks"] == ["side-head", "v3-screens"] + (["v3-waits"] if size == PHONE else []) + ["v3-sec-search", "v3-side-foot"], got
     if size == PHONE:   # Chat and Overview are the tab bar's, the drawer keeps Pages (Advanced)
         assert got["entries"] == ["v3-go-pages"], got
         assert browser.evaluate(f"[...document.querySelectorAll('#v3-tabs .v3-tab')].filter({SHOWN}).map((e) => e.id)") == ["v3-tab-chat", "v3-tab-overview"], "the bar holds Chat and Overview"

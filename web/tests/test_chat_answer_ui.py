@@ -51,7 +51,7 @@ from conftest import CDP, NAME, chromium_binary
 from helpers_board_items_ui import wait_for
 from test_chat_layer import OTHER, OTHER_SID, add_session
 from helpers_chat_layer_ui import LIVE_LAST, WAITING, append, live, write
-from helpers_chat_onit_ui import CUT, MOVE_TAB, ONIT_TAB, change, click, promises
+from helpers_chat_onit_ui import CUT, MOVE_TAB, ONIT_TAB, change, click, open_list, promises
 from helpers_chat_session_view_ui import DESKTOP, MEASURE, PHONE, api_chat, check, open_page
 from test_chatturns import assistant, human
 from helpers_v3_strip_ui import cap_lists, open_answer_v3 as open_answer
@@ -736,7 +736,8 @@ def test_under_the_bar_of_tabs_every_target_gives_a_finger_44px(served, browser,
     cap_lists(browser)   # v3 does not cut the open list at 40vh by itself: the rows below the window are reached by scrolling this list
     change(browser, motion=promises())
     wait(browser, f"!!{MOVE_TAB}")
-    browser.evaluate(f"if (document.querySelector('#chat-strip-wait-panel').hidden) {MOVE_TAB}.click(); ''")
+    if browser.evaluate("document.querySelector('#chat-strip-wait-panel').hidden"):
+        open_list(browser, "move")   # a phone's strip has no tab: the drawer's Your move row opens the list
     wait(browser, "document.querySelector('#chat-strip-wait-panel').getClientRects().length > 0")
     browser.touch(True)
     wait(browser, "matchMedia('(pointer: coarse)').matches")

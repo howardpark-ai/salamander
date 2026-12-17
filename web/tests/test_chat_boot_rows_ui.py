@@ -16,7 +16,7 @@ from conftest import CWD, NAME, transcript_file
 from test_chat_session_view import EN_T
 from helpers_chat_session_view_ui import PHONE, SIZES, api_chat, stub
 from helpers_sleeping_sessions import SLEEP_UUID, wake  # noqa: F401 (a fixture)
-from helpers_chat_boot_ui import CHAT_DRAWN, check_rows, check_rows_above_a_long_thread, frames, LABEL, LATE_STREAM_MS, LET_GO, load, long_thread, NAME_EL, OTHER_SAYS, prepare, QUICK, ROWS, second_session, TABS, until
+from helpers_chat_boot_ui import CHAT_DRAWN, check_rows, check_rows_above_a_long_thread, frames, LABEL, LATE_STREAM_MS, LET_GO, load, long_thread, NAME_EL, OTHER_SAYS, prepare, QUICK, ROWS, second_session, tabs_drawn, until
 
 
 def prepare_rows(browser, served, monkeypatch, session=NAME, stream_ms=LATE_STREAM_MS, fail=()) -> None:
@@ -35,7 +35,7 @@ def test_the_rows_above_the_thread_wait_for_it_on_a_load_and_a_reload(served, br
         until(browser, "!window.__stale && " + CHAT_DRAWN)
         seen = frames(browser)
         check_rows(seen)
-        assert (seen[-1]["rows"], seen[-1]["tabs"]) == (ROWS, TABS), seen[-1]
+        assert (seen[-1]["rows"], seen[-1]["tabs"]) == (ROWS, tabs_drawn(seen[-1])), seen[-1]
         check_rows_above_a_long_thread(browser)
 
 
@@ -75,7 +75,7 @@ def test_a_thread_that_never_arrives_keeps_the_rows_away_and_the_pinned_bar(serv
     seen = frames(browser)
     check_rows(seen)
     last = seen[-1]
-    assert (last["loading"], last["on"], last["rows"], last["bar"], last["tabs"]) == (True, True, 0, True, TABS), last
+    assert (last["loading"], last["on"], last["rows"], last["bar"], last["tabs"]) == (True, True, 0, True, tabs_drawn(last)), last
 
 
 @pytest.mark.parametrize("fail", [(), ("api/sleeping/",)], ids=["the-thread-arrives", "the-read-fails"])

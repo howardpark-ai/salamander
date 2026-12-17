@@ -1025,6 +1025,7 @@ window.SALA_I18N_EN = {
   "v3.rail.tabs": "Main places",
   "v3.strip.page": "Open item page",
   "v3.side.home": "sala, go to the chat",
+  "v3.side.onit": "On it",
   "v3.side.toggle": "Sidebar",
   "v3.work.label": "Working",
   "ui.hx.lastFired": "Last fired",
