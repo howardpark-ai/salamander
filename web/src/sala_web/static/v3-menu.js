@@ -245,7 +245,8 @@
     accId.hidden = !email;
     accName.hidden = !(email && typeof doc.name === "string" && doc.name);   // the server names every signed-in address (the saved name, else the part before the @)
     accNone.hidden = !!email;
-    accOut.hidden = accSwitch.hidden = !email;
+    accOut.hidden = !(email && typeof doc.signOut === "string" && doc.signOut);   // a page reached through the board's relay has no sign-out of its own
+    accSwitch.hidden = !(email && typeof doc.switch === "string" && doc.switch);
     if (!email) { if (tipBtn === accTip) closeTip(); accTip.remove(); nameMode(false); showName(""); accMail.replaceChildren(); accMail.removeAttribute("title"); setDot(""); paintRow(); return; }
     accId.append(accTip);
     if (typeof doc.name === "string" && doc.name && !nameEdit.contains(document.activeElement)) showName(doc.name);

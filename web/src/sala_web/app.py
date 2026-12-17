@@ -657,6 +657,12 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # the signed-in account of THIS request, asked of the sign-in proxy (account.py): {"email": addr | null, "source": whether a source is set}, plus the two
         # paths the menu's rows go to when a source is set. Read-only, no-store; a source that fails is a null email, never an error.
         doc = await run_in_threadpool(account.answer, request.headers.get("cookie"), request.headers.get("user-agent"))
+        if not doc.get("email"):
+            # no cookie of ours: the board's relay sends the owner's address in the identity header with the proxy key (owner.py checks both). That page has
+            # no sign-in of its own to leave, so the menu gets no sign-out and no switch link
+            ident = await run_in_threadpool(owners.email_of, request)
+            if ident:
+                doc = {"email": ident, "source": True}
         if doc.get("email"):
             doc["name"] = display_name(await run_in_threadpool(_read_prefs, st.prefs_path), doc["email"])   # the header's name: the saved one, else the address before the @
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
