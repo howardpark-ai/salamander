@@ -23,22 +23,36 @@ WHO = "demo@example.test"
 DOOR = {"X-Sala-Door": "key"}
 
 
-@pytest.fixture
-def client(tmp_path, monkeypatch):
+def _make_client(tmp_path, monkeypatch, key_file):
+    """key_file: None (no key setting), "" (a file with no secret in it) or "missing" (a path that cannot be read), else the key written to the file."""
     for k in ("SALA_REQUIRE_SIGNIN", "SALA_OWNER_EMAILS", ACC.SOURCE_ENV, "SALA_TRUSTED_PROXY_KEY_HEADER"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-config"))
     monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", IDENT)
-    keyfile = tmp_path / "key"
-    keyfile.write_text(KEY + "\n")
-    monkeypatch.setenv("SALA_TRUSTED_PROXY_KEY_FILE", str(keyfile))
+    monkeypatch.delenv("SALA_TRUSTED_PROXY_KEY_FILE", raising=False)
+    if key_file is not None:
+        keyfile = tmp_path / ("nokey" if key_file == "missing" else "key")
+        if key_file != "missing":
+            keyfile.write_text(key_file + "\n")
+        monkeypatch.setenv("SALA_TRUSTED_PROXY_KEY_FILE", str(keyfile))
     OW._key_cache.clear()
     OW._key_warned.clear()
     claude = tmp_path / "claude"
     (claude / "sessions").mkdir(parents=True)
     (claude / "projects").mkdir()
     settings = Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude, tmux_socket_name="salaweb-pytest-unused", roles_cmd=["false"])
-    with TestClient(create_app(settings)) as c:
+    return TestClient(create_app(settings))
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    with _make_client(tmp_path, monkeypatch, KEY) as c:
+        yield c
+
+
+@pytest.fixture(params=[None, "", "missing"], ids=["no-key-setting", "empty-key-file", "unreadable-key-file"])
+def keyless(request, tmp_path, monkeypatch):
+    with _make_client(tmp_path, monkeypatch, request.param) as c:
         yield c
 
 
@@ -84,3 +98,15 @@ def test_saving_a_name_with_the_identity_but_no_key_is_refused(client):
 
 def test_saving_a_name_with_a_wrong_key_is_refused(client):
     assert _put(client, {IDENT: WHO, KEY_HEADER: "wrong-key"}).status_code == 403
+
+
+def test_with_no_usable_key_the_identity_header_is_no_account(keyless):
+    forged = {IDENT: "forged@example.test", KEY_HEADER: KEY}
+    r = keyless.get("/api/account", headers=forged)
+    assert r.status_code == 200 and r.json()["email"] is None and "name" not in r.json()
+
+
+def test_with_no_usable_key_a_name_is_not_saved_under_the_header_address(keyless):
+    forged = {IDENT: "forged@example.test", KEY_HEADER: KEY}
+    assert _put(keyless, forged).status_code == 403
+    assert _put(keyless, {IDENT: "forged@example.test"}).status_code == 403
