@@ -348,7 +348,7 @@
     pop.style.width = w + "px";
     pop.style.left = Math.max(8, Math.min(r.left, vw - w - 8)) + "px";
     pop.style.bottom = Math.max(8, vh - r.top + 4) + "px";   // opens upward from the row
-    pop.style.maxHeight = Math.max(120, r.top - 12) + "px";
+    pop.style.maxHeight = Math.min(vh - 16, Math.max(120, r.top - 12)) + "px";
   }
   function openPop() {
     closeTip();
@@ -391,6 +391,9 @@
   window.addEventListener("resize", () => { if (!pop.hidden) placePop(); });
   // the page fits the shell to the window a little after a resize (app.js fitShell), which moves the row: the popup is placed from the row's new box then
   if (window.ResizeObserver) new window.ResizeObserver(() => { if (!pop.hidden) placePop(); }).observe(side);
+  // fitShell writes the shell's height (--app-h) and the keyboard's class on <html> when it has fitted the shell, and the row has moved by then: place the popup again from the row's box
+  // (a resize event or a size change of the drawer is not told of it in every browser, nor in the same frame)
+  if (window.MutationObserver) new window.MutationObserver(() => { if (!pop.hidden) placePop(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
   side.addEventListener("scroll", () => closePop(), { passive: true });
 
   /* ---- the sidebar: the search box under the Screens (v3-rail.js puts the wordmark and the Screens above it), the foot below
