@@ -800,6 +800,50 @@ def test_a_failing_or_empty_live_command_is_unreadable_like_a_missing_bun_lock_a
 
 
 @case
+def test_an_unparsable_probe_setting_is_a_failing_command_never_this_hosts_install(real_things, monkeypatch):
+    home, _ = real_things
+    assert mf.fingerprint("gbrain").startswith("0.60.1:")                                              # a local install is there to fall back to
+    g, now = home / ".bun/install/global", time.time()
+    for p in (g / "bun.lock", g / "node_modules/gbrain/package.json"):
+        os.utime(p, (now - 1000, now - 1000))                                                           # and it is settled
+    assert mf.settled()
+    monkeypatch.setenv("SALA_MACHINE_FOLLOW_GBRAIN_PROBE", "'unterminated")
+    assert mf.fingerprint("gbrain") == "unreadable"
+    assert not mf.settled()
+    monkeypatch.setenv("SALA_MACHINE_FOLLOW_GBRAIN_PROBE", "   ")                                      # blank = unset = this host's own
+    assert mf.fingerprint("gbrain").startswith("0.60.1:") and mf.settled()
+
+
+@case
+def test_a_failed_probe_read_is_unknown_neither_a_reason_nor_recorded_over_a_good_version(real_things, monkeypatch):
+    home, _ = real_things
+    monkeypatch.setenv("MACHINE_FOLLOW_STATE", str(home / "state"))
+    m = mf.Machine("beta-box", ["gbrain"], ["main"], 15)
+    f = live_command(home, monkeypatch, "V1\n")
+    mf.record_success(m, {"gbrain": mf.fingerprint("gbrain")})
+    live_command(home, monkeypatch, None)                                                               # the probe fails
+    assert mf.fingerprint("gbrain") == "unreadable"
+    assert mf.due_reasons(m, {"gbrain": mf.fingerprint("gbrain")}, time.time()) == ([], None)
+    mf.record_success(m, {"gbrain": "unreadable"})
+    assert mf.read_json(mf.state_path("beta-box"))["followed"] == {"gbrain": "V1"}
+    f = live_command(home, monkeypatch, "V2\n")                                                        # it recovers on a new version
+    assert mf.due_reasons(m, {"gbrain": mf.fingerprint("gbrain")}, time.time()) == (["gbrain changed"], None)
+    f.write_text("V1\n")                                                                                # or on the recorded one
+    assert mf.due_reasons(m, {"gbrain": mf.fingerprint("gbrain")}, time.time()) == ([], None)
+
+
+@case
+def test_an_age_that_is_not_ascii_digits_is_a_bad_age_not_an_error(real_things, monkeypatch):
+    home, _ = real_things
+    g, now = home / ".bun/install/global", time.time()
+    for p in (g / "bun.lock", g / "node_modules/gbrain/package.json"):
+        os.utime(p, (now, now))
+    live_command(home, monkeypatch, "V1\n" + chr(0xB2) + "\n")                                         # a superscript two
+    assert mf.live_gbrain() == ("V1", None)
+    assert not mf.settled()                                                                             # no age: this host's files, written just now
+
+
+@case
 def test_settled_uses_the_live_installs_age_when_given_and_this_hosts_files_when_not(real_things, monkeypatch):
     home, _ = real_things
     g = home / ".bun/install/global"

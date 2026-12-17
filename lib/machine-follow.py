@@ -197,16 +197,19 @@ def live_gbrain() -> tuple[str, int | None]:
     if not ver:
         raise ValueError("the live gbrain command printed no version")
     age = None
-    if len(lines) > 1 and lines[1].strip().isdigit():
+    if len(lines) > 1 and lines[1].strip().isascii() and lines[1].strip().isdecimal():
         age = int(lines[1].strip())
     return ver, age
 
 
+def probe_configured() -> bool:
+    """A non-blank SALA_MACHINE_FOLLOW_GBRAIN_PROBE: the live install is read through it, never from this host (even if it cannot be parsed)."""
+    return bool(sala_setting("SALA_MACHINE_FOLLOW_GBRAIN_PROBE").strip())
+
+
 def live_gbrain_command() -> list[str]:
-    try:
-        argv = shlex.split(sala_setting("SALA_MACHINE_FOLLOW_GBRAIN_PROBE"))
-    except ValueError:
-        return []
+    """The setting split into a command; raises ValueError when it does not parse (so it reads as a command that fails)."""
+    argv = shlex.split(sala_setting("SALA_MACHINE_FOLLOW_GBRAIN_PROBE"))
     return [str(home()) + a[1:] if a.startswith("~/") else a for a in argv]
 
 
@@ -224,7 +227,7 @@ def fingerprint(thing: str) -> str:
         if thing == "claude-cli":
             link = home() / ".local/bin/claude"
             return os.path.basename(os.path.realpath(link)) if link.exists() else "unreadable"
-        if live_gbrain_command():
+        if probe_configured():
             return live_gbrain()[0]     # a failed read raises into 'unreadable' below, like a missing bun.lock: never a guess
         g = gbrain_dir()
         ver = json.loads((g / "node_modules/gbrain/package.json").read_text(encoding="utf-8")).get("version", "?")
@@ -236,7 +239,7 @@ def fingerprint(thing: str) -> str:
 def settled() -> bool:
     """the gbrain install has been still for SETTLE s. With SALA_MACHINE_FOLLOW_GBRAIN_PROBE and an age on the command's second line,
     that age; a failed command is not settled. Otherwise this host's: bun.lock and the installed package, which a cutover writes after it."""
-    if live_gbrain_command():
+    if probe_configured():
         try:
             live = live_gbrain()
         except (OSError, ValueError, subprocess.SubprocessError):
@@ -287,9 +290,17 @@ def attempt_path(host: str) -> Path:
     return state_dir() / f"{host}.attempt.json"
 
 
+def failed_probe(thing: str, value: str) -> bool:
+    """The live gbrain read failed just now: unknown, so neither a reason to follow nor a value to record over a good one."""
+    return thing == "gbrain" and value == "unreadable" and probe_configured()
+
+
 def record_success(m: Machine, seen: dict[str, str]) -> None:
     now = time.time()
-    write_json(state_path(m.host), {"machine": m.host, "followed": {t: seen[t] for t in m.follows}, "at": datetime.now().astimezone().isoformat(timespec="seconds"), "at_epoch": int(now)})
+    old = (read_json(state_path(m.host)) or {}).get("followed")
+    old = old if isinstance(old, dict) else {}
+    followed = {t: old[t] if failed_probe(t, seen[t]) and old.get(t) not in (None, "unreadable") else seen[t] for t in m.follows}
+    write_json(state_path(m.host), {"machine": m.host, "followed": followed, "at": datetime.now().astimezone().isoformat(timespec="seconds"), "at_epoch": int(now)})
     attempt_path(m.host).unlink(missing_ok=True)
 
 
@@ -307,7 +318,7 @@ def due_reasons(m: Machine, cur: dict[str, str], now: float, force: bool = False
     elif state is None or not isinstance(state.get("followed"), dict):
         reasons.append("never followed")
     else:
-        reasons += [f"{t} changed" for t in m.follows if state["followed"].get(t) != cur[t]]
+        reasons += [f"{t} changed" for t in m.follows if state["followed"].get(t) != cur[t] and not failed_probe(t, cur[t])]
         if m.catch_up_minutes and now - state.get("at_epoch", 0) >= m.catch_up_minutes * 60:
             reasons.append(f"last followed more than {m.catch_up_minutes} min ago")
     if reasons and not force:
