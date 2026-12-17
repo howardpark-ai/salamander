@@ -3,7 +3,9 @@ test_v3_tabs_ui.py. All names and the address are invented.
 
 The keyboard is emulated by what a phone does that a window can: the page is 390 x 844, the editor takes the focus, and the window is made 390 x 480 (the
 keyboard's room taken from the height). Held there:
-  - the bar is not drawn while the editor has the focus, and is back when it leaves;
+  - the bar is not drawn while the editor has the focus and the keyboard's room is taken, and is back when the focus leaves;
+  - the bar is back when the keyboard closes with the focus still on the editor (Android's Back closes the keyboard and leaves the focus), and hidden again
+    when the keyboard comes up again;
   - a press on Send sends the message, and a press on the attach button reaches its handler; in both the editor keeps the focus, the bar is not drawn at any
     moment of the touch (a sample at every focus, pointer, touch and click event), and the composer's box and the button's box are the same before and after
     the press and the release (1 px);
@@ -110,5 +112,25 @@ def test_a_touch_on_a_composer_button_with_the_keyboard_up_keeps_the_bar_away_an
     assert all(e[1] == "none" for e in log), ("the bar was drawn during the touch", log)
     assert all(e[2] for e in log if e[0] in ("pointerdown", "mousedown", "click")), ("the editor lost the focus during the touch", log)
     assert after["bar"] == "none" and after["editor"] and same(before, after), (before, after)
+    browser.evaluate("document.activeElement.blur(); ''")
+    assert wait_for(browser, f"{BAR} === 'flex'", 5.0)
+
+
+def resize(browser, height: int) -> None:
+    """The keyboard comes or goes: both viewports take `height`, as Android Chrome does, and the resize event a phone fires is sent (a headless page, with no frame to draw, does not always send it)."""
+    browser.send("Emulation.setDeviceMetricsOverride", {"width": WIDE, "height": height, "deviceScaleFactor": 1, "mobile": True})
+    browser.evaluate("window.dispatchEvent(new Event('resize')); ''")
+
+
+def test_the_bar_is_back_when_the_keyboard_closes_with_the_focus_still_on_the_editor(served, browser, monkeypatch):
+    """Android's Back closes the keyboard and leaves the focus on the editor: the bar follows the keyboard, not the focus."""
+    keyboard_page(browser, served, monkeypatch)
+    open_keyboard(browser)
+    assert browser.evaluate(BAR) == "none"
+    resize(browser, FULL)
+    assert wait_for(browser, f"innerHeight === {FULL} && {BAR} === 'flex'", 10.0), browser.evaluate(LAYOUT)
+    assert browser.evaluate("!!document.activeElement.closest('#composer-editor')"), "the editor kept the focus, as after Back"
+    resize(browser, ROOM)
+    assert wait_for(browser, f"innerHeight === {ROOM} && {BAR} === 'none'", 10.0), browser.evaluate(LAYOUT)
     browser.evaluate("document.activeElement.blur(); ''")
     assert wait_for(browser, f"{BAR} === 'flex'", 5.0)

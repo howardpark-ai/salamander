@@ -3767,6 +3767,7 @@ function fitShell() {
   if (!vv) return;
   if (vv.scale > 1.01 || !(vv.height > 0)) {
     root.classList.remove("kbd-up");
+    root.classList.remove("kbd-shown");
     if (shellFit.h !== null) { shellFit.h = null; root.style.removeProperty("--app-h"); }
     if (shellFit.top !== null) { shellFit.top = null; root.style.removeProperty("--app-top"); }
     return;
@@ -3783,6 +3784,20 @@ function fitShell() {
   // the inset back at the blur would push the composer up by it for those frames
   const short = window.innerHeight - vv.height > KBD_MIN;
   root.classList.toggle("kbd-up", short && (editableFocused() || root.classList.contains("kbd-up")));
+  fitKeyboardShown(vv, root);
+}
+// html.kbd-shown: the composer's editor has the focus AND the soft keyboard is up (it covers the screen's bottom), which is what hides the phone's tab
+// bar (v3-rail.css). The focus alone is not the keyboard: Android's Back closes the keyboard and leaves the focus on the editor. The keyboard is up
+// when html.kbd-up says so (iOS), or, on a touch screen, when the visual viewport is over KBD_MIN under the tallest seen at this width (Android Chrome
+// resizes both viewports together; chatanswer.js tests it the same way). A window resized short on a desktop, and a hardware keyboard, hide nothing.
+const kbdTall = new Map();
+const kbdCoarse = window.matchMedia("(pointer: coarse)");
+function fitKeyboardShown(vv, root) {
+  const w = Math.round(vv.width), tall = Math.max(kbdTall.get(w) || 0, vv.height);
+  kbdTall.set(w, tall);
+  const a = document.activeElement;
+  const typing = !!(a && a.closest("#composer-editor"));
+  root.classList.toggle("kbd-shown", typing && (root.classList.contains("kbd-up") || (kbdCoarse.matches && tall - vv.height > KBD_MIN)));
 }
 // one layout a frame while something animates (the keyboard, a bar), and a late pass once it has settled, in case the
 // last event came before the bar's final position

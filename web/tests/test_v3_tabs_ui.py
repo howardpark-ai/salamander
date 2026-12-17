@@ -86,13 +86,14 @@ def test_the_drawer_holds_no_chat_or_overview_and_the_search_icon_opens_it_on_th
     assert browser.evaluate(SHOWN + "(document.querySelector('#sidebar #v3-sec-account, #sidebar .v3-sec'))"), "the foot is still in the drawer"
 
 
-def test_the_bar_is_not_drawn_while_the_composer_has_the_focus(served, browser, monkeypatch):
+def test_the_bar_stays_when_the_composer_has_the_focus_and_no_keyboard_covers_the_screen(served, browser, monkeypatch):
+    """A hardware keyboard (or any focus with the screen at full height): nothing is covered, so the bar is drawn; the keyboard's own case is test_v3_tabs_keyboard_ui.py."""
     phone_at(browser, served, monkeypatch)
     assert browser.evaluate("getComputedStyle(document.getElementById('v3-tabs')).display") == "flex"
     browser.evaluate("document.querySelector('#input').focus(); ''")
-    assert wait_for(browser, "getComputedStyle(document.getElementById('v3-tabs')).display === 'none'", 5.0)
-    browser.evaluate("document.activeElement.blur(); ''")
-    assert wait_for(browser, "getComputedStyle(document.getElementById('v3-tabs')).display === 'flex'", 5.0)
+    time.sleep(0.8)   # past the page's late pass (350 ms)
+    assert browser.evaluate("document.activeElement.id") == "input"
+    assert browser.evaluate("getComputedStyle(document.getElementById('v3-tabs')).display") == "flex"
 
 
 @pytest.mark.parametrize("editor_focused", [False, True])
