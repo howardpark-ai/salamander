@@ -636,4 +636,43 @@ done
 mkwin mkn "$S/qg"; inst mkn; MKN=$(sk mkn bitem); answer_file "$MKN" 'decision\tDeny\t\t2026-11-30T10:00:00\n'; wtick mkn
 case $(grep "dialog of mkn[: ]" "$WLOG") in *"command: cat /work/alpha/.env.local c=… ⏎ Show the env file; file: /work/alpha/.env.local"*) ok "a command with nothing secret in it is still logged whole";; *) bad "plain command: $(grep 'dialog of mkn' "$WLOG")";; esac
 
+echo "== the answer log masks digest, cookie, escaped-JSON, glued -u and spaced secrets (invented values)"
+# each row: the secret values (space apart) | the command line
+MORE=(
+    '9f8e7d6c5b4a|curl -H "Authorization: Digest username=zed, response=9f8e7d6c5b4a" https://h.example.test/x'
+    'Cn0nce77aa No7ce88bb|echo cnonce=Cn0nce77aa nonce=No7ce88bb'
+    'hunter2zz|curl -d "{\"password\":\"hunter2zz\"}" https://h.example.test/x'
+    'zz99Top|curl -d "{\"token\": \"zz99Top\"}" https://h.example.test/x'
+    'Glued77|curl -ualice:Glued77 https://h.example.test/x'
+    'Glued78|curl --user=alice:Glued78 https://h.example.test/x'
+    'Prox79|curl --proxy-user=a:Prox79 https://h.example.test/x'
+    'SeSs1on9Zz|curl -H "Cookie: session=SeSs1on9Zz" https://h.example.test/x'
+    'SeSs2on8Yy|curl -H "Set-Cookie: sid=SeSs2on8Yy; Path=/" https://h.example.test/x'
+    'abcdefghij1234|echo x TOKEN abcdefghij1234 now'
+    'abcdefghij5678|run-job --token abcdefghij5678 --out /srv/u/out.json')
+MJ=0
+for row in "${MORE[@]}"; do
+    MV=${row%%|*}; cmdline=${row#*|}
+    MJ=$((MJ + 1)); n=mm$MJ
+    pdlg "$S/$n" "Bash command" "$cmdline" "Call it"
+    mkwin "$n" "$S/$n"; q0=$(qn); inst "$n"; MKI=$(sk "$n" bitem)
+    [ "$(qn)" = $((q0 + 1)) ] || { bad "more mask form $MJ: no item raised"; continue; }
+    answer_file "$MKI" 'decision\tAllow once\t\t2026-11-30T10:00:00\n'; wtick "$n"
+    ML=$(grep "dialog of $n[: ]" "$WLOG")
+    case $ML in *"command: "*) ;; *) bad "more mask form $MJ: no command in the log line: $ML"; continue;; esac
+    GONE=1; for v in $MV; do case $ML in *"$v"*) GONE=0;; esac; done
+    [ "$GONE" = 1 ] && ok "more mask form $MJ: the secret is not in the log line" || bad "more mask form $MJ is in the log line in clear: $ML"
+    export MV; lq 'not any(x in text + o["subject"] + o["ask"] for x in __import__("os").environ["MV"].split())' && ok "more mask form $MJ: nor on the item" || bad "more mask form $MJ on the item: $(lastq 'text')"
+done
+PLAIN=("git status" "cat /etc/hosts:8080 /srv/u/b:c/d.txt" "ls C:/data/x; grep a:b file" "echo token" "grep -r password docs/")
+pdlg "$S/mpl" "Bash command" "${PLAIN[@]}"
+WRAPFILE="$S/mpl"; PLC=$(wrap_read | sed -n 's/^cmd\t//p')
+PLX=$(printf '%s ⏎ ' "${PLAIN[@]}"); PLX=${PLX% ⏎ }
+[ "$PLC" = "$PLX" ] && ok "ordinary command text is left unchanged" || bad "ordinary text changed: $PLC"
+python3 -c 'print("   " + "a-" * 60000)' > "$S/mlong.cmd"
+{ echo "● Working on it."; echo; echo "$RULE"; echo " Bash command"; echo; cat "$S/mlong.cmd"; echo; echo " Do you want to proceed?"; echo " ❯ 1. Yes"; echo "   2. No"; echo; echo " Esc to cancel · Tab to amend"; } > "$S/mlong"
+WRAPFILE="$S/mlong"; T0=$(date +%s%N); wrap_read > "$S/mlong.out"; T1=$(date +%s%N)
+MS=$(( (T1 - T0) / 1000000 ))
+grep -q "^cmd	" "$S/mlong.out" && [ "$MS" -lt 5000 ] && ok "a 120000-character run of a-a-a- is read in ${MS} ms (under 5000)" || bad "long run: ${MS} ms, read: $(grep -c '^cmd	' "$S/mlong.out")"
+
 exit "$fail"

@@ -465,13 +465,15 @@ sq_perm_read() {
     tmux capture-pane -p -t "$1" 2>/dev/null | SALA_ROOT="$SALA_ROOT" python3 -c "$SALA_SCRUB_PY"'
 import importlib.util, os, re, sys
 _scrub = scrub
-_V = r"(?:\"[^\"]*\"|\x27[^\x27]*\x27|[^\s&\"\x27`;|,})]+)"   # one value, quoted or bare
+_V = r"(?:\\+\"[^\"\\]*\\*\"|\"[^\"]*\"|\x27[^\x27]*\x27|[^\s&\"\x27`;|,})]+)"   # one value, quoted (a quote a shell string escapes too) or bare
 def premask(s):   # forms the shared scrub misses, read before it runs (it would take the scheme word after Authorization for the value)
-    s = re.sub(r"(?i)\b(authorization\s*[=:]\s*(?:(?:basic|bearer|digest|token|negotiate|ntlm)\s+)?)[^\s\"\x27]+", r"\1…", s)
+    s = re.sub(r"(?i)\b(cookie\s*:\s*)[^\"\x27\r\n]+", r"\1…", s)   # Cookie: and Set-Cookie: take every pair up to the closing quote or the end of the line
+    s = re.sub(r"(?i)\b(authorization\s*[=:]\s*)[^\"\x27\r\n]+", r"\1…", s)   # any scheme, a Digest line response= and nonce= with it
     s = re.sub(r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{6,}", r"\1…", s)
     s = re.sub(r"(?i)\b(basic\s+)(?=[A-Za-z0-9+/._-]*[0-9=+/])[A-Za-z0-9+/=._-]{6,}", r"\1…", s)
-    s = re.sub(r"(?i)\b([A-Za-z0-9_.-]{0,60}(?:password|passwd|passphrase|pwd|pass|secret|token|api[_-]?key|key)s?[\"\x27]?\s*[:=]\s*)" + _V, r"\1…", s)
-    s = re.sub(r"(?i)((?<![A-Za-z0-9_-])(?:-u|--user|--proxy-user|-U)(?:\s+|=))(?:\"[^\"]*:[^\"]*\"|\x27[^\x27]*:[^\x27]*\x27|[^\s:\"\x27]+:[^\s\"\x27]+)", r"\1…", s)
+    s = re.sub(r"(?i)\b([A-Za-z0-9_.-]{0,60}(?:password|passwd|passphrase|pwd|pass|secret|token|api[_-]?key|key|response|cnonce|nonce)s?\\*[\"\x27]?\s*[:=]\s*)" + _V, r"\1…", s)
+    s = re.sub(r"(?i)(?<![A-Za-z0-9])((?:password|passwd|passphrase|pwd|pass|secret|token|api[_-]?key|key)s?\s+)(?![/.~-])(?=[^\s]*\d)[^\s\"\x27&;|,)}]{8,}", r"\1…", s)   # a secret word, a space, then a word of 8 or more with a digit
+    s = re.sub(r"(?i)((?<![A-Za-z0-9_-])(?:(?:--user|--proxy-user)(?:\s+|=)|-u\s*))(?:\"[^\"]*:[^\"]*\"|\x27[^\x27]*:[^\x27]*\x27|[^\s:\"\x27]+:[^\s\"\x27]+)", r"\1…", s)
     return re.sub(r"(\b[A-Za-z][A-Za-z0-9+.-]*://[^\s/:@\"\x27]+:)[^\s/@\"\x27]+@", r"\1…@", s)
 def mask(s):
     s = _scrub(premask(s))
@@ -479,7 +481,7 @@ def mask(s):
     return re.sub(r"(?<![A-Za-z0-9+=_/.-])(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{24,}(?![A-Za-z0-9+=_/.-])", "…", s)
 # The pane wraps a long line mid-word, so a secret can be cut in two by a line break: mask reads the lines joined every way a wrap can cut them (scrub_lines, common.sh).
 redact = lambda lines: scrub_lines(lines, mask)
-side = lambda l: re.sub(r"\s+", " ", l.replace("\xa0", " ").replace("│", " ").replace("┃", " ")).strip()
+side = lambda l: re.sub(r"\s+", " ", l[:4000].replace("\xa0", " ").replace("│", " ").replace("┃", " ")).strip()   # a line is read to 4000 characters: the log keeps a cut anyway, and the key-name pattern is quadratic in a long run of name characters
 ls = [side(l) for l in sys.stdin.read().split("\n")]
 nb = [i for i, l in enumerate(ls) if l][-30:]
 t = next((i for i in reversed(nb) if ls[i].startswith("Do you want to ")), None)
