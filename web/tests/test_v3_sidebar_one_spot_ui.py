@@ -7,7 +7,7 @@ Positions are measured as boxes, in window pixels, at 1280 x 800 (docked sidebar
     45 px high, so its rule is under the toggle's row;
   - the logo and the display name are in the head only while the sidebar is open, after the toggle; the closed rail has no logo; the open head holds the name and
     nothing else ("salamander : ..." is gone);
-  - phone: the bar's button is x 8 to 52, y 0 to 44, and the drawer's own toggle is at that same spot, so the thumb that opens the drawer closes it; the old close X is
+  - phone: the drawer holds Pages (Advanced) right under the toggle's row (Chat and Overview are the bottom tab bar's); the bar's button is x 8 to 52, y 0 to 44, and the drawer's own toggle is at that same spot, so the thumb that opens the drawer closes it; the old close X is
     not drawn; the scrim, Escape and Back still close it; every target is 44 px; aria labels are unchanged;
   - the display name: the Account row shows it with a small inline edit (Enter or Save keeps it, Escape leaves it, an empty name takes it away) and the header follows.
 Not held here: the server's side of the name (test_display_name.py)."""
@@ -111,9 +111,10 @@ def test_phone_the_bars_button_and_the_drawers_toggle_are_one_spot_and_the_toggl
     assert near(opened["fold"], [8, 0, 52, 44]), ("the drawer's toggle is where the bar's button was", opened["fold"])
     assert opened["close-x"] is None, "the old close X is gone"
     assert opened["mark"] and opened["mark"][0] >= 52 - 0.6, "the logo and the name follow the toggle"
-    for name, top in (("chat", 48), ("overview", 93), ("pages", 138)):
-        assert opened[name][1] == pytest.approx(top, abs=0.6), (name, opened[name])
-        assert opened[name + "-icon"][0] == pytest.approx(20, abs=0.6) and opened[name + "-icon"][2] == pytest.approx(40, abs=0.6), (name, opened)
+    # Chat and Overview are the bar's tabs: the drawer's first entry, Pages, is right under the toggle's row
+    assert opened["chat"] is None and opened["overview"] is None, ("no Chat or Overview row in the drawer", opened["chat"], opened["overview"])
+    assert opened["pages"] and opened["pages"][1] == pytest.approx(48, abs=0.6), ("pages", opened["pages"])
+    assert opened["pages-icon"][0] == pytest.approx(20, abs=0.6) and opened["pages-icon"][2] == pytest.approx(40, abs=0.6), opened
     assert browser.evaluate("document.getElementById('v3-side-fold').getAttribute('aria-expanded')") == "true"
     assert browser.evaluate("!!document.getElementById('v3-side-fold').getAttribute('aria-label')")
     press(browser, "#v3-side-fold")

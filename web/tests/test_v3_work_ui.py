@@ -68,7 +68,8 @@ def open_v3(browser, served, width: int = 390, height: int = 844, path: str = "/
 
 BOX = """(() => {
   const b = (s) => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return { t: r.top, b: r.bottom, l: r.left, r: r.right, h: r.height }; };
-  return { work: b('#v3-work'), spin: b('#v3-work .v3-work-spin'), composer: b('#composer'), pane: b('#chat-pane'), innerH: innerHeight };
+  return { work: b('#v3-work'), spin: b('#v3-work .v3-work-spin'), composer: b('#composer'), pane: b('#chat-pane'), innerH: innerHeight,
+    floor: (() => { const t = document.getElementById('v3-tabs'); return t && getComputedStyle(t).display !== 'none' ? t.getBoundingClientRect().top : innerHeight; })() };   // where the composer ends: the window's foot, or on a phone the top of the tab bar under it
 })()"""
 
 PHONE_AND_DESKTOP = [pytest.param((390, 844), id="phone"), pytest.param((1280, 800), id="desktop")]
@@ -183,9 +184,9 @@ def test_the_composer_stays_at_the_bottom_when_the_viewport_shrinks_by_300_px(se
     open_v3(browser, served, *size)
     assert wait_for(browser, SPINNER + " === 1", 10.0)
     before = browser.evaluate(BOX)
-    assert abs(before["composer"]["b"] - before["innerH"]) <= 1, before
+    assert abs(before["composer"]["b"] - before["floor"]) <= 1, before
     browser.send("Emulation.setDeviceMetricsOverride", {"width": size[0], "height": size[1] - 300, "deviceScaleFactor": 1, "mobile": size[0] < 700})
     assert wait_for(browser, f"innerHeight === {size[1] - 300}", 5.0)
-    assert wait_for(browser, "Math.abs(document.getElementById('composer').getBoundingClientRect().bottom - innerHeight) <= 1", 5.0), browser.evaluate(BOX)
+    assert wait_for(browser, "Math.abs(document.getElementById('composer').getBoundingClientRect().bottom - (() => { const t = document.getElementById('v3-tabs'); return t && getComputedStyle(t).display !== 'none' ? t.getBoundingClientRect().top : innerHeight; })()) <= 1", 5.0), browser.evaluate(BOX)
     after = browser.evaluate(BOX)
     assert after["pane"]["b"] <= after["work"]["t"] + 1 and abs(after["composer"]["t"] - after["work"]["b"]) <= 8, after   # the thread above, the spinner on the edge

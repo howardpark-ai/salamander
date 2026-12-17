@@ -250,4 +250,4 @@ def test_on_a_desktop_the_sidebars_wordmark_is_the_one_logo_and_goes_to_the_chat
 def test_on_a_phone_with_the_drawer_shut_the_bars_logo_is_the_one_drawn_link_to_the_chat(served, browser, monkeypatch, name):
     _open(browser, served, monkeypatch, name, PHONE)
     got = browser.evaluate(LINKS)
-    assert got["logos"] == ["v3-home"] and not got["mark"] and got["chat"] == ["v3-home"], f"{name}: a phone with the drawer shut has exactly one drawn link to the chat, the bar's logo: {got}"
+    assert got["logos"] == ["v3-home"] and not got["mark"] and got["chat"] == ["v3-home", "v3-tab-chat"], f"{name}: a phone with the drawer shut has two drawn links to the chat, the bar's logo and the tab bar's Chat tab: {got}"

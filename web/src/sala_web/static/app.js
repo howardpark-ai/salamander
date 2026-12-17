@@ -4401,6 +4401,11 @@ const attach = SalaAttach.create($(".compose-row"), {
   renderSend: (slot) => slot.append($("#send")),
 });
 $("#send").addEventListener("click", send);
+// a press on a button of the composer (Send, attach, voice) never takes the focus: the focus moving would hide or show the phone tab bar and
+// shift the composer under the finger, and the click would miss. The click and the keyboard still work.
+for (const ev of ["pointerdown", "mousedown"]) {
+  $("#composer").addEventListener(ev, (e) => { if (e.target.closest("button")) e.preventDefault(); });
+}
 // Indent and Outdent for a phone, which has no Tab key: shown only on a touch screen, with the editor focused and the caret on a
 // numbered item. They run the Tab and Shift+Tab command (cm6Composer.indentItem), and a press never takes the focus.
 const listKeys = $("#list-keys"), coarse = window.matchMedia("(pointer: coarse)");

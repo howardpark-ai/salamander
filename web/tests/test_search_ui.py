@@ -296,9 +296,8 @@ def test_the_phone_has_the_box_at_the_drawers_top_and_does_not_scroll_sideways(s
     wait(browser, 'document.body.classList.contains("side-open") && document.activeElement === document.querySelector("#side-q")', "the drawer opens with the cursor in the box")
     time.sleep(0.35)                                                                           # the slide is over
     m = browser.evaluate("""(() => { const r = (s) => { const b = [...document.querySelectorAll(s)].pop().getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, height: b.height }; };
-      return { box: r("#side-q"), head: r("#sidebar .side-head"), top: r("#v3-go-overview"), sb: r("#sidebar")}; })()""")
-    assert m["top"]["height"] > 0, m                                                            # the Overview link is visible, so its rect is not zero
-    assert m["head"]["bottom"] <= m["box"]["top"] + 0.5 and m["top"]["bottom"] <= m["box"]["top"] + 0.5, m      # under the header; v3 puts the screens (Chat, Overview) between the header and the box
+      return { box: r("#side-q"), head: r("#sidebar .side-head"), sb: r("#sidebar")}; })()""")
+    assert m["head"]["bottom"] <= m["box"]["top"] + 0.5, m      # under the header (a phone's Chat and Overview are the tab bar's, not the drawer's)
     assert m["box"]["left"] >= m["sb"]["left"] and m["box"]["right"] <= m["sb"]["right"] and m["box"]["height"] >= 44, m
     key(browser, "Escape", "Escape", 27)
     wait(browser, '!document.body.classList.contains("side-open") && document.activeElement !== document.querySelector("#side-q")', "Escape leaves the box and the drawer")

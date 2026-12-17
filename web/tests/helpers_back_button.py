@@ -150,7 +150,12 @@ def tap_at(browser, x: float, y: float) -> None:
 
 
 def tap(browser, sel: str) -> None:
-    """A real click (DevTools Input, user activation) at the element's centre."""
+    """A real click (DevTools Input, user activation) at the element's centre. The sidebar's Overview entry is the tab bar's Overview tab where the bar is drawn (a phone)."""
+    if sel == "#sidebar a.v3-nav[href='overview']" and browser.evaluate("getComputedStyle(document.getElementById('v3-tabs')).display !== 'none'"):
+        sel = "#v3-tab-overview"
+        if browser.evaluate("document.body.classList.contains('side-open')"):   # the drawer is over the bar: it closes first, as a tap on one of its entries would close it
+            browser.evaluate("closeDrawer(); ''")
+            settle(browser)
     box =browser.evaluate(f"""(() => {{ const e = document.querySelector({json.dumps(sel)}); e.scrollIntoView({{ block: "nearest" }});
       const r = e.getBoundingClientRect(); return {{ x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, h: r.height, vis: getComputedStyle(e).display !== "none" }}; }})()""")
     assert box["w"] > 0 and box["h"] > 0 and box["vis"], (sel, box)
