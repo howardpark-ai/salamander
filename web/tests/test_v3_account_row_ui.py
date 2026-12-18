@@ -3,7 +3,7 @@
 A headless Chromium at 1280 x 800 and 390 x 844, light and dark (skipped where none is installed; GitHub CI runs it). The page is the chat session's, with the sidebar
 open (a phone's drawer opened by its button). Held:
   - the sidebar has one account row and one popup, the popup shut at first; the theme button, the language switch and the Advanced switch are not in the foot, they are in
-    the popup, and no separate colour tool, language switch or account control is drawn in the foot;
+    the popup, and no separate colour picker, language switch or account control is drawn in the foot;
   - a press on the row opens the popup upward (its bottom above the row's top), inside the window, in the page's own panel colour; a second press, a press outside and Escape
     close it, and Escape leaves the drawer open;
   - the theme button in the popup still steps the colour (the page's data-theme), and the language switch still changes the language;
@@ -33,9 +33,9 @@ STATE = r"""(() => {
   return {
     rows: side.querySelectorAll('#v3-acc-row').length, pops: document.querySelectorAll('#v3-acc-pop').length,
     popInSide: side.contains(pop), rowInFoot: foot.contains(row),
-    inFoot: ['#v3-theme', '.side-lang', '#v3-advanced', '#v3-color-l'].filter((s) => foot.querySelector(s)),
+    inFoot: ['#v3-theme', '.side-lang', '#v3-advanced', '#v3-color-l', '#side-colors'].filter((s) => foot.querySelector(s)),
     inPop: ['#v3-theme', '.side-lang', '#v3-advanced'].filter((s) => pop.querySelector(s)),
-    colorTools: document.querySelectorAll('#side-colors').length && getComputedStyle(document.getElementById('side-colors')).display,
+    colorTools: [...document.querySelectorAll('#side-colors')].map((e) => pop.contains(e)),
     row: box(row), pop: box(pop), popBg: getComputedStyle(pop).backgroundColor, panel: getComputedStyle(document.documentElement).getPropertyValue('--panel').trim(),
     ver: ver && ver.getClientRects().length ? { text: ver.textContent, t: box(ver).t, inPop: pop.contains(ver) } : null,
     w: innerWidth, h: innerHeight, expanded: row.getAttribute('aria-expanded'),
@@ -58,7 +58,7 @@ def test_one_row_one_popup_and_the_controls_are_in_the_popup(served, browser, mo
     assert s["rows"] == 1 and s["pops"] == 1 and s["rowInFoot"] and not s["popInSide"], s
     assert s["inFoot"] == [], s   # none of the controls the popup now holds is drawn in the foot
     assert s["inPop"] == ["#v3-theme", ".side-lang", "#v3-advanced"], s
-    assert s["colorTools"] in (0, "none"), s
+    assert s["colorTools"] in ([], [True]), s   # the colour picker's mount is not in the foot: where the page has one it is in the popup
     assert browser.evaluate(SHUT) and s["expanded"] == "false"
 
 
