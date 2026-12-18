@@ -578,7 +578,7 @@
 #SALA_BEDROCK_SM_PROFILE=        # the profile's name in that file. Empty: "not connected"
 #SALA_BEDROCK_SM_PROFILES=       # the inference profiles, comma separated, each <family>=<ARN or id>, e.g. opus=<id>,sonnet=<id>,haiku=<id>; the family (opus, sonnet,
                                  #   haiku, or a model of spend.py's price table) picks the price row, an entry with none is counted and not priced. Empty: "not connected"
-#SALA_BEDROCK_SM_ACCOUNT=        # the account id that turns a bare profile id into its ARN (an entry that is a whole ARN needs none)
+#SALA_BEDROCK_SM_ACCOUNT=        # the account id that completes a bare profile id into its ARN (an entry that is a whole ARN needs none); the metric query itself sends only the bare id, as CloudWatch records it
 #SALA_BEDROCK_SM_REGION=ap-northeast-2   # the region the metrics are in
 #SALA_BEDROCK_SM_DAILY_TOKENS=10000000   # the marker on the card's bar: tokens a day, input plus output, all profiles
 #SALA_BEDROCK_SM_LABEL=Bedrock key   # the name on the card's pill

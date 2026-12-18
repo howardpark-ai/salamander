@@ -289,7 +289,7 @@ def test_one_get_metric_data_call_asks_for_the_six_series(fake, clock, tmp_path)
     assert [q["Id"] for q in qs] == ["i0", "o0", "i1", "o1", "i2", "o2"]
     assert {q["MetricStat"]["Metric"]["Namespace"] for q in qs} == {"AWS/Bedrock"}
     assert [q["MetricStat"]["Metric"]["MetricName"] for q in qs] == ["InputTokenCount", "OutputTokenCount"] * 3
-    assert [q["MetricStat"]["Metric"]["Dimensions"] for q in qs[::2]] == [[{"Name": "ModelId", "Value": ARNS[f]}] for f in ("opus", "sonnet", "haiku")]
+    assert [q["MetricStat"]["Metric"]["Dimensions"] for q in qs[::2]] == [[{"Name": "ModelId", "Value": IDS[f]}] for f in ("opus", "sonnet", "haiku")]
     assert {q["MetricStat"]["Period"] for q in qs} == {3600} and {q["MetricStat"]["Stat"] for q in qs} == {"Sum"}
     assert argv[argv.index("--end-time") + 1] == "2026-12-15T01:00:00Z"
     assert fake.calls[0]["timeout"] == BK.TIMEOUT
@@ -490,3 +490,13 @@ def test_the_endpoint_answers_off_without_a_call_and_on_with_the_card(world, fak
             time.sleep(0.02)
         assert got["state"] == "ok" and len(fake.calls) == 1
         assert c.get("/api/bedrock-key").json()["state"] == "ok" and len(fake.calls) == 1   # the next poll is answered from memory
+
+
+def test_the_modelid_dimension_is_the_bare_profile_id_for_an_arn_and_for_a_bare_id(fake, clock, tmp_path):
+    """CloudWatch records an application inference profile under its bare id; an ARN as the dimension value reads 0."""
+    cfg = BK.settings()
+    for raw in (f"opus={ARNS['opus']}", f"opus={IDS['opus']}"):
+        qs = BK.queries(BK.parse_profiles(raw, cfg["account"], cfg["region"]))
+        assert [q["Id"] for q in qs] == ["i0", "o0"]
+        for q in qs:
+            assert q["MetricStat"]["Metric"]["Dimensions"] == [{"Name": "ModelId", "Value": IDS["opus"]}]

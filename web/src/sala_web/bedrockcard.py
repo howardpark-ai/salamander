@@ -1,5 +1,5 @@
 """A TEMPORARY card on the Overview: the token use of a Bedrock key, read from CloudWatch (namespace AWS/Bedrock, metrics InputTokenCount
-and OutputTokenCount, dimension ModelId = an application inference profile), for today and this month in KST, per model and in total, with
+and OutputTokenCount, dimension ModelId = the BARE id of an application inference profile), for today and this month in KST, per model and in total, with
 the dollars as an ESTIMATE at the list prices of spend.py (the one price table: nothing here copies a price) and a marker at a daily token line.
 
 It is meant to be removed: SALA_BEDROCK_SM_CARD off (the default) means no card, and not one call to CloudWatch. The settings are read at each
@@ -9,7 +9,9 @@ ask (sala_setting: the environment, else sala's config file), so a change needs 
   SALA_BEDROCK_SM_CREDENTIALS_FILE  a SEPARATE shared-credentials file (the AWS format) that holds the key; SALA_BEDROCK_SM_PROFILE names the profile in it
   SALA_BEDROCK_SM_PROFILES      the inference profiles, comma separated, each "<family>=<arn or id>": the family (opus, sonnet or haiku, or a
                                 price-table model such as claude-opus-5-5) picks the price row; an entry with no family is counted and not priced
-  SALA_BEDROCK_SM_ACCOUNT       the account id that turns a bare profile id into its ARN (an entry that is already an ARN needs none)
+  SALA_BEDROCK_SM_ACCOUNT       the account id that completes a bare profile id into its ARN, which is what an entry is kept as; the metric query
+                                sends only the id after the last "/" (CloudWatch records a profile under its bare id, and an ARN reads 0), so the
+                                account no longer reaches CloudWatch (an entry that is already an ARN needs none)
   SALA_BEDROCK_SM_REGION        the region of the metrics, default ap-northeast-2
   SALA_BEDROCK_SM_DAILY_TOKENS  the marker, tokens a day (input plus output, every profile), default 10000000
   SALA_BEDROCK_SM_LABEL         the name on the card, default "Bedrock key"
@@ -109,12 +111,13 @@ def parse_profiles(raw: str, account: str, region: str) -> list[dict]:
 
 
 def queries(profiles: list[dict]) -> list[dict]:
-    """The GetMetricData queries: ids i0, o0, i1, o1, … (input and output of each profile, in order)."""
+    """The GetMetricData queries: ids i0, o0, i1, o1, … (input and output of each profile, in order). The ModelId value is the bare profile id
+    (the part after the last "/" of the ARN), the name CloudWatch records an application inference profile under."""
     qs = []
     for n, p in enumerate(profiles):
         for tag, metric in zip("io", METRICS):
             qs.append({"Id": f"{tag}{n}", "MetricStat": {"Metric": {"Namespace": NAMESPACE, "MetricName": metric,
-                                                                  "Dimensions": [{"Name": "ModelId", "Value": p["arn"]}]},
+                                                                  "Dimensions": [{"Name": "ModelId", "Value": p["arn"].rsplit("/", 1)[-1]}]},
                                                         "Period": PERIOD, "Stat": "Sum"}, "ReturnData": True})
     return qs
 
