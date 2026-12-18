@@ -2,7 +2,7 @@
 
 The sign-in is the one of the app's other calls (the gate's session cookie that the app sign-in hands the WebView, appsignin.py), and
 the routes are the owner's (app.py's `owned`), as /api/call-record is, except on the app-only door: a request that the proxy marked
-`X-Sala-Door: app` (door.py) is answered with no sign-in, as the package is public and the install re-checks its signature. Two files hold the publication, fixed names under sala's state
+`X-Sala-Door: app` (door.py), or `key` with the right proxy key, is answered with no sign-in, as the package is public and the install re-checks its signature. Two files hold the publication, fixed names under sala's state
 directory, so nothing in a request picks a file:
 
   app-update/latest.json   {"versionCode": int, "versionName": str, "size": int, "sha256": 64 hex digits}
@@ -27,7 +27,8 @@ from starlette.routing import Route
 
 from .apphelpers import log, logged
 from .config import Settings
-from .door import is_app_door
+from .door import is_app_door, is_key_door
+from .owner import proxy_key_matches
 
 APK_TYPE = "application/vnd.android.package-archive"
 FOLDER = "app-update"
@@ -165,11 +166,11 @@ def routes(settings: Settings, owned) -> list[Route]:
         return StreamingResponse(iterate_in_threadpool(body()), status_code=206 if want else 200, media_type=APK_TYPE, headers=headers)
 
     def door_or_owned(handler):
-        """A GET that came in by the app-only door (door.py) needs no sign-in; any other door keeps the owner check."""
+        """A GET that came in by the app-only door (door.py), or by the key door with the proxy's key, needs no sign-in; any other door keeps the owner check."""
         guarded = owned(handler)
 
         async def view(request: Request) -> Response:
-            if is_app_door(request.headers):
+            if is_app_door(request.headers) or (is_key_door(request.headers) and proxy_key_matches(request.headers)):
                 return await handler(request)
             return await guarded(request)
         return view

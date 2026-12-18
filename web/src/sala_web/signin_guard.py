@@ -26,7 +26,8 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .config import sala_setting
-from .door import is_app_door
+from .door import is_app_door, is_key_door
+from .owner import proxy_key_matches
 
 SETTING = "SALA_REQUIRE_SIGNIN"
 ON_VALUES = ("1", "true", "on", "yes")
@@ -49,8 +50,8 @@ ALLOWED: dict[str, tuple[str, ...]] = {
 }
 
 
-# open only on the app-only door (door.py): the public Android package and its version file. Keyed by path like ALLOWED, but a request passes only
-# with the proxy's door header; the same path on any other door is not allowed here.
+# open only on the app-only door (door.py), or the key door (key_door_guard.py) with the proxy key: the public Android package and its version file. Keyed by path like ALLOWED, but a request passes only
+# with the proxy's door header (and key); the same path on any other door is not allowed here.
 APP_DOOR_ALLOWED: dict[str, tuple[str, ...]] = {
     "/app-update/latest": ("GET",),
     "/app-update/apk": ("GET",),
@@ -66,7 +67,7 @@ def is_allowed(method: str, path: str) -> bool:
 
 
 def is_allowed_at_door(method: str, path: str, headers) -> bool:
-    return method in APP_DOOR_ALLOWED.get(path, ()) and is_app_door(headers)
+    return method in APP_DOOR_ALLOWED.get(path, ()) and (is_app_door(headers) or (is_key_door(headers) and proxy_key_matches(headers)))
 
 
 class SigninGuard:
