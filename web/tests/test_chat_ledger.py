@@ -642,3 +642,21 @@ def test_a_row_with_no_hand_off_item_stays_closed_by_the_plain_reply(tmp_path):
     lines, links = two_prompts_one_plain_answer(tmp_path)
     assert LG.sync_items(tmp_path, lines, [((), True)], [item("demo-a#7", "m-1f2e3d4c")], NOW + 12 * MIN, ZONE) == 0
     assert state(tmp_path, NOW + 13 * MIN) == {"p:u1": ("closed", "rendered"), "p:u2": ("closed", "rendered")}
+
+
+def test_a_result_written_between_the_hand_off_and_the_late_link_closes_the_given_back_row(tmp_path):
+    lines, links = two_prompts_one_plain_answer(tmp_path)
+    result = RC.event("delivery", "d:r2", NOW + 10 * MIN, "demo-a#7 is done, here is the result", to="human", addresses=[])
+    rec(tmp_path, result)
+    LG.sync_items(tmp_path, lines, links, [item("demo-a#7", "m-1f2e3d4c")], NOW + 12 * MIN, ZONE)
+    drawn(tmp_path, "r2", NOW + 13 * MIN)
+    LG.settle(tmp_path, NOW + 13 * MIN, ZONE)
+    assert state(tmp_path, NOW + 14 * MIN)["p:u1"] == ("closed", "rendered")
+
+
+def test_the_reply_that_closed_the_row_first_does_not_close_it_again_on_the_single_delivery_path(tmp_path):
+    lines, links = two_prompts_one_plain_answer(tmp_path)
+    LG.sync_items(tmp_path, lines, links, [item("demo-a#7", "m-1f2e3d4c")], NOW + 12 * MIN, ZONE)
+    next_day = NOW + 20 * 60 * MIN      # another day's file: the first close is not in it, so only the row itself can refuse
+    assert LG.close_for_delivery(tmp_path, "d:r1", "rendered", next_day, ZONE) == 0
+    assert state(tmp_path, next_day + MIN)["p:u1"] == ("open", "")

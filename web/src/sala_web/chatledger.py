@@ -178,7 +178,7 @@ def events(root: Path, now_ms: int, back: int = LOOKBACK_DAYS, zone=None) -> lis
 
 
 def fold(evs: list[dict]) -> list[dict]:
-    """The rows of `evs`, oldest first: {id, ts, src, session, item, aliases, pts, h, c, t, state, why, closed_at, by, reopened_at[, client]}. `state` is "open" or "closed". An `o:` row
+    """The rows of `evs`, oldest first: {id, ts, src, session, item, aliases, pts, h, c, t, state, why, closed_at, by, reopened_at, reopened_by[, client]}. `state` is "open" or "closed". An `o:` row
     an open names in `alias` is merged into that open's row (the earlier time stays), and a close or link on either id counts for the row."""
     rows: dict[str, dict] = {}
     canon: dict[str, str] = {}
@@ -187,7 +187,7 @@ def fold(evs: list[dict]) -> list[dict]:
         if e["kind"] != "open":
             continue
         row = rows.get(e["id"]) or {"id": e["id"], "ts": e["ts"], "src": e.get("src") or "", "session": e.get("session") or "", "item": "", "aliases": [],
-                                     "pts": e.get("pts") or e["ts"], "h": e.get("h") or "", "c": e.get("c") or "", "t": e.get("t") or "", "state": "open", "why": "", "closed_at": None, "by": "", "reopened_at": None}
+                                     "pts": e.get("pts") or e["ts"], "h": e.get("h") or "", "c": e.get("c") or "", "t": e.get("t") or "", "state": "open", "why": "", "closed_at": None, "by": "", "reopened_at": None, "reopened_by": ""}
         if isinstance(e.get("client"), dict):
             row["client"] = e["client"]
         rows[e["id"]] = row
@@ -213,7 +213,7 @@ def fold(evs: list[dict]) -> list[dict]:
         if e["kind"] == "link" and not r["item"]:
             r["item"] = e["item"]
             if r["state"] == "closed" and r["why"] == "rendered" and e["ts"] - r["closed_at"] <= LATE_LINK_MS:
-                r.update(state="open", why="", closed_at=None, by="", reopened_at=e["ts"])
+                r.update(state="open", why="", closed_at=None, by="", reopened_at=e["ts"], reopened_by=r["by"])
         elif e["kind"] == "close" and r["state"] == "open":
             r.update(state="closed", why=e["why"], closed_at=e["ts"], by=e.get("by") or "")
     return sorted(rows.values(), key=lambda r: (r["ts"], r["id"]))
@@ -353,7 +353,7 @@ def answers(rec: list[dict], open_: list[dict]) -> dict[str, list[str]]:
         named = set(SP.named_items(e.get("text") or ""))
         if not named:
             continue
-        hit = [r for item, r in linked if IR.resolve(item, named) in named and e["ts"] >= (r.get("reopened_at") or r["ts"])]
+        hit = [r for item, r in linked if IR.resolve(item, named) in named and e["ts"] >= r["ts"] and e["id"] != r.get("reopened_by")]
         if hit and CT.split_label(e.get("text") or "")[0] != "pre-answer":
             ids = out.setdefault(e["id"], [])
             for r in hit:
@@ -364,13 +364,12 @@ def answers(rec: list[dict], open_: list[dict]) -> dict[str, list[str]]:
 
 def _close(root: Path, ids_by_delivery: dict[str, list[str]], why: str, now_ms: int, zone=None, rec: list[dict] | None = None) -> int:
     """Close the open rows `ids_by_delivery` names. With `rec` (the record's events) given, a drawn `[pre-answer]` reply (why rendered) does not close a row that is
-    linked to a board item: the request is still unreceived, and its result, or the item's end, closes it later. A row given back by a late link (`reopened_at`) is
-    closed by no reply written before that, the one that closed it first included."""
+    linked to a board item: the request is still unreceived, and its result, or the item's end, closes it later. A row given back by a late link is not closed again by the
+    delivery that closed it first (`reopened_by`); a later reply, or one written between the hand-off and the link, closes it."""
     rs = [r for r in _rows(root, now_ms, zone=zone) if r["state"] == "open"]
     if not rs:
         return 0
     first = pre_answers(rec) if rec is not None and why == "rendered" else set()
-    wrote = {e["id"]: e["ts"] for e in rec if e["kind"] == "delivery"} if rec is not None else {}
     at: dict[str, dict] = {}
     for r in rs:
         for i in [r["id"], *r["aliases"]]:
@@ -380,7 +379,7 @@ def _close(root: Path, ids_by_delivery: dict[str, list[str]], why: str, now_ms: 
     for did, ids in ids_by_delivery.items():
         for i in ids:
             r = at.get(i)
-            if r is not None and r["id"] not in done and not (did in first and r["item"]) and not (r["reopened_at"] and wrote.get(did, r["reopened_at"] + 1) <= r["reopened_at"]):
+            if r is not None and r["id"] not in done and not (did in first and r["item"]) and did != r["reopened_by"]:
                 done.add(r["id"])
                 out.append(event("close", r["id"], now_ms, why=why, by=did))
     return append(root, out, zone) if out else 0

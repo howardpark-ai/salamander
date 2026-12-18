@@ -216,10 +216,32 @@ def parked_item(n=1, phase="waiting", state="open"):
     return {**board_item(n, state), "phase": phase}
 
 
-@pytest.mark.parametrize("phase", PR.PARKED)
-def test_a_parked_item_with_a_request_row_and_no_result_yet_is_one_row(phase):
-    got = PR.compute([], [], [parked_item(1, phase)], [ledger_row("demo#1")], None, set())
+def test_a_waiting_item_with_a_request_row_and_no_result_yet_is_one_working_row():
+    got = PR.compute([], [], [parked_item(1, "waiting")], [ledger_row("demo#1")], None, set())
     assert [(r["state"], r["item"]["id"]) for r in got] == [("working", "demo#1")]
+
+
+def test_an_item_on_the_owners_move_with_a_request_row_is_not_drawn_and_is_drawn_again_when_the_phase_changes():
+    row = [ledger_row("demo#1")]
+    assert PR.compute([], [], [parked_item(1, "your-move")], row, None, set()) == []
+    got = PR.compute([], [], [parked_item(1, "agents")], row, None, set())
+    assert [(r["state"], r["item"]["id"]) for r in got] == [("working", "demo#1")]
+
+
+def test_three_requests_of_a_day_draw_only_the_one_being_worked():
+    items = [parked_item(1, "your-move"), parked_item(2, "agents"), parked_item(3, "agents", "done")]
+    rows = [ledger_row(f"demo#{n}", n) for n in (1, 2, 3)]
+    got = PR.compute([], [], items, rows, None, set())
+    assert [(r["state"], r["item"]["id"]) for r in got] == [("working", "demo#2")]
+
+
+def test_a_working_line_whose_item_is_on_the_owners_move_is_not_drawn_but_an_answered_one_is():
+    ids = (("m-00000001",), False)
+    items = [parked_item(1, "your-move") | {"message_id": "m-00000001"}]
+    working = line("asked about demo", state="working", mid="u1")
+    assert PR.compute([working], [ids], items, [ledger_row("demo#1")], None, set()) == []
+    held = line("asked about demo", state="answer-ready", mid="u1", answer="r1")
+    assert [r["state"] for r in PR.compute([held], [ids], items, [ledger_row("demo#1")], None, set())] == ["answer-ready"]
 
 
 @pytest.mark.parametrize("phase", PR.PARKED)

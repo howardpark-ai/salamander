@@ -18,6 +18,7 @@ from sala_web import chatrecord as RC
 from sala_web import chatrendered as CR
 from sala_web import chatreplay as RP
 from test_chat_capture import human, peer, put, reply
+from test_chat_ledger import item, two_prompts_one_plain_answer
 
 ZONE = ZoneInfo("Europe/Berlin")
 NOW = int(datetime.datetime(2026, 10, 14, 12, 0, tzinfo=datetime.timezone.utc).timestamp() * 1000)
@@ -120,3 +121,13 @@ def test_the_command_prints_counts_and_ids_and_no_text(tmp_path):
 def test_a_day_with_no_record_is_reported(tmp_path, capsys):
     assert RP.main(["--state-dir", str(tmp_path)]) == 2
     assert "no chat record" in capsys.readouterr().err
+
+
+def test_replay_does_not_call_a_reopened_row_open_but_answered(tmp_path):
+    lines, links = two_prompts_one_plain_answer(tmp_path)
+    t = NOW + 7 * MIN + 24_000        # the plain reply that closed the row first
+    LG.sync_items(tmp_path, lines, links, [item("demo-a#7", "m-1f2e3d4c")], NOW + 12 * MIN, ZONE)
+    evs = LG.events(tmp_path, NOW + 13 * MIN, zone=ZONE)
+    rec = RC.events_between(tmp_path, RC.day_of(NOW - 3 * RC.DAY_MS, ZONE), RC.day_of(NOW + 13 * MIN, ZONE))
+    res = RP.compare(rec, evs, {"r1": (t + 5_000) / 1000})
+    assert res["open_but_answered"] == []
