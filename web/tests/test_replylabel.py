@@ -110,3 +110,49 @@ def test_label_of_reads_the_last_reply_of_the_turn():
     t = CT.build_turns([human("Status?", 1), assistant("[pre-answer] Looking.", 2), human("and?", 3), assistant("[answer] Done.", 4)])
     assert [x.reply_label for x in t] == ["pre-answer", "answer"] and [CT.label_of(x) for x in t] == ["pre-answer", "answer"]
     assert CT.label_of(CT.build_turns([human("Status?", 1)])[0]) is None
+
+
+BLANK_MARKED = [
+    ("[for Rowan]\n\n[answer]\nIt is due at noon.", "answer"),
+    ("[for Rowan]\n\n\n[answer] It is due at noon.", "answer"),
+    ("[for Rowan]\n \n\t[pre-answer]\nIt is due at noon.", "pre-answer"),
+    ("[for Rowan]: \n\n[pre-answer]: It is due at noon.", "pre-answer"),
+    ("[for Rowan] urgent: Item 7\n\n[answer]\nIt is due at noon.", "answer"),
+]
+
+
+@pytest.mark.parametrize("reply,label", BLANK_MARKED)
+def test_blank_lines_between_the_mark_and_the_label_still_take_the_label_off(tmp_path, reply, label):
+    got, rest = CT.split_label(reply)
+    assert got == label
+    assert "[answer]" not in rest.lower() and "[pre-answer]" not in rest.lower()
+    got, msgs = label_and_shown(tmp_path, reply, hidden=True)
+    assert got == label
+    assert not any("[answer]" in m.lower() or "[pre-answer]" in m.lower() or "[for" in m.lower() for m in msgs), msgs
+    assert any("It is due at noon." in m for m in msgs) or "urgent" in reply
+
+
+def test_a_label_that_is_the_whole_reply_after_blank_lines_shows_nothing(tmp_path):
+    assert CT.split_label("[for Rowan]\n\n[answer]") == ("answer", "[for Rowan]")
+    got, msgs = label_and_shown(tmp_path, "[for Rowan]\n\n[pre-answer]")
+    assert got == "pre-answer" and not any("answer" in m.lower() for m in msgs)
+
+
+def test_a_blank_line_reply_shows_and_rings_without_the_mark_or_the_label(tmp_path):
+    from sala_web import notify as N
+    reply = "[for Rowan]\n\n[answer]\nIt is due at noon."
+    _, msgs = label_and_shown(tmp_path, reply, hidden=True)
+    assert msgs == ["It is due at noon."]
+    assert N.first_line(reply, OWNER, "peer") == "It is due at noon."
+    _, msgs = label_and_shown(tmp_path, reply)
+    assert msgs == ["It is due at noon."]
+    assert N.first_line(reply, OWNER) == "It is due at noon."
+
+
+@pytest.mark.parametrize("reply", [
+    "Item 7 is done.\n\n[answer]\nIt is due at noon.",
+    "[for Rowan] Item 7 is done.\n\n[answer]\nIt is due at noon.",
+    "[for Rowan]\n\nItem 7 is done. [answer] later",
+])
+def test_a_label_after_other_text_stays_plain_text_with_a_mark_too(reply):
+    assert CT.split_label(reply) == (None, reply)
