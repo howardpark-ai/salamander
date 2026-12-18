@@ -103,13 +103,13 @@ MEASURE = """(panel) => [...document.querySelectorAll('#' + panel + ' .wait-row'
 # at a phone's width, in each palette: the number and the "new" tag are at one height (centre within 1 px), the number is whole, and a long title ends in an ellipsis
 FIRST_ROW = """(panel) => [...document.querySelectorAll('#' + panel + ' .wait-row')].map((r) => {
   const id = r.querySelector('.wait-id'), chip = r.querySelector('.new'), ago = r.querySelector(':scope > .wait-line > .v3-facts > .v3-ago'),
-    title = r.querySelector('.wait-link, .wait-title'), line = r.querySelector(':scope > .wait-line').getBoundingClientRect(),
+    title = r.querySelector('.wait-link, .wait-title'), lineEl = r.querySelector(':scope > .wait-line'), line = (lineEl.getClientRects().length ? lineEl : r).getBoundingClientRect(),   // a status card's line is display: contents: its row is the box
     mid = (n) => { const q = n.getBoundingClientRect(); return (q.top + q.bottom) / 2; };
   const range = document.createRange(); if (id) range.selectNodeContents(id);
   return { text: r.querySelector('.wait-subj').textContent, id: id ? id.textContent : null, idMid: id ? mid(id) : null, chipMid: chip ? mid(chip) : null,
     agoMid: ago && ago.getClientRects().length ? mid(ago) : null,
     idCut: id ? id.scrollWidth > id.clientWidth : null, idRects: id ? id.getClientRects().length : null, idInside: id ? id.getBoundingClientRect().right <= line.right + 0.5 : null,
-    idFull: id ? Math.abs(range.getBoundingClientRect().width - id.getBoundingClientRect().width) <= 1 : null,
+    idFull: id ? range.getBoundingClientRect().width <= id.getBoundingClientRect().width + 1 : null,   // the text fits its box (a status card's number box may be wider than its text)
     titleCut: title.scrollWidth > title.clientWidth + 1, ellipsis: getComputedStyle(title).textOverflow, titleBelow: title.getBoundingClientRect().top >= (id ? id.getBoundingClientRect().bottom : line.top) - 0.5 }; })"""
 
 
@@ -140,20 +140,21 @@ def test_every_row_of_both_tabs_is_the_same_two_row_line_with_its_number_before_
     phone = size == PHONE
     assert [r["linked"] for r in moves] == [True, True, True], ("3 moves (linked)", moves)
     assert [r["linked"] for r in onit] == [False, True], ("On it: row 1 (item without url: plain), row 2 (item with url: linked, and under the same #chat-strip-wait rule)", onit)
+    # the second tab's row is a status card now (test_chat_onit_status_card_ui.py: mark, title and time on the first line, state word and number on the second), so the two-row
+    # shape below is the first tab's
+    rows = moves
     seen = [(i, r["linked"], r["h"], r["line"]) for i, r in enumerate(rows)]
     for i, r in enumerate(rows):
         h, line = (82, 64) if phone and r["linked"] else (58, 40)
         assert abs(r["h"] - h) <= 0.5 and r["line"] == line, (f"row {i}: h {h}, line {line}", seen)
-    heights = lambda flag: {r["h"] for r in rows if r["linked"] == flag}
-    assert heights(True).isdisjoint(heights(False)) == phone, ("only on a phone do linked rows differ in height from plain rows", seen)
     assert all(r["inside"] and r["wide"] and r["level"] <= 2 for r in rows), [(r["inside"], r["wide"], r["level"]) for r in rows]
     assert all(r["under"] and r["flush"] for r in rows), ("the title is alone on the second row, flush left, under everything of the first", rows)
     assert all(r["arrow"] is None or r["arrow"] <= 1.5 for r in rows) and any(r["arrow"] is not None for r in moves), ("the arrow is centred between the two rows", rows)
     labelled = [r for r in rows if r["id"]]
-    assert [r["before"] for r in labelled] == [True] * len(labelled) and len(labelled) == 5, ("the number label comes before the title (on the row above it)", rows)
-    assert any(r["text"].startswith(ITEM["id"]) for r in onit), rows
+    assert [r["before"] for r in labelled] == [True] * len(labelled) and len(labelled) == 3, ("the number label comes before the title (on the row above it)", rows)
+    assert any(r["text"].startswith(ITEM["id"]) for r in onit), onit
     if size == PHONE:
-        assert [r["cut"] for r in rows if LONG in r["text"]] == [True] * 2, ("a long title is cut with an ellipsis, never wrapped", [(r["text"], r["cut"]) for r in rows])
+        assert [r["cut"] for r in rows + onit if LONG in r["text"]] == [True] * 2, ("a long title is cut with an ellipsis, never wrapped", [(r["text"], r["cut"]) for r in rows + onit])
 
 
 @pytest.mark.parametrize("theme", ["dark", "light"])
@@ -180,7 +181,7 @@ def test_at_390_px_the_number_and_the_new_tag_share_a_height_the_number_is_whole
     for r in onit:
         if r["id"]:
             assert not r["idCut"] and r["idRects"] == 1 and r["idInside"] and r["idFull"], ("the number is whole, on one line", theme, r)
-        assert r["titleBelow"], ("the title is on the second row", theme, r)
     assert [r["idCut"] for r in onit if r["id"]] == [False, False] and any(LONG in r["text"] and r["titleCut"] and r["ellipsis"] == "ellipsis" for r in onit), (theme, onit)
+    # the time is on the title's line, not the number's (the status card: test_chat_onit_status_card_ui.py)
     labelled = [r for r in onit if r["idMid"] is not None]
-    assert len(labelled) == 2 and all(r["agoMid"] is not None and abs(r["idMid"] - r["agoMid"]) <= 1 for r in labelled), ("the number and the time (v3's .v3-ago) stand at one height", theme, onit)
+    assert len(labelled) == 2 and all(r["agoMid"] is not None and r["agoMid"] < r["idMid"] for r in labelled), ("the time (v3's .v3-ago) is above the number", theme, onit)
