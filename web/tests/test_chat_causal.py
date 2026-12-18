@@ -176,13 +176,46 @@ def test_a_third_peers_relay_of_the_result_makes_its_turn_the_digesting_one_and_
     assert "r1" in CC.draw(w.path, OWNER, T0 + 600)
 
 
-def test_a_relay_that_names_only_one_item_stays_hidden(w, monkeypatch):
+def test_a_relay_that_names_only_one_item_digests_no_row_and_its_answer_goes_through_the_gate(w, monkeypatch):
     lines = relay_shape()
     lines[4]["message"]["content"] = lines[4]["message"]["content"].replace("and demo#2 is merged", "and the rest is pending")
     w.lines(*lines)
+    assert w.texts()[-1] == "The worker fixed demo#1 and merged demo#2."         # labeled [answer], the last message a pre-answer: the gate is open
+    lines[5]["message"]["content"][0]["text"] = "The worker fixed demo#1."          # the same reply with no label stays hidden
+    w.lines(*lines)
     assert w.texts()[-1] == "I asked beta-worker."
+
+
+def labeled_relays():
+    """No work is ever launched. The owner asks and the front agent says `[pre-answer]`; a peer's message starts a turn whose reply is an `[answer]`; the owner asks
+    again, a `[pre-answer]`, a peer's message, an `[answer]`; once more, the last peer message carrying the draft he asked to see."""
+    out = []
+    for n, (ask, ack, news, answer) in enumerate([("find the cause", "Looking.", "cause found", "The cause is a cold cache."),
+                                                  ("and the fix", "On it.", "fix merged", "The fix is merged."),
+                                                  ("show me the draft", "Fetching it.", "draft attached", "Here is the draft: one page.")]):
+        t = 100 * n
+        out += [user(f"h{n}", t, ask), assistant(f"p{n}", t + 1, say(f"[pre-answer] {ack}")),
+                peer(f"c{n}", t + 40, "", news), assistant(f"r{n}", t + 41, say(f"[answer] {answer}"))]
+    return out
+
+
+def test_an_answer_of_a_peer_started_turn_with_no_row_goes_through_the_gate(w, monkeypatch):
+    w.lines(*labeled_relays())
+    assert [t for t in w.texts() if t.startswith(("The ", "Here "))] == ["The cause is a cold cache.", "The fix is merged.", "Here is the draft: one page."]
     CC._MEMO.clear()
-    assert "r1" not in CC.draw(w.path, OWNER, T0 + 600)
+    assert {"r0", "r1", "r2"} <= CC.draw(w.path, OWNER, T0 + 400)
+    assert not [r for r in w.rows(400) if r["state"] == "answer-ready"]
+    assert CC.held(w.path, OWNER, w.state) == []
+
+
+def test_an_answer_of_a_peer_started_turn_after_an_answer_is_held_not_hidden(w, monkeypatch):
+    w.lines(user("h0", 0, "find the cause"), assistant("p0", 1, say("[pre-answer] Looking.")),
+            peer("c0", 40, "", "cause found"), assistant("r0", 41, say("[answer] The cause is a cold cache.")),
+            peer("c1", 80, "", "fix merged"), assistant("r1", 81, say("[answer] The fix is merged.")),
+            peer("c2", 120, "", "chatter"), assistant("r2", 121, say("Noted.")))
+    assert w.texts()[-1] == "The cause is a cold cache."                          # the first goes straight out; the second waits; chatter stays hidden
+    assert CC.held(w.path, OWNER, w.state) == [frozenset({"r1"})]
+    assert "r2" not in CC.drawable(w.path, OWNER, w.state)
 
 
 def test_a_scheduled_turn_draws(w, monkeypatch):
@@ -334,7 +367,8 @@ def ref_urgent(t, got, owner):
 
 def ref_draws_from(turns, facts, owner, digest):
     """`chatcausal.draws_from` as it was before the cost fix: the class of a reply is read from a projection of every fact."""
-    cls = lambda ts_ms: CC.class_at(facts, ts_ms)
+    said = {r["ts"]: lab for t in turns for r in t.replies if isinstance(r.get("ts"), int) and r.get("text") and (lab := CC.CT.split_label(r["text"])[0])}
+    cls = lambda ts_ms: said.get(ts_ms) or CC.class_at(facts, ts_ms)        # a reply's own label first, the projection after
     out: set = set()
     held: list = []
     for i, t in enumerate(turns):
@@ -348,7 +382,7 @@ def ref_draws_from(turns, facts, owner, digest):
             if t.scheduled:
                 continue
             got = frozenset(r["uuid"] for r in t.replies if r.get("uuid") and r.get("text") and not CC.CK.is_stub(CC.CT.unlabeled(r["text"]))
-                            and CC.CT.says(CC.CT._mark_re(owner), CC.CT.unlabeled(r["text"])))
+                            and (CC.CT.says(CC.CT._mark_re(owner), CC.CT.unlabeled(r["text"])) or CC.CT.split_label(r["text"])[0] == "answer"))
         else:
             got = CC._candidates(t, end)
         if not got:

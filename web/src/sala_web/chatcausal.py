@@ -8,14 +8,16 @@ THE RULE. A reply draws in the chat when
      `[for <owner>] urgent: <reason>`, draws at once whatever the gate says;
   3. it DIGESTS an open row's notice: its turn is the digesting turn of a strip row (stripproject.digests) and the reply was written at or after that end.
      It draws once, in its place in the file when nothing held it, or right below the owner's message that released it. The row closes when the screen has
-     drawn it (stripproject: closed, "drawn").
+     drawn it (stripproject: closed, "drawn");
+  4. it is labeled `[answer]` (chatturns.split_label) in a turn that digests no row (a peer's message started it and no work was launched): it goes through
+     rule 3's gate as a digesting reply does, drawn at once or held as a ready row, never hidden. An unlabeled or `[pre-answer]` reply of such a turn stays hidden.
 
 A reply that is none of these stays hidden and counted as a kept line.
 
 THE GATE. A digesting reply draws at once only while the chat's last message is the owner's, a pre-answer, unknown, or there is none. When the last message
 is an answer, the reply is HELD and draws right below the owner's next message that opens the gate. deliveryqueue.decide is the one function that decides
 holds and releases; this module builds its facts (the chat's last message, the class of a reply, what the screen drew) and asks it. The class of a message
-comes from the strip's projection (`class_at`): a reply written while some row is still open is a "pre-answer", any other an "answer". A class that cannot
+is its own `[pre-answer]` / `[answer]` label when it has one, else the strip's projection (`class_at`): a reply written while some row is still open is a "pre-answer", any other an "answer". A class that cannot
 be read leaves the gate open.
 
 HOLD AND OPEN. A held reply stays out of the chat until the owner's next message (it then draws below it: `Drawn.late`) or until he clicks the
@@ -91,7 +93,9 @@ def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None
     reply is neither held nor drawn by this rule, whatever the gate says. The turn a click typed (`chatturns.is_click`) is no message of the owner's here: it
     releases no held reply and does not move `prompt`, and it is passed over as the chat's last message; its replies draw by rule 1, as the replies of any turn he started."""
     digest = SP.digests(facts, float("inf")) if digest is None else digest
-    cls = _class_fn(facts)
+    base = _class_fn(facts)
+    said = {r["ts"]: lab for t in turns for r in t.replies if isinstance(r.get("ts"), int) and r.get("text") and (lab := CT.split_label(r["text"])[0])}
+    cls = lambda ts_ms: said.get(ts_ms) or base(ts_ms)      # a reply's own label first, the strip's projection when it has none
     mark = CT._mark_re(owner)
     out: set = set()
     late: dict = {}
@@ -113,11 +117,11 @@ def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None
             held = []
             continue
         end = digest.get(t.uuid)
-        if end is None:           # a turn that digests no row: only its marked replies are the rule's (a scheduled turn draws whole, with no gate)
+        if end is None:           # a turn that digests no row: only its marked or `[answer]`-labeled replies are the rule's (a scheduled turn draws whole, with no gate)
             if t.scheduled:
                 continue
             got = frozenset(r["uuid"] for r in t.replies if r.get("uuid") and r.get("text") and not CK.is_void(r["text"], t.by)
-                            and CT.says(mark, CT.unlabeled(r["text"])))
+                            and (CT.says(mark, CT.unlabeled(r["text"])) or CT.split_label(r["text"])[0] == "answer"))
         else:
             got = _candidates(t, end)
         got = got - superseded
