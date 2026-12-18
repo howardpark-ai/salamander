@@ -339,7 +339,7 @@ def answers(rec: list[dict], open_: list[dict]) -> dict[str, list[str]]:
 
     Only rows linked to an item can be answered this way, and only a delivery written after the oldest of them can answer one, so no other delivery is read."""
     out = windows(rec)
-    linked = [(r["item"].lower(), r) for r in open_ if r["item"]]
+    linked = [(r["item"], r) for r in open_ if r["item"]]
     if not linked:
         return out
     since = min(r["ts"] for _, r in linked)
@@ -349,7 +349,7 @@ def answers(rec: list[dict], open_: list[dict]) -> dict[str, list[str]]:
         named = set(SP.named_items(e.get("text") or ""))
         if not named:
             continue
-        hit = [r for item, r in linked if item in named and e["ts"] >= r["ts"]]
+        hit = [r for item, r in linked if IR.resolve(item, named) in named and e["ts"] >= r["ts"]]
         if hit and CT.split_label(e.get("text") or "")[0] != "pre-answer":
             ids = out.setdefault(e["id"], [])
             for r in hit:
@@ -463,6 +463,7 @@ def sync_items(root: Path, lines: list[dict], links: list, requests: list[dict] 
         return 0
     by_msg = {it["message_id"]: it for it in requests if it.get("message_id")}
     done = {str(it["id"]).lower() for it in requests if it.get("state") == "done" and "#" in str(it.get("id"))}
+    known = {str(it["id"]).lower() for it in requests}      # a row's item may be as the person typed it (`a7`): resolve it to the board's `board#N` before comparing
     evs: list[dict] = []
     mine = {r["id"]: r for r in open_}
     for i, line in enumerate(lines):
@@ -473,6 +474,6 @@ def sync_items(root: Path, lines: list[dict], links: list, requests: list[dict] 
             evs.append(event("link", row["id"], now_ms, item=item))
             row["item"] = item
     for r in open_:
-        if r["item"] and r["item"].lower() in done:
+        if r["item"] and IR.resolve(r["item"], known) in done:
             evs.append(event("close", r["id"], now_ms, why="item_done"))
     return append(root, evs, zone) if evs else 0
