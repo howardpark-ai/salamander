@@ -16,7 +16,9 @@ ask (sala_setting: the environment, else sala's config file), so a change needs 
   SALA_BEDROCK_SM_AWS_CMD       the aws command, default the one on PATH, else ~/.local/bin/aws
 
 The client is the aws CLI (sala-web has no boto3 and takes no new dependency), run as a subprocess with a timeout and a CLEAN environment: only
-the credentials file and the profile name reach it (never ~/.aws, never the lane's AWS_PROFILE), and one `cloudwatch get-metric-data` asks
+PATH, HOME (the state dir), AWS_SHARED_CREDENTIALS_FILE (the credentials file), AWS_CONFIG_FILE (/dev/null), AWS_EC2_METADATA_DISABLED,
+AWS_PAGER (empty) and AWS_DEFAULT_REGION (the region) reach it, and the profile name goes as --profile (never ~/.aws, never the lane's
+AWS_PROFILE or any ambient key), and one `cloudwatch get-metric-data` asks
 for the six series (three profiles, in and out) over the KST month at hourly periods. The credential is only a path here: this module never
 opens the file, never prints a key, and the card's words are fixed sentences chosen by a reason code, never the CLI's own message (which can
 carry an ARN or a key id). The answer is held in memory for 5 minutes (a failure for 60 seconds) by swr.py, so the page's polling is
@@ -65,13 +67,15 @@ class Unreadable(Exception):
 
 
 def settings() -> dict:
-    """The card's settings as they stand now (see the module docstring)."""
+    """The card's settings as they stand now (see the module docstring). Off reads no other setting."""
+    if sala_setting("SALA_BEDROCK_SM_CARD").strip().lower() not in TRUE:
+        return {"on": False}
     try:
         line = int(sala_setting("SALA_BEDROCK_SM_DAILY_TOKENS") or DEFAULT_LINE)
     except ValueError:
         line = DEFAULT_LINE
     return {
-        "on": sala_setting("SALA_BEDROCK_SM_CARD").strip().lower() in TRUE,
+        "on": True,
         "label": sala_setting("SALA_BEDROCK_SM_LABEL").strip() or DEFAULT_LABEL,
         "credentials": sala_setting("SALA_BEDROCK_SM_CREDENTIALS_FILE").strip(),
         "profile": sala_setting("SALA_BEDROCK_SM_PROFILE").strip(),
@@ -207,6 +211,7 @@ class BedrockCard:
         self.now = now
         self._swr = SWR.Revalidating(None, TTL, ERROR_RETRY, {"series": None})
         self._want: tuple | None = None
+        self._read_key: tuple | None = None   # the key the latest read began with
 
     def get(self) -> dict:
         cfg = settings()
@@ -220,19 +225,23 @@ class BedrockCard:
             return {**head, "state": "not_connected", "settings": {"credentials": bool(cfg["credentials"]), "profile": bool(cfg["profile"]),
                                                                     "profiles": bool(profiles)}}
         arns = [p["arn"] for p in profiles]
-        want = (kst_day(now), head["since"], arns)
-        if want != self._want:   # a new KST day or month, or other profiles: the series is read again now (once, not at each ask)
+        key = (cfg["credentials"], cfg["profile"], cfg["region"], arns)   # what a read depends on besides the time
+        want = (kst_day(now), head["since"], key)
+        if want != self._want:   # a new KST day or month, or other settings: the series is read again now (once, not at each ask)
             self._want = want
             self._swr.expire()
-        got = self._swr.serve(lambda: self._refresh(cfg, profiles))
+        if self._read_key != key and not self._swr.running:
+            self._swr.expire()   # the last read began under other settings and ended after expire(), which it overwrote: read again now
+        got = self._swr.serve(lambda: self._refresh(cfg, profiles, key))
         out = {**head, "fetchedAt": got.get("fetchedAt"), "refreshing": bool(got.get("refreshing"))}
         if got.get("errorKind"):   # the last read failed (whatever the answer before it was): the card says so
             return {**out, "state": "cant_read", "reason": got.get("reason") or "failed"}
-        if got.get("series") is None or got.get("arns") != arns:
+        if got.get("series") is None or got.get("key") != key:
             return {**out, "state": "pending"}
         return {**out, "state": "ok", **figures(got["series"], profiles, now)}
 
-    async def _refresh(self, cfg: dict, profiles: list[dict]) -> dict:
+    async def _refresh(self, cfg: dict, profiles: list[dict], key: tuple) -> dict:
+        self._read_key = key
         now = self.now()
         try:
             series = await asyncio.to_thread(read_metrics, cfg, profiles, SPD.month_start(now), now, self.state_dir)
@@ -240,7 +249,7 @@ class BedrockCard:
             self._swr.state["reason"] = e.reason   # kept with the failure, beside the answer's own error fields
             raise SWR.Failed("CloudWatch could not be read") from None
         return {"series": series, "day": kst_day(now), "month": SPD.month_start(now).strftime("%Y-%m-%d"),
-                "arns": [p["arn"] for p in profiles], "reason": None}
+                "key": key, "reason": None}
 
 
 __all__ = ["BedrockCard", "settings", "parse_profiles", "figures", "read_metrics", "Unreadable"]

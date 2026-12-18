@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import subprocess
+import threading
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -304,7 +305,7 @@ def test_the_command_gets_a_clean_environment_with_only_the_file_and_the_profile
     assert env["AWS_SHARED_CREDENTIALS_FILE"] == str(fake.creds)
     assert env["AWS_CONFIG_FILE"] == "/dev/null" and env["HOME"] == str(tmp_path)   # never ~/.aws
     assert not any(k.startswith("AWS_") and k in ("AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN") for k in env)
-    assert set(env) <= {"PATH", "HOME", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", "AWS_EC2_METADATA_DISABLED", "AWS_PAGER", "AWS_DEFAULT_REGION"}
+    assert set(env) == {"PATH", "HOME", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", "AWS_EC2_METADATA_DISABLED", "AWS_PAGER", "AWS_DEFAULT_REGION"}
     assert "ambient" not in json.dumps(fake.calls)
 
 
@@ -380,6 +381,96 @@ def test_other_profiles_are_never_drawn_with_the_old_read(fake, clock, monkeypat
         return first, card.get()
     first, second = asyncio.run(go())
     assert first["state"] == "pending" and second["state"] == "ok" and len(fake.calls) == 2
+
+
+def full_arns(monkeypatch, region="ap-northeast-2"):
+    """The profiles as full ARNs, so a change of the region setting alone leaves the ARNs as they were."""
+    monkeypatch.setenv("SALA_BEDROCK_SM_PROFILES", ",".join(f"{f}={a}" for f, a in ARNS.items()))
+
+
+def change_profile(monkeypatch, fake, tmp_path):
+    monkeypatch.setenv("SALA_BEDROCK_SM_PROFILE", "other")
+
+
+def change_credentials(monkeypatch, fake, tmp_path):
+    other = tmp_path / "other-credentials"
+    other.write_text("[example]\n")
+    monkeypatch.setenv("SALA_BEDROCK_SM_CREDENTIALS_FILE", str(other))
+
+
+def change_region(monkeypatch, fake, tmp_path):
+    monkeypatch.setenv("SALA_BEDROCK_SM_REGION", "us-east-1")
+
+
+CHANGES = [change_profile, change_credentials, change_region]
+
+
+@pytest.mark.parametrize("change", CHANGES, ids=lambda f: f.__name__)
+def test_other_settings_with_the_same_arns_are_never_drawn_with_the_old_read(fake, clock, monkeypatch, tmp_path, change):
+    full_arns(monkeypatch)
+    card, _ = card_at(tmp_path, kst(2026, 12, 15, 10))
+    assert ask(card)["state"] == "ok"
+    change(monkeypatch, fake, tmp_path)
+
+    async def go():
+        first = card.get()
+        started = card._swr.running
+        while card._swr.running:
+            await asyncio.sleep(0)
+        return first, started, card.get()
+    first, started, second = asyncio.run(go())
+    assert first["state"] == "pending" and started and second["state"] == "ok" and len(fake.calls) == 2
+
+
+class Gated(Fake):
+    """The first read waits until `release` is set (it runs in a worker thread), so a setting can change while it is in flight."""
+
+    def __init__(self):
+        super().__init__()
+        self.release = threading.Event()
+
+    def __call__(self, argv, env, timeout):
+        if not self.calls:
+            assert self.release.wait(10)
+        return super().__call__(argv, env, timeout)
+
+
+@pytest.mark.parametrize("change", CHANGES, ids=lambda f: f.__name__)
+def test_a_setting_changed_during_a_read_reads_again_at_once_not_a_ttl_later(fake, clock, monkeypatch, tmp_path, change):
+    gated = Gated()
+    monkeypatch.setattr(BK, "_run", gated)
+    full_arns(monkeypatch)
+    card, _ = card_at(tmp_path, kst(2026, 12, 15, 10))
+
+    async def go():
+        card.get()   # starts the read under the old settings
+        await asyncio.sleep(0)
+        assert card._swr.running
+        change(monkeypatch, fake, tmp_path)
+        assert card.get()["state"] == "pending"   # asked under the new settings while the old read is in flight
+        gated.release.set()
+        while card._swr.running:
+            await asyncio.sleep(0)
+        mid = card.get()   # the old read has ended: it must not be drawn, and a new read starts now
+        started = card._swr.running
+        while card._swr.running:
+            await asyncio.sleep(0)
+        return mid, started, card.get()
+    mid, started, last = asyncio.run(go())
+    assert mid["state"] == "pending" and started and last["state"] == "ok" and len(gated.calls) == 2   # no clock move: no TTL passed
+
+
+def test_card_off_reads_one_setting_only(fake, monkeypatch, tmp_path):
+    seen, real = [], BK.sala_setting
+
+    def counting(name, default=""):
+        seen.append(name)
+        return real(name, default)
+    monkeypatch.setattr(BK, "sala_setting", counting)
+    monkeypatch.setenv("SALA_BEDROCK_SM_CARD", "")
+    card, _ = card_at(tmp_path, kst(2026, 12, 15, 10))
+    assert card.get() == {"on": False}
+    assert seen == ["SALA_BEDROCK_SM_CARD"] and fake.calls == []
 
 
 # ── the endpoint ─────────────────────────────────────────────────────────────
