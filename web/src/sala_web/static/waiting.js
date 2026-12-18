@@ -23,7 +23,9 @@
   const ids = new Map();   // session name -> the id the server's answers gave
   const refOf = (name) => {
     const s = state.byName.get(name) || (state.current && state.current.name === name ? state.current : null);
-    return ids.get(name) || (s && s.agentId) || name;
+    const id = s && s.agentId;
+    if (id) { if (ids.has(name)) ids.set(name, id); return id; }   // the list's id wins; a cached one that differs is replaced
+    return ids.get(name) || name;
   };
   const url = (name, rest = "") => `api/outbox/${encodeURIComponent(refOf(name))}${rest}`;
   const learn = (name, d) => { if (d && typeof d.id === "string" && d.id) ids.set(d.renamedTo || name, d.id); };

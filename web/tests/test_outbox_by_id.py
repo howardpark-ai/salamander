@@ -157,3 +157,28 @@ def test_renamed_to_is_sent_exactly_when_the_ref_was_an_old_name_even_a_hex_look
     for ref in (long_id, "abcd1234", "abcd1234-0000", NAME):
         body = env.client.get(f"/api/outbox/{ref}").json()
         assert body["id"] == long_id and "renamedTo" not in body, ref
+
+
+def test_an_old_name_two_sessions_share_moves_to_neither(tmp_path):
+    root = tmp_path / "outbox"
+    OB.Outbox(root).add("demo-w", "held for the second", [])
+    a = SimpleNamespace(name="demo-a", agent_id="demo-id-1", aliases=["demo-w"])
+    b = SimpleNamespace(name="demo-b", agent_id="demo-id-2", aliases=["demo-w"])
+    ob = OB.Outbox(root)
+    for s in (a, b):
+        ob.adopt_for(s, [a, b])
+    assert ob.entries("demo-id-1") == [] and ob.entries("demo-id-2") == []
+    assert (root / "demo-w.json").is_file()
+
+
+def test_an_unreadable_old_file_stays_and_the_readable_ones_still_move(tmp_path):
+    root = tmp_path / "outbox"
+    OB.Outbox(root).add("demo-b", "readable", [])
+    root.mkdir(exist_ok=True)
+    (root / "demo-a.json").write_text("{not json")
+    ob = OB.Outbox(root)
+    assert ob.adopt("demo-id-1", ["demo-a", "demo-b"]) is True
+    assert [m["text"] for m in ob.entries("demo-id-1")] == ["readable"]
+    assert (root / "demo-id-1.json").is_file()
+    assert (root / "demo-a.json").read_text() == "{not json"
+    assert not (root / "demo-b.json").exists()
