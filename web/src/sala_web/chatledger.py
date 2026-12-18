@@ -12,7 +12,8 @@ the last LOOKBACK_DAYS days: a single file would grow for good and be read whole
          of an outbox message with its transcript line), `c` a hash of the strip's cut of the text, `t` that cut itself (the words the panel draws on the row; older rows have none), `pts` the prompt's own time when
          the row's `ts` is the earlier time it was typed. `alias` names the `o:` row this open takes over (one request, one row, never two).
          `client` (an `o:` row of the web chat only; older rows have none) is where the message was sent from: {kind, app_version, label, ua, web_build?}, clientkind.py.
-  link   {id, ts, item}  the board item the request turned into (known after the work is launched).
+  link   {id, ts, item}  the board item the request turned into (known after the work is launched). A link written at most LATE_LINK_MS after a `rendered` close of a row
+         that had no item reopens the row (the reply was no answer to the work, which was handed off after it): there is no reopen event, `fold` reads the link as one.
   close  {id, ts, why, by?}  `why` is rendered (a reply addressed to the person was drawn in the chat; a drawn `[pre-answer]` reply does not close a row linked to a board item), click (he clicked the row), item_done (the linked board
          item finished) or superseded_by_later_turn (a reply to it is recorded, the page never reported it drawn, and he has since typed a later request in the same
          session: `supersede`). `by` is the delivery that closed it.
@@ -45,6 +46,7 @@ KINDS = ("open", "link", "close")
 WHYS = ("rendered", "click", "item_done", "superseded_by_later_turn")
 LOOKBACK_DAYS = 3                 # a row older than this is not read (the panel covers a day)
 JOIN_MAX_MS = 6 * 3_600_000       # an outbox message and its transcript line are at most this far apart
+LATE_LINK_MS = 30 * 60_000        # a row a reply closed (why rendered) with no item is given back when its hand-off item is linked at most this long after the close
 JOIN_SLACK_MS = 60_000            # the transcript's time may sit a little before the outbox's (clock rounding)
 OPEN_INBOX_SRC: tuple = ()        # inbox kinds that open a row. None: the current panel makes a row only for a message the person typed (stripfacts `messages`)
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,159}")
@@ -67,7 +69,7 @@ def _dir(root: Path) -> Path:
 
 
 def _key(e: dict) -> tuple:
-    return (e["kind"], e["id"], e.get("why") or e.get("item") or "")
+    return (e["kind"], e["id"], e.get("why") or e.get("item") or "", e.get("by") or "" if e["kind"] == "close" else "")
 
 
 def event(kind: str, ident: str, ts: int, **extra) -> dict:
@@ -176,7 +178,7 @@ def events(root: Path, now_ms: int, back: int = LOOKBACK_DAYS, zone=None) -> lis
 
 
 def fold(evs: list[dict]) -> list[dict]:
-    """The rows of `evs`, oldest first: {id, ts, src, session, item, aliases, pts, h, c, t, state, why, closed_at, by[, client]}. `state` is "open" or "closed". An `o:` row
+    """The rows of `evs`, oldest first: {id, ts, src, session, item, aliases, pts, h, c, t, state, why, closed_at, by, reopened_at[, client]}. `state` is "open" or "closed". An `o:` row
     an open names in `alias` is merged into that open's row (the earlier time stays), and a close or link on either id counts for the row."""
     rows: dict[str, dict] = {}
     canon: dict[str, str] = {}
@@ -185,7 +187,7 @@ def fold(evs: list[dict]) -> list[dict]:
         if e["kind"] != "open":
             continue
         row = rows.get(e["id"]) or {"id": e["id"], "ts": e["ts"], "src": e.get("src") or "", "session": e.get("session") or "", "item": "", "aliases": [],
-                                     "pts": e.get("pts") or e["ts"], "h": e.get("h") or "", "c": e.get("c") or "", "t": e.get("t") or "", "state": "open", "why": "", "closed_at": None, "by": ""}
+                                     "pts": e.get("pts") or e["ts"], "h": e.get("h") or "", "c": e.get("c") or "", "t": e.get("t") or "", "state": "open", "why": "", "closed_at": None, "by": "", "reopened_at": None}
         if isinstance(e.get("client"), dict):
             row["client"] = e["client"]
         rows[e["id"]] = row
@@ -210,6 +212,8 @@ def fold(evs: list[dict]) -> list[dict]:
             continue
         if e["kind"] == "link" and not r["item"]:
             r["item"] = e["item"]
+            if r["state"] == "closed" and r["why"] == "rendered" and e["ts"] - r["closed_at"] <= LATE_LINK_MS:
+                r.update(state="open", why="", closed_at=None, by="", reopened_at=e["ts"])
         elif e["kind"] == "close" and r["state"] == "open":
             r.update(state="closed", why=e["why"], closed_at=e["ts"], by=e.get("by") or "")
     return sorted(rows.values(), key=lambda r: (r["ts"], r["id"]))
@@ -349,7 +353,7 @@ def answers(rec: list[dict], open_: list[dict]) -> dict[str, list[str]]:
         named = set(SP.named_items(e.get("text") or ""))
         if not named:
             continue
-        hit = [r for item, r in linked if IR.resolve(item, named) in named and e["ts"] >= r["ts"]]
+        hit = [r for item, r in linked if IR.resolve(item, named) in named and e["ts"] >= (r.get("reopened_at") or r["ts"])]
         if hit and CT.split_label(e.get("text") or "")[0] != "pre-answer":
             ids = out.setdefault(e["id"], [])
             for r in hit:
@@ -360,11 +364,13 @@ def answers(rec: list[dict], open_: list[dict]) -> dict[str, list[str]]:
 
 def _close(root: Path, ids_by_delivery: dict[str, list[str]], why: str, now_ms: int, zone=None, rec: list[dict] | None = None) -> int:
     """Close the open rows `ids_by_delivery` names. With `rec` (the record's events) given, a drawn `[pre-answer]` reply (why rendered) does not close a row that is
-    linked to a board item: the request is still unreceived, and its result, or the item's end, closes it later."""
+    linked to a board item: the request is still unreceived, and its result, or the item's end, closes it later. A row given back by a late link (`reopened_at`) is
+    closed by no reply written before that, the one that closed it first included."""
     rs = [r for r in _rows(root, now_ms, zone=zone) if r["state"] == "open"]
     if not rs:
         return 0
     first = pre_answers(rec) if rec is not None and why == "rendered" else set()
+    wrote = {e["id"]: e["ts"] for e in rec if e["kind"] == "delivery"} if rec is not None else {}
     at: dict[str, dict] = {}
     for r in rs:
         for i in [r["id"], *r["aliases"]]:
@@ -374,7 +380,7 @@ def _close(root: Path, ids_by_delivery: dict[str, list[str]], why: str, now_ms: 
     for did, ids in ids_by_delivery.items():
         for i in ids:
             r = at.get(i)
-            if r is not None and r["id"] not in done and not (did in first and r["item"]):
+            if r is not None and r["id"] not in done and not (did in first and r["item"]) and not (r["reopened_at"] and wrote.get(did, r["reopened_at"] + 1) <= r["reopened_at"]):
                 done.add(r["id"])
                 out.append(event("close", r["id"], now_ms, why=why, by=did))
     return append(root, out, zone) if out else 0
@@ -455,17 +461,21 @@ def texts(root: Path, ids: list[str], now_ms: int, zone=None) -> dict[str, str]:
 def sync_items(root: Path, lines: list[dict], links: list, requests: list[dict] | None, now_ms: int, zone=None) -> int:
     """Called where the panel reads the board's items (chatpage.assemble). `lines` are the strip's shaped lines (each with `mid`, its message's transcript uuid) with
     `links` (each one's hand-off message ids) and `requests` the board items (requestitems.parse). Sets `item` on the open row `p:<mid>` of a line whose message ids
-    name an item, then closes each open row whose item is done (why item_done). Returns how many events were written."""
+    name an item, then closes each open row whose item is done (why item_done). A row closed by a reply (why rendered) with no item, at most LATE_LINK_MS ago, is linked
+    to an open item its line's hand-off message ids name, and `fold` reads that link as the row opening again. Returns how many events were written."""
     if requests is None:
         return 0
-    open_ = open_rows(root, now_ms, zone)
-    if not open_:
+    now_rows = _rows(root, now_ms, zone=zone)
+    open_ = [r for r in now_rows if r["state"] == "open"]
+    late = [r for r in now_rows if r["state"] == "closed" and r["why"] == "rendered" and not r["item"] and now_ms - r["closed_at"] <= LATE_LINK_MS]
+    if not open_ and not late:
         return 0
     by_msg = {it["message_id"]: it for it in requests if it.get("message_id")}
     done = {str(it["id"]).lower() for it in requests if it.get("state") == "done" and "#" in str(it.get("id"))}
     known = {str(it["id"]).lower() for it in requests}      # a row's item may be as the person typed it (`a7`): resolve it to the board's `board#N` before comparing
     evs: list[dict] = []
     mine = {r["id"]: r for r in open_}
+    gone = {r["id"]: r for r in late}      # rows a plain reply closed before their hand-off item was recorded: an open item given by message id gives the row back
     for i, line in enumerate(lines):
         ids = links[i][0] if i < len(links) else ()
         item = next((by_msg[k]["id"] if k in by_msg else k[len("create:"):] for k in ids if k in by_msg or k.startswith("create:")), "")
@@ -473,6 +483,12 @@ def sync_items(root: Path, lines: list[dict], links: list, requests: list[dict] 
         if item and row is not None and not row["item"]:
             evs.append(event("link", row["id"], now_ms, item=item))
             row["item"] = item
+        row = gone.get("p:" + str(line.get("mid") or ""))
+        if row is not None and not row["item"]:
+            it = next((by_msg[k] for k in ids if k in by_msg), None)
+            if it is not None and it.get("state") != "done":
+                evs.append(event("link", row["id"], now_ms, item=it["id"]))
+                row["item"] = it["id"]
     for r in open_:
         if r["item"] and IR.resolve(r["item"], known) in done:
             evs.append(event("close", r["id"], now_ms, why="item_done"))
