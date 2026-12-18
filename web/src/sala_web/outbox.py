@@ -210,13 +210,13 @@ class Outbox:
             gone: list[str] = []                   # names whose file is removed after the merge: read and merged, or not there at all
             for n in names:
                 box = self._boxes.get(n)
-                if box is None and self._file(n).exists():
+                if self._file(n).exists():
                     got = self._read(self._file(n))
-                    box = got[1] if got and got[0] == n else None
-                    if box is not None:
+                    if not got or got[0] != n:
+                        continue                   # unreadable or kept for another name: left on disk, never deleted unmerged (whatever a look cached)
+                    if box is None:
+                        box = got[1]
                         self._settle_after_restart(box)
-                    else:
-                        continue                   # unreadable or kept for another name: left on disk, never deleted unmerged
                 gone.append(n)
                 if box:
                     found.append((n, box))

@@ -149,12 +149,12 @@ def test_the_stream_never_takes_an_old_name_that_another_live_session_holds_now(
 
 
 def test_renamed_to_is_sent_exactly_when_the_ref_was_an_old_name_even_a_hex_looking_one(env):
-    long_id = "abcd1234-0000-0000-0000-000000000001"
-    registry(env, row(long_id, NAME, ["a", "abcd"]))
-    for old in ("a", "abcd"):
+    long_id = "deadbeef01"
+    registry(env, row(long_id, NAME, ["a", "dead"]))
+    for old in ("a", "dead"):
         body = env.client.get(f"/api/outbox/{old}").json()
         assert body["id"] == long_id and body["renamedTo"] == NAME, old          # an old name that happens to start the id is still an old name
-    for ref in (long_id, "abcd1234", "abcd1234-0000", NAME):
+    for ref in (long_id, "deadbeef", "deadbeef0", NAME):
         body = env.client.get(f"/api/outbox/{ref}").json()
         assert body["id"] == long_id and "renamedTo" not in body, ref
 
@@ -181,4 +181,45 @@ def test_an_unreadable_old_file_stays_and_the_readable_ones_still_move(tmp_path)
     assert [m["text"] for m in ob.entries("demo-id-1")] == ["readable"]
     assert (root / "demo-id-1.json").is_file()
     assert (root / "demo-a.json").read_text() == "{not json"
+    assert not (root / "demo-b.json").exists()
+
+
+def test_a_corrupt_old_file_stays_even_when_its_name_was_looked_at_first(tmp_path):
+    root = tmp_path / "outbox"
+    OB.Outbox(root).add("demo-b", "readable", [])
+    (root / "demo-a.json").write_text("{not json")
+    ob = OB.Outbox(root)
+    assert ob.entries("demo-a") == []                                       # a look caches an empty list for the name
+    assert ob.adopt("demo-id-1", ["demo-a", "demo-b"]) is True
+    assert [m["text"] for m in ob.entries("demo-id-1")] == ["readable"]
+    assert (root / "demo-id-1.json").is_file()
+    assert (root / "demo-a.json").read_text() == "{not json"
+    assert not (root / "demo-b.json").exists()
+
+
+def test_a_file_kept_for_another_name_stays_even_when_its_name_was_looked_at_first(tmp_path):
+    root = tmp_path / "outbox"
+    OB.Outbox(root).add("demo-b", "readable", [])
+    (root / "demo-a.json").write_text(json.dumps({"version": 1, "name": "demo-w", "messages": [
+        {"id": "m1", "state": "held", "text": "held for another", "created": 1, "updated": 1}]}))
+    ob = OB.Outbox(root)
+    assert ob.version("demo-a") >= 1                                        # a look caches an empty list for the name
+    assert ob.adopt("demo-id-1", ["demo-a", "demo-b"]) is True
+    assert [m["text"] for m in ob.entries("demo-id-1")] == ["readable"]
+    assert (root / "demo-a.json").is_file()
+    assert "held for another" in (root / "demo-a.json").read_text()
+    assert not (root / "demo-b.json").exists()
+
+
+def test_an_alias_that_is_anothers_current_name_moves_to_neither_until_that_one_looks(tmp_path):
+    root = tmp_path / "outbox"
+    OB.Outbox(root).add("demo-b", "held for b", [])
+    a = SimpleNamespace(name="demo-a", agent_id="demo-id-1", aliases=["demo-b"])
+    b = SimpleNamespace(name="demo-b", agent_id="demo-id-2", aliases=[])
+    ob = OB.Outbox(root)
+    assert ob.adopt_for(a, [a, b]) == "demo-id-1"
+    assert ob.entries("demo-id-1") == []
+    assert (root / "demo-b.json").is_file()
+    assert ob.adopt_for(b, [a, b]) == "demo-id-2"
+    assert [m["text"] for m in ob.entries("demo-id-2")] == ["held for b"]
     assert not (root / "demo-b.json").exists()
