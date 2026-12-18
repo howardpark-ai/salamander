@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from pathlib import Path
 from typing import Callable
 
 from . import board as B
+from . import chatledger as LG
 from . import chatrendered as RN
 from . import colors as CLR
 from . import credit as CR
@@ -33,6 +35,7 @@ from . import sessions as S
 from . import spawn as SP
 from . import spend as SPD
 from . import timingdebug as TD
+from . import tz as TZ
 from . import transcript as TR
 from . import unread as UR
 from . import usage as USG
@@ -80,7 +83,8 @@ class AppState:
         # the owner's whole Your move list for the chat session's strip (yourmove.py): one background read per 30 s, of each board
         self.your_move_cache = YM.YourMoveCache(settings.stackshot_token, settings.stackshot_url, settings.state_dir / "your-move.json", home_name=settings.home_board or "board")
         # the items the server filed for hand-off messages, for the strip's "In progress" rows (requestitems.py): one background read a minute, of each board
-        self.request_items = RQ.RequestItemsCache(settings.stackshot_token, settings.stackshot_url, settings.state_dir / "request-items.json", home_name=settings.home_board or "board")
+        self.request_items = RQ.RequestItemsCache(settings.stackshot_token, settings.stackshot_url, settings.state_dir / "request-items.json", home_name=settings.home_board or "board",
+                                          seed=lambda: LG.unread_items(settings.sala_state_dir, [], int(time.time() * 1000), TZ.zone(), None, cap=RQ.WATCH_MAX, home=settings.home_board or "board"))
         # one board item for the v3 item panel (itempanel.py): read on request with the same token, a copy kept per key
         self.item_reader = IP.ItemReader(settings.stackshot_token, settings.stackshot_url)
         self.canvas_reader = CVP.CanvasReader(self.item_reader)       # the item sheet's inline canvas (previewpanel.py): 3 s, kept 5 s

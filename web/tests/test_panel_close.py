@@ -134,3 +134,38 @@ def test_a_failing_read_leaves_the_item_worked(tmp_path):
     cache.read_item = reading({})
     got = run(settled(cache))
     assert [r["id"] for r in got] == ["demo#1"] and "phase" not in got[0]
+
+
+def refresh(cache):
+    cache._swr._next = 0.0      # the next read of the board is due now
+    return run(settled(cache))
+
+
+def test_a_followed_item_whose_read_fails_keeps_its_last_good_entry(tmp_path):
+    cache = make_cache(tmp_path, Stand([]))
+    answers = {90: {"state": "your-move", "title": "Made item 90", "mover": "build-agent", "updated": time.time()}}
+
+    def read(url, token, n):
+        if isinstance(answers[n], BaseException):
+            raise answers[n]
+        return answers[n]
+    cache.read_item = read
+    cache.watch(["create:demo#90"])
+    assert [(r["id"], r["phase"]) for r in refresh(cache)] == [("demo#90", "your-move")]
+    answers[90] = OSError("timed out")
+    got = refresh(cache)
+    assert [(r["id"], r["phase"], r["message_id"]) for r in got] == [("demo#90", "your-move", "create:demo#90")]
+    assert PR.compute([], [], got, [{"id": "p:u1", "aliases": [], "pts": 1000, "t": "asked", "item": "demo#90"}]) == []      # still the owner's move: no row
+    answers[90] = {"state": "closed", "title": "Made item 90", "mover": "", "updated": time.time()}
+    assert [(r["id"], r["state"]) for r in refresh(cache)] == [("demo#90", "done")]      # a read that says it is over ends it
+
+
+def test_a_followed_entry_older_than_stale_max_is_not_kept_and_one_never_read_is_not_made_up(tmp_path):
+    cache = make_cache(tmp_path, Stand([]))
+    cache.watch(["create:demo#90", "create:demo#91"])
+    src = cache._sources()[0]
+    old = {"id": "demo#90", "state": "open", "phase": "your-move", "title": "t", "message_id": "create:demo#90", "seen_at": time.time() - RI.STALE_MAX - 5}
+    fresh = {**old, "id": "demo#91", "message_id": "create:demo#91", "seen_at": time.time() - 60}
+    cache.read_item = reading({})
+    got = run(cache._states(src, "t", "u", [], False, "en", [old, fresh]))
+    assert [r["id"] for r in got] == ["demo#91"]

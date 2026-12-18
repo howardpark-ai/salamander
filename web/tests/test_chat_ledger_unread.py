@@ -194,3 +194,18 @@ def test_a_row_typed_as_a_short_id_stays_open_while_its_item_is_open(tmp_path):
     root, page = settle(tmp_path, reader, text="please look at d12")
     assert reader.calls == [12]
     assert state(root, NOW + 9 * MIN) == {"o:ab12": ("open", "")}
+
+
+def test_a_cache_built_fresh_follows_the_open_rows_items_with_no_page_poll_and_the_row_stays_hidden_on_the_owners_move(tmp_path):
+    root = tmp_path / "state"
+    ask(root, "please look at demo#12")
+    reader = Reader({12: {"state": "your-move", "title": "a made up item"}})
+    cache = make(tmp_path, reader)
+    cache.seed = lambda: LG.unread_items(root, [], NOW + MIN, ZONE, None, home="demo")
+    page = Page(tmp_path, cache)
+    page.refresh()      # the first read: no page has named the item yet (a restart)
+    assert [(it["id"], it["phase"]) for it in cache.items()] == [("demo#12", "your-move")]
+    assert page.shown()["motion"] == [] and reader.calls == [12]
+    plain = make(tmp_path, Reader({12: {"state": "your-move", "title": "a made up item"}}))      # with no seed the first read has no entry: the page draws nothing from the ledger either
+    Page(tmp_path, plain).refresh()
+    assert plain.items() == [] and Page(tmp_path, plain).shown()["motion"] == []
