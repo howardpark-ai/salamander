@@ -486,12 +486,12 @@ def shown_text(raw: str, mark: re.Pattern) -> str | None:
 
 # THE REPLY-CLASS LABEL. A reply's writer may label it `[pre-answer]` (a first look: what it found, not yet the answer) or `[answer]` (the answer), the same
 # carrier as the owner's mark: on its first line, case-insensitive, with text allowed after it on that line, and an optional `:` after it. With the owner's
-# mark (`[for <owner>]`) the two go together in either order: `[for Rowan] [answer] text`, `[for Rowan]` then `[answer]` on the next line, or the label
+# mark (`[for <owner>]`) the two go together in either order: `[for Rowan] [answer] text`, `[for Rowan]` then `[answer]` on the next line (blank lines between are fine), or the label
 # first and the mark after it. A label anywhere else (in the middle of the text, or on a later line of a reply with no mark) is plain text. The label is
 # never displayed: split_label takes it off, and a reply that is only the label has nothing left to show.
 _LABEL = r"\[(pre-answer|answer)\][ \t]*:?[ \t]*"
 _LABEL_FIRST = re.compile(r"^\s*" + _LABEL + r"\n?", re.I)
-_MARK_THEN_LABEL = re.compile(r"^(\s*\[for [^\]\n]{1,40}\][ \t]*:?(?:[ \t]*urgent[ \t]*:[^\n]*(?=\n))?)(?:[ \t]*\n[ \t]*|[ \t]+)" + _LABEL + r"\n?", re.I)
+_MARK_THEN_LABEL = re.compile(r"^(\s*\[for [^\]\n]{1,40}\][ \t]*:?(?:[ \t]*urgent[ \t]*:[^\n]*(?=\n))?)(?:[ \t]*\n\s*|[ \t]+)" + _LABEL + r"\n?", re.I)
 
 
 def split_label(text: str) -> tuple[str | None, str]:
