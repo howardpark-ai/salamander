@@ -551,7 +551,7 @@ def _record_surface(ag):
     return "" if v is None else v
 
 
-def load_record(path, max_age):
+def load_record(path, max_age, keys_out=None):
     """name -> [(project page key, front, surface)] for every agent of every live project in the project record (surface: the entry's `surface` as
     written; None when the entry has NO such field, which is a sala session; "" when the field is there and empty or null, which is no value and
     is never read as sala, see _surface_unusable); RecordUnavailable with the reason."""
@@ -579,6 +579,8 @@ def load_record(path, max_age):
     for p in projects.values():
         if not isinstance(p, dict) or p.get("retired") is True or not isinstance(p.get("key"), str) or not isinstance(p.get("agents"), dict):
             continue
+        if keys_out is not None:
+            keys_out.add(p["key"])
         for name, ag in p["agents"].items():
             if isinstance(ag, dict) and isinstance(ag.get("front"), bool):
                 out.setdefault(name, []).append((p["key"], ag["front"], _record_surface(ag)))
@@ -1114,8 +1116,25 @@ def is_plain_row(r, sleeping_dir):
             and not r.get("project") and not r.get("role") and not r.get("side") and not row_surface(r) and not r.get("aliases") and len(r.get("transcripts") or []) <= 1)
 
 
+def shown_project(r, keys, rec):
+    """The PROJECT column of the text listing: the row's own project, unless the project record no longer has that key (a page moved, a project archived)
+    and lists the session on exactly one live project: then that key. A row whose key is live, a session the record places nowhere or on several, and a
+    listing with no record keep the row's value."""
+    proj = r.get("project")
+    if not isinstance(proj, str) or not proj.strip() or not keys or proj in keys:
+        return proj
+    hits = rec.get(r.get("name")) or []
+    return hits[0][0] if len(hits) == 1 else proj
+
+
 def cmd_list(R, a):
     rows = [r for r in R.rows.values() if a.all or r.get("state") == "live"]
+    keys, rec = set(), {}
+    if a.record and not a.json:
+        try:
+            rec = load_record(a.record, a.record_max_age, keys)
+        except RecordUnavailable:
+            keys, rec = set(), {}   # no record to ask (stale, missing): the column shows the registry's own value
     rows.sort(key=lambda r: (r.get("name") or "", r.get("created") or ""))
     if a.json:
         out = []
@@ -1135,7 +1154,7 @@ def cmd_list(R, a):
         if not a.full and is_plain_row(r, a.sleeping):   # a live row with nothing recorded but its name: one line below, not a line of dashes
             plain.append(r.get("name") or "-"); continue
         me = "%s%s" % (r.get("model") or "-", "/" + r["effort"] if r.get("effort") else "")
-        out.append((r["id"][:8], r.get("name") or "-", row_state_shown(r, a.sleeping), norm_lane(r.get("lane")) or "-", me, r.get("project") or "-",
+        out.append((r["id"][:8], r.get("name") or "-", row_state_shown(r, a.sleeping), norm_lane(r.get("lane")) or "-", me, shown_project(r, keys, rec) or "-",
                     (r.get("role") or ("side" if r.get("side") else "-")) + (" [slack]" if row_surface(r) else ""),   # a side session (spawn --side) has no role: its column says so; a slack agent's mark follows it
                     len(r.get("transcripts") or []), ",".join(r.get("aliases") or []) or "-"))
     if out or not plain:

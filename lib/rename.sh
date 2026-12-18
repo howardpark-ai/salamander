@@ -198,6 +198,12 @@ if [ "${SALA_RENAME_SYNC:-}" != 1 ]; then
         rename_record_plan "$OLD" "$NEW"; rrc=$?
         case "$rrc" in
             0) RL=1 ;;
+            2) # OLD is on no agents map of THIS record, yet its registry row names a project: the entry may sit in another board's record, which sala neither reads nor
+               # writes, and it would keep the old name. Say so with the exact command, never silently (the pane still renames).
+               case "$RL_WHY" in *"on no project's agents map"*)
+                   gap_p=$(_row_project "$OLD")
+                   [ -z "$gap_p" ] || echo "⚠ '$OLD' is on no project's agents map in this board's project record, but its registry row says project $gap_p: an entry of it on another board's record keeps the old name. Rename it there with: python3 $(stackshot_client || echo client.py) post project-agent-rename $gap_p $OLD $NEW --sender ${SALA_RENAME_SENDER:-sala-rename}" ;;
+               esac ;;
             1) die "rename refused, nothing renamed: stackshot's project record cannot say whether '$OLD' has an entry on a project's agents map ($RL_WHY), so sala cannot tell whether an entry needs renaming; try again once stackshot has rewritten the record (a few minutes)" ;;
             3) die "rename refused, nothing renamed: $RL_WHY; take the entry off the projects it should not be on (or rename it on its project by hand), then run the rename again" ;;
         esac
