@@ -504,6 +504,10 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 /* computed rows (the chat strip): "Arrived" (written, not drawn yet) is a quiet accent word with no press, "Stuck" is in the warning tone, "Answered" is faint */
 #chat-strip-wait .back-state.arrived { color: var(--link); }
 /* an answer-ready line: the reply's first words under the line (one line, cut with an ellipsis); only the oldest one is pressed, and a press asks the session to write the reply fresh (the row then says "Writing..." as a quiet working word) */
+#chat-strip-wait .back-mark { display: none; }   /* the state mark of a row is drawn by the v3 sheet (v3-strip.css) only */
+#chat-strip-wait .back-mark { color: var(--muted); }
+#chat-strip-wait .back-mark:is(.ready, .arrived) { color: var(--label-fg, var(--link)); }
+#chat-strip-wait .back-mark.stuck { color: var(--warn); }
 #chat-strip-wait .back-head { margin-top: 2px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; line-height: 18px; color: var(--muted); }
 #chat-strip-wait .back-row.pressable { --bar: var(--accent); cursor: pointer; }
 #chat-strip-wait .back-row.pressable:hover { background: var(--strip-row-hover); }

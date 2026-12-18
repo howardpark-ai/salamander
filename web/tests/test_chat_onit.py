@@ -37,10 +37,12 @@ const el = (tag, attrs = {}, ...kids) => {
   n.attrs = {}; n.dataset = {};
   n.setAttribute = (k, v) => { n.attrs[k] = String(v); };
   n.append = (...k) => n.kids.push(...k);
+  n.prepend = (...k) => n.kids.unshift(...k);
   n.replaceChildren = (...k) => { n.kids = k.filter(Boolean); };
   n.addEventListener = (t, f) => { (n.listeners[t] = n.listeners[t] || []).push(f); };
   return n;
 };
+document.createElementNS = (ns, tag) => el(tag);   // the state mark of a row is an svg
 const chatView = { data: { session: "chat-test-ada", name: "Ada" }, fresh: new Set(["demo#1", undefined]) };
 const timers = [], intervals = [];
 const setTimeout = (f) => { timers.push(f); return timers.length; };
@@ -156,7 +158,7 @@ const rows = [
   { text: "no time" },
 ].map((m) => chatBackRow(m, now));
 const flat = (n) => ({ tag: n.tag, cls: n.cls, text: n.text, href: n.href, title: n.title, kids: n.kids.map(flat) });
-console.log(JSON.stringify([rows.map((r) => Object.assign(flat(r.kids[0]), { cls: r.cls, rowTitle: r.title })), chatWaitRow({ id: "demo#1", subject: "s", url: "" }).kids[0].kids[0].kids.map((k) => k.cls)]));
+console.log(JSON.stringify([rows.map((r) => Object.assign(flat(r.kids[1]), { cls: r.cls, rowTitle: r.title })), chatWaitRow({ id: "demo#1", subject: "s", url: "" }).kids[0].kids[0].kids.map((k) => k.cls)]));
 """)
     rows, first_list = got
     assert [r["cls"] for r in rows] == ["wait-row back-row"] * 4
@@ -218,7 +220,7 @@ console.log(JSON.stringify([mouseTimers, shown, prevented, hidden, fresh.meta.ki
 def test_a_line_whose_text_names_its_item_draws_no_id_label_and_keeps_its_text_and_link():
     got = helpers(r"""
 const item = { id: "ops#12", url: "https://example.com/things/12" };
-const row = (m) => chatBackRow(m, Date.now()).kids[0].kids[0].kids.map((k) => [k.cls, k.text]);
+const row = (m) => chatBackRow(m, Date.now()).kids[1].kids[0].kids.map((k) => [k.cls, k.text]);
 console.log(JSON.stringify([
   row({ text: "ops#12 report on the parser", item: { ...item, named: true }, at: 1 }),
   row({ text: "report on the parser", item, at: 1 }),
@@ -236,7 +238,7 @@ console.log(JSON.stringify([
                                         ("ko", {"working": cp(0xC791, 0xC5C5, 0x20, 0xC911), "arrived": cp(0xB3C4, 0xCC29, 0xD568), "stuck": cp(0xB9C9, 0xD798)})])
 def test_a_computed_row_says_working_arrived_or_stuck_and_is_never_a_button(lang, words):
     got = helpers(r"""
-const label = (r) => r.kids[0].kids.filter((k) => k.cls.startsWith("back-state")).map((k) => [k.cls, k.text]);
+const label = (r) => r.kids[1].kids.filter((k) => k.cls.startsWith("back-state")).map((k) => [k.cls, k.text]);
 const rows = ["open", "working", "arrived", "stuck", "unknown"].map((state) => chatBackRow({ text: "t", at: 1, state, why: "" }, 2000));
 const old = chatBackRow({ text: "t", at: 1 }, 1000 * 3600 * 30);
 console.log(JSON.stringify([rows.map(label), rows.map((r) => r.attrs), rows.map((r) => r.cls), old.cls]));

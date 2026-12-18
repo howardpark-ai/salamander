@@ -693,6 +693,28 @@ function chatExactText(seconds, now) {
 // rows carry no `item`; a row that did would show the same id label and link as a row of the first list); then, at the end of the same line, since when
 // (relTime of `at`). The row is never two lines (style.css: the title shrinks with an ellipsis). All of it is set as text.
 const BACK_STATE_WORD = { held: "chat.onit.ready", working: "chat.onit.working", arrived: "chat.onit.arrived", stuck: "chat.onit.stuck" };
+// the mark before a row (v3-strip.css draws it): one 16 px glyph per state, in the state's colour (currentColor); the cut-out of the filled one is the row's own fill
+const MARK_NS = "http://www.w3.org/2000/svg";
+const BACK_MARKS = {
+  working: [["circle", { cx: 8, cy: 8, r: 6, fill: "none", "stroke-width": 1.5 }], ["circle", { cx: 8, cy: 8, r: 2, fill: "currentColor", stroke: "none" }]],
+  replied: [["circle", { cx: 8, cy: 8, r: 6, fill: "none", "stroke-width": 1.5 }], ["path", { d: "M5.3 8.3l1.9 1.9 3.5-3.9", fill: "none", "stroke-width": 1.5 }]],
+  ready: [["circle", { cx: 8, cy: 8, r: 7, fill: "currentColor", stroke: "none" }], ["path", { class: "cut", d: "M5 8.2l2.2 2.2L11 6", fill: "none", "stroke-width": 1.6 }]],
+  arrived: [["path", { d: "M8 2.5v7M5 6.8l3 3 3-3M3.5 13h9", fill: "none", "stroke-width": 1.5 }]],
+  stuck: [["path", { d: "M8 2l6.5 11.5h-13z", fill: "none", "stroke-width": 1.5 }], ["path", { d: "M8 6.5v3M8 11.5v.2", fill: "none", "stroke-width": 1.5 }]],
+};
+function chatBackMark(kind) {
+  const svg = document.createElementNS(MARK_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", "16");
+  svg.setAttribute("height", "16");
+  for (const [tag, attrs] of BACK_MARKS[kind]) {
+    const n = document.createElementNS(MARK_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    if (!attrs.stroke) { n.setAttribute("stroke", "currentColor"); n.setAttribute("stroke-linecap", "round"); n.setAttribute("stroke-linejoin", "round"); }
+    svg.append(n);
+  }
+  return el("span", { class: "back-mark " + kind, "aria-hidden": "true" }, svg);
+}
 function chatBackRow(m, now) {
   const row = chatWaitRow({ subject: m.text, id: m.item && m.item.id, named: !!(m.item && m.item.named), url: m.item && m.item.url, ref: m.item && m.item.ref, home: m.item && m.item.home }, false);
   row.classList.add("back-row");
@@ -713,6 +735,7 @@ function chatBackRow(m, now) {
   const writing = state === "held" && !!m.answer && chatView.opening.has(m.answer);
   const pressable = state === "held" && !!m.answer && m.pressable === true && !writing;     // the server names the one reply a press may open (deliveryqueue.head)
   if (pressable) { row.classList.add("pressable"); row.title = tl("chat.onit.pressHint"); }
+  row.prepend(chatBackMark(writing ? "working" : state === "held" ? "ready" : state === "working" && m.replied === true ? "replied" : state));
   row.wline.append(el("span", { class: "back-state " + (writing ? "working" : state === "held" ? "ready" : state), ...tx(writing ? "chat.onit.writing" : m.state === "working" && m.replied === true ? "chat.onit.workingReplied" : BACK_STATE_WORD[state]) }));
   paintBackRow(row, now);
   chatExactPress(row);
@@ -818,6 +841,11 @@ function chatRowWords(m, now) {
   // an item row with both times says both ("asked 3 hours ago · last progress 5 min ago"), unless they read the same (then the last progress alone)
   const asked = m.sent && m.sent < m.at ? relTime(m.sent * 1000, now) : "";
   return asked && asked !== ago ? tl("chat.onit.askedLast", { asked, time: ago }) : tl("chat.onit.lastProgress", { time: ago });
+}
+// the short time a row shows at the end of its title line (relTime of the row's time); chatRowWords, the longer wording, stays in the row's long-press line
+function chatRowAgo(m, now) {
+  const at = chatRowAt(m);
+  return at ? relTime(at * 1000, now) : "";
 }
 function paintBackRow(row, now) {
   const m = row.line, kids = [], at = chatRowAt(m);

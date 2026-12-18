@@ -1,7 +1,7 @@
 /* The page's strip rows (v3-strip.js). The server puts this sheet in the page (index.html, <!--v3-->), and every rule here sits under
    html[data-ui="v3"], so none can reach another page (the terminal's).
 
-   Every row of the two lists has one shape: the item's number, the title (a button), then how long ago at the right end of the first line. The
+   A row of the first list has one shape: the item's number, the title (a button), then how long ago at the right end of the first line (a row of the second list is a status card, below). The
    rows' own grid (style.css) is kept: the facts take the free track of its first line. The title is the text colour and at least 44 px high at 390 px
    wide. The colours of what is new here are set below, for the system's scheme and for a choice made in the menu (<html data-theme>); each is above 4.5:1
    on the row's panel. */
@@ -75,16 +75,27 @@ html[data-ui="v3"] #chat-strip-wait .v3-facts > .v3-ago:empty { display: none; }
 /* the second list's own since text (app.js draws it) is shown by .v3-ago, so it is drawn once; its exact time on a long press stays */
 html[data-ui="v3"] #chat-strip-wait .back-row .wait-meta > span:not(.wait-exact) { display: none; }
 
-/* the second list's first line, which holds the number and how long ago (both times in the longest wording: Korean "asked ... \u00b7 last progress ..." is 178 px, English 248 px,
-   more than a phone's line leaves after the number) and which used to hold the state word as well: the end-aligned time overflowed its track to the left, over the state word
-   and the number. A row of this list has no arrow, so its end track is the state word's own, on the title's line (the title is cut with an ellipsis, as it was); the time takes
-   the free track and that one, at the line's right end, and where it does not fit it wraps onto a second line, so the first line grows by a line instead of drawing over a word. */
-html[data-ui="v3"] #chat-strip-wait .back-row .wait-line { grid-template-columns: auto auto auto auto minmax(0, 1fr) auto; grid-template-rows: minmax(20px, auto) minmax(20px, auto); }
-html[data-ui="v3"] #chat-strip-wait .back-row .wait-line > .v3-facts { grid-column: 5 / 7; margin-inline-end: 0; }
-html[data-ui="v3"] #chat-strip-wait .back-row .v3-facts > .v3-ago { flex: 0 1 auto; white-space: normal; text-align: end; overflow-wrap: anywhere; }
-html[data-ui="v3"] #chat-strip-wait .back-row .back-state { grid-column: 6; grid-row: 2; align-self: center; margin-inline: 4px 0; }
-html[data-ui="v3"] #chat-strip-wait .back-row .wait-id { margin-inline-end: 4px; }   /* the number and the state word share the track's width on a 320 px phone: 4 px each, not 8 */
-html[data-ui="v3"] #chat-strip-wait .back-row:not(.show-exact) .wait-meta { margin-inline-end: 0; }   /* its text is not drawn here (the time is .v3-ago), so it holds no track */
+/* the second list's row is a STATUS CARD (a mark before the row, the time at the end of the title's line). The row is its own grid of four columns: the mark (16 px and a 12 px
+   gap), the state word, a free column, and the time at the end of the first line. The line and the title's wrapper are not boxes of their own
+   (display: contents), so each part is placed in the row's grid: the title (cut with an ellipsis) spans the two middle columns, the time is the last, and the number, on the second line, spans the free column and the time's (so it has all the room the line leaves; it is cut with an ellipsis at 14 em, as it always was). Row 2 is the state word and "\00b7 number" (a board's id is long ("name#1234"), so the note does not share the line: it would be left no width on a 320 px phone); row 3 is the note, cut with an ellipsis,
+   and a reply's first words, when a row has both them and a note, make a fourth line.
+   The state is told by the mark's glyph and colour as well as by the word; no bar at the left edge. A long press shows the exact time (and the longer wording) on a row of its own at the end. */
+html[data-ui="v3"] #chat-strip-wait .back-row { display: grid; grid-template-columns: 28px auto minmax(0, 1fr) auto; align-items: center; border-left-width: 1px; border-left-color: var(--border); }
+html[data-ui="v3"] #chat-strip-wait .back-row > .wait-line, html[data-ui="v3"] #chat-strip-wait .back-row .wait-subj { display: contents; }
+html[data-ui="v3"] #chat-strip-wait .back-row > .back-mark { grid-column: 1; grid-row: 1; display: flex; width: 16px; height: 16px; }
+html[data-ui="v3"] #chat-strip-wait .back-row > .back-mark svg { display: block; }
+html[data-ui="v3"] #chat-strip-wait .back-row > .back-mark .cut { stroke: var(--strip-row); }   /* the cut-out of the filled mark is the row's own fill */
+html[data-ui="v3"] #chat-strip-wait .back-row .wait-subj .wait-title, html[data-ui="v3"] #chat-strip-wait .back-row .wait-subj .wait-link { grid-column: 2 / 4; grid-row: 1; align-self: center; }
+html[data-ui="v3"] #chat-strip-wait .back-row .wait-line > .v3-facts { grid-column: 4; grid-row: 1; justify-self: end; margin-inline: 8px 0; max-width: none; }
+html[data-ui="v3"] #chat-strip-wait .back-row .v3-facts > .v3-ago { flex: none; white-space: nowrap; text-align: end; }
+html[data-ui="v3"] #chat-strip-wait .back-row .back-state { grid-column: 2; grid-row: 2; align-self: center; margin: 0; padding: 0; background: none; border-radius: 0; }
+html[data-ui="v3"] #chat-strip-wait .back-row .wait-id { grid-column: 3 / 5; grid-row: 2; align-self: center; margin: 0; }   /* wider than its text where the line has room; cut with an ellipsis (14 em at most, as before) where it has not */
+html[data-ui="v3"] #chat-strip-wait .back-row .wait-id::before { content: "\00b7"; margin-inline-end: 4px; }
+html[data-ui="v3"] #chat-strip-wait .back-row .wait-id { margin-inline-start: 4px; }
+html[data-ui="v3"] #chat-strip-wait .back-row > .back-head { grid-column: 2 / 5; grid-row: 3; margin: 0; }
+html[data-ui="v3"] #chat-strip-wait .back-row > .back-head ~ .back-head { grid-row: 4; }
+html[data-ui="v3"] #chat-strip-wait .back-row .wait-line > .wait-meta { grid-column: 2 / 5; grid-row: 5; margin: 0; }   /* empty (its text is the time's longer wording, shown only after a long press) */
+html[data-ui="v3"] #chat-strip-wait .back-row.show-exact .wait-meta > span:not(.wait-exact) { display: block; }
 
 /* under a finger (and at a phone's width) the title's row is 44 px high, so the button is a target of that height */
 @media (max-width: 640px), (pointer: coarse) {

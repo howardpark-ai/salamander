@@ -116,7 +116,7 @@
     if (title) paintOpen(row, title);
     const box = facts(line);
     const at = timeOf(row), ago = box.lastElementChild;
-    set(ago, at ? chatRowWords(row.line, now) : "");
+    set(ago, at ? chatRowAgo(row.line, now) : "");
     const exact = at && typeof chatExactText === "function" ? chatExactText(at, now) : "";
     if ((ago.getAttribute("title") || "") !== exact) { if (exact) ago.setAttribute("title", exact); else ago.removeAttribute("title"); }
   }

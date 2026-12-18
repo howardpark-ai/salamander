@@ -239,8 +239,8 @@ ROWS ="""(() => { const probe = (v) => { const i = document.createElement('i'); 
     list: shown(p.querySelector('.wait-list')), caps: p.querySelectorAll('.wait-cap').length,
     rows: [...p.querySelectorAll('.wait-row')].map((r) => { const a = r.querySelector('a, button.v3-title'), id = r.querySelector('.wait-id'), t = r.querySelector('.wait-link, .wait-title');
       return { cls: r.className, id: id ? id.textContent : null, title: t.textContent, href: a ? (a.getAttribute('href') ?? a.dataset.url ?? null) : null, target: a ? a.target : null, tags: r.querySelectorAll('.new').length,
-        inline: (() => { const m = r.querySelector('.v3-ago').getBoundingClientRect(), t = r.querySelector('.wait-link, .wait-title').getBoundingClientRect(), b = r.querySelector('.wait-line').getBoundingClientRect();
-          return { above: m.bottom <= t.top + 0.5, text: r.querySelector('.v3-ago').textContent, left: m.left >= b.left - 0.5 && m.right <= b.right + 0.5, atTitleStart: Math.abs(t.left - b.left) <= 1 }; })(),
+        inline: (() => { const m = r.querySelector('.v3-ago').getBoundingClientRect(), t = r.querySelector('.wait-link, .wait-title').getBoundingClientRect(), b = r.getBoundingClientRect();
+          return { above: m.top < t.bottom - 0.5 && m.bottom > t.top + 0.5 && m.left >= t.right - 0.5, text: r.querySelector('.v3-ago').textContent, left: m.left >= b.left - 0.5 && m.right <= b.right + 0.5, atTitleStart: t.left > b.left }; })(),
         tip: r.title, meta: [...r.querySelectorAll('.wait-meta > span')].map((s) => ({ cls: s.className.trim(), text: s.textContent, tip: s.title, tone: tone(s) })) }; }) }; })()"""
 
 
@@ -270,7 +270,7 @@ def test_a_row_shows_its_time_since_on_its_first_row_above_the_topic_in_no_tone(
     # the time is the page's own relative text, on the row's first row, above the title (which has the second row to itself); every row's is muted, whatever its age
     assert [[(m["cls"], m["tone"], m["text"]) for m in r["meta"]] for r in rows] == [
         [("", "", "5 hours ago")], [("", "", "2 days ago")], [("", "", "3 min ago")], [("", "", "just now")]], rows
-    # v3 draws the time once, as `.v3-ago`, on the row first line (where an id sits), above the title: inside the row, the same words
+    # v3 draws the time once, as `.v3-ago`, at the end of the title's line (the status card: test_chat_onit_status_card_ui.py): inside the row, the same words (`above` reads: level with the title and after it; `atTitleStart`: the title starts after the state mark)
     assert all(r["inline"]["above"] and r["inline"]["left"] and r["inline"]["atTitleStart"] for r in rows), rows
     assert [r["inline"]["text"] for r in rows] == [r["meta"][0]["text"] for r in rows], rows
     # the exact time in the zone the server names (SALA_TZ; conftest sets Asia/Dubai, so its label is not KST): the clock, the date on an older day, then the label
@@ -291,7 +291,7 @@ def test_a_row_shows_its_time_since_on_its_first_row_above_the_topic_in_no_tone(
 FIT = """(() => { const rows = [...document.querySelectorAll('#chat-strip-onit-panel .wait-row')], vw = document.documentElement.clientWidth;
   return rows.map((r) => { const t = r.querySelector('.wait-subj'), ti = r.querySelector('.wait-link, .wait-title'), m = r.querySelector('.v3-ago').getBoundingClientRect(), tb = ti.getBoundingClientRect(), b = r.getBoundingClientRect();
     return { text: t.textContent.slice(0, 12), height: b.height, ellipsis: getComputedStyle(ti).textOverflow, clipped: ti.scrollWidth > ti.clientWidth,
-      above: m.bottom <= tb.top + 0.5, inside: m.right <= b.right + 0.5 && b.right <= vw + 0.5 && m.left >= b.left }; }); })()"""
+      above: m.top < tb.bottom - 0.5 && m.left >= tb.right - 0.5, inside: m.right <= b.right + 0.5 && b.right <= vw + 0.5 && m.left >= b.left }; }); })()"""
 
 
 @pytest.mark.parametrize("width", [1280, 390, 360])
@@ -303,7 +303,7 @@ def test_a_very_long_title_is_cut_with_an_ellipsis_and_the_row_stays_two_rows_wi
     # the long title is cut, not wrapped: clipped, with an ellipsis, in a row exactly as high as the short title's row (a third line would add 20 px)
     assert long["ellipsis"] == "ellipsis" and long["clipped"] and not short["clipped"], (short, long)
     assert abs(long["height"] - short["height"]) <= 1 and long["height"] <= 66, (short, long)
-    # the time is on the first row (v3: its own line above the title), inside the row, long title or short
+    # the time is at the end of the title's line (the status card), inside the row, long title or short
     assert short["above"] and short["inside"] and long["above"] and long["inside"], (short, long)
 
 
@@ -690,7 +690,7 @@ STATE_ROWS = """(() => { const probe = (c) => { const i = document.createElement
   return { sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
     rows: [...document.querySelectorAll('#chat-strip-onit-panel .wait-row')].map((r) => { const s = r.querySelector('.back-state'), b = r.getBoundingClientRect(), l = s.getBoundingClientRect(), cs = getComputedStyle(s);
       return { title: r.querySelector('.wait-title, .wait-link').textContent, label: s.textContent, role: r.getAttribute('role'), tab: r.getAttribute('tabindex'),
-        inside: l.left >= b.left - 0.5 && l.right <= b.right + 0.5 && l.height > 0, bar: getComputedStyle(r).borderLeftColor === accent, pill: cs.backgroundColor !== 'rgba(0, 0, 0, 0)',
+        inside: l.left >= b.left - 0.5 && l.right <= b.right + 0.5 && l.height > 0, bar: getComputedStyle(r).borderLeftWidth === '3px', pill: !!r.querySelector('.back-mark.ready'),   // a status card has no bar at its left edge; a ready row's mark is the filled one
         weight: cs.fontWeight, cursor: getComputedStyle(r).cursor }; }) }; })()"""
 
 
@@ -706,7 +706,7 @@ def test_a_working_row_and_a_ready_row_are_worded_and_drawn_apart_and_only_the_o
     assert all(r["inside"] for r in got["rows"]), got                                                      # the label is on the row at every width
     work, oldest, newer = rows["Working line"], rows["Item line"], rows["Ready line"]
     assert (work["role"], work["tab"], work["pill"], work["bar"], work["cursor"] == "pointer") == (None, None, False, False, False), work
-    assert (oldest["role"], oldest["tab"], oldest["pill"], oldest["bar"], oldest["cursor"]) == ("button", "0", True, True, "pointer"), oldest
+    assert (oldest["role"], oldest["tab"], oldest["pill"], oldest["bar"], oldest["cursor"]) == ("button", "0", True, False, "pointer"), oldest
     assert (newer["role"], newer["tab"], newer["pill"], newer["cursor"] == "pointer") == (None, None, True, False), newer      # held one at a time
     assert oldest["weight"] != work["weight"] and newer["weight"] == oldest["weight"]
 
