@@ -6,7 +6,7 @@ signed session cookie, which the app puts in its WebView. The gate (oauth2-proxy
 
   POST /app-signin/nonce    a server-made nonce (32 random bytes, base64url), single use, 300 s, at most 50 live, in memory only
   POST /app-signin/google   form id_token + nonce: verifies the token the way Google documents, answers 204 with the cookie __Host-sala_app
-  GET  /app-signin/verify   the gate's forward_auth target: 200 with X-Auth-Request-Email for a good cookie, else 401 with no body
+  GET  /app-signin/verify   the gate's forward_auth target: 200 with X-Auth-Request-Email and X-Auth-Request-Expires (the cookie's own expiry, epoch seconds) for a good cookie, else 401 with no body
 
 nonce and google are open doors (the app has no cookie yet), so they are strict: the same rate limits as pickup, one 400 text for every failure, the
 nonce consumed whether the token is right or wrong. Nothing but a short reason is logged; a token, nonce, secret or cookie never is.
@@ -284,6 +284,11 @@ class AppGoogle:
 
     def email_of_cookie(self, value: str) -> str | None:
         """The address of a good, unexpired cookie whose address is still on the list; None otherwise."""
+        good = self.session_of_cookie(value)
+        return good[0] if good else None
+
+    def session_of_cookie(self, value: str) -> tuple[str, int] | None:
+        """(address, expiry in epoch seconds) of a good, unexpired cookie whose address is still on the list; None otherwise."""
         if not COOKIE_PART_RE.fullmatch(value) or len(value) > 1024:
             return None
         part, _, sig = value.partition(".")
@@ -296,7 +301,7 @@ class AppGoogle:
             return None
         if expiry <= self.clock() or email not in self.allowed():
             return None
-        return email
+        return email, expiry
 
 
 def cookie_value(header: str | None) -> str:
@@ -345,10 +350,11 @@ def routes(g: AppGoogle, on_signout: Callable[[Request], None] | None = None) ->
     async def verify(request: Request) -> Response:
         if not g.on:
             return off()
-        email = await run_in_threadpool(g.email_of_cookie, cookie_value(request.headers.get("cookie")))
-        if not email:
+        good = await run_in_threadpool(g.session_of_cookie, cookie_value(request.headers.get("cookie")))
+        if not good:
             return Response(status_code=401, headers=appsignin.HEADERS)
-        return Response(status_code=200, headers={**appsignin.HEADERS, "X-Auth-Request-Email": email})
+        email, expiry = good
+        return Response(status_code=200, headers={**appsignin.HEADERS, "X-Auth-Request-Email": email, "X-Auth-Request-Expires": str(expiry)})
 
     async def signout(request: Request) -> Response:
         # the app's Sign out and Switch account: the WebView cannot take the gate's sign-in (Google refuses it there), so both end the app's own session and

@@ -494,7 +494,29 @@ def test_a_limited_attempt_leaves_the_nonce_alone(client, clock):
 
 def test_verify_without_a_cookie_is_401_with_no_body(client):
     r = verify(client, None)
-    assert r.status_code == 401 and r.content == b"" and "x-auth-request-email" not in r.headers
+    assert r.status_code == 401 and r.content == b"" and "x-auth-request-email" not in r.headers and "x-auth-request-expires" not in r.headers
+
+
+def test_verify_sends_the_cookie_expiry_with_the_email(client, clock):
+    c = cookie_of(sign_in(client, clock))
+    r = verify(client, c)
+    assert r.status_code == 200 and r.headers["x-auth-request-email"] == EMAIL.lower() and r.headers["cache-control"] == "no-store"
+    assert r.headers["x-auth-request-expires"] == str(int(NOW) + 2592000)
+    clock.now += 100
+    assert verify(client, c).headers["x-auth-request-expires"] == str(int(NOW) + 2592000)
+
+
+def test_verify_refusals_carry_no_body_and_no_expiry(client, clock, files):
+    c = cookie_of(sign_in(client, clock))
+    part, sig = c.split(".")
+    (files / "allowed").write_text("bob@example.com\n")
+    off_list = verify(client, c)
+    (files / "allowed").write_text("alice@example.com\n")
+    clock.now += 2592000
+    expired = verify(client, c)
+    bad_sig = verify(client, f"{part}.{sig[:-2]}AA")
+    for r in (off_list, expired, bad_sig):
+        assert r.status_code == 401 and r.content == b"" and "x-auth-request-expires" not in r.headers and "x-auth-request-email" not in r.headers
 
 
 def test_verify_never_accepts_the_gate_cookie(client):
