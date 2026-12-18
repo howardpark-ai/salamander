@@ -9,7 +9,7 @@ Text in the terminal's input line is never the owner's (he writes from the pages
 the sender clears the line first, and keeps what it cleared in a log of its own (ClearedLog, `<state dir>/outbox-cleared.jsonl`) so that it can be found.
 A message waits only for what is not safe to press into: a dialog or overlay, no input box, a sleeping session, a pane that is not found.
 
-One file per session, `<state dir>/outbox/<name>.json`, written whole to a temporary file and renamed into place (mode 700 for the
+One file per session, `<state dir>/outbox/<key>.json` (the key is the session's registry id, `key_of`; a session with no id keeps its name), written whole to a temporary file and renamed into place (mode 700 for the
 folder, 600 for a file). A message is an entry with a state:
 
   held       waiting: `reason` says for what (REASONS); only the oldest held message is tried, the rest wait behind it ("ahead")
@@ -94,6 +94,11 @@ def file_key(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "_", name).lstrip(".-")[:60] + "-" + hashlib.sha1(name.encode("utf-8", "replace")).hexdigest()[:10]
 
 
+def key_of(s) -> str:
+    """The key a session's list is kept under: its permanent registry id (it outlives a rename and a resume), else its name (a session with no registry row)."""
+    return getattr(s, "agent_id", None) or s.name
+
+
 def _now_ms() -> int:
     return int(time.time() * 1000)
 
@@ -107,6 +112,7 @@ class Outbox:
         self._boxes: dict[str, list[dict]] = {}
         self._versions: dict[str, int] = {}
         self._scanned = False
+        self._adopted: set[str] = set()        # keys whose name-keyed lists were moved in (adopt)
         self._add_lock = threading.Lock()      # `add` reads the list for its cid and appends under it, so a cid never makes two entries
 
     # ── disk ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -190,6 +196,55 @@ class Outbox:
                 self._versions.setdefault(got[0], 1)
                 if self._settle_after_restart(got[1]):
                     self._save(got[0])
+
+    def adopt(self, key: str, legacy: list[str]) -> bool:
+        """Move the lists kept under `legacy` names (the session's name and its old ones, before lists were kept by id) into the list of `key`, once.
+        The merged list is written under the key first and the old files are removed after, so a stop in between only repeats the merge: an entry
+        already in the key's list (same id) is never added twice. True when anything moved. Safe to call at every request."""
+        if key in self._adopted:
+            return False
+        with self._add_lock:
+            moved = False
+            names = [n for n in dict.fromkeys(legacy) if n and n != key]
+            found: list[tuple[str, list[dict]]] = []
+            for n in names:
+                box = self._boxes.get(n)
+                if box is None and self._file(n).exists():
+                    got = self._read(self._file(n))
+                    box = got[1] if got and got[0] == n else None
+                    if box is not None:
+                        self._settle_after_restart(box)
+                if box:
+                    found.append((n, box))
+            if found:
+                mine = self._load(key)
+                have = {e["id"] for e in mine}
+                for _n, box in found:
+                    for e in box:
+                        if e["id"] not in have:
+                            have.add(e["id"])
+                            mine.append(e)
+                mine.sort(key=lambda e: e.get("created") or 0)
+                self._save(key)
+                moved = True
+            for n in names:
+                self._boxes.pop(n, None)
+                self._versions.pop(n, None)
+                try:
+                    self._file(n).unlink()
+                except OSError:
+                    pass
+            self._adopted.add(key)
+            return moved
+
+    def adopt_for(self, s, rows=()) -> str:
+        """The key of session `s`, after the lists kept under its names are moved into it (adopt). A name the session once had that another of `rows`
+        carries now is that session's, so it is left alone. A session with no id keeps its name as its key and nothing moves."""
+        key = key_of(s)
+        if getattr(s, "agent_id", None):
+            held = {x.name for x in rows if x is not s}
+            self.adopt(key, [s.name, *(a for a in s.aliases if a not in held)])
+        return key
 
     # ── reading ───────────────────────────────────────────────────────────────────────────────────────────
     def version(self, name: str) -> int:

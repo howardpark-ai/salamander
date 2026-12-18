@@ -46,9 +46,13 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         return name if isinstance(name, str) and 0 < len(name) <= 200 else None
 
     def _renamed(body: dict, asked: str, s: S.Session | None) -> dict:
-        """An answer for a request that named the session by an old name says the current one (`renamedTo`), so the page follows it."""
-        if s is not None and s.name != asked:
-            body["renamedTo"] = s.name
+        """An answer says the session's permanent `id` (when it has one: the page addresses it by that from then on). A request that named the
+        session by an old name also says the current one (`renamedTo`), so the page follows it; one that named it by its id never does."""
+        if s is not None:
+            if s.agent_id:
+                body["id"] = s.agent_id
+            if s.name != asked and not (s.agent_id and s.agent_id.startswith(asked)):
+                body["renamedTo"] = s.name
         return body
 
     def _text_and_uploads(body: object) -> tuple[str, list[str], list[Path]] | Response:
@@ -97,7 +101,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         if not name:
             return _err(404, "no such session")
         s = await session_named(name)
-        asked, name = name, (s.name if s else name)
+        asked, name = name, (OB.key_of(s) if s else name)     # the list is kept under the session's id (outbox.key_of)
         return JSONResponse(_renamed({"ok": True, "messages": OB.public(st.outbox.entries(name)), "version": st.outbox.version(name)}, asked, s),
                             headers={"Cache-Control": "no-store"})
 
@@ -134,7 +138,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         s = await session_named(name) if name else None
         if not s:
             return _err(404, "no session with that name")
-        asked, name = name, s.name
+        asked, name = name, OB.key_of(s)     # the list is kept under the session's id; the chat store (chatstore.py) still by the session's name
         try:
             body = await request.json()
         except ValueError:
@@ -156,19 +160,19 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             # A page that asks again with the same cid gets the entry it already has (outbox.add), so it is not stored a second time
             async with _one_at_a_time(name, cid):
                 retry = bool(cid) and any(e.get("cid") == cid for e in st.outbox.entries(name))
-                stored = await run_in_threadpool(CST.safely, CST.write_input, settings.sala_state_dir, name, text, "web", TZ.zone(), None,
+                stored = await run_in_threadpool(CST.safely, CST.write_input, settings.sala_state_dir, s.name, text, "web", TZ.zone(), None,
                                                                         [(str(p), p.parent == settings.uploads_dir) for p in paths]) if CST.enabled() and not retry else None
                 try:
                     view = await enqueue(name, s, CK.stamp(text, client), names, cid)
                 except Exception:
                     if stored:     # the message did not go in: its line is voided, so it reads as refused and never as a typed line
-                        await run_in_threadpool(CST.safely, CST.append, settings.sala_state_dir, name, frm="user", to=name, kind="void", ref=stored, src="web", zone=TZ.zone())
+                        await run_in_threadpool(CST.safely, CST.append, settings.sala_state_dir, s.name, frm="user", to=s.name, kind="void", ref=stored, src="web", zone=TZ.zone())
                     raise
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}")
-        if name == chat_session() and isinstance(view, dict) and view.get("id"):
+        if s.name == chat_session() and isinstance(view, dict) and view.get("id"):
             try:     # the request ledger: a message typed in the chat is a request the moment sala holds it (chatledger.py), one small append
-                await run_in_threadpool(LG.open_web, settings.sala_state_dir, view["id"], text, int(time.time() * 1000), name, TZ.zone(), client)
+                await run_in_threadpool(LG.open_web, settings.sala_state_dir, view["id"], text, int(time.time() * 1000), s.name, TZ.zone(), client)
             except Exception as ex:
                 log.warning("chat ledger: open failed: %s", type(ex).__name__)
         return JSONResponse(_renamed({"ok": True, "message": view, "messages": OB.public(st.outbox.entries(name))}, asked, s), headers={"Cache-Control": "no-store"})
@@ -469,7 +473,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         if not name:
             return _err(404, "no such message")
         asked, named = name, await session_named(name)
-        name = named.name if named else name
+        name = OB.key_of(named) if named else name
         mid = request.path_params["mid"]
         e = st.outbox.get(name, mid)
         if e is None:
@@ -509,7 +513,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         s = await session_named(name) if name else None
         if not s:
             return _err(404, "no session with that name")
-        asked, name = name, s.name
+        asked, name = name, OB.key_of(s)     # the list is kept under the session's id; the chat store (chatstore.py) still by the session's name
         try:
             body = await request.json()
         except ValueError:

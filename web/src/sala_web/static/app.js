@@ -2700,8 +2700,19 @@ function hashName(h = here()) {
   if (h === "#chat") return V3 ? chatSessionName() : null;   // the chat view's address names the chat session (a view of the page, not of the terminal)
   const m = /(?:^|&)s=([^&]*)/.exec(h.slice(1));
   if (!m) return null;
-  try { return decodeURIComponent(m[1]); } catch { return m[1]; }
+  let ref = m[1];
+  try { ref = decodeURIComponent(m[1]); } catch { /* as written */ }
+  return nameOfRef(ref);
 }
+// "#s=<ref>" names a session by its permanent id (what the page writes once it knows it), a unique id prefix of 8 or more characters, or a name (a link of before);
+// the session is kept by its name from here on. A ref the list does not know stays as it is (askRef asks the server).
+function nameOfRef(ref) {
+  if (state.byName.has(ref)) return ref;
+  const hit = ref.length >= 8 && [...state.byName.values()].find((x) => x.agentId && x.agentId.startsWith(ref));
+  return hit ? hit.name : ref;
+}
+// the id a session is addressed by in the page's address: its permanent id when the list gave one, else its name
+const addrKey = (name) => { const x = state.byName.get(name); return (x && x.agentId) || name; };
 const schedulesHash = (h = here()) => h === "#schedules";        // the Overview's Schedules tab (it was a page of its own once, so an old link lands here)
 // /search?q=…: the Search results page, a page of its own (search.js); the query and the filters are in the address
 const searchHash = (h = here()) => h === "#search" || h.startsWith("#search?");
@@ -2741,6 +2752,9 @@ function route() {
     setOverviewTab(laneHashId() !== null ? "sessions" : schedulesHash() ? "schedules" : machinesHash() ? "machines" : usageHash() ? "usage" : window.SalaV3Advanced ? SalaV3Advanced.home() : "sessions");   // no tab named: the first one the page has (v3-advanced.js: with Advanced off, Usage analysis)
     setOverviewTitle();
   } else selectSession(hashName());
+  // an address that names the open session by its name (a bookmark of before, a link) is rewritten in place to its id (no new entry, the query kept)
+  const at = here(), shown = hashName(at);
+  if (shown && at === "#s=" + encodeURIComponent(shown) && addrKey(shown) !== shown && state.byName.has(shown)) navWrite(nav.cur, "#s=" + encodeURIComponent(addrKey(shown)), false);
   if (overviewHash() || hashName()) rememberView(here());
 }
 // phone portrait in any browser, or the installed app at any width: one entry for the views. Else a browser with its
@@ -2832,7 +2846,7 @@ const shownHash = () => (document.body.classList.contains("new-open") ? (sideHas
   : document.body.classList.contains("harness-open") ? "#harness"
   : document.body.classList.contains("overview-open")
   ? (overview.laneId() !== null ? "#lane=" + encodeURIComponent(overview.laneId()) : TAB_HASH[overviewTab] || "#sessions")
-  : (state.selected ? (V3 && state.chatOpen ? "#chat" : "#s=" + encodeURIComponent(state.selected)) : ""));
+  : (state.selected ? (V3 && state.chatOpen ? "#chat" : "#s=" + encodeURIComponent(addrKey(state.selected))) : ""));
 window.addEventListener("popstate", (e) => {
   const was = nav.cur;
   if (!was) return;  // before init: init routes from the address and the state it finds
