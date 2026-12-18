@@ -3116,7 +3116,7 @@ function selectSession(name, { force = false } = {}) {
     // a session link that outlived its session (an old bookmark, a stale launch view): the way out is a link, not Back
     const asked = name ? refAsked.get(name) : undefined;   // the page asks the server once what the value is (an id, an old name, a retired session)
     if (name && asked === undefined) { refAsked.set(name, null); askRef(name); }
-    chat.replaceChildren(name ? (!asked ? el("div", { class: "empty ref-wait" }) : refPage(asked))
+    chat.replaceChildren(name ? refPage(asked || {})   /* until the server answers, the plain not-live page stands: it never waits */
                               : el("div", { class: "empty", text: tl("app.pickSession"), "data-i18n": "app.pickSession" }));
     updateJump();
     return;
