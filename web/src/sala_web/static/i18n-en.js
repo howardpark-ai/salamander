@@ -376,6 +376,7 @@ window.SALA_I18N_EN = {
   "chat.onit.asked": "asked {time}",
   "chat.onit.askedLast": "asked {asked} \u00b7 last progress {time}",
   "chat.onit.lastProgress": "last progress {time}",
+  "chat.onit.since": "since {time}",
   "chat.onit.line": "On it · {n}",
   "chat.onit.none": "Nothing in progress right now",
   "chat.onit.note": "What the assistant has said it will report back on in this chat. When it is done, the line leaves this list; what waits for you is in the {group} list. Tap a line marked Reply ready and the session checks where it stands now and answers at the bottom of the chat. The tap shows only a short bubble marked with an arrow on your side. If no session is running, nothing is sent and the original message is shown under this list instead.",

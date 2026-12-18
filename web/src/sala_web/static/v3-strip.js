@@ -117,8 +117,10 @@
     const box = facts(line);
     const at = timeOf(row), ago = box.lastElementChild;
     set(ago, at ? chatRowAgo(row.line, now) : "");
-    const exact = at && typeof chatExactText === "function" ? chatExactText(at, now) : "";
-    if ((ago.getAttribute("title") || "") !== exact) { if (exact) ago.setAttribute("title", exact); else ago.removeAttribute("title"); }
+    const exact = at && typeof chatRowTimeLabel === "function" ? chatRowTimeLabel(row.line, now) : "";
+    for (const attr of ["title", "aria-label"]) {
+      if ((ago.getAttribute(attr) || "") !== exact) { if (exact) ago.setAttribute(attr, exact); else ago.removeAttribute(attr); }
+    }
   }
 
   function pass() {

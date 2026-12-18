@@ -842,6 +842,17 @@ function chatRowWords(m, now) {
   const asked = m.sent && m.sent < m.at ? relTime(m.sent * 1000, now) : "";
   return asked && asked !== ago ? tl("chat.onit.askedLast", { asked, time: ago }) : tl("chat.onit.lastProgress", { time: ago });
 }
+// the exact time of a row, said what it is the time of (the hover text, the long-press line): the same choice as chatRowWords, with the clock in place of the relative words;
+// a request's row that has only the time its line was set says "since"
+function chatRowTimeLabel(m, now) {
+  const at = chatRowAt(m);
+  if (!at) return "";
+  const time = chatExactText(at, now);
+  if (!m.item) return m.sent ? tl("chat.onit.asked", { time }) : tl("chat.onit.since", { time });
+  if (!m.at) return tl("chat.onit.asked", { time });
+  const asked = m.sent && m.sent < m.at && relTime(m.sent * 1000, now) !== relTime(m.at * 1000, now) ? chatExactText(m.sent, now) : "";
+  return asked ? tl("chat.onit.askedLast", { asked, time }) : tl("chat.onit.lastProgress", { time });
+}
 // the short time a row shows at the end of its title line (relTime of the row's time); chatRowWords, the longer wording, stays in the row's long-press line
 function chatRowAgo(m, now) {
   const at = chatRowAt(m);
@@ -849,9 +860,10 @@ function chatRowAgo(m, now) {
 }
 function paintBackRow(row, now) {
   const m = row.line, kids = [], at = chatRowAt(m);
-  if (at) row.title = chatExactText(at, now);
-  if (at) kids.push(el("span", { text: chatRowWords(m, now), title: chatExactText(at, now) }));
-  if (at && row.classList.contains("show-exact")) kids.push(el("span", { class: "wait-exact", text: chatExactText(at, now) }));
+  const label = chatRowTimeLabel(m, now);
+  if (at) row.title = label;
+  if (at) kids.push(el("span", { text: chatRowWords(m, now), title: label }));
+  if (at && row.classList.contains("show-exact")) kids.push(el("span", { class: "wait-exact", text: label }));
   row.meta.replaceChildren(...kids);
 }
 // a long press on a row on touch shows its exact time under the since text (a second long press hides it); the press does not follow the row's link,
