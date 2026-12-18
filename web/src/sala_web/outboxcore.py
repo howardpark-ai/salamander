@@ -31,7 +31,12 @@ from .apphelpers import log
 def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_locked, NOT_SUBMITTED, tick_s, gap_s, give_up_s, pulled_back):
     async def _session_named(name: str) -> S.Session | None:
         rows = await run_in_threadpool(_live_and_sleeping)
-        return next((x for x in rows if x.name == name), None)
+        if (hit := next((x for x in rows if x.name == name), None)) is not None:
+            return hit
+        # a page opened before a rename still names the old name: it is the one session that had it (two that share an old name match none)
+        await run_in_threadpool(lambda: S.attach_agent_ids(rows, S.load_agent_rows(settings.sala_state_dir / "sessions.json")))   # the registry row holds the old names
+        olds = [x for x in rows if name in (x.aliases or ())]
+        return olds[0] if len(olds) == 1 else None
 
     def _view(name: str, mid: str) -> dict | None:
         return next((m for m in OB.public(st.outbox.entries(name)) if m["id"] == mid), None)
