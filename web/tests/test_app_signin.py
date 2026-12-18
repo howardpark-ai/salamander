@@ -379,3 +379,149 @@ def test_the_two_paths_are_the_only_new_routes_and_nothing_stores_to_disk(client
     assert written == []
     paths = {r.path for r in client.app.routes if r.path.startswith("/app-signin")}
     assert paths == {"/app-signin/start", "/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/verify", "/app-signin/signout"}   # the last four are appgoogle.py's
+
+
+# --- the board's relay signs the owner in (proxy key + identity header, no cookie) -------------------------------------------------------------
+
+OWNER = "owner@example.test"
+STRANGER = "stranger@example.test"
+PROXY_KEY = "proxy-key-sentinel-0001"
+APP_SECRET = b"app-secret-sentinel-" + b"k" * 30
+IDENT = "X-Forwarded-User"
+KEY_HEADER = "X-Stackshot-Proxy-Key"
+
+
+@pytest.fixture
+def board(tmp_path, monkeypatch, clock):
+    """The app with the app's own sign-in on, the owner list and the proxy key set, as on a box behind the board's relay."""
+    d = tmp_path / "conf"
+    d.mkdir()
+    (d / "client").write_text("client-id.example.invalid\n")
+    (d / "allowed").write_text(f"{OWNER}\n{STRANGER}\n")
+    (d / "secret").write_bytes(APP_SECRET + b"\n")
+    (d / "key").write_text(PROXY_KEY + "\n")
+    for name, value in (("SALA_APP_GOOGLE_CLIENT_ID_FILE", d / "client"), ("SALA_APP_ALLOWED_EMAILS_FILE", d / "allowed"),
+                        ("SALA_APP_SESSION_SECRET_FILE", d / "secret"), ("SALA_TRUSTED_PROXY_KEY_FILE", d / "key")):
+        monkeypatch.setenv(name, str(value))
+    monkeypatch.setenv("SALA_OWNER_EMAILS", OWNER)           # STRANGER is on the app's list but not an owner
+    monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", IDENT)
+    monkeypatch.delenv("SALA_TRUSTED_PROXY_KEY_HEADER", raising=False)
+    from sala_web import owner as OW
+    OW._key_cache.clear()
+    OW._key_warned.clear()
+    monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-config"))
+    monkeypatch.delenv(AS.SCHEME_ENV, raising=False)
+    claude = tmp_path / "claude"
+    (claude / "sessions").mkdir(parents=True)
+    (claude / "projects").mkdir()
+    settings = Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude, sala_state_dir=tmp_path / "salastate",
+                        tmux_socket_name="salaweb-pytest-unused", roles_cmd=["false"])
+    app = create_app(settings)
+    app.state.app_signin.clock = clock
+    app.state.app_google.clock = clock
+    with TestClient(app) as c:
+        yield c
+
+
+def relay(email=OWNER, key=PROXY_KEY):
+    h = {}
+    if email is not None:
+        h[IDENT] = email
+    if key is not None:
+        h[KEY_HEADER] = key
+    return h
+
+
+def board_start(c, headers):
+    return c.get("/app-signin/start", params={"c": CHALLENGE, "s": STATE}, headers=headers, follow_redirects=False)
+
+
+def test_the_relay_starts_and_picks_up_and_gets_the_apps_own_cookie(board, clock):
+    from sala_web import appgoogle as AG
+    code = code_of(board_start(board, relay()))
+    r = pickup(board, code)
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    cookies = r.headers.get_list("set-cookie")
+    assert len(cookies) == 1
+    name_value, *attrs = [p.strip() for p in cookies[0].split(";")]
+    name, _, value = name_value.partition("=")
+    assert name == "__Host-sala_app"
+    assert attrs == ["Secure", "HttpOnly", "Path=/", "SameSite=Lax", "Max-Age=2592000"]
+    assert "domain" not in cookies[0].lower()
+    assert board.app.state.app_google.email_of_cookie(value) == OWNER       # what the app's hasSession check (verify) accepts
+    ok = board.get("/app-signin/verify", headers={"cookie": f"__Host-sala_app={value}"})
+    assert ok.status_code == 200 and ok.headers["x-auth-request-email"] == OWNER
+    assert AG.cookie_value(f"__Host-sala_app={value}") == value
+
+
+def test_the_relays_code_still_works_once_and_only_with_the_verifier(board):
+    code = code_of(board_start(board, relay()))
+    assert pickup(board, code, verifier="w" * 43).status_code == 400
+    assert pickup(board, code).status_code == 400
+
+
+@pytest.mark.parametrize("headers, why", [
+    ({IDENT: OWNER}, "the identity header with no key"),
+    (relay(key="wrong-key"), "a wrong key"),
+    (relay(email=STRANGER), "an identity that is not an owner"),
+    (relay(email="nobody@example.test"), "an identity on neither list"),
+    ({KEY_HEADER: PROXY_KEY}, "a right key with no identity"),
+    ({}, "nothing"),
+])
+def test_the_relay_is_refused_the_way_a_missing_cookie_is(board, headers, why):
+    r = board_start(board, headers)
+    assert (r.status_code, r.text) == (403, "not signed in"), why
+    assert "location" not in r.headers and board.app.state.app_signin._codes == {}
+
+
+def test_a_wrong_key_on_the_key_door_is_refused_before_the_route(board):
+    r = board_start(board, {**relay(key="wrong-key"), "x-sala-door": "key"})
+    assert r.status_code == 401 and board.app.state.app_signin._codes == {}
+
+
+def test_a_request_on_the_public_address_cannot_use_the_header(board):
+    # the public address carries no key: a client-written identity header gets nothing, with or without a client-written door header
+    for extra in ({}, {"x-sala-door": "key"}):
+        assert board_start(board, {IDENT: OWNER, **extra}).status_code in (401, 403)
+    assert board.app.state.app_signin._codes == {}
+
+
+def test_a_key_with_the_proxy_key_setting_off_is_refused(board, monkeypatch):
+    monkeypatch.delenv("SALA_TRUSTED_PROXY_KEY_FILE")
+    assert board_start(board, relay()).status_code == 403
+
+
+def test_an_owner_taken_off_the_apps_list_is_refused(board, tmp_path):
+    (tmp_path / "conf" / "allowed").write_text(f"{STRANGER}\n")
+    assert board_start(board, relay()).status_code == 403
+
+
+def test_the_app_sign_in_off_refuses_the_relay(board, monkeypatch):
+    board.app.state.app_google.on = False
+    assert board_start(board, relay()).status_code == 403
+
+
+def test_the_cookie_flow_is_unchanged_on_a_board_box(board):
+    r = pickup(board, code_of(start(board)))
+    assert r.headers.get_list("set-cookie") == [f"{COOKIE}={SECRET}; Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000"]
+
+
+def test_a_gate_cookie_wins_over_the_relay_headers(board):
+    r = pickup(board, code_of(board_start(board, {**relay(), "cookie": f"{COOKIE}={SECRET}"})))
+    assert r.headers.get_list("set-cookie") == [f"{COOKIE}={SECRET}; Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000"]
+
+
+def test_the_relay_path_logs_no_key_cookie_or_code(board, caplog):
+    caplog.set_level(logging.DEBUG)
+    code = code_of(board_start(board, relay()))
+    board_start(board, relay(key="wrong-key-sentinel"))
+    board_start(board, relay(email=STRANGER))
+    r = pickup(board, code)
+    minted = r.headers["set-cookie"].split(";")[0].partition("=")[2]
+    pickup(board, code)
+    ours = [x for x in caplog.records if x.name.startswith("sala_web")]
+    text = "\n".join(x.getMessage() for x in ours)
+    for secret in (PROXY_KEY, "wrong-key-sentinel", APP_SECRET.decode(), minted, minted.split(".")[0], code, VERIFIER, CHALLENGE, STATE):
+        assert secret not in text
+    mine = [x.getMessage() for x in caplog.records if x.getMessage().startswith("app-signin: ")]
+    assert all(re.fullmatch(r"app-signin: (issued|picked up|refused: [a-z ]+)", m) for m in mine), mine

@@ -731,7 +731,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         *routes_pages.routes(settings, owners, owned, _page),   # the pages: the root and each view, the /v3 and /old redirects (addresses of before), /chat, the terminal (routes_pages.py)
         *routes_chat.routes(st, settings, _live_and_sleeping, _chat_doc, _enqueue),   # the chat entry, thread and rendered report (routes_chat.py)
         *AG.routes(app_google, _drop_app_push),   # the app's native Google sign-in (appgoogle.py): nonce and google are open doors like pickup, verify is the gate's forward_auth target
-        *AS.routes(app_signin),   # the Android app's sign-in (appsignin.py); /app-signin/pickup is the one path with no sign-in in front of it
+        *AS.routes(app_signin, owners, app_google),   # the Android app's sign-in (appsignin.py); /app-signin/pickup is the one path with no sign-in in front of it
         Route("/manifest.webmanifest", manifest),
         Route("/sw.js", service_worker),
         # everything under /mockup (any method, any depth) is answered by mockup_page, so no answer of this prefix lacks the sandbox headers
