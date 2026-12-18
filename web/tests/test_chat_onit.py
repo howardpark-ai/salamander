@@ -220,7 +220,7 @@ console.log(JSON.stringify([mouseTimers, shown, prevented, hidden, fresh.meta.ki
 def test_a_line_whose_text_names_its_item_draws_no_id_label_and_keeps_its_text_and_link():
     got = helpers(r"""
 const item = { id: "ops#12", url: "https://example.com/things/12" };
-const row = (m) => chatBackRow(m, Date.now()).kids[1].kids[0].kids.map((k) => [k.cls, k.text]);
+const row = (m) => chatBackRow(m, Date.now()).kids[1].kids[0].kids.map((k) => [k.cls, k.text ?? (k.kids[0] && k.kids[0].text)]);   // the id's link holds its words in a span
 console.log(JSON.stringify([
   row({ text: "ops#12 report on the parser", item: { ...item, named: true }, at: 1 }),
   row({ text: "report on the parser", item, at: 1 }),
