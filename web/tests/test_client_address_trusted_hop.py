@@ -69,6 +69,14 @@ def test_a_bad_hop_count_is_one(env, value):
     assert AS.client_of(req(f"{FORGED}, {CLIENT}, {BOARD}", DOOR)) == CLIENT
 
 
+@pytest.mark.parametrize("value", [chr(0xB2), chr(0x662)])  # superscript two (str.isdigit, int() raises), Arabic-Indic digit two (int() reads it as 2)
+def test_a_non_ascii_digit_hop_count_is_one_not_an_error(env, value):
+    unset = AS.client_of(req(f"{FORGED}, {CLIENT}, {BOARD}", DOOR))
+    env.setenv("SALA_KEY_DOOR_HOPS", value)
+    assert AS.trusted_hops() == 1
+    assert AS.client_of(req(f"{FORGED}, {CLIENT}, {BOARD}", DOOR)) == unset == CLIENT
+
+
 def test_nothing_left_of_the_hops_reads_the_rightmost_as_before(env):
     assert AS.client_of(req(BOARD, DOOR)) == BOARD
     env.setenv("SALA_KEY_DOOR_HOPS", "2")

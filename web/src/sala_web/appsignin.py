@@ -142,7 +142,7 @@ HOPS_MAX = 8
 def trusted_hops() -> int:
     """How many right-most X-Forwarded-For entries a key-door request carries from trusted hops (SALA_KEY_DOOR_HOPS, default 1, 1 to 8; anything else is 1)."""
     raw = sala_setting(HOPS_ENV).strip()
-    return int(raw) if raw.isdigit() and 1 <= int(raw) <= HOPS_MAX else 1
+    return int(raw) if raw.isascii() and raw.isdigit() and 1 <= int(raw) <= HOPS_MAX else 1
 
 
 def client_of(request: Request) -> str:
