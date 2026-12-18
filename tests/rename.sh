@@ -337,6 +337,15 @@ out=$("$SALA" rename sala-test-r2 gamma-foo-dup 2>&1); rc=$?
 setname sala-test-r3 gamma-foo-scratch; n0=$(calls)
 out=$("$SALA" rename sala-test-r3 gamma-foo-scratch 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(calls)" = "$n0" ] && tmux has-session -t =gamma-foo-scratch 2>/dev/null && ! has "$out" "in place" && ok "OLD on no map: no call, the pane renamed" || { echo "$out" | sed 's/^/    /' | cut -c1-260; bad "unlisted OLD: rc=$rc calls=$(calls) (was $n0)"; }
+# (c2) OLD on no map of this record, yet its registry row names a project (its entry may sit in another board's record, which sala neither reads nor writes):
+# the rename goes on, makes no call, and prints the exact client command that renames the entry there (it used to say nothing, and that entry kept the old name)
+"$SALA" sessions tag sala-test-r8 --project projects/demo-a --role back >/dev/null 2>&1
+setname sala-test-r8 gamma-foo-r8; n0=$(calls)
+out=$("$SALA" rename sala-test-r8 gamma-foo-r8 2>&1); rc=$?
+echo "$out" | sed 's/^/    /' | cut -c1-330
+[ "$rc" = 0 ] && [ "$(calls)" = "$n0" ] && tmux has-session -t =gamma-foo-r8 2>/dev/null \
+    && has "$out" "its registry row says project projects/demo-a" && has "$out" "post project-agent-rename projects/demo-a sala-test-r8 gamma-foo-r8 --sender sala-rename" \
+    && ok "OLD on no map of this record but on a project's row: the pane renames, no call, the exact command for the other board's entry is printed" || bad "row project, no map: rc=$rc calls=$(calls) (was $n0)"
 # (d) a record that cannot answer (stale) refuses the rename with its reason, nothing renamed; --sync goes on and says it on stderr
 python3 - "$HOME/projects.json" "$HOME/stale.json" <<'PY'
 import datetime, json, sys
