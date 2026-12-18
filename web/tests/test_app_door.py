@@ -184,3 +184,83 @@ def test_the_shared_allow_list_is_not_widened():
     assert SG.is_allowed_at_door("GET", "/app-update/apk", {"x-sala-door": "app"})
     assert not SG.is_allowed_at_door("GET", "/app-update/apk", {})
     assert not SG.is_allowed_at_door("GET", "/api/prefs", {"x-sala-door": "app"})
+
+
+# the key door: the board's proxy marks `X-Sala-Door: key` and sends its key; the two paths then answer with no identity
+
+
+KEY = "fake-key-for-tests-0003"
+KEY_HEADER = "X-Stackshot-Proxy-Key"
+KEY_DOOR = {"X-Sala-Door": "key"}
+RIGHT = {**KEY_DOOR, KEY_HEADER: KEY}
+
+
+@pytest.fixture
+def keyed(client, tmp_path, monkeypatch):
+    for k in ("SALA_TRUSTED_PROXY_KEY_HEADER",):
+        monkeypatch.delenv(k, raising=False)
+    keyfile = tmp_path / "proxy-key"
+    keyfile.write_text(KEY + "\n")
+    monkeypatch.setenv("SALA_TRUSTED_PROXY_KEY_FILE", str(keyfile))
+    return client
+
+
+def bare_401(r) -> bool:
+    return r.status_code == 401 and r.content == b"" and "location" not in r.headers
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_the_key_door_with_the_right_key_is_answered_with_no_identity(keyed, path):
+    assert keyed.get(path, headers=RIGHT).status_code == 200
+
+
+def test_the_key_door_serves_a_range_of_the_package(keyed):
+    r = keyed.get("/app-update/apk", headers={**RIGHT, "Range": "bytes=4-19"})
+    assert r.status_code == 206 and r.content == APK[4:20]
+    assert r.headers["content-range"] == f"bytes 4-19/{len(APK)}"
+
+
+@pytest.mark.parametrize("path", PATHS)
+@pytest.mark.parametrize("headers", [KEY_DOOR, {**KEY_DOOR, KEY_HEADER: "wrong-key"}])
+def test_the_key_door_without_the_right_key_is_a_bare_401(keyed, path, headers):
+    assert bare_401(keyed.get(path, headers=headers))
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_the_right_key_without_the_key_door_is_not_the_owner(keyed, path):
+    r = keyed.get(path, headers={KEY_HEADER: KEY})
+    assert r.status_code == 403 and r.text == "owner only"
+
+
+@pytest.mark.parametrize("path", ["/api/prefs", "/app-signin/start"])
+def test_other_paths_on_the_key_door_answer_as_without_the_door_header(keyed, path):
+    plain = keyed.get(path, headers={KEY_HEADER: KEY})
+    on_key_door = keyed.get(path, headers=RIGHT)
+    assert (on_key_door.status_code, on_key_door.content) == (plain.status_code, plain.content)
+
+
+@pytest.mark.parametrize("path", PATHS)
+@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE"])
+def test_the_key_door_does_not_answer_another_method(keyed, path, method):
+    assert keyed.request(method, path, headers=RIGHT).status_code == 405
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_the_guard_passes_the_two_paths_on_the_key_door_with_the_right_key(guarded, tmp_path, monkeypatch, path):
+    keyfile = tmp_path / "proxy-key"
+    keyfile.write_text(KEY + "\n")
+    monkeypatch.setenv("SALA_TRUSTED_PROXY_KEY_FILE", str(keyfile))
+    assert guarded.get(path, headers=RIGHT).status_code == 200
+    assert bare_401(guarded.get(path, headers=KEY_DOOR))
+
+
+@pytest.mark.parametrize("method,path", [("GET", "/api/prefs"), ("GET", "/"), ("POST", "/app-update/apk"), ("GET", "/app-update/latest/")])
+def test_the_guard_still_turns_everything_else_away_on_the_key_door_with_the_right_key(guarded, tmp_path, monkeypatch, method, path):
+    keyfile = tmp_path / "proxy-key"
+    keyfile.write_text(KEY + "\n")
+    monkeypatch.setenv("SALA_TRUSTED_PROXY_KEY_FILE", str(keyfile))
+    assert guarded.request(method, path, headers=RIGHT).status_code == 401, path
+
+
+def test_the_shared_allow_list_is_not_widened_by_the_key_door():
+    assert not SG.is_allowed_at_door("GET", "/app-update/apk", {"x-sala-door": "key"})
