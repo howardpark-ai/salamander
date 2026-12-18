@@ -58,6 +58,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
   salamander sessions record <id|name> --transcript <claude session id> --why clear|resume|start [--machine X]
                                      a fresh start of a session: the conversation joins the row's list, once (a repeat is a no-op); an unknown
                                      session is an error, nothing written; SALA_SESSIONS=off writes nothing
+  salamander sessions aliases [--older-than AGE] [--keep NAME]… [--apply]   drop old-name aliases of renamed sessions whose rename is older than AGE (3d default; no rename time counts as old): prints what it would drop and changes nothing; --apply backs sessions.json up, writes it atomically, reads it back and prints the count; --keep NAME keeps one; a dropped alias is not filled again by --migrate (lib/sessions.sh)
   salamander sessions transcript <ref> [--json]   read-only: where a session's conversations are on disk, the current one first, then the
                                      earlier ones (the registry's list), with each file's path; the way a side session finds an agent's transcripts
   salamander sessions tag <id|name> [--project <page key>] [--role front|back] [--surface slack|sala] [--project-key <page key>] [--dry-run]
@@ -445,7 +446,7 @@ Env pins (emergency only; leave unset so served sessions follow settings.json li
 ✗ unknown side command '--help' — usage: salamander side done [--name NAME] [--item NAME#N (or board#N)] [--item-updated EPOCH|ISO] [--summary FILE|TEXT|-] [--summary-to NAME|projects/SLUG] [--dry-run]
 
 ### sala sessions --help (exit 1)
-✗ usage: salamander sessions [--all] [--full] [--json] | --check [--dry-run] | --migrate [--dry-run] | transcript <ref> [--json] | record <id|name> --transcript T --why clear|resume|start | tag <id|name> [--project P] [--role front|back] [--surface slack|sala] | tag --auto [<id|name>] [--dry-run] | resolve <ref> [--live] [--json]
+✗ usage: salamander sessions [--all] [--full] [--json] | --check [--dry-run] | --migrate [--dry-run] | aliases [--older-than AGE] [--keep NAME]… [--apply] | transcript <ref> [--json] | record <id|name> --transcript T --why clear|resume|start | tag <id|name> [--project P] [--role front|back] [--surface slack|sala] | tag --auto [<id|name>] [--dry-run] | resolve <ref> [--live] [--json]
 
 ### sala job --help (exit 0)
 usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedule SCHEDULE …] --description "…" --lane LANE
