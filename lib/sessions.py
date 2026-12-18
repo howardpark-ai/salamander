@@ -75,8 +75,12 @@ in sessions.log and exit 1, and the shell ignores it (the pane map is the author
                                                                              current one (awsplatform -> aws-platform); prints how many; idempotent
   migrate --map F [--lanes F] [--models F] [--renames F] [--dry-run]         one row per pane-map row that has no live row
   check --map F [--lanes F] [--models F] [--dry-run]                         drift between the registry and the pane map: report, repair
+  aliases [--older-than AGE] [--keep-alias NAME]… [--renames F] [--apply]    old-name aliases whose rename is older than AGE (default 3d; no known rename time counts as
+                                                                             old): prints what it would drop and changes nothing; --apply copies the file to the history
+                                                                             folder, writes it atomically, reads it back and prints the count. A dropped alias is
+                                                                             recorded in the file's top-level `dropped_aliases` so `migrate` never fills it again
 """
-import argparse, datetime, glob, json, os, shutil, sys, tempfile, uuid
+import argparse, datetime, glob, json, os, re, shutil, sys, tempfile, uuid
 from zoneinfo import ZoneInfo
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # the helpers run with -I -S: the script's folder is not on the path by itself
 import lanewords   # the lane words (lib/lanewords.py): an old word is read as the lane's current code
@@ -1237,6 +1241,7 @@ def cmd_migrate(R, a):
             continue
         f = table_fields(lanes, models, name)
         al = renames_aliases(a.renames, name, uuid_) if a.renames else []
+        al = [x for x in al if x not in (R.data.get("dropped_aliases") or {})]   # an alias `sessions aliases --apply` dropped stays dropped
         if a.dry_run:
             print("would mint\t%s\tpane=%s\tuuid=%s\tcwd=%s\tlane=%s\tmodel=%s\teffort=%s\taliases=%s" % (
                 name, sess, uuid_, cwd or "-", f["lane"] or "-", f["model"] or "-", f["effort"] or "-", ",".join(al) or "-"))
@@ -1247,6 +1252,96 @@ def cmd_migrate(R, a):
         made += 1
     print("sessions migrate%s: %d pane-map rows, %d %s, %d already have a live registry row" % (
         " --dry-run" if a.dry_run else "", n, made, "to mint" if a.dry_run else "minted", have))
+
+
+AGE_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
+
+
+def parse_age(text):
+    m = re.fullmatch(r"(\d+)([smhdw])", text or "")
+    if not m:
+        raise RegistryError("--older-than takes a number and one of s, m, h, d, w (3d, 12h), not '%s'" % text)
+    return int(m.group(1)) * AGE_UNITS[m.group(2)]
+
+
+def read_renames(path):  # [(from, to, uuid, ISO-Z time or None)] from salamander-renames.jsonl; a missing file or a bad line is skipped
+    out = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(r, dict) and r.get("from") and r.get("to"):
+                    out.append((r["from"], r["to"], r.get("uuid"), r.get("at")))
+    except OSError:
+        pass
+    return out
+
+
+def iso_secs(iso):
+    try:
+        return datetime.datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()
+    except (ValueError, TypeError):
+        return None
+
+
+def alias_rename_at(row, alias, recs):  # the time of the (latest) rename of this row away from `alias`, else None
+    ids = {t.get("id") for t in row.get("transcripts") or []}
+    names = {row.get("name")} | set(row.get("aliases") or [])
+    best = None
+    for frm, to, uuid_, at in recs:
+        if frm == alias and (uuid_ in ids or to in names) and iso_secs(at) is not None and (best is None or iso_secs(at) > iso_secs(best)):
+            best = at
+    return best
+
+
+def cmd_aliases(R, a):
+    """Which aliases are old enough to go. Read-only unless --apply (then: backup copy, atomic write, read back)."""
+    age = parse_age(a.older_than)
+    keep = set(a.keep_alias or [])
+    recs = read_renames(a.renames) if a.renames else []
+    t_now = datetime.datetime.now(datetime.timezone.utc).timestamp()
+    drops, kept, young = [], 0, 0
+    for r in sorted(R.rows.values(), key=lambda r: (r.get("name") or "", r.get("id") or "")):
+        for al in r.get("aliases") or []:
+            at = alias_rename_at(r, al, recs)
+            secs = iso_secs(at) if at else None
+            if al in keep:
+                kept += 1
+            elif secs is not None and t_now - secs < age:
+                young += 1
+            else:
+                drops.append((r, al, at))
+    for r, al, at in drops:
+        print("%s\t%s\t%s\t%s" % ("dropped" if a.apply else "would drop", r.get("name") or "-", al, _local_text(at) if at else "no rename time"))
+    summary = "%d to drop, %d kept by --keep, %d younger than %s" % (len(drops), kept, young, a.older_than)
+    if not a.apply:
+        print("sessions aliases: %s (a dry run: nothing changed; --apply writes)" % summary)
+        return 0
+    if not drops:
+        print("sessions aliases: nothing to drop (%s)" % summary)
+        return 0
+    stamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
+    bdir = R.history or os.path.dirname(R.path) or "."
+    os.makedirs(bdir, exist_ok=True)
+    backup = os.path.join(bdir, "sessions.%s.%d.aliases.json" % (stamp, os.getpid()))
+    shutil.copy2(R.path, backup)   # a copy that cannot be made stops the run before anything is written
+    dropped = R.data.setdefault("dropped_aliases", {})
+    for r, al, at in drops:
+        r["aliases"].remove(al)
+        dropped[al] = now()
+        R.note("aliases", r.get("name"), r.get("id"), "dropped alias %s" % al)
+    R.dirty = True
+    R.save()
+    back = Registry(a).load()   # read back what is on disk
+    left = {(r["id"], al) for r in back.rows.values() for al in r.get("aliases") or []}
+    if any((r["id"], al) in left for r, al, _ in drops):
+        raise RegistryError("read-back: a dropped alias is still in %s (backup: %s)" % (R.path, backup))
+    R.flush_log()
+    print("sessions aliases: dropped %d (%s); read back ok; backup %s" % (len(drops), summary, backup))
+    return 0
 
 
 def cmd_check(R, a):
@@ -1335,7 +1430,7 @@ def main():
     p.add_argument("--keep", type=int, default=30)
     p.add_argument("--caller", default="")
     p.add_argument("--machine", default="")
-    p.add_argument("cmd", choices=["dual", "set", "prepare", "abandon", "record", "tag", "list", "resolve", "transcript", "back-names", "front-names", "back-agent", "project-sessions", "slack-names", "record-surface", "migrate", "check", "relane"])
+    p.add_argument("cmd", choices=["dual", "set", "prepare", "abandon", "record", "tag", "list", "resolve", "transcript", "back-names", "front-names", "back-agent", "project-sessions", "slack-names", "record-surface", "migrate", "check", "relane", "aliases"])
     p.add_argument("args", nargs="*")
     p.add_argument("--lane"); p.add_argument("--model"); p.add_argument("--effort")
     p.add_argument("--transcript"); p.add_argument("--why"); p.add_argument("--tmachine", default="")
@@ -1345,10 +1440,17 @@ def main():
     p.add_argument("--dry-run", action="store_true", dest="dry_run")
     p.add_argument("--auto", action="store_true"); p.add_argument("--record", default=""); p.add_argument("--record-max-age", type=int, default=RECORD_MAX_AGE, dest="record_max_age")
     p.add_argument("--roles", default=""); p.add_argument("--roles-max-age", type=int, default=ROLES_MAX_AGE, dest="roles_max_age")
+    p.add_argument("--older-than", default="3d", dest="older_than"); p.add_argument("--keep-alias", action="append", dest="keep_alias"); p.add_argument("--apply", action="store_true")
     p.add_argument("--map"); p.add_argument("--lanes", default=""); p.add_argument("--models", default=""); p.add_argument("--renames", default="")
     a = p.parse_args()
     R = Registry(a)
     rc = 0
+    if a.cmd == "aliases":   # a dry run is read-only to the letter (no error line in sessions.log); --apply writes under the shell's lock
+        try:
+            return cmd_aliases(R.load(), a)
+        except Exception as e:
+            print("sessions aliases: %s" % e, file=sys.stderr)
+            return 1
     if a.cmd in ("resolve", "transcript", "back-names", "front-names", "back-agent", "project-sessions", "slack-names", "record-surface"):  # read-only to the letter: not even an error line in sessions.log
         try:
             if a.cmd == "record-surface":   # answers from the project record alone: the registry is never opened, so one that is missing, corrupt or unreadable cannot change the answer (spawn's start directory follows it)

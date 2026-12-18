@@ -49,6 +49,15 @@
 #                                               nothing. Exit 0 done (or nothing to do), 3 the one named session is on no agents map, 4 the record cannot
 #                                               answer (missing, stale or unreadable: nothing written). The watch runs it on every tick, so no one has to
 #
+#   salamander sessions aliases [--older-than AGE] [--keep NAME]… [--apply]
+#                                               drops the old names (aliases) of renamed sessions once their rename is older than AGE (3d by default; 12h, 1w
+#                                               also read; an alias with no known rename time counts as old). The rename time is the `at` of the record in
+#                                               salamander-renames.jsonl that gave the row that name up. By default it only PRINTS, one line per alias (`would drop`,
+#                                               row, alias, rename time) and changes nothing; --keep NAME (repeatable) keeps that alias; --apply copies sessions.json
+#                                               to the history folder, writes the file atomically under the pane map's lock, reads it back and prints the count. A
+#                                               dropped alias is noted in the file's `dropped_aliases`, so `--migrate` never fills it from the renames file again.
+#                                               Names that stay still resolve. Needs no `sala op`: like `sessions tag`, a session may run it (a registry edit, no pane touched)
+#
 #   salamander sessions transcript <ref> [--json]
 #                                               read-only: where a session's conversations are on disk. <ref> as for resolve (a live row
 #                                               wins over a retired one of the same name). One line each, the current conversation first, then the earlier
@@ -103,6 +112,23 @@ if [ "${1:-}" = record ]; then
     sessions_on || exit 0   # SALA_SESSIONS=off: nothing written, and not an error for a hook that calls this on every start
     sessions_record "$target" "$tr_id" "$why" "$mach"; exit $?
 fi
+if [ "${1:-}" = aliases ]; then
+    shift; aargs=(); aapply=0
+    ausage="usage: salamander sessions aliases [--older-than AGE (3d, 12h, 1w; default 3d)] [--keep NAME]… [--apply]"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --older-than) [ $# -ge 2 ] || die "--older-than needs an age such as 3d"; aargs+=(--older-than "$2"); shift 2 ;;
+            --keep) [ $# -ge 2 ] || die "--keep needs an alias"; aargs+=(--keep-alias "$2"); shift 2 ;;
+            --apply) aapply=1; aargs+=(--apply); shift ;;
+            *) die "$ausage" ;;
+        esac
+    done
+    aargs+=(--renames "$SALA_LOG_DIR/salamander-renames.jsonl")
+    if [ "$aapply" = 0 ]; then sessions_py aliases "${aargs[@]}"; exit $?; fi   # the dry run only reads: no lock
+    sessions_on || die "SALA_SESSIONS=off: the registry is not maintained here, nothing written (set SALA_SESSIONS=write in the config first)"
+    ( if command -v flock >/dev/null 2>&1; then flock -w 10 6 || { echo "the pane map's lock is held (another write hung?) - nothing written" >&2; exit 1; }; fi
+      sessions_py aliases "${aargs[@]}" ) 6>>"$SALA_SIDECAR.lock"; exit $?
+fi
 if [ "${1:-}" = tag ]; then
     shift; target=""; targs=(); tdry=0; tauto=0
     tusage="usage: salamander sessions tag <id|name> [--project <page key>] [--role front|back] [--surface slack|sala] [--project-key <page key>] [--dry-run] | tag --auto [<id|name>] [--dry-run]"
@@ -134,7 +160,7 @@ for a in "$@"; do
         --all) ALL=--all ;;
         --json) JSON=--json ;;
         --full) FULL=--full ;;
-        *) die "usage: salamander sessions [--all] [--full] [--json] | --check [--dry-run] | --migrate [--dry-run] | transcript <ref> [--json] | record <id|name> --transcript T --why clear|resume|start | tag <id|name> [--project P] [--role front|back] [--surface slack|sala] | tag --auto [<id|name>] [--dry-run] | resolve <ref> [--live] [--json]" ;;
+        *) die "usage: salamander sessions [--all] [--full] [--json] | --check [--dry-run] | --migrate [--dry-run] | aliases [--older-than AGE] [--keep NAME]… [--apply] | transcript <ref> [--json] | record <id|name> --transcript T --why clear|resume|start | tag <id|name> [--project P] [--role front|back] [--surface slack|sala] | tag --auto [<id|name>] [--dry-run] | resolve <ref> [--live] [--json]" ;;
     esac
 done
 [ "$MODE" = list ] || [ -z "$ALL$JSON$FULL" ] || die "--all, --full and --json are for the listing"
