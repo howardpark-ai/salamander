@@ -55,7 +55,7 @@ class Page:
 
     def shown(self) -> dict:
         return CP.assemble(name=SESSION, display="Ada", owner="Rowan", sess=None, projects_dir=self.root, zone=TZ.zone(), now_ms=self.now, board_doc={"sessions": {}},
-                           cache={}, rendered_dir=self.root, requests=self.cache.items(), watch=self.cache.watch)
+                           cache={}, rendered_dir=self.root, requests=self.cache.items(), watch=self.cache.watch, home=self.cache.home_name)
 
     def refresh(self) -> None:
         """The next read of the board is due now: run it to its end."""
@@ -152,3 +152,45 @@ def test_only_the_pages_own_session_rows_are_looked_up(tmp_path):
     LG.open_web(root, "ab12", "please look at demo#12", NOW, "chat-other", ZONE)
     assert LG.unread_items(root, [], NOW + MIN, ZONE, SESSION) == []
     assert LG.unread_items(root, [], NOW + MIN, ZONE, "chat-other") == ["demo#12"]
+
+
+def test_a_row_whose_item_is_a_short_letter_id_is_looked_up_by_its_boards_long_id(tmp_path):
+    root = tmp_path / "state"
+    ask(root, "please look at d12")
+    assert LG.unread_items(root, [], NOW + MIN, ZONE, SESSION, home="demo") == ["demo#12"]
+    assert LG.unread_items(root, [item("demo#12", "m-1", "open")], NOW + MIN, ZONE, SESSION, home="demo") == []
+
+
+def test_a_short_letter_id_of_a_listed_board_is_looked_up_by_that_boards_name(tmp_path, monkeypatch):
+    boards = tmp_path / "boards.toml"
+    boards.write_text('[boards.demo-b]\nurl = "https://b.example.test"\nletters = ["q"]\n[boards.zeta]\nurl = "https://z.example.test"\n')
+    monkeypatch.setenv("SALA_WEB_BOARDS", str(boards))
+    root = tmp_path / "state"
+    ask(root, "please look at q5", "aa01", NOW + 1)
+    ask(root, "please look at z6", "aa02", NOW + 2)
+    ask(root, "please look at h7", "aa03", NOW + 3)
+    ask(root, "please look at d8", "aa04", NOW + 4)
+    assert LG.unread_items(root, [], NOW + MIN, ZONE, SESSION, home="hub-a") == ["demo-b#5", "zeta#6", "hub-a#7", "demo-b#8"]
+
+
+def test_a_short_id_of_no_board_and_a_bare_number_are_never_looked_up(tmp_path):
+    root = tmp_path / "state"
+    ask(root, "please look at x9", "aa01")
+    ask(root, "please look at 7", "aa02")
+    ask(root, "please look at d8", "aa03")
+    assert LG.unread_items(root, [], NOW + MIN, ZONE, SESSION, home="demo") == ["demo#8"]
+    assert LG.unread_items(root, [], NOW + MIN, ZONE, SESSION) == []      # no board named d, no home name: nothing to ask
+
+
+def test_a_row_typed_as_a_short_id_closes_when_the_board_says_its_item_is_done(tmp_path):
+    reader = Reader({12: {"state": "closed", "title": "a made up item", "updated": NOW / 1000}})
+    root, page = settle(tmp_path, reader, text="please look at d12")
+    assert reader.calls == [12]
+    assert state(root, NOW + 9 * MIN) == {"o:ab12": ("closed", "item_done")}
+
+
+def test_a_row_typed_as_a_short_id_stays_open_while_its_item_is_open(tmp_path):
+    reader = Reader({12: {"state": "agents", "title": "a made up item"}})
+    root, page = settle(tmp_path, reader, text="please look at d12")
+    assert reader.calls == [12]
+    assert state(root, NOW + 9 * MIN) == {"o:ab12": ("open", "")}
