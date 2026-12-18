@@ -53,6 +53,25 @@ def parse(text: object) -> Ref | None:
     return Ref((m.group(1) or "").lower(), m.group(2) or "", int(m.group(3))) if m else None
 
 
+def resolve(item: str, ids) -> str:
+    """The id among `ids` (lowercase, `board#N` or `board#sN`) that the written reference `item` names, else `item` lowercased. `s7` names `pier#7` when `s` is the first letter
+    of that board's name or one the boards file lists for it; `pier#s7` and `pier#7` name each other. Only one id may fit: no fit, or two, leaves `item` as written."""
+    item = str(item or "").lower()
+    ref = parse(item)
+    if ref is None or item in ids or not (ref.board or ref.letter):
+        return item
+    others = other_boards()
+    fit = []
+    for i in ids:
+        o = parse(i)
+        if o is None or not o.board or o.number != ref.number or (ref.board and ref.board != o.board) or (o.letter and ref.letter and o.letter != ref.letter):
+            continue
+        if not ref.board and not (ref.letter == o.board[0] or ref.letter in getattr(others.get(o.board), "letters", ())):
+            continue
+        fit.append(i)
+    return fit[0] if len(fit) == 1 else item
+
+
 @dataclass(frozen=True)
 class Board:
     name: str

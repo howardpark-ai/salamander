@@ -95,7 +95,7 @@ def compute(lines: list[dict], links: list, items: list[dict] | None, opened: li
     stood: set[str] = set()         # the items a row of the ledger stands for: no second row for them
     for r in sorted(opened, key=lambda r: (r["pts"], r["id"])):
         line, (ids, only) = next((by_mid[i] for i in (r["id"], *r["aliases"]) if i in by_mid), (None, ((), False)))
-        it = by_item.get(r["item"].lower()) if r["item"] else None
+        it = by_item.get(IR.resolve(r["item"], by_item)) if r["item"] else None
         if it is not None:
             stood.add(str(it["id"]).lower())
             if it.get("state") == "done":
@@ -115,6 +115,7 @@ def compute(lines: list[dict], links: list, items: list[dict] | None, opened: li
     for row, (ids, _) in zip(lines, links):
         for k in ids:
             when.setdefault(k, row.get("sent") or row.get("at") or 0)
+    answered = {IR.resolve(a, by_item) for a in answered}      # a row's item as typed (`a7`) is the item `amber#7`
     for it in items:
         if it["state"] == "done" or parked(it) or it.get("quiet") or str(it["id"]).lower() in stood or str(it["id"]).lower() in answered:
             continue
