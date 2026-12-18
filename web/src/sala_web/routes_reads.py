@@ -121,6 +121,10 @@ def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset)
         out["lanes"] = [{**x, **LD.card_periods(record, x["lane"], now_s, reset, weeks, x.get("monthUsd"), out.get("month"))} if x.get("lane") in SPD.LANES else x for x in lanes]
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
+    async def get_bedrock_key(request: Request) -> Response:
+        # the temporary Bedrock key card: {"on": false} (and no call to CloudWatch) unless SALA_BEDROCK_SM_CARD is on; else the last read at once
+        return JSONResponse(st.bedrock_key.get(), headers={"Cache-Control": "no-store"})
+
     async def get_usage(request: Request) -> Response:
         # the Usage analysis tab (usage.py): the last saved count at once, whoever asks and however old it is (the daily job, usage_job.py, counts);
         # only ?fresh=1 (the Reload button) starts a count, in a thread; ?week=0|1|2 picks the range
@@ -211,6 +215,7 @@ def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset)
         Route("/api/quota", get_quota),
         Route("/api/credit", get_credit),
         Route("/api/spend", get_spend),
+        Route("/api/bedrock-key", get_bedrock_key),
         Route("/api/schedules", owned(get_schedules)),
         Route("/api/schedules/{job}/runs", owned(get_job_runs)),
         Route("/api/machines", owned(get_machines)),

@@ -181,6 +181,20 @@ text with the pause instant's time and zone, the email's date and the source. A 
 line, `as of Mon Nov 9th, no newer email`; once the pause-until instant has passed the strip says `Pause ended Tue Dec 1st` instead of `Paused until`
 (and keeps that second line if the email is stale). Only the Overview card carries the strip; the lane's details page does not.
 
+**The temporary Bedrock key card (`SALA_BEDROCK_SM_CARD`).** Off by default: with the setting off the Overview has no such card and `GET /api/bedrock-key` answers `{"on": false}` and asks
+AWS nothing. On, it is one more card at the end of the grid, built from the spend card's parts: a pill (the name, `SALA_BEDROCK_SM_LABEL`, default "Bedrock key"), a **temporary**
+tag with a (?) box, the chip (active, *not connected*, *can't read*), then **Today (KST, …)** and **This month (since …, KST)**, each a row per inference profile (the model's tag, the
+estimated dollars, the share) with a line of tokens under it (*in 3.2M · out 0.4M*) and a total, between them **Today against the line**: today's tokens on a bar that runs a little
+past the daily line (`SALA_BEDROCK_SM_DAILY_TOKENS`, default 10000000) with a marker at the line, amber once today is past it. The figures are read from CloudWatch (namespace `AWS/Bedrock`,
+`InputTokenCount` and `OutputTokenCount`, dimension `ModelId` = the inference profile's ARN) by one `aws cloudwatch get-metric-data` for every profile and both metrics over the KST month at
+hourly periods (`bedrockcard.py`); the day and month sums are cut in KST at each ask. The dollars are an estimate at the list prices of `spend.py` (its one price table: the card holds no price;
+a profile's family word, `opus=`, `sonnet=` or `haiku=` in `SALA_BEDROCK_SM_PROFILES`, picks the row, and a profile with none is counted and not priced). Cache reads and writes are not counted,
+so a heavy cache user is estimated low; the (?) under the estimate says so. The key lives in a separate credentials file (`SALA_BEDROCK_SM_CREDENTIALS_FILE`, with `SALA_BEDROCK_SM_PROFILE`): the
+aws command is run with a clean environment that holds that path and nothing else (never `~/.aws`, never a lane's `AWS_PROFILE`), with a timeout, and the file is never opened, printed or logged.
+Either credential setting or the profile list empty: the card says **not connected** and asks nobody. An answer is kept in memory for 5 minutes (a failed read for 60 seconds, shown as
+**can't read** with one fixed sentence for access denied, a refused key, a timeout, a missing `aws` or any other failure, never the command's own message, which can carry an ARN or a key id),
+and the page's polling is served from it, so CloudWatch is asked at most once a window. The settings are read at each ask: no restart to turn the card on or off.
+
 **Which lane a message was on** is not in the transcript or its folder (both AWS lanes run with the default config directory), so it is worked
 out from sala's records: `lanes.log` (the lane a session was put on and when, a rename followed through its aliases,
 `(default)` read as the default lane then), the lane of each live claude process this page sees (its environment, from the

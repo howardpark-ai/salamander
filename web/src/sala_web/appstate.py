@@ -25,6 +25,7 @@ from . import lanedays as LD
 from . import lanenames as LNM
 from . import outbox as OB
 from . import previewpanel as CVP
+from . import bedrockcard as BK
 from . import projpick as PP
 from . import quota as Q
 from . import schedules as SCH
@@ -68,6 +69,7 @@ class AppState:
         self.lane_names = LNM.LaneNames(run_lane_names, settings.sala_state_dir)
         # the aws-platform and bedrock lanes' month-to-date spend, counted from the transcripts (spend.py)
         self.spend = SPD.SpendCache(settings, lambda: S.read_live_sessions(settings), lane_configured)
+        self.bedrock_key = BK.BedrockCard(settings.state_dir)   # the temporary Bedrock key card (bedrockcard.py): off unless SALA_BEDROCK_SM_CARD
         # the Usage analysis tab (usage.py): every reply on this machine at list prices, by week, day, lane, model, project, agent and folder
         self.usage = USG.UsageCache(settings, lambda: S.read_live_sessions(settings), lane_table, self.lane_names.rows,
                                     lambda: self.quota.get(dormant_lanes()))

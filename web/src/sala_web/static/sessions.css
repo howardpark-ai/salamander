@@ -219,6 +219,7 @@
 #overview-pane .s-est { color: var(--muted); }
 /* the details page's estimate line and its (?): the (?) and its box stand outside the line, so the line still keeps to one line and cuts */
 #overview-pane .s-est-row { display: flex; align-items: center; margin-top: 8px; }
+#overview-pane .s-est-row.q-end { margin-top: auto; padding-top: 8px; }
 #overview-pane .s-est-row > .s-est { min-width: 0; margin-top: 0; }
 /* the API cards' period rows (sessions.js periodFigs): one label and amount pair to a row, in a column */
 #overview-pane .c-figs.c-periods { flex-direction: column; flex-wrap: nowrap; gap: 4px 0; }
@@ -277,6 +278,24 @@
   background: color-mix(in srgb, var(--muted) 12%, transparent); }
 #overview-pane .lane-chip-unconfigured { color: color-mix(in srgb, var(--muted) 75%, var(--text)); border-color: var(--faint); background: transparent; }
 #overview-pane .lane-chip-pending { visibility: hidden; }   /* the stand-in before the first answer: the same room, nothing to see */
+
+/* the temporary Bedrock key card (sessions.js bedrockCard): the spend card's rows with a line of tokens under each, today's tokens on a bar with the
+   daily line marked, the settings it reads shown as rows, and the "temporary" tag; "can't read" is the error colour the page's other errors use */
+#overview-pane .lane-chip-error { color: var(--error); border-color: color-mix(in srgb, var(--error) 60%, transparent); background: color-mix(in srgb, var(--error) 12%, transparent); }
+#overview-pane .tmp-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 4px; font-size: 12px; font-weight: 500; line-height: 1;
+  color: var(--busy); background: color-mix(in srgb, var(--busy) 12%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--busy) 40%, transparent); }
+#overview-pane .bk-card .q-dormant-line { margin-top: 8px; }
+#overview-pane .bk-card .s-row.sub { grid-template-columns: minmax(0, 1fr) auto; padding-top: 0; padding-bottom: 4px; }
+#overview-pane .bk-card .s-row.tot { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 4px; font-weight: 600; }
+#overview-pane .bk-card .s-in { font-size: 12px; color: var(--faint); white-space: nowrap; }
+#overview-pane .bk-card .line-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding-top: 8px; }
+#overview-pane .bk-card .line-bar { position: relative; grid-column: 1 / -1; }
+#overview-pane .bk-card .q-fill { background: var(--lane-bedrock); }
+#overview-pane .bk-card .line-row.warning .q-fill { background: var(--busy); }   /* past the line: amber, as a quota row past its warning */
+#overview-pane .bk-card .line-mark { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--text); border-radius: 1px; }
+#overview-pane .bk-card .line-lbl { display: flex; justify-content: space-between; font-size: 12px; color: var(--faint); grid-column: 1 / -1; }
+#overview-pane .bk-card .set-row { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; font-size: 12px; color: var(--muted); padding-top: 4px; }
+#overview-pane .bk-card .set-row code { overflow-wrap: anywhere; font-size: 12px; color: var(--text); background: var(--hover); border-radius: 4px; padding: 1px 4px; }
 
 /* a lane's details page (/lane/<id>): the same pane, instead of the overview while body has lane-open */
 #overview-pane .ld { display: none; }

@@ -570,6 +570,19 @@
                                  #   The job keeps the newest email's limit, tier and pause date in ~/.local/state/salamander/aws-api-limit.json, which the aws-platform card
                                  #   on the Overview shows as one line. Unset or empty (the default): the job does nothing and the card shows no such line. It reads the
                                  #   mailbox as the digests do (BRIEFING_GMAIL_CONNECTOR, BRIEFING_LEAN_PORTAL_URL above)
+#SALA_BEDROCK_SM_CARD=           # on (1, true, yes or on) draws a TEMPORARY card on the Overview: the token use of a Bedrock key, read from CloudWatch (AWS/Bedrock,
+                                 #   InputTokenCount and OutputTokenCount of the inference profiles below) for today and this month in KST, per model and in total, with the
+                                 #   dollars as an estimate at spend.py's list prices. Off or unset (the default): no card, and nothing is asked of AWS. Read at each ask.
+#SALA_BEDROCK_SM_CREDENTIALS_FILE=   # a SEPARATE shared-credentials file (the AWS format) that holds the key; sala-web only passes its path to the aws command and never
+                                 #   opens it. ~/.aws is never read. Empty (the default): the card says "not connected"
+#SALA_BEDROCK_SM_PROFILE=        # the profile's name in that file. Empty: "not connected"
+#SALA_BEDROCK_SM_PROFILES=       # the inference profiles, comma separated, each <family>=<ARN or id>, e.g. opus=<id>,sonnet=<id>,haiku=<id>; the family (opus, sonnet,
+                                 #   haiku, or a model of spend.py's price table) picks the price row, an entry with none is counted and not priced. Empty: "not connected"
+#SALA_BEDROCK_SM_ACCOUNT=        # the account id that turns a bare profile id into its ARN (an entry that is a whole ARN needs none)
+#SALA_BEDROCK_SM_REGION=ap-northeast-2   # the region the metrics are in
+#SALA_BEDROCK_SM_DAILY_TOKENS=10000000   # the marker on the card's bar: tokens a day, input plus output, all profiles
+#SALA_BEDROCK_SM_LABEL=Bedrock key   # the name on the card's pill
+#SALA_BEDROCK_SM_AWS_CMD=        # the aws command (the AWS CLI). Empty (the default): the one on PATH, else ~/.local/bin/aws
 #BRIEFING_TZ=UTC                 # the time zone the digests show their times in (an IANA name such as Europe/Paris, or UTC). Unset, empty or not a
                                  #   plain zone name: UTC. Independent of SALA_TZ above; the timers' own OnCalendar lines carry their zone themselves
 #BRIEFING_WATCHLIST=             # the companies and topics a Google Alert must be about to count in the mail summary (prompt slot {{WATCHLIST}}),
