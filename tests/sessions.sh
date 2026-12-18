@@ -25,6 +25,9 @@
 # lock) and `resolve role:<project>/<role>` finds the row afterwards.
 # SURFACE (the end of this file): the registry row's optional `surface` (absent = sala, slack the only other value): `tag --surface`, `tag --auto` copying or clearing it from
 # the project record, `set`, the listings (`[slack]`, JSON only when slack), `slack-names`, the publish, and a bad value refused wherever it is read.
+# ALIASES (the end of this file): `sala sessions aliases` drops old-name aliases: a dry run (the default) lists and changes nothing, --apply drops only
+# those whose rename is older than --older-than (3d; no rename time counts as old), --keep keeps one, a backup copy and a read-back, a dropped alias
+# not filled again by `sessions --migrate`, resolve still finding the aliases that stay, a malformed store refused.
 # Usage: bash tests/sessions.sh   (exit 0 = pass; ~25 s)
 set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME
@@ -1211,5 +1214,64 @@ PY
 cp "$HOME/reg.good" "$REG"
 out=$("$SALA" sessions 2>&1); rc=$?
 [ "$rc" = 0 ] && ok "the registry reads again once the value is back" || bad "after restore: rc=$rc $out"
+
+
+echo "== sala sessions aliases: old names dropped once their rename is old enough"
+H3="$HOME/h3"; mkdir -p "$H3/.claude" "$H3/.local/state/salamander"
+S3="$H3/.local/state/salamander"; R3="$S3/sessions.json"
+UA=a1a1a1a1-0000-4000-8000-000000000001 UB=b2b2b2b2-0000-4000-8000-000000000002 UG=c3c3c3c3-0000-4000-8000-000000000003
+OLD=$(date -u -d '10 days ago' +%Y-%m-%dT%H:%M:%SZ); NEW=$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)
+printf '{"uuid":"%s","from":"old1","to":"alpha","at":"%s","bridge":""}\n{"uuid":"%s","from":"old2","to":"alpha","at":"%s","bridge":""}\n{"uuid":"%s","from":"keepme","to":"alpha","at":"%s","bridge":""}\n{"uuid":"%s","from":"b1","to":"beta","at":"%s","bridge":""}\n{"uuid":"%s","from":"old1","to":"gamma","at":"%s","bridge":""}\n{"uuid":"%s","from":"fresh","to":"old1","at":"%s","bridge":""}\n' \
+    "$UA" "$OLD" "$UA" "$NEW" "$UA" "$OLD" "$UB" "$OLD" "$UG" "$OLD" "$UG" "$OLD" > "$H3/.claude/salamander-renames.jsonl"
+mkreg3() {
+    python3 - "$R3" "$UA" "$UB" <<'PY'
+import json, sys
+f, ua, ub = sys.argv[1:4]
+def row(i, name, tid, aliases):
+    return {"id": i, "name": name, "state": "live", "created": "2026-12-01T00:00:00Z", "pane": name, "aliases": aliases, "transcripts": [{"id": tid, "at": "2026-12-01T00:00:00Z", "why": "import"}]}
+d = {"schema": 1, "sessions": {"id-alpha": row("id-alpha", "alpha", ua, ["old1", "old2", "old3", "keepme"]), "id-beta": row("id-beta", "beta", ub, ["b1"])}}
+json.dump(d, open(f, "w"), indent=2)
+PY
+}
+al() ( export HOME="$H3" SALA_LOG_DIR="$H3/.claude"; unset SALA_SIDECAR SALA_SESSIONS_FILE; "$SALA" sessions aliases "$@" 2>&1 )
+mkreg3; cp "$R3" "$H3/reg3.before"
+out=$(al); rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q "^would drop	alpha	old1	" && echo "$out" | grep -q "^would drop	alpha	old3	no rename time$" && echo "$out" | grep -q "^would drop	beta	b1	" \
+    && echo "$out" | grep -q "^would drop	alpha	keepme	" && ! echo "$out" | grep -q "old2" && ok "the default run lists the old aliases (row, alias, rename time) and not the one renamed an hour ago" || bad "dry run: rc=$rc $out"
+cmp -s "$R3" "$H3/reg3.before" && [ -z "$(find "$H3" -name 'sessions.*.aliases.json')" ] && ok "a dry run changes nothing and makes no backup" || bad "the dry run touched the store"
+out=$(al --older-than 30d); echo "$out" | grep -q "would drop	alpha	old3	no rename time" && [ "$(echo "$out" | grep -c '^would drop')" = 1 ] && ok "--older-than 30d keeps the 10-day-old ones; an alias with no rename time still counts as old" || bad "30d: $out"
+out=$(al --older-than 3x); rc=$?
+[ "$rc" != 0 ] && echo "$out" | grep -q "older-than takes" && ok "a bad age is refused" || bad "bad age: rc=$rc $out"
+out=$(al --bogus); [ $? != 0 ] && cmp -s "$R3" "$H3/reg3.before" && ok "an unknown option is refused" || bad "unknown option: $out"
+out=$(al --apply --keep keepme --keep nothere); rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q "dropped 3 " && echo "$out" | grep -q "read back ok" && ok "--apply drops the three old aliases and prints the count after reading the file back" || bad "apply: rc=$rc $out"
+python3 - "$R3" <<'PY' && ok "the store is valid JSON; old1, old3 and b1 are gone; old2 (young) and keepme (--keep) stay" || bad "store after apply differs"
+import json, sys
+d = json.load(open(sys.argv[1])); by = {r["name"]: r for r in d["sessions"].values()}
+assert by["alpha"]["aliases"] == ["old2", "keepme"] and by["beta"]["aliases"] == [], by
+assert sorted(d["dropped_aliases"]) == ["b1", "old1", "old3"], d.get("dropped_aliases")
+PY
+bk=$(find "$H3" -name 'sessions.*.aliases.json'); [ "$(echo "$bk" | grep -c .)" = 1 ] && cmp -s "$bk" "$H3/reg3.before" && ok "a backup copy of the store as it was is kept" || bad "backup: $bk"
+out=$(al); echo "$out" | grep -q "^would drop	alpha	keepme" && ! echo "$out" | grep -q "old1\|b1" && ok "a second dry run lists only what is left" || bad "after apply: $out"
+for ref in old2 keepme; do
+    out=$(HOME="$H3" SALA_LOG_DIR="$H3/.claude" "$SALA" sessions resolve "$ref" --json 2>&1); rc=$?
+    [ "$rc" = 0 ] && echo "$out" | grep -q '"name": *"alpha"' && ok "resolve still finds alpha by the alias $ref" || bad "resolve $ref: rc=$rc $out"
+done
+out=$(HOME="$H3" SALA_LOG_DIR="$H3/.claude" "$SALA" sessions resolve old1 2>&1); [ $? = 1 ] && ok "resolve no longer finds a dropped alias" || bad "resolve old1: $out"
+printf 'gamma\t%s\tgamma\t/w/gamma\n' "$UG" > "$S3/pane-map.tsv"
+out=$(HOME="$H3" SALA_LOG_DIR="$H3/.claude" "$SALA" sessions --migrate --dry-run 2>&1)
+echo "$out" | grep -q "^would mint	gamma	.*aliases=fresh$" && ok "the refill from the renames file skips a dropped alias (old1) and still fills the others" || bad "refill: $out"
+HOME="$H3" SALA_LOG_DIR="$H3/.claude" "$SALA" sessions --migrate >/dev/null 2>&1
+python3 - "$R3" <<'PY' && ok "a real refill writes the new row without the dropped alias" || bad "the new row has the wrong aliases"
+import json, sys
+d = json.load(open(sys.argv[1])); g = [r for r in d["sessions"].values() if r["name"] == "gamma"]
+assert len(g) == 1 and g[0]["aliases"] == ["fresh"], g
+PY
+echo "== sala sessions aliases: a malformed store is refused"
+printf 'this is not json {' > "$R3"; rm -f $(find "$H3" -name 'sessions.*.aliases.json')
+for m in "" "--apply"; do
+    out=$(al $m); rc=$?
+    [ "$rc" != 0 ] && echo "$out" | grep -q "not readable JSON" && [ "$(<"$R3")" = 'this is not json {' ] && [ -z "$(find "$H3" -name 'sessions.*.aliases.json')" ] && ok "${m:-dry run}: refused, the file left as it is, no backup" || bad "malformed ${m:-dry run}: rc=$rc $out"
+done
 
 [ "$fail" = 0 ] && echo "PASS" || { echo "FAIL"; exit 1; }

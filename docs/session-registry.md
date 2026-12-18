@@ -163,6 +163,14 @@ target's panes and the read of its environment is skipped; a live process with a
 picked; none: exit 1; nothing is written and nothing logged. `--json`: `{id, name, state, transcripts: [{id, path, current, machine,
 at, why}]}`.
 
+`sala sessions aliases [--older-than AGE] [--keep NAME]... [--apply]` drops old names. A rename leaves the old name on the row as an
+alias; once nothing uses it the alias is only clutter. An alias's age is the `at` of the record in `salamander-renames.jsonl` that gave
+the row that name up (a record belongs to the row by its conversation id or by the row's current names); an alias with no record counts as
+old. The default run only prints (`would drop`, row, alias, time) and changes nothing. `--apply` copies `sessions.json` into the history
+folder first, writes the file atomically under the pane map's lock, reads it back and prints the count. Each dropped alias is also noted in
+the file's top-level `dropped_aliases` (alias and time), and `sessions --migrate` leaves such a name out when it fills a new row from the
+renames file. It edits the registry only, never a pane, so a session runs it directly, as it runs `sessions tag`; it is not a `sala op` verb.
+
 ## A revive or restore with a reason instead of words: `op revive` / `op restore` with `--item` / `--why`
 
 Added Tue Nov 3rd 2026. `lib/op.sh` decides per verb and arguments what the marker needs (`op_words_policy VERB ARGS…`; its header comment lists every verb with

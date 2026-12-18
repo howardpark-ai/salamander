@@ -58,6 +58,7 @@
 #   salamander sessions record <id|name> --transcript <claude session id> --why clear|resume|start [--machine X]
 #                                      a fresh start of a session: the conversation joins the row's list, once (a repeat is a no-op); an unknown
 #                                      session is an error, nothing written; SALA_SESSIONS=off writes nothing
+#   salamander sessions aliases [--older-than AGE] [--keep NAME]… [--apply]   drop old-name aliases of renamed sessions whose rename is older than AGE (3d default; no rename time counts as old): prints what it would drop and changes nothing; --apply backs sessions.json up, writes it atomically, reads it back and prints the count; --keep NAME keeps one; a dropped alias is not filled again by --migrate (lib/sessions.sh)
 #   salamander sessions transcript <ref> [--json]   read-only: where a session's conversations are on disk, the current one first, then the
 #                                      earlier ones (the registry's list), with each file's path; the way a side session finds an agent's transcripts
 #   salamander sessions tag <id|name> [--project <page key>] [--role front|back] [--surface slack|sala] [--project-key <page key>] [--dry-run]
