@@ -26,10 +26,10 @@ const STATUS_KEY = { working: "ov.status.working", idle: "ov.status.idle", shell
 const statusText = (s) => (s && Object.hasOwn(STATUS_KEY, s) ? tl(STATUS_KEY[s]) : s || "");   // a status this page does not know shows as the server sent it
 
 const sp = { laneDrag: false, laneRedraw: false, rows: [], key: null, dir: 1, timer: null, qtimer: null, ctimer: null, follow: null, tries: 0,
-  qcards: [], ccard: null, scards: [], active: false,  // key null: the server's order (the sidebar's)
+  qcards: [], ccard: null, scards: [], bcard: null, active: false,  // key null: the server's order (the sidebar's)
   laneIds: [],   // the lane cards' order as drawn (drawCards): the order of the Agents list's lane groups
   loaded: false, note: null, qerr: null,    // loaded: sp.rows is an answer; note: the sessions line's key and vars; qerr: the cards' load error, so a language change draws them again
-  quota: null, credit: null, spend: null,  // the last answers of api/quota (its lanes), api/credit and api/spend, the details page draws its card from them
+  quota: null, credit: null, spend: null, bedrock: null,  // the last answers of api/quota (its lanes), api/credit and api/spend, the details page draws its card from them; bedrock: api/bedrock-key's
   lane: null };                            // the lane whose details page is open: {id, record, state, error, loaded}
 // the project with its scope, as the sidebar groups them: "example/wiki"
 const projectLabel = (r) => (r.projectTitle ? r.scope + "/" + r.projectTitle : "");
@@ -906,6 +906,103 @@ function spendOf(lane, answer) {
   return { ...own, ...entry, lane };
 }
 
+/* THE TEMPORARY BEDROCK KEY CARD (bedrockcard.py, api/bedrock-key): one more card in the grid while SALA_BEDROCK_SM_CARD is on, built from the
+   spend card's own parts (the head, the chip, the s-list rows, the estimate line, the (?) box) and nothing redrawn: the tokens and the estimated
+   dollars of today (KST) and of the KST month, a row for each model and a total, today's tokens against the daily line, and the closing
+   lines. Its lane class is its own (lane-bedrock-key), so the order, the drag and the strip treat it as one more lane; the pill is the bedrock lane's
+   colour. Off (the server's answer {on: false}, or no answer): no card at all. States: ok, pending (quiet), not_connected, cant_read. */
+const BK_LANE = "bedrock-key";
+const BK_READ_WORDS = { denied: "ov.bk.read.denied", refused: "ov.bk.read.refused", timeout: "ov.bk.read.timeout", nocli: "ov.bk.read.nocli", failed: "ov.bk.read.failed" };
+const bkDay = (day) => dayWords(day + "T00:00:00+09:00", kstDayParts);   // a KST date as "Fri Dec 18th"
+const bkTok = (n) => compact.format(n);
+function bkRow(m, key, total) {   // one model's row and the line of tokens under it (the spend card's s-row, with an s-in line)
+  const parts = m.model ? modelParts(m.model) : null;
+  const tag = span("sp-tag fam-" + (parts ? parts.family : "other"), parts ? parts.label : m.name);
+  const f = m[key], usdText = typeof f.usd === "number" ? usdEst(f.usd) : tl("ov.bk.noPrice");
+  const row = div("s-row");
+  const name = div("s-name");
+  name.append(tag);
+  row.append(name, span("s-usd", usdText), span("s-share", typeof f.usd === "number" && total > 0 ? shareText(f.usd / total) : ""));
+  const sub = div("s-row sub");
+  sub.append(span("s-in", tl("ov.bk.inOut", { in: bkTok(f.in), out: bkTok(f.out) })));
+  return [row, sub];
+}
+function bkList(title, a, key) {
+  const list = div("s-list");
+  list.append(div("s-h", title));
+  const t = a.total[key], total = t.usd || 0;
+  for (const m of a.models) list.append(...bkRow(m, key, total));
+  const row = div("s-row tot");
+  const name = div("s-name", tl("ov.bk.total"));
+  row.append(name, span("s-usd", typeof t.usd === "number" ? usdEst(t.usd) : tl("ov.bk.noPrice"), t.partial ? tl("ov.bk.partial") : ""), span("s-share", ""));
+  const sub = div("s-row sub");
+  sub.append(span("s-in", tl("ov.bk.inOut", { in: bkTok(t.in), out: bkTok(t.out) })));
+  list.append(row, sub);
+  return list;
+}
+function bkLine(a) {   // today's tokens on a bar that runs past the line, the marker where the line is; amber once today is past it
+  const today = a.total.today.in + a.total.today.out, scale = Math.max(a.line * 1.2, today) || 1;
+  const row = div("line-row" + (today > a.line ? " warning" : ""));
+  const bar = div("line-bar"), q = div("q-bar"), fill = div("q-fill"), mark = div("line-mark");
+  fill.style.width = (100 * today / scale).toFixed(1) + "%";
+  mark.style.left = (100 * a.line / scale).toFixed(1) + "%";
+  q.append(fill);
+  bar.append(q, mark);
+  const lbl = div("line-lbl");
+  lbl.append(span("", "0"), span("", tl("ov.bk.lineLabel", { n: bkTok(a.line) })));
+  row.append(div("q-name", tl("ov.bk.againstLine")), span("q-pct", bkTok(today) + " / " + bkTok(a.line)), bar, lbl);
+  return row;
+}
+function bkSetting(label, value, tip) {
+  const row = div("set-row");
+  const k = span("", label);
+  if (tip) k.append(expEl(tip));
+  row.append(k, document.createElement("code"));
+  row.lastChild.textContent = value;
+  return row;
+}
+function bedrockCardBody(a) {
+  const card = div("q-card c-card bk-card lane-" + BK_LANE);
+  const head = div("q-head");
+  head.append(span("sp-pill lane-bedrock", a.label), span("tmp-tag", tl("ov.bk.temporary")), expEl("ov.bk.tempTip"));
+  const state = a.state;
+  const chip = state === "pending" ? laneChip("pending")
+    : state === "not_connected" ? span("sp-pill lane-chip lane-chip-unconfigured", tl("ov.bk.chip.notConnected"))
+    : state === "cant_read" ? span("sp-pill lane-chip lane-chip-error", tl("ov.bk.chip.cantRead")) : laneChip("active");
+  const end = span("q-head-end", "");
+  end.append(chip);
+  head.append(end);
+  card.append(head);
+  const foot = () => updatedFoot(a.fetchedAt, SPEND_STALE_MS);
+  const est = () => {
+    const row = div("s-est-row q-end");   // the spend card's own pair: the line keeps to one line and the (?) with its box stands outside it; q-end: it sits at the card's bottom
+    row.append(div("c-line c-foot s-est", tl("ov.bk.estimate", { asOf: a.pricesAsOf })), expEl(["ov.bk.estTip", { asOf: a.pricesAsOf }]));
+    return row;
+  };
+  const remove = () => div("l-strip", tl("ov.bk.remove"));
+  if (state === "not_connected") {
+    const set = a.settings || {};
+    card.append(div("q-dormant-line", tl("ov.bk.notConnected")));
+    for (const [k, key] of [["ov.bk.set.credentials", "credentials"], ["ov.bk.set.profile", "profile"], ["ov.bk.set.profiles", "profiles"]]) {
+      card.append(bkSetting(tl(k), tl(set[key] ? "ov.bk.set.on" : "ov.bk.set.off")));
+    }
+    card.append(bkSetting(tl("ov.bk.lineSetting"), String(a.line)), est(), foot(), remove());
+  } else if (state === "cant_read") {
+    card.append(div("q-dormant-line", tl(BK_READ_WORDS[a.reason] || BK_READ_WORDS.failed)), bkSetting(tl("ov.bk.lineSetting"), String(a.line)), est(), foot(), remove());
+  } else if (state === "ok") {
+    card.append(bkList(tl("ov.bk.today", { day: bkDay(a.today) }), a, "today"), bkLine(a), bkSetting(tl("ov.bk.lineSetting"), String(a.line), "ov.bk.lineTip"),
+      bkList(tl("ov.bk.month", { day: bkDay(a.since) }), a, "month"));
+    const unpriced = a.models.filter((m) => !m.model).map((m) => m.name);
+    if (unpriced.length) card.append(div("c-line c-warn", tl("ov.bk.unpriced", { names: unpriced.join(", ") })));
+    card.append(est(), foot(), remove());
+  } else {   // pending: the lines the answer will fill, quiet, until the first read lands
+    card.classList.add("q-pending");
+    card.append(div("c-line", " "), est(), pendingFoot(), remove());
+  }
+  return card;
+}
+const bedrockCard = (a) => (a && a.on ? bedrockCardBody(a) : null);   // null: the card is off, and nothing is drawn
+
 // The quota cards and the spend card render together, in one pass: both answers are gathered first (the server answers
 // both at once from its last good answer, never waiting on Anthropic), so no card lands late and pushes the grid
 // about. Before the first answer the grid holds placeholders of the same size. While the server says a background
@@ -1026,7 +1123,7 @@ function stripTitle() {
 }
 function drawCards() {
   if (sp.laneDrag) { sp.laneRedraw = true; return; }   // never swap the cards under a finger that is dragging one
-  const ranked = [...sp.qcards, ...(sp.ccard ? [sp.ccard] : []), ...sp.scards].sort((a, b) => cardRank(a) - cardRank(b));
+  const ranked = [...sp.qcards, ...(sp.ccard ? [sp.ccard] : []), ...sp.scards, ...(sp.bcard ? [sp.bcard] : [])].sort((a, b) => cardRank(a) - cardRank(b));
   const saved = laneOrderPref();
   const cards = saved.length ? inOrder(ranked, saved, cardLane) : ranked;
   for (const c of cards) {
@@ -1034,7 +1131,7 @@ function drawCards() {
     if (head && !head.querySelector(".q-grip")) head.prepend(laneGrip(c));
   }
   document.getElementById("q-cards").replaceChildren(...cards);
-  const ids = cards.map(cardLane);
+  const ids = cards.filter((c) => c !== sp.bcard).map(cardLane);   // the Agents list's lane groups are the lanes' (the temporary card is no lane)
   const moved = ids.join() !== sp.laneIds.join();
   sp.laneIds = ids;
   if (moved && sp.loaded && groupBy() === "lane") render();   // the lane groups follow the cards' order
@@ -1046,6 +1143,7 @@ function buildCards() {
   sp.qcards = sp.quota ? sp.quota.map((q) => quotaCard(q)) : PLACEHOLDER_LANES.map((lane) => quotaCard({ lane, pending: true }));
   sp.ccard = creditCard(sp.credit || { pending: true });
   sp.scards = SPEND_LANES.map((lane) => spendCard(lane, spendOf(lane, sp.spend)));
+  sp.bcard = bedrockCard(sp.bedrock);
 }
 function placeholders() {
   buildCards();
@@ -1056,12 +1154,13 @@ function renderQNote() {
   note.className = "q-note" + (sp.qerr ? " error" : "");
   note.textContent = sp.qerr ? tl("ov.err.quota", { msg: sp.qerr }) : "";   // the line is only for an error (the loose "metered and sdk: billed per use" text is gone)
 }
-async function loadCards(which = { quota: true, credit: true, spend: true }, follow = false) {
+async function loadCards(which = { quota: true, credit: true, spend: true, bedrock: true }, follow = false) {
   if (!follow) sp.tries = 0;
-  const [q, c, w] = await Promise.all([
+  const [q, c, w, b] = await Promise.all([
     which.quota ? getJson("api/quota").then((ok) => ({ ok }), (err) => ({ err })) : null,
     which.credit ? getJson("api/credit").catch((e) => ({ error: tl("ov.err.apiSpend", { msg: e.message }), local: { key: "ov.err.apiSpend", msg: e.message } })) : null,
     which.spend ? getJson("api/spend").catch((e) => ({ error: tl("ov.err.awsSpend", { msg: e.message }), local: { key: "ov.err.awsSpend", msg: e.message }, failed: true })) : null,
+    which.bedrock ? getJson("api/bedrock-key").catch(() => undefined) : undefined,   // a failed ask keeps the last answer's card; no answer ever: no card
   ]);
   if (q && q.ok) {
     sp.quota = q.ok.lanes || [];
@@ -1078,9 +1177,10 @@ async function loadCards(which = { quota: true, credit: true, spend: true }, fol
     sp.spend = w.failed ? (sp.spend ? { ...sp.spend, error: w.error, local: w.local } : { pending: true, error: w.error, local: w.local }) : w;
     sp.scards = SPEND_LANES.map((lane) => spendCard(lane, spendOf(lane, sp.spend)));
   }
+  if (which.bedrock && b !== undefined) { sp.bedrock = b; sp.bcard = bedrockCard(b); }
   drawCards();
-  const again = { quota: !!(q && q.ok && (q.ok.lanes || []).some((l) => l.refreshing)), credit: !!(c && c.refreshing), spend: !!(w && w.refreshing) };
-  if ((again.quota || again.credit || again.spend) && sp.active && sp.tries++ < FOLLOW_MAX) {
+  const again = { bedrock: !!(b && b.refreshing), quota: !!(q && q.ok && (q.ok.lanes || []).some((l) => l.refreshing)), credit: !!(c && c.refreshing), spend: !!(w && w.refreshing) };
+  if ((again.quota || again.credit || again.spend || again.bedrock) && sp.active && sp.tries++ < FOLLOW_MAX) {
     clearTimeout(sp.follow);
     sp.follow = setTimeout(() => loadCards(again, true), FOLLOW_MS);
   }
@@ -1220,7 +1320,7 @@ function schedule() {
   clearInterval(sp.qtimer);
   clearInterval(sp.ctimer);
   sp.timer = setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
-  sp.qtimer = setInterval(() => { if (!document.hidden) { loadCards({ quota: true, spend: true }); laneLoad(); } }, QUOTA_MS);
+  sp.qtimer = setInterval(() => { if (!document.hidden) { loadCards({ quota: true, spend: true, bedrock: true }); laneLoad(); } }, QUOTA_MS);
   sp.ctimer = setInterval(() => { if (!document.hidden) loadCards({ credit: true }); }, CREDIT_MS);
 }
 // the lane names (sala's, api/lane-names) are asked again with every refresh; a label that changes (sala renamed a lane) is drawn at once from the answers the cards already hold
