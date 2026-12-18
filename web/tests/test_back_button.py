@@ -237,8 +237,9 @@ def test_every_view_is_remembered_for_the_next_launch(served, browser):
 
 def test_a_session_link_that_outlived_its_session_has_a_way_to_the_overview(served, browser):
     open_app(browser, served, "#s=gone-for-good")
+    assert wait_for(browser, "(document.querySelector('#chat .empty') || {}).textContent?.includes('no such session')")
     h = hist(browser)
-    assert h["selected"] == "gone-for-good" and "not live" in browser.evaluate("document.querySelector('#chat .empty').textContent"), h
+    assert h["selected"] == "gone-for-good", h
     tap(browser, "#chat .empty a")
     h = hist(browser)
     on_overview(h)

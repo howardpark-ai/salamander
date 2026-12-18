@@ -714,8 +714,8 @@ def _project_scope(members: list[Session]) -> str:
     return OTHER_SCOPE
 
 
-def load_agent_rows(path: Path) -> list[dict]:
-    """The live rows of sala's session registry (`sessions.json`, docs/session-registry.md); [] when the file is missing or
+def load_registry_rows(path: Path) -> list[dict]:
+    """Every row of sala's session registry (`sessions.json`, docs/session-registry.md), live and retired; [] when the file is missing or
     unreadable. Read-only."""
     try:
         with open(path, encoding="utf-8") as f:
@@ -724,7 +724,12 @@ def load_agent_rows(path: Path) -> list[dict]:
         return []
     if not isinstance(rows, dict):
         return []
-    return [r for r in rows.values() if isinstance(r, dict) and r.get("state") == "live" and isinstance(r.get("id"), str) and r["id"]]
+    return [r for r in rows.values() if isinstance(r, dict) and isinstance(r.get("id"), str) and r["id"]]
+
+
+def load_agent_rows(path: Path) -> list[dict]:
+    """The live rows of sala's session registry; [] when the file is missing or unreadable. Read-only."""
+    return [r for r in load_registry_rows(path) if r.get("state") == "live"]
 
 
 def attach_agent_ids(sessions: list[Session], rows: list[dict]) -> None:

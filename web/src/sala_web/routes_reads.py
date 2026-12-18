@@ -21,12 +21,14 @@ from . import harness as HX
 from . import jobruns as JR
 from . import lanedays as LD
 from . import machines as MCH
+from . import sessionref as SR
 from . import sessions as S
 from . import spawn as SP
 from . import spend as SPD
 from . import transcript as TR
 from . import usage as USG
 from . import usage_digest as USGD
+from .config import sala_setting
 
 
 def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset) -> list[Route]:
@@ -188,6 +190,13 @@ def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset)
         out = await run_in_threadpool(lambda: MCH.collect(settings))
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
+    async def resolve_ref(request: Request) -> Response:
+        # a session's id, id prefix, name or an old name: the session it is now (sessionref.py); the registry and the project record are read at each call
+        ref = request.path_params["ref"]
+        record = Path(sala_setting("SALA_PROJECT_RECORD") or settings.stackshot_state / "projects.json")
+        out = await run_in_threadpool(SR.answer, settings.sala_state_dir / "sessions.json", record, ref)
+        return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
     async def get_harness(request: Request) -> Response:
         # the Harness page (harness.py): one small JSON file another program writes, parsed at each request (in a thread), never
         # cached and never written; a missing or bad file is "ok": false with a reason, still 200
@@ -196,6 +205,7 @@ def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset)
 
     return [
         Route("/api/sessions", list_sessions),
+        Route("/api/resolve/{ref:path}", resolve_ref),
         Route("/api/overview", overview),
         Route("/api/lane-names", get_lane_names),
         Route("/api/quota", get_quota),
