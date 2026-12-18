@@ -93,6 +93,7 @@ def test_a_chat_session_that_is_not_running_shows_the_page_as_it_is(served, brow
     load(browser, served, monkeypatch, size, "chat", chat="demo-absent")
     said = EN_T["app.notRunning"].replace("{name}", "demo-absent")
     until(browser, f"!!{NAME_EL} && {NAME_EL}.textContent === {json.dumps(said)} && {LET_GO}")
+    until(browser, f"document.getElementById('chat').textContent.includes({json.dumps(EN_T['app.ref.none'])})")   # the server's answer replaces the plain not-live line
     seen = frames(browser)
     assert released_at(seen) < 8000, "let go by what the page drew, not by the time limit"
     assert seen[-1]["head"] == said and EN_T["app.ref.none"] in seen[-1]["chat"], seen[-1]   # a name nobody knows: the page says so (the server's answer replaces the plain not-live line)
