@@ -313,9 +313,9 @@ out=$(SALA_RENAME_SYNC=1 "$SALA" rename sala-test-o6 gamma-foo-hand 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(calls)" = "$n0" ] && tmux has-session -t =gamma-foo-hand 2>/dev/null && ok "followed, no call" || bad "sync: rc=$rc $out"
 
 echo "== the project record decides: OLD on a project's agents map and NEW on none is renamed there"
-RU1=aaaaaaaa-0000-4000-8000-000000000041 RU2=aaaaaaaa-0000-4000-8000-000000000042 RU3=aaaaaaaa-0000-4000-8000-000000000043 RU4=aaaaaaaa-0000-4000-8000-000000000044 RU5=aaaaaaaa-0000-4000-8000-000000000045 RU6=aaaaaaaa-0000-4000-8000-000000000046 RU7=aaaaaaaa-0000-4000-8000-000000000047 RU8=aaaaaaaa-0000-4000-8000-000000000048 RU9=aaaaaaaa-0000-4000-8000-000000000049
-for i in 1 2 3 4 5 6 7 8 9; do eval "u=\$RU$i"; hand sala-test-r$i "$u" "$HOME/work"; done; fake_up sala-test-r1 sala-test-r2 sala-test-r3 sala-test-r4 sala-test-r5 sala-test-r6 sala-test-r7 sala-test-r8 sala-test-r9
-for i in 1 2 3 4 5 6 7 8 9; do "$SALA" adopt sala-test-r$i >/dev/null 2>&1; done
+RU1=aaaaaaaa-0000-4000-8000-000000000041 RU2=aaaaaaaa-0000-4000-8000-000000000042 RU3=aaaaaaaa-0000-4000-8000-000000000043 RU4=aaaaaaaa-0000-4000-8000-000000000044 RU5=aaaaaaaa-0000-4000-8000-000000000045 RU6=aaaaaaaa-0000-4000-8000-000000000046 RU7=aaaaaaaa-0000-4000-8000-000000000047 RU8=aaaaaaaa-0000-4000-8000-000000000048 RU9=aaaaaaaa-0000-4000-8000-000000000049; RU10=${RU9%??}50
+for i in 1 2 3 4 5 6 7 8 9 10; do eval "u=\$RU$i"; hand sala-test-r$i "$u" "$HOME/work"; done; fake_up sala-test-r1 sala-test-r2 sala-test-r3 sala-test-r4 sala-test-r5 sala-test-r6 sala-test-r7 sala-test-r8 sala-test-r9 sala-test-r10
+for i in 1 2 3 4 5 6 7 8 9 10; do "$SALA" adopt sala-test-r$i >/dev/null 2>&1; done
 mode renamed
 # (a) the defect: sala-test-r1 is on projects/bar's agents map, its new name on no map
 setname sala-test-r1 delta-ax-builder
@@ -339,12 +339,12 @@ out=$("$SALA" rename sala-test-r3 gamma-foo-scratch 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(calls)" = "$n0" ] && tmux has-session -t =gamma-foo-scratch 2>/dev/null && ! has "$out" "in place" && ok "OLD on no map: no call, the pane renamed" || { echo "$out" | sed 's/^/    /' | cut -c1-260; bad "unlisted OLD: rc=$rc calls=$(calls) (was $n0)"; }
 # (c2) OLD on no map of this record, yet its registry row names a project (its entry may sit in another board's record, which sala neither reads nor writes):
 # the rename goes on, makes no call, and prints the exact client command that renames the entry there (it used to say nothing, and that entry kept the old name)
-"$SALA" sessions tag sala-test-r8 --project projects/demo-a --role back >/dev/null 2>&1
-setname sala-test-r8 gamma-foo-r8; n0=$(calls)
-out=$("$SALA" rename sala-test-r8 gamma-foo-r8 2>&1); rc=$?
+"$SALA" sessions tag sala-test-r10 --project projects/demo-a --role back >/dev/null 2>&1
+setname sala-test-r10 gamma-foo-r10; n0=$(calls)
+out=$("$SALA" rename sala-test-r10 gamma-foo-r10 2>&1); rc=$?
 echo "$out" | sed 's/^/    /' | cut -c1-330
-[ "$rc" = 0 ] && [ "$(calls)" = "$n0" ] && tmux has-session -t =gamma-foo-r8 2>/dev/null \
-    && has "$out" "its registry row says project projects/demo-a" && has "$out" "post project-agent-rename projects/demo-a sala-test-r8 gamma-foo-r8 --sender sala-rename" \
+[ "$rc" = 0 ] && [ "$(calls)" = "$n0" ] && tmux has-session -t =gamma-foo-r10 2>/dev/null \
+    && has "$out" "its registry row says project projects/demo-a" && has "$out" "post project-agent-rename projects/demo-a sala-test-r10 gamma-foo-r10 --sender sala-rename" \
     && ok "OLD on no map of this record but on a project's row: the pane renames, no call, the exact command for the other board's entry is printed" || bad "row project, no map: rc=$rc calls=$(calls) (was $n0)"
 # (d) a record that cannot answer (stale) refuses the rename with its reason, nothing renamed; --sync goes on and says it on stderr
 python3 - "$HOME/projects.json" "$HOME/stale.json" <<'PY'
