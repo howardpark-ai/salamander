@@ -45,6 +45,9 @@ ITEMS_MAX = 200            # no more items than this from one board
 READS_MAX = 24             # items one refresh reads one by one (their state), over every board
 WATCH_KEEP = 600.0         # a followed item is read until this long after the page last asked for it (seconds)
 WATCH_MAX = 40
+# A followed item's last good entry is kept when its one-item read fails (or the board answers with no title) for as long as the cache keeps any board's answer, STALE_MAX
+# (3 h): the panel must never be told "unknown" for an item it already knew (panelrows.py). It is dropped when a read says the item is closed (its entry turns done), when it is
+# no longer followed (WATCH_KEEP after the last ask, and open ledger rows ask again on each refresh), or when its last good read is older than STALE_MAX.
 _REF = re.compile(r"[a-z][\w-]*#\d+")
 CREATE_KEY = "create:"      # the `message_id` of an item the session made itself: `create:board#N` (the key stripfacts gives the line of that create)
 
@@ -131,13 +134,14 @@ def parse(body: object, board: str = "", multi: bool = False) -> list[dict]:
 class RequestItemsCache:
     """The items of every board, served at once from the last good answer and refreshed in the background once it is TTL old."""
 
-    def __init__(self, token_path: Path, url_path: Path, state_path: Path | None = None, fetch=fetch_requests, boards=None, home_name: str = "", read_item="auto"):
+    def __init__(self, token_path: Path, url_path: Path, state_path: Path | None = None, fetch=fetch_requests, boards=None, home_name: str = "", read_item="auto", seed=None):
         self.token_path = token_path
         self.url_path = url_path
         self.fetch = fetch
         # `read_item(url, token, number)`: one item's state (`fetch_item`). "auto" reads items with the real call when `fetch` is the real one; None reads none (then no item is parked and no create is followed)
         self.read_item = (fetch_item if fetch is fetch_requests else None) if read_item == "auto" else read_item
         self._watch: dict[str, float] = {}      # item `board#N` (lowercased) -> when the page last asked for it (monotonic)
+        self.seed = seed      # `seed()`: the `board#N` ids the request ledger's open rows name (chatledger.unread_items); followed on each refresh, so a restart forgets none
         self.home_name = home_name
         self.boards = boards or IR.other_boards
         self._state_path = state_path
@@ -198,9 +202,10 @@ class RequestItemsCache:
         while len(self._watch) > WATCH_MAX:
             del self._watch[next(iter(self._watch))]
 
-    async def _states(self, src: B.Source, token: str, url: str, items: list[dict], multi: bool, lang: str = "en") -> list[dict]:
+    async def _states(self, src: B.Source, token: str, url: str, items: list[dict], multi: bool, lang: str = "en", before: list[dict] | None = None) -> list[dict]:
         """`items` with the state of each open one read from the board (`phase`: "agents", "waiting", "your-move"), and an item for each followed ref of this board that is not in
-        them (`message_id` `create:board#N`; done when the board says closed). A read that fails leaves its item as it was (no phase: worked) or out (a followed one)."""
+        them (`message_id` `create:board#N`; done when the board says closed). A read that fails leaves a filed item as it was (no phase: worked) and gives a followed one its last good
+        entry from `before` (this board's previous items) while that read is no older than STALE_MAX; with none, it stays out."""
         if self.read_item is None:
             return items
         read = self.read_item
@@ -219,10 +224,20 @@ class RequestItemsCache:
                 todo.append((None, ref, int(n)))
         got = await asyncio.gather(*(asyncio.to_thread(B.read_in, read, lang, url, token, n) for _, _, n in todo[:READS_MAX]), return_exceptions=True)
         out = list(items)
+        last = {str(b.get("id")).lower(): b for b in before or [] if isinstance(b, dict) and isinstance(b.get("seen_at"), (int, float))}      # only a followed item's entry has `seen_at`
+        now = time.time()
+
+        def keep(ident: str, quiet: bool) -> None:      # a followed item whose read failed: its last good entry while that read is no older than STALE_MAX
+            old = last.get(ident.lower())
+            if old is not None and now - old["seen_at"] <= STALE_MAX:
+                out.append({**{k: v for k, v in old.items() if k != "quiet"}, "message_id": "" if quiet else f"{CREATE_KEY}{ident.lower()}", **({"quiet": True} if quiet else {})})
+
         for (it, ident, n), body in zip(todo, got):
             quiet = it is None and not ident.startswith(CREATE_KEY)
             ident = f"{src.name}#{n}" if it is None else ident
             if isinstance(body, BaseException) or not isinstance(body, dict):
+                if it is None:
+                    keep(ident, quiet)
                 continue
             phase = _text(body.get("state"), 40)
             if it is not None:
@@ -230,12 +245,13 @@ class RequestItemsCache:
                 continue
             title = _text(body.get("title"), TEXT_MAX)
             if not title:
+                keep(ident, quiet)
                 continue
             closed = phase == "closed"
             at = _time(body.get("updated"))
             out.append({"id": ident, "board": name, "url": "", "title": title, "mover": _text(body.get("mover"), MOVER_MAX), "state": "done" if closed else "open",
                         "asked_at": None, "done_at": at if closed else None, "outcome": "", "progress": "", "progress_at": None, "updated": at,
-                        "message_id": "" if quiet else f"{CREATE_KEY}{ident.lower()}", "phase": phase, **({"quiet": True} if quiet else {})})
+                        "message_id": "" if quiet else f"{CREATE_KEY}{ident.lower()}", "phase": phase, "seen_at": now, **({"quiet": True} if quiet else {})})
         return out
 
     def statuses(self, lang: str = "en") -> list[dict]:
@@ -252,6 +268,11 @@ class RequestItemsCache:
         return B.sources(self.home_name, self.token_path, self.url_path, "", others)
 
     async def _refresh(self, lang: str = "en") -> dict:
+        if self.seed is not None:      # the open ledger rows' items are followed from the first read, with no page poll: after a restart nothing else has named them yet
+            try:
+                self.watch(await asyncio.to_thread(self.seed))
+            except Exception:
+                pass
         srcs = self._sources()
         multi = len(srcs) > 1
         before = self._for(lang).state.get("parts")
@@ -261,7 +282,8 @@ class RequestItemsCache:
             try:
                 token, url = src.target()
                 body = await asyncio.to_thread(B.read_in, self.fetch, lang, url, token)
-                items = await self._states(src, token, url, parse(body, src.name, multi), multi, lang)
+                prev = before.get(src.name)
+                items = await self._states(src, token, url, parse(body, src.name, multi), multi, lang, prev.get("items") if isinstance(prev, dict) and isinstance(prev.get("items"), list) else None)
                 return src.name, {"at": int(time.time() * 1000), "items": items}, B.board_status(src.name, None)
             except Exception as e:   # never the error's text: only its class is kept
                 old = before.get(src.name)

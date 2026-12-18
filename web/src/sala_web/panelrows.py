@@ -82,7 +82,8 @@ def compute(lines: list[dict], links: list, items: list[dict] | None, opened: li
     """The panel's rows. `opened`: the request ledger's open rows of the chat session (chatledger.fold rows), the one list that says which requests are rows; None
     when there is no ledger to read (then each line is a request of its own, `_as_open`). Each open row is drawn as its line (the one whose `mid` is the row's `p:` id: the
     state, the reply, the time), else as a working row of the ledger's own words (`t`, else `texts[row id]`, a row with no words is not drawn); when the board item it
-    is linked to (`item`) is not done and the row has no line or only hand-off messages (an item on the owner's move, `phase` your-move, draws no row while a working row would stand for it), the item's row stands in for it (parked or not: the request is still unreceived while its row is open); a done item ends the row.
+    is linked to (`item`) is not done and the row has no line or only hand-off messages (an item on the owner's move, `phase` your-move, draws no row while a working row would stand for it), the item's row stands in for it (parked or not: the request is still unreceived while its row is open); a done item ends the row. An open row with an item the read
+    `items` holds no entry for (and no line) is not drawn from the ledger's words: the item's state is unknown, and the row would show as working what may be the owner's move.
     Then the items no row stands for, newest first: `answered` is the set of lowercased item ids whose request row was closed by the answer reaching the chat
     (chatledger.answered_items), which are no row. The caller's `lines` are not changed."""
     if opened is None:
@@ -108,6 +109,8 @@ def compute(lines: list[dict], links: list, items: list[dict] | None, opened: li
         if line is not None:
             shadowed.update(ids)
             kept.append(_plain(line))
+        elif r["item"] and items is not None:
+            continue      # the board was read and says nothing of this row's item (not read yet after a restart, or its read failed): its state is unknown, and an unknown state is not "working"
         elif r["t"] or texts.get(r["id"]):
             kept.append(_from_ledger(r, r["t"] or texts[r["id"]]))
     if items is None:

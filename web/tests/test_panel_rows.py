@@ -256,3 +256,27 @@ def test_a_parked_item_with_a_request_row_ends_when_the_item_is_done():
 @pytest.mark.parametrize("phase", PR.PARKED)
 def test_a_parked_item_with_no_request_row_is_no_row(phase):
     assert PR.compute([], [], [parked_item(1, phase)], [], None, set()) == []
+
+
+def stored_item(n=7, phase="your-move"):
+    """An item as the cache stores a followed one (the real stored shape): `create:` key as its message id."""
+    return {"id": f"demo-a#{n}", "state": "open", "phase": phase, "message_id": f"create:demo-a#{n}", "title": f"Made item {n}", "mover": "build-agent",
+            "asked_at": None, "progress_at": None, "progress": "", "url": ""}
+
+
+def test_an_open_row_whose_item_the_read_has_no_entry_for_is_not_drawn_as_working_from_the_ledger():
+    row = [ledger_row("demo-a#7")]
+    assert PR.compute([], [], [stored_item(8)], row, None, set()) == []      # the board was read, and the item is not in it: its state is unknown
+    assert PR.compute([], [], [], row, None, set()) == []
+    got = PR.compute([], [], [stored_item(7, "agents")], row, None, set())      # once it is read, it is the item's row
+    assert [(r["state"], r["item"]["id"]) for r in got] == [("working", "demo-a#7")]
+
+
+def test_the_real_stored_shape_of_an_item_on_the_owners_move_hides_its_row():
+    assert PR.compute([], [], [stored_item(7)], [ledger_row("demo-a#7")], None, set()) == []
+    assert PR.compute([], [], [stored_item(7) | {"state": "done"}], [ledger_row("demo-a#7")], None, set()) == []
+
+
+def test_a_row_with_no_item_and_a_row_with_the_board_unread_draw_as_before():
+    assert [r["text"] for r in PR.compute([], [], [stored_item(8)], [ledger_row("")], None, set())] == ["asked in the chat"]
+    assert [r["text"] for r in PR.compute([], [], None, [ledger_row("demo-a#7")], None, set())] == ["asked in the chat"]
