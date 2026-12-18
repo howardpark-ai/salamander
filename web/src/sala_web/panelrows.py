@@ -82,7 +82,7 @@ def compute(lines: list[dict], links: list, items: list[dict] | None, opened: li
     """The panel's rows. `opened`: the request ledger's open rows of the chat session (chatledger.fold rows), the one list that says which requests are rows; None
     when there is no ledger to read (then each line is a request of its own, `_as_open`). Each open row is drawn as its line (the one whose `mid` is the row's `p:` id: the
     state, the reply, the time), else as a working row of the ledger's own words (`t`, else `texts[row id]`, a row with no words is not drawn); when the board item it
-    is linked to (`item`) is not done and the row has no line or only hand-off messages, the item's row stands in for it (parked or not: the request is still unreceived while its row is open); a done item ends the row.
+    is linked to (`item`) is not done and the row has no line or only hand-off messages (an item on the owner's move, `phase` your-move, draws no row while a working row would stand for it), the item's row stands in for it (parked or not: the request is still unreceived while its row is open); a done item ends the row.
     Then the items no row stands for, newest first: `answered` is the set of lowercased item ids whose request row was closed by the answer reaching the chat
     (chatledger.answered_items), which are no row. The caller's `lines` are not changed."""
     if opened is None:
@@ -100,6 +100,8 @@ def compute(lines: list[dict], links: list, items: list[dict] | None, opened: li
             stood.add(str(it["id"]).lower())
             if it.get("state") == "done":
                 continue
+            if it.get("phase") == "your-move" and (line is None or only or line.get("state") == SP.WORKING):
+                continue      # the item waits on the owner: a row that would draw as working is not drawn (it stays open in the ledger; drawn again when the phase changes)
             if line is None or only:
                 kept.append(_row(it, r["pts"] // 1000))
                 continue

@@ -611,3 +611,61 @@ def test_check_reads_the_day_file_in_the_sala_zone_whatever_the_process_zone_and
     finally:
         monkeypatch.undo()
         time.tzset()
+
+
+# ── a request whose hand-off item is recorded after its row was closed by a plain reply ──────────────────
+
+def two_prompts_one_plain_answer(root: Path) -> tuple[list, list]:
+    """Owner Rowan asks twice about one topic; one plain reply that names no item of theirs is drawn; the hand-off item for the first prompt shows up later."""
+    t1, t2, ta = NOW + 6 * MIN + 37_000, NOW + 6 * MIN + 56_000, NOW + 7 * MIN + 24_000
+    rec(root, prompt("u1", t1, "rowan asks about demo-a"), prompt("u2", t2, "rowan asks again about demo-a"), delivery("r1", ta))
+    opened(root, prompt("u1", t1, "rowan asks about demo-a"), prompt("u2", t2, "rowan asks again about demo-a"))
+    drawn(root, "r1", ta + 5_000)
+    LG.settle(root, ta + 5_000, ZONE)
+    return [{"mid": "u1", "text": "rowan asks about demo-a", "sent": t1 // 1000}], [(("m-1f2e3d4c",), True)]
+
+
+def test_a_hand_off_item_recorded_after_the_plain_reply_gives_the_row_back_until_the_item_is_done(tmp_path):
+    lines, links = two_prompts_one_plain_answer(tmp_path)
+    assert state(tmp_path, NOW + 8 * MIN) == {"p:u1": ("closed", "rendered"), "p:u2": ("closed", "rendered")}
+    LG.sync_items(tmp_path, lines, links, [item("demo-a#7", "m-1f2e3d4c")], NOW + 12 * MIN, ZONE)
+    assert state(tmp_path, NOW + 13 * MIN) == {"p:u1": ("open", ""), "p:u2": ("closed", "rendered")}
+    assert [r["item"] for r in LG.rows(tmp_path, NOW + 13 * MIN, zone=ZONE)] == ["demo-a#7", ""]
+    assert [r["id"] for r in LG.open_rows(tmp_path, NOW + 13 * MIN, ZONE)] == ["p:u1"]
+    LG.settle(tmp_path, NOW + 14 * MIN, ZONE)      # the reply that closed it is met again: it does not close the row a second time
+    assert state(tmp_path, NOW + 15 * MIN) == {"p:u1": ("open", ""), "p:u2": ("closed", "rendered")}
+    LG.sync_items(tmp_path, lines, links, [item("demo-a#7", "m-1f2e3d4c", "done")], NOW + 40 * MIN, ZONE)
+    assert state(tmp_path, NOW + 41 * MIN) == {"p:u1": ("closed", "item_done"), "p:u2": ("closed", "rendered")}
+
+
+def test_the_row_is_given_back_only_within_the_late_link_window_and_only_for_an_open_item(tmp_path):
+    lines, links = two_prompts_one_plain_answer(tmp_path)
+    late = NOW + 7 * MIN + LG.LATE_LINK_MS + 5 * MIN
+    assert LG.sync_items(tmp_path, lines, links, [item("demo-a#7", "m-1f2e3d4c")], late, ZONE) == 0
+    assert state(tmp_path, late + MIN) == {"p:u1": ("closed", "rendered"), "p:u2": ("closed", "rendered")}
+    assert LG.sync_items(tmp_path, lines, links, [item("demo-a#7", "m-1f2e3d4c", "done")], NOW + 12 * MIN, ZONE) == 0      # a done item brings nothing back
+    assert state(tmp_path, NOW + 13 * MIN) == {"p:u1": ("closed", "rendered"), "p:u2": ("closed", "rendered")}
+
+
+def test_a_row_with_no_hand_off_item_stays_closed_by_the_plain_reply(tmp_path):
+    lines, links = two_prompts_one_plain_answer(tmp_path)
+    assert LG.sync_items(tmp_path, lines, [((), True)], [item("demo-a#7", "m-1f2e3d4c")], NOW + 12 * MIN, ZONE) == 0
+    assert state(tmp_path, NOW + 13 * MIN) == {"p:u1": ("closed", "rendered"), "p:u2": ("closed", "rendered")}
+
+
+def test_a_result_written_between_the_hand_off_and_the_late_link_closes_the_given_back_row(tmp_path):
+    lines, links = two_prompts_one_plain_answer(tmp_path)
+    result = RC.event("delivery", "d:r2", NOW + 10 * MIN, "demo-a#7 is done, here is the result", to="human", addresses=[])
+    rec(tmp_path, result)
+    LG.sync_items(tmp_path, lines, links, [item("demo-a#7", "m-1f2e3d4c")], NOW + 12 * MIN, ZONE)
+    drawn(tmp_path, "r2", NOW + 13 * MIN)
+    LG.settle(tmp_path, NOW + 13 * MIN, ZONE)
+    assert state(tmp_path, NOW + 14 * MIN)["p:u1"] == ("closed", "rendered")
+
+
+def test_the_reply_that_closed_the_row_first_does_not_close_it_again_on_the_single_delivery_path(tmp_path):
+    lines, links = two_prompts_one_plain_answer(tmp_path)
+    LG.sync_items(tmp_path, lines, links, [item("demo-a#7", "m-1f2e3d4c")], NOW + 12 * MIN, ZONE)
+    next_day = NOW + 20 * 60 * MIN      # another day's file: the first close is not in it, so only the row itself can refuse
+    assert LG.close_for_delivery(tmp_path, "d:r1", "rendered", next_day, ZONE) == 0
+    assert state(tmp_path, next_day + MIN)["p:u1"] == ("open", "")

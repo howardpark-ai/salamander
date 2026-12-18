@@ -76,7 +76,7 @@ def compare(rec: list[dict], ledger_events: list[dict], drawn: dict[str, float])
         if pid is None:
             out["unjoined"] += 1
             continue
-        if r["state"] == "open" and pid in got:
+        if r["state"] == "open" and pid in got and got[pid] != r.get("reopened_by"):      # the reply that closed a row before its late link is no answer to the reopened row
             out["open_but_answered"].append(r["id"])
         elif r["state"] == "closed" and r["why"] == "rendered" and pid not in got:
             out["closed_but_unanswered"].append(r["id"])
