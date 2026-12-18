@@ -159,6 +159,11 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
             LG.sync_items(rendered_dir, lines, links, requests, now_ms, zone)
         except Exception as ex:
             log.warning("chat ledger: item sync failed: %s", type(ex).__name__)
+        if watch is not None:     # an open row's item the board's request feed does not list: the item reader follows it, so the row closes when the item is over
+            try:
+                watch(LG.unread_items(rendered_dir, requests, now_ms, zone, name))
+            except Exception as ex:
+                log.warning("chat ledger: item lookup failed: %s", type(ex).__name__)
     opened: list[dict] | None = None
     texts: dict = {}
     answered: set = set()
