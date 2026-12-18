@@ -167,10 +167,23 @@
     else if (left.length) refresh(name);   // a list from before the message was added, or one it has left: asked again
     repaint(name);
   }
+  // an answer that says `renamedTo`: the session was renamed since this page took its name. Held bubbles and the open chat take the new name, and
+  // the address is rewritten in place (no reload, no new history entry).
+  function followRename(old, neu) {
+    if (typeof neu !== "string" || !neu || neu === old) return;
+    for (const p of state.pending) if (p.session === old) p.session = neu;
+    if (state.selected !== old) return;
+    state.selected = neu;
+    if (SalaAddress.here() === "#s=" + encodeURIComponent(old)) {
+      try { history.replaceState(history.state, "", SalaAddress.url("#s=" + encodeURIComponent(neu))); } catch { /* the page still follows */ }
+    }
+    if (state.byName.has(neu)) selectSession(neu, { force: true });
+  }
   async function read(name) {
     try {
       const r = await fetch(url(name), { cache: "no-store" });
       const d = r.ok ? await r.json() : null;
+      if (d && d.renamedTo) followRename(name, d.renamedTo);
       return d && Array.isArray(d.messages) ? d.messages : null;
     } catch { return null; }
   }
@@ -211,6 +224,7 @@
       const r = await fetch(url(p.session), { method: "POST", headers: { "Content-Type": "application/json", "X-Sala-Build": webBuild() },
         body: JSON.stringify({ text: p.text, uploads: p.images.map((im) => im.name), cid: p.cid }) });
       const d = await r.json().catch(() => ({}));
+      if (d.renamedTo) followRename(p.session, d.renamedTo);
       if (r.ok && d.ok && d.dialogAnswer) {   // a key that answered a dialog: it never shows in the transcript, so no bubble waits for it
         dropPending(p);
         setStatus(() => (d.dialogAnswer === "Escape" ? tl("app.st.dialogEsc") : tl("app.st.dialogKey", { key: d.dialogAnswer })), "ok");

@@ -45,6 +45,12 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         name = request.path_params.get("name", "")
         return name if isinstance(name, str) and 0 < len(name) <= 200 else None
 
+    def _renamed(body: dict, asked: str, s: S.Session | None) -> dict:
+        """An answer for a request that named the session by an old name says the current one (`renamedTo`), so the page follows it."""
+        if s is not None and s.name != asked:
+            body["renamedTo"] = s.name
+        return body
+
     def _text_and_uploads(body: object) -> tuple[str, list[str], list[Path]] | Response:
         if not isinstance(body, dict):
             return _err(400, "body must be a JSON object")
@@ -90,7 +96,10 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         name = _outbox_name(request)
         if not name:
             return _err(404, "no such session")
-        return JSONResponse({"ok": True, "messages": OB.public(st.outbox.entries(name)), "version": st.outbox.version(name)}, headers={"Cache-Control": "no-store"})
+        s = await session_named(name)
+        asked, name = name, (s.name if s else name)
+        return JSONResponse(_renamed({"ok": True, "messages": OB.public(st.outbox.entries(name)), "version": st.outbox.version(name)}, asked, s),
+                            headers={"Cache-Control": "no-store"})
 
     cid_turns: dict[tuple[str, str], list] = {}     # (session, cid) -> [lock, holders]: posts that carry one cid take turns, so the second finds the first one's entry
 
@@ -125,6 +134,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         s = await session_named(name) if name else None
         if not s:
             return _err(404, "no session with that name")
+        asked, name = name, s.name
         try:
             body = await request.json()
         except ValueError:
@@ -161,7 +171,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                 await run_in_threadpool(LG.open_web, settings.sala_state_dir, view["id"], text, int(time.time() * 1000), name, TZ.zone(), client)
             except Exception as ex:
                 log.warning("chat ledger: open failed: %s", type(ex).__name__)
-        return JSONResponse({"ok": True, "message": view, "messages": OB.public(st.outbox.entries(name))}, headers={"Cache-Control": "no-store"})
+        return JSONResponse(_renamed({"ok": True, "message": view, "messages": OB.public(st.outbox.entries(name))}, asked, s), headers={"Cache-Control": "no-store"})
 
     def _forget_sent(pane: str | None, sig: tuple) -> None:
         """A message taken back may be sent again at once: the pane's double-submit window forgets it."""
@@ -458,6 +468,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         name = _outbox_name(request)
         if not name:
             return _err(404, "no such message")
+        asked, named = name, await session_named(name)
+        name = named.name if named else name
         mid = request.path_params["mid"]
         e = st.outbox.get(name, mid)
         if e is None:
@@ -482,7 +494,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         except OB.TooLate as late:
             return _too_late(name, late.entry)
         _forget_sent(pane, sig)
-        return JSONResponse({"ok": True, "message": message_view(name, e["id"]), "messages": OB.public(st.outbox.entries(name))}, headers={"Cache-Control": "no-store"})
+        return JSONResponse(_renamed({"ok": True, "message": message_view(name, e["id"]), "messages": OB.public(st.outbox.entries(name))}, asked, named),
+                            headers={"Cache-Control": "no-store"})
 
     async def outbox_edit(request: Request) -> Response:
         """Edit a held, failed or queued message: the old one is withdrawn first (a queued one is taken back out of the pane's queue, _take_back),
@@ -496,6 +509,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         s = await session_named(name) if name else None
         if not s:
             return _err(404, "no session with that name")
+        asked, name = name, s.name
         try:
             body = await request.json()
         except ValueError:
@@ -522,7 +536,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             view = await enqueue(name, s, CK.stamp(text, _client(request)), names, None)
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}")
-        return JSONResponse({"ok": True, "message": view, "withdrawn": old["id"], "messages": OB.public(st.outbox.entries(name))}, headers={"Cache-Control": "no-store"})
+        return JSONResponse(_renamed({"ok": True, "message": view, "withdrawn": old["id"], "messages": OB.public(st.outbox.entries(name))}, asked, s),
+                            headers={"Cache-Control": "no-store"})
 
     return [
         Route("/api/outbox/{name}", outbox_get),
