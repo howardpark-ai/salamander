@@ -781,7 +781,7 @@ AWS nothing. On, it is one more card at the end of the grid, built from the spen
 tag with a (?) box, the chip (active, *not connected*, *can't read*), then **Today (KST, …)** and **This month (since …, KST)**, each a row per inference profile (the model's tag, the
 estimated dollars, the share) with a line of tokens under it (*in 3.2M · out 0.4M*) and a total, between them **Today against the line**: today's tokens on a bar that runs a little
 past the daily line (`SALA_BEDROCK_SM_DAILY_TOKENS`, default 10000000) with a marker at the line, amber once today is past it. The figures are read from CloudWatch (namespace `AWS/Bedrock`,
-`InputTokenCount` and `OutputTokenCount`, dimension `ModelId` = the inference profile's ARN) by one `aws cloudwatch get-metric-data` for every profile and both metrics over the KST month at
+`InputTokenCount` and `OutputTokenCount`, dimension `ModelId` = the inference profile's bare id, the part of its ARN after the last `/`, which is how CloudWatch records it; `SALA_BEDROCK_SM_ACCOUNT` only completes a bare id into an ARN and does not reach the query) by one `aws cloudwatch get-metric-data` for every profile and both metrics over the KST month at
 hourly periods (`bedrockcard.py`); the day and month sums are cut in KST at each ask. The dollars are an estimate at the list prices of `spend.py` (its one price table: the card holds no price;
 a profile's family word, `opus=`, `sonnet=` or `haiku=` in `SALA_BEDROCK_SM_PROFILES`, picks the row, and a profile with none is counted and not priced). Cache reads and writes are not counted,
 so a heavy cache user is estimated low; the (?) under the estimate says so. The key lives in a separate credentials file (`SALA_BEDROCK_SM_CREDENTIALS_FILE`, with `SALA_BEDROCK_SM_PROFILE`): the
