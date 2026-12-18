@@ -582,6 +582,7 @@ body.side-mode #sd-form { display: block; }
 #new-pane { overflow: hidden; outline: none; }
 #terminal-pane iframe { flex: 1; border: 0; width: 100%; height: 100%; background: var(--term-bg); }   /* the Terminal and Shell stay black, as a terminal is */
 .empty { color: var(--faint); text-align: center; padding: 48px 0; }
+.ref-page .ref-line { margin: 0 16px 8px; overflow-wrap: anywhere; }   /* a retired or unknown session's page: a long name or id wraps inside the width */
 /* the line at the top of the chat that loads older messages (app.js: olderReset); empty while idle, a small note while a page
    loads, a marker at the transcript's start; one height in all three, so its text never moves the messages */
 #chat > .older { color: var(--faint); font-size: 12px; text-align: center; height: 28px; line-height: 20px; overflow: hidden; }

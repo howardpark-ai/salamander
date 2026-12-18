@@ -3047,6 +3047,35 @@ function setOverview(on) {
   else { $("#side-ovw").removeAttribute("aria-current"); overview.stop(); }
 }
 
+/* ---------- a session's address after a rename or a retire ----------
+   /s/<value> may hold the session's permanent id or a name it had. When the list has no session of that name the page asks api/resolve/<value> once:
+   a live session is opened under its current name (the address is rewritten to it); a retired one, and a value that names nothing, draw a short page. */
+const refAsked = new Map();   // value -> the server's answer, null while asked, {} when it could not answer
+const refDay = zoneFormat(() => SalaI18n.locale(), { year: "numeric", month: "short", day: "numeric" });
+async function askRef(value) {
+  let d = {};
+  try { const r = await apiFetch("api/resolve/" + encodeURIComponent(value), { cache: "no-store" }); if (r.ok) d = await r.json(); } catch { /* the plain not-live page below */ }
+  refAsked.set(value, d);
+  if (state.selected !== value || state.byName.get(value)) return;   // the owner moved on, or the list gained it
+  if (d.found && d.state === "live" && d.name && d.name !== value) {
+    navWrite(nav.cur, "#s=" + encodeURIComponent(d.name), false);
+    selectSession(d.name, { force: true });
+    return;
+  }
+  selectSession(value, { force: true });
+}
+function refPage(d) {
+  const overview = el("a", { href: viewHref("#sessions", "overview"), text: tl("app.openOverview"), "data-i18n": "app.openOverview" });
+  if (d.found === false) return el("div", { class: "empty ref-page" }, el("div", { class: "ref-line", text: tl("app.ref.none"), "data-i18n": "app.ref.none" }), el("div", { class: "ref-line" }, overview));
+  if (!d.found || d.state !== "retired") return el("div", { class: "empty" }, el("span", { text: tl("app.notLive"), "data-i18n": "app.notLive" }), " ", overview);
+  const when = d.retired_at ? new Date(d.retired_at) : null, day = when && !Number.isNaN(when.getTime()) ? refDay.format(when) : "";
+  const lines = [el("div", { class: "ref-line ref-retired", text: day ? tl("app.ref.retired", { name: d.name, when: day }) : tl("app.ref.retiredNoDate", { name: d.name }) })];
+  if (d.project) lines.push(el("div", { class: "ref-line ref-project", text: tl("app.ref.project", { project: d.project }) }));
+  if (d.lead) lines.push(el("div", { class: "ref-line" }, el("a", { class: "ref-lead", href: viewHref("#s=" + encodeURIComponent(d.lead), "s/" + encodeURIComponent(d.lead)), text: tl("app.ref.lead", { name: d.lead }) })));
+  lines.push(el("div", { class: "ref-line" }, overview));
+  return el("div", { class: "empty ref-page" }, ...lines);
+}
+
 function selectSession(name, { force = false } = {}) {
   setOverview(false);
   setNewPage(false);
@@ -3085,7 +3114,9 @@ function selectSession(name, { force = false } = {}) {
       $("#title .dot").className = "dot";
     layoutHeader();
     // a session link that outlived its session (an old bookmark, a stale launch view): the way out is a link, not Back
-    chat.replaceChildren(name ? el("div", { class: "empty" }, el("span", { text: tl("app.notLive"), "data-i18n": "app.notLive" }), " ", el("a", { href: viewHref("#sessions", "overview"), text: tl("app.openOverview"), "data-i18n": "app.openOverview" }))
+    const asked = name ? refAsked.get(name) : undefined;   // the page asks the server once what the value is (an id, an old name, a retired session)
+    if (name && asked === undefined) { refAsked.set(name, null); askRef(name); }
+    chat.replaceChildren(name ? (!asked ? el("div", { class: "empty ref-wait" }) : refPage(asked))
                               : el("div", { class: "empty", text: tl("app.pickSession"), "data-i18n": "app.pickSession" }));
     updateJump();
     return;

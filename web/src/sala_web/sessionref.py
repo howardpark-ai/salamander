@@ -1,0 +1,65 @@
+"""A session's address that outlives a rename or a retire: GET /api/resolve/<ref> (routes_reads.py) and the page's /s/<ref>.
+
+`ref` is a session's permanent registry id, a unique id prefix of 8 or more hex characters, a name, or an alias (a name the session had). The kinds are
+tried in that order, as `resolve()` in lib/sessions.py does, and the first that matches anything decides. Several rows matching: the live one wins,
+else the one retired last. Read-only: the registry file and the project record are only read, and only the fields of `answer` leave the server.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from . import sessions as S
+
+HEX_PREFIX = re.compile(r"[0-9a-f-]{8,}")   # as lib/sessions.py `_hex_prefix`: a prefix may reach past the first dash
+
+
+def _pick(found: list[dict]) -> dict:
+    live = [r for r in found if r.get("state") != "retired"]
+    if live:
+        return sorted(live, key=lambda r: (r.get("created") or "", r["id"]))[0]
+    return sorted(found, key=lambda r: (r.get("retired_at") or "", r["id"]))[-1]
+
+
+def find(rows: list[dict], ref: str) -> dict | None:
+    ref = (ref or "").strip()
+    if not ref:
+        return None
+    found = [r for r in rows if r["id"] == ref]
+    if not found and HEX_PREFIX.fullmatch(ref):
+        found = [r for r in rows if r["id"].startswith(ref)]
+        if len(found) != 1:
+            found = []   # a prefix that names two sessions names none
+    if not found:
+        found = [r for r in rows if r.get("name") == ref]
+    if not found:
+        found = [r for r in rows if ref in (r.get("aliases") or [])]
+    return _pick(found) if found else None
+
+
+def lead_of(record: Path, key) -> str | None:
+    """The front session of the project whose page key is `key`, from stackshot's project record (projects.json, schema 1); None for no record,
+    no such project or no front session. With several, the one ending in -main, else the first by name."""
+    if not key:
+        return None
+    try:
+        with open(record, encoding="utf-8") as f:
+            projects = (json.load(f) or {}).get("projects")
+    except (OSError, ValueError, AttributeError):
+        return None
+    for p in (projects.values() if isinstance(projects, dict) else projects if isinstance(projects, list) else []):
+        if not isinstance(p, dict) or p.get("key") != key or not isinstance(p.get("agents"), dict):
+            continue
+        fronts = sorted(n for n, a in p["agents"].items() if isinstance(a, dict) and a.get("front") is True)
+        return next((n for n in fronts if n.endswith("-main")), fronts[0] if fronts else None)
+    return None
+
+
+def answer(registry: Path, record: Path, ref: str) -> dict:
+    row = find(S.load_registry_rows(registry), ref)
+    if row is None:
+        return {"found": False}
+    return {"found": True, "state": "retired" if row.get("state") == "retired" else "live", "name": row.get("name"), "agentId": row["id"],
+            "project": row.get("project"), "role": row.get("role"), "retired_at": row.get("retired_at"), "lead": lead_of(record, row.get("project"))}
