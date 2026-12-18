@@ -4,6 +4,8 @@ The app is a WebView, where Google's sign-in refuses to run, so it opens the sig
 gate's session cookie) home through a one-time code, the way an OAuth client with PKCE does:
 
   GET  /app-signin/start?c=<challenge>&s=<state>   with a gate cookie: stores the cookie under a random code for 60 s, 303 to the app's scheme
+                                                    or, with no cookie, from the board's relay (the proxy key plus the identity header, an owner on the
+                                                    app's list): stores the address; pickup then mints the app's own __Host-sala_app cookie for it
   POST /app-signin/pickup                           the app gives the code and its verifier; answers the cookies once
 
 start sits behind the gate like every other path. pickup has NO sign-in in front of it (the app has no cookie yet), so it is the one open
@@ -29,10 +31,12 @@ import time
 from collections import deque
 from urllib.parse import parse_qs, quote
 
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 
+from . import owner as OW
 from . import wheresight
 from .config import path_prefix
 
@@ -89,12 +93,12 @@ class AppSignin:
         self.clock = clock
         self.scheme = scheme or scheme_from_env()
         self._lock = threading.Lock()
-        self._codes: dict[str, tuple[list[tuple[str, str]], str, float]] = {}
+        self._codes: dict[str, tuple[list[tuple[str, str]], str, float, str | None]] = {}
         self._all: deque[float] = deque()
         self._by_client: dict[str, deque[float]] = {}
 
-    def issue(self, cookies: list[tuple[str, str]], challenge: str) -> str | None:
-        """A new code for these cookies, or None when 20 are live."""
+    def issue(self, cookies: list[tuple[str, str]], challenge: str, email: str | None = None) -> str | None:
+        """A new code for these cookies (or, with EMAIL, for the app's own session of that address, minted at pickup), or None when 20 are live."""
         now = self.clock()
         with self._lock:
             for k in [k for k, v in self._codes.items() if v[2] <= now]:
@@ -102,17 +106,17 @@ class AppSignin:
             if len(self._codes) >= MAX_LIVE:
                 return None
             code = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("ascii")
-            self._codes[code] = (cookies, challenge, now + LIFETIME_S)
+            self._codes[code] = (cookies, challenge, now + LIFETIME_S, email)
             return code
 
-    def take(self, code: str, verifier: str) -> list[tuple[str, str]] | None:
-        """The cookies stored under CODE when VERIFIER fits; None otherwise. The code is gone either way."""
+    def take(self, code: str, verifier: str) -> tuple[list[tuple[str, str]], str | None] | None:
+        """(the cookies, the address) stored under CODE when VERIFIER fits; None otherwise. The code is gone either way."""
         now = self.clock()
         with self._lock:
             entry = self._codes.pop(code, None)
-        cookies, challenge, expires = entry if entry else ([], "-" * 43, 0.0)
+        cookies, challenge, expires, email = entry if entry else ([], "-" * 43, 0.0, None)
         fits = hmac.compare_digest(challenge_of(verifier).encode("ascii"), challenge.encode("ascii"))
-        return cookies if entry and fits and expires > now else None
+        return (cookies, email) if entry and fits and expires > now else None
 
     def allow(self, client: str) -> bool:
         """Count one pickup attempt; False (and nothing counted) when the process or this client is over its minute."""
@@ -158,15 +162,30 @@ def refuse(status: int, text: str, reason: str, **headers: str) -> Response:
     return PlainTextResponse(text, status_code=status, headers={**HEADERS, **headers})
 
 
-def routes(signin: AppSignin) -> list[Route]:
+async def board_identity(request: Request, owners, app_google) -> str | None:
+    """The owner the board's relay vouches for: the identity header counts only with a matching proxy key (owner.py reads the header, never this
+    file), and the address must be on the owner list and on the app's allow list, since the cookie minted for it is checked against that list."""
+    if owners is None or app_google is None or not getattr(app_google, "on", False) or not OW.proxy_key_matches(request.headers):
+        return None
+    email = await run_in_threadpool(owners.email_of, request)
+    if not email or not await run_in_threadpool(owners.is_owner, request) or email.lower() not in app_google.allowed():
+        return None
+    return email.lower()
+
+
+def routes(signin: AppSignin, owners=None, app_google=None) -> list[Route]:
+    """`owners` is owner.Owner and `app_google` appgoogle.AppGoogle; with both, the board's relay (proxy key plus identity header, no cookie) may sign the owner in."""
     async def start(request: Request) -> Response:
         c, s = request.query_params.get("c", ""), request.query_params.get("s", "")
         if not (CHALLENGE_RE.fullmatch(c) and STATE_RE.fullmatch(s)):
             return refuse(400, "bad request", "bad start")
         cookies = gate_cookies(request.headers.get("cookie"))
+        email = None
         if not cookies:
-            return refuse(403, "not signed in", "no gate cookie")
-        code = signin.issue(cookies, c)
+            email = await board_identity(request, owners, app_google)
+            if not email:
+                return refuse(403, "not signed in", "no gate cookie")
+        code = signin.issue(cookies, c, email)
         if code is None:
             return refuse(429, "too many sign-ins at once, try again in a minute", "full")
         log.info("app-signin: issued")
@@ -177,14 +196,19 @@ def routes(signin: AppSignin) -> list[Route]:
             return refuse(429, "too many attempts", "rate limit")
         form = await form_of(request)
         code, verifier = form.get("code", ""), form.get("verifier", "")
-        cookies = None
+        taken = None
         if CODE_RE.fullmatch(code):
-            cookies = signin.take(code, verifier if VERIFIER_RE.fullmatch(verifier) else "")
-        if not cookies:
+            taken = signin.take(code, verifier if VERIFIER_RE.fullmatch(verifier) else "")
+        if not taken or not (taken[0] or taken[1]):
             return refuse(400, FAILED, "no match")
+        cookies, email = taken
         resp = Response(status_code=303, headers={**HEADERS, "Location": path_prefix() + "/"})
         for name, value in cookies:
             resp.headers.append("set-cookie", f"{name}={value}; Secure; HttpOnly; Path=/; SameSite=Lax; {COOKIE_AGE_ATTR}={COOKIE_MAX_AGE}")
+        if email and app_google is not None:
+            # the board vouched for this owner at start: the app's own session cookie, the one the native sign-in sets (appgoogle.py)
+            from . import appgoogle   # here, not at the top: appgoogle imports this module
+            resp.headers.append("set-cookie", f"{appgoogle.COOKIE}={app_google.make_cookie(email)}; Secure; HttpOnly; Path=/; SameSite=Lax; {COOKIE_AGE_ATTR}={appgoogle.SESSION_S}")
         log.info("app-signin: picked up")
         return resp
 
