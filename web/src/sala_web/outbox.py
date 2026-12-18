@@ -239,10 +239,11 @@ class Outbox:
 
     def adopt_for(self, s, rows=()) -> str:
         """The key of session `s`, after the lists kept under its names are moved into it (adopt). A name the session once had that another of `rows`
-        carries now is that session's, so it is left alone. A session with no id keeps its name as its key and nothing moves."""
+        carries now is that session's, so it is left alone. A session with no id keeps its name as its key and nothing moves. With no `rows` only the
+        key is given and nothing moves (the holders of the old names are not known, and a move marks the key done, so a wrong one could not be repaired)."""
         key = key_of(s)
-        if getattr(s, "agent_id", None):
-            held = {x.name for x in rows if x is not s}
+        if getattr(s, "agent_id", None) and rows:
+            held = {x.name for x in rows if x is not s and getattr(x, "agent_id", None) != s.agent_id}
             self.adopt(key, [s.name, *(a for a in s.aliases if a not in held)])
         return key
 

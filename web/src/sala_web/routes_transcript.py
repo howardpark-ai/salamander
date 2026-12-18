@@ -126,7 +126,7 @@ def routes(st, settings, _session, _own_pane, _bang_screen, page_versions) -> li
         return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "before": cursor, "start": at_start})
 
     def _outbox_key(s: S.Session) -> str:
-        """The key the session's outbox list is kept under: its registry id (find_session gives none), else its name; a list kept by name moves under the id."""
+        """The key the session's outbox list is kept under: its registry id (find_session gives none), else its name; the move of a list kept by name is left to the callers that hold the live rows (session_named, the pump)."""
         S.attach_agent_ids([s], S.load_agent_rows(settings.sala_state_dir / "sessions.json"))
         return st.outbox.adopt_for(s, ())
 

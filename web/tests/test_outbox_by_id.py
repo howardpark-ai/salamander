@@ -126,3 +126,34 @@ def test_an_ambiguous_old_name_is_still_refused_but_an_id_is_not(env):
     assert env.client.post("/api/outbox/demo-a", json={"text": "hello"}).status_code == 404
     env.pane.mode = "dialog"
     assert env.client.post(f"/api/outbox/{RID}", json={"text": "hello"}).status_code == 200
+
+
+def test_the_stream_never_takes_an_old_name_that_another_live_session_holds_now(env):
+    registry(env, row(RID, NAME, ["demo-b"]), row("demo-id-2", "demo-b"))      # the session once had the name that another now holds
+    ppid = os.getppid()
+    from sala_web import sessions as S
+    (env.claude / "sessions" / f"{ppid}.json").write_text(json.dumps({"pid": ppid, "sessionId": "demo-id-3", "cwd": "/tmp", "name": "demo-b",
+                                                                      "status": "idle", "tmux": "demo-b:@1.%9", "procStart": S.proc_start(ppid)}))
+    legacy = OB.Outbox(env.settings.outbox_dir)
+    legacy.add("demo-b", "for the other session", [])                          # kept by name, before lists were kept by id
+    legacy.add(NAME, "for this session", [])
+    app = env.client.app
+    app.state.shutting_down.set()                                               # the stream opens, moves nothing else, and ends at its first tick
+    try:
+        assert env.client.get(f"/api/s/{os.getpid()}/stream").status_code == 200
+    finally:
+        app.state.shutting_down.clear()
+    assert (env.settings.outbox_dir / "demo-b.json").is_file()                  # the other session's list is where it was
+    assert texts(env, RID) == ["for this session"]                              # a later, correct look finds nothing of the other's
+    assert [m["text"] for m in OB.Outbox(env.settings.outbox_dir).entries("demo-b")] == ["for the other session"]
+
+
+def test_renamed_to_is_sent_exactly_when_the_ref_was_an_old_name_even_a_hex_looking_one(env):
+    long_id = "abcd1234-0000-0000-0000-000000000001"
+    registry(env, row(long_id, NAME, ["a", "abcd"]))
+    for old in ("a", "abcd"):
+        body = env.client.get(f"/api/outbox/{old}").json()
+        assert body["id"] == long_id and body["renamedTo"] == NAME, old          # an old name that happens to start the id is still an old name
+    for ref in (long_id, "abcd1234", "abcd1234-0000", NAME):
+        body = env.client.get(f"/api/outbox/{ref}").json()
+        assert body["id"] == long_id and "renamedTo" not in body, ref

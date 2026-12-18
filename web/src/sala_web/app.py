@@ -573,7 +573,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         lambda: OUTBOX_TICK, lambda: OUTBOX_GAP, lambda: OUTBOX_GIVE_UP, lambda: PULLED_BACK)   # the outbox core (outboxcore.py)
 
     async def _enqueue(name: str, s: S.Session, text: str, names: list[str], cid: str | None) -> dict | None:
-        key = await run_in_threadpool(st.outbox.adopt_for, s, ())       # the list is the session's by its id; `name` is the chat store's key
+        rows = await run_in_threadpool(_live_and_sleeping)
+        key = await run_in_threadpool(st.outbox.adopt_for, s, rows)     # the list is the session's by its id; `name` is the chat store's key
         e, created = st.outbox.add(key, text, names, cid)
         if created:
             st.outbox_kick.set()

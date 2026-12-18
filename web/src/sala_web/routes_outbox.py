@@ -30,6 +30,7 @@ from . import chatledger as LG
 from . import chatstore as CST
 from . import clientkind as CK
 from . import outbox as OB
+from . import sessionref as SR
 from . import sessions as S
 from . import tmuxio as T
 from . import transcript as TR
@@ -51,7 +52,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         if s is not None:
             if s.agent_id:
                 body["id"] = s.agent_id
-            if s.name != asked and not (s.agent_id and s.agent_id.startswith(asked)):
+            if s.name != asked and not SR.names_id(s.agent_id or "", asked):
                 body["renamedTo"] = s.name
         return body
 
