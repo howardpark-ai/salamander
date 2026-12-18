@@ -167,7 +167,12 @@ html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
   html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-lbl,
   html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-sec-search,
   html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-nav-count,
-  html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-side-foot { display: none; }
+  html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-side-foot > :not(#v3-acc-row),
+  html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-acc-row .v3-acc-row-l,
+  html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-acc-row .v3-acc-chev { display: none; }
+  /* the rail's foot holds the account row alone, as its avatar (the same row, the same popup as the open sidebar's): a 44 px target at the icons' x, at the bottom */
+  html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-side-foot { min-height: 0; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); border-top: 0; overflow: visible; align-items: center; }
+  html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-acc-row { width: 44px; min-width: 44px; padding: 0; justify-content: center; }
   html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-nav { width: 44px; justify-content: center; padding: 0; }
   html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-nav-folded { display: flex; }
 }

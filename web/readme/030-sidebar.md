@@ -441,15 +441,16 @@ to the chat session's own view, whichever session is open; a phone's drawer clos
 "salamander" when nobody is signed in; the **Screens** (Chat, Overview, and Pages with Advanced on) at the same x and y open or folded (the icons at x 20 to 40, the
 entries 44 px high from y 48, 93 and 138); the search box, a bordered field as wide as the entries, 12 px under the last one and 12 px over the foot (its edge
 reads at 3:1 and its placeholder at 4.5:1 in both schemes); and the foot
-(`#v3-side-foot`) with what the ⋯ menu used to hold: Account (when signed in), Theme, Language, Notifications, the Advanced switch, the Fleet tools (Advanced) and the
-version line. The bar's ⋯ button stays only for what belongs to the open session (its facts and the Chat / Terminal switch, both Advanced only), so it is
+(`#v3-side-foot`): the Fleet tools (Advanced), the version line and, last, the account row (`#v3-acc-row`, a letter in a circle and the display name), whose one popup
+holds what the ⋯ menu used to hold: Account (when signed in), Theme, Language, Notifications and the Advanced switch. Folded to its icon rail, the sidebar draws the
+account avatar alone at the bottom (a 44 px button at the icons' x); a press opens the same popup to the right of the rail, and the rail shows no version. The bar's ⋯ button stays only for what belongs to the open session (its facts and the Chat / Terminal switch, both Advanced only), so it is
 not drawn with Advanced off. The strip (Your move, On it) stays in the top bar, which is 45 px high on the chat.
 
-Inside the sala Android app the foot adds one row under the version line, `app 0.5.2` (`#v3-app-version`). The app ends the WebView's user agent in
+Inside the sala Android app the foot adds one row under the version line (both above the account row), `app 0.5.2` (`#v3-app-version`). The app ends the WebView's user agent in
 ` salaapp/<versionName>`, and `v3.js` reads that token (digits, letters and `. - +` only) and draws it as text. In an ordinary browser there is no token and
 no row.
 
-**The app's update row** (`#v3-app-update`, under the app version row). An app that has an update flow gives the page `window.SalaAppBridge` with three
+**The app's update row** (`#v3-app-update`, above the version rows). An app that has an update flow gives the page `window.SalaAppBridge` with three
 synchronous methods that return strings: `state()` (JSON: `version`, `code`, `update` one of `none`, `checking`, `available`, `downloading`, `verifying`,
 `permission`, `installing`, `failed`; `latest`; `percent` 0 to 100 or -1; `text`, the app's own Korean status line; `action`, the Korean label of the one button
 that makes sense now, empty when there is none), `check()` (starts an update check) and `install()` (the primary action of the state: start the download or

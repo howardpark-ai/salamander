@@ -197,12 +197,12 @@ def test_the_fold_button_folds_to_an_icon_rail_and_the_choice_is_there_after_a_r
     assert browser.evaluate(STATE) == "open"
     fold(browser)
     got = browser.evaluate(f"""({{ state: {STATE}, saved: localStorage.getItem({json.dumps(SIDE)}), width: {WIDTH}, expanded: document.getElementById('v3-side-fold').getAttribute('aria-expanded'),
-      labels: [...document.querySelectorAll('#sidebar .v3-lbl')].filter({SHOWN}).length, search: {SHOWN}(document.getElementById('v3-sec-search')), foot: {SHOWN}(document.getElementById('v3-side-foot')),
+      labels: [...document.querySelectorAll('#sidebar .v3-lbl')].filter({SHOWN}).length, search: {SHOWN}(document.getElementById('v3-sec-search')), foot: {SHOWN}(document.getElementById('v3-side-foot')), footKids: [...document.getElementById('v3-side-foot').children].filter({SHOWN}).map((e) => e.id),
       icons:[...document.querySelectorAll('#v3-screens .v3-nav')].filter({SHOWN}).map((a) => a.id),
       names: [...document.querySelectorAll('#v3-screens .v3-nav')].filter({SHOWN}).every((a) => !!a.getAttribute('aria-label')), mark: {SHOWN}(document.getElementById('v3-wordmark')),
       mainLeft: document.getElementById('main').getBoundingClientRect().left, overflow: {OVERFLOW} }})""")
     assert got["state"] == "folded" and got["saved"] == "folded" and got["width"] == 60 and got["expanded"] == "false", got
-    assert got["labels"] == 0 and not got["search"] and not got["foot"] and got["names"] and not got["mark"], got
+    assert got["labels"] == 0 and not got["search"] and got["foot"] and got["footKids"] == ["v3-acc-row"] and got["names"] and not got["mark"], got   # the rail's foot is the account avatar alone
     assert got["icons"] == ["v3-go-chat", "v3-go-overview", "v3-go-pages", "v3-nav-search"] and got["mainLeft"] == 60 and got["overflow"] == 0, got
     reload(browser)
     assert browser.evaluate(STATE) == "folded" and browser.evaluate(WIDTH) == 60 and browser.evaluate(f"localStorage.getItem({json.dumps(SIDE)})") == "folded"

@@ -43,16 +43,16 @@ RECORDER = """(() => {
 PREDICATES = {
     "pr1-version-line": r"""(async () => {
   const q = (s) => document.querySelector(s);
-  const menu = q("#v3-side-foot");   // the version is the last row of the sidebar's foot (the open drawer on a phone)
+  const menu = q("#v3-side-foot");   // the version is the last row of the sidebar's foot above the account row (the open drawer on a phone)
   if (innerWidth <= 760 && !document.body.classList.contains("side-open")) { const o = q("#v3-rail-open"); if (o) o.click(); }
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   document.getAnimations().forEach((a) => a.finish());
   const rows = menu ? [...menu.querySelectorAll(".v3-version")] : [];
   const box = (e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom }; };
-  const last = menu ? [...menu.children].filter((e) => e.getClientRects().length).map((e) => box(e).b) : [];
+  const last = menu ? [...menu.children].filter((e) => e.getClientRects().length && e.id !== "v3-acc-row").map((e) => box(e).b) : [];
   return { ui: document.documentElement.dataset.ui || null, chat: document.querySelectorAll("#chat > .msg").length,
            rows: rows.length, text: rows[0] ? rows[0].textContent : null, box: rows[0] ? box(rows[0]) : null,
-           foot: rows[0] ? box(rows[0]).b >= Math.max(...last) - 0.5 : null,
+           foot: rows[0] ? box(rows[0]).b >= Math.max(...last) - 0.5 && box(rows[0]).b <= box(q("#v3-acc-row")).t + 0.5 : null,
            inside: rows[0] ? box(rows[0]).r <= innerWidth && box(rows[0]).b <= innerHeight : null,
            scrollW: document.documentElement.scrollWidth, innerW: innerWidth, v3Script: !!q('script[src*="v3"]') };
 })()""",

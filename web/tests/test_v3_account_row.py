@@ -7,7 +7,7 @@ Held, in the sources as they are:
     section of its own and the page has no second place that draws one of them;
   - the popup closes on a press outside it and on Escape, and the row says it has a popup (aria-haspopup, aria-expanded);
   - the Fleet tools group is a section of the foot, above the row, not one placed after a popup section;
-  - the version lines and the app's update row (v3.js) stay in the foot, outside the popup, ordered under the row;
+  - the version lines and the app's update row (v3.js) stay in the foot, outside the popup, ordered above the row;
   - the row's name is in both word tables, the Korean written as escapes.
 
 What a wrong answer costs: a control back in two places (the page's old state), or a version line that vanishes with the popup."""
@@ -61,8 +61,9 @@ def test_the_popup_opens_on_the_row_and_closes_outside_and_on_escape():
     assert re.search(r'document\.addEventListener\("click", \(e\) => \{ if \(!pop\.hidden && !pop\.contains\(e\.target\) && !row\.contains\(e\.target\)[^\n]*closePop\(\); \}, true\);', MENU_CODE)
     esc = MENU_CODE[MENU_CODE.index('document.addEventListener("keydown", (e) => {\n    if (e.key !== "Escape" || e.isComposing || pop.hidden'):]
     assert "closePop(true)" in esc.split("window.addEventListener")[0]
-    # it opens upward from the row
-    assert "vh - r.top" in MENU_CODE and "pop.style.bottom" in MENU_CODE
+    # it opens upward from the row (or from the version lines above it), and from the folded rail's avatar to the right of the rail
+    assert "vh - top" in MENU_CODE and "pop.style.bottom" in MENU_CODE
+    assert "r.right + 8" in MENU_CODE and 'getAttribute("data-v3-side") === "folded"' in MENU_CODE
 
 
 def test_focus_leaving_the_popup_and_the_row_closes_it_and_returns_to_the_row():
@@ -94,8 +95,9 @@ def test_the_version_lines_and_the_update_row_stay_in_the_foot_outside_the_popup
     assert V3_JS.count('getElementById("v3-side-foot")') >= 3
     order = lambda css, sel: int(re.search(re.escape(sel) + r"\s*\{[^}]*?order:\s*(\d+)", css).group(1))
     row = order(MENU_CSS, ".v3-acc-row")
-    assert order(V3_CSS, ".v3-version") > row and order(V3_CSS, ".v3-version.v3-app-version") > order(V3_CSS, ".v3-version")
-    assert order(V3_CSS, ".v3-app-update") < row   # the app's update row is above the account row, the version lines under it
+    assert order(V3_CSS, ".v3-version") < row and order(V3_CSS, ".v3-version.v3-app-version") > order(V3_CSS, ".v3-version")
+    assert order(V3_CSS, ".v3-version.v3-app-version") < row   # the version lines are above the account row, the app's version under the sala version
+    assert order(V3_CSS, ".v3-app-update") < order(V3_CSS, ".v3-version")   # and the app's update row above them
 
 
 def test_the_rows_name_is_in_both_tables_and_the_korean_is_escaped():
