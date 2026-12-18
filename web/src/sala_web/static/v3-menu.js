@@ -18,7 +18,8 @@
        (advanced)  one switch, no title, joined to Settings   the saved setting v3Advanced (api/prefs, saved by the page's savePrefs)
        Sign out
      Fleet tools Schedules, Machines, Usage analysis   Advanced only (v3-advanced.js), a section of the foot above the account row
-     the version lines and the app's update row (v3.js) stay in the foot, outside the popup, under the row
+     the version lines and the app's update row (v3.js) stay in the foot, outside the popup, above the row
+     (the folded icon rail draws the foot's account row alone, as its avatar: the same row opens the same popup, to the right of the rail; no version there)
 
    The ⋯ menu (#top-tools, which v3-bar.js put under the bar's buttons) keeps what cannot move into the sidebar because it belongs to the open session and
    not to the page: the Session facts and the Chat / Terminal switch (the page's own #menu-session and #menu-view), both Advanced only. With Advanced off the
@@ -335,7 +336,7 @@
     if (typeof savePrefs === "function") savePrefs({ v3Advanced: adv.checked });
   });
 
-  /* ---- the account row and its one popup. The row is the last thing in the sidebar's foot but the version lines; the popup is in the body (the sidebar clips what is
+  /* ---- the account row and its one popup. The row is the last thing in the sidebar's foot; the popup is in the body (the sidebar clips what is
      inside it), fixed over the window and placed above the row from its box. An outside press or Escape closes it; a press on the row opens and closes it ---- */
   const rowLabel = el("span", { class: "v3-grow v3-acc-row-l" });
   const chev = el("span", { class: "v3-acc-chev", "aria-hidden": "true" });
@@ -352,11 +353,23 @@
   const pop = el("div", { id: "v3-acc-pop", class: "v3-acc-pop", role: "dialog", label: "v3.menu.accountRow", hidden: "" });
   function placePop() {
     const r = row.getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = window.innerHeight;
+    // the folded rail (wide screens): the row is the avatar alone, so the popup opens to its right, its bottom at the avatar's bottom
+    const rail = !window.matchMedia("(max-width: 760px)").matches && document.documentElement.getAttribute("data-v3-side") === "folded";
+    if (rail) {
+      const w = Math.max(160, Math.min(272, vw - r.right - 16));
+      pop.style.width = w + "px";
+      pop.style.left = Math.min(r.right + 8, Math.max(8, vw - w - 8)) + "px";
+      pop.style.bottom = Math.max(8, vh - r.bottom) + "px";
+      pop.style.maxHeight = Math.min(vh - 16, Math.max(120, r.bottom - 8)) + "px";
+      return;
+    }
     const w = Math.min(272, vw - 16);
     pop.style.width = w + "px";
     pop.style.left = Math.max(8, Math.min(r.left, vw - w - 8)) + "px";
-    pop.style.bottom = Math.max(8, vh - r.top + 4) + "px";   // opens upward from the row
-    pop.style.maxHeight = Math.min(vh - 16, Math.max(120, r.top - 12)) + "px";
+    // opens upward from the row, or from the version lines drawn just above it, so the popup does not cover them
+    const top = Math.min(r.top, ...[...foot.querySelectorAll(".v3-version")].filter((n) => n.getClientRects().length).map((n) => n.getBoundingClientRect().top));
+    pop.style.bottom = Math.max(8, vh - top + 4) + "px";
+    pop.style.maxHeight = Math.min(vh - 16, Math.max(120, top - 12)) + "px";
   }
   function openPop() {
     closeTip();
@@ -407,7 +420,7 @@
   if (window.ResizeObserver) new window.ResizeObserver(() => { if (!pop.hidden) placePop(); }).observe(side);
   // fitShell writes the shell's height (--app-h) and the keyboard's class on <html> when it has fitted the shell, and the row has moved by then: place the popup again from the row's box
   // (a resize event or a size change of the drawer is not told of it in every browser, nor in the same frame)
-  if (window.MutationObserver) new window.MutationObserver(() => { if (!pop.hidden) placePop(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
+  if (window.MutationObserver) new window.MutationObserver(() => { if (!pop.hidden) placePop(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class", "data-v3-side"] });
   side.addEventListener("scroll", () => closePop(), { passive: true });
 
   /* ---- the sidebar: the search box under the Screens (v3-rail.js puts the wordmark and the Screens above it), the foot below
@@ -436,7 +449,7 @@
   pop.append(sSettings);   // the Advanced switch joins Settings, Sign out is the last
   if (document.documentElement.dataset.owner !== "0") pop.append(sAdvanced);
   pop.append(sOut);
-  foot.append(row);   // the Fleet tools (v3-advanced.js) come before it, the version lines and the app's update row (v3.js) after it
+  foot.append(row);   // the Fleet tools (v3-advanced.js) and the version lines and the app's update row (v3.js) are drawn above it (v3.css, `order`)
   if (window.SalaPush) SalaPush.mount(sSettings.querySelector(".v3-grp"), tipButton, rowIcon);   // the Notifications switch, under Language (v3-push.js)
   document.body.append(pop, tip);
 

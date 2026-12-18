@@ -251,7 +251,7 @@ html[data-ui="v3"] #v3-acc-pop .v3-acc-id { min-height: 36px; padding-top: 0; pa
 html[data-ui="v3"] #v3-acc-pop .v3-acc-mail { color: var(--muted); }
 html[data-ui="v3"] #v3-acc-pop .v3-acc-id .v3-tip-btn { position: relative; height: 36px; }
 html[data-ui="v3"] #v3-acc-pop .v3-acc-id .v3-tip-btn::after { content: ""; position: absolute; left: 0; right: 0; top: -4px; bottom: -4px; }
-html[data-ui="v3"] #sidebar .v3-side-foot .v3-version { margin-top: 12px; padding: 12px 12px 0; }
+html[data-ui="v3"] #sidebar .v3-side-foot .v3-version { margin-top: 0; padding: 0 12px 4px; }
 
 /* the colour picker's line in the account popup (v3-menu.js moves the tool's #side-colors into it): the round button on the right, 44 px to tap, like the theme button.
    The tool draws nothing in the light theme, and then the line is not shown */

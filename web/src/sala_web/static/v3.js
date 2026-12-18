@@ -41,9 +41,9 @@
       row = document.createElement("div");
       row.id = ID;
       row.className = "v3-version";
-      menu.append(row);   // style: v3.css keeps it the last row whatever the header fold appends after it
+      menu.append(row);   // style: v3.css keeps it above the account row whatever the header fold appends after it
       const appRow = document.getElementById(APP_ID);
-      if (appRow) menu.append(appRow);   // the app's row stays under the version in the markup too
+      if (appRow) menu.append(appRow);   // the app's row stays after the version in the markup too
     }
     if (row.textContent !== text) row.textContent = text;
   }
@@ -105,6 +105,7 @@
     const foot = document.getElementById("v3-side-foot"), side = document.getElementById("sidebar");
     if (!foot || !side || !foot.getClientRects().length) return false;
     if (window.matchMedia("(max-width: 760px)").matches) return document.body.classList.contains("side-open");   // a phone's drawer: its class, not the slide's end
+    if (document.documentElement.getAttribute("data-v3-side") === "folded") return false;   // the icon rail draws the foot's account avatar only
     return window.getComputedStyle(side).visibility !== "hidden";
   }
   function drawUpdate(s) {

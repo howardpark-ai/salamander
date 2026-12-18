@@ -2,22 +2,21 @@
    html[data-ui="v3"], so none can reach another page (the terminal's). The page shares index.html, style.css and app.js with the rest of the app: a rule is added here only for
    what those do not hold. */
 
-/* the version line, the last row of the sidebar's foot (v3.js). It is placed last by `order`, whatever is put after it, and not by its place in the markup */
+/* the version line, just above the account row in the sidebar's foot (v3.js). It is placed by `order`, whatever is put after it, and not by its place in the markup */
 html[data-ui="v3"] #v3-side-foot .v3-version {
-  order: 99;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
+  order: 84;
+  padding: 0 12px 4px;
   font-size: 12px;
   line-height: 1.3;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-/* the app's version (v3.js), under the sala version and without a second rule line */
-html[data-ui="v3"] #sidebar #v3-side-foot .v3-version.v3-app-version { order: 100; margin-top: 0; padding: 2px 12px 0; border-top: 0; }
+/* the app's version (v3.js), under the sala version and still above the account row */
+html[data-ui="v3"] #sidebar #v3-side-foot .v3-version.v3-app-version { order: 86; margin-top: 0; padding: 0 12px 4px; }
 
 /* the app's update (v3.js, only with window.SalaAppBridge): text and, when the app names an action, a button; 44 px tap target; the accent only while an update is available */
 html[data-ui="v3"] #sidebar #v3-side-foot .v3-app-update {
-  order: 80;   /* above the account row (90) and the version lines (99, 100) */
+  order: 80;   /* above the version lines (84, 86) and the account row (90) */
   display: flex;
   align-items: center;
   gap: 8px;

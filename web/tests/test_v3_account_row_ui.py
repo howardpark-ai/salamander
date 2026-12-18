@@ -7,7 +7,7 @@ open (a phone's drawer opened by its button). Held:
   - a press on the row opens the popup upward (its bottom above the row's top), inside the window, in the page's own panel colour; a second press, a press outside and Escape
     close it, and Escape leaves the drawer open;
   - the theme button in the popup still steps the colour (the page's data-theme), and the language switch still changes the language;
-  - the version line (and, in the app, the app's version) is in the foot under the row, outside the popup, and is still drawn with the popup open.
+  - the version line (and, in the app, the app's version) is in the foot above the row, outside the popup, and is still drawn with the popup open.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ STATE = r"""(() => {
     inPop: ['#v3-theme', '.side-lang', '#v3-advanced'].filter((s) => pop.querySelector(s)),
     colorTools: [...document.querySelectorAll('#side-colors')].map((e) => pop.contains(e)),
     row: box(row), pop: box(pop), popBg: getComputedStyle(pop).backgroundColor, panel: getComputedStyle(document.documentElement).getPropertyValue('--panel').trim(),
-    ver: ver && ver.getClientRects().length ? { text: ver.textContent, t: box(ver).t, inPop: pop.contains(ver) } : null,
+    ver: ver && ver.getClientRects().length ? { text: ver.textContent, t: box(ver).t, b: box(ver).b, inPop: pop.contains(ver) } : null,
     w: innerWidth, h: innerHeight, expanded: row.getAttribute('aria-expanded'),
     drawer: document.body.classList.contains('side-open'),
     theme: document.documentElement.getAttribute('data-theme'),
@@ -72,7 +72,7 @@ def test_the_row_opens_the_popup_upward_and_it_closes_outside_and_on_escape(serv
     assert s["expanded"] == "true"
     assert s["pop"]["b"] <= s["row"]["t"] + 1 and s["pop"]["t"] >= 0 and s["pop"]["l"] >= 0 and s["pop"]["r"] <= s["w"], s   # upward from the row, inside the window
     assert s["popBg"] not in ("rgba(0, 0, 0, 0)", "transparent"), s
-    assert s["ver"] and not s["ver"]["inPop"] and s["ver"]["text"] == VERSION and s["ver"]["t"] >= s["row"]["b"] - 1, s   # the version line stays under the row, outside the popup
+    assert s["ver"] and not s["ver"]["inPop"] and s["ver"]["text"] == VERSION and s["ver"]["b"] <= s["row"]["t"] + 1, s   # the version line stays above the row, outside the popup
     click(browser, "#v3-acc-row")   # a second press shuts it
     assert wait_for(browser, SHUT, 5.0)
     click(browser, "#v3-acc-row")
