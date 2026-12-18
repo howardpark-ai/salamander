@@ -106,7 +106,7 @@ def waiting(board_doc: dict, your_move: list[dict] | None = None) -> list[dict]:
 
 def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, zone, now_ms: int, board_doc: dict, cache: dict,
              your_move: list[dict] | None = None, group: dict | None = None, rendered_dir: Path | None = None,
-             not_reached: list[dict] | None = None, requests: list[dict] | None = None, watch=None) -> dict:
+             not_reached: list[dict] | None = None, requests: list[dict] | None = None, watch=None, home: str = "") -> dict:
     """The whole answer of GET /api/chat for the configured session `name` (`sess`: its Session, live or sleeping, or None when sala has no such
     session). `cache` (a dict kept by the caller) holds the last read of a transcript, keyed by its size and time, so a poll of an unchanged
     file costs a stat (the strip's counts). `your_move`: the owner's whole Your move list when stackshot's read has one (yourmove.py), else None.
@@ -159,6 +159,11 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
             LG.sync_items(rendered_dir, lines, links, requests, now_ms, zone)
         except Exception as ex:
             log.warning("chat ledger: item sync failed: %s", type(ex).__name__)
+        if watch is not None:     # an open row's item the board's request feed does not list: the item reader follows it, so the row closes when the item is over
+            try:
+                watch(LG.unread_items(rendered_dir, requests, now_ms, zone, name, home=home))
+            except Exception as ex:
+                log.warning("chat ledger: item lookup failed: %s", type(ex).__name__)
     opened: list[dict] | None = None
     texts: dict = {}
     answered: set = set()

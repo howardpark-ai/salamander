@@ -477,3 +477,31 @@ def sync_items(root: Path, lines: list[dict], links: list, requests: list[dict] 
         if r["item"] and IR.resolve(r["item"], known) in done:
             evs.append(event("close", r["id"], now_ms, why="item_done"))
     return append(root, evs, zone) if evs else 0
+
+
+UNREAD_MAX = 5      # the open rows' items one page poll asks the item reader to follow (`unread_items`)
+
+
+def unread_items(root: Path, requests: list[dict] | None, now_ms: int, zone=None, session: str = "", cap: int = UNREAD_MAX, home: str = "") -> list[str]:
+    """The `board#N` ids of the items that open rows of `session` name and the board's request feed does not list (an item made from a session's report, or any way but a
+    hand-off message, is never in the feed), at most `cap`, oldest row first. `sync_items` can close a row only for an item it is given, so the page hands these to the item
+    reader (requestitems.RequestItemsCache.watch), whose answer comes back in `requests` on a later read, done or open. No answer to compare with (`requests` None), no ids.
+    A row's item as typed (a letter and a number) is named `board#N` the way `IR.resolve` names it: the one board among `home` (this machine's own board) and the boards file whose name starts with the
+    letter, or lists it. A letter no board fits, or fits twice, and a bare number name no board: skipped."""
+    if requests is None:
+        return []
+    known = {str(it["id"]).lower() for it in requests}
+    names = {n.lower() for n in (home, *IR.other_boards()) if n}
+    out: list[str] = []
+    for r in open_rows(root, now_ms, zone):
+        if not r["item"] or r["session"] not in (session, ""):
+            continue
+        ref = IR.parse(str(r["item"]).lower())
+        item = IR.resolve(r["item"], known | {f"{n}#{ref.number}" for n in names} if ref is not None else known)
+        ref = IR.parse(item)
+        if item in known or ref is None or not ref.board or ref.letter or item in out:
+            continue
+        out.append(item)
+        if len(out) >= cap:
+            break
+    return out

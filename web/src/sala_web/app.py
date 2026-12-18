@@ -288,7 +288,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return await run_in_threadpool(lambda: CP.assemble(
             name=name, display=chat_name(), owner=owner_name(), sess=sess, projects_dir=settings.projects_dir, zone=TZ.zone(),
             now_ms=int(time.time() * 1000),
-            board_doc=board_doc, cache=st.chat_cache, your_move=your_move, group=group, rendered_dir=settings.sala_state_dir, requests=requests, watch=st.request_items.watch,
+            board_doc=board_doc, cache=st.chat_cache, your_move=your_move, group=group, rendered_dir=settings.sala_state_dir, requests=requests, watch=st.request_items.watch, home=st.request_items.home_name,
             not_reached=B.not_reached(board_doc, {"boards": st.your_move_cache.statuses(lang)}, {"boards": st.request_items.statuses(lang)})))
 
 
