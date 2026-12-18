@@ -715,8 +715,15 @@ function chatBackMark(kind) {
   }
   return el("span", { class: "back-mark " + kind, "aria-hidden": "true" }, svg);
 }
+// the marks Claude Code's input box draws in place of what was attached or pasted ("[Image #3]", "[Image]", "[Pasted text #1 +5 lines]", "[Pasted text]",
+// "[Pasted image]", "[...Truncated text #2 +9 lines]"): never part of a row's words
+const INPUT_MARKS = /\[(?:\.\.\.)?(?:Image|Pasted (?:text|image)|Truncated text)(?: #\d+)?(?: \+\d+ lines?)?\]/gi;
+function cleanRowText(t) { return String(t || "").replace(INPUT_MARKS, " ").replace(/\s+/g, " ").trim(); }
+// the title of an "On it" row: the row's words with the marks taken out. A row that comes from a board item carries the item's own subject as its words (panelrows `_row`:
+// text = the item's title), so that is what it shows; nothing left says "Request" (chat.onit.untitled).
+function chatBackTitle(m) { return cleanRowText(m.text) || tl("chat.onit.untitled"); }
 function chatBackRow(m, now) {
-  const row = chatWaitRow({ subject: m.text, id: m.item && m.item.id, named: !!(m.item && m.item.named), url: m.item && m.item.url, ref: m.item && m.item.ref, home: m.item && m.item.home }, false);
+  const row = chatWaitRow({ subject: chatBackTitle(m), id: m.item && m.item.id, named: !!(m.item && m.item.named), url: m.item && m.item.url, ref: m.item && m.item.ref, home: m.item && m.item.home, idLink: !!(m.item && m.item.url) }, false);
   row.classList.add("back-row");
   row.line = m;
   row.meta = el("span", { class: "wait-meta" });
@@ -898,7 +905,13 @@ function chatWaitRow(w, tagNew = true) {
   // shows the id as its title, once. `named`: the row's text already holds its item's id (the server checks), so the label is left off.
   const subj = el("span", { class: "wait-subj" }), title = w.subject || w.id;
   // a row of another board names its board in that label: stackshot writes `pier#7` already; an id with no board in it takes the row's `board` in front
-  if (w.id && w.subject && !w.named) subj.append(el("span", { class: "wait-id", text: w.board && !w.id.includes("#") ? w.board + "#" + w.id : w.id }));
+  // `idLink` (the second list): the label is a link that opens the item's page in a new tab, and its click is its own (the row and the title do not hear it)
+  if (w.id && w.subject && !w.named) {
+    const label = w.board && !w.id.includes("#") ? w.board + "#" + w.id : w.id;
+    subj.append(w.idLink && w.url
+      ? el("a", { class: "wait-id", href: w.url, target: "_blank", rel: "noopener noreferrer", onclick: (e) => e.stopPropagation() }, el("span", { text: label }))
+      : el("span", { class: "wait-id", text: label }));
+  }
   subj.append(w.url ? el("a", { class: "wait-link", href: w.url, target: "_blank", rel: "noopener noreferrer", text: title }) : el("span", { class: "wait-title", text: title }));
   if (tagNew && chatView.fresh.has(w.id)) subj.append(el("span", { class: "new", ...tx("chat.wait.new") }));
   // ONE row for every list: a line (the label and title, then what the row has to say or do, all on one line, `wline`) and, for a row that can be answered, its

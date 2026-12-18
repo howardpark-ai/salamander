@@ -104,8 +104,8 @@ def test_every_row_has_the_same_shape_and_the_tabs_show_both_counts(served, brow
     assert len(rows) == 5, rows                       # 2 moves, 3 lines of the second list (the one with no item has no number)
     assert {r["facts"] for r in rows} == {"v3-ago"}, rows   # no owner's name on a row: it would say the same on each
     assert all(r["last"] for r in rows), rows
-    # a line with a board item has its number and a title button; the line with no item has no number and a plain title
-    assert sorted(r["shape"] for r in rows) == ["span.id,button.title"] * 4 + ["span.wait-title"], rows
+    # a line with a board item has its number and a title button (the number of a line of the second list is a link, a row of the first list's is text); the line with no item has no number and a plain title
+    assert sorted(r["shape"] for r in rows) == ["a.id,button.title"] * 2 + ["span.id,button.title"] * 2 + ["span.wait-title"], rows
     tabs = browser.evaluate("[...document.querySelectorAll('#chat-strip-wait [role=tab]')].map((t) => t.textContent.trim())")
     assert tabs == ["Your move · 2", "On it · 3"], tabs
     got = browser.evaluate("""(() => [...document.querySelectorAll('#chat-strip-wait .v3-title')].map((b) => ({ type: b.type, href: b.getAttribute('href'),
