@@ -17,6 +17,7 @@ from sala_web import chatcapture as CC
 from sala_web import chatledger as LG
 from sala_web import chatrecord as RC
 from sala_web import chatrendered as CR
+from sala_web import outbox as OB
 from test_chat_capture import human, peer, put, reply
 
 ZONE = ZoneInfo("Europe/Berlin")
@@ -74,6 +75,14 @@ def test_a_click_turn_and_a_shell_command_open_nothing(tmp_path):
     assert LG.open_web(tmp_path, "ab12", "! ls", NOW, SESSION, ZONE) == 0
     assert opened(tmp_path, prompt("u1", NOW, "! ls")) == 0
     assert LG.rows(tmp_path, NOW, zone=ZONE) == []
+
+
+def test_a_tap_on_a_ready_row_opens_no_row_and_a_normal_prompt_still_does(tmp_path):
+    tap = OB.READY_TAP + " 09:05 KST ready \u00b7 research on the cache\nThe owner tapped this ready row."
+    assert LG.open_web(tmp_path, "ab12", tap, NOW, SESSION, ZONE) == 0
+    assert opened(tmp_path, prompt("u1", NOW, tap)) == 0
+    assert LG.rows(tmp_path, NOW, zone=ZONE) == []
+    assert opened(tmp_path, prompt("u2", NOW + MIN, "a made up request")) == 1
 
 
 def test_a_prompt_met_by_capture_opens_a_row_at_the_time_it_reached_the_session(tmp_path):

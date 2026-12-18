@@ -239,7 +239,7 @@ def open_rows(root: Path, now_ms: int, zone=None) -> list[dict]:
 
 def _skip(text: str) -> bool:
     t = (text or "").lstrip()
-    return CT.is_click(t) or t.startswith("!")      # a click on a ready row is no request of his, nor is a shell command
+    return CT.is_click(t) or t.startswith(OB.READY_TAP) or t.startswith("!")      # a click or a tap on a ready row is no request of his, nor is a shell command
 
 
 def item_in(text: str) -> str:
