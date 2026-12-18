@@ -166,11 +166,11 @@ console.log(JSON.stringify([rows.map((r) => Object.assign(flat(r.kids[1]), { cls
     assert (state["cls"], state["text"]) == ("back-state working", "Working")                 # the state word after the time
     assert [(k["tag"], k["cls"], k.get("text")) for k in subj["kids"]] == [("span", "wait-title", "<img src=x onerror=1> https://tracker.example.test/promises/1")]
     assert [(k["cls"], k.get("text")) for k in meta["kids"]] == [("", "7 days ago")]          # the count once, in the time text
-    assert [(k["cls"], k.get("text")) for k in rows[1]["kids"][1]["kids"]] == [("", "3 hours ago")] and rows[1]["rowTitle"] == "09:05 KST"   # a fresh row: its time in no tone, its exact time on the row
+    assert [(k["cls"], k.get("text")) for k in rows[1]["kids"][1]["kids"]] == [("", "3 hours ago")] and rows[1]["rowTitle"] == "since 09:05 KST"   # a fresh row: its time in no tone, its exact time on the row
     assert [(k["cls"], k.get("text")) for k in rows[2]["kids"][1]["kids"]] == [("", "4 hours ago")]
     assert rows[3]["kids"][1]["kids"] == []                                                      # no time, no label
     assert not [k for r in rows for part in r["kids"] for k in part["kids"] if k.get("href")]
-    assert [k["title"] for k in rows[0]["kids"][1]["kids"]] == ["Fri, Jan 1, 08:00 KST"]     # the date too, on an older day
+    assert [k["title"] for k in rows[0]["kids"][1]["kids"]] == ["since Fri, Jan 1, 08:00 KST"]     # the date too, on an older day
     assert first_list == ["wait-id", "wait-title", "new"]                                    # the first list keeps its id and its tag
 
 
@@ -213,7 +213,7 @@ console.log(JSON.stringify([mouseTimers, shown, prevented, hidden, fresh.meta.ki
     mouse_timers, shown, prevented, hidden, fresh = got
     assert mouse_timers == 0 and prevented is True and hidden == 1
     assert shown[0] == ["", "4 hours ago"] and shown[1][0] == "wait-exact" and fresh == ["", "wait-exact"]
-    assert re.fullmatch(r"(\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d KST", shown[1][1]), shown
+    assert re.fullmatch(r"since (\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d KST", shown[1][1]), shown
 
 
 @needs_node

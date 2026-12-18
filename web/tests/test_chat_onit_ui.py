@@ -273,10 +273,10 @@ def test_a_row_shows_its_time_since_on_its_first_row_above_the_topic_in_no_tone(
     # v3 draws the time once, as `.v3-ago`, at the end of the title's line (the status card: test_chat_onit_status_card_ui.py): inside the row, the same words (`above` reads: level with the title and after it; `atTitleStart`: the title starts after the state mark)
     assert all(r["inline"]["above"] and r["inline"]["left"] and r["inline"]["atTitleStart"] for r in rows), rows
     assert [r["inline"]["text"] for r in rows] == [r["meta"][0]["text"] for r in rows], rows
-    # the exact time in the zone the server names (SALA_TZ; conftest sets Asia/Dubai, so its label is not KST): the clock, the date on an older day, then the label
-    assert all(re.fullmatch(r"(\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d \S+", m["tip"]) for r in rows for m in r["meta"]), got
+    # the exact time, said "since" (these rows have only the time their line was set), in the zone the server names (SALA_TZ; conftest sets Asia/Dubai, so its label is not KST): the clock, the date on an older day, then the label
+    assert all(re.fullmatch(r"since (\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d \S+", m["tip"]) for r in rows for m in r["meta"]), got
     # the exact time stays on every row's tooltip, old or new
-    assert all(re.fullmatch(r"(\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d \S+", r["tip"]) for r in rows), rows
+    assert all(re.fullmatch(r"since (\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d \S+", r["tip"]) for r in rows), rows
     # the minute's repaint moves the words in place: ten minutes on, "3 min ago" is "13 min ago"
     freeze(browser, base + 600)
     assert [r["meta"][0]["text"] for r in browser.evaluate(ROWS)["rows"]] == ["5 hours ago", "2 days ago", "13 min ago", "10 min ago"]
