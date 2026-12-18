@@ -988,6 +988,7 @@ window.SALA_I18N_KO = {
   "v3.menu.colorDark": "\uc5b4\ub461\uac8c",
   "v3.menu.colorLight": "\ubc1d\uac8c",
   "v3.menu.colorNext": "{label}: {now}. \ub204\ub974\uba74 {next}",
+  "v3.menu.colors": "\uc0c9\uc0c1",
   "v3.menu.name": "\ud45c\uc2dc \uc774\ub984",
   "v3.menu.nameFail": "\uc774\ub984\uc744 \uc800\uc7a5\ud558\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4",
   "v3.menu.nameSave": "\uc800\uc7a5",

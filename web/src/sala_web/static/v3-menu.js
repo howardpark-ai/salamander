@@ -12,6 +12,7 @@
        Account     the signed-in email, the display name (a small inline edit), Switch account   only where the server has an account source (api/account, account.py); see below
        Settings    a group in the same popup:
                    Theme            one icon button that steps Auto, Light, Dark
+                   Colors           the colour picker's round button (colortool.js; its #side-colors, moved): dark theme only, no line where it draws nothing
                    Language         the sidebar foot's switch, moved, drawn small
                    Notifications    one switch, only in a browser that can take a push, or in the Android app (v3-push.js)
        (advanced)  one switch, no title, joined to Settings   the saved setting v3Advanced (api/prefs, saved by the page's savePrefs)
@@ -86,6 +87,7 @@
     signOut: '<path d="M10 4H4v16h6M15 8l4 4-4 4M19 12H9"/>',
     switchAccount: '<path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/>',
     theme: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/>',
+    colors: '<path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.4 0 2-.9 2-1.8 0-1.2-1-1.6-1-2.7 0-.9.7-1.5 1.7-1.5H17a3.5 3.5 0 0 0 3.5-3.5A8.5 8.5 0 0 0 12 3.5zM7.5 11h.01M10 7.5h.01M14.5 7.5h.01"/>',
     language: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c5 4.8 5 12.2 0 17-5-4.8-5-12.2 0-17z"/>',
     notifications: '<path d="M6.5 10a5.5 5.5 0 0 1 11 0v4.5l2 3h-15l2-3zM10 20.5h4"/>',
     advanced: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
@@ -311,12 +313,18 @@
   setMode(stored());
   I.onChange(paintMode);
 
+  /* ---- Colors: the colour picker (static/colortool.js, wired by colortool-sala.js), one line like the others. The tool draws its round button into #side-colors, so that
+     element is moved into the line (the tool finds it by its id when the page starts it, at the end of the body) and no second copy of the tool is made. The tool is for the dark
+     theme only: with nothing drawn the line is not shown (v3-menu.css). Its panel is in the body, over the popup ---- */
+  const colorHost = $("#side-colors");
+  const colorRow = colorHost ? el("div", { class: "v3-row v3-color-pick", id: "v3-color-pick" }, rowIcon("colors"), el("span", { class: "v3-grow", id: "v3-color-pick-l", text: "v3.menu.colors" }), colorHost) : null;
+
   /* ---- Thinking and tool calls are never shown on the page: the page's class stays on whatever app.js does with the saved choice (the page's toggle is out of sight, v3-menu.css) ---- */
   const pinHidden = () => { if (!document.body.classList.contains("hide-tools")) document.body.classList.add("hide-tools"); };
   pinHidden();
 
   /* ---- Settings: a group of the popup: Theme, the language switch (moved), then Notifications (v3-push.js) ---- */
-  const sSettings = section("settings", "v3.menu.settings", themeRow, el("div", { class: "v3-row v3-lang" }, rowIcon("language"), el("span", { class: "v3-grow", id: "v3-lang-l", text: "side.lang" }), lang));
+  const sSettings = section("settings", "v3.menu.settings", ...[themeRow, colorRow].filter(Boolean), el("div", { class: "v3-row v3-lang" }, rowIcon("language"), el("span", { class: "v3-grow", id: "v3-lang-l", text: "side.lang" }), lang));
 
   /* ---- Advanced: one switch, no title, saved on the server (v3Advanced) ---- */
   const adv = el("input", { type: "checkbox", id: "v3-advanced", role: "switch", class: "v3-switch" });
@@ -358,8 +366,13 @@
     const first = [...pop.querySelectorAll("a[href], button, input")].find((n) => n.getClientRects().length);
     if (first) first.focus({ preventScroll: true });
   }
+  // the colour picker's panel is in the body, not in the popup, and is a part of it: a press or the focus in it leaves the popup open, and the popup's shutting shuts it
+  const inColorPanel = (n) => !!(n && n.closest && n.closest("#ct-pop"));
+  const colorBtn = () => pop.querySelector("#ct-btn");
+  const colorOpen = () => { const b = colorBtn(); return !!b && b.getAttribute("aria-expanded") === "true"; };
   function closePop(focus) {
     if (pop.hidden) return;
+    if (colorOpen()) colorBtn().click();
     if (tipBtn && pop.contains(tipBtn)) closeTip();
     if (!nameEdit.hidden) nameMode(false);
     pop.hidden = true;
@@ -368,7 +381,7 @@
   }
   row.addEventListener("click", () => (pop.hidden ? openPop() : closePop()));
   // Tab out: focus that moves to something outside both the popup and the row (the popup is the body's last child, so Tab from its last control leaves the page's order) shuts it
-  const leaves = (e) => { const to = e.relatedTarget; if (!pop.hidden && to && !pop.contains(to) && !row.contains(to) && !tip.contains(to)) closePop(true); };
+  const leaves = (e) => { const to = e.relatedTarget; if (!pop.hidden && to && !pop.contains(to) && !row.contains(to) && !tip.contains(to) && !inColorPanel(to)) closePop(true); };
   pop.addEventListener("focusout", leaves);
   // Tab past the last control (or Shift+Tab before the first) leaves the page's order with no element to take the focus (the popup is the body's last child, so the
   // focus goes on to the browser and focusout has no relatedTarget): the popup shuts and the focus goes to the row
@@ -380,10 +393,11 @@
     closePop(true);
   });
   row.addEventListener("focusout", leaves);
-  document.addEventListener("click", (e) => { if (!pop.hidden && !pop.contains(e.target) && !row.contains(e.target) && !tip.contains(e.target)) closePop(); }, true);
-  // Escape: the tip's own handler (above, first in line) takes it while a tip is open; the name's edit takes its own; else the popup closes and only the popup
+  document.addEventListener("click", (e) => { if (!pop.hidden && !pop.contains(e.target) && !row.contains(e.target) && !tip.contains(e.target) && !inColorPanel(e.target)) closePop(); }, true);
+  // Escape: the tip's own handler (above, first in line) takes it while a tip is open; the name's edit takes its own; the colour panel takes its own (colortool.js shuts it);
+  // else the popup closes and only the popup
   document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || e.isComposing || pop.hidden || tipBtn || nameEdit.contains(e.target)) return;
+    if (e.key !== "Escape" || e.isComposing || pop.hidden || tipBtn || nameEdit.contains(e.target) || colorOpen()) return;
     e.stopImmediatePropagation();
     e.preventDefault();
     closePop(true);

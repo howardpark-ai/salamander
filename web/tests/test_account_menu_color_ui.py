@@ -14,6 +14,7 @@ and in the light theme the popup has no colour line.
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -48,6 +49,21 @@ def popup_at(browser, served, monkeypatch, size, scheme):
     assert wait_for(browser, POP_OPEN, 5.0)
 
 
+REACHABLE = """(() => { const e = document.querySelector(%s); e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect();
+  const at = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !!at && e.contains(at); })()"""
+
+
+def press_when_reachable(browser, selector):
+    """The panel scrolls where the window is short, and it places itself again after a scroll: scroll to the entry until the point a hand would press is on it, then press."""
+    for _ in range(10):
+        if browser.evaluate(REACHABLE % json.dumps(selector)):
+            time.sleep(0.2)
+            if browser.evaluate(REACHABLE % json.dumps(selector)):
+                break
+        time.sleep(0.2)
+    click(browser, selector)
+
+
 @pytest.mark.parametrize("size", WIDTHS)
 def test_the_popup_has_a_colour_line_that_fits(served, browser, monkeypatch, size):
     popup_at(browser, served, monkeypatch, size, "dark")
@@ -74,7 +90,7 @@ def test_a_preset_changes_the_stored_look_and_the_page(served, browser, monkeypa
     s = browser.evaluate(PANEL)
     assert s["l"] >= 0 and s["r"] <= s["w"] and s["t"] >= 0 and s["b"] <= s["h"] and s["scrollW"] <= s["w"], s
     assert browser.evaluate(POP_OPEN), "the popup shut when the picker opened"
-    click(browser, ".ct-preset[data-p=sky]")
+    press_when_reachable(browser, ".ct-preset[data-p=sky]")
     assert wait_for(browser, f"{ACCENT} === '#2a6fd0'", 5.0), (before, browser.evaluate(ACCENT))
     assert before != "#2a6fd0"
     look = browser.evaluate(LOOK)

@@ -1004,6 +1004,7 @@ window.SALA_I18N_EN = {
   "v3.menu.colorDark": "Dark",
   "v3.menu.colorLight": "Light",
   "v3.menu.colorNext": "{label}: {now}. Press for {next}",
+  "v3.menu.colors": "Colors",
   "v3.menu.name": "Display name",
   "v3.menu.nameFail": "Could not save the name",
   "v3.menu.nameSave": "Save",
