@@ -5,8 +5,10 @@ mark is hidden and nobody can tell. The store is the other half of the design: w
 stage the store is only written, and `compare` lists which of its lines the screen path (chatview.answer; chatthread.answer when SALA_CHAT_FROM=transcript) does not draw. Nothing here changes the ledger, the
 panel, a count or a notification.
 
-THE FILE. One append-only file per session: <state>/chat-record/store/<session>.jsonl, one JSON line each, numbered per session. The number and the write share one
-exclusive lock (<session>.lock beside it), so two writers never take the same number. A line holds:
+THE FILE. One append-only file per session: <state>/chat-record/store/<stem>.jsonl, one JSON line each, numbered per session. The stem is the session's registry id
+(`key_of`: it outlives a rename), else its name (a session with no registry row or no id). The number and the write share one exclusive lock (<stem>.lock beside it),
+so two writers never take the same number. A file kept under a name moves to the id (`adopt_for`, see MOVING TO THE ID) and the line ids stay as they were stored, so the
+`<session>` below is the name the line was written under, not the file's name. A line holds:
   v, id ("r:<session>:<seq>"), seq, from ("user", the session's name, or "other" for a message that was delivered to it), to ("user", a session's name, or
   "sessions": a reply the session marked as for sessions only), kind ("text"; card, file, question, interrupt and command output are reserved for later stages),
   status ("ok" or "refused"), label ("pre-answer", "answer" or null: read off the reply when it is written), bg (the background tasks and crons running at the Stop:
@@ -31,6 +33,12 @@ screen (the chat session is configured, and this is another) keeps SIDE_DAYS (14
 so the record is kept and only the live window is shorter. No line is ever dropped and no gz is ever deleted. A session name outside NAME_RE
 (a space, any text but a slash or a control character, at most 256 characters) names its file `~<safe prefix>-<sha256 prefix>`: stable, safe in a path, and the line's id
 still holds the name itself. A name inside NAME_RE keeps its own name for the file.
+
+MOVING TO THE ID. `adopt_for` moves the file of a session's name, and of each old name only it ever had, with their rolled files, to <id>.jsonl, under the id's lock and the
+sources' (taken in sorted order); both there: merged by line id. The id file is written whole, fsynced and renamed in before a source is removed, so a stop at any
+point leaves the old files or the whole new one and a rerun finishes. Every writer runs it first (a session with an id and a leftover file), and `adopt_all` runs it
+over the registry. A file that belongs to no registry row is never touched. The next number continues past every file of the session that is still unmoved, so two
+lines never share a number. `python3 -m sala_web.chatstore adopt-check <copy of the state dir>` runs it on a copy and compares counts and ids (counts printed only).
 
 NO RAISE. `safely` runs a writer and turns any error into a log line and None: a store failure never reaches a session's turn (hooks) or a request (web).
 
@@ -112,33 +120,40 @@ _REG: dict[str, tuple[tuple, list[dict]]] = {}      # registry path -> (its (ino
 
 def _registry_rows(root: Path) -> list[dict]:
     """The rows of sala's session registry beside the chat-record folder (`<root>/sessions.json`); [] when it is absent or unreadable."""
-    from . import sessions as S      # here, not at the top: sessions imports turnstate, which imports this module
-    path = Path(root) / "sessions.json"
+    path = os.path.join(os.fspath(root), "sessions.json")      # plain strings: a write asks for this every time
     try:
-        st = path.stat()
+        st = os.stat(path)
     except OSError:
-        _REG.pop(str(path), None)
+        _REG.pop(path, None)
         return []
     sig = (st.st_ino, st.st_size, st.st_mtime_ns)
-    hit = _REG.get(str(path))
+    hit = _REG.get(path)
     if hit is not None and hit[0] == sig:
         return hit[1]
-    rows = S.load_registry_rows(path)
+    from . import sessions as S      # here, not at the top: sessions imports turnstate, which imports this module
+    rows = S.load_registry_rows(Path(path))
     if len(_REG) >= 16:
         _REG.clear()
-    _REG[str(path)] = (sig, rows)
+    _REG[path] = (sig, rows)
     return rows
+
+
+def _row_named(root: Path, name: str) -> dict | None:
+    """The registry row that holds `name` now: the live row with that name, else the one retired last. No alias is looked at."""
+    named = [r for r in _registry_rows(root) if r.get("name") == name]
+    if not named:
+        return None
+    live = [r for r in named if r.get("state") != "retired"]
+    return sorted(live, key=lambda r: (r.get("created") or "", r["id"]))[0] if live else sorted(named, key=lambda r: (r.get("retired_at") or "", r["id"]))[-1]
 
 
 def _row_of(root: Path, name: str) -> dict | None:
     """The registry row of a session known by `name`: a row with that name (the live one, else the one retired last), else the one row that had it as an alias
     (an old name that several rows had belongs to none of them)."""
-    rows = _registry_rows(root)
-    named = [r for r in rows if r.get("name") == name]
-    if named:
-        live = [r for r in named if r.get("state") != "retired"]
-        return sorted(live, key=lambda r: (r.get("created") or "", r["id"]))[0] if live else sorted(named, key=lambda r: (r.get("retired_at") or "", r["id"]))[-1]
-    old = [r for r in rows if name in (r.get("aliases") or [])]
+    row = _row_named(root, name)
+    if row is not None:
+        return row
+    old = [r for r in _registry_rows(root) if name in (r.get("aliases") or [])]
     return old[0] if len(old) == 1 else None
 
 
@@ -178,6 +193,265 @@ def read_stem(root: Path, who) -> str:
 def read_path(root: Path, who) -> Path:
     """The live file a reader takes `who` from (`read_stem`)."""
     return _dir(root) / f"{read_stem(root, who)}.jsonl"
+
+
+def write_stem(root: Path, who) -> str:
+    """The file stem a writer takes `who` (a session name, or a row with `name` and `agent_id`: `key_of`) under: the registry id of the row that holds the name now,
+    else the name's own stem (no row, or a row with no id). Raises ValueError for a bad name. Nothing is moved (`adopted_stem` does that)."""
+    if not isinstance(who, str):
+        return _safe_stem(key_of(who)) or _stem(who.name)
+    own = _stem(who)
+    row = _row_named(root, who)
+    return (row and row.get("id") and _safe_stem(row["id"])) or own
+
+
+def _listing(d: Path) -> set[str]:
+    try:
+        return set(os.listdir(d))
+    except OSError:
+        return set()
+
+
+_ARCHIVE_TAIL = re.compile(r"\d{4}-\d\d-\d\d\.\d+\.jsonl\.gz")
+
+
+def _holds_in(names: set[str], stem: str) -> bool:
+    if f"{stem}.jsonl" in names:
+        return True
+    pre = stem + "."
+    return any(n.startswith(pre) and n.endswith(".jsonl.gz") and _ARCHIVE_TAIL.fullmatch(n, len(pre)) for n in names)
+
+
+_SRC: dict[str, tuple[list, str, list[str]]] = {}      # root + id -> (the registry rows it was worked out from, the row's name and aliases, the stems)
+
+
+def _sources(root: Path, row: dict) -> list[str]:
+    """`_sources_of`, kept while the registry rows are the same list (`_registry_rows` hands back one list until the file changes): a write asks it every time."""
+    rows, key, sig = _registry_rows(root), f"{os.fspath(root)}\0{row['id']}", (row.get("name"), repr(row.get("aliases")))
+    hit = _SRC.get(key)
+    if hit is not None and hit[0] is rows and hit[1] == sig:
+        return hit[2]
+    out = _sources_of(root, row)
+    if len(_SRC) >= 512:
+        _SRC.clear()
+    _SRC[key] = (rows, sig, out)
+    return out
+
+
+def _sources_of(root: Path, row: dict) -> list[str]:
+    """The stems, other than its own id's, whose files belong to this one session and to no other: the file of its name (when no other row holds that name now,
+    or the row is the one retired last that had it) and of each old name no other row holds or had. As `read_stem`, and stricter: a name another row of any state
+    carries, or that two rows had, is nobody's to take."""
+    rid, name = row["id"], row.get("name")
+    rows = _registry_rows(root)
+    others = [r for r in rows if r.get("id") != rid]
+    held = {r.get("name") for r in others} | {a for r in others for a in (r.get("aliases") or []) if isinstance(a, str)}
+    cands: list[str | None] = []
+    if isinstance(name, str) and name and (owner := _row_named(root, name)) is not None and owner.get("id") == rid:
+        cands.append(_safe_stem(name))
+    for a in row.get("aliases") or []:
+        if isinstance(a, str) and a and a != name and a not in held:
+            cands.append(_safe_stem(a))
+    own = _safe_stem(rid)
+    return [c for c in dict.fromkeys(cands) if c is not None and c != own]
+
+
+class _Locks:
+    """The store locks of several stems, taken in sorted order so two adopters never wait on each other, released at exit."""
+
+    def __init__(self, d: Path, stems):
+        self.d, self.stems, self.fds = d, sorted(set(stems)), []
+
+    def __enter__(self):
+        try:
+            for st in self.stems:
+                fd = os.open(self.d / f"{st}.lock", os.O_WRONLY | os.O_CREAT, 0o600)
+                self.fds.append(fd)
+                fcntl.flock(fd, fcntl.LOCK_EX)
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
+        return self
+
+    def __exit__(self, *exc):
+        for fd in self.fds:
+            os.close(fd)
+        self.fds = []
+
+
+def _keyed(raw: bytes) -> tuple[str, dict | None]:
+    """A line's identity: its id when it has one, else its bytes (a line that does not parse keeps its place and is never merged away unless identical)."""
+    r = _parse(raw)
+    return (r["id"], r) if r is not None and isinstance(r.get("id"), str) else ("\0" + raw.decode("utf-8", "replace"), r)
+
+
+def _items(data: bytes) -> list[tuple[str, bytes, dict | None]]:
+    return [(k, raw, r) for raw in data.split(b"\n") if raw.strip() for k, r in [_keyed(raw)]]
+
+
+def _merge(chunks: list[bytes]) -> tuple[bytes, int]:
+    """The union of the lines of `chunks` (the first is kept whole): one line per key, the first seen kept, and, when any line was added, ordered by number then time
+    as a reader reads them (a line with no number takes the one before it). Returns (the file, how many lines were added to the first chunk)."""
+    seen: set[str] = set()
+    out: list[tuple[int, int, int, bytes]] = []       # (seq, ts, order, raw)
+    added = 0
+    for i, chunk in enumerate(chunks):
+        last = 0
+        for k, raw, r in _items(chunk):
+            r = r or {}
+            if isinstance(r.get("seq"), int):
+                last = r["seq"]
+            if k in seen:
+                continue
+            seen.add(k)
+            added += i > 0
+            out.append((last, r["ts"] if isinstance(r.get("ts"), int) else 0, len(out), raw))
+    if added:
+        out.sort()
+    return b"".join(raw + b"\n" for _, _, _, raw in out), added
+
+
+def _fsync_dir(d: Path) -> None:
+    fd = os.open(d, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _write_atomic(path: Path, data: bytes) -> None:
+    tmp = path.with_name(path.name + ".adopt.tmp")
+    with open(tmp, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    _fsync_dir(path.parent)
+
+
+def _link_archive(src: Path, dst: Path) -> bool:
+    """Put the rolled file `src` at `dst` (a second name for the same bytes, else a copy). False when `dst` is there with other bytes."""
+    if dst.exists():
+        return dst.read_bytes() == src.read_bytes()
+    try:
+        os.link(src, dst)
+    except OSError:
+        tmp = dst.with_name(dst.name + ".adopt.tmp")
+        tmp.write_bytes(src.read_bytes())
+        os.replace(tmp, dst)
+    return True
+
+
+def _adopt_locked(d: Path, tgt: str, srcs: list[str]) -> str:
+    """The move, with every lock held (see `adopt_for`). Live lines first: copied (no id file yet) or merged by line id into a temp file, fsynced, renamed in; the
+    id file is read back and must hold every source line; then the rolled files are linked under the id and the sources removed, archives first, live file last."""
+    tpath = d / f"{tgt}.jsonl"
+    live = [(s, d / f"{s}.jsonl") for s in srcs if (d / f"{s}.jsonl").is_file()]
+    had = tpath.is_file()
+    mine = tpath.read_bytes() if had else b""
+    datas = [p.read_bytes() for _, p in live]
+    if had or len(datas) != 1:
+        merged, added = _merge([mine, *datas])
+        write = added > 0 or (not had and bool(datas))
+    else:
+        merged, write = datas[0] + (b"" if datas[0].endswith(b"\n") or not datas[0] else b"\n"), True
+    if write:
+        _write_atomic(tpath, merged)
+    after = {k for k, _, _ in _items(tpath.read_bytes())} if tpath.exists() else set()
+    for data in datas:      # never remove a source whose lines are not all there
+        if any(k not in after for k, _, _ in _items(data)):
+            raise OSError("adopt: the id file does not hold every source line")
+    kept = False
+    arch = [(s, last, day, p) for s in srcs for last, day, p in _archives(d, s)]
+    for s, last, day, p in arch:
+        if not _link_archive(p, d / f"{tgt}.{day}.{last}.jsonl.gz"):
+            kept = True
+            continue
+        os.unlink(p)
+    for _, p in live:
+        os.unlink(p)
+    for s in srcs:
+        if not _holds_in(_listing(d), s):
+            try:
+                os.unlink(d / f"{s}.lock")
+            except FileNotFoundError:
+                pass
+    _fsync_dir(d)
+    return "skipped" if kept else ("merged" if had else "moved")
+
+
+def adopt_for(root: Path, row: dict, dry_run: bool = False) -> str:
+    """Move the store files of the session of registry `row` to its id: its name's file and the files of the old names only it ever had (`_sources`), with their
+    rolled files (`<stem>.<day>.<lastseq>.jsonl.gz`, renamed to the id with day and last number kept), into `<id>.jsonl`. Under the lock the writers take (the id's;
+    the sources' too, all in sorted order). No id file yet: the source is copied, fsynced and renamed in. Both there: merged by line id (the id file's lines kept,
+    a source line whose id is absent added, ordered by number then time) into a temp file, fsynced, renamed over. The sources go only after the id file is read back
+    and holds every line of them; a stop at any point leaves the old files or the whole new one, a reader (`read_stem`) finds either, and a rerun finishes. Line ids stay
+    as stored. Returns "moved" (no id file before), "merged", "already" (nothing to move), "skipped" (a source could not be removed or a rolled file differs: it stays).
+    `dry_run` changes nothing and says what would happen. Raises OSError when it cannot; the files are then as they were or as far as the step reached."""
+    rid = row.get("id")
+    tgt = _safe_stem(rid) if isinstance(rid, str) and rid else None
+    d = _dir(root)
+    if tgt is None or not d.is_dir():
+        return "already"
+    names = _listing(d)
+    srcs = [s for s in _sources(root, row) if _holds_in(names, s)]
+    if not srcs:
+        return "already"
+    if dry_run:
+        return "merged" if f"{tgt}.jsonl" in names else "moved"
+    with _Locks(d, [tgt, *srcs]):
+        srcs = [s for s in srcs if _holds_in(_listing(d), s)]      # asked again under the locks: another adopter may have taken them
+        return _adopt_locked(d, tgt, srcs) if srcs else "already"
+
+
+def adopt_all(root: Path, *, dry_run: bool = False) -> dict[str, int]:
+    """`adopt_for` for every row of the registry (retired rows too); a file that belongs to no row is not touched. Returns the counts only: moved, merged, already,
+    skipped (an error counts there too, as a log line). `dry_run` changes nothing."""
+    out = {"moved": 0, "merged": 0, "already": 0, "skipped": 0}
+    for row in _registry_rows(root):
+        try:
+            out[adopt_for(root, row, dry_run)] += 1
+        except Exception as e:      # noqa: BLE001 - one session's trouble is a log line; the others go on
+            log.warning("chat store: adopt failed: %s", type(e).__name__)
+            out["skipped"] += 1
+    return out
+
+
+def adopted_stem(root: Path, session: str) -> str:
+    """`write_stem`, after the files of the session's names are moved under its id (`adopt_for`; a failure is a log line). The stem a writer writes under."""
+    return _prepare(root, session)[0]
+
+
+_PLAN: dict[tuple[str, str], tuple] = {}
+
+
+def _prepare(root: Path, session: str) -> tuple[str, list[str]]:
+    """(the stem to write `session` under, the source stems that still hold its lines). A leftover is a move that failed or an old-name writer; the next number
+    continues past it (`_last_seq`) so a later merge never meets two lines with one number."""
+    rows, key = _registry_rows(root), (os.fspath(root), session)
+    plan = _PLAN.get(key)
+    if plan is None or plan[0] is not rows:      # the registry is the same list until its file changes: the row, id and sources are worked out once
+        stem = _stem(session)
+        row = _row_named(root, session)
+        tgt = _safe_stem(row["id"]) if row and row.get("id") else None
+        base = os.path.join(os.fspath(root), RC.DIR_NAME, DIR_NAME)
+        srcs = [(s, os.path.join(base, s + ".jsonl")) for s in _sources(root, row)] if tgt else []
+        if len(_PLAN) >= 1024:
+            _PLAN.clear()
+        plan = _PLAN[key] = (rows, stem, tgt, row, srcs)
+    _, stem, tgt, row, srcs = plan
+    if tgt is None:
+        return stem, []
+    left = [s for s, path in srcs if os.path.exists(path)]      # a name file is there whenever its rolled files are (the move removes it last)
+    if left:
+        try:
+            adopt_for(root, row)
+        except Exception as e:      # noqa: BLE001 - the write goes on under the id; the move is tried again at the next write
+            log.warning("chat store: adopt failed: %s", type(e).__name__)
+        names = _listing(_dir(root))
+        left = [s for s in left if _holds_in(names, s)]
+    return tgt, left
 
 
 def _has_screen(session: str) -> bool:
@@ -222,22 +496,38 @@ def _last_seq(fd: int) -> int:
     return 0
 
 
+def _next_seq(d: Path, fd: int, left: list[str]) -> int:
+    """The next number: past the live file's last, and past the last of every file of this session that was not moved yet (`left`), whatever name that file's lines carry in their ids."""
+    last = _last_seq(fd)
+    for s in left:
+        try:
+            sfd = os.open(d / f"{s}.jsonl", os.O_RDONLY)
+        except OSError:
+            continue
+        try:
+            last = max(last, _last_seq(sfd))
+        finally:
+            os.close(sfd)
+    return last + 1
+
+
 def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind: str = "text", status: str = "ok", label: str | None = None, bg: int = 0,
            src: str = "", ts_ms: int | None = None, zone=None, ref: str | None = None, uploads: list | None = None) -> str:
     """Add one line to `session`'s file and return its id. The number is the file's last plus one, taken under the lock the write happens under. Raises OSError when
     the file cannot be written and ValueError for a bad name, before anything is written."""
-    stem = _stem(session)
     if status not in ("ok", "refused"):
+        _stem(session)
         raise ValueError(f"bad status {status!r}")
     ts_ms = int(time.time() * 1000) if ts_ms is None else int(ts_ms)
     d = _dir(root)
+    stem, left = _prepare(root, session)      # a bad name raises here, before anything is made
     d.mkdir(parents=True, exist_ok=True)
     lock = os.open(d / f"{stem}.lock", os.O_WRONLY | os.O_CREAT, 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
         fd = os.open(d / f"{stem}.jsonl", os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
         try:
-            seq = _last_seq(fd) + 1
+            seq = _next_seq(d, fd, left)
             line = {"v": 1, "id": f"r:{session}:{seq}", "seq": seq, "from": frm, "to": to, "kind": kind, "status": status, "label": label, "bg": int(bg),
                     "body": (body or "")[:CT.TEXT_MAX], "ts": ts_ms, "day": RC.day_of(ts_ms, zone), "src": src}
             if ref:
@@ -333,10 +623,11 @@ def _roll_if_due(d: Path, stem: str, session: str, now_ms: int) -> bool:
 
 def roll(root: Path, session: str, now_ms: int | None = None) -> bool:
     """Roll `session`'s live file now if it is due (see LIMITS AND NAMES), under its lock. Raises what the roll raises. True when it rolled."""
-    stem = _stem(session)
+    _stem(session)
     d = _dir(root)
     if not d.is_dir():
         return False
+    stem = adopted_stem(root, session)
     lock = os.open(d / f"{stem}.lock", os.O_WRONLY | os.O_CREAT, 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -386,7 +677,7 @@ MARK_SCAN = 4 * 1024 * 1024     # how far back from the end `turn_mark` looks fo
 
 def live_path(root: Path, session: str) -> Path:
     """The live file of `session`. Raises ValueError for a bad name."""
-    return _dir(root) / f"{_stem(session)}.jsonl"
+    return _dir(root) / f"{write_stem(root, session)}.jsonl"
 
 
 def turn_mark(path: Path) -> tuple[str, int] | None:
@@ -450,11 +741,23 @@ def _stored_tail(fd: int) -> list[dict]:
     return out
 
 
-def _holds(rows: list[dict], session: str, body: str, ts_ms: int) -> bool:
-    """True when one of `rows` is a reply of `session` with these words (any status: a refused reply counts as stored) written not before the transcript's `ts_ms`."""
+def _own_names(root: Path, session: str) -> frozenset[str]:
+    """The names a line of this session's file may carry in `from`: its name and the old names only it ever had (the lines a move brought under its id keep them)."""
+    row = _row_named(root, session)
+    if row is None or not row.get("id"):
+        return frozenset([session])
+    names = {session}
+    for st in _sources(root, row):
+        names |= {a for a in (row.get("aliases") or []) if isinstance(a, str) and _safe_stem(a) == st}
+    return frozenset(names)
+
+
+def _holds(rows: list[dict], session, body: str, ts_ms: int) -> bool:
+    """True when one of `rows` is a reply of `session` (a name, or a set of the names it had) with these words (any status: a refused reply counts as stored) written not before the transcript's `ts_ms`."""
     want = _norm(CT.strip_addressed(body))
+    names = {session} if isinstance(session, str) else session
     for d in rows:
-        if d.get("from") == session and d.get("kind", "text") == "text" and isinstance(d.get("body"), str) and _norm(CT.strip_addressed(d["body"])) == want \
+        if d.get("from") in names and d.get("kind", "text") == "text" and isinstance(d.get("body"), str) and _norm(CT.strip_addressed(d["body"])) == want \
                 and isinstance(d.get("ts"), int) and d["ts"] >= ts_ms - LATE_MS:
             return True
     return False
@@ -464,11 +767,11 @@ def has_reply(root: Path, session: str, text: str, ts_ms: int) -> bool:
     """Whether the store's end already holds the reply `text` that the transcript timed at `ts_ms` (read without the lock; `append_recovered` asks again under it)."""
     _, _, body = _as_stored(text)
     try:
-        fd = os.open(_dir(root) / f"{_stem(session)}.jsonl", os.O_RDONLY)      # by name only, as the writer and `_holds` (from == session) are; reconcile moves with the writers
+        fd = os.open(_dir(root) / f"{write_stem(root, session)}.jsonl", os.O_RDONLY)      # the writer's file (under the id once adopted); `_holds` still asks for from == session, the name
     except FileNotFoundError:
         return False
     try:
-        return _holds(_stored_tail(fd), session, body, ts_ms)
+        return _holds(_stored_tail(fd), _own_names(root, session), body, ts_ms)
     finally:
         os.close(fd)
 
@@ -481,17 +784,17 @@ def append_recovered(root: Path, session: str, text: str, ts_ms: int, zone=None)
     if not isinstance(text, str) or not text.strip():
         return None
     to, label, body = _as_stored(text)
-    stem = _stem(session)
     d = _dir(root)
+    stem, left = _prepare(root, session)
     d.mkdir(parents=True, exist_ok=True)
     lock = os.open(d / f"{stem}.lock", os.O_WRONLY | os.O_CREAT, 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
         fd = os.open(d / f"{stem}.jsonl", os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
         try:
-            if _holds(_stored_tail(fd), session, body, ts_ms):
+            if _holds(_stored_tail(fd), _own_names(root, session), body, ts_ms):
                 return None
-            seq = _last_seq(fd) + 1
+            seq = _next_seq(d, fd, left)
             line = {"v": 1, "id": f"r:{session}:{seq}", "seq": seq, "from": session, "to": to, "kind": "text", "status": "ok", "label": label, "bg": 0,
                     "body": body[:CT.TEXT_MAX], "ts": int(ts_ms), "day": RC.day_of(int(ts_ms), zone), "src": "reconcile", "recovered": True}
             size = os.fstat(fd).st_size
@@ -570,7 +873,7 @@ def write_input(root: Path, session: str, text: str, src: str, zone=None, ts_ms:
         return append(root, session, frm="user", to=session, body=CK.unstamp(text).strip(), src="web", ts_ms=ts_ms, zone=zone, uploads=uploads)
     if looks_delivered(text):
         return append(root, session, frm="other", to=session, body=CK.unstamp(text).strip(), src=src, ts_ms=ts_ms, zone=zone)
-    claimed = {r["ref"] for r in _raw(root, session) if r.get("kind") == "claim"}
+    claimed = {r["ref"] for r in _raw(root, session, stem=adopted_stem(root, session)) if r.get("kind") == "claim"}
     want = _norm(text)
     for r in reversed(lines(root, session)):
         if r["src"] == "web" and r["from"] == "user" and r["id"] not in claimed and ts_ms - r["ts"] <= JOIN_MS and _carries(want, r):
@@ -725,13 +1028,74 @@ def compare(root: Path, session: str, *, sess, projects_dir: Path, owner: str, h
     return out
 
 
-# ── command line: python -m sala_web.chatstore tail|compare --root STATE_DIR --session NAME ────────────────────
+# ── the staged check: adopt on a copy of the state dir, counts only ─────────────────────────────────────────
+
+def _inventory(d: Path, stems: list[str]) -> tuple[int, frozenset[str]]:
+    """(how many distinct lines, their keys) in the live and rolled files of `stems`: what a session's record holds, whatever it is filed under."""
+    keys: set[str] = set()
+    for st in stems:
+        chunks = []
+        try:
+            chunks.append((d / f"{st}.jsonl").read_bytes())
+        except OSError:
+            pass
+        chunks += [b"\n".join(_gz_lines(p)) for _, _, p in _archives(d, st)]
+        keys |= {k for c in chunks for k, _, _ in _items(c)}
+    return len(keys), frozenset(keys)
+
+
+def _live_state_dirs() -> list[Path]:
+    out = [Path.home() / ".local" / "state" / "salamander"]
+    for var in ("SALA_STATE_DIR",):
+        if os.environ.get(var):
+            out.append(Path(os.environ[var]))
+    try:
+        out.append(CFG.Settings().sala_state_dir)
+    except Exception:      # noqa: BLE001 - the settings are one more way to name the live dir; the others still refuse
+        pass
+    return out
+
+
+def adopt_check(copy: Path) -> tuple[dict[str, int], int]:
+    """Run `adopt_all` on `copy` (a copy of sala's state dir that the caller names) and compare, for every session that had files to move, the line count and the set of
+    line ids before and after. Returns (counts, exit code). Refuses the live state dir, a path inside or around it, and a folder that holds no store. Counts only."""
+    copy = Path(copy)
+    real = copy.resolve()
+    for live in _live_state_dirs():
+        try:
+            lv = live.resolve()
+        except OSError:
+            continue
+        if real == lv or lv in real.parents or real in lv.parents or (lv.exists() and real.exists() and os.path.samefile(real, lv)):
+            raise ValueError("this is the live state dir (or holds or sits in it); name a copy")
+    d = _dir(real)
+    if not (real / RC.DIR_NAME).is_dir() or not d.is_dir():
+        raise ValueError(f"no {RC.DIR_NAME}/{DIR_NAME} folder in the copy")
+    rows = _registry_rows(real)
+    before = {}
+    for r in rows:
+        srcs = [s for s in _sources(real, r) if _holds_in(_listing(d), s)]
+        if srcs:
+            own = _safe_stem(r["id"])
+            before[r["id"]] = _inventory(d, [*srcs, own])
+    counts = adopt_all(real)
+    mismatches = 0
+    for r in rows:
+        if r["id"] in before:
+            mismatches += _inventory(d, [_safe_stem(r["id"])]) != before[r["id"]]
+    counts = {"sessions": len(rows), **counts, "mismatches": mismatches}
+    return counts, 1 if mismatches else 0
+
+
+# ── command line: python -m sala_web.chatstore tail|compare --root STATE_DIR --session NAME, and adopt-check COPY ──
 
 def main(argv: list[str] | None = None) -> int:
     import argparse
     import sys
-    p = argparse.ArgumentParser(prog="python -m sala_web.chatstore", description="Read the chat store (read only).")
+    p = argparse.ArgumentParser(prog="python -m sala_web.chatstore", description="Read the chat store (read only), or check the move to ids on a copy.")
     sub = p.add_subparsers(dest="cmd", required=True)
+    ac = sub.add_parser("adopt-check", help="move every session's store files under its id in a COPY of the state dir, and compare line counts and ids before and after (counts only)")
+    ac.add_argument("copy", help="a copy of sala's state dir (never the live one)")
     for name in ("tail", "compare"):
         s = sub.add_parser(name)
         s.add_argument("--root", required=True, help="sala's state dir")
@@ -743,6 +1107,10 @@ def main(argv: list[str] | None = None) -> int:
             s.add_argument("--owner", required=True)
     a = p.parse_args(argv)
     try:
+        if a.cmd == "adopt-check":
+            counts, rc = adopt_check(Path(a.copy))
+            print(" ".join(f"{k}={v}" for k, v in counts.items()))
+            return rc
         if a.cmd == "tail":
             for r in read(Path(a.root), a.session):
                 print(json.dumps(r, ensure_ascii=False))
