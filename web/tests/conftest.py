@@ -231,6 +231,12 @@ def served(tmp_path, monkeypatch, request):
     settings = Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude,
                         tmux_socket_name="salaweb-pytest-none", roles_cmd=roles_cmd, sala_models=tmp_path / "none.tsv",
                         admin_key=tmp_path / "none-key")
+    # the Overview's Get Help chip is the registry's row for the help session (its address is the id, never the name): a registry with that one row
+    import uuid
+    help_row = {"id": str(uuid.uuid4()), "name": os.environ["SALA_HELP_SESSION"], "aliases": [], "project": "projects/demo-help", "role": "back", "state": "live",
+                "created": "2026-01-01T00:00:00Z", "retired_at": None, "transcripts": []}
+    settings.sala_state_dir.mkdir(parents=True, exist_ok=True)
+    (settings.sala_state_dir / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {help_row["id"]: help_row}}))
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]

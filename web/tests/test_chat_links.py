@@ -14,7 +14,7 @@ import subprocess
 
 import pytest
 
-from conftest import NAME
+from conftest import NAME, advanced_on
 from sala_web.app import STATIC
 
 NODE = shutil.which("node")
@@ -106,6 +106,7 @@ new Promise((res) => {
 
 
 def test_links_render_and_are_tappable_at_390px(served, browser):
+    advanced_on(served)   # the page is opened by the session's name, an address in Advanced only
     browser.open(f"{served['url']}/#s={NAME}")
     got = browser.evaluate(PROBE)
     assert got["width"] == 390 and got["bg"] == "rgb(22, 22, 23)", got  # a phone's width, the dark theme
