@@ -2900,7 +2900,7 @@ the same: a `busy` row whose last turn is over reads `idle`. Nothing on screen m
 the registry says, and the chat's entry and its working mark also show for `waiting`, a question to answer. sala's own busy checks (recycle, sleep, retire,
 the typing guards), where background work counts, do not read this.
 
-The source is the chat store (`<state>/chat-record/store/<id>.jsonl`, the session's registry id, else its name; a file kept under a name moves to the id at the next write): the Stop hook writes a `turn_end` line into the session's file for every Stop, after the
+The source is the chat store (`<state>/chat-record/store/<id>.jsonl`, the session's registry id, else its name when it has no registry row; a file kept under a name moves to the id at the next write, and `python3 -m sala_web.chatstore adopt-all --root <state dir> [--dry-run]` moves every one that is left, once. A file under a name that no live registry row owns alone stays where it is and is not read): the Stop hook writes a `turn_end` line into the session's file for every Stop, after the
 reply's own line. A turn is over when the newest line that speaks of the turn is that `turn_end` line. A later line that reached the session (a typed or web message, a
 task notification, another session's message) is a turn running; the session's own replies and the control lines say nothing either way. Background work writes
 neither, so it reads `idle` only after the `turn_end` line.
