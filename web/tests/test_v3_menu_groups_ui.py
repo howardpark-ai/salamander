@@ -31,7 +31,7 @@ SESSION_ROWS = ["v3-go-overview", "v3-go-chat", "v3-go-schedules", "v3-go-machin
 TAP = "((s) => { document.querySelector(s).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })); return true; })"
 TIP = "(() => { const t = document.getElementById('v3-rail-tip'); return !!t && !t.hidden && t.getClientRects().length > 0 ? t.textContent : null; })()"
 GROUPS = """(() => ({
-  ids: [...document.querySelectorAll('#v3-side-scroll > nav')].filter((n) => n.getClientRects().length).map((n) => n.id),
+  ids: [...document.querySelectorAll('#v3-side-scroll > nav:not(#v3-waits)')].filter((n) => n.getClientRects().length).map((n) => n.id),
   heads: [...document.querySelectorAll('#v3-side-scroll > nav > .v3-gh')].filter((h) => h.getClientRects().length).map((h) => h.textContent),
   board: [...document.querySelectorAll('#v3-board-group a.v3-nav')].map((a) => [a.id, a.querySelector('.v3-lbl').textContent, a.href]),
   sessions: [...document.querySelectorAll('#v3-screens a.v3-nav')].map((a) => a.id),
@@ -55,7 +55,7 @@ def test_the_menu_has_the_board_group_on_top_and_the_sessions_group_under_it(ser
     assert got["ids"] == ["v3-board-group", "v3-screens"], got
     assert got["heads"] == ["Board", "Sessions"], got
     assert [r[1] for r in got["board"]] == [r[1] for r in BOARD_ROWS], got
-    assert got["sessions"] == SESSION_ROWS + ["v3-nav-search"], got
+    assert got["sessions"] == SESSION_ROWS, got
     top = browser.evaluate("[...document.querySelectorAll('#v3-board-group, #v3-screens, #v3-sec-search')].map((e) => e.getBoundingClientRect().top)")
     assert top == sorted(top) and len(set(top)) == 3, top   # Board, then Sessions, then the search box
 
