@@ -45,7 +45,7 @@ def routes(st, settings, _session, _own_pane, _bang_screen, page_versions) -> li
         if not S.SLEEP_NAME_RE.match(name):
             return _err(404, "no sleeping session with that name")
         sleepers = await run_in_threadpool(lambda: S.read_sleeping_sessions(settings, S.read_live_sessions(settings)))
-        s = next((x for x in sleepers if x.name == name), None)
+        s = next((x for x in sleepers if x.session_id == name), None) or next((x for x in sleepers if x.name == name), None)   # the conversation id first: it outlives a rename
         if s is None:
             return _err(404, "no sleeping session with that name")
         return await _transcript_reply(request, s)

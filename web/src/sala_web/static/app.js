@@ -3229,7 +3229,7 @@ async function showSleeping(s) {
   const name = s.name;
   let d = null;
   try {
-    const r = await fetch(withPlain(`api/sleeping/${encodeURIComponent(name)}/transcript`, s), { cache: "no-store" });
+    const r = await fetch(withPlain(`api/sleeping/${encodeURIComponent(s.sessionId || name)}/transcript`, s), { cache: "no-store" });
     if (r.ok) d = await r.json();
   } catch { /* the note below */ }
   if (state.selected !== name || state.sleepView !== name) return;   // another session was opened, or it woke, meanwhile
@@ -3459,7 +3459,7 @@ function showTail(s, d, resumed, t0 = performance.now(), bytes = 0) {
   chat.replaceChildren(frag);
   for (const p of state.pending) if (p.session === s.name) chat.append(p.node);  // not in the transcript yet
   if (!chat.children.length) chat.append(el("div", { class: "empty", ...(d.note ? { text: d.note } : tx("app.noMessages")) }));
-  olderReset(d.messages.length ? (isSleeping(s) ? s.name : s.pid) : null, d);  // the line at the top that loads older messages as it comes into view (a sleeper is named, a live session numbered)
+  olderReset(d.messages.length ? (isSleeping(s) ? s.sessionId || s.name : s.pid) : null, d);  // the line at the top that loads older messages as it comes into view (a sleeper is read by its conversation id, a live session numbered)
   updateInflight();
   if (!resumed) { chatScroll.pinned = true; chatScroll.unseen = false; }
   if (chatScroll.pinned) { if (state.tab === "chat") scrollToBottom(); }

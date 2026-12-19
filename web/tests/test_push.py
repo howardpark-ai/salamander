@@ -1757,3 +1757,12 @@ def test_a_store_file_that_appears_after_the_transcript_rang_the_reply_rings_not
     CS.write_input(root, NAME, "what is left to do?", "web", ts_ms=ms)
     CS.write_reply(root, NAME, "A.", ts_ms=ms + 2000)                       # the store file appears with the same reply
     assert rig.tick() == [] and rig.tick(later=THREAD_PAST) == []
+
+
+def test_a_reply_notification_is_tagged_by_the_session_id_so_a_rename_replaces_it():
+    from types import SimpleNamespace
+    from sala_web.notify import Notifier
+    before = Notifier._reply_event(SimpleNamespace(name="old-name", agent_id="a1b2c3d4e5f6"), "reply", "u1", "text")
+    after = Notifier._reply_event(SimpleNamespace(name="new-name", agent_id="a1b2c3d4e5f6"), "reply", "u2", "text")
+    assert before["tag"] == after["tag"] == "sala-chat:a1b2c3d4e5f6"
+    assert Notifier._reply_event(SimpleNamespace(name="solo", agent_id=None), "reply", "u3", "text")["tag"] == "sala-chat:solo"   # no registry row: the name

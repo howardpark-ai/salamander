@@ -310,7 +310,7 @@ def test_the_rail_counts_a_plain_chat_session_as_another_session(plain, other):
 
 def test_the_page_asks_for_every_turn_wherever_it_reads_the_chat_session_s_thread():
     app = APP_JS.read_text(encoding="utf-8")
-    for read in ("api/s/${s.pid}/stream", "api/s/${s.pid}/transcript?around=${f.pos}", "api/sleeping/${encodeURIComponent(name)}/transcript"):
+    for read in ("api/s/${s.pid}/stream", "api/s/${s.pid}/transcript?around=${f.pos}", "api/sleeping/${encodeURIComponent(s.sessionId || name)}/transcript"):
         assert re.search(r"withPlain\(`" + re.escape(read) + r"`", app), read
     assert app.count("plainFlag()") >= 4, "loadOlder and loadNewer add it to the cursor reads"
     assert 'return chatViewShown(s, V3, ' not in app and "chatViewShown(s, V3," in app
