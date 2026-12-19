@@ -17,8 +17,7 @@
    and when the switch changes. Loaded before app.js, which it reads when it is used, never at load: app.js caches some of these elements by id when it starts, and a
    cached node stays good while it is out of the page.
 
-   Besides the gate this script adds three things the table names or the Overview needs:
-     the Fleet tools group in the sidebar Schedules, Machines and Usage analysis, entries of what the table brings back
+   Besides the gate this script adds two things the Overview needs:
      the fleet line on the Overview      one line, drawn from the rows the Overview already loads for its own table (sessions.js hands them over: no request)
      the search scope                    the Search page's request carries `scope=all` (search.py: background agents' messages are in it)
 
@@ -34,8 +33,10 @@
   const GATE = [
     { name: "terminal-tab", kind: "element", at: "#menu-view .tabs", when: "advanced" },
     { name: "session-facts", kind: "element", at: "#menu-session", when: "advanced" },
-    { name: "fleet-tools", kind: "element", at: "#v3-sec-fleet", when: "advanced" },
-    { name: "pages-row", kind: "element", at: "#v3-go-pages", when: "advanced" },
+    // the Sessions group's rows (v3-rail.js): Schedules and Machines are Advanced's, Usage is the owner's
+    { name: "schedules-row", kind: "element", at: "#v3-go-schedules", when: "advanced" },
+    { name: "machines-row", kind: "element", at: "#v3-go-machines", when: "advanced" },
+    { name: "usage-row", kind: "element", at: "#v3-go-usage", when: "owner" },
     // the Overview's tab bar holds the Usage analysis tab and its Reload, so it is shown wherever that is; the other tabs and their Reload buttons are Advanced's
     { name: "overview-tabs", kind: "element", at: "#overview-pane .ov-bar", when: "owner" },
     { name: "agents-tab", kind: "element", at: "#ov-tab-sessions", when: "advanced" },
@@ -85,22 +86,6 @@
 
   const on = () => { try { return state.prefs.v3Advanced === true; } catch { return false; } };
   const owner = () => root.dataset.owner !== "0";   // the server marks the page of any account that is not the owner's (owner.py)
-
-  /* ---- the Fleet tools group in the sidebar: put in the page now, so the gate takes it out like the rest ---- */
-  const addr = window.SalaAddress;
-  const link = (id, key, view, icon) => {
-    const a = el("a", { class: "v3-row v3-link", id, href: addr ? addr.path(view) || "./" : "./" }, window.SalaV3Menu.rowIcon(icon), el("span", { class: "v3-grow", text: key }));
-    a.addEventListener("click", () => { if (typeof setDrawer === "function") setDrawer(false); });
-    return a;
-  };
-  const foot = $("#v3-side-foot");   // the sidebar's foot (v3-menu.js); the group is its first section, above the account row
-  if (foot && $("#v3-sec-advanced")) {   // the Advanced switch (the owner's) is in the account popup (v3-menu.js): with none, no group
-    const h = el("h3", { class: "menu-head", id: "v3-h-fleet", text: "v3.adv.fleetTools" });
-    foot.prepend(el("section", { class: "menu-sec v3-sec", id: "v3-sec-fleet", "aria-labelledby": h.id }, h,
-      el("div", { class: "v3-grp" },
-        link("v3-go-schedules", "ui.ov.schedules", "#schedules", "schedules"), link("v3-go-machines", "common.machines", "#machines", "machines"),
-        link("v3-go-usage", "ui.ov.usage", "#usage", "usage"))));   // The New session page (/new) has no menu entry
-  }
 
   /* ---- the fleet line on the Overview ---- */
   const line = el("p", { id: "v3-fleet", class: "sp-note", role: "status", hidden: "" });
