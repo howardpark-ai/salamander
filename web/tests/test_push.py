@@ -504,8 +504,11 @@ def test_a_change_on_the_board_reaches_the_phone(rig, tmp_path):
 
 
 def test_the_final_answer_to_a_typed_turn_is_pushed_once(rig):
+    rig.settings.sala_state_dir.mkdir(parents=True, exist_ok=True)
+    (rig.settings.sala_state_dir / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {"demo-id-1": {
+        "id": "demo-id-1", "name": NAME, "aliases": [], "project": None, "role": None, "state": "live", "created": "2026-01-01T00:00:00Z", "retired_at": None}}}))
     got = rig.answered("[answer] **Two** things are left.\n\nThe first is the form.")
-    assert got == [{"title": NAME, "body": "Two things are left.", "tag": f"sala-chat:{NAME}", "url": f"s/{NAME}"}]
+    assert got == [{"title": NAME, "body": "Two things are left.", "tag": f"sala-chat:{NAME}", "url": "s/demo-id-1"}]   # the id, not the name
     assert rig.tick() == []
 
 

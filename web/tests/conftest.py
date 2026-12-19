@@ -257,6 +257,13 @@ def advanced(served):
     urllib.request.urlopen(req, timeout=10).read()
 
 
+def advanced_on(served: dict) -> None:
+    """The saved Advanced setting on. Outside it a session's name is no address (a /s/<name> page redirects), so a test that opens one by its name saves it first."""
+    import urllib.request
+    urllib.request.urlopen(urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"v3Advanced": True}).encode(), method="PUT",
+                                                  headers={"Content-Type": "application/json"}), timeout=10).read()
+
+
 def transcript_file(served: dict):
     """The fake session's transcript: a test writes its own lines there before it opens the page (the stream reads the
     tail when it opens)."""

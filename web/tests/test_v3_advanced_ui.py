@@ -67,7 +67,7 @@ def page_at(browser, served, monkeypatch, path, on, size=DESKTOP, ready=CHAT_REA
 # ── the pieces ───────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("size", SIZES)
 def test_with_advanced_off_the_fleet_pieces_are_not_in_the_page(served, browser, monkeypatch, size):
-    page_at(browser, served, monkeypatch, f"/v3/s/{NAME}", False, size)
+    page_at(browser, served, monkeypatch, "/v3/chat", False, size)   # Advanced off: the session's name is no address, its page is the chat
     assert found(browser, PIECES) == [], "absent is not in the document"
     assert browser.evaluate("document.getElementById('v3-go-pages') === null")
     assert browser.evaluate("!!document.getElementById('shell-btn') && !!document.getElementById('shell-drawer')"), "the Shell button and its drawer are not gated"
@@ -263,7 +263,7 @@ def test_the_search_request_from_v3_carries_the_scope_and_the_background_box(ser
 def test_for_an_account_that_is_not_the_owner_the_switch_and_the_fleet_tools_are_not_in_the_page(served, browser, monkeypatch):
     save_advanced(served, True)   # the saved setting is on (the owner's own, saved before the list is set): the page must still not show it
     monkeypatch.setenv("SALA_OWNER_EMAILS", "owner@example.test")   # a list is set and this visit carries no identity on it
-    open_at(browser, served, monkeypatch, f"/v3/s/{NAME}", DESKTOP, "light", doc=api_chat(), scripts=[SESSIONS_STUB], ready=CHAT_READY)
+    open_at(browser, served, monkeypatch, "/v3/chat", DESKTOP, "light", doc=api_chat(), scripts=[SESSIONS_STUB], ready=CHAT_READY)
     assert browser.evaluate("document.documentElement.dataset.owner") == "0"
     assert browser.evaluate("[document.getElementById('v3-advanced'), document.getElementById('v3-sec-advanced'), document.getElementById('v3-sec-fleet')].every((n) => n === null)")
     assert found(browser, PIECES) == []

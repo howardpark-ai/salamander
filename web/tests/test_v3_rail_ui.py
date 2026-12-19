@@ -212,7 +212,7 @@ def test_a_busy_session_shows_the_spinner(served, browser, monkeypatch):
 # ── Advanced off ─────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("size", SIZES)
 def test_with_advanced_off_the_sidebar_is_there_with_no_count_and_no_pages(served, browser, monkeypatch, size):
-    rail_at(browser, served, monkeypatch, size, path="/v3/s/peer-1", on=False)
+    rail_at(browser, served, monkeypatch, size, on=False)
     assert browser.evaluate(SAVED) is False
     got = browser.evaluate("""({
       sidebar: getComputedStyle(document.getElementById('sidebar')).display, scrim: getComputedStyle(document.getElementById('scrim')).display,
@@ -230,7 +230,7 @@ def test_with_advanced_off_the_sidebar_is_there_with_no_count_and_no_pages(serve
 
 
 def test_the_switch_in_the_sidebar_brings_the_count_and_takes_it_away_in_place_twice(served, browser, monkeypatch):
-    rail_at(browser, served, monkeypatch, path="/v3/s/peer-1", on=False)
+    rail_at(browser, served, monkeypatch, on=False)
     open_account_pop(browser)
     assert browser.evaluate(f"{SHOWN}(document.getElementById('v3-advanced'))"), "the switch is in the account popup the docked sidebar's foot opens"
     for _ in range(2):
@@ -238,7 +238,7 @@ def test_the_switch_in_the_sidebar_brings_the_count_and_takes_it_away_in_place_t
         assert wait_for(browser, f"{SAVED} && {SHOWN}({COUNT}) && {SHOWN}(document.getElementById('v3-go-pages'))", 10.0), browser.evaluate(SAVED)
         press(browser, "#v3-advanced")
         assert wait_for(browser, f"!{SAVED} && !{SHOWN}({COUNT}) && !{SHOWN}(document.getElementById('v3-go-pages'))", 10.0)
-    assert browser.evaluate("location.pathname").endswith("/s/peer-1"), "no reload, no navigation"
+    assert browser.evaluate("location.pathname").endswith("/chat"), "no reload, no navigation"
 
 
 # ── where it sits ────────────────────────────────────────────────────────────

@@ -91,7 +91,7 @@ def test_the_chat_view_is_the_path_chat_and_the_path_is_read_back_as_the_view(ro
 def test_a_link_of_before_to_the_chat_view_is_rewritten_to_its_path_and_a_session_link_is_not(root):
     got = run_node("v3", f"""const root = {json.dumps(root)};
       console.log(JSON.stringify(["#chat", "#s=demo-chat"].map((from) => {{ const at = load(root + from); return [at.replaced.map((r) => r[1]), at.A.here()]; }})));""")
-    assert got == [[[root + "chat"], "#chat"], [[root + "s/demo-chat"], "#s=demo-chat"]], got
+    assert got == [[[root + "chat"], "#chat"], [[], "#s=demo-chat"]], got
 
 
 @needs_node
@@ -111,7 +111,7 @@ def test_on_a_page_with_no_ui_attribute_chat_names_no_view_in_either_direction(r
 # ── the server's routes ──────────────────────────────────────────────────────
 @pytest.fixture
 def client(tmp_path):
-    return app_client(tmp_path)
+    return app_client(tmp_path, advanced=True)
 
 
 def test_chat_is_the_page_when_a_chat_session_is_set(client, monkeypatch):
