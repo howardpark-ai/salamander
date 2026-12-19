@@ -207,7 +207,8 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
         rest = request.query_params.get("replies") == "1"   # the images, questions, API errors and interrupts of the replies too
         host = request.headers.get("host", "")   # a link to a mockup page "on this site" is read against it (the reply's cards)
         rows = await run_in_threadpool(live_and_sleeping)
-        sess = next((x for x in rows if x.name == name), None)
+        sess = SR.pick(rows, name)
+        name = sess.name if sess else name      # the setting holds the session's name or its id; the thread is read under its name
         if entry is not None:   # one message a Search result names, kept back or not (chatthread.entry_answer)
             try:
                 doc = await run_in_threadpool(lambda: CTH.entry_answer(
@@ -241,7 +242,7 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
         if not ids or len(ids) > REPLY_IDS_MAX or not all(_MESSAGE_ID.fullmatch(x) for x in ids):
             return _err(400, f"ids is a list of 1 to {REPLY_IDS_MAX} message ids (m-, then 8 hex digits), comma-separated")
         rows = await run_in_threadpool(live_and_sleeping)
-        sess = next((x for x in rows if x.name == name), None)
+        sess = SR.pick(rows, name)
         got = await run_in_threadpool(lambda: SS.replies(
             sess, settings.projects_dir, settings.sala_state_dir, time.time(), st.chat_cache.setdefault("strip", {}), CC._FACTS, CC._LOCK))
         known = got or {}
