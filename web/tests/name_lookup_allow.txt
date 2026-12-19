@@ -20,7 +20,6 @@ sessions.py:group_sessions:id now, fix pending: roles.json is read by name befor
 sessions.py:overview_rows:display: the board's name map, with the conversation id as the fallback
 routes_reads.py:_overview_rows:in-memory: the wake plans of sala's sleep list are keyed by the name it prints
 routes_transcript.py:get_sleeper_transcript:edge: the typed ref of the route, the sleeper's conversation id first, the name after
-notify.py:_reply_event:display: the push tag is the session id; the url carries the current name, which /s/<ref> resolves, as it does an old one
 vouch.py:front_targets:id now, fix pending: roles.json is read by name
 spend.py:note_live:display: the observed row is keyed by the session id; the name it holds is refreshed for the label
 app.js:draftKey:id now, fix pending: the composer draft is stored under the name
