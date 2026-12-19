@@ -417,13 +417,17 @@ def _pins(path: Path, sid: str, sess, projects_dir: Path, owner: str, state_dir:
 def _below(msgs: list[dict], late: dict) -> list[dict]:
     """`msgs` with each reply of `late` ({reply uuid: uuid of the owner's turn that released it}, chatcausal.late) moved right below the message that turn started, when
     that message is on the page too: a reply that waited is drawn after the owner's message, never above it (deliveryqueue.decide). Several replies of one message
-    keep their order. A reply whose message is not on the page stays where it is: that page is an older one, and the message is on a newer. A new list; `msgs` is
-    the cache's own."""
+    keep their order. A reply whose message is not on the page stays where it is: that page is an older one, and the message is on a newer. A moved reply shows the
+    time of that message when it was written earlier (a copy; the time it was drawn, as a tapped reply shows its tap's), so the order and the times agree. A new
+    list; `msgs` is the cache's own."""
     here = {m["uuid"] for m in msgs}
+    stamp = {m["uuid"]: m.get("ts") for m in msgs}
     moved: dict[str, list[dict]] = {}
     for m in msgs:
         at = late.get(m["uuid"])
         if at is not None and at in here and at != m["uuid"]:
+            if _epoch(stamp[at]) > _epoch(m.get("ts")):
+                m = {**m, "ts": stamp[at]}
             moved.setdefault(at, []).append(m)
     if not moved:
         return msgs
