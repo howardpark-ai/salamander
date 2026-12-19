@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import json
 import logging
@@ -129,26 +128,6 @@ def valid_file_ref(ref: str) -> bool:
 
 def _err(status: int, msg: str, **more: object) -> JSONResponse:
     return JSONResponse({"ok": False, "error": msg, **more}, status_code=status)
-
-
-DISCARD_MAX = 1 << 20    # a refused request's body is read and dropped up to this many bytes, and for this many seconds: past either the connection is closed as it was
-DISCARD_SECONDS = 5.0
-
-
-async def discard_body(chunks) -> None:
-    """Read and drop what is left of a request body (`chunks`: request.stream(), or the generator a handler was already reading) before the handler refuses.
-    A server that answers and closes with the body still on its way gets the body back as a TCP reset, and the client, a browser too, can lose the status it was
-    sent. A body that is already in, one that is too big or one that stalls ends the wait."""
-    async def read() -> None:
-        seen = 0
-        async for chunk in chunks:
-            seen += len(chunk)
-            if seen > DISCARD_MAX:
-                return
-    try:
-        await asyncio.wait_for(read(), DISCARD_SECONDS)
-    except (asyncio.TimeoutError, ClientDisconnect):
-        pass
 
 
 log = logging.getLogger("sala_web")

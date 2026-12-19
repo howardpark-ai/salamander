@@ -30,7 +30,7 @@ from . import transcript as TR
 from . import tmuxio as T
 from . import tz as TZ
 from .appconst import TAIL_N
-from .apphelpers import _cross_origin, _err, discard_body
+from .apphelpers import _cross_origin, _err
 from .apphelpers import log
 from .config import chat_session, owner_name
 
@@ -96,19 +96,14 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
         # a click on the head "Reply ready" row (chatopen.py): the chat session is asked to write the answer fresh from the chat record. With a live session one prompt is
         # typed through the outbox (the typed-prompt route's helper, one turn for one reply: the cid is fixed) and the held reply is superseded (chatsuperseded.py); with a
         # sleeping, dead or missing session nothing is sent or superseded and the answer is the ready route's body, for the page to draw. Same guards as the report.
-        # a refusal reads what is left of the body first (discard_body): answering and closing over a body still arriving resets the client's connection
-        stream = request.stream()
         if _cross_origin(request):
-            await discard_body(stream)
             return _err(403, "cross-origin request refused")
         if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
-            await discard_body(stream)
             return _err(415, "chat/open takes application/json")
         raw = bytearray()
-        async for chunk in stream:
+        async for chunk in request.stream():
             raw += chunk
             if len(raw) > 4096:
-                await discard_body(stream)
                 return _err(413, "body too large")
         try:
             body = json.loads(raw)
