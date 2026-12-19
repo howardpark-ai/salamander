@@ -129,6 +129,25 @@ def test_the_cache_reads_the_phase_of_open_items_and_follows_the_named_ones(tmp_
     assert sorted(r["item"]["id"] for r in rows) == ["demo#2", "demo#91"]
 
 
+def test_every_item_the_cache_serves_carries_its_page_address_a_followed_one_included(tmp_path):
+    cache = make_cache(tmp_path, Stand([item(1, url="")]))
+    cache.home_web = "https://tracker.example.test/"
+    cache.read_item = reading({1: "agents", 90: "agents"})
+    cache.watch(["create:demo#90"])
+    got = {r["id"]: r["url"] for r in run(settled(cache))}
+    page = lambda n: "/".join(("https://tracker.example.test", "items", str(n)))
+    assert got == {"demo#1": page(1), "demo#90": page(90)}
+    rows = PR.compute([], [], run(settled(cache)))
+    assert all(r["item"]["url"] for r in rows) and len(rows) == 2
+
+
+def test_an_item_with_its_own_address_keeps_it(tmp_path):
+    cache = make_cache(tmp_path, Stand([item(1, url="https://other.example.test/x/1")]))
+    cache.home_web = "https://tracker.example.test"
+    cache.read_item = reading({1: "agents"})
+    assert [r["url"] for r in run(settled(cache))] == ["https://other.example.test/x/1"]
+
+
 def test_a_failing_read_leaves_the_item_worked(tmp_path):
     cache = make_cache(tmp_path, Stand([item(1)]))
     cache.read_item = reading({})
