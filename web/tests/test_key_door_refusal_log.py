@@ -42,6 +42,7 @@ def env(tmp_path, monkeypatch):
     clock = {"now": 1000.0}
     monkeypatch.setattr(key_door_guard.time, "monotonic", lambda: clock["now"])
     key_door_guard._seen.clear()
+    key_door_guard._last_accepted[0] = None
     return {"client": TestClient(create_app(settings), follow_redirects=False), "clock": clock}
 
 
