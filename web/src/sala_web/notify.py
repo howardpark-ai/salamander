@@ -366,7 +366,9 @@ class Notifier:
         floor = max(state["since"], now - MAX_AGE_S)
         state["done"] = {u: at for u, at in state["done"].items() if at >= floor}
         out: list[dict] = []
-        for s in S.read_live_sessions(self.settings):
+        live = S.read_live_sessions(self.settings)
+        S.attach_agent_ids(live, S.load_agent_rows(self.settings.sala_state_dir / "sessions.json"))   # the id a push's address names (never the name)
+        for s in live:
             if not s.name:
                 continue
             by_store = self._by_store(s, prefs)
@@ -592,8 +594,8 @@ class Notifier:
     @staticmethod
     def _reply_event(s, kind: str, uuid: str, line: str) -> dict:
         chat = SR.is_ref(s, chat_session())
-        return {"kind": kind, "key": uuid, "tag": f"sala-chat:{s.name}", "url": "chat" if chat else "s/" + quote(s.name, safe=""),
-                "who": chat_name() if chat else s.name, "line": line}
+        url = "s/" + quote(s.agent_id, safe="") if s.agent_id and not chat else "chat"   # never the name: it is renamed, and not an address outside Advanced
+        return {"kind": kind, "key": uuid, "tag": f"sala-chat:{s.name}", "url": url, "who": chat_name() if chat else s.name, "line": line}
 
 
 async def notify_loop(st, notifier: Notifier) -> None:
