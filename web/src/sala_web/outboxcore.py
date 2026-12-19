@@ -22,6 +22,7 @@ from starlette.responses import Response
 
 from . import modbox as MB
 from . import outbox as OB
+from . import sessionref as SR
 from . import sessions as S
 from . import tmuxio as T
 from . import transcript as TR
@@ -29,14 +30,22 @@ from .apphelpers import log
 
 
 def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_locked, NOT_SUBMITTED, tick_s, gap_s, give_up_s, pulled_back):
-    async def _session_named(name: str) -> S.Session | None:
+    async def _session_named(ref: str) -> S.Session | None:
+        """The session a request names: by its registry id or a unique id prefix (sessionref.find), by its name, or by an old name (the one session
+        that had it; two that share an old name match none). The session's list is moved under its id here, once (Outbox.adopt_for)."""
         rows = await run_in_threadpool(_live_and_sleeping)
-        if (hit := next((x for x in rows if x.name == name), None)) is not None:
-            return hit
-        # a page opened before a rename still names the old name: it is the one session that had it (two that share an old name match none)
-        await run_in_threadpool(lambda: S.attach_agent_ids(rows, S.load_agent_rows(settings.sala_state_dir / "sessions.json")))   # the registry row holds the old names
-        olds = [x for x in rows if name in (x.aliases or ())]
-        return olds[0] if len(olds) == 1 else None
+        hit = None
+        by_id = SR.find([{"id": x.agent_id} for x in rows if x.agent_id], ref)
+        if by_id is not None:
+            hit = next((x for x in rows if x.agent_id == by_id["id"]), None)
+        if hit is None:
+            hit = next((x for x in rows if x.name == ref), None)
+        if hit is None:
+            olds = [x for x in rows if ref in (x.aliases or ())]   # a page opened before a rename still names the old name
+            hit = olds[0] if len(olds) == 1 else None
+        if hit is not None:
+            await run_in_threadpool(st.outbox.adopt_for, hit, rows)
+        return hit
 
     def _view(name: str, mid: str) -> dict | None:
         return next((m for m in OB.public(st.outbox.entries(name)) if m["id"] == mid), None)
@@ -234,14 +243,15 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
             await _release(name, s)
 
     async def _pump_all() -> None:
-        names = st.outbox.names_with_work()
-        if not names:
+        if not st.outbox.names_with_work():
             return
         rows = await run_in_threadpool(_live_and_sleeping)
-        by_name = {x.name: x for x in rows}
+        await run_in_threadpool(lambda: [st.outbox.adopt_for(x, rows) for x in rows])   # a list kept under a name before lists were kept by id moves under the id (a session with no id keeps its name)
+        names = st.outbox.names_with_work()
+        by_key = {OB.key_of(x): x for x in rows}
         for name in names:
             try:
-                await _pump_name(name, by_name.get(name))
+                await _pump_name(name, by_key.get(name))
             except Exception as e:   # one session's trouble never stops the others' messages
                 log.warning("outbox: %s: %s: %s", name, type(e).__name__, " ".join(str(e).split())[:200])
 

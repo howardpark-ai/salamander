@@ -16,6 +16,11 @@ from . import sessions as S
 HEX_PREFIX = re.compile(r"[0-9a-f-]{8,}")   # as lib/sessions.py `_hex_prefix`: a prefix may reach past the first dash
 
 
+def names_id(agent_id: str, ref: str) -> bool:
+    """Whether `ref` addresses the id itself (find's rule: the whole id, or a hex prefix of 8 or more characters), not a name."""
+    return bool(agent_id) and (ref == agent_id or (HEX_PREFIX.fullmatch(ref) is not None and agent_id.startswith(ref)))
+
+
 def _pick(found: list[dict]) -> dict:
     live = [r for r in found if r.get("state") != "retired"]
     if live:

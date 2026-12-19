@@ -125,6 +125,11 @@ def routes(st, settings, _session, _own_pane, _bang_screen, page_versions) -> li
             return _err(400, str(e))
         return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "before": cursor, "start": at_start})
 
+    def _outbox_key(s: S.Session) -> str:
+        """The key the session's outbox list is kept under: its registry id (find_session gives none), else its name; the move of a list kept by name is left to the callers that hold the live rows (session_named, the pump)."""
+        S.attach_agent_ids([s], S.load_agent_rows(settings.sala_state_dir / "sessions.json"))
+        return st.outbox.adopt_for(s, ())
+
     async def stream(request: Request) -> Response:
         s0 = _session(request)
         if not s0:
@@ -140,6 +145,7 @@ def routes(st, settings, _session, _own_pane, _bang_screen, page_versions) -> li
             page, styles = page_versions()
             yield ev("version", {"version": page, "styles": styles})
             s = s0
+            ob_key = await run_in_threadpool(_outbox_key, s)
             host = request.headers.get("host", "")   # a link to a mockup page "on this site" is read against it (the chat session's cards)
             path: Path | None = None
             off = 0
@@ -179,6 +185,7 @@ def routes(st, settings, _session, _own_pane, _bang_screen, page_versions) -> li
                     if path is None or cur.session_id != s.session_id:
                         changed = cur.session_id != s.session_id
                         s = cur
+                        ob_key = await run_in_threadpool(_outbox_key, s)
                         path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)
                         if path is not None:
                             if _is_chat(s):
@@ -243,10 +250,10 @@ def routes(st, settings, _session, _own_pane, _bang_screen, page_versions) -> li
                             live_sent = payload
                             yield ev("live", payload)
                 # the outbox: the page's own messages for this session and where each is (outbox.py); sent when the list changes, and once at the open
-                ob_ver = st.outbox.version(s.name)
+                ob_ver = st.outbox.version(ob_key)
                 if ob_ver != ob_seen:
                     ob_seen = ob_ver
-                    yield ev("outbox", {"messages": OB.public(st.outbox.entries(s.name))})
+                    yield ev("outbox", {"messages": OB.public(st.outbox.entries(ob_key))})
                 if now - last_ping >= 15:
                     last_ping = now
                     yield ": ping\n\n"

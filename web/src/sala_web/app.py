@@ -400,7 +400,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         """The live sessions, then the sleeping ones (sala ended their claude on purpose and kept their pane: pid 0, status "sleeping"): every list a person
         reads shows both, and only the live ones have a process to open, read or send to."""
         live = S.read_live_sessions(settings)
-        return live + S.read_sleeping_sessions(settings, live)
+        rows = live + S.read_sleeping_sessions(settings, live)
+        S.attach_agent_ids(rows, S.load_agent_rows(settings.sala_state_dir / "sessions.json"))   # each carries its registry id: what a list is kept under (outbox.key_of)
+        return rows
 
     def dormant_lanes() -> dict[str, dict]:
         """The lanes sala's record says are dormant (lanestate.py; read at each request, a small file): their card is one
@@ -571,11 +573,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
         lambda: OUTBOX_TICK, lambda: OUTBOX_GAP, lambda: OUTBOX_GIVE_UP, lambda: PULLED_BACK)   # the outbox core (outboxcore.py)
 
     async def _enqueue(name: str, s: S.Session, text: str, names: list[str], cid: str | None) -> dict | None:
-        e, created = st.outbox.add(name, text, names, cid)
+        rows = await run_in_threadpool(_live_and_sleeping)
+        key = await run_in_threadpool(st.outbox.adopt_for, s, rows)     # the list is the session's by its id; `name` is the chat store's key
+        e, created = st.outbox.add(key, text, names, cid)
         if created:
             st.outbox_kick.set()
-            await _pump_name(name, s)   # try it now: the answer says where the message is
-        return _view(name, e["id"])
+            await _pump_name(key, s)   # try it now: the answer says where the message is
+        return _view(key, e["id"])
 
     async def post_read(request: Request) -> Response:
         """The owner opened a session: its read marker moves up to its latest reply (unread.py). The server takes the time from

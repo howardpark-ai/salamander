@@ -1,6 +1,6 @@
 /* A message that waits to be read, and the server's outbox behind it (outbox.py).
 
-   A message the composer sends goes to api/outbox/<name> (a "!" command, and a slash command with nothing waiting ahead of it, still go to
+   A message the composer sends goes to api/outbox/<ref>, the session's id when the page knows it, else its name (a "!" command, and a slash command with nothing waiting ahead of it, still go to
    api/s/<pid>/send: app.js). The server keeps it: HELD while the pane can not take it (a question is open, the session sleeps, ...), then
    typed into the pane, where it waits in Claude Code's queue until Claude reads it. The page draws every such message as one waiting state,
    a dashed bubble with "Waiting" under it, no time, and Edit and Cancel. What is under the bubble is read from the server's list, which the
@@ -18,7 +18,17 @@
   const lines = new Set();   // uuids of the transcript messages already offered to the bubbles: a copy read again (a reconnect) takes no second one
   const ICON = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
 
-  const url = (name, rest = "") => `api/outbox/${encodeURIComponent(name)}${rest}`;
+  // The session's address for the server: its permanent id (the list's `agentId`, or the `id` an answer gave), so a rename never breaks an open chat;
+  // its name while no id is known (the server takes either, and an old name too).
+  const ids = new Map();   // session name -> the id the server's answers gave
+  const refOf = (name) => {
+    const s = state.byName.get(name) || (state.current && state.current.name === name ? state.current : null);
+    const id = s && s.agentId;
+    if (id) { if (ids.has(name)) ids.set(name, id); return id; }   // the list's id wins; a cached one that differs is replaced
+    return ids.get(name) || name;
+  };
+  const url = (name, rest = "") => `api/outbox/${encodeURIComponent(refOf(name))}${rest}`;
+  const learn = (name, d) => { if (d && typeof d.id === "string" && d.id) ids.set(d.renamedTo || name, d.id); };
   const mine = (name) => state.pending.filter((p) => p.ob && p.session === name);
   const isSlash = (text) => /^\s*\//.test(String(text || ""));
   const inPane = (p) => p.state === "queued" || p.state === "typing";
@@ -171,6 +181,7 @@
   // the address is rewritten in place (no reload, no new history entry).
   function followRename(old, neu) {
     if (typeof neu !== "string" || !neu || neu === old) return;
+    if (ids.has(old)) { ids.set(neu, ids.get(old)); ids.delete(old); }
     for (const p of state.pending) if (p.session === old) p.session = neu;
     if (state.selected !== old) return;
     state.selected = neu;
@@ -183,6 +194,7 @@
     try {
       const r = await fetch(url(name), { cache: "no-store" });
       const d = r.ok ? await r.json() : null;
+      learn(name, d);
       if (d && d.renamedTo) followRename(name, d.renamedTo);
       return d && Array.isArray(d.messages) ? d.messages : null;
     } catch { return null; }
@@ -224,6 +236,7 @@
       const r = await fetch(url(p.session), { method: "POST", headers: { "Content-Type": "application/json", "X-Sala-Build": webBuild() },
         body: JSON.stringify({ text: p.text, uploads: p.images.map((im) => im.name), cid: p.cid }) });
       const d = await r.json().catch(() => ({}));
+      learn(p.session, d);
       if (d.renamedTo) followRename(p.session, d.renamedTo);
       if (r.ok && d.ok && d.dialogAnswer) {   // a key that answered a dialog: it never shows in the transcript, so no bubble waits for it
         dropPending(p);
