@@ -149,7 +149,10 @@ stop_hook "{\"session_id\":\"$U1\",\"background_tasks\":[]}"; stop_hook "{\"sess
 S5=$(( S4 + 3000 )); row "$KID" "$U1" idle "$S5"
 waitfor '[ "$(rec "$U1" flip)" = "$S5" ]' 40 && [ "$(rec "$U1" tasks)" = 1 ] && ok "two waiters on two records: the newer record (tasks=1) is the one stamped" || bad "two waiters: $(<"$BUSY/$U1")"
 row "$KID" "$U1" busy "$S5"; rm -f "$BUSY/$U1"; stop_hook "{\"session_id\":\"$U1\",\"background_tasks\":[]}"; rm -f "$HOME/.claude/sessions/$KID.json"   # the process gone: the waiter gives up
-sleep 1.5; [ -z "$(rec "$U1" flip)" ] && [ -z "$(pgrep -f "hook stamp $U1" 2>/dev/null)" ] && ok "the row gone (an /exit right after the turn): the waiter leaves the record unstamped and exits" || bad "without a row: flip='$(rec "$U1" flip)' waiters='$(pgrep -af "hook stamp $U1")'"
+own_waiters() {  # <uuid> → the pids of this run's stamp waiters for the session: the fake sessions use fixed uuids, so a listing by command line alone also sees the waiters of another run, whose HOME is its own
+    local p; for p in $(pgrep -f "hook stamp $1" 2>/dev/null); do tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -qxF "HOME=$HOME" && echo "$p"; done; true
+}
+sleep 1.5; [ -z "$(rec "$U1" flip)" ] && [ -z "$(own_waiters "$U1")" ] && ok "the row gone (an /exit right after the turn): the waiter leaves the record unstamped and exits" || bad "without a row: flip='$(rec "$U1" flip)' waiters='$(own_waiters "$U1")'"
 row "$KID" "$U1" idle "$S5"
 
 echo "== hook post-tool: silent without a flag (stdin untouched), the relaunch notice once per relaunch with one"

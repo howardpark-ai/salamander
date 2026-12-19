@@ -839,6 +839,25 @@ P=$(post "$LG$S10.log"); W=$(sed -n 2p <<< "$P")
 fin "$S11" stuck "no tmux session (exit 1)"
 P=$(post "$LG$S11.log")
 [ "$(sed -n 3p <<< "$P")" = "Nobody has been asked to fix it: it needs a person." ] && ok "an operation the watch queued itself says nobody was asked and a person has to" || bad "watch who line: $P"
+# A REFUSAL'S REASON NAMES A SESSION BY ITS NAME: a Markdown link or a Slack link in the helper's line is reduced to its label, never cut in the middle, and no address reaches the post
+: > "$POSTS"; S12=$(sid 212); mkfin "$S12" sala-test-h rename sala-test-zz sala-test-zy
+stuckwhy "$S12" "The rename was refused because the front agent is on a page that only allows names starting with \"sala-test-\", so [sala-test-cos](https://sala.example.test/s/sala-test-cos) and <https://sala.example.test/s/sala-test-zy|sala-test-zy> need the page keeper to move the project or change the naming rule before the rename can run again."
+fin "$S12" stuck "no tmux session (exit 1)"
+P=$(post "$LG$S12.log"); W=$(sed -n 2p <<< "$P")
+[[ $W == *"sala-test-cos and sala-test-zy need the page keeper"* ]] && ! has "$P" "](" && ! has "$P" "http" && ! has "$P" "sala.example" && ! has "$P" "[" && ! has "$P" "<" \
+    && ok "a refusal's reason: a session named in a link shows its name only, no address and no half link" || bad "link in the reason: $P"
+: > "$POSTS"; S13=$(sid 213); mkfin "$S13" sala-test-h rename sala-test-zz sala-test-zy
+stuckwhy "$S13" "The rename was refused because the front agent is on a page that only allows names starting with a fixed prefix of the board, and so the page keeper has to move it, and it also needs [sala-test-cos](https://sala.example.test/s/sala-test-cos/with/a/very/long/path/that/goes/on/and/on/and/on/and/on) before it can run again."
+fin "$S13" stuck "no tmux session (exit 1)"
+P=$(post "$LG$S13.log"); W=$(sed -n 2p <<< "$P")
+! has "$P" "](" && ! has "$P" "http" && ! has "$P" "[" && ! has "$W" "sala.example" && [[ $W == *… || $W == *. ]] && ! has "$W" "…." && ! has "$W" "sala-test-co…" \
+    && ok "a long refusal reason with a link: nothing of a link is left cut" || bad "cut link: $P"
+: > "$POSTS"; S14=$(sid 214); mkfin "$S14" sala-test-h rename sala-test-zz sala-test-zy
+stuckwhy "$S14" "The rename was refused, see <https://sala.example.test/s/sala-test-cos> for the page, and the page keeper has to move the project."
+fin "$S14" stuck "no tmux session (exit 1)"
+P=$(post "$LG$S14.log"); W=$(sed -n 2p <<< "$P")
+[ "$W" = "The rename was refused, see for the page, and the page keeper has to move the project." ] && ! has "$P" "http" && ! has "$P" "<" && ! has "$P" "sala.example" \
+    && ok "a bare Slack link with no label leaves no address in the post" || bad "bare link: $P"
 
 echo "== a lane move over every session that skipped or failed some: the count stays partial, never 'every session'; the default lane's line is outside the cap"
 # lane <lane> --all: the sessions are not on the marker, the relaunch set carries the total and the pane it gave up

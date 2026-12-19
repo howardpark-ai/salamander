@@ -2355,6 +2355,8 @@ op_clip() {
 op_plain_fixed() { printf '%s\n' "the reason is not shown here: see the log"; }   # what op_plain answers when a step of it fails: never the text (it may hold a path or a command) and never nothing
 op_plain() {  # <text> → one plain sentence: one line, its first sentence, no backtick span, no exit codes, no paths. A step that fails (awk or sed missing, say) gives op_plain_fixed instead
     local t; t=$(op_one_line "$*") || { op_plain_fixed; return 0; }
+    # a link names a session or a page by its label: [label](address) and <address|label> become the label, a bare <address> goes (a cut would leave half a link in the post)
+    t=$(sed -E -e 's/\[([^]]*)\]\([^)]*\)/\1/g' -e 's/<[^>|]*\|([^>]*)>/\1/g' -e 's/ ?<https?:[^>|]*>//g' <<< "$t") || { op_plain_fixed; return 0; }
     # a backtick span (a run of N ticks to the next run of N) is a command or a name: dropped whole (the ticks alone would leave the command in the text), then any stray tick
     t=$(op_drop_ticks "$t") || { op_plain_fixed; return 0; }; t=${t//\`/}
     # every path goes in ONE pass (op_paths_awk), a quoted one whole, spaces and dots inside it too
