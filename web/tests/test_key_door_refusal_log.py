@@ -1,9 +1,11 @@
-"""A request refused at the key door leaves one WARNING line (key_door_guard.py), rate limited per (method, path, reason).
+"""A request refused at the key door leaves one WARNING line (key_door_guard.py), rate limited globally per (reason, answer).
 
 Held, no browser:
   - no key header: one line with the method, the path, the reason `no key header` and the status 401;
   - a wrong key: reason `key header does not match`; the line holds neither the wrong key nor the query string;
   - a second identical refusal inside 60 seconds writes no line; after the window the next line carries the count it stood for;
+  - a forged newline in the path gives one log line; many distinct paths give a bounded number of lines and the suppressed total shows;
+  - the line says how long ago the last call was accepted, or `never`;
   - the right key, and a request that is not on the key door, log nothing.
 All values are invented."""
 
@@ -82,20 +84,47 @@ def test_second_identical_refusal_is_quiet_then_the_count_shows(env, caplog):
     assert "3" in got[1] and "refus" in got[1]
 
 
-def test_a_different_reason_or_path_has_its_own_line(env, caplog):
+def test_a_different_reason_has_its_own_line_a_different_path_does_not(env, caplog):
     caplog.set_level(logging.WARNING, logger=LOGGER)
     c = env["client"]
     c.get("/api/prefs", headers=DOOR)
     c.get("/api/prefs", headers={**DOOR, KEY_HEADER: WRONG})
     c.get("/api/config", headers=DOOR)
-    assert len(lines(caplog)) == 3
+    assert len(lines(caplog)) == 2
 
 
-def test_the_table_is_bounded(env, caplog):
+def test_a_newline_in_the_path_cannot_forge_a_log_line(env, caplog):
     caplog.set_level(logging.WARNING, logger=LOGGER)
-    for i in range(300):
-        env["client"].get(f"/p{i}", headers=DOOR)
-    assert len(key_door_guard._seen) <= 200
+    assert env["client"].get("/x%0AWARNING fake line%0D%0Aanother", headers=DOOR).status_code == 401
+    got = lines(caplog)
+    assert len(got) == 1
+    assert "\n" not in got[0] and "\r" not in got[0]
+    assert "WARNING fake line" in got[0]   # the text is kept, as an escaped, quoted value
+
+
+def test_many_distinct_paths_give_a_bounded_number_of_lines_and_the_total_shows(env, caplog):
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    c, clock = env["client"], env["clock"]
+    for i in range(200):
+        c.get(f"/p{i}", headers=DOOR)
+    assert len(lines(caplog)) == 1
+    assert len(key_door_guard._seen) <= 4
+    clock["now"] += 61
+    c.get("/after", headers=DOOR)
+    got = lines(caplog)
+    assert len(got) == 2
+    assert "200 refusals" in got[1]   # 199 suppressed plus the one that opens the line
+
+
+def test_the_line_says_how_long_ago_a_call_was_accepted(env, caplog):
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    c, clock = env["client"], env["clock"]
+    c.get("/api/prefs", headers=DOOR)
+    assert "last accepted call never" in lines(caplog)[0]
+    c.get("/api/prefs", headers={**DOOR, KEY_HEADER: KEY})
+    clock["now"] += 90
+    c.get("/api/prefs", headers=DOOR)
+    assert "last accepted call 90s ago" in lines(caplog)[1]
 
 
 def test_right_key_logs_nothing(env, caplog):

@@ -9,9 +9,12 @@ compare, re-read on an mtime change). An unset setting, an empty or unreadable f
 401 with an empty body (no sign-in page, no JSON), and a websocket is closed before it is accepted. Every other door (the app door, the sign-in
 doors, loopback) is passed on untouched. The guard is the outermost middleware, so it runs before every route, websockets included.
 
-A refusal leaves one WARNING line: method, path (no query string), the reason (`no key header` or `key header does not match`) and the answer (the 401, or
-the websocket close code). Never the key, a header value, a cookie, the query string, a client address or a body. At most one line per (method, path,
-reason) per 60 seconds; the next line after the window says how many refusals it stands for. The table of keys is capped at 200.
+A refusal leaves one WARNING line: method, path (no query string), the reason (`no key header` or `key header does not match`), the answer (the 401, or
+the websocket close code) and how long ago the door last accepted a call (`never` since start, if none). The method and path are caller-chosen, so they
+are written with repr() (a newline or other control character in a path shows as an escape, never as a second log line) and cut short. Never the key, a
+header value, a cookie, the query string, a client address or a body. The limit is global, not per path: at most one line per (reason, answer) per 60
+seconds, whatever paths are asked for, so varying the path cannot flood the log. The next line after the window carries the method and path of the
+refusal that opened it and says how many refusals (any path) it stands for.
 """
 
 from __future__ import annotations
@@ -27,31 +30,31 @@ from .owner import _key_header_name as key_header_name, proxy_key_matches
 
 WS_POLICY_CLOSE = 1008
 LOG_WINDOW = 60.0
-LOG_KEYS_MAX = 200
+LOG_FIELD_MAX = 100
 
 log = logging.getLogger("sala_web.key_door_guard")
-_seen: dict[tuple[str, str, str], list] = {}   # (method, path, reason) -> [window start (monotonic), refusals since the last line]
+_seen: dict[tuple[str, int], list] = {}   # (reason, status) -> [window start (monotonic), refusals since the last line]; at most 2 reasons x 2 answers
+_last_accepted: list = [None]             # monotonic time of the last call the key door accepted, None since start
 
 
 def _log_refusal(scope: Scope, headers: Headers, status: int) -> None:
     reason = "key header does not match" if headers.get(key_header_name()) is not None else "no key header"
-    method = "WS" if scope["type"] == "websocket" else str(scope.get("method", "?"))
-    path = str(scope.get("path", ""))[:200]
-    key = (method, path, reason)
+    method = "WS" if scope["type"] == "websocket" else str(scope.get("method", "?"))[:LOG_FIELD_MAX]
+    path = str(scope.get("path", ""))[:LOG_FIELD_MAX]
+    key = (reason, status)
     now = time.monotonic()
     entry = _seen.get(key)
     if entry is not None and now - entry[0] < LOG_WINDOW:
         entry[1] += 1
         return
     count = entry[1] + 1 if entry is not None else 1
-    if entry is None and len(_seen) >= LOG_KEYS_MAX:
-        for k in [k for k, v in _seen.items() if now - v[0] >= LOG_WINDOW] or [next(iter(_seen))]:
-            del _seen[k]
     _seen[key] = [now, 0]
+    last = _last_accepted[0]
+    ago = "never" if last is None else "%ds ago" % max(0, int(now - last))
     if count > 1:
-        log.warning("key door refused %s %s: %s, answered %d (%d refusals since the last line)", method, path, reason, status, count)
+        log.warning("key door refused %r %r: %s, answered %d, last accepted call %s (%d refusals since the last line)", method, path, reason, status, ago, count)
     else:
-        log.warning("key door refused %s %s: %s, answered %d", method, path, reason, status)
+        log.warning("key door refused %r %r: %s, answered %d, last accepted call %s", method, path, reason, status, ago)
 
 
 class KeyDoorGuard:
@@ -63,7 +66,11 @@ class KeyDoorGuard:
             await self.app(scope, receive, send)
             return
         headers = Headers(scope=scope)
-        if not is_key_door(headers) or proxy_key_matches(headers):
+        if not is_key_door(headers):
+            await self.app(scope, receive, send)
+            return
+        if proxy_key_matches(headers):
+            _last_accepted[0] = time.monotonic()
             await self.app(scope, receive, send)
             return
         if scope["type"] == "websocket":
