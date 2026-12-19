@@ -8,7 +8,8 @@ printed on stdout. Needs SALA_STATE_DIR (sala's state dir) and SALA_REG_DIR (the
            stop_hook_active true means the last reply was blocked and the session writes again: that earlier line is voided first.
   prompt   the payload's prompt is what reached the session (a typed line, or a message delivered to it: chatstore.write_input tells them apart).
 
-SALA_CHAT_STORE=off turns it off. The file's limits (a roll of old lines to a gz after the write, the 14 days of a session with no chat screen) and the file name of a session
+The file is kept under the session's registry id (sala's <state>/sessions.json row of that name) when it has one, else under the name: the hook calls the module's own writers,
+which move a file kept under the name or an old name to the id first (chatstore.py, MOVING TO THE ID), so the hook and the web server pick the same file. SALA_CHAT_STORE=off turns it off. The file's limits (a roll of old lines to a gz after the write, the 14 days of a session with no chat screen) and the file name of a session
 name outside the name rule are the module's (chatstore.py, LIMITS AND NAMES); a roll that fails never fails the write. A session with no registry name writes nothing."""
 
 from __future__ import annotations

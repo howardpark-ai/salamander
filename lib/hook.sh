@@ -66,7 +66,7 @@
 # a day. No registry row (no name) or no background_tasks: no record. web/src/sala_web/replyclass.py reads it (the answer gate, web/src/sala_web/deliveryqueue.py).
 #
 # THE CHAT STORE (stage 1, written and not yet read by the screen): `stop` hands the payload to lib/chatstore.py, which appends the final reply
-# (last_assistant_message) to <state>/chat-record/store/<session name>.jsonl, and `prompt` does the same for the prompt, before its early exit. A file write, no
+# (last_assistant_message) to <state>/chat-record/store/<session id>.jsonl (the name when it has no id), and `prompt` does the same for the prompt, before its early exit. A file write, no
 # network. Any failure is one stderr line swallowed here: the hooks exit 0 and print nothing as before. SALA_CHAT_STORE=off turns it off.
 # web/src/sala_web/chatstore.py holds the format and the rules.
 #

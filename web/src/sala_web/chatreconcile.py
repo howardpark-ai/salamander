@@ -109,7 +109,7 @@ def dead_sessions(settings) -> list[SimpleNamespace]:
 
 
 def _store_file(root: Path, name: str) -> Path:
-    return CS._dir(root) / f"{CS._stem(name)}.jsonl"
+    return CS._dir(root) / f"{CS.adopted_stem(root, name)}.jsonl"      # the writers' file: under the session's id once the files of its names are moved there
 
 
 def reconcile(settings, root: Path, zone=None, seen: dict | None = None) -> list[str]:
