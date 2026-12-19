@@ -38,6 +38,7 @@
 #SALA_PUSH_PREVIEW=line           # what a notification shows: line (the reply's or item's first line) | kind (only what kind of event it is)
 #SALA_PUSH_QUIET=off              # quiet hours in SALA_TZ's zone: off | HH:MM-HH:MM, e.g. 23:00-07:00 (may cross midnight). What happens in them is sent once, combined, when they end
 #SALA_OWNER_NAME=               # what runtime text calls the person running this machine ("the owner's words", "waiting for the owner's answer"). Default: "the owner". It is also the name inside the `[for <name>]` first line of a message to a front agent, which stackshot builds from its own [instance] owner: set the two to the same value or leave both unset
+#SALA_OWNER_LANG=               # the language the owner reads the stuck-operation helper's one sentence in (the why-line of a stuck post): ko = Korean. Default: empty (English). Any other value is English
 #SALA_SPAWN_REGISTER=             # a project agent's register hook (`spawn NAME --project <page key> --role back`, lib/spawn.sh):
                                  #   run by `sh -c` once the session is up and mapped, with the name, page key, role and mandate file path as $1..$4
                                  #   (write it as `~/bin/register-agent "$@"` to receive them) and as SALA_SPAWN_NAME, SALA_SPAWN_PROJECT,
