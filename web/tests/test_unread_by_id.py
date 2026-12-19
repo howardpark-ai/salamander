@@ -186,6 +186,25 @@ def test_a_write_that_fails_loses_nothing(world, monkeypatch):
     assert world.rows() == {"demo-id-1": {"read": T0 + 5000, "seen": T0 + 7000}}
 
 
+def test_a_state_folder_that_cannot_be_made_is_swallowed(world):
+    blocker = world.path.parent.parent / "demo-blocker"
+    blocker.write_text("")                                                                             # a file where the state folder's parent should be
+    world.path = blocker / "state" / UR.FILE_NAME
+    st = UR.ReadState(world.path, world.projects, store_root=world.sala)
+    s = world.sess("demo-a")
+    st.annotate(scopes_of(s), T0 + 1)                                                                  # no 500: the markers stay in memory
+    assert s["unread_count"] == 0
+    world.reply(T0 + 5000, 1)
+    s = world.sess("demo-a")
+    st.annotate(scopes_of(s), T0 + 6000)
+    assert s["unread_count"] == 1
+    assert st.mark_read("demo-a", CWD, world.sid, T0 + 7000) is True
+    s = world.sess("demo-a")
+    st.annotate(scopes_of(s), T0 + 8000)
+    assert s["unread_count"] == 0
+    assert not world.path.exists()
+
+
 def _mark_at_once(args):
     path, projects, sala, name, aid, sid, barrier = args
     st = UR.ReadState(path, projects, store_root=sala)

@@ -177,9 +177,9 @@ class ReadState:
     def _save(self, rows: dict[str, dict], now_ms: int) -> None:
         """Write the file under its lock: what another server wrote since this one read is merged in (nothing moves down), the name rows seen so far are
         folded into their id rows, and the whole is written by one atomic replace (the id row and the removal of the name rows land together)."""
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         lock = None
         try:
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             lock = os.open(self.path.parent, os.O_RDONLY)      # the folder itself is locked: no lock file is left beside the markers
             fcntl.flock(lock, fcntl.LOCK_EX)
         except OSError:
