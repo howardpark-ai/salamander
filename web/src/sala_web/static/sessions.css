@@ -287,6 +287,7 @@
 #overview-pane .bk-card .q-dormant-line { margin-top: 8px; }
 /* the AWS counts block (sessions.js awsCounts), in the bedrock lane card and the key card: this week one row per model (In, Out, Cost), then one total each
    for last week, this month and last month. The columns are shared by every row, so the numbers line up; a number never wraps. */
+#overview-pane .aw-hold { margin-top: 4px; font-size: 12px; overflow-wrap: anywhere; visibility: hidden; }   /* holds the place of the not-connected line until AWS answers */
 #overview-pane .aw-counts { margin-top: 8px; }
 #overview-pane .aw-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 #overview-pane .aw-title { font-size: 13px; font-weight: 600; }

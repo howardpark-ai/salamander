@@ -815,10 +815,13 @@ function spendRow(nameNode, amount, share, title) {
 }
 // the bedrock lane card while AWS's counts are not there: a line naming the figures as the transcripts', and for a failed read or no credential the
 // reason in plain words (the key card's own sentences); never a zero in place of a figure
+// while the answer has not come (no aws yet, or pending), the reason line is held: the words a not-connected card shows, unseen, so the lines the answer fills are
+// already there and the cards below do not move when it lands
 function awsFallback(aws) {
   const failed = aws.state === "cant_read";
   const why = failed ? tl(BK_READ_WORDS[aws.reason] || BK_READ_WORDS.failed) : aws.state === "not_connected" ? tl("ov.aws.notConnected") : "";
-  return [...(why ? [div(failed ? "q-err" : "aw-note", why)] : []), div("aw-note aw-from", tl("ov.aws.fromTranscripts"))];
+  const hold = !why && aws.state !== "ok" ? div("aw-hold", tl("ov.aws.notConnected")) : null;
+  return [...(why ? [div(failed ? "q-err" : "aw-note", why)] : hold ? [hold] : []), div("aw-note aw-from", tl("ov.aws.fromTranscripts"))];
 }
 // a: this lane's entry of api/spend with the answer's own fields (since, fetchedAt, pending, error); opts.all: every session
 // (the details page); opts.known: the lane's state from its details page
@@ -834,7 +837,8 @@ function spendCardBody(lane, a, opts = {}) {
   // the notes come under the figures, directly above the last line: the dormant reason, then the error
   const notes = () => [...(a.dormant ? [dormantNote(a.dormant)] : []), ...(a.error ? [div("q-err", has ? tl("ov.c.refreshFailed", { error: errText(a) }) : errText(a))] : [])];
   const foot = () => updatedFoot(a.fetchedAt, SPEND_STALE_MS);
-  const aws = lane === "bedrock" && !opts.all ? a.aws : null;   // (the Overview card only; the details page keeps its sessions) the bedrock lane's counts as AWS gives them (bedrockcard.py LaneCounts)
+  const onCard = lane === "bedrock" && !opts.all;
+  const aws = onCard ? a.aws : null;   // (the Overview card only; the details page keeps its sessions) the bedrock lane's counts as AWS gives them (bedrockcard.py LaneCounts)
   if (aws && aws.state === "ok") {   // AWS's own counts and their list-price dollars, in place of the transcripts' figures
     card.append(awsCounts(aws), ...notes(), awsFoot(aws.fetchedAt));
     return card;
@@ -851,7 +855,7 @@ function spendCardBody(lane, a, opts = {}) {
     return card;
   }
   card.append(periodFigs(a, usdEst, has));
-  if (aws) card.append(...awsFallback(aws));   // AWS could not be read (yet): the figures above are the transcripts', and the card says so
+  if (onCard) card.append(...awsFallback(aws || { state: "pending" }));   // AWS could not be read (yet): the figures above are the transcripts', and the card says so
   if (brief && has) card.append(...limitStrip(a.api_limit));   // the limit, tier and pause date, directly under the figures (aws-platform only: no other lane carries api_limit)
   card.append(weeksLine(a));
   const since = a.since ? dayWords(a.since, kstDayParts) : "";   // the month is cut in KST: its first day is the KST day, whatever zone the page shows
