@@ -68,7 +68,6 @@ done < <(awk 'FNR==1 {m=0} /=\$\(mktemp/ {m=1} /trap .*EXIT/ {m=0} m && /(^|; *)
 # (Name-keyed state in the bash tables is by design, and the rename test, tests/rename.sh, scans a HOME for the old name afterward.)
 NK_RE='\b[a-z_]+\.name ?(==|!=) ?[a-z_.]*name\b|\{[a-z_]+\.name ?:'
 NK_BASE='3 web/src/sala_web/app.py
-1 web/src/sala_web/chatcapture.py
 2 web/src/sala_web/routes_chat.py
 1 web/src/sala_web/routes_transcript.py'
 nk=0

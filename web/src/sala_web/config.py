@@ -141,7 +141,7 @@ def log_dir() -> Path:
 
 def help_session() -> str:
     """The session the overview's Get Help chip opens: sala's setting SALA_HELP_SESSION, one session name (letters, digits, dot,
-    underscore, dash; at most 64). "" (the default, and any other value) = the page shows no Get Help chip. Read on each call."""
+    underscore, dash; at most 64); the capture (chatcapture.chat_transcript) also takes the session's registry id or a unique prefix of it. "" (the default, and any other value) = the page shows no Get Help chip. Read on each call."""
     v = sala_setting("SALA_HELP_SESSION").strip()
     return v if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", v) else ""
 

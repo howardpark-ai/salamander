@@ -44,6 +44,21 @@ def find(rows: list[dict], ref: str) -> dict | None:
     return _pick(found) if found else None
 
 
+def id_of(registry: Path, ref: str) -> str:
+    """The registry id of the session `ref` names (`find`'s rule), or "" when the registry has no such row. Read-only."""
+    row = find(S.load_registry_rows(registry), ref)
+    return row["id"] if row else ""
+
+
+def pick(sessions: list, ref: str):
+    """The session among `sessions` (objects with `name` and `agent_id`) that `ref` names: the one whose id it addresses (`names_id`; a prefix that fits two
+    sessions fits none), else the one with that name. None when neither fits."""
+    by_id = [x for x in sessions if names_id(getattr(x, "agent_id", None) or "", ref)]
+    if len(by_id) == 1:
+        return by_id[0]
+    return next((x for x in sessions if x.name == ref), None)
+
+
 def lead_of(record: Path, key) -> str | None:
     """The front session of the project whose page key is `key`, from stackshot's project record (projects.json, schema 1); None for no record,
     no such project or no front session. With several, the one ending in -main, else the first by name."""

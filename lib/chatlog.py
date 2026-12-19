@@ -23,6 +23,7 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 NAME = "chat-rendered.log"
@@ -119,15 +120,17 @@ def ledger_lines(root, session, z, now_ms=None):
     lines = []
     try:
         from sala_web import chatledger
+        from sala_web import sessionref
+        sid = sessionref.id_of(Path(root) / "sessions.json", session)      # the registry id the session's newer rows carry beside the name ("" when it has no row)
         rows = chatledger.fold(chatledger.events(root, now, zone=z))
         for r in rows:
-            if r["state"] != "open" or r["session"] != session:
+            if r["state"] != "open" or not chatledger.mine(r, session, sid):
                 continue
             if not isinstance(r["item"], str):
                 lines.append("error %s item unreadable" % r["id"])
             else:
                 lines.append("found %s item %s state %s" % (r["id"], r["item"], r["state"]) if r["item"] else "not found %s" % r["id"])
-        mine = {i for r in rows if r["state"] == "open" and r["session"] == session for i in (r["id"], *r["aliases"])}
+        mine = {i for r in rows if r["state"] == "open" and chatledger.mine(r, session, sid) for i in (r["id"], *r["aliases"])}
         for n in chatledger.day_files(root, now, zone=z):
             with open(os.path.join(d, n), encoding="utf-8", errors="replace") as f:
                 for line in f:
