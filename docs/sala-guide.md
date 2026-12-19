@@ -133,6 +133,7 @@ Use your own values. The table says what each setting does and what happens when
 | Setting | What it does | If you leave it unset |
 |---|---|---|
 | `SALA_OWNER_NAME` | What sala calls you in its text, and the name in the `[for <name>]` first line of a message to a session you talk to. Use your first name, at most 40 characters. | "the owner". If you run a board, use the same name as the board's `[instance] owner`, or leave both unset. |
+| `SALA_OWNER_LANG` | The language of the one sentence that says why a queued operation is stuck (written by the one-off helper). `ko` asks for Korean. | Empty: English. Any other value is English too. |
 | `SALA_SCOPES` | The areas you name sessions by, space-separated and quoted, for example `"work home"`. A session is named `<scope>-<project>-<word>`. The web UI groups its sidebar by scope. | No scopes. Sessions are named without them and the web UI has no scope groups beyond "other". If the board lists its own scopes, the web UI reads those instead. |
 | `SALA_DEFAULT_SCOPE` | The scope a page outside every scope is named in. It also opens the subject of a question filed on the board: `[work] ...`. | The first word of `SALA_SCOPES`. **With neither set, filing a question on the board is refused** with a plain error that names this setting. |
 | `SALA_TZ` | An IANA zone, for example `Europe/Berlin`. Used for spawn names, logs and every time the web UI shows. | Your machine's local time. The web UI then shows each viewer's own zone. |

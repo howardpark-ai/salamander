@@ -119,11 +119,18 @@ def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset)
         record = st.lane_hours.get()
         weeks = [st.usage.get(0), st.usage.get(1)]   # the Usage tab's saved count (nothing is counted here): the cards' weeks are the tab's weeks
         out["lanes"] = [{**x, **LD.card_periods(record, x["lane"], now_s, reset, weeks, x.get("monthUsd"), out.get("month"))} if x.get("lane") in SPD.LANES else x for x in lanes]
+        # the bedrock lane's counts as AWS gives them (bedrockcard.py LaneCounts): asked only when the lane is set up on this machine; the
+        # card shows them in place of the transcripts' figures, and says why when it cannot (never a zero for a failed read)
+        counts = st.bedrock_counts.get(reset) if any(x.get("lane") == "bedrock" and x.get("configured") is not False for x in out["lanes"]) else None
+        if counts:
+            out["lanes"] = [{**x, "aws": counts} if x.get("lane") == "bedrock" else x for x in out["lanes"]]
+            if counts.get("refreshing") or counts.get("state") == "pending":
+                out["refreshing"] = True   # the page asks again shortly, so the counts replace the transcripts' figures as soon as they land
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     async def get_bedrock_key(request: Request) -> Response:
         # the temporary Bedrock key card: {"on": false} (and no call to CloudWatch) unless SALA_BEDROCK_SM_CARD is on; else the last read at once
-        return JSONResponse(st.bedrock_key.get(), headers={"Cache-Control": "no-store"})
+        return JSONResponse(st.bedrock_key.get(weekly_reset()), headers={"Cache-Control": "no-store"})
 
     async def get_usage(request: Request) -> Response:
         # the Usage analysis tab (usage.py): the last saved count at once, whoever asks and however old it is (the daily job, usage_job.py, counts);

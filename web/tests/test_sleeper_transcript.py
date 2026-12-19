@@ -82,6 +82,16 @@ def test_a_sleeper_whose_file_is_missing_has_no_messages_and_no_error(tmp_path, 
     assert d["messages"] == [] and d["path"] is None and d["session"]["sleeping"] == SINCE
 
 
+def test_a_sleeper_is_read_by_its_conversation_id_after_its_name_changed(tmp_path, wake):
+    wake.sleeper()
+    s = settings_for(tmp_path, wake)
+    write_transcript(s.claude_dir)
+    c = TestClient(create_app(s))
+    r = c.get(f"/api/sleeping/{SLEEP_UUID}/transcript")
+    assert r.status_code == 200 and len(r.json()["messages"]) == 2
+    assert c.get("/api/sleeping/no-such-id/transcript").status_code == 404
+
+
 def test_the_file_is_found_in_another_projects_folder_by_its_conversation_id(tmp_path, wake):
     """transcript_path's own fallback (a conversation moved with its directory): the id is what names the file."""
     wake.sleeper()

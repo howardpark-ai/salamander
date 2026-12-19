@@ -343,7 +343,7 @@ through that address and delete any `X-Sala-Door` the client sent on every other
 package and its version file, whose install re-checks the signature, so nothing secret is served); every other route keeps its own sign-in and owner check.
 
 **The key door.** An address meant for a relay on another box alone may be marked `X-Sala-Door: key` the same way (set there, deleted elsewhere). sala-web answers a
-request on it only when it carries the trusted-proxy key (`SALA_TRUSTED_PROXY_KEY_FILE`) and gives any other a bare 401. With the right key, `GET /app-update/latest` and
+request on it only when it carries the trusted-proxy key (`SALA_TRUSTED_PROXY_KEY_FILE`) and gives any other a bare 401 (a refusal leaves a one-line warning in the log: method, path, reason, answer and how long ago the last call was accepted, at most one line per reason and answer per minute, never the key or the query string). With the right key, `GET /app-update/latest` and
 `GET /app-update/apk` are answered with no signed-in identity, so the Android app can ask the board's address for updates; the routes stay GET only (another method is a
 405), and every other path on the key door keeps its own sign-in and owner check.
 

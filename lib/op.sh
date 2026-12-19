@@ -2025,7 +2025,8 @@ op_stuck() {  # <id> <failure> — the one claude -p, then the result
     op_finish "$id" stuck "$why"
 }
 op_brief() {  # <id> <failure> → the helper's prompt
-    local id="$1" why="$2" set asked a=() mv="" nl=$'\n'
+    local id="$1" why="$2" set asked a=() mv="" nl=$'\n' kl=""
+    [ "${SALA_OWNER_LANG:-}" = ko ] && kl="Write the sentence after \`SALA-OP: stuck\` in Korean (polite, plain, natural, no jargon); the line keeps exactly the shape \`SALA-OP: stuck <why>\`."   # the owner reads the post in Korean (SALA_OWNER_LANG=ko); any other value leaves the brief as it was
     set=$(op_val "$id" set)
     mapfile -t a < <(op_vals "$id" arg)
     op_has_cwd "$(op_val "$id" verb)" ${a[@]+"${a[@]}"} && mv="This operation moves a session to another folder. Every revive or wake you run for it keeps that one --only NAME and carries --cwd $(cwd_quote "$(op_cwd_of "${a[@]}")") exactly, quoted as here; never relaunch the session without it, and end with a SALA-OP: stuck line when that folder cannot be used."
@@ -2045,7 +2046,7 @@ The relaunch log's last 20 lines ($SALA_LOG_DIR/salamander-revive.log):
 $(tail -n 20 "$SALA_LOG_DIR/salamander-revive.log" 2>/dev/null)
 
 Rules. NEVER run \`salamander retire\` (or any verb that ends a session) for an operation queued with no words ("with no words" above): its throwaway checks failed or it already ran, and a retire here would have none of them; end with a SALA-OP: stuck line instead. For a no-words revive (a reason in the note, not a retire), only \`salamander revive [--force] --only <those NAMEs>\`, the sessions its arguments name and nothing else (no sweep, no other session, no --rescue); for a no-words restore, only \`salamander restore <those NAMEs>\`. Finish the operation with sala's own verbs only (salamander recycle, revive, restore, retire, close-shell, forget-row, rename, lane, model, update, provision, spawn; \`salamander revive --only <session> --force --rescue\` when a stale background-task row holds a pane and no child process runs under its claude), with read-only looks (tmux list-panes, tmux capture-pane, tail, cat, ls, ps, grep, Read). Never stop a process, never tmux kill-*, never reboot, never a wider path than the words asked for (no --force the words did not imply). If it needs a decision only ${SALA_OWNER_NAME} can make, or a pane is held by work that must not be interrupted, stop and say so. A permission prompt you cannot answer means stop. Unsent feedback drafts hold no relaunch (they stay queued on disk): never type /feedback and never ask anyone to send or review them. Do not post to Slack or message a session: the queue does that from your last line.
-${mv:+$mv$nl}End with exactly one line: \`SALA-OP: done <what you did, one line>\` or \`SALA-OP: stuck <why>\`; the stuck line becomes the Slack post's one sentence for ${SALA_OWNER_NAME}, so write it as one plain sentence that says what blocks it and who has to act, with no exit codes, commands or paths.
+${mv:+$mv$nl}End with exactly one line: \`SALA-OP: done <what you did, one line>\` or \`SALA-OP: stuck <why>\`; the stuck line becomes the Slack post's one sentence for ${SALA_OWNER_NAME}, so write it as one plain sentence that says what blocks it and who has to act, with no exit codes, commands or paths.${kl:+$nl$kl}
 EOF
 }
 op_verify_cwd() {  # <the verb's args…> → 0 when they carry no --cwd, or the pane map (or the follow a freeze holds) has that folder for the session; 1 with OP_VERIFY_WHY
@@ -2345,8 +2346,16 @@ op_drop_paths() {  # <text> → the text with every path taken out (the awk prog
 }
 # op_clip <text> <max> → the text, or, when it is longer than max characters, its words up to the last whole word that fits and an ellipsis: a cut never lands inside a word
 # (a bare ${t:0:200} once ended a stuck alert in the middle of the owner's name, then the post added a full stop: "carry out Ho.")
+_op_clip_probe() { local x=$'\xc3\xa9'; echo "${#x}"; }   # 1 when this shell counts characters (a UTF-8 locale), 2 when it counts bytes
 op_clip() {
-    local t=$1 n=$2 c
+    local t=$1 n=$2 c LC_ALL=C.UTF-8   # characters, not bytes: a Korean sentence is never cut inside a character (systemd may start sala with LANG=C; the local setting makes the slicing character-wise on a box that has C.UTF-8)
+    if [ "$(_op_clip_probe)" != 1 ]; then   # no UTF-8 locale here: slice bytes, then drop the half character the cut may have left at the end
+        [ "${#t}" -le "$n" ] && { printf '%s' "$t"; return 0; }
+        c=${t:0:n}; c=$(printf '%s' "$c" | iconv -f UTF-8 -t UTF-8 -c 2>/dev/null; printf x); c=${c%x}
+        case "${t:${#c}:1}" in " ") ;; *) c=${c% *} ;; esac
+        c=${c%"${c##*[![:space:],;:]}"}; [ -n "$c" ] || c=${t:0:n}
+        printf '%s…' "$c"; return 0
+    fi
     [ "${#t}" -le "$n" ] && { printf '%s' "$t"; return 0; }
     c=${t:0:n}; case "${t:n:1}" in " ") ;; *) c=${c% *} ;; esac
     c=${c%"${c##*[![:space:],;:]}"}; [ -n "$c" ] || c=${t:0:n}
@@ -2355,6 +2364,8 @@ op_clip() {
 op_plain_fixed() { printf '%s\n' "the reason is not shown here: see the log"; }   # what op_plain answers when a step of it fails: never the text (it may hold a path or a command) and never nothing
 op_plain() {  # <text> → one plain sentence: one line, its first sentence, no backtick span, no exit codes, no paths. A step that fails (awk or sed missing, say) gives op_plain_fixed instead
     local t; t=$(op_one_line "$*") || { op_plain_fixed; return 0; }
+    # a link names a session or a page by its label: [label](address) and <address|label> become the label, a bare <address> goes (a cut would leave half a link in the post)
+    t=$(sed -E -e 's/\[([^]]*)\]\([^)]*\)/\1/g' -e 's/<[^>|]*\|([^>]*)>/\1/g' -e 's/ ?<https?:[^>|]*>//g' <<< "$t") || { op_plain_fixed; return 0; }
     # a backtick span (a run of N ticks to the next run of N) is a command or a name: dropped whole (the ticks alone would leave the command in the text), then any stray tick
     t=$(op_drop_ticks "$t") || { op_plain_fixed; return 0; }; t=${t//\`/}
     # every path goes in ONE pass (op_paths_awk), a quoted one whole, spaces and dots inside it too

@@ -74,6 +74,7 @@ All of these go in `~/.config/salamander/config`. Defaults are in `config.exampl
 | Key | Value | Default if unset | Read when |
 |---|---|---|---|
 | `SALA_OWNER_NAME` | the user's first name, at most 40 characters | `the owner` | each call. Also the name in the `[for <name>]` first line of a message to the front agent. Must equal the board's `[instance] owner`, or both unset |
+| `SALA_OWNER_LANG` | `ko` or unset | empty (English) | each stuck operation: the language of the one sentence the helper writes as the post's why-line. Any value but `ko` is English |
 | `SALA_SCOPES` | space-separated, quoted: `"work home"`. Each is one of the board's subject prefixes without brackets | empty: no scopes | each call (the web UI notices a changed file) |
 | `SALA_DEFAULT_SCOPE` | one of the scopes | the first of `SALA_SCOPES`. With neither, `sala question file` and the parked-question filing refuse with a plain error naming this setting | each call |
 | `SALA_TZ` | an IANA zone, e.g. `Europe/Berlin` | the machine's local time; the web UI shows the viewer's zone | each call (cached by the file's modification time) |

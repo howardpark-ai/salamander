@@ -595,7 +595,8 @@ class Notifier:
     def _reply_event(s, kind: str, uuid: str, line: str) -> dict:
         chat = SR.is_ref(s, chat_session())
         url = "s/" + quote(s.agent_id, safe="") if s.agent_id and not chat else "chat"   # never the name: it is renamed, and not an address outside Advanced
-        return {"kind": kind, "key": uuid, "tag": f"sala-chat:{s.name}", "url": url, "who": chat_name() if chat else s.name, "line": line}
+        return {"kind": kind, "key": uuid, "tag": f"sala-chat:{getattr(s, 'agent_id', None) or s.name}", "url": url,
+                "who": chat_name() if chat else s.name, "line": line}
 
 
 async def notify_loop(st, notifier: Notifier) -> None:
