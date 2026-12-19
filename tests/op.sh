@@ -852,6 +852,12 @@ fin "$S13" stuck "no tmux session (exit 1)"
 P=$(post "$LG$S13.log"); W=$(sed -n 2p <<< "$P")
 ! has "$P" "](" && ! has "$P" "http" && ! has "$P" "[" && ! has "$W" "sala.example" && [[ $W == *… || $W == *. ]] && ! has "$W" "…." && ! has "$W" "sala-test-co…" \
     && ok "a long refusal reason with a link: nothing of a link is left cut" || bad "cut link: $P"
+: > "$POSTS"; S14=$(sid 214); mkfin "$S14" sala-test-h rename sala-test-zz sala-test-zy
+stuckwhy "$S14" "The rename was refused, see <https://sala.example.test/s/sala-test-cos> for the page, and the page keeper has to move the project."
+fin "$S14" stuck "no tmux session (exit 1)"
+P=$(post "$LG$S14.log"); W=$(sed -n 2p <<< "$P")
+[ "$W" = "The rename was refused, see for the page, and the page keeper has to move the project." ] && ! has "$P" "http" && ! has "$P" "<" && ! has "$P" "sala.example" \
+    && ok "a bare Slack link with no label leaves no address in the post" || bad "bare link: $P"
 
 echo "== a lane move over every session that skipped or failed some: the count stays partial, never 'every session'; the default lane's line is outside the cap"
 # lane <lane> --all: the sessions are not on the marker, the relaunch set carries the total and the pane it gave up
