@@ -25,7 +25,7 @@ notify.py:_reply_event:display: the push tag is the session id; the url carries 
 vouch.py:front_targets:id now, fix pending: roles.json is read by name
 spend.py:note_live:display: the observed row is keyed by the session id; the name it holds is refreshed for the label
 app.js:draftKey:id now, fix pending: the composer draft is stored under the name
-board.py:_refresh:in-memory: stackshot's board answers per session name; the `sessions` of one poll and the last answer (`prev`) are keyed by it
+board.py:_refresh:id now, fix pending: keyed by the board's session name and cached on disk
 chatpage.py:waiting:edge: the board's answer is keyed by session name; its items are read per entry and dealt out by id
 chatreconcile.py:dead_sessions:in-memory: the `out` map of one pass, one row per name
 chatrendered.py:_seen:id now, fix pending: a rendered-turns line carries the session's name in its column
