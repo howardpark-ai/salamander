@@ -2,7 +2,11 @@
 the "New" chip).
 
 The read state lives on the server, in `state_dir/read-state.json` (`$XDG_STATE_HOME/sala-web/read-state.json`), so the phone
-and the desktop agree: `{"version": 1, "sessions": {"<session name>": {"read": <epoch ms>, "seen": <epoch ms>}}}`.
+and the desktop agree: `{"version": 1, "sessions": {"<key>": {"read": <epoch ms>, "seen": <epoch ms>}}}`. The key is the session's permanent registry id (it outlives a rename), else
+its name (a session with no registry row, or a name the registry cannot tell apart). A row an older server wrote under the name, or under an old name of the
+session (one only that session ever had: chatstore._writer_row, the rule the chat store files by), folds into the id row the first time the file is written:
+the later "read" and the later "seen" win, the `store` flag is kept, and the id row and the removal of the name rows go out in one atomic file replace, so a
+crash loses nothing. Writes are under a lock on the folder and merge what is on disk, so two servers lose no row.
 "read" is the time of the latest reply the owner has opened that session on or after; "seen" is the last time the session was
 listed (entries not seen for SEEN_KEEP_DAYS are dropped, so the file does not grow with every session that ever lived).
 
@@ -37,6 +41,7 @@ agent the endpoint answers `moved: false` and writes nothing, so the page's post
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import json
 import logging
 import os
@@ -46,6 +51,7 @@ import time
 from pathlib import Path
 
 from . import chatcausal as CC
+from . import chatstore as CS
 from . import chatunread as CU
 from . import config as CFG
 from . import transcript as TR
@@ -107,6 +113,7 @@ class ReadState:
         self._paths: dict[tuple[str, str], tuple[Path | None, float]] = {}
         self._lock = threading.Lock()
         self._sessions: dict[str, dict] | None = None   # loaded on first use
+        self._folds: dict[str, str] = {}   # a name a row was seen under -> the id its row folds into (applied again at each write)
 
     def _chat_latest(self, path: Path):
         stats: dict = {}
@@ -116,30 +123,82 @@ class ReadState:
         stats: dict = {}
         return CU.count_since(path, self._owner(), since, strict, stats=stats, draw=CC.draw(path, self._owner())), bool(stats.get("widened"))
 
+    @staticmethod
+    def _parse(path: Path) -> dict[str, dict]:
+        out: dict[str, dict] = {}
+        try:
+            saved = json.loads(path.read_text())
+            rows = saved.get("sessions") if isinstance(saved, dict) else None
+            for name, e in (rows.items() if isinstance(rows, dict) else ()):
+                if isinstance(name, str) and isinstance(e, dict) and isinstance(e.get("read"), (int, float)) \
+                        and not isinstance(e.get("read"), bool):
+                    seen = e.get("seen")
+                    out[name] = {"read": int(e["read"]), "seen": int(seen) if isinstance(seen, (int, float)) else 0, **({"store": True} if e.get("store") is True else {})}
+        except (OSError, ValueError):
+            pass   # no file yet, or an unreadable one: every session is on first sight again (read, never a flood of chips)
+        return out
+
     def _load(self) -> dict[str, dict]:
         if self._sessions is None:
-            out: dict[str, dict] = {}
-            try:
-                saved = json.loads(self.path.read_text())
-                rows = saved.get("sessions") if isinstance(saved, dict) else None
-                for name, e in (rows.items() if isinstance(rows, dict) else ()):
-                    if isinstance(name, str) and isinstance(e, dict) and isinstance(e.get("read"), (int, float)) \
-                            and not isinstance(e.get("read"), bool):
-                        seen = e.get("seen")
-                        out[name] = {"read": int(e["read"]), "seen": int(seen) if isinstance(seen, (int, float)) else 0, **({"store": True} if e.get("store") is True else {})}
-            except (OSError, ValueError):
-                pass   # no file yet, or an unreadable one: every session is on first sight again (read, never a flood of chips)
-            self._sessions = out
+            self._sessions = self._parse(self.path)
         return self._sessions
 
+    def _ident(self, name: str, agent_id: str | None) -> tuple[str, list[str]]:
+        """(the key of the session's row, the names whose rows fold into it). The key is the registry id: `agent_id` when the caller knows it, else the id of the row
+        that `chatstore._writer_row` files `name` under (the row that holds the name now, or the one live row that is the only one to have had it); with no id, the
+        name and nothing to fold. The names are `name` and each old name of that row that `_writer_row` also gives to it."""
+        row = CS._writer_row(self.store_root, name) if self.store_root else None
+        aid = agent_id or (row.get("id") if row else None)
+        if not aid:
+            return name, []
+        names = [name]
+        if self.store_root:
+            owner = next((r for r in CS._registry_rows(self.store_root) if r.get("id") == aid), None)
+            for a in (owner.get("aliases") or []) if owner else ():
+                w = CS._writer_row(self.store_root, a) if isinstance(a, str) and a and a != name else None
+                if w is not None and w.get("id") == aid:
+                    names.append(a)
+        for n in names:
+            self._folds[n] = aid
+        return aid, names
+
+    @staticmethod
+    def _later(a: dict | None, b: dict | None) -> dict | None:
+        """Two rows of one session as one: the later read and the later seen, and the store flag when either has it."""
+        if a is None or b is None:
+            return a or b
+        return {"read": max(a["read"], b["read"]), "seen": max(a["seen"], b["seen"]), **({"store": True} if a.get("store") or b.get("store") else {})}
+
+    def _fold(self, rows: dict[str, dict], key: str, names: list[str]) -> None:
+        for n in names:
+            if n != key and n in rows:
+                rows[key] = self._later(rows.get(key), rows.pop(n))
+
     def _save(self, rows: dict[str, dict], now_ms: int) -> None:
-        cutoff = now_ms - SEEN_KEEP_DAYS * 86400 * 1000
-        for name in [n for n, e in rows.items() if e["seen"] < cutoff]:
-            del rows[name]
+        """Write the file under its lock: what another server wrote since this one read is merged in (nothing moves down), the name rows seen so far are
+        folded into their id rows, and the whole is written by one atomic replace (the id row and the removal of the name rows land together)."""
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        lock = None
         try:
-            _write(self.path, {"version": FORMAT_VERSION, "sessions": rows})
+            lock = os.open(self.path.parent, os.O_RDONLY)      # the folder itself is locked: no lock file is left beside the markers
+            fcntl.flock(lock, fcntl.LOCK_EX)
         except OSError:
-            pass   # the markers stay in memory; the next change writes again
+            pass   # no lock: the write is as safe as it was before (atomic, last writer wins)
+        try:
+            for n, e in self._parse(self.path).items():
+                rows[n] = self._later(rows.get(n), e)
+            for n, key in list(self._folds.items()):
+                self._fold(rows, key, [n])
+            cutoff = now_ms - SEEN_KEEP_DAYS * 86400 * 1000
+            for n in [n for n, e in rows.items() if e["seen"] < cutoff]:
+                del rows[n]
+            try:
+                _write(self.path, {"version": FORMAT_VERSION, "sessions": rows})
+            except OSError:
+                pass   # the markers stay in memory; the next change writes again
+        finally:
+            if lock is not None:
+                os.close(lock)
 
     def _path(self, cwd: str, session_id: str, fresh: bool = False) -> Path | None:
         """transcript_path, remembered per session: a transcript not under the cwd's slug costs a glob over every project
@@ -241,10 +300,12 @@ class ReadState:
                             store_on = CU.from_store(self.store_root)
                         use = self._kind(name, is_chat, bool(store_on))[1]
                         cwd, sid = s.get("cwd") or "", s.get("sessionId") or ""
-                        e = rows.get(name)
+                        key, names = self._ident(name, s.get("agentId"))
+                        self._fold(rows, key, names)      # in memory only: the file is rewritten by the next write
+                        e = rows.get(key)
                         if e is None:
                             ts, from_store = self._ts(cwd, sid, False, name, is_chat, use)
-                            rows[name] = {"read": ts or 0, "seen": now, **({"store": True} if from_store else {})}
+                            rows[key] = {"read": ts or 0, "seen": now, **({"store": True} if from_store else {})}
                             dirty = True
                             continue
                         if now - e["seen"] > SEEN_REFRESH_MS:
@@ -263,16 +324,68 @@ class ReadState:
             if dirty:
                 self._save(rows, now)
 
-    def mark_read(self, name: str, cwd: str, session_id: str, now_ms: int | None = None) -> bool:
+    def mark_read(self, name: str, cwd: str, session_id: str, now_ms: int | None = None, agent_id: str | None = None) -> bool:
         """The session's marker moves up to its latest reply (the chat session's: its latest one the owner would see); True when it moved (or was made)."""
         now = int(time.time() * 1000) if now_ms is None else now_ms
         with self._lock:
             rows = self._load()
             got, from_store = self._ts(cwd, session_id, True, name, None, None)
             ts = got or 0
-            e = rows.get(name)
+            key, names = self._ident(name, agent_id)
+            self._fold(rows, key, names)
+            e = rows.get(key)
             if e is not None and ts <= e["read"]:
                 return False
-            rows[name] = {"read": max(ts, e["read"] if e else 0), "seen": now, **({"store": True} if from_store or (e and e.get("store")) else {})}
+            rows[key] = {"read": max(ts, e["read"] if e else 0), "seen": now, **({"store": True} if from_store or (e and e.get("store")) else {})}
             self._save(rows, now)
             return True
+
+
+def fold_check(sala_dir: Path, state_file: Path) -> tuple[dict[str, int], int]:
+    """Fold every name row of a COPY of the read-state file into its session's id row, with the registry of a copy of sala's state dir, and compare before and after
+    (counts only). Returns (counts, exit code: 1 when a marker was lost, or a second run changed the file). The copy is the only thing written."""
+    before = ReadState._parse(state_file)
+    ids = {r["id"] for r in CS._registry_rows(sala_dir) if r.get("id")}
+
+    def run() -> ReadState:
+        st = ReadState(state_file, state_file.parent, store_root=sala_dir)
+        rows = st._load()
+        for r in CS._registry_rows(sala_dir):
+            if isinstance(r.get("name"), str) and r["name"]:
+                key, names = st._ident(r["name"], None)
+                st._fold(rows, key, names)
+        st._save(rows, int(time.time() * 1000))
+        return st
+    run()
+    mid = state_file.read_bytes()
+    after = ReadState._parse(state_file)
+    run()
+    lost = aged = 0
+    probe = ReadState(state_file, state_file.parent, store_root=sala_dir)
+    for name, e in before.items():
+        got = after.get(probe._ident(name, None)[0]) or after.get(name)
+        if got is None and e["seen"] < int(time.time() * 1000) - SEEN_KEEP_DAYS * 86400 * 1000:
+            aged += 1      # not seen for SEEN_KEEP_DAYS: the file has always dropped such a row
+        elif got is None or got["read"] < e["read"] or got["seen"] < e["seen"]:
+            lost += 1
+    counts = {"before": len(before), "after": len(after), "by_id_before": sum(k in ids for k in before), "by_id_after": sum(k in ids for k in after),
+              "by_name_before": sum(k not in ids for k in before), "by_name_after": sum(k not in ids for k in after),
+              "folded": len(before) - len(after) - aged, "aged_out": aged, "lost": lost, "second_run_changed": int(state_file.read_bytes() != mid)}
+    return counts, 1 if lost or counts["second_run_changed"] else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    p = argparse.ArgumentParser(prog="python -m sala_web.unread", description="Check the fold of read markers into id rows on a copy (counts only).")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    fc = sub.add_parser("fold-check", help="fold the name rows of a COPY of read-state.json into id rows with the registry of a COPY of sala's state dir")
+    fc.add_argument("sala_dir", help="a copy of sala's state dir (it holds sessions.json)")
+    fc.add_argument("state_file", help="a copy of read-state.json")
+    a = p.parse_args(argv)
+    counts, rc = fold_check(Path(a.sala_dir), Path(a.state_file))
+    print(" ".join(f"{k}={v}" for k, v in counts.items()))
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

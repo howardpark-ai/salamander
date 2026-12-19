@@ -56,7 +56,7 @@ such start lies within 16 MB of tail counts from the first line it holds, the pl
 current reader costs one 256 KB read; it widens the window 4x at a time (up to 16 MB) only while every reply seen is still
 newer, and **stops at 10** (`transcript.REPLY_COUNT_MAX`): `unread_count` is at most 10, meaning "10 or more", and the page
 shows 9+ for it. The count is a floor, never an exact number, for a reader so far behind that 10 replies lie past 16 MB of tool
-output. The markers are `{"<session name>": {"read": <epoch ms>, "seen": <epoch ms>}}` in
+output. The markers are `{"<key>": {"read": <epoch ms>, "seen": <epoch ms>}}`, the key being the session's registry id (a rename keeps the count; a session with no registry row keeps its name, and a row an older server wrote under the name, or under an old name only that session had, folds into the id row on the next write: the later read and seen win), in
 `$XDG_STATE_HOME/sala-web/read-state.json` (`Settings.state_dir/read-state.json`, written atomically like the prefs; an entry
 not seen for 30 days is dropped). A session with no marker yet is on first sight and counts as read, so a deploy floods
 nothing. Opening a session, and any reply that lands while it is open and the page is in view, sends `POST /api/read`

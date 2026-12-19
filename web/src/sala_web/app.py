@@ -32,6 +32,7 @@ from starlette.staticfiles import StaticFiles
 
 from . import board as B
 from . import chatcapture as CCAP
+from . import chatstore as CS
 from . import chatreconcile as CRC
 from . import chatpage as CP
 from . import handoff as HO
@@ -601,16 +602,19 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if not isinstance(name, str) or not name:
             return _err(400, 'body must be {"name": "<session name>"}')
         live = await run_in_threadpool(S.read_live_sessions, settings)
+        await run_in_threadpool(lambda: S.attach_agent_ids(live, S.load_agent_rows(settings.sala_state_dir / "sessions.json")))
         found = next((x for x in live if x.name == name), None)
+        if found is None:      # a client that only knows an old name: the session that is the only one to have had it (the chat store's rule)
+            row = await run_in_threadpool(CS._writer_row, settings.sala_state_dir, name)
+            found = next((x for x in live if row and x.agent_id == row.get("id")), None)
         if found is None:
             return _err(404, "no live session with that name")
         # a Slack agent is read in Slack and has no read-marker row (unread.py): opening it moves nothing and writes nothing.
         # Its surface comes from the registry row or the roles entry, the two places the session list reads it from
-        await run_in_threadpool(lambda: S.attach_agent_ids(live, S.load_agent_rows(settings.sala_state_dir / "sessions.json")))
         role = (await st.roles.get()).get(found.name) or {}
         if found.surface == "slack" or role.get("surface") == "slack":
             return JSONResponse({"ok": True, "name": found.name, "moved": False}, headers={"Cache-Control": "no-store"})
-        moved = await run_in_threadpool(st.read_state.mark_read, found.name, found.cwd, found.session_id)
+        moved = await run_in_threadpool(st.read_state.mark_read, found.name, found.cwd, found.session_id, None, found.agent_id)
         return JSONResponse({"ok": True, "name": found.name, "moved": moved}, headers={"Cache-Control": "no-store"})
 
     # The form's project step (projpick.py): a scope, a project in it, and on Create the project made or listed
