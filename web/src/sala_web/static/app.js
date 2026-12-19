@@ -2902,10 +2902,10 @@ if (window.SalaV3Item) defineLayer("item", SalaV3Item.layer(pushLayer, popLayer)
   nav.reload = st ? st.layers.length : 0;
   nav.cur = { layers: [], idx: st ? st.idx : 0 };
   nav.idx = nav.cur.idx;
-  // a link of before with a session's name (/#s=<name>) is left as written here: its address depends on Advanced and the session's id, which are not read yet
-  // (a name written now would be the root); init rewrites it once they are (below, after loadSessions). Only the entry's record is made.
+  // the address of a session (/s/<ref>, or a link of before, /#s=<name>) is left as written here: what it is written as depends on Advanced and on the session's id,
+  // which are not read yet (written now, a name would become the root); init rewrites a hash once they are (below, after loadSessions). Only the entry's record is made.
   if (st) return;
-  if (location.hash && /(?:^|&)s=/.test(location.hash.slice(1))) { try { history.replaceState({ sala: nav.cur }, ""); } catch { /* as navWrite */ } }
+  if (/(?:^|&)s=/.test(here().slice(1))) { try { history.replaceState({ sala: nav.cur }, ""); } catch { /* as navWrite */ } }
   else navWrite(nav.cur, here(), false);
 })();
 

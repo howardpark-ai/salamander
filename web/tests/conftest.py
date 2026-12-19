@@ -248,7 +248,10 @@ def served(tmp_path, monkeypatch, request):
             break
         time.sleep(0.05)
     assert server.started
-    yield {"url": f"http://127.0.0.1:{port}", "settings": settings, "name": name}
+    global _SERVED_NOW
+    _SERVED_NOW = {"url": f"http://127.0.0.1:{port}", "settings": settings, "name": name}
+    yield _SERVED_NOW
+    _SERVED_NOW = None
     server.should_exit = True
     t.join(timeout=10)
 
@@ -261,6 +264,21 @@ def advanced(served):
     req = urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"v3Advanced": True}).encode(), method="PUT",
                                  headers={"Content-Type": "application/json"})
     urllib.request.urlopen(req, timeout=10).read()
+
+
+_SERVED_NOW: dict | None = None
+_NAMED_OPENER = re.compile(r"^(?!/api/)[^#?]*?/s/[^/?#]+|#(?:[^&]*&)*s=")
+
+
+def _name_opener_needs_advanced(url: str) -> bool:
+    """Whether `url` opens the running test app's page by a session's name while Advanced is not saved on: a name is an address in Advanced only
+    (outside it /s/<name> is a redirect), so `CDP.open` saves it on first. A test of the redirect itself opens with `keep_advanced=True`."""
+    if not _SERVED_NOW or not url.startswith(_SERVED_NOW["url"]) or not _NAMED_OPENER.search(url[len(_SERVED_NOW["url"]):]):
+        return False
+    try:
+        return json.loads((_SERVED_NOW["settings"].state_dir / "prefs.json").read_text()).get("v3Advanced") is not True
+    except (OSError, ValueError):
+        return True
 
 
 def advanced_on(served: dict) -> None:
@@ -364,7 +382,9 @@ class CDP:
     def send(self, method: str, params: dict | None = None) -> dict:
         return self.call(method, params, self.session)
 
-    def open(self, url: str, dark: bool = True) -> None:
+    def open(self, url: str, dark: bool = True, keep_advanced: bool = False) -> None:
+        if not keep_advanced and _name_opener_needs_advanced(url):
+            advanced_on(_SERVED_NOW)
         # the viewport is set here: --window-size applies to the first window only, not to a created target
         self.send("Emulation.setDeviceMetricsOverride", {"width": self.width, "height": self.height,
                                                          "deviceScaleFactor": 1, "mobile": True})

@@ -44,7 +44,7 @@ def advanced(served, on: bool) -> None:
 def open_at(browser, served, path: str, ready: str) -> None:
     browser.send("Page.enable")
     browser.width, browser.height = 1280, 800
-    browser.open(f"{served['url']}{path}", dark=True)
+    browser.open(f"{served['url']}{path}", dark=True, keep_advanced=True)   # these tests set Advanced themselves
     browser.wait_ready(ready)
 
 
