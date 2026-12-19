@@ -837,6 +837,30 @@ def nearest_project(slug: str, types: dict[str, str]) -> str | None:
     return None
 
 
+def roles_by_id(roles: dict[str, dict]) -> dict[str, dict]:
+    """The roles map's entries by the conversation id each carries (an entry sala could not read has none and is not in it)."""
+    out: dict[str, dict] = {}
+    for e in roles.values():
+        if isinstance(e, dict) and isinstance(e.get("id"), str) and e["id"]:
+            out.setdefault(e["id"], e)
+    return out
+
+
+def role_entry(s: Session, roles: dict[str, dict], by_id: dict[str, dict] | None = None) -> dict:
+    """The roles entry of a session: by its id (a rename keeps it; the entry under the session's own name wins when two names carry
+    the id), else by its name (an entry that carries an id counts only when the session has no agent_id to differ from it), else the entry keyed on its Claude session id. {} when none.
+    `by_id` is roles_by_id(roles), built once by a caller that asks for many sessions."""
+    by_id = roles_by_id(roles) if by_id is None else by_id
+    for i in (s.agent_id, s.session_id):
+        if i and i in by_id:
+            own = roles.get(s.name)
+            return own if isinstance(own, dict) and own.get("id") == i else by_id[i]
+    own = roles.get(s.name)
+    if isinstance(own, dict) and (not own.get("id") or not s.agent_id):   # no agent_id: nothing of the entry's id kind to compare, so the name finds it
+        return own
+    return roles.get(s.session_id) or {}
+
+
 def group_sessions(sessions: list[Session], roles: dict[str, dict], side: dict[str, dict] | None = None,
                    types: dict[str, str] | None = None) -> list[dict]:
     """Scopes (this box's, then other), each holding its project groups (by title), each holding its sessions
@@ -850,8 +874,9 @@ def group_sessions(sessions: list[Session], roles: dict[str, dict], side: dict[s
     None (no pages checkout to read) leaves the project as stackshot's roles name it."""
     groups: dict[str, list[Session]] = {}
     side = side or {}
+    by_id = roles_by_id(roles)
     for s in sessions:
-        r = roles.get(s.name) or roles.get(s.session_id) or {}
+        r = role_entry(s, roles, by_id)
         s.role = r.get("role")
         s.project = r.get("project")
         if not s.project and s.own_project:   # the roles map misses the session (a no_role session is on no agents map; an agent's page may be a redirect): its registry row gives the project, and the role when the map has none
