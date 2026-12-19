@@ -387,7 +387,7 @@ def _reply_message(path: Path, sid: str, owner: str, uuid: str) -> dict | None:
 def _pins(path: Path, sid: str, sess, projects_dir: Path, owner: str, state_dir: Path | None, shown: list[dict], cache: dict) -> list[dict]:
     """The messages to put at the bottom of the newest page: replies the panel says are written and not drawn (stripsource.owed) that the chat draws by some
     rule (chatcausal.drawable) but the page does not hold, being older than it. A reply the conversation has passed is not owed, so it is never pinned.
-    `deliveryqueue.decide` is the one hold decision; a reply released by his next message is on the page right below it (`_below`), or pinned here when the
+    `deliveryqueue.decide` is the one hold decision; a reply released by his next message is on the page in its own place (the time it was written), or pinned here when the
     page lacks it. Each is the reply as its own line says (`pinned: true`), oldest first; one younger than PIN_AGE is left to its Stop-hook wait. Once the
     page draws and reports it, the panel's row ends and it is no longer pinned."""
     if state_dir is None:
@@ -412,28 +412,6 @@ def _pins(path: Path, sid: str, sess, projects_dir: Path, owner: str, state_dir:
             pins.append(m)
     pins.sort(key=lambda m: (_epoch(m.get("ts")), m["uuid"]))
     return pins
-
-
-def _below(msgs: list[dict], late: dict) -> list[dict]:
-    """`msgs` with each reply of `late` ({reply uuid: uuid of the owner's turn that released it}, chatcausal.late) moved right below the message that turn started, when
-    that message is on the page too: a reply that waited is drawn after the owner's message, never above it (deliveryqueue.decide). Several replies of one message
-    keep their order. A reply whose message is not on the page stays where it is: that page is an older one, and the message is on a newer. A new list; `msgs` is
-    the cache's own."""
-    here = {m["uuid"] for m in msgs}
-    moved: dict[str, list[dict]] = {}
-    for m in msgs:
-        at = late.get(m["uuid"])
-        if at is not None and at in here and at != m["uuid"]:
-            moved.setdefault(at, []).append(m)
-    if not moved:
-        return msgs
-    gone = {m["uuid"] for ms in moved.values() for m in ms}
-    out: list[dict] = []
-    for m in msgs:
-        if m["uuid"] not in gone:
-            out.append(m)
-            out.extend(moved.get(m["uuid"], ()))
-    return out
 
 
 # ── reading ──────────────────────────────────────────────────────────────────
@@ -725,8 +703,6 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
             msgs, cursor, at_start = read_before(path, sid, owner, before, n, rest, draw)
             page = {"messages": msgs, "before": cursor, "start": at_start}
         open_ = working and is_open(path, sid, owner)
-    if getattr(draw, "late", None):      # a reply that waited draws below the owner's message that released it, never above it
-        page["messages"] = _below(page["messages"], dict(draw.late))
     msgs = OB.tap_view(CK.with_cards([dict(m) for m in page["messages"]], host))
     return {"session": name, **page, "messages": msgs, "busy": working and open_,
             "cards": {m["uuid"]: m["cards"] for m in msgs if "cards" in m}}

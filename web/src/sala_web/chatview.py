@@ -463,8 +463,6 @@ def _older(*, name, sess, path, owner, n, pos, host, cache, rest, state_dir, web
     near = [ln for ln in lines if store_start - SLACK_S * 1000 <= ln.ts < store_start + SLACK_S * 1000]
     held = {msgs[i]["uuid"] for i in _match(near, msgs) if _stamp_ms(msgs[i]) < store_start}
     got, cursor, start = _history(path, sess, owner, store_start, held, n, rest, draw, pos)
-    if getattr(draw, "late", None):
-        got = CTH._below(got, dict(draw.late))
     if webs:
         got = [_linked(m, webs) for m in got]
     got = _fold_files(got, _file_lines(lines))
@@ -598,8 +596,6 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
         kept.insert(at, m)
         stamps.insert(at, ln.ts)
 
-    if getattr(draw, "late", None):      # a reply that waited and was released draws right below the owner's message that released it
-        kept = CTH._below(kept, dict(draw.late))
     if tail and at_end:
         kept = _with_released(kept, tail, {id(ln): all_msgs[i] for i, ln in matched.items()}, mark, SUP.released_at(state_dir))
     kept = _fold_files(kept, _file_lines(lines))

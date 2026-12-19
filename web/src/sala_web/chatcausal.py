@@ -7,7 +7,7 @@ THE RULE. A reply draws in the chat when
      (rule 3), or sits in a turn that digests no row, goes through rule 3's gate and is held while it is closed. Only the urgent mark,
      `[for <owner>] urgent: <reason>`, draws at once whatever the gate says;
   3. it DIGESTS an open row's notice: its turn is the digesting turn of a strip row (stripproject.digests) and the reply was written at or after that end.
-     It draws once, in its place in the file when nothing held it, or right below the owner's message that released it. The row closes when the screen has
+     It draws once, in its place in the file, whether or not something held it for a while. The row closes when the screen has
      drawn it (stripproject: closed, "drawn");
   4. it is labeled `[answer]` (chatturns.split_label) in a turn that digests no row (a peer's message started it and no work was launched): it goes through
      rule 3's gate as a digesting reply does, drawn at once or held as a ready row, never hidden. An unlabeled or `[pre-answer]` reply of such a turn stays hidden.
@@ -20,7 +20,7 @@ holds and releases; this module builds its facts (the chat's last message, the c
 is its own `[pre-answer]` / `[answer]` label when it has one, else the strip's projection (`class_at`): a reply written while some row is still open is a "pre-answer", any other an "answer". A class that cannot
 be read leaves the gate open.
 
-HOLD AND OPEN. A held reply stays out of the chat until the owner's next message (it then draws below it: `Drawn.late`) or until he clicks the
+HOLD AND OPEN. A held reply stays out of the chat until the owner's next message (it then draws where it was written, never moved under that message) or until he clicks the
 answer-ready line of the panel (POST /api/chat/open, chatopen.py): the session is asked to write the answer fresh from the chat record and the held reply
 is superseded. Replies are held one at a time, oldest first (`held`, in file order). The line leaves the panel only when the chat-rendered log says the page
 drew the reply. Facts and logs are read from the transcript, never the session, so a dead or asleep session's held reply is listed too.
@@ -86,10 +86,9 @@ def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None
     """(the uuids of the replies of `turns` the causal rule draws (the module text), the groups still held at the end of `turns`, each the uuids of one turn's
     held replies, oldest first). `facts`: the strip's facts (stripsource.visible applied by the caller); `digest`: stripproject.digests(facts) (computed when not
     given); Turns in file order. Every hold and release
-    is deliveryqueue.decide's: a held reply is asked about again at the next turn of the owner's, and one that waited is drawn AFTER that turn (`Drawn.late` maps
-    its uuid to the uuid of the turn of the owner's that released it), never above it. Every question is asked on the facts as of its turn: what the screen has drawn
-    (`facts["drawn"]`, read for the whole transcript) is not given to `decide`, since a reply the screen drew below the owner's message (it waited) must stay below it
-    on the next read, not fall back to its place in the file. `superseded`: the uuids of the replies a click on their ready row replaced (chatsuperseded.py): such a
+    is deliveryqueue.decide's: a held reply is asked about again at the next turn of the owner's, and is then drawn where it was written (time order: a reply is never
+    moved under a message of his written after it). Every question is asked on the facts as of its turn: what the screen has drawn
+    (`facts["drawn"]`, read for the whole transcript) is not given to `decide`, since the reply is drawn in its place in the file on every read. `superseded`: the uuids of the replies a click on their ready row replaced (chatsuperseded.py): such a
     reply is neither held nor drawn by this rule, whatever the gate says. The turn a click typed (`chatturns.is_click`) is no message of the owner's here: it
     releases no held reply and does not move `prompt`, and it is passed over as the chat's last message; its replies draw by rule 1, as the replies of any turn he started."""
     digest = SP.digests(facts, float("inf")) if digest is None else digest
@@ -98,22 +97,15 @@ def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None
     cls = lambda ts_ms: said.get(ts_ms) or base(ts_ms)      # a reply's own label first, the strip's projection when it has none
     mark = CT._mark_re(owner)
     out: set = set()
-    late: dict = {}
     held: list[frozenset] = []
-    stamp: dict = {}          # uuid -> when the held reply was written
     prompt = None             # when the owner's newest message so far was written
     for i, t in enumerate(turns):
         if t.by == "human" and _click_turn(t):
             continue              # a click on a ready row asked for a fresh answer: it opens no gate and releases nothing (its replies draw by rule 1, `drawable_from`)
         if t.by == "human":
             prompt = t.start_ts if t.start_ts is not None else prompt
-            ctx = DQ.Ctx({"by": "human", "ts": t.start_ts}, cls, prompt)       # his message opens the gate: what waited is asked about again
             for h in held:
-                for u in h:
-                    d = DQ.decide(DQ.ReplyFacts(u, stamp[u]), ctx)
-                    out.add(u)
-                    if d.kind == DQ.DELIVER and d.place == DQ.AFTER_PROMPT:
-                        late[u] = t.uuid
+                out.update(h)          # his message opens the gate: what waited is released where it was written
             held = []
             continue
         end = digest.get(t.uuid)
@@ -141,12 +133,11 @@ def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None
             d = DQ.decide(DQ.ReplyFacts(u, at, RA.urgent_mark(CT.unlabeled(r.get("text") or ""), owner)), ctx)
             if d.kind == DQ.HOLD:
                 waits.add(u)
-                stamp[u] = at
             else:
                 out.add(u)          # delivered (a reply with no words is not a candidate)
         if waits:
             held.append(frozenset(waits))
-    return CT.Drawn(out, frozenset().union(*held), late), held
+    return CT.Drawn(out, frozenset().union(*held)), held
 
 
 def _click_turn(t) -> bool:
@@ -250,12 +241,6 @@ def draw(path, owner: str, now: float | None = None, *, state_dir=None) -> froze
     """The uuids of the replies the causal rule draws in the transcript at `path`; empty with no file and on any error (logged at most once
     a minute: the chat is then as if the rule were not there). `state_dir`: sala's state directory, where the superseded replies are kept (None: none is read)."""
     return _state(path, owner, state_dir, now)[0]
-
-
-def late(path, owner: str, state_dir=None, now: float | None = None) -> dict:
-    """{uuid: the uuid of the turn of the owner's that released it} for the replies of the transcript at `path` that waited and draw after that turn (the page puts
-    each right below its turn: chatthread.answer). Empty on any error."""
-    return dict(getattr(_state(path, owner, state_dir, now)[0], "late", {}))
 
 
 def held(path, owner: str, state_dir=None, now: float | None = None) -> list:

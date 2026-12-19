@@ -252,7 +252,7 @@ def test_a_digesting_reply_after_an_answer_is_held_until_the_owners_next_message
     assert [(r["state"], r["why"]) for r in w.rows(60)] == [("answer-ready", "")]                 # and the strip says so, with no tap
     assert "ready" not in w.rows(60)[0] and "tapped" not in w.rows(60)[0]
     w.lines(*two_works_then_another_question(), user("h3", 40, "thanks"), assistant("a4", 41, say("You are welcome.")))
-    assert w.texts() == [ASK, "I handed that to two agents.", OTHER, "Lima.", "thanks", "B finished, so that is the whole answer.", "You are welcome."]   # released by his message: drawn after it
+    assert w.texts() == [ASK, "I handed that to two agents.", OTHER, "Lima.", "B finished, so that is the whole answer.", "thanks", "You are welcome."]   # released by his message: drawn where it was written, before it
 
 
 def test_a_digesting_reply_after_a_pre_answer_or_the_owners_message_draws_at_once(w, monkeypatch):
