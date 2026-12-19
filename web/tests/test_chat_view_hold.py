@@ -214,17 +214,19 @@ def test_a_held_digest_is_absent_from_the_chat_a_row_on_the_strip_and_drawn_afte
     assert after.count("Fresh answer.") == 1 and HELD_B not in after                              # (c) the open's fresh answer is in the chat; the held one is not drawn twice
 
 
-def test_the_owners_next_message_releases_the_held_digest_below_it(w):
+def test_the_owners_next_message_leaves_the_held_digest_where_it_was_written(w):
     w.lines(*two_works_then_another_question(), user("h3", 40, "and then?"), assistant("a4", 41, say("Then this.")))
     held_store(w)
     CS.write_input(w.state, NAME, "and then?", "hook-prompt", ts_ms=at_s(40))
     CS.write_reply(w.state, NAME, "Then this.", ts_ms=at_s(41.5))
     got = world_texts(w)
-    assert got == [ASK, "I handed that to two agents.", OTHER, "Lima.", "and then?", HELD_B, "Then this."]
+    assert got == [ASK, "I handed that to two agents.", OTHER, "Lima.", HELD_B, "and then?", "Then this."]      # time order: nothing written earlier is moved under his later message
+    stamps = [m["ts"] for m in world_view(w)["messages"]]
+    assert stamps == sorted(stamps)
 
 
-def test_a_released_reply_shows_the_time_it_was_drawn_not_the_time_it_was_written(w):
-    """Below the owner's message, a released reply also reads as later than it: its shown time is not earlier than that message's (it keeps its place)."""
+def test_a_released_reply_keeps_the_time_it_was_written_and_its_place_in_time_order(w):
+    """A released reply is not moved under the prompt that released it: it keeps its own time and sits where it was written, so the list is in time order."""
     w.lines(*two_works_then_another_question(), user("h3", 40, "and then?"), assistant("a4", 41, say("Then this.")))
     held_store(w)
     CS.write_input(w.state, NAME, "and then?", "hook-prompt", ts_ms=at_s(40))
@@ -232,8 +234,10 @@ def test_a_released_reply_shows_the_time_it_was_drawn_not_the_time_it_was_writte
     msgs = world_view(w)["messages"]
     texts = [t for _, t in said(msgs)]
     prompt, held = msgs[texts.index("and then?")], msgs[texts.index(HELD_B)]
-    assert texts.index(HELD_B) == texts.index("and then?") + 1
-    assert CV._stamp_ms(held) >= CV._stamp_ms(prompt)
+    assert texts.index(HELD_B) < texts.index("and then?")
+    assert CV._stamp_ms(held) <= CV._stamp_ms(prompt)
+    stamps = [CV._stamp_ms(m) for m in msgs]
+    assert stamps == sorted(stamps)
 
 
 def test_a_peer_reply_the_causal_rule_releases_with_the_gate_open_is_drawn(w):

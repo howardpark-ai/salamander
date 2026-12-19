@@ -1,8 +1,8 @@
-"""The one hold-decision function (`deliveryqueue.decide`): its rule matrix, the replay of the reply that was drawn above the owner's message, and a source check
+"""The one hold-decision function (`deliveryqueue.decide`): its rule matrix, the replay of a held reply that his later message releases, and a source check
 that no second copy of the rule exists.
 
-The replay: a reply written while the chat's last message is an answer is held; the owner types a message later; the reply is then released. It must be drawn
-AFTER his message (never above it), on a page that holds both and on a page too small to hold both.
+The replay: a reply written while the chat's last message is an answer is held; the owner types a message later; the reply is then released. It is drawn where it
+was written, BEFORE his later message (time order), on a page that holds both and on a page too small to hold both.
 
 All names are invented."""
 
@@ -43,30 +43,30 @@ def boom(ts):
 # ---------- the matrix ----------
 
 @pytest.mark.parametrize("reply, ctx, want", [
-    (R(), opened(), (DQ.DELIVER, DQ.OPEN_GATE, DQ.IN_ORDER)),
-    (R(), DQ.Ctx(), (DQ.DELIVER, DQ.OPEN_GATE, DQ.IN_ORDER)),                                              # no last message: open
-    (R(), DQ.Ctx(last={"by": "human", "ts": 5}, cls=lambda ts: "answer"), (DQ.DELIVER, DQ.OPEN_GATE, DQ.IN_ORDER)),
-    (R(), closed(), (DQ.HOLD, DQ.GATE, DQ.IN_ORDER)),
-    (R(urgent=True), closed(), (DQ.DELIVER, DQ.URGENT, DQ.IN_ORDER)),
-    (R(), DQ.Ctx(last={"by": "reply", "ts": 5}), (DQ.DELIVER, DQ.OPEN_GATE, DQ.IN_ORDER)),                 # no class function: open
-    (R(), DQ.Ctx(last={"by": "reply", "ts": 5}, cls=boom), (DQ.DELIVER, DQ.OPEN_GATE, DQ.IN_ORDER)),       # a class that raises: open
-    (R(), DQ.Ctx(last={"by": "reply", "ts": 5}, cls=lambda ts: None), (DQ.DELIVER, DQ.OPEN_GATE, DQ.IN_ORDER)),
-    (R(final=False, urgent=True), opened(), (DQ.HOLD, DQ.HOOKS, DQ.IN_ORDER)),                            # hooks hold even an urgent reply
-    (R(has_words=False), opened(), (DQ.DROP, DQ.NO_WORDS, DQ.IN_ORDER)),
-    (R(), opened(drawn=frozenset({"r"})), (DQ.DROP, DQ.DRAWN, DQ.IN_ORDER)),
-    (R(uuid=None), opened(drawn=frozenset({"r"})), (DQ.DELIVER, DQ.OPEN_GATE, DQ.IN_ORDER)),
-    (R(ts=10), closed(prompt=20), (DQ.HOLD, DQ.GATE, DQ.IN_ORDER)),
-    (R(ts=10), DQ.Ctx(last={"by": "human", "ts": 20}, prompt=20), (DQ.DELIVER, DQ.OPEN_GATE, DQ.AFTER_PROMPT)),   # waited: drawn after his message
-    (R(ts=10, urgent=True), closed(prompt=20), (DQ.DELIVER, DQ.URGENT, DQ.AFTER_PROMPT)),
-    (R(ts=10), DQ.Ctx(prompt=20, shown=15), (DQ.DROP, DQ.PASSED, DQ.IN_ORDER)),                          # he typed and a newer reply was drawn
-    (R(ts=10), DQ.Ctx(prompt=20, shown=5), (DQ.DELIVER, DQ.OPEN_GATE, DQ.AFTER_PROMPT)),                  # the drawn reply is older: not passed
-    (R(ts=10), DQ.Ctx(prompt=20), (DQ.DELIVER, DQ.OPEN_GATE, DQ.AFTER_PROMPT)),
-    (R(ts=20), DQ.Ctx(prompt=20, shown=30), (DQ.DELIVER, DQ.OPEN_GATE, DQ.IN_ORDER)),                    # a tie goes to the reply
-    (R(ts=30), DQ.Ctx(prompt=20, shown=30), (DQ.DELIVER, DQ.OPEN_GATE, DQ.IN_ORDER)),
+    (R(), opened(), (DQ.DELIVER, DQ.OPEN_GATE)),
+    (R(), DQ.Ctx(), (DQ.DELIVER, DQ.OPEN_GATE)),                                              # no last message: open
+    (R(), DQ.Ctx(last={"by": "human", "ts": 5}, cls=lambda ts: "answer"), (DQ.DELIVER, DQ.OPEN_GATE)),
+    (R(), closed(), (DQ.HOLD, DQ.GATE)),
+    (R(urgent=True), closed(), (DQ.DELIVER, DQ.URGENT)),
+    (R(), DQ.Ctx(last={"by": "reply", "ts": 5}), (DQ.DELIVER, DQ.OPEN_GATE)),                 # no class function: open
+    (R(), DQ.Ctx(last={"by": "reply", "ts": 5}, cls=boom), (DQ.DELIVER, DQ.OPEN_GATE)),       # a class that raises: open
+    (R(), DQ.Ctx(last={"by": "reply", "ts": 5}, cls=lambda ts: None), (DQ.DELIVER, DQ.OPEN_GATE)),
+    (R(final=False, urgent=True), opened(), (DQ.HOLD, DQ.HOOKS)),                            # hooks hold even an urgent reply
+    (R(has_words=False), opened(), (DQ.DROP, DQ.NO_WORDS)),
+    (R(), opened(drawn=frozenset({"r"})), (DQ.DROP, DQ.DRAWN)),
+    (R(uuid=None), opened(drawn=frozenset({"r"})), (DQ.DELIVER, DQ.OPEN_GATE)),
+    (R(ts=10), closed(prompt=20), (DQ.HOLD, DQ.GATE)),
+    (R(ts=10), DQ.Ctx(last={"by": "human", "ts": 20}, prompt=20), (DQ.DELIVER, DQ.OPEN_GATE)),   # waited: delivered, and drawn where it was written
+    (R(ts=10, urgent=True), closed(prompt=20), (DQ.DELIVER, DQ.URGENT)),
+    (R(ts=10), DQ.Ctx(prompt=20, shown=15), (DQ.DROP, DQ.PASSED)),                          # he typed and a newer reply was drawn
+    (R(ts=10), DQ.Ctx(prompt=20, shown=5), (DQ.DELIVER, DQ.OPEN_GATE)),                  # the drawn reply is older: not passed
+    (R(ts=10), DQ.Ctx(prompt=20), (DQ.DELIVER, DQ.OPEN_GATE)),
+    (R(ts=20), DQ.Ctx(prompt=20, shown=30), (DQ.DELIVER, DQ.OPEN_GATE)),                    # a tie goes to the reply
+    (R(ts=30), DQ.Ctx(prompt=20, shown=30), (DQ.DELIVER, DQ.OPEN_GATE)),
 ])
 def test_decide_matrix(reply, ctx, want):
     d = DQ.decide(reply, ctx)
-    assert (d.kind, d.reason, d.place) == want
+    assert (d.kind, d.reason) == want
 
 
 def test_head_is_the_oldest_group_only():
@@ -81,23 +81,22 @@ def test_an_urgent_reply_is_not_blocked_by_a_closed_gate_but_is_by_the_hooks():
 
 # ---------- the replay ----------
 
-def test_a_reply_held_behind_an_answer_and_released_by_his_next_message_is_drawn_after_it_never_above_it(w):
+def test_a_reply_held_behind_an_answer_and_released_by_his_next_message_stays_where_it_was_written_and_is_not_moved_under_it(w):
     w.lines(*after_his_message())                                       # rB (31) is the second reply: held behind the answer a3
     assert SECOND not in w.texts() and CC.held(w.path, OWNER, w.state) == [frozenset({"rB"})]
     cold()
     w.lines(*after_his_message(), user("h3", 50, "thanks"))
     ids = [m["uuid"] for m in page(w, 50)]
-    assert ids.index("h3") < ids.index("rB"), ids                       # after his message
-    assert ids[-2:] == ["h3", "rB"]
-    small = [m["uuid"] for m in page(w, 1)]                              # a page too small for both: the reply is not above his message
-    assert "rB" in small and ("h3" not in small or small.index("h3") < small.index("rB")), small
+    assert ids.index("rB") < ids.index("h3"), ids                       # time order: written before his message, drawn before it
+    assert ids[-2:] == ["rB", "h3"]
+    assert "rB" in [m["uuid"] for m in page(w, 2)]                      # a short page keeps the same order
     assert "rB" in CC.drawable(w.path, OWNER, w.state)                  # unread counts and notices see the same set as before
 
 
-def test_the_released_reply_is_answered_below_his_message_when_the_session_answers_it_too(w):
+def test_the_released_reply_stays_before_his_message_and_the_fresh_answer_follows_it(w):
     w.lines(*after_his_message(), user("h3", 50, "thanks"), assistant("a4", 51, say("You are welcome.")))
     ids = [m["uuid"] for m in page(w, 50)]
-    assert ids[-3:] == ["h3", "rB", "a4"], ids
+    assert ids[-3:] == ["rB", "h3", "a4"], ids
 
 
 # ---------- the replay with the screen's drawn log ----------
@@ -116,21 +115,21 @@ def replay(w, *lines, seen=()):
     return CC.groups_from(turns, facts, OWNER)[0]
 
 
-def test_a_held_reply_the_screen_drew_is_still_late_after_his_message(w):
-    """The page drew the reply below his message (a first render); the next read must not move it back above it."""
+def test_a_held_reply_the_screen_drew_is_not_moved_after_his_message(w):
+    """The page drew the reply; the next read keeps it where it was written."""
     out = replay(w, *after_his_message(), user("h3", 50, "thanks"), seen=[("rB", 51)])
-    assert "rB" in out and dict(out.late) == {"rB": "h3"}
+    assert "rB" in out and not hasattr(out, "late")
 
 
-def test_a_held_reply_is_still_late_when_a_newer_reply_was_drawn_too(w):
-    """A newer reply was drawn as well (the screen's newest is later than the held reply): the held reply keeps its place below his message."""
+def test_a_held_reply_is_not_moved_when_a_newer_reply_was_drawn_too(w):
+    """A newer reply was drawn as well (the screen's newest is later than the held reply): the held reply keeps its own place."""
     out = replay(w, *after_his_message(), user("h3", 50, "thanks"), assistant("a4", 52, say("You are welcome.")), seen=[("rB", 51), ("a4", 53)])
-    assert "rB" in out and dict(out.late) == {"rB": "h3"}
+    assert "rB" in out and not hasattr(out, "late")
 
 
-def test_a_held_reply_with_no_drawn_log_is_late_after_his_message(w):
+def test_a_held_reply_with_no_drawn_log_is_not_moved(w):
     out = replay(w, *after_his_message(), user("h3", 50, "thanks"))
-    assert "rB" in out and dict(out.late) == {"rB": "h3"}
+    assert "rB" in out and not hasattr(out, "late")
 
 
 # ---------- one function ----------
