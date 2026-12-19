@@ -70,8 +70,8 @@ def test_the_table_says_which_views_close_with_the_switch_off_and_which_with_it_
 @needs_node
 def test_the_usage_analysis_is_the_one_piece_the_owner_keeps_with_advanced_off():
     rows = {r["name"]: r for r in run("console.log(JSON.stringify(GATE));")}
-    assert {n for n, r in rows.items() if r["when"] == "owner"} == {"overview-tabs", "usage-panel", "usage-view"}
-    for n in ("agents-tab", "schedules-tab", "machines-tab", "schedules-reload", "machines-reload", "agents-table", "schedules-panel", "machines-panel"):
+    assert {n for n, r in rows.items() if r["when"] == "owner"} == {"overview-tabs", "usage-panel", "usage-view", "usage-row"}
+    for n in ("schedules-row", "machines-row", "agents-tab", "schedules-tab", "machines-tab", "schedules-reload", "machines-reload", "agents-table", "schedules-panel", "machines-panel"):
         assert rows[n]["when"] == "advanced", n
     # (on, owner) -> is the row shown
     got = run("const r = {}; for (const row of GATE) r[row.name] = [[false, true], [true, true], [false, false], [true, false], [false, 'yes'], [undefined, undefined]].map(([on, o]) => shown(row, on, o)); console.log(JSON.stringify(r));")
@@ -105,7 +105,7 @@ def test_the_table_is_data_names_are_one_each_and_every_row_has_a_kind_and_a_sta
 @needs_node
 def test_every_element_row_names_a_piece_the_page_or_the_menus_script_makes():
     rows = run("console.log(JSON.stringify(GATE));")
-    pool = HTML.read_text() + (A.STATIC / "v3-menu.js").read_text() + ADV_JS.read_text()
+    pool = HTML.read_text() + (A.STATIC / "v3-menu.js").read_text() + (A.STATIC / "v3-rail.js").read_text() + ADV_JS.read_text()
     for r in (r for r in rows if r["kind"] == "element"):
         for sel in (r["at"], r.get("into")):
             if not sel:
@@ -247,11 +247,11 @@ def test_the_page_s_box_ticks_the_background_agents_on_v3_only():
 # ── the words ─────────────────────────────────────────────────────────────────
 def test_every_word_the_script_names_is_in_both_tables_and_the_korean_is_escaped():
     src = ADV_JS.read_text()
-    keys = {"v3.adv.fleetTools", "v3.fleet.normal", "v3.fleet.blocked"}
+    keys = {"v3.fleet.normal", "v3.fleet.blocked"}
     for k in keys:
         assert f'"{k}"' in src, k
         assert (k in EN or f"{k}.other" in EN) and (k in KO or f"{k}.other" in KO), k
     assert EN["v3.fleet.blocked.one"] != EN["v3.fleet.blocked.other"] and "{n}" in EN["v3.fleet.blocked.one"] and "{n}" in KO["v3.fleet.blocked.other"]
-    for k in ("v3.adv.fleetTools", "v3.fleet.normal"):
+    for k in ("v3.fleet.normal",):
         assert EN[k].strip() and KO[k].strip() and EN[k] != KO[k], k
     assert re.search(r"[^\x00-\x7f]", (A.STATIC / "i18n-ko.js").read_text()) is None

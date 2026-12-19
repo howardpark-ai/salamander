@@ -82,7 +82,7 @@ terminal page (`/terminal`, `terminal.html`) has the same link in a 44 px bar of
 
 **The menu.** On the page the ⋯ menu holds five short sections, then the version line. A section is a small dim title over ONE rounded box that holds its
 rows, with a hairline between two rows; the gap between two sections (16 px) is wider than the gap between a title and its box (6 px), so what belongs to
-what shows at a glance, and a title is never said again by its first row. The sections: Screens (Chat, Overview, Pages; the open one has a tick), the search
+what shows at a glance, and a title is never said again by its first row. The sections: the Board and Sessions groups (Sessions: Overview, Chat, Schedules, Machines, Usage; the open one has a tick), the search
 box (no title: the sidebar's own `#side-search` form and `#side-q` input, moved, so Ctrl+K and `/` open the menu and put the cursor in the box, and Enter opens
 the results in place), View (one row, Theme), Settings (Language, the sidebar foot's switch, moved and drawn small) and Advanced (one switch, no title). The
 session's facts and the Chat / Terminal switch are not drawn (with Advanced on they come back above the groups). The Shell button is on the bar, not in
@@ -95,7 +95,7 @@ tap area through `::after`) and the colours of what is new, set for the light an
 over the thread with an opaque background. `tests/test_v3_menu_layout_ui.py` holds it at 1440 and 390 px, light and dark, in both languages. Theme is one icon
 button that steps Auto, Light, Dark and round (the icon shows where it stands; its `aria-label` names the current mode and the next one, `v3.menu.colorNext`, "Theme: Light. Press for Dark", repainted on every press), kept in this browser (`localStorage`, `sala-v3-theme`) and
 applied as `<html data-theme>`, which the page's sheets already read. The Advanced switch is the saved setting `v3Advanced` (*Preferences*, `PUT api/prefs`,
-through the page's `savePrefs` as `showTools` is); with it on, the menu gains the Fleet tools section (Schedules, Machines, Usage analysis). Explanatory text
+through the page's `savePrefs` as `showTools` is); with it on, the Sessions group of the menu gains the Schedules and Machines rows (the Usage row is the owner's, Advanced or not). Explanatory text
 is a tooltip: a small button after the label opens one box (`#v3-tip`), a second click on it, a click outside or Escape closes it (Escape leaves the menu
 open); nothing opens on a hover or on focus alone, and no native `title` is left on what moved in. `tests/test_v3_menu_ui.py` holds the setting, the files,
 the sections in order, that no title is said again and no label is in the menu twice, the one group of rows per section (a line over each titled one, an icon on every menu row), the one Theme button, the shell button on the

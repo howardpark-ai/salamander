@@ -452,10 +452,10 @@ Every pid-keyed route (`/api/s/<pid>/...`) finds nothing at pid 0, and spend, us
 The page has one sidebar: the page's own `#sidebar`, drawn always, with Advanced off or on (Advanced gates entries inside it, not the sidebar). From the top:
 a fixed 44 px row with the fold button (`#v3-side-fold`, at x 8 to 52, open or folded) and, only when the sidebar is open, the wordmark (`#v3-wordmark`, a link
 to the chat session's own view, whichever session is open; a phone's drawer closes behind it) that shows only the signed-in account's display name (below), or
-"salamander" when nobody is signed in; the **Screens** (Chat, Overview, and Pages with Advanced on) at the same x and y open or folded (the icons at x 20 to 40, the
-entries 44 px high from y 48, 93 and 138); the search box, a bordered field as wide as the entries, 12 px under the last one and 12 px over the foot (its edge
+"salamander" when nobody is signed in; the menu's two groups, **Board** on top and **Sessions** under it, at the same x and y open or folded (the icons at x 20 to 40, the
+entries 44 px high); the search box, a bordered field as wide as the entries, 12 px under the last one and 12 px over the foot (its edge
 reads at 3:1 and its placeholder at 4.5:1 in both schemes); and the foot
-(`#v3-side-foot`): the Fleet tools (Advanced), the version line and, last, the account row (`#v3-acc-row`, a letter in a circle and the display name), whose one popup
+(`#v3-side-foot`): the version line and, last, the account row (`#v3-acc-row`, a letter in a circle and the display name), whose one popup
 holds what the ⋯ menu used to hold: Account (when signed in), Theme, Language, Notifications and the Advanced switch. Folded to its icon rail, the sidebar draws the
 account avatar alone at the bottom (a 44 px button at the icons' x); a press opens the same popup to the right of the rail, and the rail shows no version. The bar's ⋯ button stays only for what belongs to the open session (its facts and the Chat / Terminal switch, both Advanced only), so it is
 not drawn with Advanced off. The strip (Your move, On it) stays in the top bar, which is 45 px high on the chat.
@@ -476,6 +476,17 @@ sidebar opens (a phone's drawer, or the wide sidebar unfolded) the page calls `c
 An answer that is not JSON, or names an unknown state, draws no row. The row and its button are 44 px high, and the orange accent (`--accent`, 4.5:1 or better
 in both themes) shows while an update is available. The row carries no explanation: the app's text is the whole message.
 
+**The two groups** (`static/v3-rail.js`). *Sessions* (`#v3-screens`) is this app's own views: Overview, Chat, Schedules, Machines, Usage. Schedules and Machines are
+Advanced's (`static/v3-advanced.js` takes them out of the page with it off); Usage is the owner's, with Advanced off or on. For an account that is not the owner's (`data-owner="0"`) the page never makes the Schedules, Machines and Usage rows at all. *Board* (`#v3-board-group`) is the board
+the page links to (`SALA_BOARD_URL`): Your move, Working, Awaiting deploy, Waiting, Done, Projects, Canvas. Each Board row is a plain link to that view's address on the
+board (`<board address>/#your-move`, `/#agents-at-work`, `/#queued-release`, `/#waiting-list`, `/closed`, `/projects`; the board has no list of canvases, so Canvas
+opens the board's own address). The board stays its own page with its own sign-in: nothing is embedded and the page never calls it. With no board address configured
+the Board group is not drawn, and with it the two groups' small headings are not either (the menu is the one Sessions list). A count shows only where this page already
+has the number: Your move and Working carry the top strip's counts, Overview the number of sessions it lists, Schedules and Machines the counts their tabs load; the other
+rows have none. Folded to the icon rail, a **tap** on a row's icon shows its name and count in a tip beside it (`#v3-rail-tip`); a second tap on the same icon, a tap anywhere
+else, Esc or a change of address closes it, and a tap on the tip itself opens the page. Nothing opens on hover alone. A phone's drawer holds both groups (the bottom tab bar
+keeps its Chat and Overview tabs), and the groups and the search box scroll inside the drawer, so the foot stays in reach on a short window.
+
 The sidebar lists no session: the list of them is the Overview's Agents tab (Advanced). With Advanced on, the Chat entry carries the number of the chat
 session's replies not yet read ("9+" above nine) while another view is open.
 
@@ -484,7 +495,7 @@ session's replies not yet read ("9+" above nine) while another view is open.
 inline edit: Enter or Save keeps it, Escape cancels, empty goes back to the default; at most 40 characters) and through `PUT /api/account/name` with
 `{"name": "..."}` (the address is the one of the request's own sign-in cookie), and it is read as `name` in `GET /api/account`.
 
-On a wide window the sidebar is docked: 260 px open, or 60 px folded to an icon rail (the Screens as icons with their names as labels, and a search button
+On a wide window the sidebar is docked: 260 px open, or 60 px folded to an icon rail (both groups as icons with their names as labels, and a search button
 12 px under them, where the field's magnifier is). With no saved choice it is open from 1100 px and folded below. The fold button (`aria-expanded`, `aria-controls="sidebar"`) saves
 the choice in this browser (`localStorage` key `sala-v3-side`, `open` or `folded`; the rest of the preferences are the server's, this one is a per-device
 layout choice) and it is there after a reload; the icon rail's search button and Ctrl+K open it for the page without saving. At 800 px with the sidebar

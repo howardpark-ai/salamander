@@ -70,6 +70,7 @@ function render() {
   }
   const m = d.machines;
   document.getElementById("ov-n-machines").textContent = m.ok ? String(m.cards.length) : "";   // the tab's count
+  if (window.SalaV3Rail) SalaV3Rail.count("machines", m.ok ? m.cards.length : NaN);   // and the sidebar row's
   const none = $in("#mc-none");
   none.hidden = m.ok;
   none.textContent = m.ok ? "" : tl("mc.noReading", { reason: m.reason });

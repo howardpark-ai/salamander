@@ -38,6 +38,10 @@ STATE = "document.documentElement.getAttribute('data-v3-side')"
 PAGES = [pytest.param("/chat", id="chat"), pytest.param("/v3/overview", id="overview"), pytest.param("/v3/search?q=needle", id="search")]
 
 
+# the Sessions group's rows, by the Advanced switch (the test server's account is the owner's, so Usage is there with it off too)
+ROWS = {False: ["v3-go-overview", "v3-go-chat", "v3-go-usage"], True: ["v3-go-overview", "v3-go-chat", "v3-go-schedules", "v3-go-machines", "v3-go-usage"]}
+
+
 def side_at(browser, served, monkeypatch, path="/chat", size=DESKTOP, scheme="light", on=False, scripts=(), peers=False) -> None:
     """`path` in `size` and `scheme`, Advanced saved `on`; waits until the sidebar has been drawn."""
     if peers:
@@ -46,9 +50,9 @@ def side_at(browser, served, monkeypatch, path="/chat", size=DESKTOP, scheme="li
     open_at(browser, served, monkeypatch, path, size, scheme, doc=api_chat(), scripts=[SESSIONS_STUB, *scripts], ready=CHAT_READY if path == "/chat" else "")
     assert wait_for(browser, "!!document.getElementById('v3-wordmark') && !!document.getElementById('v3-go-chat') && !!document.getElementById(%s)" % json.dumps("v3-advanced"), 20.0)
     assert wait_for(browser, "document.documentElement.hasAttribute('data-v3-side')", 10.0)
-    # data-v3-side is set when the script loads, before the saved prefs are read: the page is in step with the switch only when the gate has taken the Pages row
+    # data-v3-side is set when the script loads, before the saved prefs are read: the page is in step with the switch only when the gate has taken the Schedules and Machines rows
     # out (off) or kept it (on) and the rail has set data-v3-advanced, which un-hides it
-    gate = f"!!document.getElementById('v3-go-pages') === {json.dumps(on)} && document.documentElement.hasAttribute('data-v3-advanced') === {json.dumps(on)}"
+    gate = f"!!document.getElementById('v3-go-schedules') === {json.dumps(on)} && document.documentElement.hasAttribute('data-v3-advanced') === {json.dumps(on)}"
     assert wait_for(browser, gate, 20.0), browser.evaluate("[...document.querySelectorAll('#v3-screens .v3-nav')].map((a) => a.id)")
 
 
@@ -81,7 +85,7 @@ SLOW_PREFS = """(() => { const real = window.fetch.bind(window);
 def test_side_at_returns_only_after_the_advanced_gate_has_run(served, browser, monkeypatch, on):
     side_at(browser, served, monkeypatch, "/v3/search?q=needle", DESKTOP, on=on, scripts=[SLOW_PREFS])
     nav = browser.evaluate(f"[...document.querySelectorAll('#v3-screens .v3-nav:not(.v3-nav-folded)')].filter({SHOWN}).map((a) => a.id)")
-    assert nav == ["v3-go-chat", "v3-go-overview"] + (["v3-go-pages"] if on else []), nav
+    assert nav == ROWS[on], nav
 
 
 @pytest.mark.parametrize("on", [False, True], ids=["advanced-off", "advanced-on"])
@@ -93,7 +97,7 @@ def test_the_sidebar_is_on_the_chat_and_on_pages_that_are_not_the_chat_docked_on
       sidebars: document.querySelectorAll('#sidebar, #v3-sidebar, .v3-sidebar').length, asides: document.querySelectorAll('aside').length,
       open:{SHOWN}(document.getElementById('v3-rail-open')), search: {SHOWN}(document.getElementById('side-q')) }})""")
     assert got["side"] and got["mark"] and got["pos"] == "static" and got["width"] == 260, got
-    assert got["nav"] == ["v3-go-chat", "v3-go-overview"] + (["v3-go-pages"] if on else []), got
+    assert got["nav"] == ROWS[on], got
     assert got["sidebars"] == 1 and got["asides"] == 1 and not got["open"] and got["search"], "one sidebar, and no drawer button on a wide window"
 
 
@@ -109,8 +113,8 @@ def test_on_a_phone_the_sidebar_is_the_drawer_the_bars_button_opens_on_the_chat_
       tabs: [...document.querySelectorAll('#v3-tabs .v3-tab')].filter({SHOWN}).map((a) => a.id), search: {SHOWN}(document.getElementById('side-q')),
       close: {SHOWN}(document.getElementById('side-close')), overflow: {OVERFLOW} }})""")
     assert got["mark"] and got["fold"] and got["search"] and not got["close"] and got["overflow"] == 0, got
-    # Chat and Overview are the bar's tabs on a phone: the drawer holds Pages (Advanced), the search box and the foot
-    assert got["label"] is False and got["nav"] == (["v3-go-pages"] if on else []), got
+    # the drawer holds the whole menu (the bar's tabs are Chat and Overview too), the search box and the foot
+    assert got["label"] is True and got["nav"] == ROWS[on], got
     assert got["tabs"] == ["v3-tab-chat", "v3-tab-overview"], got
 
 
@@ -165,7 +169,7 @@ def test_the_entries_the_menu_held_are_reachable_inside_the_sidebar_and_work_the
     click(browser, ".side-lang [data-lang='en']")
     assert wait_for(browser, "document.documentElement.lang === 'en'", 5.0)
     click(browser, "#v3-advanced")                                                    # Advanced: saved on the server, the gated pieces come in place
-    assert wait_for(browser, "state.prefs.v3Advanced === true && !!document.getElementById('v3-go-pages')", 10.0)
+    assert wait_for(browser, "state.prefs.v3Advanced === true && !!document.getElementById('v3-go-schedules')", 10.0)
     assert browser.evaluate("location.pathname").endswith("/chat"), "no navigation"
 
 
@@ -177,9 +181,9 @@ def test_the_more_button_is_not_drawn_with_advanced_off_and_with_it_on_its_menu_
     press(browser, "#top-menu-btn")
     assert wait_for(browser, "document.body.classList.contains('top-menu-open')", 5.0)
     got = browser.evaluate("""({ sections: [...document.querySelectorAll('#top-tools section')].map((s) => s.id), tabs: !!document.querySelector('#top-tools .tabs'), facts: !!document.getElementById('menu-session'),
-      searchIn: !!document.querySelector('#top-tools #side-search'), advanced: !!document.querySelector('#top-tools #v3-advanced'), fleet: !!document.querySelector('#top-tools #v3-sec-fleet') })""")
+      searchIn: !!document.querySelector('#top-tools #side-search'), advanced: !!document.querySelector('#top-tools #v3-advanced'), fleet: !!document.querySelector('#top-tools #v3-screens') })""")
     assert got["sections"] == ["menu-session", "menu-view"] and got["tabs"] and got["facts"] and not got["searchIn"] and not got["advanced"] and not got["fleet"], got
-    assert browser.evaluate("!!document.querySelector('#sidebar #v3-sec-fleet') && !!document.querySelector('#sidebar #v3-go-pages')"), "the Fleet tools and Pages are in the sidebar"
+    assert browser.evaluate("!!document.querySelector('#sidebar #v3-go-schedules') && !!document.querySelector('#sidebar #v3-go-machines')"), "Schedules and Machines are rows of the sidebar's Sessions group"
 
 
 # ── fold ─────────────────────────────────────────────────────────────────────
@@ -203,7 +207,7 @@ def test_the_fold_button_folds_to_an_icon_rail_and_the_choice_is_there_after_a_r
       mainLeft: document.getElementById('main').getBoundingClientRect().left, overflow: {OVERFLOW} }})""")
     assert got["state"] == "folded" and got["saved"] == "folded" and got["width"] == 60 and got["expanded"] == "false", got
     assert got["labels"] == 0 and not got["search"] and got["foot"] and got["footKids"] == ["v3-acc-row"] and got["names"] and not got["mark"], got   # the rail's foot is the account avatar alone
-    assert got["icons"] == ["v3-go-chat", "v3-go-overview", "v3-go-pages", "v3-nav-search"] and got["mainLeft"] == 60 and got["overflow"] == 0, got
+    assert got["icons"] == ROWS[True] + ["v3-nav-search"] and got["mainLeft"] == 60 and got["overflow"] == 0, got
     reload(browser)
     assert browser.evaluate(STATE) == "folded" and browser.evaluate(WIDTH) == 60 and browser.evaluate(f"localStorage.getItem({json.dumps(SIDE)})") == "folded"
     fold(browser)
@@ -245,7 +249,7 @@ def test_the_phone_drawer_opens_from_the_bar_and_closes_on_escape_and_on_a_tap_o
     open_drawer(browser)
     got = browser.evaluate(f"""({{ expanded: document.getElementById('v3-rail-open').getAttribute('aria-expanded'), width: {WIDTH}, label: {SHOWN}(document.querySelector('#v3-go-overview .v3-lbl')),
       search: {SHOWN}(document.getElementById('side-q')), foot: {SHOWN}(document.getElementById('v3-side-foot')), scrim: {SHOWN}(document.getElementById('scrim')), overflow: {OVERFLOW} }})""")
-    assert got["expanded"] == "true" and not got["label"] and got["search"] and got["foot"] and got["scrim"] and 200 <= got["width"] <= 300 and got["overflow"] == 0, got
+    assert got["expanded"] == "true" and got["label"] and got["search"] and got["foot"] and got["scrim"] and 200 <= got["width"] <= 300 and got["overflow"] == 0, got
     key(browser, "Escape", "Escape", 27)                                            # Escape
     assert wait_for(browser, "!document.body.classList.contains('side-open')", 5.0)
     assert wait_for(browser, "document.activeElement && document.activeElement.id === 'v3-rail-open'", 5.0), "the focus is back on the bar's button"

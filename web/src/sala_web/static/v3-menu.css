@@ -1,7 +1,7 @@
 /* The page's everyday menu (v3-menu.js). The server puts this sheet in the page (index.html, <!--v3-->), and every rule here sits under
    html[data-ui="v3"], so none can reach another page (the terminal's).
 
-   The sections of the sidebar's foot (Account, View, Settings, Advanced, and with Advanced on the Fleet tools), the Search field under the sidebar's entries, then the version line (v3.css); the ⋯ menu under the bar keeps the open session's own Session and View boxes. The rules apply to both containers, and the ones near the end restyle the sidebar's foot (lines and icons, no boxes). A section is a small dim title over the one group that holds its rows;
+   The sections of the sidebar's foot (Account, View, Settings, Advanced), the Search field under the sidebar's entries, then the version line (v3.css); the ⋯ menu under the bar keeps the open session's own Session and View boxes. The rules apply to both containers, and the ones near the end restyle the sidebar's foot (lines and icons, no boxes). A section is a small dim title over the one group that holds its rows;
    the gap between two titled sections is wider than the gap between two rows. Every row is at least 44 px high, so a tap lands at 390 px wide. The menu fits the
    window and scrolls inside itself where the window is shorter. The light and the dark colours of what is new here (the tooltip, the switch, the theme
    button, the language segment) are set below, for the system's scheme and for a choice made in the menu (<html data-theme>). */

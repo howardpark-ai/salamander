@@ -286,6 +286,7 @@ function render() {
   }
   const c = d.counts;
   document.getElementById("ov-n-schedules").textContent = String(c.timers);   // the tab's count
+  if (window.SalaV3Rail) SalaV3Rail.count("schedules", c.timers);   // and the sidebar row's
   const list = sortJobs(d.timers.filter((t) => !sc.flaggedOnly || t.flags.length), sortKey(), sc.dir);
   const parts = [tl("sch.count.jobs", { n: c.timers }), tl("sch.count.cron", { n: c.cron }), tl("sch.count.flagged", { n: c.flagged })];
   const why = Object.entries(c.byReason).map(([k, n]) => tl("sch.count.reason", { n, reason: flagWord(k) }));
