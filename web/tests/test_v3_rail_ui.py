@@ -65,10 +65,10 @@ def test_the_sidebar_lists_no_session(served, browser, monkeypatch, size):
       sessionLinks: [...document.querySelectorAll('#sidebar a[href]')].filter({SHOWN}).filter((a) => /(^|\\/)s\\/[^/]+$/.test(a.getAttribute('href'))).length,
       old: document.querySelectorAll('#session-list *').length,
       text: document.getElementById('sidebar').innerText }})""")
-    # the groups and the search box scroll as one block between the head and the foot; a phone's drawer has the On it row's nav (v3-waits) first in it
+    # the groups and the search box scroll as one block between the head and the foot; a phone's drawer has the On it row's nav (v3-waits) between the groups and the search box
     assert got["blocks"] == ["side-head", "v3-side-scroll", "v3-side-foot"], got
     inner = browser.evaluate(f"[...document.getElementById('v3-side-scroll').children].filter({SHOWN}).map((e) => e.id)")
-    assert inner == (["v3-waits"] if size == PHONE else []) + ["v3-screens", "v3-sec-search"], inner
+    assert inner == ["v3-screens"] + (["v3-waits"] if size == PHONE else []) + ["v3-sec-search"], inner
     assert got["entries"] == ["v3-go-overview", "v3-go-chat", "v3-go-schedules", "v3-go-machines", "v3-go-usage"], got
     if size == PHONE:   # the bar keeps Chat and Overview too: the drawer holds the whole menu
         assert browser.evaluate(f"[...document.querySelectorAll('#v3-tabs .v3-tab')].filter({SHOWN}).map((e) => e.id)") == ["v3-tab-chat", "v3-tab-overview"], "the bar holds Chat and Overview"
@@ -122,6 +122,8 @@ def test_in_a_short_window_the_search_box_keeps_its_room_and_the_lower_part_scro
     rail_at(browser, served, monkeypatch)
     browser.send("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 400, "deviceScaleFactor": 1, "mobile": False})
     assert wait_for(browser, "innerHeight === 400 && document.getElementById('sidebar').getBoundingClientRect().height <= 400.5", 10.0), browser.evaluate("[innerHeight, document.getElementById('sidebar').getBoundingClientRect().height]")
+    # the groups and the search box scroll as one block above the foot: at the end of that scroll the box has its 12 px above the foot (and 12 under the last entry, wherever it is scrolled)
+    browser.evaluate("document.getElementById('v3-side-scroll').scrollTop = document.getElementById('v3-side-scroll').scrollHeight")
     m = browser.evaluate(FIELD)
     assert m["below"] == pytest.approx(12, abs=0.6) and m["above"] == pytest.approx(12, abs=0.6) and m["field"]["h"] == pytest.approx(44, abs=0.6), m
     assert browser.evaluate("(() => { const m = document.getElementById('v3-side-scroll'), f = document.getElementById('v3-side-foot'); return m.scrollHeight > m.clientHeight && f.getBoundingClientRect().bottom <= innerHeight + 0.5 && f.scrollHeight <= f.clientHeight + 1; })()"), 'the groups scroll, the foot keeps its room'

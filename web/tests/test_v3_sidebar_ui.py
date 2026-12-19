@@ -249,7 +249,7 @@ def test_the_phone_drawer_opens_from_the_bar_and_closes_on_escape_and_on_a_tap_o
     open_drawer(browser)
     got = browser.evaluate(f"""({{ expanded: document.getElementById('v3-rail-open').getAttribute('aria-expanded'), width: {WIDTH}, label: {SHOWN}(document.querySelector('#v3-go-overview .v3-lbl')),
       search: {SHOWN}(document.getElementById('side-q')), foot: {SHOWN}(document.getElementById('v3-side-foot')), scrim: {SHOWN}(document.getElementById('scrim')), overflow: {OVERFLOW} }})""")
-    assert got["expanded"] == "true" and not got["label"] and got["search"] and got["foot"] and got["scrim"] and 200 <= got["width"] <= 300 and got["overflow"] == 0, got
+    assert got["expanded"] == "true" and got["label"] and got["search"] and got["foot"] and got["scrim"] and 200 <= got["width"] <= 300 and got["overflow"] == 0, got
     key(browser, "Escape", "Escape", 27)                                            # Escape
     assert wait_for(browser, "!document.body.classList.contains('side-open')", 5.0)
     assert wait_for(browser, "document.activeElement && document.activeElement.id === 'v3-rail-open'", 5.0), "the focus is back on the bar's button"

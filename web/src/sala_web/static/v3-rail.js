@@ -143,7 +143,9 @@
     a.addEventListener("click", () => { if (typeof setDrawer === "function") setDrawer(false); });
     return a;
   };
-  for (const [name, key, hash, count] of SCREENS) L[name] = rowOf(name, key, addr ? addr.path(hash) || "./" : "./", "v3-go-" + name, count);
+  // an account that is not the owner's (data-owner="0") never has Schedules, Machines or Usage: its rows are not made, so no state of the switch, and no wait for the gate, can show them
+  const notOwner = root.dataset.owner === "0";
+  for (const [name, key, hash, count] of SCREENS) if (!(notOwner && (name === "schedules" || name === "machines" || name === "usage"))) L[name] = rowOf(name, key, addr ? addr.path(hash) || "./" : "./", "v3-go-" + name, count);
   const links = Object.values(L);
   screens.append(...links);
   const boardLink = $("#v3-board");

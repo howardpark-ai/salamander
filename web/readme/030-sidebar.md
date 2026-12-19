@@ -477,13 +477,13 @@ An answer that is not JSON, or names an unknown state, draws no row. The row and
 in both themes) shows while an update is available. The row carries no explanation: the app's text is the whole message.
 
 **The two groups** (`static/v3-rail.js`). *Sessions* (`#v3-screens`) is this app's own views: Overview, Chat, Schedules, Machines, Usage. Schedules and Machines are
-Advanced's (`static/v3-advanced.js` takes them out of the page with it off); Usage is the owner's, with Advanced off or on. *Board* (`#v3-board-group`) is the board
+Advanced's (`static/v3-advanced.js` takes them out of the page with it off); Usage is the owner's, with Advanced off or on. For an account that is not the owner's (`data-owner="0"`) the page never makes the Schedules, Machines and Usage rows at all. *Board* (`#v3-board-group`) is the board
 the page links to (`SALA_BOARD_URL`): Your move, Working, Awaiting deploy, Waiting, Done, Projects, Canvas. Each Board row is a plain link to that view's address on the
 board (`<board address>/#your-move`, `/#agents-at-work`, `/#queued-release`, `/#waiting-list`, `/closed`, `/projects`; the board has no list of canvases, so Canvas
 opens the board's own address). The board stays its own page with its own sign-in: nothing is embedded and the page never calls it. With no board address configured
 the Board group is not drawn, and with it the two groups' small headings are not either (the menu is the one Sessions list). A count shows only where this page already
 has the number: Your move and Working carry the top strip's counts, Overview the number of sessions it lists, Schedules and Machines the counts their tabs load; the other
-rows have none. Folded to the icon rail, a **tap** on a row's icon shows its name and count in a tip beside it (`#v3-rail-tip`); a second tap on the tip, a tap anywhere
+rows have none. Folded to the icon rail, a **tap** on a row's icon shows its name and count in a tip beside it (`#v3-rail-tip`); a second tap on the same icon, a tap anywhere
 else, Esc or a change of address closes it, and a tap on the tip itself opens the page. Nothing opens on hover alone. A phone's drawer holds both groups (the bottom tab bar
 keeps its Chat and Overview tabs), and the groups and the search box scroll inside the drawer, so the foot stays in reach on a short window.
 

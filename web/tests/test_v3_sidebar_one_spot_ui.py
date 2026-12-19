@@ -81,9 +81,9 @@ def test_wide_the_toggle_and_the_entries_do_not_move_between_open_and_closed(ser
         assert near(opened[k], closed[k]) or k in ("chat", "overview", "pages"), (k, opened[k], closed[k])
     for k in ("chat", "overview", "pages"):
         assert opened[k][1] == closed[k][1] and opened[k][3] == closed[k][3], (k, opened[k], closed[k])
-    # the search (the box open, the icon closed) is at the same y, 12 px under Pages
+    # the search (the box open, the icon closed) is at the same y, 12 px under Usage, the last of the five rows (Overview 48, Chat 93, Schedules 138, Machines 183, Usage 228)
     for at in (closed["closed-search"], opened["open-search"]):
-        assert at[1] == pytest.approx(194, abs=0.6) and at[3] == pytest.approx(238, abs=0.6), (opened["open-search"], closed["closed-search"])
+        assert at[1] == pytest.approx(284, abs=0.6) and at[3] == pytest.approx(328, abs=0.6), (opened["open-search"], closed["closed-search"])
     # the toggle is the same button the other way round
     fold(browser)
     again = measure(browser)
@@ -94,7 +94,7 @@ def test_wide_the_closed_rail_has_the_toggle_the_screens_and_search_and_keeps_ev
     side_at(browser, served, monkeypatch, "/chat", DESKTOP, on=True)
     fold(browser)
     got = browser.evaluate(f"""[...document.querySelectorAll('#v3-side-fold, #v3-screens .v3-nav')].filter({SHOWN}).map((e) => ({{ id: e.id, w: e.getBoundingClientRect().width, h: e.getBoundingClientRect().height, name: e.getAttribute('aria-label') }}))""")
-    assert [g["id"] for g in got] == ["v3-side-fold", "v3-go-overview", "v3-go-chat", "v3-go-schedules", "v3-go-machines", "v3-nav-search"], got
+    assert [g["id"] for g in got] == ["v3-side-fold", "v3-go-overview", "v3-go-chat", "v3-go-schedules", "v3-go-machines", "v3-go-usage", "v3-nav-search"], got
     assert all(g["w"] >= 43.9 and g["h"] >= 43.9 and g["name"] for g in got), got
 
 
