@@ -11,7 +11,7 @@ Held, no browser:
     what the page must not have); every word the script names is in both tables (test_i18n.py holds the rest).
 
 Held, in a browser (the chat session open, as the bar's tests have it):
-  - the sidebar: Screens (Chat, Overview), the search box (no title), then the foot with the account row and the version line under it; the row opens ONE popup
+  - the sidebar: the Sessions group (Overview, Chat, Usage; Schedules and Machines with Advanced), the search box (no title), then the foot with the account row and the version line under it; the row opens ONE popup
     (the account, when the server has a source; Settings: Theme, Language, Notifications; Advanced, no title; Sign out), which holds every control the menu had; the session's facts and the Chat / Terminal switch are not drawn; `/` still draws them and keeps the search box in its sidebar;
   - a title is never said again: no word is both a section's title and its first row's label, and no label is in the menu twice; each section's rows sit
     in ONE box, the gap between two sections is wider than the gap between two rows; Theme is one button; Advanced is said once;
@@ -136,7 +136,7 @@ def test_every_word_the_script_names_is_in_both_tables():
     for k in keys:
         assert f'"{k}"' in en and f'"{k}"' in ko, k
     rail_keys = set(re.findall(r"""["']((?:v3\.menu|v3\.side)\.[A-Za-z0-9_]*[A-Za-z0-9_])["']""", (A.STATIC / "v3-rail.js").read_text()))
-    assert {"v3.menu.pages", "v3.menu.screens", "v3.side.home", "v3.side.toggle"} <= rail_keys, rail_keys   # the Screens and the wordmark are the rail script's
+    assert {"v3.menu.board", "v3.menu.sessions", "v3.menu.usage", "v3.side.home", "v3.side.toggle"} <= rail_keys, rail_keys   # the two groups and the wordmark are the rail script's
     for k in rail_keys:
         assert f'"{k}"' in en and f'"{k}"' in ko, k
     for table in (en, ko):   # the old page keeps its toggle's words; the menu drops the theme tip; the bar's button has its own name
@@ -178,19 +178,18 @@ ROWS = r"""(() => {
 @pytest.mark.parametrize("scheme", SCHEMES)
 @pytest.mark.parametrize("size", SIZES)
 def test_the_sidebar_holds_the_screens_the_search_box_and_three_sections_with_the_version_line_last(served, browser, monkeypatch, size, scheme):
-    """The ⋯ menu's entries are in the sidebar: the Screens (Chat, Overview) on top, the search box under them, then the foot (the account row, whose popup holds Settings and Advanced; the version line)."""
+    """The ⋯ menu's entries are in the sidebar: the Sessions group (Overview, Chat, Usage) on top, the search box under it, then the foot (the account row, whose popup holds Settings and Advanced; the version line)."""
     menu_at(browser, served, monkeypatch, size, scheme)
     m = browser.evaluate(ROWS)
-    assert m["heads"] == ["Settings"], m["heads"]   # the Advanced switch is a row with no title over it; the Screens and the search box sit above the foot
+    assert m["heads"] == ["Settings"], m["heads"]   # the Advanced switch is a row with no title over it; the groups and the search box sit above the foot
     assert m["ids"] == (["v3-sec-tools"] if size == PHONE else []) + ["v3-sec-settings", "v3-sec-advanced"], m["ids"]   # a phone's popup also holds the Shell and Reload rows (Tools)   # the popup's sections (no account source here); the version line is in the foot, outside it
     assert [r["cls"] for r in m["rows"]] == (["v3-acc-tool"] * 2 if size == PHONE else []) + ["v3-color"] + (["v3-color-pick"] if scheme == "dark" else []) + ["v3-lang", "v3-push", "v3-adv"], [r["cls"] for r in m["rows"]]   # a phone's Shell and Reload rows lead
     by = {r["cls"]: r["text"].replace("?", "").strip() for r in m["rows"]}
-    if size == PHONE:   # Chat and Overview are the bar's tabs; the drawer has no row to a screen (Pages is Advanced)
-        assert m["screens"] == [], m["screens"]
+    SESSIONS = [["v3-go-overview", "Overview"], ["v3-go-chat", "Chat"], ["v3-go-usage", "Usage"]]   # Schedules and Machines are Advanced's, Usage the owner's (this server has no owner list)
+    assert m["screens"] == SESSIONS, m["screens"]   # the drawer holds the whole menu, a phone's too
+    if size == PHONE:   # and the bar keeps Chat and Overview as tabs
         tabs = browser.evaluate("[...document.querySelectorAll('#v3-tabs .v3-tab')].filter((a) => a.getClientRects().length).map((a) => [a.id, a.querySelector('.v3-tab-t').textContent.trim()])")
         assert tabs == [["v3-tab-chat", "Chat"], ["v3-tab-overview", "Overview"]], tabs
-    else:
-        assert m["screens"] == [["v3-go-chat", "Chat"], ["v3-go-overview", "Overview"]], m["screens"]   # Screens has no row to another page (Pages is Advanced)
     assert by["v3-color"] == "Theme" and by["v3-lang"].startswith("Language") and by["v3-push"] == "Notifications" and by["v3-adv"] == "Advanced", by
     assert "Thinking" not in browser.evaluate("document.getElementById('sidebar').innerText"), "the thinking and tool-call toggle is not in the sidebar"
     tops = [r["t"] for r in m["rows"]]
@@ -199,13 +198,13 @@ def test_the_sidebar_holds_the_screens_the_search_box_and_three_sections_with_th
     assert m["session"] is False and m["tabs"] is False, "the session's facts and the Chat / Terminal switch are not drawn"
     assert m["searchInSection"] is True and m["searchInSide"] is True and m["searchInMenu"] is False, "the search box is the sidebar's own form, in its own section above the lower part"
     # the order down the sidebar: the screens, the search box, the lower part
-    parts = ['#sidebar .side-head', '#v3-sec-search', '#v3-side-foot'] if size == PHONE else ['#v3-screens', '#v3-sec-search', '#v3-side-foot']   # a phone's Screens nav holds no row (Advanced off): it is not drawn
+    parts = ['#sidebar .side-head', '#v3-screens', '#v3-sec-search', '#v3-side-foot']
     order = browser.evaluate(f"{json.dumps(parts)}.map((s) => document.querySelector(s).getBoundingClientRect().top)")
-    assert order == sorted(order) and len(set(order)) == 3, order
+    assert order == sorted(order) and len(set(order)) == 4, order
     # Chat is where the page is
     here = "v3-tab-chat" if size == PHONE else "v3-go-chat"
     assert browser.evaluate(f"document.getElementById({json.dumps(here)}).getAttribute('aria-current')") == "page"
-    assert browser.evaluate("document.getElementById('v3-screens').getAttribute('aria-label')") == "Screens", "the Screens have a name for a screen reader (no visible title)"
+    assert browser.evaluate("document.getElementById('v3-screens').getAttribute('aria-label')") == "Sessions", "the group has a name for a screen reader (no visible title)"
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)
@@ -224,7 +223,7 @@ def test_at_390_the_menu_fits_the_window_and_every_row_and_control_is_44_px_high
     search = browser.evaluate("['side-q', 'side-search'].map((i) => { const e = document.getElementById(i); return e && [i, e.getBoundingClientRect().height]; })")   # the box is above the lower part now
     assert all(search) and all(h >= 43.9 for _, h in search), search
     screens = browser.evaluate("[...document.querySelectorAll('#v3-screens a')].filter((a) => a.getClientRects().length).map((a) => [a.id, a.getBoundingClientRect().height])")
-    assert screens == [], screens   # Chat and Overview are not in the drawer; they are the bar's tabs, and a tab is 48 px (57 px with its margin and rule, 81 px with a 24 px inset)
+    assert [i for i, _ in screens] == ["v3-go-overview", "v3-go-chat", "v3-go-usage"] and all(h >= 43.9 for _, h in screens), screens   # the drawer holds the whole menu; the bar's tab is 48 px (57 px with its margin and rule, 81 px with a 24 px inset)
     tabs = browser.evaluate("[...document.querySelectorAll('#v3-tabs .v3-tab')].filter((a) => a.getClientRects().length).map((a) => [a.id, a.getBoundingClientRect().height, a.getBoundingClientRect().width])")
     assert len(tabs) == 2 and all(h >= 43.9 and w >= 43.9 for _, h, w in tabs), tabs
     assert all(c["h"] >= 43.9 for c in m["controls"] if c["tag"] == "label"), [c for c in m["controls"] if c["tag"] == "label"]
@@ -274,7 +273,7 @@ def test_the_advanced_switch_is_off_saves_on_the_server_and_is_there_after_a_rel
     assert prefs_of(served)["v3Advanced"] is False and browser.evaluate("document.getElementById('v3-advanced').checked") is False
     assert browser.evaluate("document.getElementById('v3-advanced').getAttribute('role')") == "switch"
     before = browser.evaluate(ROWS)["ids"]
-    assert browser.evaluate("document.querySelector('#v3-side-foot > #v3-sec-fleet')") is None
+    assert browser.evaluate("document.getElementById('v3-go-machines')") is None
     click(browser, "#v3-advanced")
     assert wait_for(browser, "document.getElementById('v3-advanced').checked === true", 5.0)
     end = time.time() + 10
@@ -282,9 +281,9 @@ def test_the_advanced_switch_is_off_saves_on_the_server_and_is_there_after_a_rel
         time.sleep(0.1)
     assert prefs_of(served)["v3Advanced"] is True, "saved on the server"
     assert json.loads((served["settings"].state_dir / "prefs.json").read_text())["v3Advanced"] is True
-    # the switch now brings back what Advanced holds (v3-advanced.js GATE): the session's facts above the groups and the Fleet tools group after Advanced; nothing else moves
+    # the switch now brings back what Advanced holds (v3-advanced.js GATE): the session's facts above the groups, and the Schedules and Machines rows of the Sessions group; nothing else moves
     assert browser.evaluate(ROWS)["ids"] == before, "the popup's sections do not move"
-    assert wait_for(browser, "!!document.querySelector('#v3-side-foot > #v3-sec-fleet')", 5.0), "with Advanced on the sidebar's foot gains the Fleet tools group, above the account row"
+    assert wait_for(browser, "!!document.getElementById('v3-go-schedules') && !!document.getElementById('v3-go-machines')", 5.0), "with Advanced on the Sessions group gains Schedules and Machines"
     assert wait_for(browser, "document.getElementById('top-tools').contains(document.getElementById('menu-session')) && document.getElementById('top-menu-btn').getClientRects().length > 0", 5.0), "and the ⋯ menu (the session's facts, Chat / Terminal) is back on the bar"
     browser.evaluate("window.__stale = true; location.reload(); ''")
     browser.wait_ready(f"{CHAT_READY} && !window.__stale")
@@ -406,21 +405,21 @@ def test_the_language_switch_words_the_menu_at_once_with_no_reload(served, brows
     menu_at(browser, served, monkeypatch, PHONE)
     browser.evaluate("window.__same = true; ''")
     heads = lambda: browser.evaluate("[...document.querySelectorAll('#v3-acc-pop h3.menu-head')].filter((h) => h.getClientRects().length).map((h) => h.textContent)")  # noqa: E731
-    assert heads() == ["Settings"] and browser.evaluate("document.getElementById('v3-screens').getAttribute('aria-label')") == "Screens"
+    assert heads() == ["Settings"] and browser.evaluate("document.getElementById('v3-screens').getAttribute('aria-label')") == "Sessions"
     click(browser, ".side-lang [data-lang='ko']")
     assert wait_for(browser, "document.documentElement.lang === 'ko'", 5.0)
     want = browser.evaluate("['v3.menu.settings'].map((k) => SalaI18n.t(k))")
-    assert heads() == want and want[0] != "Settings" and browser.evaluate("document.getElementById('v3-screens').getAttribute('aria-label') === SalaI18n.t('v3.menu.screens')") and browser.evaluate("SalaI18n.t('v3.menu.screens')") != "Screens", want
+    assert heads() == want and want[0] != "Settings" and browser.evaluate("document.getElementById('v3-screens').getAttribute('aria-label') === SalaI18n.t('v3.menu.sessions')") and browser.evaluate("SalaI18n.t('v3.menu.sessions')") != "Sessions", want
     assert browser.evaluate("document.getElementById('v3-theme').getAttribute('aria-label').startsWith(SalaI18n.t('v3.menu.color'))") and browser.evaluate("document.getElementById('v3-color-l').textContent") == browser.evaluate("SalaI18n.t('v3.menu.color')")
     assert browser.evaluate("document.getElementById('shell-btn').getAttribute('aria-label')") == browser.evaluate("SalaI18n.t('v3.bar.shell')")
-    assert browser.evaluate("window.__same === true && document.getElementById('v3-go-overview').textContent === SalaI18n.t('common.overview') && document.getElementById('v3-tab-overview').textContent === SalaI18n.t('common.overview')"), "no reload, the links worded again"
+    assert browser.evaluate("window.__same === true && document.querySelector('#v3-go-overview .v3-lbl').textContent === SalaI18n.t('common.overview') && document.getElementById('v3-tab-overview').textContent === SalaI18n.t('common.overview')"), "no reload, the links worded again"
     click(browser, ".v3-tip-btn[data-tip='v3.menu.advancedTip']")
     assert tip_state(browser)["text"] == browser.evaluate("SalaI18n.t('v3.menu.advancedTip')")
     # the box opens under its button, over the language row (the sidebar's foot is narrow): its button shuts it, as a hand would, then the language is pressed
     click(browser, ".v3-tip-btn[data-tip='v3.menu.advancedTip']")
     assert tip_state(browser)["open"] == []
     click(browser, ".side-lang [data-lang='en']")
-    assert wait_for(browser, "document.documentElement.lang === 'en' && document.getElementById('v3-screens').getAttribute('aria-label') === 'Screens'", 5.0)
+    assert wait_for(browser, "document.documentElement.lang === 'en' && document.getElementById('v3-screens').getAttribute('aria-label') === 'Sessions'", 5.0)
     click(browser, ".v3-tip-btn[data-tip='v3.menu.advancedTip']")
     assert tip_state(browser)["text"] == "Shows the tools for running several sessions. It is saved on the server, so every device you use follows it."
 
@@ -483,7 +482,7 @@ STRUCT = r"""(() => {
 
 
 def all_sections(browser) -> list[dict]:
-    """Every section drawn below the Screens: the sidebar's (the search box, and the Fleet tools when Advanced is on) then the account popup's (the account and Sign out when
+    """Every section drawn below the groups: the sidebar's (the search box) then the account popup's (the account and Sign out when
     the server has an account source, Settings, Advanced), each in the page's order."""
     return browser.evaluate(STRUCT)["secs"]
 
@@ -508,8 +507,8 @@ def test_a_title_is_never_said_again_by_its_first_row_and_no_label_is_in_the_men
     assert len(low) == len(set(low)), f"a label is in the menu twice: {labels}"
     assert sum(1 for x in low if x == "advanced") == 1 and browser.evaluate("document.querySelector('#v3-sec-advanced h3') === null"), "Advanced is said once"
     # a word of a title that a row says again (checked on the real text in the page, in both languages: the tables hold the words)
-    en = browser.evaluate("['v3.menu.screens', 'v3.menu.settings'].map((k) => SalaI18n.t(k))")
-    assert en == ["Screens", "Settings"]
+    en = browser.evaluate("['v3.menu.sessions', 'v3.menu.settings'].map((k) => SalaI18n.t(k))")
+    assert en == ["Sessions", "Settings"]
 
 
 def test_a_title_is_not_said_again_by_its_first_row_with_advanced_on_and_in_korean(served, browser, monkeypatch):
@@ -520,7 +519,7 @@ def test_a_title_is_not_said_again_by_its_first_row_with_advanced_on_and_in_kore
             click(browser, ".side-lang [data-lang='ko']")
             assert wait_for(browser, "document.documentElement.lang === 'ko'", 5.0)
         secs = [s for s in all_sections(browser) if s["title"]]
-        assert "v3-sec-fleet" in [s["id"] for s in secs], [s["id"] for s in secs]
+        assert "v3-sec-fleet" not in [s["id"] for s in secs], [s["id"] for s in secs]   # the Fleet tools group is gone: its rows are in the Sessions group
         for s in secs:
             assert s["first"] and words(s["title"]).isdisjoint(words(s["first"])) and s["title"] != s["first"], (lang, s["title"], s["first"])
 
@@ -536,8 +535,8 @@ def test_each_section_s_rows_sit_in_one_group_and_a_titled_section_starts_furthe
         assert s["grps"] == 1 and s["rowsInGrp"] and s["rowsInside"], s
         if s["title"]:
             assert 0 < s["grp"]["t"] - s["head"]["b"] <= 10, ("the title sits just over its rows", s["id"], s["head"], s["grp"])
-    nav = browser.evaluate(STRUCT)["nav"]   # the Screens' links (Chat, Overview) are the rows of one group, as the Screens section's rows were in the menu
-    assert len(nav) >= (0 if size == PHONE else 2), nav   # on a phone the Screens' Chat and Overview are the bar's tabs; with Advanced off the drawer has no such row
+    nav = browser.evaluate(STRUCT)["nav"]   # the Sessions group's links are the rows of one group
+    assert len(nav) >= 3, nav   # Overview, Chat and Usage, a phone's drawer too
     rows_gap = [b["t"] - a["b"] for s in secs for a, b in zip(s["rowBoxes"], s["rowBoxes"][1:])] + [b["t"] - a["b"] for a, b in zip(nav, nav[1:])]
     assert rows_gap and max(rows_gap) <= 1.5, f"two rows of one group are 1 px apart at most: {rows_gap}"
     in_pop = [s for s in secs if s["pop"]]

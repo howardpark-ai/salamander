@@ -7,7 +7,7 @@ Positions are measured as boxes, in window pixels, at 1280 x 800 (docked sidebar
     45 px high, so its rule is under the toggle's row;
   - the logo and the display name are in the head only while the sidebar is open, after the toggle; the closed rail has no logo; the open head holds the name and
     nothing else ("salamander : ..." is gone);
-  - phone: the drawer holds Pages (Advanced) right under the toggle's row (Chat and Overview are the bottom tab bar's); the bar's button is x 8 to 52, y 0 to 44, and the drawer's own toggle is at that same spot, so the thumb that opens the drawer closes it; the old close X is
+  - phone: the drawer holds the whole menu, Overview right under the toggle's row; the bar's button is x 8 to 52, y 0 to 44, and the drawer's own toggle is at that same spot, so the thumb that opens the drawer closes it; the old close X is
     not drawn; the scrim, Escape and Back still close it; every target is 44 px; aria labels are unchanged;
   - the display name: the Account row shows it with a small inline edit (Enter or Save keeps it, Escape leaves it, an empty name takes it away) and the header follows.
 Not held here: the server's side of the name (test_display_name.py)."""
@@ -32,7 +32,7 @@ POINTS = {
     "fold": "#v3-side-fold",
     "chat": "#v3-go-chat", "chat-icon": "#v3-go-chat .v3-ic",
     "overview": "#v3-go-overview", "overview-icon": "#v3-go-overview .v3-ic",
-    "pages": "#v3-go-pages", "pages-icon": "#v3-go-pages .v3-ic",
+    "pages": "#v3-go-schedules", "pages-icon": "#v3-go-schedules .v3-ic",
     "bar": "#v3-bar",
 }
 
@@ -49,9 +49,9 @@ def near(box, want, tol=0.6):
 
 
 def entries(m: dict, folded: bool) -> None:
-    """The entries every state has: the toggle, and Chat / Overview / Pages at the same y (the icons at x 20 to 40)."""
+    """The entries every state has: the toggle, and Overview / Chat / Schedules at the same y (the icons at x 20 to 40)."""
     assert near(m["fold"], [8, 0, 52, 44]), ("toggle", m["fold"])
-    for name, top in (("chat", 48), ("overview", 93), ("pages", 138)):
+    for name, top in (("overview", 48), ("chat", 93), ("pages", 138)):
         assert m[name][1] == pytest.approx(top, abs=0.6) and m[name][3] == pytest.approx(top + 44, abs=0.6), (name, m[name])
         assert m[name][0] == pytest.approx(8, abs=0.6) and m[name + "-icon"][0] == pytest.approx(20, abs=0.6) and m[name + "-icon"][2] == pytest.approx(40, abs=0.6), (name, m)
     assert m["bar"][3] == pytest.approx(45, abs=0.6), ("the bar is as high as the head's row and its rule", m["bar"])
@@ -94,7 +94,7 @@ def test_wide_the_closed_rail_has_the_toggle_the_screens_and_search_and_keeps_ev
     side_at(browser, served, monkeypatch, "/chat", DESKTOP, on=True)
     fold(browser)
     got = browser.evaluate(f"""[...document.querySelectorAll('#v3-side-fold, #v3-screens .v3-nav')].filter({SHOWN}).map((e) => ({{ id: e.id, w: e.getBoundingClientRect().width, h: e.getBoundingClientRect().height, name: e.getAttribute('aria-label') }}))""")
-    assert [g["id"] for g in got] == ["v3-side-fold", "v3-go-chat", "v3-go-overview", "v3-go-pages", "v3-nav-search"], got
+    assert [g["id"] for g in got] == ["v3-side-fold", "v3-go-overview", "v3-go-chat", "v3-go-schedules", "v3-go-machines", "v3-nav-search"], got
     assert all(g["w"] >= 43.9 and g["h"] >= 43.9 and g["name"] for g in got), got
 
 
@@ -111,9 +111,9 @@ def test_phone_the_bars_button_and_the_drawers_toggle_are_one_spot_and_the_toggl
     assert near(opened["fold"], [8, 0, 52, 44]), ("the drawer's toggle is where the bar's button was", opened["fold"])
     assert opened["close-x"] is None, "the old close X is gone"
     assert opened["mark"] and opened["mark"][0] >= 52 - 0.6, "the logo and the name follow the toggle"
-    # Chat and Overview are the bar's tabs: the drawer's first entry, Pages, is right under the toggle's row
-    assert opened["chat"] is None and opened["overview"] is None, ("no Chat or Overview row in the drawer", opened["chat"], opened["overview"])
-    assert opened["pages"] and opened["pages"][1] == pytest.approx(48, abs=0.6), ("pages", opened["pages"])
+    # the drawer holds the whole menu: Overview is right under the toggle's row, then Chat and Schedules
+    assert opened["overview"] and opened["overview"][1] == pytest.approx(48, abs=0.6), ("overview", opened["overview"])
+    assert opened["chat"] and opened["pages"], opened
     assert opened["pages-icon"][0] == pytest.approx(20, abs=0.6) and opened["pages-icon"][2] == pytest.approx(40, abs=0.6), opened
     assert browser.evaluate("document.getElementById('v3-side-fold').getAttribute('aria-expanded')") == "true"
     assert browser.evaluate("!!document.getElementById('v3-side-fold').getAttribute('aria-label')")
