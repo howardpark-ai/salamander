@@ -237,11 +237,9 @@ THREAD = [
 ]
 
 
-# The same thread as the chat route serves it (the causal rule is on there): the two replies that waited behind an answer are drawn right below the message of his
-# that released them, not above it.
-THREAD_ROUTE = [t for t in THREAD if t[1] not in ("demo#7 needs your answer today.", "The job finished.")]
-_at = THREAD_ROUTE.index(("user", "Draw slide 4")) + 1
-THREAD_ROUTE[_at:_at] = [("assistant", "demo#7 needs your answer today."), ("assistant", "The job finished.")]
+# The same thread as the chat route serves it (the causal rule is on there): the two replies that waited behind an answer are drawn where they were written, in time
+# order, not moved under the message of his that released them.
+THREAD_ROUTE = list(THREAD)
 
 
 def endings() -> dict[str, tuple[list[dict], list[tuple[str, str]]]]:

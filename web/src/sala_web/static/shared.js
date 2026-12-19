@@ -48,6 +48,13 @@ const unreadKept = (sessions, selected) => sessions.filter((s) => s.name === sel
 // api/chat has not answered or has none configured, is drawn under its own name. The real name stays the key of every route and call.
 const sessionLabelFrom = (chat, name) => (chat && chat.configured === true && chat.session === name && typeof chat.name === "string" && chat.name ? chat.name : name);
 // </label-words>
+// <follow-words> (the tests run what is between these two markers in node)
+// Which session an open page must be bound to after a rename. The chat view ("#chat", `atChat`) is bound to the name api/chat last gave: when that differs from the name the page
+// holds (`selected`), the chat session was renamed (or another one chosen) under the open page, and the answer is the new name; null = stay. A plain session ("#s=<name>") is
+// bound to its own name: when the list lost it, api/resolve's answer (`ans`) names the live session it became, or null.
+const chatFollowTo = (chat, selected, atChat) => (atChat === true && chat && chat.configured === true && typeof chat.session === "string" && chat.session && chat.session !== selected ? chat.session : null);
+const renamedTo = (ans, selected) => (ans && ans.found === true && ans.state === "live" && typeof ans.name === "string" && ans.name && ans.name !== selected ? ans.name : null);
+// </follow-words>
 // <chat-view-words> (the tests run what is between these two markers in node)
 // Is the open session shown as the chat view (the strip and panel, the held-back replies, the chat layer, the header's label)? Only the chat session (the server's `chat` flag)
 // can be. On the page it is the chat view only while it was opened at "#chat" (`open`); opened at "#s=<name>" it is a plain session, as any other. With `v3` false (no page does; the node tests do)

@@ -96,11 +96,11 @@ def test_a_second_reply_after_his_message_that_opens_with_the_mark_is_held_not_d
     assert "rB" not in CC.drawable(w.path, OWNER, w.state)
 
 
-def test_his_next_message_releases_the_held_marked_reply_after_that_message(w):
+def test_his_next_message_releases_the_held_marked_reply_where_it_was_written(w):
     w.lines(*after_his_message())
     w.draw("a3", 22)
     w.lines(*after_his_message(), user("h3", 50, "thanks"), assistant("a4", 51, say("You are welcome.")))
-    assert w.texts()[-3:] == ["thanks", SECOND, "You are welcome."]       # it waited, so it is drawn after his message, never above it
+    assert w.texts()[-3:] == [SECOND, "thanks", "You are welcome."]       # time order: written before his message, so drawn before it
 
 
 def test_the_urgent_mark_still_draws_at_once_with_the_gate_closed(w):
@@ -124,7 +124,7 @@ def test_held_marked_replies_draw_in_file_order_when_he_types_next(w):
     assert FIRST not in w.texts() and SECOND not in w.texts()
     w.lines(*after_his_message_twice(), user("h3", 50, "thanks"), assistant("a4", 51, say("You are welcome.")))
     assert [t for t in w.texts() if t in (FIRST, SECOND)] == [FIRST, SECOND]        # oldest first, never reversed
-    assert [m["uuid"] for m in page(w, 50)][-4:] == ["h3", "rB", "rD", "a4"]      # after his message, oldest first
+    assert [m["uuid"] for m in page(w, 50)][-4:] == ["rB", "rD", "h3", "a4"]      # time order, oldest first
 
 
 def test_a_reload_releases_nothing(w):
@@ -171,8 +171,7 @@ def test_marked_replies_of_peer_turns_after_his_last_message_are_held_and_a_page
 def test_held_marked_replies_of_peer_turns_draw_in_file_order_when_he_types_next(w):
     w.lines(*peer_replies(2), user("h3", 90, "thanks"), assistant("a4", 91, say("You are welcome.")))
     t = w.texts()
-    assert t[-3:] == ["Reply 0.", "Reply 1.", "You are welcome."]
-    assert t.index("thanks") < t.index("Reply 0.") < t.index("Reply 1.")      # after his message, in file order
+    assert t[-4:] == ["Reply 0.", "Reply 1.", "thanks", "You are welcome."]      # time order, in file order
 
 
 def test_the_urgent_mark_of_a_peer_turn_still_draws_at_once(w):
