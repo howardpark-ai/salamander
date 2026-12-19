@@ -2,8 +2,9 @@
 
 Before this module three places held or released a reply, each with its own copy of the rule and its own clock: the chat's causal rule (chatcausal.groups_from),
 the strip's gate (stripproject), and the pin at the bottom of the newest page (chatthread._pins). They could disagree, and one case did: a reply written at 03:19
-while the chat's last message was an answer was held, the owner typed at 03:22, and the chat then drew the reply ABOVE his message, in the place of the file. Now
-every one of them builds the facts and asks `decide`; none of them holds a rule of its own.
+while the chat's last message was an answer was held, the owner typed at 03:22, and the chat drew the reply in the place of the file, above his message. Now
+every one of them builds the facts and asks `decide`; none of them holds a rule of its own. The owner's later rule: nothing written earlier is moved under his
+later message (the chat is in time order), so a reply the gate held is read in its own place once released.
 
 THE RULE, in the order `decide` applies it:
 
@@ -12,12 +13,10 @@ THE RULE, in the order `decide` applies it:
   3. drop     a reply the conversation has passed: the owner typed after it AND the screen drew a newer reply. Nothing delivers it late. These two rules read what
               the screen drew, so only a caller that has the screen's facts as of the moment asked gives them (`Ctx.drawn`, `Ctx.shown`): the strip does, to close a row
               the page drew or mark it passed. The chat's causal rule (chatcausal.groups_from) does not: a reply it held was held when it was written, and one released
-              by the owner's message is drawn after that message whatever the screen's log of the whole transcript says, so the page that drew it below his message
-              does not move it back above it on the next read.
+              by the owner's message is drawn where it was written, whatever the screen's log of the whole transcript says.
   4. hold     a reply that is not final: its Stop hooks have not passed (the caller says so: a reply younger than the hook wait).
   5. hold     the gate is closed (below) and the reply is not urgent.
-  6. deliver  anything else. `place` says where it is drawn: "after_prompt" when the owner's newest message is newer than the reply (the reply waited, so it is
-              drawn after that message and never above it), else "in_order" (where it was written).
+  6. deliver  anything else. A delivered reply is drawn where it was written (time order); a reply that waited is never moved under a later message of the owner.
 
 THE GATE (the owner's rule of Dec 7th, `last_is_open`): an answer is drawn at once only while the gate is OPEN, so that answers do not pile up in the chat. It is
 open when the chat's last message is the owner's, or is a pre-answer, or there is none. It is closed when the last message is an answer. A last message whose
@@ -36,7 +35,6 @@ from dataclasses import dataclass
 from typing import Callable
 
 DELIVER, HOLD, DROP = "deliver", "hold", "drop"
-IN_ORDER, AFTER_PROMPT = "in_order", "after_prompt"
 NO_WORDS, DRAWN, PASSED, HOOKS, GATE, OPEN_GATE, URGENT = "no words", "drawn", "passed", "hooks", "gate", "gate open", "urgent"
 
 
@@ -70,7 +68,6 @@ class Ctx:
 class Decision:
     kind: str                 # DELIVER, HOLD or DROP
     reason: str               # why: NO_WORDS, DRAWN, PASSED, HOOKS, GATE (hold); OPEN_GATE, URGENT (deliver)
-    place: str = IN_ORDER     # deliver only: IN_ORDER or AFTER_PROMPT
 
 
 def gate_open(ctx: Ctx) -> bool:
@@ -98,12 +95,11 @@ def decide(reply: ReplyFacts, ctx: Ctx) -> Decision:
         return Decision(DROP, PASSED)
     if not reply.final:
         return Decision(HOLD, HOOKS)
-    place = AFTER_PROMPT if older else IN_ORDER
     if reply.urgent:
-        return Decision(DELIVER, URGENT, place)
+        return Decision(DELIVER, URGENT)
     if not gate_open(ctx):
         return Decision(HOLD, GATE)
-    return Decision(DELIVER, OPEN_GATE, place)
+    return Decision(DELIVER, OPEN_GATE)
 
 
 def head(queue: list) -> frozenset:
