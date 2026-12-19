@@ -77,8 +77,8 @@ class World:
                                  sala_state_dir=self.sala, admin_key=tmp_path / "none-key")
         self.rows: list[dict] = []
 
-    def registry(self, name, sid, lane="subscription-1", aliases=()):
-        self.rows.append({"id": sid, "name": name, "lane": lane, "aliases": list(aliases), "state": "live",
+    def registry(self, name, sid, lane="subscription-1", aliases=(), state="live"):
+        self.rows.append({"id": sid, "name": name, "lane": lane, "aliases": list(aliases), "state": state,
                           "transcripts": [{"id": sid, "machine": "a", "at": "2026-10-01T00:00:00Z", "why": "import"}]})
         (self.sala / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {r["id"]: r for r in self.rows}}))
 
@@ -87,6 +87,12 @@ class World:
         with open(self.sala / "lanes.log", "a", encoding="utf-8") as f:
             for when, op, who, change in rows:
                 f.write(f"{when}\t{op}\t{who}\t{change}\tpytest\n")
+
+    def sessions_log(self, *rows):
+        """sessions.log rows (sala's ledger of the registry): (when, op, name, session id, detail)."""
+        with open(self.sala / "sessions.log", "a", encoding="utf-8") as f:
+            for when, op, who, sid, detail in rows:
+                f.write(f"{when}\t{op}\t{who}\t{sid}\t{detail}\tpytest\n")
 
     def transcript(self, sid, *lines, sub=None, proj="-home-alex"):
         d = self.claude / "projects" / proj
@@ -420,6 +426,57 @@ def test_a_session_named_in_the_record_with_no_transcript_to_find_is_said_not_dr
           ("2026-10-10T00:00:00+00:00", "set", "plain", "(default) → max"))
     got = w.count()
     assert w.lane(got, "aws-platform")["unmatched"] == ["ghost"] and w.lane(got, "bedrock")["unmatched"] == []
+
+
+# ── a session is found by its id, whatever name lanes.log wrote ──────────────
+D1, D2, D3 = "demo-id-1", "demo-id-2", "demo-id-3"
+MSG = ("claude-sonnet-5-5", "2026-10-05T00:00:00Z")
+
+
+def test_a_renamed_session_whose_old_name_left_the_registry_is_counted_by_its_id(w):
+    # the row says worker-b with no alias (an alias clean-up dropped worker-a); lanes.log still says worker-a; sessions.log kept the rename
+    w.registry("worker-b", D1, lane="aws-platform")
+    w.sessions_log(("2026-10-02T00:00:00+00:00", "rename", "worker-a", D1, "worker-a -> worker-b"),
+                   ("2026-10-12T00:00:00+00:00", "aliases", "worker-b", D1, "dropped alias worker-a"))
+    w.log(("2026-10-03T00:00:00+00:00", "set", "worker-a", "(default) → aws-platform"))
+    w.transcript(D1, line("a", MSG[0], MSG[1], out=100_000))
+    lane = w.lane(w.count(), "aws-platform")
+    assert lane["monthUsd"] == pytest.approx(1.0) and lane["unmatched"] == []
+    assert [(s["sessionId"], s["name"]) for s in lane["sessions"]] == [(D1, "worker-b")]
+
+
+def test_a_retired_session_under_an_old_name_is_counted(w):
+    w.registry("worker-c", D2, lane="bedrock", state="retired")
+    w.sessions_log(("2026-10-02T00:00:00+00:00", "rename", "worker-old", D2, "worker-old -> worker-c"))
+    w.log(("2026-10-03T00:00:00+00:00", "set", "worker-old", "(default) → bedrock"))
+    w.transcript(D2, line("a", MSG[0], MSG[1], out=100_000))
+    lane = w.lane(w.count(), "bedrock")
+    assert lane["monthUsd"] == pytest.approx(1.0) and lane["unmatched"] == []
+
+
+def test_two_names_for_one_id_count_once_on_one_timeline(w):
+    w.registry("worker-b", D1, lane="subscription-1")
+    w.sessions_log(("2026-10-10T00:00:00+00:00", "rename", "worker-a", D1, "worker-a -> worker-b"))
+    w.log(("2026-10-03T00:00:00+00:00", "set", "worker-a", "(default) → aws-platform"),
+          ("2026-10-10T00:00:05+00:00", "drop", "worker-a", "aws-platform → (default)"),
+          ("2026-10-10T00:00:05+00:00", "set", "worker-b", "(default) → aws-platform"))
+    w.transcript(D1, line("a", MSG[0], "2026-10-05T00:00:00Z", out=100_000),
+                 line("b", MSG[0], "2026-10-15T00:00:00Z", out=100_000))
+    lane = w.lane(w.count(), "aws-platform")
+    assert lane["monthUsd"] == pytest.approx(2.0) and lane["calls"] == 2 and len(lane["sessions"]) == 1
+
+
+def test_a_name_with_no_row_ever_or_with_two_owners_stays_listed_with_its_reason(w):
+    w.registry("worker-x", D1, lane="subscription-1")
+    w.registry("worker-y", D2, lane="subscription-1")
+    w.sessions_log(("2026-10-02T00:00:00+00:00", "set", "shared", D1, "model opus -> sonnet"),
+                   ("2026-10-04T00:00:00+00:00", "set", "shared", D2, "model opus -> sonnet"))
+    w.log(("2026-10-10T00:00:00+00:00", "set", "ghost", "(default) → aws-platform"),
+          ("2026-10-10T00:00:00+00:00", "set", "shared", "(default) → aws-platform"))
+    w.transcript(D1, line("a", MSG[0], MSG[1], out=100_000))
+    lane = w.lane(w.count(), "aws-platform")
+    assert lane["unmatched"] == ["ghost", "shared"] and lane["monthUsd"] == 0
+    assert lane["unmatchedWhy"] == {"ghost": "no session of that name was ever recorded", "shared": "the name belonged to more than one session"}
 
 
 # ── keeping it cheap ─────────────────────────────────────────────────────────

@@ -196,13 +196,13 @@ Either credential setting or the profile list empty: the card says **not connect
 and the page's polling is served from it, so CloudWatch is asked at most once a window. The settings are read at each ask: no restart to turn the card on or off.
 
 **Which lane a message was on** is not in the transcript or its folder (both AWS lanes run with the default config directory), so it is worked
-out from sala's records: `lanes.log` (the lane a session was put on and when, a rename followed through its aliases,
+out from sala's records: `lanes.log` (the lane a session was put on and when; a session is found by its stable id: a name the registry row has since lost, through a rename or a dropped alias, is looked up in sala's ledger `sessions.log` and counted once under the id, retired rows included;
 `(default)` read as the default lane then), the lane of each live claude process this page sees (its environment, from the
 time it started; remembered in `state_dir/spend-lanes.json`), and for a session with no record the lane it is on now.
 **Known inaccuracies**: a change in `lanes.log` is when the lane was recorded and the session moves at its next relaunch, so the messages in between
 (usually minutes) land on the new lane; a session launched by hand on an AWS lane that sala never recorded has all its earlier messages
-counted on its current lane; a session `lanes.log` names whose transcript cannot be matched (no registry row, not running) is not counted
-and the card says how many; web search and fast-mode surcharges are not priced. A lane that is not set up (the lane table's `status`)
+counted on its current lane; a name `lanes.log` has that no session was ever filed under in `sessions.log`, or that two sessions held, is not counted
+and the card says how many and why (`unmatchedWhy` in `api/spend`); web search and fast-mode surcharges are not priced. A lane that is not set up (the lane table's `status`)
 reads "Not configured" and "Not set up on this machine."; a dormant lane keeps its figures, with the `dormant` pill and its reason line under the head; a lane with no usage yet is
 Active with $0.00; a count that cannot be made (sala's records unreadable, no transcripts folder) says so on the card in plain
 words, with no figure. Before the first count lands the card is quiet (`api/spend` answers `pending`; the first read of a big transcript can take a while and runs in a thread).
