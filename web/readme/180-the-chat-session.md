@@ -19,7 +19,7 @@ total in either view (the entry stands for it). The server's `chat` key of `api/
 **The default.** With a chat session set, the bare root (no view in the address, nothing saved to reopen) opens the chat view, in place of the Overview; with none set it opens the Overview as before. An explicit address (`/overview`, `#sessions`), a saved view and the menu's Overview row still open the Overview. The default is one function, `SalaAddress.fallback` (`address.js`), read by `app.js` at a launch and by `chatboot.js` for the first paint.
 `tests/test_chat_view_address.py` holds the address, the route, the default and the flag.
 
-**The setting.** The session is `SALA_CHAT_SESSION` in sala's config (one session name; empty by default, and then there is no entry and no strip; no name is written in the code). The name the entry shows for it is
+**The setting.** The session is `SALA_CHAT_SESSION` in sala's config (one session name or its registry id, so a rename keeps it; empty by default, and then there is no entry and no strip; no name is written in the code). The name the entry shows for it is
 `SALA_CHAT_NAME` (at most 40 characters; default: the part of the session name after its last hyphen, capitalized). Both are read on each request, so no restart. The owner's name in the kept-back lines and in the `[for <owner>]` mark is `SALA_OWNER_NAME`. A leftover `SALA_CHAT_LAYER` line (the retired switch of the layer below) is ignored, never an error.
 
 **The label in the header and the tab title.** While the open session is the chat session, the header's name (`#title .name`) and the tab's title say the same text as the entry (for a session `demo-one` labelled `Demo One`: `Demo One`), from one
