@@ -8,7 +8,7 @@ What is held:
     the page's <base> differs, which climbs back to the app's root from a deeper path, under any path prefix;
   - a path that is no view is a 404, a session's with no name included;
   - /chat is the chat view (the page) with a chat session set and a relative 302 to the root with none; /sessions leads to a view's path, relative to
-    wherever the app is mounted; /s/<chat session> is the plain view, as is any session's;
+    wherever the app is mounted; /s/<chat session> is the plain view, as is any session's, with Advanced on (test_name_address.py holds the redirects of Advanced off);
   - the links in the served page (the help link among them) are paths the server answers, with no redirect;
   - the script turns a view into its path and back, and rewrites a link of before (/#s=<name>) to the path, which the server never
     needs to see: a browser keeps the part after "#" to itself.
@@ -20,6 +20,7 @@ import json
 import re
 import shutil
 import subprocess
+import uuid
 from urllib.parse import urljoin
 
 import pytest
@@ -40,6 +41,7 @@ PLAIN = {"/overview": "./", "/schedules": "./", "/machines": "./", "/usage": "./
 QUERIED = {"/side?item%2338": "./", "/side?from:demo-main": "./", "/search?q=zebra&hours=24": "./", "/s/demo-main?debug=timing": "../"}
 VIEWS = {**PLAIN, **QUERIED}
 BASE = re.compile(r'<base href="([^"]*)">')
+HELP_ID = str(uuid.uuid4())
 
 
 @pytest.fixture
@@ -47,7 +49,14 @@ def client(tmp_path):
     claude = tmp_path / "claude"
     (claude / "sessions").mkdir(parents=True)
     (claude / "projects").mkdir()
-    return TestClient(A.create_app(Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude,
+    # Advanced on (the saved setting): its /s/<name> is the page, which is what these tests read; outside Advanced a name is a redirect (test_name_address.py).
+    # The registry has the help session, whose id the help chip's link names
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / "prefs.json").write_text(json.dumps({"v3Advanced": True}))
+    (tmp_path / "sala").mkdir()
+    (tmp_path / "sala" / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {HELP_ID: {
+        "id": HELP_ID, "name": "help-session", "aliases": [], "project": None, "role": None, "state": "live", "created": "2026-01-01T00:00:00Z", "retired_at": None}}}))
+    return TestClient(A.create_app(Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude, sala_state_dir=tmp_path / "sala",
                                             tmux_socket_name="salaweb-pytest-unused", roles_cmd=["false"])))
 
 
@@ -170,7 +179,7 @@ def test_the_old_overview_page_leads_to_the_overview_s_path(client, visits):
 def test_the_help_link_is_the_help_session_s_path_and_is_absent_with_none_set(client, visits, monkeypatch):
     monkeypatch.setenv("SALA_HELP_SESSION", "help-session")
     for path in ("/", "/overview", "/s/demo-main"):
-        assert re.search(r'<a id="sp-help"[^>]* href="s/help-session"', client.get(path).text), path
+        assert re.search(r'<a id="sp-help"[^>]* href="s/' + HELP_ID + '"', client.get(path).text), path
     monkeypatch.delenv("SALA_HELP_SESSION")
     assert 'id="sp-help"' not in client.get("/overview").text
 
@@ -178,7 +187,7 @@ def test_the_help_link_is_the_help_session_s_path_and_is_absent_with_none_set(cl
 def test_every_page_link_in_the_served_page_is_a_path_the_server_answers(client, visits, monkeypatch):
     monkeypatch.setenv("SALA_HELP_SESSION", "help-session")
     links = [h for h in re.findall(r'<a\s[^>]*?href="([^"]*)"', client.get("/").text) if not h.startswith(("http:", "https:"))]
-    assert {"overview", "schedules", "machines", "usage", "new", "side", "s/help-session"} <= set(links), links
+    assert {"overview", "schedules", "machines", "usage", "new", "side", f"s/{HELP_ID}"} <= set(links), links
     for href in links:
         assert not href.startswith(("#", "/", "v3", "old")), href
         r = client.get("/" + href, follow_redirects=False)   # no redirect: a link that bounces through one is not a path of the page
@@ -251,6 +260,9 @@ def test_a_link_of_before_is_rewritten_to_the_view_s_path_at_the_load(root):
       console.log(JSON.stringify({json.dumps(FORMS)}.map(([view]) => {{
         const at = load(root + view); return [at.replaced, at.A.here()]; }})));""")
     for (view, path), (replaced, here) in zip(FORMS, got, strict=True):
+        if path.startswith("s/"):    # a session's name is no address outside Advanced: the page writes its id or chat once it knows (test_name_address.py)
+            assert replaced == [] and here == view, (view, replaced, here)
+            continue
         assert replaced == [[{"kept": 1}, root + path]] and here == view, (view, replaced, here)
 
 

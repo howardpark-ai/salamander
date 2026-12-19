@@ -186,7 +186,7 @@ def test_the_logo_is_readable_in_both_themes(served, browser, monkeypatch, name,
 
 @pytest.mark.parametrize("path", ["/v3/chat", f"/v3/s/{NAME}"])
 def test_the_chat_and_a_session_page_have_no_logo(served, browser, monkeypatch, path):
-    open_at(browser, served, monkeypatch, path, DESKTOP, ready=CHAT_READY)
+    open_at(browser, served, monkeypatch, path, DESKTOP, ready=CHAT_READY, advanced=True)   # Advanced: the session path is a page only there
     assert browser.evaluate("(document.getElementById('v3-home') || {getClientRects: () => []}).getClientRects().length") == 0, f"{path}: the chat page has a logo link"
 
 

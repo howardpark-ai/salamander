@@ -7,7 +7,7 @@ import stat
 
 import pytest
 
-from conftest import CHAT_READY
+from conftest import CHAT_READY, advanced_on
 
 PLAIN = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
 FRONT = {"name": "demo", "role": "front", "lane": "subscription-1", "status": "idle"}
@@ -24,6 +24,7 @@ def sala_that_prints_a_version(tmp_path, monkeypatch):
 
 def open_with(browser, served, ua: str) -> None:
     browser.send("Emulation.setUserAgentOverride", {"userAgent": ua})
+    advanced_on(served)
     browser.open(f"{served['url']}/v3/s/demo")
     browser.wait_ready(CHAT_READY)
     browser.wait_ready("document.querySelectorAll('#v3-side-foot .v3-version').length >= 1")

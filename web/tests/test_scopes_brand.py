@@ -215,8 +215,14 @@ def test_the_get_help_chip_opens_the_session_the_setting_names_and_is_absent_wit
     html = client.get("/").text
     assert 'id="sp-help"' not in html and "{{help}}" not in html and "<!--help-->" not in html   # nothing set: no chip
     sala_config(tmp_path, monkeypatch, "SALA_HELP_SESSION=ui-helper\n")
+    assert 'id="sp-help"' not in client.get("/").text   # named, but the registry has no row for it: its address is its id, so no chip
+    helper_id = "3c9d1e5a-8b2f-4f60-a7d4-0e6b1c2d3a4f"
+    s.sala_state_dir.mkdir(parents=True, exist_ok=True)
+    (s.sala_state_dir / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {helper_id: {
+        "id": helper_id, "name": "ui-helper", "aliases": [], "project": "projects/demo", "role": "back", "state": "live",
+        "created": "2026-01-01T00:00:00Z", "retired_at": None, "transcripts": []}}}))
     html = client.get("/").text
-    assert 'id="sp-help"' in html and 'href="s/ui-helper"' in html and "{{help}}" not in html   # read on each load
+    assert 'id="sp-help"' in html and f'href="s/{helper_id}"' in html and "ui-helper" in html and "{{help}}" not in html   # read on each load; the id is the address, the name the title
     sala_config(tmp_path, monkeypatch, 'SALA_HELP_SESSION="a b<script>"\n')
     assert 'id="sp-help"' not in client.get("/").text   # not a session name: no chip
 
