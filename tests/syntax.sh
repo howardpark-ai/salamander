@@ -67,8 +67,7 @@ done < <(awk 'FNR==1 {m=0} /=\$\(mktemp/ {m=1} /trap .*EXIT/ {m=0} m && /(^|; *)
 # fails too (lower the number, or delete the row at 0), so a fixed lookup cannot be put back unnoticed. A comparison with a configured name (`s.name == chat_session()`) is not a lookup and does not match.
 # (Name-keyed state in the bash tables is by design, and the rename test, tests/rename.sh, scans a HOME for the old name afterward.)
 NK_RE='\b[a-z_]+\.name ?(==|!=) ?[a-z_.]*name\b|\{[a-z_]+\.name ?:'
-NK_BASE='3 web/src/sala_web/app.py
-2 web/src/sala_web/routes_chat.py
+NK_BASE='1 web/src/sala_web/app.py
 1 web/src/sala_web/routes_transcript.py'
 nk=0
 while IFS="	" read -r kind f have base; do
