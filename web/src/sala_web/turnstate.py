@@ -57,7 +57,7 @@ def shown_status(state_dir: Path, name: str, status: str, since: object) -> str:
     if status != "busy":
         return status
     try:
-        path = CS.live_path(state_dir, name)
+        path = CS.read_path(state_dir, name)
     except ValueError:
         return status
     over = ended_at(path)

@@ -101,6 +101,85 @@ def _stem(session: str) -> str:
     return f"~{safe}-{hashlib.sha256(session.encode('utf-8')).hexdigest()[:16]}"
 
 
+def key_of(s) -> str:
+    """The key a session's store file can be kept under: its permanent registry id (it outlives a rename and a resume), else its name (a session with no registry
+    row). As outbox.key_of. Nothing writes the id file yet; `read_stem` finds it when it is there."""
+    return getattr(s, "agent_id", None) or s.name
+
+
+_REG: dict[str, tuple[tuple, list[dict]]] = {}      # registry path -> (its (inode, size, mtime_ns), its rows), so a poll reads the file again only when it changed
+
+
+def _registry_rows(root: Path) -> list[dict]:
+    """The rows of sala's session registry beside the chat-record folder (`<root>/sessions.json`); [] when it is absent or unreadable."""
+    from . import sessions as S      # here, not at the top: sessions imports turnstate, which imports this module
+    path = Path(root) / "sessions.json"
+    try:
+        st = path.stat()
+    except OSError:
+        _REG.pop(str(path), None)
+        return []
+    sig = (st.st_ino, st.st_size, st.st_mtime_ns)
+    hit = _REG.get(str(path))
+    if hit is not None and hit[0] == sig:
+        return hit[1]
+    rows = S.load_registry_rows(path)
+    if len(_REG) >= 16:
+        _REG.clear()
+    _REG[str(path)] = (sig, rows)
+    return rows
+
+
+def _row_of(root: Path, name: str) -> dict | None:
+    """The registry row of a session known by `name`: a row with that name (the live one, else the one retired last), else the one row that had it as an alias
+    (an old name that several rows had belongs to none of them)."""
+    rows = _registry_rows(root)
+    named = [r for r in rows if r.get("name") == name]
+    if named:
+        live = [r for r in named if r.get("state") != "retired"]
+        return sorted(live, key=lambda r: (r.get("created") or "", r["id"]))[0] if live else sorted(named, key=lambda r: (r.get("retired_at") or "", r["id"]))[-1]
+    old = [r for r in rows if name in (r.get("aliases") or [])]
+    return old[0] if len(old) == 1 else None
+
+
+def _safe_stem(ref: str) -> str | None:
+    try:
+        return _stem(ref)
+    except ValueError:
+        return None
+
+
+def _holds_file(d: Path, stem: str) -> bool:
+    return (d / f"{stem}.jsonl").is_file() or bool(_archives(d, stem))
+
+
+def read_stem(root: Path, who) -> str:
+    """The file stem a reader takes `who` (a session name, or a row with `name`, `agent_id` and `aliases`) from: the id file when one is there, else the name file,
+    else a file under a name the session had. None is there: the name's stem, as before. A name is looked up in the registry (`<root>/sessions.json`); no row
+    means the name alone. Raises ValueError for a bad name, as `_stem` does. Writers keep `_stem(name)`."""
+    name = who if isinstance(who, str) else who.name
+    base = _stem(name)
+    aid, aliases = (None, ()) if isinstance(who, str) else (getattr(who, "agent_id", None), tuple(getattr(who, "aliases", ()) or ()))
+    if not aid:
+        row = _row_of(root, name)
+        if row is not None:
+            aid, aliases = row["id"], tuple(a for a in row.get("aliases") or [] if isinstance(a, str) and a)
+    d = _dir(root)
+    taken = {r.get("name") for r in _registry_rows(root) if r.get("state") != "retired" and (not aid or r.get("id") != aid)}      # names other live sessions hold now
+    stems = [base] + [_safe_stem(a) for a in aliases if a != name and a not in taken]
+    if aid:
+        stems.insert(0, _safe_stem(aid))       # the id file first, then the name, then the old names
+    for stem in stems:
+        if stem is not None and _holds_file(d, stem):
+            return stem
+    return base
+
+
+def read_path(root: Path, who) -> Path:
+    """The live file a reader takes `who` from (`read_stem`)."""
+    return _dir(root) / f"{read_stem(root, who)}.jsonl"
+
+
 def _has_screen(session: str) -> bool:
     """False only for a session that has no chat screen: a chat session is configured and this is another. Nothing configured: unknown, the long window."""
     try:
@@ -385,7 +464,7 @@ def has_reply(root: Path, session: str, text: str, ts_ms: int) -> bool:
     """Whether the store's end already holds the reply `text` that the transcript timed at `ts_ms` (read without the lock; `append_recovered` asks again under it)."""
     _, _, body = _as_stored(text)
     try:
-        fd = os.open(_dir(root) / f"{_stem(session)}.jsonl", os.O_RDONLY)
+        fd = os.open(_dir(root) / f"{_stem(session)}.jsonl", os.O_RDONLY)      # by name only, as the writer and `_holds` (from == session) are; reconcile moves with the writers
     except FileNotFoundError:
         return False
     try:
@@ -513,8 +592,9 @@ def _gz_lines(path: Path) -> list[bytes]:
     return buf.split(b"\n")
 
 
-def _raw(root: Path, session: str, archive: bool = False) -> list[dict]:
-    d, stem = _dir(root), _stem(session)
+def _raw(root: Path, session: str, archive: bool = False, stem: str | None = None) -> list[dict]:
+    """The lines of `session`'s file as read. `stem`: the file to read (a reader gives `read_stem`'s); None: the session's name file."""
+    d, stem = _dir(root), stem or _stem(session)
     parts: list[bytes] = []
     gz: dict[Path, tuple[int, list[bytes]]] = {}      # archive path -> (last seq, its lines)
     if archive:
@@ -548,7 +628,7 @@ def _raw(root: Path, session: str, archive: bool = False) -> list[dict]:
 def lines(root: Path, session: str, archive: bool = False) -> list[dict]:
     """The lines of `session` in order, control lines folded in (see the module docstring). An absent file, a bad line: skipped, never raised. The live window
     only; `archive` adds the rolled gz files before it."""
-    return _fold(_raw(root, session, archive))
+    return _fold(_raw(root, session, archive, stem=read_stem(root, session)))
 
 
 def _fold(raw: list[dict]) -> list[dict]:
