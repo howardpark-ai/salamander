@@ -269,3 +269,12 @@ def test_the_post_finds_a_slack_role_by_the_name_when_the_entry_has_no_id(env, m
     r = env.client.post("/api/read", json={"name": NAME})
     assert r.status_code == 200, r.text
     assert r.json()["moved"] is False
+
+
+def test_the_post_finds_a_slack_role_by_the_name_when_the_session_has_no_id_and_the_entry_carries_one(env, monkeypatch):
+    registry(env.settings.sala_state_dir, reg_row("demo-id-2", "alpha-two"))                    # no registry row for NAME: no agent_id
+    _roles_are(monkeypatch, {NAME: {"role": "front", "project": "projects/x", "surface": "slack", "id": "id-001"}})
+    r = env.client.post("/api/read", json={"name": NAME})
+    assert r.status_code == 200, r.text
+    assert r.json()["moved"] is False
+    assert not (env.settings.state_dir / UR.FILE_NAME).exists()

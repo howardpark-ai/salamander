@@ -848,7 +848,7 @@ def roles_by_id(roles: dict[str, dict]) -> dict[str, dict]:
 
 def role_entry(s: Session, roles: dict[str, dict], by_id: dict[str, dict] | None = None) -> dict:
     """The roles entry of a session: by its id (a rename keeps it; the entry under the session's own name wins when two names carry
-    the id), else, for an entry that carries no id, by its name, else the entry keyed on its Claude session id. {} when none.
+    the id), else by its name (an entry that carries an id counts only when the session has no agent_id to differ from it), else the entry keyed on its Claude session id. {} when none.
     `by_id` is roles_by_id(roles), built once by a caller that asks for many sessions."""
     by_id = roles_by_id(roles) if by_id is None else by_id
     for i in (s.agent_id, s.session_id):
@@ -856,7 +856,7 @@ def role_entry(s: Session, roles: dict[str, dict], by_id: dict[str, dict] | None
             own = roles.get(s.name)
             return own if isinstance(own, dict) and own.get("id") == i else by_id[i]
     own = roles.get(s.name)
-    if isinstance(own, dict) and not own.get("id"):
+    if isinstance(own, dict) and (not own.get("id") or not s.agent_id):   # no agent_id: nothing of the entry's id kind to compare, so the name finds it
         return own
     return roles.get(s.session_id) or {}
 
