@@ -172,7 +172,7 @@ ROWS = r"""(() => {
   const mb = menu.getBoundingClientRect();
   return { ids: kids.map((e) => e.id), heads, rows, controls, menu: { t: mb.top, b: mb.bottom, l: mb.left, r: mb.right, sh: menu.scrollHeight, ch: menu.clientHeight, oy: getComputedStyle(menu).overflowY },
            w: innerWidth, h: innerHeight, scrollW: document.documentElement.scrollWidth, version: [...(q('#v3-side-foot') || menu).querySelectorAll('.v3-version')].filter(shown).map(txt),
-           session: shown(q('#menu-session')), tabs: shown(q('#menu-view .tabs')), searchInMenu: !!q('#top-tools #side-search'), searchInSide: !!q('#sidebar #side-search'), searchInSection: !!q('#sidebar #v3-sec-search #side-search'), screens: [...document.querySelectorAll('#sidebar nav#v3-screens a')].filter(shown).map((a) => [a.id, txt(a)]) }; })()"""
+           session: shown(q('#menu-session')), tabs: shown(q('#menu-view .tabs')), searchInMenu: !!q('#top-tools #side-search'), searchInSide: !!q('#sidebar #side-search'), searchInSection: !!q('#sidebar #v3-sec-search #side-search'), screens: [...document.querySelectorAll('#sidebar nav#v3-screens a')].filter(shown).map((a) => [a.id, txt(a.querySelector('.v3-lbl') || a)]) }; })()"""
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)

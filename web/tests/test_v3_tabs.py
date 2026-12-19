@@ -47,8 +47,8 @@ def phone_rule(css: str) -> str:
 def test_the_script_builds_the_bar_in_the_main_column_with_the_screens_addresses():
     js = code(RAIL_JS)
     assert 'id: "v3-tabs"' in js and '$("#main")' in js and "mainCol.append(tabs)" in js
-    assert re.search(r'tabOf\("ui\.hdr\.chat", "chat", links\[0\]\.getAttribute\("href"\)\)', js)
-    assert re.search(r'tabOf\("common\.overview", "overview", links\[1\]\.getAttribute\("href"\)\)', js)
+    assert re.search(r'tabOf\("ui\.hdr\.chat", "chat", L\.chat\.getAttribute\("href"\)\)', js)
+    assert re.search(r'tabOf\("common\.overview", "overview", L\.overview\.getAttribute\("href"\)\)', js)
     assert 'tabChat.setAttribute("href", chatHref)' in js, "Chat follows the chat session's own view like the Screens' entry"
 
 
