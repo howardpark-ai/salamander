@@ -418,6 +418,17 @@ function chatSessionName() {
   const tag = document.querySelector("script[data-chat-session]"), flagged = [...state.byName.values()].find((x) => x.chat === true);
   return (chatView.data && chatView.data.session) || (tag && tag.getAttribute("data-chat-session")) || (flagged && flagged.name) || null;
 }
+/* The address of a session's view (address.js `path`): outside Advanced a session's name is never an address. The chat session is the chat view, another
+   session its permanent id (a name that is not in the list but looks like an id is one), and a session with no id has no address of its own (the root).
+   With Advanced on the name stays, as it was. The server's side is routes_pages.py: /s/<name> there is a redirect to the same two. */
+const advancedOn = () => !!window.SalaV3Advanced && !SalaV3Advanced.daily();
+SalaAddress.named((name) => {
+  if (advancedOn()) return null;
+  const s = state.byName.get(name) || [...state.byName.values()].find((x) => (x.aliases || []).includes(name));   // an old name of a listed session is that session
+  if (V3 && (s ? s.chat === true : name === chatSessionName())) return "chat";
+  if (s) return s.agentId ? "s/" + encodeURIComponent(s.agentId) : "";
+  return /^[0-9a-f-]{8,}$/.test(name) ? "s/" + name : "";
+});
 const chatEntryOn = () => !!(chatView.data && chatView.data.configured);
 // the owner's count in the first list: his moves (stackshot's list)
 const chatMoveCount = (d) => (d.waiting || []).length;
@@ -5322,6 +5333,7 @@ paintShellTip();
     // rewritten (replaceState), so Back is what it is for an /overview deep link
     navWrite(nav.cur, SalaAddress.fallback(!!chatSessionName()), false);
   }
+  if (location.hash && SalaAddress.read(location)) navWrite(nav.cur, here(), false);   // a link of before (/#s=<name>) leaves the address as the view's own path (address.js leaves a session's to this, which knows its id)
   route();  // the overview or the session; the session's draft goes back into the composer (selectSession)
   window.SalaSignin?.keeps({ save: keptForSignIn, restore: restoreFromSignIn });
   if (nav.reload) { const n = nav.reload; nav.reload = 0; navBack(n); }  // layers the page had before a reload are left: Back then leaves

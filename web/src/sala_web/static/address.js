@@ -6,7 +6,7 @@
      #schedules, #machines,     schedules, machines,
      #usage, #new, #harness     usage, new, harness
      (#list, list               read as #sessions: the Session list of before is the Agents tab)
-     #s=<name>                  s/<name>
+     #s=<name>                  s/<name> in Advanced; outside it chat or s/<the session's id> (`named` below)
      #chat                      chat                (the page only: the chat session's chat view, its strip and panel; #s=<that session> is its plain view)
      #lane=<id>                 lane/<id>
      #search?<query>            search?<query>
@@ -50,8 +50,15 @@
     const lane = /^#lane=([^&]+)$/.exec(view);
     if (lane) return "lane/" + encodeURIComponent(decode(lane[1]));
     const name = view.startsWith("#") && /(?:^|&)s=([^&]+)/.exec(view.slice(1));
-    return name ? "s/" + encodeURIComponent(decode(name[1])) : null;
+    if (!name) return null;
+    const ref = decode(name[1]), given = named ? named(ref) : null;
+    return typeof given === "string" ? given : "s/" + encodeURIComponent(ref);
   }
+
+  /* Outside Advanced a session's name is never an address (a name is renamed and reused): app.js hands over `named(name) -> path`, "chat" for the chat
+     session, "s/<its id>" for another, "" (the root) for one with no id, or null for the name itself, which is what Advanced keeps. With no hook yet (the
+     page's first lines) the name is written as it was, and the load below leaves a link of before with a name for app.js to write. */
+  let named = null;
 
   // the view a path names (rest: the path under the root); "" the root, null a path that is no view
   function ofPath(rest, at) {
@@ -95,7 +102,8 @@
     return to.href;
   }
 
-  window.SalaAddress = { path, read, here, url, fallback };
+  window.SalaAddress = { path, read, here, url, fallback, named: (fn) => { named = fn; } };
 
-  if (location.hash && path(location.hash) !== null && read(location) !== null) history.replaceState(history.state, "", url(location.hash));
+  const written = location.hash && path(location.hash);
+  if (written !== "" && written !== null && !/^s\//.test(written) && read(location) !== null) history.replaceState(history.state, "", url(location.hash));   // a session's name waits for app.js: its address is not the name outside Advanced
 })();
