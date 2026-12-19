@@ -150,6 +150,19 @@ export SALA_PROJECT_RECORD="$HOME/projects.json" SALA_STACKSHOT_CLIENT="$HOME/fa
 export SALA_PROJECT_RECORD_MAX_AGE=1800
 unset SALA_AGENT_CHECK SALA_RENAME_SENDER
 mode() { printf '%s\n' "$1" > "$HOME/client-mode"; }
+# stackshot's pure name check (`get agent-name`), stubbed through SALA_AGENT_NAME_CMD: the answer per mode in $HOME/name-mode (ok default, prefix, format, clash, listed, pending, down, garbage); the key and names are its arguments, each call logged
+cat > "$HOME/fake-name.sh" <<'SH'
+#!/bin/sh
+m=$(cat "$HOME/name-mode" 2>/dev/null || echo ok); shift; echo "$*" >> "$HOME/name-calls.txt"
+case "$m" in down) exit 1 ;; garbage) echo "<html>no</html>"; exit 0 ;; esac
+n=$1
+case "$m" in
+  ok) printf '{"results":[{"name":"%s","valid":true,"code":"ok","reason":"free"}]}\n' "$n" ;;
+  *) printf '{"results":[{"name":"%s","valid":false,"code":"%s","reason":"%s is refused here (%s)"}]}\n' "$n" "$m" "$n" "$m" ;;
+esac
+SH
+chmod +x "$HOME/fake-name.sh"; export SALA_AGENT_NAME_CMD="$HOME/fake-name.sh"
+namemode() { printf '%s\n' "$1" > "$HOME/name-mode"; }
 untouched() { tmux has-session -t "=$1" 2>/dev/null && ! tmux has-session -t "=$2" 2>/dev/null && [ "$(slurp "$MAP")" = "$MAP_BEFORE" ]; }   # <OLD> <NEW>: the rename changed nothing
 refused() {  # <label> <OLD> <NEW> <expected text>: runs the rename, expects a refusal naming the text, one stackshot call, nothing changed
     local n0 out rc; n0=$(calls); MAP_BEFORE=$(slurp "$MAP")
@@ -175,6 +188,29 @@ echo "$out" | sed 's/^/    /'
     && ok "the plan names the page, the call and the label" || bad "dry run: rc=$rc"
 [ "$(calls)" = 0 ] && ok "no stackshot call made" || bad "calls: $(slurp "$CALLS")"
 untouched sala-test-o1 gamma-foo-hosting && ok "tmux session and pane map untouched" || bad "after the dry run: $(tmux ls 2>&1 | head -3) / $(slurp "$MAP")"
+
+echo "== the plan asks stackshot's name check: a NEW its project refuses is refused at queue time with stackshot's reason; an unreachable check does not refuse"
+for m in prefix format clash; do
+    namemode "$m"; out=$("$SALA" rename sala-test-o1 gamma-foo-hosting --dry-run 2>&1); rc=$?
+    [ "$rc" != 0 ] && has "$out" "rename refused, nothing renamed" && has "$out" "gamma-foo-hosting is refused here ($m)" && [ "$(calls)" = 0 ] \
+        && ok "name check says $m: the dry run (the plan) refuses with its reason, no post call" || bad "name check $m: rc=$rc $out"
+done
+out=$("$SALA" rename sala-test-o1 gamma-foo-hosting 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$out" "is refused here (clash)" && untouched sala-test-o1 gamma-foo-hosting && [ "$(calls)" = 0 ] \
+    && ok "the real run refuses the same way before anything is typed or posted" || bad "real run clash: rc=$rc $out"
+for m in listed pending ok; do
+    namemode "$m"; out=$("$SALA" rename sala-test-o1 gamma-foo-hosting --dry-run 2>&1); rc=$?
+    [ "$rc" = 0 ] && ok "name check says $m: the plan is not refused (the rename decides that itself)" || bad "name check $m: rc=$rc $out"
+done
+out=$("$SALA" rename sala-test-o1 gamma-foo-hosting --dry-run 2>&1)
+has "$out" "stackshot's name check (get agent-name) takes 'gamma-foo-hosting'" && ok "a passed check is said in the plan" || bad "no check line: $out"
+for m in down garbage; do
+    namemode "$m"; out=$("$SALA" rename sala-test-o1 gamma-foo-hosting --dry-run 2>&1); rc=$?
+    [ "$rc" = 0 ] && has "$out" "was not checked against projects/foo's naming rules" \
+        && ok "name check $m: not refused, and the plan says the name was not checked" || bad "name check $m: rc=$rc $out"
+done
+namemode ok
+[ "$(calls)" = 0 ] && ok "no stackshot post call was made by any of these" || bad "calls: $(slurp "$CALLS")"
 
 echo "== --dry-run run directly inside OLD's own pane (TMUX_PANE set): the self text says what is true; run from outside it, the runner's line"
 O1PANE=$(tmux display -p -t sala-test-o1 '#{pane_id}')

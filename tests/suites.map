@@ -143,6 +143,7 @@ suite release .github/scripts/after-release.sh .github/scripts/fastlane.py .gith
 suite release-daily .github/scripts/clean_text.py lib/release-daily.sh
 suite release-legacy .github/scripts/fastlane.py lib/cipoll.py release.legacy.sh
 suite rename lib/adopt.sh lib/heartbeat.sh lib/rename.sh lib/roster.py lib/sessions.py lib/snapshot.sh lib/stackshot_form.py lib/stackshot_record.py
+suite renamemove
 suite renamesleeper lib/heartbeat.sh lib/lane.sh lib/lanewords.py lib/model.sh lib/op.sh lib/rename.sh lib/sessions.py lib/snapshot.sh
 suite replyclass lib/hook.sh
 suite rescue lib/feedback.sh lib/holders.py lib/hook.sh lib/lane.sh lib/revive.sh lib/sessions.py
