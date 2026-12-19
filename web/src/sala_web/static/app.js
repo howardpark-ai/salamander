@@ -458,6 +458,9 @@ function chatMarks(d) {
   // the label came, changed or went while the chat session is open (it wore it before this answer, or does now): its header and the tab title are drawn again
   // (updateHeader; no other session has a label). "Went" needs wasHere: once the entry is off, isChatRow is false and the old label would stay
   if (chatLabelKey() !== label && (wasHere || isChatHere(state.current))) updateHeader(state.current);
+  // the open chat view holds the chat session's name from when it was opened; a rename (api/chat now names another session) rebinds it: its thread, stream, title and read marks are the new name's
+  const to = chatFollowTo(d, state.selected, V3 && state.chatOpen && here() === "#chat");
+  if (to) { selectSession(to, { force: true }); checkSoon(); }   // checkSoon: api/config again, a rename often comes with the display name (chatName) the thread's author label wears
 }
 // the chat session's label as api/chat last gave it ("" when none): it changes when the label comes, is renamed or goes
 const chatLabelKey = () => (chatEntryOn() ? chatView.data.session + "\n" + chatView.data.name : "");
@@ -997,8 +1000,23 @@ async function loadSessions() {
     const s = state.byName.get(state.selected);
     if (isSleeping(s)) { if (state.sleepView !== s.name) selectSession(state.selected, { force: true }); else paintSleeping(s); }   // a sleeper has no pid: it is shown once, not reopened on every poll
     else if (s && (!state.current || s.pid !== state.current.pid)) selectSession(state.selected, { force: true });
-    else if (s) updateHeader(s);
+    else if (s) { renameAsked.delete(s.name); updateHeader(s); }
+    else if (state.current && state.current.name === state.selected) followRename(state.selected);   // it was open and the list lost it: renamed, or gone
   }
+}
+// The open session vanished from the list. In the chat view api/chat names the chat session's new name (chatMarks rebinds); a plain session is asked once, as a stale address is (askRef),
+// and the page moves to the name it answers. renameAsked: the names asked while the list lacks them (a name is asked once per absence)
+const renameAsked = new Set();
+async function followRename(name) {
+  if (state.chatOpen) { loadChatMarks(); return; }
+  if (renameAsked.has(name)) return;
+  renameAsked.add(name);
+  let d = null;
+  try { const r = await apiFetch("api/resolve/" + encodeURIComponent(name), { cache: "no-store" }); if (r.ok) d = await r.json(); } catch { /* the page stays as it is; the list shows the way */ }
+  const to = renamedTo(d, name);
+  if (state.selected !== name || !to || !state.byName.get(to)) return;   // the owner moved on, or the list does not hold the new name yet
+  navWrite(nav.cur, "#s=" + encodeURIComponent(to), false);
+  selectSession(to, { force: true });
 }
 
 // background agents and Slack agents (the owner talks to a Slack agent in Slack: its payload carries surface "slack") work out of the
