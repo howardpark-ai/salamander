@@ -1,7 +1,7 @@
 ## Addresses
 
 
-Every view has a path of its own: `s/<name>` (a session), `overview`, `schedules`, `machines`, `usage`, `lane/<id>`,
+Every view has a path of its own: `s/<id>` (a session; `s/<name>` in Advanced only, see below), `overview`, `schedules`, `machines`, `usage`, `lane/<id>`,
 `new`, `side?<what to prefill>`, `search?<query>` and `chat` (the chat session's chat view). The page is served at the root `/` and at each of them
 (`/s/<name>`, `/overview`, `/lane/<id>`, …) with no prefix; any other path is a 404. The addresses the page had under `/v3` (`/v3`, `/v3/s/<name>`,
 `/v3/overview`, …) are a relative 302 to the same path without `/v3`, the query kept, so a link written earlier opens the same view; the installed
@@ -19,15 +19,22 @@ adding no history entry (`tests/test_addresses.py`, `tests/test_addresses_ui.py`
 The page is served at `/` and at `/<view>` (`/s/<name>`, `/overview`, `/schedules`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness`). `/list`, the address of the Session list of before, is a relative 302 to `overview`, whose Agents tab has every session.
 It is one `index.html` and `app.js` with `<html data-ui="v3">`, the script `static/v3.js` and the style sheet `static/v3.css` added (the server writes the
 block between `<!--v3-->` and `<!--/v3-->` into the page). Every rule in `v3.css` sits under
-`html[data-ui="v3"]`. `static/address.js` reads the attribute: on the page a view's path has no prefix (`s/<name>`, and `./` for the root), and a link
+`html[data-ui="v3"]`. `static/address.js` reads the attribute: on the page a view's path has no prefix (`s/<id>`, and `./` for the root), and a link
 with a `v3/` in front is read as the same view.
 
 The bare root (no view in its path or hash) is the same page for every launch, and the page opens its default view: the chat view (`/chat`) when a chat session is set, else the Overview as before. The default is one function, `SalaAddress.fallback` in `address.js`, and the server's root route is a plain 200 of the page (no redirect). An address (`/overview`, `#sessions`) and a saved view (the phone's or the installed app's last one, `salaweb.lastView3`) win over the default, and the menu's Overview row still opens the Overview.
 
 `/chat` is the chat session's chat view (*The chat session*, below), written `#chat` in the page's code
 (`#chat` <-> `chat` in `address.js`). It is served when `SALA_CHAT_SESSION` is set, and is a relative 302 to the root (`./`) when none is.
-`/s/<chat session>` is no redirect: it is the same session as a plain session view, with no strip and no panel, every
+With Advanced on, `/s/<chat session>` is no redirect: it is the same session as a plain session view, with no strip and no panel, every
 turn shown (the page asks the transcript and the stream for `?all=1`), exactly as any other session looks (`tests/test_addresses.py`, `tests/test_chat_view_address.py`).
+
+**A session's name is an address in Advanced only** (`tests/test_name_address.py`, `tests/test_name_address_ui.py`). A name is renamed and reused, and a person types it,
+so with Advanced off (the saved setting, the owner's; any other account is always off) `GET /s/<name>` is a relative 302, the query kept: to `/chat` for the
+chat session (by its name or one it had) and for a name the registry does not know, else to `/s/<the session's id>`. An id, or a unique hex prefix of 8 or more
+characters, is the page itself. The page writes the same rule: `SalaAddress.path("#s=<name>")` asks the hook app.js gives it (`SalaAddress.named`), which answers `chat`,
+`s/<id>`, or the root for a session with no id, so a link, a click, a reload and a rename never leave a name in the tab's address; a notification's address and the help
+help chip name the id the same way. With Advanced on the hook answers nothing and the name is written as before.
 
 `/s/<value>` also takes a session's permanent id or a name it had: the page asks `GET /api/resolve/<value>` and opens the session under its current name, or for a retired session shows a short page with its retirement date, its project and a link to the project's front session.
 
