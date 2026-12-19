@@ -34,6 +34,8 @@ SALA_CONFIG="${SALA_CONFIG:-$HOME/.config/salamander/config}"
 SALA_OWNER_NAME=$(printf '%s' "$SALA_OWNER_NAME" | tr -cd "[:alnum:] ._'-")
 SALA_OWNER_NAME="${SALA_OWNER_NAME:0:40}"; [ -n "${SALA_OWNER_NAME//[[:space:]]/}" ] || SALA_OWNER_NAME="the owner"
 export SALA_OWNER_NAME                            # python helpers (guard, question, permissions) read it from the environment
+: "${SALA_OWNER_LANG:=}"                           # the language the owner reads the one-off helper's stuck sentence in (op_brief): ko = Korean; empty or anything else = English, as before
+SALA_OWNER_LANG=$(printf '%s' "$SALA_OWNER_LANG" | tr -cd '[:alpha:]' | tr '[:upper:]' '[:lower:]')
 : "${SALA_LOG_DIR:=$HOME/.claude}"                # revive/rc logs + rc stop marker
 case $SALA_LOG_DIR in /*) ;; *) SALA_LOG_DIR=$HOME/$SALA_LOG_DIR;; esac   # a relative folder is under $HOME, as sala-web reads it (web/src/sala_web/config.py): never under a process's own working directory
 : "${SALA_RESURRECT_DIR:=$HOME/.local/share/tmux/resurrect}"   # tmux-resurrect saves (the pane map lived here once; a symlink stays)
@@ -135,7 +137,7 @@ unset _sala_drain_words
 [ -n "${SALA_DRAIN_DENY_TEXT:-}" ] || SALA_DRAIN_DENY_TEXT='[sala] Refused: <call> would outlive this turn, and a <what> is waiting for this session (anything still running holds the relaunch up). Finish this turn without starting it. Leave `sala note "<next step>"` for anything that must continue after the relaunch, and run `sala ready` as the turn'\''s last call. This refusal ends with the relaunch, or when the wait ends without one<cap> (sala then tells you).'
 
 cs_print_config() {
-    for v in SALA_CONFIG SALA_RC_SESSION SALA_SHELL_SESSION SALA_RC_NAME SALA_RC_CAPACITY SALA_RC_RESTART_DELAY SALA_TZ SALA_BACK_CWD SALA_SLACK_CWD SALA_SCOPES SALA_DEFAULT_SCOPE SALA_BRAND_SUFFIX SALA_HELP_SESSION SALA_CHAT_SESSION SALA_CHAT_NAME SALA_OWNER_NAME SALA_LOG_DIR \
+    for v in SALA_CONFIG SALA_RC_SESSION SALA_SHELL_SESSION SALA_RC_NAME SALA_RC_CAPACITY SALA_RC_RESTART_DELAY SALA_TZ SALA_BACK_CWD SALA_SLACK_CWD SALA_SCOPES SALA_DEFAULT_SCOPE SALA_BRAND_SUFFIX SALA_HELP_SESSION SALA_CHAT_SESSION SALA_CHAT_NAME SALA_OWNER_NAME SALA_OWNER_LANG SALA_LOG_DIR \
              SALA_RESURRECT_DIR SALA_RESURRECT_SAVE SALA_CLAUDE SALA_SPAWN_PREFIX SALA_SNAPSHOT_CMD SALA_SNAPSHOT_DELAY SALA_FLEET_HOSTS SALA_POST_UPDATE_CMD SALA_POST_RECYCLE_CMD SALA_WATCH_COOLDOWN SALA_WATCH_NOTIFY_CMD SALA_RETRY_EVERY SALA_RETRY_WINDOW SALA_READY_TTL SALA_READY_WAIT SALA_RELAUNCH_WAITING_TEXT SALA_DRAIN SALA_DRAIN_DENY_TEXT SALA_HOLD_MAX SALA_BOOT_GRACE SALA_BOOT_DEADLINE SALA_HEARTBEAT_REPO SALA_HEARTBEAT_DIR SALA_FLEET_NAMES SALA_REG_DIR SALA_PROJECTS SALA_STATE_DIR SALA_SIDECAR SALA_LEDGER_LOG SALA_SESSIONS SALA_SESSIONS_FILE SALA_MOD_DIR SALA_MOD_WAIT \
              SALA_LANES SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR SALA_LANE_SDK_PIN SALA_LANE_SDK_CMD \
              SALA_LANE_BEDROCK_PROFILE SALA_LANE_BEDROCK_CREDENTIALS_FILE SALA_LANE_BEDROCK_PREFIX SALA_LANE_BEDROCK_OPUS_MODEL SALA_LANE_BEDROCK_SONNET_MODEL SALA_LANE_BEDROCK_HAIKU_MODEL \

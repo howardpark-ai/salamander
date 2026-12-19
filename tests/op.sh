@@ -859,6 +859,59 @@ P=$(post "$LG$S14.log"); W=$(sed -n 2p <<< "$P")
 [ "$W" = "The rename was refused, see for the page, and the page keeper has to move the project." ] && ! has "$P" "http" && ! has "$P" "<" && ! has "$P" "sala.example" \
     && ok "a bare Slack link with no label leaves no address in the post" || bad "bare link: $P"
 
+echo "== SALA_OWNER_LANG=ko: the helper is asked for a Korean stuck sentence, and a Korean sentence is kept whole all the way to the post (UTF-8 locale and LC_ALL=C)"
+# No Hangul literal lives in this file (the repo keeps none outside its i18n files): every Korean string below is built at run time from UTF-8 byte escapes (printf '\x..').
+KOW1=$(printf '\xec\x9d\xb4\xeb\xa6\x84\xec\x9d\xb4'); KOW2=$(printf '\xeb\xaa\xa9\xeb\xa1\x9d\xec\x97\x90'); KOW3=$(printf '\xec\x9e\x88\xec\x96\xb4\xec\x84\x9c')   # three short Korean words
+KOW4=$(printf '\xed\x81\xac\xed\x82\xa4\xeb\xa5\xbc'); KOW5=$(printf '\xec\x98\xa4\xeb\x9e\x98'); KOW6=$(printf '\xeb\xa9\x88\xec\xb7\x84\xec\x8a\xb5\xeb\x8b\x88\xeb\x8b\xa4')   # more words, the last one a polite verb ending
+KOSHORT="$KOW1 $KOW2 $KOW3 $KOW6."
+KOLONG=""; for k in $(seq 1 40); do KOLONG+="$KOW1 $KOW2 $KOW3 $KOW4 $KOW5 "; done; KOLONG+="$KOW6."   # far past the 300 characters (about 900 bytes) the post allows
+MB=$(( $(date +%s) + 1200 ))
+KN=1
+KB0="$MB-1"; mkfin "$KB0" sala-test-h retire sala-test-zz; mkdir -p "$HOME/klog"   # the prompt holds the tail of two logs that other work in this suite still writes: an empty log folder keeps three runs of it comparable
+BU=$(env -u SALA_OWNER_LANG SALA_LOG_DIR="$HOME/klog" bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_brief "$2" "it exited 1"' _ "$ROOT" "$KB0"; printf x); BU=${BU%x}
+BE=$(SALA_OWNER_LANG=en SALA_LOG_DIR="$HOME/klog" bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_brief "$2" "it exited 1"' _ "$ROOT" "$KB0"; printf x); BE=${BE%x}
+BK=$(SALA_OWNER_LANG=ko SALA_LOG_DIR="$HOME/klog" bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_brief "$2" "it exited 1"' _ "$ROOT" "$KB0"; printf x); BK=${BK%x}
+KL=$(grep -n 'in Korean' <<< "$BK" | head -1); KLN=${KL%%:*}
+# the ko prompt is the unset prompt plus ONE line (the language line): take that line out and the two are the same bytes
+BKS=$(printf '%s' "$BK" | sed "${KLN}d"; printf x); BKS=${BKS%x}
+[ "$(grep -c 'in Korean' <<< "$BK")" = 1 ] && has "$BK" 'SALA-OP: stuck <why>' && has "$BK" 'End with exactly one line: `SALA-OP: done <what you did, one line>` or `SALA-OP: stuck <why>`' && has "$BK" 'Write the sentence after `SALA-OP: stuck` in Korean' \
+    && [ "$BKS" = "$BU" ] && ok "SALA_OWNER_LANG=ko: one added English line asks for the Korean stuck sentence; the contract line is intact and the rest of the prompt is the same bytes" || bad "ko brief: $BK"
+! has "$BU" "Korean" && [ "$BE" = "$BU" ] && ok "unset and any other value (en): the prompt is byte-identical, no language line" || bad "unset/en brief differs"
+case "$(env -u SALA_OWNER_LANG bash -c '. "$1/lib/common.sh"; printf "[%s]" "$SALA_OWNER_LANG"' _ "$ROOT")" in "[]") ok "the setting is empty when unset";; *) bad "SALA_OWNER_LANG default";; esac
+[ "$(SALA_OWNER_LANG=" KO " bash -c '. "$1/lib/common.sh"; printf "%s" "$SALA_OWNER_LANG"' _ "$ROOT")" = ko ] && ok "the setting is cleaned to lower-case letters (' KO ' reads as ko)" || bad "SALA_OWNER_LANG cleaning"
+# the helper's last line goes to the marker whole, and the post's why-line shows it whole: the helper by the fake claude -p, the post by op_finish, each under the locale given
+for LOC in C.utf8 C; do
+    for KT in short long; do
+        if [ "$KT" = short ]; then KV=$KOSHORT; else KV=$KOLONG; fi
+        : > "$POSTS"; rm -f "$HOME/helper-runs.txt"; KN=$((KN + 1)); KID="$MB-$((KN + 1))"
+        mkfin "$KID" sala-test-h retire sala-test-zz
+        printf 'SALA-OP: stuck %s\n' "$KV" > "$HOME/helper-verdict.txt"
+        LC_ALL=$LOC SALA_OWNER_LANG=ko bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; SALA_OP_CLAUDE="$HOME/fake-helper" SALA_OP_HELPER_CWD="$HOME" SALA_OP_STUCK_TIME=60 op_helper "$2" "it exited 1" >/dev/null' _ "$ROOT" "$KID"
+        [ "$(mval "$KID" stuckwhy)" = "$KV" ] && has "$(<"$HOME/helper-brief.txt")" "in Korean" && ok "[$LOC, $KT] a Korean 'SALA-OP: stuck' last line is stored whole as stuckwhy, and the helper was asked in Korean" || bad "[$LOC, $KT] stuckwhy: $(mval "$KID" stuckwhy)"
+        LC_ALL=$LOC bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_finish "$2" stuck "no tmux session (exit 1)"' _ "$ROOT" "$KID" >/dev/null 2>&1
+        P=$(post "$LG$KID.log"); W=$(sed -n 2p <<< "$P")
+        if [ "$KT" = short ]; then
+            [ "$W" = "$KV" ] && ok "[$LOC, short] the post's why-line is the Korean sentence, byte for byte" || bad "[$LOC, short] post: $P"
+        else
+            # cut at a whole word with an ellipsis; what is left is a prefix of the sentence, valid UTF-8 (no half character), at most 300 characters
+            WB=${W%…}; WC=$(printf '%s' "$WB" | LC_ALL=C.utf8 bash -c 'read -r x; echo "${#x}"')
+            [[ $W == *… ]] && [[ $KV == "$WB"* ]] && printf '%s' "$W" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 && [ "$WC" -le 300 ] && [ "$WC" -gt 100 ] && [ "$(lines_in "$P")" = 4 ] \
+                && ok "[$LOC, long] the long Korean sentence is cut at a word and marked with an ellipsis: valid UTF-8, $WC characters, a prefix of the sentence" || bad "[$LOC, long] post: $W ($WC)"
+        fi
+    done
+done
+rm -f "$HOME/helper-verdict.txt"
+# op_clip itself, on a Korean word run with no space inside the cut and under both locales: never a half character
+KNS=$(printf '\xea\xb0\x80%.0s' $(seq 1 400))   # 400 syllables, no space: the cut has no word to fall back on
+for LOC in C.utf8 C; do
+    KC=$(LC_ALL=$LOC bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_clip "$2" 300' _ "$ROOT" "$KNS")
+    printf '%s' "$KC" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 && [[ $KC == *… ]] && ok "[$LOC] op_clip of a space-less Korean run: whole characters only" || bad "[$LOC] op_clip: not valid UTF-8"
+done
+# no Hangul (a syllable, a jamo or a compatibility jamo) in a tracked file under lib/ or bin/ (the bytes are matched, so the check runs in any locale)
+KH=$(cd "$ROOT" && git ls-files lib bin 2>/dev/null | LC_ALL=C xargs -r grep -lP '\xea[\xb0-\xbf]|[\xeb\xec]|\xed[\x80-\x9e]|\xe1[\x84-\x87]|\xe3[\x84-\x86]' 2>/dev/null)
+[ -z "$KH" ] && ok "no Hangul in a tracked file under lib/ or bin/" || bad "Hangul in: $KH"
+rm -f "$OPS/$KB0.op"   # the brief's marker: never run, and a later section counts the queue
+
 echo "== a lane move over every session that skipped or failed some: the count stays partial, never 'every session'; the default lane's line is outside the cap"
 # lane <lane> --all: the sessions are not on the marker, the relaunch set carries the total and the pane it gave up
 : > "$POSTS"; A1=$(sid 301); AS="oplaneall-$$"; mkfin "$A1" sala-test-h lane subscription-1 --all
