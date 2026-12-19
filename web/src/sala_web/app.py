@@ -614,7 +614,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return _err(404, "no live session with that name")
         # a Slack agent is read in Slack and has no read-marker row (unread.py): opening it moves nothing and writes nothing.
         # Its surface comes from the registry row or the roles entry, the two places the session list reads it from
-        role = (await st.roles.get()).get(found.name) or {}
+        role = S.role_entry(found, await st.roles.get())
         if found.surface == "slack" or role.get("surface") == "slack":
             return JSONResponse({"ok": True, "name": found.name, "moved": False}, headers={"Cache-Control": "no-store"})
         moved = await run_in_threadpool(st.read_state.mark_read, found.name, found.cwd, found.session_id, None, found.agent_id)

@@ -201,3 +201,25 @@ def test_without_a_pages_checkout_the_groups_are_the_roles_projects(tmp_path, mo
     roles = {"example-lamp-notes": {"role": "back", "project": "projects/gbrain-notes"}}
     c = app_client(tmp_path, monkeypatch, roles, None)
     assert [g["key"] for g in c.get("/api/sessions").json()["groups"]] == ["projects/gbrain-notes"]
+
+
+def test_a_renamed_session_keeps_its_role_by_id_and_an_entry_with_no_id_is_found_by_name():
+    roles = {"alpha-one": {"role": "front", "project": "projects/stackshot", "id": "id-001"},     # the name it had
+             "beta-one": {"role": "back", "project": "projects/gbrain"},                          # no id: by name
+             "gamma-one": {"role": "back", "project": "projects/harbor", "id": "id-009"}}         # another session's id
+    live = [sess("alpha-two"), sess("beta-one"), sess("gamma-one")]
+    for s, i in zip(live, ("id-001", None, "id-003")):
+        s.agent_id, s.session_id = i, f"sid-{s.name}"
+    where = keys_of(S.group_sessions(live, roles, types=TYPES))
+    assert where == {"alpha-two": "projects/stackshot", "beta-one": "projects/gbrain", "gamma-one": "Unregistered"}
+
+
+def test_a_session_with_no_agent_id_finds_its_own_name_entry_even_when_the_entry_carries_an_id():
+    roles = {"alpha-one": {"role": "front", "project": "projects/stackshot", "id": "id-001"}}
+    s = sess("alpha-one")
+    s.session_id = "sid-alpha-one"                                                             # not the roles key, so only the name can find it
+    assert s.agent_id is None
+    assert S.role_entry(s, roles) == roles["alpha-one"]
+    assert keys_of(S.group_sessions([s], roles, types=TYPES)) == {"alpha-one": "projects/stackshot"}
+    s.agent_id = "id-002"                                                                      # an id that differs: the entry is another session's
+    assert S.role_entry(s, roles) == {}
