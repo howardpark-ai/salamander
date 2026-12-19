@@ -93,6 +93,14 @@ def fetch_item(url: str, token: str, number: int, locale: str = "en") -> dict:
     return body
 
 
+def _linked(it: dict, web: str) -> dict:
+    """`it` with the page address of its board when it has none (a followed item is read by number and carries none): every item row links its item."""
+    n = str(it.get("id") or "").rpartition("#")[2]
+    if it.get("url") or not web.strip() or not n.isdigit():
+        return it
+    return {**it, "url": f"{web.strip().rstrip('/')}/items/{n}"}
+
+
 def _text(v: object, n: int) -> str:
     return " ".join(v.split())[:n] if isinstance(v, str) else ""
 
@@ -134,7 +142,7 @@ def parse(body: object, board: str = "", multi: bool = False) -> list[dict]:
 class RequestItemsCache:
     """The items of every board, served at once from the last good answer and refreshed in the background once it is TTL old."""
 
-    def __init__(self, token_path: Path, url_path: Path, state_path: Path | None = None, fetch=fetch_requests, boards=None, home_name: str = "", read_item="auto", seed=None):
+    def __init__(self, token_path: Path, url_path: Path, state_path: Path | None = None, fetch=fetch_requests, boards=None, home_name: str = "", read_item="auto", seed=None, home_web: str = ""):
         self.token_path = token_path
         self.url_path = url_path
         self.fetch = fetch
@@ -143,6 +151,7 @@ class RequestItemsCache:
         self._watch: dict[str, float] = {}      # item `board#N` (lowercased) -> when the page last asked for it (monotonic)
         self.seed = seed      # `seed()`: the `board#N` ids the request ledger's open rows name (chatledger.unread_items); followed on each refresh, so a restart forgets none
         self.home_name = home_name
+        self.home_web = home_web      # the web address the home board's items are linked under
         self.boards = boards or IR.other_boards
         self._state_path = state_path
         self._swr = self._new_swr("en")     # the English answer; the Korean one is made at the first Korean read (`_for`)
@@ -265,7 +274,7 @@ class RequestItemsCache:
             others = dict(self.boards())
         except Exception:
             others = {}
-        return B.sources(self.home_name, self.token_path, self.url_path, "", others)
+        return B.sources(self.home_name, self.token_path, self.url_path, self.home_web, others)
 
     async def _refresh(self, lang: str = "en") -> dict:
         if self.seed is not None:      # the open ledger rows' items are followed from the first read, with no page poll: after a restart nothing else has named them yet
@@ -284,7 +293,7 @@ class RequestItemsCache:
                 body = await asyncio.to_thread(B.read_in, self.fetch, lang, url, token)
                 prev = before.get(src.name)
                 items = await self._states(src, token, url, parse(body, src.name, multi), multi, lang, prev.get("items") if isinstance(prev, dict) and isinstance(prev.get("items"), list) else None)
-                return src.name, {"at": int(time.time() * 1000), "items": items}, B.board_status(src.name, None)
+                return src.name, {"at": int(time.time() * 1000), "items": [_linked(it, src.web) for it in items]}, B.board_status(src.name, None)
             except Exception as e:   # never the error's text: only its class is kept
                 old = before.get(src.name)
                 ok = isinstance(old, dict) and isinstance(old.get("at"), int) and isinstance(old.get("items"), list) and time.time() - old["at"] / 1000 <= STALE_MAX
