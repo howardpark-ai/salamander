@@ -813,6 +813,13 @@ function spendRow(nameNode, amount, share, title) {
   row.append(name, span("s-usd", usdEst(amount), title), span("s-share", shareText(share)));
   return row;
 }
+// the bedrock lane card while AWS's counts are not there: a line naming the figures as the transcripts', and for a failed read or no credential the
+// reason in plain words (the key card's own sentences); never a zero in place of a figure
+function awsFallback(aws) {
+  const failed = aws.state === "cant_read";
+  const why = failed ? tl(BK_READ_WORDS[aws.reason] || BK_READ_WORDS.failed) : aws.state === "not_connected" ? tl("ov.aws.notConnected") : "";
+  return [...(why ? [div(failed ? "q-err" : "aw-note", why)] : []), div("aw-note aw-from", tl("ov.aws.fromTranscripts"))];
+}
 // a: this lane's entry of api/spend with the answer's own fields (since, fetchedAt, pending, error); opts.all: every session
 // (the details page); opts.known: the lane's state from its details page
 function spendCardBody(lane, a, opts = {}) {
@@ -827,6 +834,11 @@ function spendCardBody(lane, a, opts = {}) {
   // the notes come under the figures, directly above the last line: the dormant reason, then the error
   const notes = () => [...(a.dormant ? [dormantNote(a.dormant)] : []), ...(a.error ? [div("q-err", has ? tl("ov.c.refreshFailed", { error: errText(a) }) : errText(a))] : [])];
   const foot = () => updatedFoot(a.fetchedAt, SPEND_STALE_MS);
+  const aws = lane === "bedrock" && !opts.all ? a.aws : null;   // (the Overview card only; the details page keeps its sessions) the bedrock lane's counts as AWS gives them (bedrockcard.py LaneCounts)
+  if (aws && aws.state === "ok") {   // AWS's own counts and their list-price dollars, in place of the transcripts' figures
+    card.append(awsCounts(aws), ...notes(), awsFoot(aws.fetchedAt));
+    return card;
+  }
   if (!has && !(a.pending && !a.error)) {   // the plain-words error is all the card has to say
     card.append(...notes());
     if (a.dormant) card.append(div("c-line", tl("ov.c.usageUnavailable")));
@@ -839,6 +851,7 @@ function spendCardBody(lane, a, opts = {}) {
     return card;
   }
   card.append(periodFigs(a, usdEst, has));
+  if (aws) card.append(...awsFallback(aws));   // AWS could not be read (yet): the figures above are the transcripts', and the card says so
   if (brief && has) card.append(...limitStrip(a.api_limit));   // the limit, tier and pause date, directly under the figures (aws-platform only: no other lane carries api_limit)
   card.append(weeksLine(a));
   const since = a.since ? dayWords(a.since, kstDayParts) : "";   // the month is cut in KST: its first day is the KST day, whatever zone the page shows
@@ -907,38 +920,67 @@ function spendOf(lane, answer) {
 }
 
 /* THE TEMPORARY BEDROCK KEY CARD (bedrockcard.py, api/bedrock-key): one more card in the grid while SALA_BEDROCK_SM_CARD is on, built from the
-   spend card's own parts (the head, the chip, the s-list rows, the estimate line, the (?) box) and nothing redrawn: the tokens and the estimated
-   dollars of today (KST) and of the KST month, a row for each model and a total, today's tokens against the daily line, and the closing
-   lines. Its lane class is its own (lane-bedrock-key), so the order, the drag and the strip treat it as one more lane; the pill is the bedrock lane's
+   spend card's own parts (the head, the chip, the estimate line, the (?) box) and nothing redrawn: today's tokens against the daily line, then the
+   AWS counts block (awsCounts) as the bedrock lane card draws it, and the closing lines. Its lane class is its own (lane-bedrock-key), so the order, the drag and the strip treat it as one more lane; the pill is the bedrock lane's
    colour. Off (the server's answer {on: false}, or no answer): no card at all. States: ok, pending (quiet), not_connected, cant_read. */
 const BK_LANE = "bedrock-key";
 const BK_READ_WORDS = { denied: "ov.bk.read.denied", refused: "ov.bk.read.refused", timeout: "ov.bk.read.timeout", nocli: "ov.bk.read.nocli", failed: "ov.bk.read.failed" };
-const bkDay = (day) => dayWords(day + "T00:00:00+09:00", kstDayParts);   // a KST date as "Fri Dec 18th"
 const bkTok = (n) => compact.format(n);
-function bkRow(m, key, total) {   // one model's row and the line of tokens under it (the spend card's s-row, with an s-in line)
-  const parts = m.model ? modelParts(m.model) : null;
-  const tag = span("sp-tag fam-" + (parts ? parts.family : "other"), parts ? parts.label : m.name);
-  const f = m[key], usdText = typeof f.usd === "number" ? usdEst(f.usd) : tl("ov.bk.noPrice");
-  const row = div("s-row");
-  const name = div("s-name");
-  name.append(tag);
-  row.append(name, span("s-usd", usdText), span("s-share", typeof f.usd === "number" && total > 0 ? shareText(f.usd / total) : ""));
-  const sub = div("s-row sub");
-  sub.append(span("s-in", tl("ov.bk.inOut", { in: bkTok(f.in), out: bkTok(f.out) })));
-  return [row, sub];
+/* THE AWS COUNTS BLOCK (the bedrock lane card and the key card): the tokens AWS itself counted (CloudWatch: bedrockcard.py), cache included, and
+   their dollars at list prices. This week has one row for each model (In, Out, Cost); last week, this month and last month are one total each
+   (tokens in and out together, and the dollars). In is the input side: input plus cache reads and writes. A model with no price shows "no price",
+   never $0; a total that leaves one out says so in its tooltip. The words behind a (?) are the click-open box only (expEl), never inline. */
+const awTok = (n) => SalaI18n.number(n, { notation: "compact", maximumFractionDigits: 2 });
+const awIn = (f) => f.in + f.cacheRead + f.cacheWrite;
+const awDay = (sec, fmt) => dayWords(new Date(sec * 1000).toISOString(), fmt);
+const awMonth = (sec) => new Intl.DateTimeFormat(SalaI18n.locale(), { month: "long", timeZone: "Asia/Seoul" }).format(new Date(sec * 1000));
+function awCost(f) {
+  const usdNode = span("s-usd", typeof f.usd === "number" ? usdEst(f.usd) : tl("ov.bk.noPrice"), f.partial ? tl("ov.bk.partial") : "");
+  usdNode.classList.add("aw-cost");
+  return usdNode;
 }
-function bkList(title, a, key) {
-  const list = div("s-list");
-  list.append(div("s-h", title));
-  const t = a.total[key], total = t.usd || 0;
-  for (const m of a.models) list.append(...bkRow(m, key, total));
-  const row = div("s-row tot");
-  const name = div("s-name", tl("ov.bk.total"));
-  row.append(name, span("s-usd", typeof t.usd === "number" ? usdEst(t.usd) : tl("ov.bk.noPrice"), t.partial ? tl("ov.bk.partial") : ""), span("s-share", ""));
-  const sub = div("s-row sub");
-  sub.append(span("s-in", tl("ov.bk.inOut", { in: bkTok(t.in), out: bkTok(t.out) })));
-  list.append(row, sub);
-  return list;
+function awsCounts(a) {
+  const box = div("aw-counts");
+  const head = div("aw-h");
+  head.append(span("aw-title", tl("ov.c.thisWeek")), span("aw-range", tl("ov.aws.toNow", { from: awDay(a.weekStart) })));
+  const cols = div("aw-grid aw-cols");
+  const cost = span("aw-colcost", tl("ov.aws.cost"));
+  cost.append(expEl("ov.aws.costTip"));
+  cols.append(span(""), span("aw-col", tl("ov.aws.in")), span("aw-col", tl("ov.aws.out")), cost);
+  box.append(head, cols);
+  for (const m of a.models) {
+    const f = m.week, row = div("aw-grid aw-row");
+    row.append(span("aw-name", m.model ? modelLabel(m.model) : m.name), span("aw-n", awTok(awIn(f))), span("aw-n", awTok(f.out)), awCost(f));
+    box.append(row);
+  }
+  const lastEnd = a.weekStart - 1;
+  const totals = [
+    ["lastWeek", tl("ov.c.lastWeek"), tl("ov.aws.range", { from: awDay(a.lastWeekStart), to: awDay(lastEnd) })],
+    ["month", tl("ov.aws.thisMonth"), tl("ov.aws.toNow", { from: awDay(a.monthStart, kstDayParts) })],
+    ["lastMonth", tl("ov.c.lastMonth"), awMonth(a.lastMonthStart)],
+  ];
+  const sum = div("aw-sums");
+  for (const [key, label, range] of totals) {
+    const t = a.total[key], row = div("aw-grid aw-row aw-total aw-" + key);
+    const name = div("aw-name");
+    name.append(div("aw-label", label), div("aw-sub", range));
+    row.append(name, span("aw-n aw-sumn", awTok(awIn(t) + t.out)), awCost(t));
+    sum.append(row);
+  }
+  box.append(sum);
+  return box;
+}
+// "from AWS, read Sun Dec 20th 01:35": the closing line of a card whose figures are AWS's
+function awsFoot(t) {
+  const f = div("c-line c-foot c-updated");
+  if (typeof t === "number" && isFinite(t) && t > 0) {
+    const d = new Date(t);
+    f.textContent = tl("ov.aws.read", { when: dayWords(d.toISOString()) + " " + zoneTime.format(d) });
+    f.title = dayWords(d.toISOString()) + " " + zoneTime.format(d) + " " + zoneLabel(d);
+  } else {
+    f.textContent = tl("ov.foot.unknown");
+  }
+  return f;
 }
 function bkLine(a) {   // today's tokens on a bar that runs past the line, the marker where the line is; amber once today is past it
   const today = a.total.today.in + a.total.today.out, scale = Math.max(a.line * 1.2, today) || 1;
@@ -990,11 +1032,10 @@ function bedrockCardBody(a) {
   } else if (state === "cant_read") {
     card.append(div("q-dormant-line", tl(BK_READ_WORDS[a.reason] || BK_READ_WORDS.failed)), bkSetting(tl("ov.bk.lineSetting"), String(a.line)), est(), foot(), remove());
   } else if (state === "ok") {
-    card.append(bkList(tl("ov.bk.today", { day: bkDay(a.today) }), a, "today"), bkLine(a), bkSetting(tl("ov.bk.lineSetting"), String(a.line), "ov.bk.lineTip"),
-      bkList(tl("ov.bk.month", { day: bkDay(a.since) }), a, "month"));
+    card.append(bkLine(a), bkSetting(tl("ov.bk.lineSetting"), String(a.line), "ov.bk.lineTip"), awsCounts(a));
     const unpriced = a.models.filter((m) => !m.model).map((m) => m.name);
     if (unpriced.length) card.append(div("c-line c-warn", tl("ov.bk.unpriced", { names: unpriced.join(", ") })));
-    card.append(est(), foot(), remove());
+    card.append(awsFoot(a.fetchedAt), remove());
   } else {   // pending: the lines the answer will fill, quiet, until the first read lands
     card.classList.add("q-pending");
     card.append(div("c-line", " "), est(), pendingFoot(), remove());
