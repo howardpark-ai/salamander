@@ -121,6 +121,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     kept_today, kept_lines, floor = 0, 0, False
     counts = cache.setdefault("counts", {})
     present = "absent"
+    sid = (getattr(sess, "agent_id", None) or "") if sess is not None else ""      # the registry id the ledger rows of this session carry beside its name (chatledger.mine)
     status = ""
     pressable: frozenset = frozenset()
     from . import chatcausal as CC     # here, not at the top: chatcausal builds on chatkeep, which imports this module
@@ -161,7 +162,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
             log.warning("chat ledger: item sync failed: %s", type(ex).__name__)
         if watch is not None:     # an open row's item the board's request feed does not list: the item reader follows it, so the row closes when the item is over
             try:
-                watch(LG.unread_items(rendered_dir, requests, now_ms, zone, name, home=home))
+                watch(LG.unread_items(rendered_dir, requests, now_ms, zone, name, home=home, sid=sid))
             except Exception as ex:
                 log.warning("chat ledger: item lookup failed: %s", type(ex).__name__)
     opened: list[dict] | None = None
@@ -169,7 +170,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     answered: set = set()
     if rendered_dir is not None and sess is not None:      # the request ledger says which requests are rows (panelrows.compute); no state dir, no ledger: the lines alone
         try:
-            opened = [r for r in LG.open_rows(rendered_dir, now_ms, zone) if r["session"] in (name, "")]
+            opened = [r for r in LG.open_rows(rendered_dir, now_ms, zone) if LG.mine(r, name, sid) or r["session"] == ""]
             texts = LG.texts(rendered_dir, [i for r in opened if not r["t"] for i in (r["id"], *r["aliases"])], now_ms, zone)
             answered = LG.answered_items(rendered_dir, now_ms, zone)
         except Exception as ex:

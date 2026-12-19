@@ -35,6 +35,7 @@ from starlette.concurrency import run_in_threadpool
 from . import chatledger as LG
 from . import chatrecord as RC
 from . import chatturns as CT
+from . import sessionref as SR
 from . import sessions as S
 from . import transcript as TR
 from . import tz as TZ
@@ -50,12 +51,13 @@ CHUNK = 64 << 10
 
 
 def chat_transcript(settings) -> Path | None:
-    """The chat session's transcript, or None (no chat session set, the session is gone, or it has no transcript yet)."""
+    """The chat session's transcript, or None (no chat session set, the session is gone, or it has no transcript yet). The setting names the session by its
+    registry id (or a unique prefix of it) or by its name (sessionref.pick): the id keeps the transcript found across a rename."""
     name = chat_session()
     if not name:
         return None
     live = S.read_live_sessions(settings)
-    sess = next((x for x in live + S.read_sleeping_sessions(settings, live) if x.name == name), None)
+    sess = SR.pick(live + S.read_sleeping_sessions(settings, live), name)
     return TR.transcript_path(settings.projects_dir, sess.cwd, sess.session_id) if sess is not None else None
 
 
@@ -203,7 +205,9 @@ class Watcher:
         if not evs:
             return
         try:
-            LG.open_from_record(self.root, evs, chat_session() or "", zone, int(self.now() * 1000))
+            name = chat_session() or ""
+            sid = SR.id_of(Path(self.root) / "sessions.json", name) if name else ""      # the registry id the rows carry beside the name (none when the name has no row)
+            LG.open_from_record(self.root, evs, name, zone, int(self.now() * 1000), sid)
             if any(e["kind"] == "delivery" for e in evs):
                 LG.settle(self.root, int(self.now() * 1000), zone)
             LG.supersede(self.root, int(self.now() * 1000), zone)

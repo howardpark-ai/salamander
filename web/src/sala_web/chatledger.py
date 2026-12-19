@@ -7,8 +7,8 @@ Where: <sala state>/chat-record/ledger/YYYY-MM-DD.jsonl, one file for each day o
 (chat-record/ledger/.lock). A file for each day, not one file, because a day file is read whole for each append (to refuse a repeat) and the panel reads only
 the last LOOKBACK_DAYS days: a single file would grow for good and be read whole each time. Events are JSON lines {kind, id, ts, ...}; `ts` is epoch ms:
 
-  open   {id, ts, src, session, item?, h?, c?, t?, pts?, alias?, client?}  a request arrived. `id` is the record's `p:<uuid>` (or `i:<uuid>`), or `o:<outbox id>` for a message
-         typed in the web chat that capture has not met yet. `src` is "web", "terminal" or an inbox kind. `h` is a hash of the message's normalized text (the join
+  open   {id, ts, src, session, sid?, item?, h?, c?, t?, pts?, alias?, client?}  a request arrived. `id` is the record's `p:<uuid>` (or `i:<uuid>`), or `o:<outbox id>` for a message
+         typed in the web chat that capture has not met yet. `src` is "web", "terminal" or an inbox kind. `session` is the session's name when the row was written; `sid` (rows written since the registry id was added; older rows have none, and a name with no registry row writes none) is its registry id, which a rename does not change: `mine` matches the id first, then the name. `h` is a hash of the message's normalized text (the join
          of an outbox message with its transcript line), `c` a hash of the strip's cut of the text, `t` that cut itself (the words the panel draws on the row; older rows have none), `pts` the prompt's own time when
          the row's `ts` is the earlier time it was typed. `alias` names the `o:` row this open takes over (one request, one row, never two).
          `client` (an `o:` row of the web chat only; older rows have none) is where the message was sent from: {kind, app_version, label, ua, web_build?}, clientkind.py.
@@ -178,7 +178,7 @@ def events(root: Path, now_ms: int, back: int = LOOKBACK_DAYS, zone=None) -> lis
 
 
 def fold(evs: list[dict]) -> list[dict]:
-    """The rows of `evs`, oldest first: {id, ts, src, session, item, aliases, pts, h, c, t, state, why, closed_at, by, reopened_at, reopened_by[, client]}. `state` is "open" or "closed". An `o:` row
+    """The rows of `evs`, oldest first: {id, ts, src, session, sid, item, aliases, pts, h, c, t, state, why, closed_at, by, reopened_at, reopened_by[, client]}. `state` is "open" or "closed". An `o:` row
     an open names in `alias` is merged into that open's row (the earlier time stays), and a close or link on either id counts for the row."""
     rows: dict[str, dict] = {}
     canon: dict[str, str] = {}
@@ -186,7 +186,7 @@ def fold(evs: list[dict]) -> list[dict]:
     for e in ordered:
         if e["kind"] != "open":
             continue
-        row = rows.get(e["id"]) or {"id": e["id"], "ts": e["ts"], "src": e.get("src") or "", "session": e.get("session") or "", "item": "", "aliases": [],
+        row = rows.get(e["id"]) or {"id": e["id"], "ts": e["ts"], "src": e.get("src") or "", "session": e.get("session") or "", "sid": e.get("sid") or "", "item": "", "aliases": [],
                                      "pts": e.get("pts") or e["ts"], "h": e.get("h") or "", "c": e.get("c") or "", "t": e.get("t") or "", "state": "open", "why": "", "closed_at": None, "by": "", "reopened_at": None, "reopened_by": ""}
         if isinstance(e.get("client"), dict):
             row["client"] = e["client"]
@@ -200,6 +200,7 @@ def fold(evs: list[dict]) -> list[dict]:
                 row["h"] = row["h"] or prior["h"]
                 row["t"] = row["t"] or prior["t"]
                 row["src"] = row["src"] or prior["src"]
+                row["sid"] = row["sid"] or prior["sid"]
                 if prior.get("client") and not row.get("client"):
                     row["client"] = prior["client"]
             row["aliases"].append(old)
@@ -235,6 +236,22 @@ def rows(root: Path, now_ms: int, back: int = LOOKBACK_DAYS, zone=None) -> list[
     return _rows(root, now_ms, back, zone)
 
 
+def mine(row: dict, name: str, sid: str = "") -> bool:
+    """Whether `row` is a row of the session called `name` whose registry id is `sid` ("" when the name has no registry row). A row that carries an id and a caller that
+    knows one match on the ids alone, so a rename keeps the row and a name a later session took over does not take the old session's rows; otherwise (an older row has no id,
+    or the caller has none) the names decide. One test for each row, so a row that carries both is never counted twice."""
+    if row.get("sid") and sid:
+        return row["sid"] == sid
+    return row["session"] == name
+
+
+def same_session(a: dict, b: dict) -> bool:
+    """Whether two rows are of one session: the ids when both carry one, else the names."""
+    if a.get("sid") and b.get("sid"):
+        return a["sid"] == b["sid"]
+    return a["session"] == b["session"]
+
+
 def open_rows(root: Path, now_ms: int, zone=None) -> list[dict]:
     return [r for r in _rows(root, now_ms, zone=zone) if r["state"] == "open"]
 
@@ -258,18 +275,18 @@ def item_in(text: str) -> str:
     return found.pop() if len(found) == 1 else ""
 
 
-def open_web(root: Path, outbox_id: str, text: str, ts: int, session: str, zone=None, client: dict | None = None) -> int:
+def open_web(root: Path, outbox_id: str, text: str, ts: int, session: str, zone=None, client: dict | None = None, sid: str = "") -> int:
     """A message typed in the web chat reached the outbox: its row opens now, as `o:<outbox id>`. Returns 1 when written. `client` is where it was sent from
-    (clientkind.client_from_user_agent), kept on the open as `client`."""
+    (clientkind.client_from_user_agent), kept on the open as `client`; `sid` is the session's registry id."""
     if not outbox_id or _skip(text):
         return 0
     mine = "o:" + outbox_id
     if any(mine in (r["id"], *r["aliases"]) for r in _rows(root, ts, zone=zone)):
         return 0
-    return append(root, [event("open", "o:" + outbox_id, ts, src="web", session=session, h=text_hash(text), c=cut_hash(text), t=SP._cut(text), client=client, item=item_in(text))], zone)
+    return append(root, [event("open", "o:" + outbox_id, ts, src="web", session=session, sid=sid, h=text_hash(text), c=cut_hash(text), t=SP._cut(text), client=client, item=item_in(text))], zone)
 
 
-def open_from_record(root: Path, evs: list[dict], session: str, zone=None, now_ms: int | None = None) -> int:
+def open_from_record(root: Path, evs: list[dict], session: str, zone=None, now_ms: int | None = None, sid: str = "") -> int:
     """Open a row for each request among the record events `evs` (what capture just wrote or met again): a prompt of the person's, and an inbox item whose
     `src` is in OPEN_INBOX_SRC. A request that already has a row (as itself, or as the `o:` row it took over) writes nothing; a prompt whose text is that of an
     unclaimed outbox row takes that row over (one request, one row). Returns how many opens were written."""
@@ -288,16 +305,16 @@ def open_from_record(root: Path, evs: list[dict], session: str, zone=None, now_m
         known.add(e["id"])
         extra: dict = {}
         if e["kind"] == "prompt":
-            claim = next((r for r in have if r["id"].startswith("o:") and r["id"] not in taken and r["session"] == session and r["h"] == text_hash(e.get("text") or "")
+            claim = next((r for r in have if r["id"].startswith("o:") and r["id"] not in taken and mine(r, session, sid) and r["h"] == text_hash(e.get("text") or "")
                           and -JOIN_SLACK_MS <= e["ts"] - r["ts"] <= JOIN_MAX_MS), None)
             if claim is not None:
                 taken.add(claim["id"])
-                out.append(event("open", e["id"], claim["ts"], src="web", session=session, h=claim["h"], c=cut_hash(e.get("text") or ""), t=SP._cut(e.get("text") or ""), pts=e["ts"], alias=claim["id"], item=item_in(e.get("text") or "")))
+                out.append(event("open", e["id"], claim["ts"], src="web", session=session, sid=sid, h=claim["h"], c=cut_hash(e.get("text") or ""), t=SP._cut(e.get("text") or ""), pts=e["ts"], alias=claim["id"], item=item_in(e.get("text") or "")))
                 continue
             extra = {"src": "terminal", "h": text_hash(e.get("text") or ""), "c": cut_hash(e.get("text") or ""), "t": SP._cut(e.get("text") or ""), "item": item_in(e.get("text") or "")}
         else:
             extra = {"src": e.get("src") or ""}
-        out.append(event("open", e["id"], e["ts"], session=session, **extra))
+        out.append(event("open", e["id"], e["ts"], session=session, sid=sid, **extra))
     return append(root, out, zone) if out else 0
 
 
@@ -437,7 +454,7 @@ def supersede(root: Path, now_ms: int, zone=None) -> int:
     out = []
     for r in open_:
         got = min((first[i] for i in (r["id"], *r["aliases"]) if i in first), default=None)
-        if got is not None and not any(i in shown for i in (r["id"], *r["aliases"])) and any(x["id"] != r["id"] and x["session"] == r["session"] and x["ts"] > got[0] for x in all_):
+        if got is not None and not any(i in shown for i in (r["id"], *r["aliases"])) and any(x["id"] != r["id"] and same_session(x, r) and x["ts"] > got[0] for x in all_):
             out.append(event("close", r["id"], now_ms, why="superseded_by_later_turn", by=got[1]))
     return append(root, out, zone) if out else 0
 
@@ -497,7 +514,7 @@ def sync_items(root: Path, lines: list[dict], links: list, requests: list[dict] 
 UNREAD_MAX = 5      # the open rows' items one page poll asks the item reader to follow (`unread_items`)
 
 
-def unread_items(root: Path, requests: list[dict] | None, now_ms: int, zone=None, session: str | None = "", cap: int = UNREAD_MAX, home: str = "") -> list[str]:
+def unread_items(root: Path, requests: list[dict] | None, now_ms: int, zone=None, session: str | None = "", cap: int = UNREAD_MAX, home: str = "", sid: str = "") -> list[str]:
     """The `board#N` ids of the items that open rows of `session` name and the board's request feed does not list (an item made from a session's report, or any way but a
     hand-off message, is never in the feed), at most `cap`, oldest row first. `sync_items` can close a row only for an item it is given, so the page hands these to the item
     reader (requestitems.RequestItemsCache.watch), whose answer comes back in `requests` on a later read, done or open. No answer to compare with (`requests` None), no ids.
@@ -510,7 +527,7 @@ def unread_items(root: Path, requests: list[dict] | None, now_ms: int, zone=None
     names = {n.lower() for n in (home, *IR.other_boards()) if n}
     out: list[str] = []
     for r in open_rows(root, now_ms, zone):
-        if not r["item"] or (session is not None and r["session"] not in (session, "")):
+        if not r["item"] or (session is not None and not mine(r, session, sid) and r["session"] != ""):
             continue
         ref = IR.parse(str(r["item"]).lower())
         item = IR.resolve(r["item"], known | {f"{n}#{ref.number}" for n in names} if ref is not None else known)

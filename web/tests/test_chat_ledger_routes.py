@@ -73,6 +73,17 @@ def test_a_web_send_opens_the_row_named_by_its_outbox_id(chat_env):
     assert ids(chat_env.settings.sala_state_dir) == {"o:" + m["id"]: ("open", "")}
 
 
+def test_a_web_send_to_a_session_with_a_registry_row_writes_the_id_beside_the_name(chat_env):
+    import json
+    root = chat_env.settings.sala_state_dir
+    root.mkdir(parents=True, exist_ok=True)
+    row = {"id": "demo-id-1", "name": SEND_NAME, "pane": SEND_NAME, "state": "live", "aliases": [], "transcripts": []}
+    (root / "sessions.json").write_text(json.dumps({"sessions": {row["id"]: row}}))
+    assert chat_env.post("a made up request").status_code == 200
+    [r] = LG.rows(root, now_ms(), zone=TZ.zone())
+    assert (r["session"], r["sid"]) == (SEND_NAME, "demo-id-1")
+
+
 def test_a_send_to_a_session_that_is_not_the_chat_opens_no_row(env, monkeypatch):      # noqa: F811
     monkeypatch.setenv("SALA_CHAT_SESSION", "another-session")
     assert env.post("a made up request").status_code == 200
