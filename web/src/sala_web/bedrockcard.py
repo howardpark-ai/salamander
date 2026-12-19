@@ -1,6 +1,11 @@
-"""A TEMPORARY card on the Overview: the token use of a Bedrock key, read from CloudWatch (namespace AWS/Bedrock, metrics InputTokenCount
-and OutputTokenCount, dimension ModelId = the BARE id of an application inference profile), for today and this month in KST, per model and in total, with
-the dollars as an ESTIMATE at the list prices of spend.py (the one price table: nothing here copies a price) and a marker at a daily token line.
+"""A TEMPORARY card on the Overview: the token use of a Bedrock key, read from CloudWatch (namespace AWS/Bedrock, metrics InputTokenCount,
+OutputTokenCount, CacheReadInputTokenCount and CacheWriteInputTokenCount, dimension ModelId = the BARE id of an application inference profile), for
+today, this week, last week, this month and last month, per model and in total, with the dollars as an ESTIMATE at the list prices of spend.py (the
+one price table: nothing here copies a price; CloudWatch has one cache write counter and does not say 5 minutes or 1 hour, so it is priced at the
+5 minute rate) and a marker at a daily token line.
+
+The same read also gives the bedrock LANE card its counts (LaneCounts): the ModelId is then each of the lane's pinned base model ids
+(SALA_LANE_BEDROCK_OPUS_MODEL, _SONNET_MODEL, _HAIKU_MODEL), the credential the one below. That read does not depend on SALA_BEDROCK_SM_CARD.
 
 It is meant to be removed: SALA_BEDROCK_SM_CARD off (the default) means no card, and not one call to CloudWatch. The settings are read at each
 ask (sala_setting: the environment, else sala's config file), so a change needs no restart:
@@ -37,12 +42,14 @@ import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import lanedays as LD
 from . import spend as SPD
 from . import swr as SWR
 from .config import sala_setting
 
 NAMESPACE = "AWS/Bedrock"
-METRICS = ("InputTokenCount", "OutputTokenCount")   # the two series of each profile, in this order
+METRICS = ("InputTokenCount", "OutputTokenCount", "CacheReadInputTokenCount", "CacheWriteInputTokenCount")   # the four series of each id; query ids i, o, r, w + n
+TAGS = "iorw"
 PERIOD = 3600            # hourly: the KST day and month both start on a whole hour, so no bucket straddles a boundary
 TTL = 300.0              # one read per 5 minutes however many pages ask
 ERROR_RETRY = 60.0       # a read that failed is tried again a minute later
@@ -50,6 +57,9 @@ TIMEOUT = 30             # seconds the aws command may take
 DEFAULT_REGION = "ap-northeast-2"
 DEFAULT_LINE = 10_000_000
 DEFAULT_LABEL = "Bedrock key"
+LANE_MODEL_SETTINGS = {"opus": ("SALA_LANE_BEDROCK_OPUS_MODEL", "global.anthropic.claude-opus-5-5"),
+                       "sonnet": ("SALA_LANE_BEDROCK_SONNET_MODEL", "global.anthropic.claude-sonnet-5-5"),
+                       "haiku": ("SALA_LANE_BEDROCK_HAIKU_MODEL", "global.anthropic.claude-haiku-5-5")}   # the lane's pinned ids and sala's own defaults for them
 FAMILY_MODEL = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5"}   # a family word -> its row of spend.PRICES
 TRUE = {"1", "true", "yes", "on"}
 
@@ -68,6 +78,16 @@ class Unreadable(Exception):
         self.reason = reason
 
 
+def connection() -> dict:
+    """The credential and where it is read, as they stand now: shared by the key card and the lane card (read at each ask)."""
+    return {
+        "credentials": sala_setting("SALA_BEDROCK_SM_CREDENTIALS_FILE").strip(),
+        "profile": sala_setting("SALA_BEDROCK_SM_PROFILE").strip(),
+        "region": sala_setting("SALA_BEDROCK_SM_REGION").strip() or DEFAULT_REGION,
+        "aws": sala_setting("SALA_BEDROCK_SM_AWS_CMD").strip(),
+    }
+
+
 def settings() -> dict:
     """The card's settings as they stand now (see the module docstring). Off reads no other setting."""
     if sala_setting("SALA_BEDROCK_SM_CARD").strip().lower() not in TRUE:
@@ -79,14 +99,20 @@ def settings() -> dict:
     return {
         "on": True,
         "label": sala_setting("SALA_BEDROCK_SM_LABEL").strip() or DEFAULT_LABEL,
-        "credentials": sala_setting("SALA_BEDROCK_SM_CREDENTIALS_FILE").strip(),
-        "profile": sala_setting("SALA_BEDROCK_SM_PROFILE").strip(),
+        **connection(),
         "profiles": sala_setting("SALA_BEDROCK_SM_PROFILES"),
         "account": sala_setting("SALA_BEDROCK_SM_ACCOUNT").strip(),
-        "region": sala_setting("SALA_BEDROCK_SM_REGION").strip() or DEFAULT_REGION,
         "line": line if line > 0 else DEFAULT_LINE,
-        "aws": sala_setting("SALA_BEDROCK_SM_AWS_CMD").strip(),
     }
+
+
+def lane_profiles() -> list[dict]:
+    """The bedrock lane's three pinned base model ids as read entries (the ModelId is the id itself): opus, sonnet, haiku."""
+    out = []
+    for fam, (name, default) in LANE_MODEL_SETTINGS.items():
+        mid = sala_setting(name).strip() or default
+        out.append({"model": SPD.normalize_model(mid) if SPD.normalize_model(mid) in SPD.PRICES else "", "name": fam, "arn": mid})
+    return out
 
 
 def parse_profiles(raw: str, account: str, region: str) -> list[dict]:
@@ -111,11 +137,11 @@ def parse_profiles(raw: str, account: str, region: str) -> list[dict]:
 
 
 def queries(profiles: list[dict]) -> list[dict]:
-    """The GetMetricData queries: ids i0, o0, i1, o1, … (input and output of each profile, in order). The ModelId value is the bare profile id
+    """The GetMetricData queries: ids i0, o0, r0, w0, i1, … (input, output, cache read and cache write of each profile, in order). The ModelId value is the bare profile id
     (the part after the last "/" of the ARN), the name CloudWatch records an application inference profile under."""
     qs = []
     for n, p in enumerate(profiles):
-        for tag, metric in zip("io", METRICS):
+        for tag, metric in zip(TAGS, METRICS):
             qs.append({"Id": f"{tag}{n}", "MetricStat": {"Metric": {"Namespace": NAMESPACE, "MetricName": metric,
                                                                   "Dimensions": [{"Name": "ModelId", "Value": p["arn"].rsplit("/", 1)[-1]}]},
                                                         "Period": PERIOD, "Stat": "Sum"}, "ReturnData": True})
@@ -176,38 +202,55 @@ def read_metrics(cfg: dict, profiles: list[dict], start: datetime, end: datetime
     return got
 
 
-def figures(series: dict[str, list[tuple[int, float]]], profiles: list[dict], now: datetime) -> dict:
-    """The card's numbers at `now` from the hourly series: today (the KST day) and this KST month, per profile and in total. The dollars are
-    spend.price (the list prices of spend.py) of the in and out tokens, None for a profile with no price row (its tokens are still counted)."""
+PERIODS = ("today", "week", "lastWeek", "month", "lastMonth")   # the keys of a row of figures
+
+
+def spans(now: datetime, reset: float | None) -> dict[str, tuple[float, float | None]]:
+    """{period: (from, until)} as epoch seconds, until None for "up to now". Today and the month are the KST day and calendar month; the weeks
+    are lanedays.week_edges (the subscription lane's weekly reset, else Monday 00:00 KST), the last month the previous KST month. A week or month
+    edge is moved to the nearest whole hour (the series are hourly)."""
     kst = now.astimezone(SPD.KST)
     day0 = datetime(kst.year, kst.month, kst.day, tzinfo=SPD.KST).timestamp()
-    month0 = SPD.month_start(now).timestamp()
-    models = []
-    for n, p in enumerate(profiles):
-        row = {"model": p["model"], "name": p["name"]}
-        for key, since in (("today", day0), ("month", month0)):
-            i = sum(v for t, v in series.get(f"i{n}", []) if t >= since)
-            o = sum(v for t, v in series.get(f"o{n}", []) if t >= since)
-            usd = SPD.price(p["model"], [i, 0, 0, 0, o]) if p["model"] else None
-            row[key] = {"in": round(i), "out": round(o), "usd": None if usd is None else round(usd, 4)}
-        models.append(row)
+    m0, m1 = SPD.month_start(now).timestamp(), SPD.month_start(now, 1).timestamp()
+    w0, w1, _ = LD.week_edges(reset, now.timestamp())
+    return {"today": (day0, None), "week": (LD.snap(w0), None), "lastWeek": (LD.snap(w1), LD.snap(w0)), "month": (m0, None), "lastMonth": (m1, m0)}
+
+
+def span_row(series: dict, n: int, model: str, a: float, b: float | None) -> dict:
+    """One id's tokens in [a, b) and their list price: input, output, cache read and cache write (priced at the 5 minute rate, the cheaper of the
+    two: CloudWatch does not say which a write was). usd is None for an id with no price row (its tokens are still counted)."""
+    got = {tag: sum(v for t, v in series.get(f"{tag}{n}", []) if t >= a and (b is None or t < b)) for tag in TAGS}
+    usd = SPD.price(model, [got["i"], got["w"], 0, got["r"], got["o"]]) if model else None
+    return {"in": round(got["i"]), "out": round(got["o"]), "cacheRead": round(got["r"]), "cacheWrite": round(got["w"]),
+            "usd": None if usd is None else round(usd, 4)}
+
+
+def figures(series: dict[str, list[tuple[int, float]]], profiles: list[dict], now: datetime, reset: float | None = None) -> dict:
+    """The numbers at `now` from the hourly series, per id and in total, for each of PERIODS. `reset` is the subscription lane's weekly reset
+    (epoch s) that cuts the week, None for Monday 00:00 KST. The dollars are spend.price (the list prices of spend.py) of all four counters,
+    None for an id with no price row (its tokens are still counted, and the total says partial). The starts of the periods (epoch s) come too."""
+    cuts = spans(now, reset)
+    models = [{"model": p["model"], "name": p["name"], **{k: span_row(series, n, p["model"], *cuts[k]) for k in PERIODS}} for n, p in enumerate(profiles)]
     total = {}
-    for key in ("today", "month"):
+    for key in PERIODS:
         priced = [m[key]["usd"] for m in models if m[key]["usd"] is not None]
-        total[key] = {"in": sum(m[key]["in"] for m in models), "out": sum(m[key]["out"] for m in models),
+        total[key] = {**{f: sum(m[key][f] for m in models) for f in ("in", "out", "cacheRead", "cacheWrite")},
                       "usd": round(sum(priced), 4) if priced else None, "partial": len(priced) < len(models)}
-    return {"models": models, "total": total}
+    _, _, known = LD.week_edges(reset, now.timestamp())
+    starts = {"weekStart": int(cuts["week"][0]), "lastWeekStart": int(cuts["lastWeek"][0]), "monthStart": int(cuts["month"][0]),
+              "lastMonthStart": int(cuts["lastMonth"][0]), "weekStartKnown": known}
+    return {"models": models, "total": total, **starts}
 
 
 def kst_day(now: datetime) -> str:
     return now.astimezone(SPD.KST).strftime("%Y-%m-%d")
 
 
-class BedrockCard:
-    """The card's answer for GET /api/bedrock-key. The hourly series read from CloudWatch are kept in memory (swr.py: served at once,
-    refreshed in the background once TTL old, a failure retried ERROR_RETRY later with its reason on the kept answer); the day and month
-    sums are made at each ask from the series, so a KST midnight moves "today" at once, and a new day or month also makes the series due.
-    An answer read for another profile list is never drawn (the card is pending until the new read lands)."""
+class Reader:
+    """The hourly series of one list of ids, read from CloudWatch and kept in memory (swr.py: served at once, refreshed in the background once
+    TTL old, a failure retried ERROR_RETRY later with its reason on the kept answer). The sums are made at each ask by the caller, so a KST
+    midnight moves "today" at once, and a new day or month also makes the series due. The series reach back to the start of last month. An
+    answer read for another list or other settings is never given (it is pending until the new read lands)."""
 
     def __init__(self, state_dir: Path, now=lambda: datetime.now(timezone.utc)):
         self.state_dir = state_dir
@@ -216,7 +259,48 @@ class BedrockCard:
         self._want: tuple | None = None
         self._read_key: tuple | None = None   # the key the latest read began with
 
-    def get(self) -> dict:
+    @property
+    def running(self) -> bool:
+        return self._swr.running
+
+    def read(self, cfg: dict, profiles: list[dict], now: datetime) -> dict:
+        """{"fetchedAt", "refreshing", "state": "ok" with "series" | "cant_read" with "reason" | "pending"}."""
+        ids = [p["arn"] for p in profiles]
+        key = (cfg["credentials"], cfg["profile"], cfg["region"], ids)   # what a read depends on besides the time
+        want = (kst_day(now), SPD.month_start(now).strftime("%Y-%m-%d"), key)
+        if want != self._want:   # a new KST day or month, or other settings: the series is read again now (once, not at each ask)
+            self._want = want
+            self._swr.expire()
+        if self._read_key != key and not self._swr.running:
+            self._swr.expire()   # the last read began under other settings and ended after expire(), which it overwrote: read again now
+        got = self._swr.serve(lambda: self._refresh(cfg, profiles, key))
+        out = {"fetchedAt": got.get("fetchedAt"), "refreshing": bool(got.get("refreshing"))}
+        if got.get("errorKind"):   # the last read failed (whatever the answer before it was): the card says so
+            return {**out, "state": "cant_read", "reason": got.get("reason") or "failed"}
+        if got.get("series") is None or got.get("key") != key:
+            return {**out, "state": "pending"}
+        return {**out, "state": "ok", "series": got["series"]}
+
+    async def _refresh(self, cfg: dict, profiles: list[dict], key: tuple) -> dict:
+        self._read_key = key
+        now = self.now()
+        try:
+            series = await asyncio.to_thread(read_metrics, cfg, profiles, SPD.month_start(now, 1), now, self.state_dir)
+        except Unreadable as e:
+            self._swr.state["reason"] = e.reason   # kept with the failure, beside the answer's own error fields
+            raise SWR.Failed("CloudWatch could not be read") from None
+        return {"series": series, "day": kst_day(now), "month": SPD.month_start(now).strftime("%Y-%m-%d"), "key": key, "reason": None}
+
+
+class BedrockCard:
+    """The key card's answer for GET /api/bedrock-key (see Reader for how the series are kept)."""
+
+    def __init__(self, state_dir: Path, now=lambda: datetime.now(timezone.utc)):
+        self.now = now
+        self.reader = Reader(state_dir, now)
+        self._swr = self.reader._swr   # (the tests wait on it)
+
+    def get(self, reset: float | None = None) -> dict:
         cfg = settings()
         if not cfg["on"]:
             return {"on": False}   # no card, and nothing is asked of anyone
@@ -227,32 +311,32 @@ class BedrockCard:
         if not (cfg["credentials"] and cfg["profile"] and profiles):
             return {**head, "state": "not_connected", "settings": {"credentials": bool(cfg["credentials"]), "profile": bool(cfg["profile"]),
                                                                     "profiles": bool(profiles)}}
-        arns = [p["arn"] for p in profiles]
-        key = (cfg["credentials"], cfg["profile"], cfg["region"], arns)   # what a read depends on besides the time
-        want = (kst_day(now), head["since"], key)
-        if want != self._want:   # a new KST day or month, or other settings: the series is read again now (once, not at each ask)
-            self._want = want
-            self._swr.expire()
-        if self._read_key != key and not self._swr.running:
-            self._swr.expire()   # the last read began under other settings and ended after expire(), which it overwrote: read again now
-        got = self._swr.serve(lambda: self._refresh(cfg, profiles, key))
-        out = {**head, "fetchedAt": got.get("fetchedAt"), "refreshing": bool(got.get("refreshing"))}
-        if got.get("errorKind"):   # the last read failed (whatever the answer before it was): the card says so
-            return {**out, "state": "cant_read", "reason": got.get("reason") or "failed"}
-        if got.get("series") is None or got.get("key") != key:
-            return {**out, "state": "pending"}
-        return {**out, "state": "ok", **figures(got["series"], profiles, now)}
+        got = self.reader.read(cfg, profiles, now)
+        series = got.pop("series", None)
+        out = {**head, **got}
+        return {**out, **figures(series, profiles, now, reset)} if series is not None else out
 
-    async def _refresh(self, cfg: dict, profiles: list[dict], key: tuple) -> dict:
-        self._read_key = key
+
+class LaneCounts:
+    """What the bedrock lane card shows from AWS: the same read as the key card, for the lane's pinned base model ids. {"state": "ok" with the
+    figures of `figures`, "pending", "cant_read" with a reason, or "not_connected" (no credential file or profile set: no call is made)}.
+    Always an answer, so the card can say why it falls back to the transcripts' figures."""
+
+    def __init__(self, state_dir: Path, now=lambda: datetime.now(timezone.utc)):
+        self.now = now
+        self.reader = Reader(state_dir, now)
+
+    def get(self, reset: float | None = None) -> dict:
+        cfg = connection()
         now = self.now()
-        try:
-            series = await asyncio.to_thread(read_metrics, cfg, profiles, SPD.month_start(now), now, self.state_dir)
-        except Unreadable as e:
-            self._swr.state["reason"] = e.reason   # kept with the failure, beside the answer's own error fields
-            raise SWR.Failed("CloudWatch could not be read") from None
-        return {"series": series, "day": kst_day(now), "month": SPD.month_start(now).strftime("%Y-%m-%d"),
-                "key": key, "reason": None}
+        head = {"pricesAsOf": SPD.PRICES_AS_OF}
+        if not (cfg["credentials"] and cfg["profile"]):
+            return {**head, "state": "not_connected"}
+        profiles = lane_profiles()
+        got = self.reader.read(cfg, profiles, now)
+        series = got.pop("series", None)
+        out = {**head, **got}
+        return {**out, **figures(series, profiles, now, reset)} if series is not None else out
 
 
-__all__ = ["BedrockCard", "settings", "parse_profiles", "figures", "read_metrics", "Unreadable"]
+__all__ = ["BedrockCard", "LaneCounts", "settings", "parse_profiles", "figures", "read_metrics", "Unreadable"]

@@ -1,9 +1,10 @@
-"""The temporary Bedrock key card's server side (bedrockcard.py, GET /api/bedrock-key), against a fake CloudWatch.
+"""The Bedrock key card's and the bedrock lane card's AWS counts, server side (bedrockcard.py, GET /api/bedrock-key and the bedrock entry of
+GET /api/spend), against a fake CloudWatch.
 
 Nothing here touches a network or a real credential: `bedrockcard._run` (the one place a process starts) is replaced by a fake aws command that
 records what it was asked and answers like `aws cloudwatch get-metric-data`. The checks: the token math, the KST day and month boundaries, the
 dollars at spend.py's own prices, the four states (off, not connected, connected, can't read), that an error never carries an ARN or a key, the
-one call for the six series, the clean environment the command gets, and the 5 minute (a failure 60 second) cache window.
+one call for the twelve series, the clean environment the command gets, and the 5 minute (a failure 60 second) cache window.
 """
 
 from __future__ import annotations
@@ -130,7 +131,7 @@ def test_connected_numbers_per_model_and_total_with_the_prices_of_spend(fake, cl
     assert (m["opus"]["month"]["in"], m["opus"]["month"]["out"]) == (1_500_000, 150_000)
     assert (m["sonnet"]["today"]["in"], m["sonnet"]["today"]["out"]) == (4_000_000, 500_000)
     assert (m["haiku"]["today"]["in"], m["haiku"]["today"]["out"]) == (0, 0) and (m["haiku"]["month"]["in"], m["haiku"]["month"]["out"]) == (8_000_000, 1_000_000)
-    # the dollars are spend.py's price of the in and out tokens (no cache columns), never a price of this module's
+    # the dollars are spend.py's price of the tokens (these series have no cache counts), never a price of this module's
     want = lambda model, i, o: round(SPD.price(model, [i, 0, 0, 0, o]), 4)
     assert m["opus"]["today"]["usd"] == want("claude-opus-5-5", 500_000, 50_000)
     assert m["sonnet"]["month"]["usd"] == want("claude-sonnet-5-5", 4_000_000, 500_000)
@@ -165,11 +166,11 @@ def test_the_month_boundary_at_kst_midnight_of_the_first(fake):
     series = {"i0": [(last_of_nov, 5.0), (first_of_dec, 3.0)], "o0": []}
     assert BK.figures(series, profiles, kst(2026, 12, 1, 0, 30))["models"][0]["month"]["in"] == 3   # November's last hour is not December's
     assert BK.figures({"i0": series["i0"][:1], "o0": []}, profiles, kst(2026, 11, 30, 23, 30))["models"][0]["month"]["in"] == 5
-    # a read asks for the whole KST month: the start is the first of the month at KST midnight (15:00 UTC the day before)
+    # a read asks for the whole of last month and this one
     card, _ = card_at(fake.creds.parent, kst(2026, 12, 1, 0, 30))
     ask(card)
     argv = fake.calls[0]["argv"]
-    assert argv[argv.index("--start-time") + 1] == "2026-11-30T15:00:00Z"
+    assert argv[argv.index("--start-time") + 1] == "2026-10-31T15:00:00Z"   # a read reaches back to the first of LAST month (KST midnight): last month's total needs it
 
 
 def test_a_profile_with_no_price_row_is_counted_and_marked_partial(fake, clock, monkeypatch, tmp_path):
@@ -278,7 +279,7 @@ def test_the_threshold_is_a_setting_with_a_default_of_ten_million(fake, clock, m
 
 
 # ── the one call, and what it is given ───────────────────────────────────────
-def test_one_get_metric_data_call_asks_for_the_six_series(fake, clock, tmp_path):
+def test_one_get_metric_data_call_asks_for_the_twelve_series(fake, clock, tmp_path):
     card, _ = card_at(tmp_path, kst(2026, 12, 15, 10))
     ask(card)
     assert len(fake.calls) == 1
@@ -286,10 +287,10 @@ def test_one_get_metric_data_call_asks_for_the_six_series(fake, clock, tmp_path)
     assert argv[:3] == ["/fake/aws", "cloudwatch", "get-metric-data"]
     assert argv[argv.index("--region") + 1] == "ap-northeast-2" and argv[argv.index("--profile") + 1] == "example"
     qs = json.loads(argv[argv.index("--metric-data-queries") + 1])
-    assert [q["Id"] for q in qs] == ["i0", "o0", "i1", "o1", "i2", "o2"]
+    assert [q["Id"] for q in qs] == [f"{t}{n}" for n in range(3) for t in "iorw"]
     assert {q["MetricStat"]["Metric"]["Namespace"] for q in qs} == {"AWS/Bedrock"}
-    assert [q["MetricStat"]["Metric"]["MetricName"] for q in qs] == ["InputTokenCount", "OutputTokenCount"] * 3
-    assert [q["MetricStat"]["Metric"]["Dimensions"] for q in qs[::2]] == [[{"Name": "ModelId", "Value": IDS[f]}] for f in ("opus", "sonnet", "haiku")]
+    assert [q["MetricStat"]["Metric"]["MetricName"] for q in qs] == ["InputTokenCount", "OutputTokenCount", "CacheReadInputTokenCount", "CacheWriteInputTokenCount"] * 3
+    assert [q["MetricStat"]["Metric"]["Dimensions"] for q in qs[::4]] == [[{"Name": "ModelId", "Value": IDS[f]}] for f in ("opus", "sonnet", "haiku")]
     assert {q["MetricStat"]["Period"] for q in qs} == {3600} and {q["MetricStat"]["Stat"] for q in qs} == {"Sum"}
     assert argv[argv.index("--end-time") + 1] == "2026-12-15T01:00:00Z"
     assert fake.calls[0]["timeout"] == BK.TIMEOUT
@@ -497,6 +498,178 @@ def test_the_modelid_dimension_is_the_bare_profile_id_for_an_arn_and_for_a_bare_
     cfg = BK.settings()
     for raw in (f"opus={ARNS['opus']}", f"opus={IDS['opus']}"):
         qs = BK.queries(BK.parse_profiles(raw, cfg["account"], cfg["region"]))
-        assert [q["Id"] for q in qs] == ["i0", "o0"]
+        assert [q["Id"] for q in qs] == ["i0", "o0", "r0", "w0"]
         for q in qs:
             assert q["MetricStat"]["Metric"]["Dimensions"] == [{"Name": "ModelId", "Value": IDS["opus"]}]
+
+
+# ── AWS's own counts: cache included, the week and the months ────────────────
+def at(t: datetime) -> int:
+    return int(t.timestamp())
+
+
+def test_cache_counts_are_priced_with_the_cache_rates_of_spend():
+    profiles = BK.parse_profiles("opus=abc111,sonnet=def222", ACCOUNT, "ap-northeast-2")
+    t = at(kst(2026, 12, 15, 5))
+    series = {"i0": [(t, 1_000_000)], "o0": [(t, 100_000)], "r0": [(t, 30_000_000)], "w0": [(t, 2_000_000)],
+              "i1": [(t, 10)], "o1": [(t, 10)], "r1": [], "w1": []}
+    got = BK.figures(series, profiles, kst(2026, 12, 15, 10))
+    opus = got["models"][0]["month"]
+    assert (opus["in"], opus["out"], opus["cacheRead"], opus["cacheWrite"]) == (1_000_000, 100_000, 30_000_000, 2_000_000)
+    # input, cache write (at the 5-minute rate: the one write counter does not say 1 hour), cache read, output: spend.py's own table
+    assert opus["usd"] == round(SPD.price("claude-opus-5-5", [1_000_000, 2_000_000, 0, 30_000_000, 100_000]), 4)
+    assert opus["usd"] == round((1_000_000 * 4 + 2_000_000 * 5 + 30_000_000 * 0.20 + 100_000 * 20) / 1e6, 4)
+    assert got["total"]["month"]["cacheRead"] == 30_000_000 and got["total"]["month"]["partial"] is False
+
+
+def test_a_model_with_no_price_is_unpriced_not_zero_and_the_total_is_partial():
+    profiles = BK.parse_profiles("opus=abc111,zzz=def222", ACCOUNT, "ap-northeast-2")
+    t = at(kst(2026, 12, 15, 5))
+    got = BK.figures({"i0": [(t, 1000)], "i1": [(t, 5000)], "r1": [(t, 7)]}, profiles, kst(2026, 12, 15, 10))
+    assert got["models"][1]["week"]["usd"] is None and got["models"][1]["week"]["in"] == 5000 and got["models"][1]["week"]["cacheRead"] == 7
+    assert got["total"]["week"]["partial"] is True and got["total"]["week"]["usd"] == got["models"][0]["week"]["usd"]
+
+
+def test_the_five_periods_on_hourly_sums_with_no_weekly_reset():
+    """now is Wed Dec 16th 10:00 KST: this week from Mon Dec 14th 00:00 KST, last week Dec 7th to 13th, this month Dec 1st on, last month November."""
+    profiles = BK.parse_profiles("opus=abc111", ACCOUNT, "ap-northeast-2")
+    hours = [(kst(2026, 10, 31, 23), 1), (kst(2026, 11, 1, 0), 2), (kst(2026, 11, 30, 23), 4), (kst(2026, 12, 1, 0), 8),
+             (kst(2026, 12, 6, 23), 16), (kst(2026, 12, 7, 0), 32), (kst(2026, 12, 13, 23), 64), (kst(2026, 12, 14, 0), 128),
+             (kst(2026, 12, 16, 9), 256)]
+    got = BK.figures({"i0": [(at(t), v) for t, v in hours]}, profiles, kst(2026, 12, 16, 10))
+    row = lambda k: got["total"][k]["in"]
+    assert row("lastMonth") == 2 + 4                     # Nov 1st 00:00 KST in, Oct 31st 23:00 out
+    assert row("month") == 8 + 16 + 32 + 64 + 128 + 256
+    assert row("lastWeek") == 32 + 64                    # Dec 7th 00:00 in, Dec 6th 23:00 out, Dec 14th 00:00 out
+    assert row("week") == 128 + 256
+    assert got["weekStartKnown"] is False
+    assert [got[k] for k in ("lastMonthStart", "monthStart", "lastWeekStart", "weekStart")] == \
+        [at(kst(2026, 11, 1)), at(kst(2026, 12, 1)), at(kst(2026, 12, 7)), at(kst(2026, 12, 14))]
+
+
+def test_the_weeks_follow_the_weekly_reset_when_there_is_one():
+    profiles = BK.parse_profiles("opus=abc111", ACCOUNT, "ap-northeast-2")
+    reset = at(kst(2026, 12, 17, 14))   # the next reset: weeks run Thursday 14:00 KST to Thursday 14:00 KST
+    hours = [(kst(2026, 12, 3, 13), 1), (kst(2026, 12, 3, 14), 2), (kst(2026, 12, 10, 13), 4), (kst(2026, 12, 10, 14), 8), (kst(2026, 12, 16, 9), 16)]
+    got = BK.figures({"i0": [(at(t), v) for t, v in hours]}, profiles, kst(2026, 12, 16, 10), reset)
+    assert got["total"]["week"]["in"] == 8 + 16 and got["total"]["lastWeek"]["in"] == 2 + 4
+    assert got["weekStartKnown"] is True and got["weekStart"] == at(kst(2026, 12, 10, 14)) and got["lastWeekStart"] == at(kst(2026, 12, 3, 14))
+
+
+def test_the_key_card_answers_the_periods_through_the_endpoint_reset(fake, clock, tmp_path):
+    fake.series = {"r0": [(kst(2026, 12, 15, 5), 1_000_000)], "w1": [(kst(2026, 12, 8, 5), 2_000_000)]}
+    card, _ = card_at(tmp_path, kst(2026, 12, 16, 10))
+    async def go():
+        card.get(None)
+        while card._swr.running:
+            await asyncio.sleep(0)
+        return card.get(None)
+    got = asyncio.run(go())
+    assert got["models"][0]["week"]["cacheRead"] == 1_000_000 and got["models"][1]["lastWeek"]["cacheWrite"] == 2_000_000
+    assert got["total"]["month"]["cacheRead"] == 1_000_000 and got["total"]["month"]["cacheWrite"] == 2_000_000
+
+
+# ── the bedrock lane card's read: its own id set, the same credential ────────
+LANE_IDS = ["global.anthropic.claude-opus-5-5", "global.anthropic.claude-sonnet-5-5", "global.anthropic.claude-haiku-5-5"]
+
+
+@pytest.fixture
+def lane(fake, clock, monkeypatch, tmp_path):
+    monkeypatch.delenv("SALA_BEDROCK_SM_CARD")   # the lane card does not need the key card
+    monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-such-config"))
+    for name in ("OPUS", "SONNET", "HAIKU"):
+        monkeypatch.delenv(f"SALA_LANE_BEDROCK_{name}_MODEL", raising=False)
+    return BK.LaneCounts(tmp_path, now=lambda: kst(2026, 12, 16, 10).astimezone(timezone.utc))
+
+
+def ask_lane(card: BK.LaneCounts, reset=None) -> dict:
+    async def go():
+        card.get(reset)
+        while card.reader.running:
+            await asyncio.sleep(0)
+        return card.get(reset)
+    return asyncio.run(go())
+
+
+def dimensions(call) -> list[str]:
+    qs = json.loads(call["argv"][call["argv"].index("--metric-data-queries") + 1])
+    return [q["MetricStat"]["Metric"]["Dimensions"][0]["Value"] for q in qs[::4]]
+
+
+def test_the_lane_reads_its_three_pinned_base_ids_and_the_key_card_its_profile_ids(fake, lane, monkeypatch, tmp_path):
+    got = ask_lane(lane)
+    assert got["state"] == "ok" and dimensions(fake.calls[0]) == LANE_IDS
+    assert [m["name"] for m in got["models"]] == ["opus", "sonnet", "haiku"] and [m["model"] for m in got["models"]] == \
+        ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+    monkeypatch.setenv("SALA_BEDROCK_SM_CARD", "on")
+    card, _ = card_at(tmp_path, kst(2026, 12, 16, 10))
+    assert ask(card)["state"] == "ok"
+    assert dimensions(fake.calls[1]) == [IDS["opus"], IDS["sonnet"], IDS["haiku"]]   # two cards, two id sets: nothing is shared but the credential
+    assert fake.calls[0]["env"]["AWS_SHARED_CREDENTIALS_FILE"] == fake.calls[1]["env"]["AWS_SHARED_CREDENTIALS_FILE"] == str(fake.creds)
+
+
+def test_the_lane_ids_come_from_the_lane_settings(fake, lane, monkeypatch):
+    monkeypatch.setenv("SALA_LANE_BEDROCK_SONNET_MODEL", "global.anthropic.claude-sonnet-5-6")
+    got = ask_lane(lane)
+    assert dimensions(fake.calls[0]) == [LANE_IDS[0], "global.anthropic.claude-sonnet-5-6", LANE_IDS[2]]
+    assert got["models"][1]["model"] == ""   # a model the price table does not know is counted and shown unpriced
+
+
+def test_the_lane_figures_are_hourly_sums_priced_with_cache(fake, lane):
+    fake.series = {"i1": [(kst(2026, 12, 15, 5), 1_000_000), (kst(2026, 12, 15, 6), 500_000)], "o1": [(kst(2026, 12, 15, 5), 100_000)],
+                   "r1": [(kst(2026, 12, 15, 5), 10_000_000)], "w1": [(kst(2026, 12, 15, 6), 1_000_000)],
+                   "i0": [(kst(2026, 12, 8, 5), 3_000_000)]}
+    got = ask_lane(lane)
+    sonnet = got["models"][1]["week"]
+    assert (sonnet["in"], sonnet["out"], sonnet["cacheRead"], sonnet["cacheWrite"]) == (1_500_000, 100_000, 10_000_000, 1_000_000)
+    assert sonnet["usd"] == round((1_500_000 * 2 + 1_000_000 * 2.5 + 10_000_000 * 0.10 + 100_000 * 10) / 1e6, 4)
+    assert got["models"][0]["week"]["in"] == 0 and got["total"]["lastWeek"]["in"] == 3_000_000 and got["total"]["month"]["in"] == 4_500_000
+
+
+@pytest.mark.parametrize("name", ["SALA_BEDROCK_SM_CREDENTIALS_FILE", "SALA_BEDROCK_SM_PROFILE"])
+def test_the_lane_without_a_credential_is_not_connected_and_asks_nobody(fake, lane, monkeypatch, name):
+    monkeypatch.setenv(name, "")
+    got = lane.get()
+    assert got["state"] == "not_connected" and "models" not in got and fake.calls == []
+
+
+@pytest.mark.parametrize("code, err, reason", [(254, "An error occurred (AccessDenied) when calling GetMetricData", "denied"),
+                                               (255, "Unable to locate credentials", "refused"), (1, "boom", "failed")])
+def test_a_failed_lane_read_gives_a_reason_and_no_figures_at_all(fake, lane, code, err, reason):
+    fake.fail = (code, err + f" {ACCOUNT} {KEY_ID}")
+    got = ask_lane(lane)
+    assert got["state"] == "cant_read" and got["reason"] == reason
+    assert "models" not in got and "total" not in got   # never a zero in place of a figure
+    assert ACCOUNT not in json.dumps(got) and KEY_ID not in json.dumps(got)
+
+
+def test_a_lane_read_that_times_out_says_so(fake, lane):
+    fake.fail = subprocess.TimeoutExpired("aws", 30)
+    assert ask_lane(lane)["reason"] == "timeout"
+
+
+def test_the_lane_is_read_once_per_window_however_often_it_is_asked(fake, lane, clock):
+    ask_lane(lane)
+    for _ in range(5):
+        lane.get()
+    assert len(fake.calls) == 1
+    clock.t += BK.TTL + 1
+    ask_lane(lane)
+    assert len(fake.calls) == 2
+
+
+def test_the_spend_answer_carries_the_counts_on_the_bedrock_lane_only(world, fake, monkeypatch, tmp_path):   # noqa: F811
+    monkeypatch.delenv("SALA_BEDROCK_SM_CARD")
+    monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-such-config"))
+    with TestClient(create_app(world["settings"])) as c:
+        got = {}
+        for _ in range(300):
+            lanes = {x["lane"]: x for x in c.get("/api/spend").json().get("lanes", [])}
+            got = lanes.get("bedrock", {}).get("aws", {})
+            if got.get("state") == "ok":
+                break
+            import time
+            time.sleep(0.02)
+        assert got.get("state") == "ok" and [m["name"] for m in got["models"]] == ["opus", "sonnet", "haiku"]
+        assert "aws" not in lanes.get("aws-platform", {})   # the aws-platform card is not on Bedrock and is untouched
+        assert len(fake.calls) == 1 and dimensions({"argv": fake.calls[0]["argv"]}) == LANE_IDS

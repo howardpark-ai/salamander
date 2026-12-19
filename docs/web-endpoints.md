@@ -103,8 +103,8 @@ none itself):
                                   api row in lane-state, a refusal in the shared API-credit record (apicredit.py) gives the
                                   same lane and dormant (reason "credit used up")
   GET  /api/bedrock-key          the temporary Bedrock key card (bedrockcard.py): {"on": false} unless SALA_BEDROCK_SM_CARD is on (no call to AWS);
-                                  else {label, line, region, pricesAsOf, today, since, state, ...}, state ok (models, total: today and month,
-                                  each {in, out, usd, partial}), pending, not_connected or cant_read (reason denied, refused, timeout, nocli, failed).
+                                  else {label, line, region, pricesAsOf, today, since, state, ...}, state ok (models, total: today, week, lastWeek, month and lastMonth,
+                                  each {in, out, cacheRead, cacheWrite, usd, partial}, and the period starts), pending, not_connected or cant_read (reason denied, refused, timeout, nocli, failed).
                                   The CloudWatch read (aws CLI, credentials file and profile only) is kept in memory 5 minutes, a failure 60 seconds
   GET  /api/spend                month-to-date spend of the aws-platform and bedrock lanes as an ESTIMATE AT LIST PRICES,
                                   counted from this machine's own Claude Code transcripts (spend.py; no AWS or Anthropic call):

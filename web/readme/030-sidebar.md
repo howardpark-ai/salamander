@@ -181,15 +181,22 @@ text with the pause instant's time and zone, the email's date and the source. A 
 line, `as of Mon Nov 9th, no newer email`; once the pause-until instant has passed the strip says `Pause ended Tue Dec 1st` instead of `Paused until`
 (and keeps that second line if the email is stale). Only the Overview card carries the strip; the lane's details page does not.
 
-**The temporary Bedrock key card (`SALA_BEDROCK_SM_CARD`).** Off by default: with the setting off the Overview has no such card and `GET /api/bedrock-key` answers `{"on": false}` and asks
+**The Bedrock lane card and the temporary Bedrock key card (`SALA_BEDROCK_SM_CARD`).** Both show the counts AWS itself keeps, from CloudWatch (namespace `AWS/Bedrock`, metrics
+`InputTokenCount`, `OutputTokenCount`, `CacheReadInputTokenCount` and `CacheWriteInputTokenCount`, dimension `ModelId`), with the dollars at the list prices of `spend.py` (its one price table: the
+cards hold no price). **This week** has a row per model (In, Out, Cost; In is input plus cache reads and writes); **Last week**, **This month** and **Last month** are one total each (tokens in and
+out together, and the dollars), with no model rows. The week is the subscription lane's weekly reset, else Monday 00:00 KST; the months are KST calendar months. CloudWatch has one cache
+write counter and does not say 5 minutes or 1 hour, so cache writes are priced at the 5-minute rate; the (?) beside Cost says so (a click-open box, never inline). A model with no price shows
+*no price*, never $0. The closing line says *from AWS, read <time>*. One `aws cloudwatch get-metric-data` reads the twelve hourly series (three models, four metrics) from the start of last month.
+The **bedrock lane card** reads the lane's pinned base ids (`SALA_LANE_BEDROCK_OPUS_MODEL`, `_SONNET_MODEL`, `_HAIKU_MODEL`) and does not depend on the setting below; its counts ride on the bedrock
+entry of `GET /api/spend` as `aws`. When the read fails, or no credential is set, the card says so in plain words and keeps the transcripts' figures it always showed, labelled as counted from this
+machine's transcripts; it never shows a zero for a failed read. The aws-platform card is not on Bedrock and is untouched.
+
+The key card is off by default: with `SALA_BEDROCK_SM_CARD` off the Overview has no such card and `GET /api/bedrock-key` answers `{"on": false}` and asks
 AWS nothing. On, it is one more card at the end of the grid, built from the spend card's parts: a pill (the name, `SALA_BEDROCK_SM_LABEL`, default "Bedrock key"), a **temporary**
-tag with a (?) box, the chip (active, *not connected*, *can't read*), then **Today (KST, …)** and **This month (since …, KST)**, each a row per inference profile (the model's tag, the
-estimated dollars, the share) with a line of tokens under it (*in 3.2M · out 0.4M*) and a total, between them **Today against the line**: today's tokens on a bar that runs a little
-past the daily line (`SALA_BEDROCK_SM_DAILY_TOKENS`, default 10000000) with a marker at the line, amber once today is past it. The figures are read from CloudWatch (namespace `AWS/Bedrock`,
-`InputTokenCount` and `OutputTokenCount`, dimension `ModelId` = the inference profile's bare id, the part of its ARN after the last `/`, which is how CloudWatch records it; `SALA_BEDROCK_SM_ACCOUNT` only completes a bare id into an ARN and does not reach the query) by one `aws cloudwatch get-metric-data` for every profile and both metrics over the KST month at
-hourly periods (`bedrockcard.py`); the day and month sums are cut in KST at each ask. The dollars are an estimate at the list prices of `spend.py` (its one price table: the card holds no price;
-a profile's family word, `opus=`, `sonnet=` or `haiku=` in `SALA_BEDROCK_SM_PROFILES`, picks the row, and a profile with none is counted and not priced). Cache reads and writes are not counted,
-so a heavy cache user is estimated low; the (?) under the estimate says so. The key lives in a separate credentials file (`SALA_BEDROCK_SM_CREDENTIALS_FILE`, with `SALA_BEDROCK_SM_PROFILE`): the
+tag with a (?) box, the chip (active, *not connected*, *can't read*), **Today against the line** (today's tokens on a bar that runs a little
+past the daily line (`SALA_BEDROCK_SM_DAILY_TOKENS`, default 10000000) with a marker at the line, amber once today is past it) and the same counts block, for its inference profiles. The
+`ModelId` is the profile's bare id, the part of its ARN after the last `/`, which is how CloudWatch records it; `SALA_BEDROCK_SM_ACCOUNT` only completes a bare id into an ARN and does not reach the query
+(`bedrockcard.py`); a profile's family word, `opus=`, `sonnet=` or `haiku=` in `SALA_BEDROCK_SM_PROFILES`, picks its price row, and a profile with none is counted and not priced. The credential (both cards) lives in a separate credentials file (`SALA_BEDROCK_SM_CREDENTIALS_FILE`, with `SALA_BEDROCK_SM_PROFILE`): the
 aws command is run with a clean environment that holds that path and nothing else (never `~/.aws`, never a lane's `AWS_PROFILE`), with a timeout, and the file is never opened, printed or logged.
 Either credential setting or the profile list empty: the card says **not connected** and asks nobody. An answer is kept in memory for 5 minutes (a failed read for 60 seconds, shown as
 **can't read** with one fixed sentence for access denied, a refused key, a timeout, a missing `aws` or any other failure, never the command's own message, which can carry an ARN or a key id),
