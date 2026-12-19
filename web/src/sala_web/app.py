@@ -83,6 +83,7 @@ from . import search as SRC
 from . import scopes as SC
 from . import spend as SPD
 from . import sentimages as SI
+from . import sessionref as SR
 from . import sessions as S
 from . import spawn as SP
 from . import tz as TZ
@@ -281,7 +282,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     async def _chat_doc(name: str) -> dict:
         rows = await run_in_threadpool(_live_and_sleeping)
-        sess = next((x for x in rows if x.name == name), None)
+        sess = SR.pick(rows, name)
+        name = sess.name if sess else name      # the page reads the session's own name, whether the setting holds its name or its id
         lang = await run_in_threadpool(ui_lang, st.prefs_path)   # the texts of the board's items are asked for in the UI language (stackshot's `locale`), never translated here
         board_doc = await st.board.get([x.name for x in rows], lang)
         your_move = st.your_move_cache.items(lang)   # the strip's list: stackshot's whole Your move read, None -> the board feed
@@ -790,7 +792,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         name = chat_session()
         if not name:
             return None
-        sess = next((x for x in _live_and_sleeping() if x.name == name), None)
+        sess = SR.pick(_live_and_sleeping(), name)
         return SS.rows(sess, settings.projects_dir, settings.sala_state_dir, time.time(), handoff_cache, CC._FACTS, CC._LOCK)
 
     @contextlib.asynccontextmanager

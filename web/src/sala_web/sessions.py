@@ -58,6 +58,11 @@ class Session:
         m = re.search(r"(%\d+)$", self.tmux or "")
         return m.group(1) if m else None
 
+    def _is_chat(self) -> bool:
+        """Whether this is the chat session (SALA_CHAT_SESSION holds its name or its registry id)."""
+        from . import sessionref      # here, not at the top: sessionref imports this module
+        return sessionref.is_ref(self, chat_session())
+
     def to_json(self) -> dict:
         out = {
             "pid": self.pid,
@@ -86,7 +91,7 @@ class Session:
             out["surface"] = "slack"
         if self.sleeping is not None:   # only a sleeping session carries the key, so every other session's payload is as it was
             out["sleeping"] = self.sleeping
-        if self.name and self.name == chat_session():   # only the chat session (SALA_CHAT_SESSION) carries the key: the page adds its strip to that session's view
+        if self._is_chat():   # only the chat session (SALA_CHAT_SESSION) carries the key: the page adds its strip to that session's view
             out["chat"] = True
         return out
 
