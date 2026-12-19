@@ -6,15 +6,18 @@
      the head        one row, 44 px high, the same in every state: the toggle at x 8 to 52, and after it, only while the sidebar is open, the sala logo and the signed-in
                      account's display name (a link to the chat, the chat session's chat view, #chat). The closed rail has no logo (Chat is the same link). On a phone the
                      drawer has the same row, so the button of the bar that opens it and the toggle that closes it are one spot
-     Screens         Chat, Overview, Pages (Pages is Advanced's: v3-advanced.js); the open one is marked (aria-current). Folded: three icons. With Advanced on,
-                     Chat carries the count of the front agent's replies not yet read (the page's own `unread_count`)
+     Board           the board's own views (Your move, Working, Awaiting deploy, Waiting, Done, Projects, Canvas), links to the board's address; drawn only when the page has a Board
+                     link (#v3-board, SALA_BOARD_URL). Your move and Working carry the chat strip's own counts; the others carry none (this page has no number for them)
+     Sessions        Overview, Chat, Schedules, Machines, Usage (Schedules and Machines are Advanced's, Usage the owner's: v3-advanced.js); the open one is marked (aria-current).
+                     Overview, Schedules and Machines carry the number this page has read for them. With Advanced on, Chat carries the count of the front agent's replies not
+                     yet read (the page's own `unread_count`). Folded: icons only, and a tap on one shows its name and count in a tip
      Search          the box of the old sidebar, moved by v3-menu.js, as wide as the entries, with 12 px above and below. Folded: an icon that opens the
                      sidebar and puts the cursor in the box
-     the foot        Account, Theme, Language, the Advanced switch, with Advanced on the Fleet tools, the version line (v3-menu.js, v3-advanced.js, v3.js).
+     the foot        Account, Theme, Language, the Advanced switch, the version line (v3-menu.js, v3-advanced.js, v3.js).
                      What the ⋯ menu held and the page itself does not need to keep in a menu moved here; the menu keeps the open session's facts and the Chat / Terminal switch.
 
    On a phone (under 760 px) Chat, Overview and the Board are a tab bar at the bottom of the main column (#v3-tabs), and Search is the drawer's own box (the bar has no icon for it). The chat strip has no tabs on a phone: the drawer's top has an "On it" row (and a "Your move" row where
-   the bar has no Board tab), and the account popup has Shell and Reload (v3-menu.js); the drawer keeps what the bar does not hold (Pages with Advanced on, the search box, the foot). The bar is hidden while the
+   the bar has no Board tab), and the account popup has Shell and Reload (v3-menu.js); the drawer holds both groups, the search box and the foot. The bar is hidden while the
    composer's editor has the focus, so the keyboard never leaves it floating over the composer.
 
    The sidebar lists no session: the sessions are on the Overview's Agents tab. renderSidebar (app.js) hands the drawing to paint() here, and
@@ -76,7 +79,15 @@
   const IC = {
     chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
     overview: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
-    pages: '<path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20z"/><path d="M14 3.5V8h4M9.5 12.5h5M9.5 16h5"/>',
+    schedules: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    machines: '<path d="M4 4.5h16v6H4zM4 13.5h16v6H4zM7.5 7.5h.01M7.5 16.5h.01"/>',
+    usage: '<path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/>',
+    work: '<path d="M13 3L5 13h6l-1 8 8-10h-6z"/>',
+    deploy: '<path d="M12 16V5M7.5 9.5L12 5l4.5 4.5M5 19.5h14"/>',
+    wait: '<path d="M9 5v14M15 5v14"/>',
+    done: '<circle cx="12" cy="12" r="8.5"/><path d="M8 12.5l2.7 2.7L16 9.5"/>',
+    projects: '<path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5V18A1.5 1.5 0 0 1 19 19.5H5A1.5 1.5 0 0 1 3.5 18z"/>',
+    canvas: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M7.5 9h9M7.5 12.5h9M7.5 16h5"/>',
     onit: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     move: '<circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="8.5"/>',
     board: '<rect x="3.5" y="4.5" width="4.5" height="15" rx="1.5"/><rect x="9.75" y="4.5" width="4.5" height="10" rx="1.5"/><rect x="16" y="4.5" width="4.5" height="12.5" rx="1.5"/>',
@@ -106,19 +117,51 @@
   fold.append(icon(IC.fold));
   if (head) head.prepend(fold, mark); else side.prepend(fold, mark);
 
-  /* ---- the Screens: Chat, Overview, Pages (Pages is Advanced's: v3-advanced.js takes #v3-go-pages out of the page, and puts it back, with Advanced off and on).
-     Folded, only the icons show; each link keeps its name as aria-label ---- */
-  const screens = el("nav", { id: "v3-screens", class: "v3-screens", label: "v3.menu.screens" });
-  const SCREENS = [["chat", "ui.hdr.chat", ""], ["overview", "common.overview", "#sessions"], ["pages", "v3.menu.pages", "#schedules"]];
-  const links = SCREENS.map(([name, key, hash]) => {
-    const a = el("a", { class: "v3-nav", id: "v3-go-" + name, href: addr ? addr.path(hash) || "./" : "./", label: key }, icon(IC[name]), el("span", { class: "v3-lbl", text: key }));
+  /* ---- the menu's two groups. Sessions (this app's own views): Overview, Chat, Schedules, Machines, Usage; Schedules and Machines are Advanced's and Usage the owner's
+     (v3-advanced.js takes each out of the page, and puts it back, with Advanced off and on). Board (drawn only when the page has a Board link, #v3-board, SALA_BOARD_URL):
+     the board's own views, each a plain link to the board's address (the board is another page, with its own sign-in). Folded, only the icons show; each link keeps its
+     name as aria-label, and a tap on one shows its name and count in a tip ---- */
+  // a small heading over each group, drawn only when there are two (the Sessions group alone needs none: the menu is then as it was, one list at the same places)
+  const boardHref0 = ($("#v3-board") || document.createElement("a")).getAttribute("href") || "";
+  const groupNav = (id, key) => el("nav", { id, class: "v3-screens", label: key }, ...(boardHref0 ? [el("div", { class: "v3-gh", role: "heading", "aria-level": "3", text: key })] : []));
+  const screens = groupNav("v3-screens", "v3.menu.sessions");
+  const SCREENS = [["overview", "common.overview", "#sessions", "plain"], ["chat", "ui.hdr.chat", ""], ["schedules", "ui.ov.schedules", "#schedules", "plain"], ["machines", "common.machines", "#machines", "plain"], ["usage", "v3.menu.usage", "#usage"]];
+  const L = {};
+  // a count at the row's end: drawn only while it holds a number this page has (never a made-up one); `hot` is the accent chip of the unread and Your move counts
+  const countOf = (kind) => el("span", { class: "v3-nav-count" + (kind === "hot" ? "" : " v3-cnt-plain"), "aria-hidden": "true", hidden: "" });
+  const setCount = (a, n) => {
+    const c = a.querySelector(".v3-nav-count");
+    if (!c) return;
+    const has = Number.isFinite(n) && n >= 0;
+    c.hidden = !has;
+    c.textContent = has ? String(n) : "";
+    if (has) c.dataset.n = String(n); else delete c.dataset.n;
+  };
+  const rowOf = (name, key, href, id, count) => {
+    const a = el("a", { class: "v3-nav", id, href, label: key }, icon(IC[name]), el("span", { class: "v3-lbl", text: key }));
+    if (count) a.append(countOf(count));
     a.addEventListener("click", () => { if (typeof setDrawer === "function") setDrawer(false); });
     return a;
-  });
+  };
+  for (const [name, key, hash, count] of SCREENS) L[name] = rowOf(name, key, addr ? addr.path(hash) || "./" : "./", "v3-go-" + name, count);
+  const links = Object.values(L);
   screens.append(...links);
+  const boardLink = $("#v3-board");
+  const boardHref = boardLink && boardLink.getAttribute("href") ? boardLink.getAttribute("href") : "";
+  // the board's own views, read from the board's front end: the home page's four lists by their anchors (its `/` opens the list a hash names), Done and Projects at their own
+  // addresses, under the board's address. The board has no address for the canvases as a list, so Canvas is the board's own address
+  const BOARD = [["move", "v3.board.move", "/#your-move", "hot"], ["work", "v3.board.work", "/#agents-at-work", "plain"], ["deploy", "v3.board.deploy", "/#queued-release"], ["wait", "v3.board.wait", "/#waiting-list"],
+    ["done", "v3.board.done", "/closed"], ["projects", "v3.board.projects", "/projects"], ["canvas", "v3.board.canvas", ""]];
+  const boardNav = boardHref ? groupNav("v3-board-group", "v3.menu.board") : null;
+  const B = {};
+  if (boardNav) {
+    const base = boardHref.replace(/\/+$/, "");
+    for (const [name, key, path, count] of BOARD) B[name] = rowOf(name, key, path ? base + path : boardHref, "v3-board-" + name, count);
+    boardNav.append(...Object.values(B));
+  }
   // the front agent's replies not yet read, on the Chat entry (Advanced); the link says it too (aria-describedby: its own name stays "Chat")
   const chatCount = el("span", { id: "v3-chat-unread", class: "v3-nav-count", role: "img", hidden: "" });
-  links[0].append(chatCount);
+  L.chat.append(chatCount);
   function paintUnread(front) {
     let n = 0;
     try { n = front ? unreadOf(front) : 0; } catch { n = 0; }
@@ -127,21 +170,20 @@
     tabCount.textContent = n > 9 ? "9+" : String(n);
     // the tab's own name carries the count (the chip is aria-hidden): "Chat, 4 unread replies"
     if (n > 0) tabChat.setAttribute("aria-label", I.t("ui.hdr.chat") + ", " + I.t("app.unread.count", { n })); else tabChat.removeAttribute("aria-label");
-    if (!(n > 0)) { links[0].removeAttribute("aria-describedby"); return; }
+    if (!(n > 0)) { L.chat.removeAttribute("aria-describedby"); return; }
     chatCount.textContent = n > 9 ? "9+" : String(n);
     chatCount.setAttribute("aria-label", I.t("app.unread.count", { n }));
     chatCount.setAttribute("data-i18n-aria-label", "app.unread.count");
     chatCount.setAttribute("data-i18n-vars", JSON.stringify({ n }));
-    links[0].setAttribute("aria-describedby", chatCount.id);
+    L.chat.setAttribute("aria-describedby", chatCount.id);
   }
   /* ---- the phone's tab bar: Chat, Overview and, when the page has a Board link (#v3-board, SALA_BOARD_URL), the Board, at the bottom of the main column (v3-rail.css
-     draws it under 760 px only; the drawer then holds what the bar does not). The first two are the Screens' own links, kept in step by paintScreens; the Board tab
+     draws it under 760 px only; the drawer then holds what the bar does not). The first two are the Sessions group's own links, kept in step by paintScreens; the Board tab
      has the bar link's address and is never the open one (the Board is another page) ---- */
   const tabs = el("nav", { id: "v3-tabs", class: "v3-tabs", label: "v3.rail.tabs" });
   const tabOf = (key, name, href) => el("a", { class: "v3-tab", id: "v3-tab-" + name, href }, icon(IC[name]), el("span", { class: "v3-tab-t", text: key }));
-  const tabChat = tabOf("ui.hdr.chat", "chat", links[0].getAttribute("href"));
-  const tabOvw = tabOf("common.overview", "overview", links[1].getAttribute("href"));
-  const boardLink = $("#v3-board");
+  const tabChat = tabOf("ui.hdr.chat", "chat", L.chat.getAttribute("href"));
+  const tabOvw = tabOf("common.overview", "overview", L.overview.getAttribute("href"));
   tabs.append(tabChat, tabOvw);
   if (boardLink && boardLink.getAttribute("href")) tabs.append(tabOf("v3.bar.board", "board", boardLink.getAttribute("href")));
   const tabCount = el("span", { id: "v3-tab-unread", class: "v3-nav-count", hidden: "", "aria-hidden": "true" });
@@ -154,8 +196,6 @@
   const searchIc = el("button", { type: "button", id: "v3-nav-search", class: "v3-nav v3-nav-folded", label: "common.search" }, icon(IC.search));
   screens.append(searchIc);
   const searchSec = $("#v3-sec-search");
-  if (head) head.after(screens); else side.prepend(screens);
-  if (searchSec) screens.after(searchSec);
 
   /* ---- the phone's drawer rows for the chat strip's two lists (the strip has no tabs on a phone): "On it" at the top of the drawer with the count the tab showed, and "Your move"
      only where the bar has no Board tab (the Board is the Your move list's home; with no Board address a phone would have no way to it). A press closes the drawer and opens
@@ -171,7 +211,11 @@
   const moveRow = waitRow("v3-nav-move", "move", moveName);
   const waits = el("nav", { id: "v3-waits", class: "v3-screens", label: "chat.onit.tabs", hidden: "" }, onitRow.b);
   if (!hasBoardTab) waits.append(moveRow.b);
-  screens.after(waits);
+  // top to bottom: the head, the Board group (when there is one), the Sessions group, (a phone) the strip's rows, the search box, the foot
+  // the three together scroll as one when the window is short (the head and the foot stay), so the foot is never squeezed to nothing
+  const menuScroll = el("div", { id: "v3-side-scroll", class: "v3-side-scroll" }, ...(boardNav ? [boardNav] : []), screens, waits);
+  if (head) head.after(menuScroll); else side.prepend(menuScroll);
+  if (searchSec) waits.after(searchSec);
   for (const [row, key] of [[onitRow, "onit"], [moveRow, "move"]]) {
     row.b.addEventListener("click", () => {
       if (typeof closeDrawer === "function") closeDrawer();
@@ -183,6 +227,9 @@
     // on: a chat session is set (the strip is drawn); n: the Your move count; onit: the On it count; group: the Your move list's name (the group's, as the tab said it)
     paint({ on, n, onit, group }) {
       waits.hidden = !on;
+      // the same two numbers on the Board group's Your move and Working rows (the strip's own reads: no request to the board); with no chat session set there is no number
+      if (B.move) { setCount(B.move, on ? n : NaN); B.move.querySelector(".v3-nav-count").classList.toggle("v3-cnt-plain", !(n > 0)); }
+      if (B.work) setCount(B.work, on ? onit : NaN);
       onitRow.count.textContent = String(onit);
       moveRow.count.textContent = String(n);
       if (group) { moveName.textContent = group; moveName.removeAttribute("data-i18n"); }
@@ -224,16 +271,45 @@
   if (wideMq.addEventListener) wideMq.addEventListener("change", applySide);
   applySide();
 
+  /* ---- the folded rail's tip: a tap on an icon shows its name (and its count) beside it; a second tap on the same icon, a tap outside, Escape, a change of the rail or the page
+     closes it; the tip is a button that goes where the icon goes. A press with a pointer (a click that has detail) does this; a key press on the focused link (detail 0) follows it
+     at once, so the rail is as usable from the keyboard as it was. Drawn on the page's body: the sidebar clips what leaves it ---- */
+  const tip = el("button", { type: "button", id: "v3-rail-tip", class: "v3-rail-tip", hidden: "" });
+  document.body.append(tip);
+  let tipFor = null;
+  const hideTip = () => { tip.hidden = true; tipFor = null; };
+  const railFolded = () => !narrowNow() && root.getAttribute("data-v3-side") === "folded";
+  function showTip(a) {
+    const name = ($(".v3-lbl", a) || a).textContent.trim(), c = $(".v3-nav-count", a), n = c && !c.hidden && c.dataset.n ? c.dataset.n : "";
+    tip.textContent = name + (n ? " (" + n + ")" : "");
+    tip.hidden = false;
+    tipFor = a;
+    const r = a.getBoundingClientRect(), h = tip.getBoundingClientRect().height;
+    tip.style.left = Math.round(r.right + 6) + "px";
+    tip.style.top = Math.round(r.top + (r.height - h) / 2) + "px";
+  }
+  side.addEventListener("click", (e) => {
+    const a = e.target.closest && e.target.closest("a.v3-nav");
+    if (!a || !railFolded() || !(e.detail > 0)) { if (!tip.hidden) hideTip(); return; }
+    e.preventDefault();
+    e.stopPropagation();
+    if (tipFor === a) hideTip(); else showTip(a);
+  }, true);
+  tip.addEventListener("click", () => { const a = tipFor; hideTip(); if (a) a.click(); });
+  document.addEventListener("click", (e) => { if (!tip.hidden && !side.contains(e.target) && e.target !== tip) hideTip(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !tip.hidden) hideTip(); });
+  for (const ev of ["hashchange", "popstate", "resize"]) window.addEventListener(ev, hideTip);
+
   // the open Screen, and where Chat goes: the chat session's own view (#chat); with none named, the root, which the address opens as the chat
   function paintScreens() {
     let chat = false;
     try { chat = !!(chatView.data && chatView.data.session); } catch { /* not read yet */ }
     const chatHref = addr ? addr.path(chat ? "#chat" : "") || "./" : "./";
-    links[0].setAttribute("href", chatHref);
+    L.chat.setAttribute("href", chatHref);
     tabChat.setAttribute("href", chatHref);
     mark.setAttribute("href", chatHref);
     const here = addr ? addr.here() : "";
-    const on = here === "" || here === "#chat" || here.startsWith("#s=") ? "chat" : here === "#sessions" ? "overview" : here === "#schedules" ? "pages" : "";
+    const on = here === "" || here === "#chat" || here.startsWith("#s=") ? "chat" : here === "#sessions" ? "overview" : ["#schedules", "#machines", "#usage"].includes(here) ? here.slice(1) : "";
     for (const a of links) { if (a.id === "v3-go-" + on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
     for (const a of [tabChat, tabOvw]) { if (a.id === "v3-tab-" + on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
   }
@@ -270,11 +346,14 @@
     who.hidden = !m.other;
     who.textContent = m.other ? selected : "";
     paintUnread(m.on ? m.front : null);
+    setCount(L.overview, sessions.length > 0 ? sessions.length : NaN);   // the sessions this page lists
     paintScreens();
     if (window.SalaV3Menu) SalaV3Menu.refresh();
   }
 
   // the switch in the menu changed (v3-menu.js saves it with savePrefs, which sets the page's copy at once): what it gates comes or goes now
   document.addEventListener("change", (e) => { if (e.target && e.target.id === "v3-advanced") paint(); });
-  window.SalaV3Rail = { paint, railModel, showSearch };
+  // a count the Schedules or Machines panel has read (schedules.js, machines.js call this after a load that holds one); the row draws no count until then
+  const count = (name, n) => { if (L[name]) setCount(L[name], n); };
+  window.SalaV3Rail = { paint, railModel, showSearch, count };
 })();
