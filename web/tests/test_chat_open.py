@@ -17,7 +17,9 @@ All names are invented. Each test writes under its own tmp_path."""
 
 from __future__ import annotations
 
+import json
 import re
+import socket
 import time
 
 import pytest
@@ -273,6 +275,42 @@ def test_the_route_refuses_what_is_not_an_open(live):
     assert call(url, b"{\"uuid\": \"" + b"x" * 5000 + b"\"}")[0] == 413
     assert call(url, None, method="GET")[0] in (404, 405)
     assert outbox(live) == [] and not (live["state"] / CS.FILE).exists()
+
+
+def raw_post(url, headers, parts):
+    """A POST on a bare socket: the head, then each of `parts` as a send of its own (as urllib sends a body). The status and
+    the JSON body the server answered with, or the OSError (a reset) that met the client while it sent or read."""
+    host, port = url.split("//")[1].split(":")
+    head = "".join(f"{k}: {v}\r\n" for k, v in headers.items())
+    total = sum(len(p) for p in parts)
+    try:
+        with socket.create_connection((host, int(port)), timeout=20) as s:
+            s.sendall(f"POST /api/chat/open HTTP/1.1\r\nHost: {host}:{port}\r\nContent-Length: {total}\r\nConnection: close\r\n{head}\r\n".encode())
+            for part in parts:
+                s.sendall(part)
+            got = b""
+            while True:
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                got += chunk
+            head_, _, body = got.partition(b"\r\n\r\n")
+            return int(head_.split(b" ")[1]), json.loads(body)
+    except OSError as e:
+        return e
+
+
+@pytest.mark.parametrize("headers, parts, status", [
+    ({"Content-Type": "application/json", "Origin": "https://elsewhere.example"}, [b'{"uuid": "rA2"}'], 403),
+    ({"Content-Type": "text/plain"}, [b"{}"], 415),
+    ({"Content-Type": "application/json"}, [b"{\"uuid\": \"" + b"x" * 5000, b"y" * 60000 + b"\"}"], 413),
+    ({"Content-Type": "application/json"}, [b"not json"], 400),
+], ids=["foreign-origin", "not-json-type", "too-large", "not-json-body"])
+def test_a_refusal_reaches_a_client_that_is_still_sending_its_body(served, headers, parts, status):
+    # the route answers before the body is read; closing then with the body unread makes the kernel reset the connection, and the client loses the status
+    for _ in range(25):        # the loss is a race (about a third of the tries on a quiet box before the fix), so one try proves little
+        got = raw_post(served["url"], headers, parts)
+        assert isinstance(got, tuple) and got[0] == status and got[1]["ok"] is False, got
 
 
 def test_the_route_answers_404_with_no_chat_session_and_429_over_its_own_cap(live, monkeypatch):
