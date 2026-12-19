@@ -24,6 +24,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 
 import pytest
 
@@ -267,7 +268,7 @@ def advanced(served):
 
 
 _SERVED_NOW: dict | None = None
-_NAMED_OPENER = re.compile(r"^(?!/api/)[^#?]*?/s/[^/?#]+|#(?:[^&]*&)*s=")
+_NAMED_OPENER = re.compile(r"^(?!/api/)[^#?]*?/s/(?![0-9a-f-]{8,}(?:[/?#]|$))[^/?#]+|#(?:[^&]*&)*s=(?![0-9a-f-]{8,}(?:&|$))")   # an id (hex) is no name
 
 
 def _name_opener_needs_advanced(url: str) -> bool:
@@ -282,10 +283,28 @@ def _name_opener_needs_advanced(url: str) -> bool:
 
 
 def advanced_on(served: dict) -> None:
-    """The saved Advanced setting on. Outside it a session's name is no address (a /s/<name> page redirects), so a test that opens one by its name saves it first."""
-    import urllib.request
-    urllib.request.urlopen(urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"v3Advanced": True}).encode(), method="PUT",
-                                                  headers={"Content-Type": "application/json"}), timeout=10).read()
+    """The saved Advanced setting on. Outside it a session's name is no address (a /s/<name> page redirects), so a test that opens one by its name saves it first.
+    The file is written, not the API called: the app may sit behind a path prefix, where a request to /api/prefs is outside it."""
+    path = served["settings"].state_dir / "prefs.json"
+    try:
+        prefs = json.loads(path.read_text())
+    except (OSError, ValueError):
+        prefs = {}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({**prefs, "v3Advanced": True}))
+
+
+def register_session(served: dict, name: str, sid: str) -> str:
+    """The registry's row for the live session `name` (its Claude session id `sid`), added to the rows there: outside Advanced a session's address is its id, so a
+    session with no row has none and the page cannot open it. The id is made from the name, the same on every call. Returns it."""
+    row_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "registry/" + name))
+    path = served["settings"].sala_state_dir / "sessions.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    doc = json.loads(path.read_text()) if path.exists() else {"schema": 1, "sessions": {}}
+    doc["sessions"][row_id] = {"id": row_id, "name": name, "aliases": [], "project": "projects/demo", "role": "back", "state": "live",
+                               "created": "2026-01-03T00:00:00Z", "retired_at": None, "transcripts": [{"id": sid, "why": "add"}]}
+    path.write_text(json.dumps(doc))
+    return row_id
 
 
 def transcript_file(served: dict):
@@ -379,18 +398,25 @@ class CDP:
                     raise RuntimeError(f"{method}: {m['error']}")
                 return m.get("result", {})
 
+    keep_advanced = False   # set by `open(keep_advanced=True)` for the one navigation it makes
+
     def send(self, method: str, params: dict | None = None) -> dict:
+        # a navigation to the app's page by a session's name saves Advanced on first, a test's own Page.navigate as well as `open`
+        if method == "Page.navigate" and not self.keep_advanced and _name_opener_needs_advanced((params or {}).get("url", "")):
+            advanced_on(_SERVED_NOW)
         return self.call(method, params, self.session)
 
     def open(self, url: str, dark: bool = True, keep_advanced: bool = False) -> None:
-        if not keep_advanced and _name_opener_needs_advanced(url):
-            advanced_on(_SERVED_NOW)
         # the viewport is set here: --window-size applies to the first window only, not to a created target
         self.send("Emulation.setDeviceMetricsOverride", {"width": self.width, "height": self.height,
                                                          "deviceScaleFactor": 1, "mobile": True})
         if dark:
             self.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "dark"}]})
-        self.send("Page.navigate", {"url": url})
+        self.keep_advanced = keep_advanced
+        try:
+            self.send("Page.navigate", {"url": url})
+        finally:
+            self.keep_advanced = False
 
     def wait_ready(self, extra: str = "", timeout: float = 90.0) -> None:
         """Wait until the page is really up, and fail when it is not: the document has loaded (`readyState` complete: index.html's

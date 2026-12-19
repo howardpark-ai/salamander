@@ -2247,7 +2247,7 @@ function nsBusyButton(btn, busy) {
 // who a twice-failed start is reported to: the session SALA_HELP_SESSION names (the Get Help chip's, which the server puts
 // in the page only when it is set); none set, the words name no session
 function tellHelp() {
-  const a = document.getElementById("sp-help"), h = a ? decodeURIComponent((a.getAttribute("href") || "").replace(/^(?:v3\/|old\/)?s\//, "")) : "";
+  const a = document.getElementById("sp-help"), h = a ? a.dataset.i18nArg || "" : "";   // the chip's address is the session's id; its name is the title's argument
   return h ? tl("app.ns.tell", { who: h }) : tl("app.ns.tellDefault");
 }
 function nsProgressList(res) {

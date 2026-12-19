@@ -32,7 +32,7 @@ import time
 import pytest
 
 from bigfixture import big_transcript
-from conftest import CHAT_READY, NAME, transcript_file
+from conftest import CHAT_READY, NAME, SID, register_session, transcript_file
 from helpers_board_items_ui import wait_for
 
 OWNER = "Rowan"
@@ -186,7 +186,7 @@ def test_the_advanced_flag_names_the_open_session_and_taking_it_away_names_the_d
 
 def test_a_session_that_is_not_the_chat_session_draws_no_line_in_daily_mode(browser, served, monkeypatch):
     monkeypatch.delenv("SALA_CHAT_SESSION")
-    open_v3(browser, served, path="v3/s/" + NAME)
+    open_v3(browser, served, path="v3/s/" + register_session(served, NAME, SID))   # in daily mode (Advanced off) a session's address is its id
     assert browser.evaluate("document.documentElement.dataset.ui") == "v3"
     assert not browser.evaluate("document.body.classList.contains('chat-layer')")
     assert browser.evaluate("document.querySelectorAll('#chat .msg.assistant').length") >= 1

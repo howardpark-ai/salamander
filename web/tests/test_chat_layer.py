@@ -23,7 +23,7 @@ import urllib.request
 
 import pytest
 
-from conftest import NAME, transcript_file
+from conftest import NAME, register_session, transcript_file
 from sala_web import config as C
 from sala_web import sessions as S
 from sala_web import tmuxio as T
@@ -113,6 +113,7 @@ def add_session(served, name: str, sid: str, lines: list[dict]) -> int:
     project = claude / "projects" / TR.project_slug(OTHER_CWD)
     project.mkdir(parents=True, exist_ok=True)
     write(project / f"{sid}.jsonl", lines)
+    register_session(served, name, sid)   # outside Advanced the page opens it by its id
     return pid
 
 

@@ -28,6 +28,7 @@ from sala_web.config import Settings
 
 OWNER = "owner@example.test"
 OTHER = "trial@example.test"
+ADA_ID = "5b1c0a3e-2d4f-4a6b-8c7d-9e0f1a2b3c4d"   # the registry's row for the session "ada": outside Advanced a page is the session's id, never its name
 HEADER = "X-Test-Identity"
 GATED_GET = ["/api/schedules", "/api/schedules/some-job/runs", "/api/machines", "/api/usage", "/api/usage?week=1", "/api/usage/digest", "/api/usage/replies"]
 
@@ -41,6 +42,10 @@ def env(tmp_path, monkeypatch):
     (claude / "sessions").mkdir(parents=True)
     (claude / "projects").mkdir()
     settings = Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude, tmux_socket_name="salaweb-pytest-unused", roles_cmd=["false"])
+    settings.sala_state_dir.mkdir(parents=True, exist_ok=True)
+    (settings.sala_state_dir / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {ADA_ID: {
+        "id": ADA_ID, "name": "ada", "aliases": [], "project": "projects/demo", "role": "back", "state": "live",
+        "created": "2026-01-01T00:00:00Z", "retired_at": None, "transcripts": []}}}))
     return {"client": TestClient(create_app(settings), follow_redirects=False), "mp": monkeypatch, "file": settings.state_dir / "prefs.json", "dir": tmp_path}
 
 
@@ -156,7 +161,7 @@ def test_with_no_list_advanced_saves_for_everyone(env):
 
 
 # -- the page ----------------------------------------------------------------------------
-@pytest.mark.parametrize("path", ["/", "/overview", "/s/ada"])
+@pytest.mark.parametrize("path", ["/", "/overview", f"/s/{ADA_ID}"])
 def test_the_page_says_data_owner_0_for_a_non_owner_only(env, path):
     configure(env)
     c = env["client"]

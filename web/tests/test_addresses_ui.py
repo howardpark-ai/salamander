@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import time
-import urllib.request
 
 import pytest
 
@@ -120,8 +119,7 @@ def prefixed(monkeypatch):
 
 
 def test_under_a_path_prefix_the_addresses_stay_inside_it(prefixed, served, browser):
-    urllib.request.urlopen(urllib.request.Request(served["url"] + "/api/prefs", data=b'{"v3Advanced": true}', method="PUT",
-                                                  headers={"Content-Type": "application/json"}), timeout=10).read()   # Advanced: only there is a name an address
+    conftest.advanced_on(served)   # Advanced: only there is a name an address
     root = served["url"] + PREFIX
     browser.open(f"{root}/s/{NAME}")
     browser.wait_ready(CHAT_READY)

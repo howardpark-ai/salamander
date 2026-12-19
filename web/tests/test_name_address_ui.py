@@ -15,7 +15,8 @@ import json
 import urllib.request
 import uuid
 
-from conftest import CHAT_READY, NAME
+from conftest import CHAT_READY, NAME, SID
+from helpers_chat_session_view_ui import NO_LAYER, api_chat, stub
 from helpers_board_items_ui import wait_for
 
 OLD = "demo-old-name"
@@ -30,7 +31,7 @@ def registry(served) -> None:
     st = served["settings"].sala_state_dir
     st.mkdir(parents=True, exist_ok=True)
     rows = [{"id": CHAT_ID, "name": NAME, "aliases": [OLD], "project": "projects/demo-a", "role": "front", "state": "live", "created": "2026-01-01T00:00:00Z",
-             "retired_at": None, "transcripts": []},
+             "retired_at": None, "transcripts": [{"id": SID, "why": "add"}]},   # the chat view reads the registry's transcripts
             {"id": PEER_ID, "name": PEER, "aliases": [], "project": "projects/demo-a", "role": "back", "state": "live", "created": "2026-01-02T00:00:00Z",
              "retired_at": None, "transcripts": []}]
     (st / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {r["id"]: r for r in rows}}))
@@ -43,6 +44,8 @@ def advanced(served, on: bool) -> None:
 
 def open_at(browser, served, path: str, ready: str) -> None:
     browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": NO_LAYER})   # the chat view's own answer is a stand-in and its thread is drawn by the shared script
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": stub(api_chat())})
     browser.width, browser.height = 1280, 800
     browser.open(f"{served['url']}{path}", dark=True, keep_advanced=True)   # these tests set Advanced themselves
     browser.wait_ready(ready)
