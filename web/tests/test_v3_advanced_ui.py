@@ -2,10 +2,10 @@
 
 What is held (390 x 844 and 1280 x 800 where a width matters, against the real server with api/chat answered by a stand-in; the fleet is the chat session and
 nine others, as test_v3_rail_ui.py builds it):
-  - Advanced off: the Chat / Terminal switch, the session's facts, the Shell button and its drawer, the Fleet tools group and the Pages row are not in the page
+  - Advanced off: the Chat / Terminal switch, the session's facts, the Shell button and its drawer, the Schedules and Machines rows are not in the page
     (not found by a selector: absent is not hidden), and the Overview has no Agents, Schedules or Machines tab, no table and no schedules or machines panel; its tab
     bar holds the Usage analysis tab alone and the panel is drawn and opens first (390 and 1280 px), for the owner's account; for any other account the bar and the panel are absent too;
-  - Advanced on: each of them is in the page, the Shell button inside the Fleet tools group, and the Overview has its four tabs and its table, opening on Agents;
+  - Advanced on: each of them is in the page, the Shell button on the bar, and the Overview has its four tabs and its table, opening on Agents;
   - a view only Advanced shows (Schedules, Machines, a lane's page) asked for with it off is replaced in place by the chat's or the Overview's address
     with no new history entry; with it on the fleet views open, the New session page and the side page among them (test_v3_new_session_list.py);
   - the menu's switch takes the pieces out and brings them back in place, with no reload, and the Shell button is the same node that went out; with a gated view
@@ -31,7 +31,7 @@ from helpers_v3_menu_ui import open_menu
 from helpers_v3_rail_ui import SESSIONS_STUB, add_peers, reap, save_advanced  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 
-PIECES = ["#menu-view .tabs", "#menu-session", "#v3-sec-fleet", "#v3-go-pages"]
+PIECES = ["#menu-view .tabs", "#menu-session", "#v3-go-schedules", "#v3-go-machines"]
 FOUND = "(sels) => sels.filter((s) => document.querySelector(s))"
 
 # api/overview with `window.__blocked` of its sessions needing input and no other (a stand-in over the answer the page reads)
@@ -69,10 +69,9 @@ def page_at(browser, served, monkeypatch, path, on, size=DESKTOP, ready=CHAT_REA
 def test_with_advanced_off_the_fleet_pieces_are_not_in_the_page(served, browser, monkeypatch, size):
     page_at(browser, served, monkeypatch, "/v3/chat", False, size)   # Advanced off: the session's name is no address, its page is the chat
     assert found(browser, PIECES) == [], "absent is not in the document"
-    assert browser.evaluate("document.getElementById('v3-go-pages') === null")
     assert browser.evaluate("!!document.getElementById('shell-btn') && !!document.getElementById('shell-drawer')"), "the Shell button and its drawer are not gated"
-    assert browser.evaluate("[...document.querySelectorAll('#v3-screens a')].map((a) => a.id)") == ["v3-go-chat", "v3-go-overview"], "Chat and Overview are the daily rows"
-    assert browser.evaluate("[...document.querySelectorAll('#v3-side-foot h3.menu-head')].map((h) => h.id).includes('v3-h-fleet')") is False
+    assert browser.evaluate("[...document.querySelectorAll('#v3-screens a')].map((a) => a.id).filter((i) => i !== 'v3-go-usage')") == ["v3-go-overview", "v3-go-chat"], "Overview and Chat are the daily rows (Usage is the owner's)"
+    assert browser.evaluate("document.getElementById('v3-sec-fleet') === null && document.getElementById('v3-h-fleet') === null"), "there is no Fleet tools group any more"
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -80,11 +79,9 @@ def test_with_advanced_on_each_of_them_is_in_the_page_and_the_shell_button_stays
     page_at(browser, served, monkeypatch, f"/v3/s/{NAME}", True, size)
     assert found(browser, PIECES) == PIECES
     assert browser.evaluate("document.getElementById('shell-btn').parentElement.id") == "v3-bar-end"
-    got = browser.evaluate("""({ links: [...document.querySelectorAll('#v3-sec-fleet a.v3-link')].map((a) => a.id + ' ' + a.textContent.trim() + ' ' + new URL(a.href).pathname),
-      head: document.getElementById('v3-h-fleet').textContent, foot: document.getElementById('v3-sec-fleet').parentElement.id, after: document.getElementById('v3-sec-fleet').nextElementSibling.id })""")
-    assert got["head"] == "Fleet tools" and got["foot"] == "v3-side-foot" and got["after"] == "v3-acc-row", got   # the group is the foot's first section, over the account row
-    assert [x.split(" ")[0] for x in got["links"]] == ["v3-go-schedules", "v3-go-machines", "v3-go-usage"], got
-    assert all(x.endswith(p) for x, p in zip(got["links"], ("/schedules", "/machines", "/usage"))), got
+    got = browser.evaluate("""[...document.querySelectorAll('#v3-screens a.v3-nav')].map((a) => a.id + ' ' + new URL(a.href).pathname + new URL(a.href).hash)""")
+    assert [x.split(" ")[0] for x in got] == ["v3-go-overview", "v3-go-chat", "v3-go-schedules", "v3-go-machines", "v3-go-usage"], got   # one Sessions group
+    assert [x.split(" ")[1].rsplit("/", 1)[-1] for x in got][2:] == ["schedules", "machines", "usage"], got
 
 
 OVERVIEW_OFF_ABSENT = ["#ov-tab-sessions", "#ov-tab-schedules", "#ov-tab-machines", "#sc-reload", "#mc-reload", "#ov-agents", "#sp-table", "#ov-schedules", "#ov-machines"]
@@ -107,8 +104,8 @@ def test_the_overview_has_only_the_usage_analysis_with_advanced_off_and_all_four
     assert browser.evaluate("[...document.querySelectorAll('#overview-pane .ov-tab')].map((a) => a.id)") == ["ov-tab-usage"]
     assert browser.evaluate("document.getElementById('ov-n-agents') === null")
     assert browser.evaluate("document.querySelectorAll('#overview-pane .sp-head').length") > 0, "the Overview's cards and head stay"
-    assert browser.evaluate("[...document.querySelectorAll('#v3-screens a')].map((a) => a.id)") == ["v3-go-chat", "v3-go-overview"], "no sidebar entry is added"
-    assert browser.evaluate("document.getElementById('v3-sec-fleet') === null"), "the Fleet tools group stays Advanced's"
+    assert browser.evaluate("[...document.querySelectorAll('#v3-screens a')].map((a) => a.id)") == ["v3-go-overview", "v3-go-chat", "v3-go-usage"], "Advanced off adds no row to the Sessions group"
+    assert browser.evaluate("document.getElementById('v3-go-schedules') === null && document.getElementById('v3-go-machines') === null"), "Schedules and Machines stay Advanced's"
     assert browser.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "no sideways scroll"
     page_at(browser, served, monkeypatch, "/v3/overview", True, size, ready="", scripts=[OVERVIEW_STUB % 0], peers=False)
     overview_up(browser)
@@ -201,12 +198,12 @@ def test_the_switch_off_with_a_fleet_view_open_leaves_it_in_place(served, browse
 def test_a_language_change_while_a_piece_is_out_words_it_when_it_comes_back(served, browser, monkeypatch):
     page_at(browser, served, monkeypatch, f"/v3/s/{NAME}", True)
     flip(browser)
-    assert wait_for(browser, "document.getElementById('v3-sec-fleet') === null", 10.0)
+    assert wait_for(browser, "document.getElementById('v3-go-machines') === null", 10.0)
     browser.evaluate("document.querySelector(\".side-lang [data-lang='ko']\").click(); ''")
     assert wait_for(browser, "document.documentElement.lang === 'ko'", 10.0)
     flip(browser)
-    assert wait_for(browser, "!!document.getElementById('v3-h-fleet')", 10.0)
-    assert browser.evaluate("document.getElementById('v3-h-fleet').textContent === SalaI18n.t('v3.adv.fleetTools') && SalaI18n.t('v3.adv.fleetTools') !== 'Fleet tools'")
+    assert wait_for(browser, "!!document.getElementById('v3-go-machines')", 10.0)
+    assert browser.evaluate("document.querySelector('#v3-go-machines .v3-lbl').textContent === SalaI18n.t('common.machines') && SalaI18n.t('common.machines') !== 'Machines'")
 
 
 def test_the_switch_off_with_the_terminal_tab_shown_returns_to_the_chat(served, browser, monkeypatch):
@@ -225,7 +222,7 @@ def test_the_switch_off_with_the_shell_drawer_open_leaves_the_drawer_open(served
     browser.evaluate("setShell(true, false); ''")
     assert wait_for(browser, "document.body.classList.contains('shell-open') && shell.open === true", 10.0)
     flip(browser)
-    assert wait_for(browser, "document.getElementById('v3-sec-fleet') === null", 10.0)
+    assert wait_for(browser, "document.getElementById('v3-go-machines') === null", 10.0)
     assert browser.evaluate("!!document.getElementById('shell-drawer') && document.body.classList.contains('shell-open') && shell.open === true"), browser.evaluate("[document.body.className, shell.open]")
 
 
@@ -265,7 +262,7 @@ def test_for_an_account_that_is_not_the_owner_the_switch_and_the_fleet_tools_are
     monkeypatch.setenv("SALA_OWNER_EMAILS", "owner@example.test")   # a list is set and this visit carries no identity on it
     open_at(browser, served, monkeypatch, "/v3/chat", DESKTOP, "light", doc=api_chat(), scripts=[SESSIONS_STUB], ready=CHAT_READY)
     assert browser.evaluate("document.documentElement.dataset.owner") == "0"
-    assert browser.evaluate("[document.getElementById('v3-advanced'), document.getElementById('v3-sec-advanced'), document.getElementById('v3-sec-fleet')].every((n) => n === null)")
+    assert browser.evaluate("[document.getElementById('v3-advanced'), document.getElementById('v3-sec-advanced'), document.getElementById('v3-go-schedules'), document.getElementById('v3-go-machines')].every((n) => n === null)")
     assert found(browser, PIECES) == []
     assert browser.evaluate("document.documentElement.hasAttribute('data-v3-advanced')") is False
 
@@ -273,4 +270,4 @@ def test_for_an_account_that_is_not_the_owner_the_switch_and_the_fleet_tools_are
 def test_for_the_owner_the_switch_and_the_fleet_tools_are_in_the_page(served, browser, monkeypatch):
     page_at(browser, served, monkeypatch, f"/v3/s/{NAME}", True)   # no list set: a single-user install, every request is the owner's
     assert browser.evaluate("document.documentElement.dataset.owner === undefined")
-    assert browser.evaluate("!!document.getElementById('v3-advanced') && !!document.getElementById('v3-sec-fleet')")
+    assert browser.evaluate("!!document.getElementById('v3-advanced') && !!document.getElementById('v3-go-machines')")

@@ -14,7 +14,7 @@ answer reaches his screen, whatever state its item is in: the ledger closes the 
 of its own after it. The item's own life stays on the board. An item that is not done and not parked, that no row of the ledger (open, or closed by an answer drawn) stands
 for, is a "working" row of its own (an item a session opened with nobody asking in the chat). A parked item is one the
 board lists as waiting (on news only the person relays, an until date) or as the owner's move (its `phase` is "waiting" or "your-move", requestitems.py): its mover has
-nothing left to do, so with no request row it is no row of its own. With a request row open it stays that one row until the answer is drawn or the item ends. A done item is no row. The item row is: text (the item's subject), `mover` (who holds it), `progress` (its newest step line, left out
+nothing left to do, so with no request row it is no row of its own. With a request row open it stays open in the ledger until the answer is drawn or the item ends, and is drawn only while the item is worked. A done item is no row. The item row is: text (the item's subject), `mover` (who holds it), `progress` (its newest step line, left out
 when there is none), `sent` (when it was asked, else when the transcript line that made it was sent, else the ledger's time), `at` (its LAST PROGRESS: the newer of when its progress was written and the board's own last write; left out when neither is known, and then
 only `sent` is there, which is the creation, no progress: the page words it "asked") and `item` {id, url} (and `ref`, for an item of another board).
 
@@ -82,7 +82,7 @@ def compute(lines: list[dict], links: list, items: list[dict] | None, opened: li
     """The panel's rows. `opened`: the request ledger's open rows of the chat session (chatledger.fold rows), the one list that says which requests are rows; None
     when there is no ledger to read (then each line is a request of its own, `_as_open`). Each open row is drawn as its line (the one whose `mid` is the row's `p:` id: the
     state, the reply, the time), else as a working row of the ledger's own words (`t`, else `texts[row id]`, a row with no words is not drawn); when the board item it
-    is linked to (`item`) is not done and the row has no line or only hand-off messages (an item on the owner's move, `phase` your-move, draws no row while a working row would stand for it), the item's row stands in for it (parked or not: the request is still unreceived while its row is open); a done item ends the row. An open row with an item the read
+    is linked to (`item`) is not done and the row has no line or only hand-off messages (a parked item, `phase` waiting or your-move, draws no row while a working row would stand for it: it stays open in the ledger and is drawn again when the board works it), the item's row stands in for it (a parked item draws no working row: see below); a done item ends the row. An open row with an item the read
     `items` holds no entry for (and no line) is not drawn from the ledger's words: the item's state is unknown, and the row would show as working what may be the owner's move.
     Then the items no row stands for, newest first: `answered` is the set of lowercased item ids whose request row was closed by the answer reaching the chat
     (chatledger.answered_items), which are no row. The caller's `lines` are not changed."""
@@ -101,8 +101,8 @@ def compute(lines: list[dict], links: list, items: list[dict] | None, opened: li
             stood.add(str(it["id"]).lower())
             if it.get("state") == "done":
                 continue
-            if it.get("phase") == "your-move" and (line is None or only or line.get("state") == SP.WORKING):
-                continue      # the item waits on the owner: a row that would draw as working is not drawn (it stays open in the ledger; drawn again when the phase changes)
+            if parked(it) and (line is None or only or line.get("state") == SP.WORKING):
+                continue      # the item waits (on news or a date, or on the owner): a row that would draw as working is not drawn (it stays open in the ledger; drawn again when the phase changes)
             if line is None or only:
                 kept.append(_row(it, r["pts"] // 1000))
                 continue

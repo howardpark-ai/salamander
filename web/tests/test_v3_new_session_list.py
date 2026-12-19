@@ -125,10 +125,10 @@ def test_the_old_list_address_redirects_to_the_overview(env, path, to):
 
 # -- the page --------------------------------------------------------------------------
 @pytest.mark.parametrize("size", SIZES)
-def test_the_owner_s_fleet_tools_has_no_session_list_row_and_no_menu_offers_new_session(served, browser, monkeypatch, size):
+def test_the_owner_s_sessions_group_has_no_session_list_row_and_no_menu_offers_new_session(served, browser, monkeypatch, size):
     page_at(browser, served, monkeypatch, f"/s/{NAME}", True, size)
-    got = browser.evaluate("[...document.querySelectorAll('#v3-sec-fleet a.v3-link')].map((a) => a.id + ' ' + new URL(a.href).pathname)")
-    assert [x.split(" ")[0] for x in got] == ["v3-go-schedules", "v3-go-machines", "v3-go-usage"], got
+    got = browser.evaluate("[...document.querySelectorAll('#v3-screens a.v3-nav')].map((a) => a.id + ' ' + new URL(a.href).pathname)")
+    assert [x.split(" ")[0] for x in got] == ["v3-go-overview", "v3-go-chat", "v3-go-schedules", "v3-go-machines", "v3-go-usage"], got
     assert not any("/old/" in x for x in got), got
     drawn = browser.evaluate("""[...document.querySelectorAll('a[href]')].filter((a) => !a.closest('#new-pane') && new URL(a.href).pathname === '/new'
       && a.getClientRects().length > 0).map((a) => a.id)""")
@@ -161,7 +161,7 @@ def test_a_phone_whose_saved_view_is_the_old_list_opens_the_agents_tab(served, b
 def test_with_advanced_off_the_old_list_address_shows_no_agents_table(served, browser, monkeypatch):
     page_at(browser, served, monkeypatch, "/list", False, ready="")
     # the redirect lands before the page's scripts have taken the Advanced pieces out, so the wait is for the pieces to be gone
-    gone = "document.readyState === 'complete' && location.pathname.endsWith('/overview') && !document.querySelector('#ov-agents') && !document.querySelector('#v3-sec-fleet')"
+    gone = "document.readyState === 'complete' && location.pathname.endsWith('/overview') && !document.querySelector('#ov-agents') && !document.querySelector('#v3-go-schedules')"
     assert wait_for(browser, gone, 15.0), browser.evaluate("[location.href, document.body.className]")
 
 
@@ -172,7 +172,7 @@ def test_for_an_account_that_is_not_the_owner_neither_page_opens_and_there_is_no
     monkeypatch.setenv("SALA_OWNER_EMAILS", "owner@example.test")   # a list is set and this visit carries no identity on it
     open_at(browser, served, monkeypatch, path, DESKTOP, "light", doc=api_chat(), scripts=[SESSIONS_STUB], ready="")
     assert browser.evaluate("document.documentElement.dataset.owner") == "0"
-    assert found(browser, ["#v3-go-new", "#v3-sec-fleet"]) == []
+    assert found(browser, ["#v3-go-new", "#v3-go-schedules", "#v3-go-usage"]) == []
     assert wait_for(browser, "!document.body.classList.contains('new-open')", 15.0), browser.evaluate("[location.href, document.body.className]")
     if path == "/list":   # it lands on the Overview, which has no Agents table for this account
         # the table is in the markup until the page's scripts take it out, so the wait is for it to be gone

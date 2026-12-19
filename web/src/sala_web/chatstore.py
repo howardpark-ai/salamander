@@ -522,13 +522,19 @@ def _prepare(root: Path, session: str) -> tuple[str, list[str]]:
     return tgt, left
 
 
-def _has_screen(session: str) -> bool:
-    """False only for a session that has no chat screen: a chat session is configured and this is another. Nothing configured: unknown, the long window."""
+def _has_screen(root: Path, session: str, stem: str) -> bool:
+    """False only for a session that has no chat screen: a chat session is configured and this is another. Nothing configured: unknown, the long window.
+    The setting holds a name or a registry id (and an old name still reaches the session): it is read as sessionref.find reads a ref, against the registry row
+    whose id is this session's file stem or whose name is `session`."""
     try:
         chat = CFG.chat_session()
     except Exception:      # noqa: BLE001 - an unreadable setting is no reason to drop lines
         return True
-    return not chat or chat == session
+    if not chat or chat == session or chat == stem:
+        return True
+    from . import sessionref      # here, not at the top: sessionref imports sessions, which imports this module
+    row = sessionref.find(_registry_rows(root), chat)
+    return row is not None and (row.get("id") == stem or row.get("name") == session)
 
 
 def _check_root(root: Path) -> None:
@@ -608,7 +614,7 @@ def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind:
         finally:
             os.close(fd)
         try:
-            _roll_if_due(d, stem, session, int(time.time() * 1000))
+            _roll_if_due(root, d, stem, session, int(time.time() * 1000))
         except Exception as e:      # noqa: BLE001 - the line is written; a roll that failed is tried again at the next write
             log.warning("chat store: roll failed: %s", type(e).__name__)
         return line["id"]
@@ -641,14 +647,14 @@ def _first_ts(path: Path) -> int | None:
     return r["ts"] if r and isinstance(r.get("ts"), int) else None
 
 
-def _roll_if_due(d: Path, stem: str, session: str, now_ms: int) -> bool:
+def _roll_if_due(root: Path, d: Path, stem: str, session: str, now_ms: int) -> bool:
     """Roll the old lines of one live file when it is past ROLL_BYTES or holds a line older than its window. The caller holds the session's lock. True when it rolled."""
     live = d / f"{stem}.jsonl"
     try:
         size = live.stat().st_size
     except FileNotFoundError:
         return False
-    side = not _has_screen(session)
+    side = not _has_screen(root, session, stem)
     cutoff = now_ms - (SIDE_DAYS if side else ROLL_DAYS) * DAY_MS
     if size <= ROLL_BYTES:
         first = _first_ts(live)
@@ -699,7 +705,7 @@ def roll(root: Path, session: str, now_ms: int | None = None) -> bool:
     lock = os.open(d / f"{stem}.lock", os.O_WRONLY | os.O_CREAT, 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return _roll_if_due(d, stem, session, int(time.time() * 1000) if now_ms is None else int(now_ms))
+        return _roll_if_due(root, d, stem, session, int(time.time() * 1000) if now_ms is None else int(now_ms))
     finally:
         os.close(lock)
 
@@ -871,7 +877,7 @@ def append_recovered(root: Path, session: str, text: str, ts_ms: int, zone=None)
         finally:
             os.close(fd)
         try:
-            _roll_if_due(d, stem, session, int(time.time() * 1000))
+            _roll_if_due(root, d, stem, session, int(time.time() * 1000))
         except Exception as e:      # noqa: BLE001 - the line is written; a roll that failed is tried again at the next write
             log.warning("chat store: roll failed: %s", type(e).__name__)
         return line["id"]

@@ -47,8 +47,8 @@ def phone_rule(css: str) -> str:
 def test_the_script_builds_the_bar_in_the_main_column_with_the_screens_addresses():
     js = code(RAIL_JS)
     assert 'id: "v3-tabs"' in js and '$("#main")' in js and "mainCol.append(tabs)" in js
-    assert re.search(r'tabOf\("ui\.hdr\.chat", "chat", links\[0\]\.getAttribute\("href"\)\)', js)
-    assert re.search(r'tabOf\("common\.overview", "overview", links\[1\]\.getAttribute\("href"\)\)', js)
+    assert re.search(r'tabOf\("ui\.hdr\.chat", "chat", L\.chat\.getAttribute\("href"\)\)', js)
+    assert re.search(r'tabOf\("common\.overview", "overview", L\.overview\.getAttribute\("href"\)\)', js)
     assert 'tabChat.setAttribute("href", chatHref)' in js, "Chat follows the chat session's own view like the Screens' entry"
 
 
@@ -80,9 +80,9 @@ def test_the_bar_is_drawn_in_the_phone_rule_only():
     assert not re.search(r"#v3-tabs[^{]*\{[^}]*display:\s*flex", outside)
     assert re.search(r'#v3-tabs \{[^}]*display: flex', phone)
     assert "v3-bar-search" not in css and "v3-bar-search" not in RAIL_JS.read_text(), "the bar has no search icon: the drawer's box is the way to Search"
-    for gone in ("#sidebar #v3-go-chat", "#sidebar #v3-go-overview", "#v3-bar #v3-board"):
-        assert gone in phone and gone not in outside, gone
-    assert "#v3-go-pages" not in phone, "Pages has no other home: the drawer keeps it"
+    assert "#v3-bar #v3-board" in phone and "#v3-bar #v3-board" not in outside
+    for kept in ("#sidebar #v3-go-chat", "#sidebar #v3-go-overview", "#sidebar #v3-screens"):
+        assert kept not in phone, f"the drawer holds both groups whole: {kept} is not taken out"
 
 
 def test_the_bar_is_in_the_columns_flow_keeps_the_home_indicator_and_hides_with_the_soft_keyboard_up():

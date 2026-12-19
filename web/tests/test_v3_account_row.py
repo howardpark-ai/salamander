@@ -6,7 +6,7 @@ Held, in the sources as they are:
     Notifications switch, the Advanced switch, the display name and the account links are rows of that popup, so the foot has no separate View or Settings or Account
     section of its own and the page has no second place that draws one of them;
   - the popup closes on a press outside it and on Escape, and the row says it has a popup (aria-haspopup, aria-expanded);
-  - the Fleet tools group is a section of the foot, above the row, not one placed after a popup section;
+  - the foot holds no Fleet tools group (Schedules, Machines and Usage are rows of the Sessions group);
   - the version lines and the app's update row (v3.js) stay in the foot, outside the popup, ordered above the row;
   - the row's name is in both word tables, the Korean written as escapes.
 
@@ -85,8 +85,8 @@ def test_the_old_foot_rules_for_the_moved_controls_are_gone():
         assert re.search(r"is\(#top-tools, #sidebar, #v3-acc-pop[^)]*\) " + re.escape(ctl), MENU_CSS), ctl
 
 
-def test_the_fleet_tools_are_a_section_of_the_foot_above_the_row():
-    assert 'foot.prepend(el("section", { class: "menu-sec v3-sec", id: "v3-sec-fleet"' in ADV_JS
+def test_the_fleet_tools_are_no_section_of_the_foot_any_more():
+    assert "v3-sec-fleet" not in ADV_JS and "foot.prepend(" not in ADV_JS
     assert "after.after(" not in ADV_JS
 
 

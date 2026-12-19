@@ -2157,6 +2157,87 @@ for n in order:
     print("%s: %s%s" % (n, ("already on the record: " if code == "listed" else "") + str(r.get("reason") or code or "not valid"), " [%s]" % code if code else ""))
 sys.exit(3 if listed else 2)' "$@"
 }
+# A RENAME MOVES THE SETTINGS AND THE HISTORY THAT NAME THE SESSION (`sala rename`, step 3; lib/rename.sh). Two things outside the state tables still carry OLD after the tables followed:
+# (1) the config values SALA_CHAT_SESSION, SALA_PSET_TARGET and SALA_HELP_SESSION: a session that is one of them keeps its role only if the value follows, else the chat/pset/help
+# routes point at a name no pane has; (2) the history logs lanes.log, models.log and sleep.log (and sleep.log.1), whose third column is the session: "what happened to this session" read by NEW
+# must find OLD's rows. Only a value equal to OLD, and only rows whose column 3 is exactly OLD, move (OLD=a never touches a-b). Each file is rewritten through a temp file beside it and `mv` (the
+# config keeps its mode, a symlinked config is followed to its target); a file with nothing to move is not touched, so a second run is a no-op. Appends that land during the rewrite can be lost
+# (the logs are appended without a lock): the rewrite is one pass over a small file. A watch or web process that has the setting exported in its environment follows at its next start, not now.
+# rename_history_move <OLD> <NEW> <count|apply> → one line "<file>: <n>" a file with rows for OLD (stdout; count writes nothing); rc 1 when a file could not be rewritten
+rename_history_move() {
+    local f rc=0
+    for f in "$SALA_LANE_LOG" "$SALA_MODEL_LOG" "$SALA_SLEEP_LOG" "$SALA_SLEEP_LOG.1"; do
+        [ -f "$f" ] || continue
+        python3 -I -c '
+import os, sys, tempfile
+old, new, mode, path = sys.argv[1:5]
+path = os.path.realpath(path); n = 0; out = []
+with open(path, newline="") as fh:
+    for line in fh:
+        parts = line.split("\t", 3)
+        if len(parts) >= 3 and parts[2] == old:
+            n += 1; parts[2] = new; line = "\t".join(parts)
+        out.append(line)
+if n and mode == "apply":
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix="." + os.path.basename(path) + ".")
+    try:
+        with os.fdopen(fd, "w", newline="") as o: o.write("".join(out))
+        os.chmod(tmp, os.stat(path).st_mode & 0o7777); os.replace(tmp, path)
+    except Exception:
+        try: os.unlink(tmp)
+        except OSError: pass
+        sys.exit(1)
+if n: print("%s: %d" % (os.path.basename(path), n))' "$1" "$2" "$3" "$f" || rc=1
+    done
+    return "$rc"
+}
+# rename_config_move <OLD> <NEW> <count|apply> → the NAMES (never the values) of the settings it moves, one a line; rc 1 when the config could not be rewritten
+rename_config_move() {
+    local c=${SALA_CONFIG:-$HOME/.config/salamander/config}
+    [ -f "$c" ] || return 0
+    python3 -I -c '
+import os, re, sys, tempfile
+old, new, mode, path = sys.argv[1:5]
+path = os.path.realpath(path); names = ("SALA_CHAT_SESSION", "SALA_PSET_TARGET", "SALA_HELP_SESSION"); hit = []; out = []
+with open(path, newline="") as fh:
+    for line in fh:
+        for nm in names:
+            m = re.match(r"^(\s*(?:export\s+)?" + nm + r"=)([\"\x27]?)" + re.escape(old) + r"\2(\s+#.*|\s*)$", line.rstrip("\n"))
+            if m:
+                nl = "\n" if line.endswith("\n") else ""
+                line = m.group(1) + m.group(2) + new + m.group(2) + m.group(3) + nl; hit.append(nm); break
+        out.append(line)
+if hit and mode == "apply":
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix="." + os.path.basename(path) + ".")
+    try:
+        with os.fdopen(fd, "w", newline="") as o: o.write("".join(out))
+        os.chmod(tmp, os.stat(path).st_mode & 0o7777); os.replace(tmp, path)
+    except Exception:
+        try: os.unlink(tmp)
+        except OSError: pass
+        sys.exit(1)
+for nm in hit: print(nm)' "$1" "$2" "$3" "$c"
+}
+# THE RENAME'S NAME CHECK (`sala rename`, its dry run and so `sala op --plan rename`): stackshot's `post project-agent-rename` refuses a NEW whose form or prefix the project does not take, or that clashes
+# with another project's agent, with a 400 or 409 only AFTER the operation was queued and the pane typed into. The same three checks are in `get agent-name` (codes format, prefix, clash), a pure read,
+# so the plan asks it for NEW on OLD's project (RL_HUB) and refuses at queue time with stackshot's own reason. It is judged by code, never by `valid` alone: `listed` (NEW is on no map here, or the
+# plan stopped before), `pending` (a pending entry of NEW: the register refuses it, the in-place rename does not) and `hub` / `hidden` / `retired` (the rename has its own, wider rule for a sub-page entry and a
+# retired project) are answers the rename itself decides differently, so a legitimate rename is never refused on them. Stackshot not reached, no client, or an answer not understood: NOT refused, said in the plan.
+# rename_name_check <project key> <NEW> → rc 0 judged (or an answer that is no refusal of the rename's) · rc 1 refused, RL_WHY = stackshot's reason · rc 2 not checked, RN_NOTE says why
+rename_name_check() {
+    local key=$1 new=$2 out rc line code reason
+    RL_WHY=""; RN_NOTE=""
+    out=$(agent_name_check "$key" "$new" 2>/dev/null); rc=$?
+    case "$rc" in
+        0) return 0 ;;
+        2|3) line=$(printf '%s\n' "$out" | sed -n 1p)
+             case "$line" in "$new: "*" ["*"]") ;; *) RN_NOTE="stackshot's answer about '$new' was not understood"; return 2 ;; esac
+             code=${line##* \[}; code=${code%\]}; reason=${line#"$new: "}; reason=${reason%" [$code]"}
+             case "$code" in format|prefix|clash) RL_WHY=$reason; return 1 ;; esac
+             return 0 ;;
+        *) RN_NOTE="stackshot's name check could not be reached"; return 2 ;;
+    esac
+}
 record_name_unlisted() {  # <name> → rc 0 stackshot's project record says the name is on NO project's agents map · rc 1 it is listed, or the gate does not apply to it (a throwaway's name, SALA_AGENT_CHECK=off) · rc 2 the record cannot answer (RL_WHY says why). No page is asked.
     RL_WHY=""
     [ "${SALA_AGENT_CHECK:-on}" = off ] && return 1

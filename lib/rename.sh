@@ -174,7 +174,7 @@ spawn_wait() {  # <what it waits for> <ready command…> → 0 once the command 
 side_is "$OLD" || ! spawn_is_side "$OLD" || spawn_wait "side record" side_is "$OLD" || true
 # NEW is not on its project's page (a hand rename, --sync, is followed, not refused): stackshot renames OLD's entry there in place
 # (project-agent-rename, common.sh), once the checks below have passed; stackshot's refusal stops the rename, with its reason
-RL=0; SD=0; SDL=0; SDK=0
+RL=0; SD=0; SDL=0; SDK=0; RNC=""
 if [ "${SALA_RENAME_SYNC:-}" != 1 ]; then
     if side_is "$OLD" && [[ $NEW != *-side-* ]]; then
         # A SIDE SESSION becoming an agent: it is on no page's agents map, so there is no entry to rename in place. NEW unlisted (the project record says
@@ -197,7 +197,14 @@ if [ "${SALA_RENAME_SYNC:-}" != 1 ]; then
         # entry; NEW listed, or OLD on no map (a scratch pane) → nothing to rename; a record that cannot answer → refused, nothing renamed
         rename_record_plan "$OLD" "$NEW"; rrc=$?
         case "$rrc" in
-            0) RL=1 ;;
+            0) RL=1
+               # THE QUEUE-TIME NAME CHECK (common.sh rename_name_check): stackshot's pure name check, so a NEW its project would refuse is refused here, in the plan, with its reason
+               rename_name_check "$RL_HUB" "$NEW"; nrc=$?
+               case "$nrc" in
+                   1) die "rename refused, nothing renamed: stackshot's name check does not take '$NEW' on $RL_HUB: $RL_WHY" ;;
+                   2) RNC="not checked: $RN_NOTE"; echo "ℹ '$NEW' was not checked against $RL_HUB's naming rules ($RN_NOTE); stackshot checks it when the rename runs" ;;
+                   *) RNC="checked" ;;
+               esac ;;
             2) # OLD is on no agents map of THIS record, yet its registry row names a project: the entry may sit in another board's record, which sala neither reads nor
                # writes, and it would keep the old name. Say so with the exact command, never silently (the pane still renames).
                case "$RL_WHY" in *"on no project's agents map"*)
@@ -264,6 +271,7 @@ if [ "$DRY" = 1 ]; then
     else echo "  type /rename $NEW (pane now: ${cur:-unnamed}; $(if status_known; then why=$(is_idle_reason "$cpid"); echo "${why:-idle}"; else echo "status unknown, not busy: it would go ahead as for an idle pane"; fi))"; fi
     if [ "$RL" = 1 ]; then
         echo "  rename '$OLD' to '$NEW' on $RL_HUB's page, in place (stackshot: post project-agent-rename, label $SALA_RENAME_SENDER): the entry keeps its line, place and side; stackshot refuses if '$NEW' is listed or '$OLD' is not"
+        [ "$RNC" != checked ] || echo "  stackshot's name check (get agent-name) takes '$NEW' on $RL_HUB: its form, prefix and clashes are fine now"
     fi
     if [ "$SDL" = 1 ]; then
         echo "  rename: lists '$NEW' on $RL_HUB (front, line: $RL_LINE) and ends the side record (stackshot: post project-agent, role $RL_ROLE, label $SALA_RENAME_LIST_SENDER: an agent in its project record, written by stackshot directly; stackshot refuses if the name is taken or does not start with the project's name)"
@@ -272,6 +280,8 @@ if [ "$DRY" = 1 ]; then
         sdtag=""; [ "$SDL" = 1 ] && sdtag=", the row tagged $RL_HUB / front"; [ "$SDK" = 1 ] && sdtag=", the row tagged $RL_HUB, no role (no_role=1): no agent is listed, SALA_CHAT_SESSION is set"
         echo "  the side record of '$OLD' ends (moved to $SALA_SIDE_DIR/retired/, its registry row's side fields cleared$sdtag): '$NEW' is an ordinary session from then on, so the write-up (sala side done, the summary to $(side_val "$OLD" summary_to)) is no longer owed"
     fi
+    mvs=$(rename_config_move "$OLD" "$NEW" count 2>/dev/null | tr '\n' ' '); mvh=$(rename_history_move "$OLD" "$NEW" count 2>/dev/null | tr '\n' ' ')
+    if [ -n "$mvs$mvh" ]; then echo "  it also moves ${mvs:+the settings ${mvs% }}${mvs:+${mvh:+ and }}${mvh:+the history rows ${mvh% }} (rows and values keyed exactly '$OLD' become '$NEW')"; fi
     if [ "$NOTMUX" = 1 ]; then echo "  pane map, lane and model rows, open notes; then a heartbeat"; else echo "  tmux session, pane map, open notes; then a heartbeat"; fi
     exit 0
 fi
@@ -371,6 +381,10 @@ if [ "$SLEEPR" = 1 ]; then rcwd=$(ledger_row "$OLD" | cut -f4); else rcwd=$(regi
 [ -n "$rcwd" ] && [ "$rcwd" != null ] || { [ "$NOTMUX" = 1 ] || rcwd=$(tmux display -p -t "$pane" '#{pane_current_path}'); }
 ledger_write rename "$OLD" "$NEW" "$uuid" "$rcwd" || echo "⚠ the pane map did not take the rename (see above)"
 [ "$SLEEPR" = 0 ] || sleeping_rename "$uuid" "$NEW"   # the marker is keyed by the conversation, so it stands; only its name text follows (common.sh)
+mvs=$(rename_config_move "$OLD" "$NEW" apply) || echo "⚠ the config did not take the rename: set the settings that named '$OLD' to '$NEW' by hand"
+[ -z "$mvs" ] || echo "  moved the setting(s) $(echo $mvs) from '$OLD' to '$NEW'"   # before the table renames, whose own log rows are written as NEW
+mvh=$(rename_history_move "$OLD" "$NEW" apply) || echo "⚠ the lane, model and sleep history did not all take the rename: its rows stay under '$OLD'"
+[ -z "$mvh" ] || echo "  moved the history rows of '$OLD' to '$NEW' ($(echo $mvh))"
 lane_rename "$OLD" "$NEW" || echo "⚠ the lane table did not take the rename: '$NEW' launches on the default lane until \`sala lane <lane> $NEW\` (common.sh, lanes)"   # its lane row follows
 model_rename "$OLD" "$NEW" || echo "⚠ the model table did not take the rename: '$NEW' relaunches on its transcript's model until \`sala model $NEW <model>\` (common.sh, models)"   # its model row follows
 if [ "$SD" = 1 ]; then   # the side record ends (above): from here on the session is an ordinary one, and the write-up it owed is not owed

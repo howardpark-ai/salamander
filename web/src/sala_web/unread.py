@@ -49,11 +49,13 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 from . import chatcausal as CC
 from . import chatstore as CS
 from . import chatunread as CU
 from . import config as CFG
+from . import sessionref as SR
 from . import transcript as TR
 
 log = logging.getLogger("sala.unread")
@@ -221,11 +223,15 @@ class ReadState:
     def _cache(self, chat: bool) -> TR.ReplyCache:
         return self.chat_replies if chat else self.replies
 
+    def _is_chat(self, name: str, agent_id: str | None = None, chat: str | None = None) -> bool:
+        """Whether the session is the chat session: SALA_CHAT_SESSION holds its name or its registry id (`chat`: that setting, read once by a caller that has it)."""
+        c = self._chat() if chat is None else chat
+        return SR.is_ref(SimpleNamespace(name=name, agent_id=agent_id), c)
+
     def _kind(self, name: str, chat: bool | None, store: bool | None) -> tuple[bool, bool]:
         """(is the chat session, are its replies read from the store) for `name`; annotate knows both and passes them, so the others cost no store work."""
         if chat is None:
-            c = self._chat()
-            chat = bool(c) and name == c
+            chat = self._is_chat(name)
         if store is None:
             store = chat and CU.from_store(self.store_root)
         # A session with no store file (or one that cannot be stat'ed) is read from the transcript, as a store that cannot be parsed is. A reply missing from a
@@ -295,7 +301,7 @@ class ReadState:
                         if not counts_unread(s):
                             continue
                         name = s["name"]
-                        is_chat = bool(chat) and name == chat
+                        is_chat = self._is_chat(name, s.get("agentId"), chat)
                         if is_chat and store_on is None:
                             store_on = CU.from_store(self.store_root)
                         use = self._kind(name, is_chat, bool(store_on))[1]
@@ -329,7 +335,7 @@ class ReadState:
         now = int(time.time() * 1000) if now_ms is None else now_ms
         with self._lock:
             rows = self._load()
-            got, from_store = self._ts(cwd, session_id, True, name, None, None)
+            got, from_store = self._ts(cwd, session_id, True, name, self._is_chat(name, agent_id), None)
             ts = got or 0
             key, names = self._ident(name, agent_id)
             self._fold(rows, key, names)

@@ -160,7 +160,7 @@ def test_the_menu_has_no_row_to_the_old_page_and_its_words_are_gone():
     assert "v3-go-old" not in js and 'href: "old/"' not in js and "v3.menu.old" not in js
     assert 'section("screens"' not in js, "the Screens are the sidebar's own nav, not a section of the menu's script"
     rail = (A.STATIC / "v3-rail.js").read_text()
-    assert 'label: "v3.menu.screens"' in rail and "v3-go-old" not in rail and 'href: "old/"' not in rail and "v3.menu.old" not in rail
+    assert 'groupNav("v3-screens", "v3.menu.sessions")' in rail and "v3-go-old" not in rail and 'href: "old/"' not in rail and "v3.menu.old" not in rail
     ko = (A.STATIC / "i18n-ko.js").read_bytes()
     assert ko.isascii() and b"v3.menu.old" not in ko
 

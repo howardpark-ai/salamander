@@ -1,9 +1,9 @@
 "use strict";
 /* The page's everyday entries. The server puts this script in the page (index.html, <!--v3-->).
 
-   The entries the ⋯ menu used to hold now sit in the sidebar (the rail, v3-rail.js, owns its top: the wordmark and the Screens): this script makes the
+   The entries the ⋯ menu used to hold now sit in the sidebar (the rail, v3-rail.js, owns its top: the wordmark and the Board and Sessions groups): this script makes the
    rest of it. Short sections, each a small dim title over the one group that holds its rows. In the sidebar a line starts a titled section and every menu row has an
-   icon. A title is never said again by its first row. In the sidebar, top to bottom after the Screens:
+   icon. A title is never said again by its first row. In the sidebar, top to bottom after the groups:
 
      (search)    the sidebar's box, #side-q       no title: the box is the row, one bordered field. The same form and input, moved: Ctrl+K and "/" and Enter work as they did
    and in the foot of the sidebar (#v3-side-foot, the last block, pinned to the bottom of a tall window and scrolling with the list in a short one):
@@ -17,7 +17,6 @@
                    Notifications    one switch, only in a browser that can take a push, or in the Android app (v3-push.js)
        (advanced)  one switch, no title, joined to Settings   the saved setting v3Advanced (api/prefs, saved by the page's savePrefs)
        Sign out
-     Fleet tools Schedules, Machines, Usage analysis   Advanced only (v3-advanced.js), a section of the foot above the account row
      the version lines and the app's update row (v3.js) stay in the foot, outside the popup, above the row
      (the folded icon rail draws the foot's account row alone, as its avatar: the same row opens the same popup, to the right of the rail; no version there)
 
@@ -82,7 +81,7 @@
   };
   const svg = (inner) => '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + "</svg>";
 
-  // the icon at the left of each menu row of the sidebar's foot; v3-advanced.js draws its Fleet tools rows from the same table (SalaV3Menu.rowIcon)
+  // the icon at the left of each menu row of the sidebar's foot
   const ROW_ICON = {
     name: '<path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19zM14.5 6.5l3 3"/>',
     signOut: '<path d="M10 4H4v16h6M15 8l4 4-4 4M19 12H9"/>',
@@ -423,11 +422,10 @@
   if (window.MutationObserver) new window.MutationObserver(() => { if (!pop.hidden) placePop(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class", "data-v3-side"] });
   side.addEventListener("scroll", () => closePop(), { passive: true });
 
-  /* ---- the sidebar: the search box under the Screens (v3-rail.js puts the wordmark and the Screens above it), the foot below
+  /* ---- the sidebar: the search box under the groups (v3-rail.js puts the wordmark and the groups above it), the foot below
      everything. The tip box is in the body: the sidebar and the menu both open it, and the sidebar clips what is inside it ---- */
   side.append(sSearch, foot);
   // Advanced is the owner's (owner.py): the server marks the page data-owner="0" for any other account, and then the switch is not in the page at all
-  // (v3-advanced.js builds the Fleet tools in the foot, so with no switch there is no group either)
   // Shell and Reload, a phone's two (v3-menu.css draws the section up to 760 px only: the bar has Shell and Reload buttons from 761 px): each presses the page's own button (hidden on a
   // phone, its one handler and its aria-expanded stay the page's), after the popup shuts; a key press (detail 0) leaves the focus on the account row
   const shellBtn = $("#shell-btn"), reloadBtn = $("#menu-reload");
@@ -449,7 +447,7 @@
   pop.append(sSettings);   // the Advanced switch joins Settings, Sign out is the last
   if (document.documentElement.dataset.owner !== "0") pop.append(sAdvanced);
   pop.append(sOut);
-  foot.append(row);   // the Fleet tools (v3-advanced.js) and the version lines and the app's update row (v3.js) are drawn above it (v3.css, `order`)
+  foot.append(row);   // the version lines and the app's update row (v3.js) are drawn above it (v3.css, `order`)
   if (window.SalaPush) SalaPush.mount(sSettings.querySelector(".v3-grp"), tipButton, rowIcon);   // the Notifications switch, under Language (v3-push.js)
   document.body.append(pop, tip);
 

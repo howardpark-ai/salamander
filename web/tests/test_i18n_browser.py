@@ -33,7 +33,7 @@ WORDS = """
   const a = (s, n) => (document.querySelector(s) || { getAttribute: () => null }).getAttribute(n);
   return {
     lang: document.documentElement.lang,
-    schedules: t("#v3-go-schedules"), overview: t("#v3-go-overview"),
+    schedules: t("#v3-go-schedules .v3-lbl"), overview: t("#v3-go-overview .v3-lbl"),   // the row's word: its count is another element
     searchPh: a("#side-q", "placeholder"), sendLabel: a("#send", "aria-label"),
     composerPh: (document.querySelector("#composer .cm-placeholder") || {}).textContent,
     langLabels: [...document.querySelectorAll(".side-lang [data-lang]")].map((b) => b.textContent),
