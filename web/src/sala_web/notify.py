@@ -592,7 +592,7 @@ class Notifier:
     @staticmethod
     def _reply_event(s, kind: str, uuid: str, line: str) -> dict:
         chat = SR.is_ref(s, chat_session())
-        return {"kind": kind, "key": uuid, "tag": f"sala-chat:{s.name}", "url": "chat" if chat else "s/" + quote(s.name, safe=""),
+        return {"kind": kind, "key": uuid, "tag": f"sala-chat:{getattr(s, 'agent_id', None) or s.name}", "url": "chat" if chat else "s/" + quote(s.name, safe=""),
                 "who": chat_name() if chat else s.name, "line": line}
 
 
