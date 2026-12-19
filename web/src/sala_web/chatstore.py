@@ -157,6 +157,16 @@ def _row_of(root: Path, name: str) -> dict | None:
     return old[0] if len(old) == 1 else None
 
 
+def _writer_row(root: Path, name: str) -> dict | None:
+    """The row a writer files `name` under: the row that holds the name now (`_row_named`), else, for an old name, the one live row that has it as an alias when no
+    other row of any state holds or had that name (the rule `_sources_of` takes old names by). A name two rows had, or one a retired row had, is nobody's."""
+    row = _row_named(root, name)
+    if row is not None:
+        return row
+    held = [r for r in _registry_rows(root) if name in (r.get("aliases") or [])]
+    return held[0] if len(held) == 1 and held[0].get("state") != "retired" else None
+
+
 def _safe_stem(ref: str) -> str | None:
     try:
         return _stem(ref)
@@ -201,7 +211,7 @@ def write_stem(root: Path, who) -> str:
     if not isinstance(who, str):
         return _safe_stem(key_of(who)) or _stem(who.name)
     own = _stem(who)
-    row = _row_named(root, who)
+    row = _writer_row(root, who)
     return (row and row.get("id") and _safe_stem(row["id"])) or own
 
 
@@ -292,7 +302,9 @@ def _items(data: bytes) -> list[tuple[str, bytes, dict | None]]:
 def _merge(chunks: list[bytes]) -> tuple[bytes, int]:
     """The union of the lines of `chunks` (the first is kept whole): one line per key, the first seen kept, and, when any line was added, ordered by number then time
     as a reader reads them (a line with no number takes the one before it). Returns (the file, how many lines were added to the first chunk)."""
-    seen: set[str] = set()
+    seen: dict[str, tuple] = {}      # key -> (body, ts) of the line kept under it
+    prints: set[str] = set()         # every kept line without its id and number: a line already re-numbered by an earlier, stopped merge is not added again
+    top = max([r["seq"] for c in chunks for _, _, r in _items(c) if r and isinstance(r.get("seq"), int)] or [0])
     out: list[tuple[int, int, int, bytes]] = []       # (seq, ts, order, raw)
     added = 0
     for i, chunk in enumerate(chunks):
@@ -302,8 +314,16 @@ def _merge(chunks: list[bytes]) -> tuple[bytes, int]:
             if isinstance(r.get("seq"), int):
                 last = r["seq"]
             if k in seen:
-                continue
-            seen.add(k)
+                if i == 0 or k[0] == "\0" or seen[k] == (r.get("body"), r.get("ts")):
+                    continue
+                fp = json.dumps({a: b for a, b in r.items() if a not in ("id", "seq")}, sort_keys=True)
+                if fp in prints:
+                    continue
+                top += 1      # the same id with other words: a different line, kept under a new id and number
+                r = {**r, "id": f"{k.rsplit(':', 1)[0]}:{top}", "seq": top}
+                raw, k, last = json.dumps(r, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), r["id"], top
+            seen[k] = (r.get("body"), r.get("ts"))
+            prints.add(json.dumps({a: b for a, b in r.items() if a not in ("id", "seq")}, sort_keys=True))
             added += i > 0
             out.append((last, r["ts"] if isinstance(r.get("ts"), int) else 0, len(out), raw))
     if added:
@@ -433,7 +453,7 @@ def _prepare(root: Path, session: str) -> tuple[str, list[str]]:
     plan = _PLAN.get(key)
     if plan is None or plan[0] is not rows:      # the registry is the same list until its file changes: the row, id and sources are worked out once
         stem = _stem(session)
-        row = _row_named(root, session)
+        row = _writer_row(root, session)
         tgt = _safe_stem(row["id"]) if row and row.get("id") else None
         base = os.path.join(os.fspath(root), RC.DIR_NAME, DIR_NAME)
         srcs = [(s, os.path.join(base, s + ".jsonl")) for s in _sources(root, row)] if tgt else []
@@ -743,7 +763,7 @@ def _stored_tail(fd: int) -> list[dict]:
 
 def _own_names(root: Path, session: str) -> frozenset[str]:
     """The names a line of this session's file may carry in `from`: its name and the old names only it ever had (the lines a move brought under its id keep them)."""
-    row = _row_named(root, session)
+    row = _writer_row(root, session)
     if row is None or not row.get("id"):
         return frozenset([session])
     names = {session}

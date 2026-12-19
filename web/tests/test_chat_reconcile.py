@@ -188,8 +188,8 @@ def test_session_with_only_an_old_name_file_is_adopted_and_its_reply_is_not_doub
     """A reply kept under a name the session had: reconcile moves that file under the session's id, sees the reply there, and writes nothing."""
     rid = str(uuid.uuid4())
     w.session("demo-b", ["The tide chart is updated."], minute=6)      # the transcript's reply is stamped at the stored line's minute: reconcile reaches the duplicate check
+    CS.write_reply(w.state, "demo-a", "The tide chart is updated.", ts_ms=REPLY_TS)      # written before the registry knew the session: under the old name
     (w.state / "sessions.json").write_text(json.dumps({"sessions": {rid: {"id": rid, "name": "demo-b", "state": "live", "aliases": ["demo-a"]}}}))
-    CS.write_reply(w.state, "demo-a", "The tide chart is updated.", ts_ms=REPLY_TS)
     old = CS._dir(w.state) / "demo-a.jsonl"
     before = old.read_bytes()
     assert w.tick() == []

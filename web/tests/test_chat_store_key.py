@@ -154,10 +154,9 @@ def test_has_reply_reads_the_writers_file(root):
     """`has_reply` looks where the writer writes (the id once there is a row), and counts a line written under a name only this session had."""
     rid = str(uuid.uuid4())
     NOW = int(time.time() * 1000) - 60_000      # recent: an older line would roll out of the live file
+    CS.write_reply(root, "demo-a", "The tide chart is updated.", ts_ms=NOW)      # no registry yet: the name's own file, as a session written before the move has
     registry(root, row(rid, "demo-b", aliases=["demo-a"]))
-    CS.write_reply(root, "demo-a", "The tide chart is updated.", ts_ms=NOW)      # no row holds this name: its own file
-    assert CS.has_reply(root, "demo-a", "The tide chart is updated.", NOW)
-    assert not CS.has_reply(root, "demo-b", "The tide chart is updated.", NOW)
+    assert not CS.has_reply(root, "demo-a", "The tide chart is updated.", NOW)      # not moved yet: the id file is where a writer writes, and `append_recovered` asks again after the move
     CS.write_reply(root, "demo-b", "By the name.", ts_ms=NOW)      # moves the old name's file under the id first
     assert (CS._dir(root) / f"{rid}.jsonl").is_file() and not (CS._dir(root) / "demo-a.jsonl").exists()
     assert CS.has_reply(root, "demo-b", "By the name.", NOW)

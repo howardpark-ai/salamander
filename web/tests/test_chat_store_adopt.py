@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import multiprocessing
 import os
 import shutil
 import statistics
@@ -343,6 +344,68 @@ def test_adopt_check_refuses_the_live_dir_and_a_folder_with_no_store(root, capsy
     assert CS.main(["adopt-check", str(link)]) == 2
     assert files(live) == before and not (CS._dir(live) / "sessions.json").exists()
     assert "demo" not in capsys.readouterr().out
+
+
+def _write_many(root: str, who: str, n: int) -> None:
+    for i in range(n):
+        CS.append(Path(root), who, frm=who, to="user", body=f"{who} {i}", src="hook-stop", ts_ms=T0 + 10_000 + i)
+
+
+def test_a_writer_under_an_old_name_files_under_the_id_and_loses_nothing(root):
+    rid = str(uuid.uuid4())
+    me = row(rid, "demo-a", aliases=["demo-old"])
+    registry(root, me)
+    seed(root, rid, "demo-old", range(1, 6))      # the old name's lines, moved under the id earlier
+    assert CS.write_stem(root, "demo-old") == rid
+    ctx = multiprocessing.get_context("fork")
+    procs = [ctx.Process(target=_write_many, args=(str(root), who, 100)) for who in ("demo-a", "demo-old")]
+    for p in procs:
+        p.start()
+    for p in procs:
+        p.join(120)
+        assert p.exitcode == 0
+    assert not (CS._dir(root) / "demo-old.jsonl").exists()
+    CS.adopt_for(root, me)
+    got = [json.loads(x) for x in (CS._dir(root) / f"{rid}.jsonl").read_bytes().splitlines()]
+    assert len(got) == 205 and len({r["id"] for r in got}) == 205
+    for who in ("demo-a", "demo-old"):
+        assert {r["body"] for r in got if r["from"] == who and r["ts"] >= T0 + 10_000} == {f"{who} {i}" for i in range(100)}
+    assert CS.has_reply(root, "demo-old", "demo-old 3", T0) is True
+    assert CS.live_path(root, "demo-old") == CS._dir(root) / f"{rid}.jsonl"
+
+
+def test_an_old_name_only_one_live_row_has_is_the_only_one_resolved(root):
+    ra, rb, rc = (str(uuid.uuid4()) for _ in range(3))
+    registry(root, row(ra, "demo-a", aliases=["demo-old"]), row(rb, "demo-b", aliases=["demo-old"]))      # two sessions had it
+    assert CS.write_stem(root, "demo-old") == "demo-old"
+    registry(root, row(ra, "demo-a", aliases=["demo-old"]), row(rc, "demo-c", aliases=["demo-old"], state="retired"))      # a retired row had it too
+    assert CS.write_stem(root, "demo-old") == "demo-old"
+    registry(root, row(rc, "demo-c", aliases=["demo-old"], state="retired"))      # only a retired row has it
+    assert CS.write_stem(root, "demo-old") == "demo-old"
+    registry(root, row(ra, "demo-a", aliases=["demo-old"]), row(rb, "demo-old"))      # another row is named it now: that row's
+    assert CS.write_stem(root, "demo-old") == rb
+    registry(root, row(ra, "demo-a", aliases=["demo-old"]))
+    assert CS.append(root, "demo-old", frm="demo-old", to="user", body="x") == "r:demo-old:1"
+    assert sorted(files(root)) == sorted([f"{ra}.jsonl", f"{ra}.lock"])
+
+
+def test_a_merge_keeps_a_line_whose_id_clashes_with_other_words_and_dedupes_the_same_line(root):
+    rid = str(uuid.uuid4())
+    me = row(rid, "demo-a", aliases=["demo-old"])
+    registry(root, me)
+    d = CS._dir(root)
+    d.mkdir(parents=True)
+    same, other = mk("demo-old", 1), mk("demo-old", 2, ts=T0 + 99_000)
+    (d / f"{rid}.jsonl").write_bytes(mk("demo-old", 1) + mk("demo-old", 2) + mk("demo-a", 3))
+    (d / "demo-old.jsonl").write_bytes(same + other)      # line 1 is the same line; line 2 has another time
+    assert CS.adopt_for(root, me) == "merged"
+    got = [json.loads(x) for x in (d / f"{rid}.jsonl").read_bytes().splitlines()]
+    assert len(got) == 4 and len({r["id"] for r in got}) == 4
+    assert sorted(r["ts"] for r in got if r["from"] == "demo-old") == sorted([T0 + 1000, T0 + 2000, T0 + 99_000])
+    assert [r["id"] for r in got].count("r:demo-old:2") == 1 and "r:demo-old:4" in [r["id"] for r in got]
+    (d / "demo-old.jsonl").write_bytes(same + other)      # the same source again (a stopped move): nothing is added
+    assert CS.adopt_for(root, me) == "merged"
+    assert len((d / f"{rid}.jsonl").read_bytes().splitlines()) == 4
 
 
 @pytest.mark.skipif(not os.environ.get("SALA_PERF"), reason="a measurement, run by hand: SALA_PERF=1 pytest -s")
