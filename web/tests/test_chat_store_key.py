@@ -105,3 +105,46 @@ def test_a_bad_name_writes_and_reads_nothing(root):
             CS.append(root, bad, frm="user", to="demo-a", body="x", src="web")
     assert not CS._dir(root).exists() or list(CS._dir(root).iterdir()) == []
     assert CU.signature(root, "../x") is None
+
+
+def test_an_alias_another_live_session_now_holds_is_skipped(root):
+    """`demo-a` was once `demo-x`; `demo-b` holds that name now and has its file. `demo-a` must not be handed `demo-b`'s chat."""
+    ida, idb = str(uuid.uuid4()), str(uuid.uuid4())
+    registry(root, row(ida, "demo-a", aliases=["demo-x"]), row(idb, "demo-x"))
+    CS.append(root, "demo-x", frm="demo-x", to="user", body="belongs to the new demo-x", src="hook-stop")
+    as_row = SimpleNamespace(name="demo-a", agent_id=ida, aliases=("demo-x",))
+    as_row_no_id = SimpleNamespace(name="demo-a", agent_id=None, aliases=("demo-x",))
+    for who in ("demo-a", as_row, as_row_no_id):
+        assert CS.read_path(root, who) == CS._dir(root) / "demo-a.jsonl"
+    assert bodies(root, "demo-a") == []
+    assert bodies(root, "demo-x") == ["belongs to the new demo-x"]                  # the holder still reads its own file
+    CS.append(root, "demo-a", frm="demo-a", to="user", body="mine", src="hook-stop")
+    for who in ("demo-a", as_row, as_row_no_id):
+        assert CS.read_path(root, who) == CS._dir(root) / "demo-a.jsonl"            # a name file is the answer either way
+    assert bodies(root, "demo-a") == ["mine"]
+
+
+def test_an_alias_held_by_a_retired_row_or_by_nobody_still_resolves(root):
+    ida, idb = str(uuid.uuid4()), str(uuid.uuid4())
+    gone = row(idb, "demo-x")
+    gone["state"] = "retired"
+    registry(root, row(ida, "demo-a", aliases=["demo-x", "demo-b"]), gone)
+    CS.append(root, "demo-x", frm="demo-x", to="user", body="old name file", src="hook-stop")
+    assert bodies(root, "demo-a") == ["old name file"]                              # the row that held it is retired
+    assert CS.read_path(root, SimpleNamespace(name="demo-a", agent_id=ida, aliases=("demo-x",))) == CS._dir(root) / "demo-x.jsonl"
+    CS.append(root, "demo-b", frm="demo-b", to="user", body="genuine alias", src="hook-stop")
+    registry(root, row(ida, "demo-a", aliases=["demo-b"]))                          # no other row holds the alias
+    assert CS.read_path(root, "demo-a") == CS._dir(root) / "demo-b.jsonl"
+
+
+def test_has_reply_reads_the_name_file_only(root):
+    """As before the read fallback: a reply stored under an old name's file is not seen from the new name."""
+    rid = str(uuid.uuid4())
+    registry(root, row(rid, "demo-b", aliases=["demo-a"]))
+    CS.write_reply(root, "demo-a", "The tide chart is updated.", ts_ms=1_760_000_000_000)
+    assert CS.has_reply(root, "demo-a", "The tide chart is updated.", 1_760_000_000_000)
+    assert not CS.has_reply(root, "demo-b", "The tide chart is updated.", 1_760_000_000_000)
+    put_under_id(root, "demo-b", rid, "an id file line")
+    assert not CS.has_reply(root, "demo-b", "an id file line", 0)
+    CS.write_reply(root, "demo-b", "By the name.", ts_ms=1_760_000_000_000)
+    assert CS.has_reply(root, "demo-b", "By the name.", 1_760_000_000_000)

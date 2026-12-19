@@ -165,7 +165,8 @@ def read_stem(root: Path, who) -> str:
         if row is not None:
             aid, aliases = row["id"], tuple(a for a in row.get("aliases") or [] if isinstance(a, str) and a)
     d = _dir(root)
-    stems = [base] + [_safe_stem(a) for a in aliases if a != name]
+    taken = {r.get("name") for r in _registry_rows(root) if r.get("state") != "retired" and (not aid or r.get("id") != aid)}      # names other live sessions hold now
+    stems = [base] + [_safe_stem(a) for a in aliases if a != name and a not in taken]
     if aid:
         stems.insert(0, _safe_stem(aid))       # the id file first, then the name, then the old names
     for stem in stems:
@@ -463,7 +464,7 @@ def has_reply(root: Path, session: str, text: str, ts_ms: int) -> bool:
     """Whether the store's end already holds the reply `text` that the transcript timed at `ts_ms` (read without the lock; `append_recovered` asks again under it)."""
     _, _, body = _as_stored(text)
     try:
-        fd = os.open(read_path(root, session), os.O_RDONLY)      # a reader: the id file or an old name's file when that is where the lines are
+        fd = os.open(_dir(root) / f"{_stem(session)}.jsonl", os.O_RDONLY)      # by name only, as the writer and `_holds` (from == session) are; reconcile moves with the writers
     except FileNotFoundError:
         return False
     try:

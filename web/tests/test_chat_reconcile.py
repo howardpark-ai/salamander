@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -181,3 +182,16 @@ def test_tick_over_70_sessions_is_fast(w):
     print(f"tick over 70 sessions: {ms:.0f} ms, {len(added)} recovered")
     assert len(added) == 35
     assert ms < 200
+
+
+def test_session_with_only_an_old_name_file_is_left_alone(w):
+    """The store is still read by name here: a reply kept under a name the session had is neither doubled nor shadowed by a new name file."""
+    rid = str(uuid.uuid4())
+    w.session("demo-b", ["The tide chart is updated."])
+    (w.state / "sessions.json").write_text(json.dumps({"sessions": {rid: {"id": rid, "name": "demo-b", "state": "live", "aliases": ["demo-a"]}}}))
+    CS.write_reply(w.state, "demo-a", "The tide chart is updated.", ts_ms=REPLY_TS)
+    old = CS._dir(w.state) / "demo-a.jsonl"
+    before = old.read_bytes()
+    assert w.tick() == []
+    assert not (CS._dir(w.state) / "demo-b.jsonl").exists()
+    assert old.read_bytes() == before
