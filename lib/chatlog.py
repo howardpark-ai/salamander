@@ -161,7 +161,7 @@ def relay_lines(root, session, now_ms=None, lo=None, hi=None):
     try:
         from pathlib import Path
         from sala_web import chatledger, chatrecord, chatstore
-        raw = chatstore._raw(Path(root), session, stem=chatstore.read_stem(Path(root), session))
+        raw = chatstore._raw(Path(root), session, stem=chatstore.write_stem(Path(root), session))
         voided = {d.get("ref") for d in raw if d.get("kind") == "void"}
         floor = now - chatledger.LOOKBACK_DAYS * chatrecord.DAY_MS
         out = []

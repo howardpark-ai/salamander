@@ -26,6 +26,7 @@ from . import transcript as TR
 from .appconst import LIVE_EVERY, LIVE_LOOK_EVERY, SSE_RETRY_MS, TAIL_N
 from .apphelpers import _err
 from .config import chat_session, owner_name
+from . import sessionref as SR
 
 
 def routes(st, settings, _session, _own_pane, _bang_screen, page_versions) -> list[Route]:
@@ -92,7 +93,7 @@ def routes(st, settings, _session, _own_pane, _bang_screen, page_versions) -> li
         return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "before": cursor, "start": at_start})
 
     def _is_chat(s: S.Session) -> bool:
-        return bool(s.name) and s.name == chat_session()
+        return SR.is_ref(s, chat_session())
 
     def _plain_view(request: Request) -> bool:
         """The page asks for every turn of the chat session (?all=1: the plain session view at /s/<name>): the turns its owner did not start are drawn, less the

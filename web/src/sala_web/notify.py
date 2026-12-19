@@ -67,6 +67,7 @@ from . import webpush as WP
 from . import yourmove as YM
 from .apphelpers import log
 from .config import chat_name, chat_session, owner_name, sala_setting
+from . import sessionref as SR
 from . import tz as TZ
 
 STATE_FILE = "push-state.json"
@@ -399,7 +400,7 @@ class Notifier:
 
     def _by_store(self, s, prefs: Prefs) -> bool:
         """Whether the chat session's replies come from the chat store (the cards, files and error lines of its turns still come from the transcript)."""
-        if prefs.replies != "chat" or s.name != chat_session() or not CU.from_store(self.settings.sala_state_dir):
+        if prefs.replies != "chat" or not SR.is_ref(s, chat_session()) or not CU.from_store(self.settings.sala_state_dir):
             return False
         # No store file (the Stop hook's write failed or never ran) or one that cannot be stat'ed: the transcript rings, as for a store that cannot be parsed.
         # A reply missing from a store file that EXISTS is not covered: the store is the source of truth there.
@@ -417,7 +418,7 @@ class Notifier:
             window *= 4
         waiting, drawn = False, None
         owner = owner_name()
-        if prefs.replies == "chat" and s.name == chat_session():
+        if prefs.replies == "chat" and SR.is_ref(s, chat_session()):
             return self._thread_events(s, path, turns, lines, state, floor, prefs, owner, out, cards_only=by_store)
         for n, turn in enumerate(turns):
             reply = next((r for r in reversed(turn.replies) if r["text"]), None)
@@ -590,7 +591,7 @@ class Notifier:
 
     @staticmethod
     def _reply_event(s, kind: str, uuid: str, line: str) -> dict:
-        chat = s.name == chat_session()
+        chat = SR.is_ref(s, chat_session())
         return {"kind": kind, "key": uuid, "tag": f"sala-chat:{s.name}", "url": "chat" if chat else "s/" + quote(s.name, safe=""),
                 "who": chat_name() if chat else s.name, "line": line}
 

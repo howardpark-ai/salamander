@@ -36,7 +36,7 @@ def stamp(root: Path | None, session: str | None):
         return None
     from . import chatstore as CS
     try:
-        st = CS.read_path(Path(root), session).stat()
+        st = CS.live_path(Path(root), session).stat()
     except (OSError, ValueError):
         return None
     return (st.st_size, st.st_mtime_ns)
@@ -240,7 +240,7 @@ def _read_lines(root: Path, session: str, tail: dict | None) -> tuple[_Lines, di
     keeps its work on that). A void line among the new ones, a half line at the end, a file that shrank or is another one: the whole file is read."""
     from . import chatstore as CS
     from . import chatturns as CT
-    path = CS.read_path(Path(root), session)
+    path = CS.live_path(Path(root), session)
     if tail is None:
         return _whole(root, session, path)
     try:
