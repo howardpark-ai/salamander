@@ -251,8 +251,8 @@ A=$(<"$HOME/helper-args.txt"); has "$A" "-p" && has "$A" "--max-turns" && grep -
     && grep -qx -- '--allowedTools' "$HOME/helper-args.txt" && ! has "$A" "dangerously" && ! has "$A" "permission-mode" && ok "claude -p: --max-turns 7, --allowedTools sala's verbs and read-only looks, no bypass flag" || bad "helper args: $A"
 B=$(<"$HOME/helper-brief.txt"); has "$B" "op $R1" && has "$B" "recycle --update --force" && has "$B" "\"recycle claude\"" && has "$B" "What happened: its runner (unit sala-op-$R1) ended without a result" && has "$B" "Already tried:" \
     && has "$B" "SALA-OP: done" && has "$B" "SALA-OP: stuck" && has "$B" "Never stop a process" && ok "the brief: the operation, Rowan's words, what happened, what was tried, the verdict line contract" || bad "brief: $B"
-P=$(post " · log ~/.claude/salamander-op-$R1.log"); [ -n "$P" ] && [ "$(lines_in "$P")" = 3 ] && [ "$(sed -n 1p <<< "$P")" = "🚨 *update and recycle on $_SALA_HN is stuck*" ] && [ "$(sed -n 2p <<< "$P")" = "The test helper does nothing." ] \
-    && [ "$(sed -n 3p <<< "$P")" = "asked by sala-test-h · log ~/.claude/salamander-op-$R1.log" ] && plain_post "$P" && ! has "$P" "recycle claude" && ! has "$P" "folded in" && [ "$(nops)" = 1 ] \
+P=$(post " · log ~/.claude/salamander-op-$R1.log"); [ -n "$P" ] && [ "$(lines_in "$P")" = 4 ] && [ "$(sed -n 1p <<< "$P")" = "🚨 *update and recycle on $_SALA_HN is stuck*" ] && [ "$(sed -n 2p <<< "$P")" = "The test helper does nothing." ] \
+    && [ "$(sed -n 4p <<< "$P")" = "asked by sala-test-h · log ~/.claude/salamander-op-$R1.log" ] && plain_post "$P" && ! has "$P" "recycle claude" && ! has "$P" "folded in" && [ "$(nops)" = 1 ] \
     && ok "one 3-line post: the headline, the helper's one sentence, who asked and the log; no words, no argv, no folded-in list" || bad "post: $P"
 waitfor "grep -q 'sala op $R1\] salamander recycle --update --force .*stuck: its runner' '$SOCKLOG'" 20 && ok "the hearing session (h) got the result in its inbox" || bad "sock log: $(<"$SOCKLOG")"
 tick; [ "$(runs)" = 1 ] && [ "$(nops)" = 1 ] && ok "a later tick: nothing retries it, no second claude -p, no second post" || bad "retried: runs=$(runs) posts=$(nops)"
@@ -291,7 +291,7 @@ enq revive --only sala-test-b --force --from sala-test-h --words "bring b back";
 tick
 waitfor '[ "$(workers)" = 1 ]' 120 && $T kill-session -t sala-test-b   # b vanishes while the worker waits for it: a real give-up
 waitfor "[ -f '$DONE/$G.op' ]" 240 && [ "$(mval "$G" state)" = stuck ] && ok "stuck once the worker gave b up, archived" || bad "state: $(mval "$G" state) — $(tail -5 "$HOME/.claude/salamander-op-$G.log" 2>/dev/null)"
-R=$(mval "$G" result); has "$R" "given up" && has "$R" "sala-test-b" && has "$R" "— the one-off claude -p could not finish it: the test helper does nothing" && ! has "$R" "[20" && ok "the result: the pane given up, then the claude -p's own verdict, no log lines in it" || bad "result: $R"
+R=$(mval "$G" result); has "$R" "given up" && has "$R" "sala-test-b" && has "$R" "— the automatic second try could not finish it: the test helper does nothing" && ! has "$R" "[20" && ok "the result: the pane given up, then the claude -p's own verdict, no log lines in it" || bad "result: $R"
 [ "$(runs)" = 1 ] && ok "the claude -p ran once" || bad "runs: $(runs)"
 B=$(<"$HOME/helper-brief.txt"); has "$B" "op $G" && has "$B" "revive --only sala-test-b --force" && has "$B" "\"bring b back\"" && has "$B" "its set $(mval "$G" set)" && has "$B" "given up: sala-test-b" && has "$B" "never type /feedback" && has "$B" "revive --only <session> --force --rescue" \
     && ok "the brief: the operation, the words, its set and what it gave up, the rescue allowed" || bad "brief: $B"
@@ -312,7 +312,7 @@ printf '#!/bin/bash\ntmux kill-session -t =sala-test-d\n' > "$HOME/helper-act.sh
 touch "$HOME/norun"; enq retire sala-test-d --from sala-test-h --words "retire d"; V2="$ID"; [ -n "$V2" ] || bad "retire not queued: $OUT"
 regstatus sala-test-d busy; rm -f "$HOME/norun"
 tick; waitfor "[ -f '$DONE/$V2.op' ]" 120
-[ "$(mval "$V2" state)" = done ] && has "$(mval "$V2" result)" "ended the session (the one-off claude -p finished it" && [ "$(runs)" = 1 ] && ! tmux has-session -t =sala-test-d 2>/dev/null \
+[ "$(mval "$V2" state)" = done ] && has "$(mval "$V2" result)" "ended the session (the automatic second try finished it" && [ "$(runs)" = 1 ] && ! tmux has-session -t =sala-test-d 2>/dev/null \
     && ok "a real 'done': the session gone, the operation done through the claude -p, its first try in the result" || bad "real done: $(slurp "$DONE/$V2.op")"
 P=$(post " · log ~/.claude/salamander-op-$V2.log"); [ "$P" = "✅ *retired sala-test-d* · asked by sala-test-h · log ~/.claude/salamander-op-$V2.log" ] && ok "one post, one line: done (the helper finished it; the log says how)" || bad "post: $P"
 rm -f "$HOME/helper-act.sh" "$HOME/helper-verdict.txt"
@@ -621,18 +621,18 @@ stuckwhy() { echo "stuckwhy=$2" >> "$OPS/$1.op"; }   # <id> <the helper's one li
 : > "$POSTS"; S1=$(sid 201); mkfin "$S1" sala-test-h provision demo-host; printf '%s\n' "  demo-host: provisioned — sala: ❌ demo-step: a check that cannot pass · 4 steps ok" > "$SALA_LOG_DIR/salamander-op-$S1.out"
 stuckwhy "$S1" "Its check expects a timer that only runs on another machine, so a rerun can't pass; the check needs a fix."
 fin "$S1" stuck "salamander provision demo-host exited 1: demo-host: provisioned — sala: ❌ demo-step: a check that cannot pass (no claude -p: the check needs a fix)"
-P=$(post "$LG$S1.log"); [ "$(lines_in "$P")" = 3 ] && [ "$(sed -n 1p <<< "$P")" = "🚨 *provision on demo-host is stuck* (step demo-step)" ] && [ "$(sed -n 2p <<< "$P")" = "Its check expects a timer that only runs on another machine, so a rerun can't pass; the check needs a fix." ] \
-    && [ "$(sed -n 3p <<< "$P")" = "asked by sala-test-h · log ~/.claude/salamander-op-$S1.log" ] && plain_post "$P" && ok "stuck with a step: the headline names it, ONE sentence why, who asked and the log" || { bad "stuck with step: $P"; }
+P=$(post "$LG$S1.log"); [ "$(lines_in "$P")" = 4 ] && [ "$(sed -n 1p <<< "$P")" = "🚨 *provision on demo-host is stuck* (step demo-step)" ] && [ "$(sed -n 2p <<< "$P")" = "Its check expects a timer that only runs on another machine, so a rerun can't pass; the check needs a fix." ] \
+    && [ "$(sed -n 4p <<< "$P")" = "asked by sala-test-h · log ~/.claude/salamander-op-$S1.log" ] && plain_post "$P" && ok "stuck with a step: the headline names it, ONE sentence why, who asked and the log" || { bad "stuck with step: $P"; }
 echo "   rendered:"; sed 's/^/      | /' <<< "$P"
 # stuck, no step in the output; the helper's line carries an exit code, a path, a backtick command and a second sentence: one plain sentence is left
 : > "$POSTS"; S2=$(sid 202); mkfin "$S2" sala-test-h retire sala-test-zz; stuckwhy "$S2" "the one-off helper found \`salamander retire sala-test-zz\` held by another run (exit 1) and logged it in ~/.claude/x/run.log. A second sentence, which stays out."
 fin "$S2" stuck "salamander retire sala-test-zz exited 1: held — the one-off claude -p could not finish it: held"
-P=$(post "$LG$S2.log"); [ "$(lines_in "$P")" = 3 ] && [ "$(sed -n 1p <<< "$P")" = "🚨 *retire of sala-test-zz is stuck*" ] && has "$(sed -n 2p <<< "$P")" "The one-off helper found held by another run" && ! has "$P" "salamander retire" && ! has "$P" "sala-test-zz held" && ! has "$P" "exit" && ! has "$P" "run.log" && ! has "$P" "A second sentence" && ! has "$P" '`' && ! has "$P" "(step" && plain_post "$P" \
+P=$(post "$LG$S2.log"); [ "$(lines_in "$P")" = 4 ] && [ "$(sed -n 1p <<< "$P")" = "🚨 *retire of sala-test-zz is stuck*" ] && has "$(sed -n 2p <<< "$P")" "The one-off helper found held by another run" && ! has "$P" "salamander retire" && ! has "$P" "sala-test-zz held" && ! has "$P" "exit" && ! has "$P" "run.log" && ! has "$P" "A second sentence" && ! has "$P" '`' && ! has "$P" "(step" && plain_post "$P" \
     && ok "stuck without a step: no step in the headline; the helper's line cut to its first sentence, no exit code, no path, and the backtick-enclosed command gone whole" || bad "stuck without step: $P"
 # the stuck helper's line missing (no helper ran, or it gave no verdict): the fixed sentence, which says nothing retries it and a person finishes it
 : > "$POSTS"; S3=$(sid 203); mkfin "$S3" sala-test-h rename sala-test-zz sala-test-zy
 fin "$S3" stuck "no tmux session 'sala-test-zz' (exit 1)"
-P=$(post "$LG$S3.log"); [ "$(lines_in "$P")" = 3 ] && [ "$(sed -n 1p <<< "$P")" = "🚨 *rename of sala-test-zz is stuck*" ] && [ "$(sed -n 2p <<< "$P")" = "It did not finish, and nothing retries it: finish it by hand or ask again." ] && plain_post "$P" && ! has "$P" "no tmux session" \
+P=$(post "$LG$S3.log"); [ "$(lines_in "$P")" = 4 ] && [ "$(sed -n 1p <<< "$P")" = "🚨 *rename of sala-test-zz is stuck*" ] && [ "$(sed -n 2p <<< "$P")" = "It did not finish, and nothing retries it: finish it by hand or ask again." ] && plain_post "$P" && ! has "$P" "no tmux session" \
     && ok "no helper line: the fixed sentence (nothing retries it, a person finishes it); the raw failure stays in the log" || bad "no helper line: $P"
 # many sessions, failures: five lines at most, then "and N more"
 : > "$POSTS"; S5=$(sid 205); MM=(); for k in 1 2 3 4 5 6 7 8 9; do MM+=("sala-test-m$k"); done
@@ -825,8 +825,20 @@ rm -f "$HOME/nest.in" "$HOME/nest.out" "$HOME/nest.want"; rm -rf "$MB"
 # a stuck post whose helper line names a single-segment path and a command: neither reaches Slack
 : > "$POSTS"; S9=$(sid 209); mkfin "$S9" sala-test-h rename sala-test-zz sala-test-zy; stuckwhy "$S9" "It could not write /tmp or ~/settings.json, and \`salamander rename sala-test-zz sala-test-zy\` stopped. Second sentence."
 fin "$S9" stuck "no tmux session (exit 1)"
-P=$(post "$LG$S9.log"); [ "$(lines_in "$P")" = 3 ] && [ "$(sed -n 2p <<< "$P")" = "It could not write or and stopped." ] && ! has "$P" "/tmp" && ! has "$P" "settings.json" && ! has "$P" "salamander rename" && ! has "$P" '`' && plain_post "$P" \
+P=$(post "$LG$S9.log"); [ "$(lines_in "$P")" = 4 ] && [ "$(sed -n 2p <<< "$P")" = "It could not write or and stopped." ] && ! has "$P" "/tmp" && ! has "$P" "settings.json" && ! has "$P" "salamander rename" && ! has "$P" '`' && plain_post "$P" \
     && ok "a stuck post: the single-segment and the ~/file paths and the enclosed command stay out of it" || bad "path/command post: $P"
+# THE ALERT IS WHOLE: a long first sentence is cut at a word (never inside the owner's name) and never closed with a bare full stop, and the post says who is fixing it
+LONGW="The automatic second try could not finish the rename because the old name is still listed on the project page and the new name needs the page keeper to approve the entry before anything else can follow, so the keeper has to either approve it or free the old name first, and only then can the helper carry out Demo Owner's request again"
+: > "$POSTS"; S10=$(sid 210); mkfin "$S10" sala-test-h rename sala-test-zz sala-test-zy; stuckwhy "$S10" "$LONGW."
+fin "$S10" stuck "no tmux session (exit 1)"
+P=$(post "$LG$S10.log"); W=$(sed -n 2p <<< "$P")
+[ "$(lines_in "$P")" = 4 ] && [ "${#W}" -lt "${#LONGW}" ] && [[ $W == *… ]] && [[ ${W%…} == *" "* ]] && [[ $LONGW == "${W%…}"* ]] && [[ $LONGW == "${W%…}"[\ ,]* ]] && ! has "$W" "…." && ! has "$P" "claude -p" \
+    && ok "a long sentence is cut at a whole word and marked with an ellipsis, not closed mid-word" || bad "long stuck post: $P"
+[ "$(sed -n 3p <<< "$P")" = "sala-test-h asked for it and has been told, and will fix it or ask again." ] && ok "the post says who is fixing it: the session that asked" || bad "who line: $P"
+: > "$POSTS"; S11=$(sid 211); mkfin "$S11" sala-watch rename sala-test-zz sala-test-zy; stuckwhy "$S11" "The old name is still listed."
+fin "$S11" stuck "no tmux session (exit 1)"
+P=$(post "$LG$S11.log")
+[ "$(sed -n 3p <<< "$P")" = "Nobody has been asked to fix it: it needs a person." ] && ok "an operation the watch queued itself says nobody was asked and a person has to" || bad "watch who line: $P"
 
 echo "== a lane move over every session that skipped or failed some: the count stays partial, never 'every session'; the default lane's line is outside the cap"
 # lane <lane> --all: the sessions are not on the marker, the relaunch set carries the total and the pane it gave up

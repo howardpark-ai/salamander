@@ -1069,7 +1069,7 @@ op_shapes() {
                                             ~/.local/state/salamander/retire-backup/NAME-<date>/ first, then searched again; fails while a hit remains. Needs the owner's words. Flips the machine's fleet names row to status retired. Refused for a live machine (a host role, this box); the plan is `retire-machine --dry-run`; exit 75: another retire-machine holds the lock
   close-shell NAME [--busy]                 ends a tmux session whose panes run no Claude (exact name; refused for the RC session and the caller's own session; --busy for a shell still running something). Needs the owner's words
   forget-row NAME                           drops a pane-map row (and its lane and model rows) whose tmux session is gone. Needs the owner's words
-  rename OLD NEW
+  rename OLD NEW                            renames the session and its entry on the project's page, and moves the settings (SALA_CHAT_SESSION, SALA_PSET_TARGET, SALA_HELP_SESSION) and the lane, model and sleep history rows that name it. The plan asks stackshot whether NEW is a name its project takes and refuses at queue time with its reason (an unreachable check is not a refusal; the plan says it was not checked)
   lane <lane> <session>… | <lane> --all | default <lane> | fallback <lane>
                                             fallback <lane>: the dormant lane's sessions, default and jobs move to its fallback lane (SALA_LANE_FALLBACK), ONE notice with a line per session and any model change; the watch queues it by itself the moment a lane turns dormant (a monthly usage cap included, until the regain time; a pane mid-turn on such a lane gets one Escape first); nothing moves back unless a person says so
   model <model> [--effort <level>] <session>… | --clear <session>… | <session> <model> [--effort <level>] | <session> --clear
@@ -2019,7 +2019,7 @@ op_stuck() {  # <id> <failure> — the one claude -p, then the result
     # A no-words retire is never handed to the helper: it runs salamander retire with none of the throwaway checks.
     if [ "$SALA_OP_STUCK" = on ] && [ -z "$(op_val "$id" helper)" ] && [ -z "$(op_val "$id" nowords)" ]; then
         op_put "$id" helper "$(date +%s)"
-        if verdict=$(op_helper "$id" "$why"); then op_finish "$id" done "$verdict (the one-off claude -p finished it; the first try: $why)"; return 0; fi
+        if verdict=$(op_helper "$id" "$why"); then op_finish "$id" done "$verdict (the automatic second try finished it; the first try: $why)"; return 0; fi
         why="$why — $verdict"
     fi
     op_finish "$id" stuck "$why"
@@ -2093,7 +2093,7 @@ op_verify() {  # <id> → 0 when the operation's effect can be seen (or cannot b
 op_helper() {  # <id> <failure> → prints the verdict; 0 = done (checked), 1 = stuck
     local id="$1" why="$2" cmd hl rc line
     cmd="${SALA_OP_CLAUDE:-$SALA_CLAUDE}"; hl="$SALA_LOG_DIR/salamander-op-$id.helper.log"
-    job_env_args "$SALA_JOB_LANE" || { op_put "$id" stuckwhy "a one-off helper could not start, because its lane was not ready"; echo "the one-off claude -p could not start: the $(lane_shown "$SALA_JOB_LANE") lane (SALA_JOB_LANE) is not ready: $JOB_ENV_WHY"; op_say "$id" "no claude -p: the $SALA_JOB_LANE lane is not ready: $JOB_ENV_WHY"; return 1; }
+    job_env_args "$SALA_JOB_LANE" || { op_put "$id" stuckwhy "the automatic second try could not start, because its lane was not ready"; echo "the automatic second try could not start: the $(lane_shown "$SALA_JOB_LANE") lane (SALA_JOB_LANE) is not ready: $JOB_ENV_WHY"; op_say "$id" "no claude -p: the $SALA_JOB_LANE lane is not ready: $JOB_ENV_WHY"; return 1; }
     op_say "$id" "one claude -p on the $(lane_shown "$SALA_JOB_LANE") lane for the stuck operation (at most $SALA_OP_STUCK_TURNS turns, $(op_dur "$SALA_OP_STUCK_TIME"); its output: $hl)"
     ( cd "$SALA_OP_HELPER_CWD" 2>/dev/null || cd "$HOME"
       exec timeout --kill-after=30 "$SALA_OP_STUCK_TIME" env -u ANTHROPIC_API_KEY -u ANTHROPIC_CUSTOM_HEADERS -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CONFIG_DIR ${JOB_ENV[@]+"${JOB_ENV[@]}"} \
@@ -2102,12 +2102,12 @@ op_helper() {  # <id> <failure> → prints the verdict; 0 = done (checked), 1 = 
     case "$line" in
         "SALA-OP: done"*)
             if op_verify "$id"; then echo "$(op_one_line "${line#SALA-OP: done}")"; op_say "$id" "the claude -p says done: ${line#SALA-OP: }"; return 0; fi
-            op_put "$id" stuckwhy "a one-off helper said it was done, but the check found it was not"
-            echo "the one-off claude -p said done (\"$(op_one_line "${line#SALA-OP: done}")\"), but the check says otherwise: $OP_VERIFY_WHY"; op_say "$id" "the claude -p said done, but: $OP_VERIFY_WHY"; return 1 ;;
+            op_put "$id" stuckwhy "the automatic second try said it was done, but the check found it was not"
+            echo "the automatic second try said done (\"$(op_one_line "${line#SALA-OP: done}")\"), but the check says otherwise: $OP_VERIFY_WHY"; op_say "$id" "the claude -p said done, but: $OP_VERIFY_WHY"; return 1 ;;
         "SALA-OP: stuck"*) op_put "$id" stuckwhy "$(op_one_line "${line#SALA-OP: stuck}")"   # the helper's own one-line why: the post's sentence (op_post)
-            echo "the one-off claude -p could not finish it: $(op_one_line "${line#SALA-OP: stuck}")"; op_say "$id" "the claude -p says stuck: ${line#SALA-OP: }"; return 1 ;;
-        *) if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then op_put "$id" stuckwhy "a one-off helper ran out of time before it finished"; echo "the one-off claude -p ran out of time ($(op_dur "$SALA_OP_STUCK_TIME")) without a verdict"
-           else op_put "$id" stuckwhy "a one-off helper ended without saying whether it finished"; echo "the one-off claude -p ended (exit $rc) without a SALA-OP verdict line"; fi
+            echo "the automatic second try could not finish it: $(op_one_line "${line#SALA-OP: stuck}")"; op_say "$id" "the claude -p says stuck: ${line#SALA-OP: }"; return 1 ;;
+        *) if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then op_put "$id" stuckwhy "the automatic second try ran out of time before it finished"; echo "the automatic second try ran out of time ($(op_dur "$SALA_OP_STUCK_TIME")) without a verdict"
+           else op_put "$id" stuckwhy "the automatic second try ended without saying whether it finished"; echo "the automatic second try ended (exit $rc) without a SALA-OP verdict line"; fi
            op_say "$id" "the claude -p gave no verdict (exit $rc)"; return 1 ;;
     esac
 }
@@ -2343,6 +2343,15 @@ op_drop_paths() {  # <text> → the text with every path taken out (the awk prog
     o=$(LC_ALL=C awk "$prog" <<< "$1"; r=$?; printf x; exit "$r") || return 1   # a working pass always prints its line end, an empty answer included: nothing at all is a failed pass
     [ "${o: -2}" = $'\nx' ] || return 1; printf '%s\n' "${o%$'\nx'}"
 }
+# op_clip <text> <max> → the text, or, when it is longer than max characters, its words up to the last whole word that fits and an ellipsis: a cut never lands inside a word
+# (a bare ${t:0:200} once ended a stuck alert in the middle of the owner's name, then the post added a full stop: "carry out Ho.")
+op_clip() {
+    local t=$1 n=$2 c
+    [ "${#t}" -le "$n" ] && { printf '%s' "$t"; return 0; }
+    c=${t:0:n}; case "${t:n:1}" in " ") ;; *) c=${c% *} ;; esac
+    c=${c%"${c##*[![:space:],;:]}"}; [ -n "$c" ] || c=${t:0:n}
+    printf '%s…' "$c"
+}
 op_plain_fixed() { printf '%s\n' "the reason is not shown here: see the log"; }   # what op_plain answers when a step of it fails: never the text (it may hold a path or a command) and never nothing
 op_plain() {  # <text> → one plain sentence: one line, its first sentence, no backtick span, no exit codes, no paths. A step that fails (awk or sed missing, say) gives op_plain_fixed instead
     local t; t=$(op_one_line "$*") || { op_plain_fixed; return 0; }
@@ -2353,7 +2362,7 @@ op_plain() {  # <text> → one plain sentence: one line, its first sentence, no 
     t=$(sed -E 's/([.!?])[[:space:]].*$/\1/' <<< "$t") || { op_plain_fixed; return 0; }   # the first sentence (a no-op after the pass)
     t=$(sed -E -e 's/ ?\((exit|exited|rc|status)[ =:]*[0-9]+\)//Ig' -e 's/,? ?(exit(ed)?( code| status)?|rc)[ =:]*[0-9]+//Ig' \
         -e 's/ +/ /g; s/^ //; s/ $//; s/ ([.,;:])/\1/g' <<< "$t") || { op_plain_fixed; return 0; }
-    t=${t:0:200}
+    t=$(op_clip "$t" 300)
     printf '%s\n' "$t"
 }
 op_box() {  # <id> <verb> → the machine(s) a host-taking verb ran for: the one host named, "N machines", "every machine" (--fleet, or provision with none named) or this box
@@ -2443,15 +2452,18 @@ op_post() {  # <id> <done|stuck> <sessions counted> <failed or skipped among the
     if [ "$st" = stuck ] && [ ${#OP_PF[@]} = 0 ] && [ ${#OP_PL[@]} = 0 ]; then
         why=$(op_val "$id" stuckwhy); [ -n "$why" ] && why=$(op_plain "$why")
         [ -n "$why" ] || why="It did not finish, and nothing retries it: finish it by hand or ask again."
-        why="$(printf '%s' "${why:0:1}" | tr '[:lower:]' '[:upper:]')${why:1}"; case "$why" in *[.!?]) ;; *) why+=".";; esac
+        why="$(printf '%s' "${why:0:1}" | tr '[:lower:]' '[:upper:]')${why:1}"; case "$why" in *[.!?…]) ;; *) why+=".";; esac
         text+=$'\n'"$why"
+        # who is fixing it: the session that asked is told (op_finish) and takes it up; an operation nobody asked (the watch's own) needs a person
+        x=$(op_val "$id" from)
+        case "$x" in ""|sala-watch|sala-op) text+=$'\n'"Nobody has been asked to fix it: it needs a person." ;; *) text+=$'\n'"$x asked for it and has been told, and will fix it or ask again." ;; esac
     fi
     for x in ${OP_PL[@]+"${OP_PL[@]}"}; do   # a line about no session (the default lane): its own line under the headline, outside the cap
-        x=$(op_plain "$x"); text+=$'\n'"• ${x:0:110}"
+        x=$(op_plain "$x"); text+=$'\n'"• $(op_clip "$x" 160)"
     done
     for x in ${OP_PF[@]+"${OP_PF[@]}"}; do
         i=$((i + 1)); [ "$i" -le "$cap" ] || break
-        x=$(op_plain "${x/FAILED:/failed:}"); text+=$'\n'"• ${x:0:110}"
+        x=$(op_plain "${x/FAILED:/failed:}"); text+=$'\n'"• $(op_clip "$x" 160)"
     done
     [ ${#OP_PF[@]} -gt "$cap" ] && text+=$'\n'"and $(( ${#OP_PF[@]} - cap )) more"
     sala_post "$text"$'\n'"$foot"

@@ -81,10 +81,15 @@ cp "$MAP" "$HOME/map.before"; ALPHA_ROW=$(row sala-test-alpha); ALPHA_MARK=$(<"$
 is_sleeping sala-test-alpha && is_sleeping sala-test-beta && ! is_sleeping sala-test-gamma && ! hastmux sala-test-alpha && ! hastmux sala-test-gamma && hastmux sala-test-delta \
     && ok "alpha and beta sleep with no tmux session, gamma does not sleep, delta sleeps in its shell" || bad "the setup: tmux=$TM0"
 
+CFGM="$HOME/move.cfg"; printf 'SALA_PSET_TARGET=sala-test-alpha\nSALA_HELP_SESSION="sala-test-alpha-x"\n' > "$CFGM"   # a sleeper that is the pset target: its setting and its history rows follow the name, a name that only starts with it does not
+printf '2026-01-01T00:00:00+00:00\tsleep\tsala-test-alpha\tr\tw\n2026-01-01T00:00:01+00:00\tsleep\tsala-test-alpha-x\tr\tw\n' > "$SALA_SLEEP_LOG"
 echo "== the plan: a sleeper with no tmux session passes, says so, and changes nothing"
 s0=$(snap)
 run rename sala-test-alpha sala-test-alpha-main --dry-run
 [ "$RC" = 0 ] && has "$OUT" "tmux session is gone" && has "$OUT" "no tmux session is made" && has "$OUT" "nothing is typed" && ! has "$OUT" "no tmux session 'sala-test-alpha'" && ok "rename --dry-run: passes, no tmux session is made, nothing typed" || bad "dry run: rc=$RC — $OUT"
+SALA_CONFIG="$CFGM" run rename sala-test-alpha sala-test-alpha-main --dry-run
+[ "$RC" = 0 ] && has "$OUT" "it also moves the settings SALA_PSET_TARGET" && has "$OUT" "the history rows lanes.log: 1 models.log: 1 sleep.log: 1" && ! has "$OUT" "SALA_HELP_SESSION" && [ "$(slurp "$CFGM")" = "$(printf 'SALA_PSET_TARGET=sala-test-alpha\nSALA_HELP_SESSION="sala-test-alpha-x"\n')" ] \
+    && ok "the dry run names the setting and the log rows it would move, and moves none" || bad "dry run moves: rc=$RC $OUT"
 run op --plan rename sala-test-alpha sala-test-alpha-main
 [ "$RC" = 0 ] && has "$OUT" "plan: salamander rename sala-test-alpha sala-test-alpha-main" && has "$OUT" "no tmux session is made" && has "$OUT" "plan only: nothing queued" && ok "sala op --plan rename: the same plan, nothing queued" || bad "op plan: rc=$RC — $OUT"
 [ -z "$(opfiles)" ] && [ "$(snap)" = "$s0" ] && ok "the plans changed no row, no marker and no tmux session" || bad "a plan changed something: $(snap) vs $s0"
@@ -106,8 +111,10 @@ run rename sala-test-alpha "bad name"
 [ "$(snap)" = "$s0" ] && [ "$(row sala-test-alpha)" = "$ALPHA_ROW" ] && ok "every refusal left the rows, the markers and the tmux sessions as they were" || bad "a refusal changed something"
 
 echo "== the run: the records follow the name, nothing is woken, no tmux session is made"
-run rename sala-test-alpha sala-test-alpha-main
+SALA_CONFIG="$CFGM" run rename sala-test-alpha sala-test-alpha-main
 [ "$RC" = 0 ] && has "$OUT" "✅ 'sala-test-alpha' is now 'sala-test-alpha-main'" && ! has "$OUT" "⚠" && ok "rename of the sleeper: done, no warning" || bad "rename alpha: rc=$RC — $OUT"
+has "$OUT" "moved the setting(s) SALA_PSET_TARGET" && [ "$(slurp "$CFGM")" = "$(printf 'SALA_PSET_TARGET=sala-test-alpha-main\nSALA_HELP_SESSION="sala-test-alpha-x"\n')" ] \
+    && [ "$(cut -f3 "$SALA_SLEEP_LOG" | paste -sd,)" = "sala-test-alpha-main,sala-test-alpha-x" ] && ok "the sleeper's setting and sleep.log row follow the name; the prefix-sharing name is untouched" || bad "moves: $OUT / $(slurp "$CFGM") / $(slurp "$SALA_SLEEP_LOG")"
 [ "$(tmuxnames)" = "$TM0" ] && ! hastmux sala-test-alpha && ! hastmux sala-test-alpha-main && ok "no tmux session was made under either name (the sessions are as before)" || bad "tmux sessions: $(tmuxnames) vs $TM0"
 [ -z "$(row sala-test-alpha)" ] && [ "$(sidecar_uuid_for_session sala-test-alpha-main)" = "$UA" ] && [ "$(row sala-test-alpha-main | cut -f2,4)" = "$(printf '%s\t%s' "$UA" "$HOME/work")" ] && ok "the map row moved to the new name with the same conversation id and directory" || bad "rows: $(cat "$MAP")"
 [ -z "$(sidecar_uuid_for_session sala-test-alpha)" ] && ! is_sleeping sala-test-alpha && ok "the old name no longer resolves (no id, not asleep)" || bad "old name still resolves: $(sidecar_uuid_for_session sala-test-alpha)"
