@@ -59,6 +59,11 @@ def seed(root: Path, stem: str, name: str, seqs, archive_upto: int | None = None
             g.write(b"".join(mk(name, n) for n in range(1, archive_upto + 1)))
 
 
+def held(root: Path, stem: str) -> list[str]:
+    """The line ids of one file stem and its rolled files, whatever name or id a reader goes by."""
+    return [r["id"] for r in CS._raw(root, "demo-a", True, stem=stem)]
+
+
 def files(root: Path) -> dict[str, bytes]:
     d = CS._dir(root)
     return {p.name: p.read_bytes() for p in sorted(d.iterdir())} if d.is_dir() else {}
@@ -72,7 +77,7 @@ def test_a_name_file_and_its_archives_move_to_the_id(root):
     rid = str(uuid.uuid4())
     registry(root, row(rid, "demo-a"))
     seed(root, "demo-a", "demo-a", range(5, 9), archive_upto=4)
-    before = ids(root, "demo-a")
+    before = held(root, "demo-a")
     live = (CS._dir(root) / "demo-a.jsonl").read_bytes()
     assert before == [f"r:demo-a:{n}" for n in range(1, 9)]
     assert CS.adopt_for(root, row(rid, "demo-a")) == "moved"
@@ -112,12 +117,12 @@ def test_a_stop_in_the_middle_leaves_the_same_lines_for_a_reader_at_every_step(r
     registry(root, row(rid, "demo-a"))
     seed(root, "demo-a", "demo-a", range(5, 9), archive_upto=4)
     want = [f"r:demo-a:{n}" for n in range(1, 9)]
-    assert ids(root, "demo-a") == want
+    assert held(root, "demo-a") == want
     monkeypatch.setattr(CS.os, where, lambda *a, **k: (_ for _ in ()).throw(OSError("stop here")))
     with pytest.raises(OSError):
         CS.adopt_for(root, row(rid, "demo-a"))
     monkeypatch.undo()
-    assert ids(root, "demo-a") == want      # after the stop: the old files, or the whole new one with the old ones beside it
+    assert want in (held(root, "demo-a"), held(root, rid))      # after the stop: the old files, or the whole new one with the old ones beside it (a reader reads the id's)
     assert (CS._dir(root) / "demo-a.jsonl").exists()      # the sources are still there, whole
     assert CS.adopt_for(root, row(rid, "demo-a")) == ("moved" if where == "replace" else "merged")
     assert ids(root, "demo-a") == want
@@ -139,16 +144,16 @@ def test_a_stop_in_a_merge_is_finished_by_a_rerun(root, monkeypatch):
     assert not (CS._dir(root) / "demo-a.jsonl").exists()
 
 
-def test_a_stop_before_the_id_file_exists_reads_the_old_files(root, monkeypatch):
+def test_a_stop_before_the_id_file_exists_keeps_the_old_files(root, monkeypatch):
     rid = str(uuid.uuid4())
     registry(root, row(rid, "demo-a"))
     seed(root, "demo-a", "demo-a", range(1, 6))
-    before = ids(root, "demo-a")
+    before = held(root, "demo-a")
     monkeypatch.setattr(CS.os, "replace", lambda *a, **k: (_ for _ in ()).throw(OSError("stop here")))
     with pytest.raises(OSError):
         CS.adopt_for(root, row(rid, "demo-a"))
     monkeypatch.undo()
-    assert ids(root, "demo-a") == before and not (CS._dir(root) / f"{rid}.jsonl").exists()
+    assert held(root, "demo-a") == before and not (CS._dir(root) / f"{rid}.jsonl").exists()      # the old file is whole; a reader waits for the move (a write or the sweep) to finish
     assert CS.adopt_for(root, row(rid, "demo-a")) == "moved" and ids(root, "demo-a") == before
 
 

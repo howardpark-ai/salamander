@@ -39,6 +39,8 @@ sources' (taken in sorted order); both there: merged by line id. The id file is 
 point leaves the old files or the whole new one and a rerun finishes. Every writer runs it first (a session with an id and a leftover file), and `adopt_all` runs it
 over the registry. A file that belongs to no registry row is never touched. The next number continues past every file of the session that is still unmoved, so two
 lines never share a number. `python3 -m sala_web.chatstore adopt-check <copy of the state dir>` runs it on a copy and compares counts and ids (counts printed only).
+`python3 -m sala_web.chatstore adopt-all --root <state dir> [--dry-run]` (`sweep`) is the one-time move of every file still under a name: only a name that resolves to exactly one live row
+moves; a file under a name with no row, a retired row or several rows stays untouched and is not read (a reader and a writer file a session by `write_stem`: its id, else its name).
 
 NO RAISE. `safely` runs a writer and turns any error into a log line and None: a store failure never reaches a session's turn (hooks) or a request (web).
 
@@ -111,7 +113,7 @@ def _stem(session: str) -> str:
 
 def key_of(s) -> str:
     """The key a session's store file can be kept under: its permanent registry id (it outlives a rename and a resume), else its name (a session with no registry
-    row). As outbox.key_of. Nothing writes the id file yet; `read_stem` finds it when it is there."""
+    row). As outbox.key_of."""
     return getattr(s, "agent_id", None) or s.name
 
 
@@ -147,16 +149,6 @@ def _row_named(root: Path, name: str) -> dict | None:
     return sorted(live, key=lambda r: (r.get("created") or "", r["id"]))[0] if live else sorted(named, key=lambda r: (r.get("retired_at") or "", r["id"]))[-1]
 
 
-def _row_of(root: Path, name: str) -> dict | None:
-    """The registry row of a session known by `name`: a row with that name (the live one, else the one retired last), else the one row that had it as an alias
-    (an old name that several rows had belongs to none of them)."""
-    row = _row_named(root, name)
-    if row is not None:
-        return row
-    old = [r for r in _registry_rows(root) if name in (r.get("aliases") or [])]
-    return old[0] if len(old) == 1 else None
-
-
 def _writer_row(root: Path, name: str) -> dict | None:
     """The row a writer files `name` under: the row that holds the name now (`_row_named`), else, for an old name, the one live row that has it as an alias when no
     other row of any state holds or had that name (the rule `_sources_of` takes old names by). A name two rows had, or one a retired row had, is nobody's."""
@@ -178,36 +170,10 @@ def _holds_file(d: Path, stem: str) -> bool:
     return (d / f"{stem}.jsonl").is_file() or bool(_archives(d, stem))
 
 
-def read_stem(root: Path, who) -> str:
-    """The file stem a reader takes `who` (a session name, or a row with `name`, `agent_id` and `aliases`) from: the id file when one is there, else the name file,
-    else a file under a name the session had. None is there: the name's stem, as before. A name is looked up in the registry (`<root>/sessions.json`); no row
-    means the name alone. Raises ValueError for a bad name, as `_stem` does. Writers keep `_stem(name)`."""
-    name = who if isinstance(who, str) else who.name
-    base = _stem(name)
-    aid, aliases = (None, ()) if isinstance(who, str) else (getattr(who, "agent_id", None), tuple(getattr(who, "aliases", ()) or ()))
-    if not aid:
-        row = _row_of(root, name)
-        if row is not None:
-            aid, aliases = row["id"], tuple(a for a in row.get("aliases") or [] if isinstance(a, str) and a)
-    d = _dir(root)
-    taken = {r.get("name") for r in _registry_rows(root) if r.get("state") != "retired" and (not aid or r.get("id") != aid)}      # names other live sessions hold now
-    stems = [base] + [_safe_stem(a) for a in aliases if a != name and a not in taken]
-    if aid:
-        stems.insert(0, _safe_stem(aid))       # the id file first, then the name, then the old names
-    for stem in stems:
-        if stem is not None and _holds_file(d, stem):
-            return stem
-    return base
-
-
-def read_path(root: Path, who) -> Path:
-    """The live file a reader takes `who` from (`read_stem`)."""
-    return _dir(root) / f"{read_stem(root, who)}.jsonl"
-
-
 def write_stem(root: Path, who) -> str:
-    """The file stem a writer takes `who` (a session name, or a row with `name` and `agent_id`: `key_of`) under: the registry id of the row that holds the name now,
-    else the name's own stem (no row, or a row with no id). Raises ValueError for a bad name. Nothing is moved (`adopted_stem` does that)."""
+    """The file stem a session's record is kept under, for a writer and a reader alike: the registry id of the row that holds the name now (`_writer_row`), else the
+    name's own stem (no row, or a row with no id). `who` is a session name, or a row with `name` and `agent_id` (`key_of`). Raises ValueError for a bad name.
+    Nothing is moved (`adopted_stem` does that, and `adopt_all` for every session at once): a file left under a name that no row owns is not read."""
     if not isinstance(who, str):
         return _safe_stem(key_of(who)) or _stem(who.name)
     own = _stem(who)
@@ -250,7 +216,7 @@ def _sources(root: Path, row: dict) -> list[str]:
 
 def _sources_of(root: Path, row: dict) -> list[str]:
     """The stems, other than its own id's, whose files belong to this one session and to no other: the file of its name (when no other row holds that name now,
-    or the row is the one retired last that had it) and of each old name no other row holds or had. As `read_stem`, and stricter: a name another row of any state
+    or the row is the one retired last that had it) and of each old name no other row holds or had. Stricter than `_writer_row`: a name another row of any state
     carries, or that two rows had, is nobody's to take."""
     rid, name = row["id"], row.get("name")
     rows = _registry_rows(root)
@@ -406,7 +372,7 @@ def adopt_for(root: Path, row: dict, dry_run: bool = False) -> str:
     rolled files (`<stem>.<day>.<lastseq>.jsonl.gz`, renamed to the id with day and last number kept), into `<id>.jsonl`. Under the lock the writers take (the id's;
     the sources' too, all in sorted order). No id file yet: the source is copied, fsynced and renamed in. Both there: merged by line id (the id file's lines kept,
     a source line whose id is absent added, ordered by number then time) into a temp file, fsynced, renamed over. The sources go only after the id file is read back
-    and holds every line of them; a stop at any point leaves the old files or the whole new one, a reader (`read_stem`) finds either, and a rerun finishes. Line ids stay
+    and holds every line of them; a stop at any point leaves the old files or the whole new one, a rerun finishes. Line ids stay
     as stored. Returns "moved" (no id file before), "merged", "already" (nothing to move), "skipped" (a source could not be removed or a rolled file differs: it stays).
     `dry_run` changes nothing and says what would happen. Raises OSError when it cannot; the files are then as they were or as far as the step reached."""
     rid = row.get("id")
@@ -435,6 +401,88 @@ def adopt_all(root: Path, *, dry_run: bool = False) -> dict[str, int]:
         except Exception as e:      # noqa: BLE001 - one session's trouble is a log line; the others go on
             log.warning("chat store: adopt failed: %s", type(e).__name__)
             out["skipped"] += 1
+    return out
+
+
+def _stems_on_disk(names: set[str]) -> set[str]:
+    """Every stem that has a live file or rolled files in the store folder (the lock files are not counted)."""
+    out = set()
+    for n in names:
+        if n.endswith(".jsonl"):
+            out.add(n[:-len(".jsonl")])
+        elif n.endswith(".jsonl.gz"):
+            m = re.fullmatch(r"(.+)\.\d{4}-\d\d-\d\d\.\d+\.jsonl\.gz", n)
+            if m:
+                out.add(m.group(1))
+    return out
+
+
+def _count_lines(d: Path, stems) -> tuple[int, frozenset[str]]:
+    """(raw lines, line ids kept) in the live and rolled files of `stems`: a line counts once per place it is read from."""
+    n, keys = 0, set()
+    for st in stems:
+        chunks = []
+        try:
+            chunks.append((d / f"{st}.jsonl").read_bytes())
+        except OSError:
+            pass
+        chunks += [b"\n".join(_gz_lines(p)) for _, _, p in _archives(d, st)]
+        for c in chunks:
+            for k, _, _ in _items(c):
+                n += 1
+                keys.add(k)
+    return n, frozenset(keys)
+
+
+def sweep(root: Path, *, dry_run: bool = False) -> dict[str, int]:
+    """The one-time move of every store file still kept under a name: `adopt_for` for each name that resolves to exactly one live registry row (the rule a writer
+    files by: `_writer_row`, and `_sources`, so a name another row holds or had is nobody's). A name with no row, with a retired row only, or with several live
+    rows is left where it is and counted; it is never read again once the name key is gone, and never touched. No line is rewritten or dropped. Idempotent.
+    Returns counts only: moved (files moved under an id), merged (of those, into an id file that was there), left_no_row, left_retired, left_ambiguous,
+    errors, lines_before, lines_after, ids_lost (a line id of before that is no longer anywhere: must be 0). `dry_run` changes nothing and counts what would move."""
+    root = Path(root)
+    d = _dir(root)
+    out = dict.fromkeys(("moved", "merged", "left_no_row", "left_retired", "left_ambiguous", "errors", "lines_before", "lines_after", "ids_lost"), 0)
+    if not d.is_dir():
+        return out
+    rows = _registry_rows(root)
+    ids = {_safe_stem(r["id"]) for r in rows if isinstance(r.get("id"), str) and r["id"]}
+    names = _listing(d)
+    stems = sorted(st for st in _stems_on_disk(names) if st not in ids)
+    out["lines_before"], keys_before = _count_lines(d, sorted(_stems_on_disk(names)))
+    todo: dict[str, dict] = {}      # row id -> row, for the rows that own at least one name stem
+    for st in stems:
+        claims = [r for r in rows if isinstance(r.get("id"), str) and r["id"] and st in {_safe_stem(x) for x in [r.get("name"), *(r.get("aliases") or [])] if isinstance(x, str) and x}]
+        live = [r for r in claims if r.get("state") != "retired"]
+        if not claims:
+            out["left_no_row"] += 1
+        elif not live:
+            out["left_retired"] += 1
+        elif len(live) > 1:
+            out["left_ambiguous"] += 1
+        elif st in _sources(root, live[0]):
+            todo[live[0]["id"]] = live[0]
+        else:
+            out["left_ambiguous"] += 1      # the one live row is not the only one that has or had the name: nobody's to take
+    for row in todo.values():
+        try:
+            srcs = [s for s in _sources(root, row) if _holds_in(_listing(d), s)]
+            res = adopt_for(root, row, dry_run)
+        except Exception as e:      # noqa: BLE001 - one session's trouble is a log line; the others go on
+            log.warning("chat store: sweep failed: %s", type(e).__name__)
+            out["errors"] += 1
+            continue
+        if res in ("moved", "merged"):
+            out["moved"] += len(srcs)
+            out["merged"] += res == "merged"
+        elif res == "skipped":
+            out["errors"] += 1
+    if dry_run:
+        out["lines_after"] = out["lines_before"]
+        return out
+    after = _listing(d)
+    out["lines_after"], keys_after = _count_lines(d, sorted(_stems_on_disk(after)))
+    out["ids_lost"] = len(keys_before - keys_after)
     return out
 
 
@@ -916,7 +964,7 @@ def _gz_lines(path: Path) -> list[bytes]:
 
 
 def _raw(root: Path, session: str, archive: bool = False, stem: str | None = None) -> list[dict]:
-    """The lines of `session`'s file as read. `stem`: the file to read (a reader gives `read_stem`'s); None: the session's name file."""
+    """The lines of `session`'s file as read. `stem`: the file to read (`write_stem`'s); None: the session's name file."""
     d, stem = _dir(root), stem or _stem(session)
     parts: list[bytes] = []
     gz: dict[Path, tuple[int, list[bytes]]] = {}      # archive path -> (last seq, its lines)
@@ -951,7 +999,7 @@ def _raw(root: Path, session: str, archive: bool = False, stem: str | None = Non
 def lines(root: Path, session: str, archive: bool = False) -> list[dict]:
     """The lines of `session` in order, control lines folded in (see the module docstring). An absent file, a bad line: skipped, never raised. The live window
     only; `archive` adds the rolled gz files before it."""
-    return _fold(_raw(root, session, archive, stem=read_stem(root, session)))
+    return _fold(_raw(root, session, archive, stem=write_stem(root, session)))
 
 
 def _fold(raw: list[dict]) -> list[dict]:
@@ -1107,7 +1155,7 @@ def adopt_check(copy: Path) -> tuple[dict[str, int], int]:
     return counts, 1 if mismatches else 0
 
 
-# ── command line: python -m sala_web.chatstore tail|compare --root STATE_DIR --session NAME, and adopt-check COPY ──
+# ── command line: python -m sala_web.chatstore tail|compare --root STATE_DIR --session NAME, adopt-check COPY, and adopt-all --root STATE_DIR [--dry-run] ──
 
 def main(argv: list[str] | None = None) -> int:
     import argparse
@@ -1116,6 +1164,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     ac = sub.add_parser("adopt-check", help="move every session's store files under its id in a COPY of the state dir, and compare line counts and ids before and after (counts only)")
     ac.add_argument("copy", help="a copy of sala's state dir (never the live one)")
+    aa = sub.add_parser("adopt-all", help="move every store file kept under a name to its session's registry id, once (counts only)")
+    aa.add_argument("--root", required=True, help="sala's state dir")
+    aa.add_argument("--dry-run", action="store_true", help="change nothing; count what would move")
     for name in ("tail", "compare"):
         s = sub.add_parser(name)
         s.add_argument("--root", required=True, help="sala's state dir")
@@ -1131,6 +1182,11 @@ def main(argv: list[str] | None = None) -> int:
             counts, rc = adopt_check(Path(a.copy))
             print(" ".join(f"{k}={v}" for k, v in counts.items()))
             return rc
+        if a.cmd == "adopt-all":
+            _check_root(Path(a.root))
+            counts = sweep(Path(a.root), dry_run=a.dry_run)
+            print(" ".join(f"{k}={v}" for k, v in counts.items()))
+            return 1 if counts["ids_lost"] or counts["errors"] else 0
         if a.cmd == "tail":
             for r in read(Path(a.root), a.session):
                 print(json.dumps(r, ensure_ascii=False))

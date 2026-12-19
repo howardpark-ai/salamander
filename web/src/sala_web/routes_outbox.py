@@ -171,7 +171,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                     raise
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}")
-        if s.name == chat_session() and isinstance(view, dict) and view.get("id"):
+        if SR.is_ref(s, chat_session()) and isinstance(view, dict) and view.get("id"):
             try:     # the request ledger: a message typed in the chat is a request the moment sala holds it (chatledger.py), one small append
                 await run_in_threadpool(LG.open_web, settings.sala_state_dir, view["id"], text, int(time.time() * 1000), s.name, TZ.zone(), client, s.agent_id or "")
             except Exception as ex:

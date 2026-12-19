@@ -59,6 +59,12 @@ def pick(sessions: list, ref: str):
     return next((x for x in sessions if x.name == ref), None)
 
 
+def is_ref(s, ref: str) -> bool:
+    """Whether the session `s` (an object with `name` and `agent_id`) is the one `ref` names: by its id first (`names_id`), else by its name. An empty `ref` names none.
+    The test for a setting that holds a session's id or its name (SALA_CHAT_SESSION)."""
+    return bool(ref) and (names_id(getattr(s, "agent_id", None) or "", ref) or bool(s.name) and s.name == ref)
+
+
 def lead_of(record: Path, key) -> str | None:
     """The front session of the project whose page key is `key`, from stackshot's project record (projects.json, schema 1); None for no record,
     no such project or no front session. With several, the one ending in -main, else the first by name."""

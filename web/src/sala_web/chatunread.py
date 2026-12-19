@@ -74,7 +74,7 @@ class StoreUnreadable(Exception):
 def signature(root: Path, session: str) -> tuple | None:
     """The (inode, size, mtime_ns) of the session's live store file, None when it is absent (or the name is one the store rejects)."""
     try:
-        st = CS.read_path(Path(root), session).stat()
+        st = CS.live_path(Path(root), session).stat()
     except (OSError, ValueError):
         return None
     return (st.st_ino, st.st_size, st.st_mtime_ns)
@@ -91,7 +91,7 @@ def _read(root: Path, session: str) -> dict | None:
     """The kept reading of one session's live file, brought up to date. None when the file is absent; StoreUnreadable when it cannot be opened or parsed (a file
     that failed is not tried again until its size or time changes)."""
     key = (str(root), session)
-    path = CS.read_path(Path(root), session)
+    path = CS.live_path(Path(root), session)
     try:
         st = path.stat()
     except OSError as e:

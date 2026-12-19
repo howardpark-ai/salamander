@@ -33,6 +33,7 @@ from .appconst import TAIL_N
 from .apphelpers import _cross_origin, _err
 from .apphelpers import log
 from .config import chat_session, owner_name
+from . import sessionref as SR
 
 
 REPLY_IDS_MAX = 60
@@ -118,7 +119,7 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
         if not st.open_rate.take():
             return _err(429, "too many opens; try again in a minute")
         rows = await run_in_threadpool(live_and_sleeping)
-        sess = next((x for x in rows if x.name == chat_session()), None)
+        sess = SR.pick(rows, chat_session())
         live = sess is not None and not sess.sleeping and bool(sess.pid)      # a sleeping session counts as none: the outbox would hold the prompt "asleep" for hours
         path = TR.transcript_path(settings.projects_dir, sess.cwd, sess.session_id) if sess is not None else None
         owner = owner_name()
@@ -157,7 +158,7 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
             return JSONResponse(got[1], status_code=got[0], headers={"Cache-Control": "no-store"})
         try:
             text = CO.build(uuid, got["items"], int(time.time() * 1000), TZ.zone())
-            view = await enqueue(name, sess, text, [], "open-" + uuid)
+            view = await enqueue(sess.name if sess is not None else name, sess, text, [], "open-" + uuid)
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}")
         try:
@@ -187,7 +188,7 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
         if doc is None:
             return _err(404, "no such reply")
         rows = await run_in_threadpool(live_and_sleeping)
-        doc["session"] = any(x.name == chat_session() for x in rows)
+        doc["session"] = any(SR.is_ref(x, chat_session()) for x in rows)
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
 
     async def api_chat_thread(request: Request) -> Response:
