@@ -32,8 +32,10 @@ folder says nothing about the lane: the lane is read from sala's records, per se
 KNOWN INACCURACIES. (a) A change in lanes.log is when the lane was RECORDED; the session moves at its next relaunch, so the
 messages between the two (usually minutes) are put on the new lane. (b) A session launched by hand on an AWS lane that sala
 never recorded has only rule 3 for the time before this page first saw it: all its earlier messages count on the current
-lane. (c) A session named in lanes.log whose transcript cannot be matched (no registry row, no live process) is not counted
-and the card says how many. (d) Only transcripts under the default config directory (claude_dir/projects) are read.
+lane. (c) A session named in lanes.log is found by its stable id, not by the name lanes.log wrote: a name the registry row has lost (renamed,
+its alias dropped, retired) is resolved through sala's ledger (sessions.log), which files every name under the row's id, and the session is
+counted once under that id. Only a name no row was ever filed under, or one two sessions held, cannot be matched: it is not counted, and the
+card says how many and why (`unmatchedWhy`). (d) Only transcripts under the default config directory (claude_dir/projects) are read.
 
 KEEPING IT CHEAP. Only the sessions that are or were on an AWS lane are read (the others cannot hold a message of these lanes),
 files untouched since the month began are skipped, and every file is read from where the last read stopped. The count keeps NO list of
@@ -190,6 +192,35 @@ def read_lane_log(path: Path) -> tuple[dict[str, list], list]:
     return events, defaults
 
 
+_DROPPED = re.compile(r"^dropped alias (.+)$")
+
+
+def read_session_log(path: Path) -> dict[str, set[str]]:
+    """{a name: the session ids sala's ledger of the registry (sessions.log, `ISO TAB op TAB name TAB id TAB detail TAB who`) ever filed it under}.
+    The ledger keeps a name after the row has lost it (a `rename` line is `old -> new`; an alias clean-up drops the alias from the row and
+    writes `dropped alias X`), which the registry no longer does. A line of an op that makes no row (abandon, unrecord, error) is skipped.
+    A missing or unreadable file is no record: the names then resolve as the registry alone gives them."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    out: dict[str, set[str]] = {}
+    for line in text.splitlines():
+        cols = line.split("\t")
+        if len(cols) < 4 or cols[1] in ("abandon", "unrecord", "error") or not cols[2] or not cols[3] or cols[3] == "-":
+            continue
+        names = {cols[2].strip()}
+        detail = cols[4] if len(cols) > 4 else ""
+        if cols[1] == "rename":
+            names.update(x.strip() for x in detail.split(" -> "))
+        elif (m := _DROPPED.match(detail)):
+            names.add(m.group(1).strip())
+        for n in names:
+            if n:
+                out.setdefault(n, set()).add(cols[3].strip())
+    return out
+
+
 def read_json(path: Path, what: str) -> dict:
     """A JSON object from a file of sala's; {} when the file is missing; a SpendError when it is there and unreadable."""
     try:
@@ -240,11 +271,15 @@ class Facts:
         self.shown: dict[str, str] = {}          # transcript id -> the name to show
         self.reg_lane: dict[str, str] = {}       # transcript id -> the registry row's lane
         self.live = {s.session_id: s for s in live if getattr(s, "session_id", "")}
+        group: dict[str, set[str]] = {}          # any id of a row (its id, each transcript's) -> all of them: one session
         for row in (reg.values() if isinstance(reg, dict) else []):
             if not isinstance(row, dict) or not isinstance(row.get("name"), str):
                 continue
             names = {row["name"], *[a for a in row.get("aliases") or [] if isinstance(a, str)]}
             ids = {t.get("id") for t in row.get("transcripts") or [] if isinstance(t, dict)} | {row.get("id")}
+            ids = {i for i in ids if isinstance(i, str) and i}
+            for i in ids:
+                group[i] = ids
             for i in ids:
                 if isinstance(i, str) and i:
                     self.names.setdefault(i, set()).update(names)
@@ -259,6 +294,23 @@ class Facts:
             if isinstance(o.get("name"), str) and o["name"]:
                 self.names.setdefault(sid, set()).add(o["name"])
                 self.shown.setdefault(sid, o["name"])
+        # THE STABLE ID. lanes.log names a session by the name it had when the change was made, and a name the row has since lost (an
+        # alias clean-up; a retired row keeps none) matches no row by name. The ledger sessions.log still files every name under the row's id,
+        # so each such name is resolved through it to the session's ids and counted with its other names. A name two sessions held is
+        # nobody's (its messages could belong to either), and a name no row was ever filed under has no session: both stay listed, with why.
+        self.why: dict[str, str] = {}            # a lanes.log name no session was found for -> the reason
+        held = {n for ns in self.names.values() for n in ns}
+        filed = read_session_log(sala_dir / "sessions.log")
+        for name in self.events:
+            if name in held:
+                continue
+            owners = {frozenset(group[i]) for i in filed.get(name, ()) if i in group}
+            if len(owners) == 1:
+                for i in next(iter(owners)):
+                    self.names.setdefault(i, set()).add(name)
+            else:
+                self.why[name] = ("the name belonged to more than one session" if owners
+                                  else "no session of that name was ever recorded")
 
     def default_at(self, t: float) -> str:
         """The default lane at epoch second t: what the latest `default` change at or before t made it, before the first
@@ -766,10 +818,9 @@ def compute(settings, live: list, configured: dict[str, bool | None], now: datet
         acc, scanned, found = _count(scan_path, month, since_ms, sids, files, lanes_of_sid)
 
     # sessions named in lanes.log on an AWS lane whose transcript could not be matched (no registry row and not live)
-    named_ids = {n for ns in facts.names.values() for n in ns}
     unmatched: dict[str, set[str]] = {lane: set() for lane in LANES}
     for name, ev in facts.events.items():
-        if name in named_ids:
+        if name not in facts.why:
             continue
         for t, old, new, _seq in ev:
             for w in (old, new):
@@ -798,6 +849,7 @@ def compute(settings, live: list, configured: dict[str, bool | None], now: datet
             "unpriced": sorted(({"model": m, "calls": v["calls"], "tokens": v["tokens"]} for m, v in a["unpriced"].items()),
                                key=lambda x: (-x["calls"], x["model"])),
             "unmatched": sorted(unmatched[lane]),
+            "unmatchedWhy": {n: facts.why[n] for n in sorted(unmatched[lane])},
         })
     return {"month": month, "since": start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "lanes": out,
             "scannedBytes": scanned, "sessionsRead": len(found)}
