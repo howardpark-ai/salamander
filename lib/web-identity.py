@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""web-identity.py: the request headers a LOCAL caller of sala-web's unix socket sends so the sign-in guard lets it in (docs/web-proxy.md, *Require a sign-in*).
+
+`sala web-identity` prints them one per line, `Name: value`, for curl's `-H @file` (feed it a process substitution, never argv) or any client that reads lines.
+With SALA_REQUIRE_SIGNIN off it prints nothing, so a caller that adds the output changes nothing while the guard is off. Nothing is printed either when
+the guard has no identity door to use here: SALA_OWNER_IDENTITY_HEADER is unset, or SALA_TRUSTED_PROXY_KEY_FILE is set and the file is empty or unreadable
+(the identity header would be ignored without the key, so sending it only adds noise). Always exits 0; a caller treats an empty output as "no headers".
+
+The identity is the one the guard already accepts (web/src/sala_web/owner.py): the header SALA_OWNER_IDENTITY_HEADER names, carrying the first address of
+SALA_OWNER_EMAILS (`sala@localhost` when no owner list is set: with none every signed-in request is the owner's), and, when SALA_TRUSTED_PROXY_KEY_FILE
+is set, the key header (SALA_TRUSTED_PROXY_KEY_HEADER, default X-Stackshot-Proxy-Key) with the file's secret. The socket is mode 0600, so reaching it is
+already the owner's. Settings are read the way sala-web reads them (the environment, else sala's config file), at each call. No value is logged or
+put in a command line. Standard library only."""
+from __future__ import annotations
+
+import os
+import re
+import sys
+
+ON_VALUES = ("1", "true", "on", "yes")
+HEADER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]{0,63}$")
+EMAIL_RE = re.compile(r"[^\s\x00-\x1f\x7f@<>\"']{1,64}@[A-Za-z0-9.-]{1,190}")
+KEY_HEADER_DEFAULT = "X-Stackshot-Proxy-Key"
+LOCAL_ADDRESS = "sala@localhost"
+
+
+def _config_value(raw: str) -> str:
+    raw = raw.strip()
+    if raw[:1] in ("'", '"'):
+        end = raw.find(raw[0], 1)
+        val = raw[1:end] if end > 0 else raw[1:]
+    else:
+        val = re.split(r"\s+#", raw, maxsplit=1)[0].strip()
+    home = os.path.expanduser("~")
+    if val.startswith("~/") or val == "~":
+        val = home + val[1:]
+    return val.replace("${HOME}", home).replace("$HOME", home)
+
+
+def setting(name: str) -> str:
+    """The environment wins, else the last `NAME=value` line of sala's config file: the same reading as web/src/sala_web/config.py sala_setting."""
+    v = os.environ.get(name)
+    if v:
+        return v
+    path = os.environ.get("SALA_CONFIG") or os.path.join(os.path.expanduser("~"), ".config", "salamander", "config")
+    found = ""
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                m = re.match(r"\s*(?:export\s+)?" + re.escape(name) + r"=(.*)$", line.rstrip("\n"))
+                if m:
+                    found = _config_value(m.group(1))
+    except (OSError, UnicodeDecodeError):
+        return ""
+    return found
+
+
+def headers() -> list[tuple[str, str]]:
+    if setting("SALA_REQUIRE_SIGNIN").strip().lower() not in ON_VALUES:
+        return []
+    name = setting("SALA_OWNER_IDENTITY_HEADER").strip()
+    if not HEADER_RE.fullmatch(name):
+        return []
+    address = LOCAL_ADDRESS
+    for part in re.split(r"[,\s]+", setting("SALA_OWNER_EMAILS")):
+        if EMAIL_RE.fullmatch(part.strip()):
+            address = part.strip()
+            break
+    out = [(name, address)]
+    key_file = setting("SALA_TRUSTED_PROXY_KEY_FILE").strip()
+    if key_file:
+        try:
+            with open(key_file, "rb") as f:
+                secret = f.read(4096).strip().decode("latin-1")
+        except OSError:
+            return []
+        if not secret or re.search(r"[\x00-\x1f\x7f]", secret):
+            return []
+        key_name = setting("SALA_TRUSTED_PROXY_KEY_HEADER").strip()
+        out.append((key_name if HEADER_RE.fullmatch(key_name) else KEY_HEADER_DEFAULT, secret))
+    return out
+
+
+def main() -> int:
+    try:
+        text = "".join(f"{n}: {v}\n" for n, v in headers())
+    except Exception:
+        text = ""
+    sys.stdout.write(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -332,6 +332,8 @@ answers a signed-out one: a browser navigation (`GET` with `Accept: text/html`, 
 that is the Host the request came in on); every other request gets `401`, `text/plain`, the body `signed out: open the board in the browser to sign in again`,
 `Cache-Control: no-store` and no `Location`. With no `SALA_BOARD_URL` a browser gets the `401` too. A websocket is closed before it is accepted (code 1008).
 
+**Local callers.** A script on this box that reads sala-web over its unix socket (the back-lane watch's quota read, the after-deploy page check, the host move's socket check, the scheduled turn's panel read) has no proxy and no cookie, so with the guard on it would get the `401`. `sala web-identity` prints the headers the guard already accepts, one `Name: value` per line: the `SALA_OWNER_IDENTITY_HEADER` header with the first `SALA_OWNER_EMAILS` address (`sala@localhost` when no list is set), and, when `SALA_TRUSTED_PROXY_KEY_FILE` is set, the key header with the file's secret. Callers feed it to curl as `-H @<(sala web-identity)` so no value reaches a command line. With the guard off it prints nothing, and nothing is printed when the identity header is not set or the key file cannot be read (the guard would ignore the header without the key). The guard's list is unchanged.
+
 Allowed with no identity, the same open paths as the proxy's own site file and nothing more of the app: `GET`/`HEAD` of `/manifest.webmanifest`, `/sw.js`,
 the four icons under `/static/icons/` (`icon-192.png`, `icon-512.png`, `icon-512-maskable.png`, `apple-touch-icon.png`) and
 `/static/vendor/cm6-composer.min.js`; `GET /api/account` (it answers `"email": null`); `GET /app-signin/verify` (it answers its own 401); and
