@@ -490,7 +490,7 @@ board (`<board address>/#your-move`, `/#agents-at-work`, `/#queued-release`, `/#
 opens the board's own address). The board stays its own page with its own sign-in: nothing is embedded and the page never calls it. With no board address configured
 the Board group is not drawn, and with it the two groups' small headings are not either (the menu is the one Sessions list). A count shows only where this page already
 has the number: Your move and Working carry the top strip's counts, Overview the number of sessions it lists, Schedules and Machines the counts their tabs load; the other
-rows have none. Folded to the icon rail, each row keeps its name as `aria-label` and as a native `title` (a hover shows it); a click on an icon always follows the link, as it does on the open rail. A phone's drawer holds both groups (the bottom tab bar
+rows have none. Folded to the icon rail, each row keeps its name as `aria-label` (no native `title`: nothing opens on a hover); a click on an icon always follows the link, as it does on the open rail. A phone's drawer holds both groups (the bottom tab bar
 keeps its Chat and Overview tabs), and the search box and the groups scroll inside the drawer, so the foot stays in reach on a short window.
 
 The sidebar lists no session: the list of them is the Overview's Agents tab (Advanced). With Advanced on, the Chat entry carries the number of the chat

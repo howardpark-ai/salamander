@@ -5,7 +5,7 @@ Held, with a board address given (SALA_BOARD_URL), at 1280 x 800 unless said, in
   - the menu, top to bottom: Search, Chat, the Board group (Your move, Working, Awaiting deploy, Waiting, Done, Projects, Canvas), then the Sessions group (Overview,
     Schedules and Machines with Advanced on, Usage), the two groups each under a small heading; the same order open, folded and in the 390 px drawer;
   - a click on a Board row follows the row's address, under the board's own address; Canvas, which has no list of its own, opens the board's address;
-  - the folded rail shows icons only, each with its name as a native title; a pointer click on a row follows its link (no tip), and nothing opens on hover;
+  - the folded rail shows icons only, each with its name as aria-label and no native title; a pointer click on a row follows its link (no tip), and nothing opens on hover;
   - at 390 px the menu button opens the drawer and the drawer holds both groups;
   - with no board address the Board group is not drawn, and nor is a heading over the one group left.
 Not held here: the board itself (another page, with its own sign-in)."""
@@ -85,14 +85,15 @@ def test_a_tap_on_a_board_row_follows_its_address_under_the_board(served, browse
     assert browser.evaluate("window.__taps") == [["v3-board-" + k, False] for k, _, _ in BOARD_ROWS]
 
 
-def test_the_folded_rail_shows_icons_only_with_the_name_as_a_hover_title_and_no_tip(served, browser, monkeypatch):
+def test_the_folded_rail_shows_icons_only_with_the_name_as_aria_label_and_no_title_or_tip(served, browser, monkeypatch):
     menu_at(browser, served, monkeypatch)
     press(browser, "#v3-side-fold")
     assert wait_for(browser, "document.documentElement.getAttribute('data-v3-side') === 'folded'", 5.0)
     assert browser.evaluate("[...document.querySelectorAll('#sidebar .v3-lbl')].filter((e) => e.getClientRects().length).length") == 0, "icons only"
     assert browser.evaluate("document.querySelector('#v3-board-group .v3-gh').getClientRects().length") == 0, "no heading on the rail"
-    assert browser.evaluate("document.getElementById('v3-board-done').title") == "Done", "the name is the native title"
-    assert browser.evaluate("document.getElementById('v3-go-chat').title") == "Chat"
+    assert browser.evaluate("document.getElementById('v3-board-done').getAttribute('aria-label')") == "Done", "the name is the aria-label"
+    assert browser.evaluate("document.getElementById('v3-go-chat').getAttribute('aria-label')") == "Chat"
+    assert browser.evaluate("[...document.querySelectorAll('#sidebar a.v3-nav')].filter((a) => a.hasAttribute('title')).length") == 0, "no native title: it opens on a hover"
     assert browser.evaluate("!document.getElementById('v3-rail-tip')"), "there is no tip element"
 
 
