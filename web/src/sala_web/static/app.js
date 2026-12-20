@@ -3596,7 +3596,7 @@ function restoreAnchor(a) {
 // Pinned: the view follows the bottom (on open, as late content such as images changes height, on new messages).
 // Only the user scrolling up unpins; reaching the bottom again re-pins. Programmatic scrolls only ever go down,
 // so they cannot unpin.
-const chatScroll = { pinned: true, unseen: false, lastTop: 0, savedTop: 0, toggledAt: 0 };
+const chatScroll = { pinned: true, unseen: false, lastTop: 0, savedTop: 0, toggledAt: -Infinity };
 const NEAR_BOTTOM = 80;
 const pane = () => $("#chat-pane");
 const distFromBottom = () => { const p = pane(); return p.scrollHeight - p.scrollTop - p.clientHeight; };
