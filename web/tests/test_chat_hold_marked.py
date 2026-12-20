@@ -9,7 +9,7 @@ Only `[for <owner>] urgent: <reason>` is the urgent mark.
 Held here:
   - the first reply after his message draws; a second, marked reply of a digesting turn is held: not in the thread, an answer-ready row, a held group a press draws;
   - the urgent mark still draws at once, and a marked reply that comes while the gate is open (after a pre-answer) still draws;
-  - the held replies draw in file order, after his next message, which opens the gate;
+  - his next message does not draw a held reply as written, above or below the answer to it (SA-15, SA-16: the session writes the news fresh at his prompt);
   - a reload (every cache cold, the thread read again) releases nothing;
   - what the thread's last message and the unread count see is the same: a held marked reply is none of them.
 
@@ -96,11 +96,13 @@ def test_a_second_reply_after_his_message_that_opens_with_the_mark_is_held_not_d
     assert "rB" not in CC.drawable(w.path, OWNER, w.state)
 
 
-def test_his_next_message_releases_the_held_marked_reply_where_it_was_written(w):
+def test_his_next_message_does_not_draw_the_held_marked_reply_as_written(w):
     w.lines(*after_his_message())
     w.draw("a3", 22)
     w.lines(*after_his_message(), user("h3", 50, "thanks"), assistant("a4", 51, say("You are welcome.")))
-    assert w.texts()[-3:] == [SECOND, "thanks", "You are welcome."]       # time order: written before his message, so drawn before it
+    assert SECOND not in w.texts() and w.texts()[-2:] == ["thanks", "You are welcome."]       # the answer to his prompt comes first and the held text is not replayed
+    assert "rB" not in [m["uuid"] for m in page(w, 50)] and "rB" not in CC.drawable(w.path, OWNER, w.state)
+    assert CC.held(w.path, OWNER, w.state) == []                       # it left the queue: nothing is drawn later either
 
 
 def test_the_urgent_mark_still_draws_at_once_with_the_gate_closed(w):
@@ -118,13 +120,13 @@ def test_a_marked_reply_with_the_gate_open_still_draws(w):
 
 # ---------- the order, and a reload ----------
 
-def test_held_marked_replies_draw_in_file_order_when_he_types_next(w):
+def test_held_marked_replies_are_not_drawn_as_written_when_he_types_next(w):
     w.lines(*after_his_message_twice())
     assert CC.held(w.path, OWNER, w.state) == [frozenset({"rB"}), frozenset({"rD"})]
     assert FIRST not in w.texts() and SECOND not in w.texts()
     w.lines(*after_his_message_twice(), user("h3", 50, "thanks"), assistant("a4", 51, say("You are welcome.")))
-    assert [t for t in w.texts() if t in (FIRST, SECOND)] == [FIRST, SECOND]        # oldest first, never reversed
-    assert [m["uuid"] for m in page(w, 50)][-4:] == ["rB", "rD", "h3", "a4"]      # time order, oldest first
+    assert FIRST not in w.texts() and SECOND not in w.texts()
+    assert [m["uuid"] for m in page(w, 50)][-2:] == ["h3", "a4"] and CC.held(w.path, OWNER, w.state) == []
 
 
 def test_a_reload_releases_nothing(w):
@@ -168,10 +170,10 @@ def test_marked_replies_of_peer_turns_after_his_last_message_are_held_and_a_page
     assert not CC.drawable(w.path, OWNER, w.state) & {"q0", "q1", "q2"}
 
 
-def test_held_marked_replies_of_peer_turns_draw_in_file_order_when_he_types_next(w):
+def test_held_marked_replies_of_peer_turns_are_not_drawn_as_written_when_he_types_next(w):
     w.lines(*peer_replies(2), user("h3", 90, "thanks"), assistant("a4", 91, say("You are welcome.")))
     t = w.texts()
-    assert t[-4:] == ["Reply 0.", "Reply 1.", "thanks", "You are welcome."]      # time order, in file order
+    assert t[-2:] == ["thanks", "You are welcome."] and "Reply 0." not in t and "Reply 1." not in t
 
 
 def test_the_urgent_mark_of_a_peer_turn_still_draws_at_once(w):

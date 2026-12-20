@@ -39,7 +39,9 @@ def append(served, lines: list[dict]) -> None:
 # ── the switch ───────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("size", SIZES)
 def test_the_switch_shows_and_hides_the_kept_lines_and_its_count_is_the_number_of_lines(served, browser, monkeypatch, size):
-    write(served, stamp(scenario()))
+    # the board's turn and its reply for the owner are left out: that reply comes after an answer, so it is held and his next prompt withdraws it (SA-15, SA-16),
+    # and a withdrawn reply is no part of what this test holds (a count that is the number of lines)
+    write(served, stamp([d for d in scenario() if "Item 7" not in json.dumps(d)]))
     open_real(browser, served, monkeypatch, size)
     assert wait_for(browser, "document.querySelectorAll('#chat > .msg.kept').length === 4", 10.0)
     s = browser.evaluate(LINES)
@@ -48,7 +50,7 @@ def test_the_switch_shows_and_hides_the_kept_lines_and_its_count_is_the_number_o
     for gone in ("Checking.", "[for", "<!-- sala", "&lt;!-- sala", "sala -->"):
         assert gone not in s["dom"], gone       # in the page at all, hidden or not: a hidden turn's own lines are never sent, and no mark is drawn
     assert "What is due on Friday?" in s["page"] and "The deck is due at noon." in s["page"], "the owner's turns show"
-    assert "Item 7 needs your answer today." in s["page"] and "Slide 4 is drawn." in s["page"], "a hidden turn for the owner shows its reply, the mark off"
+    assert "Slide 4 is drawn." in s["page"], "a hidden turn for the owner shows its reply, the mark off"
     assert browser.evaluate("document.querySelectorAll('#chat details.tool').length") >= 1, "a turn the owner started streams whole: its tool call is there"
     click_switch(browser)
     assert wait_for(browser, "document.querySelectorAll('#chat > .msg.kept').length === 4 && [...document.querySelectorAll('#chat > .msg.kept')].every((n) => n.getClientRects().length)", 5.0)

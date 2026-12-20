@@ -134,10 +134,10 @@ def test_a_click_turn_releases_nothing_and_its_reply_draws(w):
     assert [r["state"] for r in w.rows(60)] == ["answer-ready", "answer-ready"]     # the click makes no row of its own and moves nobody's gate
 
 
-def test_a_normal_human_turn_still_releases_the_queue(w):
+def test_a_normal_human_turn_still_empties_the_queue_without_replaying_it(w):
     with_turn(w, "c1", "thanks, and one more thing", "You are welcome.")
     assert w.queue() == []
-    assert {"The first ask is finished.", "The second ask is finished."} <= set(w.texts())
+    assert not {"The first ask is finished.", "The second ask is finished."} & set(w.texts())
 
 
 def test_a_click_turn_the_owner_spoke_into_releases(w):
@@ -172,7 +172,7 @@ def test_a_superseded_reply_is_never_drawn_even_after_his_next_message_or_a_pres
     w.draw("a3", 22)
     CS.add(w.state, ["rA2"])
     texts = w.texts()
-    assert "The first ask is finished." not in texts and "The second ask is finished." in texts      # released by his message, but not the superseded one
+    assert "The first ask is finished." not in texts and "The second ask is finished." not in texts      # his message replays neither (SA-15, SA-16)
     assert [r["state"] for r in w.rows(100)] == ["deliver-now"]      # the lines alone: the panel draws the ledger's open rows, and it closed this one at his next message
 
 

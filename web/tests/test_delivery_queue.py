@@ -1,8 +1,9 @@
-"""The one hold-decision function (`deliveryqueue.decide`): its rule matrix, the replay of a held reply that his later message releases, and a source check
+"""The one hold-decision function (`deliveryqueue.decide`): its rule matrix, the replay of a held reply when his later message arrives, and a source check
 that no second copy of the rule exists.
 
-The replay: a reply written while the chat's last message is an answer is held; the owner types a message later; the reply is then released. It is drawn where it
-was written, BEFORE his later message (time order), on a page that holds both and on a page too small to hold both.
+The replay (docs/principles.md SA-15 and SA-16): a reply written while the chat's last message is an answer is held; the owner types a message later. The answer
+to that prompt comes first, and the held reply is not drawn as written, neither above his message (time order) nor below the answer: the session writes the news
+fresh at his prompt, from what it received earlier.
 
 All names are invented."""
 
@@ -56,7 +57,7 @@ def boom(ts):
     (R(), opened(drawn=frozenset({"r"})), (DQ.DROP, DQ.DRAWN)),
     (R(uuid=None), opened(drawn=frozenset({"r"})), (DQ.DELIVER, DQ.OPEN_GATE)),
     (R(ts=10), closed(prompt=20), (DQ.HOLD, DQ.GATE)),
-    (R(ts=10), DQ.Ctx(last={"by": "human", "ts": 20}, prompt=20), (DQ.DELIVER, DQ.OPEN_GATE)),   # waited: delivered, and drawn where it was written
+    (R(ts=10), DQ.Ctx(last={"by": "human", "ts": 20}, prompt=20), (DQ.DELIVER, DQ.OPEN_GATE)),   # the gate is open: a new reply draws (a reply that waited is withdrawn by the caller)
     (R(ts=10, urgent=True), closed(prompt=20), (DQ.DELIVER, DQ.URGENT)),
     (R(ts=10), DQ.Ctx(prompt=20, shown=15), (DQ.DROP, DQ.PASSED)),                          # he typed and a newer reply was drawn
     (R(ts=10), DQ.Ctx(prompt=20, shown=5), (DQ.DELIVER, DQ.OPEN_GATE)),                  # the drawn reply is older: not passed
@@ -81,22 +82,22 @@ def test_an_urgent_reply_is_not_blocked_by_a_closed_gate_but_is_by_the_hooks():
 
 # ---------- the replay ----------
 
-def test_a_reply_held_behind_an_answer_and_released_by_his_next_message_stays_where_it_was_written_and_is_not_moved_under_it(w):
+def test_a_reply_held_behind_an_answer_is_not_drawn_as_written_when_his_next_message_arrives(w):
     w.lines(*after_his_message())                                       # rB (31) is the second reply: held behind the answer a3
     assert SECOND not in w.texts() and CC.held(w.path, OWNER, w.state) == [frozenset({"rB"})]
     cold()
     w.lines(*after_his_message(), user("h3", 50, "thanks"))
-    ids = [m["uuid"] for m in page(w, 50)]
-    assert ids.index("rB") < ids.index("h3"), ids                       # time order: written before his message, drawn before it
-    assert ids[-2:] == ["rB", "h3"]
-    assert "rB" in [m["uuid"] for m in page(w, 2)]                      # a short page keeps the same order
-    assert "rB" in CC.drawable(w.path, OWNER, w.state)                  # unread counts and notices see the same set as before
+    for n in (50, 2):                                                   # a page that holds everything and a page too small to
+        assert "rB" not in [m["uuid"] for m in page(w, n)]              # not above his message (time order), not replayed anywhere
+    assert [m["uuid"] for m in page(w, 50)][-1] == "h3"
+    assert "rB" not in CC.drawable(w.path, OWNER, w.state) and CC.held(w.path, OWNER, w.state) == []
 
 
-def test_the_released_reply_stays_before_his_message_and_the_fresh_answer_follows_it(w):
+def test_the_answer_to_his_prompt_comes_first_and_the_held_text_is_not_drawn_under_or_above_it(w):
     w.lines(*after_his_message(), user("h3", 50, "thanks"), assistant("a4", 51, say("You are welcome.")))
     ids = [m["uuid"] for m in page(w, 50)]
-    assert ids[-3:] == ["rB", "h3", "a4"], ids
+    assert ids[-2:] == ["h3", "a4"] and "rB" not in ids, ids
+    assert SECOND not in w.texts()
 
 
 # ---------- the replay with the screen's drawn log ----------
@@ -115,21 +116,21 @@ def replay(w, *lines, seen=()):
     return CC.groups_from(turns, facts, OWNER)[0]
 
 
-def test_a_held_reply_the_screen_drew_is_not_moved_after_his_message(w):
-    """The page drew the reply; the next read keeps it where it was written."""
+def test_a_held_reply_the_screen_drew_is_not_replayed_after_his_message(w):
+    """Whatever the screen's log says, the reply his message found waiting is not drawn as written."""
     out = replay(w, *after_his_message(), user("h3", 50, "thanks"), seen=[("rB", 51)])
-    assert "rB" in out and not hasattr(out, "late")
+    assert "rB" not in out
 
 
-def test_a_held_reply_is_not_moved_when_a_newer_reply_was_drawn_too(w):
-    """A newer reply was drawn as well (the screen's newest is later than the held reply): the held reply keeps its own place."""
+def test_a_held_reply_is_not_replayed_when_a_newer_reply_was_drawn_too(w):
+    """A newer reply was drawn as well: the answer to his prompt is drawn, the held reply is not."""
     out = replay(w, *after_his_message(), user("h3", 50, "thanks"), assistant("a4", 52, say("You are welcome.")), seen=[("rB", 51), ("a4", 53)])
-    assert "rB" in out and not hasattr(out, "late")
+    assert "rB" not in out
 
 
-def test_a_held_reply_with_no_drawn_log_is_not_moved(w):
+def test_a_held_reply_with_no_drawn_log_is_not_replayed(w):
     out = replay(w, *after_his_message(), user("h3", 50, "thanks"))
-    assert "rB" in out and not hasattr(out, "late")
+    assert "rB" not in out
 
 
 # ---------- one function ----------

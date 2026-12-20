@@ -4,7 +4,7 @@ Before this module three places held or released a reply, each with its own copy
 the strip's gate (stripproject), and the pin at the bottom of the newest page (chatthread._pins). They could disagree, and one case did: a reply written at 03:19
 while the chat's last message was an answer was held, the owner typed at 03:22, and the chat drew the reply in the place of the file, above his message. Now
 every one of them builds the facts and asks `decide`; none of them holds a rule of its own. The owner's later rule: nothing written earlier is moved under his
-later message (the chat is in time order), so a reply the gate held is read in its own place once released.
+later message (the chat is in time order). That rule is replaced (SA-15, SA-16): a reply the gate held is not drawn as written once his message arrives, since the answer to his prompt comes first and the held news is written fresh by the session.
 
 THE RULE, in the order `decide` applies it:
 
@@ -12,11 +12,10 @@ THE RULE, in the order `decide` applies it:
   2. drop     a reply the screen has already drawn: it is delivered, it stays where it is.
   3. drop     a reply the conversation has passed: the owner typed after it AND the screen drew a newer reply. Nothing delivers it late. These two rules read what
               the screen drew, so only a caller that has the screen's facts as of the moment asked gives them (`Ctx.drawn`, `Ctx.shown`): the strip does, to close a row
-              the page drew or mark it passed. The chat's causal rule (chatcausal.groups_from) does not: a reply it held was held when it was written, and one released
-              by the owner's message is drawn where it was written, whatever the screen's log of the whole transcript says.
+              the page drew or mark it passed. The chat's causal rule (chatcausal.groups_from) does not: a reply it held was held when it was written, and one the owner's message found waiting is withdrawn, whatever the screen's log of the whole transcript says.
   4. hold     a reply that is not final: its Stop hooks have not passed (the caller says so: a reply younger than the hook wait).
   5. hold     the gate is closed (below) and the reply is not urgent.
-  6. deliver  anything else. A delivered reply is drawn where it was written (time order); a reply that waited is never moved under a later message of the owner.
+  6. deliver  anything else. A delivered reply is drawn where it was written (time order); a reply that waited is withdrawn by its caller when the owner's next message arrives (chatcausal.groups_from).
 
 THE GATE (the owner's rule of Dec 7th, `last_is_open`): an answer is drawn at once only while the gate is OPEN, so that answers do not pile up in the chat. It is
 open when the chat's last message is the owner's, or is a pre-answer, or there is none. It is closed when the last message is an answer. A last message whose

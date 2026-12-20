@@ -252,7 +252,7 @@ def test_a_digesting_reply_after_an_answer_is_held_until_the_owners_next_message
     assert [(r["state"], r["why"]) for r in w.rows(60)] == [("answer-ready", "")]                 # and the strip says so, with no tap
     assert "ready" not in w.rows(60)[0] and "tapped" not in w.rows(60)[0]
     w.lines(*two_works_then_another_question(), user("h3", 40, "thanks"), assistant("a4", 41, say("You are welcome.")))
-    assert w.texts() == [ASK, "I handed that to two agents.", OTHER, "Lima.", "B finished, so that is the whole answer.", "thanks", "You are welcome."]   # released by his message: drawn where it was written, before it
+    assert w.texts() == [ASK, "I handed that to two agents.", OTHER, "Lima.", "thanks", "You are welcome."]   # his message does not replay it (SA-15, SA-16): the session writes the news fresh
 
 
 def test_a_digesting_reply_after_a_pre_answer_or_the_owners_message_draws_at_once(w, monkeypatch):
@@ -373,9 +373,7 @@ def ref_draws_from(turns, facts, owner, digest):
     held: list = []
     for i, t in enumerate(turns):
         if t.by == "human":
-            for h in held:
-                out |= h
-            held = []
+            held = []              # his message withdraws what waited: it is not drawn as written (SA-15, SA-16)
             continue
         end = digest.get(t.uuid)
         if end is None:
