@@ -39,7 +39,7 @@ PAGES = [pytest.param("/chat", id="chat"), pytest.param("/v3/overview", id="over
 
 
 # the Sessions group's rows, by the Advanced switch (the test server's account is the owner's, so Usage is there with it off too)
-ROWS = {False: ["v3-go-overview", "v3-go-chat", "v3-go-usage"], True: ["v3-go-overview", "v3-go-chat", "v3-go-schedules", "v3-go-machines", "v3-go-usage"]}
+ROWS = {False: ["v3-go-chat", "v3-go-overview", "v3-go-usage"], True: ["v3-go-chat", "v3-go-overview", "v3-go-schedules", "v3-go-machines", "v3-go-usage"]}
 
 
 def side_at(browser, served, monkeypatch, path="/chat", size=DESKTOP, scheme="light", on=False, scripts=(), peers=False) -> None:
@@ -53,7 +53,7 @@ def side_at(browser, served, monkeypatch, path="/chat", size=DESKTOP, scheme="li
     # data-v3-side is set when the script loads, before the saved prefs are read: the page is in step with the switch only when the gate has taken the Schedules and Machines rows
     # out (off) or kept it (on) and the rail has set data-v3-advanced, which un-hides it
     gate = f"!!document.getElementById('v3-go-schedules') === {json.dumps(on)} && document.documentElement.hasAttribute('data-v3-advanced') === {json.dumps(on)}"
-    assert wait_for(browser, gate, 20.0), browser.evaluate("[...document.querySelectorAll('#v3-screens .v3-nav')].map((a) => a.id)")
+    assert wait_for(browser, gate, 20.0), browser.evaluate("[...document.querySelectorAll('#v3-screens-top .v3-nav, #v3-screens .v3-nav')].map((a) => a.id)")
 
 
 def reload(browser) -> None:
@@ -84,7 +84,7 @@ SLOW_PREFS = """(() => { const real = window.fetch.bind(window);
 @pytest.mark.parametrize("on", [False, True], ids=["advanced-off", "advanced-on"])
 def test_side_at_returns_only_after_the_advanced_gate_has_run(served, browser, monkeypatch, on):
     side_at(browser, served, monkeypatch, "/v3/search?q=needle", DESKTOP, on=on, scripts=[SLOW_PREFS])
-    nav = browser.evaluate(f"[...document.querySelectorAll('#v3-screens .v3-nav:not(.v3-nav-folded)')].filter({SHOWN}).map((a) => a.id)")
+    nav = browser.evaluate(f"[...document.querySelectorAll('#v3-screens-top .v3-nav:not(.v3-nav-folded), #v3-screens .v3-nav:not(.v3-nav-folded)')].filter({SHOWN}).map((a) => a.id)")
     assert nav == ROWS[on], nav
 
 
@@ -93,7 +93,7 @@ def test_side_at_returns_only_after_the_advanced_gate_has_run(served, browser, m
 def test_the_sidebar_is_on_the_chat_and_on_pages_that_are_not_the_chat_docked_on_a_wide_window(served, browser, monkeypatch, path, on):
     side_at(browser, served, monkeypatch, path, DESKTOP, on=on)
     got = browser.evaluate(f"""({{ side: {SHOWN}(document.getElementById('sidebar')), mark: {SHOWN}(document.getElementById('v3-wordmark')),
-      nav: [...document.querySelectorAll('#v3-screens .v3-nav:not(.v3-nav-folded)')].filter({SHOWN}).map((a) => a.id), width: {WIDTH}, pos: getComputedStyle(document.getElementById('sidebar')).position,
+      nav: [...document.querySelectorAll('#v3-screens-top .v3-nav:not(.v3-nav-folded), #v3-screens .v3-nav:not(.v3-nav-folded)')].filter({SHOWN}).map((a) => a.id), width: {WIDTH}, pos: getComputedStyle(document.getElementById('sidebar')).position,
       sidebars: document.querySelectorAll('#sidebar, #v3-sidebar, .v3-sidebar').length, asides: document.querySelectorAll('aside').length,
       open:{SHOWN}(document.getElementById('v3-rail-open')), search: {SHOWN}(document.getElementById('side-q')) }})""")
     assert got["side"] and got["mark"] and got["pos"] == "static" and got["width"] == 260, got
@@ -109,7 +109,7 @@ def test_on_a_phone_the_sidebar_is_the_drawer_the_bars_button_opens_on_the_chat_
     assert shut == {"side": False, "button": True, "overflow": 0}, shut
     open_drawer(browser)
     got = browser.evaluate(f"""({{ mark: {SHOWN}(document.getElementById('v3-wordmark')), label: {SHOWN}(document.querySelector('#v3-go-chat .v3-lbl')),
-      nav: [...document.querySelectorAll('#v3-screens .v3-nav:not(.v3-nav-folded)')].filter({SHOWN}).map((a) => a.id), fold: {SHOWN}(document.getElementById('v3-side-fold')),
+      nav: [...document.querySelectorAll('#v3-screens-top .v3-nav:not(.v3-nav-folded), #v3-screens .v3-nav:not(.v3-nav-folded)')].filter({SHOWN}).map((a) => a.id), fold: {SHOWN}(document.getElementById('v3-side-fold')),
       tabs: [...document.querySelectorAll('#v3-tabs .v3-tab')].filter({SHOWN}).map((a) => a.id), search: {SHOWN}(document.getElementById('side-q')),
       close: {SHOWN}(document.getElementById('side-close')), overflow: {OVERFLOW} }})""")
     assert got["mark"] and got["fold"] and got["search"] and not got["close"] and got["overflow"] == 0, got
@@ -202,12 +202,12 @@ def test_the_fold_button_folds_to_an_icon_rail_and_the_choice_is_there_after_a_r
     fold(browser)
     got = browser.evaluate(f"""({{ state: {STATE}, saved: localStorage.getItem({json.dumps(SIDE)}), width: {WIDTH}, expanded: document.getElementById('v3-side-fold').getAttribute('aria-expanded'),
       labels: [...document.querySelectorAll('#sidebar .v3-lbl')].filter({SHOWN}).length, search: {SHOWN}(document.getElementById('v3-sec-search')), foot: {SHOWN}(document.getElementById('v3-side-foot')), footKids: [...document.getElementById('v3-side-foot').children].filter({SHOWN}).map((e) => e.id),
-      icons:[...document.querySelectorAll('#v3-screens .v3-nav')].filter({SHOWN}).map((a) => a.id),
-      names: [...document.querySelectorAll('#v3-screens .v3-nav')].filter({SHOWN}).every((a) => !!a.getAttribute('aria-label')), mark: {SHOWN}(document.getElementById('v3-wordmark')),
+      icons:[...document.querySelectorAll('#v3-screens-top .v3-nav, #v3-screens .v3-nav')].filter({SHOWN}).map((a) => a.id),
+      names: [...document.querySelectorAll('#v3-screens-top .v3-nav, #v3-screens .v3-nav')].filter({SHOWN}).every((a) => !!a.getAttribute('aria-label')), mark: {SHOWN}(document.getElementById('v3-wordmark')),
       mainLeft: document.getElementById('main').getBoundingClientRect().left, overflow: {OVERFLOW} }})""")
     assert got["state"] == "folded" and got["saved"] == "folded" and got["width"] == 60 and got["expanded"] == "false", got
     assert got["labels"] == 0 and not got["search"] and got["foot"] and got["footKids"] == ["v3-acc-row"] and got["names"] and not got["mark"], got   # the rail's foot is the account avatar alone
-    assert got["icons"] == ROWS[True] + ["v3-nav-search"] and got["mainLeft"] == 60 and got["overflow"] == 0, got
+    assert got["icons"] == ["v3-nav-search"] + ROWS[True] and got["mainLeft"] == 60 and got["overflow"] == 0, got
     reload(browser)
     assert browser.evaluate(STATE) == "folded" and browser.evaluate(WIDTH) == 60 and browser.evaluate(f"localStorage.getItem({json.dumps(SIDE)})") == "folded"
     fold(browser)
@@ -296,7 +296,7 @@ def test_every_target_in_the_sidebar_is_44_px_and_the_toggle_says_whether_it_is_
     assert browser.evaluate("document.getElementById('v3-side-fold').getAttribute('aria-controls')") == "sidebar" and browser.evaluate("!!document.getElementById('v3-side-fold').getAttribute('aria-label')")
     if not folded:
         open_account_pop(browser)   # the theme, language and Advanced rows are in the popup the account row opens
-    small = browser.evaluate(f"""[...document.querySelectorAll('#v3-wordmark, #v3-side-fold, #v3-screens .v3-nav, #v3-sec-search .v3-search, #v3-side-foot a, #v3-acc-row, #v3-sec-advanced .v3-row, #v3-theme')]
+    small = browser.evaluate(f"""[...document.querySelectorAll('#v3-wordmark, #v3-side-fold, #v3-screens-top .v3-nav, #v3-screens .v3-nav, #v3-sec-search .v3-search, #v3-side-foot a, #v3-acc-row, #v3-sec-advanced .v3-row, #v3-theme')]
       .filter({SHOWN}).map((e) => ({{ id: e.id || e.className, h: e.getBoundingClientRect().height, w: e.getBoundingClientRect().width }})).filter((r) => r.h < 43.9 || (r.id.includes('fold') && r.w < 43.9))""")
     assert small == [], small
     if not folded:

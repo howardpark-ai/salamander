@@ -172,20 +172,20 @@ ROWS = r"""(() => {
   const mb = menu.getBoundingClientRect();
   return { ids: kids.map((e) => e.id), heads, rows, controls, menu: { t: mb.top, b: mb.bottom, l: mb.left, r: mb.right, sh: menu.scrollHeight, ch: menu.clientHeight, oy: getComputedStyle(menu).overflowY },
            w: innerWidth, h: innerHeight, scrollW: document.documentElement.scrollWidth, version: [...(q('#v3-side-foot') || menu).querySelectorAll('.v3-version')].filter(shown).map(txt),
-           session: shown(q('#menu-session')), tabs: shown(q('#menu-view .tabs')), searchInMenu: !!q('#top-tools #side-search'), searchInSide: !!q('#sidebar #side-search'), searchInSection: !!q('#sidebar #v3-sec-search #side-search'), screens: [...document.querySelectorAll('#sidebar nav#v3-screens a')].filter(shown).map((a) => [a.id, txt(a.querySelector('.v3-lbl') || a)]) }; })()"""
+           session: shown(q('#menu-session')), tabs: shown(q('#menu-view .tabs')), searchInMenu: !!q('#top-tools #side-search'), searchInSide: !!q('#sidebar #side-search'), searchInSection: !!q('#sidebar #v3-sec-search #side-search'), screens: [...document.querySelectorAll('#sidebar nav#v3-screens-top a, #sidebar nav#v3-screens a')].filter(shown).map((a) => [a.id, txt(a.querySelector('.v3-lbl') || a)]) }; })()"""
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)
 @pytest.mark.parametrize("size", SIZES)
 def test_the_sidebar_holds_the_screens_the_search_box_and_three_sections_with_the_version_line_last(served, browser, monkeypatch, size, scheme):
-    """The ⋯ menu's entries are in the sidebar: the Sessions group (Overview, Chat, Usage) on top, the search box under it, then the foot (the account row, whose popup holds Settings and Advanced; the version line)."""
+    """The ⋯ menu's entries are in the sidebar: the search box, Chat and the Sessions group (Overview, Usage) on top, then the foot (the account row, whose popup holds Settings and Advanced; the version line)."""
     menu_at(browser, served, monkeypatch, size, scheme)
     m = browser.evaluate(ROWS)
     assert m["heads"] == ["Settings"], m["heads"]   # the Advanced switch is a row with no title over it; the groups and the search box sit above the foot
     assert m["ids"] == (["v3-sec-tools"] if size == PHONE else []) + ["v3-sec-settings", "v3-sec-advanced"], m["ids"]   # a phone's popup also holds the Shell and Reload rows (Tools)   # the popup's sections (no account source here); the version line is in the foot, outside it
     assert [r["cls"] for r in m["rows"]] == (["v3-acc-tool"] * 2 if size == PHONE else []) + ["v3-color"] + (["v3-color-pick"] if scheme == "dark" else []) + ["v3-lang", "v3-push", "v3-adv"], [r["cls"] for r in m["rows"]]   # a phone's Shell and Reload rows lead
     by = {r["cls"]: r["text"].replace("?", "").strip() for r in m["rows"]}
-    SESSIONS = [["v3-go-overview", "Overview"], ["v3-go-chat", "Chat"], ["v3-go-usage", "Usage"]]   # Schedules and Machines are Advanced's, Usage the owner's (this server has no owner list)
+    SESSIONS = [["v3-go-chat", "Chat"], ["v3-go-overview", "Overview"], ["v3-go-usage", "Usage"]]   # Schedules and Machines are Advanced's, Usage the owner's (this server has no owner list)
     assert m["screens"] == SESSIONS, m["screens"]   # the drawer holds the whole menu, a phone's too
     if size == PHONE:   # and the bar keeps Chat and Overview as tabs
         tabs = browser.evaluate("[...document.querySelectorAll('#v3-tabs .v3-tab')].filter((a) => a.getClientRects().length).map((a) => [a.id, a.querySelector('.v3-tab-t').textContent.trim()])")
@@ -197,8 +197,8 @@ def test_the_sidebar_holds_the_screens_the_search_box_and_three_sections_with_th
     assert m["version"] == [VERSION] and m["rows"][-1]["b"] <= browser.evaluate("document.getElementById('v3-version').getBoundingClientRect().top") + 0.5, m
     assert m["session"] is False and m["tabs"] is False, "the session's facts and the Chat / Terminal switch are not drawn"
     assert m["searchInSection"] is True and m["searchInSide"] is True and m["searchInMenu"] is False, "the search box is the sidebar's own form, in its own section above the lower part"
-    # the order down the sidebar: the screens, the search box, the lower part
-    parts = ['#sidebar .side-head', '#v3-screens', '#v3-sec-search', '#v3-side-foot']
+    # the order down the sidebar: the search box, the screens, the lower part
+    parts = ['#sidebar .side-head', '#v3-sec-search', '#v3-screens', '#v3-side-foot']
     order = browser.evaluate(f"{json.dumps(parts)}.map((s) => document.querySelector(s).getBoundingClientRect().top)")
     assert order == sorted(order) and len(set(order)) == 4, order
     # Chat is where the page is
@@ -222,8 +222,8 @@ def test_at_390_the_menu_fits_the_window_and_every_row_and_control_is_44_px_high
     assert len(taps) == 2 and all(all(t) for t in taps), taps
     search = browser.evaluate("['side-q', 'side-search'].map((i) => { const e = document.getElementById(i); return e && [i, e.getBoundingClientRect().height]; })")   # the box is above the lower part now
     assert all(search) and all(h >= 43.9 for _, h in search), search
-    screens = browser.evaluate("[...document.querySelectorAll('#v3-screens a')].filter((a) => a.getClientRects().length).map((a) => [a.id, a.getBoundingClientRect().height])")
-    assert [i for i, _ in screens] == ["v3-go-overview", "v3-go-chat", "v3-go-usage"] and all(h >= 43.9 for _, h in screens), screens   # the drawer holds the whole menu; the bar's tab is 48 px (57 px with its margin and rule, 81 px with a 24 px inset)
+    screens = browser.evaluate("[...document.querySelectorAll('#v3-screens-top a, #v3-screens a')].filter((a) => a.getClientRects().length).map((a) => [a.id, a.getBoundingClientRect().height])")
+    assert [i for i, _ in screens] == ["v3-go-chat", "v3-go-overview", "v3-go-usage"] and all(h >= 43.9 for _, h in screens), screens   # the drawer holds the whole menu; the bar's tab is 48 px (57 px with its margin and rule, 81 px with a 24 px inset)
     tabs = browser.evaluate("[...document.querySelectorAll('#v3-tabs .v3-tab')].filter((a) => a.getClientRects().length).map((a) => [a.id, a.getBoundingClientRect().height, a.getBoundingClientRect().width])")
     assert len(tabs) == 2 and all(h >= 43.9 and w >= 43.9 for _, h, w in tabs), tabs
     assert all(c["h"] >= 43.9 for c in m["controls"] if c["tag"] == "label"), [c for c in m["controls"] if c["tag"] == "label"]
@@ -476,7 +476,7 @@ STRUCT = r"""(() => {
              first: rows.length ? txt(rows[0].querySelector('.v3-grow') || rows[0]) : null, box: box(s), grp: grps.length ? box(grps[0]) : null, rowBoxes: rows.map(box), head: h ? box(h) : null,
              rowsInside: grps.length === 1 && rows.every((r) => { const b = box(r), g = box(grps[0]); return b.t >= g.t - 0.5 && b.b <= g.b + 0.5 && b.l >= g.l - 0.5 && b.r <= g.r + 0.5; }) };
   });
-  const nav = [...document.querySelectorAll('#v3-screens .v3-nav:not(.v3-nav-folded)')].filter(shown).map(box);
+  const nav = [...document.querySelectorAll('#v3-screens-top .v3-nav:not(.v3-nav-folded), #v3-screens .v3-nav:not(.v3-nav-folded)')].filter(shown).map(box);
   return { secs, nav };
 })()"""
 
@@ -537,7 +537,7 @@ def test_each_section_s_rows_sit_in_one_group_and_a_titled_section_starts_furthe
             assert 0 < s["grp"]["t"] - s["head"]["b"] <= 10, ("the title sits just over its rows", s["id"], s["head"], s["grp"])
     nav = browser.evaluate(STRUCT)["nav"]   # the Sessions group's links are the rows of one group
     assert len(nav) >= 3, nav   # Overview, Chat and Usage, a phone's drawer too
-    rows_gap = [b["t"] - a["b"] for s in secs for a, b in zip(s["rowBoxes"], s["rowBoxes"][1:])] + [b["t"] - a["b"] for a, b in zip(nav, nav[1:])]
+    rows_gap = [b["t"] - a["b"] for s in secs for a, b in zip(s["rowBoxes"], s["rowBoxes"][1:])] + [b["t"] - a["b"] for a, b in zip(nav[1:], nav[2:])]   # Chat is the top block's row, apart from the Sessions rows by a rule
     assert rows_gap and max(rows_gap) <= 1.5, f"two rows of one group are 1 px apart at most: {rows_gap}"
     in_pop = [s for s in secs if s["pop"]]
     gaps = [b["head"]["t"] - a["grp"]["b"] for a, b in zip(in_pop, in_pop[1:]) if b["head"]]

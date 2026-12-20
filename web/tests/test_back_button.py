@@ -501,7 +501,6 @@ def test_a_phone_in_landscape_wider_than_the_drawer_layout_pushes_like_a_browser
     in_session(h, A)
     assert not h["replace"], h
     tap(browser, "#sidebar a.v3-nav[href='overview']")   # below 1100 px v3's sidebar is the folded icon rail: the Overview is its icon
-    tap(browser, "#v3-rail-tip")   # a tap on a folded rail's icon shows its name in a tip; the tip's tap opens the page
     tap(browser, table(B))
     h = hist(browser)
     in_session(h, B)
