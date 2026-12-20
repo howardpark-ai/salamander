@@ -5,6 +5,7 @@
 #   in-memory     a map or cache that lives in the process only, rebuilt from the sessions on each poll, never stored
 #   display       a file or label addressed by the tmux name, which is the pane's address (sala rename moves each table)
 #   id now, fix pending    keyed on the name where it should be the id; another change fixes it and deletes the line
+# The page's own map (state.byName) is rebuilt from the sessions on each poll and never stored: a read of it is in-memory, unless it is a typed name (edge) or a label (display).
 sessionref.py:find:edge: the one resolver of a typed ref (id, prefix, name, alias)
 sessionref.py:pick:edge: the session a ref names, by id first
 sessionref.py:is_ref:edge: whether a session is the one a ref names, by id first
@@ -23,3 +24,62 @@ routes_reads.py:_overview_rows:in-memory: the wake plans of sala's sleep list ar
 routes_transcript.py:get_sleeper_transcript:edge: the typed ref of the route, the sleeper's conversation id first, the name after
 spend.py:note_live:display: the observed row is keyed by the session id; the name it holds is refreshed for the label
 app.js:draftKey:id now, fix pending: the composer draft is stored under the name
+app.js:advancedOn:id now, fix pending: the advanced-view setting is stored under the session's name
+board.py:_refresh:id now, fix pending: keyed by the board's session name and cached on disk
+chatpage.py:waiting:edge: the board's answer is keyed by session name; its items are read per entry and dealt out by id
+chatreconcile.py:dead_sessions:in-memory: the `out` map of one pass, one row per name
+chatrendered.py:_seen:id now, fix pending: a rendered-turns line carries the session's name in its column
+chatrendered.py:shown:id now, fix pending: a rendered-turns line carries the session's name in its column
+chatstore.py:void_last:id now, fix pending: a chat line's from and to hold the session's name
+chatunread.py:_replies:id now, fix pending: a chat line's from holds the session's name
+chatthread.py:entry_answer:edge: `session` is the id the page sent, compared with the row's own id
+outboxcore.py:_release:id now, fix pending: the outbox is filed under the session's name
+outboxcore.py:_track:in-memory: the `track_seen` and `track_deep` maps of the process, keyed by the pump's name
+outboxcore.py:_pump_name:in-memory: the per-name pump lock of the process
+routes_outbox.py:_take_back:id now, fix pending: the outbox entry and the pump lock are keyed by the session's name
+routes_outbox.py:outbox_cancel:id now, fix pending: the outbox entry is read by the session's name
+routes_outbox.py:outbox_edit:id now, fix pending: the outbox entry is read by the session's name
+routes_dialog.py:get_dialog:edge: the typed `?name=` of a window with no registry row, checked by shape and against tmux's own answer
+routes_spawn.py:wake_post:edge: the typed name of POST /api/wake, which must be a sleeper's
+search.py:role_of:id now, fix pending: stackshot's roles are keyed by name; the row's own name and its aliases are tried
+projpick.py:_agents:id now, fix pending: stackshot's project agents are keyed by the agent session's name
+sessions.py:read_sleeping_sessions:edge: sala's sleep file names the sleeper; a live row is matched by id first, the name only after
+sessions.py:side_project:id now, fix pending: side records and roles are keyed by the session's name
+spend.py:__init__:edge: lanes.log names a session by the name it had; each name is resolved to the ids sessions.log filed it under
+spend.py:compute:in-memory: the `why` map of one computation, the lanes.log names no session was found for
+app.js:loadSessions:in-memory: rebuilds state.byName from the list on each poll
+app.js:plainFlag:in-memory: reads state.byName for the selected name
+app.js:chatSelected:in-memory: reads state.byName for the selected name
+app.js:paintChatEntry:in-memory: reads state.byName for the entry's session
+app.js:followRename:edge: the rename the page was told of (old name to new), checked against the rebuilt map
+app.js:markRead:in-memory: reads state.byName for the name the screen holds
+app.js:sessionOrderAsIds:edge: maps the saved order's names (and aliases) to ids once, to store the order by id
+app.js:nsKnownNames:edge: the names taken, for the typed name of a new session
+app.js:nsValidate:edge: a typed name of a new session is checked against the names taken
+app.js:nsOwnSeen:edge: waits for the typed name of a new session to appear in the list
+app.js:nsPollStep:edge: waits for the typed name of a new session to appear in the list
+app.js:sdSuggest:edge: a suggested name is skipped when it is taken
+app.js:sdValidate:edge: a typed name is checked against the names taken
+app.js:sdOwnSeen:edge: waits for the typed name of a new session to appear in the list
+app.js:askRef:in-memory: reads state.byName for the ref the page asked about
+app.js:selectSession:in-memory: reads state.byName for the selected name
+app.js:sleeperHere:in-memory: reads state.byName for the selected name
+app.js:showSleeping:in-memory: reads state.byName for the sleeper's name
+app.js:wakeSleeper:in-memory: reads state.byName for the sleeper's name
+app.js:persistHeld:id now, fix pending: the held messages are stored in the browser under the session's name
+app.js:restoreHeld:in-memory: reads state.byName for the name the stored held messages carry
+app.js:settleHeld:in-memory: reads state.byName for the name of a held message
+app.js:openStream:in-memory: reads state.byName for the stream's session
+app.js:scheduleReopen:in-memory: reads state.byName for the stream's session
+app.js:openAt:in-memory: reads state.byName for the opened session
+app.js:stopLive:in-memory: reads state.byName for the selected name
+app.js:sendNow:in-memory: reads state.byName for the sender's name
+app.js:deliver:in-memory: reads state.byName for the message's session
+app.js:paintBrand:in-memory: reads state.byName for the last view's name
+chatlayer.js:sync:in-memory: reads state.byName for the selected name
+search.js:hitRow:display: the hit's live mark is read from state.byName by the hit's name
+waiting.js:refOf:edge: the address of a session for the server, its id when the page knows it, else its name
+waiting.js:asking:in-memory: reads state.byName for the asking session's name
+waiting.js:view:in-memory: reads state.byName for a held message's session
+waiting.js:followRename:edge: the rename the page was told of (old name to new), checked against the rebuilt map
+waiting.js:post:in-memory: reads state.byName for a held message's session
