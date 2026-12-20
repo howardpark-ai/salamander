@@ -24,6 +24,7 @@ routes_reads.py:_overview_rows:in-memory: the wake plans of sala's sleep list ar
 routes_transcript.py:get_sleeper_transcript:edge: the typed ref of the route, the sleeper's conversation id first, the name after
 spend.py:note_live:display: the observed row is keyed by the session id; the name it holds is refreshed for the label
 app.js:draftKey:id now, fix pending: the composer draft is stored under the name
+app.js:advancedOn:id now, fix pending: the advanced-view setting is stored under the session's name
 board.py:_refresh:id now, fix pending: keyed by the board's session name and cached on disk
 chatpage.py:waiting:edge: the board's answer is keyed by session name; its items are read per entry and dealt out by id
 chatreconcile.py:dead_sessions:in-memory: the `out` map of one pass, one row per name
