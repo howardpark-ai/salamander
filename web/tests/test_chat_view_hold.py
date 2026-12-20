@@ -214,28 +214,26 @@ def test_a_held_digest_is_absent_from_the_chat_a_row_on_the_strip_and_drawn_afte
     assert after.count("Fresh answer.") == 1 and HELD_B not in after                              # (c) the open's fresh answer is in the chat; the held one is not drawn twice
 
 
-def test_the_owners_next_message_leaves_the_held_digest_where_it_was_written(w):
+def test_the_owners_next_message_does_not_replay_the_held_digest(w):
     w.lines(*two_works_then_another_question(), user("h3", 40, "and then?"), assistant("a4", 41, say("Then this.")))
     held_store(w)
     CS.write_input(w.state, NAME, "and then?", "hook-prompt", ts_ms=at_s(40))
     CS.write_reply(w.state, NAME, "Then this.", ts_ms=at_s(41.5))
     got = world_texts(w)
-    assert got == [ASK, "I handed that to two agents.", OTHER, "Lima.", HELD_B, "and then?", "Then this."]      # time order: nothing written earlier is moved under his later message
+    assert got == [ASK, "I handed that to two agents.", OTHER, "Lima.", "and then?", "Then this."]      # the answer to his prompt, and no replay of the held text (SA-15, SA-16)
     stamps = [m["ts"] for m in world_view(w)["messages"]]
     assert stamps == sorted(stamps)
 
 
-def test_a_released_reply_keeps_the_time_it_was_written_and_its_place_in_time_order(w):
-    """A released reply is not moved under the prompt that released it: it keeps its own time and sits where it was written, so the list is in time order."""
+def test_a_reply_held_when_his_prompt_arrives_is_not_in_the_list_at_all(w):
+    """The held reply is neither above his prompt (time order) nor below the answer to it: the list is the owner's prompt and its answer, in time order."""
     w.lines(*two_works_then_another_question(), user("h3", 40, "and then?"), assistant("a4", 41, say("Then this.")))
     held_store(w)
     CS.write_input(w.state, NAME, "and then?", "hook-prompt", ts_ms=at_s(40))
     CS.write_reply(w.state, NAME, "Then this.", ts_ms=at_s(41.5))
     msgs = world_view(w)["messages"]
     texts = [t for _, t in said(msgs)]
-    prompt, held = msgs[texts.index("and then?")], msgs[texts.index(HELD_B)]
-    assert texts.index(HELD_B) < texts.index("and then?")
-    assert CV._stamp_ms(held) <= CV._stamp_ms(prompt)
+    assert HELD_B not in texts and texts[-2:] == ["and then?", "Then this."]
     stamps = [CV._stamp_ms(m) for m in msgs]
     assert stamps == sorted(stamps)
 

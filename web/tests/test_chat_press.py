@@ -56,12 +56,12 @@ def test_a_held_reply_is_kept_out_and_named_by_the_panel(w):
     assert w.queue() == [frozenset({"rB"})]
 
 
-def test_a_reply_never_opened_stays_held_for_ever_until_his_next_message(w):
+def test_a_reply_never_opened_stays_held_until_his_next_message_and_is_then_not_replayed(w):
     held_world(w)
     assert HELD not in w.texts() and [r["state"] for r in w.rows(3 * 3600)] == ["answer-ready"]     # three hours later: still there
     assert [r["due_handoff"] for r in w.rows(25 * 3600)] == [True]                                  # a day: marked for the hand-off, the line still says what it is
     w.lines(*two_works_then_another_question(), user("h3", 40, "thanks"), assistant("a4", 41, say("You are welcome.")))
-    assert HELD in w.texts()                                                                         # his next message frees it, drawn after that message
+    assert HELD not in w.texts() and w.texts()[-2:] == ["thanks", "You are welcome."]                # his next message does not replay it: the answer to the prompt is fresh (SA-15, SA-16)
 
 
 def test_held_one_at_a_time_oldest_first(w):
