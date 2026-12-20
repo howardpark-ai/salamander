@@ -418,6 +418,17 @@ function chatSessionName() {
   const tag = document.querySelector("script[data-chat-session]"), flagged = [...state.byName.values()].find((x) => x.chat === true);
   return (chatView.data && chatView.data.session) || (tag && tag.getAttribute("data-chat-session")) || (flagged && flagged.name) || null;
 }
+/* The address of a session's view (address.js `path`): outside Advanced a session's name is never an address. The chat session is the chat view, another
+   session its permanent id (a name that is not in the list but looks like an id is one), and a session with no id has no address of its own (the root).
+   With Advanced on the name stays, as it was. The server's side is routes_pages.py: /s/<name> there is a redirect to the same two. */
+const advancedOn = () => !!window.SalaV3Advanced && !SalaV3Advanced.daily();
+SalaAddress.named((name) => {
+  if (advancedOn()) return null;
+  const s = state.byName.get(name) || [...state.byName.values()].find((x) => (x.aliases || []).includes(name));   // an old name of a listed session is that session
+  if (V3 && (s ? s.chat === true : name === chatSessionName())) return "chat";
+  if (s) return s.agentId ? "s/" + encodeURIComponent(s.agentId) : "";
+  return /^[0-9a-f-]{8,}$/.test(name) ? "s/" + name : "";
+});
 const chatEntryOn = () => !!(chatView.data && chatView.data.configured);
 // the owner's count in the first list: his moves (stackshot's list)
 const chatMoveCount = (d) => (d.waiting || []).length;
@@ -2236,7 +2247,7 @@ function nsBusyButton(btn, busy) {
 // who a twice-failed start is reported to: the session SALA_HELP_SESSION names (the Get Help chip's, which the server puts
 // in the page only when it is set); none set, the words name no session
 function tellHelp() {
-  const a = document.getElementById("sp-help"), h = a ? decodeURIComponent((a.getAttribute("href") || "").replace(/^(?:v3\/|old\/)?s\//, "")) : "";
+  const a = document.getElementById("sp-help"), h = a ? a.dataset.i18nArg || "" : "";   // the chip's address is the session's id; its name is the title's argument
   return h ? tl("app.ns.tell", { who: h }) : tl("app.ns.tellDefault");
 }
 function nsProgressList(res) {
@@ -2909,7 +2920,11 @@ if (window.SalaV3Item) defineLayer("item", SalaV3Item.layer(pushLayer, popLayer)
   nav.reload = st ? st.layers.length : 0;
   nav.cur = { layers: [], idx: st ? st.idx : 0 };
   nav.idx = nav.cur.idx;
-  if (!st) navWrite(nav.cur, here(), false);
+  // the address of a session (/s/<ref>, or a link of before, /#s=<name>) is left as written here: what it is written as depends on Advanced and on the session's id,
+  // which are not read yet (written now, a name would become the root); init rewrites a hash once they are (below, after loadSessions). Only the entry's record is made.
+  if (st) return;
+  if (/(?:^|&)s=/.test(here().slice(1))) { try { history.replaceState({ sala: nav.cur }, ""); } catch { /* as navWrite */ } }
+  else navWrite(nav.cur, here(), false);
 })();
 
 // a page (the overview, the New session page) replaces the session in the main area: its stream and terminal close, and
@@ -3581,7 +3596,7 @@ function restoreAnchor(a) {
 // Pinned: the view follows the bottom (on open, as late content such as images changes height, on new messages).
 // Only the user scrolling up unpins; reaching the bottom again re-pins. Programmatic scrolls only ever go down,
 // so they cannot unpin.
-const chatScroll = { pinned: true, unseen: false, lastTop: 0, savedTop: 0, toggledAt: 0 };
+const chatScroll = { pinned: true, unseen: false, lastTop: 0, savedTop: 0, toggledAt: -Infinity };
 const NEAR_BOTTOM = 80;
 const pane = () => $("#chat-pane");
 const distFromBottom = () => { const p = pane(); return p.scrollHeight - p.scrollTop - p.clientHeight; };
@@ -5340,6 +5355,7 @@ paintShellTip();
     // rewritten (replaceState), so Back is what it is for an /overview deep link
     navWrite(nav.cur, SalaAddress.fallback(!!chatSessionName()), false);
   }
+  if (location.hash && SalaAddress.read(location)) navWrite(nav.cur, here(), false);   // a link of before (/#s=<name>) leaves the address as the view's own path (address.js leaves a session's to this, which knows its id)
   route();  // the overview or the session; the session's draft goes back into the composer (selectSession)
   window.SalaSignin?.keeps({ save: keptForSignIn, restore: restoreFromSignIn });
   if (nav.reload) { const n = nav.reload; nav.reload = 0; navBack(n); }  // layers the page had before a reload are left: Back then leaves

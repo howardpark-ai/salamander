@@ -8,16 +8,21 @@ after the app is built). The route order in create_app is unchanged: app.py spla
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 from starlette.routing import Route
 
+from . import sessionref as SR
+from . import sessions as S
 from . import wheresight as WS
+from .apphelpers import _read_prefs
 from .config import chat_session, prefix_or
 
 
-def routes(settings, owners, owned, _page) -> list[Route]:
+def routes(settings, owners, owned, _page, prefs_path) -> list[Route]:
     async def index(request: Request, ui: str = "") -> Response:
         # ui "v3" (every view of the page): the page's <html data-ui> and its v3 script and style sheet
         # /?arg=<tmux session> was ttyd's own URL before sala-web took the host: keep those links working
@@ -39,8 +44,34 @@ def routes(settings, owners, owned, _page) -> list[Route]:
     async def index_v3(request: Request) -> Response:
         return await index(request, ui="v3")
 
+    def name_target(name: str) -> str | None:
+        """Where a /s/<ref> goes with Advanced off, or None when it is the page: a session's name is never an address there (a name is renamed and reused).
+        The chat session, by its name or an old one, is /chat; another session is /s/<its id>; a name the registry does not know is /chat. An id (the whole
+        id, or a unique hex prefix) is the page itself."""
+        rows = S.load_registry_rows(settings.sala_state_dir / "sessions.json")
+        row = SR.find(rows, name)
+        if row is None:
+            return "chat"
+        if SR.names_id(row["id"], name):
+            return None
+        mine = SR.find(rows, chat_session()) if chat_session() else None
+        return "chat" if mine is not None and mine["id"] == row["id"] else "s/" + quote(row["id"], safe="")
+
     async def session_page_v3(request: Request) -> Response:
+        name = request.path_params["name"]
+        if name and not await advanced_on(request):
+            to = await run_in_threadpool(name_target, name)
+            if to is not None:
+                sent = (request.scope.get("raw_path") or request.url.path.encode()).split(b"?")[0]   # as sent: a %2F inside a name is no step
+                query = request.scope["query_string"].decode("latin-1")
+                return RedirectResponse("../" * (sent.count(b"/") - 1) + to + ("?" + query if query else ""), status_code=302)
         return await session_page(request, ui="v3")
+
+    async def advanced_on(request: Request) -> bool:
+        # the saved setting is the owner's (routes_prefs.py): any other account reads it as off
+        if not await run_in_threadpool(owners.is_owner, request):
+            return False
+        return (await run_in_threadpool(_read_prefs, prefs_path))["v3Advanced"] is True
 
     async def to_root(request: Request) -> Response:
         # /v3 and /v3/<path> (the addresses the page had before it was served at the root) and /old and /old/<path> (an earlier page, since removed) are a 302

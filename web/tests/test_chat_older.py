@@ -20,7 +20,7 @@ import urllib.request
 
 import pytest
 
-from conftest import NAME, transcript_file, transcript_line
+from conftest import NAME, advanced_on, transcript_file, transcript_line
 from sala_web import transcript as TR
 
 SID = "11111111-2222-3333-4444-555555555555"
@@ -229,6 +229,7 @@ def test_scrolling_to_the_top_loads_older_messages_in_place(served, browser, w, 
     browser.send("Emulation.setDeviceMetricsOverride", {"width": w, "height": h, "deviceScaleFactor": 1, "mobile": mobile})
     if mobile:
         browser.send("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5})
+    advanced_on(served)   # opened by the session's name, an address in Advanced only
     browser.open(f"{served['url']}/#s={NAME}")
     assert browser.evaluate(WAIT_COUNT % 200) == 200
     top = browser.evaluate("(() => { const l = document.querySelector('#chat > .older'); "
@@ -252,6 +253,7 @@ def test_scrolling_to_the_top_loads_older_messages_in_place(served, browser, w, 
 
 
 def test_a_short_conversation_shows_its_start(served, browser):
+    advanced_on(served)   # opened by the session's name, an address in Advanced only
     browser.open(f"{served['url']}/#s={NAME}")
     assert browser.evaluate(WAIT_COUNT % 1) >= 1
     assert browser.evaluate("document.querySelector('#chat > .older').textContent") == "Start of this conversation"

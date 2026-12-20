@@ -5,7 +5,7 @@ import time
 from datetime import datetime, timezone
 from sala_web import transcript as TR
 
-from conftest import NAME, SID, transcript_file
+from conftest import NAME, SID, advanced_on, transcript_file
 
 STUB = """(() => {
   window.__searchCalls = [];
@@ -35,7 +35,8 @@ def entry(kind: str, content, ago_s: float, uuid: str) -> str:
 
 
 def prepare(served) -> None:
-    """The registry, the fake session's fresh entries, and an unregistered transcript."""
+    """The registry, the fake session's fresh entries, and an unregistered transcript. Advanced is on: the address of a session is its name there."""
+    advanced_on(served)
     st = served["settings"].sala_state_dir
     st.mkdir(parents=True, exist_ok=True)
     (st / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {ROW: {

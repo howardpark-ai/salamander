@@ -506,6 +506,9 @@ def test_model_label_reads_provider_spellings_like_the_plain_id():
     assert got[2 * n:] == ["global.anthropic.nonsense", "us.anthropic.", "arn:aws:bedrock:x/y"]  # unreadable: the raw id
 
 
+HELP_ID = "7e2f9c41-6a0b-4d3e-9b58-1c4a7d0e3f26"   # the registry's row for the help session
+
+
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     claude = tmp_path / "claude"
@@ -534,6 +537,10 @@ def env(tmp_path, monkeypatch):
     settings = Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude,
                         tmux_socket_name="salaweb-pytest-unused", roles_cmd=["echo", json.dumps(roles)],
                         sala_models=tmp_path / "models.tsv", home_board="home")
+    settings.sala_state_dir.mkdir(parents=True, exist_ok=True)
+    (settings.sala_state_dir / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {HELP_ID: {
+        "id": HELP_ID, "name": "help-session", "aliases": [], "project": "projects/demo-help", "role": "back", "state": "live",
+        "created": "2026-01-01T00:00:00Z", "retired_at": None, "transcripts": []}}}))
     return {"client": TestClient(create_app(settings)), "claude": claude, "pid": pid, "launch": launch,
             "menv": menv, "catalog": catalog, "cfgdir": cfgdir,
             "transcript": proj / f"{SID_A}.jsonl", "models": tmp_path / "models.tsv"}
@@ -690,7 +697,7 @@ def test_sessions_overview_is_a_view_of_the_main_page(env):
     # the overview sits at the top of the sidebar and in the main area; the header's table icon is gone
     assert 'id="side-ovw"' in index and 'href="overview"' in index and 'id="overview-pane"' in index
     assert 'id="side-table"' not in index and 'href="sessions"' not in index
-    assert 'href="s/help-session"' in index
+    assert f'href="s/{HELP_ID}"' in index and 'href="s/help-session"' not in index   # the Get Help chip's address is the session's id, never its name
     assert 'href="static/sessions.css?v=' in index
     # shared helpers, then the overview, then app.js, which drives it
     assert index.index("static/shared.js") < index.index("static/sessions.js?v=") < index.index("static/app.js")

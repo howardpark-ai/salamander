@@ -7,7 +7,7 @@ import stat
 
 import pytest
 
-from conftest import CHAT_READY
+from conftest import CHAT_READY, advanced_on
 from v3_probe import PREDICATES
 
 def set_width(browser, w: int) -> None:
@@ -32,6 +32,7 @@ def sala_that_prints_a_version(tmp_path, monkeypatch):
 @pytest.mark.parametrize("width", [390, 1280])
 def test_v3_draws_the_chat_and_the_version_is_the_last_row_of_the_open_menu(served, browser, width):
     # bare /v3 opens the overview, as `/` does; the chat is at the session's address
+    advanced_on(served)
     browser.open(f"{served['url']}/v3/s/demo")
     browser.wait_ready(CHAT_READY)
     set_width(browser, width)
@@ -43,6 +44,7 @@ def test_v3_draws_the_chat_and_the_version_is_the_last_row_of_the_open_menu(serv
 
 @pytest.mark.parametrize("served", [FRONT], indirect=True)
 def test_the_page_asks_for_the_config_no_more_often_at_v3_than_at_the_root(served, browser):
+    advanced_on(served)
     counts = []
     for path in ("/s/demo", "/v3/s/demo"):
         browser.open(f"{served['url']}{path}")
