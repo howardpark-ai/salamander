@@ -55,7 +55,7 @@ on_exit() {
     [ -z "$OWED" ] || tell "[release] PR #$OWED: the step after its deploy stopped unexpectedly (exit $rc) before the live check was done, so the live page may not serve it and no revert PR may have been opened; check it with ./release.sh --live-guard <merge commit> $OWED · log $LOGDIR/after-$OWED.log"
 }
 trap on_exit EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
-lg_get() { curl -s --max-time 10 --unix-socket "$LG_SOCK" -o "$2" -w '%{http_code}' "http://localhost$1" 2>/dev/null; }   # <path> <outfile>: the HTTP status ("000" or nothing when curl failed)
+lg_get() { curl -s --max-time 10 --unix-socket "$LG_SOCK" -H @<(python3 -I "$HERE/lib/web-identity.py" 2>/dev/null) -o "$2" -w '%{http_code}' "http://localhost$1" 2>/dev/null; }   # <path> <outfile>: the HTTP status ("000" or nothing when curl failed)
 # lg_look <path>…: one look at the live page against the checkout's HEAD copy of each path, read now (HEAD can move between looks; a path gone at HEAD is not asked); $lg_bad = one line per mismatch, empty when all matches. Returns 0 when it all matches.
 lg_look() {
     local f="$LG_TMP/served" code got want p

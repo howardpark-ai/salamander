@@ -644,7 +644,7 @@ lg_clean() {  # the temporary worktree and its folder, on every way out
     git -C "$HERE" worktree remove --force "$LG_TMP/wt" >/dev/null 2>&1; git -C "$HERE" worktree prune >/dev/null 2>&1
     rm -rf "$LG_TMP"; LG_TMP=""
 }
-lg_get() { curl -s --max-time 10 --unix-socket "$LG_SOCK" -o "$2" -w '%{http_code}' "http://localhost$1" 2>/dev/null; }   # <path> <outfile>: the HTTP status ("000" or nothing when curl failed)
+lg_get() { curl -s --max-time 10 --unix-socket "$LG_SOCK" -H @<(python3 -I "$HERE/lib/web-identity.py" 2>/dev/null) -o "$2" -w '%{http_code}' "http://localhost$1" 2>/dev/null; }   # <path> <outfile>: the HTTP status ("000" or nothing when curl failed)
 # lg_look <path>…: one look at the live page against the checkout's HEAD copy of each path, read now (HEAD can move between looks; a path gone at HEAD is not asked); $lg_bad = one line per mismatch, empty when all matches. Returns 0 when it all matches.
 lg_look() {
     local f="$LG_TMP/served" code got want p

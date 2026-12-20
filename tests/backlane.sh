@@ -89,6 +89,7 @@ EOF2
 cat > "$T/fakebin/curl" <<'EOF2'
 #!/bin/bash
 echo "$*" >> "$T/curl.log"
+while [ $# -gt 0 ]; do [ "$1" = -H ] && cat "${2#@}" >> "$T/curl.hdr" 2>/dev/null; shift; done   # what a `-H @file` carries
 [ -e "$T/curl-fail" ] && exit 22
 [ -e "$T/payload.json" ] && cp "$T/payload.json" "$T/web/quota-subscription-1.json"
 echo '{"lanes": []}'
@@ -315,6 +316,12 @@ rreset; quota 95 $W1 7200; QFILE="$T/payload.json" quota 95 $W1; out=$(SALA_BACK
 python3 -I -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' "$T/other.sock"
 rreset; quota 95 $W1 7200; QFILE="$T/payload.json" quota 95 $W1; out=$(SALA_BACK_LANE_REFRESH_URL= SALA_WEB_SOCKET="$T/other.sock" tick)
 grep -q -e "--unix-socket $T/other.sock " "$T/curl.log" && ok "SALA_WEB_SOCKET moves the default" || bad "SALA_WEB_SOCKET: $(cat "$T/curl.log" 2>&1)"
+# over the socket the call carries the sign-in identity (lib/web-identity.py) only while SALA_REQUIRE_SIGNIN is on; the key and the address are invented
+printf 'demo-proxy-key-0000\n' > "$T/proxy-key"
+rreset; rm -f "$T/curl.hdr"; quota 95 $W1 7200; QFILE="$T/payload.json" quota 95 $W1; out=$(SALA_BACK_LANE_REFRESH_URL= SALA_OWNER_IDENTITY_HEADER=X-Test-Identity SALA_OWNER_EMAILS=user@example.test SALA_TRUSTED_PROXY_KEY_FILE="$T/proxy-key" tick)
+[ "$(ncurl)" = 1 ] && [ ! -s "$T/curl.hdr" ] && ok "the guard off: the socket call carries no identity header" || bad "guard off hdr: $(cat "$T/curl.hdr" 2>&1)"
+rreset; rm -f "$T/curl.hdr"; quota 95 $W1 7200; QFILE="$T/payload.json" quota 95 $W1; out=$(SALA_BACK_LANE_REFRESH_URL= SALA_REQUIRE_SIGNIN=1 SALA_OWNER_IDENTITY_HEADER=X-Test-Identity SALA_OWNER_EMAILS=user@example.test SALA_TRUSTED_PROXY_KEY_FILE="$T/proxy-key" tick)
+[ "$(ncurl)" = 1 ] && grep -qx "X-Test-Identity: user@example.test" "$T/curl.hdr" && grep -qx "X-Stackshot-Proxy-Key: demo-proxy-key-0000" "$T/curl.hdr" && ! grep -q "demo-proxy-key" "$T/curl.log" && ok "the guard on: the socket call carries the identity and the key, in a file (never on the command line)" || bad "guard on hdr: $(cat "$T/curl.log" 2>&1)"
 rreset; quota 95 $W1 7200; out=$(SALA_BACK_LANE_REFRESH_URL=$T/nosuch.sock tick)
 [ "$(ncurl)" = 0 ] && [ "$(ops)" = 0 ] && ok "a socket that is not there: no call, nobody moves" || bad "no socket: curl=$(ncurl) ops=$(ops)"
 rm -f "$T/payload.json"

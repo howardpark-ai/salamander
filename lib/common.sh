@@ -5906,16 +5906,17 @@ except Exception: print("none")' "$SALA_WEB_STATE_DIR/quota-$1.json" 2>/dev/null
 # could never act on its own, so a pass that finds the home lane's answer missing or older than half the max age asks the local sala-web with a plain GET and
 # reads the file again. The token stays in the web app: this makes no call to Anthropic and handles no credential. A failed, slow or refused call changes
 # nothing (the answer stays stale and nobody moves). Asked at most every SALA_BACK_LANE_REFRESH_EVERY seconds.
-# back_lane_refresh_args → BL_CURL, curl's arguments for the GET, rc 1 when the refresh is off or cannot be made (no curl, no socket)
-BL_CURL=()
+# back_lane_refresh_args → BL_CURL, curl's arguments for the GET, rc 1 when the refresh is off or cannot be made (no curl, no socket); BL_SOCK=1 when it goes over sala-web's
+# socket, where the call carries the sign-in identity (`sala web-identity`: no header while SALA_REQUIRE_SIGNIN is off) so the guard, once on, does not answer it 401
+BL_CURL=(); BL_SOCK=0
 back_lane_refresh_args() {
-    local v=${SALA_BACK_LANE_REFRESH_URL:-}; BL_CURL=()
+    local v=${SALA_BACK_LANE_REFRESH_URL:-}; BL_CURL=(); BL_SOCK=0
     case "$v" in off|none|0) return 1;; esac
     command -v curl >/dev/null 2>&1 || return 1
     [ -n "$v" ] || v="${SALA_WEB_SOCKET:-${XDG_RUNTIME_DIR:-/run/user/$EUID}/sala-web/sala-web.sock}"
     case "$v" in "~/"*) v="$HOME/${v#"~/"}";; esac
     case "$v" in
-        /*) [ -S "$v" ] || return 1; BL_CURL=(--unix-socket "$v" "http://localhost/api/quota") ;;
+        /*) [ -S "$v" ] || return 1; BL_CURL=(--unix-socket "$v" "http://localhost/api/quota"); BL_SOCK=1 ;;
         http://*|https://*) BL_CURL=("${v%/}/api/quota") ;;
         *) return 1 ;;
     esac
@@ -5933,7 +5934,8 @@ back_lane_refresh() {
     _now_r now; last=$(back_lane_get refresh_at)
     if [ -n "$last" ] && [ "$now" -ge "$last" ] && [ $(( now - last )) -lt "$SALA_BACK_LANE_REFRESH_EVERY" ]; then return 1; fi
     back_lane_put refresh_at "$now"
-    curl -fsS -o /dev/null --max-time 5 "${BL_CURL[@]}" >/dev/null 2>&1 || return 1
+    if [ "$BL_SOCK" = 1 ]; then curl -fsS -o /dev/null --max-time 5 -H @<(python3 -I "$SALA_ROOT/lib/web-identity.py" 2>/dev/null) "${BL_CURL[@]}" >/dev/null 2>&1 || return 1
+    else curl -fsS -o /dev/null --max-time 5 "${BL_CURL[@]}" >/dev/null 2>&1 || return 1; fi
     for (( i = 0; i <= SALA_BACK_LANE_REFRESH_WAIT; i++ )); do
         age=$(back_lane_age "$lane")
         if [ "$age" != none ] && [ "$age" -le "$half" ]; then echo "refresh: asked the local sala-web for a fresh $(lane_shown "$lane") reading; it is $age s old now"; return 0; fi
