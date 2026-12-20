@@ -371,9 +371,18 @@ for row in sessions_out.splitlines():
     f = row.split()
     if f and f[0] not in ('NAME', '?'):
         sessions[f[0]] = next((x for x in f[1:] if re.fullmatch(r'session_\w+', x)), '')
-def session_url(name, bridge):   # lib/common.sh's SALA_SESSION_URL_PY, the same encoding (encodeURIComponent's unreserved set)
+def session_id(name):   # as lib/common.sh's SALA_SESSION_URL_PY: the registry id of the live session called name, '' when none
+    import json
+    p = os.environ.get('SALA_SESSIONS_FILE') or os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'), 'salamander', 'sessions.json')
+    try: rows = (json.load(open(p, encoding='utf-8')) or {}).get('sessions') or {}
+    except Exception: return ''
+    ids = sorted(r['id'] for r in rows.values() if isinstance(r, dict) and r.get('name') == name and r.get('state') != 'retired' and isinstance(r.get('id'), str))
+    return ids[0] if ids else ''
+def session_url(name, bridge):   # lib/common.sh's SALA_SESSION_URL_PY, the same encoding (encodeURIComponent's unreserved set); {id}: the permanent id
     from urllib.parse import quote
-    if tpl: return tpl.replace('{name}', quote(name, safe="-_.!~*'()"))
+    if tpl:
+        enc = lambda v: quote(v, safe="-_.!~*'()")
+        return tpl.replace('{id}', enc(session_id(name) or name) if '{id}' in tpl else '').replace('{name}', enc(name))
     return 'https://claude.ai/code/session_' + bridge.split('_', 1)[1] if '_' in bridge else ''
 # every item has a board-data/<letter>/<n>.json (board.md lists only the recent ones)
 try: board = {l + f[:-5] for l in os.listdir(board_dir) if re.fullmatch(r'[a-z]', l)

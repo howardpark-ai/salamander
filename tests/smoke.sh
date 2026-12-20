@@ -360,5 +360,9 @@ SALA_SESSION_URL='https://t.example/open?s={name}&x=1' links
 [ "$(url q "$UE")" = "https://t.example/open?s=enc%20test%2B%C3%BC%26x(1)!&x=1" ] && [ "$(url l "$RU")" = "https://claude.ai/code/session_01REMOTE" ] \
     && ok "a template of the config's: {name} replaced, encoded; the swept row still claude.ai" || bad "custom template: enc '$(url q "$UE")', remote '$(url l "$RU")'"
 got=$(SALA_FLEET_HOSTS=x SALA_SESSION_URL='https://sala.example.com/s/{name}' session_url "a/b?c#d ~*'" session_01X); [ "$got" = "https://sala.example.com/s/a%2Fb%3Fc%23d%20~*'" ] && ok "session_url: / ? # and space encoded, ~ * ' kept (encodeURIComponent)" || bad "session_url: $got"
+SID=$(python3 -c 'import json,sys; print(next(r["id"] for r in json.load(open(sys.argv[1]))["sessions"].values() if r.get("name") == sys.argv[2] and r.get("state") != "retired"))' "$SALA_SESSIONS_FILE" smoke 2>/dev/null)
+SALA_SESSION_URL='https://sala.example.com/s/{id}' links
+[ -n "$SID" ] && [ "$(url q "$UUID")" = "https://sala.example.com/s/$SID" ] && ok "a template with {id}: the row's link names the session's permanent id, never its name" || bad "{id} url: '$(url q "$UUID")' (id '$SID')"
+got=$(SALA_FLEET_HOSTS=x SALA_SESSION_URL='https://sala.example.com/s/{id}' session_url no-such-session session_01X); [ "$got" = "https://sala.example.com/s/no-such-session" ] && ok "{id} for a name the registry does not know: the name (the page redirects it)" || bad "{id} unknown: $got"
 got=$(SALA_FLEET_HOSTS= session_url smoke session_01X); [ "$got" = "https://claude.ai/code/session_01X" ] && ok "session_url, not the driving box and unset: the claude.ai link" || bad "session_url standalone: $got"
 [ "$fail" = 0 ] && echo "PASS" || { echo "FAIL"; exit 1; }
