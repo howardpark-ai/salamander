@@ -11,7 +11,7 @@
      Board           the board's own views (Your move, Working, Awaiting deploy, Waiting, Done, Projects, Canvas), links to the board's address; drawn only when the page has a Board
                      link (#v3-board, SALA_BOARD_URL). Your move and Working carry the chat strip's own counts; the others carry none (this page has no number for them)
      Sessions        Overview, Schedules, Machines, Usage (Schedules and Machines are Advanced's, Usage the owner's: v3-advanced.js); the open one is marked (aria-current).
-                     Overview, Schedules and Machines carry the number this page has read for them. Folded: icons only; a hover shows the name (title), a click follows the link
+                     Overview, Schedules and Machines carry the number this page has read for them. Folded: icons only; the name is the aria-label (no native title: it opens on a hover), a click follows the link
      the foot        Account, Theme, Language, the Advanced switch, the version line (v3-menu.js, v3-advanced.js, v3.js).
                      What the ⋯ menu held and the page itself does not need to keep in a menu moved here; the menu keeps the open session's facts and the Chat / Terminal switch.
 
@@ -119,7 +119,7 @@
   /* ---- the menu's groups, top to bottom: Search and Chat, the Board group, then Sessions (this app's own views): Overview, Schedules, Machines, Usage; Schedules and Machines are Advanced's and Usage the owner's
      (v3-advanced.js takes each out of the page, and puts it back, with Advanced off and on). Board (drawn only when the page has a Board link, #v3-board, SALA_BOARD_URL):
      the board's own views, each a plain link to the board's address (the board is another page, with its own sign-in). Folded, only the icons show; each link keeps its
-     name as aria-label and title (a hover shows it); a click on one always goes where the link goes ---- */
+     name as aria-label (no hover text); a click on one always goes where the link goes ---- */
   // a small heading over each group, drawn only when there are two (the Sessions group alone needs none: the menu is then as it was, one list at the same places)
   const boardHref0 = ($("#v3-board") || document.createElement("a")).getAttribute("href") || "";
   const groupNav = (id, key) => el("nav", { id, class: "v3-screens", label: key }, ...(boardHref0 ? [el("div", { class: "v3-gh", role: "heading", "aria-level": "3", text: key })] : []));
@@ -139,7 +139,6 @@
   };
   const rowOf = (name, key, href, id, count) => {
     const a = el("a", { class: "v3-nav", id, href, label: key }, icon(IC[name]), el("span", { class: "v3-lbl", text: key }));
-    a.setAttribute("title", I.t(key)); a.setAttribute("data-i18n-title", key);   // the folded rail shows no name: a hover does, as the browser's own tip
     if (count) a.append(countOf(count));
     a.addEventListener("click", () => { if (typeof setDrawer === "function") setDrawer(false); });
     return a;
