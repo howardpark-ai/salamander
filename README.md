@@ -79,6 +79,7 @@ assistant is doing the install, give it [docs/sala-guide-for-ai.md](docs/sala-gu
 | [bg-agents.md](docs/bg-agents.md) | The fleet job that starts a project's background engineer agent |
 | [stackshot-contracts.md](docs/stackshot-contracts.md) | Every interface between sala and the stackshot board |
 | [test-coverage.md](docs/test-coverage.md) | What each test suite covers and why |
+| [principles.md](docs/principles.md) | The goals the chat and the in-progress panel are built to, each with its why and the test that checks it |
 
 ## Contributing
 
