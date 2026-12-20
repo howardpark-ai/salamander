@@ -5,6 +5,7 @@ all of it holds with the app under a path prefix. The browser, the stubbed APIs 
 
 from __future__ import annotations
 
+import json
 import time
 
 import pytest
@@ -118,6 +119,7 @@ def prefixed(monkeypatch):
 
 
 def test_under_a_path_prefix_the_addresses_stay_inside_it(prefixed, served, browser):
+    conftest.advanced_on(served)   # Advanced: only there is a name an address
     root = served["url"] + PREFIX
     browser.open(f"{root}/s/{NAME}")
     browser.wait_ready(CHAT_READY)

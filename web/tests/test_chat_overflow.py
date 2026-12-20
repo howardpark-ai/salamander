@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 
-from conftest import NAME, transcript_line, transcript_file
+from conftest import NAME, advanced_on, transcript_line, transcript_file
 
 TOKEN = "/tmp/claude-1000/-home-me-demo-tools-demo-tools--claude-worktrees-new-task/00000000-0000-4000-8000-0000000000c1/tasks/b0000test.output"
 URL = "https://board.example.test/items/137?view=waiting-on-you&from=demo-maintainer&anchor=" + "f" * 100
@@ -116,6 +116,7 @@ def measure(browser, w: int, h: int, mobile: bool) -> dict:
 
 def test_long_chat_lines_stay_inside_the_pane_at_every_width(served, browser):
     transcript_file(served).write_text(LONG_TRANSCRIPT)
+    advanced_on(served)   # opened by the session's name, an address in Advanced only
     browser.open(f"{served['url']}/#s={NAME}")
     assert browser.evaluate(WAIT) == MSGS
     # as the page opens: folds closed, tool calls hidden; a short pill keeps its own width (right-aligned, as before)

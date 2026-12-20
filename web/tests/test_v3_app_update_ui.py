@@ -11,7 +11,7 @@ import stat
 
 import pytest
 
-from conftest import CHAT_READY
+from conftest import CHAT_READY, advanced_on
 
 PLAIN = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 salaapp/0.5.3"
 FRONT = {"name": "demo", "role": "front", "lane": "subscription-1", "status": "idle"}
@@ -46,6 +46,7 @@ def open_page(browser, served, st: dict | None, drawer: bool = True) -> None:
     browser.send("Page.enable")
     if st is not None:
         browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": FAKE % json.dumps(st)})
+    advanced_on(served)
     browser.open(f"{served['url']}/v3/s/demo")
     browser.wait_ready(CHAT_READY)
     browser.wait_ready("document.querySelectorAll('#v3-side-foot .v3-version').length >= 1")
@@ -124,6 +125,7 @@ def test_the_available_accent_reads_in_both_themes(served, browser, dark):
     browser.send("Emulation.setUserAgentOverride", {"userAgent": PLAIN})
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": FAKE % json.dumps(state("available", action="Update"))})
+    advanced_on(served)
     browser.open(f"{served['url']}/v3/s/demo", dark=dark)
     browser.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "dark" if dark else "light"}]})
     browser.wait_ready(CHAT_READY)

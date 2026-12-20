@@ -72,7 +72,7 @@ server still accepts and keeps the pref `unreadOnly` (*Preferences*, below). The
 (`unreadOfSession`, `unreadTotal`, `unreadKept`, between the `<unread-words>` markers), which `tests/test_unread_filter.py` runs in node.
 
 Above the list, **Overview** opens in the main area in place of a session (`/overview`; a session is
-`/s/<name>`; what Back, Forward and a reload do with them is under *Back*): every live session's role, surface, status, model, effort and lane
+`/s/<id>` (`/s/<name>` in Advanced); what Back, Forward and a reload do with them is under *Back*): every live session's role, surface, status, model, effort and lane
 in a sortable table (the name's tooltip is the whole name, then the project on a second line, "unregistered" for a session with no project; *Group by*, below), each account lane's usage limits and one **API (metered)** card above it: what the API key
 spent today and this month in the `SALA_TZ` zone (the metered and sdk lanes bill the same key, so one figure for both), the latest
 hours labelled as estimated (the Billing link is on the API lane's details page, not on the card). Tokens of a model the cost report has no rate for yet are priced at list prices (`spend.PRICES`, a dated id such as `claude-haiku-4-5-20251001` counting as its family) and counted in both figures; the card says so in one quiet line, `Partly estimated at list price`, and lists no tokens. The details page carries the table *Usage without a confirmed rate yet* (model, kind, tokens, list-price cost, a total row; a model's rows that round to `$0.00` merged into one) from `listPriced`; a row leaves it once the cost report covers the model. Tokens of a model that has no list price either are in no figure: the card says so in a short notice (a warning colour) and the table lists them as `not counted`, never as `$0`. The cards are drawn in one pass from `api/quota` and `api/credit`
@@ -248,7 +248,7 @@ not grow a second Overview entry) and **Reload**; then
   line says "No usage check is made for it, and the New session form does not offer it." for subscription-1 and subscription-2, and only "The New
   session form does not offer it." for a per-use lane, which is still read. A lane that is dormant only by the API-credit
   record has no such line: the New session form reads `lane-state.tsv` only, so it still offers that lane;
-- **Sessions on this lane**: the Overview's rows for the lane, each linked to its session (`/s/<name>`).
+- **Sessions on this lane**: the Overview's rows for the lane, each linked to its session (`/s/<id>`, `/s/<name>` in Advanced).
 
 A table sala cannot print blanks the Record section only ("The lane record is not available just now.", the reason in a
 quiet line above it) and is asked again with the next quota check; the rest of the page stays. `/lane/<unknown>` says

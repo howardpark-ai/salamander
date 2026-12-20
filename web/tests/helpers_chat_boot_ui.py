@@ -10,7 +10,7 @@ from sala_web import app as APP
 from sala_web import sessions as S
 from starlette.responses import PlainTextResponse
 
-from conftest import CWD, NAME, transcript_file, transcript_line
+from conftest import CWD, NAME, register_session, transcript_file, transcript_line
 from helpers_chat_session_view_ui import NO_LAYER
 from helpers_sleeping_sessions import SLEEP_UUID
 from test_chat_session_view import EN_T, KO_T
@@ -167,6 +167,7 @@ def second_session(served) -> None:
     transcript_file(served).with_name(sid + ".jsonl").write_text(
         transcript_line("user", [{"type": "text", "text": "hello"}], "o-1", human=True)
         + transcript_line("assistant", [{"type": "text", "text": OTHER_SAYS}], "o-2", model="claude-opus-5-5"))
+    register_session(served, "demo-other", sid)   # outside Advanced the page opens it by its id
 
 # ── the rows above the thread ────────────────────────────────────────────────
 # api/chat answers at once (a stand-in with two moves that wait) and the thread comes late, so the strip is on all the while the loading line stands

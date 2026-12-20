@@ -7,6 +7,7 @@ The page parts run in a headless Chromium when one is installed (conftest.py: `s
 
 from __future__ import annotations
 
+import json
 import re
 import time
 
@@ -62,7 +63,12 @@ def wait_overview(browser) -> bool:
     return False
 
 
-def check_chips(m: dict, vw: int) -> None:
+def help_id(served) -> str:
+    """The id of the help session's registry row (conftest's `served` writes it): the chip's address, never the session's name."""
+    return next(iter(json.loads((served["settings"].sala_state_dir / "sessions.json").read_text())["sessions"]))
+
+
+def check_chips(m: dict, vw: int, help_id: str) -> None:
     assert m["vw"] == vw and not m["dupIds"], m
     # nothing wider than the viewport, the page nor the overview
     assert m["docScroll"] <= vw and m["paneScroll"] <= m["paneClient"], m
@@ -71,7 +77,7 @@ def check_chips(m: dict, vw: int) -> None:
         assert c["inHead"] and c["svg"] and c["border"] >= 1 and c["radius"] >= 8, (k, c)   # a chip with the look's 8 px corners
         assert 0 <= c["left"] and c["right"] <= vw, (k, c)
     assert m["reload"]["text"] == "Reload" and m["help"]["text"] == "Get Help", m
-    assert m["help"]["href"] == "s/help-session" and "help-session" in m["help"]["title"], m
+    assert m["help"]["href"] == f"s/{help_id}" and "help-session" in m["help"]["title"], m
     # Reload first, Get Help after it, on one row
     assert m["reload"]["right"] <= m["help"]["left"] and abs(m["reload"]["top"] - m["help"]["top"]) < 1, m
 
@@ -81,7 +87,7 @@ def test_overview_reload_and_get_help_in_the_browser(served, browser, advanced):
     assert wait_overview(browser)
     browser.touch()   # a phone is a finger: the look draws controls 44 px under it and 32 px under a mouse
     phone = browser.evaluate(MEASURE)
-    check_chips(phone, 390)
+    check_chips(phone, 390, help_id(served))
     assert phone["reload"]["h"] >= 40 and phone["help"]["h"] >= 40, phone  # touch-sized on a phone
     # Reload: a reload navigation that comes back to the overview
     browser.evaluate("window.__old = true; document.querySelector('#sp-reload').click(); ''")
@@ -99,5 +105,5 @@ def test_overview_reload_and_get_help_in_the_browser(served, browser, advanced):
     browser.evaluate("location.hash = '#sessions'; ''")
     assert wait_overview(browser)
     wide = browser.evaluate(MEASURE)
-    check_chips(wide, 1280)
+    check_chips(wide, 1280, help_id(served))
     assert wide["reload"]["h"] == 32 and wide["help"]["h"] == 32, wide

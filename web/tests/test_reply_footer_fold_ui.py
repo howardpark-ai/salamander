@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 
-from conftest import NAME, transcript_file, transcript_line
+from conftest import NAME, SID, register_session, transcript_file, transcript_line
 
 BODY = "Merged and deployed. The details are above."
 FOOT = "Write-up: none, the PR body holds the record.\nBoard:\n- the item: no change"
@@ -43,7 +43,8 @@ new Promise((res) => { const t0 = Date.now(); (function poll() {
 
 def open_chat(served, browser):
     transcript_file(served).write_text(TRANSCRIPT)
-    browser.open(f"{served['url']}/#s={NAME}")
+    register_session(served, NAME, SID)   # outside Advanced the session's address is its id, which the page reads from the registry
+    browser.open(f"{served['url']}/#s={NAME}", keep_advanced=True)   # these tests set Advanced themselves
 
 
 def probe(browser) -> dict:

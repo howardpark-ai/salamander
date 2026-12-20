@@ -251,13 +251,24 @@ def test_a_message_with_no_uuid_does_not_block_the_next_one_and_no_empty_uuid_is
 
 
 def test_only_front_agents_are_read():
-    sessions = [SimpleNamespace(name="front-1", session_id="s1", surface=None), SimpleNamespace(name="back-1", session_id="s2", surface=None),
-                SimpleNamespace(name="slack-1", session_id="s3", surface="slack"), SimpleNamespace(name="own-1", session_id="s4", surface=None),
-                SimpleNamespace(name="front-2", session_id="s5", surface=None)]
+    sessions = [SimpleNamespace(name="front-1", session_id="s1", agent_id=None, surface=None), SimpleNamespace(name="back-1", session_id="s2", agent_id=None, surface=None),
+                SimpleNamespace(name="slack-1", session_id="s3", agent_id=None, surface="slack"), SimpleNamespace(name="own-1", session_id="s4", agent_id=None, surface=None),
+                SimpleNamespace(name="front-2", session_id="s5", agent_id=None, surface=None)]
     roles = {"front-1": {"role": "front"}, "back-1": {"role": "back"}, "slack-1": {"role": "front"}, "s5": {"role": "front"}}
     got = V.front_targets(sessions, roles, lambda s: f"/t/{s.name}.jsonl")
     assert got == [("front-1", "/t/front-1.jsonl"), ("front-2", "/t/front-2.jsonl")]
     assert V.front_targets(sessions, roles, lambda s: None) == []       # no transcript, no target
+
+
+def test_a_renamed_front_agent_is_found_by_its_id_and_an_entry_with_no_id_by_its_name():
+    sessions = [SimpleNamespace(name="alpha-two", session_id="s1", agent_id="id-001", surface=None),
+                SimpleNamespace(name="beta-one", session_id="s2", agent_id=None, surface=None),
+                SimpleNamespace(name="gamma-one", session_id="s3", agent_id="id-003", surface=None)]
+    roles = {"alpha-one": {"role": "front", "id": "id-001"},       # the entry carries the name the session had
+             "beta-one": {"role": "front"},                        # sala could not read it: no id, found by name
+             "gamma-one": {"role": "back", "id": "id-009"}}        # an id that is another session's: the name does not match it
+    got = V.front_targets(sessions, roles, lambda s: f"/t/{s.name}.jsonl")
+    assert got == [("alpha-two", "/t/alpha-two.jsonl"), ("beta-one", "/t/beta-one.jsonl")]
 
 
 def test_a_restart_does_not_replay(world):

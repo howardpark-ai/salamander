@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from conftest import NAME, SID, transcript_file
+from conftest import NAME, SID, advanced_on, transcript_file
 from sala_web import transcript as TR
 
 ROW = "f0000000-0000-4000-8000-00000000000a"
@@ -208,6 +208,7 @@ def prepare(served) -> None:
     st.mkdir(parents=True, exist_ok=True)
     (st / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {ROW: {
         "id": ROW, "name": NAME, "role": "front", "state": "live", "transcripts": [{"id": SID, "why": "add"}]}}}))
+    advanced_on(served)   # the address of a session is its name in Advanced: these tests read it
     p = transcript_file(served)
     p.write_text(body(K, {FAR: msg(FAR, "the quokka is here"), CALL: agent_call(CALL), CALL + 1: agent_result(CALL + 1)}))
     sub = p.parent / SID / "subagents" / f"agent-{AGENT_ID}.jsonl"

@@ -38,6 +38,7 @@ from . import chatturns as CT
 from . import formpass as FP
 from . import projpick as PP
 from . import transcript as TR
+from .sessions import role_entry, roles_by_id
 
 log = logging.getLogger("sala_web.vouch")
 
@@ -235,11 +236,12 @@ class Vouching:
 
 
 def front_targets(sessions, roles: dict, path_of: Callable[[object], Path | None]) -> list[Target]:
-    """(name, transcript) for each live front agent: the roles map says `front` (by the session's name, else its id), a Slack agent (the owner reads it in Slack) and
+    """(name, transcript) for each live front agent: the roles map says `front` (by the session's id; by its name only for an entry with no id), a Slack agent (the owner reads it in Slack) and
     a session the roles map does not know are left out. `path_of(session)` finds the transcript."""
     out: list[Target] = []
+    by_id = roles_by_id(roles)
     for s in sessions:
-        e = roles.get(s.name) or roles.get(s.session_id) or {}
+        e = role_entry(s, roles, by_id)
         if e.get("role") != "front" or s.surface == "slack" or e.get("surface") == "slack":
             continue
         path = path_of(s)

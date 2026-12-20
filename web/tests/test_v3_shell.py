@@ -53,7 +53,7 @@ MOVED.update({"/old": "./", "/old/": "../", "/old/overview": "../overview", "/ol
 
 @pytest.fixture
 def client(tmp_path):
-    return app_client(tmp_path)
+    return app_client(tmp_path, advanced=True)
 
 
 def fake_sala(tmp_path, body: str, name: str = "sala"):
@@ -119,7 +119,7 @@ def test_the_chat_session_s_chat_view_is_at_chat_and_a_bare_chat_is_the_root_whe
     r = app_client(tmp_path).get("/chat", follow_redirects=False)
     assert (r.status_code, r.headers["location"]) == (302, "./")
     monkeypatch.setenv("SALA_CHAT_SESSION", "demo-chat")
-    c = app_client(tmp_path)
+    c = app_client(tmp_path, advanced=True)
     r = c.get("/chat", follow_redirects=False)
     assert r.status_code == 200 and BASE.findall(r.text) == ["./"] and 'data-chat-session="demo-chat"' in r.text
     assert c.get("/s/demo-chat", follow_redirects=False).status_code == 200, "the session's own address is its plain view"
@@ -399,8 +399,8 @@ def test_a_link_of_before_is_written_to_the_view_s_path_and_a_path_is_left_alone
       console.log(JSON.stringify([run("", "./", "v3", "#s=demo-main"), run("", "./", "v3", "#sessions"), run("", "./", "", "#s=demo-main"),
         run("", "./", "", "#sessions"), run("overview", "./", "v3", ""), run("overview", "./", "", ""), run("v3/overview", "../", "v3", ""),
         run("", "./", "v3", "")]));""")
-    assert got == [[[root + "s/demo-main"], "#s=demo-main"], [[root + "overview"], "#sessions"],
-                   [[root + "s/demo-main"], "#s=demo-main"], [[root + "overview"], "#sessions"], [[], "#sessions"], [[], "#sessions"],
+    assert got == [[[], "#s=demo-main"], [[root + "overview"], "#sessions"],
+                   [[], "#s=demo-main"], [[root + "overview"], "#sessions"], [[], "#sessions"], [[], "#sessions"],
                    [[], "#sessions"], [[], ""]]
 
 

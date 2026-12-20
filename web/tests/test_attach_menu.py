@@ -12,7 +12,7 @@ from __future__ import annotations
 import base64
 import json
 
-from conftest import CHAT_READY, NAME
+from conftest import CHAT_READY, NAME, advanced_on
 from sala_web.app import STATIC
 
 ATTACH_JS = (STATIC / "attach.js").read_text()   # the module that builds the button, the menu and the two inputs
@@ -73,6 +73,7 @@ def open_page(served, browser, ua: str, pointer: str | None = None) -> None:
     browser.send("Emulation.setUserAgentOverride", {"userAgent": ua})
     if pointer is not None:   # touch emulation is what makes Chrome's primary pointer coarse (off: the mouse, fine)
         browser.send("Emulation.setTouchEmulationEnabled", {"enabled": pointer == "coarse", "maxTouchPoints": 5})
+    advanced_on(served)   # opened by the session's name, an address in Advanced only
     browser.open(f"{served['url']}/#s={NAME}")
     browser.wait_ready(CHAT_READY)
     browser.evaluate(CHAT_STILL)

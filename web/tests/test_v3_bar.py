@@ -42,8 +42,9 @@ def ids(page: str) -> list[str]:
 
 # ── the markup ───────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("path", ["/", "/s/x", "/overview", "/new"])
-def test_the_page_has_the_two_buttons_once_with_the_ids_the_markup_gives_them_and_the_bar_once(client, monkeypatch, path):
-    monkeypatch.setenv("SALA_HELP_SESSION", "help-session")   # the help chip is in the page; no chat session, so no boot script and no home link
+def test_the_page_has_the_two_buttons_once_with_the_ids_the_markup_gives_them_and_the_bar_once(tmp_path, monkeypatch, path):
+    monkeypatch.setenv("SALA_HELP_SESSION", "help-session")   # the help chip is in the page (the registry has a row for it); no chat session, so no boot script and no home link
+    client = app_client(tmp_path, help_session="help-session")
     monkeypatch.delenv("SALA_CHAT_SESSION", raising=False)
     page = client.get(path).text
     for i in BUTTONS:

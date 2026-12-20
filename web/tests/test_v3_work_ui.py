@@ -23,7 +23,7 @@ import re
 
 import pytest
 
-from conftest import CHAT_READY
+from conftest import CHAT_READY, advanced_on
 from helpers_board_items_ui import wait_for
 from test_i18n import EN, KO
 from helpers_v3_shell import INDEX, app_client, visits  # noqa: F401  (visits is an autouse fixture)
@@ -62,6 +62,7 @@ def test_the_label_is_in_both_tables_and_the_script_names_it():
 def open_v3(browser, served, width: int = 390, height: int = 844, path: str = "/v3/s/demo", dark: bool = False) -> None:
     browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 700})
     browser.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "dark" if dark else "light"}]})
+    advanced_on(served)
     browser.send("Page.navigate", {"url": f"{served['url']}{path}"})
     browser.wait_ready(CHAT_READY)
 

@@ -24,6 +24,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 
 import pytest
 
@@ -231,6 +232,12 @@ def served(tmp_path, monkeypatch, request):
     settings = Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude,
                         tmux_socket_name="salaweb-pytest-none", roles_cmd=roles_cmd, sala_models=tmp_path / "none.tsv",
                         admin_key=tmp_path / "none-key")
+    # the Overview's Get Help chip is the registry's row for the help session (its address is the id, never the name): a registry with that one row
+    import uuid
+    help_row = {"id": str(uuid.uuid4()), "name": os.environ["SALA_HELP_SESSION"], "aliases": [], "project": "projects/demo-help", "role": "back", "state": "live",
+                "created": "2026-01-01T00:00:00Z", "retired_at": None, "transcripts": []}
+    settings.sala_state_dir.mkdir(parents=True, exist_ok=True)
+    (settings.sala_state_dir / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {help_row["id"]: help_row}}))
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -242,7 +249,10 @@ def served(tmp_path, monkeypatch, request):
             break
         time.sleep(0.05)
     assert server.started
-    yield {"url": f"http://127.0.0.1:{port}", "settings": settings, "name": name}
+    global _SERVED_NOW
+    _SERVED_NOW = {"url": f"http://127.0.0.1:{port}", "settings": settings, "name": name}
+    yield _SERVED_NOW
+    _SERVED_NOW = None
     server.should_exit = True
     t.join(timeout=10)
 
@@ -255,6 +265,46 @@ def advanced(served):
     req = urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"v3Advanced": True}).encode(), method="PUT",
                                  headers={"Content-Type": "application/json"})
     urllib.request.urlopen(req, timeout=10).read()
+
+
+_SERVED_NOW: dict | None = None
+_NAMED_OPENER = re.compile(r"^(?!/api/)[^#?]*?/s/(?![0-9a-f-]{8,}(?:[/?#]|$))[^/?#]+|#(?:[^&]*&)*s=(?![0-9a-f-]{8,}(?:&|$))")   # an id (hex) is no name
+
+
+def _name_opener_needs_advanced(url: str) -> bool:
+    """Whether `url` opens the running test app's page by a session's name while Advanced is not saved on: a name is an address in Advanced only
+    (outside it /s/<name> is a redirect), so `CDP.open` saves it on first. A test of the redirect itself opens with `keep_advanced=True`."""
+    if not _SERVED_NOW or not url.startswith(_SERVED_NOW["url"]) or not _NAMED_OPENER.search(url[len(_SERVED_NOW["url"]):]):
+        return False
+    try:
+        return json.loads((_SERVED_NOW["settings"].state_dir / "prefs.json").read_text()).get("v3Advanced") is not True
+    except (OSError, ValueError):
+        return True
+
+
+def advanced_on(served: dict) -> None:
+    """The saved Advanced setting on. Outside it a session's name is no address (a /s/<name> page redirects), so a test that opens one by its name saves it first.
+    The file is written, not the API called: the app may sit behind a path prefix, where a request to /api/prefs is outside it."""
+    path = served["settings"].state_dir / "prefs.json"
+    try:
+        prefs = json.loads(path.read_text())
+    except (OSError, ValueError):
+        prefs = {}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({**prefs, "v3Advanced": True}))
+
+
+def register_session(served: dict, name: str, sid: str) -> str:
+    """The registry's row for the live session `name` (its Claude session id `sid`), added to the rows there: outside Advanced a session's address is its id, so a
+    session with no row has none and the page cannot open it. The id is made from the name, the same on every call. Returns it."""
+    row_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "registry/" + name))
+    path = served["settings"].sala_state_dir / "sessions.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    doc = json.loads(path.read_text()) if path.exists() else {"schema": 1, "sessions": {}}
+    doc["sessions"][row_id] = {"id": row_id, "name": name, "aliases": [], "project": "projects/demo", "role": "back", "state": "live",
+                               "created": "2026-01-03T00:00:00Z", "retired_at": None, "transcripts": [{"id": sid, "why": "add"}]}
+    path.write_text(json.dumps(doc))
+    return row_id
 
 
 def transcript_file(served: dict):
@@ -348,16 +398,25 @@ class CDP:
                     raise RuntimeError(f"{method}: {m['error']}")
                 return m.get("result", {})
 
+    keep_advanced = False   # set by `open(keep_advanced=True)` for the one navigation it makes
+
     def send(self, method: str, params: dict | None = None) -> dict:
+        # a navigation to the app's page by a session's name saves Advanced on first, a test's own Page.navigate as well as `open`
+        if method == "Page.navigate" and not self.keep_advanced and _name_opener_needs_advanced((params or {}).get("url", "")):
+            advanced_on(_SERVED_NOW)
         return self.call(method, params, self.session)
 
-    def open(self, url: str, dark: bool = True) -> None:
+    def open(self, url: str, dark: bool = True, keep_advanced: bool = False) -> None:
         # the viewport is set here: --window-size applies to the first window only, not to a created target
         self.send("Emulation.setDeviceMetricsOverride", {"width": self.width, "height": self.height,
                                                          "deviceScaleFactor": 1, "mobile": True})
         if dark:
             self.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "dark"}]})
-        self.send("Page.navigate", {"url": url})
+        self.keep_advanced = keep_advanced
+        try:
+            self.send("Page.navigate", {"url": url})
+        finally:
+            self.keep_advanced = False
 
     def wait_ready(self, extra: str = "", timeout: float = 90.0) -> None:
         """Wait until the page is really up, and fail when it is not: the document has loaded (`readyState` complete: index.html's

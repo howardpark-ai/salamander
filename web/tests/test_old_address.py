@@ -36,10 +36,10 @@ def get(c, path, headers=None, method="GET"):
 
 
 def test_off_by_default_nothing_is_redirected_and_the_page_is_the_same_bytes(client, env):
-    off = get(client, "/s/x?a=1")
+    off = get(client, "/overview?a=1")
     assert off.status_code == 200
     env.setenv("SALA_REDIRECT_OLD_ADDRESS_TO", "")
-    assert get(client, "/s/x?a=1").content == off.content
+    assert get(client, "/overview?a=1").content == off.content
 
 
 @pytest.mark.parametrize("path,query,want", [

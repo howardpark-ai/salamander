@@ -13,6 +13,7 @@ import uuid
 
 import pytest
 
+from sala_web import sessions as S
 from sala_web import unread as UR
 from helpers_outbox_send import NAME, env  # noqa: F401  (the fixture of the HTTP case)
 from helpers_unread_count import scopes_of
@@ -244,3 +245,36 @@ def test_two_processes_folding_at_once_lose_no_marker(world):
     again.mark_read("demo-a", CWD, world.sid, T0 + 60_000, "demo-id-1")
     again.mark_read("demo-b", CWD, world.sid, T0 + 60_000, "demo-id-2")
     assert set(world.rows()) == {"demo-id-1", "demo-id-2", "demo-keep"}
+
+
+def _roles_are(monkeypatch, roles):
+    async def get(self):
+        return roles
+    monkeypatch.setattr(S.RolesCache, "get", get)
+
+
+def test_the_post_finds_a_slack_role_by_the_id_after_a_rename(env, monkeypatch):
+    """The roles entry is under the name the session had; it carries the session's id, so the renamed session keeps its Slack surface."""
+    registry(env.settings.sala_state_dir, reg_row("demo-id-1", NAME, ["alpha-one"]))
+    _roles_are(monkeypatch, {"alpha-one": {"role": "front", "project": "projects/x", "surface": "slack", "id": "demo-id-1"}})
+    r = env.client.post("/api/read", json={"name": NAME})
+    assert r.status_code == 200, r.text
+    assert r.json()["moved"] is False
+    assert not (env.settings.state_dir / UR.FILE_NAME).exists()          # a Slack agent has no marker row
+
+
+def test_the_post_finds_a_slack_role_by_the_name_when_the_entry_has_no_id(env, monkeypatch):
+    registry(env.settings.sala_state_dir, reg_row("demo-id-1", NAME))
+    _roles_are(monkeypatch, {NAME: {"role": "front", "project": "projects/x", "surface": "slack"}})
+    r = env.client.post("/api/read", json={"name": NAME})
+    assert r.status_code == 200, r.text
+    assert r.json()["moved"] is False
+
+
+def test_the_post_finds_a_slack_role_by_the_name_when_the_session_has_no_id_and_the_entry_carries_one(env, monkeypatch):
+    registry(env.settings.sala_state_dir, reg_row("demo-id-2", "alpha-two"))                    # no registry row for NAME: no agent_id
+    _roles_are(monkeypatch, {NAME: {"role": "front", "project": "projects/x", "surface": "slack", "id": "id-001"}})
+    r = env.client.post("/api/read", json={"name": NAME})
+    assert r.status_code == 200, r.text
+    assert r.json()["moved"] is False
+    assert not (env.settings.state_dir / UR.FILE_NAME).exists()

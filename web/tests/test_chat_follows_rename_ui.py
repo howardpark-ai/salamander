@@ -17,6 +17,7 @@ import shutil
 
 import pytest
 
+from conftest import advanced_on
 from helpers_board_items_ui import wait_for
 from helpers_chat_layer_ui import append, write
 from helpers_chat_session_view_ui import DESKTOP, open_page
@@ -74,6 +75,7 @@ def test_the_open_chat_follows_a_rename_of_the_chat_session_without_a_reload(ser
 @pytest.mark.parametrize("served", [{"name": OLD}], indirect=True)
 def test_an_open_plain_session_moves_to_its_new_name(served, browser, monkeypatch):
     monkeypatch.delenv("SALA_CHAT_SESSION", raising=False)
+    advanced_on(served)   # the page is opened by the session's name, an address in Advanced only
     open_page(browser, served, monkeypatch, DESKTOP, None, chat=None, hash_="#s=" + OLD)
     assert browser.evaluate("state.selected") == OLD
     browser.evaluate("window.__same_page = 1; ''")

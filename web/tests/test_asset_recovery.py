@@ -29,7 +29,7 @@ import time
 
 import pytest
 
-from conftest import NAME
+from conftest import NAME, advanced_on
 
 CHAT = f"#s={NAME}"
 # search.css is what gives the Search page's box (#se-query, in the document from the start, hidden) its 32 px left padding, room for the icon.
@@ -208,6 +208,7 @@ def test_a_file_that_failed_once_comes_back_by_itself_and_is_applied_with_no_rel
 
 
 def test_a_file_that_always_fails_is_asked_for_a_bounded_number_of_times_and_the_page_still_works(served, browser):
+    advanced_on(served)   # the page is opened by the session's name, an address in Advanced only
     name = "static/search.css"
     gate = Gate(browser, {name: 99}, "abort")
     open_page(browser, served["url"] + "/" + CHAT, gate)

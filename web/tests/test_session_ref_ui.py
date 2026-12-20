@@ -15,6 +15,7 @@ Runs in a headless Chromium when one is installed (conftest.py: `served`, `brows
 from __future__ import annotations
 
 import json
+import urllib.request
 import uuid
 
 import pytest
@@ -54,6 +55,8 @@ def registry(served) -> None:
 
 def open_at(browser, served, width: int, ref: str, ready: str) -> None:
     registry(served)
+    urllib.request.urlopen(urllib.request.Request(served["url"] + "/api/prefs", data=b'{"v3Advanced": true}', method="PUT",
+                                                  headers={"Content-Type": "application/json"}), timeout=10).read()   # Advanced: only there is a name an address
     browser.send("Page.enable")
     browser.send("Page.navigate", {"url": "about:blank"})
     assert wait_for(browser, "location.href === 'about:blank'", 10.0)
