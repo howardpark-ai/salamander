@@ -121,6 +121,21 @@ def hist(browser) -> dict:
     return got
 
 
+NAVIGATED = "Inspected target navigated or closed"
+
+
+def once_more_if_navigated(fn):
+    """Run fn(); when DevTools answers `Inspected target navigated or closed` (the call raced a navigation or traversal that was
+    still replacing the document), run it once more on the new document. Only that error text is retried, and only once: any other
+    error, and the same error twice, surfaces as it is."""
+    try:
+        return fn()
+    except RuntimeError as e:
+        if NAVIGATED not in str(e):
+            raise
+    return fn()
+
+
 def travel(browser, n: int) -> dict:
     """history.go(n), waited for (the traversal is asynchronous), then settled."""
     before = browser.send("Page.getNavigationHistory")["currentIndex"]
@@ -135,8 +150,9 @@ def travel(browser, n: int) -> dict:
         time.sleep(0.02)
     else:
         raise AssertionError(f"history.go({n}) did not move from {before}: {hist(browser)}")
-    settle(browser)
-    return hist(browser)
+    # the traversal can still be replacing the document here: settle and read again on the new one if that raced (retried once, see above)
+    once_more_if_navigated(lambda: settle(browser))
+    return once_more_if_navigated(lambda: hist(browser))
 
 back = lambda browser: travel(browser, -1)  # noqa: E731
 

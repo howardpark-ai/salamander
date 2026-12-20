@@ -144,6 +144,12 @@ def test_a_card_without_a_good_reading_says_unknown_never_a_time(world, page, br
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": stub(quota, credit, spend)})
     open_overview(browser, page(), width=1280)
     assert wait_for(browser, "document.querySelectorAll('#q-cards .c-updated').length === 5")
+    # a card holds a non-breaking-space placeholder until its line is written: read the three answered cards only once they have real text
+    # (the two spend cards are pending and stay empty on purpose, asserted below)
+    answered = "[...document.querySelectorAll('#q-cards .q-card:not(.lane-aws-platform):not(.lane-bedrock) .c-updated')]"
+    ready = f"{answered}.length === 3 && {answered}.every((e) => e.textContent.replace(/\\s/g, '') !== '')"
+    ok = wait_for(browser, ready)
+    assert ok, [c["lastText"] for c in by_lane(browser).values()]
     cards = by_lane(browser)
     for lane in ("subscription-1", "subscription-2", "api"):
         assert cards[lane]["lastText"] == "updated unknown", (lane, cards[lane]["lastText"])
