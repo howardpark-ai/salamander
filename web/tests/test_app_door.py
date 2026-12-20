@@ -149,7 +149,7 @@ def guarded(client, monkeypatch):
 
 
 def refused(r) -> bool:
-    return r.status_code == 401 and r.json() == {"error": "sign-in required"}
+    return r.status_code == 401 and r.text == "signed out: open the board in the browser to sign in again"
 
 
 @pytest.mark.parametrize("path", PATHS)
