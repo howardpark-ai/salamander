@@ -91,14 +91,14 @@ Test: test_chat_record
 After the user's prompt, the answer to that prompt comes first and the message that was waiting comes below it as a summary.
 Why: a waiting message appearing above the answer feels awkward.
 Test: no test yet
-Note: some existing tests draw a released held reply, as written, below the user's message. They conflict with SA-16 and this principle, and the conflict is open.
+Note: the owner has decided this rule, and the code does not match it yet. A held reply is drawn in time order, where it was written. The tests that lock the present order are to be rewritten to this rule when the code is changed.
 
 ## SA-16 A held result is written fresh
 
 A held result is not delivered as written. When the user's prompt arrives, the information received earlier is read and a fresh answer is written from it.
 Why: things may have changed meanwhile, and a stale answer would sound outdated, or even wrong.
 Test: no test yet
-Note: whether this covers a ready row that the user taps (SA-05) is not settled.
+Note: the owner has decided the rule itself, and no code writes a held result fresh yet. Whether it covers a ready row that the user taps (SA-05) is still not settled.
 
 ## SA-17 The panel draws prompts not yet filled from the chat's own record
 
