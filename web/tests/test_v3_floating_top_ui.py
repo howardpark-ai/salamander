@@ -9,7 +9,8 @@ in the light and the dark scheme; the Advanced switch is on where a case needs t
     ⋯ menu where that button is drawn (Advanced on) and does nothing with it off;
   - the top right: no call button in a browser; in the Android app (window.salaApp) it is there, 44 x 44 and a tap posts the app's one message; the ⋯ button is 44 x 44;
   - nothing is covered: the first line of the thread starts under every control, also with a safe-area inset of 47 px, and the controls are 8 px under it;
-  - a list the drawer opens is a card under the controls.
+  - a list the drawer opens is a card under the controls;
+  - a phone held sideways (740 x 360) draws the controls, and with the soft keyboard up (html.kbd-shown) draws none of them and the pane takes its top room back.
 No test reads another test's name list."""
 
 from __future__ import annotations
@@ -55,11 +56,11 @@ BOXES = r"""(() => {
 })()"""
 
 
-def at(browser, served, monkeypatch, scheme, scripts=(), inset_top=None, advanced=False):
+def at(browser, served, monkeypatch, scheme, scripts=(), inset_top=None, advanced=False, size=PHONE):
     # a thread of two lines: with none the thread has no row to measure
     transcript_file(served).write_text(transcript_line("user", [{"type": "text", "text": "question one"}], "f-1", human=True)
                                        + transcript_line("assistant", [{"type": "text", "text": "an answer"}], "f-2", model="claude-opus-5-5"), encoding="utf-8")
-    open_at(browser, served, monkeypatch, "/v3/chat", PHONE, scheme, doc=api_chat(), scripts=scripts, inset_top=inset_top, advanced=advanced)
+    open_at(browser, served, monkeypatch, "/v3/chat", size, scheme, doc=api_chat(), scripts=scripts, inset_top=inset_top, advanced=advanced)
     assert wait_for(browser, STRIP_UP, 15.0)
     assert wait_for(browser, "document.querySelector('#v3-pill') && !document.querySelector('#v3-pill').hidden", 10.0), browser.evaluate(BOXES)
     steady(browser, "#chat-pane")
@@ -156,3 +157,32 @@ def test_a_list_the_drawer_opens_is_a_card_under_the_controls(served, browser, m
     assert wait_for(browser, "(() => { const p = document.querySelector('#chat-strip-onit-panel'); return !!p && !p.hidden && p.getClientRects().length > 0; })()", 5.0)
     card = browser.evaluate("(() => { const p = document.querySelector('#chat-strip-onit-panel').getBoundingClientRect(), o = document.querySelector('#v3-rail-open').getBoundingClientRect(); return { t: p.top, l: p.left, r: p.right, ob: o.bottom, w: innerWidth }; })()")
     assert card["t"] >= card["ob"] and card["l"] >= 0 and card["r"] <= card["w"], card
+
+
+LANDSCAPE = (740, 360)
+LAND = r"""(() => {
+  const q = (s) => document.querySelector(s);
+  const shown = (e) => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+  q('#chat-pane').scrollTop = 0;   // the thread's first line, at rest
+  const msg = [...document.querySelectorAll('#chat > *')].find((e) => !e.classList.contains('older') && !e.classList.contains('newer') && e.getBoundingClientRect().height > 0);
+  const ctl = ['#v3-rail-open', '#v3-pill', '#top-menu-btn'].map(q).filter(shown).map((e) => e.getBoundingClientRect().bottom);
+  return { bar: getComputedStyle(q('#v3-bar')).display, open: shown(q('#v3-rail-open')), pill: shown(q('#v3-pill')), more: shown(q('#top-menu-btn')),
+    pad: getComputedStyle(q('.pane.active')).paddingTop, msgTop: msg.getBoundingClientRect().top, mainTop: q('#main').getBoundingClientRect().top, floor: ctl.length ? Math.max(...ctl) : 0,
+    kbd: document.documentElement.classList.contains('kbd-shown') };
+})()"""
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+def test_a_landscape_phone_with_the_keyboard_up_draws_no_floating_controls(served, browser, monkeypatch, scheme):
+    at(browser, served, monkeypatch, scheme, advanced=True, size=LANDSCAPE)
+    m = browser.evaluate(LAND)
+    assert not m["kbd"] and m["bar"] == "block" and m["open"] and m["pill"] and m["more"], ("the controls are drawn with no keyboard", m)
+    assert m["msgTop"] >= m["floor"] - 0.5, f"the first line starts under a control: {m}"
+    browser.evaluate("document.documentElement.classList.add('kbd-shown'); ''")
+    assert wait_for(browser, "getComputedStyle(document.querySelector('#v3-bar')).display === 'none'", 5.0), browser.evaluate(LAND)
+    steady(browser, "#chat-pane")
+    m = browser.evaluate(LAND)
+    assert not (m["open"] or m["pill"] or m["more"]), ("a control is drawn with the keyboard up", m)
+    assert m["pad"] == "0px", f"the pane keeps its top room: {m}"
+    browser.evaluate("document.documentElement.classList.remove('kbd-shown'); ''")
+    assert wait_for(browser, "getComputedStyle(document.querySelector('#v3-bar')).display === 'block'", 5.0), "the controls are back when the keyboard goes"

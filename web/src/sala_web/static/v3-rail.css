@@ -337,7 +337,7 @@ html[data-ui="v3"] #v3-tabs { display: none; }
    model line are not drawn while the keyboard is up (they are back when the focus leaves, as the phone's tab bar is) and the composer and its row pad 4 px,
    so the editor and a line of the thread show. */
 @media (orientation: landscape) and (max-height: 480px) {
-  html[data-ui="v3"].kbd-shown #v3-bar { display: none; }
+  html[data-ui="v3"].kbd-shown #v3-bar#v3-bar { display: none; }
   html[data-ui="v3"].kbd-shown #composer { padding: 4px 12px; }
   html[data-ui="v3"].kbd-shown #composer .compose-row { padding: 4px; }
   html[data-ui="v3"].kbd-shown #composer #model-line { display: none; }
