@@ -1,0 +1,1 @@
+| `web-identity` | **the request headers a local caller of sala-web's unix socket sends when `SALA_REQUIRE_SIGNIN` is on** (`lib/web-identity.py`; `docs/web-proxy.md`, *Local callers*): one `Name: value` line each, for `curl -H @<(sala web-identity)`; nothing at all when the guard is off, the identity header is not set or the proxy key file cannot be read. Always exits 0. |
