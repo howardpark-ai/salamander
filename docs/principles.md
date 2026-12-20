@@ -120,3 +120,9 @@ Test: test_chat_onit_time_label_ui
 The text of a panel row never overlaps. A state mark comes before the row and the time sits at the end of the title line.
 Why: the row layout had overlapping texts and was to be redesigned.
 Test: no test yet
+
+## SA-21 A promised result is announced when it arrives
+
+When a result the user was promised arrives (a cause found, work restarted, work done), the chat tells the user at that moment and names the cause, without waiting to be asked. A held reply that is already waiting when the user's next message arrives is still written fresh below the answer to that message, never released as written (SA-15, SA-16). So the answer is written when the result arrives and goes to the chat, or to a ready row if it must wait.
+Why: after "I will let you know" the user has no other way to see the state.
+Test: no test yet

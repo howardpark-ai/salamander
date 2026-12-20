@@ -3,7 +3,7 @@
 Held here:
 
   - the page exists and is short, and the README lists it;
-  - the codes SA-01 to SA-20 each head one section, once, in order; a Note may refer to a code but only to one that exists;
+  - the codes SA-01 to SA-21 each head one section, once, in order; a Note may refer to a code but only to one that exists;
   - each principle holds exactly one `Test:` line, which is either `no test yet` or a comma-separated list of file stems that each name a
     web/tests/<stem>.py that exists (a name is never a path and never listed twice);
   - the page holds no Hangul (syllables and Jamo), no board reference, no `#<digits>` reference, no person, session or machine name, no
@@ -22,7 +22,7 @@ TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent.parent
 PAGE = ROOT / "docs" / "principles.md"
 README = ROOT / "README.md"
-CODES = [f"SA-{n:02d}" for n in range(1, 21)]
+CODES = [f"SA-{n:02d}" for n in range(1, 22)]
 
 # Hangul: syllables, Jamo, compatibility Jamo, Jamo extended A and B (built from numbers, so this file holds none)
 HANGUL = re.compile("[" + "".join(f"{chr(a)}-{chr(b)}" for a, b in (
