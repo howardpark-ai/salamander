@@ -19,6 +19,7 @@ from . import owner
 from .config import header_prefix, request_prefix
 
 HEADER = "x-forwarded-prefix"
+CHAT_ROOT_HEADER = "x-forwarded-chat-root"   # "1": the proxy also serves /chat and /s/<ref> at its own root (routes_pages.py)
 
 
 def trusted_prefix(conn: HTTPConnection) -> str | None:
@@ -29,6 +30,13 @@ def trusted_prefix(conn: HTTPConnection) -> str | None:
     if value is None or owner._proxy_state(conn) != "ok":
         return None
     return value
+
+
+def chat_root_prefix(conn: HTTPConnection) -> str | None:
+    """The prefix when the request is trusted, carries a usable prefix and X-Forwarded-Chat-Root is exactly "1": the two-root mode. Else None (the old behavior)."""
+    if conn.headers.get(CHAT_ROOT_HEADER) != "1":
+        return None
+    return trusted_prefix(conn)
 
 
 class PrefixHeader:

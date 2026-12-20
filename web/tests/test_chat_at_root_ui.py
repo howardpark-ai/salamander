@@ -1,7 +1,7 @@
 """The chat view at a proxy's own root, in a headless Chromium (routes_pages.py, static/address.js; the server's side: test_chat_at_root.py).
 
 A small front stands where the board's proxy does: GET /chat and /s/<ref> go to the app as they are, and everything under /sessions/ goes to it with the
-prefix stripped, both with the trusted key and X-Forwarded-Prefix: /sessions; any other path is a 404 (and is listed). The page is loaded at /chat:
+prefix stripped, both with the trusted key, X-Forwarded-Prefix: /sessions and X-Forwarded-Chat-Root: 1; any other path is a 404 (and is listed). The page is loaded at /chat:
   - the chat renders, and every asset and fetch it makes (api/chat among them) was asked for under /sessions/ and answered;
   - the address stays /chat, the Overview is /sessions/overview, and Chat from there is /chat again; a session's view is /s/<ref>.
 Without the root pages' mode (the base at "./" as before) the assets of /chat would be asked for at /static/..., outside the front."""
@@ -31,7 +31,7 @@ def fronted(monkeypatch, tmp_path):
 
     def create(settings):
         app = real(settings)
-        extra = [(b"x-stackshot-proxy-key", KEY.encode()), (b"x-forwarded-prefix", b"/sessions")]
+        extra = [(b"x-stackshot-proxy-key", KEY.encode()), (b"x-forwarded-prefix", b"/sessions"), (b"x-forwarded-chat-root", b"1")]
 
         async def front(scope, receive, send):
             if scope["type"] != "http":
@@ -46,7 +46,7 @@ def fronted(monkeypatch, tmp_path):
                     seen["outside"].append(path)
                 await send({"type": "http.response.start", "status": 404, "headers": []})
                 return await send({"type": "http.response.body", "body": b""})
-            inner["headers"] = [h for h in scope["headers"] if h[0] not in (b"x-stackshot-proxy-key", b"x-forwarded-prefix")] + extra
+            inner["headers"] = [h for h in scope["headers"] if h[0] not in (b"x-stackshot-proxy-key", b"x-forwarded-prefix", b"x-forwarded-chat-root")] + extra
 
             async def wrapped(message):
                 if message["type"] == "http.response.start" and message["status"] == 200:

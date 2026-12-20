@@ -24,7 +24,9 @@ HOST = "sala.example.test"
 KEY = "fake-key-for-tests-0003"
 KEY_HEADER = "X-Stackshot-Proxy-Key"
 PFX = {"X-Forwarded-Prefix": "/sessions"}
-TRUSTED = {KEY_HEADER: KEY, **PFX}
+ROOT = {"X-Forwarded-Chat-Root": "1"}
+PFX_ONLY = {KEY_HEADER: KEY, **PFX}
+TRUSTED = {KEY_HEADER: KEY, **PFX, **ROOT}
 BASE = re.compile(r'<base href="([^"]*)"([^>]*)>')
 ID = "0a1b2c3d-1111-4222-8333-444455556666"
 NODE = shutil.which("node")
@@ -73,7 +75,8 @@ def test_without_the_header_the_page_is_what_it_was(client, path, base):
     assert get(client, path, {KEY_HEADER: KEY}).text == r.text   # a key alone is no prefix
 
 
-@pytest.mark.parametrize("headers", [PFX, {KEY_HEADER: "wrong", **PFX}, {KEY_HEADER: "", **PFX}, {KEY_HEADER: KEY, "X-Forwarded-Prefix": "/a/../b"}])
+@pytest.mark.parametrize("headers", [{**PFX, **ROOT}, {KEY_HEADER: "wrong", **PFX, **ROOT}, {KEY_HEADER: "", **PFX, **ROOT}, {KEY_HEADER: KEY, "X-Forwarded-Prefix": "/a/../b", **ROOT},
+                                     {KEY_HEADER: KEY, **ROOT}, PFX_ONLY, {**PFX_ONLY, "X-Forwarded-Chat-Root": "true"}, {**PFX_ONLY, "X-Forwarded-Chat-Root": "0"}, {**PFX_ONLY, "X-Forwarded-Chat-Root": "11"}])
 def test_a_forged_or_unusable_prefix_is_ignored(client, headers):
     r = get(client, "/chat", headers)
     assert base_of(r) == ("./", "") and "data-pages" not in r.text
@@ -88,18 +91,26 @@ def test_the_redirects_of_a_name_are_root_pages_from_a_trusted_prefix(client):
     assert get(client, "/s/no-such", TRUSTED).headers["location"] == "/chat"
     # untouched without the header: relative to the page
     assert get(client, "/s/other-one?x=1").headers["location"] == f"../s/{ID}?x=1"
-    assert get(client, "/s/no-such", PFX).headers["location"] == "../chat"
+    assert get(client, "/s/no-such", PFX_ONLY).headers["location"] == "../chat"   # the prefix alone keeps the old meaning
+    assert get(client, "/s/other-one", {KEY_HEADER: KEY, **ROOT}).headers["location"] == f"../s/{ID}"
 
 
 def test_chat_with_no_chat_session_goes_to_the_prefix_root_from_a_trusted_prefix(client, monkeypatch):
     monkeypatch.delenv("SALA_CHAT_SESSION")
     assert get(client, "/chat", TRUSTED).headers["location"] == "/sessions/"
     assert get(client, "/chat").headers["location"] == "./"
-    assert get(client, "/chat", PFX).headers["location"] == "./"
+    assert get(client, "/chat", PFX_ONLY).headers["location"] == "./"
+
+
+def test_the_prefix_alone_leaves_the_page_and_the_redirects_as_they_were(client):
+    for path in ("/chat", f"/s/{ID}", "/overview"):
+        assert get(client, path, PFX_ONLY).text == get(client, path, {KEY_HEADER: KEY}).text
+    assert "data-pages" not in get(client, "/chat", PFX_ONLY).text
 
 
 def test_the_prefix_does_not_leak_to_the_next_page(client):
     assert base_of(get(client, "/chat", TRUSTED))[0] == "/sessions/"
+    assert base_of(get(client, "/chat", PFX_ONLY))[0] == "./"
     assert base_of(get(client, "/chat"))[0] == "./"
 
 

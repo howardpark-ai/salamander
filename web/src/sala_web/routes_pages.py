@@ -20,7 +20,7 @@ from . import sessions as S
 from . import wheresight as WS
 from .apphelpers import _read_prefs
 from .config import chat_session, prefix_or
-from .prefix_header import trusted_prefix
+from .prefix_header import chat_root_prefix
 
 
 def routes(settings, owners, owned, _page, prefs_path) -> list[Route]:
@@ -34,9 +34,9 @@ def routes(settings, owners, owned, _page, prefs_path) -> list[Route]:
         # counted on the path as sent, where a %2F inside a name is no step
         sent = request.scope.get("raw_path") or request.url.path.encode()
         owner = await run_in_threadpool(owners.is_owner, request)   # owner.py: a page for any other account has no Advanced switch (data-owner="0")
-        # a trusted proxy that serves /chat and /s/<name> at its own root sends X-Forwarded-Prefix: the assets and fetches stay under the prefix (base), and
+        # a trusted proxy that serves /chat and /s/<name> at its own root sends X-Forwarded-Prefix and X-Forwarded-Chat-Root: 1: the assets and fetches stay under the prefix (base), and
         # the page's own addresses are the root's for those two paths (static/address.js, data-pages)
-        pfx = trusted_prefix(request)
+        pfx = chat_root_prefix(request)
         base = pfx + "/" if pfx else "../" * (sent.split(b"?")[0].count(b"/") - 1) or "./"
         return _page("index.html", base=base, ui=ui, owner=owner, pages=pfx or "")
 
@@ -65,7 +65,7 @@ def routes(settings, owners, owned, _page, prefs_path) -> list[Route]:
     def redirect_to(request: Request, to: str, query: str = "") -> RedirectResponse:
         """A 302 to `to` ("chat", "s/<id>", "./"): relative to where the page was asked, or, from a trusted prefix, root-absolute for the two root pages
         and under the prefix for the rest."""
-        pfx = trusted_prefix(request)
+        pfx = chat_root_prefix(request)
         if pfx:
             to = "/" + to if to in ("chat",) or to.startswith("s/") else pfx + "/" if to == "./" else pfx + "/" + to
         else:
