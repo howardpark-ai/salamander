@@ -6,13 +6,12 @@
      the head        one row, 44 px high, the same in every state: the toggle at x 8 to 52, and after it, only while the sidebar is open, the sala logo and the signed-in
                      account's display name (a link to the chat, the chat session's chat view, #chat). The closed rail has no logo (Chat is the same link). On a phone the
                      drawer has the same row, so the button of the bar that opens it and the toggle that closes it are one spot
+     Search          the box of the old sidebar, moved by v3-menu.js, as wide as the entries. Folded: an icon that opens the sidebar and puts the cursor in the box
+     Chat            the chat's own entry, directly under Search. With Advanced on, it carries the count of the front agent's replies not yet read (the page's own `unread_count`)
      Board           the board's own views (Your move, Working, Awaiting deploy, Waiting, Done, Projects, Canvas), links to the board's address; drawn only when the page has a Board
                      link (#v3-board, SALA_BOARD_URL). Your move and Working carry the chat strip's own counts; the others carry none (this page has no number for them)
-     Sessions        Overview, Chat, Schedules, Machines, Usage (Schedules and Machines are Advanced's, Usage the owner's: v3-advanced.js); the open one is marked (aria-current).
-                     Overview, Schedules and Machines carry the number this page has read for them. With Advanced on, Chat carries the count of the front agent's replies not
-                     yet read (the page's own `unread_count`). Folded: icons only, and a tap on one shows its name and count in a tip
-     Search          the box of the old sidebar, moved by v3-menu.js, as wide as the entries, with 12 px above and below. Folded: an icon that opens the
-                     sidebar and puts the cursor in the box
+     Sessions        Overview, Schedules, Machines, Usage (Schedules and Machines are Advanced's, Usage the owner's: v3-advanced.js); the open one is marked (aria-current).
+                     Overview, Schedules and Machines carry the number this page has read for them. Folded: icons only; a hover shows the name (title), a click follows the link
      the foot        Account, Theme, Language, the Advanced switch, the version line (v3-menu.js, v3-advanced.js, v3.js).
                      What the ⋯ menu held and the page itself does not need to keep in a menu moved here; the menu keeps the open session's facts and the Chat / Terminal switch.
 
@@ -27,7 +26,7 @@
    is kept in this browser (localStorage `sala-v3-side`, "folded" or "open", like the theme); with no choice made it is open from 1100 px and folded below
    that. A press on the Search icon of the folded rail opens it for this page only (the saved choice is not changed). On a phone it is the
    page's own drawer, opened by a button at the left of the bar (openDrawer: its Back entry and its scrim are the page's) and closed by the toggle in its own
-   top row (the same spot), a row, the scrim, Escape or Back. The icons of the rail keep their x and y open or closed (the Chat icon at x 20 to 40, y 48 to 92).
+   top row (the same spot), a row, the scrim, Escape or Back. The icons of the rail keep their x and y open or closed (the Search icon at x 20 to 40, y 48 to 92, the Chat icon under it).
 
    Attributes on <html> carry the state: `data-v3-side` ("open" or "folded": the width of the docked sidebar), `data-v3-advanced` (the switch is on) and
    `data-advanced` (the switch is on and a session other than the front agent is open: v3-names.js names the sender by its tmux name, and the label in the
@@ -117,15 +116,16 @@
   fold.append(icon(IC.fold));
   if (head) head.prepend(fold, mark); else side.prepend(fold, mark);
 
-  /* ---- the menu's two groups. Sessions (this app's own views): Overview, Chat, Schedules, Machines, Usage; Schedules and Machines are Advanced's and Usage the owner's
+  /* ---- the menu's groups, top to bottom: Search and Chat, the Board group, then Sessions (this app's own views): Overview, Schedules, Machines, Usage; Schedules and Machines are Advanced's and Usage the owner's
      (v3-advanced.js takes each out of the page, and puts it back, with Advanced off and on). Board (drawn only when the page has a Board link, #v3-board, SALA_BOARD_URL):
      the board's own views, each a plain link to the board's address (the board is another page, with its own sign-in). Folded, only the icons show; each link keeps its
-     name as aria-label, and a tap on one shows its name and count in a tip ---- */
+     name as aria-label and title (a hover shows it); a click on one always goes where the link goes ---- */
   // a small heading over each group, drawn only when there are two (the Sessions group alone needs none: the menu is then as it was, one list at the same places)
   const boardHref0 = ($("#v3-board") || document.createElement("a")).getAttribute("href") || "";
   const groupNav = (id, key) => el("nav", { id, class: "v3-screens", label: key }, ...(boardHref0 ? [el("div", { class: "v3-gh", role: "heading", "aria-level": "3", text: key })] : []));
   const screens = groupNav("v3-screens", "v3.menu.sessions");
-  const SCREENS = [["overview", "common.overview", "#sessions", "plain"], ["chat", "ui.hdr.chat", ""], ["schedules", "ui.ov.schedules", "#schedules", "plain"], ["machines", "common.machines", "#machines", "plain"], ["usage", "v3.menu.usage", "#usage"]];
+  const top = el("nav", { id: "v3-screens-top", class: "v3-screens" });
+  const SCREENS = [["chat", "ui.hdr.chat", ""], ["overview", "common.overview", "#sessions", "plain"], ["schedules", "ui.ov.schedules", "#schedules", "plain"], ["machines", "common.machines", "#machines", "plain"], ["usage", "v3.menu.usage", "#usage"]];
   const L = {};
   // a count at the row's end: drawn only while it holds a number this page has (never a made-up one); `hot` is the accent chip of the unread and Your move counts
   const countOf = (kind) => el("span", { class: "v3-nav-count" + (kind === "hot" ? "" : " v3-cnt-plain"), "aria-hidden": "true", hidden: "" });
@@ -139,6 +139,7 @@
   };
   const rowOf = (name, key, href, id, count) => {
     const a = el("a", { class: "v3-nav", id, href, label: key }, icon(IC[name]), el("span", { class: "v3-lbl", text: key }));
+    a.setAttribute("title", I.t(key)); a.setAttribute("data-i18n-title", key);   // the folded rail shows no name: a hover does, as the browser's own tip
     if (count) a.append(countOf(count));
     a.addEventListener("click", () => { if (typeof setDrawer === "function") setDrawer(false); });
     return a;
@@ -147,7 +148,8 @@
   const notOwner = root.dataset.owner === "0";
   for (const [name, key, hash, count] of SCREENS) if (!(notOwner && (name === "schedules" || name === "machines" || name === "usage"))) L[name] = rowOf(name, key, addr ? addr.path(hash) || "./" : "./", "v3-go-" + name, count);
   const links = Object.values(L);
-  screens.append(...links);
+  top.append(L.chat);
+  screens.append(...links.filter((a) => a !== L.chat));
   const boardLink = $("#v3-board");
   const boardHref = boardLink && boardLink.getAttribute("href") ? boardLink.getAttribute("href") : "";
   // the board's own views, read from the board's front end: the home page's four lists by their anchors (its `/` opens the list a hash names), Done and Projects at their own
@@ -196,7 +198,7 @@
 
   // the icon rail's entry that needs room: it opens the sidebar for this page (the saved choice stays)
   const searchIc = el("button", { type: "button", id: "v3-nav-search", class: "v3-nav v3-nav-folded", label: "common.search" }, icon(IC.search));
-  screens.append(searchIc);
+  top.prepend(searchIc);
   const searchSec = $("#v3-sec-search");
 
   /* ---- the phone's drawer rows for the chat strip's two lists (the strip has no tabs on a phone): "On it" at the top of the drawer with the count the tab showed, and "Your move"
@@ -213,11 +215,10 @@
   const moveRow = waitRow("v3-nav-move", "move", moveName);
   const waits = el("nav", { id: "v3-waits", class: "v3-screens", label: "chat.onit.tabs", hidden: "" }, onitRow.b);
   if (!hasBoardTab) waits.append(moveRow.b);
-  // top to bottom: the head, the Board group (when there is one), the Sessions group, (a phone) the strip's rows, the search box, the foot
-  // the three together scroll as one when the window is short (the head and the foot stay), so the foot is never squeezed to nothing
-  const menuScroll = el("div", { id: "v3-side-scroll", class: "v3-side-scroll" }, ...(boardNav ? [boardNav] : []), screens, waits);
+  // top to bottom: the head, the search box, Chat (folded: the search icon, Chat), the Board group (when there is one), the Sessions group, (a phone) the strip's rows, the foot
+  // these scroll as one when the window is short (the head and the foot stay), so the foot is never squeezed to nothing
+  const menuScroll = el("div", { id: "v3-side-scroll", class: "v3-side-scroll" }, ...(searchSec ? [searchSec] : []), top, ...(boardNav ? [boardNav] : []), screens, waits);
   if (head) head.after(menuScroll); else side.prepend(menuScroll);
-  if (searchSec) waits.after(searchSec);
   for (const [row, key] of [[onitRow, "onit"], [moveRow, "move"]]) {
     row.b.addEventListener("click", () => {
       if (typeof closeDrawer === "function") closeDrawer();
@@ -272,35 +273,6 @@
   searchIc.addEventListener("click", () => { showSearch(); const q = $("#side-q"); if (q) q.focus({ preventScroll: true }); });
   if (wideMq.addEventListener) wideMq.addEventListener("change", applySide);
   applySide();
-
-  /* ---- the folded rail's tip: a tap on an icon shows its name (and its count) beside it; a second tap on the same icon, a tap outside, Escape, a change of the rail or the page
-     closes it; the tip is a button that goes where the icon goes. A press with a pointer (a click that has detail) does this; a key press on the focused link (detail 0) follows it
-     at once, so the rail is as usable from the keyboard as it was. Drawn on the page's body: the sidebar clips what leaves it ---- */
-  const tip = el("button", { type: "button", id: "v3-rail-tip", class: "v3-rail-tip", hidden: "" });
-  document.body.append(tip);
-  let tipFor = null;
-  const hideTip = () => { tip.hidden = true; tipFor = null; };
-  const railFolded = () => !narrowNow() && root.getAttribute("data-v3-side") === "folded";
-  function showTip(a) {
-    const name = ($(".v3-lbl", a) || a).textContent.trim(), c = $(".v3-nav-count", a), n = c && !c.hidden && c.dataset.n ? c.dataset.n : "";
-    tip.textContent = name + (n ? " (" + n + ")" : "");
-    tip.hidden = false;
-    tipFor = a;
-    const r = a.getBoundingClientRect(), h = tip.getBoundingClientRect().height;
-    tip.style.left = Math.round(r.right + 6) + "px";
-    tip.style.top = Math.round(r.top + (r.height - h) / 2) + "px";
-  }
-  side.addEventListener("click", (e) => {
-    const a = e.target.closest && e.target.closest("a.v3-nav");
-    if (!a || !railFolded() || !(e.detail > 0)) { if (!tip.hidden) hideTip(); return; }
-    e.preventDefault();
-    e.stopPropagation();
-    if (tipFor === a) hideTip(); else showTip(a);
-  }, true);
-  tip.addEventListener("click", () => { const a = tipFor; hideTip(); if (a) a.click(); });
-  document.addEventListener("click", (e) => { if (!tip.hidden && !side.contains(e.target) && e.target !== tip) hideTip(); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !tip.hidden) hideTip(); });
-  for (const ev of ["hashchange", "popstate", "resize"]) window.addEventListener(ev, hideTip);
 
   // the open Screen, and where Chat goes: the chat session's own view (#chat); with none named, the root, which the address opens as the chat
   function paintScreens() {
