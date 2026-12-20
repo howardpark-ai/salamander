@@ -112,7 +112,7 @@ def test_the_search_box_is_as_wide_as_the_entries_reads_in_both_schemes_and_has_
         assert m["icon"]["l"] == pytest.approx(m["entryIcon"]["l"], abs=0.6) and m["icon"]["r"] == pytest.approx(m["entryIcon"]["r"], abs=0.6), m
         assert m["textLeft"] == pytest.approx(m["wordLeft"], abs=1.0), m
     assert m["field"]["l"] < m["tip"]["l"] and m["tip"]["r"] <= m["field"]["r"] + 0.5, ("the (?) is inside the field", m)
-    assert m["above"] == pytest.approx(4, abs=0.6) and m["below"] == pytest.approx(1, abs=0.6), m   # directly under the head, and Chat directly under it
+    assert m["above"] == pytest.approx(4, abs=0.6) and m["below"] == pytest.approx(8, abs=0.6), m   # directly under the head, and Chat 8 px under it (the groups' gap)
     assert m["borderWidth"] >= 1 and m["edgeOnSidebar"] >= 3 and m["edgeOnGround"] >= 3, m
     assert m["words"] == EN["common.search"] and m["placeholder"] >= 4.5, m
     assert m["overflow"] <= 0, m
@@ -125,7 +125,7 @@ def test_in_a_short_window_the_search_box_keeps_its_room_and_the_lower_part_scro
     # the box is the first thing of the scrolling block: directly under the head and over Chat, wherever the block is scrolled to
     browser.evaluate("document.getElementById('v3-side-scroll').scrollTop = 0")
     m = browser.evaluate(FIELD)
-    assert m["above"] == pytest.approx(4, abs=0.6) and m["below"] == pytest.approx(1, abs=0.6) and m["field"]["h"] == pytest.approx(44, abs=0.6), m
+    assert m["above"] == pytest.approx(4, abs=0.6) and m["below"] == pytest.approx(8, abs=0.6) and m["field"]["h"] == pytest.approx(44, abs=0.6), m
     assert browser.evaluate("(() => { const m = document.getElementById('v3-side-scroll'), f = document.getElementById('v3-side-foot'); return m.scrollHeight > m.clientHeight && f.getBoundingClientRect().bottom <= innerHeight + 0.5 && f.scrollHeight <= f.clientHeight + 1; })()"), 'the groups scroll, the foot keeps its room'
 
 
