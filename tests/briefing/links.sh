@@ -65,6 +65,8 @@ for v in unset empty bad; do
 done
 # the template: SALA_SESSION_URL when set, empty meaning the claude.ai link of a bridged session only, else the SALA_SESSION_URL line of the sala config (none: no web link, claude.ai for a bridged session)
 got=$(SALA_SESSION_URL='https://t.example/s/{name}' lnk 'beta-engineer'); [ "$got" = '<https://t.example/s/beta-engineer|beta-engineer>' ] && ok "SALA_SESSION_URL sets the template" || bad "custom tpl: $got"
+mkdir -p "$T/reg"; printf '{"sessions":{"k1":{"id":"idalphalive","name":"alpha-main","state":"live"},"k2":{"id":"idalphagone","name":"alpha-main","state":"retired"}}}' > "$T/reg/sessions.json"
+got=$(SALA_SESSIONS_FILE="$T/reg/sessions.json" SALA_SESSION_URL='https://t.example/s/{id}' lnk 'alpha-main beta-engineer'); [ "$got" = '<https://t.example/s/idalphalive|alpha-main> <https://t.example/s/beta-engineer|beta-engineer>' ] && ok "{id} in the template: the live session's permanent id; a session the registry does not know keeps its name" || bad "id tpl: $got"
 got=$(SALA_SESSION_URL= lnk 'alpha-main beta-engineer'); [ "$got" = '<https://claude.ai/code/session_01ABC|alpha-main> beta-engineer' ] && ok "an empty SALA_SESSION_URL: claude.ai for a bridged session, plain for one without" || bad "empty tpl: $got"
 got=$(SALA_CONFIG=$T/no-such-config lnk 'alpha-main beta-engineer'); [ "$got" = '<https://claude.ai/code/session_01ABC|alpha-main> beta-engineer' ] && ok "no config and no variable: no web link of ours (claude.ai for a bridged session, plain for one without)" || bad "no config: $got"
 # the board's web address: SALA_STACKSHOT_WEB when set (empty too), else its line in the sala config; none: board ids stay plain

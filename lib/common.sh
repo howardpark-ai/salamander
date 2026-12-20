@@ -371,16 +371,26 @@ _mkparent() { local d; _dir "$1" d; [ -d "$d" ] || mkdir -p "$d" 2>/dev/null; }
 #   set, empty    the claude.ai Remote Control link, as before
 # A session with no name, under an empty template, gets the claude.ai link ("" while its bridge is down). The Python body
 # is one definition for both callers: session_url below runs it, the heartbeat's Python execs it (HB_URL_PY).
-#   The default names no web UI (empty): set SALA_SESSION_URL to your sala web UI's link, with {name} where the session's name goes (for
-#   example 'https://sala.example.com/s/{name}'). The heartbeat rewrites a row whose url changed, so a change of this setting reaches the
+#   The default names no web UI (empty): set SALA_SESSION_URL to your sala web UI's link, with {id} where the session's permanent id goes (for
+#   example 'https://sala.example.com/s/{id}': a name is renamed and reused, an id is not; outside Advanced the page does not take a name as
+#   an address) or {name} for its name (the page redirects such a link to the id; a session the registry does not know gets its name in {id} too). The heartbeat rewrites a row whose url changed, so a change of this setting reaches the
 #   fleet file at its next run: tell the board's engineer, as the contract in lib/heartbeat.sh says.
 SALA_SESSION_URL_DEFAULT=''
 # The board's web address, for the link a side conversation's mandate carries to its item (<this>/items/<n>). Empty (the default): the
 # mandate says how to read the item with the stackshot connector instead. Example: https://board.example.com
 : "${SALA_STACKSHOT_WEB:=}"
-SALA_SESSION_URL_PY='def session_url(name, bridge, tpl):
+SALA_SESSION_URL_PY='def session_id(name):   # the registry id of the live session called name ("" when there is none): {id} in the template
+    import json, os
+    p = os.environ.get("SALA_SESSIONS_FILE") or os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "salamander", "sessions.json")
+    try: rows = (json.load(open(p, encoding="utf-8")) or {}).get("sessions") or {}
+    except Exception: return ""
+    ids = sorted(r["id"] for r in rows.values() if isinstance(r, dict) and r.get("name") == name and r.get("state") != "retired" and isinstance(r.get("id"), str))
+    return ids[0] if ids else ""
+def session_url(name, bridge, tpl):
     from urllib.parse import quote
-    if tpl and name: return tpl.replace("{name}", quote(name, safe="-_.!~*\x27()"))   # encodeURIComponent'"'"'s unreserved set
+    enc = lambda v: quote(v, safe="-_.!~*\x27()")   # encodeURIComponent unreserved set
+    # {id}: the permanent id of the session (a name is renamed and reused, an id is not); a session the registry does not know gets its name there
+    if tpl and name: return tpl.replace("{id}", enc(session_id(name) or name) if "{id}" in tpl else "").replace("{name}", enc(name))
     bridge = bridge or ""
     return ("https://claude.ai/code/session_" + bridge.split("_", 1)[1]) if "_" in bridge else ""'
 session_url_template() {  # → the template in force on this box (see SESSION LINKS), or nothing
@@ -388,7 +398,7 @@ session_url_template() {  # → the template in force on this box (see SESSION L
     elif [ -n "${SALA_FLEET_HOSTS:-}" ]; then printf '%s' "$SALA_SESSION_URL_DEFAULT"; fi
 }
 session_url() {  # <name> [bridgeSessionId] → the link for that session on this box, or nothing
-    python3 -c "$SALA_SESSION_URL_PY"$'\nimport sys\nprint(session_url(sys.argv[1], sys.argv[2], sys.argv[3]))' "${1:-}" "${2:-}" "$(session_url_template)"
+    SALA_SESSIONS_FILE="${SALA_SESSIONS_FILE:-}" python3 -c "$SALA_SESSION_URL_PY"$'\nimport sys\nprint(session_url(sys.argv[1], sys.argv[2], sys.argv[3]))' "${1:-}" "${2:-}" "$(session_url_template)"
 }
 # inbox_hold <uuid> <name> / inbox_release <uuid> <name> [wait] — hold stackshot's inbox for a pane across its relaunch
 # (the board's main session: a line the puller writes into a pane's socket while sala relaunches that pane is
