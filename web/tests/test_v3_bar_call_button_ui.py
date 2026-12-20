@@ -45,8 +45,8 @@ def test_inside_the_app_the_call_button_is_first_with_a_big_tap_area_and_centred
     steady(browser, "#chat-pane")
     m = browser.evaluate(BOXES)
     assert m["first"] and m["has"], m
-    assert round(m["call"]["w"], 1) == 36 and round(m["call"]["h"], 1) == 36, m
-    assert m["afterW"] >= 44 and m["afterH"] >= 44, m
+    # on a phone the button floats and is the whole 44 px round tap target itself (no extra tap area drawn round a 36 px icon)
+    assert round(m["call"]["w"], 1) == 44 and round(m["call"]["h"], 1) == 44, m
     assert abs(m["call"]["cy"] - m["shell"]["cy"]) <= 1, m   # "shell" is the drawer's button, the bar's one other control drawn on a phone (the menu button is not drawn with Advanced off)
     assert m["label"] == browser.evaluate("SalaI18n.t('v3.bar.call')") and m["label"], m
 

@@ -12,7 +12,8 @@ CENTRES = r"""(() => {
   const c = (s) => { const e = document.querySelector(s); if (!e || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); return b.top + b.height / 2; };
   const bar = document.querySelector('#v3-bar').getBoundingClientRect();
   return { bar: bar.top + bar.height / 2, barH: bar.height,  shell: c('#shell-btn'), reload: c('#menu-reload'), more: c('#top-menu-btn'),
-           tab: c('#chat-strip-wait .wait-tab[data-list="move"]'), tab2: c('#chat-strip-wait .wait-tab[data-list="onit"]'), help: c('#chat-strip-wait .wait-help') }; })()"""
+           tab: c('#chat-strip-wait .wait-tab[data-list="move"]'), tab2: c('#chat-strip-wait .wait-tab[data-list="onit"]'), help: c('#chat-strip-wait .wait-help'),
+           row: c('#chat-strip-wait .wait-bar') }; })()"""
 
 
 def offsets(m: dict, ref: str) -> dict:
@@ -31,8 +32,8 @@ def test_the_icons_are_centred_on_the_tabs_and_the_question_mark(served, browser
     if phone:
         # the strip draws no tab and the bar no Reload, Shell or menu button (Advanced off): the (?) of the open list is centred on the bar's row
         assert m["tab"] is None and m["tab2"] is None and m["reload"] is None and m["shell"] is None and m["more"] is None, m
-        rail = browser.evaluate("(() => { const b = document.querySelector('#v3-rail-open').getBoundingClientRect(); return b.top + b.height / 2; })()")   # the open list is in the bar: its first row is the reference
-        assert m["help"] is not None and abs(m["help"] - rail) <= 1, (m, rail)
+        # the open list is a card under the floating controls: the bar is no row, so its first row (the list's own bar, which holds the (?)) is the reference
+        assert m["help"] is not None and m["row"] is not None and abs(m["help"] - m["row"]) <= 1, m
         return
     off = offsets(m, "tab")
     assert abs(off["tab2"]) <= 1 and abs(off["help"]) <= 1, off
@@ -55,7 +56,11 @@ def test_with_no_strip_the_icons_are_centred_in_the_row(served, browser, monkeyp
         assert off["reload"] is None, "a phone's bar draws no Reload (the account popup has it)"
     else:
         assert abs(off["reload"]) <= 1, off
-    if advanced:
+    if advanced and size[0] <= 640:
+        # the bar has no height on a phone: the ⋯ button floats on the menu button's line
+        rail = browser.evaluate("(() => { const b = document.querySelector('#v3-rail-open').getBoundingClientRect(); return b.top + b.height / 2; })()")
+        assert abs(m["more"] - rail) <= 1, (m, rail)
+    elif advanced:
         assert abs(off["more"]) <= 1, off
     else:
         assert off["more"] is None, "no ⋯ button with Advanced off (its menu is empty)"
@@ -76,7 +81,9 @@ def test_the_menu_opens_where_it_always_did_under_the_centred_icons(served, brow
     assert wait_for(browser, "document.body.classList.contains('top-menu-open') && document.querySelector('#top-tools').getClientRects().length > 0", 5.0)
     steady(browser, "#chat-pane")
     m = browser.evaluate(MENU)
-    assert abs(m["top"] - 45) <= 0.5, m   # the bar's 45 px (it was 36 px of buttons and the 4 px gap, 40): the stretched container (the tabs' height) does not move it
+    # a wide screen: the bar's 45 px (it was 36 px of buttons and the 4 px gap, 40): the stretched container (the tabs' height) does not move it;
+    # a phone: 4 px under the floating ⋯ button (8 px from the top, 44 px high)
+    assert abs(m["top"] - (56 if width <= 760 else 45)) <= 0.5, m
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)

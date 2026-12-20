@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import pytest
 
+from conftest import transcript_file, transcript_line
 from helpers_board_items_ui import wait_for
+from helpers_chat_onit_ui import open_drawer
 from helpers_chat_session_view_ui import PHONE, api_chat
 from helpers_v3_bar_ui import SCHEMES, STRIP_UP, open_at, steady
 from helpers_v3_menu_ui import click, IS_OPEN
@@ -54,6 +56,9 @@ BOXES = r"""(() => {
 
 
 def at(browser, served, monkeypatch, scheme, scripts=(), inset_top=None, advanced=False):
+    # a thread of two lines: with none the thread has no row to measure
+    transcript_file(served).write_text(transcript_line("user", [{"type": "text", "text": "question one"}], "f-1", human=True)
+                                       + transcript_line("assistant", [{"type": "text", "text": "an answer"}], "f-2", model="claude-opus-5-5"), encoding="utf-8")
     open_at(browser, served, monkeypatch, "/v3/chat", PHONE, scheme, doc=api_chat(), scripts=scripts, inset_top=inset_top, advanced=advanced)
     assert wait_for(browser, STRIP_UP, 15.0)
     assert wait_for(browser, "document.querySelector('#v3-pill') && !document.querySelector('#v3-pill').hidden", 10.0), browser.evaluate(BOXES)
@@ -146,8 +151,7 @@ def test_nothing_is_covered_by_the_controls(served, browser, monkeypatch, scheme
 @pytest.mark.parametrize("scheme", SCHEMES)
 def test_a_list_the_drawer_opens_is_a_card_under_the_controls(served, browser, monkeypatch, scheme):
     at(browser, served, monkeypatch, scheme, advanced=True)
-    click(browser, "#v3-rail-open")
-    assert wait_for(browser, "document.body.classList.contains('side-open')", 5.0)
+    open_drawer(browser)   # a headless page holds the slide at its start: the helper finishes it, so the row is on the screen to press
     click(browser, "#v3-nav-onit")
     assert wait_for(browser, "(() => { const p = document.querySelector('#chat-strip-onit-panel'); return !!p && !p.hidden && p.getClientRects().length > 0; })()", 5.0)
     card = browser.evaluate("(() => { const p = document.querySelector('#chat-strip-onit-panel').getBoundingClientRect(), o = document.querySelector('#v3-rail-open').getBoundingClientRect(); return { t: p.top, l: p.left, r: p.right, ob: o.bottom, w: innerWidth }; })()")

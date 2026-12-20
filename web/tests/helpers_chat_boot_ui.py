@@ -213,10 +213,17 @@ def check_rows_above_a_long_thread(browser, rows: int = ROWS) -> None:
     end = browser.evaluate(PANE)
     assert (end["stripH"] > 0) is (rows > 0) and end["top"] > 0 and end["below"] <= 1 and end["wide"] <= 0, end
     assert end["stripBottom"] <= end["paneTop"] + 1, end
-    assert end["barH"] > 0 and 0 <= end["paneTop"] - end["barBottom"] <= 1, end      # v3: the pinned bar is the row of #v3-bar, which ends where the pane starts (its own rule is the 1 px)
+    phone = browser.evaluate("innerWidth <= 760")
+    if phone:
+        assert end["barH"] <= 0.5, end      # phone: the bar has no height, its controls float over the pane
+    else:
+        assert end["barH"] > 0 and 0 <= end["paneTop"] - end["barBottom"] <= 1, end      # v3: the pinned bar is the row of #v3-bar, which ends where the pane starts (its own rule is the 1 px)
     top = browser.evaluate(f"(document.querySelector('#chat-pane').scrollTop = 0, {PANE})")     # one call: nothing scrolls between the two
-    assert top["barBottom"] - 1 <= top["stripTop"] <= top["stripBottom"] <= top["paneBottom"], top
-    assert 0 <= top["paneTop"] - top["barBottom"] <= 1, top
+    if phone:
+        assert top["paneTop"] + 51 <= top["stripTop"] <= top["stripBottom"] <= top["paneBottom"], top      # under the floating controls
+    else:
+        assert top["barBottom"] - 1 <= top["stripTop"] <= top["stripBottom"] <= top["paneBottom"], top
+        assert 0 <= top["paneTop"] - top["barBottom"] <= 1, top
 
 
 LANGS = ["en", "ko"]

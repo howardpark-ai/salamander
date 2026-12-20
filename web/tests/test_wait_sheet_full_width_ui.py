@@ -36,7 +36,7 @@ PHONES = [pytest.param((390, 844), id="390"), pytest.param((360, 740), id="360")
 MEASURE = """(() => {
   const sheet = document.getElementById(%r), bar = document.querySelector('#v3-bar'), cs = getComputedStyle(sheet);
   const box = (e) => { const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, w: b.width }; };
-  const inner = parseFloat(cs.width) - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const inner = parseFloat(cs.width) - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth);   // the phone's card has a 1 px border
   const ids = ['chat-strip-tab-move', 'chat-strip-tab-onit', 'shell-btn', 'menu-reload', 'top-menu-btn'], hit = {}, btn = {};
   for (const id of ids) { const e = document.getElementById(id), b = e.getBoundingClientRect(), n = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
     if (!b.width) continue;   // not drawn: the menu button with Advanced off (its menu is empty)
@@ -75,7 +75,8 @@ def no_sideways_scroll(got: dict) -> None:
 @pytest.mark.parametrize("name,tab,panel", SHEETS, ids=[s[0] for s in SHEETS])
 def test_on_a_phone_the_sheet_and_its_cards_use_the_whole_width(served, browser, monkeypatch, size, scheme, name, tab, panel):
     got = sheet_at(browser, served, monkeypatch, size, scheme, tab, panel)
-    assert abs(got["sheet"]["l"] - got["bar"]["l"]) <= 1 and abs(got["sheet"]["w"] - got["view"]) <= 1, got
+    # a phone's list is a card 8 px in from each side (the controls float over the screen, the bar is no row): the page's width less those margins
+    assert abs(got["sheet"]["l"] - got["bar"]["l"] - 8) <= 1 and abs(got["sheet"]["w"] - (got["view"] - 16)) <= 1, got
     for card in got["cards"]:
         assert abs(card["w"] - got["inner"]) <= 1, (card, got)
     if name == "onit":
@@ -108,12 +109,13 @@ def test_with_a_sheet_open_every_bar_button_and_tab_is_still_the_one_a_press_rea
 
 LABELS = [pytest.param("helper", id="short"), pytest.param("backend-reviewer-lane-3-b", id="long")]
 # The tabs' words 10% wider than the page's own face (a CI machine's fonts are not a dev box's): the tabs' room must come from what they need, not from one measurement
-WIDE = "#chat-strip-wait .wait-tab, #v3-rail-who { letter-spacing: .1em !important; }"
+WIDE = "#chat-strip-wait .wait-tab, #v3-pill { letter-spacing: .1em !important; }"
 ADV_MEASURE = """((label, panel, advanced, wide) => {
-  const root = document.documentElement, who = document.getElementById('v3-rail-who');
+  const root = document.documentElement, who = document.querySelector('#v3-pill .v3-pill-name');
   if (wide) { const st = document.createElement('style'); st.textContent = wide; document.head.append(st); }
-  if (advanced) { root.setAttribute('data-v3-advanced', ''); root.setAttribute('data-advanced', ''); who.hidden = false; who.textContent = label; }
-  const ids = ['v3-rail-open', 'chat-strip-tab-move', 'chat-strip-tab-onit', 'v3-rail-who', 'shell-btn', 'menu-reload', 'top-menu-btn'], hit = {}, box = {};   // the tabs, Shell and Reload are not drawn up to 760 px: their width is 0
+  if (advanced) { root.setAttribute('data-v3-advanced', ''); root.setAttribute('data-advanced', ''); }
+  SalaV3Rail.pill('probe-key', label);   // the pill is the session's name on a phone, drawn with Advanced off too
+  const ids = ['v3-rail-open', 'chat-strip-tab-move', 'chat-strip-tab-onit', 'v3-pill', 'shell-btn', 'menu-reload', 'top-menu-btn'], hit = {}, box = {};   // the tabs, Shell and Reload are not drawn up to 760 px: their width is 0
   for (const id of ids) { const e = document.getElementById(id), b = e.getBoundingClientRect(), n = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
     if (!b.width) continue;   // not drawn: the drawer's button with Advanced off
     hit[id] = e === n || e.contains(n); box[id] = { w: b.width, h: b.height, l: b.left, r: b.right }; }
@@ -147,20 +149,19 @@ def test_with_advanced_on_a_long_session_label_leaves_the_tabs_their_room(served
     assert all(got["hit"].values()), got["hit"]
     assert got["page"][0] <= got["page"][1] + 1, got
     for id, b in got["box"].items():
-        if id != "v3-rail-who":
-            assert b["w"] >= 32 and b["h"] >= 32, (id, got)
+        assert b["w"] >= 32 and b["h"] >= 32, (id, got)
     for gone in ("chat-strip-tab-move", "chat-strip-tab-onit", "shell-btn", "menu-reload"):
         assert gone not in got["box"], (f"{gone} is not drawn in the strip of a phone", got)
     assert all(b["r"] <= got["bar_r_edge"] + 1 for b in got["box"].values()), ("every button stays inside the bar", got)
     if advanced:
-        who = got["box"].get("v3-rail-who")
-        assert who, ("the session's label is drawn on a phone, the tabs no longer need its room", got)
+        who = got["box"].get("v3-pill")
+        assert who, ("the session's pill is drawn on a phone, the tabs no longer need its room", got)
         assert got["ell"] == ["ellipsis", "hidden", "nowrap"], ("the label ellipsizes", got)
         assert "v3-rail-open" in got["box"] and "top-menu-btn" in got["box"], ("with Advanced on the drawer's button and the menu button are drawn", got)
-        assert who["l"] >= got["box"]["v3-rail-open"]["r"] - 1 and who["r"] <= got["box"]["top-menu-btn"]["l"] + 1, ("the label sits between the drawer's button and the menu button", got)
+        assert who["l"] >= got["box"]["v3-rail-open"]["r"] - 1 and who["r"] <= got["box"]["top-menu-btn"]["l"] + 1, ("the pill sits between the drawer's button and the menu button", got)
         if label == "helper":
             assert got["clip"][0] <= got["clip"][1] + 1, ("a short label is not cut", got)
     else:
-        assert "v3-rail-who" not in got["box"], ("with Advanced off the label is not drawn", got)
+        assert "v3-pill" in got["box"] and "top-menu-btn" not in got["box"], ("with Advanced off the pill is drawn as a label and there is no menu button", got)
     if not opened:
         assert got["v3bar_h"] <= 92, ("the shut bar is one row, not a tall column", got)

@@ -239,7 +239,7 @@ def test_another_session_has_the_bars_lines_and_its_thread_starts_at_the_top_of_
       chat = document.querySelector('#chat').getBoundingClientRect(), strip = document.querySelector('#chat-strip');
       return { pinHidden: p.hidden, pinRects: p.getClientRects().length, pinH: p.getBoundingClientRect().height, stripHidden: strip.hidden, cls: document.body.classList.contains('chat-session'),
                gap: Math.round(chat.top - pane.top + document.querySelector('#chat-pane').scrollTop), buttons: document.querySelectorAll('#chat-strip-wait button').length }; })()""")
-    assert not s["pinHidden"] and s["pinRects"] > 0 and s["stripHidden"] and not s["cls"] and s["gap"] == 0 and s["buttons"] >= 2, s     # the pinned lists are the bar's, drawn here too; the thread is the plain one
+    assert not s["pinHidden"] and s["pinRects"] > 0 and s["stripHidden"] and not s["cls"] and s["gap"] == (52 if size[0] <= 760 else 0) and s["buttons"] >= 2, s     # the pinned lists are the bar's, drawn here too; the thread is the plain one (on a phone it starts under the floating controls, 52 px)
 
 
 # ── no sideways scroll ───────────────────────────────────────────────────────
