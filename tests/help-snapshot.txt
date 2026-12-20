@@ -257,6 +257,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      10-minute pass the key trades for, never blocking: no key, a key still waiting or a server that says no = the machine token, as before.
                                      `init` only makes the key; `status` = key present, its short fingerprint and the server's state for it (approved | pending | unknown)
   salamander version | --version   print `sala <version>`: the release tag of this checkout (`v0.1.0`, or `v0.1.0-<n>-g<sha>` n commits after it), `sala unknown` with no tag (lib/version.sh)
+  salamander web-identity      print the request headers a local caller of sala-web's socket sends when SALA_REQUIRE_SIGNIN is on (nothing when it is off; lib/web-identity.py)
   salamander config            print the effective configuration
 
 ### sala lane --help (exit 0)
@@ -907,4 +908,4 @@ GitHub origin of the current folder. State: $XDG_STATE_HOME/mergequeue/<owner>__
 Every GitHub call an entry makes is counted in its record (gh_calls, salamander_calls) and journaled; in the normal case an entry costs one GraphQL
 read for the build, one for the recheck before its verdict counts, and the check-runs reads of its head, none while the CI-run poller's file shows the run going. Git over the remote is not a GitHub API call.
 
-### verbs with no help path of their own (listed, not probed; their usage is the sala --help text above): adopt ci-poll close-shell config feedback follow forget-row heartbeat hook map merge-tally provision ready reboot rename retire retire-machine snapshot spawn unpark update watch
+### verbs with no help path of their own (listed, not probed; their usage is the sala --help text above): adopt ci-poll close-shell config feedback follow forget-row heartbeat hook map merge-tally provision ready reboot rename retire retire-machine snapshot spawn unpark update watch web-identity
