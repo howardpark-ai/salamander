@@ -667,7 +667,7 @@ server still accepts and keeps the pref `unreadOnly` (*Preferences*, below). The
 (`unreadOfSession`, `unreadTotal`, `unreadKept`, between the `<unread-words>` markers), which `tests/test_unread_filter.py` runs in node.
 
 Above the list, **Overview** opens in the main area in place of a session (`/overview`; a session is
-`/s/<name>`; what Back, Forward and a reload do with them is under *Back*): every live session's role, surface, status, model, effort and lane
+`/s/<id>` (`/s/<name>` in Advanced); what Back, Forward and a reload do with them is under *Back*): every live session's role, surface, status, model, effort and lane
 in a sortable table (the name's tooltip is the whole name, then the project on a second line, "unregistered" for a session with no project; *Group by*, below), each account lane's usage limits and one **API (metered)** card above it: what the API key
 spent today and this month in the `SALA_TZ` zone (the metered and sdk lanes bill the same key, so one figure for both), the latest
 hours labelled as estimated (the Billing link is on the API lane's details page, not on the card). Tokens of a model the cost report has no rate for yet are priced at list prices (`spend.PRICES`, a dated id such as `claude-haiku-4-5-20251001` counting as its family) and counted in both figures; the card says so in one quiet line, `Partly estimated at list price`, and lists no tokens. The details page carries the table *Usage without a confirmed rate yet* (model, kind, tokens, list-price cost, a total row; a model's rows that round to `$0.00` merged into one) from `listPriced`; a row leaves it once the cost report covers the model. Tokens of a model that has no list price either are in no figure: the card says so in a short notice (a warning colour) and the table lists them as `not counted`, never as `$0`. The cards are drawn in one pass from `api/quota` and `api/credit`
@@ -843,7 +843,7 @@ not grow a second Overview entry) and **Reload**; then
   line says "No usage check is made for it, and the New session form does not offer it." for subscription-1 and subscription-2, and only "The New
   session form does not offer it." for a per-use lane, which is still read. A lane that is dormant only by the API-credit
   record has no such line: the New session form reads `lane-state.tsv` only, so it still offers that lane;
-- **Sessions on this lane**: the Overview's rows for the lane, each linked to its session (`/s/<name>`).
+- **Sessions on this lane**: the Overview's rows for the lane, each linked to its session (`/s/<id>`, `/s/<name>` in Advanced).
 
 A table sala cannot print blanks the Record section only ("The lane record is not available just now.", the reason in a
 quiet line above it) and is asked again with the next quota check; the rest of the page stays. `/lane/<unknown>` says
@@ -1321,7 +1321,7 @@ letters = ["s"]                          # bare letter ids (`s7`) that belong to
 ## Addresses
 
 
-Every view has a path of its own: `s/<name>` (a session), `overview`, `schedules`, `machines`, `usage`, `lane/<id>`,
+Every view has a path of its own: `s/<id>` (a session; `s/<name>` in Advanced only, see below), `overview`, `schedules`, `machines`, `usage`, `lane/<id>`,
 `new`, `side?<what to prefill>`, `search?<query>` and `chat` (the chat session's chat view). The page is served at the root `/` and at each of them
 (`/s/<name>`, `/overview`, `/lane/<id>`, …) with no prefix; any other path is a 404. The addresses the page had under `/v3` (`/v3`, `/v3/s/<name>`,
 `/v3/overview`, …) are a relative 302 to the same path without `/v3`, the query kept, so a link written earlier opens the same view; the installed
@@ -1339,15 +1339,22 @@ adding no history entry (`tests/test_addresses.py`, `tests/test_addresses_ui.py`
 The page is served at `/` and at `/<view>` (`/s/<name>`, `/overview`, `/schedules`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness`). `/list`, the address of the Session list of before, is a relative 302 to `overview`, whose Agents tab has every session.
 It is one `index.html` and `app.js` with `<html data-ui="v3">`, the script `static/v3.js` and the style sheet `static/v3.css` added (the server writes the
 block between `<!--v3-->` and `<!--/v3-->` into the page). Every rule in `v3.css` sits under
-`html[data-ui="v3"]`. `static/address.js` reads the attribute: on the page a view's path has no prefix (`s/<name>`, and `./` for the root), and a link
+`html[data-ui="v3"]`. `static/address.js` reads the attribute: on the page a view's path has no prefix (`s/<id>`, and `./` for the root), and a link
 with a `v3/` in front is read as the same view.
 
 The bare root (no view in its path or hash) is the same page for every launch, and the page opens its default view: the chat view (`/chat`) when a chat session is set, else the Overview as before. The default is one function, `SalaAddress.fallback` in `address.js`, and the server's root route is a plain 200 of the page (no redirect). An address (`/overview`, `#sessions`) and a saved view (the phone's or the installed app's last one, `salaweb.lastView3`) win over the default, and the menu's Overview row still opens the Overview.
 
 `/chat` is the chat session's chat view (*The chat session*, below), written `#chat` in the page's code
 (`#chat` <-> `chat` in `address.js`). It is served when `SALA_CHAT_SESSION` is set, and is a relative 302 to the root (`./`) when none is.
-`/s/<chat session>` is no redirect: it is the same session as a plain session view, with no strip and no panel, every
+With Advanced on, `/s/<chat session>` is no redirect: it is the same session as a plain session view, with no strip and no panel, every
 turn shown (the page asks the transcript and the stream for `?all=1`), exactly as any other session looks (`tests/test_addresses.py`, `tests/test_chat_view_address.py`).
+
+**A session's name is an address in Advanced only** (`tests/test_name_address.py`, `tests/test_name_address_ui.py`). A name is renamed and reused, and a person types it,
+so with Advanced off (the saved setting, the owner's; any other account is always off) `GET /s/<name>` is a relative 302, the query kept: to `/chat` for the
+chat session (by its name or one it had) and for a name the registry does not know, else to `/s/<the session's id>`. An id, or a unique hex prefix of 8 or more
+characters, is the page itself. The page writes the same rule: `SalaAddress.path("#s=<name>")` asks the hook app.js gives it (`SalaAddress.named`), which answers `chat`,
+`s/<id>`, or the root for a session with no id, so a link, a click, a reload and a rename never leave a name in the tab's address; a notification's address and the help
+help chip name the id the same way. With Advanced on the hook answers nothing and the name is written as before.
 
 `/s/<value>` also takes a session's permanent id or a name it had: the page asks `GET /api/resolve/<value>` and opens the session under its current name, or for a retired session shows a short page with its retirement date, its project and a link to the project's front session.
 
@@ -2240,7 +2247,7 @@ it serves the page at the chat view (the front view; with no session set it answ
 main chat's own composer and path.
 
 **Two addresses: the chat view and the plain session view.** The
-chat view has an address of its own, `/chat` (`#chat`, *Addresses*), and `/s/<the session>` is the session as a plain session view. Only `#chat` carries the chat:
+chat view has an address of its own, `/chat` (`#chat`, *Addresses*), and, with Advanced on, `/s/<the session>` is the session as a plain session view (with it off the name leads to `/chat`, *Addresses*). Only `#chat` carries the chat:
 the strip and its panel (`buildChatStrip`), the kept-back turns and their switch, the chat layer (`chatlayer.js`), the header's and the tab's label, the chat's width
 (`body.chat-session`), the sidebar entry's selected mark and the first paint of `chatboot.js` (it is held only on a load of `#chat`, or of a launch whose last view was
 `#chat`). The plain view is the session as any other: no kept-back switch (the bar's Your move and On it are the shell's and show there too), the real name in the header, and every turn drawn, because the page adds `?all=1` to the transcript reads
@@ -2249,7 +2256,7 @@ as before). The links to the chat go to `#chat`: the sidebar entry, the menu's C
 Search result opens `#s=<name>`, the plain view, since the line it names may be one the chat keeps back. `salaweb.lastView3` stores the view as it is written, so a phone or the
 installed app reopens `#chat` as the chat view and `#s=<the session>` as the plain one. The session's own row stays out of the list and its unread count out of the Unread
 total in either view (the entry stands for it). The server's `chat` key of `api/sessions` still names the session; the page decides the view (`chatViewShown`, `shared.js`).
-**Every way into the chat session, and the view it opens** (read in the code, `tests/test_addresses.py`): the chat view (`#chat`): `/chat`, a bare launch, the sidebar entry, the menu's Chat row, a saved `#chat`. The plain view (`#s=<the session>`): `/s/<the session>` itself, a saved `#s=<the session>`, an old `/#s=<the session>` (a fragment, which the server never sees), Search results (`openAt`), and the Overview's and lanes' rows, which list every session.
+**Every way into the chat session, and the view it opens** (read in the code, `tests/test_addresses.py`): the chat view (`#chat`): `/chat`, a bare launch, the sidebar entry, the menu's Chat row, a saved `#chat`. The plain view (`#s=<the session>`, Advanced on; with it off each of these opens `/chat`): `/s/<the session>` itself, a saved `#s=<the session>`, an old `/#s=<the session>` (a fragment, which the server never sees), Search results (`openAt`), and the Overview's and lanes' rows, which list every session.
 **The default.** With a chat session set, the bare root (no view in the address, nothing saved to reopen) opens the chat view, in place of the Overview; with none set it opens the Overview as before. An explicit address (`/overview`, `#sessions`), a saved view and the menu's Overview row still open the Overview. The default is one function, `SalaAddress.fallback` (`address.js`), read by `app.js` at a launch and by `chatboot.js` for the first paint.
 `tests/test_chat_view_address.py` holds the address, the route, the default and the flag.
 
@@ -2327,7 +2334,7 @@ list, and a difference outside it is a defect:
   (the red of the Your move chips; it reads 99+ above 99) and, at the far right, the orange unread count every other row wears (the same `.ucount` and count rule, 9+ above 9, none at zero; the open session shows none). The
   red count sits just left of the orange one. Neither holds explaining text: each carries a tooltip, "N items in <list>" ("N item in <list>" for one) on the red one and "N unread replies" ("N unread reply" for one, "More than 9 unread
   replies" above 9) on the orange one. A phone has no hover, so a touch tap on a count shows its tooltip as a small bubble under it (`chipTipShow`, `.chip-tip`) and does not open the session; a second tap on the same count, a
-  tap anywhere else, a scroll of the sidebar or 4 s hides it. A mouse click on a count opens the session like the rest of the row. It is hidden when no chat session is set, links to `/s/<session>`, is marked selected (`aria-current="page"`) while the session is open, and closes a phone's drawer.
+  tap anywhere else, a scroll of the sidebar or 4 s hides it. A mouse click on a count opens the session like the rest of the row. It is hidden when no chat session is set, links to `/chat`, is marked selected (`aria-current="page"`) while the session is open, and closes a phone's drawer.
   The marks are read from `GET /api/chat` every 25 s while the page is visible, whether or not the session is open. While the entry exists the session's own row is left out of the list (the Overview still lists it) and its unread
   replies stay out of the Unread total. A long name is cut with an ellipsis.
 - **The strip is the app shell's.** Your move and On it (the pinned bar, `#chat-strip-wait`) are in the page's top bar on every page (the chat, a session's view, the Overview and its tabs, Search, New session, the harness) for as long as a chat session is set; with none the bar holds its buttons alone (`v3-nostrip`). One read of `GET /api/chat` serves them all (`loadChatMarks`: the 25 s poll, the stream's changes while the chat view is open, and a press): there is no second poll on any page. The counts and rows are the chat page's, as drawn by `paintChatStrip`. A title of Your move opens the item's sheet over the page it is on; a row of On it that has no press of its own, pressed from a page that is not the chat view, closes the list and opens the chat view (`chatGoChat`); the answer-ready line's click sends `POST /api/chat/open` as on the chat page and then opens the chat view, where the reply is drawn. On a phone the bar stays one row in a browser (two inside the Android app): the sala logo that the other pages show at its left is its icon alone while the strip is there (the word "sala" is not drawn); it is still the link back to the chat.
@@ -3160,7 +3167,7 @@ part of `web/`.
 | Method, path | |
 |---|---|
 | `GET /` | the page |
-| `GET /s/<name>`, `/overview`, `/schedules`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness` | the same page, by the same handler: a view's own path (*Addresses*) |
+| `GET /s/<id>` (`/s/<name>` with Advanced on; with it off a name is a 302 to `/chat` or `/s/<id>`), `/overview`, `/schedules`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness` | the same page, by the same handler: a view's own path (*Addresses*) |
 | `GET /list` | a relative 302 to `overview`, the query kept (the Session list of before is the Overview's Agents tab) |
 | `GET /v3`, `/v3/<view>`, `/old`, `/old/<view>` | a relative 302 to the same path without the prefix, the query kept (an address of before) |
 | `GET /manifest.webmanifest` | the web app manifest (*Install as an app*), `application/manifest+json` |
