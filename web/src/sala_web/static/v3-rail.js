@@ -209,19 +209,18 @@
   top.prepend(searchIc);
   const searchSec = $("#v3-sec-search");
 
-  /* ---- the phone's drawer rows for the chat strip's two lists (the strip has no tabs on a phone): "On it" at the top of the drawer with the count the tab showed, and "Your move"
-     only where the bar has no Board tab (the Board is the Your move list's home; with no Board address a phone would have no way to it). A press closes the drawer and opens
-     that list in the strip (app.js chatOpenList). app.js paints them with each read of the strip (SalaV3Waits.paint); drawn on a phone only (v3-rail.css), and while a chat session is set ---- */
-  const waitRow = (id, ic, label) => {
-    const count = el("span", { class: "v3-nav-count", "aria-hidden": "true", raw: "0" });
-    const b = el("button", { type: "button", id, class: "v3-nav" }, icon(IC[ic]), label, count);
-    return { b, count };
-  };
+  /* ---- the phone's drawer's way to the chat strip's two lists (the strip has no tabs on a phone): the On it count sits on the Chat entry (a button over its right end, a 44 px
+     target of its own, drawn on a phone only: v3-rail.css), and "Your move" is a row of its own only where the bar has no Board tab (the Board is the Your move list's home;
+     with no Board address a phone would have no way to it). A press closes the drawer and opens that list in the strip (app.js chatOpenList). app.js paints them with each
+     read of the strip (SalaV3Waits.paint); drawn while a chat session is set ---- */
   const hasBoardTab = !!(boardLink && boardLink.getAttribute("href"));
+  const onitCount = el("span", { class: "v3-nav-count", "aria-hidden": "true", raw: "0" });
+  const onitRow = { b: el("button", { type: "button", id: "v3-nav-onit", class: "v3-onit-tap", hidden: "" }, onitCount), count: onitCount };
+  top.append(onitRow.b);
   const moveName = el("span", { class: "v3-lbl", text: "chat.group" });
-  const onitRow = waitRow("v3-nav-onit", "onit", el("span", { class: "v3-lbl", text: "v3.side.onit" }));
-  const moveRow = waitRow("v3-nav-move", "move", moveName);
-  const waits = el("nav", { id: "v3-waits", class: "v3-screens", label: "chat.onit.tabs", hidden: "" }, onitRow.b);
+  const moveCount = el("span", { class: "v3-nav-count", "aria-hidden": "true", raw: "0" });
+  const moveRow = { b: el("button", { type: "button", id: "v3-nav-move", class: "v3-nav" }, icon(IC.move), moveName, moveCount), count: moveCount };
+  const waits = el("nav", { id: "v3-waits", class: "v3-screens", label: "chat.onit.tabs", hidden: "" });
   if (!hasBoardTab) waits.append(moveRow.b);
   // top to bottom: the head, the search box, Chat (folded: the search icon, Chat), the Board group (when there is one), the Sessions group, (a phone) the strip's rows, the foot
   // these scroll as one when the window is short (the head and the foot stay), so the foot is never squeezed to nothing
@@ -237,11 +236,13 @@
   window.SalaV3Waits = {
     // on: a chat session is set (the strip is drawn); n: the Your move count; onit: the On it count; group: the Your move list's name (the group's, as the tab said it)
     paint({ on, n, onit, group }) {
-      waits.hidden = !on;
+      waits.hidden = !on || hasBoardTab;
+      onitRow.b.hidden = !on;
       // the same two numbers on the Board group's Your move and Working rows (the strip's own reads: no request to the board); with no chat session set there is no number
       if (B.move) { setCount(B.move, on ? n : NaN); B.move.querySelector(".v3-nav-count").classList.toggle("v3-cnt-plain", !(n > 0)); }
       if (B.work) setCount(B.work, on ? onit : NaN);
       onitRow.count.textContent = String(onit);
+      onitRow.count.classList.toggle("v3-cnt-plain", !(onit > 0));
       moveRow.count.textContent = String(n);
       if (group) { moveName.textContent = group; moveName.removeAttribute("data-i18n"); }
       moveRow.b.setAttribute("aria-label", moveName.textContent + ", " + n);

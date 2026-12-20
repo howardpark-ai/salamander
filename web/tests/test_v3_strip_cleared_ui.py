@@ -3,7 +3,8 @@ All names and the address are invented.
 
 Held, at 390 x 844:
   - the strip draws no Your move tab, no On it tab, no Reload button, no Shell button and no search icon;
-  - the drawer's top has a row named "On it" (the same count as the tab had); a tap on it closes the drawer and opens the On it list, a second tap on it does the same again;
+  - the drawer's Chat entry carries the On it count (the same count as the tab had) as a 44 px button of its own, with no row of that name; a tap on it closes the drawer
+    and opens the On it list, a second tap on it does the same again;
   - the drawer has a "Your move" row only when the bar has no Board tab (with the Board address set, the Board tab is the home of the moves);
   - the account popup has a "Shell" row that opens the shell drawer and a "Reload" row that reloads the page; neither is drawn from 761 px up;
   - the bottom tab bar is 48 px high at its tabs (Android's least tap target) and the composer does not pad the home indicator's room twice."""
@@ -50,13 +51,13 @@ def test_the_strip_holds_no_tab_no_reload_no_shell_and_no_search_icon(served, br
 
 
 @pytest.mark.parametrize("board", [True, False], ids=["board", "no-board"])
-def test_the_drawers_top_row_is_on_it_with_the_count_and_a_tap_opens_the_list(served, browser, monkeypatch, board):
+def test_the_chat_entry_carries_the_on_it_count_and_a_tap_on_it_opens_the_list(served, browser, monkeypatch, board):
     phone(browser, served, monkeypatch, board)
     open_drawer(browser)
-    row = browser.evaluate("""(() => { const r = document.getElementById('v3-nav-onit'), b = r.getBoundingClientRect(), side = document.getElementById('sidebar').getBoundingClientRect();
-      return { text: r.querySelector('.v3-lbl').textContent.trim(), count: r.querySelector('.v3-nav-count').textContent.trim(), h: b.height, shown: b.height > 0, top: b.top - side.top,
-               first: document.querySelector('#sidebar .v3-nav').closest('nav') === r.closest('nav') }; })()""")
-    assert row["text"] == "On it" and row["count"] == "3" and row["shown"] and row["h"] >= 44, row
+    row = browser.evaluate("""(() => { const r = document.getElementById('v3-nav-onit'), b = r.getBoundingClientRect(), chat = document.getElementById('v3-go-chat').getBoundingClientRect();
+      return { count: r.querySelector('.v3-nav-count').textContent.trim(), h: b.height, w: b.width, shown: b.height > 0, inChat: b.top >= chat.top - 0.5 && b.bottom <= chat.bottom + 0.5 && b.right <= chat.right + 0.5 && b.left > chat.left,
+               label: r.querySelector('.v3-lbl') }; })()""")
+    assert row["count"] == "3" and row["shown"] and row["h"] >= 44 and row["w"] >= 44 and row["inChat"] and row["label"] is None, row
     click(browser, "#v3-nav-onit")
     assert wait_for(browser, "!document.body.classList.contains('side-open')", 10.0), "the drawer closes under the tap"
     assert wait_for(browser, OPEN_LIST % "onit", 10.0), "the On it list is open"
