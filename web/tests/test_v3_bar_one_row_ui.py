@@ -1,13 +1,8 @@
-"""The /v3 page's bar is ONE row on a phone, 360 to 430 px wide, with Advanced off and on and in both languages, in a headless Chromium (skipped when none is
-installed; GitHub CI runs it). All names are invented. The world is the chat strip's: two lines in "Your move", one in "On it".
-At 360, 390 and 412 px, in English and in Korean, with Advanced off and on, in light and dark:
-  - the bar is one row: at most 46 px high, the bar does not scroll sideways;
-  - the strip has no tabs, no Reload button, no Shell button and no search icon: what is left is the drawer's button, the session label, the call button when
-    the app has one, and (Advanced on) the menu's button; every box of them lies inside the bar and is at least 36 px tall and 36 px wide;
-  - a count of two or three digits changes nothing (the counts are in the drawer's rows, not in the bar);
-  - a 44 px call button added to the right-hand group still leaves the bar one row at 360 px.
-On a phone (up to 760 px) the Shell entry is a row of the account popup (#v3-acc-shell), which opens and closes the same drawer the button does, with the mouse and
-with the keyboard; the Reload entry is the row below it (#v3-acc-reload). From 761 px up the bar has the Shell button and the popup has neither row."""
+"""The Shell and Reload rows of the account popup on a phone, and the call button of the app, in a headless Chromium (skipped when none is installed; GitHub CI runs it).
+All names are invented. The top strip is gone (the floating controls: test_v3_floating_top_ui.py), so what is held here is what stayed:
+  - the call button added to the right-hand group stays reachable at 360 px, in English and in Korean, with Advanced off and on;
+  - on a phone (up to 760 px) the Shell entry is a row of the account popup (#v3-acc-shell), which opens and closes the same drawer the menu's button does, with the mouse and
+    with the keyboard; the Reload entry is the row below it (#v3-acc-reload)."""
 
 from __future__ import annotations
 
@@ -62,24 +57,6 @@ def check_one_row(m):
     rects = sorted(everything, key=lambda b: b["l"])
     for a, b in zip(rects, rects[1:]):
         assert a["r"] <= b["l"] + 0.5, ("overlap", a, b, m)
-
-
-@pytest.mark.parametrize("scheme", ["light", "dark"])
-@pytest.mark.parametrize("advanced", [False, True], ids=["adv-off", "adv-on"])
-@pytest.mark.parametrize("lang", ["en", "ko"])
-@pytest.mark.parametrize("width", [360, 390, 412])
-def test_the_bar_is_one_row_on_a_phone(served, browser, monkeypatch, width, lang, advanced, scheme):
-    m = row_at(browser, served, monkeypatch, width, lang, advanced, scheme)
-    check_one_row(m)
-    assert "#v3-rail-open" in m["parts"], m
-
-
-@pytest.mark.parametrize("count", [99, 123])
-@pytest.mark.parametrize("advanced", [False, True], ids=["adv-off", "adv-on"])
-@pytest.mark.parametrize("width", [360, 412])
-def test_the_bar_stays_one_row_with_a_count_of_two_or_three_digits(served, browser, monkeypatch, width, advanced, count):
-    m = row_at(browser, served, monkeypatch, width, "en", advanced, count=count)
-    check_one_row(m)
 
 
 # a call button of 44 px added to the right-hand group (the button that is to come)
@@ -141,25 +118,3 @@ def test_the_shell_row_opens_the_drawer_from_the_keyboard(served, browser, monke
     browser.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
     assert wait_for(browser, DRAWER_OPEN, 10.0), browser.evaluate(SHELL_STATE)
 
-
-@pytest.mark.parametrize("width", [761, 800, 1280])
-def test_from_761_px_the_shell_button_is_in_the_bar_and_the_popup_has_no_tool_rows(served, browser, monkeypatch, width):
-    row_at(browser, served, monkeypatch, width, "en", True)
-    m = browser.evaluate(SHELL_STATE)
-    assert m["barShell"] and not m["rowShown"], m
-    click(browser, "#shell-btn")
-    assert wait_for(browser, DRAWER_OPEN, 10.0), browser.evaluate(SHELL_STATE)
-    click(browser, "#shell-btn")
-    assert wait_for(browser, DRAWER_SHUT, 10.0)
-
-
-@pytest.mark.parametrize("width", [360, 412])
-def test_where_the_bar_has_no_tabs_the_session_label_is_drawn_on_a_phone(served, browser, monkeypatch, width):
-    """The tabs are gone from the bar, so the label (an open session that is not the chat) has the room and is drawn inside the bar."""
-    row_at(browser, served, monkeypatch, width, "en", True)
-    browser.evaluate("""(() => { const w = document.getElementById('v3-rail-who'); w.hidden = false; w.textContent = 'backend-reviewer-lane-3-b';
-      document.getElementById('v3-bar').classList.add('v3-nostrip'); })()""")
-    assert wait_for(browser, "document.getElementById('v3-rail-who').getClientRects().length > 0", 5.0)
-    got = browser.evaluate("""(() => { const b = document.getElementById('v3-rail-who').getBoundingClientRect(), bar = document.getElementById('v3-bar').getBoundingClientRect();
-      return { w: b.width, l: b.left, r: b.right, barL: bar.left, barR: bar.right, h: bar.height }; })()""")
-    assert got["w"] >= 60 and got["l"] >= got["barL"] and got["r"] <= got["barR"] and got["h"] <= 46, got

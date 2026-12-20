@@ -64,7 +64,7 @@ FIT = """(() => {
            appH: document.querySelector("#app").getBoundingClientRect().height, appVar: document.documentElement.style.getPropertyValue("--app-h"),
            composer: box("#composer"), row: box(".compose-row"), model: box("#model-line"), attach: box("#attach"), send: box("#send"),
            input: box("#input"), chips: document.querySelector("#chips").childElementCount ? box("#chips") : null,
-           chatH: document.querySelector("#chat-pane").getBoundingClientRect().height, topH: document.querySelector("#v3-bar").getBoundingClientRect().height,
+           chatH: document.querySelector("#chat-pane").getBoundingClientRect().height, topH: document.querySelector("#v3-rail-open").getBoundingClientRect().bottom,
            pad: parseFloat(getComputedStyle(document.querySelector("#composer")).paddingBottom), modelText: document.querySelector("#model-line").textContent }; })()"""
 WAIT_APP = """new Promise((res) => { const t0 = Date.now(); (function poll() {
   const h = document.querySelector("#app").getBoundingClientRect().height;
@@ -112,7 +112,7 @@ def assert_fits(f: dict, visible: float, inset: float, *, chips: bool = False) -
         assert b, (k, f)
         assert b["bottom"] <= visible - inset + 0.6 and b["top"] >= 0 and b["left"] >= 0 and b["right"] <= 390.6, (k, b, visible, inset)
     assert f["model"]["bottom"] <= visible - inset + 0.6 and f["modelText"] == "Opus 5.5", f["model"]
-    assert f["chatH"] > 40 and f["topH"] > 0, (f["chatH"], f["topH"])  # the chat keeps room; the header is on the screen
+    assert f["chatH"] > 40 and f["topH"] > 0, (f["chatH"], f["topH"])  # the chat keeps room; the floating menu button is on the screen
 
 
 def test_the_stylesheet_and_the_script_size_the_shell_from_the_visible_area():

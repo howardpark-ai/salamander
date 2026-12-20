@@ -103,16 +103,6 @@ html[data-ui="v3"] #chat-strip-wait .back-row.show-exact .wait-meta > span:not(.
   html[data-ui="v3"] #chat-strip-wait .wait-subj .v3-title { align-self: center; min-height: 44px; padding-block: 12px; }
 }
 
-/* a wide screen: the open list (of the bar, v3-bar.css) is in the tabs' column, so its 920 px column sits under the tabs as it did; up to 920 px (the column's own width) it spans the bar */
-@media (min-width: 921px) {
-  html[data-ui="v3"] #v3-bar #chat-strip-wait .wait[role="tabpanel"] { grid-column: 2; }
-}
-
-/* up to 920 px the open list spans the bar, where the strip's 40vh bounds nothing (a subgrid's rows): the list is cut here, so a long one scrolls; a wide screen keeps its column uncapped */
-@media (max-width: 920px) {
-  html[data-ui="v3"] #v3-bar #chat-strip-wait .wait[role="tabpanel"] { max-height: 40vh; }
-}
-
 /* the item's number on an "On it" row is a link to the item's page (app.js chatWaitRow). Its words are cut with an ellipsis in an inner span, so the link itself clips nothing and its
    ::after is the 44 px target: 6 px above the line, the line, 20 px below, lying over the title's lower padding (no text there) and the row's own padding */
 html[data-ui="v3"] #chat-strip-wait .back-row a.wait-id { position: relative; z-index: 1; overflow: visible; color: inherit; text-decoration: none; }

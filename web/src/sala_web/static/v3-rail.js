@@ -30,8 +30,8 @@
    top row (the same spot), a row, the scrim, Escape or Back. The icons of the rail keep their x and y open or closed (the Chat icon at x 20 to 40, y 48 to 92).
 
    Attributes on <html> carry the state: `data-v3-side` ("open" or "folded": the width of the docked sidebar), `data-v3-advanced` (the switch is on) and
-   `data-advanced` (the switch is on and a session other than the front agent is open: v3-names.js names the sender by its tmux name, and the label in the
-   bar names the session). With the front agent open the page is the daily one. */
+   `data-advanced` (the switch is on and a session other than the front agent is open: v3-names.js names the sender by its tmux name, and the pill at
+   the top centre names the session). With the front agent open the page is the daily one. */
 (function () {
   const root = document.documentElement;
   const $ = (s, r = document) => r.querySelector(s);
@@ -116,6 +116,10 @@
   const fold = el("button", { type: "button", id: "v3-side-fold", class: "v3-side-fold", "aria-controls": "sidebar", "aria-expanded": "true", label: "v3.side.toggle" });
   fold.append(icon(IC.fold));
   if (head) head.prepend(fold, mark); else side.prepend(fold, mark);
+  const openBtn = el("button", { type: "button", id: "v3-rail-open", class: "v3-rail-open", "aria-controls": "sidebar", "aria-expanded": "false", label: "v3.rail.open" });
+  const burger = toggle && $("svg", toggle);
+  if (burger) openBtn.append(burger.cloneNode(true));
+  bar.prepend(openBtn);
 
   /* ---- the menu's two groups. Sessions (this app's own views): Overview, Chat, Schedules, Machines, Usage; Schedules and Machines are Advanced's and Usage the owner's
      (v3-advanced.js takes each out of the page, and puts it back, with Advanced off and on). Board (drawn only when the page has a Board link, #v3-board, SALA_BOARD_URL):
@@ -232,6 +236,7 @@
       // the same two numbers on the Board group's Your move and Working rows (the strip's own reads: no request to the board); with no chat session set there is no number
       if (B.move) { setCount(B.move, on ? n : NaN); B.move.querySelector(".v3-nav-count").classList.toggle("v3-cnt-plain", !(n > 0)); }
       if (B.work) setCount(B.work, on ? onit : NaN);
+      if (window.SalaV3Bar) SalaV3Bar.waits({ on, n, onit, group });   // the ⋯ menu's rows say the same
       onitRow.count.textContent = String(onit);
       moveRow.count.textContent = String(n);
       if (group) { moveName.textContent = group; moveName.removeAttribute("data-i18n"); }
@@ -251,7 +256,9 @@
   const narrowNow = () => window.matchMedia("(max-width: 760px)").matches;
   // the toggle says whether the sidebar is open: on a wide screen the docked one, on a phone the drawer
   function syncFold() {
-    fold.setAttribute("aria-expanded", String(narrowNow() ? document.body.classList.contains("side-open") : sideState() === "open"));
+    const open = String(narrowNow() ? document.body.classList.contains("side-open") : sideState() === "open");
+    fold.setAttribute("aria-expanded", open);
+    openBtn.setAttribute("aria-expanded", open);
   }
   function applySide() {
     root.setAttribute("data-v3-side", sideState());
@@ -264,6 +271,8 @@
     try { localStorage.setItem(SIDE_KEY, next); } catch { /* not kept; it still applies to this page */ }
     applySide();
   });
+  // the round button: a phone's drawer opens (its own toggle, in the drawer, shuts it), a wide screen's sidebar folds or opens as the fold button does
+  openBtn.addEventListener("click", () => { if (narrowNow()) { if (typeof openDrawer === "function") openDrawer(); } else fold.click(); });
   // the sidebar shows its search box: a phone opens the drawer, a folded rail opens for this page
   function showSearch() {
     if (narrowNow()) { if (typeof openDrawer === "function" && !document.body.classList.contains("side-open")) openDrawer(); return; }
@@ -319,17 +328,8 @@
   window.addEventListener("popstate", paintScreens);
   window.addEventListener("hashchange", paintScreens);
 
-  // the bar: the button that opens the drawer (a phone), and the label that names the open session when it is not the front agent
-  const openBtn = el("button", { type: "button", id: "v3-rail-open", class: "v3-rail-open", "aria-controls": "sidebar", "aria-expanded": "false", label: "v3.rail.open" });
-  const burger = toggle && $("svg", toggle);
-  if (burger) openBtn.append(burger.cloneNode(true));
-  bar.prepend(openBtn);
-  openBtn.addEventListener("click", () => { if (typeof openDrawer === "function") openDrawer(); });
-  const who = el("div", { id: "v3-rail-who", class: "v3-rail-who", hidden: "" });
-  const slot = $("#v3-bar-strip");
-  if (slot) slot.after(who); else bar.append(who);
-  new MutationObserver(() => { openBtn.setAttribute("aria-expanded", String(document.body.classList.contains("side-open"))); syncFold(); })
-    .observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  // the floating menu button (top left, v3-rail.css), made with the fold button above: it opens the drawer on a phone and folds or opens the docked sidebar on a wide screen
+  new MutationObserver(syncFold).observe(document.body, { attributes: true, attributeFilter: ["class"] });
   window.matchMedia("(max-width: 760px)").addEventListener("change", syncFold);
 
   function paint() {
@@ -345,8 +345,6 @@
     const m = railModel(sessions, chat, selected, on, plain);
     root.toggleAttribute("data-v3-advanced", m.on);
     root.toggleAttribute("data-advanced", m.other);
-    who.hidden = !m.other;
-    who.textContent = m.other ? selected : "";
     paintUnread(m.on ? m.front : null);
     setCount(L.overview, sessions.length > 0 ? sessions.length : NaN);   // the sessions this page lists
     paintScreens();

@@ -500,8 +500,8 @@ def held_then_shown(browser) -> None:
     assert wait_for(browser, f"window.__held >= 1 && document.querySelectorAll('#chat-strip-onit-panel .back-row').length >= 1 && {ABOVE}[0]", 30.0)
     assert browser.evaluate(FRAMES)
     assert browser.evaluate(ABOVE) == [True, False]
-    assert browser.evaluate("!document.querySelector('#chat-strip').hidden && document.querySelector('#chat-strip-wait').getClientRects().length > 0"), \
-        "only what scrolls with the thread is held back: the pinned part stays"
+    assert browser.evaluate("!document.querySelector('#chat-strip').hidden && !document.querySelector('#chat-strip-wait').hidden"), \
+        "only what scrolls with the thread is held back: the lists' card stays"
     browser.evaluate("window.__hold = false; ''")
     thread_is(browser, SHOWN)
     assert browser.evaluate(FRAMES)
@@ -816,40 +816,6 @@ def bar_walk(browser) -> list:
     return seen
 
 
-@pytest.mark.parametrize("size", SIZES)
-def test_the_pinned_bar_and_both_tabs_work_through_each_state(served, browser, monkeypatch, size):
-    write(served, *long_thread())   # long enough for the pane to scroll
-    doc = api_chat(waiting=waiting(), motion=promises())
-    open_chat(browser, served, monkeypatch, size, doc=doc)
-    assert wait_for(browser, f"{LAYERED} && !{PIN}.hidden && document.querySelectorAll('#chat > .msg').length >= 30", 30.0)
-    walk = bar_walk(browser)
-    assert [s["open"] for _, s, _ in walk] == [[], [ONIT_PANEL], [MOVE_PANEL], [], [MOVE_PANEL], [], [ONIT_PANEL]], walk
-    assert all(s["pin"] and s["bar"] and [r["rows"] for r in s["panels"]] == [2, 4] for _, s, _ in walk), walk
-
-
-@pytest.mark.parametrize("size", SIZES)
-def test_the_pinned_bar_stays_and_works_while_the_thread_loads(served, browser, monkeypatch, size):
-    write(served, *mixed())
-    browser.send("Page.enable")
-    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": HOLD})
-    open_chat(browser, served, monkeypatch, size, ready=False, doc=api_chat(waiting=waiting(), motion=promises()))
-    assert wait_for(browser, f"window.__held >= 1 && document.querySelectorAll('#chat-strip-onit-panel .back-row').length >= 1 && !{PIN}.hidden && {ABOVE}[0]", 30.0)
-    assert browser.evaluate(FRAMES)
-    s = state(browser)
-    assert s["pin"] and s["bar"] and s["open"] == [] and browser.evaluate(ABOVE) == [True, False], s
-    for node, panel, rows in ((ONIT_TAB, ONIT_PANEL, 4), (MOVE_TAB, MOVE_PANEL, 2)):
-        click(browser, node)
-        s = state(browser)
-        assert s["open"] == [panel] and [p["rows"] for p in s["panels"] if p["id"] == panel] == [rows], s
-    assert browser.evaluate(ABOVE) == [True, False]
-    browser.evaluate("window.__hold = false; ''")
-    thread_is(browser, SHOWN)
-    assert browser.evaluate(FRAMES)
-    s = state(browser)
-    assert s["bar"] and s["open"] == [MOVE_PANEL] and browser.evaluate(ABOVE) == [False, True], s    # the list opened while loading is still open
-    assert browser.evaluate("window.__above") == []
-
-
 @pytest.mark.parametrize("served", [{"status": "busy"}], indirect=True)
 # At 320 px the v3 bar's first tab is 40 px wide and what is in it 44 (the tab overflows its box by 4 px with a long group name): that width stays on the old page, where
 # the tab fits, until the bar is fixed.
@@ -870,8 +836,8 @@ def test_no_sideways_scroll_with_the_pinned_bar_closed_and_on_each_tab(served, b
             open_list(browser, node)
         browser.settle(PIN)
         got, where = browser.evaluate(WIDE_V3), f"{width} px, {which}"
-        drawn = (0 if which == "closed" else 1) if width < 700 else (2 if which == "closed" else 3)
-        assert got["vw"] == width and got["parts"] == drawn and got["open"] == panels, (where, got)    # the two tabs (none on a phone); the (?) help button joins them on an open list
+        drawn = 0 if which == "closed" else 3
+        assert got["vw"] == width and got["parts"] == drawn and got["open"] == panels, (where, got)    # none while closed; the card of an open list draws three
         assert got["doc"][0] <= got["doc"][1] and got["body"][0] <= got["body"][1] and got["pane"][0] <= got["pane"][1], (where, got)
         assert got["over"] == [] and got["wide"] == [] and got["outRow"] == [] and not got["overlap"], (where, got)
         check_layer(browser, width)

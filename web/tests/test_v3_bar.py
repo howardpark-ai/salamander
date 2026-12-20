@@ -1,14 +1,14 @@
-"""The /v3 page's bar (the second stage of the second page): the markup and the files, none of it needing a browser (the browser's side, where the
-buttons sit and what a reload keeps, is test_v3_bar_ui.py).
+"""The /v3 page's floating controls (the markup and the files, none of it needing a browser; the browser's side, where the controls sit and what each
+does, is test_v3_floating_top_ui.py).
 
 What is held:
-  - the page at /v3 has Reload and the ⋯ button once each, with the ids the page at `/` gives them, and the bar they move into, once; the page at `/`
+  - the page at /v3 has Reload and the ⋯ button once each, with the ids the page at `/` gives them, and the box they hang from, once; the page at `/`
     has no bar, no bar script and no bar sheet (its bytes are held by test_v3_shell.py, which cuts the v3 blocks out of index.html: every piece of
     the bar in index.html is inside such a block);
   - the bar's script comes before app.js, its sheet after the page's own; both files are served;
   - static/v3-bar.js, run under node against a small stand-in for the page, moves the page's own elements (the very objects, never a copy, and with
-    `append`) into the bar in the order Strip, Reload, ⋯ button, menu, and leaves a page that lacks one of them alone; a strip the page rebuilds
-    leaves the buttons where they are; the strip is dropped from the bar where the chat pane has no box, and drawn again with it;
+    `append`) into the controls: the lists' rows, Shell and Reload into the menu's first section, the ⋯ button and the menu into the top right; makes the call
+    button only with the app's bridge; makes the pill and keeps its colour a function of the key alone; and leaves a page that lacks one of them alone;
   - app.js's `layoutHeader` returns first thing on /v3, so Shell and Reload do not fold into the menu a second time;
   - every rule in static/v3-bar.css sits under html[data-ui="v3"]; `node --check` passes over the script.
 
@@ -97,20 +97,18 @@ def test_every_rule_of_the_sheet_sits_under_the_v3_attribute():
             assert s.strip().startswith('html[data-ui="v3"]'), s.strip()
 
 
-def test_the_header_is_hidden_and_the_buttons_are_at_least_as_big_as_a_finger_needs_in_the_sheet():
+def test_the_header_is_hidden_and_the_controls_are_round_buttons_a_finger_can_hit_in_the_sheet():
     css = re.sub(r"/\*.*?\*/", "", BAR_CSS.read_text(), flags=re.S)
     assert re.search(r'html\[data-ui="v3"\] #top \{ display: none; \}', css)
-    assert re.search(r"width: 36px;[^}]*height: 36px", css)
+    assert re.search(r"--v3-ctl: 36px", css) and re.search(r"--v3-float: 48px", css)
+    assert re.search(r'#v3-bar \{[^}]*height: 0', css), "the bar takes no height: nothing is stacked above the thread"
 
 
-def test_the_shell_button_is_drawn_on_the_bar_as_an_icon_with_a_44_px_tap_area_and_is_not_hidden_with_the_header():
+def test_the_shell_row_and_the_reload_row_are_rows_of_the_menu_not_buttons_of_a_bar():
     css = re.sub(r"/\*.*?\*/", "", BAR_CSS.read_text(), flags=re.S)
-    rules = {s.strip(): body for sels, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css) for s in sels.split(",")}
-    btn = rules['html[data-ui="v3"] #v3-bar #shell-btn']
-    assert "width: 36px" in btn and "height: 36px" in btn and "order: 0" in btn
-    assert "height: 44px" in rules['html[data-ui="v3"] #v3-bar #shell-btn::after'], "the tap area is 44 px high"
-    assert "display: none" in rules['html[data-ui="v3"] #v3-bar #shell-btn .shell-label'], "an icon only: the word is the aria-label"
-    assert "v3.bar.shell" in BAR_JS.read_text()
+    assert "#v3-bar #shell-btn" not in css and "#v3-bar-end #menu-reload" not in css, "no rule draws them as round buttons of the bar any more"
+    assert "#menu-quick" in css and "#v3-bar-strip" in css
+    assert "v3.bar.shell" not in BAR_JS.read_text(), "the row keeps the page's own label"
 
 
 # ── the script ───────────────────────────────────────────────────────────────
@@ -123,14 +121,22 @@ def test_the_script_passes_node_check():
 HARNESS = r"""
 const vm = require("vm"), code = require("fs").readFileSync(%s, "utf8");
 class Node {
-  constructor(id) { this.id = id; this.kids = []; this.parent = null; this.classes = new Set(); this.boxes = 1; }
-  append(...nodes) { for (const n of nodes) { if (n.parent) n.parent.kids.splice(n.parent.kids.indexOf(n), 1); n.parent = this; this.kids.push(n); } }
-  replaceChildren(...nodes) { for (const k of this.kids) k.parent = null; this.kids = []; this.append(...nodes); }
-  cloneNode() { throw new Error("cloneNode"); }
-  setAttribute(k, v) { (this.attrs = this.attrs || {})[k] = v; }
-  removeAttribute(k) { if (this.attrs) delete this.attrs[k]; }
-  getClientRects() { return { length: this.boxes }; }
-  get classList() { const s = this.classes; return { toggle: (c, on) => { on ? s.add(c) : s.delete(c); return on; }, contains: (c) => s.has(c) }; }
+  constructor(id, tag) { this.id = id || ""; this.tag = tag || "div"; this.kids = []; this.parent = null; this.classes = new Set(); this.attrs = {}; this.hidden = false; this.handlers = {};
+    this.style = { props: {}, setProperty(k, v) { this.props[k] = v; } }; this.text = ""; }
+  detach(n) { if (n.parent) n.parent.kids.splice(n.parent.kids.indexOf(n), 1); n.parent = this; }
+  append(...nodes) { for (const n of nodes) { this.detach(n); this.kids.push(n); } }
+  prepend(...nodes) { for (const n of nodes.reverse()) { this.detach(n); this.kids.unshift(n); } }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  toggleAttribute(k, on) { if (on) this.attrs[k] = ""; else delete this.attrs[k]; }
+  addEventListener(t, f) { this.handlers[t] = f; }
+  set className(v) { this.classes = new Set(String(v).split(" ").filter(Boolean)); }
+  get className() { return [...this.classes].join(" "); }
+  set textContent(v) { this.text = String(v); }
+  get textContent() { return this.text; }
+  set innerHTML(h) { this.kids = []; const mk = (cls) => { const k = new Node("", "span"); k.className = cls; k.parent = this; this.kids.push(k); }; if (/menu-list-name/.test(h)) { mk("menu-dot"); mk("menu-list-name"); mk("menu-list-count"); } }
+  querySelector(sel) { const c = sel.slice(1); return this.kids.find((k) => k.classes.has(c)) || null; }
+  get classList() { const s = this.classes; return { add: (c) => s.add(c), contains: (c) => s.has(c), toggle: (c, on) => { on ? s.add(c) : s.delete(c); return on; } }; }
 }
 const make = (...ids) => Object.fromEntries(ids.map((i) => [i, new Node(i)]));
 let page = make("v3-bar", "v3-bar-strip", "v3-bar-end", "chat-strip-wait", "menu-reload", "top-menu-btn", "top-tools", "chat-pane", "shell-btn");
@@ -138,13 +144,17 @@ page["chat-strip-wait"].append(new Node("tabs"));
 page["chat-pane"].append(page["chat-strip-wait"]);
 page["shell-btn"].attrs = { title: "Shell (Ctrl+`)", "data-i18n-title": "x", "data-i18n-aria-label": "common.shell" };
 const headerEnd = new Node("top-end"); headerEnd.append(page["menu-reload"], page["shell-btn"], page["top-menu-btn"]);
-const observers = [], watched = [];
-const body = new Node("body");
-function run(omit) {
-  const watcher = (kind) => class { constructor(f) { this.f = f; this.kind = kind; observers.push(this); } observe(n) { this.node = n.id; watched.push(kind + ":" + n.id); } };
-  const ctx = { document: { body, querySelector: (s) => { const id = s.slice(1); return id === omit ? null : page[id] || null; } },
-                window: { ResizeObserver: watcher("size"), MutationObserver: watcher("class") } };
-  vm.runInNewContext(code, ctx);
+const observers = [], calls = [];
+const timers = [];
+function run(omit, bridge) {
+  const watcher = class { constructor(f) { this.f = f; observers.push(this); } observe(n) { this.node = n.id; } };
+  const win = { MutationObserver: watcher };
+  if (bridge) win.salaApp = { postMessage: (m) => calls.push(["post", m]) };
+  const ctx = { document: { createElement: (t) => new Node("", t), querySelector: (s) => { const id = s.slice(1); return id === omit ? null : page[id] || null; } },
+                window: win, setTimeout: (f) => timers.push(f), setTopMenu: (v) => calls.push(["menu", v]), chatOpenList: (l) => calls.push(["list", l]) };
+  win.window = win;
+  vm.runInNewContext(code, Object.assign(ctx, { window: win }));
+  return win;
 }
 const names = (n) => n.kids.map((k) => k.id);
 """
@@ -157,42 +167,79 @@ def run_node(body: str):
 
 
 @needs_node
-def test_the_script_moves_the_pages_own_elements_into_the_bar_in_order_and_copies_none():
+def test_the_script_moves_the_pages_own_elements_into_the_floating_controls_and_copies_none():
     got = run_node("""
       run();
+      const quick = page["top-tools"].kids[0];
       console.log(JSON.stringify([names(page["v3-bar-strip"]), names(page["v3-bar-end"]), names(page["chat-pane"]), names(headerEnd),
-        page["menu-reload"].parent === page["v3-bar-end"], page["top-menu-btn"].parent === page["v3-bar-end"], page["top-tools"].parent === page["v3-bar-end"],
-        names(page["chat-strip-wait"])]));""")
-    assert got == [["chat-strip-wait"], ["shell-btn", "menu-reload", "top-menu-btn", "top-tools"], [], [], True, True, True, ["tabs"]]
+        quick.id, quick.kids.map((k) => k.id), page["shell-btn"].parent === quick, page["menu-reload"].parent === quick, page["top-menu-btn"].parent === page["v3-bar-end"],
+        names(page["chat-strip-wait"]), names(page["v3-bar"])]));""")
+    assert got == [["chat-strip-wait"], ["top-menu-btn", "top-tools"], [], [], "menu-quick", ["menu-move", "menu-onit", "shell-btn", "menu-reload"], True, True, True, ["tabs"], ["v3-who"]], got
 
 
 @needs_node
-def test_the_shell_button_goes_first_in_the_bar_with_its_own_name_and_no_native_title():
+def test_the_shell_row_keeps_its_own_name_and_loses_the_native_title():
     got = run_node("""
       run();
-      const s = page["shell-btn"];
-      console.log(JSON.stringify([s.parent === page["v3-bar-end"], names(page["v3-bar-end"])[0], s.attrs]));""")
-    assert got == [True, "shell-btn", {"data-i18n-aria-label": "v3.bar.shell"}], got
+      console.log(JSON.stringify(page["shell-btn"].attrs));""")
+    assert got == {"data-i18n-aria-label": "common.shell", "data-i18n-title": "x"}, got
 
 
 @needs_node
-def test_a_page_without_a_shell_button_still_gets_its_bar():
+def test_a_page_without_a_shell_button_still_gets_its_menu_section():
     got = run_node("""
       run("shell-btn");
-      console.log(JSON.stringify([names(page["v3-bar-end"]), names(headerEnd)]));""")
-    assert got == [["menu-reload", "top-menu-btn", "top-tools"], ["shell-btn"]], got
+      console.log(JSON.stringify([names(page["top-tools"].kids[0]), names(headerEnd)]));""")
+    assert got == [["menu-move", "menu-onit", "menu-reload"], ["shell-btn"]], got
 
 
 @needs_node
-def test_a_strip_the_page_rebuilds_leaves_the_buttons_where_they_are():
+def test_the_call_button_is_made_only_with_the_apps_bridge_and_posts_the_one_message():
     got = run_node("""
       run();
-      const buttons = [page["menu-reload"], page["top-menu-btn"]];
-      page["chat-strip-wait"].replaceChildren(new Node("bar"), new Node("wait"), new Node("onit"));   // buildChatStrip
-      page["chat-strip-wait"].replaceChildren(new Node("again"));                                      // a repaint
-      console.log(JSON.stringify([names(page["v3-bar-end"]), buttons[0] === page["menu-reload"] && buttons[0].parent === page["v3-bar-end"],
-        buttons[1].parent === page["v3-bar-end"], names(page["chat-strip-wait"])]));""")
-    assert got == [["shell-btn", "menu-reload", "top-menu-btn", "top-tools"], True, True, ["again"]]
+      const without = names(page["v3-bar-end"]);
+      page = make("v3-bar", "v3-bar-strip", "v3-bar-end", "chat-strip-wait", "menu-reload", "top-menu-btn", "top-tools");
+      run(null, true);
+      const call = page["v3-bar-end"].kids[0];
+      call.handlers.click();
+      console.log(JSON.stringify([without, names(page["v3-bar-end"]), call.attrs["data-i18n-aria-label"], page["v3-bar"].classes.has("v3-has-call"), calls.filter((c) => c[0] === "post")]));""")
+    assert got == [["top-menu-btn", "top-tools"], ["call-btn", "top-menu-btn", "top-tools"], "v3.bar.call", True, [["post", '{"type":"call"}']]], got
+
+
+@needs_node
+def test_the_lists_rows_show_the_counts_a_dot_on_the_button_and_open_their_list():
+    got = run_node("""
+      const win = run();
+      const q = page["top-tools"].kids[0], move = q.kids[0], onit = q.kids[1];
+      const before = [move.hidden, onit.hidden];
+      win.SalaV3Bar.waits({ on: true, n: 2, onit: 1, group: "Mine" });
+      const shown = [move.hidden, onit.hidden];
+      const txt = [move.kids[2].text, onit.kids[2].text, move.kids[1].text, "data-dot" in page["top-menu-btn"].attrs, move.classes.has("has-move")];
+      win.SalaV3Bar.waits({ on: true, n: 0, onit: 1, group: "Mine" });
+      const none = ["data-dot" in page["top-menu-btn"].attrs];
+      win.SalaV3Bar.waits({ on: false, n: 0, onit: 0, group: "" });
+      move.handlers.click(); onit.handlers.click(); for (const f of timers) f();
+      console.log(JSON.stringify([before, shown, txt, none, move.hidden, calls]));""")
+    assert got == [[True, True], [False, False], ["2", "1", "Mine", True, True], [False], True, [["menu", False], ["menu", False], ["list", "move"], ["list", "onit"]]], got
+
+
+@needs_node
+def test_the_pill_takes_its_letter_from_the_name_and_its_colour_from_the_key_alone():
+    got = run_node("""
+      const win = run();
+      const who = page["v3-bar"].kids[0], face = who.kids[0], word = who.kids[1];
+      const start = who.hidden;
+      win.SalaV3Bar.who("id-one", "alpha");
+      const a = [who.hidden, face.text, word.text, face.style.props["--v3-hue"]];
+      win.SalaV3Bar.who("id-one", "Zed");
+      const b = [face.text, word.text, face.style.props["--v3-hue"]];
+      win.SalaV3Bar.who("id-two", "Zed");
+      const c = face.style.props["--v3-hue"];
+      win.SalaV3Bar.who("id-two", "");
+      console.log(JSON.stringify([start, a, b, c, who.hidden, win.SalaV3Bar.hueOf("id-one"), win.SalaV3Bar.hueOf("id-one")]));""")
+    start, a, b, c, hidden_after, h1, h2 = got
+    assert start is True and a[:3] == [False, "A", "alpha"] and b[:2] == ["Z", "Zed"], got
+    assert a[3] == b[2] == str(h1) and h1 == h2 and c != a[3] and hidden_after is True, "the colour follows the key, not the name"
 
 
 @needs_node
@@ -202,18 +249,3 @@ def test_a_page_that_lacks_one_of_the_elements_is_left_as_it_is(missing):
       run({json.dumps(missing)});
       console.log(JSON.stringify([names(page["v3-bar-strip"]), names(page["v3-bar-end"]), names(page["chat-pane"]), names(headerEnd)]));""")
     assert got == [[], [], ["chat-strip-wait"], ["menu-reload", "shell-btn", "top-menu-btn"]]
-
-
-@needs_node
-def test_the_strip_is_left_out_of_the_bar_where_the_chat_pane_has_no_box_and_comes_back_with_it():
-    got = run_node("""
-      run();
-      const bar = page["v3-bar"], mark = () => bar.classes.has("v3-nostrip");
-      const out = [mark()];
-      const paneObservers = observers.filter((o) => o.node !== "shell-btn");   // the Shell button's own (its title kept off) is not the pane's
-      for (const o of paneObservers) {   // each of the two, alone: the overview makes the pane display: none, the next view brings it back
-        page["chat-pane"].boxes = 0; o.f(); out.push(mark());
-        page["chat-pane"].boxes = 1; o.f(); out.push(mark());
-      }
-      console.log(JSON.stringify([out, paneObservers.map((o) => o.kind), watched.filter((w) => w !== "class:shell-btn")]));""")
-    assert got == [[False] + [True, False] * 2, ["class", "size"], ["class:body", "class:chat-pane", "size:chat-pane"]]

@@ -1031,7 +1031,6 @@ window.SALA_I18N_EN = {
   "v3.bar.home": "sala, back to chat",
   "v3.bar.homeTip": "Back to chat",
   "v3.bar.board": "Board",
-  "v3.bar.shell":"Shell",
   "v3.dots.idle": "Idle",
   "v3.dots.legend": "What the dots mean",
   "v3.dots.shell": "Shell command still running",

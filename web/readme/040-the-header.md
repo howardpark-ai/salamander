@@ -1,3 +1,30 @@
+## The top of the page
+
+**There is no top bar.** The row that held the logo, the Your move / On it tabs, Shell, Reload and the ⋯ button is gone; the thread starts at the top of the
+window, with `--v3-float` (48 px) of room above its first line, so nothing is covered at rest and a long thread passes under the controls as it scrolls (a fade of
+the page colour sits behind them). `#v3-bar` stays in the page as a zero-height box that the controls hang from (so the update banner still pushes them down), and
+`<header id="top">` is kept, undrawn, because `app.js` still writes the title into it. Each control is a round 36 px button (or the pill) on the panel colour, 8 px in
+from the edge and 8 px under the safe area (`env(safe-area-inset-top)`). All of it is in `static/v3-bar.css`, `v3-bar.js` and `v3-rail.css`.
+
+- **Top left, the menu button** (`#v3-rail-open`): one icon at every width. On a phone it opens the drawer; on a wide screen it toggles the docked sidebar (the
+  sidebar's own fold button is not drawn; the new button sits over its place). `aria-expanded` follows the sidebar.
+- **Top centre, the pill** (`#v3-who`): the open session's avatar (a circle with the name's first letter, on a hue taken from a hash of the session's registry id,
+  `sessKey`, so a rename keeps the colour and the tmux name is never read) and its display name. It is written by `updateHeader` and is not drawn on the Overview,
+  New session, Search or the harness. A tap does nothing.
+- **Top right**: the call button (`#call-btn`, only inside the Android app, where `window.salaApp` exists; the same message as before) and the ⋯ button
+  (`#top-menu-btn`, drawn on every page, with a dot while something waits for the owner). The ⋯ menu (`#top-tools`) opens under it. Its first section,
+  `#menu-quick`, holds **Your move** and **On it** (each with its count, a row only while that list has lines), **Shell** and **Reload**; under it come the
+  session's facts and the Chat / Terminal switch as before. A press on Your move or On it closes the menu and opens that list in a card under the controls
+  (`#v3-bar-strip`, drawn only while a list is open; it has the old tabs and rows, and closes on an outside tap or its own tab). The phone drawer's two
+  rows open the same lists.
+- **The Board link** is no longer in the top: the left menu's Board group is the way in (`v3-rail.js` reads the page's own link for its address; the link
+  stays in the markup, undrawn).
+- **The logo** (`#v3-home`) is drawn on a phone's pages that are not the chat (Overview and its tabs, New session, Search, Harness) as a round-cornered pill at the top
+  centre, in the place the session pill has on the chat, and goes to the chat. From 761 px the sidebar's wordmark is the logo and this one is not drawn.
+
+The sections below describe the retired bar and are kept for the pieces that still apply (the ⋯ menu's hover and pin, the folding of items into the menu in
+`app.js` is no longer run for the v3 look). `tests/test_v3_floating_top_ui.py` holds the layout.
+
 ## The header
 
 The title bar is light. It has a **three-column grid**:
@@ -63,6 +90,5 @@ Overview has its own Reload).
 foot; the ⋯ button is drawn only with Advanced on, for the open session's facts and the Chat / Terminal switch). The rule for the two logos, one CSS rule
 (`v3-rail.css`, from 761 px): **where the sidebar is drawn, its wordmark is the logo and the bar's logo (`#v3-home`, see the addresses) is not**; the icon rail (the
 sidebar folded) draws no logo, only the fold button, so a desktop shows at most one logo link. **Where the sidebar is not drawn (a phone with the drawer shut)
-the bar's logo stays**, and the drawer holds the wordmark once it is open. The terminal page has no sidebar and keeps its own logo. On a phone the bar's drawer button comes
-first and the logo after it, with Advanced off too. `tests/test_v3_sidebar_ui.py`, `tests/test_v3_bar_ui.py`, `tests/test_home_link_ui.py`.
+the bar's logo stays**, and the drawer holds the wordmark once it is open. The terminal page has no sidebar and keeps its own logo. On a phone the drawer button is the round one at the top left and the logo is the pill at the top centre. `tests/test_v3_sidebar_ui.py`, `tests/test_v3_bar_ui.py`, `tests/test_home_link_ui.py`.
 

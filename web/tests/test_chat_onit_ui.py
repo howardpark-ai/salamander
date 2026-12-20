@@ -110,22 +110,6 @@ def selected(s: dict) -> list[str]:
 
 
 # ── the bar ──────────────────────────────────────────────────────────────────
-@pytest.mark.parametrize("size", SIZES)
-def test_closed_the_bar_shows_both_counts_one_line_high(served, browser, monkeypatch, size):
-    open_strip(browser, served, monkeypatch, size)
-    s = state(browser)
-    assert s["pin"] and s["bar"] and s["open"] == [] and 35.5 <= s["h"] <= 48, s
-    assert [t["text"] for t in s["tabs"]] == ["Your move · 2", "On it · 4"] and s["tablist"] == "Chat lists", s
-    assert [(t["id"], t["controls"], t["tag"], t["type"]) for t in s["tabs"]] == [("chat-strip-tab-move", MOVE_PANEL, "BUTTON", "button"),
-                                                                                ("chat-strip-tab-onit", ONIT_PANEL, "BUTTON", "button")], s
-    assert selected(s) == ["false", "false"] and [t["index"] for t in s["tabs"]] == ["0", "-1"] and not [t for t in s["tabs"] if t["zero"]], s
-    # the number is the server's count, and no row is late: the tab's name is its words alone
-    assert [t["label"] for t in s["tabs"]] == [None, "On it · 4"], s
-    assert [(t["chevs"], t["expanded"], t["up"]) for t in s["tabs"]] == [(1, "false", False), (1, "false", False)] and not s["farChev"], s
-    change(browser, motion=[line("one"), line("two", 3 * 3600 - 60)])
-    assert wait_for(browser, f"{ONIT_TAB}.textContent.trim() === 'On it · 2'", 10.0)
-    s = state(browser)
-    assert s["tabs"][1]["label"] == "On it · 2", s
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -157,7 +141,7 @@ def test_a_tab_opens_its_list_one_at_a_time_and_a_second_press_closes_it(served,
         click(browser, MOVE_TAB)                       # a press on the open one's tab closes it
         s = state(browser)
     assert s["open"] == [] and selected(s) == ["false", "false"] and [(t["expanded"], t["up"]) for t in s["tabs"]] == [("false", False)] * 2, s
-    assert not s["farChev"] and s["bar"], "no chevron button at the far end, before or after"
+    assert not s["farChev"], "no chevron button at the far end, before or after"
     open_list(browser, "onit")
     assert state(browser)["open"] == [ONIT_PANEL]
     # a read changes the counts and keeps the open list
@@ -167,43 +151,6 @@ def test_a_tab_opens_its_list_one_at_a_time_and_a_second_press_closes_it(served,
     assert s["open"] == [ONIT_PANEL] and selected(s) == ["false", "true"] and s["panels"][1]["rows"] == 5, s
     if phone_:
         assert browser.evaluate("document.querySelector('#v3-nav-onit .v3-nav-count').textContent") == "5", "the drawer's On it row says the same count"
-
-
-def test_the_keyboard_moves_between_the_tabs_and_opens_the_one_reached(served, browser, monkeypatch):
-    open_strip(browser, served, monkeypatch, DESKTOP)
-    browser.evaluate(MOVE_TAB + ".focus(); ''")
-    for name, code, vk, want in (("ArrowRight", "ArrowRight", 39, "onit"), ("ArrowRight", "ArrowRight", 39, "move"), ("ArrowLeft", "ArrowLeft", 37, "onit"),
-                                 ("Home", "Home", 36, "move"), ("End", "End", 35, "onit")):
-        key(browser, name, code, vk)
-        assert wait_for(browser, f"document.activeElement.id === 'chat-strip-tab-{want}'", 5.0), (name, state(browser))
-        s = state(browser)
-        assert [t["index"] for t in s["tabs"]] == (["0", "-1"] if want == "move" else ["-1", "0"]) and s["open"] == [], (name, s)      # moving opens nothing
-    key(browser, "Enter", "Enter", 13, "\r")
-    assert wait_for(browser, f"{ONIT_TAB}.getAttribute('aria-selected') === 'true'", 5.0), state(browser)
-    assert state(browser)["open"] == [ONIT_PANEL] and state(browser)["focus"] == "chat-strip-tab-onit"
-    key(browser, "ArrowLeft", "ArrowLeft", 37)
-    assert state(browser)["open"] == [ONIT_PANEL]
-    key(browser, " ", "Space", 32, " ")
-    assert wait_for(browser, f"{MOVE_TAB}.getAttribute('aria-selected') === 'true'", 5.0), state(browser)
-    assert state(browser)["open"] == [MOVE_PANEL]
-    # a read leaves the focus and the Tab order where they were
-    change(browser, motion=promises()[:2])
-    assert wait_for(browser, f"{ONIT_TAB}.textContent.trim() === 'On it · 2'", 10.0)
-    s = state(browser)
-    assert s["focus"] == "chat-strip-tab-move" and [t["index"] for t in s["tabs"]] == ["0", "-1"], s
-
-
-def test_enter_and_space_on_a_tab_open_and_close_its_list_and_turn_its_chevron(served, browser, monkeypatch):
-    open_strip(browser, served, monkeypatch, DESKTOP)
-    browser.evaluate(MOVE_TAB + ".focus(); ''")
-    key(browser, "Enter", "Enter", 13, "\r")
-    assert wait_for(browser, f"{MOVE_TAB}.getAttribute('aria-expanded') === 'true'", 5.0), state(browser)
-    s = state(browser)
-    assert s["open"] == [MOVE_PANEL] and [(t["expanded"], t["up"]) for t in s["tabs"]] == [("true", True), ("false", False)], s
-    key(browser, " ", "Space", 32, " ")
-    assert wait_for(browser, f"{MOVE_TAB}.getAttribute('aria-expanded') === 'false'", 5.0), state(browser)
-    s = state(browser)
-    assert s["open"] == [] and [(t["expanded"], t["up"]) for t in s["tabs"]] == [("false", False)] * 2 and s["focus"] == "chat-strip-tab-move", s
 
 
 CHEV_READ = """(() => {
@@ -366,7 +313,7 @@ def test_a_line_taken_off_leaves_the_list_and_the_count_follows(served, browser,
 def test_with_nothing_in_progress_the_tab_is_a_quiet_zero_and_with_both_lists_empty_both_tabs_stay_at_zero(served, browser, monkeypatch, size):
     open_strip(browser, served, monkeypatch, size, motion=[])
     s = state(browser)
-    assert s["bar"] and [t["text"] for t in s["tabs"]] == ["Your move · 2", "On it · 0"] and [t["zero"] for t in s["tabs"]] == [False, True] , s
+    assert [t["text"] for t in s["tabs"]] == ["Your move · 2", "On it · 0"] and [t["zero"] for t in s["tabs"]] == [False, True] , s
     click(browser, ONIT_TAB)
     got = browser.evaluate(ROWS)
     assert state(browser)["open"] == [ONIT_PANEL] and got["empty"] == NOTHING and got["caps"] == 0 and not got["list"] and got["sum"] is None and got["rows"] == [], got
@@ -519,7 +466,7 @@ def test_a_second_session_has_the_bars_tabs_and_looks_the_same_with_lines_or_wit
         strip = browser.evaluate("""(() => { const p = document.querySelector('#chat-strip-wait');
           return { hidden: p.hidden, rects: Math.min(1, p.getClientRects().length), tabs: document.querySelectorAll('#chat-pane [role=tab], #chat-pane [role=tablist]').length, kids: p.children.length,
                    strip: document.querySelector('#chat-strip').hidden, inBar: !!p.closest('#v3-bar'), barTabs: document.querySelectorAll('#v3-bar [role=tab]').length }; })()""")
-        assert strip == {"hidden": False, "rects": 1, "tabs": 0, "kids": 3, "strip": True, "inBar": True, "barTabs": 2}, (extra, strip)    # the strip is the shell's: in the bar on this page too, none in the pane
+        assert strip == {"hidden": False, "rects": 0, "tabs": 0, "kids": 3, "strip": True, "inBar": True, "barTabs": 2}, (extra, strip)    # the strip is the shell's: in the bar on this page too, none in the pane; undrawn until a list is opened
         seen.append((browser.evaluate(MEASURE_PARITY), browser.evaluate("""Math.round(document.querySelector('#chat').getBoundingClientRect().top
           - document.querySelector('#chat-pane').getBoundingClientRect().top + document.querySelector('#chat-pane').scrollTop)""")))
     assert seen[0] == seen[1], seen
@@ -560,8 +507,8 @@ def test_no_sideways_scroll_with_the_bar_closed_and_on_each_tab_and_hostile_text
     browser.settle(PIN)
     where = f"{width} px, drawer {'open' if drawer else 'shut'}, {which}"
     got = browser.evaluate(WIDE)
-    # the parts the strip draws: two tabs and the (?) of an open list from 761 px; on a phone no tab, the (?) of an open list alone
-    drawn = (0 if which == "closed" else 1) if width < 700 else (2 if which == "closed" else 3)
+    # the parts the strip draws: none while it is closed (the card is drawn only with a list open), three with one open
+    drawn = 0 if which == "closed" else 3
     want_open = {"closed": [], "move": [MOVE_PANEL], "onit": [ONIT_PANEL]}[which]
     if width < 700 and drawer:
         # the drawer is a layer over the page: opening it closes the open list, so what is held with it open is the drawer's own rows (the long group name of the Your move
@@ -589,7 +536,7 @@ def test_on_a_touch_screen_the_tabs_and_every_row_give_a_44px_target(served, bro
         open_list(browser, which)
         browser.settle(PIN)
         got = browser.evaluate(read)
-        assert got["tabs"] == [] and all(h >= 43.9 for h in got["rows"]), got
+        assert all(h >= 43.9 for h in got["tabs"] + got["rows"]), got
         assert len(got["rows"]) == rows and len(got["links"]) == links and all(h >= 44 for h in got["links"]), got
         # the (?) is there on either list, and gives a finger 44 px too
         assert got["help"] is not None and all(v >= 43.9 for v in got["help"]), got

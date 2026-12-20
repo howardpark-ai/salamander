@@ -280,7 +280,7 @@ def test_a_wide_screen_docks_the_drawer_under_the_composer(chat, fake):
     b = chat
     wide(b)
     s = st(b)
-    assert s["btnShown"] and s["btn"]["h"] <= 36
+    assert s["btnShown"] and s["btn"]["h"] <= 48
     click(b, "#shell-btn")
     assert until(b, "document.querySelectorAll('#shell-term iframe').length")
     settle(b)

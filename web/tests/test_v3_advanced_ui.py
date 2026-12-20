@@ -75,10 +75,10 @@ def test_with_advanced_off_the_fleet_pieces_are_not_in_the_page(served, browser,
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_with_advanced_on_each_of_them_is_in_the_page_and_the_shell_button_stays_on_the_bar(served, browser, monkeypatch, size):
+def test_with_advanced_on_each_of_them_is_in_the_page_and_the_shell_button_stays_in_the_menu(served, browser, monkeypatch, size):
     page_at(browser, served, monkeypatch, f"/v3/s/{NAME}", True, size)
     assert found(browser, PIECES) == PIECES
-    assert browser.evaluate("document.getElementById('shell-btn').parentElement.id") == "v3-bar-end"
+    assert browser.evaluate("document.getElementById('shell-btn').parentElement.id") == "menu-quick"
     got = browser.evaluate("""[...document.querySelectorAll('#v3-screens a.v3-nav')].map((a) => a.id + ' ' + new URL(a.href).pathname + new URL(a.href).hash)""")
     assert [x.split(" ")[0] for x in got] == ["v3-go-overview", "v3-go-chat", "v3-go-schedules", "v3-go-machines", "v3-go-usage"], got   # one Sessions group
     assert [x.split(" ")[1].rsplit("/", 1)[-1] for x in got][2:] == ["schedules", "machines", "usage"], got
@@ -183,7 +183,7 @@ def test_the_switch_takes_the_pieces_out_and_brings_the_same_nodes_back_with_no_
     flip(browser)
     assert wait_for(browser, f"({FOUND})({json.dumps(PIECES)}).length === {len(PIECES)}", 10.0), found(browser, PIECES)
     got = browser.evaluate("({ same: window.__same === true, shell: document.getElementById('shell-btn') === window.__shell, tabs: document.querySelector('#menu-view .tabs') === window.__tabs, row: document.getElementById('shell-btn').parentElement.id })")
-    assert got == {"same": True, "shell": True, "tabs": True, "row": "v3-bar-end"}, got
+    assert got == {"same": True, "shell": True, "tabs": True, "row": "menu-quick"}, got
 
 
 def test_the_switch_off_with_a_fleet_view_open_leaves_it_in_place(served, browser, monkeypatch):

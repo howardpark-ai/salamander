@@ -98,15 +98,6 @@ LINK_AT = """(() => { const rows = document.querySelectorAll('#chat-strip-wait .
 
 
 # ── the line ─────────────────────────────────────────────────────────────────
-@pytest.mark.parametrize("size", SIZES)
-def test_closed_by_default_one_line_with_the_count_and_a_real_button(served, browser, monkeypatch, size):
-    open_pin(browser, served, monkeypatch, size)
-    s = state(browser)
-    assert s["pinShown"] and not s["hidden"] and s["pos"] == "static", s    # v3: in the bar, not pinned to the pane
-    assert s["tag"] == "BUTTON" and s["type"] == "button" and s["text"] == LINE and s["expanded"] == "false" and s["selected"] == "false", s
-    assert not s["listShown"] and s["pinH"] <= 48, s                    # one line: the list is not drawn, the box is as high as its button
-    assert browser.evaluate(BTN + ".getAttribute('aria-controls') === document.querySelector('#chat-strip-wait .wait').id")
-    assert browser.evaluate("document.querySelectorAll('#chat-strip-wait .wait-chev').length") == 0, "no chevron button at the far end: the tab holds its own"
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -121,39 +112,24 @@ def test_a_click_opens_the_list_and_a_second_closes_it_and_a_read_of_the_strip_l
     assert s["expanded"] == "true" and s["listShown"] and s["text"] == "Your move · 4", s     # a read changes the count and keeps the list open
     click(browser)
     s = state(browser)
-    assert s["expanded"] == "false" and s["selected"] == "false" and not s["listShown"] and s["pinShown"], s
-
-
-def test_the_keyboard_reaches_the_button_and_enter_opens_and_closes_it(served, browser, monkeypatch):
-    open_pin(browser, served, monkeypatch, DESKTOP)
-    assert browser.evaluate(BTN + ".tabIndex") >= 0 and browser.evaluate(BTN + ".disabled") is False
-    browser.evaluate(BTN + ".focus(); ''")
-    assert browser.evaluate("document.activeElement === " + BTN)
-    for want in ("true", "false"):
-        browser.send("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"})
-        browser.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
-        assert wait_for(browser, f"{BTN}.getAttribute('aria-selected') === '{want}'", 5.0), want
-    assert browser.evaluate("document.activeElement === " + BTN), "the focus stays on the button"
+    assert s["expanded"] == "false" and s["selected"] == "false" and not s["listShown"] and not s["pinShown"], s    # shut again: the strip is undrawn
 
 
 @pytest.mark.parametrize("size", SIZES)
 def test_with_both_lists_empty_the_bar_and_both_tabs_are_still_drawn_and_a_move_counts_up(served, browser, monkeypatch, size):
-    """From 761 px the bar and both tabs are drawn at 0. A phone's strip draws no tab (the drawer's rows are the way to the lists): the tabs still count in the page, and the drawer's
+    """No tab is drawn at rest at any width (the menu rows are the way to the lists): the tabs still count in the page, and a phone's drawer's
     two rows say 0 and then the move."""
     open_pin(browser, served, monkeypatch, size, waiting=[])
     assert wait_for(browser, f"!{PIN}.hidden", 10.0)
     s = state(browser)
     phone = size != DESKTOP
     tabs = browser.evaluate("[...document.querySelectorAll('#chat-strip-wait .wait-tab')].map((t) => [t.textContent.trim(), t.getClientRects().length > 0])")
+    assert not s["hidden"] and not s["pinShown"], s
+    assert len(tabs) == 2 and not any(shown for _, shown in tabs) and [t for t, _ in tabs] == ["Your move · 0", "On it · 0"], tabs   # no tab is drawn at rest: the menu rows are the way
     if phone:
-        assert not s["hidden"], s
-        assert len(tabs) == 2 and not any(shown for _, shown in tabs) and [t for t, _ in tabs] == ["Your move · 0", "On it · 0"], tabs
         drawer_open(browser)
         rows = browser.evaluate("['v3-nav-move', 'v3-nav-onit'].map((i) => { const r = document.getElementById(i); return [r.getClientRects().length > 0, r.querySelector('.v3-nav-count').textContent]; })")
         assert rows == [[True, "0"], [True, "0"]], rows
-    else:
-        assert not s["hidden"] and s["pinShown"] and s["pinH"] > 0 and s["text"] == "Your move · 0", s
-        assert len(tabs) == 2 and all(shown for _, shown in tabs) and tabs[1][0].endswith("· 0"), tabs
     errors = browser.evaluate("window.__errs = []; addEventListener('error', (e) => window.__errs.push(String(e.message))); document.querySelector('#chat-strip-tab-onit').click(); document.querySelector('#chat-strip-tab-move').click(); window.__errs")
     assert errors == [], errors
     browser.evaluate("window.__chat = Object.assign({}, window.__chat, { waiting: [{ id: 'item#1', subject: 'One move', url: '' }] }); loadChatMarks(); ''")
@@ -239,7 +215,7 @@ def test_another_session_has_the_bars_lines_and_its_thread_starts_at_the_top_of_
       chat = document.querySelector('#chat').getBoundingClientRect(), strip = document.querySelector('#chat-strip');
       return { pinHidden: p.hidden, pinRects: p.getClientRects().length, pinH: p.getBoundingClientRect().height, stripHidden: strip.hidden, cls: document.body.classList.contains('chat-session'),
                gap: Math.round(chat.top - pane.top + document.querySelector('#chat-pane').scrollTop), buttons: document.querySelectorAll('#chat-strip-wait button').length }; })()""")
-    assert not s["pinHidden"] and s["pinRects"] > 0 and s["stripHidden"] and not s["cls"] and s["gap"] == 0 and s["buttons"] >= 2, s     # the pinned lists are the bar's, drawn here too; the thread is the plain one
+    assert not s["pinHidden"] and s["pinRects"] == 0 and s["stripHidden"] and not s["cls"] and 0 <= s["gap"] <= 48 and s["buttons"] >= 2, s     # the lists are the bar's, here too (a card drawn with a list open); the thread is the plain one, below the room kept for the floating controls
 
 
 # ── no sideways scroll ───────────────────────────────────────────────────────

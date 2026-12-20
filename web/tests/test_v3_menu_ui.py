@@ -140,7 +140,7 @@ def test_every_word_the_script_names_is_in_both_tables():
     for k in rail_keys:
         assert f'"{k}"' in en and f'"{k}"' in ko, k
     for table in (en, ko):   # the old page keeps its toggle's words; the menu drops the theme tip; the bar's button has its own name
-        assert '"ui.hdr.tools"' in table and '"ui.hdr.toolsTip"' in table and '"v3.bar.shell"' in table and '"v3.menu.colorTip"' not in table
+        assert '"ui.hdr.tools"' in table and '"ui.hdr.toolsTip"' in table and '"v3.menu.colorTip"' not in table
 
 
 def test_the_menu_has_no_thinking_toggle_and_keeps_the_page_s_class_on_hide_tools():
@@ -411,7 +411,7 @@ def test_the_language_switch_words_the_menu_at_once_with_no_reload(served, brows
     want = browser.evaluate("['v3.menu.settings'].map((k) => SalaI18n.t(k))")
     assert heads() == want and want[0] != "Settings" and browser.evaluate("document.getElementById('v3-screens').getAttribute('aria-label') === SalaI18n.t('v3.menu.sessions')") and browser.evaluate("SalaI18n.t('v3.menu.sessions')") != "Sessions", want
     assert browser.evaluate("document.getElementById('v3-theme').getAttribute('aria-label').startsWith(SalaI18n.t('v3.menu.color'))") and browser.evaluate("document.getElementById('v3-color-l').textContent") == browser.evaluate("SalaI18n.t('v3.menu.color')")
-    assert browser.evaluate("document.getElementById('shell-btn').getAttribute('aria-label')") == browser.evaluate("SalaI18n.t('v3.bar.shell')")
+    assert browser.evaluate("document.getElementById('shell-btn').getAttribute('aria-label')") == browser.evaluate("SalaI18n.t('common.shell')")
     assert browser.evaluate("window.__same === true && document.querySelector('#v3-go-overview .v3-lbl').textContent === SalaI18n.t('common.overview') && document.getElementById('v3-tab-overview').textContent === SalaI18n.t('common.overview')"), "no reload, the links worded again"
     click(browser, ".v3-tip-btn[data-tip='v3.menu.advancedTip']")
     assert tip_state(browser)["text"] == browser.evaluate("SalaI18n.t('v3.menu.advancedTip')")
@@ -559,22 +559,22 @@ def test_the_theme_is_one_button_and_the_old_three_buttons_are_gone(served, brow
     assert browser.evaluate("[...document.querySelectorAll('#v3-theme svg')].filter((s) => getComputedStyle(s).display !== 'none').length") == 1, "one icon shown, the one for where it stands"
 
 
-def test_the_shell_button_is_on_the_bar_with_advanced_off_and_opens_and_closes_the_drawer(served, browser, monkeypatch):
-    """From 641 px the Shell button is on the bar; on a phone it is an entry in the menu (test_v3_bar_one_row_ui.py)."""
+def test_the_shell_button_is_a_row_of_the_menu_with_advanced_off_and_opens_and_closes_the_drawer(served, browser, monkeypatch):
+    """The Shell button is a row of the top-right menu (the floating controls have no strip to hold it); the menu is shut by the row's press."""
     menu_at(browser, served, monkeypatch, DESKTOP)
-    got = browser.evaluate("""(() => { const b = document.getElementById('shell-btn'), r = b.getBoundingClientRect(), bar = document.getElementById('v3-bar').getBoundingClientRect(),
-      n = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2), up = document.elementFromPoint(r.left + r.width / 2, r.top + 2);
-      return { inBar: document.getElementById('v3-bar').contains(b), shown: r.width > 0 && r.height > 0, inside: r.top >= bar.top - 0.5 && r.bottom <= bar.bottom + 0.5 && r.right <= innerWidth,
-               hit: b.contains(n), word: getComputedStyle(b.querySelector('.shell-label')).display, adv: state.prefs.v3Advanced === true, menuHas: document.getElementById('sidebar').contains(b),
+    click(browser, "#top-menu-btn")
+    assert wait_for(browser, "document.getElementById('shell-btn').getClientRects().length > 0", 5.0)
+    got = browser.evaluate("""(() => { const b = document.getElementById('shell-btn'), r = b.getBoundingClientRect(),
+      n = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return { inMenu: document.getElementById('menu-quick').contains(b), shown: r.width > 0 && r.height > 0, inside: r.left >= 0 && r.right <= innerWidth,
+               hit: b.contains(n), adv: state.prefs.v3Advanced === true, sideHas: document.getElementById('sidebar').contains(b),
                label: b.getAttribute('aria-label'), w: r.width, h: r.height }; })()""")
-    assert got["inBar"] and got["shown"] and got["inside"] and got["hit"] and got["word"] == "none" and not got["adv"] and not got["menuHas"], got
-    assert got["label"] == "Shell" and got["w"] >= 32 and got["h"] >= 32, got
-    browser.evaluate("setDrawer(false); ''")   # close the drawer so the bar is clear
-    assert wait_for(browser, "!document.body.classList.contains('side-open')", 5.0)
+    assert got["inMenu"] and got["shown"] and got["inside"] and got["hit"] and not got["adv"] and not got["sideHas"], got
+    assert got["label"] == "Shell" and got["h"] >= 32, got
     click(browser, "#shell-btn")
     assert wait_for(browser, "shell.open === true && document.body.classList.contains('shell-open') && !document.getElementById('shell-drawer').hidden && document.getElementById('shell-btn').getAttribute('aria-expanded') === 'true'", 10.0), browser.evaluate(
         "[shell.open, document.body.className, document.getElementById('shell-drawer').hidden]")
-    click(browser, "#shell-btn")
+    browser.evaluate("document.getElementById('shell-btn').click(); ''")
     assert wait_for(browser, "shell.open === false && !document.body.classList.contains('shell-open')", 10.0)
 
 

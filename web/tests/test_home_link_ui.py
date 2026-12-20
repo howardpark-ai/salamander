@@ -119,8 +119,9 @@ FACTS = r"""(() => {
   return { shown: a.getClientRects().length > 0, header: header ? header.id || header.className : null, box: b, name: a.getAttribute('aria-label') || a.textContent.trim(),
            title: a.getAttribute('title'), href: a.getAttribute('href'), reached: !!over && a.contains(over), tag: a.tagName,
            // the drawer's button (Advanced, a phone) is at the very left and the logo right after it, not over it; nothing else is left of the logo
-           firstFromLeft: [...header.querySelectorAll('a, button')].filter((e) => e !== a && e.getClientRects().length).every((e) => {
-             const r = e.getBoundingClientRect(); return e.id === 'v3-rail-open' ? r.right <= b.l + 0.5 : r.left >= b.l - 0.5; }),
+           // the bar's logo is the pill's twin at the top centre (the floating menu button is at the left, the buttons at the right); the terminal page's own bar keeps it first from the left
+           firstFromLeft: header.id === 'v3-bar' ? Math.abs(cx - innerWidth / 2) <= 1 : [...header.querySelectorAll('a, button')].filter((e) => e !== a && e.getClientRects().length).every((e) => {
+             const r = e.getBoundingClientRect(); return r.left >= b.l - 0.5; }),
            leftOfButtons: buttons.every((l) => b.r <= l + 0.5), scrollW: document.documentElement.scrollWidth, innerW: innerWidth,
            inWindow: b.l >= 0 && b.r <= innerWidth && b.t >= 0 && b.b <= innerHeight, color: cs.color };
 })()"""
@@ -139,9 +140,10 @@ def test_the_logo_is_in_the_header_and_goes_to_the_chat(served, browser, monkeyp
     assert got["tag"] == "A" and got["href"] == "chat" and got["shown"], f"{name}: the logo is not a drawn link to the chat: {got}"
     assert got["header"] in ("v3-bar", "term-bar"), f"{name}: the logo is not in the header: {got}"
     assert "sala" in got["name"].lower() and got["title"], f"{name}: the logo has no accessible name or tooltip: {got}"
-    assert got["box"]["w"] >= 44 and got["box"]["h"] >= 44, f"{name}: the logo's target is under 44 px: {got['box']}"
+    low = 36 if got["header"] == "v3-bar" else 44   # the floating pill is 36 px and an ::after grows its target by 4 px on each side to 44
+    assert got["box"]["w"] >= 44 and got["box"]["h"] >= low, f"{name}: the logo's target is under 44 px: {got['box']}"
     assert got["reached"], f"{name}: a tap at the logo's centre does not reach it (something is over it): {got}"
-    assert got["inWindow"] and got["firstFromLeft"] and got["leftOfButtons"], f"{name}: the logo is not the first thing at the left of the header, inside the window: {got}"
+    assert got["inWindow"] and got["firstFromLeft"] and got["leftOfButtons"], f"{name}: the logo is not centred at the top (the bar's) or first from the left (the terminal's), inside the window: {got}"
     assert got["scrollW"] <= got["innerW"], f"{name}: the page scrolls sideways with the logo ({got['scrollW']} > {got['innerW']})"
     browser.evaluate("document.getElementById('v3-home').click()")
     assert wait_for(browser, "location.pathname === '/chat'", 15.0), f"{name}: the logo did not open the chat: {browser.evaluate('location.href')}"
@@ -154,13 +156,13 @@ def test_the_logo_is_in_the_header_and_goes_to_the_chat(served, browser, monkeyp
 @pytest.mark.parametrize("name", ROW_KEYS)
 def test_the_keyboard_reaches_the_logo_and_it_has_a_focus_ring(served, browser, monkeypatch, name):
     _open(browser, served, monkeypatch, name, PHONE)
-    for _ in range(12):
+    for _ in range(40):
         browser.send("Input.dispatchKeyEvent", {"type": "rawKeyDown", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9})
         browser.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9})
         if browser.evaluate("document.activeElement && document.activeElement.id === 'v3-home'"):
             break
     got = browser.evaluate("(() => { const a = document.activeElement, s = getComputedStyle(a); return { id: a.id, style: s.outlineStyle, width: parseFloat(s.outlineWidth), color: s.outlineColor }; })()")
-    assert got["id"] == "v3-home", f"{name}: Tab does not reach the logo within 12 presses: {got}"
+    assert got["id"] == "v3-home", f"{name}: Tab does not reach the logo within 40 presses: {got}"
     assert got["style"] != "none" and got["width"] >= 2, f"{name}: the focused logo has no ring: {got}"
 
 
@@ -226,7 +228,6 @@ def test_on_a_desktop_the_sidebars_wordmark_is_the_one_logo_and_goes_to_the_chat
     if browser.evaluate("document.documentElement.getAttribute('data-v3-side')") != want:
         browser.evaluate("document.getElementById('v3-side-fold').click(); document.getAnimations().forEach((a) => a.finish()); ''")
         assert wait_for(browser, f"document.documentElement.getAttribute('data-v3-side') === '{want}'", 5.0)
-    assert browser.evaluate("getComputedStyle(document.getElementById('v3-bar')).gridTemplateColumns.split(' ')[0]") == "0px", f"{name}: the bar leaves a gap at its left end where the logo was"
     got = browser.evaluate(LINKS)
     assert got["side"] == (60 if folded else 260), got
     if folded:   # the closed rail has the toggle and the icons only: no logo link, and the bar's logo is not drawn either; the Chat entry is the way to the chat

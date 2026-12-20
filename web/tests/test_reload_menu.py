@@ -46,8 +46,8 @@ def test_reload_from_the_menu_keeps_the_draft_and_loads_the_fresh_build(served, 
     browser.open(f"{served['url']}/#s={NAME}")
     browser.wait_ready(CHAT_READY)
     bar = browser.evaluate(MENU)
-    # on a phone the bar has no Reload icon: the button stays in the page (hidden), and the account popup has a "Reload" row that presses it (test_v3_strip_cleared_ui.py)
-    assert bar["width"] == 390 and bar["inBar"] and not bar["inMenu"] and not bar["shown"] and not bar["open"], bar
+    # Reload is a row of the ⋯ menu (top right): not drawn while the menu is shut, and the account popup has a "Reload" row that presses it too
+    assert bar["width"] == 390 and bar["inBar"] and bar["inMenu"] and not bar["shown"] and not bar["open"], bar
     assert bar["text"] == "" and bar["label"] == "Reload the page" and bar["title"] == "Reload the page", bar
     # a draft in the composer, typed as from a keyboard; saved to storage a moment later
     browser.evaluate("document.querySelector('#input').focus(); ''")
@@ -67,7 +67,8 @@ def test_reload_from_the_menu_keeps_the_draft_and_loads_the_fresh_build(served, 
     # the page loaded is the server's current build (what the update banner compares against)
     api = browser.evaluate("fetch('api/config', { cache: 'no-store' }).then((r) => r.json()).then((d) => d.version)")
     assert got["version"] == api == loaded and api, got
-    # on a wide screen the icon sits in the header itself, no menu to open
+    # on a wide screen it is the same row: drawn once the ⋯ menu is open
     browser.send("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False})
+    browser.evaluate("document.querySelector('#top-menu-btn').click(); ''")
     wide = browser.evaluate(MENU)
-    assert wide["width"] == 1280 and wide["shown"] and wide["inBar"] and not wide["open"] and wide["h"] >= 28 and wide["text"] == "", wide
+    assert wide["width"] == 1280 and wide["shown"] and wide["inMenu"] and wide["open"] and wide["h"] >= 28 and wide["text"] == "", wide

@@ -197,11 +197,11 @@ def test_the_overview_is_the_way_to_another_session_and_chat_brings_the_daily_lo
     assert wait_for(browser, "location.pathname.endsWith('/s/peer-1') && state.selected === 'peer-1'", 10.0), browser.evaluate("location.pathname")
     assert thread_has(browser, "I am peer-1")
     assert wait_for(browser, "[...document.querySelectorAll('#chat .v3-who .v3-name')].map((n) => n.textContent).join() === 'peer-1'", 10.0), browser.evaluate("document.getElementById('chat').innerHTML")
-    assert browser.evaluate("document.getElementById('v3-bar').contains(document.getElementById('v3-rail-who')) && document.getElementById('v3-rail-who').textContent") == "peer-1"
+    assert browser.evaluate("document.getElementById('v3-bar').contains(document.getElementById('v3-who')) && document.querySelector('#v3-who .v3-who-name').textContent") == "peer-1"
     assert browser.evaluate("document.documentElement.hasAttribute('data-advanced')")
     go_to(browser, size, "chat")
     assert wait_for(browser, f"location.pathname.endsWith('/chat') && state.selected === {json.dumps(NAME)}", 10.0)
-    assert wait_for(browser, "!document.documentElement.hasAttribute('data-advanced') && document.getElementById('v3-rail-who').hidden", 5.0)
+    assert wait_for(browser, "!document.documentElement.hasAttribute('data-advanced')", 5.0)
 
 
 def test_a_busy_session_shows_the_spinner(served, browser, monkeypatch):
@@ -223,7 +223,7 @@ def test_with_advanced_off_the_sidebar_is_there_with_no_count_and_no_schedules(s
       main: document.getElementById('main').getBoundingClientRect().left, overflow: document.documentElement.scrollWidth - innerWidth })""" % SHOWN)
     assert got["pages"] is False and got["overflow"] == 0 and got["scrim"] == "none" and got["sidebar"] != "none", got
     if size == DESKTOP:
-        assert got["button"] == "none" and got["main"] == 260 and got["stops"] > 0, got   # docked: the page starts where the sidebar ends, its entries take a tab stop
+        assert got["main"] == 260 and got["stops"] > 0, got   # docked: the page starts where the sidebar ends, its entries take a tab stop
     else:
         assert got["button"] != "none" and got["main"] == 0 and got["stops"] == 0, got   # a phone: the drawer's button is drawn, the shut drawer takes no tab stop
         open_drawer(browser)
@@ -267,7 +267,7 @@ def test_on_a_wide_window_the_sidebar_is_docked_240_to_300_px_and_the_thread_kee
         fixed: getComputedStyle(document.getElementById('sidebar')).position }; })()""")
     assert m["side"]["l"] == 0 and 240 <= m["side"]["w"] <= 300 and m["fixed"] == "static", m
     assert m["pane"]["w"] >= 640 and m["side"]["r"] <= m["main"]["l"] + 1 and m["overflow"] <= 0, m
-    assert not browser.evaluate(SHOWN + "(document.getElementById('v3-rail-open'))"), "a docked sidebar has no button to open"
+    assert browser.evaluate(SHOWN + "(document.getElementById('v3-rail-open'))"), "the floating menu button is drawn on a wide window too and folds the sidebar"
 
 
 def test_when_the_phone_drawer_closes_the_focus_goes_back_to_the_bars_button(served, browser, monkeypatch):
@@ -305,8 +305,8 @@ def test_the_words_follow_the_language_in_place(served, browser, monkeypatch):
 def test_the_count_and_the_bars_label_read_at_4_5_to_1_in_both_schemes(served, browser, monkeypatch, size, scheme):
     rail_at(browser, served, monkeypatch, size, scheme, path="/v3/s/peer-1")
     if size == PHONE:   # the count is the bar's Chat tab's
-        pairs = [["#v3-tab-unread", "#v3-tab-unread"], ["#v3-rail-who", "#v3-rail-who"]]
+        pairs = [["#v3-tab-unread", "#v3-tab-unread"], ["#v3-who .v3-who-name", "#v3-who"]]
     else:
-        pairs = [["#v3-chat-unread", "#v3-chat-unread"], ["#v3-rail-who", "#v3-rail-who"]]
+        pairs = [["#v3-chat-unread", "#v3-chat-unread"], ["#v3-who .v3-who-name", "#v3-who"]]
     for r in browser.evaluate(f"{CONTRAST}({json.dumps(pairs)})"):
         assert r["bgAlpha"] == 1 and r["ratio"] >= 4.5, r

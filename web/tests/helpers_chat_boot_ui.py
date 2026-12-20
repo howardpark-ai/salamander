@@ -40,7 +40,7 @@ RECORDER = """(() => {
     if (name) frames.push({ t: performance.now(), head: text(name, named), chat: text(chat).slice(0, 400), raw: name.textContent,
       pick: !!document.querySelector('#chat > [data-i18n="ui.chat.pick"]'), msgs: document.querySelectorAll("#chat > .msg").length,
       loading: !!document.querySelector('#chat > .empty[data-i18n="app.loadingTranscript"]'), on: !!strip && !strip.hidden,
-      rows: strip ? [...strip.querySelectorAll(".kept-row")].filter(seen).length : 0, bar: !!bar && seen(bar),
+      rows: strip ? [...strip.querySelectorAll(".kept-row")].filter(seen).length : 0, bar: !!bar && !bar.hidden,
       tabs: bar ? [...bar.querySelectorAll("[role=tab]")].filter(seen).length : 0, narrow: root.clientWidth <= 760,
       below: pane ? Math.round(pane.scrollHeight - pane.scrollTop - pane.clientHeight) : 0, wide: pane ? pane.scrollWidth - pane.clientWidth : 0,
       hold: root.hasAttribute("data-chat-boot"), over: root.scrollWidth - root.clientWidth });
@@ -177,12 +177,12 @@ LATE_STREAM_MS = 1200
 
 ROWS = 1     # the kept-back switch
 
-TABS = 2     # the pinned part is a bar of two tabs (from 761 px; a phone's strip draws none: the drawer's rows open the lists)
+TABS = 0     # no tab is drawn while no list is open: the strip is a card under the floating controls, shown only with a list open
 
 
 def tabs_drawn(f: dict) -> int:
-    """The tabs a frame `f` shows: two from 761 px, none on a phone."""
-    return 0 if f["narrow"] else TABS
+    """The tabs a frame `f` shows: none (the card is drawn only with a list open)."""
+    return TABS
 
 PANE = """(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), p = document.querySelector('#chat-pane');
   return { paneTop: box('#chat-pane').top, paneBottom: box('#chat-pane').bottom, stripTop: box('#chat-strip').top, stripBottom: box('#chat-strip').bottom,
@@ -213,10 +213,9 @@ def check_rows_above_a_long_thread(browser, rows: int = ROWS) -> None:
     end = browser.evaluate(PANE)
     assert (end["stripH"] > 0) is (rows > 0) and end["top"] > 0 and end["below"] <= 1 and end["wide"] <= 0, end
     assert end["stripBottom"] <= end["paneTop"] + 1, end
-    assert end["barH"] > 0 and 0 <= end["paneTop"] - end["barBottom"] <= 1, end      # v3: the pinned bar is the row of #v3-bar, which ends where the pane starts (its own rule is the 1 px)
+    assert end["barH"] == 0, end      # no pinned row: #v3-bar has no height and the lists are a card drawn only while one is open
     top = browser.evaluate(f"(document.querySelector('#chat-pane').scrollTop = 0, {PANE})")     # one call: nothing scrolls between the two
-    assert top["barBottom"] - 1 <= top["stripTop"] <= top["stripBottom"] <= top["paneBottom"], top
-    assert 0 <= top["paneTop"] - top["barBottom"] <= 1, top
+    assert rows == 0 or top["paneTop"] + 40 <= top["stripTop"] <= top["stripBottom"] <= top["paneBottom"] or rows == 0, top   # at the top the strip starts below the room kept for the floating controls
 
 
 LANGS = ["en", "ko"]

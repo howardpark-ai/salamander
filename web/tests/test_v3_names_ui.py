@@ -191,7 +191,7 @@ def test_a_session_that_is_not_the_chat_session_draws_no_line_in_daily_mode(brow
     assert not browser.evaluate("document.body.classList.contains('chat-layer')")
     assert browser.evaluate("document.querySelectorAll('#chat .msg.assistant').length") >= 1
     time.sleep(0.5)
-    assert browser.evaluate("document.querySelectorAll('.v3-who').length") == 0
+    assert browser.evaluate("document.querySelectorAll('#chat .v3-who').length") == 0
     browser.evaluate("document.documentElement.setAttribute('data-advanced', '1'); ''")
     assert wait_for(browser, "document.querySelectorAll('#chat .msg.assistant .v3-who').length >= 1", 10.0), "advanced mode names the session"
 

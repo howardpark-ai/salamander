@@ -98,7 +98,7 @@ def test_the_sidebar_is_on_the_chat_and_on_pages_that_are_not_the_chat_docked_on
       open:{SHOWN}(document.getElementById('v3-rail-open')), search: {SHOWN}(document.getElementById('side-q')) }})""")
     assert got["side"] and got["mark"] and got["pos"] == "static" and got["width"] == 260, got
     assert got["nav"] == ROWS[on], got
-    assert got["sidebars"] == 1 and got["asides"] == 1 and not got["open"] and got["search"], "one sidebar, and no drawer button on a wide window"
+    assert got["sidebars"] == 1 and got["asides"] == 1 and got["open"] and got["search"], "one sidebar, and the one floating menu button on a wide window"
 
 
 @pytest.mark.parametrize("on", [False, True], ids=["advanced-off", "advanced-on"])
@@ -173,16 +173,16 @@ def test_the_entries_the_menu_held_are_reachable_inside_the_sidebar_and_work_the
     assert browser.evaluate("location.pathname").endswith("/chat"), "no navigation"
 
 
-def test_the_more_button_is_not_drawn_with_advanced_off_and_with_it_on_its_menu_holds_only_what_belongs_to_the_open_session(served, browser, monkeypatch):
+def test_the_more_button_is_drawn_with_advanced_off_and_with_it_on_its_menu_holds_only_what_belongs_to_the_open_session(served, browser, monkeypatch):
     side_at(browser, served, monkeypatch, "/chat", DESKTOP, on=False)
-    assert browser.evaluate(f"{SHOWN}(document.getElementById('top-menu-btn'))") is False, "an empty menu has no button"
+    assert browser.evaluate(f"{SHOWN}(document.getElementById('top-menu-btn'))") is True, "the menu button is always drawn"
     side_at(browser, served, monkeypatch, "/chat", DESKTOP, on=True)
     assert wait_for(browser, f"{SHOWN}(document.getElementById('top-menu-btn'))", 10.0)
     press(browser, "#top-menu-btn")
     assert wait_for(browser, "document.body.classList.contains('top-menu-open')", 5.0)
     got = browser.evaluate("""({ sections: [...document.querySelectorAll('#top-tools section')].map((s) => s.id), tabs: !!document.querySelector('#top-tools .tabs'), facts: !!document.getElementById('menu-session'),
       searchIn: !!document.querySelector('#top-tools #side-search'), advanced: !!document.querySelector('#top-tools #v3-advanced'), fleet: !!document.querySelector('#top-tools #v3-screens') })""")
-    assert got["sections"] == ["menu-session", "menu-view"] and got["tabs"] and got["facts"] and not got["searchIn"] and not got["advanced"] and not got["fleet"], got
+    assert got["sections"] == ["menu-quick", "menu-session", "menu-view"] and got["tabs"] and got["facts"] and not got["searchIn"] and not got["advanced"] and not got["fleet"], got
     assert browser.evaluate("!!document.querySelector('#sidebar #v3-go-schedules') && !!document.querySelector('#sidebar #v3-go-machines')"), "Schedules and Machines are rows of the sidebar's Sessions group"
 
 
@@ -312,12 +312,12 @@ def test_every_target_in_the_sidebar_is_44_px_and_the_toggle_says_whether_it_is_
 def test_a_keyboard_focus_is_drawn_on_every_kind_of_entry_and_the_colours_are_set_for_the_scheme(served, browser, monkeypatch, scheme):
     side_at(browser, served, monkeypatch, "/chat", DESKTOP, scheme, on=True, peers=True)
     key(browser, "Shift", "ShiftLeft", 16)                                          # the last input is a key: a script's focus() then draws a keyboard ring
-    for sel in ("#v3-wordmark", "#v3-side-fold", "#v3-go-overview", "#v3-acc-row", "#v3-theme", "#v3-advanced"):
+    for sel in ("#v3-wordmark", "#v3-rail-open", "#v3-go-overview", "#v3-acc-row", "#v3-theme", "#v3-advanced"):
         if sel == "#v3-theme":
             open_account_pop(browser)   # the theme button and the switch are in the popup (focus moving out of the popup shuts it: they come last)
         ring = browser.evaluate(f"(() => {{ const e = document.querySelector({json.dumps(sel)}); e.focus(); const s = getComputedStyle(e); return [e.matches(':focus-visible'), s.outlineStyle, s.outlineWidth, s.outlineColor]; }})()")
         assert ring[0] and ring[1] != "none" and float(ring[2].rstrip("px")) >= 2 and ring[3] not in ("rgba(0, 0, 0, 0)", "transparent"), (sel, ring)
-    pairs = [["#v3-go-overview", "#sidebar"], ["#v3-go-chat", "#v3-go-chat"], ["#v3-wordmark", "#sidebar"], ["#v3-side-fold", "#sidebar"], ["#v3-side-foot .v3-grow", "#sidebar"]]
+    pairs = [["#v3-go-overview", "#sidebar"], ["#v3-go-chat", "#v3-go-chat"], ["#v3-wordmark", "#sidebar"], ["#v3-side-foot .v3-grow", "#sidebar"]]
     for r in browser.evaluate(f"{CONTRAST}({json.dumps(pairs)})"):
         assert r["ratio"] >= 4.5, r
     palette = browser.evaluate("['--v3r-ring', '--v3r-rule', '--v3r-sel-bg'].map((k) => getComputedStyle(document.documentElement).getPropertyValue(k).trim())")
@@ -327,13 +327,13 @@ def test_a_keyboard_focus_is_drawn_on_every_kind_of_entry_and_the_colours_are_se
 
 # ── the bar ──────────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("size", [PHONE, DESKTOP], ids=["phone", "desktop"])
-def test_the_strip_your_move_and_on_it_stays_in_the_top_bar(served, browser, monkeypatch, size):
+def test_the_strip_your_move_and_on_it_is_in_the_top_bar_and_drawn_only_with_a_list_open(served, browser, monkeypatch, size):
     side_at(browser, served, monkeypatch, "/chat", size, on=True)
     assert wait_for(browser, STRIP_UP, 15.0)
     steady(browser, "#chat-pane")
     got = browser.evaluate(f"""({{ inBar: document.getElementById('v3-bar').contains(document.getElementById('chat-strip-wait')), inSide: document.getElementById('sidebar').contains(document.getElementById('chat-strip-wait')),
       tabs: [...document.querySelectorAll('#v3-bar-strip .wait-tab')].map((t) => t.textContent.trim().slice(0, 12)), shown: {SHOWN}(document.getElementById('chat-strip-wait')),
       bar: document.getElementById('v3-bar').getBoundingClientRect().toJSON() }})""")
-    assert got["inBar"] and not got["inSide"] and got["shown"] and len(got["tabs"]) == 2 and got["bar"]["top"] <= 1 and got["bar"]["right"] <= (390 if size == PHONE else 1280) + 0.5, got
+    assert got["inBar"] and not got["inSide"] and not got["shown"] and len(got["tabs"]) == 2 and got["bar"]["top"] <= 1 and got["bar"]["right"] <= (390 if size == PHONE else 1280) + 0.5, got
     if size == DESKTOP:
         assert got["bar"]["left"] >= 259, "the bar starts beside the docked sidebar"

@@ -54,7 +54,7 @@ def entries(m: dict, folded: bool) -> None:
     for name, top in (("overview", 48), ("chat", 93), ("pages", 138)):
         assert m[name][1] == pytest.approx(top, abs=0.6) and m[name][3] == pytest.approx(top + 44, abs=0.6), (name, m[name])
         assert m[name][0] == pytest.approx(8, abs=0.6) and m[name + "-icon"][0] == pytest.approx(20, abs=0.6) and m[name + "-icon"][2] == pytest.approx(40, abs=0.6), (name, m)
-    assert m["bar"][3] == pytest.approx(45, abs=0.6), ("the bar is as high as the head's row and its rule", m["bar"])
+    assert m["bar"][3] == pytest.approx(0, abs=0.6), ("the top strip is gone: the bar holds no row", m["bar"])
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)
@@ -93,9 +93,9 @@ def test_wide_the_toggle_and_the_entries_do_not_move_between_open_and_closed(ser
 def test_wide_the_closed_rail_has_the_toggle_the_screens_and_search_and_keeps_every_target_44_px(served, browser, monkeypatch):
     side_at(browser, served, monkeypatch, "/chat", DESKTOP, on=True)
     fold(browser)
-    got = browser.evaluate(f"""[...document.querySelectorAll('#v3-side-fold, #v3-screens .v3-nav')].filter({SHOWN}).map((e) => ({{ id: e.id, w: e.getBoundingClientRect().width, h: e.getBoundingClientRect().height, name: e.getAttribute('aria-label') }}))""")
-    assert [g["id"] for g in got] == ["v3-side-fold", "v3-go-overview", "v3-go-chat", "v3-go-schedules", "v3-go-machines", "v3-go-usage", "v3-nav-search"], got
-    assert all(g["w"] >= 43.9 and g["h"] >= 43.9 and g["name"] for g in got), got
+    got = browser.evaluate(f"""[...document.querySelectorAll('#v3-rail-open, #v3-screens .v3-nav')].filter({SHOWN}).map((e) => ({{ id: e.id, w: e.getBoundingClientRect().width, h: e.getBoundingClientRect().height, name: e.getAttribute('aria-label') }}))""")
+    assert sorted(g["id"] for g in got) == sorted(["v3-rail-open", "v3-go-overview", "v3-go-chat", "v3-go-schedules", "v3-go-machines", "v3-go-usage", "v3-nav-search"]), got
+    assert all(g["w"] >= 35.9 and g["h"] >= 35.9 and g["name"] for g in got), got   # the floating button is 36 px with a 44 px tap area; the entries are 44
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)
@@ -103,8 +103,8 @@ def test_phone_the_bars_button_and_the_drawers_toggle_are_one_spot_and_the_toggl
     side_at(browser, served, monkeypatch, "/chat", PHONE, scheme, on=True)
     time.sleep(0.3)
     shut = measure(browser, **{"open-btn": "#v3-rail-open"})
-    assert near(shut["open-btn"], [8, 0, 52, 44]), shut["open-btn"]
-    assert shut["bar"][3] == pytest.approx(45, abs=0.6) or shut["bar"][3] > 45, ("the bar holds the 44 px row and its rule", shut["bar"])
+    assert near(shut["open-btn"], [8, 8, 44, 44]), shut["open-btn"]   # the round floating button, 8 px from the corner
+    assert shut["bar"][3] == pytest.approx(0, abs=0.6), ("the top strip is gone: the bar holds no row", shut["bar"])
     open_drawer(browser)
     time.sleep(0.3)
     opened = measure(browser, **{"close-x": "#side-close", "mark": "#v3-wordmark"})

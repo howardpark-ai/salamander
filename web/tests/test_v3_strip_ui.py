@@ -257,8 +257,8 @@ def test_titles_are_in_the_text_colour_tall_enough_and_cut_with_an_ellipsis(serv
                 assert t["h"] >= 44 - 0.5, (panel, t)
         assert got["scroll"] <= got["vw"], got
     longest = [t for t in measured(browser)["titles"] if t and t["text"] == LONGEST]
-    # 80 characters do not fit at 390 px and are cut with an ellipsis there; the column of 920 px holds them
-    assert len(longest) == 1 and longest[0]["cut"] is (size == PHONE) and longest[0]["ellipsis"] == "ellipsis", longest
+    # 80 characters do not fit the card (at most 520 px wide, at any width) and are cut with an ellipsis
+    assert len(longest) == 1 and longest[0]["cut"] is True and longest[0]["ellipsis"] == "ellipsis", longest
 
 
 # the colours of the open list: each title against the text colour, and a row against the panel's colour; the first title is hovered

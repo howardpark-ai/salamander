@@ -124,25 +124,6 @@ ONE_ROW = """(() => { const q = (s) => document.querySelector(s), bar = q('#v3-b
            home: shown(q('#v3-home')) }; })()"""
 
 
-@pytest.mark.parametrize("advanced", [False, True], ids=["advanced-off", "advanced-on"])
-@pytest.mark.parametrize("path, mark", PAGES[:2])
-@pytest.mark.parametrize("size", [pytest.param((320, 640), id="320"), pytest.param((360, 740), id="360"), pytest.param((390, 844), id="390"), pytest.param((412, 915), id="412")])
-def test_a_phones_bar_stays_one_row_with_the_strip_on_the_overview_and_search(served, browser, monkeypatch, size, path, mark, advanced):
-    """A phone's bar holds the drawer's button, the logo and the menu's button on one row: the strip's tabs, Reload and Shell are not drawn there (the drawer's On it row and
-    the account popup's Shell and Reload rows hold them, held in test_v3_strip_cleared_ui)."""
-    show(browser, served, monkeypatch, path, mark, size, advanced=advanced)
-    time.sleep(0.5)
-    g = browser.evaluate(ONE_ROW)
-    assert g["barH"] <= 46 and g["drawn"] == [], g
-    assert g["n"] == 2 and g["tabsDrawn"] == 0, g          # the tabs stay in the page for the drawer's rows, drawn none
-    assert all(0 <= m <= 46 for m in g["mids"]) and max(g["mids"]) - min(g["mids"]) <= 6, g          # every control on the one row
-    assert g["drawerRight"] > 0 and g["home"], g   # the logo is the icon alone beside the drawer's button
-    assert g["scrollW"] <= g["innerW"], g
-    m = browser.evaluate(MEASURE)
-    assert not m["reloadShown"] and not m["shellShown"], "a phone's bar draws neither Reload nor Shell"
-    assert browser.evaluate("!document.getElementById('v3-bar-search') && !!document.getElementById('v3-nav-onit')"), "the drawer holds the On it row"
-
-
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_the_menu_and_the_shell_button_work_beside_the_strip_on_the_overview(served, browser, monkeypatch, scheme):
     show(browser, served, monkeypatch, "/overview", "overview-open", (412, 915), advanced=True, scheme=scheme)
@@ -150,7 +131,7 @@ def test_the_menu_and_the_shell_button_work_beside_the_strip_on_the_overview(ser
     assert wait_for(browser, "document.body.classList.contains('top-menu-open') && document.getElementById('top-tools').getClientRects().length > 0", 5.0)
     t = browser.evaluate("(() => { const r = document.getElementById('top-tools').getBoundingClientRect(); return [r.left, r.right, r.bottom, innerWidth, innerHeight]; })()")
     assert t[0] >= 0 and t[1] <= t[3] and t[2] <= t[4], t
-    assert browser.evaluate("document.getElementById('shell-btn').getClientRects().length === 0 && document.getElementById('v3-bar').contains(document.getElementById('chat-strip-wait'))"), "a phone's bar draws no Shell button"
+    assert browser.evaluate("document.getElementById('shell-btn').getClientRects().length > 0 && document.getElementById('menu-quick').contains(document.getElementById('shell-btn'))"), "the Shell row is in the open menu"
     open_menu(browser)   # the Shell row of the account popup is the phone's way to the shell
     assert browser.evaluate("document.getElementById('v3-acc-shell').getClientRects().length > 0")
     browser.evaluate("document.getElementById('v3-acc-shell').click(); ''")

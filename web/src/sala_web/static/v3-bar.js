@@ -1,21 +1,22 @@
 "use strict";
-/* The page's bar. The server puts this script in the page (index.html, <!--v3-->).
+/* The page's floating controls. The server puts this script in the page (index.html, <!--v3-->).
 
-   The page has no header row (v3-bar.css hides #top). What the header held that the day needs, Reload and the ⋯ menu, goes into one row, the bar
-   (#v3-bar, in the markup after the header), at the right end of the thread's tabs (Your move, On it), which are in the row too:
+   The page has no top row: no header (v3-bar.css hides #top) and no bar. #v3-bar is a box with no height at the top of #main; what it holds floats over the
+   thread (v3-bar.css):
 
-     #v3-bar
-       #v3-bar-strip   #chat-strip-wait: the tabs and the lists they open (app.js draws into it, as before)
-       #v3-bar-end     #menu-reload, #top-menu-btn, #top-tools (the menu, which opens under the two buttons)
+     top left     #v3-rail-open   the round menu button (v3-rail.js: a phone's drawer, a wide screen's docked sidebar)
+     top centre   #v3-who         the open session's avatar and name (this file, `who`; app.js updateHeader says which)
+     top right    #v3-bar-end     #call-btn (the Android app only), #top-menu-btn (the ⋯ button, with a dot while something waits for the owner) and
+                                  #top-tools, the menu under it
 
-   Every element is the page's own, moved with `append` and never cloned, so each handler app.js wired stays on it: the draft saved before a reload,
-   the menu's open and close, Escape, a click outside, the hover. The strip is rebuilt by app.js (buildChatStrip / paintChatStrip) inside
-   #chat-strip-wait, which is moved whole, so a rebuild leaves the buttons where they are. The header itself stays in the page, hidden, and app.js
-   goes on writing the title, the badge and the status into it (updateHeader), for whatever reads the same source later.
+   The menu holds what the old strip held: the section #menu-quick (made here) has the two lists (Your move, On it, each with its count), Shell (#shell-btn) and Reload (#menu-reload); under it the page's own sections (the session's facts, the Chat / Terminal switch). The lists
+   themselves are still the strip's panels (#chat-strip-wait in #v3-bar-strip, which app.js draws into): a press on a row of the menu opens that list, and the
+   strip, a card under the controls, is drawn only while a list is open (v3-bar.css). The phone's drawer rows open the same lists.
 
-   Where the thread's pane is not drawn (the overview, a page, the terminal) the strip is not drawn either, and the bar holds the two buttons alone, unless a chat session is set: then the strip is the shell's and drawn on every page (app.js marks the bar v3-strip-global).
-   On a phone (up to 760 px, v3-rail.css) the strip has no tabs and the bar has no Reload, Shell or search button: the drawer holds the lists' rows (v3-rail.js) and the account popup
-   holds Shell and Reload (v3-menu.js); the buttons stay in the page (hidden) and the popup's rows press them.
+   Every element is the page's own, moved with `append` and never cloned, so each handler app.js wired stays on it: the draft saved before a reload, the menu's
+   open and close, Escape, a click outside, the hover. The header itself stays in the page, hidden, and app.js goes on writing the title, the badge and the
+   status into it (updateHeader).
+
    Loaded before app.js, so the move is done before the page's first paint of the bar. */
 (function () {
   const $ = (s) => document.querySelector(s);
@@ -24,22 +25,36 @@
   if (!bar || !slot || !end || !strip || !reload || !button || !menu) return;   // a page without them is left as it is
 
   slot.append(strip);
-  // the Shell button (the page's own, moved) goes first, next to Reload: an icon button on the bar, shown whatever Advanced says. The page's `common.shell`
-  // word stays with the page's own button; the bar's button has its own name (v3.bar.shell)
+
+  // the menu's first section: the two lists, the Board link, Shell and Reload. The rows of the lists are buttons that open the strip's panel (app.js chatOpenList),
+  // after this click has reached the document: a press outside the strip shuts an open list (app.js shouldCloseStrip), and this one must not
+  const quick = document.createElement("section");
+  quick.id = "menu-quick"; quick.className = "menu-sec";
+  const listRow = (id, key, list) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.id = id; b.className = "menu-item menu-list-row"; b.hidden = true;
+    b.innerHTML = '<span class="menu-dot" aria-hidden="true"></span><span class="menu-list-name" data-i18n="' + key + '"></span><span class="menu-list-count" aria-hidden="true">0</span>';
+    b.addEventListener("click", () => {
+      if (typeof setTopMenu === "function") setTopMenu(false);
+      setTimeout(() => { if (typeof chatOpenList === "function") chatOpenList(list); }, 0);
+    });
+    return b;
+  };
+  const moveRow = listRow("menu-move", "chat.group", "move"), onitRow = listRow("menu-onit", "v3.side.onit", "onit");
+  quick.append(moveRow, onitRow);
   const shellBtn = $("#shell-btn");
   if (shellBtn) {
     // no native hover title, for good: app.js paints one back (paintShellTip, when the config arrives and when the host changes); explanatory text opens on a click only
     const dropTitle = () => shellBtn.removeAttribute("title");   // removing a title that is not there records nothing, so this does not loop
     dropTitle();
     if (window.MutationObserver) new window.MutationObserver(dropTitle).observe(shellBtn, { attributes: true, attributeFilter: ["title"] });
-    shellBtn.removeAttribute("data-i18n-title");
-    shellBtn.setAttribute("data-i18n-aria-label", "v3.bar.shell");
-    end.append(shellBtn);
+    quick.append(shellBtn);
   }
-  end.append(reload, button, menu);
+  quick.append(reload);
+  menu.prepend(quick);
+  end.append(button, menu);
 
-  // inside the Android app (window.salaApp is its bridge; a browser has none) the bar has a call button, the first of the right-hand buttons, beside Reload
-  // (Reload keeps its own place on the bar, as in a browser: the call button is the app's only addition). It is independent of
+  // inside the Android app (window.salaApp is its bridge; a browser has none) the top right has a call button, left of the ⋯ button. It is independent of
   // Advanced and of the owner. A tap posts the one message the app understands
   if (window.salaApp) {
     const call = document.createElement("button");
@@ -51,18 +66,41 @@
     bar.classList.add("v3-has-call");
   }
 
-  // the strip is the pane's: where the chat pane has no box (display: none under the overview, a page, the terminal) the bar shows the buttons alone
-  // the pane's box changes with the body's class (overview-open, new-open, ...) and its own (the Chat / Terminal switch); the observer of its size is the
-  // net for any other cause
-  const pane = $("#chat-pane");
-  if (pane) {
-    const sync = () => bar.classList.toggle("v3-nostrip", pane.getClientRects().length === 0 && !bar.classList.contains("v3-strip-global"));   // app.js sets v3-strip-global while a chat session is set: the strip is then on every page
-    if (window.MutationObserver) {
-      const marks = new window.MutationObserver(sync);
-      marks.observe(document.body, { attributes: true, attributeFilter: ["class"] });
-      marks.observe(pane, { attributes: true, attributeFilter: ["class"] });
-    }
-    if (window.ResizeObserver) new window.ResizeObserver(sync).observe(pane);
-    sync();
+  // the session's avatar and name, at the top centre. A session has no picture: the avatar is a circle with the first letter of the name, on a colour taken from a
+  // stable hash of the key the page holds for the session (app.js sessKey: the registry id, which a rename does not change), so a session keeps its colour
+  const who = document.createElement("div");
+  who.id = "v3-who"; who.className = "v3-who"; who.hidden = true;
+  const face = document.createElement("span"), word = document.createElement("span");
+  face.className = "v3-who-face"; face.setAttribute("aria-hidden", "true");
+  word.className = "v3-who-name";
+  who.append(face, word);
+  bar.append(who);
+  // FNV-1a over the key's UTF-16 units: the same key is the same number in every browser
+  const hashOf = (key) => { let h = 0x811c9dc5; for (let i = 0; i < key.length; i++) { h ^= key.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h >>> 0; };
+  const hueOf = (key) => hashOf(String(key)) % 360;
+  const letterOf = (label) => (Array.from(String(label).trim())[0] || "?").toUpperCase();
+  function setWho(key, label) {
+    const text = String(label || "").trim();
+    who.hidden = !text;
+    if (!text) return;
+    face.textContent = letterOf(text);
+    face.style.setProperty("--v3-hue", String(hueOf(key || text)));
+    if (word.textContent !== text) word.textContent = text;
   }
+
+  // the two lists' rows in the menu say what the tabs said: the count, and the Your move row's name (the group's); a dot on the ⋯ button while a move waits for the owner.
+  // v3-rail.js hands these over with each read of the strip (SalaV3Waits.paint)
+  function setWaits({ on, n, onit, group }) {
+    moveRow.hidden = onitRow.hidden = !on;
+    moveRow.querySelector(".menu-list-count").textContent = String(n);
+    onitRow.querySelector(".menu-list-count").textContent = String(onit);
+    const name = moveRow.querySelector(".menu-list-name");
+    if (group) { name.textContent = group; name.removeAttribute("data-i18n"); }
+    moveRow.classList.toggle("has-move", on && n > 0);
+    moveRow.setAttribute("aria-label", name.textContent + ", " + n);
+    onitRow.setAttribute("aria-label", onitRow.querySelector(".menu-list-name").textContent + ", " + onit);
+    button.toggleAttribute("data-dot", on && n > 0);
+  }
+
+  window.SalaV3Bar = { who: setWho, waits: setWaits, hueOf };
 })();

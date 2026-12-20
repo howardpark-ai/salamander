@@ -3,8 +3,8 @@
 A small console at the bottom of the page, opened and closed with a button. A
 terminal on the host under every page, one click away, for the quick command that does not need a Claude session.
 
-**The button.** *Shell* (a terminal icon) is a button in the bar, at the right end beside Reload and the ⋯ button (`static/v3-bar.js` moves the page's own
-`#shell-btn` there), on every page (the session view, the Overview, the New session page, a lane's page) and whatever Advanced says. Its `aria-expanded`
+**The button.** *Shell* (a terminal icon) is a row of the ⋯ menu at the top right (`static/v3-bar.js` moves the page's own
+`#shell-btn` into its first section), on every page (the session view, the Overview, the New session page, a lane's page) and whatever Advanced says. Its `aria-expanded`
 follows the drawer, it has the active style while open, its title is "Shell on <host> (Ctrl+`)", and Ctrl+` toggles the drawer when the focus is not
 in a text field. It is 44 by 44 px. Activated from the keyboard, a wide screen's drawer takes the focus into its terminal once the frame has loaded,
 unless the drawer was closed by then or the focus is in a text field.

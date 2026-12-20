@@ -79,7 +79,7 @@ def open_list(browser, which: str) -> None:
     """Open one list the way a person does: on a phone with the drawer's row ("move" is the Your move row, there on a page with no Board address; "onit" the On it row),
     which closes the drawer and opens that list in the strip; from 761 px with the strip's tab."""
     if not on_phone(browser):
-        click(browser, MOVE_TAB if which == "move" else ONIT_TAB)
+        click(browser, f"document.getElementById('menu-{'move' if which == 'move' else 'onit'}')")   # the menu's row: the strip's tabs are drawn only with a list open
         return
     assert wait_for(browser, "!nav.busy", 10.0)   # the last drawer's close (a step back in the history) has landed: a new open then stands
     browser.evaluate("(() => { if (!document.body.classList.contains('side-open')) document.getElementById('v3-rail-open').click(); return ''; })()")   # the class, not the box: a drawer just shut is still on its way out

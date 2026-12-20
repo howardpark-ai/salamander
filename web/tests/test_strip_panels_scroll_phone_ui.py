@@ -76,4 +76,4 @@ def test_a_wide_screen_still_shows_the_list_in_its_own_column(served, browser, m
     open_list(browser, tab)
     m = browser.evaluate(f"(() => {{ const p = document.getElementById('{pid}'), r = p.getBoundingClientRect(); return {{ w: r.width, oy: getComputedStyle(p).overflowY, mh: getComputedStyle(p).maxHeight, rows: p.querySelectorAll('.wait-row').length }}; }})()")
     assert 0 < m["w"] <= 920 and m["oy"] == "auto" and m["rows"] >= 8, m
-    assert m["mh"] == "none", m   # no cap of the phone rule leaks into a wide screen
+    assert m["mh"] == "none" or float(m["mh"][:-2]) < 800, m   # the card under the controls is capped to the window, never past it

@@ -1,136 +1,134 @@
-/* The page's bar (v3-bar.js). The server puts this sheet in the page (index.html, <!--v3-->), and every rule here sits under
+/* The page's floating controls (v3-bar.js). The server puts this sheet in the page (index.html, <!--v3-->), and every rule here sits under
    html[data-ui="v3"], so none can reach another page (the terminal's).
 
-   The header row is not drawn. The bar takes its place at the top of #main: the thread's tabs (#chat-strip-wait, moved into #v3-bar-strip) at the
-   left, Shell, Reload and the ⋯ button (#v3-bar-end) at the right end, the menu under the two buttons. The row is as high as the sidebar's head (44 px and the rule),
-   drawn or not, so the tabs coming in after the first read move nothing. */
+   There is no top row. #v3-bar is a box with no height at the top of #main (under the update banner, when one is shown); what it holds floats over the thread:
+   the round menu button at the top left (v3-rail.css), the session's avatar and name at the top centre, the call button (the Android app only) and the ⋯ button
+   at the top right, with the menu under it. Each is 36 px high, 8 px under the safe area's edge (#main pads that inset itself, style.css, and the Android app's own
+   is 0), so the controls clear a notch and the system bars. The panes start 48 px down (--v3-float), so the first line of a page is never under a control at rest;
+   a thread that scrolls passes under them, softened by a fade of the page's colour. */
 
 /* the header: hidden, not removed (app.js still writes the title and the status into it). Its sidebar toggle, the name, the status badge and the
-   busy dot are in it, so none is drawn (the Shell button was moved out of it, to the bar: v3-bar.js) */
+   busy dot are in it, so none is drawn (Shell, Reload and the menu were moved out of it: v3-bar.js) */
 html[data-ui="v3"] #top { display: none; }
 
+html[data-ui="v3"] { --v3-float: 48px; --v3-ctl: 36px; }
+
 html[data-ui="v3"] #v3-bar {
-  position: relative;   /* the menu is placed from the buttons' box, the bar sits over the thread */
-  z-index: 26;
+  position: relative;
+  z-index: 19;   /* over the panes, under the drawer's scrim (20) and the drawer (30) */
   flex: none;
-  display: grid;   /* four columns: the drawer's button (Advanced, a phone), the strip's tabs, the session's label (Advanced; at most 26% of the bar and it ellipsizes), the buttons; the strip's open list spans them all (below) */
-  --v3-fixed: 120px;   /* what the other columns take at the least: the three buttons (v3-rail.css adds the drawer's button and the label's margins with Advanced on a phone) */
-  grid-template-columns: auto minmax(min(196px, calc(100% - var(--v3-fixed))), 1fr) fit-content(26%) auto;   /* the tabs' column: at least 196 px (the Your move dot 40, the On it tab up to 120 (about 103 now, 115 in a face 10% wider), the (?) of an open list 36), less on a screen too narrow for that beside the other columns, so the bar never outgrows it */
-  align-items: start;
-  box-sizing: border-box;
-  min-height: 45px;   /* the toggle's row (44 px) and the rule under it: the bar lines up with the sidebar's head */
-  background: var(--bar-bg);   /* a slight tint and a stronger line (style.css, --bar-*): the bar stands apart from the thread below it */
-  border-bottom: 1px solid var(--bar-line);
-  --hover: var(--bar-hover);   /* the buttons' and tabs' hover is drawn on the tint: the page's hover shade is as light as the tint itself */
+  height: 0;
+  --hover: var(--bar-hover);
 }
-/* what was drawn for a panel-coloured bar: a row of an open list is the text colour 10% into the fill it sits on (16% hovered), and the list's end cover is that fill, not the panel */
-html[data-ui="v3"] #v3-bar #chat-strip-wait { --strip-row: color-mix(in srgb, var(--strip-tint) var(--strip-pct), var(--bar-bg)); --strip-row-hover: color-mix(in srgb, var(--strip-tint) var(--strip-hover-pct), var(--bar-bg)); }
-html[data-ui="v3"] #v3-bar #chat-strip-wait .wait { background: linear-gradient(to top, var(--bar-bg) 60%, transparent) bottom / 100% 48px no-repeat local, linear-gradient(to bottom, transparent, color-mix(in srgb, var(--text) 20%, transparent)) bottom / 100% 24px no-repeat scroll; }
-/* The strip covers the bar's whole row and takes its columns over (subgrid): the tabs sit in the second, left of the label and the buttons, and an open list (a .wait panel)
-   spans all four, so it is as wide as the bar, not as wide as the space the buttons leave. What shares the first row with the strip is placed in it by hand and is positioned
-   (so it paints over the strip's own box and a press reaches it); the sheet is in the second row, under them. */
-html[data-ui="v3"] #v3-bar-strip { grid-column: 1 / -1; grid-row: 1 / span 2; display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; min-width: 0; }
-html[data-ui="v3"] #v3-bar.v3-nostrip #v3-bar-strip { display: none; }
-/* The Your move tab keeps its dot (its words shrink and wrap in what is left, as before; the On it tab keeps its own width). It cannot be sized by its content (a squeezed tab's least
-   width is one letter of its words), so the tabs' column above has the room of both tabs and of the (?) that an open list adds at the row's end (36 px), in any face. */
-html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab[data-list="move"] { min-width: 40px; }
-html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab { min-height: 44px; }   /* the tabs fill the bar's 44 px row (its rule is the 45th), so their words sit on the bar's centre line, as the sidebar's head is as high */
-html[data-ui="v3"] #v3-bar #v3-rail-open { grid-column: 1; grid-row: 1; position: relative; }
-html[data-ui="v3"] #v3-bar #v3-rail-who { grid-column: 3; grid-row: 1; align-self: start; margin-top: 8px; position: relative; }   /* in the first row's 36 px, not centred in a row the open list has made tall */
-html[data-ui="v3"] #v3-bar.v3-nostrip #v3-rail-who { grid-column: 2; }
-html[data-ui="v3"] #v3-bar-end { grid-column: 4; grid-row: 1; position: relative; display: flex; align-self: stretch; align-items: center; padding: 0 8px 0 4px; }   /* as high as the tab row (the tabs can be taller than 36 px: a wrapped label, a taller face), the icons on its centre line */
+/* the fade: the page's colour over the first 56 px, so a line that has scrolled up is not cut by a control's edge */
+html[data-ui="v3"] #v3-bar::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 56px; pointer-events: none;
+  background: linear-gradient(to bottom, var(--bg) 45%, transparent);
+}
+html[data-ui="v3"] .pane { box-sizing: border-box; padding-top: var(--v3-float); }
 
-/* the strip, in the row: no longer sticky in the pane, so no shadow and no rule of its own (the bar has the rule); its open list stays inside it. Its z-index goes too:
-   a grid item takes one although it is not positioned, and 3 put the strip over the buttons. The box keeps its 40vh (style.css): the list scrolls in the second row */
-html[data-ui="v3"] #v3-bar #chat-strip-wait { position: static; z-index: auto; background: none; border-bottom: 0; box-shadow: none; grid-column: 1 / -1; grid-row: 1 / span 2; display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; }
-html[data-ui="v3"] #v3-bar #chat-strip-wait[hidden] { display: none; }
-html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-bar { grid-column: 2; }
-html[data-ui="v3"] #v3-bar #chat-strip-wait .wait[role="tabpanel"] { grid-column: 1 / -1; }
-/* (from 921 px the open list goes back to the tabs' column: the last rule of v3-strip.css) */
-
-/* the two buttons: the same elements as the header's, a square each, both as high as a tab. The overview and the New session page hide them in
-   the header's own row (style.css); here they stay, and a page keeps the bar with these two */
-html[data-ui="v3"] #v3-bar #menu-reload:not([hidden]),
-html[data-ui="v3"] #v3-bar #top-menu-btn:not([hidden]) {
-  display: inline-flex; align-items: center; justify-content: center;
-  box-sizing: border-box; width: 36px; min-width: 36px; height: 36px; margin: 0; padding: 0;
-  color: var(--text);   /* the icons read in the text colour, as the tabs' words do */
+/* the round buttons and the pill: one look */
+html[data-ui="v3"] #top-menu-btn:not([hidden]),
+html[data-ui="v3"] #v3-bar #call-btn,
+html[data-ui="v3"] #v3-bar #v3-who {
+  box-sizing: border-box; height: var(--v3-ctl); margin: 0;
+  background: var(--panel); border: 1px solid var(--border); color: var(--text); box-shadow: var(--shadow-pop);
 }
 
-/* the Shell button: the page's own, moved to the left of Reload; an icon only (its word is the aria-label), the same 36 px square as the two, with a 44 px tap
-   area (the bar is 37 px high, so the extra is drawn by ::after, which a press reaches). It is open-marked by the page's own aria-expanded. Not gated by Advanced */
-html[data-ui="v3"] #v3-bar #shell-btn {
-  order: 0; position: relative; display: inline-flex; align-items: center; justify-content: center;
-  box-sizing: border-box; width: 36px; min-width: 36px; height: 36px; min-height: 36px; margin: 0; padding: 0; isolation: auto;
-  border: 0; border-radius: 8px; background: none; color: var(--text);
-}
-html[data-ui="v3"] #v3-bar #shell-btn::before { display: none; }
-html[data-ui="v3"] #v3-bar #shell-btn::after { content: ""; position: absolute; left: -4px; right: -4px; top: 50%; height: 44px; transform: translateY(-50%); }
-html[data-ui="v3"] #v3-bar #shell-btn .shell-label { display: none; }
-html[data-ui="v3"] #v3-bar #shell-btn:hover { background: var(--hover); color: var(--text); }
-html[data-ui="v3"] #v3-bar #shell-btn[aria-expanded="true"] { background: var(--hover); color: var(--accent); }
-
-/* the call button (inside the Android app only, v3-bar.js adds it): the same rules as #shell-btn, a 36 px icon square in the text color with a 44 px tap area drawn by ::after. It is the app's only addition to the bar (Reload stays on it, as in a browser); v3-rail.css raises --v3-fixed for it */
+/* the top right: the call button, the ⋯ button, and the menu under them */
+html[data-ui="v3"] #v3-bar-end { position: absolute; top: 8px; right: 8px; display: flex; align-items: center; gap: 8px; }
+html[data-ui="v3"] #top-menu-btn:not([hidden]),
 html[data-ui="v3"] #v3-bar #call-btn {
   position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none;
-  box-sizing: border-box; width: 36px; min-width: 36px; height: 36px; min-height: 36px; margin: 0; padding: 0;
-  border: 0; border-radius: 8px; background: none; color: var(--text); cursor: pointer; -webkit-tap-highlight-color: transparent;
+  width: var(--v3-ctl); min-width: var(--v3-ctl); padding: 0; border-radius: 50%; cursor: pointer; -webkit-tap-highlight-color: transparent;
 }
+html[data-ui="v3"] #top-menu-btn::after,
+html[data-ui="v3"] #v3-bar #call-btn::after { content: ""; position: absolute; inset: -4px; }   /* a 44 px tap area */
 html[data-ui="v3"] #v3-bar #call-btn svg { display: block; }
-html[data-ui="v3"] #v3-bar #call-btn::after { content: ""; position: absolute; left: -4px; right: -4px; top: 50%; height: 44px; transform: translateY(-50%); }
-html[data-ui="v3"] #v3-bar #call-btn:hover { background: var(--hover); color: var(--text); }
-html[data-ui="v3"] #v3-bar #call-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+html[data-ui="v3"] #top-menu-btn:hover,
+html[data-ui="v3"] #v3-bar #call-btn:hover { background: var(--hover); }
+html[data-ui="v3"] #v3-bar #call-btn:focus-visible,
+html[data-ui="v3"] #top-menu-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* a move waits for the owner: a dot on the ⋯ button, as the tab had one */
+html[data-ui="v3"] #top-menu-btn[data-dot]::before {
+  content: ""; position: absolute; top: 4px; right: 4px; width: 9px; height: 9px; box-sizing: border-box; border-radius: 50%;
+  background: var(--waiting); border: 2px solid var(--panel);
+}
 
-/* the Advanced-off menu has no Chat / Terminal switch (and no Shell entry: a phone's Shell is a row of the account popup): its title is not left alone */
+/* the menu: the page's own, under the buttons, its right edge on theirs. Also on the overview and the New session page, which hide it in the header (style.css) */
+html[data-ui="v3"] #v3-bar #top-tools { top: calc(var(--v3-ctl) + 8px); right: 0; }
+html[data-ui="v3"] body.top-menu-open #v3-bar #top-tools { display: flex; }
 html[data-ui="v3"] #v3-bar #menu-view:not(:has(.tabs)) { display: none; }   /* Advanced off takes the Chat / Terminal switch out */
 
-/* the menu: the page's own, under the buttons and 8 px in from the bar's right edge, as the buttons are (also on the overview and the New session page, which hide it in the header) */
-html[data-ui="v3"] #v3-bar #top-tools { top: 45px; right: 8px; }   /* 36 px of buttons and a 4 px gap, whatever the height the container has been stretched to (the tab row) */
-html[data-ui="v3"] body.top-menu-open #v3-bar #top-tools { display: flex; }
-
-/* THE LOGO, on every page but the chat. The sala icon and the word, at the left of the bar, a plain link to the chat view (index.html #v3-home: href "chat"; the page's link handler
-   opens the view in place, a modified click or a new tab loads /chat, which the server serves as the chat view). The views that are not the chat are the Overview (its tabs and a lane's
-   page), New session (and the quick form), Search and Harness: the body's class names them, so the chat, a session's view and the item sheet keep the bar as it is.
-   44 px high and 44 wide at least (the bar is 45 px high on every page: the buttons keep their 36 px, centred), colours of the page's own tokens (both themes
-   define them), the drawer's button's focus ring drawn inside the link. On a phone with Advanced on, the drawer's button (36 px and its 8 px margin) is at the left of the same
-   cell and the logo starts after it. */
-html[data-ui="v3"] #v3-bar #v3-home {
-  display: none;
-  grid-column: 1; grid-row: 1; align-self: start; justify-self: start;
-  position: relative; z-index: 1;
-  align-items: center; gap: 8px;
-  box-sizing: border-box; min-width: 44px; height: 44px; margin: 0 0 0 4px; padding: 0 12px 0 8px;
-  border-radius: 8px;
-  color: var(--text); text-decoration: none;
-  font-size: 15px; font-weight: 600; line-height: 1; white-space: nowrap;
-  -webkit-tap-highlight-color: transparent;
+/* the menu's first section: the two lists (a dot, the name, the count at the end), the Board link, Shell and Reload, each a 44 px row */
+html[data-ui="v3"] #menu-quick { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
+html[data-ui="v3"] #menu-quick > * {
+  box-sizing: border-box; display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-height: 44px; height: auto; margin: 0; padding: 0 8px;
+  border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 13px; line-height: 1.2; text-align: left; text-decoration: none; cursor: pointer;
 }
-html[data-ui="v3"] body.overview-open #v3-bar #v3-home { display: inline-flex; }
-html[data-ui="v3"] body.new-open #v3-bar #v3-home { display: inline-flex; }
-html[data-ui="v3"] body.search-open #v3-bar #v3-home { display: inline-flex; }
-html[data-ui="v3"] body.harness-open #v3-bar #v3-home { display: inline-flex; }
-html[data-ui="v3"] body.overview-open #v3-bar { min-height: 45px; grid-template-columns: auto minmax(0, 1fr) fit-content(26%) auto; }   /* no tabs on these pages: the tabs' 196 px minimum goes, so the logo, the buttons and a 390 px bar fit */
-html[data-ui="v3"] body.new-open #v3-bar { min-height: 45px; grid-template-columns: auto minmax(0, 1fr) fit-content(26%) auto; }
-html[data-ui="v3"] body.search-open #v3-bar { min-height: 45px; grid-template-columns: auto minmax(0, 1fr) fit-content(26%) auto; }
-html[data-ui="v3"] body.harness-open #v3-bar { min-height: 45px; grid-template-columns: auto minmax(0, 1fr) fit-content(26%) auto; }
-html[data-ui="v3"] body.overview-open #v3-bar #top-tools { top: 45px; }
-html[data-ui="v3"] body.new-open #v3-bar #top-tools { top: 45px; }
-html[data-ui="v3"] body.search-open #v3-bar #top-tools { top: 45px; }
-html[data-ui="v3"] body.harness-open #v3-bar #top-tools { top: 45px; }
-html[data-ui="v3"] #v3-bar #v3-home:hover { background: var(--hover); color: var(--text); }
-html[data-ui="v3"] #v3-bar #v3-home:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+html[data-ui="v3"] #menu-quick > *[hidden] { display: none; }
+html[data-ui="v3"] #menu-quick > *:hover { background: var(--hover); color: var(--text); }
+html[data-ui="v3"] #menu-quick > *:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+html[data-ui="v3"] #menu-quick #menu-reload:not([hidden]),
+html[data-ui="v3"] #menu-quick #shell-btn { display: flex; }
+html[data-ui="v3"] #menu-quick #shell-btn::before { display: none; }
+html[data-ui="v3"] #menu-quick .menu-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--text); }
+html[data-ui="v3"] #menu-quick #menu-move .menu-dot { background: var(--waiting); }
+html[data-ui="v3"] #menu-quick #menu-onit .menu-dot { width: 8px; height: 8px; box-sizing: border-box; background: none; border: 1.5px solid var(--text); }
+html[data-ui="v3"] #menu-quick .menu-list-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-ui="v3"] #menu-quick .menu-list-count { flex: none; min-width: 20px; height: 20px; padding: 0 8px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 1; background: var(--hover); color: var(--text); }
+html[data-ui="v3"] #menu-quick .has-move .menu-list-count { background: var(--waiting); color: var(--bg); }
+
+/* the strip: a card under the controls, drawn only while one of its two lists is open (a row of the menu, or of the phone's drawer, opens one). It keeps its own tabs
+   (to switch lists or shut the open one), the list and the (?). Its box is app.js's own; only its place and its look are set here */
+html[data-ui="v3"] #v3-bar-strip {
+  position: absolute; top: calc(var(--v3-float) + 4px); left: 8px; z-index: 1; width: min(520px, calc(100% - 16px)); min-width: 0;
+}
+html[data-ui="v3"] #v3-bar-strip:not(:has(.wait-tab[aria-expanded="true"])) { display: none; }
+html[data-ui="v3"] #v3-bar #chat-strip-wait {
+  position: static; z-index: auto; display: flex; flex-direction: column; width: 100%; max-height: none; box-sizing: border-box;
+  border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-float-strong);
+}
+html[data-ui="v3"] #v3-bar #chat-strip-wait[hidden] { display: none; }
+html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-bar { max-width: none; }
+html[data-ui="v3"] #v3-bar #chat-strip-wait .wait[role="tabpanel"] { max-height: calc(var(--app-h, 100dvh) - var(--v3-float) - 120px); overflow-y: auto; overscroll-behavior: contain; }
+
+html[data-ui="v3"] #v3-bar #v3-home { display: none; }
+/* the logo, on the pages that are not the chat (the Overview and its tabs, New session, Search, Harness): the way back to the chat, in the pill's place at the top centre
+   (the pill is not drawn there). Only on a phone: from 761 px the sidebar's wordmark is the logo (v3-rail.css hides this one). 36 px high like the other controls, with a
+   tap area of 44 px */
+html[data-ui="v3"] body.overview-open #v3-bar #v3-home,
+html[data-ui="v3"] body.new-open #v3-bar #v3-home,
+html[data-ui="v3"] body.search-open #v3-bar #v3-home,
+html[data-ui="v3"] body.harness-open #v3-bar #v3-home {
+  position: absolute; top: 8px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 8px; box-sizing: border-box;
+  height: var(--v3-ctl); padding: 0 16px 0 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); box-shadow: var(--shadow-float-strong);
+  color: var(--text); text-decoration: none; font-size: 15px; font-weight: 600; line-height: 1; white-space: nowrap; -webkit-tap-highlight-color: transparent;
+}
+html[data-ui="v3"] #v3-bar #v3-home::after { content: ""; position: absolute; inset: -4px; }
+html[data-ui="v3"] #v3-bar #v3-home:hover { background: var(--hover); }
+html[data-ui="v3"] #v3-bar #v3-home:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 html[data-ui="v3"] #v3-bar #v3-home .brand-icon { display: block; width: 20px; height: 20px; flex: none; }
+
+/* THE SESSION'S AVATAR AND NAME, at the top centre: a circle with the name's first letter, on a colour of the session's own (--v3-hue, from a hash of its id: v3-bar.js),
+   and the name, cut with an ellipsis. Not on the pages that are not the session's (the overview, New session, Search, Harness). Never wider than the room between the
+   left button and the right ones */
+html[data-ui="v3"] #v3-bar #v3-who {
+  position: absolute; top: 8px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 8px; max-width: calc(100% - 200px);
+  padding: 0 16px 0 4px; border-radius: 999px; font-size: 15px; font-weight: 600; line-height: 1; white-space: nowrap;
+}
+html[data-ui="v3"] #v3-bar #v3-who[hidden] { display: none; }
+html[data-ui="v3"] body.overview-open #v3-bar #v3-who,
+html[data-ui="v3"] body.new-open #v3-bar #v3-who,
+html[data-ui="v3"] body.search-open #v3-bar #v3-who,
+html[data-ui="v3"] body.harness-open #v3-bar #v3-who { display: none; }
+html[data-ui="v3"] #v3-who .v3-who-face {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%;
+  background: hsl(var(--v3-hue, 210) 45% 36%); color: #fff; font-size: 15px; font-weight: 600; line-height: 1;
+}
+html[data-ui="v3"] #v3-who .v3-who-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* the session's facts (role, lane, the tmux name) are the header's chips in the menu: not in the page with Advanced off (v3-advanced.js takes the section out) */
 
-/* THE BOARD LINK, at the left of the bar's buttons (index.html #v3-board; the server puts it in the page only when SALA_BOARD_URL is set). A plain link that opens in the same
-   tab: 36 px high like the buttons, the text colour, the page's own hover. No tooltip. */
-html[data-ui="v3"] #v3-bar #v3-board {
-  display: inline-flex; align-items: center; flex: none;
-  box-sizing: border-box; height: 36px; margin: 0 4px 0 0; padding: 0 12px;
-  border-radius: 8px; color: var(--text); text-decoration: none;
-  font-size: 15px; font-weight: 400; line-height: 1; white-space: nowrap;
-  -webkit-tap-highlight-color: transparent;
-}
-html[data-ui="v3"] #v3-bar #v3-board:hover { background: var(--hover); color: var(--text); }
-html[data-ui="v3"] #v3-bar #v3-board:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* the Board link is no control of the top: it stays in the page only as the address the left menu's Board group reads (v3-rail.js), not drawn */
+html[data-ui="v3"] #v3-bar #v3-board { display: none; }

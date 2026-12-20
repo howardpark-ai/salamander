@@ -3,7 +3,7 @@
 Held:
   - the bottom bar's tabs are 48 px high (Android's least tap target, iOS's is 44), the bar is 57 CSS px (48 + two 4 px margins + the 1 px border) and 81 with a 24 px
     home-indicator inset, and the inset is counted once: the bar pads it, the composer above the bar does not;
-  - the phone rule hides the strip's tabs, the Reload button and the Shell button, and has no search icon; the wide layout is not changed by it;
+  - the strip's tabs are a card drawn only while a list is open; Shell and Reload are rows of the ⋯ menu; no search icon;
   - v3-rail.js builds the drawer's "On it" row, and a "Your move" row only where the bar has no Board tab; the rows open the strip's lists through chatOpenList;
   - v3-menu.js builds the popup's Shell and Reload rows; they are drawn on a phone only;
   - the new label is in both string tables, the Korean as escapes.
@@ -52,12 +52,14 @@ def test_the_inset_is_counted_once_the_bar_pads_it_and_the_composer_above_the_ba
     assert "safe-area-inset-bottom" not in rule.group(1) and "padding-bottom: calc(10px)" in rule.group(1)
 
 
-def test_the_phone_rule_hides_the_strips_tabs_reload_and_shell_and_keeps_the_list_panels():
-    phone = phone_block(code("v3-rail.css"))
-    hide = re.search(r"([^{}]*#chat-strip-wait \.wait-tabs[^{}]*)\{ display: none; \}", phone)
-    assert hide and "#menu-reload" in hide.group(1) and "#shell-btn" in hide.group(1), "the three are hidden in one rule of the phone block"
-    assert ".wait[role" not in hide.group(1), "the lists are still the strip's panels"
-    assert "v3-bar-search" not in code("v3-rail.css") + code("v3-bar.css") + code("v3-rail.js")
+def test_the_strip_is_a_card_drawn_only_while_a_list_is_open_and_shell_and_reload_are_rows_of_the_menu():
+    bar = code("v3-bar.css")
+    assert re.search(r'#v3-bar-strip:not\(:has\(\.wait-tab\[aria-expanded="true"\]\)\) \{ display: none; \}', bar), "no list open: no card"
+    rail = phone_block(code("v3-rail.css"))
+    assert "#chat-strip-wait .wait-tabs" not in rail and "#shell-btn" not in rail and "#menu-reload" not in rail, "the phone rule hides none of them any more"
+    assert "v3-bar-search" not in code("v3-rail.css") + bar + code("v3-rail.js")
+    js = code("v3-bar.js")
+    assert 'quick.append(shellBtn)' in js and 'quick.append(reload)' in js, "Shell and Reload are rows of the menu's first section"
 
 
 def test_the_drawer_rows_are_on_it_always_and_your_move_only_without_a_board_tab():

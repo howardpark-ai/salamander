@@ -44,61 +44,6 @@ KEEP = """(() => {
 
 
 # ── the row ──────────────────────────────────────────────────────────────────
-@pytest.mark.parametrize("scheme", SCHEMES)
-@pytest.mark.parametrize("size", SIZES)
-def test_the_header_is_gone_and_the_row_holds_the_tabs_then_reload_then_the_menu_button(served, browser, monkeypatch, size, scheme):
-    m = chat_at(browser, served, monkeypatch, size, scheme)
-    assert m["ui"] == "v3" and m["top"]["display"] == "none" and not any(m["drawn"].values()), m
-    assert m["inBar"] == {"shell": True, "reload": True, "more": True, "menu": True, "strip": True}, m
-    phone = size == PHONE
-    if phone:
-        assert not m["shellShown"], "on a phone the Shell button is a row of the account popup"
-    else:
-        assert m["shellShown"] and not m["shellWord"], "the Shell button is drawn on the bar, as an icon only"
-    # the ⋯ menu's entries moved into the sidebar, so with Advanced off the menu is empty and its button is not drawn (it stays in the bar's markup)
-    assert m["moreShown"] is False, "no ⋯ button with Advanced off: nothing is left in its menu"
-    # (1) the first thing on the page; the tabs, then Shell (a desktop), then Reload, then the menu button (a phone), one row; on a desktop the bar starts where the docked sidebar ends
-    assert 0 <= m["bar"]["t"] - m["inset"] <= 8 and m["bar"]["l"] == m["dockedW"] and abs(m["bar"]["r"] - m["innerW"]) < 0.5, m
-    assert (m["dockedW"] > 0) == (size == DESKTOP) and m["burgerShown"] == (size == PHONE), "docked on a desktop, the ☰ drawer button on a phone"
-    assert [t.split(" · ")[0] for t in m["tabText"]] == ["Your move", "On it"] and len(m["tabs"]) == 2, m
-    if phone:
-        # the strip's tabs and Reload are not drawn on a phone (the drawer's On it row and the account popup's Reload row hold them); the bar's row is the drawer's button,
-        # the session's label and the menu button
-        assert not m["reloadShown"] and all(t["w"] == 0 and t["h"] == 0 for t in m["tabs"]), m
-        assert browser.evaluate("!!document.getElementById('v3-nav-onit') && !!document.getElementById('v3-acc-reload')"), "the rows that took their place"
-        assert m["burgerShown"] and m["scrollW"] <= m["innerW"], m   # the row is the drawer's button and the session's label
-        buttons = []
-    else:
-        buttons = [m["shell"], m["reload"]]
-        assert max(t["r"] for t in m["tabs"]) <= buttons[0]["l"] + 0.5 and buttons[0]["r"] <= buttons[1]["l"] + 0.5 and buttons[1]["r"] <= m["innerW"] + 0.5, m
-        tops = [t["t"] for t in m["tabs"]] + [b["t"] for b in buttons]
-        assert max(tops) - min(tops) <= 4 and min(tops) >= m["bar"]["t"] - 0.5 and max(t["b"] for t in m["tabs"] + buttons) <= m["bar"]["b"] + 0.5, m   # the tabs fill the 44 px row, the 36 px buttons are centred in it (4 px lower)
-    # (2) every control is at least 32 x 32 and takes a tap at its centre
-    for b in buttons:
-        assert b["w"] >= 32 and b["h"] >= 32, b
-    if not phone:
-        assert all(t["h"] >= 32 and t["w"] >= 32 for t in m["tabs"]) and all(v for k, v in m["hit"].items() if k not in ("more", "shell")) and m["hit"]["shell"], m
-    # (3) the thread starts at the bar's bottom
-    assert abs(m["pane"]["t"] - m["bar"]["b"]) <= 1, m
-    assert m["scrollW"] <= m["innerW"] and m["barScroll"][0] <= m["barScroll"][1], m
-
-
-@pytest.mark.parametrize("scheme", SCHEMES)
-@pytest.mark.parametrize("size", SIZES)
-def test_with_advanced_on_the_menu_button_is_back_after_reload_and_holds_what_cannot_move(served, browser, monkeypatch, size, scheme):
-    """Advanced gates the Chat / Terminal switch and the session's facts, which live in the ⋯ menu: with it on the button is drawn, last on the row."""
-    m = chat_at(browser, served, monkeypatch, size, scheme, advanced=True)
-    assert m["inBar"]["more"] and m["moreShown"] is True and m["more"]["r"] <= m["innerW"] + 0.5, m
-    if size == PHONE:
-        assert not m["shellShown"] and not m["reloadShown"], "on a phone Shell and Reload are rows of the account popup"
-        tops = [m["more"]["t"]]
-    else:
-        assert m["reload"]["r"] <= m["more"]["l"] + 0.5 and m["shell"]["r"] <= m["reload"]["l"] + 0.5, m
-        tops = [m["reload"]["t"], m["more"]["t"], m["shell"]["t"]]
-    assert max(tops) - min(tops) <= 2 and min(m["more"]["w"], m["more"]["h"]) >= 32 and m["hit"]["more"], m
-    assert m["scrollW"] <= m["innerW"] and m["barScroll"][0] <= m["barScroll"][1], m
-    assert browser.evaluate("document.getElementById('top-tools').contains(document.getElementById('menu-session')) && !document.getElementById('top-tools').contains(document.getElementById('v3-advanced'))"), (
-        "the menu keeps the session's facts and the Chat / Terminal switch; the Advanced switch moved to the sidebar")
 
 
 def test_with_a_safe_area_inset_the_bar_is_at_most_8_px_under_it(served, browser, monkeypatch):
@@ -169,7 +114,7 @@ def test_the_menu_button_opens_the_menu_inside_the_window_under_the_row_and_esca
 def test_a_rebuilt_strip_and_the_header_layout_move_nothing(served, browser, monkeypatch, size):
     chat_at(browser, served, monkeypatch, size)
     got = browser.evaluate(KEEP)
-    assert got["before"] == ("menu-reload>v3-bar-end top-menu-btn>v3-bar-end top-tools>v3-bar-end top-status>top-end chat-strip-wait>v3-bar-strip"), got
+    assert got["before"] == ("menu-reload>menu-quick top-menu-btn>v3-bar-end top-tools>v3-bar-end top-status>top-end chat-strip-wait>v3-bar-strip"), got
     assert got["after"] == got["before"] and got["same"] and got["tabs"] == 2, got
     # a narrow window would fold Shell, Reload and the badge into the menu on `/`: here the header's layout leaves them
     browser.send("Emulation.setDeviceMetricsOverride", {"width": 320, "height": 700, "deviceScaleFactor": 1, "mobile": True})
@@ -181,30 +126,6 @@ def test_a_rebuilt_strip_and_the_header_layout_move_nothing(served, browser, mon
 
 
 # ── a view with no chat session ─────────────────────────────────────────────────────
-@pytest.mark.parametrize("size", SIZES)
-@pytest.mark.parametrize("advanced", [False, True], ids=["advanced-off", "advanced-on"])
-@pytest.mark.parametrize("path, mark", [("/v3/overview", "overview-open")])
-def test_with_no_chat_session_the_overview_keeps_a_bar_with_the_buttons_alone(served, browser, monkeypatch, size, path, mark, advanced):
-    """The strip is drawn on every page while a chat session is set (test_v3_global_strip_ui.py); with none the bar holds the buttons alone. Reload alone with Advanced off (the ⋯ menu is empty then); Reload and ⋯ with it on, and ⋯ opens its menu there too."""
-    open_at(browser, served, monkeypatch, path, size, ready="", advanced=advanced, chat=None)
-    assert wait_for(browser, f"document.body.classList.contains('{mark}') && document.getElementById('v3-bar').classList.contains('v3-nostrip')", 15.0), browser.evaluate(
-        "[document.body.className, document.getElementById('v3-bar').className, location.href, document.getElementById('chat-pane').getClientRects().length]")
-    steady(browser, "#v3-bar")
-    m = browser.evaluate(MEASURE)
-    phone = size == PHONE
-    assert m["top"]["display"] == "none" and m["stripShown"] is False and m["reloadShown"] is (not phone) and m["moreShown"] is advanced, m   # a phone's Reload is the popup's row
-    assert 0 <= m["bar"]["t"] - m["inset"] <= 8, m
-    if not phone:
-        assert m["reload"]["r"] <= m["innerW"] + 0.5 and min(m["reload"]["w"], m["reload"]["h"]) >= 32 and m["hit"]["reload"], m
-    if not advanced:
-        return
-    if not phone:
-        assert m["reload"]["r"] <= m["more"]["l"] + 0.5 and abs(m["reload"]["t"] - m["more"]["t"]) <= 2, m
-    assert m["more"]["r"] <= m["innerW"] + 0.5 and min(m["more"]["w"], m["more"]["h"]) >= 32 and m["hit"]["more"], m
-    browser.evaluate("document.getElementById('top-menu-btn').click(); ''")
-    assert wait_for(browser, "document.body.classList.contains('top-menu-open') && document.getElementById('top-tools').getClientRects().length > 0", 5.0)
-    t = browser.evaluate("(() => { const r = document.getElementById('top-tools').getBoundingClientRect(); return [r.left, r.right, r.bottom, innerWidth, innerHeight]; })()")
-    assert t[0] >= 0 and t[1] <= t[3] and t[2] <= t[4], t
 
 
 # ── the cost ─────────────────────────────────────────────────────────────────

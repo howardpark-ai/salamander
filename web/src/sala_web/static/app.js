@@ -554,12 +554,6 @@ function chatSync() {
   // the two lists in the bar (#chat-strip-wait) are the shell's: drawn on every page while the chat session is configured, from the one api/chat read
   if (chatEntryOn()) paintChatStrip(); else if (chatView.ui) paintChatWait();
   if (on && !was) loadChatMarks();
-  const bar = $("#v3-bar");
-  if (bar && chatView.data !== null) {   // with a chat session set the strip is on every page; with none, the bar holds the buttons alone where the chat pane has no box (v3-bar.js)
-    bar.classList.toggle("v3-strip-global", chatEntryOn());
-    const pane = $("#chat-pane");
-    bar.classList.toggle("v3-nostrip", !chatEntryOn() && !!pane && pane.getClientRects().length === 0);
-  }
   if (window.SalaThreadLayer) SalaThreadLayer.sync();   // chatlayer.js (absent only while its file is being asked for again after a failed load)
 }
 // the strip's pieces are made once; a read changes their text
@@ -1547,6 +1541,7 @@ function updateHeader(s) {
     s.lane ? sessionRow(tl("common.lane"), el("span", { class: "pill lane-" + laneNorm(s.lane), title: tl("app.hdr.laneTip"), text: laneLabel(s.lane) })) : null,
     s.tmuxSession && s.tmuxSession !== s.name ? sessionRow("tmux", el("span", { class: "pill mono", title: tl("app.hdr.tmuxTip"), text: s.tmuxSession })) : null].filter(Boolean));
   setTitle(shown);
+  if (window.SalaV3Bar) SalaV3Bar.who(sessKey(s), shown);   // the floating pill's avatar (a colour from the session's id) and name
   layoutHeader();
   updateInflight();
 }
@@ -2905,7 +2900,7 @@ const drawerIsOpen = () => document.body.classList.contains("side-open");
 function setDrawer(on) {
   const was = drawerIsOpen();
   document.body.classList.toggle("side-open", on);
-  if (!on && was && $("#sidebar").contains(document.activeElement)) { const back = [$("#side-open"), $("#v3-rail-open")].find((b) => b && b.offsetParent); if (back) back.focus({ preventScroll: true }); }   // the page hides #side-open: its button in the bar takes the focus
+  if (!on && was && $("#sidebar").contains(document.activeElement)) { const back = [$("#side-open"), $("#v3-rail-open")].find((b) => b && b.getClientRects().length); if (back) back.focus({ preventScroll: true }); }   // the page hides #side-open: the floating menu button takes the focus (fixed: it has no offsetParent)
 }
 function showDrawer() { setDrawer(true); const first = [$("#v3-side-fold"), $("#side-close")].find((b) => b && b.offsetParent); if (first) first.focus({ preventScroll: true }); }   // the page hides #side-close: the toggle at the drawer's top left takes the focus
 function openDrawer() { showDrawer(); pushLayer("drawer"); }

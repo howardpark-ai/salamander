@@ -127,4 +127,5 @@ def test_a_desktop_window_draws_no_bar_and_keeps_its_entries(served, browser, mo
     assert browser.evaluate("getComputedStyle(document.getElementById('v3-tabs')).display") == "none"
     assert not browser.evaluate(SHOWN + "(document.getElementById('v3-bar-search'))")
     assert browser.evaluate(SHOWN + "(document.getElementById('v3-go-chat'))") and browser.evaluate(SHOWN + "(document.getElementById('v3-go-overview'))")
-    assert browser.evaluate(SHOWN + "(document.getElementById('v3-board'))"), "the desktop keeps the bar's Board link"
+    assert not browser.evaluate(SHOWN + "(document.getElementById('v3-board'))"), "the top controls have no Board link: the left menu's Board group is the way in"
+    assert browser.evaluate("!!document.querySelector('#v3-board-group a[href]')"), "the left menu holds the Board group"

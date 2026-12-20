@@ -465,7 +465,7 @@ reads at 3:1 and its placeholder at 4.5:1 in both schemes); and the foot
 (`#v3-side-foot`): the version line and, last, the account row (`#v3-acc-row`, a letter in a circle and the display name), whose one popup
 holds what the ⋯ menu used to hold: Account (when signed in), Theme, Language, Notifications and the Advanced switch. Folded to its icon rail, the sidebar draws the
 account avatar alone at the bottom (a 44 px button at the icons' x); a press opens the same popup to the right of the rail, and the rail shows no version. The bar's ⋯ button stays only for what belongs to the open session (its facts and the Chat / Terminal switch, both Advanced only), so it is
-not drawn with Advanced off. The strip (Your move, On it) stays in the top bar, which is 45 px high on the chat.
+not drawn with Advanced off. Your move and On it are rows of the ⋯ menu at the top right (there is no top bar; *The header*).
 
 Inside the sala Android app the foot adds one row under the version line (both above the account row), `app 0.5.2` (`#v3-app-version`). The app ends the WebView's user agent in
 ` salaapp/<versionName>`, and `v3.js` reads that token (digits, letters and `. - +` only) and draws it as text. In an ordinary browser there is no token and

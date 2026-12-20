@@ -95,9 +95,11 @@ def test_the_account_popup_has_a_reload_row_and_a_shell_row_that_opens_the_drawe
     assert wait_for(browser, "window.__stay === undefined && document.readyState === 'complete'", 30.0), "the page was loaded again"
 
 
-def test_from_761_px_the_popup_has_neither_row_and_the_bar_keeps_both_buttons(served, browser, monkeypatch):
+def test_from_761_px_the_account_popup_has_neither_row_and_the_top_menu_holds_both_buttons(served, browser, monkeypatch):
     phone(browser, served, monkeypatch, board=True, size=(1280, 800))
-    assert browser.evaluate(f"{SHOWN}(document.getElementById('shell-btn'))")
+    browser.evaluate("document.getElementById('top-menu-btn').click(); ''")
+    assert wait_for(browser, f"{SHOWN}(document.getElementById('shell-btn')) && {SHOWN}(document.getElementById('menu-reload'))", 5.0)
+    browser.evaluate("document.getElementById('top-menu-btn').click(); ''")
     open_menu(browser)
     assert browser.evaluate(f"!{SHOWN}(document.getElementById('v3-acc-shell')) && !{SHOWN}(document.getElementById('v3-acc-reload'))")
 
