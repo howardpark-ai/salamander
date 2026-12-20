@@ -121,6 +121,15 @@
      the board's own views, each a plain link to the board's address (the board is another page, with its own sign-in). Folded, only the icons show; each link keeps its
      name as aria-label (no hover text); a click on one always goes where the link goes ---- */
   // a small heading over each group, drawn only when there are two (the Sessions group alone needs none: the menu is then as it was, one list at the same places)
+  // the board's links: on an origin the board's pages are served on too (the page's data-origins on #v3-board: SALA_BOARD_ORIGINS and the board's own), a link is the
+  // board's path on the page's own origin, so a sign-in held there is the one it meets; on any other origin (this app's own address) it keeps the configured address
+  const boardEl = $("#v3-board");
+  const boardOrigins = ((boardEl && boardEl.dataset.origins) || "").split(" ").filter(Boolean);
+  const rel = (href) => {
+    if (!href || !boardOrigins.includes(location.origin.toLowerCase())) return href;
+    try { const u = new URL(href, location.href); return boardOrigins.includes(u.origin.toLowerCase()) ? u.pathname + u.search + u.hash : href; } catch { return href; }
+  };
+  if (boardEl && boardEl.getAttribute("href")) boardEl.setAttribute("href", rel(boardEl.getAttribute("href")));
   const boardHref0 = ($("#v3-board") || document.createElement("a")).getAttribute("href") || "";
   const groupNav = (id, key) => el("nav", { id, class: "v3-screens", label: key }, ...(boardHref0 ? [el("div", { class: "v3-gh", role: "heading", "aria-level": "3", text: key })] : []));
   const screens = groupNav("v3-screens", "v3.menu.sessions");
@@ -328,5 +337,5 @@
   document.addEventListener("change", (e) => { if (e.target && e.target.id === "v3-advanced") paint(); });
   // a count the Schedules or Machines panel has read (schedules.js, machines.js call this after a load that holds one); the row draws no count until then
   const count = (name, n) => { if (L[name]) setCount(L[name], n); };
-  window.SalaV3Rail = { paint, railModel, showSearch, count };
+  window.SalaV3Rail = { paint, railModel, showSearch, count, rel };
 })();

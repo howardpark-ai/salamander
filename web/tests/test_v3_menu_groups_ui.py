@@ -134,3 +134,27 @@ def test_with_no_board_address_the_board_group_is_not_drawn(served, browser, mon
     assert got["ids"] == ["v3-screens-top", "v3-screens"] and got["heads"] == [] and got["board"] == [], got
     assert browser.evaluate("!document.getElementById('v3-board-group') && !document.querySelector('[id^=v3-board-]')")
     assert got["sessions"][:1] == ["v3-go-overview"], got
+
+
+LINKS = """(() => [...document.querySelectorAll('#sidebar a[href], #v3-tabs a[href], #v3-bar a[href]')].map((a) => [a.id, new URL(a.href, location.href).origin, location.origin]))()"""
+BOARD_IDS = {"v3-board-move", "v3-board-work", "v3-board-deploy", "v3-board-wait", "v3-board-done", "v3-board-projects", "v3-board-canvas", "v3-board", "v3-tab-board"}
+
+
+@pytest.mark.parametrize("size", [pytest.param(DESKTOP, id="desktop"), pytest.param(PHONE, id="phone")])
+def test_on_an_origin_the_board_is_served_on_every_link_of_the_menu_stays_on_the_pages_own_origin(served, browser, monkeypatch, size):
+    """The app is opened on an address where the board's sign-in at its own address is not held: a link that carries the board's host there is a sign-in prompt."""
+    monkeypatch.setenv("SALA_BOARD_ORIGINS", served["url"])
+    menu_at(browser, served, monkeypatch, size)
+    got = browser.evaluate(LINKS)
+    assert BOARD_IDS - {"v3-tab-board"} <= {g[0] for g in got}, got
+    assert all(origin == page for _, origin, page in got), [g for g in got if g[1] != g[2]]
+    if size == DESKTOP:
+        assert [r[2] for r in browser.evaluate(GROUPS)["board"]] == [served["url"] + p for _, _, p in BOARD_ROWS]
+
+
+def test_on_any_other_origin_the_boards_links_keep_the_configured_address(served, browser, monkeypatch):
+    """This app's own address: a path there would be a page of this app, so the board rows still go to the board's address."""
+    monkeypatch.delenv("SALA_BOARD_ORIGINS", raising=False)
+    menu_at(browser, served, monkeypatch)
+    got = browser.evaluate(LINKS)
+    assert {g[0] for g in got if g[1] == BOARD} == BOARD_IDS, got

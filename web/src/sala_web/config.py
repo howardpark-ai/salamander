@@ -96,6 +96,20 @@ def _web_address(name: str) -> str:
     return v if re.fullmatch(r"https?://[^\s/?#]+(?:/[^\s?#]*)?", v) else ""
 
 
+def board_origins() -> str:
+    """The origins on which the page's links to the board are paths of that origin, as one string (a space between): the origin of SALA_BOARD_URL and the
+    ones SALA_BOARD_ORIGINS lists (full origins, no path, separated by commas or spaces: the address the Android app opens, where the board's pages are
+    served too). The page's script (v3-rail.js) makes a board link a path only when the page itself is on one of them; on any other origin (this app's own
+    address) the link keeps the configured address, since a path there would be a page of this app. Nothing in a request says which address a page was
+    opened on, so this list is the setting's. Read on each call; empty when no board is set."""
+    board = board_url()
+    if not board:
+        return ""
+    own = re.match(r"https?://[^/]+", board).group(0).lower()
+    extra = [o for o in sala_setting("SALA_BOARD_ORIGINS").lower().replace(",", " ").split() if re.fullmatch(r"https?://[^\s/?#]+", o)]
+    return " ".join(dict.fromkeys([own, *extra]))
+
+
 def board_url() -> str:
     """SALA_BOARD_URL: where the bar's Board link goes (the same tab). Empty (the default) = no link in the page."""
     return _web_address("SALA_BOARD_URL")

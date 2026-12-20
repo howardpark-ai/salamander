@@ -299,7 +299,7 @@
     setHidden(facts, true);
     say("");
     setHidden(board, !url);
-    if (url) board.setAttribute("href", url); else board.removeAttribute("href");
+    if (url) board.setAttribute("href", window.SalaV3Rail && SalaV3Rail.rel ? SalaV3Rail.rel(url) : url); else board.removeAttribute("href");
     sheet.hidden = false;
     $("#app").inert = true;
     scroller.scrollTop = 0;

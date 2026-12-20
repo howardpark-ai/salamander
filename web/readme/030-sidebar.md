@@ -509,3 +509,5 @@ open the thread keeps at least 540 px. On a phone (up to 760 px) the sidebar is 
 that opens it also closes it (there is no close X). Escape, a tap outside it, an entry or Back close it too, and the saved fold does not touch it. Every target is 44 px, a keyboard focus is drawn, and the colours are set for both schemes
 (`tests/test_v3_sidebar_ui.py`, `tests/test_v3_sidebar_one_spot_ui.py`, `tests/test_display_name.py`, `tests/test_v3_rail_ui.py`, `tests/test_v3_menu_ui.py`).
 
+
+The full-size terminal page (`/terminal`) has no sidebar of its own, so it carries the same icon rail as fixed links at its left (`#term-rail` in `static/terminal.html`, 48 px: Search, Chat, Overview, Schedules, Machines, Usage; a press follows the link), and its frame starts right of it (`tests/test_terminal_rail_ui.py`). The board's own pages are served by the board and carry the sidebar only when the board draws it (the one-shell stage).

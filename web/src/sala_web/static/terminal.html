@@ -20,7 +20,14 @@
 <script src="static/signin.js?v={{v}}"></script>
 <style>
   html, body { margin: 0; height: 100%; background: #000; }   /* the Terminal stays black, in either theme */
-  .term-full { position: fixed; inset: calc(44px + env(safe-area-inset-top, 0px)) 0 0 0; display: flex; }
+  .term-full { position: fixed; inset: calc(44px + env(safe-area-inset-top, 0px)) 0 0 48px; display: flex; }
+  /* the menu on this page too: the sidebar's icon rail (static/v3-rail.js) as plain links, in its order (Search, Chat, then Overview, Schedules, Machines, Usage).
+     This page has no sidebar of its own, so the rail is fixed HTML, and a press follows the link */
+  .term-rail { position: fixed; inset: calc(44px + env(safe-area-inset-top, 0px)) auto 0 0; width: 48px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 8px; overflow-y: auto; background: #1f1f21; box-shadow: 1px 0 0 #3a3a3d; }
+  .term-rail a { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 8px; color: #ececea; }
+  .term-rail a:hover { background: #2c2c2f; }
+  .term-rail a:focus-visible { outline: 2px solid #f0a06a; outline-offset: -2px; }
+  .term-rail svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
   /* the bar over the terminal: the sala logo, a plain link to the chat (a page of the app that is not the chat has it at the left of its bar; static/v3-bar.css).
      44 px high, explicit colours in both themes (the page is dark in both, like the terminal under it), the focus ring drawn inside the link */
   .term-bar { position: fixed; inset: 0 0 auto 0; height: calc(44px + env(safe-area-inset-top, 0px)); box-sizing: border-box; display: flex; align-items: flex-end; padding-top: env(safe-area-inset-top, 0px); background: #1f1f21; box-shadow: 0 1px 0 #3a3a3d; }
@@ -34,6 +41,14 @@
 </head>
 <body>
 <nav class="term-bar"><a id="v3-home" class="term-home" href="chat" aria-label="sala, back to chat" data-i18n-aria-label="v3.bar.home" title="Back to chat" data-i18n-title="v3.bar.homeTip"><img src="static/icons/icon-192.png" width="20" height="20" alt=""><span>sala</span></a></nav>
+<nav id="term-rail" class="term-rail" aria-label="Sessions" data-i18n-aria-label="v3.menu.sessions">
+<a id="term-go-search" href="search" aria-label="Search" data-i18n-aria-label="common.search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg></a>
+<a id="term-go-chat" href="chat" aria-label="Chat" data-i18n-aria-label="ui.hdr.chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></a>
+<a id="term-go-overview" href="overview" aria-label="Overview" data-i18n-aria-label="common.overview"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg></a>
+<a id="term-go-schedules" href="schedules" aria-label="Schedules" data-i18n-aria-label="ui.ov.schedules"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></a>
+<a id="term-go-machines" href="machines" aria-label="Machines" data-i18n-aria-label="common.machines"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4.5h16v6H4zM4 13.5h16v6H4zM7.5 7.5h.01M7.5 16.5h.01"/></svg></a>
+<a id="term-go-usage" href="usage" aria-label="Usage" data-i18n-aria-label="v3.menu.usage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></svg></a>
+</nav>
 <div id="term-full" class="term-full"></div>
 <script src="static/i18n-en.js?v={{v}}"></script>
 <script src="static/i18n-ko.js?v={{v}}"></script>
