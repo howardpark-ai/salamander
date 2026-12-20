@@ -2,12 +2,12 @@
 when none is installed; GitHub CI runs it). All names are invented.
 
 Positions are measured as boxes, in window pixels, at 1280 x 800 (docked sidebar) and 390 x 844 (a phone), in the light and the dark scheme:
-  - wide, open (260 px) and closed (60 px): the toggle is x 8 to 52, y 0 to 44 in both; the Chat, Overview and Pages entries are at y 48 to 92, 93 to 137 and
-    138 to 182 in both, their icons at x 20 to 40; the search (the icon closed, the box open) is at y 194 to 238 in both, 12 px under Pages; the bar is
+  - wide, open (260 px) and closed (60 px): the toggle is x 8 to 52, y 0 to 44 in both; the search (the icon closed, the box open) is at y 48 to 92 in both, Chat at
+    93 to 137, and Overview and Pages at y 154 to 198 and 199 to 243 (a rule and 8 px under Chat), their icons at x 20 to 40; the bar is
     45 px high, so its rule is under the toggle's row;
   - the logo and the display name are in the head only while the sidebar is open, after the toggle; the closed rail has no logo; the open head holds the name and
     nothing else ("salamander : ..." is gone);
-  - phone: the drawer holds the whole menu, Overview right under the toggle's row; the bar's button is x 8 to 52, y 0 to 44, and the drawer's own toggle is at that same spot, so the thumb that opens the drawer closes it; the old close X is
+  - phone: the drawer holds the whole menu, the search box right under the toggle's row; the bar's button is x 8 to 52, y 0 to 44, and the drawer's own toggle is at that same spot, so the thumb that opens the drawer closes it; the old close X is
     not drawn; the scrim, Escape and Back still close it; every target is 44 px; aria labels are unchanged;
   - the display name: the Account row shows it with a small inline edit (Enter or Save keeps it, Escape leaves it, an empty name takes it away) and the header follows.
 Not held here: the server's side of the name (test_display_name.py)."""
@@ -51,7 +51,7 @@ def near(box, want, tol=0.6):
 def entries(m: dict, folded: bool) -> None:
     """The entries every state has: the toggle, and Overview / Chat / Schedules at the same y (the icons at x 20 to 40)."""
     assert near(m["fold"], [8, 0, 52, 44]), ("toggle", m["fold"])
-    for name, top in (("overview", 48), ("chat", 93), ("pages", 138)):
+    for name, top in (("chat", 93), ("overview", 154), ("pages", 199)):
         assert m[name][1] == pytest.approx(top, abs=0.6) and m[name][3] == pytest.approx(top + 44, abs=0.6), (name, m[name])
         assert m[name][0] == pytest.approx(8, abs=0.6) and m[name + "-icon"][0] == pytest.approx(20, abs=0.6) and m[name + "-icon"][2] == pytest.approx(40, abs=0.6), (name, m)
     assert m["bar"][3] == pytest.approx(45, abs=0.6), ("the bar is as high as the head's row and its rule", m["bar"])
@@ -81,9 +81,9 @@ def test_wide_the_toggle_and_the_entries_do_not_move_between_open_and_closed(ser
         assert near(opened[k], closed[k]) or k in ("chat", "overview", "pages"), (k, opened[k], closed[k])
     for k in ("chat", "overview", "pages"):
         assert opened[k][1] == closed[k][1] and opened[k][3] == closed[k][3], (k, opened[k], closed[k])
-    # the search (the box open, the icon closed) is at the same y, 12 px under Usage, the last of the five rows (Overview 48, Chat 93, Schedules 138, Machines 183, Usage 228)
+    # the search (the box open, the icon closed) is at the same y, the first entry: 48 to 92, with Chat directly under it
     for at in (closed["closed-search"], opened["open-search"]):
-        assert at[1] == pytest.approx(284, abs=0.6) and at[3] == pytest.approx(328, abs=0.6), (opened["open-search"], closed["closed-search"])
+        assert at[1] == pytest.approx(48, abs=0.6) and at[3] == pytest.approx(92, abs=0.6), (opened["open-search"], closed["closed-search"])
     # the toggle is the same button the other way round
     fold(browser)
     again = measure(browser)
@@ -93,8 +93,8 @@ def test_wide_the_toggle_and_the_entries_do_not_move_between_open_and_closed(ser
 def test_wide_the_closed_rail_has_the_toggle_the_screens_and_search_and_keeps_every_target_44_px(served, browser, monkeypatch):
     side_at(browser, served, monkeypatch, "/chat", DESKTOP, on=True)
     fold(browser)
-    got = browser.evaluate(f"""[...document.querySelectorAll('#v3-side-fold, #v3-screens .v3-nav')].filter({SHOWN}).map((e) => ({{ id: e.id, w: e.getBoundingClientRect().width, h: e.getBoundingClientRect().height, name: e.getAttribute('aria-label') }}))""")
-    assert [g["id"] for g in got] == ["v3-side-fold", "v3-go-overview", "v3-go-chat", "v3-go-schedules", "v3-go-machines", "v3-go-usage", "v3-nav-search"], got
+    got = browser.evaluate(f"""[...document.querySelectorAll('#v3-side-fold, #v3-screens-top .v3-nav, #v3-screens .v3-nav')].filter({SHOWN}).map((e) => ({{ id: e.id, w: e.getBoundingClientRect().width, h: e.getBoundingClientRect().height, name: e.getAttribute('aria-label') }}))""")
+    assert [g["id"] for g in got] == ["v3-side-fold", "v3-nav-search", "v3-go-chat", "v3-go-overview", "v3-go-schedules", "v3-go-machines", "v3-go-usage"], got
     assert all(g["w"] >= 43.9 and g["h"] >= 43.9 and g["name"] for g in got), got
 
 
@@ -107,12 +107,14 @@ def test_phone_the_bars_button_and_the_drawers_toggle_are_one_spot_and_the_toggl
     assert shut["bar"][3] == pytest.approx(45, abs=0.6) or shut["bar"][3] > 45, ("the bar holds the 44 px row and its rule", shut["bar"])
     open_drawer(browser)
     time.sleep(0.3)
-    opened = measure(browser, **{"close-x": "#side-close", "mark": "#v3-wordmark"})
+    opened = measure(browser, **{"close-x": "#side-close", "mark": "#v3-wordmark", "open-search": "#v3-sec-search .v3-search"})
     assert near(opened["fold"], [8, 0, 52, 44]), ("the drawer's toggle is where the bar's button was", opened["fold"])
     assert opened["close-x"] is None, "the old close X is gone"
     assert opened["mark"] and opened["mark"][0] >= 52 - 0.6, "the logo and the name follow the toggle"
-    # the drawer holds the whole menu: Overview is right under the toggle's row, then Chat and Schedules
-    assert opened["overview"] and opened["overview"][1] == pytest.approx(48, abs=0.6), ("overview", opened["overview"])
+    # the drawer holds the whole menu: the search box is right under the toggle's row, Chat under it, then Overview and Schedules
+    assert opened["open-search"] and opened["open-search"][1] == pytest.approx(48, abs=0.6), ("search", opened["open-search"])
+    assert opened["chat"][1] == pytest.approx(93, abs=0.6), ("chat", opened["chat"])
+    assert opened["overview"][1] == pytest.approx(154, abs=0.6), ("overview", opened["overview"])
     assert opened["chat"] and opened["pages"], opened
     assert opened["pages-icon"][0] == pytest.approx(20, abs=0.6) and opened["pages-icon"][2] == pytest.approx(40, abs=0.6), opened
     assert browser.evaluate("document.getElementById('v3-side-fold').getAttribute('aria-expanded')") == "true"

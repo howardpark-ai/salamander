@@ -4,9 +4,9 @@ are test_v3_rail.py. All names are invented.
 The world: the chat session (the front agent, shown as "Ada") and nine other sessions, three of them at work, in the real server's session list; the
 list's answer for the front agent carries a count of 4 unread replies (a stand-in over api/sessions: the count is what unread.py would send). Each
 check is held at 390 x 844 and 1280 x 800 where it has a width, in the light and the dark scheme:
-  - the sidebar lists no session: the head, the Screens, the search box and the lower part, and no link to a session;
-  - the search box is one field as wide as the Screens' entries, its magnifier where their icons are and its words where their words are, with at least
-    12 px above and below (a short window too); its edge reads at 3:1 on the sidebar and on its own ground, its placeholder at 4.5:1; a keyboard in it
+  - the sidebar lists no session: the head, the search box, the Screens and the lower part, and no link to a session;
+  - the search box is one field as wide as the Screens' entries, its magnifier where their icons are and its words where their words are, directly
+    under the head and over Chat (a short window too); its edge reads at 3:1 on the sidebar and on its own ground, its placeholder at 4.5:1; a keyboard in it
     draws a ring;
   - the front agent's count of unread replies is on the Chat entry (Advanced) while another view is open, and nowhere while the front agent is open,
     with Advanced off, or on the folded icon rail;
@@ -61,15 +61,15 @@ def test_the_sidebar_lists_no_session(served, browser, monkeypatch, size):
         open_drawer(browser)
     got = browser.evaluate(f"""({{
       blocks: [...document.getElementById('sidebar').children].filter({SHOWN}).map((e) => e.id || e.className.split(' ')[0]),
-      entries: [...document.querySelectorAll('#v3-screens .v3-nav')].filter({SHOWN}).map((e) => e.id),
+      entries: [...document.querySelectorAll('#v3-screens-top .v3-nav, #v3-screens .v3-nav')].filter({SHOWN}).map((e) => e.id),
       sessionLinks: [...document.querySelectorAll('#sidebar a[href]')].filter({SHOWN}).filter((a) => /(^|\\/)s\\/[^/]+$/.test(a.getAttribute('href'))).length,
       old: document.querySelectorAll('#session-list *').length,
       text: document.getElementById('sidebar').innerText }})""")
-    # the groups and the search box scroll as one block between the head and the foot; a phone's drawer has the On it row's nav (v3-waits) between the groups and the search box
+    # the search box and the groups scroll as one block between the head and the foot; a phone's drawer has the On it row's nav (v3-waits) after the groups
     assert got["blocks"] == ["side-head", "v3-side-scroll", "v3-side-foot"], got
     inner = browser.evaluate(f"[...document.getElementById('v3-side-scroll').children].filter({SHOWN}).map((e) => e.id)")
-    assert inner == ["v3-screens"] + (["v3-waits"] if size == PHONE else []) + ["v3-sec-search"], inner
-    assert got["entries"] == ["v3-go-overview", "v3-go-chat", "v3-go-schedules", "v3-go-machines", "v3-go-usage"], got
+    assert inner == ["v3-sec-search", "v3-screens-top", "v3-screens"] + (["v3-waits"] if size == PHONE else []), inner
+    assert got["entries"] == ["v3-go-chat", "v3-go-overview", "v3-go-schedules", "v3-go-machines", "v3-go-usage"], got
     if size == PHONE:   # the bar keeps Chat and Overview too: the drawer holds the whole menu
         assert browser.evaluate(f"[...document.querySelectorAll('#v3-tabs .v3-tab')].filter({SHOWN}).map((e) => e.id)") == ["v3-tab-chat", "v3-tab-overview"], "the bar holds Chat and Overview"
     assert got["sessionLinks"] == 0 and got["old"] == 0 and "peer-" not in got["text"] and "Ada" not in got["text"], got
@@ -84,11 +84,11 @@ FIELD = r"""(() => {
   const ratio = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
   const field = q('#v3-sec-search .v3-search'), input = q('#side-q'), style = getComputedStyle(field), ground = style.backgroundColor, side = getComputedStyle(q('#sidebar')).backgroundColor;
   // on a phone Chat and Overview are the tab bar's: the drawer's entries are Pages (Advanced) or none; with none the field is measured against the entries' column (8 px in from the sidebar's left, 9 from its right, as Pages is) and the head
-  const entries = [...document.querySelectorAll('#v3-screens .v3-nav')].filter(shown), word = document.createRange(), lead = entries[0], lead_ic = lead && lead.querySelector('.v3-ic'), lead_lbl = lead && lead.querySelector('.v3-lbl'), sb = box(q('#sidebar'));
+  const entries = [...document.querySelectorAll('#v3-screens-top .v3-nav')].filter(shown), word = document.createRange(), lead = entries[0], lead_ic = lead && lead.querySelector('.v3-ic'), lead_lbl = lead && lead.querySelector('.v3-lbl'), sb = box(q('#sidebar'));
   if (lead_lbl) word.selectNodeContents(lead_lbl);
-  const prev = entries.length ? box(entries[entries.length - 1]).b : box(q('#sidebar .side-head')).b;
+  const prev = box(q('#sidebar .side-head')).b;
   return {
-    field: box(field), first: lead ? box(lead) : { l: sb.l + 8, r: sb.r - 9 }, above: box(field).t - prev, below: box(q('#v3-side-foot')).t - box(field).b,
+    field: box(field), first: lead ? box(lead) : { l: sb.l + 8, r: sb.r - 9 }, above: box(field).t - prev, below: lead ? box(lead).t - box(field).b : 0,
     icon: box(q('#side-search svg')), entryIcon: lead_ic ? box(lead_ic) : null, textLeft: box(input).l, wordLeft: lead_lbl ? word.getBoundingClientRect().left : null,
     tip: box(q('#v3-sec-search .v3-tip-btn')), borderWidth: parseFloat(style.borderTopWidth),
     edgeOnSidebar: ratio(style.borderTopColor, side), edgeOnGround: ratio(style.borderTopColor, ground),
@@ -108,11 +108,11 @@ def test_the_search_box_is_as_wide_as_the_entries_reads_in_both_schemes_and_has_
     m = browser.evaluate(FIELD)
     assert m["field"]["l"] == pytest.approx(m["first"]["l"], abs=0.6) and m["field"]["r"] == pytest.approx(m["first"]["r"], abs=0.6), m
     assert m["field"]["h"] == pytest.approx(44, abs=0.6), m
-    if m["entryIcon"]:   # a phone with Advanced off has no entry in the drawer above the box to line up with
+    if m["entryIcon"]:
         assert m["icon"]["l"] == pytest.approx(m["entryIcon"]["l"], abs=0.6) and m["icon"]["r"] == pytest.approx(m["entryIcon"]["r"], abs=0.6), m
         assert m["textLeft"] == pytest.approx(m["wordLeft"], abs=1.0), m
     assert m["field"]["l"] < m["tip"]["l"] and m["tip"]["r"] <= m["field"]["r"] + 0.5, ("the (?) is inside the field", m)
-    assert m["above"] >= 11.5 and m["below"] >= 11.5, m
+    assert m["above"] == pytest.approx(4, abs=0.6) and m["below"] == pytest.approx(1, abs=0.6), m   # directly under the head, and Chat directly under it
     assert m["borderWidth"] >= 1 and m["edgeOnSidebar"] >= 3 and m["edgeOnGround"] >= 3, m
     assert m["words"] == EN["common.search"] and m["placeholder"] >= 4.5, m
     assert m["overflow"] <= 0, m
@@ -122,10 +122,10 @@ def test_in_a_short_window_the_search_box_keeps_its_room_and_the_lower_part_scro
     rail_at(browser, served, monkeypatch)
     browser.send("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 400, "deviceScaleFactor": 1, "mobile": False})
     assert wait_for(browser, "innerHeight === 400 && document.getElementById('sidebar').getBoundingClientRect().height <= 400.5", 10.0), browser.evaluate("[innerHeight, document.getElementById('sidebar').getBoundingClientRect().height]")
-    # the groups and the search box scroll as one block above the foot: at the end of that scroll the box has its 12 px above the foot (and 12 under the last entry, wherever it is scrolled)
-    browser.evaluate("document.getElementById('v3-side-scroll').scrollTop = document.getElementById('v3-side-scroll').scrollHeight")
+    # the box is the first thing of the scrolling block: directly under the head and over Chat, wherever the block is scrolled to
+    browser.evaluate("document.getElementById('v3-side-scroll').scrollTop = 0")
     m = browser.evaluate(FIELD)
-    assert m["below"] == pytest.approx(12, abs=0.6) and m["above"] == pytest.approx(12, abs=0.6) and m["field"]["h"] == pytest.approx(44, abs=0.6), m
+    assert m["above"] == pytest.approx(4, abs=0.6) and m["below"] == pytest.approx(1, abs=0.6) and m["field"]["h"] == pytest.approx(44, abs=0.6), m
     assert browser.evaluate("(() => { const m = document.getElementById('v3-side-scroll'), f = document.getElementById('v3-side-foot'); return m.scrollHeight > m.clientHeight && f.getBoundingClientRect().bottom <= innerHeight + 0.5 && f.scrollHeight <= f.clientHeight + 1; })()"), 'the groups scroll, the foot keeps its room'
 
 

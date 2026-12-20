@@ -93,7 +93,7 @@ from . import tmuxio as T
 from . import webpush as WP
 from . import transcript as TR
 from . import usage as USG
-from .config import SHELL_SESSION, Settings, _stackshot_get_cmd, board_url, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting
+from .config import SHELL_SESSION, Settings, _stackshot_get_cmd, board_origins, board_url, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting
 from .appconst import (
     GRACEFUL_SHUTDOWN_S,
     IMAGE_HEADERS,
@@ -327,7 +327,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 else re.sub(r"<!--home-->.*?<!--/home-->", "", html, flags=re.S))
         # the Board link at the right end of the bar (index.html #v3-board) goes to the address SALA_BOARD_URL names; with none set the link is not in the page
         board = board_url()
-        html = (html.replace("{{boardUrl}}", htmllib.escape(board)).replace("<!--board-->", "").replace("<!--/board-->", "") if board
+        html = (html.replace("{{boardUrl}}", htmllib.escape(board)).replace("{{boardOrigins}}", htmllib.escape(board_origins())).replace("<!--board-->", "").replace("<!--/board-->", "") if board
                 else re.sub(r"<!--board-->.*?<!--/board-->", "", html, flags=re.S))
         return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 

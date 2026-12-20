@@ -85,3 +85,15 @@ def test_the_link_is_in_the_page_at_the_app_door_too(client, monkeypatch):
         assert r.status_code == 200
         [a] = link(r.text)
         assert f'href="{BOARD}"' in a
+
+
+def test_the_page_names_the_origins_its_board_links_may_be_paths_of_and_the_rail_script_writes_no_address_of_its_own(client, monkeypatch):
+    """The board's address stays in the page as configured, with the origins on which a link is made a path (data-origins: the board's own and SALA_BOARD_ORIGINS);
+    the rail script holds no absolute address, so every board link it draws comes from that anchor."""
+    from pathlib import Path
+    monkeypatch.setenv("SALA_BOARD_URL", BOARD + "/home")
+    monkeypatch.setenv("SALA_BOARD_ORIGINS", "https://app.example.test, javascript:x, http://relay.example.test:8080")
+    [a] = link(client.get("/").text)
+    assert f'href="{BOARD}/home"' in a and 'data-origins="https://board.example.test https://app.example.test http://relay.example.test:8080"' in a, a
+    rail = (Path(C.__file__).parent / "static" / "v3-rail.js").read_text()
+    assert not re.search(r"https?://", re.sub(r"/\*.*?\*/", "", rail, flags=re.S)), "v3-rail.js names an absolute address"

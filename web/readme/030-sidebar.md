@@ -459,9 +459,9 @@ Every pid-keyed route (`/api/s/<pid>/...`) finds nothing at pid 0, and spend, us
 The page has one sidebar: the page's own `#sidebar`, drawn always, with Advanced off or on (Advanced gates entries inside it, not the sidebar). From the top:
 a fixed 44 px row with the fold button (`#v3-side-fold`, at x 8 to 52, open or folded) and, only when the sidebar is open, the wordmark (`#v3-wordmark`, a link
 to the chat session's own view, whichever session is open; a phone's drawer closes behind it) that shows only the signed-in account's display name (below), or
-"salamander" when nobody is signed in; the menu's two groups, **Board** on top and **Sessions** under it, at the same x and y open or folded (the icons at x 20 to 40, the
-entries 44 px high); the search box, a bordered field as wide as the entries, 12 px under the last one and 12 px over the foot (its edge
-reads at 3:1 and its placeholder at 4.5:1 in both schemes); and the foot
+"salamander" when nobody is signed in; the menu, top to bottom: the search box (a bordered field as wide as the entries, directly under the head; its edge
+reads at 3:1 and its placeholder at 4.5:1 in both schemes; folded, its icon at the same y), Chat directly under it, the **Board** group, then the **Sessions** group, at the same x and y open or folded (the icons at x 20 to 40, the
+entries 44 px high), a thin rule between the blocks; and the foot
 (`#v3-side-foot`): the version line and, last, the account row (`#v3-acc-row`, a letter in a circle and the display name), whose one popup
 holds what the ⋯ menu used to hold: Account (when signed in), Theme, Language, Notifications and the Advanced switch. Folded to its icon rail, the sidebar draws the
 account avatar alone at the bottom (a 44 px button at the icons' x); a press opens the same popup to the right of the rail, and the rail shows no version. The bar's ⋯ button stays only for what belongs to the open session (its facts and the Chat / Terminal switch, both Advanced only), so it is
@@ -483,16 +483,15 @@ sidebar opens (a phone's drawer, or the wide sidebar unfolded) the page calls `c
 An answer that is not JSON, or names an unknown state, draws no row. The row and its button are 44 px high, and the orange accent (`--accent`, 4.5:1 or better
 in both themes) shows while an update is available. The row carries no explanation: the app's text is the whole message.
 
-**The two groups** (`static/v3-rail.js`). *Sessions* (`#v3-screens`) is this app's own views: Overview, Chat, Schedules, Machines, Usage. Schedules and Machines are
+**The two groups** (`static/v3-rail.js`). Search and Chat come first (`#v3-sec-search`, the folded rail's `#v3-nav-search`, and `#v3-screens-top`). *Sessions* (`#v3-screens`) is this app's other views, under the Board group: Overview, Schedules, Machines, Usage. Schedules and Machines are
 Advanced's (`static/v3-advanced.js` takes them out of the page with it off); Usage is the owner's, with Advanced off or on. For an account that is not the owner's (`data-owner="0"`) the page never makes the Schedules, Machines and Usage rows at all. *Board* (`#v3-board-group`) is the board
 the page links to (`SALA_BOARD_URL`): Your move, Working, Awaiting deploy, Waiting, Done, Projects, Canvas. Each Board row is a plain link to that view's address on the
 board (`<board address>/#your-move`, `/#agents-at-work`, `/#queued-release`, `/#waiting-list`, `/closed`, `/projects`; the board has no list of canvases, so Canvas
 opens the board's own address). The board stays its own page with its own sign-in: nothing is embedded and the page never calls it. With no board address configured
 the Board group is not drawn, and with it the two groups' small headings are not either (the menu is the one Sessions list). A count shows only where this page already
 has the number: Your move and Working carry the top strip's counts, Overview the number of sessions it lists, Schedules and Machines the counts their tabs load; the other
-rows have none. Folded to the icon rail, a **tap** on a row's icon shows its name and count in a tip beside it (`#v3-rail-tip`); a second tap on the same icon, a tap anywhere
-else, Esc or a change of address closes it, and a tap on the tip itself opens the page. Nothing opens on hover alone. A phone's drawer holds both groups (the bottom tab bar
-keeps its Chat and Overview tabs), and the groups and the search box scroll inside the drawer, so the foot stays in reach on a short window.
+rows have none. Folded to the icon rail, each row keeps its name as `aria-label` (no native `title`: nothing opens on a hover); a click on an icon always follows the link, as it does on the open rail. A phone's drawer holds both groups (the bottom tab bar
+keeps its Chat and Overview tabs), and the search box and the groups scroll inside the drawer, so the foot stays in reach on a short window.
 
 The sidebar lists no session: the list of them is the Overview's Agents tab (Advanced). With Advanced on, the Chat entry carries the number of the chat
 session's replies not yet read ("9+" above nine) while another view is open.
@@ -510,3 +509,5 @@ open the thread keeps at least 540 px. On a phone (up to 760 px) the sidebar is 
 that opens it also closes it (there is no close X). Escape, a tap outside it, an entry or Back close it too, and the saved fold does not touch it. Every target is 44 px, a keyboard focus is drawn, and the colours are set for both schemes
 (`tests/test_v3_sidebar_ui.py`, `tests/test_v3_sidebar_one_spot_ui.py`, `tests/test_display_name.py`, `tests/test_v3_rail_ui.py`, `tests/test_v3_menu_ui.py`).
 
+
+The full-size terminal page (`/terminal`) has no sidebar of its own, so it carries the same icon rail as fixed links at its left (`#term-rail` in `static/terminal.html`, 48 px: Search, Chat, Overview, Schedules, Machines, Usage; a press follows the link), and its frame starts right of it (`tests/test_terminal_rail_ui.py`). The board's own pages are served by the board and carry the sidebar only when the board draws it (the one-shell stage).
