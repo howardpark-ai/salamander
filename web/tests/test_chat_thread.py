@@ -237,9 +237,10 @@ THREAD = [
 ]
 
 
-# The same thread as the chat route serves it (the causal rule is on there): the two replies that waited behind an answer are drawn where they were written, in time
-# order, not moved under the message of his that released them.
-THREAD_ROUTE = list(THREAD)
+# The same thread as the chat route serves it (the causal rule is on there): the two replies that waited behind an answer are held, and his next message withdraws
+# them (SA-15, SA-16): not drawn where they were written, nor above his message, nor below the answer.
+HELD = [("assistant", "demo#7 needs your answer today."), ("assistant", "The job finished.")]
+THREAD_ROUTE = [m for m in THREAD if m not in HELD]
 
 
 def endings() -> dict[str, tuple[list[dict], list[tuple[str, str]]]]:
