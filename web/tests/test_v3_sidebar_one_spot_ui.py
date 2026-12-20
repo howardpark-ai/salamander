@@ -3,7 +3,7 @@ when none is installed; GitHub CI runs it). All names are invented.
 
 Positions are measured as boxes, in window pixels, at 1280 x 800 (docked sidebar) and 390 x 844 (a phone), in the light and the dark scheme:
   - wide, open (260 px) and closed (60 px): the toggle is x 8 to 52, y 0 to 44 in both; the search (the icon closed, the box open) is at y 48 to 92 in both, Chat at
-    93 to 137, and Overview and Pages at y 154 to 198 and 199 to 243 (a rule and 8 px under Chat), their icons at x 20 to 40; the bar is
+    100 to 144 (8 px under the search), and Overview and Pages at y 161 to 205 and 206 to 250 (a rule and 8 px under Chat), their icons at x 20 to 40; the bar is
     45 px high, so its rule is under the toggle's row;
   - the logo and the display name are in the head only while the sidebar is open, after the toggle; the closed rail has no logo; the open head holds the name and
     nothing else ("salamander : ..." is gone);
@@ -51,7 +51,7 @@ def near(box, want, tol=0.6):
 def entries(m: dict, folded: bool) -> None:
     """The entries every state has: the toggle, and Overview / Chat / Schedules at the same y (the icons at x 20 to 40)."""
     assert near(m["fold"], [8, 0, 52, 44]), ("toggle", m["fold"])
-    for name, top in (("chat", 93), ("overview", 154), ("pages", 199)):
+    for name, top in (("chat", 100), ("overview", 161), ("pages", 206)):
         assert m[name][1] == pytest.approx(top, abs=0.6) and m[name][3] == pytest.approx(top + 44, abs=0.6), (name, m[name])
         assert m[name][0] == pytest.approx(8, abs=0.6) and m[name + "-icon"][0] == pytest.approx(20, abs=0.6) and m[name + "-icon"][2] == pytest.approx(40, abs=0.6), (name, m)
     assert m["bar"][3] == pytest.approx(45, abs=0.6), ("the bar is as high as the head's row and its rule", m["bar"])
@@ -81,7 +81,7 @@ def test_wide_the_toggle_and_the_entries_do_not_move_between_open_and_closed(ser
         assert near(opened[k], closed[k]) or k in ("chat", "overview", "pages"), (k, opened[k], closed[k])
     for k in ("chat", "overview", "pages"):
         assert opened[k][1] == closed[k][1] and opened[k][3] == closed[k][3], (k, opened[k], closed[k])
-    # the search (the box open, the icon closed) is at the same y, the first entry: 48 to 92, with Chat directly under it
+    # the search (the box open, the icon closed) is at the same y, the first entry: 48 to 92, with Chat 8 px under it
     for at in (closed["closed-search"], opened["open-search"]):
         assert at[1] == pytest.approx(48, abs=0.6) and at[3] == pytest.approx(92, abs=0.6), (opened["open-search"], closed["closed-search"])
     # the toggle is the same button the other way round
@@ -113,8 +113,8 @@ def test_phone_the_bars_button_and_the_drawers_toggle_are_one_spot_and_the_toggl
     assert opened["mark"] and opened["mark"][0] >= 52 - 0.6, "the logo and the name follow the toggle"
     # the drawer holds the whole menu: the search box is right under the toggle's row, Chat under it, then Overview and Schedules
     assert opened["open-search"] and opened["open-search"][1] == pytest.approx(48, abs=0.6), ("search", opened["open-search"])
-    assert opened["chat"][1] == pytest.approx(93, abs=0.6), ("chat", opened["chat"])
-    assert opened["overview"][1] == pytest.approx(154, abs=0.6), ("overview", opened["overview"])
+    assert opened["chat"][1] == pytest.approx(100, abs=0.6), ("chat", opened["chat"])
+    assert opened["overview"][1] == pytest.approx(161, abs=0.6), ("overview", opened["overview"])
     assert opened["chat"] and opened["pages"], opened
     assert opened["pages-icon"][0] == pytest.approx(20, abs=0.6) and opened["pages-icon"][2] == pytest.approx(40, abs=0.6), opened
     assert browser.evaluate("document.getElementById('v3-side-fold').getAttribute('aria-expanded')") == "true"

@@ -60,11 +60,12 @@ def test_the_phone_rule_hides_the_strips_tabs_reload_and_shell_and_keeps_the_lis
     assert "v3-bar-search" not in code("v3-rail.css") + code("v3-bar.css") + code("v3-rail.js")
 
 
-def test_the_drawer_rows_are_on_it_always_and_your_move_only_without_a_board_tab():
+def test_on_it_is_a_count_on_the_chat_entry_and_your_move_a_row_only_without_a_board_tab():
     js = code("v3-rail.js")
-    assert 'waitRow("v3-nav-onit"' in js and 'waitRow("v3-nav-move"' in js
+    assert 'id: "v3-nav-onit"' in js and 'waitRow("v3-nav-onit"' not in js and 'id: "v3-nav-move"' in js
+    assert "top.append(onitRow.b)" in js, "the On it count is in the Chat entry's block, not a row of its own"
     assert re.search(r"if \(!hasBoardTab\) waits\.append\(moveRow\.b\)", js)
-    assert "waits.append(onitRow" not in js and re.search(r'id: "v3-waits"[^)]*onitRow\.b\)', js)
+    assert "waits.append(onitRow" not in js and "onitRow.b)" not in re.search(r'id: "v3-waits"[^)]*\)', js).group(0)
     assert re.search(r"closeDrawer\(\)[^}]*setTimeout\([^}]*chatOpenList\(key\)", js, re.S), "the drawer shuts, then the list opens after the same press"
     assert "function chatOpenList" in code("app.js") and "SalaV3Waits.paint" in code("app.js")
 
