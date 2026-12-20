@@ -308,6 +308,32 @@
   const who = el("div", { id: "v3-rail-who", class: "v3-rail-who", hidden: "" });
   const slot = $("#v3-bar-strip");
   if (slot) slot.after(who); else bar.append(who);
+
+  // the session's pill, floating at the top centre of a phone (v3-rail.css; a wide screen does not draw it): an avatar and the name of the open session. A session has no picture, so
+  // the avatar is a circle with the name's first letter, on a colour taken from a hash of the key the page holds for the session (app.js sessKey: stable through a rename). A press
+  // opens the ⋯ menu (the session's facts), where that button is drawn (Advanced); with it not drawn the pill is a label and does nothing. app.js updateHeader calls `pill`
+  const pillBtn = document.createElement("button"), pillFace = document.createElement("span"), pillName = document.createElement("span");
+  pillBtn.id = "v3-pill"; pillBtn.className = "v3-pill"; pillBtn.type = "button"; pillBtn.hidden = true; pillBtn.setAttribute("aria-haspopup", "true");
+  pillFace.className = "v3-pill-face"; pillFace.setAttribute("aria-hidden", "true"); pillName.className = "v3-pill-name";
+  pillBtn.append(pillFace, pillName);
+  bar.append(pillBtn);
+  const moreBtn = $("#top-menu-btn");
+  // read from the attributes, not from getComputedStyle: a style read here, while the page is still starting, held the first frames back in a phone-sized browser
+  const moreShown = () => !!moreBtn && !moreBtn.hidden && document.documentElement.hasAttribute("data-v3-advanced");
+  pillBtn.addEventListener("click", (e) => {
+    e.stopPropagation();   // the page closes the menu on a press outside it; this one opens it through the ⋯ button's own handler
+    if (moreShown()) moreBtn.click();
+  });
+  // FNV-1a over the key's UTF-16 units: the same key is the same number in every browser
+  const hueOf = (key) => { let h = 0x811c9dc5; const k = String(key); for (let i = 0; i < k.length; i++) { h ^= k.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return (h >>> 0) % 360; };
+  function pill(key, label) {
+    const text = String(label || "").trim();
+    pillBtn.hidden = !text;
+    if (!text) return;
+    pillFace.textContent = (Array.from(text)[0] || "?").toUpperCase();
+    pillFace.style.setProperty("--v3-hue", String(hueOf(key || text)));
+    if (pillName.textContent !== text) pillName.textContent = text;
+  }
   new MutationObserver(() => { openBtn.setAttribute("aria-expanded", String(document.body.classList.contains("side-open"))); syncFold(); })
     .observe(document.body, { attributes: true, attributeFilter: ["class"] });
   window.matchMedia("(max-width: 760px)").addEventListener("change", syncFold);
@@ -337,5 +363,6 @@
   document.addEventListener("change", (e) => { if (e.target && e.target.id === "v3-advanced") paint(); });
   // a count the Schedules or Machines panel has read (schedules.js, machines.js call this after a load that holds one); the row draws no count until then
   const count = (name, n) => { if (L[name]) setCount(L[name], n); };
-  window.SalaV3Rail = { paint, railModel, showSearch, count, rel };
+  window.SalaV3Rail = { paint, railModel, showSearch, count, rel, pill, hueOf };
+  try { if (state.current) pill(sessKey(state.current), ($("#title .name") || {}).textContent); } catch { /* no session is open yet: app.js updateHeader draws the pill when one is */ }
 })();

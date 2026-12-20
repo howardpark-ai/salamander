@@ -16,6 +16,7 @@
    Where the thread's pane is not drawn (the overview, a page, the terminal) the strip is not drawn either, and the bar holds the two buttons alone, unless a chat session is set: then the strip is the shell's and drawn on every page (app.js marks the bar v3-strip-global).
    On a phone (up to 760 px, v3-rail.css) the strip has no tabs and the bar has no Reload, Shell or search button: the drawer holds the lists' rows (v3-rail.js) and the account popup
    holds Shell and Reload (v3-menu.js); the buttons stay in the page (hidden) and the popup's rows press them.
+   On a phone (up to 760 px) the bar has no height and its buttons float over the screen with the drawer's button and the session's pill (v3-rail.js): see v3-rail.css, THE FLOATING TOP.
    Loaded before app.js, so the move is done before the page's first paint of the bar. */
 (function () {
   const $ = (s) => document.querySelector(s);
