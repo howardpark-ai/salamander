@@ -20,6 +20,7 @@ from . import sessions as S
 from . import wheresight as WS
 from .apphelpers import _read_prefs
 from .config import chat_session, prefix_or
+from .prefix_header import trusted_prefix
 
 
 def routes(settings, owners, owned, _page, prefs_path) -> list[Route]:
@@ -33,7 +34,11 @@ def routes(settings, owners, owned, _page, prefs_path) -> list[Route]:
         # counted on the path as sent, where a %2F inside a name is no step
         sent = request.scope.get("raw_path") or request.url.path.encode()
         owner = await run_in_threadpool(owners.is_owner, request)   # owner.py: a page for any other account has no Advanced switch (data-owner="0")
-        return _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./", ui=ui, owner=owner)
+        # a trusted proxy that serves /chat and /s/<name> at its own root sends X-Forwarded-Prefix: the assets and fetches stay under the prefix (base), and
+        # the page's own addresses are the root's for those two paths (static/address.js, data-pages)
+        pfx = trusted_prefix(request)
+        base = pfx + "/" if pfx else "../" * (sent.split(b"?")[0].count(b"/") - 1) or "./"
+        return _page("index.html", base=base, ui=ui, owner=owner, pages=pfx or "")
 
     async def session_page(request: Request, ui: str = "") -> Response:
         # the route takes any rest, since a name may hold "/" (sent as %2F, decoded before routing)
@@ -57,14 +62,23 @@ def routes(settings, owners, owned, _page, prefs_path) -> list[Route]:
         mine = SR.find(rows, chat_session()) if chat_session() else None
         return "chat" if mine is not None and mine["id"] == row["id"] else "s/" + quote(row["id"], safe="")
 
+    def redirect_to(request: Request, to: str, query: str = "") -> RedirectResponse:
+        """A 302 to `to` ("chat", "s/<id>", "./"): relative to where the page was asked, or, from a trusted prefix, root-absolute for the two root pages
+        and under the prefix for the rest."""
+        pfx = trusted_prefix(request)
+        if pfx:
+            to = "/" + to if to in ("chat",) or to.startswith("s/") else pfx + "/" if to == "./" else pfx + "/" + to
+        else:
+            sent = (request.scope.get("raw_path") or request.url.path.encode()).split(b"?")[0]   # as sent: a %2F inside a name is no step
+            to = "../" * (sent.count(b"/") - 1) + to if to != "./" else to
+        return RedirectResponse(to + ("?" + query if query else ""), status_code=302)
+
     async def session_page_v3(request: Request) -> Response:
         name = request.path_params["name"]
         if name and not await advanced_on(request):
             to = await run_in_threadpool(name_target, name)
             if to is not None:
-                sent = (request.scope.get("raw_path") or request.url.path.encode()).split(b"?")[0]   # as sent: a %2F inside a name is no step
-                query = request.scope["query_string"].decode("latin-1")
-                return RedirectResponse("../" * (sent.count(b"/") - 1) + to + ("?" + query if query else ""), status_code=302)
+                return redirect_to(request, to, request.scope["query_string"].decode("latin-1"))
         return await session_page(request, ui="v3")
 
     async def advanced_on(request: Request) -> bool:
@@ -91,7 +105,7 @@ def routes(settings, owners, owned, _page, prefs_path) -> list[Route]:
         # /chat is the chat session's chat view (the page reads the address "#chat", static/address.js); /s/<name> is the same session as a plain session view.
         # With no chat session set there is no chat view: the root (relative, so a path prefix is kept)
         if not chat_session():
-            return RedirectResponse("./", status_code=302)
+            return redirect_to(request, "./")
         return await index(request, ui="v3")
 
     async def terminal_page(request: Request) -> Response:

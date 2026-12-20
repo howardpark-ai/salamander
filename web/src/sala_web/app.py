@@ -298,7 +298,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             not_reached=B.not_reached(board_doc, {"boards": st.your_move_cache.statuses(lang)}, {"boards": st.request_items.statuses(lang)})))
 
 
-    def _page(name: str, base: str = "./", ui: str = "", owner: bool = True) -> Response:
+    def _page(name: str, base: str = "./", ui: str = "", owner: bool = True, pages: str = "") -> Response:
         # the title bar's text is in the served page (paintBrand only repaints it), so a reload shows no flash of the bare name.
         suffix = brand_suffix()
         brand = htmllib.escape("salamander : " + suffix if suffix else "salamander")
@@ -306,7 +306,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         html = ((STATIC / name).read_text().replace("{{build}}", page).replace("{{v}}", page).replace("{{sv}}", styles)
                 .replace("{{brand}}", brand).replace("{{owner}}", htmllib.escape(owner_name()))
                 .replace("{{lang}}", _read_prefs(st.prefs_path)["lang"])   # the saved language is in the served page: no flash of the other
-                .replace("{{base}}", base).replace("{{ui}}", (f' data-ui="{ui}"' if ui else "") + ("" if owner else ' data-owner="0"')
+                .replace("{{base}}", base).replace("{{pages}}", f' data-pages="{htmllib.escape(pages)}"' if pages else "").replace("{{ui}}", (f' data-ui="{ui}"' if ui else "") + ("" if owner else ' data-owner="0"')
                 + (' data-tap="1"' if owner and TAP.enabled() else "")))   # data-tap: the chat's decision cards can be tapped (tapanswer.py), the owner's page only
         # the v3 script and style sheet are in the page's v3 blocks, which a page with no ui (the terminal's) is served without
         if ui != "v3":

@@ -35,6 +35,10 @@
   const V3 = UI === "v3";
   const PLAIN = new Map([["#sessions", "overview"], ["#schedules", "schedules"], ["#machines", "machines"], ["#usage", "usage"], ["#new", "new"], ["#harness", "harness"]]);
   const root = () => new URL("./", document.baseURI);
+  /* Behind a proxy that serves the chat view and a session's view at its own root and everything else under a prefix, the server marks the base
+     (data-pages="<prefix>"): "chat" and "s/<ref>" are then root-absolute addresses (/chat, /s/<ref>), the other views stay under the root above. */
+  const ROOT_PAGES = !!(base && base.dataset && base.dataset.pages);
+  const atOrigin = (p) => p === "chat" || p.startsWith("s/");
   const decode = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
   const hasPayload = (view) => /^#(search|side=)/.test(view);   // a view whose address has a query of its own
 
@@ -82,8 +86,9 @@
      this page's views (another path, or another query than the page's own on a view that has none). A view written after "#" wins. */
   function read(at) {
     const top = root().pathname;
-    if (!at.pathname.startsWith(top)) return null;
-    const own = ofPath(at.pathname.slice(top.length), at);
+    const rest = at.pathname.startsWith(top) ? at.pathname.slice(top.length) : ROOT_PAGES && atOrigin(at.pathname.slice(1)) ? at.pathname.slice(1) : null;
+    if (rest === null) return null;
+    const own = ofPath(rest, at);
     if (own === null) return null;
     const view = at.hash && path(at.hash) !== null ? at.hash : own;
     return !hasPayload(view) && at.search && at.search !== location.search ? null : view === "#list" ? "#sessions" : view;
@@ -97,7 +102,8 @@
 
   // the full address of a view; the page's own query (?debug=…) goes along, never another view's
   function url(view) {
-    const to = new URL(path(view) || "", root());
+    const p = path(view) || "";
+    const to = ROOT_PAGES && atOrigin(p) ? new URL("/" + p, root()) : new URL(p, root());
     if (!hasPayload(view) && !hasPayload(here())) to.search = location.search;
     return to.href;
   }
