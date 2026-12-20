@@ -9,7 +9,11 @@ the whole app, so the HTTP routes and the websockets, and any route added later,
   - On: a request is served only when its method and path are on ALLOWED below, or the identity lookup the owner check uses (owner.Owner.email_of: the
     app's cookie, the forwarded header when SALA_OWNER_IDENTITY_HEADER names it, the gate's cookie asked of the sign-in proxy, which keeps its answer
     in memory for 60 s) finds an address. Whether SALA_OWNER_EMAILS is set does not matter: the guard asks only whether there is an identity.
-  - Otherwise: HTTP 401 with a small JSON body and no redirect, and a websocket is closed before it is accepted (code 1008).
+  - Otherwise the answer is the board server's: a browser navigation (GET, Accept holds text/html, no websocket upgrade) is redirected (302) to the
+    board's `/ui/login?next=<this path and query, URL-encoded>`, a local path only; any other request gets 401, `text/plain`, the body BODY and
+    `Cache-Control: no-store`, with no Location. A websocket is closed before it is accepted (code 1008). With no board address set
+    (SALA_BOARD_URL) there is nowhere to send a browser, so it gets the 401 too. The login is on this host's own origin when the board's address
+    names the Host the request came in on (a relative Location), else on the board's origin.
 
 The allowed requests are the ones the sign-in proxy's own site file leaves open (GET and HEAD of the manifest, four icons and one script; POST of the
 three app sign-in doors), plus the questions the sign-in screen asks: GET /api/account, GET /app-signin/verify (it answers 401 itself) and the
@@ -19,19 +23,23 @@ GET /app-update/latest and GET /app-update/apk. Paths are compared exactly, as t
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from starlette.datastructures import Headers
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import HTTPConnection
-from starlette.responses import JSONResponse
+from starlette.responses import PlainTextResponse, RedirectResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from .config import sala_setting
+from .config import board_url, path_prefix, sala_setting
 from .door import is_app_door, is_key_door
 from .owner import proxy_key_matches
 
 SETTING = "SALA_REQUIRE_SIGNIN"
 ON_VALUES = ("1", "true", "on", "yes")
 WS_POLICY_CLOSE = 1008
+BODY = "signed out: open the board in the browser to sign in again"
+LOGIN_PATH = "/ui/login"
 
 _READ = ("GET", "HEAD")
 ALLOWED: dict[str, tuple[str, ...]] = {
@@ -70,6 +78,27 @@ def is_allowed_at_door(method: str, path: str, headers) -> bool:
     return method in APP_DOOR_ALLOWED.get(path, ()) and (is_app_door(headers) or (is_key_door(headers) and proxy_key_matches(headers)))
 
 
+def is_navigation(scope: Scope, headers: Headers) -> bool:
+    return scope["method"] == "GET" and "text/html" in headers.get("accept", "").lower() and headers.get("upgrade") is None
+
+
+def local_next(scope: Scope) -> str:
+    """The request's path and query as a local path: one leading "/", never "//" or "/\\" (a browser reads both as a host), no scheme."""
+    path = (path_prefix() + scope["path"]).lstrip("/\\")
+    query = scope.get("query_string", b"").decode("latin-1")
+    return "/" + path + ("?" + query if query else "")
+
+
+def login_redirect(scope: Scope, headers: Headers) -> str | None:
+    """Where the board's login is, with `next` set; None when no board address is set."""
+    board = board_url()
+    if not board:
+        return None
+    netloc = board.split("/")[2]
+    base = "" if headers.get("host", "").lower() == netloc.lower() else board.split("/")[0] + "//" + netloc
+    return f"{base}{LOGIN_PATH}?next={quote(local_next(scope), safe='')}"
+
+
 class SigninGuard:
     """ASGI middleware. `email_of(conn)` is the owner check's identity lookup (blocking: it may ask the proxy), run in a thread."""
 
@@ -92,4 +121,7 @@ class SigninGuard:
             await receive()   # the connect event; closing instead of accepting refuses the handshake
             await send({"type": "websocket.close", "code": WS_POLICY_CLOSE})
             return
-        await JSONResponse({"error": "sign-in required"}, status_code=401, headers={"Cache-Control": "no-store"})(scope, receive, send)
+        headers = Headers(scope=scope)
+        to = login_redirect(scope, headers) if is_navigation(scope, headers) else None
+        response: Response = RedirectResponse(to, status_code=302, headers={"Cache-Control": "no-store"}) if to else PlainTextResponse(BODY, status_code=401, headers={"Cache-Control": "no-store"})
+        await response(scope, receive, send)

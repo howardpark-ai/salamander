@@ -2,7 +2,7 @@
 
 Held, no browser:
   - SALA_REQUIRE_SIGNIN off (the default): every route answers as before, with or without an identity;
-  - on, no identity: one route of each group answers 401 with a tiny JSON body and no redirect, a websocket is closed before it is accepted (1008), and an
+  - on, no identity: one route of each group answers 401 with a one-line text body and no redirect, a websocket is closed before it is accepted (1008), and an
     unknown path is refused too (default deny, not a 404 that tells which routes exist); this holds with SALA_OWNER_EMAILS unset;
   - on, the allow-listed requests (and only those: another method of the same path is refused) reach their own handlers;
   - on, an identity (the forwarded header, or a gate cookie the source vouches for) is served; an owner-only route still answers 403 to an identity
@@ -28,7 +28,7 @@ DEMO = "demo@example.test"
 OTHER = "guest@example.test"
 HEADER = "X-Test-Identity"
 GATE = "__Host-sala_signin"
-BODY = {"error": "sign-in required"}
+BODY = "signed out: open the board in the browser to sign in again"
 
 # one route of each group the guard covers: (method, path)
 GROUPS = {
@@ -56,7 +56,7 @@ ALLOWED_OPEN = [("GET", "/manifest.webmanifest"), ("HEAD", "/manifest.webmanifes
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    for k in ("SALA_REQUIRE_SIGNIN", "SALA_OWNER_EMAILS", "SALA_OWNER_IDENTITY_HEADER", "SALA_ACCOUNT_SOURCE"):
+    for k in ("SALA_REQUIRE_SIGNIN", "SALA_OWNER_EMAILS", "SALA_OWNER_IDENTITY_HEADER", "SALA_ACCOUNT_SOURCE", "SALA_BOARD_URL"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-config"))
     claude = tmp_path / "claude"
@@ -80,7 +80,7 @@ def as_(email):
 def turned_away(r) -> bool:
     if r.request.method == "HEAD":   # no body to read
         return r.status_code == 401 and "location" not in r.headers
-    return r.status_code == 401 and r.content.startswith(b"{") and r.json() == BODY and "location" not in r.headers and len(r.content) < 64
+    return r.status_code == 401 and r.text == BODY and "location" not in r.headers and r.headers.get("content-type", "").startswith("text/plain")
 
 
 def call(client, method, path, **kw):
@@ -282,3 +282,76 @@ def test_the_allow_list_is_exactly_the_documented_one():
     assert {p for p, ms in SG.ALLOWED.items() if "POST" in ms} == {"/app-signin/pickup", "/app-signin/nonce", "/app-signin/google"}
     assert all(ms == ("POST",) for p, ms in SG.ALLOWED.items() if p.startswith("/app-signin/") and p != "/app-signin/verify")
     assert not any(m in ("PUT", "PATCH", "DELETE") for ms in SG.ALLOWED.values() for m in ms)
+
+
+HTML = {"accept": "text/html,application/xhtml+xml"}
+BOARD = "https://board.example.test"
+
+
+def test_a_script_call_gets_the_board_s_text_401(env):
+    on(env)
+    env["mp"].setenv("SALA_BOARD_URL", BOARD)
+    r = env["client"].get("/api/prefs", headers={"accept": "application/json"})
+    assert r.status_code == 401
+    assert r.headers["content-type"] == "text/plain; charset=utf-8"
+    assert r.content == b"signed out: open the board in the browser to sign in again"
+    assert r.headers["cache-control"] == "no-store"
+    assert "location" not in r.headers
+    p = env["client"].post("/api/prefs", headers=HTML)   # not a GET: no redirect even for a browser's Accept
+    assert p.status_code == 401 and "location" not in p.headers
+
+
+def test_a_browser_navigation_is_sent_to_the_board_login_with_next(env):
+    on(env)
+    env["mp"].setenv("SALA_BOARD_URL", BOARD + "/home")
+    r = env["client"].get("/s/demo-lane?tab=a b&x=1", headers=HTML)
+    assert r.status_code == 302
+    assert r.headers["location"] == BOARD + "/ui/login?next=%2Fs%2Fdemo-lane%3Ftab%3Da%2520b%26x%3D1"
+    assert r.headers["cache-control"] == "no-store"
+
+
+def test_the_login_is_a_relative_address_when_the_board_is_on_the_request_s_own_host(env):
+    on(env)
+    env["mp"].setenv("SALA_BOARD_URL", "https://testserver")
+    r = env["client"].get("/chat", headers=HTML)
+    assert r.status_code == 302 and r.headers["location"] == "/ui/login?next=%2Fchat"
+
+
+@pytest.mark.parametrize("path", ["//evil.example/x", "///evil.example", "/\\evil.example", "/https://evil.example/x", "//", "/%2F%2Fevil.example"])
+def test_next_never_leaves_the_site(env, path):
+    from urllib.parse import parse_qs, urlsplit
+
+    on(env)
+    env["mp"].setenv("SALA_BOARD_URL", BOARD)
+    r = env["client"].get(path, headers=HTML)
+    assert r.status_code == 302
+    u = urlsplit(r.headers["location"])
+    assert (u.scheme, u.netloc, u.path) == ("https", "board.example.test", "/ui/login")
+    nxt = parse_qs(u.query)["next"][0]
+    assert nxt.startswith("/") and not nxt.startswith("//") and not nxt.startswith("/\\")
+    assert "://" not in nxt.split("?")[0].split("/")[1]
+
+
+def test_an_absolute_url_shaped_request_target_stays_a_path(env):
+    from urllib.parse import parse_qs, urlsplit
+
+    on(env)
+    env["mp"].setenv("SALA_BOARD_URL", BOARD)
+    r = env["client"].get("/?u=https://evil.example", headers=HTML)
+    nxt = parse_qs(urlsplit(r.headers["location"]).query)["next"][0]
+    assert nxt == "/?u=https://evil.example"   # inside the encoded value, so the board reads it as a query of a local path
+
+
+def test_a_navigation_with_no_board_address_gets_the_text_401(env):
+    on(env)
+    r = env["client"].get("/", headers=HTML)
+    assert turned_away(r)
+
+
+def test_a_signed_in_navigation_is_served_and_the_guard_off_redirects_nothing(env):
+    env["mp"].setenv("SALA_BOARD_URL", BOARD)
+    off = env["client"].get("/api/prefs", headers=HTML)   # off by default
+    assert off.status_code == 200 and "location" not in off.headers
+    on(env)
+    r = env["client"].get("/api/prefs", headers={**HTML, **as_(DEMO)})
+    assert r.status_code == 200

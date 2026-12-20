@@ -326,8 +326,11 @@ every route and every websocket, including any route added later. It is off by d
 only when it is on the list below or it carries an identity: the app's own session cookie, the header named by `SALA_OWNER_IDENTITY_HEADER`, or a gate
 cookie the proxy vouches for through `SALA_ACCOUNT_SOURCE` (the same lookup the owner check uses; the proxy's answer is kept in memory for 60 s, so it is asked
 once per cookie a minute, not once per request). Whether `SALA_OWNER_EMAILS` is set does not matter: the guard asks only whether there is an identity, and the
-owner-only routes keep their own `403` for an identity that is not on the owner list. Any other request gets `401` with a one-line JSON body (no redirect, no
-page), and a websocket is closed before it is accepted (code 1008).
+owner-only routes keep their own `403` for an identity that is not on the owner list. Any other request is answered the way the board
+answers a signed-out one: a browser navigation (`GET` with `Accept: text/html`, not a websocket upgrade) is redirected (`302`) to the board's
+`/ui/login?next=<this path and query, URL-encoded>` (a local path only, never `//` or a host; the board is `SALA_BOARD_URL`, and the address is relative when
+that is the Host the request came in on); every other request gets `401`, `text/plain`, the body `signed out: open the board in the browser to sign in again`,
+`Cache-Control: no-store` and no `Location`. With no `SALA_BOARD_URL` a browser gets the `401` too. A websocket is closed before it is accepted (code 1008).
 
 Allowed with no identity, the same open paths as the proxy's own site file and nothing more of the app: `GET`/`HEAD` of `/manifest.webmanifest`, `/sw.js`,
 the four icons under `/static/icons/` (`icon-192.png`, `icon-512.png`, `icon-512-maskable.png`, `apple-touch-icon.png`) and
