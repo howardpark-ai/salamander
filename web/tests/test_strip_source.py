@@ -230,7 +230,7 @@ def test_an_arrived_row_nothing_closed_stays_past_two_hours(w, monkeypatch):
 
 def test_the_panel_shows_every_row_newest_first(w, monkeypatch):
     w.lines(*background_agent_turn())
-    projected = [SP.Row(f"m{i}", f"ask {i}", "working", "", float(i), sent=float(i)) for i in range(11)]
+    projected = [SP.Row(f"m{i}", f"ask {i}", "answer-ready", "", float(i), sent=float(i)) for i in range(11)]
     monkeypatch.setattr(SP, "project", lambda facts, now: projected)
     assert [r["text"] for r in SSRC.rows(w.sess, w.projects, w.state, T0 + 30, w.cache)] == [f"ask {i}" for i in range(10, -1, -1)]
 
