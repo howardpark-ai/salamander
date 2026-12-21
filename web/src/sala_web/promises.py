@@ -12,9 +12,10 @@ Shape. A record is <state>/chat-record/promises/<session stem>.<seq>.json, one J
   text       the reply's first clause (`chatledger.clause_of`)
   state      "open", or "void" when the reply was refused
 
-One transaction. `chatstore.append` calls `open_for` under the lock the line is written under, before the line: the record is written whole (a temporary file, then a
-rename), and when the line's write then fails the record is taken away again. So a failed write leaves neither; a record whose line never came (the process dying
-between the two writes) is the one state a crash can leave, and it is told by its reply_id missing from the store. The file name carries the number, so a repeated open
+The reply comes first. `chatstore.append` writes the line, then calls `open_for` under the same lock: the record is written whole (a temporary file, then a rename; a
+failed write removes its temporary file). The chat reply is never lost because of the record. When the record cannot be written (folder missing or not writable, disk
+full) the line stays and the failure is logged once with the reply id; a line with no record is the visible sign of it, and a crash between the two writes leaves the
+same state. A record never names a line that was not stored, so a later line never meets a record of another id. The file name carries the number, so a repeated open
 of one id rewrites one file and never makes a second record."""
 
 from __future__ import annotations
@@ -41,12 +42,16 @@ def _path(root: Path, session: str, seq: int) -> Path:
 def _write(path: Path, rec: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
-        os.write(fd, (json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
-    finally:
-        os.close(fd)
-    os.replace(tmp, path)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, (json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+        os.replace(tmp, path)
+    except BaseException:
+        _unlink(tmp)      # no orphan temporary file after a failed write
+        raise
 
 
 def get(root: Path, session: str, seq: int) -> dict | None:
@@ -73,8 +78,7 @@ def all_records(root: Path) -> list[dict]:
 
 
 def open_for(root: Path, session: str, line: dict, stem: str):
-    """Write the open record of the reply `line` (the dict `append` is about to store). Returns the undo that takes it away again. Opening the same id twice is one
-    record. A clause that cannot be made is "" and the record is written all the same: the promise is the reply, not its summary."""
+    """Write the open record of the reply `line` (the dict `append` has just stored). Opening the same id twice is one record. A clause that cannot be made is "" and the record is written all the same: the promise is the reply, not its summary."""
     from . import chatledger as CL      # chatledger imports chatstore, so it is imported when used
     try:
         text = CL.clause_of(line.get("body") or "")
@@ -83,21 +87,17 @@ def open_for(root: Path, session: str, line: dict, stem: str):
     path = _path(root, session, line["seq"])
     rec = {"id": line["id"], "session": session, "sid": stem, "reply_id": line["id"], "opened_at": line["ts"], "text": text, "state": OPEN if line.get("status") == "ok" else VOID}
     _write(path, rec)
-    return lambda: _unlink(path)
 
 
-def void_for(root: Path, session: str, ref: str):
-    """Void the record of the reply `ref`, when there is one that is open. Returns the undo that opens it again, or None when nothing changed."""
+def void_for(root: Path, session: str, ref: str) -> None:
+    """Void the record of the reply `ref`, when there is one that is open. A reply with no record changes nothing."""
     try:
         seq = int(ref.rsplit(":", 1)[1])
     except (ValueError, IndexError, AttributeError):
-        return None
-    path = _path(root, session, seq)
+        return
     rec = get(root, session, seq)
-    if rec is None or rec.get("state") != OPEN:
-        return None
-    _write(path, {**rec, "state": VOID})
-    return lambda: _write(path, rec)
+    if rec is not None and rec.get("state") == OPEN:
+        _write(_path(root, session, seq), {**rec, "state": VOID})
 
 
 def _unlink(path: Path) -> None:

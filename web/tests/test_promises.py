@@ -1,7 +1,7 @@
 """The promise record (promises.py): one open record per `[pre-answer]` reply, opened in the same locked write as the reply's store line.
 
-Held here: a `[pre-answer]` reply writes its record with the line (id, reply_id, text, state); other replies write none; a write that fails (the line's or the
-record's) leaves both or neither; a refused reply voids its record; the same id opened twice is one record. Names and texts are invented; every temporary folder is
+Held here: a `[pre-answer]` reply writes its record with the line (id, reply_id, text, state); other replies write none; a failed line write leaves no record; a failed
+record write keeps the line and logs it; a crash between the two leaves a line with no record; a refused reply voids its record; the same id opened twice is one record. Names and texts are invented; every temporary folder is
 removed as the test ends."""
 
 from __future__ import annotations
@@ -70,15 +70,55 @@ def test_a_failed_line_write_leaves_no_record(tmp_path, monkeypatch):
     assert PM.all_records(root) == [] and CS.read(root, NAME) == []
 
 
-def test_a_failed_record_write_leaves_no_line(tmp_path, monkeypatch):
+def test_a_failed_record_write_keeps_the_line_and_logs_once_with_its_id(tmp_path, monkeypatch, caplog):
     root = state(tmp_path)
 
     def failing(*a, **k):
         raise OSError("no room for the record")
 
     monkeypatch.setattr(PM, "_write", failing)
-    assert CS.safely(CS.write_reply, root, NAME, "[pre-answer] Looking.") is None
-    assert PM.all_records(root) == [] and CS.read(root, NAME) == []
+    with caplog.at_level("WARNING", logger="sala.chatstore"):
+        rid = CS.write_reply(root, NAME, "[pre-answer] Looking.")
+    assert rid == f"r:{NAME}:1" and [r["id"] for r in CS.read(root, NAME)] == [rid]
+    assert PM.all_records(root) == []
+    assert [r.getMessage() for r in caplog.records if rid in r.getMessage()] == [f"chat store: record for {rid} failed: OSError"]
+
+
+def test_an_unwritable_record_folder_keeps_the_reply(tmp_path):
+    root = state(tmp_path)
+    (root / "chat-record").mkdir()
+    (root / "chat-record" / "promises").write_text("a file where the folder should be")
+    rid = CS.write_reply(root, NAME, "[pre-answer] Looking.")
+    assert [r["id"] for r in CS.read(root, NAME)] == [rid] and PM.all_records(root) == []
+
+
+class Crash(BaseException):
+    """Stands for the process dying between the line and the record."""
+
+
+def test_a_crash_between_line_and_record_leaves_a_line_with_no_record(tmp_path, monkeypatch):
+    root = state(tmp_path)
+    with monkeypatch.context() as m:
+        def dies(*a, **k):
+            raise Crash()
+        m.setattr(PM, "open_for", dies)
+        with pytest.raises(Crash):
+            CS.write_reply(root, NAME, "[pre-answer] First.")
+    assert [r["id"] for r in CS.read(root, NAME)] == [f"r:{NAME}:1"] and PM.all_records(root) == []
+    rid = CS.write_reply(root, NAME, "[pre-answer] Second.")
+    (rec,) = PM.all_records(root)
+    assert rid == f"r:{NAME}:2" and rec["id"] == rec["reply_id"] == rid and rec["text"] == "Second."
+
+
+def test_a_failed_record_write_leaves_no_temporary_file(tmp_path, monkeypatch):
+    root = state(tmp_path)
+
+    def failing(src, dst):
+        raise OSError("rename refused")
+
+    monkeypatch.setattr(PM.os, "replace", failing)
+    CS.write_reply(root, NAME, "[pre-answer] Looking.")
+    assert os.listdir(root / "chat-record" / "promises") == []
 
 
 def test_a_refused_reply_voids_its_record(tmp_path):
@@ -121,3 +161,18 @@ def test_a_repeated_write_of_the_same_text_is_a_second_line_with_its_own_record(
     b = CS.write_reply(root, NAME, "[pre-answer] Looking.")
     assert [r["id"] for r in PM.all_records(root)] == [a, b]
     assert len({r["id"] for r in PM.all_records(root)}) == 2
+
+
+def test_a_void_whose_record_cannot_be_written_still_writes_its_void_line(tmp_path, monkeypatch, caplog):
+    root = state(tmp_path)
+    rid = CS.write_reply(root, NAME, "[pre-answer] Looking.")
+
+    def failing(*a, **k):
+        raise OSError("no room for the record")
+
+    monkeypatch.setattr(PM, "_write", failing)
+    with caplog.at_level("WARNING", logger="sala.chatstore"):
+        vid = CS.void_last(root, NAME)
+    assert vid is not None and [(r["id"], r["status"]) for r in CS.read(root, NAME)] == [(rid, "refused")]
+    assert PM.all_records(root)[0]["state"] == "open"
+    assert any(vid in r.getMessage() for r in caplog.records)

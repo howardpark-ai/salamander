@@ -591,8 +591,8 @@ def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind:
            src: str = "", ts_ms: int | None = None, zone=None, ref: str | None = None, uploads: list | None = None, within=None) -> str:
     """Add one line to `session`'s file and return its id. The number is the file's last plus one, taken under the lock the write happens under. Raises OSError when
     the file cannot be written and ValueError for a bad name, before anything is written.
-    `within(line, stem)` runs under that lock before the line is written and returns an undo (or None): a promise record opens or voids in the same transaction. When it
-    raises, nothing is written; when the line's write fails, the undo runs and the error goes on."""
+    `within(line, stem)` runs under that lock after the line is written: a promise record opens or voids in the same transaction scope. The reply comes first and is
+    never undone: when `within` raises, the error is logged once with the line's id and the line stays (a line with no record is the sign of the failed record)."""
     if status not in ("ok", "refused"):
         _stem(session)
         raise ValueError(f"bad status {status!r}")
@@ -614,16 +614,12 @@ def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind:
                 line["uploads"] = [{"path": str(p), "image": bool(img)} for p, img in uploads]
             size = os.fstat(fd).st_size
             glue = b"\n" if size and os.pread(fd, 1, size - 1) != b"\n" else b""     # a cut-short last line ends first
-            undo = within(line, stem) if within else None
-            try:
-                os.write(fd, glue + (json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
-            except BaseException:
-                if undo:
-                    try:
-                        undo()
-                    except Exception as e:      # noqa: BLE001 - the write's own error is the one that goes on
-                        log.warning("chat store: undo failed: %s", type(e).__name__)
-                raise
+            os.write(fd, glue + (json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
+            if within:
+                try:
+                    within(line, stem)
+                except Exception as e:      # noqa: BLE001 - the line is stored; a line with no record is the sign the record failed
+                    log.warning("chat store: record for %s failed: %s", line["id"], type(e).__name__)
         finally:
             os.close(fd)
         try:
