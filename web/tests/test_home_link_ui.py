@@ -40,6 +40,7 @@ PAGES = {
     "search": ("/search?q=demo", "/search"),
     "harness": ("/harness", "/harness"),
     "jobs": ("/jobs", "/jobs"),
+    "job": ("/jobs/nightly-sync", "/jobs/{name}"),
     "board": ("/board?/closed", "/board"),
     "new": ("/new", "/new"),
     "side": ("/side", "/side"),
