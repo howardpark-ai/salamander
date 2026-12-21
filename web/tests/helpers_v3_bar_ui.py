@@ -13,7 +13,7 @@ SIZES = [pytest.param(PHONE, id="phone"), pytest.param(DESKTOP, id="desktop")]
 
 SCHEMES = ["light", "dark"]
 
-STRIP_UP = "document.querySelectorAll('#chat-strip-wait .wait-tab').length === 2 && !document.querySelector('#chat-strip-wait').hidden"
+STRIP_UP = "document.querySelectorAll('#chat-strip-wait .wait-tab').length === 1 && !document.querySelector('#chat-strip-wait').hidden"
 
 MEASURE = r"""(() => {
   const q = (s) => document.querySelector(s);

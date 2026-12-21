@@ -120,7 +120,7 @@ def test_in_the_app_the_bar_with_reload_is_one_row_at_360_px_with_two_digit_coun
     ids = [p["id"] for p in m["parts"]]
     assert "menu-reload" not in ids and (ids[-2:] == ["call-btn", "top-menu-btn"] if advanced else ids[-1:] == ["call-btn"]), m   # call, then the ⋯ button where the bar has it (Reload is the popup's row)
     assert m["bar"]["h"] <= 46 and m["scroll"][0] <= m["scroll"][1] and m["page"][0] <= m["page"][1], m
-    assert [t.rsplit(" ", 1)[-1] for t in m["text"]] == [str(counts[0]), str(counts[1])], m
+    assert [t.rsplit(" ", 1)[-1] for t in m["text"]] == [str(counts[0])], m      # the second list has no tab: it is the band above the input
     top = min(p["t"] for p in m["parts"])
     for p in m["parts"]:
         assert p["t"] - top <= 8 and p["l"] >= m["bar"]["l"] - 0.5 and p["r"] <= m["bar"]["r"] + 0.5, (p, m)   # one row, inside the bar

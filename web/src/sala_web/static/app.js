@@ -406,7 +406,7 @@ async function saveList(key, compute) {
    On the page all of this (the entry's link, the strip, the label, the kept-back turns, the chat layer) is the CHAT VIEW, the address "#chat" (chat); the session's own address
    "#s=<name>" there is a PLAIN session view: no strip, no label, every turn (the page asks the transcript and the stream for `all=1`). (chatViewShown keeps a `v3` false branch, where the session's own address is the chat view; no page takes it, the node tests do.) */
 const CHAT_MARKS_MS = 25000, CHAT_STRIP_MS = 350;
-const chatView = { data: null, reading: false, again: false, soon: 0, seen: null, fresh: new Set(), ui: null, drawn: "", kept: false, waitOpen: false, waitTab: "move", waitRove: "move", confirming: new Set(), opening: new Map() };   // data: the last answer of api/chat; drawn: the key of what the strip shows; kept: the switch (show the kept-back lines); waitOpen: a pinned list is opened (closed at every page load); waitTab: which one, or the one last opened; waitRove: the tab the Tab key reaches; confirming: the ready rows whose tap is on its way; opening: the replies whose open the server took (uuid -> the time it did), shown as "Writing..." until the strip no longer lists them
+const chatView = { data: null, reading: false, again: false, soon: 0, seen: null, fresh: new Set(), ui: null, drawn: "", kept: false, waitOpen: false, confirming: new Set(), opening: new Map() };   // data: the last answer of api/chat; drawn: the key of what the strip shows; kept: the switch (show the kept-back lines); waitOpen: the bar's list is opened (closed at every page load); confirming: the ready rows whose tap is on its way; opening: the replies whose open the server took (uuid -> the time it did), shown as "Writing..." until the strip no longer lists them
 const V3 = document.documentElement.getAttribute("data-ui") === "v3";
 // the open session is shown as the chat view: its strip and panel, the label, the chat layer, the kept-back turns. On the page only at "#chat"; "#s=<the chat session>" there is a plain session (chatViewShown, shared.js)
 const inChatView = (s) => chatViewShown(s, V3, !!s && s.name === state.selected && state.chatOpen);
@@ -568,12 +568,12 @@ function buildChatStrip() {
   // no heading of its own: the tab above already says "<group> · N", and paintChatWait gives the panel that text as its aria-label
   // the note on what these lines are is not drawn under the list either: it sits behind the (?) in the bar, with the second list's (see chatHelpText)
   const moveNone = el("p", { class: "wait-empty", hidden: true }), wait = el("section", { class: "wait", id: "chat-strip-wait-panel", hidden: true, role: "tabpanel", "aria-labelledby": "chat-strip-tab-move" }, waitList, moveNone, waitNote);   // moveNone: the one line of an empty list (paintChatWait gives it its words with the group name)
-  // the second list and the bar of two tabs over both: closed is how every page load starts
-  const onitList = el("ul", { class: "wait-list" }), onitNone = el("p", { class: "wait-empty", ...tx("chat.onit.none") });
-  // the help line of this list is not drawn under it: it sits behind a (?) in the bar and shows only while that is pressed (chatHelp)
+  // the second list is the BAND above the composer (#chat-wait-band), not a tab of the bar: the messages still waiting for an answer, drawn only while one waits
+  const onitList = el("ul", { class: "wait-list" });
+  // the help line of this list is not drawn under it: it sits behind a (?) in the band's head and shows only while that is pressed
   const onitNote = el("p", { class: "wait-err", role: "status" });   // a press that could not be taken says so here (pressHeld)
   const openOrig = el("section", { class: "open-orig", hidden: true, "aria-live": "polite" });   // the original messages of a reply when no session is running (pressHeld, drawOriginals): text only
-  const onit = el("section", { class: "wait", id: "chat-strip-onit-panel", hidden: true, role: "tabpanel", "aria-labelledby": "chat-strip-tab-onit" }, onitList, onitNone, onitNote, openOrig);
+  const onit = el("section", { class: "wait", id: "chat-strip-onit-panel", role: "region", "aria-labelledby": "chat-wait-band-line" }, onitList, onitNote, openOrig);
   const tab = (key, panel, ...kids) => {
     // each tab carries its own chevron, drawn inside it after its words (down while its list is shut, up while it is the open one) and said by the tab's aria-expanded
     const b = el("button", { type: "button", class: "wait-tab", role: "tab", id: "chat-strip-tab-" + key, "data-list": key, "aria-selected": "false", "aria-expanded": "false", "aria-controls": panel },
@@ -581,11 +581,10 @@ function buildChatStrip() {
     b.addEventListener("click", () => chatPickList(key));
     return b;
   };
-  const moveLine = el("span", { class: "wait-tab-line" }), onitLine = el("span", { class: "wait-tab-line" });
-  const moveTab = tab("move", "chat-strip-wait-panel", moveLine), onitTab = tab("onit", "chat-strip-onit-panel", onitLine);
-  const tabs = el("div", { class: "wait-tabs", role: "tablist", ...tx("chat.onit.tabs", null, "aria-label") }, moveTab, onitTab);
-  tabs.addEventListener("keydown", chatTabKeys);
-  // one (?) for both lists: its box says what the open list is (chatHelpText), and its label is the same for both
+  const moveLine = el("span", { class: "wait-tab-line" });
+  const moveTab = tab("move", "chat-strip-wait-panel", moveLine);
+  const tabs = el("div", { class: "wait-tabs", role: "tablist", ...tx("chat.onit.tabs", null, "aria-label") }, moveTab);
+  // the (?) of the bar: its box says what the open list is (chatHelpText)
   const help = el("button", { type: "button", class: "wait-help", hidden: true, "aria-expanded": "false", "aria-controls": "chat-strip-onit-help" },
     el("span", { class: "q", "aria-hidden": "true", text: "?" }));
   const pop = el("div", { class: "wait-pop", id: "chat-strip-onit-help", role: "note", hidden: true });
@@ -596,7 +595,17 @@ function buildChatStrip() {
   document.addEventListener("click", (e) => { if (shouldCloseStrip(e.target, $("#chat-strip-wait"), chatView.waitOpen, e.detail ? e : null)) { chatView.waitOpen = false; paintChatWait(); } });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing && !pop.hidden) { chatHelp(false); if (pop.contains(document.activeElement)) help.focus(); } });
   const bar = el("div", { class: "wait-bar" }, tabs, help, pop);
-  $("#chat-strip-wait").replaceChildren(bar, wait, onit);
+  $("#chat-strip-wait").replaceChildren(bar, wait);
+  // the band: a head of one line (the words, the count and a (?) whose box says what the list is) over the list, which scrolls inside the band
+  const bandLine = el("span", { class: "wait-band-line", id: "chat-wait-band-line" });
+  const bandHelp = el("button", { type: "button", class: "wait-help", "aria-expanded": "false", "aria-controls": "chat-wait-band-help", ...tx("chat.onit.help", null, "aria-label") }, el("span", { class: "q", "aria-hidden": "true", text: "?" }));
+  const bandPop = el("div", { class: "wait-pop", id: "chat-wait-band-help", role: "note", hidden: true });
+  const bandOpen = (on) => { bandPop.hidden = !on; bandHelp.setAttribute("aria-expanded", String(on)); };
+  bandHelp.addEventListener("click", () => bandOpen(bandPop.hidden));
+  document.addEventListener("click", (e) => { if (!bandPop.hidden && !bandHelp.contains(e.target)) bandOpen(false); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing && !bandPop.hidden) { bandOpen(false); if (bandPop.contains(document.activeElement)) bandHelp.focus(); } });
+  const band = $("#chat-wait-band");
+  band.replaceChildren(el("div", { class: "wait-band-head" }, bandLine, bandHelp, bandPop), onit);
   // the switch: shows or hides the kept-back lines of the thread (a class on the body; the server already holds back the turns the owner did not start)
   const sw = el("input", { type: "checkbox", id: "chat-strip-kept" });
   sw.checked = chatView.kept;
@@ -605,12 +614,10 @@ function buildChatStrip() {
   const kept = el("div", { class: "kept-row" },
     el("label", { class: "kept-toggle", for: "chat-strip-kept" }, sw, swText, countEl));
   $("#chat-strip").replaceChildren(kept);
-  chatView.ui = { waitList, waitNote, moveNone, onitNote, openOrig, wait, onit, onitList, onitNone, help, pop, moveTab, moveLine, onitTab, onitLine, swText, countEl };
+  chatView.ui = { waitList, waitNote, moveNone, onitNote, openOrig, wait, onit, onitList, band, bandLine, bandPop, bandHelp, bandOpen, help, pop, moveTab, moveLine, swText, countEl };
 }
-// the lines of the open list's (?), each [key] or [key, vars]: the second list has its own note, which names the first list; the
-// first has the note on the owner's moves
+// the lines of the bar's (?), each [key] or [key, vars]: the note on the owner's moves (the band's own (?) has its note, chat.onit.note)
 function chatHelpParts(group) {
-  if (chatView.waitTab === "onit") return [["chat.onit.note", { group }]];
   return [["chat.wait.note"]];
 }
 // the box says each line on its own, built anew only when the lines change, so a read leaves an open box alone (SalaI18n.apply re-words the lines on a
@@ -621,7 +628,7 @@ function chatHelpText(parts) {
   u.pop.setAttribute("data-says", says);
   for (const [k, v] of Object.entries(label)) u.help.setAttribute(k, v);
 }
-// the (?) of the bar, there only while a list is open: shows that list's note in a small box under the bar, or hides it again
+// the (?) of the bar, there only while the list is open: shows that list's note in a small box under the bar, or hides it again
 function chatHelp(on, how = "pin") {
   const u = chatView.ui;
   u.pop.hidden = !on;
@@ -641,59 +648,53 @@ function shouldCloseStrip(target, pin, open, at) {
 }
 // a tab opens its list; a press on the open one's tab closes it
 function chatPickList(key) {
-  const again = chatView.waitOpen && chatView.waitTab === key;
-  Object.assign(chatView, { waitTab: key, waitRove: key, waitOpen: !again });
+  chatView.waitOpen = !chatView.waitOpen;
   paintChatWait();
 }
-// the phone's drawer rows (v3-rail.js) open a list outright; a press on the one already open leaves it open
+// the drawer's rows (v3-rail.js): the owner's-moves row opens its list outright (a press on the one already open leaves it open); the waiting count takes the owner to the chat, to the band above its input
 function chatOpenList(key) {
   if (!chatView.ui) return;
-  Object.assign(chatView, { waitTab: key, waitRove: key, waitOpen: true });
+  if (key === "onit") { chatGoChat(); setTimeout(() => { const b = chatView.ui.band; if (b && !b.hidden) b.scrollIntoView({ block: "nearest" }); }, 0); return; }
+  chatView.waitOpen = true;
   paintChatWait();
 }
-// the arrow keys, Home and End move between the tabs, as in a tab list; Enter or Space (a button's own click) opens the one reached
-function chatTabKeys(e) {
-  const tabs = [chatView.ui.moveTab, chatView.ui.onitTab], i = tabs.indexOf(e.target);
-  const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: tabs.length - 1 }[e.key];
-  if (i < 0 || to === undefined) return;
-  e.preventDefault();
-  const next = tabs[(to + tabs.length) % tabs.length];
-  chatView.waitRove = next.dataset.list;
-  for (const t of tabs) t.setAttribute("tabindex", t === next ? "0" : "-1");
-  next.focus();
-}
-// the pinned bar and its two lists, the owner's moves and the session's own lines: not drawn with nothing in either; a list shows only while it is opened
+// the pinned bar and its list of the owner's moves (shown only while it is opened), and the band above the input with the messages still waiting for an answer (drawn only while one waits, in the chat view)
 function paintChatWait() {
   const u = chatView.ui, d = chatView.data || {}, n = chatMoveCount(d), onIt = d.motion || [], onCount = d.count | 0;   // the header number is the server's `count` of the list: this page counts nothing
   const open = chatView.waitOpen;
-  $("#chat-strip-wait").hidden = !chatEntryOn();   // never by the counts: the bar and both tabs are there at 0 too, on every page; only no chat session hides it
-  u.wait.hidden = !(open && chatView.waitTab === "move");
+  $("#chat-strip-wait").hidden = !chatEntryOn();   // never by the counts: the bar and its tab are there at 0 too, on every page; only no chat session hides it
+  u.wait.hidden = !open;
   const group = chatGroupName(d.group);
   u.moveLine.textContent = tl("chat.strip.line", { n, group });
   u.moveNone.hidden = n > 0;
   u.moveNone.textContent = tl("chat.wait.none", { group });
   u.wait.setAttribute("aria-label", u.moveLine.textContent);
-  paintChatBar(onIt, onCount, n, group, open);
-  if (window.SalaV3Waits) SalaV3Waits.paint({ on: chatEntryOn(), n, onit: onCount, group });   // the phone's drawer rows say the same counts the (hidden) tabs do
+  paintChatBar(n, group, open);
+  paintChatBand(onIt, onCount, group);
+  if (window.SalaV3Waits) SalaV3Waits.paint({ on: chatEntryOn(), n, onit: onCount, group });   // the sidebar's counts say the same numbers the bar and the band do
 }
-// the two tabs, their counts and each tab's chevron; the second list's own lines
-function paintChatBar(onIt, onCount, n, group, open) {
+// the band above the input: there while the chat view is open and a message waits, so it holds the room of its rows only then
+function paintChatBand(onIt, onCount, group) {
+  const u = chatView.ui, show = chatSelected() && onIt.length > 0;
+  u.band.hidden = !show;
+  u.bandLine.textContent = tl("chat.onit.line", { n: onCount });
+  u.onit.setAttribute("aria-label", u.bandLine.textContent);
+  const parts = [["chat.onit.note", { group }]], says = JSON.stringify(parts);   // the band's own (?) note, with the first list's name
+  if (u.bandPop.getAttribute("data-says") !== says) { u.bandPop.replaceChildren(...parts.map(([key, vars]) => el("span", tx(key, vars)))); u.bandPop.setAttribute("data-says", says); }
+  if (!show) u.bandOpen(false);
+}
+// the tab, its count and its chevron
+function paintChatBar(n, group, open) {
   const u = chatView.ui, parts = chatHelpParts(group);
-  u.onit.hidden = !(open && chatView.waitTab === "onit");
   u.help.hidden = !open;
   // the box follows its text: another list's (?) text, other lines in the open list's, or a list shut, closes it
   if (u.help.hidden || u.pop.getAttribute("data-says") !== JSON.stringify(parts)) chatHelp(false);
   if (!u.help.hidden) chatHelpText(parts);
-  u.onitLine.textContent = tl("chat.onit.line", { n: onCount });
-  u.onitTab.setAttribute("aria-label", u.onitLine.textContent);
-  u.onitList.hidden = !onIt.length;
-  u.onitNone.hidden = onIt.length > 0;
-  for (const [key, tab, count] of [["move", u.moveTab, n], ["onit", u.onitTab, onCount]]) {
-    tab.setAttribute("aria-selected", String(open && chatView.waitTab === key));
-    tab.setAttribute("aria-expanded", String(open && chatView.waitTab === key));
-    tab.setAttribute("tabindex", chatView.waitRove === key ? "0" : "-1");
-    tab.classList.toggle("zero", !count);
-  }
+  const tab = u.moveTab;
+  tab.setAttribute("aria-selected", String(open));
+  tab.setAttribute("aria-expanded", String(open));
+  tab.setAttribute("tabindex", "0");
+  tab.classList.toggle("zero", !n);
 }
 // Every row of the second list shows its time since (relTime, the page's own "5 min ago"), at the end of its one line.
 // the exact time of a line in the page's zone: the clock and the zone's label on the day of `now`, else the date too (sleptAt, shared.js: "Thu, Oct 22, 09:05 KST")
@@ -834,7 +835,7 @@ function drawOriginals(doc) {
   }
   kids.push(el("button", { type: "button", class: "open-orig-close", text: tl("chat.open.close"), onclick: () => {
     box.hidden = true; box.replaceChildren();
-    const next = document.querySelector('#chat-strip-onit-panel [role="button"]') || document.getElementById("chat-strip-tab-onit");      // focus stays in the strip, not on the body
+    const next = document.querySelector('#chat-strip-onit-panel [role="button"]') || chatView.ui.bandHelp;      // focus stays in the band, not on the body
     if (next && next.focus) next.focus();
   } }));
   box.replaceChildren(...kids);

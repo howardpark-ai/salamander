@@ -691,6 +691,8 @@
     </section>
     <footer id="composer">
       <button id="jump" class="jump" type="button" aria-label="Jump to the latest message" data-i18n-aria-label="ui.chat.jump" hidden>&#8595;</button>
+      <!-- the chat's messages still waiting for an answer: a band above the input, drawn by app.js (buildChatStrip) only in the chat view and only while a row waits -->
+      <div id="chat-wait-band" class="wait-band" hidden></div>
       <!-- a sleeping session's chat: it sleeps, and a message wakes it (app.js, "a sleeping session"); drawn by the script, hidden otherwise -->
       <div id="sleep-band" class="sleep-band" role="status" hidden></div>
       <div id="chips"></div>

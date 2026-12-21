@@ -91,7 +91,7 @@ def measured(browser) -> dict:
 
 
 # the structure of a row, as the names of what is in it: the number and title of the subject, the facts, and the classes of the line's other children left out
-SHAPE = """(() => [...document.querySelectorAll('#chat-strip-wait .wait-row')].map((r) => {
+SHAPE = """(() => [...document.querySelectorAll(':is(#chat-strip-wait, #chat-wait-band) .wait-row')].map((r) => {
   const line = r.querySelector(':scope > .wait-line'), subj = line.querySelector(':scope > .wait-subj'), facts = line.querySelector(':scope > .v3-facts');
   return { shape: [...subj.children].map((c) => c.tagName.toLowerCase() + (c.classList.contains('wait-id') ? '.id' : c.classList.contains('v3-title') ? '.title' : '.' + c.className)).join(','),
     facts: facts ? [...facts.children].map((c) => c.className).join(',') : null, last: line.lastElementChild === facts, text: r.querySelector('.v3-title') && r.querySelector('.v3-title').textContent };
@@ -107,8 +107,8 @@ def test_every_row_has_the_same_shape_and_the_tabs_show_both_counts(served, brow
     # a line with a board item has its number and a title button (the number of a line of the second list is a link, a row of the first list's is text); the line with no item has no number and a plain title
     assert sorted(r["shape"] for r in rows) == ["a.id,button.title"] * 2 + ["span.id,button.title"] * 2 + ["span.wait-title"], rows
     tabs = browser.evaluate("[...document.querySelectorAll('#chat-strip-wait [role=tab]')].map((t) => t.textContent.trim())")
-    assert tabs == ["Your move · 2", "On it · 3"], tabs
-    got = browser.evaluate("""(() => [...document.querySelectorAll('#chat-strip-wait .v3-title')].map((b) => ({ type: b.type, href: b.getAttribute('href'),
+    assert tabs == ["Your move · 2"], tabs      # the second list is the band above the input
+    got = browser.evaluate("""(() => [...document.querySelectorAll(':is(#chat-strip-wait, #chat-wait-band) .v3-title')].map((b) => ({ type: b.type, href: b.getAttribute('href'),
       target: b.getAttribute('target'), label: b.getAttribute('aria-label'), tag: b.tagName })))()""")
     assert got and all(b["tag"] == "BUTTON" and b["type"] == "button" and b["href"] is None and b["target"] is None for b in got), got
     assert got[0]["label"] == "Open Approve the demo budget", got

@@ -12,7 +12,7 @@ PIN = "document.querySelector('#chat-strip-wait')"
 
 MOVE_TAB = "document.querySelector('#chat-strip-tab-move')"
 
-ONIT_TAB = "document.querySelector('#chat-strip-tab-onit')"
+ONIT_TAB = "document.querySelector('#chat-wait-band-line')"   # the band's head: the list has no tab of its own, it is always open
 
 HELP_BTN = "document.querySelector('#chat-strip-wait .wait-help')"
 
@@ -77,9 +77,12 @@ def on_phone(browser) -> bool:
 
 def open_list(browser, which: str) -> None:
     """Open one list the way a person does: on a phone with the drawer's row ("move" is the Your move row, there on a page with no Board address; "onit" the On it row),
-    which closes the drawer and opens that list in the strip; from 761 px with the strip's tab."""
+    which closes the drawer and opens that list in the strip; from 761 px with the strip's tab. "onit" opens nothing: the band shows it."""
+    if which == "onit":   # the waiting list is the band above the input: there is nothing to open, it is drawn while a row waits
+        assert wait_for(browser, f"!!document.querySelector('#{ONIT_PANEL}') && document.querySelector('#{ONIT_PANEL}').getClientRects().length > 0", 10.0)
+        return
     if not on_phone(browser):
-        click(browser, MOVE_TAB if which == "move" else ONIT_TAB)
+        click(browser, MOVE_TAB)
         return
     assert wait_for(browser, "!nav.busy", 10.0)   # the last drawer's close (a step back in the history) has landed: a new open then stands
     browser.evaluate("(() => { if (!document.body.classList.contains('side-open')) document.getElementById('v3-rail-open').click(); return ''; })()")   # the class, not the box: a drawer just shut is still on its way out

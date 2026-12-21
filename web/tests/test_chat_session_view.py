@@ -29,7 +29,7 @@ from conftest import NAME
 INDEX = (STATIC / "index.html").read_text(encoding="utf-8")
 ATTACH_JS = (STATIC / "attach.js").read_text(encoding="utf-8")   # builds the attach button, its menu and the file input
 APP_JS = (STATIC / "app.js").read_text(encoding="utf-8")
-STYLE = (STATIC / "style.css").read_text(encoding="utf-8")
+STYLE = (STATIC / "style.css").read_text(encoding="utf-8").replace(":is(#chat-strip-wait, #chat-wait-band)", "#chat-strip-wait")   # the rows and the help are the strip's and the band's: one rule set, read as the strip's
 EN = (STATIC / "i18n-en.js").read_text(encoding="utf-8")
 KO = (STATIC / "i18n-ko.js").read_text(encoding="utf-8")
 
@@ -121,7 +121,8 @@ def test_what_waits_on_the_owner_is_in_a_pinned_bar_before_the_strip_in_the_pane
     build = body_of(APP_JS, "function buildChatStrip()")
     assert 'class: "wait-tabs", role: "tablist"' in build and 'el("span", { class: "chev", "aria-hidden": "true" })' in build
     assert "wait-chev" not in build and "wait-chev" not in STYLE, "no chevron button at the far end: each tab carries its own"
-    assert 'class: "wait", id: "chat-strip-wait-panel", hidden: true' in build and 'class: "wait", id: "chat-strip-onit-panel", hidden: true' in build, "a page load starts closed"
+    assert 'class: "wait", id: "chat-strip-wait-panel", hidden: true' in build, "a page load starts closed"
+    assert 'id: "chat-strip-onit-panel", role: "region"' in build and '<div id="chat-wait-band"' in INDEX and "hidden></div>" in INDEX[INDEX.index('<div id="chat-wait-band"'):][:80], "the band starts hidden, in the composer"
     paint = body_of(APP_JS, "function paintChatWait()")
     assert '$("#chat-strip-wait").hidden = !chatEntryOn();' in paint and '"chat.strip.line"' in paint and '"aria-expanded"' in body_of(APP_JS, "function paintChatBar(")
     assert "shown" not in paint and "length > 0" not in paint, "both lists empty: the bar and both tabs still show (a count of 0 never hides them)"
@@ -184,7 +185,7 @@ def test_the_switch_works_and_the_count_floors_with_a_plus():
     paint = body_of(APP_JS, "function paintChatStrip()")
     assert '"chat.kept.floor" : "chat.kept.count"' in paint and "d.keptLines ?? d.keptToday" in paint
     assert 'classList.toggle("chat-kept-on", flagged && chatView.kept)' in body_of(APP_JS, "function chatSync()")
-    for key in ("chat.wait.note", "chat.wait.new", "chat.onit.none", "chat.onit.note", "chat.kept.toggle",
+    for key in ("chat.wait.note", "chat.wait.new", "chat.onit.note", "chat.kept.toggle",
                 "chat.strip.line"):
         assert f'"{key}"' in APP_JS, key
 
@@ -254,7 +255,7 @@ def test_the_new_strings_are_in_english_and_in_korean_as_escapes(key):
     assert re.search(r"\\u[0-9a-f]{4}", line) and line.isascii(), line
 
 
-@pytest.mark.parametrize("key", ["chat.wait.note", "chat.wait.new", "chat.wait.none", "chat.onit.none", "chat.onit.note", "chat.onit.help", "chat.onit.working", "chat.onit.ready", "chat.strip.line",
+@pytest.mark.parametrize("key", ["chat.wait.note", "chat.wait.new", "chat.wait.none", "chat.onit.note", "chat.onit.help", "chat.onit.working", "chat.onit.ready", "chat.strip.line",
                                  "chat.kept.toggle", "chat.kept.count", "chat.kept.floor", "chat.kept.open", "chat.state.busy",
                                  "chat.src.sala", "chat.src.board", "chat.src.session", "chat.src.task", "chat.src.system", "chat.src.other"])
 def test_the_strips_strings_are_in_both_languages(key):
@@ -282,24 +283,26 @@ def test_the_help_line_is_a_pressed_button_and_a_hidden_box_never_a_line_under_t
     build = body_of(APP_JS, "function buildChatStrip()")
     onit = build[build.index('id: "chat-strip-onit-panel"'):]
     onit = onit[:onit.index("const tab = ")]
-    assert "chat.onit.note" not in onit and "wait-cap" not in onit, "no always-visible version under the second list"
+    assert "chat.onit.note" not in onit and "wait-cap" not in onit, "no always-visible version under the band's list"
     assert 'class: "wait-help", hidden: true, "aria-expanded": "false", "aria-controls": "chat-strip-onit-help"' in build
     assert 'tx("chat.onit.help", null, "aria-label")' in body_of(APP_JS, "function chatHelpText("), "the label is set with the box's text"
-    assert 'class: "wait-pop", id: "chat-strip-onit-help", role: "note", hidden: true });' in build, "the box's text comes from chatHelpText, per list"
+    assert 'class: "wait-pop", id: "chat-strip-onit-help", role: "note", hidden: true });' in build, "the box's text comes from chatHelpText"
     assert "wait-cap" not in build and 'chat.wait.note' not in build, "the first list's note is behind the (?) too"
     assert 'help.addEventListener("click", () => chatHelp(pop.hidden || help.dataset.tip === "peek"))' in build, "a press on the (?) toggles, and keeps a box the focus opened"
     assert 'document.addEventListener("click"' in build and 'e.key === "Escape"' in build, "a press elsewhere and Escape shut it"
-    assert "tabs, help, pop" in build, "in the bar, not among the tabs"
+    assert "bar = el(\"div\", { class: \"wait-bar\" }, tabs, help, pop)" in build, "in the bar, not among the tabs"
     paint_bar = body_of(APP_JS, "function paintChatBar(")
     assert "u.help.hidden = !open;" in paint_bar and "chatHelp(false)" in paint_bar, "it goes with its list"
-    assert "parts = chatHelpParts(group)" in paint_bar and "chatHelpText(parts)" in paint_bar, "each list says its own lines"
+    assert "parts = chatHelpParts(group)" in paint_bar and "chatHelpText(parts)" in paint_bar, "the list says its own lines"
     assert 'u.pop.getAttribute("data-says") !== JSON.stringify(parts)' in paint_bar, "a box whose lines are no longer these is shut"
     pick = body_of(APP_JS, "function chatHelpParts(")
-    assert 'if (chatView.waitTab === "onit") return [["chat.onit.note", { group }]];' in pick, "the second list says its own note, with the first list\'s name"
-    assert 'return [["chat.wait.note"]];' in pick and "chat.mine" not in pick, "the first says the moves\' note only: no done lines wait for the owner"
+    assert 'return [["chat.wait.note"]];' in pick and "chat.mine" not in pick, "the first says the moves' note only: no done lines wait for the owner"
     assert 'el("span", tx(key, vars))' in body_of(APP_JS, "function chatHelpText("), "worded again on a language change"
-    assert '"aria-expanded", String(on)' in body_of(APP_JS, "function chatHelp(")
-
+    # the band's own (?): a pressed button of the band's head, with the note of the waiting list and the first list's served name
+    assert 'id: "chat-wait-band-help", role: "note", hidden: true' in build and '"aria-controls": "chat-wait-band-help"' in build
+    band = body_of(APP_JS, "function paintChatBand(")
+    assert '[["chat.onit.note", { group }]]' in band and 'el("span", tx(key, vars))' in band, "the band says its note with the first list's name, worded again on a language change"
+    assert "chatSelected() && onIt.length > 0" in band, "drawn only in the chat view and only while a message waits"
 
 def test_the_help_box_is_hidden_by_default_wraps_and_stays_inside_the_bar():
     rule = " ".join(b for s, b in rules(STYLE) if s == "#chat-strip-wait .wait-pop")
@@ -476,7 +479,7 @@ def test_no_string_of_either_table_says_waiting_on_you():
 def test_the_page_words_the_line_the_titles_and_the_chip_through_those_keys():
     paint = body_of(APP_JS, "function paintChatWait()")
     assert 'tl("chat.strip.line", { n, group })' in paint
-    assert 'tab.setAttribute("aria-expanded", String(open && chatView.waitTab === key))' in body_of(APP_JS, "function paintChatBar(")
+    assert 'tab.setAttribute("aria-expanded", String(open))' in body_of(APP_JS, "function paintChatBar(")
     entry = body_of(APP_JS, "function paintChatEntry()")
     assert "const group = chatGroupName(d.group);" in entry
     assert 'a.title = tl("ui.side.chatTip", { group });' in entry and 'tl("ui.side.chatWait", { n: waiting, group })' in entry

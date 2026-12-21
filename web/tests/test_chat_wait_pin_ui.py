@@ -147,14 +147,14 @@ def test_with_both_lists_empty_the_bar_and_both_tabs_are_still_drawn_and_a_move_
     tabs = browser.evaluate("[...document.querySelectorAll('#chat-strip-wait .wait-tab')].map((t) => [t.textContent.trim(), t.getClientRects().length > 0])")
     if phone:
         assert not s["hidden"], s
-        assert len(tabs) == 2 and not any(shown for _, shown in tabs) and [t for t, _ in tabs] == ["Your move · 0", "On it · 0"], tabs
+        assert len(tabs) == 1 and not any(shown for _, shown in tabs) and [t for t, _ in tabs] == ["Your move · 0"], tabs     # the second list has no tab: it is the band above the input
         drawer_open(browser)
         rows = browser.evaluate("['v3-nav-move', 'v3-nav-onit'].map((i) => { const r = document.getElementById(i); return [r.getClientRects().length > 0, r.querySelector('.v3-nav-count').textContent]; })")
         assert rows == [[True, "0"], [True, "0"]], rows
     else:
         assert not s["hidden"] and s["pinShown"] and s["pinH"] > 0 and s["text"] == "Your move · 0", s
-        assert len(tabs) == 2 and all(shown for _, shown in tabs) and tabs[1][0].endswith("· 0"), tabs
-    errors = browser.evaluate("window.__errs = []; addEventListener('error', (e) => window.__errs.push(String(e.message))); document.querySelector('#chat-strip-tab-onit').click(); document.querySelector('#chat-strip-tab-move').click(); window.__errs")
+        assert len(tabs) == 1 and all(shown for _, shown in tabs), tabs
+    errors = browser.evaluate("window.__errs = []; addEventListener('error', (e) => window.__errs.push(String(e.message))); document.querySelector('#chat-wait-band-line').click(); document.querySelector('#chat-strip-tab-move').click(); window.__errs")
     assert errors == [], errors
     browser.evaluate("window.__chat = Object.assign({}, window.__chat, { waiting: [{ id: 'item#1', subject: 'One move', url: '' }] }); loadChatMarks(); ''")
     assert wait_for(browser, f"!{PIN}.hidden", 10.0)

@@ -122,7 +122,7 @@ MEASURE = r"""(() => {
   const pane = document.getElementById('chat-pane'), strip = document.getElementById('chat-strip'), pin = document.getElementById('chat-strip-wait');
   return { vw, page: [root.scrollWidth, root.clientWidth], body: [document.body.scrollWidth, document.body.clientWidth], pane: [pane.scrollWidth, pane.clientWidth],
            strip: [strip.scrollWidth, strip.clientWidth, strip.getBoundingClientRect().right], pin: [pin.scrollWidth, pin.clientWidth, pin.getBoundingClientRect().right], outside: out.slice(0, 8), scrollers, open,
-           waiting: pin.querySelectorAll('#chat-strip-wait-panel .wait-row').length, motion: pin.querySelectorAll('#chat-strip-onit-panel .back-row').length, msgs: document.querySelectorAll('#chat > .msg').length }; })()"""
+           waiting: pin.querySelectorAll('#chat-strip-wait-panel .wait-row').length, motion: document.querySelectorAll('#chat-strip-onit-panel .back-row').length, msgs: document.querySelectorAll('#chat > .msg').length }; })()"""
 
 
 def check(m: dict, where: str) -> None:

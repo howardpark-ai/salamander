@@ -51,8 +51,8 @@ STRIP = """(() => { const s = document.querySelector('#chat-strip'), pane = docu
   return { hidden: s.hidden, parent: s.parentElement.id, before: !!(s.compareDocumentPosition(chat) & Node.DOCUMENT_POSITION_FOLLOWING), inside: chat.contains(s),
            cls: document.body.classList.contains('chat-session'), position: getComputedStyle(s).position,
            waiting: tw('.wait-row .wait-link'), ids: tw('.wait-row .wait-id'), hrefs: [...w.querySelectorAll('.wait-row .wait-link')].map((a) => a.getAttribute('data-url')), answers: w.querySelectorAll('.answer').length, fresh: tw('.wait-subj .new'), pinHidden: w.hidden, pinInBar: !!w.closest('#v3-bar') && !pane.contains(w), bar: getComputedStyle(document.querySelector('#v3-bar')).position,
-           pinParent: w.parentElement.id, pinBefore: !!(w.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING), motion: tw('#chat-strip-onit-panel .back-row .wait-title'),
-           none: [...w.querySelectorAll('#chat-strip-onit-panel .wait-empty')].filter((n) => !n.hidden).map((n) => n.textContent.trim()), count: t('.count'),
+           pinParent: w.parentElement.id, pinBefore: !!(w.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING), motion: [...document.querySelectorAll('#chat-wait-band .back-row .wait-title')].map((n) => n.textContent.trim()),
+           none: [...document.querySelectorAll('#chat-wait-band .wait-empty')].filter((n) => !n.hidden).map((n) => n.textContent.trim()), count: t('.count'),
            switchOn: !!sw && !sw.disabled && !sw.checked, switchText: t('.kept-toggle > span'), msgs: chat.querySelectorAll(':scope > .msg').length }; })()"""
 
 
@@ -72,7 +72,7 @@ def test_the_strip_shows_what_waits_what_is_in_progress_and_the_kept_back_switch
     browser.evaluate("window.__chat = Object.assign({}, window.__chat, { waiting: window.__chat.waiting.concat([{ id: 'item#3', subject: 'A third move', url: '' }]), motion: [] }); loadChatMarks(); ''")
     assert wait_for(browser, "document.querySelectorAll('#chat-strip-wait-panel .wait-row').length === 3", 8.0)
     s = browser.evaluate(STRIP)
-    assert s["fresh"] == ["new"] and s["motion"] == [] and s["none"] == ["Nothing in progress right now"], s
+    assert s["fresh"] == ["new"] and s["motion"] == [] and s["none"] == [] and browser.evaluate("document.getElementById('chat-wait-band').hidden") is True, s      # no row waits for an answer: no band, and no empty line either
 
 
 def test_the_strip_survives_the_thread_being_replaced_and_is_read_again_after_stream_activity(served, browser, monkeypatch):
@@ -156,7 +156,7 @@ def test_no_sideways_scroll_with_hostile_text_in_the_thread_the_strip_and_the_en
                    motion=[{"text": WORD + " " + "m" * 100, "at": int(time.time())} for _ in range(6)])
     open_page(browser, served, monkeypatch, (width, 800 if width > 700 else 844), doc, hash_="chat")
     assert wait_for(browser, "document.querySelectorAll('#chat-strip-wait-panel .wait-row').length === 3 && document.querySelectorAll('#chat-strip-onit-panel .back-row').length === 6", 10.0)
-    browser.evaluate("document.querySelector('#chat-strip-tab-onit').click(); ''")          # the promised lines' list is the open one while the page is measured
+    browser.evaluate("document.querySelector('#chat-wait-band-line').click(); ''")          # the promised lines' list is the open one while the page is measured
     if width < 700:
         browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": True})
         assert wait_for(browser, f"document.documentElement.clientWidth === {width}", 10.0)

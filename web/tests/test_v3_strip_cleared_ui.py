@@ -61,7 +61,7 @@ def test_the_chat_entry_carries_the_on_it_count_and_a_tap_on_it_opens_the_list(s
     click(browser, "#v3-nav-onit")
     assert wait_for(browser, "!document.body.classList.contains('side-open')", 10.0), "the drawer closes under the tap"
     assert wait_for(browser, OPEN_LIST % "onit", 10.0), "the On it list is open"
-    assert browser.evaluate("document.getElementById('chat-strip-tab-onit').getAttribute('aria-selected')") == "true"
+    assert browser.evaluate("document.getElementById('chat-wait-band-line').getAttribute('aria-selected')") == "true"
 
 
 def test_the_your_move_row_is_in_the_drawer_only_where_the_bar_has_no_board_tab(served, browser, monkeypatch):

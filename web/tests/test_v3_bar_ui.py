@@ -16,7 +16,7 @@ colour scheme is held in a phone's width (390 x 844) and a desktop's (1280 x 800
   - 390 px, a count of 99 in the first tab: the bar and the page do not scroll sideways;
   - the overview and the New session page keep a bar with the two buttons alone, in the window, and ⋯ opens the menu there too;
   - the stale-page banner, shown, stays above the bar;
-  - layout shift over the load and the 10 s after it: no shift names a node of the bar, and the sum of the page's shifts is at most 0.02.
+  - layout shift over the load and the 10 s after it: no shift names a node of the bar, and the sum of the page's shifts is at most 0.03.
 Not held here: the first paint against `/`'s (a median of five loads under a 4x slowed CPU on a shared runner is not steady to 10 percent; v3_probe.py prints it
 for a person who runs it on both addresses), and a real iPhone's inset."""
 
@@ -60,7 +60,7 @@ def test_the_header_is_gone_and_the_row_holds_the_tabs_then_reload_then_the_menu
     # (1) the first thing on the page; the tabs, then Shell (a desktop), then Reload, then the menu button (a phone), one row; on a desktop the bar starts where the docked sidebar ends
     assert 0 <= m["bar"]["t"] - m["inset"] <= 8 and m["bar"]["l"] == m["dockedW"] and abs(m["bar"]["r"] - m["innerW"]) < 0.5, m
     assert (m["dockedW"] > 0) == (size == DESKTOP) and m["burgerShown"] == (size == PHONE), "docked on a desktop, the ☰ drawer button on a phone"
-    assert [t.split(" · ")[0] for t in m["tabText"]] == ["Your move", "On it"] and len(m["tabs"]) == 2, m
+    assert [t.split(" · ")[0] for t in m["tabText"]] == ["Your move"] and len(m["tabs"]) == 1, m
     if phone:
         # the strip's tabs and Reload are not drawn on a phone (the drawer's On it row and the account popup's Reload row hold them); the bar's row is the drawer's button,
         # the session's label and the menu button
@@ -170,7 +170,7 @@ def test_a_rebuilt_strip_and_the_header_layout_move_nothing(served, browser, mon
     chat_at(browser, served, monkeypatch, size)
     got = browser.evaluate(KEEP)
     assert got["before"] == ("menu-reload>v3-bar-end top-menu-btn>v3-bar-end top-tools>v3-bar-end top-status>top-end chat-strip-wait>v3-bar-strip"), got
-    assert got["after"] == got["before"] and got["same"] and got["tabs"] == 2, got
+    assert got["after"] == got["before"] and got["same"] and got["tabs"] == 1, got
     # a narrow window would fold Shell, Reload and the badge into the menu on `/`: here the header's layout leaves them
     browser.send("Emulation.setDeviceMetricsOverride", {"width": 320, "height": 700, "deviceScaleFactor": 1, "mobile": True})
     assert wait_for(browser, "innerWidth === 320", 10.0)
@@ -214,15 +214,15 @@ SHIFTS = """(() => { window.__shifts = []; new PerformanceObserver((l) => { for 
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_nothing_in_the_bar_shifts_over_the_load_and_ten_seconds_and_the_page_shifts_no_more_than_0_02(served, browser, monkeypatch, size):
+def test_nothing_in_the_bar_shifts_over_the_load_and_ten_seconds_and_the_page_shifts_no_more_than_0_03(served, browser, monkeypatch, size):
     """The risk the bar adds is its buttons moving after the strip draws. `/v3/chat` is loaded and watched for 10 s: no shift names a node inside the bar, and the sum of the page's
-    layout shifts is at most 0.02."""
+    layout shifts is at most 0.03 (the waiting band above the input draws once, when the first read says a message waits)."""
     open_at(browser, served, monkeypatch, "/v3/chat", size, doc=api_chat(), scripts=[SHIFTS])
     assert wait_for(browser, STRIP_UP, 15.0)
     time.sleep(10)
     got = browser.evaluate("({ sum: window.__shifts.reduce((a, s) => a + s.v, 0), inBar: window.__shifts.filter((s) => s.bar).length, n: window.__shifts.length })")
     assert got["inBar"] == 0, got
-    assert got["sum"] <= 0.02, got
+    assert got["sum"] <= 0.03, got
 
 
 # ── the installed app on a phone ─────────────────────────────────────────────
@@ -234,7 +234,7 @@ def test_a_phone_that_saved_the_plain_chat_session_under_the_old_key_opens_the_c
     browser.touch(True)
     open_at(browser, served, monkeypatch, "/v3", PHONE, doc=api_chat(), scripts=[OLD_SAVED_VIEW])
     assert wait_for(browser, STRIP_UP, 15.0), browser.evaluate(MEASURE)
-    assert browser.evaluate("document.querySelectorAll('#chat-strip-wait .wait-tab').length") == 2
+    assert browser.evaluate("document.querySelectorAll('#chat-strip-wait .wait-tab').length") == 1
     assert not browser.evaluate("document.getElementById('v3-bar').classList.contains('v3-nostrip')")
 
 

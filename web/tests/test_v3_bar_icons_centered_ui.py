@@ -36,7 +36,7 @@ def test_the_icons_are_centred_on_the_tabs_and_the_question_mark(served, browser
         assert m["help"] is not None and m["row"] is not None and abs(m["help"] - m["row"]) <= 1, m
         return
     off = offsets(m, "tab")
-    assert abs(off["tab2"]) <= 1 and abs(off["help"]) <= 1, off
+    assert off["tab2"] is None and abs(off["help"]) <= 1, off      # the second list has no tab: it is the band above the input
     for k in ("shell", "reload"):
         assert abs(off[k]) <= 1, (off, m)
     if True:

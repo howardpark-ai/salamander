@@ -102,7 +102,12 @@ html[data-ui="v3"] #sidebar .v3-ic { flex: none; width: 20px; height: 20px; disp
 html[data-ui="v3"] #sidebar .v3-ic svg { display: block; }
 html[data-ui="v3"] #sidebar #v3-sec-search { box-sizing: border-box; padding: 0 8px; margin: 4px 0 8px; flex: none; }   /* the box is at y 48 to 92 and Chat at 100: the same 8 px the groups keep apart (the folded rail's search icon keeps it too) */
 html[data-ui="v3"] #sidebar #v3-screens-top { position: relative; }
-html[data-ui="v3"] #sidebar #v3-nav-onit { display: none; }   /* the On it count on the Chat entry: a phone's drawer only (below) */
+/* the waiting count: a 44 px button over the Chat entry's right end (the entry leaves it room), on every width while the sidebar shows its labels (not on the folded icon rail); a press takes the owner to the band above the chat's input */
+html[data-ui="v3"] #sidebar #v3-nav-onit { position: absolute; right: 8px; bottom: 0; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px; background: none; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+html[data-ui="v3"] #sidebar #v3-nav-onit[hidden] { display: none; }
+html[data-ui="v3"] #sidebar #v3-nav-onit:focus-visible { outline: 2px solid var(--v3r-ring); outline-offset: -2px; }
+html[data-ui="v3"] #v3-side-scroll #v3-screens-top .v3-nav:not(.v3-nav-folded) { padding-right: 56px; }   /* Chat: room for the count */
+@media (min-width: 761px) { html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-nav-onit { display: none; } }
 html[data-ui="v3"] #sidebar #v3-screens-top { padding-top: 0; }
 html[data-ui="v3"] #sidebar #v3-waits { display: none; }   /* the phone's drawer only (below) */
 /* the front agent's unread count, at the Chat entry's right end (Advanced) */
@@ -218,7 +223,6 @@ html[data-ui="v3"] #v3-bar.v3-has-call { --v3-fixed: 156px; }
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab { padding-inline: 4px; gap: 4px; font-size: 12px; overflow: hidden; }   /* a tab never draws past its box: the words give way first (an ellipsis), the box then clips */
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab .chev { margin-right: 0; }
-  html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab[data-list="onit"] { flex: 0 1 auto; }   /* the second tab may give a little too */
 }
 /* up to 360 px the tabs' chevrons are not drawn (a row's own arrow, which opens its answer frame, always is) (a long group name or count leaves them no room at 320 px): the tab still has its dot, its words and its count, and the open one its underline (aria-expanded is unchanged) */
 @media (max-width: 360px) {
@@ -329,11 +333,6 @@ html[data-ui="v3"] #v3-tabs { display: none; }
   html[data-ui="v3"] #v3-bar #v3-rail-who { grid-column: 2; }
   /* the composer sits right over the tab bar, which pads the gesture bar's inset under itself: the composer pads its own 10 px only, while the bar is drawn. With the keyboard up (html.kbd-shown, app.js) the bar is hidden, so the composer pads the inset itself. It is the keyboard that decides, not the focus: after Android's Back the editor keeps the focus, the keyboard is closed and the bar is drawn again. A calc, as style.css writes the same 10 px, so the 4 px grid test leaves it alone */
   html[data-ui="v3"]:not(.kbd-shown) #main:has(> #v3-tabs) #composer { padding-bottom: calc(10px); }
-  /* the On it count: a 44 px button over the Chat entry's right end (the entry leaves it room), it opens the In progress list; the Your move row only where the Board has no tab */
-  html[data-ui="v3"] #sidebar #v3-nav-onit { position: absolute; right: 8px; bottom: 0; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px; background: none; display: flex; align-items: center; justify-content: center; cursor: pointer; }
-  html[data-ui="v3"] #sidebar #v3-nav-onit[hidden] { display: none; }
-  html[data-ui="v3"] #sidebar #v3-nav-onit:focus-visible { outline: 2px solid var(--v3r-ring); outline-offset: -2px; }
-  html[data-ui="v3"] #v3-side-scroll #v3-screens-top .v3-nav:not(.v3-nav-folded) { padding-right: 56px; }   /* Chat: room for the count */
   /* the drawer's list rows (Your move, where the Board has no tab, and Your move where the Board has no tab): the groups' own look (the class v3-screens), a count at the end; drawn on a phone only, and while a chat session is set */
   html[data-ui="v3"] #sidebar #v3-waits { display: flex; }
   html[data-ui="v3"] #sidebar #v3-waits[hidden], html[data-ui="v3"] #sidebar #v3-waits .v3-nav[hidden] { display: none; }
@@ -350,5 +349,6 @@ html[data-ui="v3"] #v3-tabs { display: none; }
   html[data-ui="v3"].kbd-shown #composer { padding: 4px 12px; }
   html[data-ui="v3"].kbd-shown #composer .compose-row { padding: 4px; }
   html[data-ui="v3"].kbd-shown #composer #model-line { display: none; }
+  html[data-ui="v3"].kbd-shown #chat-wait-band#chat-wait-band { display: none; }   /* the band above the input gives its room to the editor, like the bar above */
   html[data-ui="v3"].kbd-shown #main > .pane { padding-top: 0; }   /* the floating controls are not drawn either: the panes take their top room back */
 }
