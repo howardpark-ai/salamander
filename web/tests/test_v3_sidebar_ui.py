@@ -12,7 +12,7 @@ The sidebar is the page's own sidebar element, the one sidebar of /v3, drawn alw
   - a phone has the drawer: opened by the bar's button, closed by its own toggle (the same spot), Escape, a tap outside it, a row or Back; the fold choice does not touch it;
   - the thread keeps at least 540 px at 800 px with the sidebar open, and nothing scrolls sideways at any of the three widths, open or folded;
   - the fold button has aria-expanded, every target is 44 px, a keyboard focus is drawn, the colours are set for both schemes;
-  - the strip (Your move, On it) stays in the top bar.
+  - the strip (its one tab, Your move) stays in the top bar.
 Not held here: the installed app's drawer gesture, a screen reader's reading of the rail."""
 
 from __future__ import annotations
@@ -327,13 +327,13 @@ def test_a_keyboard_focus_is_drawn_on_every_kind_of_entry_and_the_colours_are_se
 
 # ── the bar ──────────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("size", [PHONE, DESKTOP], ids=["phone", "desktop"])
-def test_the_strip_your_move_and_on_it_stays_in_the_top_bar(served, browser, monkeypatch, size):
+def test_the_strip_your_move_stays_in_the_top_bar(served, browser, monkeypatch, size):
     side_at(browser, served, monkeypatch, "/chat", size, on=True)
     assert wait_for(browser, STRIP_UP, 15.0)
     steady(browser, "#chat-pane")
     got = browser.evaluate(f"""({{ inBar: document.getElementById('v3-bar').contains(document.getElementById('chat-strip-wait')), inSide: document.getElementById('sidebar').contains(document.getElementById('chat-strip-wait')),
       tabs: [...document.querySelectorAll('#v3-bar-strip .wait-tab')].map((t) => t.textContent.trim().slice(0, 12)), shown: {SHOWN}(document.getElementById('chat-strip-wait')),
       bar: document.getElementById('v3-bar').getBoundingClientRect().toJSON() }})""")
-    assert got["inBar"] and not got["inSide"] and got["shown"] and len(got["tabs"]) == 2 and got["bar"]["top"] <= 1 and got["bar"]["right"] <= (390 if size == PHONE else 1280) + 0.5, got
+    assert got["inBar"] and not got["inSide"] and got["shown"] and len(got["tabs"]) == 1 and got["bar"]["top"] <= 1 and got["bar"]["right"] <= (390 if size == PHONE else 1280) + 0.5, got
     if size == DESKTOP:
         assert got["bar"]["left"] >= 259, "the bar starts beside the docked sidebar"
