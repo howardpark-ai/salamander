@@ -2,7 +2,7 @@
 installed; GitHub CI runs it). The board is a tiny local page (helpers_board_stub.py) served by the test server on its own origin, never the real one.
 
 Held:
-  - every link of the rail's Board group (Your move, Working, Awaiting deploy, Waiting, Done, Projects, Canvas) opens its board page in the one frame, the address
+  - every link of the rail's Board group (Open items, Closed; Project and Canvas are greyed and open nothing) opens its board page in the one frame, the address
     becomes /board?<path> and the page is not reloaded; on a wide window the sidebar stays at the left, at 390 px the drawer's button and the tab bar stay and the frame
     sits between them with nothing of the floating controls over it;
   - Chat to Board and back keeps the same page (a marker on window survives), and the browser's Back and Forward return to the same views;
@@ -25,13 +25,8 @@ FRAME = "document.getElementById('board-frame')"
 FRAME_AT = f"(() => {{ try {{ const w = {FRAME}.contentWindow; return w.document.readyState === 'complete' ? w.location.pathname + '|' + w.location.hash : ''; }} catch {{ return ''; }} }})()"
 # (rail link, where the page shows, the shell's address query); the board's home is the fragment's (its heading names "/"), the other pages the frame's (its path and hash)
 LINKS = [
-    ("move", "/", "?/%23your-move"),
-    ("work", "/", "?/%23agents-at-work"),
-    ("deploy", "/", "?/%23queued-release"),
-    ("wait", "/", "?/%23waiting-list"),
+    ("open", BASE + "/open|", "?/open"),
     ("done", BASE + "/closed|", "?/closed"),
-    ("projects", BASE + "/projects|", "?/projects"),
-    ("canvas", "/", ""),
 ]
 
 
@@ -104,17 +99,19 @@ def test_chat_to_board_and_back_keeps_the_page_and_back_and_forward_return_to_th
 @pytest.mark.parametrize("size", [pytest.param(WIDE, id="wide"), pytest.param(PHONE, id="phone")])
 def test_a_reload_on_the_boards_address_returns_to_the_board_view(served, browser, monkeypatch, size):
     at(browser, served, monkeypatch, size)
-    open_link(browser, "projects", size == PHONE)
-    frame_shows(browser, BASE + "/projects|")
+    open_link(browser, "done", size == PHONE)
+    frame_shows(browser, BASE + "/closed|")
     browser.reload()
-    frame_shows(browser, BASE + "/projects|")
-    assert browser.evaluate("location.search") == "?/projects"
+    frame_shows(browser, BASE + "/closed|")
+    assert browser.evaluate("location.search") == "?/closed"
     assert browser.evaluate(SHOWN + ("(document.getElementById('v3-tabs'))" if size == PHONE else "(document.getElementById('sidebar'))"))
 
 
 def test_a_link_inside_the_frame_moves_the_frame_alone_and_the_address_follows_it(served, browser, monkeypatch):
     at(browser, served, monkeypatch, WIDE)
-    open_link(browser, "done", False)
+    open_link(browser, "open", False)
+    frame_shows(browser, BASE + "/open|")
+    browser.evaluate("window.__marker = 'same page'; " + FRAME + ".contentDocument.getElementById('to-closed').click(); ''")
     frame_shows(browser, BASE + "/closed|")
     browser.evaluate("window.__marker = 'same page'; " + FRAME + ".contentDocument.getElementById('to-projects').click(); ''")
     frame_shows(browser, BASE + "/projects|")
@@ -127,8 +124,8 @@ def test_a_link_inside_the_frame_moves_the_frame_alone_and_the_address_follows_i
 def test_a_board_on_another_origin_is_not_framed_and_its_links_stay_plain(served, browser, monkeypatch):
     other = "https://board.example.test"
     at(browser, served, monkeypatch, WIDE, board=other)
-    hrefs = browser.evaluate("['move', 'done', 'canvas'].map((n) => document.getElementById('v3-board-' + n).href)")
-    assert hrefs == [other + "/#your-move", other + "/closed", other + "/"], hrefs
+    hrefs = browser.evaluate("['open', 'done'].map((n) => document.getElementById('v3-board-' + n).href)")
+    assert hrefs == [other + "/open", other + "/closed"], hrefs
     at(browser, served, monkeypatch, WIDE, path="/board?/closed", board=other)
     assert wait_for(browser, "!!state.selected || document.body.classList.contains('overview-open')", 15.0)
     assert browser.evaluate("document.body.classList.contains('board-open')") is False

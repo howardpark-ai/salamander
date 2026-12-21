@@ -8,10 +8,10 @@
                      drawer has the same row, so the button of the bar that opens it and the toggle that closes it are one spot
      Search          the box of the old sidebar, moved by v3-menu.js, as wide as the entries. Folded: an icon that opens the sidebar and puts the cursor in the box
      Chat            the chat's own entry, directly under Search. With Advanced on, it carries the count of the front agent's replies not yet read (the page's own `unread_count`)
-     Board           the board's own views (Your move, Working, Awaiting deploy, Waiting, Done, Projects, Canvas), links to the board's address; drawn only when the page has a Board
-                     link (#v3-board, SALA_BOARD_URL). Your move and Working carry the chat strip's own counts; the others carry none (this page has no number for them)
+     Board           Open items (with the number on the owner's move, and a red dot while there is one; board-open-count.js), Closed, and Project and Canvas greyed until their pages are
+                     ready; links to the board's address, drawn only when the page has a Board link (#v3-board, SALA_BOARD_URL)
      Sessions        Overview, Schedules, Machines, Usage (Schedules and Machines are Advanced's, Usage the owner's: v3-advanced.js); the open one is marked (aria-current).
-                     Overview, Schedules and Machines carry the number this page has read for them. Folded: icons only; the name is the aria-label (no native title: it opens on a hover), a click follows the link
+                     Overview carries no number (the session list is not on this page); Schedules and Machines carry the number their tabs have read. Folded: icons only; the name is the aria-label (no native title: it opens on a hover), a click follows the link
      the foot        Account, Theme, Language, the Advanced switch, the version line (v3-menu.js, v3-advanced.js, v3.js).
                      What the ⋯ menu held and the page itself does not need to keep in a menu moved here; the menu keeps the open session's facts and the Chat / Terminal switch.
 
@@ -89,6 +89,7 @@
     projects: '<path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5V18A1.5 1.5 0 0 1 19 19.5H5A1.5 1.5 0 0 1 3.5 18z"/>',
     canvas: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M7.5 9h9M7.5 12.5h9M7.5 16h5"/>',
     onit: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    open: '<path d="M8.5 6.5H20M8.5 12H20M8.5 17.5H20M4 6.5h.01M4 12h.01M4 17.5h.01"/>',
     move: '<circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="8.5"/>',
     board: '<rect x="3.5" y="4.5" width="4.5" height="15" rx="1.5"/><rect x="9.75" y="4.5" width="4.5" height="10" rx="1.5"/><rect x="16" y="4.5" width="4.5" height="12.5" rx="1.5"/>',
     search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
@@ -119,7 +120,7 @@
 
   /* ---- the menu's groups, top to bottom: Search and Chat, the Board group, then Sessions (this app's own views): Overview, Schedules, Machines, Usage; Schedules and Machines are Advanced's and Usage the owner's
      (v3-advanced.js takes each out of the page, and puts it back, with Advanced off and on). Board (drawn only when the page has a Board link, #v3-board, SALA_BOARD_URL):
-     the board's own views, each a link to the board's address: with the board on this page's origin the link is the shell's own address (/board?<path>, the page in the shell's frame), else a plain link (the board is another page, with its own sign-in). Folded, only the icons show; each link keeps its
+     the board's views, each a link to the board's address (the greyed ones no link): with the board on this page's origin the link is the shell's own address (/board?<path>, the page in the shell's frame), else a plain link (the board is another page, with its own sign-in). Folded, only the icons show; each link keeps its
      name as aria-label (no hover text); a click on one always goes where the link goes ---- */
   // a small heading over each group, drawn only when there are two (the Sessions group alone needs none: the menu is then as it was, one list at the same places)
   // the board's links: on an origin the board's pages are served on too (the page's data-origins on #v3-board: SALA_BOARD_ORIGINS and the board's own), a link is the
@@ -137,10 +138,10 @@
   const groupNav = (id, key) => el("nav", { id, class: "v3-screens", label: key }, ...(boardHref0 ? [el("div", { class: "v3-gh", role: "heading", "aria-level": "3", text: key })] : []));
   const screens = groupNav("v3-screens", "v3.menu.sessions");
   const top = el("nav", { id: "v3-screens-top", class: "v3-screens" });
-  const SCREENS = [["chat", "ui.hdr.chat", ""], ["overview", "common.overview", "#sessions", "plain"], ["jobs", "jobs.title", "#jobs", "plain"], ["schedules", "ui.ov.schedules", "#schedules", "plain"], ["machines", "common.machines", "#machines", "plain"], ["usage", "v3.menu.usage", "#usage"]];
+  const SCREENS = [["chat", "ui.hdr.chat", ""], ["overview", "common.overview", "#sessions"], ["jobs", "jobs.title", "#jobs", "plain"], ["schedules", "ui.ov.schedules", "#schedules", "plain"], ["machines", "common.machines", "#machines", "plain"], ["usage", "v3.menu.usage", "#usage"]];
   const L = {};
   // a count at the row's end: drawn only while it holds a number this page has (never a made-up one); `hot` is the accent chip of the unread and Your move counts
-  const countOf = (kind) => el("span", { class: "v3-nav-count" + (kind === "hot" ? "" : " v3-cnt-plain"), "aria-hidden": "true", hidden: "" });
+  const countOf = () => el("span", { class: "v3-nav-count", "aria-hidden": "true", hidden: "" });   // THE badge: every count of the rail is this one element and one style (v3-rail.css)
   const setCount = (a, n) => {
     const c = a.querySelector(".v3-nav-count");
     if (!c) return;
@@ -151,7 +152,7 @@
   };
   const rowOf = (name, key, href, id, count) => {
     const a = el("a", { class: "v3-nav", id, href, label: key }, icon(IC[name]), el("span", { class: "v3-lbl", text: key }));
-    if (count) a.append(countOf(count));
+    if (count) a.append(countOf());
     a.addEventListener("click", () => { if (typeof setDrawer === "function") setDrawer(false); });
     return a;
   };
@@ -163,19 +164,53 @@
   screens.append(...links.filter((a) => a !== L.chat));
   const boardLink = $("#v3-board");
   const boardHref = boardLink && boardLink.getAttribute("href") ? boardLink.getAttribute("href") : "";
-  // the board's own views, read from the board's front end: the home page's four lists by their anchors (its `/` opens the list a hash names), Done and Projects at their own
-  // addresses, under the board's address. The board has no address for the canvases as a list, so Canvas is the board's own address
-  const BOARD = [["move", "v3.board.move", "/#your-move", "hot"], ["work", "v3.board.work", "/#agents-at-work", "plain"], ["deploy", "v3.board.deploy", "/#queued-release"], ["wait", "v3.board.wait", "/#waiting-list"],
-    ["done", "v3.board.done", "/closed"], ["projects", "v3.board.projects", "/projects"], ["canvas", "v3.board.canvas", ""]];
+  // the Board group: ONE link to the open items (the board's home until that page has an address; board-open-count.js holds every address and the count), Closed at its own
+  // address, and Project and Canvas greyed (no address: a path of null) until their pages are ready. When those pages ship, their paths go into ADDR (board-open-count.js) and
+  // the two rows below are given them in the same change; until then each is a span, not a link: no href, no tab stop, aria-disabled, no hover, and a click does nothing
+  const BO = window.SalaBoardOpen;
+  const ADDR = BO ? BO.ADDR : { open: "/", closed: "/closed" };
+  const BOARD = [["open", "v3.board.open", ADDR.open, true], ["done", "v3.board.done", ADDR.closed], ["projects", "v3.board.projects", null], ["canvas", "v3.board.canvas", null]];
   const boardNav = boardHref ? groupNav("v3-board-group", "v3.menu.board") : null;
   const B = {};
   if (boardNav) {
     const base = boardHref.replace(/\/+$/, "");
     for (const [name, key, path, count] of BOARD) {
-      B[name] = rowOf(name, key, inShell(path ? base + path : boardHref), "v3-board-" + name, count);
-      B[name].dataset.view = (addr && addr.board && addr.board.view(new URL(path ? base + path : boardHref, location.href))) || "";
+      if (path === null) {
+        B[name] = el("span", { class: "v3-nav v3-nav-off", id: "v3-board-" + name, role: "link", "aria-disabled": "true", label: key }, icon(IC[name]), el("span", { class: "v3-lbl", text: key }));
+        B[name].dataset.view = "";
+        continue;
+      }
+      B[name] = rowOf(name, key, inShell(base + path), "v3-board-" + name, count);
+      B[name].dataset.view = (addr && addr.board && addr.board.view(new URL(base + path, location.href))) || "";
     }
     boardNav.append(...Object.values(B));
+  }
+  // the number of open items waiting on the owner's move (the feed's `mine`) at the row's end, with a red dot while it is above zero; with no answer from the feed, or nothing on his move, neither
+  const openDot = el("span", { id: "v3-board-open-dot", class: "v3-nav-dot", role: "img", label: "v3.board.openMove", hidden: "" });
+  if (B.open) { B.open.querySelector(".v3-lbl").after(openDot); B.open.querySelector(".v3-nav-count").id = "v3-board-open-count"; }
+  function paintOpen() {
+    if (!B.open || !BO) return;
+    BO.count().then((c) => {
+      const chip = B.open.querySelector(".v3-nav-count");
+      const has = !!c && c.mine > 0;
+      setCount(B.open, has ? c.mine : NaN);
+      openDot.hidden = !has;
+      const seen = [];
+      if (has) {
+        chip.removeAttribute("aria-hidden"); chip.setAttribute("role", "img");
+        chip.setAttribute("aria-label", I.t("v3.board.openCount", { n: c.mine }));
+        chip.setAttribute("data-i18n-aria-label", "v3.board.openCount");
+        chip.setAttribute("data-i18n-vars", JSON.stringify({ n: c.mine }));
+        seen.push(chip.id);
+      }
+      if (!openDot.hidden) seen.push(openDot.id);
+      if (seen.length) B.open.setAttribute("aria-describedby", seen.join(" ")); else B.open.removeAttribute("aria-describedby");
+    });
+  }
+  if (B.open) {
+    document.addEventListener("sala-board-open", paintOpen);   // board-open-count.js setFeed
+    paintOpen();
+    setInterval(paintOpen, (BO ? BO.KEEP_MS : 30000));   // count() answers from its 30 s keep in between
   }
   // the front agent's replies not yet read, on the Chat entry (Advanced); the link says it too (aria-describedby: its own name stays "Chat")
   const chatCount = el("span", { id: "v3-chat-unread", class: "v3-nav-count", role: "img", hidden: "" });
@@ -245,11 +280,7 @@
     paint({ on, n, onit, group }) {
       waits.hidden = !on || hasBoardTab;
       onitRow.b.hidden = !on;
-      // the same two numbers on the Board group's Your move and Working rows (the strip's own reads: no request to the board); with no chat session set there is no number
-      if (B.move) { setCount(B.move, on ? n : NaN); B.move.querySelector(".v3-nav-count").classList.toggle("v3-cnt-plain", !(n > 0)); }
-      if (B.work) setCount(B.work, on ? onit : NaN);
       onitRow.count.textContent = String(onit);
-      onitRow.count.classList.toggle("v3-cnt-plain", !(onit > 0));
       moveRow.count.textContent = String(n);
       if (group) { moveName.textContent = group; moveName.removeAttribute("data-i18n"); }
       moveRow.b.setAttribute("aria-label", moveName.textContent + ", " + n);
@@ -365,7 +396,6 @@
     who.hidden = !m.other;
     who.textContent = m.other ? selected : "";
     paintUnread(m.on ? m.front : null);
-    setCount(L.overview, sessions.length > 0 ? sessions.length : NaN);   // the sessions this page lists
     paintScreens();
     if (window.SalaV3Menu) SalaV3Menu.refresh();
   }

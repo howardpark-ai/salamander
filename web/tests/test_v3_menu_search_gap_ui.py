@@ -3,7 +3,7 @@ address are invented.
 
 Held, with a board address given, in the drawer at 390 x 844 and in the open sidebar at 1280 x 800:
   - the search box and the Chat entry keep apart by at least the gap the menu's groups keep between them, so Chat's highlight does not touch the box;
-  - the sidebar has no row of its own named On it (that name is the chat strip's list, now reached from the Chat entry), and the Board group's Working row is still there;
+  - the sidebar has no row of its own named On it (that name is the chat strip's list, now reached from the Chat entry), and the Board group is one Open items row, Closed, and the two greyed rows (the old Working row is gone with the other per-state Board rows);
   - on the phone the Chat entry carries the On it count as a 44 px button, and a tap on it opens the list."""
 
 from __future__ import annotations
@@ -47,7 +47,8 @@ def test_chat_keeps_the_groups_gap_from_the_search_box_and_on_it_is_no_row(serve
     got = browser.evaluate(GAPS)
     assert got["group"] > 0 and got["gap"] >= got["group"], got
     assert not [t for t in got["rows"] if t.startswith("On it")], got
-    assert sum(1 for t in got["rows"] if t.startswith("Working")) == 1, got
+    assert not [t for t in got["rows"] if t.startswith("Working")], got
+    assert sum(1 for t in got["rows"] if t.startswith("Open items")) == 1, got
 
 
 def test_the_chat_count_is_a_44_px_button_that_opens_the_list(served, browser, monkeypatch):
