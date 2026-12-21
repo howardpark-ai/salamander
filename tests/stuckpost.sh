@@ -169,7 +169,7 @@ USAGE = "usage: client.py post terminal-prompt open --session <name|id> --questi
 if a[:2] != ["post", "terminal-prompt"]: sys.exit(2)
 v, r, opt = (a[2] if len(a) > 2 else ""), a[3:], {}
 if v not in ("open", "clear"): print(USAGE, file=sys.stderr); sys.exit(1)
-for k in (("session", "question", "sender") if v == "open" else ("session", "sender")):
+for k in (("session", "question", "sender", "board") if v == "open" else ("session", "sender", "board")):
     if "--" + k in r:
         i = r.index("--" + k)
         if i + 1 >= len(r): print("--" + k + " needs a value\n" + USAGE, file=sys.stderr); sys.exit(1)
@@ -178,7 +178,10 @@ if r: print(USAGE, file=sys.stderr); sys.exit(1)
 s, q, snd = opt.get("session", "").strip(), opt.get("question", "").strip(), opt.get("sender", "").strip()
 if not s or not snd or (v == "open" and not q): print(USAGE, file=sys.stderr); sys.exit(1)
 if v == "open" and ("\n" in q or "\r" in q or len(q) > 200): print("the question must be one line of at most 200 characters\n" + USAGE, file=sys.stderr); sys.exit(1)
-open(os.path.join(d, "calls"), "a").write("\t".join([v, s, q, snd]) + "\n")
+open(os.path.join(d, "calls"), "a").write("\t".join([v, s, q, snd, opt.get("board", "")]) + "\n")
+if os.path.exists(os.path.join(d, "longfail")):   # a library's warnings ahead of the refusal, as the real client's stderr has them
+    for i in range(30): print("UserWarning: the registry database is not readable %03d %s" % (i, "w" * 80), file=sys.stderr)
+    print("stackshot: terminal prompt not opened [400] " + "r" * 600 + " END-OF-REASON", file=sys.stderr); sys.exit(1)
 if os.path.exists(os.path.join(d, "fail")): print("stackshot: refused (test)", file=sys.stderr); sys.exit(1)
 if v == "open": print("board#77")
 PY
@@ -540,6 +543,80 @@ r=$(probe "${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK2" 2>&1)
 [ "$r" = "send=0" ] && grep -q 'probe headline' "$MARK" 2>/dev/null && ok "the same call with the probe's socket as the fleet's: the notify command ran (marker written)" || bad "fleet socket: $r; marker: $(cat "$MARK" 2>/dev/null)"
 [ ! -s "$PLOG" ] || ! grep -q 'not posted' "$PLOG" && [ "$(fcn open)" = 1 ] && ok "and the board row was opened, no skip line" || bad "board calls: $(slurp "$FC/calls"); log: $(cat "$PLOG" 2>/dev/null)"
 $T2 kill-server 2>/dev/null; tmux_socket_rm "$SOCK2"
+
+echo "== the row goes to the session's own board, its clear too; the default board's sessions get no flag"
+boardcol() { fclast | cut -f5; }
+export SALA_STACKSHOT_CLIENT="$FC/client.py"   # (unset again by the real-client section above)
+export SALA_ROSTER_FILE="$HOME/roster.json"
+printf '{"schema":1,"generated":"%s","board":"home","projects":{},"agents":{"sala-test-far":{"board":"other"},"sala-test-near":{"board":"home"}}}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$SALA_ROSTER_FILE"
+row() {  # <session> <open|settle> — sq_row_open / sq_settle as the watch calls them, under the fleet's socket
+    ( . "$ROOT/lib/common.sh"; . "$ROOT/lib/stuck.sh"; on_fleet_server() { return 0; }
+      if [ "$2" = open ]; then sq_row_open "$1" "s.$1" %1 "Bash command · ls · Do you want to proceed?"; else sq_settle "$1" "s.$1"; fi ) > "$HOME/row.out" 2>&1 || echo "row $1 $2: $(<"$HOME/row.out")"
+}
+for s in far:other near: unlisted:; do
+    n="sala-test-${s%%:*}"; want=${s#*:}
+    row "$n" open
+    [ "$(fclast | cut -f1,2)" = "open"$'\t'"$n" ] && [ "$(boardcol)" = "$want" ] && ok "$n: opened on board '${want:-default}'" || bad "$n: $(fclast)"
+    row "$n" settle
+    [ "$(fclast | cut -f1,2)" = "clear"$'\t'"$n" ] && [ "$(boardcol)" = "$want" ] && ok "$n: cleared on board '${want:-default}'" || bad "$n: $(fclast)"
+done
+row sala-test-far open; rm -f "$HOME/roster.json"; row sala-test-far settle
+[ "$(boardcol)" = other ] && ok "the clear goes to the board the row was opened on, with the roster gone" || bad "$(fclast)"
+unset SALA_ROSTER_FILE
+
+echo "== a refusal is logged whole, the warnings ahead of it notwithstanding"
+: > "$FC/longfail"; row sala-test-near open; rm -f "$HOME/fc/longfail"
+grep -q 'terminal-prompt open failed (exit 1): stackshot: terminal prompt not opened \[400\] rrr.*END-OF-REASON' "$WLOG" && ok "the whole refusal, first on the line" || bad "log: $(grep 'terminal-prompt open failed' "$WLOG" | tail -1 | cut -c1-400)"
+
+echo "== the board-choice seam gets SALA_QUESTION_PROJECT, set in the config and never exported"
+r=$( unset SALA_QUESTION_PROJECT; . "$ROOT/lib/common.sh"; . "$ROOT/lib/stuck.sh"
+     SALA_QUESTION_PROJECT=projects/example SALA_CHOICE_RAISE_CMD='printf "project=%s" "$SALA_QUESTION_PROJECT"'; sq_board_run RAISE </dev/null )
+[ "$r" = "project=projects/example" ] && ok "the seam's command sees it" || bad "seam: $r"
+
+echo "== the newer-model dialog: answered from the recorded model pick, else left with its row"
+MF="$HOME/q-model.txt"; KL="$HOME/model.keys"; SD="$HOME/.local/state/salamander"; mkdir -p "$SD"
+printf 'sala-test-dlg\tbedrock\n' >> "$SD/lanes.tsv"
+$T new-session -d -s sala-test-dlg -x 160 -y 40 -c "$HOME" -e FAKE_SESSION_ID="$(uuid 9)" -e FAKE_NAME=sala-test-dlg -e FAKE_LOG="$FAKE_LOG" -e FAKE_PROMPT_FILE="$MF" -e FAKE_PROMPT_KEY_LOG="$KL" -e FAKE_PROMPT_ONCE=1
+$T send-keys -t sala-test-dlg claude Enter; fake_up sala-test-dlg || bad "no dialog pane"
+# the dialog's text as CLI 2.1.354 draws it on a wide pane: <family> <pinned> <latest> <latest id> <cursor row>
+model_q() {
+    local y="  " n="  "; if [ "$5" = 1 ]; then y="❯ "; else n="❯ "; fi
+    printf '%s\n' "────────────────────────────────────────" "  Newer $1 model available" "" "  Currently pinned:  $1 $2" "  Latest available:  $1 $3 ($4)" "" \
+        "  Update settings to use $1 $3? Claude Code will restart to apply." "" "  $y""1. Yes" "  $n""2. No" "" "  enter to confirm · esc to cancel"
+}
+narrow_q() {  # the same dialog on a narrow pane: the id and the question wrap
+    printf '%s\n' "────────────────────────────────────────" "  Newer Sonnet model available" "" "  Currently pinned:  Sonnet 5.5" "  Latest available:  Sonnet 5.6 (global.anthropic.claude" "                     -sonnet-5-6)" "" \
+        "  Update settings to use Sonnet 5.6? Claude Code will" "  restart to apply." "" "    1. Yes" "  ❯ 2. No" "" "  enter to confirm · esc to cancel"
+}
+show() {  # <file text on stdin> — put that screen up in the pane
+    if screen dlg | grep -q 'enter to confirm'; then tmux send-keys -t sala-test-dlg Escape; fi; rm -f "$HOME/q-model.txt"; waitfor 'screen dlg | grep -q "❯ *$"' 20 || bad "the pane did not come back to its prompt: $(screen dlg)"
+    sw; cat > "$MF"; : > "$KL"; tmux send-keys -t sala-test-dlg Enter
+    waitfor 'screen dlg | grep -q "enter to confirm"' 20 || bad "the dialog did not show: $(screen dlg)"
+}
+tick2() { env SALA_HEAL_AFTER=0 "$@" "$SALA" watch --stuck >/dev/null 2>&1; env SALA_HEAL_AFTER=0 "$@" "$SALA" watch --stuck >/dev/null 2>&1; }   # [VAR=value…] — seen, then answered
+keys() { tr '\n' ' ' < "$KL" 2>/dev/null; }
+opened() { grep -c $'^open\tsala-test-dlg\t' "$FC/calls"; }
+OP=global.anthropic.claude-opus
+model_q Opus 5.5 5.6 "$OP-5-6" 1 | show; o0=$(opened); tick2 SALA_LANE_BEDROCK_OPUS_MODEL=$OP-5-6
+[ "$(keys)" = "enter " ] && [ "$(opened)" = "$o0" ] && ok "pick = Latest, cursor on Yes: Enter, no row" || bad "keys: $(keys); screen: $(screen dlg)"
+grep -q 'sala-test-dlg: answered the newer-model dialog .* with Yes (the recorded pick is Opus 5.6)' "$WLOG" && ok "the answer logged" || bad "log: $(grep sala-test-dlg "$WLOG" | tail -3)"
+model_q Opus 5.5 5.6 "$OP-5-6" 1 | show; o0=$(opened); tick2 SALA_LANE_BEDROCK_OPUS_MODEL=$OP-5-5
+[ -z "$(keys)" ] && [ "$(opened)" -gt "$o0" ] && ok "pick = Currently pinned: never No, no key, the row opened" || bad "keys: $(keys); screen: $(screen dlg)"
+narrow_q | show; tick2 SALA_LANE_BEDROCK_SONNET_MODEL=global.anthropic.claude-sonnet-5-6
+[ "$(keys)" = "1 " ] && ok "wrapped text, cursor on No, pick = Latest: Yes" || bad "keys: $(keys); screen: $(screen dlg)"
+printf 'sala-test-dlg\t%s\t-\n' claude-opus-5-6 > "$SD/models.tsv"
+model_q Opus 5.5 5.6 "$OP-5-6" 1 | show; tick2 SALA_LANE_BEDROCK_OPUS_MODEL=$OP-5-5
+[ "$(keys)" = "enter " ] && ok "the session's own full-id pick (sala model) comes before the lane's" || bad "keys: $(keys)"
+rm -f "$SD/models.tsv"
+model_q Opus 5.5 5.6 "$OP-5-6" 1 | show; o0=$(opened); tick2
+[ -z "$(keys)" ] && [ "$(opened)" -gt "$o0" ] && ok "no recorded pick (only the built-in default): no key, the row opened" || bad "keys: $(keys); opens $o0 -> $(opened)"
+model_q Opus 5.5 5.6 "$OP-5-6" 1 | show; o0=$(opened); tick2 SALA_LANE_BEDROCK_OPUS_MODEL=$OP-4-8
+[ -z "$(keys)" ] && [ "$(opened)" -gt "$o0" ] && ok "a pick that is neither: no key, the row opened" || bad "keys: $(keys)"
+{ model_q Opus 5.5 5.6 "$OP-5-6" 1; echo "❯ "; } | show; tick2 SALA_LANE_BEDROCK_OPUS_MODEL=$OP-5-6
+[ -z "$(keys)" ] && ok "the dialog's words above an input box: no key" || bad "keys: $(keys)"
+model_q Opus 5.5 5.6 "$OP-5-6" 1 | sed 's/1\. Yes/1. Yes, and more/' | show; tick2 SALA_LANE_BEDROCK_OPUS_MODEL=$OP-5-6
+[ -z "$(keys)" ] && ok "a reworded dialog: no key" || bad "keys: $(keys)"
+tmux send-keys -t sala-test-dlg Escape; rm -f "$HOME/q-model.txt"
 
 echo "== nothing sensitive or alarming anywhere"
 ! grep -qF -- "$TOKEN" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$DUMMY" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$HEX" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$HOOK" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" \
