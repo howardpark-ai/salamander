@@ -40,13 +40,22 @@ def clip(text, n: int = TEXT_MAX) -> str:
     return text if len(text) <= n else text[:n - 1] + "…"
 
 
+ITEM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,60}/[0-9]{1,9}$")   # lib/jobrun.py ITEM_RE
+
+
+def item_of(rec: dict) -> str:
+    """The board item a record names ("" for an old record or one whose value is not a board reference)."""
+    item = rec.get("item")
+    return item if isinstance(item, str) and ITEM_RE.match(item) else ""
+
+
 def run_row(rec: dict, now: float | None = None) -> dict:
     """One record as the API gives it: times as zone_time, text redacted (a job's line may carry a token)."""
     end = rec.get("end")
     return {"start": SCH.zone_time(rec["start"], now), "end": SCH.zone_time(end, now) if isinstance(end, (int, float)) else None,
             "seconds": round(end - rec["start"], 1) if isinstance(end, (int, float)) and end >= rec["start"] else None,
             "result": rec["result"], "exit": rec.get("exit") if isinstance(rec.get("exit"), int) else None,
-            "summary": SCH.redact(clip(rec.get("summary"))), "reason": SCH.redact(clip(rec.get("reason"))), "source": "record"}
+            "summary": SCH.redact(clip(rec.get("summary"))), "reason": SCH.redact(clip(rec.get("reason"))), "item": item_of(rec), "source": "record"}
 
 
 def read_records(runs_dir: Path, job: str, limit: int = MAX_RUNS) -> list[dict]:
@@ -71,14 +80,17 @@ def read_records(runs_dir: Path, job: str, limit: int = MAX_RUNS) -> list[dict]:
 
 
 def last_record(runs_dir: Path | None, job: str) -> dict | None:
-    """The newest record, shaped for a row of /api/schedules: {"result", "summary", "reason", "start"}, or None (no wrapper yet, or no run since)."""
+    """The newest record, shaped for a row of /api/schedules: {"result", "summary", "reason", "start"} and "item" when the record names one, or None (no wrapper yet, or no run since)."""
     if runs_dir is None:
         return None
     got = read_records(runs_dir, job, 1)
     if not got:
         return None
     r = run_row(got[0])
-    return {"result": r["result"], "summary": r["summary"], "reason": r["reason"], "start": r["start"]}
+    out = {"result": r["result"], "summary": r["summary"], "reason": r["reason"], "start": r["start"]}
+    if r["item"]:
+        out["item"] = r["item"]
+    return out
 
 
 def logs_rows(scope: str, service: str, run: Callable[[list[str]], tuple[int, str]], now: float | None = None) -> list[dict]:

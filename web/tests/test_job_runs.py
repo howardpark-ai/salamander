@@ -581,3 +581,33 @@ def test_a_history_that_cannot_be_read_says_so_and_the_page_goes_on(served, brow
     assert wait_for(browser, HIST % ("b-fine", ".sc-hist-err") + ".length === 1")
     assert "404" in browser.evaluate("document.querySelector('.sc-hist-err').innerText")
     assert browser.evaluate("document.querySelectorAll('#sc-body .sc-row').length") == 4
+
+
+# ---- the optional board item a run names --------------------------------------------------------------------------------------
+
+def test_the_last_sala_run_item_line_is_the_records_item(tmp_path):
+    p = wrapped(tmp_path, "print('sala-run-item: demo/41'); print('sala-run-item: demo/42'); print('sala-run-summary: 3 left'); import sys; sys.exit(1)")
+    assert p.returncode == 1
+    [rec] = records(tmp_path)
+    assert rec["item"] == "demo/42" and rec["result"] == "failed" and rec["summary"] == "3 left"
+
+
+@pytest.mark.parametrize("ref", ["", "not an item", "demo/", "demo/12x", "../x/1", "demo/1234567890", "demo#5"])
+def test_a_text_that_is_no_board_reference_leaves_no_item(tmp_path, ref):
+    wrapped(tmp_path, f"print('sala-run-item: {ref}')")
+    [rec] = records(tmp_path)
+    assert "item" not in rec and rec["result"] == "ok"
+
+
+def test_a_record_without_an_item_is_as_valid_and_reads_as_none(tmp_path):
+    put(tmp_path, "demo", rec(1000), rec(2000, "failed", reason="boom", item="demo/7"))
+    old, new = JR.history(tmp_path, "demo", "user", "demo.service", run=lambda argv: (1, ""))["runs"][::-1]
+    assert old["item"] == "" and new["item"] == "demo/7"
+    assert JR.last_record(tmp_path, "demo")["item"] == "demo/7"
+    put(tmp_path, "old", rec(1000))
+    assert "item" not in JR.last_record(tmp_path, "old")
+
+
+def test_an_item_that_is_not_a_board_reference_is_not_passed_on(tmp_path):
+    put(tmp_path, "demo", rec(1000, "failed", item="<script>x</script>"))
+    assert JR.last_record(tmp_path, "demo").get("item") is None

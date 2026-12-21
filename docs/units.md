@@ -277,10 +277,11 @@ systemctl --user enable --now sala-unit-gaps.path`.
 Every scheduled job can leave one line per run, which the Schedules tab shows as the job's last result and as its History list. `lib/jobrun.py` does it: a unit's `ExecStart=` is
 `/usr/bin/python3 -I -S %h/salamander/lib/jobrun.py run %n -- COMMAND [ARGS...]`. The wrapper runs COMMAND with the same stdin, passes its stdout and stderr on as they come, ends with COMMAND's own
 exit status (a signal that ended it is raised again on the wrapper), and then appends one JSON line to `~/.local/state/salamander/job-runs/<unit>.jsonl` (`SALA_STATE_DIR` moves the folder):
-`{"v":1,"job","start","end","result" (ok | failed | skipped),"exit","summary","reason"}` (epoch seconds).
+`{"v":1,"job","start","end","result" (ok | failed | skipped),"exit","summary","reason","item"}` (epoch seconds). `summary` is always there; `reason` only on a failed run; `item` only when the job named one (below). A record without `item` is as valid as one with it, and a reader treats a missing key as "none".
 
 - **Summary.** The text of the last line the job printed that starts `sala-run-summary: `, else the last line of its output, else `exit status N`. A job that did nothing prints
   `sala-run-skipped: WHY` and exits 0, and the run is `skipped`. For a failed run `reason` is the last line of its stderr.
+- **Item.** A job that knows the board item a failed run belongs to prints `sala-run-item: REF` (REF as `team/123`, a board and its item number; the last such line counts, anything else is dropped), and the record carries it as `item`; the page links a failed run to it. The wrapper never looks an item up and never files one.
 - **Capped.** The file keeps the last 500 runs (`RUN_KEEP`): once it holds 600 lines (`TRIM_AT`) the oldest are cut off under a lock, so a job that runs every 2 minutes stays small. The lock is on a sidecar file, `<unit>.lock`, so a cut (a rename) never leaves a waiting run appending to the file it replaced. The folder is mode 0700 and the files 0600.
 - **Never in the way.** The record is a courtesy. Any error writing it is one line on stderr and the job still ends with its own status and output. A command that cannot be started ends 127
   and leaves a failed record. A run killed with SIGKILL leaves no line.
