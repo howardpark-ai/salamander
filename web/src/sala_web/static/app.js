@@ -752,6 +752,18 @@ function cleanRowText(t) { return String(t || "").replace(INPUT_MARKS, " ").repl
 // the title of an "On it" row: the row's words with the marks taken out. A row that comes from a board item carries the item's own subject as its words (panelrows `_row`:
 // text = the item's title), so that is what it shows; nothing left says "Request" (chat.onit.untitled).
 function chatBackTitle(m) { return cleanRowText(m.text) || tl("chat.onit.untitled"); }
+// The words of a row's stage ({kind: "test" | "queue" | "live", by?: epoch seconds of the estimate}) as the attributes of a translated text (tx); null for a row with none,
+// which keeps its state word.
+function chatStageWords(m) {
+  const g = m && m.stage;
+  if (!g || typeof g.kind !== "string") return null;
+  if (g.kind === "queue") return tx("chat.stage.queue");
+  if (g.kind === "live") return tx("chat.stage.live");
+  if (g.kind !== "test") return null;
+  if (!(g.by > 0)) return tx("chat.stage.test");
+  const d = new Date(g.by * 1000), two = (n) => String(n).padStart(2, "0");
+  return tx("chat.stage.testBy", { time: two(d.getHours()) + ":" + two(d.getMinutes()) });
+}
 function chatBackRow(m, now) {
   const row = chatWaitRow({ subject: chatBackTitle(m), id: m.item && m.item.id, named: !!(m.item && m.item.named), url: m.item && m.item.url, ref: m.item && m.item.ref, home: m.item && m.item.home, idLink: !!(m.item && m.item.url) }, false);
   row.classList.add("back-row");
@@ -777,7 +789,8 @@ function chatBackRow(m, now) {
   const pressable = state === "held" && !!m.answer && m.pressable === true && !writing;     // the server names the one reply a press may open (deliveryqueue.head)
   if (pressable) { row.classList.add("pressable"); row.title = tl("chat.onit.pressHint"); }
   row.prepend(chatBackMark(writing ? "working" : state === "held" ? "ready" : state === "working" && m.replied === true ? "replied" : state));
-  row.wline.append(el("span", { class: "back-state " + (writing ? "working" : state === "held" ? "ready" : state), ...tx(writing ? "chat.onit.writing" : m.state === "working" && m.replied === true ? "chat.onit.workingReplied" : BACK_STATE_WORD[state]) }));
+  const stage = !writing && state === "working" ? chatStageWords(m) : null;      // a row of a board item says how far the item is (the server reads it from the item), in place of "Working"
+  row.wline.append(el("span", { class: "back-state " + (writing ? "working" : state === "held" ? "ready" : state), ...(stage || tx(writing ? "chat.onit.writing" : m.state === "working" && m.replied === true ? "chat.onit.workingReplied" : BACK_STATE_WORD[state])) }));
   paintBackRow(row, now);
   chatExactPress(row);
   if (pressable) {

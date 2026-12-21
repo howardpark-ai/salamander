@@ -27,6 +27,7 @@ The order is one sort over the final list: newest first (by the message's time).
 from __future__ import annotations
 
 from . import itemref as IR
+from . import itemstage as IS
 from . import stripproject as SP
 
 PARKED = ("waiting", "your-move")     # the board's own lists an open item is in when it is not being worked: it waits on news or on a decision (requestitems.py `phase`)
@@ -51,7 +52,8 @@ def _row(it: dict, asked: float | None = None) -> dict:
     sent = it.get("asked_at") or asked
     at = max(it.get("progress_at") or 0, it.get("updated") or 0)      # last progress: the newer of its newest step and the board's last write; none is no progress time
     note = it.get("progress")
-    return {"text": it["title"], "state": SP.WORKING, "why": "", **({"at": int(at)} if at else {}), **({"sent": int(sent)} if sent else {}),
+    stage = IS.stage_of(it)      # how far the item is, from its own fields (itemstage.py); none leaves the row as it was
+    return {"text": it["title"], "state": SP.WORKING, "why": "", **({"stage": stage} if stage else {}), **({"at": int(at)} if at else {}), **({"sent": int(sent)} if sent else {}),
             **({"mover": it["mover"]} if it.get("mover") else {}), **({"progress": note} if note else {}),
             "item": {"id": it["id"], "url": it.get("url", ""), **IR.other_board_ref(it["id"])}}
 
