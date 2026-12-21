@@ -4,16 +4,16 @@
    POST api/jobs/<job>/switch, the same `sala job on|off` the command line runs. Columns: a big arrow that opens the row, the on/off switch, Job (the
    job's own one-line description in bold, its name small under it; the name alone when the unit has no description), Schedule (in words) and Last
    result. An open row holds the machine, the lane, the last and the next run, the job's last five runs (api/schedules/<job>/runs, this machine's jobs
-   only) and an "All runs" link: until the page of a job's runs exists (a later part of this page) the link goes to the Overview's Schedules tab, whose
-   History button lists every run. The list order is fixed: the off jobs first, then by name; the chips above the table filter by machine.
+   only: time, length, result, and the line of what the run processed when the run record has one) and an "All runs" link to the job's own page
+   (/jobs/<name>, #job=<name>): the same pane, the job's facts and every run in the record, a table at a desktop width and a card a run at a phone's. The list order is fixed: the off jobs first, then by name; the chips above the table filter by machine.
    A column's name is a button: a click opens a short explanation of the column, a second click, a press elsewhere or Escape shuts it, and hover or focus
    alone never open it (so the table has no (?) icons). The table and the phone's list are both drawn; jobs.css shows one of them by the page's OWN width
    (a container query on #jobs-pane, never the window's): the table down to 480 px, under that a list of one line a job (the description; a tap shows
-   the name). Every text is set as a text node, never as HTML.
+   the name and the All runs link). Every text is set as a text node, never as HTML.
    `el`, `apiFetch`, `tl`, `laneLabel`, `explainPlace` and `scheduleWords` come from app.js, shared.js and schedules-words.js (used at call time).
    Everything else stays in this closure. */
 const jobsPage = (() => {
-const jb = { data: null, error: null, filter: "all", open: new Set(), runs: new Map(), busy: new Set(), swErr: new Map(), named: new Set(), seq: 0, tries: 0, timer: 0, bound: false, active: false };
+const jb = { job: null, data: null, error: null, filter: "all", open: new Set(), runs: new Map(), busy: new Set(), swErr: new Map(), named: new Set(), seq: 0, tries: 0, timer: 0, bound: false, active: false };
 const $in = (sel) => document.querySelector("#jobs-pane " + sel);
 const COLUMNS = [   // [id, name, why, what it reads]
   ["onoff", "jobs.col.onoff", "jobs.help.onoff", "jobs.reads.onoff"],
@@ -99,19 +99,46 @@ function kv(label, ...kids) { return el("div", {}, el("dt", { text: label }), el
 function laneNode(r) {
   return r.lane ? el("span", { class: "jb-lane", text: laneLabel(r.lane) }) : el("span", { class: "jb-muted", text: tl("ov.row.notSet") });
 }
+/* a run's length in everyday words: "36 s", "2 min 5 s", "1 h 4 min"; a run whose end is not known has none */
+function lengthWords(sec) {
+  if (typeof sec !== "number" || !(sec >= 0)) return "—";
+  const t = Math.round(sec), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), n = t % 60;
+  if (h) return tl("jobs.len.h", { h, m });
+  return m ? tl("jobs.len.m", { m, s: n }) : tl("jobs.len.s", { n: t });
+}
+const runKey = (x) => (Object.hasOwn(RESULT_WORD, x.result) ? x.result : "unknown");
+/* what the run processed: the record's own `summary` line, shown only when the record has one (the journal's last line, for a job with no record, is not it) */
+const processed = (x) => (x.source === "logs" ? "" : x.summary || "");
+const whyFailed = (x) => (x.reason ? tl("sch.hist.why", { why: x.reason }) : "");
+function runResult(x) {
+  const k = runKey(x);
+  return el("span", { class: "jb-res jb-res-" + k, text: tl(RESULT_WORD[k]) });
+}
+function runTable(list) {
+  return el("table", { class: "jb-rt" }, el("thead", {}, el("tr", {}, ...["jobs.runs.time", "jobs.runs.length", "jobs.runs.result", "jobs.runs.summary"].map((x) => el("th", { text: tl(x) })))),
+    el("tbody", {}, ...list.map((x) => el("tr", { class: runKey(x) === "failed" ? "jb-fail" : "" }, el("td", { class: "jb-nw", text: x.start ? scheduleWords.time(x.start) : "—" }),
+      el("td", { class: "jb-nw", text: lengthWords(x.seconds) }), el("td", {}, runResult(x)),
+      el("td", {}, processed(x) ? el("div", { class: "jb-sum", text: processed(x) }) : null, whyFailed(x) ? el("div", { class: "jb-why", text: whyFailed(x) }) : null)))));
+}
+/* the phone's form of a job's runs: a card a run, the time and the result on top, then the length, what it processed and why it failed */
+function runCards(list) {
+  return el("div", { class: "jb-rcards" }, ...list.map((x) => el("div", { class: "jb-rcard" + (runKey(x) === "failed" ? " jb-fail" : "") },
+    el("div", { class: "jb-rtop" }, el("span", { class: "jb-rtime", text: x.start ? scheduleWords.time(x.start) : "—" }), runResult(x)),
+    el("div", { class: "jb-rlen", text: tl("jobs.runs.length") + ": " + lengthWords(x.seconds) }),
+    processed(x) ? el("div", { class: "jb-sum", text: processed(x) }) : null, whyFailed(x) ? el("div", { class: "jb-why", text: whyFailed(x) }) : null)));
+}
+/* the state line of a job's runs while they load, or the reason there are none: a node to show in place of the runs, else null */
+function runsState(r) {
+  if (r.machine !== local()) return el("div", { class: "jb-k", text: tl("jobs.runs.other") });
+  const h = jb.runs.get(keyOf(r));
+  if (!h || h.state === "loading") return el("div", { class: "jb-k", text: tl("sch.hist.loading") });
+  if (h.state === "error") return el("div", { class: "jb-k", text: tl("sch.hist.err", { error: h.err }) });
+  return h.runs.length ? null : el("div", { class: "jb-k", text: tl("jobs.runs.none") });
+}
 function runsBox(r) {
-  const k = keyOf(r), box = el("div", { class: "jb-runs" });
-  if (r.machine !== local()) return box.append(el("div", { class: "jb-k", text: tl("jobs.runs.other") })) || box;
-  const h = jb.runs.get(k);
-  if (!h || h.state === "loading") return box.append(el("div", { class: "jb-k", text: tl("sch.hist.loading") })) || box;
-  if (h.state === "error") return box.append(el("div", { class: "jb-k", text: tl("sch.hist.err", { error: h.err }) })) || box;
-  const list = h.runs.slice(0, RUNS_SHOWN);
-  if (!list.length) return box.append(el("div", { class: "jb-k", text: tl("jobs.runs.none") })) || box;
-  box.append(el("div", { class: "jb-k", text: tl("jobs.runs.title", { n: RUNS_SHOWN }) }),
-    el("table", { class: "jb-rt" }, el("thead", {}, el("tr", {}, ...["jobs.runs.time", "jobs.runs.result", "jobs.runs.summary"].map((x) => el("th", { text: tl(x) })))),
-      el("tbody", {}, ...list.map((x) => el("tr", {}, el("td", { class: "jb-nw", text: x.start ? scheduleWords.time(x.start) : "—" }),
-        el("td", {}, el("span", { class: "jb-res jb-res-" + (Object.hasOwn(RESULT_WORD, x.result) ? x.result : "unknown"), text: tl(RESULT_WORD[Object.hasOwn(RESULT_WORD, x.result) ? x.result : "unknown"]) })),
-        el("td", { text: x.summary || (x.reason ? tl("sch.hist.why", { why: x.reason }) : "") }))))));
+  const box = el("div", { class: "jb-runs" }), state = runsState(r);
+  if (state) return box.append(state) || box;
+  box.append(el("div", { class: "jb-k", text: tl("jobs.runs.title", { n: RUNS_SHOWN }) }), runTable(jb.runs.get(keyOf(r)).runs.slice(0, RUNS_SHOWN)));
   return box;
 }
 function openRow(r) {
@@ -119,7 +146,7 @@ function openRow(r) {
   return el("tr", { class: "jb-xr", "data-open": keyOf(r) }, el("td", { colSpan: 5 }, el("div", { class: "jb-xin" },
     el("dl", { class: "jb-kv" }, kv(tl("jobs.f.machine"), el("span", { class: "jb-mach", text: r.machine })), kv(tl("common.lane"), laneNode(r)),
       kv(tl("jobs.f.last"), l.when ? timeWords(l.when) : "—"), kv(tl("jobs.f.next"), r.state === "off" ? "—" : timeWords(r.next))),
-    runsBox(r), el("div", { class: "jb-all" }, el("a", { class: "jb-allrun", href: (window.SalaAddress && SalaAddress.path("#schedules")) || "./", text: tl("jobs.all") + " →" })))));
+    runsBox(r), el("div", { class: "jb-all" }, allRunsLink(r)))));
 }
 async function loadRuns(r) {
   const k = keyOf(r);
@@ -141,6 +168,31 @@ function toggle(r) {
   render();
   const row = [...document.querySelectorAll("#jb-body .jb-row")].find((x) => x.dataset.key === k);
   if (row) row.querySelector(".jb-chev").focus({ preventScroll: true });
+}
+
+/* ---------- a job's own page (#job=<name>): its facts and every run in the record ---------- */
+function renderJob() {
+  const page = $in("#jb-job"), name = jb.job;
+  const rows = jb.data ? jb.data.jobs.filter((x) => x.name === name) : [];
+  const r = rows.find((x) => x.machine === local()) || rows[0];
+  const back = el("a", { class: "jb-back", href: (window.SalaAddress && SalaAddress.path("#jobs")) || "./", text: "← " + tl("jobs.back") });
+  const reload = el("button", { type: "button", class: "jb-reload", text: tl("common.reload") });
+  reload.addEventListener("click", () => { jb.error = null; jb.runs.clear(); load(true); });
+  const head = el("div", { class: "jb-head" }, back, reload);
+  if (!r) {
+    page.replaceChildren(head, el("div", { class: jb.data ? "jb-empty" : "jb-line", role: "status", text: jb.data ? tl("jobs.job.missing") : jb.error ? tl("jobs.err", { error: jb.error }) : tl("ui.sc.reading") }));
+    return;
+  }
+  const k = keyOf(r), l = r.last || {};
+  if (r.machine === local() && !jb.runs.has(k)) loadRuns(r);
+  const state = runsState(r), h = jb.runs.get(k), list = h && h.state === "ok" ? h.runs : [];
+  page.replaceChildren(head, el("div", { class: "jb-jobhead" }, ...jobCell(r).map((n) => { n.classList.add("jb-jt"); return n; })),
+    el("dl", { class: "jb-kv" }, kv(tl("jobs.f.machine"), el("span", { class: "jb-mach", text: r.machine })), kv(tl("common.lane"), laneNode(r)),
+      kv(tl("ui.sc.schedule"), scheduleWords.schedule({ plain: r.schedule || "", plain_parts: r.plain_parts }) || tl("sch.when.noSchedule")),
+      kv(tl("jobs.f.last"), l.when ? timeWords(l.when) : "—"), kv(tl("jobs.f.next"), r.state === "off" ? "—" : timeWords(r.next))),
+    el("h3", { class: "jb-sub", text: tl("jobs.job.runs") }),
+    state || el("div", { class: "jb-runs" }, el("div", { class: "jb-k", text: tl("jobs.job.count", { n: list.length }) }),
+      el("div", { class: "jb-rwide" }, runTable(list)), el("div", { class: "jb-rnarrow" }, runCards(list))));
 }
 
 /* ---------- the table and the phone's list ---------- */
@@ -165,13 +217,16 @@ function tableRows(rows) {
     return open ? [tr, openRow(r)] : [tr];
   });
 }
+function allRunsLink(r) {
+  return el("a", { class: "jb-allrun", href: (window.SalaAddress && SalaAddress.path("#job=" + encodeURIComponent(r.name))) || "./", text: tl("jobs.all") + " →" });
+}
 function listRows(rows) {
   return rows.flatMap((r) => {
     const k = keyOf(r), d = describe(r), shown = jb.named.has(k);
-    const line = el("button", { type: "button", class: "jb-pn", "aria-expanded": d ? String(shown) : null, text: d || r.name });
-    if (d) line.addEventListener("click", () => { if (jb.named.has(k)) jb.named.delete(k); else jb.named.add(k); render(); });
+    const line = el("button", { type: "button", class: "jb-pn", "aria-expanded": String(shown), text: d || r.name });
+    line.addEventListener("click", () => { if (jb.named.has(k)) jb.named.delete(k); else jb.named.add(k); render(); });
     return [el("div", { class: "jb-pr" + (failed(r) ? " jb-fail" : ""), "data-key": k }, switchEl(r), line, el("span", { class: "jb-prs" }, resultNode(r))),
-      d && shown ? el("div", { class: "jb-pname", text: tl("jobs.name", { name: r.name }) }) : null].filter(Boolean);
+      shown ? el("div", { class: "jb-pname" }, d ? el("div", { text: tl("jobs.name", { name: r.name }) }) : null, el("div", {}, allRunsLink(r))) : null].filter(Boolean);
   });
 }
 function chips() {
@@ -186,6 +241,10 @@ function chips() {
   }));
 }
 function render() {
+  const main = $in("#jb-main"), jobPage = $in("#jb-job");
+  main.hidden = jb.job !== null;
+  jobPage.hidden = jb.job === null;
+  if (jb.job !== null) { renderJob(); return; }
   const note = $in("#jb-note"), line = $in("#jb-line"), empty = $in("#jb-empty");
   const body = $in("#jb-body"), list = $in("#jb-list");
   note.hidden = true;
@@ -249,7 +308,7 @@ function bind() {
   }, true);
   $in("#jb-reload").addEventListener("click", () => { jb.error = null; load(true); });
 }
-function show() { bind(); jb.active = true; head(); render(); load(); }   // read again each time the page opens
+function show(job = null) { bind(); jb.active = true; jb.job = job; if (job !== null) jb.runs.clear(); head(); render(); load(); }   // read again each time the page opens
 function hide() { jb.active = false; jb.seq++; clearTimeout(jb.timer); for (const b of openTips()) tip(b, false); }
 SalaI18n.onChange(() => { if (jb.bound) { head(); render(); } });
 return { show, hide };

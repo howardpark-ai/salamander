@@ -330,7 +330,7 @@
     tabChat.setAttribute("href", chatHref);
     mark.setAttribute("href", chatHref);
     const here = addr ? addr.here() : "";
-    const on = here === "" || here === "#chat" || here.startsWith("#s=") ? "chat" : here === "#sessions" ? "overview" : here === "#jobs" ? "jobs" : ["#schedules", "#machines", "#usage"].includes(here) ? here.slice(1) : "";
+    const on = here === "" || here === "#chat" || here.startsWith("#s=") ? "chat" : here === "#sessions" ? "overview" : here === "#jobs" || here.startsWith("#job=") ? "jobs" : ["#schedules", "#machines", "#usage"].includes(here) ? here.slice(1) : "";
     for (const a of links) { if (a.id === "v3-go-" + on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
     for (const a of Object.values(B)) { if (a.dataset.view && a.dataset.view === here) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
     const tabBoard = tabs.querySelector("#v3-tab-board");

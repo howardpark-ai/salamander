@@ -26,7 +26,7 @@ from .door import is_app_door
 
 KEY_DOOR_PORT = 8445
 PAGE_PATHS = frozenset(("/", "/overview", "/schedules", "/machines", "/usage", "/new", "/side", "/search", "/harness", "/board", "/jobs", "/list", "/chat", "/terminal"))
-PAGE_PREFIXES = ("/lane/", "/s/")
+PAGE_PREFIXES = ("/lane/", "/s/", "/jobs/")
 
 
 def is_page(path: str) -> bool:

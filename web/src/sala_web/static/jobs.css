@@ -87,7 +87,30 @@ body.jobs-open #jobs-pane { display: block; }
 #jobs-pane .jb-prs { flex: none; max-width: 40%; text-align: right; }
 #jobs-pane .jb-pname { padding: 0 12px 8px 68px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; border-bottom: 1px solid var(--border); }
 
+/* a job's own page: its facts, then every run (a table at a desktop width, a card a run at a phone's) */
+#jobs-pane .jb-back { font-size: 15px; min-height: var(--ctl); display: inline-flex; align-items: center; color: var(--link); }
+#jobs-pane .jb-jobhead { margin: 12px 0; }
+#jobs-pane .jb-jobhead .jb-ds { font-size: 17px; }
+#jobs-pane .jb-jobhead .jb-nm { font-size: 13px; }
+#jobs-pane #jb-job .jb-kv { padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+#jobs-pane .jb-sub { margin: 20px 0 4px; font-size: 15px; font-weight: 600; color: var(--text); }
+#jobs-pane #jb-job .jb-rt { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+#jobs-pane #jb-job .jb-rt th, #jobs-pane #jb-job .jb-rt td { padding: 8px 12px; vertical-align: top; }
+#jobs-pane .jb-rt tr:last-child td { border-bottom: 0; }
+#jobs-pane .jb-sum { overflow-wrap: anywhere; }
+#jobs-pane .jb-why { margin-top: 2px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+#jobs-pane .jb-rt .jb-fail td:first-child { box-shadow: inset 4px 0 0 var(--error); }
+#jobs-pane .jb-rnarrow { display: none; }
+#jobs-pane .jb-rcards { display: grid; gap: 8px; }
+#jobs-pane .jb-rcard { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); font-size: 15px; display: grid; gap: 4px; }
+#jobs-pane .jb-rcard.jb-fail { box-shadow: inset 4px 0 0 var(--error); }
+#jobs-pane .jb-rtop { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+#jobs-pane .jb-rtime { font-weight: 600; }
+#jobs-pane .jb-rlen { font-size: 13px; color: var(--muted); }
+
 @container jobspanel (max-width: 480px) {
+  #jobs-pane .jb-rwide { display: none; }
+  #jobs-pane .jb-rnarrow { display: block; }
   #jobs-pane .jb-tablewrap { display: none; }
   #jobs-pane .jb-list { display: block; }
   #jobs-pane .jb-page { padding: 12px 8px 48px; }
