@@ -778,10 +778,15 @@ VOID = "No response requested."
 DELIVERED = "Another Claude session sent a message:\nfrom: alpha-session\n\nplease check the table"
 
 
+def _old_void(root, ts):
+    """A stub reply already on disk (written before write_reply stopped writing one for a delivered message's turn): the screen still hides it."""
+    CS.append(root, NAME, frm=NAME, to="user", body=VOID, src="hook-stop", ts_ms=ts)
+
+
 def test_a_void_reply_after_a_delivered_message_is_not_drawn_by_design_and_not_flagged(tmp_path, screen_from_store):
     root = state(tmp_path)
     CS.write_input(root, NAME, DELIVERED, "hook-prompt", ts_ms=ms(1))
-    CS.write_reply(root, NAME, VOID, ts_ms=ms(2))
+    _old_void(root, ms(2))
     rows = CS.compare(root, NAME, sess=None, projects_dir=tmp_path / "projects", owner=OWNER)
     assert [(r["from"], r["drawn"], r["flag"]) for r in rows] == [("other", False, False), (NAME, False, False)]
     assert [r["why"] for r in rows] == ["delivered message: not drawn by design", "void reply of a delivered message's turn: not drawn by design"]
@@ -791,9 +796,9 @@ def test_a_void_reply_after_a_delivered_message_is_not_drawn_by_design_and_not_f
 def test_a_void_reply_does_not_take_the_screen_message_with_the_same_words(tmp_path, screen_from_store):
     root = state(tmp_path)
     CS.write_input(root, NAME, "say it again", "web", ts_ms=ms(1))
-    CS.write_reply(root, NAME, VOID, ts_ms=ms(2))
+    _old_void(root, ms(2))
     CS.write_input(root, NAME, DELIVERED, "hook-prompt", ts_ms=ms(3))
-    CS.write_reply(root, NAME, VOID, ts_ms=ms(4))
+    _old_void(root, ms(4))
     rows = CS.compare(root, NAME, sess=None, projects_dir=tmp_path / "projects", owner=OWNER)
     assert [(r["drawn"], r["flag"]) for r in rows] == [(True, False), (True, False), (False, False), (False, False)]
 
@@ -801,7 +806,7 @@ def test_a_void_reply_does_not_take_the_screen_message_with_the_same_words(tmp_p
 def test_a_void_reply_of_a_turn_the_owner_started_is_drawn_and_flagged_when_the_screen_lacks_it(tmp_path, screen_from_store, monkeypatch):
     root = state(tmp_path)
     CS.write_input(root, NAME, "anything to report", "web", ts_ms=ms(1))
-    CS.write_reply(root, NAME, VOID, ts_ms=ms(2))
+    _old_void(root, ms(2))
     rows = CS.compare(root, NAME, sess=None, projects_dir=tmp_path / "projects", owner=OWNER)
     assert [(r["drawn"], r["flag"], r["why"]) for r in rows] == [(True, False, "drawn")] * 2
     full = CS._screen_messages
@@ -809,3 +814,50 @@ def test_a_void_reply_of_a_turn_the_owner_started_is_drawn_and_flagged_when_the_
     rows = CS.compare(root, NAME, sess=None, projects_dir=tmp_path / "projects", owner=OWNER)
     assert [(r["drawn"], r["flag"]) for r in rows] == [(True, False), (False, True)]
     assert rows[1]["why"] == "not drawn by the screen path"
+
+
+# ── a reply of a delivered message's turn with nothing to read is never queued ────────────────────────────────
+PEER_IN = '<cross-session-message from="demo-peer">\n[result] the demo job is done\n</cross-session-message>'
+
+
+def _texts(root) -> list[str]:
+    return [r["body"] for r in CS.lines(root, NAME) if r["kind"] == "text" and r["from"] == NAME]
+
+
+def test_a_stub_reply_to_a_delivered_message_is_not_written(tmp_path):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, PEER_IN, "hook-prompt")
+    assert CS.write_reply(root, NAME, "No response requested.") is None
+    assert CS.write_reply(root, NAME, "[pre-answer] No response requested.\n\nWrite-up: none") is None
+    assert _texts(root) == []
+
+
+def test_a_reply_to_a_delivered_message_with_words_is_written(tmp_path):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, PEER_IN, "hook-prompt")
+    assert CS.write_reply(root, NAME, "[for %s] The demo job is done." % OWNER) is not None
+    assert CS.write_reply(root, NAME, "The demo job is done; the result is attached.") is not None
+    assert len(_texts(root)) == 2
+
+
+def test_a_stub_reply_to_the_owners_own_prompt_is_written(tmp_path):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "hello there", "web")
+    CS.write_input(root, NAME, "hello there", "hook-prompt")      # the terminal's copy: a claim
+    assert CS.write_reply(root, NAME, "No response requested.") is not None
+    CS.write_input(root, NAME, PEER_IN, "hook-prompt")
+    CS.write_input(root, NAME, "and a typed line in the terminal", "hook-prompt")
+    assert CS.write_reply(root, NAME, "No response requested.") is not None
+    assert _texts(root) == ["No response requested.", "No response requested."]
+
+
+def test_a_web_message_typed_while_a_delivered_message_ran_does_not_make_its_stub_his(tmp_path):
+    """The merged case: a delivered message starts the turn, the owner types in the web chat before the Stop, so his line sits between the delivered one and the
+    stub. The terminal's copy (the claim) arrives only after the Stop, so he has not reached the session yet and the turn is still the delivered message's."""
+    root = state(tmp_path)
+    CS.write_input(root, NAME, PEER_IN, "hook-prompt")
+    CS.write_input(root, NAME, "a question typed meanwhile", "web")
+    assert CS.write_reply(root, NAME, "No response requested.") is None
+    CS.write_input(root, NAME, "a question typed meanwhile", "hook-prompt")      # now his turn starts
+    assert CS.write_reply(root, NAME, "No response requested.") is not None
+    assert _texts(root) == ["No response requested."]
