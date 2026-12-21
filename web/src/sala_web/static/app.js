@@ -769,11 +769,19 @@ function chatBackRow(m, now) {
     row.addEventListener("keydown", (e) => { if (e.target === row && !e.isComposing && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); show(); } });
   } else {
     // the strip is on every page: a press on a line that has no press of its own, off its links and buttons, opens the chat (where the session's thread is) from any other page
-    row.addEventListener("click", (e) => { if (!(e.target.closest && e.target.closest("a, button"))) chatGoChat(); });
+    // a row of a request carries the prompt's uuid (`mid`): the press opens the chat at that prompt and lights it (openAt, focusEntry)
+    row.addEventListener("click", (e) => { if (!(e.target.closest && e.target.closest("a, button"))) chatToPrompt(m); });
   }
   return row;
 }
 // from a page that is not the chat view: close the open list and open the chat view, where the chat session's thread and its held reply are
+function chatToPrompt(m) {
+  const name = chatView.data && chatView.data.session;
+  if (!m || !m.mid || !name || !chatEntryOn()) { chatGoChat(); return; }
+  chatView.waitOpen = false;
+  paintChatWait();
+  openAt(name, m.mid, { chat: true, push: true });
+}
 function chatGoChat() {
   if (chatSelected() || !chatEntryOn()) return;
   chatView.waitOpen = false;

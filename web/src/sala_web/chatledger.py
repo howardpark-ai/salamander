@@ -14,7 +14,7 @@ the last LOOKBACK_DAYS days: a single file would grow for good and be read whole
          `client` (an `o:` row of the web chat only; older rows have none) is where the message was sent from: {kind, app_version, label, ua, web_build?}, clientkind.py.
   link   {id, ts, item}  the board item the request turned into (known after the work is launched). A link written at most LATE_LINK_MS after a `rendered` close of a row
          that had no item reopens the row (the reply was no answer to the work, which was handed off after it): there is no reopen event, `fold` reads the link as one.
-  close  {id, ts, why, by?}  `why` is rendered (a reply addressed to the person was drawn in the chat; a drawn `[pre-answer]` reply does not close a row linked to a board item), click (he clicked the row), item_done (the linked board
+  close  {id, ts, why, by?}  `why` is rendered (a reply addressed to the person was drawn in the chat; a drawn `[pre-answer]` reply closes no row, linked to a board item or not), click (he clicked the row), item_done (the linked board
          item finished) or superseded_by_later_turn (a reply to it is recorded, the page never reported it drawn, and he has since typed a later request in the same
          session: `supersede`). `by` is the delivery that closed it.
 
@@ -380,8 +380,8 @@ def answers(rec: list[dict], open_: list[dict]) -> dict[str, list[str]]:
 
 
 def _close(root: Path, ids_by_delivery: dict[str, list[str]], why: str, now_ms: int, zone=None, rec: list[dict] | None = None) -> int:
-    """Close the open rows `ids_by_delivery` names. With `rec` (the record's events) given, a drawn `[pre-answer]` reply (why rendered) does not close a row that is
-    linked to a board item: the request is still unreceived, and its result, or the item's end, closes it later. A row given back by a late link is not closed again by the
+    """Close the open rows `ids_by_delivery` names. With `rec` (the record's events) given, a drawn `[pre-answer]` reply (why rendered) closes no row, linked to a board item
+    or not: the request is still unreceived, and its result, his click, or the item's end, closes it later. A row given back by a late link is not closed again by the
     delivery that closed it first (`reopened_by`); a later reply, or one written between the hand-off and the link, closes it."""
     rs = [r for r in _rows(root, now_ms, zone=zone) if r["state"] == "open"]
     if not rs:
@@ -396,7 +396,7 @@ def _close(root: Path, ids_by_delivery: dict[str, list[str]], why: str, now_ms: 
     for did, ids in ids_by_delivery.items():
         for i in ids:
             r = at.get(i)
-            if r is not None and r["id"] not in done and not (did in first and r["item"]) and did != r["reopened_by"]:
+            if r is not None and r["id"] not in done and did not in first and did != r["reopened_by"]:
                 done.add(r["id"])
                 out.append(event("close", r["id"], now_ms, why=why, by=did))
     return append(root, out, zone) if out else 0
@@ -472,6 +472,36 @@ def texts(root: Path, ids: list[str], now_ms: int, zone=None) -> dict[str, str]:
         return {}
     want = {i for i in ids}
     return {e["id"]: SP._cut(e.get("text") or "") for e in _record(root, now_ms, zone) if e["kind"] == "prompt" and e["id"] in want}
+
+
+_MARK = re.compile(r"^\s*\[for [^\]\n]{1,40}\][ \t]*:?[ \t]*", re.I)
+_CLAUSE_END = re.compile(r"(?<=[.!?\u3002])\s|\n")
+
+
+def clause_of(text: str) -> str:
+    """The first clause of a reply as a row's one-line summary: the label and the owner's mark taken off, the words up to the first sentence end or line break, cut by
+    SP.head_of (at most HEAD_CHARS graphemes, at a space when one is near, so never inside a word or a Hangul syllable). "" when nothing is left."""
+    body = _MARK.sub("", CT.split_label(text)[1], count=1).strip()
+    return SP.head_of(_CLAUSE_END.split(body, maxsplit=1)[0].strip()) if body else ""
+
+
+def summaries(root: Path, ids: list[str], now_ms: int, zone=None) -> dict[str, str]:
+    """{row id: one line} for the rows among `ids` that a `[pre-answer]` reply to the person answered (`windows`): the first clause of the earliest such reply, in the
+    language the reply is written in. The row says this instead of his own words; a row with no pre-answer is not in the result."""
+    if not ids:
+        return {}
+    want = set(ids)
+    rec = _record(root, now_ms, zone)
+    w = windows(rec)
+    out: dict[str, str] = {}
+    for e in sorted((e for e in rec if e["kind"] == "delivery" and e.get("to") != "peer"), key=lambda e: e["ts"]):
+        if CT.split_label(e.get("text") or "")[0] != "pre-answer":
+            continue
+        line = clause_of(e.get("text") or "")
+        for i in w.get(e["id"], ()):
+            if line and i in want:
+                out.setdefault(i, line)
+    return out
 
 
 def sync_items(root: Path, lines: list[dict], links: list, requests: list[dict] | None, now_ms: int, zone=None) -> int:
