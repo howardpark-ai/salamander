@@ -197,7 +197,8 @@
 #                                      repo's unit folder with Description= and X-Model-Lane=, are linked into ~/.config/systemd/user and enabled; prints the git
 #                                      status and the commit steps (a repo with flow main: straight to main; flow pr: branch + pull request from a worktree, --checkout);
 #                                      --scope system prints the root command, sala never uses sudo; no model call
-#   salamander job list [--unplaced] | remove NAME [--checkout DIR] | relink NAME   our timers (repo, schedule, lane, runs with, in git; --unplaced: the ones with no placement) · disable and delete one · after its PR deployed
+#   salamander job on NAME | off NAME [--by WHO]   switch a job of `job list` on or off: off stops its timer and keeps it stopped across a reboot (never systemctl disable), on starts it; each change is one line in the state folder's job-switch.log
+#   salamander job list [--unplaced] | remove NAME [--checkout DIR] | relink NAME   our timers (repo, schedule, lane, runs with, in git, on or off; --unplaced: the ones with no placement) · disable and delete one · after its PR deployed
 #   salamander job set-runs-with NAME servers|sessions|home [--checkout DIR] [--quiet]   write the job's placement (X-Runs-With=: with the servers, with the sessions and sala, or home only)
 #   salamander job set-record NAME|--all [--checkout DIR] [--quiet] | unset-record NAME|--all   run a job's ExecStart= through the run-record wrapper (lib/jobrun.py: one line a run in
 #                                      <state folder>/job-runs/NAME.jsonl, the last 500 runs; `job add` writes it into every new user-scope job; a system-scope unit gets none), in the service file in git; prints what to commit

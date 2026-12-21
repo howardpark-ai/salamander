@@ -1,0 +1,183 @@
+"""The recurring jobs of both machines, with each one's on/off switch (GET /api/jobs, POST /api/jobs/<job>/switch).
+
+One row a job: name, use (one phrase), machine, state (on | off), lane, owner (the job's X-Project=), schedule in plain words, next run, last result.
+The rows come from what the Schedules tab already reads (schedules.py: systemd, never a write) with two additions read from the state folder:
+
+  job-off/<job>         the marker `sala job off` leaves: the job is off while the file exists (lib/unitjob.py). Read at each answer, so a switch shows at once.
+  job-runs/<job>.jsonl  the run records (jobruns.py): the last result is the newest record, else what systemd says of the last run.
+
+This machine is read directly. The other machine (SALA_JOBS_PEER: an ssh alias; else the first host of SALA_FLEET_HOSTS) is read over ssh, read
+only, with a short timeout: the command that runs there is `python3 -m sala_web.jobs`, which prints that machine's own rows as JSON and
+writes nothing. An answer that does not come is a state ("unreachable": ssh did not connect or took too long; "unreadable": it connected and
+the command failed or printed something else; "off": no other machine is set), never an error for the page, and never a write over ssh.
+
+The switch itself is lib/unitjob.py's `on` / `off` verb, run as `sala job on|off NAME --by WHO`: the same code as the command line.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Callable
+
+from . import schedules as SCH
+from .config import sala_setting
+
+PEER_TIMEOUT = 15.0     # seconds for the whole ssh call
+CONNECT_TIMEOUT = 4     # seconds ssh waits for the connection
+PEER_TTL = 30.0         # the other machine's answer is kept this long
+HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,100}$")   # no leading dash: never an ssh option
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,59}$")           # lib/unitjob.py NAME_RE
+REMOTE_CMD = 'cd "$HOME/salamander/web/src" && python3 -m sala_web.jobs'
+SWITCH_TIMEOUT = 60.0
+
+Runner = Callable[[list[str], float], "tuple[int, str]"]
+
+
+def off_names(state_dir: Path) -> set[str]:
+    """The jobs whose marker file is there."""
+    try:
+        return {p.name for p in (Path(state_dir) / "job-off").iterdir() if NAME_RE.match(p.name)}
+    except OSError:
+        return set()
+
+
+def last_result(row: dict) -> dict | None:
+    """The newest run: the run record's, else systemd's own word for the last run; None when there is none."""
+    rec = row.get("record")
+    if rec:
+        return {"result": rec["result"], "summary": rec.get("summary") or "", "when": (rec.get("start") or {}).get("when")}
+    res = row.get("result") or {}
+    if res.get("state") in ("ok", "failed"):
+        return {"result": res["state"], "summary": res.get("text") or "", "when": (row.get("last") or {}).get("when")}
+    return None
+
+
+def job_rows(reading: dict, state_dir: Path, machine: str) -> list[dict]:
+    """The rows of one machine from a Schedules reading and its state folder."""
+    off = off_names(state_dir)
+    rows = []
+    for t in reading.get("timers") or []:
+        name = str(t.get("name") or "").removesuffix(".timer")
+        if not name:
+            continue
+        is_off = t.get("scope") == "user" and name in off
+        nxt = None if is_off else t.get("next")
+        rows.append({
+            "name": name, "use": t.get("summary") or "", "machine": machine, "state": "off" if is_off else "on",
+            "switchable": t.get("scope") == "user", "lane": t.get("lane"), "owner": t.get("project"),
+            "schedule": t.get("plain") or "", "next": nxt, "last": last_result(t),
+        })
+    return rows
+
+
+def machine_name() -> str:
+    return socket.gethostname()
+
+
+def local_answer(reading: dict, state_dir: Path) -> dict:
+    return {"machine": machine_name(), "state": "ok", "jobs": job_rows(reading, state_dir, machine_name())}
+
+
+def peer_host() -> str:
+    """The other machine's ssh alias: SALA_JOBS_PEER, else the first plain host of SALA_FLEET_HOSTS ('' = none)."""
+    own = sala_setting("SALA_JOBS_PEER").strip()
+    if own:
+        return own
+    for w in sala_setting("SALA_FLEET_HOSTS").split():
+        if not w.startswith("@"):
+            return w
+    return ""
+
+
+def run_ssh(argv: list[str], timeout: float) -> tuple[int, str]:
+    """(exit status, stdout); 255 when ssh is not there or takes too long."""
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return 255, ""
+    return p.returncode, p.stdout
+
+
+def peer_answer(host: str, run: Runner | None = None) -> dict:
+    """The other machine's rows, read over ssh with a command that only reads. {"machine", "state", "jobs", "reason"?}."""
+    run = run or run_ssh   # looked up now, so a test can stand in for ssh
+    if not host:
+        return {"machine": "", "state": "off", "jobs": [], "reason": "no other machine is set (SALA_JOBS_PEER)"}
+    if not HOST_RE.match(host):
+        return {"machine": host, "state": "unreadable", "jobs": [], "reason": "the host name is not an ssh alias"}
+    rc, out = run(["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={CONNECT_TIMEOUT}", "-o", "StrictHostKeyChecking=accept-new",
+                   host, REMOTE_CMD], PEER_TIMEOUT)
+    if rc == 255:
+        return {"machine": host, "state": "unreachable", "jobs": [], "reason": "ssh did not connect, or took longer than it may"}
+    try:
+        got = json.loads(out)
+        jobs = got["jobs"]
+        assert isinstance(jobs, list) and all(isinstance(j, dict) for j in jobs)
+    except (ValueError, KeyError, TypeError, AssertionError):
+        return {"machine": host, "state": "unreadable", "jobs": [], "reason": f"the command there answered no job list (exit {rc})"}
+    name = str(got.get("machine") or host)
+    return {"machine": name, "state": "ok", "jobs": [{**j, "machine": name, "switchable": False} for j in jobs]}
+
+
+class PeerCache:
+    """The other machine's last answer, kept PEER_TTL seconds so a page that asks often does not open an ssh each time."""
+
+    def __init__(self, run: Runner | None = None, host: Callable[[], str] = peer_host, clock: Callable[[], float] = time.monotonic):
+        self._run, self._host, self._clock = run, host, clock
+        self._lock = threading.Lock()
+        self._at = 0.0
+        self._key = None
+        self._answer: dict | None = None
+
+    def get(self, fresh: bool = False) -> dict:
+        host = self._host()
+        with self._lock:
+            if not fresh and self._answer is not None and self._key == host and self._clock() - self._at < PEER_TTL:
+                return self._answer
+            self._answer = peer_answer(host, self._run)
+            self._key, self._at = host, self._clock()
+            return self._answer
+
+
+def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False) -> dict:
+    """The page's answer: {"machines": [{machine, state, reason?}], "jobs": [rows of both machines], "pending"?}."""
+    if reading.get("pending"):
+        mine = {"machine": machine_name(), "state": "pending", "jobs": []}
+    else:
+        mine = local_answer(reading, state_dir)
+    theirs = peers.get(fresh)
+    machines = [{k: v for k, v in m.items() if k != "jobs"} for m in (mine, theirs)]
+    out = {"machines": machines, "jobs": [*mine["jobs"], *theirs["jobs"]]}
+    if mine["state"] == "pending":
+        out["pending"] = True
+    return out
+
+
+def switch(sala_cmd: list[str], name: str, to: str, who: str) -> tuple[int, str]:
+    """Run `sala job on|off NAME --by WHO` (the verb's own code); (exit status, its words)."""
+    argv = [*sala_cmd, "job", to, name, "--by", who]
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=SWITCH_TIMEOUT, stdin=subprocess.DEVNULL, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 127, type(e).__name__
+    return p.returncode, (p.stdout if p.returncode == 0 else p.stderr).strip()
+
+
+def main() -> int:
+    """`python3 -m sala_web.jobs`: this machine's rows as JSON on stdout, for the other machine's read. Writes nothing."""
+    from .config import Settings
+    state_dir = Settings().sala_state_dir
+    reading = SCH.collect(runs_dir=state_dir / "job-runs")
+    print(json.dumps(local_answer(reading, state_dir)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -19,6 +19,8 @@
 #            (insert, replace, idempotent, --quiet, a pr repo through a worktree, a system-scope job, refusals) and with_runs_with
 #   X-Project the no-project gap in check and check --post, `sala job set-project` (insert, replace, idempotent, --quiet, a pr repo
 #            through a worktree, a system-scope job, refusals), with_project, and contrib/backfill-job-projects.sh (dry run, set, already, skipped, failed)
+#   on / off  `sala job on|off NAME [--by WHO]`: the marker file and the drop-in a reboot honours, never `systemctl disable`, idempotence, who (--by, the session's name, the shell's user),
+#            the log line, a refused unknown name, a failing systemctl rolled back, `list`'s STATE column, `remove` clearing what off left
 # Usage: bash tests/jobs.sh   (exit 0 = pass; a few seconds). The temporary tree is locked while the suite runs and removed at its end.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
@@ -194,8 +196,8 @@ refused "an empty --runs-with" 2 "--runs-with '' is none of: servers, sessions, 
 refused "the usage line names --runs-with" 2 "--runs-with servers | sessions | home" jr1 "${ADD[@]}" --runs-with nope
 out=$($S job list 2>&1)
 case "$out" in "NAME "*"PROJECT "*" RUNS WITH  IN GIT  SCOPE"*) ok "list: a RUNS WITH column between PROJECT and IN GIT" ;; *) bad "list header: $out" ;; esac
-printf '%s\n' "$out" | grep -Eq '^placed1 .*projects/example +servers +yes +user$' && printf '%s\n' "$out" | grep -Eq '^placed2 .*projects/example +sessions +yes +user$' \
-    && printf '%s\n' "$out" | grep -Eq '^nightly .*projects/example +unplaced +yes +user$' && ok "list: the placement of each job, and unplaced for one with none" || bad "list rows: $out"
+printf '%s\n' "$out" | grep -Eq '^placed1 .*projects/example +servers +yes +user +on$' && printf '%s\n' "$out" | grep -Eq '^placed2 .*projects/example +sessions +yes +user +on$' \
+    && printf '%s\n' "$out" | grep -Eq '^nightly .*projects/example +unplaced +yes +user +on$' && ok "list: the placement of each job, and unplaced for one with none" || bad "list rows: $out"
 out=$($S job list --unplaced 2>&1); rc=$?
 [ "$rc" = 0 ] && printf '%s\n' "$out" | grep -q '^NAME ' && printf '%s\n' "$out" | grep -q '^nightly ' && printf '%s\n' "$out" | grep -q '^pyjob ' && ! printf '%s\n' "$out" | grep -Eq '^placed[12] ' \
     && ok "list --unplaced: only the jobs with no placement (and the header)" || bad "list --unplaced (exit $rc): $out"
@@ -625,6 +627,64 @@ sed -i "s|^ExecStart=|ExecStart=${REC}|" "$SYSR"
 out=$($S job unset-record sysrec --quiet 2>&1); rc=$?
 [ "$rc" = 0 ] && cmp -s "$SYSR" "$T/sysrec.service.orig" && ok "unset-record still takes a wrapper out of a system-scope unit" || bad "unset-record system (exit $rc): $out"
 rm -f "$T/s/sysrec.service" "$T/s/sysrec.timer" "$SYSR" "$T/hub/units/systemd-system/sysrec.timer" "$T/sysrec.service.orig"
+
+# ---- on / off ----------------------------------------------------------------------------------------------------------------------
+$S job add swj "${ADD[@]}" --runs-with home >/dev/null 2>&1
+SWL=$SALA_STATE_DIR/job-switch.log; MARK=$SALA_STATE_DIR/job-off/swj; DROP=$T/u/swj.timer.d/sala-job-off.conf
+[ -L "$T/u/swj.timer" ] && ok "switch fixture: a job added with sala job add" || bad "the switch fixture was not added"
+refused_sw() {  # <label> <want exit> <stderr substring> <args…>: a switch refusal's exit code and wording, and that no marker, log line or systemctl call came of it
+    local label=$1 want=$2 sub=$3; shift 3
+    local before after out rc; before=$(wc -l < "$T/ctl.log")
+    out=$($S job "$@" 2>&1); rc=$?
+    after=$(wc -l < "$T/ctl.log")
+    [ "$rc" = "$want" ] && case "$out" in *"$sub"*) true;; *) false;; esac && [ "$before" = "$after" ] && [ ! -e "$MARK" ] && [ ! -e "$SWL" ] \
+        && ok "switch refused: $label" || bad "switch refusal $label (exit $rc, want $want; ctl calls $((after-before))): $out"
+}
+: > "$T/ctl.log"
+refused_sw "no name" 2 "give the job's name" off
+refused_sw "an unknown job" 1 "no job 'nope' in \`sala job list\`" off nope
+refused_sw "a name that is no job name" 2 "is not a job name" on "../etc"
+refused_sw "a bad flag" 2 "unknown option --force" off swj --force
+case "$($S job off 2>&1)" in *"usage: sala job off NAME [--by WHO]"*) ok "off with no name prints its usage line" ;; *) bad "off usage" ;; esac
+case "$($S job on 2>&1)" in *"usage: sala job on NAME [--by WHO]"*) ok "on with no name prints its usage line" ;; *) bad "on usage" ;; esac
+out=$($S job list 2>&1); case "$out" in *STATE*) ok "list has a STATE column" ;; *) bad "list header: $out" ;; esac
+[ "$(printf '%s\n' "$out" | awk '$1 == "swj" {print $NF}')" = on ] && ok "list: a job with no marker is on" || bad "list before off: $out"
+: > "$T/ctl.log"
+out=$(env -u SALA_SESSION_ID $S job off swj --by "someone one" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -f "$MARK" ] && ok "off writes the marker file (the state a reboot finds)" || bad "off (exit $rc): $out"
+grep -qx -- '--user stop swj.timer' "$T/ctl.log" && ok "off stops the timer" || bad "off ctl calls: $(cat "$T/ctl.log")"
+! grep -q -- 'disable' "$T/ctl.log" && ok "off never calls systemctl disable (it would delete a linked unit's link)" || bad "off called disable: $(cat "$T/ctl.log")"
+[ -L "$T/u/swj.timer" ] && [ -L "$T/u/swj.service" ] && ok "off leaves the unit links alone" || bad "the links are gone: $(ls -l "$T/u")"
+grep -qx "ConditionPathExists=!$MARK" "$DROP" && ok "off puts a drop-in beside the timer: not started while the marker is there (a reboot keeps it off)" || bad "drop-in: $(cat "$DROP" 2>&1)"
+[ "$(wc -l < "$SWL")" = 1 ] && [ "$(awk -F'\t' '{print NF "|" $2 "|" $3 "|" $4 "|" $5}' "$SWL")" = "5|someone one|swj|on|off" ] && grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z	' "$SWL" \
+    && ok "off logs one line: time, who, job, from, to" || bad "log: $(cat "$SWL" 2>&1)"
+out=$($S job list 2>&1); [ "$(printf '%s\n' "$out" | awk '$1 == "swj" {print $NF}')" = off ] && ok "list shows the job as off" || bad "list after off: $out"
+: > "$T/ctl.log"
+out=$($S job off swj 2>&1); rc=$?
+[ "$rc" = 0 ] && case "$out" in *"swj is already off"*) true;; *) false;; esac && [ ! -s "$T/ctl.log" ] && [ "$(wc -l < "$SWL")" = 1 ] \
+    && ok "off again: said so, no systemctl call, no second log line (idempotent)" || bad "off twice (exit $rc): $out; ctl: $(cat "$T/ctl.log")"
+out=$(SALA_SESSION_ID=s1 $S job on swj 2>&1); rc=$?
+[ "$rc" = 0 ] && [ ! -e "$MARK" ] && grep -qx -- '--user start swj.timer' "$T/ctl.log" && ok "on removes the marker and starts the timer" || bad "on (exit $rc): $out; ctl: $(cat "$T/ctl.log")"
+[ "$(awk -F'\t' 'NR == 2 {print NF "|" $2 "|" $3 "|" $4 "|" $5}' "$SWL")" = "5|a session|swj|off|on" ] && ok "on logs one line; a session id the registry does not know is not written" || bad "log: $(cat "$SWL")"
+mkdir -p "$SALA_STATE_DIR"; printf '{"sessions":{"s2":{"name":"ada"}}}' > "$SALA_STATE_DIR/sessions.json"
+SALA_SESSION_ID=s2 $S job off swj >/dev/null 2>&1
+[ "$(awk -F'\t' 'NR == 3 {print $2}' "$SWL")" = ada ] && ok "who is the calling session's name (SALA_SESSION_ID looked up in the registry)" || bad "log: $(cat "$SWL")"
+env -u SALA_SESSION_ID $S job on swj >/dev/null 2>&1
+[ -n "$(awk -F'\t' 'NR == 4 {print $2}' "$SWL")" ] && [ "$(wc -l < "$SWL")" = 4 ] && ok "with no session and no --by, who is the shell's user" || bad "log: $(cat "$SWL")"
+out=$($S job on swj 2>&1); case "$out" in *"swj is already on"*) ok "on again: said so (idempotent)" ;; *) bad "on twice: $out" ;; esac
+[ "$(wc -l < "$SWL")" = 4 ] && ok "a no-op adds no log line" || bad "log lines: $(wc -l < "$SWL")"
+# a failing systemctl: the change is rolled back and nothing is logged
+printf '#!/bin/sh\ncase "$*" in *stop*|*start*) echo "refused (test)" >&2; exit 1;; esac\nexit 0\n' > "$T/bin/ctl-fail"; chmod +x "$T/bin/ctl-fail"
+out=$(SALA_JOB_SYSTEMCTL=$T/bin/ctl-fail $S job off swj 2>&1); rc=$?
+[ "$rc" = 1 ] && [ ! -e "$MARK" ] && [ "$(wc -l < "$SWL")" = 4 ] && case "$out" in *"could not stop swj.timer"*) true;; *) false;; esac \
+    && ok "a stop that fails: the job stays on, no marker, no log line, exit 1" || bad "off with a failing stop (exit $rc): $out"
+$S job off swj >/dev/null 2>&1
+out=$(SALA_JOB_SYSTEMCTL=$T/bin/ctl-fail $S job on swj 2>&1); rc=$?
+[ "$rc" = 1 ] && [ -f "$MARK" ] && [ "$(wc -l < "$SWL")" = 5 ] && ok "a start that fails: the job stays off, marker kept, no log line" || bad "on with a failing start (exit $rc): $out"
+rm -f "$T/bin/ctl-fail"
+out=$($S job remove swj 2>&1); rc=$?
+[ "$rc" = 0 ] && [ ! -e "$MARK" ] && [ ! -e "$T/u/swj.timer.d" ] && ok "remove clears the marker and the drop-in a switch left" || bad "remove (exit $rc) left: $(ls "$SALA_STATE_DIR/job-off" "$T/u" 2>&1) ($out)"
+rm -rf "$T/hub/units"; rm -f "$T/u"/* "$T/s"/*
 
 # ---- the units ---------------------------------------------------------------------------------------------------------------------
 grep -q '^PathChanged=%h/.config/systemd/user$' "$ROOT/systemd/sala-unit-gaps.path" && grep -q '^PathChanged=/etc/systemd/system$' "$ROOT/systemd/sala-unit-gaps.path" && grep -q '^Unit=sala-unit-gaps.service$' "$ROOT/systemd/sala-unit-gaps.path" \

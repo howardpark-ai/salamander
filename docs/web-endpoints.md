@@ -148,6 +148,8 @@ none itself):
                                   A dimension (day, lane, model, project, agent, folder) may be given once or several times (alternatives); one not given matches anything.
                                   Read from the records the last count left in memory, no transcript is opened; "pending" until the first count has landed (also right after a
                                   restart, which makes a count due), "error" in plain words when there is none and the count failed; a week other than 0 to 2 is a 400
+  GET  /api/jobs                  owner only: the jobs of `sala job list` on this machine and the other fleet machine (read over ssh, read-only, 4 s connect, 15 s overall, kept 30 s; the peer is SALA_JOBS_PEER, else the first plain word of SALA_FLEET_HOSTS): {"machines": [{"machine", "state" (ok | unreachable | unreadable | off)}], "jobs": [{name, use, machine, state (on | off), switchable, lane, owner, schedule, next, last}]}; jobs.py
+  POST /api/jobs/<job>/switch     owner only: body {"state": "on" | "off"}; runs `sala job on|off <job> --by <signed-in owner>`, the verb itself (200 {"ok", "job", "state", "message"}; 404 an unknown job; 400 a bad body; 409 refused by the verb)
   GET  /api/schedules             every scheduled job on this machine, from the last reading of systemd and cron (schedules.py; served at once and read
                                   again in the background once it is 30 s old, swr.py: "fetchedAt" (epoch ms), "refreshing", "pending" before the first
                                   reading, "error" when a read failed and the last stays; ?fresh=1 makes it due now; memory only, no database): {"generated", "timezone" (SALA_TZ, "" = local), "tzLabel", "timers":
