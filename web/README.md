@@ -1060,7 +1060,9 @@ entries 44 px high), a thin rule between the blocks; and the foot
 (`#v3-side-foot`): the version line and, last, the account row (`#v3-acc-row`, a letter in a circle and the display name), whose one popup
 holds what the ⋯ menu used to hold: Account (when signed in), Theme, Language, Notifications and the Advanced switch. Folded to its icon rail, the sidebar draws the
 account avatar alone at the bottom (a 44 px button at the icons' x); a press opens the same popup to the right of the rail, and the rail shows no version. The bar's ⋯ button stays only for what belongs to the open session (its facts and the Chat / Terminal switch, both Advanced only), so it is
-not drawn with Advanced off. The strip (Your move, On it) stays in the top bar, which is 45 px high on the chat.
+not drawn with Advanced off. The strip (Your move, On it) stays in the top bar on a wide screen, which is 45 px high on the chat.
+
+**A phone has no top strip (up to 760 px).** The bar has no height, and its controls float over the screen, 8 px under the safe area's edge and 8 px in from the sides (plus the side insets): the round menu button (the drawer) at the top left, the session's pill at the top centre (an avatar, a circle with the name's first letter on a colour taken from a hash of the session's own id, and the name; a press opens the ⋯ menu where that button is drawn, with Advanced on), the call button (the Android app only) and the ⋯ button (Advanced) at the top right. Each is 44 x 44 px (the pill 44 high). Nothing is hidden under them at rest: every pane pads its own top by 52 px (the chat 36, with its own 16), and what is scrolled past goes under the controls. A list the drawer opens (Your move, On it) is a card under them. The rules are the last block of `v3-rail.css` (the last block).
 
 Inside the sala Android app the foot adds one row under the version line (both above the account row), `app 0.5.2` (`#v3-app-version`). The app ends the WebView's user agent in
 ` salaapp/<versionName>`, and `v3.js` reads that token (digits, letters and `. - +` only) and draws it as text. In an ordinary browser there is no token and
