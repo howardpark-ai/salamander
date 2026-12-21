@@ -4185,7 +4185,7 @@ function renderMessage(m, { live = false, into = null, tools = null, older = fal
   if (m.role === "kept") return renderKept(m, into);
   if (!older && m.role === "assistant" && m.model) { state.modelInfo = { model: m.model, effort: m.effort || "" }; updateModelLine(); }
   const host = into || $("#chat");
-  if (!older && m.role === "user") { const p = matchPending(m, live); if (p) dropPending(p); }
+  if (!older && m.role === "user") mergePending(m, live);
   // a message made only of thinking and tool calls/results disappears whole when they are hidden (no empty gap)
   const toolsOnly = m.blocks.length > 0 && m.blocks.every((b) => b.kind === "tool_use" || b.kind === "tool_result" || b.kind === "thinking");
   const box = el("div", { class: "msg " + m.role + (toolsOnly ? " tools-only" : ""), "data-uuid": m.uuid });
@@ -4248,6 +4248,7 @@ function renderMessage(m, { live = false, into = null, tools = null, older = fal
     const f = el("div", { class: "sent-files" }, ...files);
     if (m.role === "user") box.prepend(f); else box.append(f);
   }
+  if (m.role === "user" && !images.length && ownThumbs.has(m.uuid)) images.push(...ownThumbs.get(m.uuid));   // the transcript's copy of a sent message may hold no image block: the sender's own pictures stay
   if (images.length) {
     const t = thumbs(images);
     if (m.role === "user") box.prepend(t); else box.append(t);
@@ -4359,6 +4360,20 @@ function matchPending(m, live) {
   return state.pending.find((p) => p.session === state.selected && !p.ob && p.status !== "held" && !isBang(p.text) && (Number.isNaN(ts) || ts >= p.sentAt - 10000)) || null;
 }
 
+// The pictures a message was sent with, by the uuid of its transcript message, for a copy that holds no image block (a prompt read in the
+// middle of a turn, or a line the store drew): the bubble that showed them is gone, and the copy keeps showing them. Its object URLs stay
+// until the page closes.
+const ownThumbs = new Map();
+function mergePending(m, live) {
+  const p = matchPending(m, live);
+  if (!p) return;
+  const urls = p.images.filter((im) => !im.file && im.url).map((im) => im.url);
+  const keep = !!m.uuid && urls.length > 0 && !m.blocks.some((b) => b.kind === "image");
+  if (keep) {
+    ownThumbs.set(m.uuid, urls);
+  }
+  dropPending(p, { keepImages: keep });
+}
 function dropPending(p, { keepImages = false } = {}) {
   clearTimeout(p.timer);
   p.merged = true;
