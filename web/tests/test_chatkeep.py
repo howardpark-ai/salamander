@@ -551,3 +551,12 @@ def test_two_trailing_markers_lose_only_the_last_in_every_view(tmp_path):
     write(p, [human("Any news?", 1), assistant("Done.\n" + TWO, 2)])
     msgs, _c, _e, _kp = CK.read_tail_page(p, SID, OWNER, 10_000, plain=True)
     assert texts(msgs[-1]) == "Done.\n<!-- addressed: i:a -->"
+
+
+def test_a_trailing_kept_marker_is_taken_off_the_shown_reply_alone_or_with_the_addressed_one(tmp_path):
+    kept = "<!-- kept: q:r:demo:3 -->"
+    assert shown_reply(tmp_path, "The deck is ready.\n\n" + kept + "  \n") == "The deck is ready."
+    assert shown_reply(tmp_path, "The deck is ready.\n" + MARK + "\n" + kept) == "The deck is ready."
+    assert shown_reply(tmp_path, "The deck is ready.\n" + kept + "\n" + MARK) == "The deck is ready."
+    mid = "Write " + kept + " at the end of a reply."
+    assert shown_reply(tmp_path, mid) == mid

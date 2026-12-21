@@ -364,7 +364,7 @@ def test_no_other_route_serves_an_upload_back(tmp_path):
     c, _ = make(tmp_path)
     ref = stored(c, "page.html", b"<script>alert(1)</script>")
     routes = sorted(getattr(r, "path", "") for r in c.app.routes if "upload" in getattr(r, "path", "") and "/chunked" not in r.path)   # the chunked flow answers a byte count, never the file (test_upload_chunked.py)
-    assert routes == ["/api/upload", "/api/upload/{folder}/{name}"]
+    assert routes == ["/api/upload", "/api/upload-image/{name}", "/api/upload/{folder}/{name}"]   # the image one answers only a flat stored image name, as its picture
     for url in (f"/uploads/{ref}", f"/api/uploads/{ref}", f"/static/uploads/{ref}"):
         assert b"alert(1)" not in c.get(url).content, url
 
@@ -432,3 +432,32 @@ def test_a_refused_upload_is_logged_with_its_path_status_and_reason(tmp_path, ca
     caplog.clear()
     assert c.post("/api/upload", content=b"\x89PNG fake", headers={"Content-Type": "image/png"}).status_code == 200
     assert not [r for r in caplog.records if r.name == "sala_web"]  # an accepted upload says nothing
+
+
+def test_a_stored_image_is_read_back_as_its_picture_for_a_page_that_did_not_send_it(tmp_path):
+    """The outbox lists a waiting message by its uploads; another page or a reload draws the thumbnail from this."""
+    c, _ = make(tmp_path)
+    name = stored(c, "x.png", PNG_BYTES, "image/png")
+    assert "/" not in name
+    r = c.get(f"/api/upload-image/{name}")
+    assert r.status_code == 200 and r.content == PNG_BYTES and r.headers["content-type"] == "image/png"
+    assert "content-disposition" not in r.headers
+    assert r.headers["x-content-type-options"] == "nosniff" and "sandbox" in r.headers["content-security-policy"]
+
+
+@pytest.mark.parametrize("name", ["0123456789abcdef0123456789abcdef.png", "0123456789abcdef0123456789abcdef.svg", "..", "chunked", "x.png",
+                                  "0123456789ABCDEF0123456789ABCDEF.png", "%2e%2e%2fsecret.png"])
+def test_a_flat_name_that_is_no_stored_image_is_refused(tmp_path, name):
+    c, st = make(tmp_path)
+    stored(c, "x.png", PNG_BYTES, "image/png")
+    (st.uploads_dir.parent / "secret.png").write_bytes(b"secret")
+    r = c.get(f"/api/upload-image/{name}")
+    assert r.status_code in (400, 404, 405) and b"secret" not in r.content and r.content != PNG_BYTES
+
+
+def test_a_stored_name_with_a_trailing_newline_is_refused_not_a_server_error(tmp_path):
+    c, st = make(tmp_path)
+    name = stored(c, "x.png", PNG_BYTES, "image/png")
+    (st.uploads_dir / (name + "\n")).write_bytes(PNG_BYTES)   # the file exists, so only the name check can refuse it
+    r = c.get(f"/api/upload-image/{name}%0A")
+    assert r.status_code == 400 and r.content != PNG_BYTES

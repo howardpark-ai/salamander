@@ -135,9 +135,12 @@
     if (chatScroll.pinned && state.tab === "chat") scrollToBottom();
   }
 
+  const STORED_IMAGE = /^[0-9a-f]{32}\.(png|jpg|gif|webp)$/;
   function fromServer(name, m) {
     const p = { id: ++pendingSeq, session: name, ob: true, restored: true, mid: m.id, cid: m.cid, text: m.text, status: "waiting", state: m.state, sentAt: m.created,
-                images: (m.uploads || []).map((n) => ({ name: n, url: null, file: { name: String(n).split("/").pop(), size: 0 } })) };
+                // an image the composer stored (a flat random name) is drawn as its picture, read back from the server, as the sender's own page draws it; any other file is a chip
+                images: (m.uploads || []).map((n) => STORED_IMAGE.test(n) ? { name: n, url: "api/upload-image/" + n, file: null }
+                                                                         : { name: n, url: null, file: { name: String(n).split("/").pop(), size: 0 } }) };
     state.pending.push(p);
     apply(p, m);
     redraw(p);

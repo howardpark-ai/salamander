@@ -58,3 +58,17 @@ def test_a_copy_that_holds_its_own_image_block_shows_that_one_only(served, brows
       blocks: [{ kind: "image", url: "api/image/x/mid-1/0/-1" }, { kind: "text", text: "look at this" }] }, { live: true })""")
     got = browser.evaluate(COPY_THUMBS)
     assert len(got) == 1 and got[0].endswith("api/image/x/mid-1/0/-1"), got
+
+
+FROM_SERVER = """(() => { SalaWaiting.sync(%r, [{ id: "m9", cid: "c9", text: "look at this", state: "queued", reason: null, created: Date.now(), updated: Date.now(),
+  uploads: ["0123456789abcdef0123456789abcdef.png", "0123456789abcdef0123456789abcdef/notes.pdf"] }], true); return 1; })()"""
+SERVER_THUMBS = """[...document.querySelectorAll("#chat > .msg.local.pending img.thumb")].map((i) => i.getAttribute("src"))"""
+SERVER_FILES = """[...document.querySelectorAll("#chat > .msg.local.pending .sent-file")].length"""
+
+
+def test_a_waiting_message_from_the_server_shows_its_picture_on_a_page_that_did_not_send_it(served, browser):
+    browser.open(f"{served['url']}/#s={NAME}")
+    browser.wait_ready(CHAT_READY)
+    browser.evaluate(FROM_SERVER % NAME)
+    assert browser.evaluate(SERVER_THUMBS) == ["api/upload-image/0123456789abcdef0123456789abcdef.png"]
+    assert browser.evaluate(SERVER_FILES) == 1                                 # the pdf stays a file chip
