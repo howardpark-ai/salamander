@@ -665,9 +665,12 @@ out=$($S job off swj 2>&1); rc=$?
     && ok "off again: said so, no systemctl call, no second log line (idempotent)" || bad "off twice (exit $rc): $out; ctl: $(cat "$T/ctl.log")"
 out=$(SALA_SESSION_ID=s1 $S job on swj 2>&1); rc=$?
 [ "$rc" = 0 ] && [ ! -e "$MARK" ] && grep -qx -- '--user start swj.timer' "$T/ctl.log" && ok "on removes the marker and starts the timer" || bad "on (exit $rc): $out; ctl: $(cat "$T/ctl.log")"
+[ ! -e "$DROP" ] && [ ! -e "$T/u/swj.timer.d" ] && ok "on removes the drop-in and its now-empty folder" || bad "on left: $(ls -R "$T/u/swj.timer.d" 2>&1)"
+[ "$(grep -nx -- '--user daemon-reload' "$T/ctl.log" | tail -1 | cut -d: -f1)" -lt "$(grep -nx -- '--user start swj.timer' "$T/ctl.log" | tail -1 | cut -d: -f1)" ] && ok "on reloads systemd, then starts the timer" || bad "on ctl calls: $(cat "$T/ctl.log")"
 [ "$(awk -F'\t' 'NR == 2 {print NF "|" $2 "|" $3 "|" $4 "|" $5}' "$SWL")" = "5|a session|swj|off|on" ] && ok "on logs one line; a session id the registry does not know is not written" || bad "log: $(cat "$SWL")"
 mkdir -p "$SALA_STATE_DIR"; printf '{"sessions":{"s2":{"name":"ada"}}}' > "$SALA_STATE_DIR/sessions.json"
 SALA_SESSION_ID=s2 $S job off swj >/dev/null 2>&1
+grep -qx "ConditionPathExists=!$MARK" "$DROP" && ok "off after on writes the drop-in again" || bad "drop-in after on then off: $(cat "$DROP" 2>&1)"
 [ "$(awk -F'\t' 'NR == 3 {print $2}' "$SWL")" = ada ] && ok "who is the calling session's name (SALA_SESSION_ID looked up in the registry)" || bad "log: $(cat "$SWL")"
 env -u SALA_SESSION_ID $S job on swj >/dev/null 2>&1
 [ -n "$(awk -F'\t' 'NR == 4 {print $2}' "$SWL")" ] && [ "$(wc -l < "$SWL")" = 4 ] && ok "with no session and no --by, who is the shell's user" || bad "log: $(cat "$SWL")"
@@ -681,6 +684,7 @@ out=$(SALA_JOB_SYSTEMCTL=$T/bin/ctl-fail $S job off swj 2>&1); rc=$?
 $S job off swj >/dev/null 2>&1
 out=$(SALA_JOB_SYSTEMCTL=$T/bin/ctl-fail $S job on swj 2>&1); rc=$?
 [ "$rc" = 1 ] && [ -f "$MARK" ] && [ "$(wc -l < "$SWL")" = 5 ] && ok "a start that fails: the job stays off, marker kept, no log line" || bad "on with a failing start (exit $rc): $out"
+[ -f "$DROP" ] && ok "a start that fails: the drop-in is back too" || bad "no drop-in after a failed start"
 rm -f "$T/bin/ctl-fail"
 out=$($S job remove swj 2>&1); rc=$?
 [ "$rc" = 0 ] && [ ! -e "$MARK" ] && [ ! -e "$T/u/swj.timer.d" ] && ok "remove clears the marker and the drop-in a switch left" || bad "remove (exit $rc) left: $(ls "$SALA_STATE_DIR/job-off" "$T/u" 2>&1) ($out)"
