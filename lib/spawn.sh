@@ -679,17 +679,23 @@ elif [ -n "$PROJECT" ]; then
         esac
     else
         rec=$(project_record_agent "$PROJECT" "$NAME" "$ROLE"); rrc=$?
+        GKEY=$PROJECT   # the page the agent is listed on: PROJECT, or its hub page when PROJECT is a sub-page (the agents map is kept on a hub page; stackshot refuses any other with a 400, after the fact)
+        if [ "$rrc" != 0 ] && [ "$rrc" != 5 ] && hubk=$(project_hub_key "$PROJECT") && [ -n "$hubk" ]; then
+            GKEY=$hubk; spawn_log "$PROJECT is not a hub page: its agents map is kept on $GKEY, so '$NAME' is looked up and listed there"
+            echo "   $PROJECT is not a hub page: its agents map is kept on $GKEY, so '$NAME' is listed there"
+            rec=$(project_record_agent "$GKEY" "$NAME" "$ROLE"); rrc=$?
+        fi
         case "$rrc" in
-            0) LISTED=$(sed -n 1p <<< "$rec"); spawn_log "project record: '$NAME' is listed on $PROJECT ($ROLE)" ;;
+            0) LISTED=$(sed -n 1p <<< "$rec"); spawn_log "project record: '$NAME' is listed on $GKEY ($ROLE)" ;;
             3) pmain=$(sed -n 2p <<< "$rec"); pnamer=$(sed -n 4p <<< "$rec"); pstem=$(sed -n 5p <<< "$rec")
                case "$(sed -n 3p <<< "$rec")" in lead) pkind=lead ;; board) pkind="board's front agent" ;; *) pkind="main agent" ;; esac
-               if spawn_can_register; then spawn_register_plan "$PROJECT" "$(agent_role_word "$NAME" "$pnamer" "$pstem")" "$ROLE"
-               else refuse_unlisted "$PROJECT" "$ROLE" "$(sed -n 1p <<< "$rec")${pmain:+; $pkind: $pmain}" "$pnamer" "$pstem"; fi ;;
+               if spawn_can_register; then spawn_register_plan "$GKEY" "$(agent_role_word "$NAME" "$pnamer" "$pstem")" "$ROLE"
+               else refuse_unlisted "$GKEY" "$ROLE" "$(sed -n 1p <<< "$rec")${pmain:+; $pkind: $pmain}" "$pnamer" "$pstem"; fi ;;
             5) spawn_log "refused: $rec"; die "$rec — a spawn takes the role the record gives: --role $([ "$ROLE" = front ] && echo back || echo front) (or change the page's line first)" ;;
             *) spawn_log "project record: no answer ($rec)"
                if spawn_can_register; then   # the record cannot say, stackshot can: it is asked to list the name (a repeat with the same side and mandate answers 200), and the read-back shows it
-                   spawn_register_plan "$PROJECT" "$(agent_role_word "$NAME" "")" "$ROLE"
-               else spawn_record_refuse "$rec" "whether '$NAME' is registered on $PROJECT"; fi ;;
+                   spawn_register_plan "$GKEY" "$(agent_role_word "$NAME" "")" "$ROLE"
+               else spawn_record_refuse "$rec" "whether '$NAME' is registered on $GKEY"; fi ;;
         esac
     fi
 else

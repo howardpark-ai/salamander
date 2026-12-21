@@ -2745,6 +2745,7 @@ const schedulesHash = (h = here()) => h === "#schedules";        // the Overview
 // /search?q=…: the Search results page, a page of its own (search.js); the query and the filters are in the address
 const searchHash = (h = here()) => h === "#search" || h.startsWith("#search?");
 const harnessHash = (h = here()) => h === "#harness";                // the Harness page, a page of its own (harness.js)
+const jobsHash = (h = here()) => h === "#jobs";                      // the Jobs page, a page of its own (jobs.js)
 const boardShown = (h = here()) => h.startsWith("#board=") && !!SalaAddress.board.src(h);   // a page of the board, shown in the shell's frame (showBoardPage); with no board on this page's origin the address is no view, and opens the default
 const machinesHash = (h = here()) => h === "#machines";            // the Overview's Machines tab
 const usageHash = (h = here()) => h === "#usage";                    // the Overview's Usage analysis tab
@@ -2774,6 +2775,7 @@ function route() {
   if (newPageHash()) { showNewPage(); sdMode(); }
   else if (searchHash()) showSearchPage();
   else if (harnessHash()) showHarnessPage();
+  else if (jobsHash()) showJobsPage();
   else if (boardShown()) showBoardPage();
   else if (overviewFamily()) {
     if (!document.body.classList.contains("overview-open")) showOverview();
@@ -2871,6 +2873,7 @@ function syncLayers(st, back) {
 // the view of the page shown now (what route() last drew)
 const shownHash = () => (document.body.classList.contains("new-open") ? (sideHash() ? here() : "#new") : document.body.classList.contains("search-open") ? searchAt
   : document.body.classList.contains("harness-open") ? "#harness"
+  : document.body.classList.contains("jobs-open") ? "#jobs"
   : document.body.classList.contains("board-open") ? boardAt
   : document.body.classList.contains("overview-open")
   ? (overview.laneId() !== null ? "#lane=" + encodeURIComponent(overview.laneId()) : TAB_HASH[overviewTab] || "#sessions")
@@ -2883,7 +2886,10 @@ window.addEventListener("popstate", (e) => {
   if (!st) {
     // an entry without a record (above): the same place again is a same-view navigation that wiped the record, put
     // back; else the entry is taken as it is and recorded
-    if (here() === shownHash()) { navWrite(was, here(), false); return; }
+    if (here() === shownHash()) {
+      if (SalaAddress.messageOf(location.hash) === null) navWrite(was, here(), false);   // a push's link only gained its fragment (#m=<id>): the hashchange below takes it, and writes the address
+      return;
+    }
     nav.pending = null;
     st = { layers: [], idx: ++nav.idx };
     navWrite(st, here(), false);
@@ -2963,6 +2969,7 @@ function showOverview() {
   setNewPage(false);
   setSearchPage(false);
   setHarnessPage(false);
+  setJobsPage(false);
   markBoardView(false);
   setOverview(true);
   renderSidebar();
@@ -2981,6 +2988,7 @@ function showNewPage() {
   setOverview(false);
   setSearchPage(false);
   setHarnessPage(false);
+  setJobsPage(false);
   markBoardView(false);
   setNewPage(true);
   renderSidebar();
@@ -3001,6 +3009,7 @@ function showSearchPage() {
     setOverview(false);
     setNewPage(false);
     setHarnessPage(false);
+    setJobsPage(false);
     markBoardView(false);
     setSearchPage(true);
     renderSidebar();
@@ -3021,6 +3030,7 @@ function showHarnessPage() {
   setOverview(false);
   setNewPage(false);
   setSearchPage(false);
+  setJobsPage(false);
   markBoardView(false);
   setHarnessPage(true);
   renderSidebar();
@@ -3029,6 +3039,30 @@ function showHarnessPage() {
   clearHeaderBadges();
   layoutHeader();
   updateJump();
+}
+// the Jobs page (/jobs): every recurring job of both machines in one table, each with its on/off switch (jobs.js); a view of the main area like Harness,
+// with a link of its own, a row in the rail (v3-rail.js) and a tab of the phone's bar
+function showJobsPage() {
+  if (document.body.classList.contains("jobs-open")) { jobsPage.show(); return; }
+  perfMark("jobs");
+  leaveSession();
+  setOverview(false);
+  setNewPage(false);
+  setSearchPage(false);
+  setHarnessPage(false);
+  markBoardView(false);
+  setJobsPage(true);
+  renderSidebar();
+  setTitle(tl("jobs.title"));
+  $("#title .name").textContent = tl("jobs.title");
+  clearHeaderBadges();
+  layoutHeader();
+  updateJump();
+}
+function setJobsPage(on) {
+  if (document.body.classList.contains("jobs-open") === on) return;
+  document.body.classList.toggle("jobs-open", on);
+  if (on) { setTopMenu(false); jobsPage.show(); } else jobsPage.hide();
 }
 /* The Board page (/board?<path>): the board's own page (the path is under the board's address, address.js) in ONE same-origin frame filling the main area, so the rail, the
    drawer and the tab bar stay the shell's. Mounted only when the board is on this page's origin (SalaAddress.board.base; else the board's links are plain links). boardAt is the
@@ -3043,6 +3077,7 @@ function showBoardPage() {
     setNewPage(false);
     setSearchPage(false);
     setHarnessPage(false);
+    setJobsPage(false);
     markBoardView(true);
     setTitle(tl("v3.menu.board"));
     $("#title .name").textContent = tl("v3.menu.board");
@@ -3110,6 +3145,7 @@ function retitle() {
   const on = (c) => document.body.classList.contains(c);
   if (on("overview-open")) setOverviewTitle();
   else if (on("new-open")) sdMode();
+  else if (on("jobs-open")) { setTitle(tl("jobs.title")); $("#title .name").textContent = tl("jobs.title"); }
   else if (on("harness-open")) { setTitle(tl("ui.hx.title")); $("#title .name").textContent = tl("ui.hx.title"); }
   else if (on("board-open")) { setTitle(tl("v3.menu.board")); $("#title .name").textContent = tl("v3.menu.board"); }
   else if (on("search-open")) { setTitle(tl("common.search")); $("#title .name").textContent = tl("common.search"); }
@@ -3206,6 +3242,7 @@ function selectSession(name, { force = false } = {}) {
   setNewPage(false);
   setSearchPage(false);
   setHarnessPage(false);
+  setJobsPage(false);
   markBoardView(false);
   const wasChat = state.chatOpen, now = state.byName.get(name);
   const chatOpen = V3 ? here() === "#chat" : !!(now && now.chat === true);   // the chat view is the address "#chat", whatever the flag says
@@ -3592,12 +3629,39 @@ function openAt(name, uuid, place = null) {
     const s = state.current;
     const here = $("#chat").querySelector(`:scope > .msg[data-uuid="${CSS.escape(uuid)}"]`);
     // a fresh reset, then openAround; the chat session's own layer reads any entry itself (what its thread keeps back, an earlier transcript's too)
-    if (!here && pos !== null && s && (s.sessionId === f.session || inChatView(state.byName.get(name)))) selectSession(name, { force: true });
+    // (no line, a push's link: only the chat session's layer can find it, and it reads the thread afresh when the view just changed)
+    if (!here && s && (pos !== null ? s.sessionId === f.session || inChatView(state.byName.get(name)) : inChatView(state.byName.get(name)))) selectSession(name, { force: true });
     else focusEntry($("#chat"));
     return;
   }
   setTimeout(() => { if (state.focusAt === f) state.focusAt = null; }, 15000);   // the chat never loaded: forget it
 }
+// The chat of `name` is about to open (route) at the message `uuid` of its thread, as openAt would have it, with no go(): the address is the view's own already.
+function pendingFocus(name, uuid) {
+  const f = { name, uuid, pos: null, session: null };
+  setTimeout(() => { if (state.focusAt === f) state.focusAt = null; }, 15000);   // the chat never loaded: forget it
+  return f;
+}
+// A tap on a reply's notification in a page that is open already (sw.js posts it the link, or the shell loads the link and only its fragment changes): the same as Search's press.
+function openMessage(view, uuid) {
+  const name = view === "#chat" ? chatSessionName() : hashName(view);
+  if (name && uuid) openAt(name, uuid, { chat: view === "#chat" });
+}
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.addEventListener("message", (e) => {
+    const d = e.data;
+    if (!d || d.source !== "sala" || d.kind !== "open-message" || typeof d.id !== "string" || !d.id) return;
+    let view = null;
+    try { view = SalaAddress.read(new URL(String(d.url || ""), document.baseURI)); } catch { /* an address that is none */ }
+    if (view) openMessage(view, d.id);
+  });
+}
+window.addEventListener("hashchange", () => {
+  const id = SalaAddress.messageOf(location.hash), view = id && SalaAddress.read(location);
+  if (!id || !view) return;
+  if (nav.cur) navWrite(nav.cur, view, false);   // the address is the view's own path again (its history record put back: the fragment's entry has none)
+  openMessage(view, id);
+});
 function focusEntry(chat) {
   const f = state.focusAt;
   state.focusAt = null;
@@ -4185,7 +4249,7 @@ function renderMessage(m, { live = false, into = null, tools = null, older = fal
   if (m.role === "kept") return renderKept(m, into);
   if (!older && m.role === "assistant" && m.model) { state.modelInfo = { model: m.model, effort: m.effort || "" }; updateModelLine(); }
   const host = into || $("#chat");
-  if (!older && m.role === "user") { const p = matchPending(m, live); if (p) dropPending(p); }
+  if (!older && m.role === "user") mergePending(m, live);
   // a message made only of thinking and tool calls/results disappears whole when they are hidden (no empty gap)
   const toolsOnly = m.blocks.length > 0 && m.blocks.every((b) => b.kind === "tool_use" || b.kind === "tool_result" || b.kind === "thinking");
   const box = el("div", { class: "msg " + m.role + (toolsOnly ? " tools-only" : ""), "data-uuid": m.uuid });
@@ -4248,6 +4312,7 @@ function renderMessage(m, { live = false, into = null, tools = null, older = fal
     const f = el("div", { class: "sent-files" }, ...files);
     if (m.role === "user") box.prepend(f); else box.append(f);
   }
+  if (m.role === "user" && !images.length && ownThumbs.has(m.uuid)) images.push(...ownThumbs.get(m.uuid));   // the transcript's copy of a sent message may hold no image block: the sender's own pictures stay
   if (images.length) {
     const t = thumbs(images);
     if (m.role === "user") box.prepend(t); else box.append(t);
@@ -4359,6 +4424,20 @@ function matchPending(m, live) {
   return state.pending.find((p) => p.session === state.selected && !p.ob && p.status !== "held" && !isBang(p.text) && (Number.isNaN(ts) || ts >= p.sentAt - 10000)) || null;
 }
 
+// The pictures a message was sent with, by the uuid of its transcript message, for a copy that holds no image block (a prompt read in the
+// middle of a turn, or a line the store drew): the bubble that showed them is gone, and the copy keeps showing them. Its object URLs stay
+// until the page closes.
+const ownThumbs = new Map();
+function mergePending(m, live) {
+  const p = matchPending(m, live);
+  if (!p) return;
+  const urls = p.images.filter((im) => !im.file && im.url).map((im) => im.url);
+  const keep = !!m.uuid && urls.length > 0 && !m.blocks.some((b) => b.kind === "image");
+  if (keep) {
+    ownThumbs.set(m.uuid, urls);
+  }
+  dropPending(p, { keepImages: keep });
+}
 function dropPending(p, { keepImages = false } = {}) {
   clearTimeout(p.timer);
   p.merged = true;
@@ -5414,29 +5493,31 @@ paintShellTip();
   restoreHeld();   // what a reload left held for a sleeping session comes back before the chat is drawn
   const name = hashName();
   if (name) perfMark("restore", { session: name });
-  if (replaceMode() && !name && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !boardShown()) {
+  if (replaceMode() && !name && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !jobsHash() && !boardShown()) {
     // a phone or the installed app launched with no view: the view it was last on (a session still live), else the Overview
     const saved = rememberedView(), last = saved === "#list" ? "#sessions" : saved, lastName = hashName(last);   // a saved Session list is the Agents tab
     navWrite(nav.cur, (lastName !== null && state.byName.has(lastName)) || last === "#sessions" ? last : SalaAddress.fallback(!!chatSessionName()), false);   // a saved view wins over the default
-  } else if (!replaceMode() && name === null && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !boardShown()) {
+  } else if (!replaceMode() && name === null && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !jobsHash() && !boardShown()) {
     // a wide browser launched with no view: SalaAddress.fallback (the Overview; the chat view on the page with a chat session), not an empty "Select a session" page; the launch entry is
     // rewritten (replaceState), so Back is what it is for an /overview deep link
     navWrite(nav.cur, SalaAddress.fallback(!!chatSessionName()), false);
   }
+  const pushedTo = SalaAddress.takeMessage();   // a push's link `chat#m=<id>`: the chat opens at that message (below, as a Search result does)
+  if (pushedTo && hashName()) state.focusAt = pendingFocus(hashName(), pushedTo);
   if (location.hash && SalaAddress.read(location)) navWrite(nav.cur, here(), false);   // a link of before (/#s=<name>) leaves the address as the view's own path (address.js leaves a session's to this, which knows its id)
   route();  // the overview or the session; the session's draft goes back into the composer (selectSession)
   window.SalaSignin?.keeps({ save: keptForSignIn, restore: restoreFromSignIn });
   if (nav.reload) { const n = nav.reload; nav.reload = 0; navBack(n); }  // layers the page had before a reload are left: Back then leaves
   refreshSendButton();
   shellRestore();
-  setInterval(loadSessions, 10000);
+  setInterval(() => { if (!document.hidden) loadSessions(); }, 10000);   // a hidden page asks nothing; it refreshes when it is shown again (below)
   setInterval(checkVersion, 60000);
   setInterval(() => { if (!document.hidden) loadBoard(); }, BOARD_MS);
   setInterval(pollChatMarks, CHAT_MARKS_MS);   // whether or not the chat session is open; a hidden page asks nothing
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
     pollChatMarks();
-    if (state.selected) { loadSessions(); }  // a reply that landed while the page was hidden is read now that it is in view
+    loadSessions();  // the list, and a reply that landed while the page was hidden, is read now that it is in view
     if (Date.now() - board.lastAt > 5000) loadBoard();
   });
 })();

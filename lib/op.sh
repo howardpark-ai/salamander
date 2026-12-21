@@ -305,6 +305,9 @@
 : "${SALA_OP_EVENT_TIMEOUT:=30}"                           # seconds the end-of-op report to stackshot (client.py event) is given; a slow one is logged and dropped
 : "${SALA_OP_PARALLEL:=3}"                                 # operations running at once, at most, and only parallel-safe ones side by side (the header); 1 = one at a time
 : "${SALA_OP_POLL:=5}"                                   # seconds between the runner's looks at the lock, the waiter's at the set
+: "${SALA_OP_RETRIES:=3}"                                   # THE RETRY: how many more times sala runs an operation of SALA_OP_RETRY_VERBS again after a failure that can pass on a retry (0 = never); the delay before the n-th retry is SALA_OP_RETRY_DELAY x 2^(n-1)
+: "${SALA_OP_RETRY_DELAY:=60}"                             # seconds before the first retry (then twice as long each time: 60, 120, 240)
+: "${SALA_OP_RETRY_VERBS:=spawn sleep wake}"               # the verbs whose run is safe to run again (a repeat of one that did not finish changes nothing it did not change the first time)
 : "${SALA_OP_STUCK:=on}"                                   # a stuck operation gets one claude -p
 : "${SALA_OP_CLAUDE:=}"                                    # the command that claude -p runs as (the tests: a stub); empty = SALA_CLAUDE
 : "${SALA_OP_STUCK_TURNS:=25}"                             # its --max-turns
@@ -1808,6 +1811,8 @@ op_tick_locked() {
     [ "$solo_live" = 0 ] || return 0   # nothing starts beside a solo operation
     for f in $(op_files); do
         id=${f##*/}; id=${id%.op}; [ "$(op_val "$id" state)" = queued ] || continue
+        n=$(op_val "$id" notbefore)   # THE RETRY: an operation that failed in a way a retry can pass waits for its delay; it holds its names against younger ones meanwhile
+        if [ -n "$n" ] && [ "$n" -gt "$(date +%s)" ] 2>/dev/null; then op_par_of "$id"; held+="$OP_P_KEYS "; continue; fi
         [ "$running" -lt "$cap" ] || return 0
         op_par_of "$id"
         if [ "$OP_P_CLASS" = par ]; then
@@ -1900,8 +1905,38 @@ op_settle() {  # <id> <set> — the waiter: the set closed → judged; supersede
     [ -n "$(op_set_lost "$set")" ] || { op_later "$id" "$set"; return 0; }
     op_stuck "$id" "$(op_set_words "$set"); $(plural "$(set_count "$set" out)" pane) still outstanding after $(op_dur "$SALA_OP_SETTLE_WAIT"): $(set_vals "$set" out | paste -sd, - | sed 's/,/, /g')"
 }
+# THE RETRY (SALA_OP_RETRIES, SALA_OP_RETRY_DELAY, SALA_OP_RETRY_VERBS): an operation of a retry verb whose run failed in a way a later run can pass (a timeout, a busy pane
+# or a held lock, a stackshot that did not answer, a 5xx, 408 or 429) goes back to `queued` with `notbefore=<epoch>`; the tick leaves it alone until then. Attempts: the first run
+# and SALA_OP_RETRIES more, the delay doubling (60, 120, 240 s). Each failed attempt is an `attempt=` line on the marker and a line in the op log; no post, no claude -p, until the
+# last attempt has failed: then the one stuck notice, with the attempts counted. A failure no retry fixes (a 4xx answer other than 408 and 429, a usage error, a name or target
+# that does not resolve, an unlisted agent) is never retried; a spawn is retried only for a failure before any pane exists (a status answer of the registration, a lock it never got), since a kill or a timeout can land after the session was made: the one notice at once, with its cause. Only a failure that says it is transient is retried, so an unknown one is final.
+op_retry_verb() { case " $SALA_OP_RETRY_VERBS " in *" ${1:-} "*) return 0;; esac; return 1; }   # <verb>
+op_retryable() {  # <failure text> [<verb>] → 0 when a later run can pass (a 5xx, 408, 429, a timeout, an unreachable or busy peer), 1 for anything else; a 4xx answer decides first. A spawn is run again only for a failure that happens before any pane exists (a status answer of the registration step, or the lock it never got): a kill or a timeout can land after the session was made, and a second spawn of that name would meet "already exists"
+    local t="$1" v="${2:-}" c
+    for c in $(grep -o '\[[0-9]\{3\}\]' <<< "$t" | tr -d '[]'); do case "$c" in 408|429) ;; 4??) return 1;; esac; done
+    for c in $(grep -o '\[[0-9]\{3\}\]' <<< "$t" | tr -d '[]'); do case "$c" in 408|429|5??) return 0;; esac; done
+    [ "$v" != spawn ] || { grep -qiE '\[0\]|still held after' <<< "$t"; return; }
+    grep -qiE '\[0\]|timed out|time out|timeout|did not answer|not reached|connection (refused|reset)|temporar|try again|is busy|still held after|exited (124|137)\b' <<< "$t"
+}
+OP_RETRY_SUFFIX=""
+op_retry() {  # <id> <failure text> → rc 0 the operation is queued again (not before its delay) · rc 1 it is not: OP_RETRY_SUFFIX says in words what the notice adds (attempts spent), empty when this verb never retries
+    local id="$1" why="$2" verb n max d nb; OP_RETRY_SUFFIX=""
+    verb=$(op_val "$id" verb); op_retry_verb "$verb" || return 1
+    max=$SALA_OP_RETRIES; case "$max" in ''|*[!0-9]*) max=3;; esac; n=$(op_val "$id" attempts); case "$n" in ''|*[!0-9]*) n=0;; esac
+    if ! op_retryable "$why" "$verb"; then
+        [ "$n" = 0 ] || OP_RETRY_SUFFIX=" (attempt $((n + 1)): this failure cannot pass on a retry, so it is not tried again)"
+        return 1
+    fi
+    if [ "$n" -ge "$max" ]; then OP_RETRY_SUFFIX=" (gave up after $((n + 1)) attempts: every one failed in a way a retry can pass)"; return 1; fi
+    d=$((SALA_OP_RETRY_DELAY << n)); nb=$(( $(date +%s) + d )); n=$((n + 1))
+    op_put "$id" attempts "$n"; op_put "$id" notbefore "$nb"; op_add "$id" attempt "$n of $((max + 1)) failed: $(op_one_line "$why") — next try in $(op_dur "$d")"
+    op_put "$id" state queued
+    op_say "$id" "attempt $n of $((max + 1)) failed in a way a retry can pass: $(op_one_line "$why") — queued again, next try in $(op_dur "$d")"
+    op_log "op $id attempt $n of $((max + 1)) failed ($(op_one_line "$why")); retry in $(op_dur "$d")"
+    return 0
+}
 op_run() {  # <id> — the unit's main process
-    local id="$1" verb rc t0 set c w lk
+    local id="$1" verb rc t0 set c w lk rw
     [ -n "$id" ] && [ -f "$(op_file "$id")" ] || die "no operation '$id'"
     verb=$(op_val "$id" verb); mapfile -t OP_ARGS < <(op_vals "$id" arg); w=$(op_val "$id" words)
     op_put "$id" pid "$$"
@@ -1944,7 +1979,12 @@ op_run() {  # <id> — the unit's main process
     # decides, so a verb the tick started alone is never run beside others. EXCLUSIVE for every other.
     [ "$OP_LOCK" != share ] || [ "$(op_val "$id" par)" = par ] || OP_LOCK=hold
     if [ "$OP_LOCK" = share ]; then lk=recycle_lock_shared; else lk=recycle_lock; fi
-    if ! $lk "op-$id" "$SALA_OP_LOCK_WAIT"; then op_stuck "$id" "$(recycle_holder_line) — still held after $(op_dur "$SALA_OP_LOCK_WAIT"), so the operation did not start"; return 0; fi
+    if ! $lk "op-$id" "$SALA_OP_LOCK_WAIT"; then
+        rw="$(recycle_holder_line) — still held after $(op_dur "$SALA_OP_LOCK_WAIT"), so the operation did not start"
+        op_retry "$id" "$rw" && return 0
+        if op_retry_verb "$verb"; then op_finish "$id" stuck "$rw$OP_RETRY_SUFFIX"; else op_stuck "$id" "$rw"; fi
+        return 0
+    fi
     [ "$OP_LOCK" = own ] && exec 9>&-
     if [ "${OP_POLICY:-}" = autoretire ] && ! op_auto_bound "${OP_ARGS[0]:-}"; then   # the wait for the lock can last minutes: the session under the name may be another one now, so the identity is asked once more before anything is ended
         flock -u 9 2>/dev/null; exec 9>&-   # the lock given back; op_finish, never op_stuck (its claude -p helper can run salamander retire with none of these checks)
@@ -1957,6 +1997,13 @@ op_run() {  # <id> — the unit's main process
     # 9>&-: a worker the verb detaches must not hold the lock the runner holds; the output streams into the log and into its own copy
     "$SALA_BIN" "${OP_RUN[@]}" 9>&- </dev/null 2>&1 | tee -a "$(op_out "$id")"; rc=${PIPESTATUS[0]}
     op_say "$id" "salamander $verb exited $rc after $(( $(date +%s) - t0 )) s"
+    if [ "$rc" != 0 ] && op_retry_verb "$verb"; then   # THE RETRY: a failure a later run can pass queues the operation again (an auto spawn keeps its place); any other is the one notice, with no claude -p (a second model try is no retry of a failure that stays)
+        rw="$(op_run_words) exited $rc: $(op_out_tail "$id" 4)"
+        op_retry "$id" "$rw" && return 0
+        if [ "$verb" != spawn ] || { [ "$rc" != 3 ] && [ "$rc" != 6 ]; }; then
+            op_auto_release "$id"; op_finish "$id" stuck "$rw$OP_RETRY_SUFFIX (no claude -p: $(op_retryable "$rw" "$verb" && echo "every try failed" || echo "this failure cannot pass on a retry"))"; return 0
+        fi
+    fi
     [ "$rc" = 0 ] || op_auto_release "$id"   # an auto spawn that did not happen gives its place back
     [ "$rc" != 0 ] || op_auto_bind "$id"   # an auto spawn that is done binds its marker to the session it made
     [ "$rc" != 0 ] || [ "$verb" != retire ] || op_auto_retired "$id"   # an auto retire that ended the session gives its place back
@@ -1972,7 +2019,7 @@ op_run() {  # <id> — the unit's main process
         fi
     fi
     if [ "$verb" = spawn ] && { [ "$rc" = 3 ] || [ "$rc" = 6 ]; }; then   # not on the record (3), or stackshot refused, could not be asked to register it, or its project record could not answer (6; no pane was made): only stackshot can change that, no claude -p
-        if [ "$rc" = 6 ]; then op_finish "$id" stuck "salamander ${OP_RUN[*]} exited 6: $(op_out_tail "$id" 4) (no claude -p: stackshot would not register the agent or its project record could not answer, so no pane was made; once it is registered or the record is fresh, say the words again)"; return 0; fi
+        if [ "$rc" = 6 ]; then op_finish "$id" stuck "salamander ${OP_RUN[*]} exited 6: $(op_out_tail "$id" 4)${OP_RETRY_SUFFIX} (no claude -p: stackshot would not register the agent or its project record could not answer, so no pane was made; once it is registered or the record is fresh, say the words again)"; return 0; fi
         op_finish "$id" stuck "salamander ${OP_RUN[*]} exited $rc: $(op_out_tail "$id" 4) (no claude -p: only stackshot can register the agent; once it is registered, say the words again)"; return 0
     fi
     if [ "$verb" = rename ] && [ "$rc" = 7 ]; then op_rename_hand "$id"; return 0; fi   # the pane step is the background worker's (THE RENAME WAITS FOR ITS WORKER)
@@ -2451,7 +2498,7 @@ op_dormant_why() {  # <id> → for a lane fallback, the one plain line that says
     printf '%s\n' "$r"
 }
 op_post() {  # <id> <done|stuck> <sessions counted> <failed or skipped among them> <sessions, one per line> — the one post; OP_PF holds the failed or skipped sessions' lines (the cap counts only these), OP_PL the lines about no session
-    local id="$1" st="$2" tot="$3" nf="$4" ss="$5" verb foot text step="" why x i=0 cap=5 logp rsn base
+    local id="$1" st="$2" tot="$3" nf="$4" ss="$5" verb foot text step="" why x i=0 cap=5 logp rsn base cz
     verb=$(op_val "$id" verb); logp=$(op_oplog "$id"); logp=${logp/#"$HOME"/\~}; base=$(op_web_base "$id")
     op_headline "$id" "$st" "$tot" "$nf" "$ss"
     foot="asked by $(op_val "$id" from) · $([ -n "$base" ] && echo "<$base/op/$id|log>" || echo "log $logp")"
@@ -2462,6 +2509,11 @@ op_post() {  # <id> <done|stuck> <sessions counted> <failed or skipped among the
     [ -z "$rsn" ] || text+=$'\n'"• $rsn"   # a lane fallback: why the lane is dormant and when it returns, one line under the headline
     if [ "$st" = stuck ] && [ ${#OP_PF[@]} = 0 ] && [ ${#OP_PL[@]} = 0 ]; then
         why=$(op_val "$id" stuckwhy); [ -n "$why" ] && why=$(op_plain "$why")
+        if [ -z "$why" ] && op_retry_verb "$verb"; then   # THE RETRY: the cause, and whether sala tried again
+            x=$(op_val "$id" attempts); cz=$(op_clip "$(op_plain "$(op_out_tail "$id" 1)")" 200); cz=${cz%.}
+            if [ "${x:-0}" -gt 0 ]; then why="It did not finish after $((x + 1)) tries (${cz:-no output}), and sala has stopped retrying it: finish it by hand or ask again."
+            else why="It did not finish (${cz:-no output}). A retry cannot fix that, so sala did not retry it: finish it by hand or ask again."; fi
+        fi
         [ -n "$why" ] || why="It did not finish, and nothing retries it: finish it by hand or ask again."
         why="$(printf '%s' "${why:0:1}" | tr '[:lower:]' '[:upper:]')${why:1}"; case "$why" in *[.!?…]) ;; *) why+=".";; esac
         text+=$'\n'"$why"

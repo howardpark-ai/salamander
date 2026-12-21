@@ -25,7 +25,7 @@ from helpers_v3_rail_ui import SHOWN, open_drawer, press, rail_at, reap  # noqa:
 BOARD = "https://board.example.test"
 BOARD_ROWS = [("move", "Your move", "/#your-move"), ("work", "Working", "/#agents-at-work"), ("deploy", "Awaiting deploy", "/#queued-release"),
               ("wait", "Waiting", "/#waiting-list"), ("done", "Done", "/closed"), ("projects", "Projects", "/projects"), ("canvas", "Canvas", "/")]
-SESSION_ROWS = ["v3-go-overview", "v3-go-schedules", "v3-go-machines", "v3-go-usage"]
+SESSION_ROWS = ["v3-go-overview", "v3-go-jobs", "v3-go-schedules", "v3-go-machines", "v3-go-usage"]
 # a pointer tap: a click with a detail, as a finger or a mouse gives (a script's .click() and a key press have none)
 TAP = "((s) => { document.querySelector(s).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })); return true; })"
 # what the menu shows, top to bottom: the search box (open) or icon (folded), then every row in the order the page draws them
