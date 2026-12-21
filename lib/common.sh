@@ -1982,6 +1982,31 @@ except KeyError: no("the roles list has no generated stamp")
 except Exception as e: no("the roles list is unreadable (%s)" % e)
 PY
 }
+project_hub_key() {  # <page key> → stdout the hub page the agents map of KEY is kept on, when KEY is not one itself (a sub-page, or a page with a `hub:` line): the record's `hub` of KEY (followed once more when that page has one), else the first two parts of the key (stackshot's rule, hub_refusal); nothing when KEY is a hub page. Reads the record's copy when there is one, else only the key's shape
+    local k="${1:-}" rf="" top out
+    IFS=/ read -r top out _ <<< "$k"; top="$top/$out"
+    case "$k" in */*) ;; *) return 0;; esac
+    record_file_r rf projects >/dev/null 2>&1 || rf=""
+    out=$(python3 -I - "$rf" "$k" "$top" 2>/dev/null <<'PY'
+import json, sys
+path, key, top = sys.argv[1:4]
+hubs = {}
+try:
+    d = json.load(open(path, encoding="utf-8")) if path else {}
+    for p in (d.get("projects") or {}).values():
+        if isinstance(p, dict) and p.get("key"): hubs[p["key"]] = str(p.get("hub") or "")
+except Exception: pass
+cur = key
+for _ in range(2):
+    t = "/".join(cur.split("/")[:2]); nxt = hubs.get(cur) or (t if cur != t else "")
+    if not nxt or nxt == cur: break
+    cur = nxt
+if cur != key: print(cur)
+PY
+    ) || out=""
+    [ -n "$out" ] || { [ "$k" != "$top" ] && out=$top; }
+    [ -z "$out" ] || printf '%s\n' "$out"
+}
 project_record_agent_any() {  # <name> → project_record_agent "" <name> with the merged roles list (any board) also asked: rc 0 listed on any board (stdout as project_record_agent's) · 3 a fresh record AND a fresh roles list list it nowhere · 1 either cannot answer (the why), never 3. Only the unregistered watch and the spawn name check use it; the other callers of project_record_agent keep the first board's record alone
     local out rc rout rrc
     out=$(project_record_agent "" "$1"); rc=$?
