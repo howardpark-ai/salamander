@@ -64,6 +64,7 @@ from . import chatrecord as RC
 from . import config as CFG
 from . import chatturns as CT
 from . import clientkind as CK
+from . import promises as PM
 from . import transcript as TR
 
 log = logging.getLogger("sala.chatstore")
@@ -587,9 +588,11 @@ def _next_seq(d: Path, fd: int, left: list[str]) -> int:
 
 
 def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind: str = "text", status: str = "ok", label: str | None = None, bg: int = 0,
-           src: str = "", ts_ms: int | None = None, zone=None, ref: str | None = None, uploads: list | None = None) -> str:
+           src: str = "", ts_ms: int | None = None, zone=None, ref: str | None = None, uploads: list | None = None, within=None) -> str:
     """Add one line to `session`'s file and return its id. The number is the file's last plus one, taken under the lock the write happens under. Raises OSError when
-    the file cannot be written and ValueError for a bad name, before anything is written."""
+    the file cannot be written and ValueError for a bad name, before anything is written.
+    `within(line, stem)` runs under that lock before the line is written and returns an undo (or None): a promise record opens or voids in the same transaction. When it
+    raises, nothing is written; when the line's write fails, the undo runs and the error goes on."""
     if status not in ("ok", "refused"):
         _stem(session)
         raise ValueError(f"bad status {status!r}")
@@ -611,7 +614,16 @@ def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind:
                 line["uploads"] = [{"path": str(p), "image": bool(img)} for p, img in uploads]
             size = os.fstat(fd).st_size
             glue = b"\n" if size and os.pread(fd, 1, size - 1) != b"\n" else b""     # a cut-short last line ends first
-            os.write(fd, glue + (json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
+            undo = within(line, stem) if within else None
+            try:
+                os.write(fd, glue + (json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
+            except BaseException:
+                if undo:
+                    try:
+                        undo()
+                    except Exception as e:      # noqa: BLE001 - the write's own error is the one that goes on
+                        log.warning("chat store: undo failed: %s", type(e).__name__)
+                raise
         finally:
             os.close(fd)
         try:
@@ -733,7 +745,8 @@ def write_reply(root: Path, session: str, text: str, bg: int = 0, zone=None, ts_
     label, body = CT.split_label(text)
     if to == "user" and KP.is_void(text, "other") and peer_turn(root, session):
         return None      # a message another session delivered started this turn and the reply has nothing to read: never queued for the owner
-    return append(root, session, frm=session, to=to, body=body.strip(), label=label, bg=bg, status=status, src="hook-stop", ts_ms=ts_ms, zone=zone)
+    within = (lambda line, stem: PM.open_for(root, session, line, stem)) if label == "pre-answer" else None      # a promise opens with the reply
+    return append(root, session, frm=session, to=to, body=body.strip(), label=label, bg=bg, status=status, src="hook-stop", ts_ms=ts_ms, zone=zone, within=within)
 
 
 def peer_turn(root: Path, session: str) -> bool:
@@ -763,7 +776,8 @@ def void_last(root: Path, session: str, zone=None) -> str | None:
     last = [r for r in lines(root, session) if r["from"] == session and r["kind"] == "text" and r["to"] != session and r.get("src") == "hook-stop"]
     if not last or last[-1]["status"] != "ok":
         return None
-    return append(root, session, frm=session, to="user", kind="void", ref=last[-1]["id"], src="hook-stop", zone=zone)
+    ref = last[-1]["id"]
+    return append(root, session, frm=session, to="user", kind="void", ref=ref, src="hook-stop", zone=zone, within=lambda line, stem: PM.void_for(root, session, ref))
 
 
 MARK_SCAN = 4 * 1024 * 1024     # how far back from the end `turn_mark` looks for a line that says whether a turn runs
