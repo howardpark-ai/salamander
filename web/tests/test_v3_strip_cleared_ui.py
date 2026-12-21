@@ -60,8 +60,8 @@ def test_the_chat_entry_carries_the_on_it_count_and_a_tap_on_it_opens_the_list(s
     assert row["count"] == "3" and row["shown"] and row["h"] >= 44 and row["w"] >= 44 and row["inChat"] and row["label"] is None, row
     click(browser, "#v3-nav-onit")
     assert wait_for(browser, "!document.body.classList.contains('side-open')", 10.0), "the drawer closes under the tap"
-    assert wait_for(browser, OPEN_LIST % "onit", 10.0), "the On it list is open"
-    assert browser.evaluate("document.getElementById('chat-wait-band-line').getAttribute('aria-selected')") == "true"
+    # the waiting messages are the band above the input, with no tab to open: the tap leaves it drawn and on screen
+    assert wait_for(browser, "(() => { const b = document.getElementById('chat-wait-band'), r = b.getBoundingClientRect(); return !b.hidden && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight + 0.5; })()", 10.0), "the band is on screen"
 
 
 def test_the_your_move_row_is_in_the_drawer_only_where_the_bar_has_no_board_tab(served, browser, monkeypatch):

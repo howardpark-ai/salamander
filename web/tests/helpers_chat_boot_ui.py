@@ -177,11 +177,11 @@ LATE_STREAM_MS = 1200
 
 ROWS = 1     # the kept-back switch
 
-TABS = 2     # the pinned part is a bar of two tabs (from 761 px; a phone's strip draws none: the drawer's rows open the lists)
+TABS = 1     # the pinned part is a bar of one tab (from 761 px; a phone's strip draws none: the drawer's rows open the list); the waiting messages are the band above the input
 
 
 def tabs_drawn(f: dict) -> int:
-    """The tabs a frame `f` shows: two from 761 px, none on a phone."""
+    """The tabs a frame `f` shows: one from 761 px, none on a phone."""
     return 0 if f["narrow"] else TABS
 
 PANE = """(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), p = document.querySelector('#chat-pane');

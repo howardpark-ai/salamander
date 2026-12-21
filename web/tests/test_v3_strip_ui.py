@@ -59,7 +59,7 @@ def test_every_rule_of_the_sheet_is_under_the_v3_scope():
     rules = _blocks(CSS.read_text())
     assert len(rules) >= 8
     for head, _ in rules:
-        for sel in head.split(","):
+        for sel in re.split(r",(?![^()]*\))", head):   # the commas of a selector list, not those inside `:is( ... )`
             assert sel.strip().startswith('html[data-ui="v3"]'), sel
 
 
@@ -116,7 +116,7 @@ def test_every_row_has_the_same_shape_and_the_tabs_show_both_counts(served, brow
 
 def test_the_facts_say_how_long_ago_and_the_first_lists_rows_have_no_time(served, browser, monkeypatch):
     open_v3(browser, served, monkeypatch, DESKTOP)
-    got = browser.evaluate("""(() => [...document.querySelectorAll('#chat-strip-wait .wait-row')].map((r) => ({ cls: r.className,
+    got = browser.evaluate("""(() => [...document.querySelectorAll(':is(#chat-strip-wait, #chat-wait-band) .wait-row')].map((r) => ({ cls: r.className,
       who: r.querySelectorAll('.v3-who').length, ago: r.querySelector('.v3-ago').textContent,
       own: r.classList.contains('back-row') ? [...r.querySelectorAll('.wait-meta > span:not(.wait-exact)')].map((s) => getComputedStyle(s).display) : [] })))()""")
     assert {r["who"] for r in got} == {0}, got   # the owner's name ("Ada" in this world) is on no row
@@ -236,7 +236,7 @@ LOOK = """(() => { const num = (c) => { const v = (c.match(/[\\d.e-]+/g) || []).
   const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
   const vw = document.documentElement.clientWidth;
   return { vw, scroll: document.documentElement.scrollWidth,
-    titles: [...document.querySelectorAll('#chat-strip-wait .wait-row')].filter((r) => r.getClientRects().length).map((r) => { const t = r.querySelector('.v3-title'), s = t && getComputedStyle(t), box = r.getBoundingClientRect();
+    titles: [...document.querySelectorAll(':is(#chat-strip-wait, #chat-wait-band) .wait-row')].filter((r) => r.getClientRects().length).map((r) => { const t = r.querySelector('.v3-title'), s = t && getComputedStyle(t), box = r.getBoundingClientRect();
       return t ? { text: t.textContent, h: t.getBoundingClientRect().height, ratio: ratio(num(s.color), num(getComputedStyle(r).backgroundColor)), cut: t.scrollWidth > t.clientWidth, ellipsis: s.textOverflow,
         wide: box.right > vw + 0.5 || box.left < -0.5 } : null; }) }; })()"""
 

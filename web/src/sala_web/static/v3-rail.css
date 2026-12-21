@@ -107,7 +107,7 @@ html[data-ui="v3"] #sidebar #v3-nav-onit { position: absolute; right: 8px; botto
 html[data-ui="v3"] #sidebar #v3-nav-onit[hidden] { display: none; }
 html[data-ui="v3"] #sidebar #v3-nav-onit:focus-visible { outline: 2px solid var(--v3r-ring); outline-offset: -2px; }
 html[data-ui="v3"] #v3-side-scroll #v3-screens-top .v3-nav:not(.v3-nav-folded) { padding-right: 56px; }   /* Chat: room for the count */
-@media (min-width: 761px) { html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-nav-onit { display: none; } }
+@media (min-width: 761px) { html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-nav-onit { display: none; } html[data-ui="v3"][data-v3-side="folded"] #v3-side-scroll #v3-screens-top .v3-nav:not(.v3-nav-folded) { padding-right: 0; } }   /* the folded rail keeps its icons where the open list has them */
 html[data-ui="v3"] #sidebar #v3-screens-top { padding-top: 0; }
 html[data-ui="v3"] #sidebar #v3-waits { display: none; }   /* the phone's drawer only (below) */
 /* the front agent's unread count, at the Chat entry's right end (Advanced) */
