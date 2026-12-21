@@ -149,7 +149,10 @@ def test_on_an_origin_the_board_is_served_on_every_link_of_the_menu_stays_on_the
     assert BOARD_IDS - {"v3-tab-board"} <= {g[0] for g in got}, got
     assert all(origin == page for _, origin, page in got), [g for g in got if g[1] != g[2]]
     if size == DESKTOP:
-        assert [r[2] for r in browser.evaluate(GROUPS)["board"]] == [served["url"] + p for _, _, p in BOARD_ROWS]
+        # the board's pages are on the page's own origin, so each row is the shell's own address of the page: /board?<path under the board>, a "#" written %23; the board's
+        # home, "/", is /board with no query. Still on the page's own origin.
+        shell = lambda p: "/board" + ("?" + p.replace("#", "%23") if p != "/" else "")
+        assert [r[2] for r in browser.evaluate(GROUPS)["board"]] == [served["url"] + shell(p) for _, _, p in BOARD_ROWS]
 
 
 def test_on_any_other_origin_the_boards_links_keep_the_configured_address(served, browser, monkeypatch):

@@ -123,12 +123,14 @@
     },
     view(at) {
       const b = BOARD.base();
-      if (!b || !at || at.origin !== b.origin || !(at.pathname === b.pathname || at.pathname.startsWith(b.pathname + "/"))) return null;
-      return "#board=" + (at.pathname.slice(b.pathname.length) + at.search + at.hash).replace(/%/g, "%25").replace(/#/g, "%23");
+      const top = b && b.pathname.replace(/\/+$/, "");   // a board at the origin's root has the pathname "/" (a URL's pathname is never empty): no prefix
+      if (!b || !at || at.origin !== b.origin || !(at.pathname === top || at.pathname.startsWith(top + "/"))) return null;
+      const rest = at.pathname.slice(top.length) + at.search + at.hash;
+      return "#board=" + (rest === "/" ? "" : rest).replace(/%/g, "%25").replace(/#/g, "%23");   // the board's home is the bare view, whether the board is at the root or in a folder
     },
     src(view) {
       const b = BOARD.base();
-      return b ? b.origin + (b.pathname + view.slice("#board=".length).replace(/%(23|25)/g, (m, x) => (x === "23" ? "#" : "%")) || "/") : "";
+      return b ? b.origin + (b.pathname.replace(/\/+$/, "") + view.slice("#board=".length).replace(/%(23|25)/g, (m, x) => (x === "23" ? "#" : "%")) || "/") : "";
     },
     link(href) {
       if (!href) return href;

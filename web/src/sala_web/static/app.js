@@ -2954,7 +2954,7 @@ function showOverview() {
   setNewPage(false);
   setSearchPage(false);
   setHarnessPage(false);
-  setBoardPage(false);
+  markBoardView(false);
   setOverview(true);
   renderSidebar();
   setTitle(tl("common.overview"));
@@ -2972,7 +2972,7 @@ function showNewPage() {
   setOverview(false);
   setSearchPage(false);
   setHarnessPage(false);
-  setBoardPage(false);
+  markBoardView(false);
   setNewPage(true);
   renderSidebar();
   setTitle(tl("ui.newSession"));
@@ -2992,7 +2992,7 @@ function showSearchPage() {
     setOverview(false);
     setNewPage(false);
     setHarnessPage(false);
-    setBoardPage(false);
+    markBoardView(false);
     setSearchPage(true);
     renderSidebar();
     setTitle(tl("common.search"));
@@ -3012,7 +3012,7 @@ function showHarnessPage() {
   setOverview(false);
   setNewPage(false);
   setSearchPage(false);
-  setBoardPage(false);
+  markBoardView(false);
   setHarnessPage(true);
   renderSidebar();
   setTitle(tl("ui.hx.title"));
@@ -3034,7 +3034,7 @@ function showBoardPage() {
     setNewPage(false);
     setSearchPage(false);
     setHarnessPage(false);
-    setBoardPage(true);
+    markBoardView(true);
     setTitle(tl("v3.menu.board"));
     $("#title .name").textContent = tl("v3.menu.board");
     clearHeaderBadges();
@@ -3059,7 +3059,7 @@ $("#board-frame").addEventListener("load", (e) => {
   boardSync();
   try { const w = e.target.contentWindow; w.addEventListener("hashchange", boardSync); w.addEventListener("popstate", boardSync); } catch { /* not ours to watch */ }
 });
-function setBoardPage(on) {
+function markBoardView(on) {
   if (document.body.classList.contains("board-open") === on) return;
   document.body.classList.toggle("board-open", on);
   if (on) setTopMenu(false);
@@ -3191,7 +3191,7 @@ function selectSession(name, { force = false } = {}) {
   setNewPage(false);
   setSearchPage(false);
   setHarnessPage(false);
-  setBoardPage(false);
+  markBoardView(false);
   const wasChat = state.chatOpen, now = state.byName.get(name);
   const chatOpen = V3 ? here() === "#chat" : !!(now && now.chat === true);   // the chat view is the address "#chat", whatever the flag says
   if (!force && name === state.selected && state.es && (!V3 || chatOpen === wasChat)) return;   // the same session in the other view is opened again: the server's turns differ
