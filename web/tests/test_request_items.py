@@ -123,7 +123,8 @@ def test_parse_reads_a_non_finite_time_as_no_time_and_the_row_still_draws():
     body = json.loads('{"items": [{"board": "demo", "number": 1, "title": "Check", "state": "done", "asked_at": NaN, "done_at": Infinity, "progress_at": -Infinity}]}')
     [got] = RI.parse(body, "demo")
     assert got["asked_at"] is None and got["done_at"] is None and got["progress_at"] is None
-    [row] = PR.compute([], [], [{**got, "state": "open"}])
+    one = [{**got, "state": "open", "message_id": "m-00000001"}]
+    [row] = PR.compute([{"mid": "u1", "text": "his prompt", "state": "working", "why": ""}], [(("m-00000001",), True)], one, [])
     assert row["text"] == "Check" and "at" not in row and "sent" not in row
 
 
@@ -280,8 +281,17 @@ def test_the_state_file_holds_no_token(tmp_path):
 
 # ---------- the rows ----------
 
+def his(items, links=()):
+    """One prompt of the owner per item message id no given link holds: the hand-off that made the item (an item no prompt of his made is no row)."""
+    held = {k for ids, _ in links for k in ids}
+    ids = [it["message_id"] for it in items if it.get("message_id") and it["message_id"] not in held]
+    return [{"mid": "u-" + k, "text": "his prompt", "state": "working", "why": "", "sent": int(NOW - 3600)} for k in ids], [((k,), True) for k in ids]
+
+
 def rows_of(items, computed=(), links=()):
-    return PR.compute(list(computed), list(links), RI.parse({"items": items}, "demo"))
+    parsed = RI.parse({"items": items}, "demo")
+    lines, more = his(parsed, links)
+    return PR.compute(list(computed) + lines, list(links) + more, parsed)
 
 
 def test_an_open_item_is_a_working_row_with_its_subject_its_holder_and_its_progress():
@@ -296,7 +306,7 @@ def test_one_message_filed_on_two_boards_is_one_row():
     both = (RI.parse({"items": [item(1, board="demo", shown="1")]}, "demo", multi=True)
             + RI.parse({"items": [item(9, board="pier", shown="9", message_id="m-00000001")]}, "pier", multi=True))
     assert [i["id"] for i in both] == ["demo#1", "pier#9"] and both[0]["message_id"] == both[1]["message_id"]
-    assert [r["item"]["id"] for r in PR.compute([], [], both)] == ["demo#1"]
+    assert [r["item"]["id"] for r in PR.compute(*his(both)[:1], [(("m-00000001",), True)], both, [])] == ["demo#1"]
 
 
 def test_the_row_of_an_item_of_another_board_carries_its_reference_and_a_home_row_none(tmp_path, monkeypatch):
@@ -305,7 +315,7 @@ def test_the_row_of_an_item_of_another_board_carries_its_reference_and_a_home_ro
     monkeypatch.setenv("SALA_WEB_BOARDS", str(boards))
     both = (RI.parse({"items": [item(1132, board="demo", shown="1132")]}, "demo", multi=True)
             + RI.parse({"items": [item(1132, board="pier", shown="1132", message_id="m-00000002")]}, "pier", multi=True))
-    rows = {r["item"]["id"]: r["item"] for r in PR.compute([], [], both)}
+    rows = {r["item"]["id"]: r["item"] for r in PR.compute(*his(both), both, [])}
     assert set(rows) == {"demo#1132", "pier#1132"}
     assert rows["pier#1132"]["ref"] == "pier#1132"         # the page reads it on the pier board, never as the home board's 1132
     assert "ref" not in rows["demo#1132"]                  # the home board's own row reads by its number
@@ -350,7 +360,7 @@ def test_a_line_of_another_message_and_an_item_both_show_newest_first():
 def test_a_line_with_no_message_id_is_never_taken_for_an_item():
     line = {"text": "look at the build", "state": "open", "why": "", "sent": int(NOW - 60)}
     got = rows_of([item(1, message_id="")], [line], [((), False)])
-    assert len(got) == 2
+    assert [r["text"] for r in got] == ["look at the build"]      # the item has no message id: no prompt of his made it, so it is no row
 
 
 def test_the_rows_are_all_there_newest_first_and_a_done_item_takes_no_place():
@@ -388,7 +398,8 @@ def panel(lines, items, open_idx):
 def test_a_line_the_ledger_holds_no_open_row_for_is_no_row_whatever_it_says():
     lines = [line("overnight fixes, did they land", 3.2, ["m-000000a1", "m-000000a2"]), line("picker shows the wrong choices", 1.2, ["m-000000b1"]),
              line("still waiting on the peer", 9, ["m-000000f1"]), line("ask the peer and fix the test", 9, ["m-000000g1"], only=False)]
-    got = panel(lines, [item(2, message_id="m-000000b9", asked_at=NOW - 600)], [2, 3])      # the ledger closed the first two
+    lines.append(line("a prompt that made an item", 1, ["m-000000b9"]))
+    got = panel(lines, [item(2, message_id="m-000000b9", asked_at=NOW - 600)], [2, 3])      # the ledger closed the first two and the last one's item stands alone
     assert sorted(r["text"] for r in got) == sorted(["Check the nightly build 2", "still waiting on the peer", "ask the peer and fix the test"])
     assert all(r["state"] == "working" for r in got)
 
@@ -418,12 +429,11 @@ def doc(w, now_s, items, **kw):
                        board_doc={"sessions": {}}, cache=w.cache, rendered_dir=w.state, requests=items, **kw)
 
 
-def test_an_item_the_chat_has_no_line_for_is_a_row_of_the_strip(w):
+def test_an_item_the_chat_has_no_line_for_is_no_row_of_the_strip(w):
     w.lines(user("h1", 0, "nothing handed off"), assistant("a1", 1, say("Done.")))
     w.draw("a1", 5)      # the reply was drawn: the ledger closed his request
     d = doc(w, 60, RI.parse({"items": [item(1, asked_at=T0 - 60, progress_at=T0 - 30)]}, "demo"))
-    assert [(r["text"], r["state"], r["mover"]) for r in d["motion"]] == [("Check the nightly build 1", "working", "build-agent")]
-    assert d["count"] == len(d["motion"]) == 1
+    assert d["motion"] == [] and d["count"] == 0      # a hand-off between sessions is not a prompt of his
 
 
 def test_the_chats_own_line_for_a_hand_off_and_its_item_show_once(w):
@@ -509,12 +519,14 @@ def test_the_strip_shows_the_items_the_server_lists_and_none_when_it_lists_none(
     app, stack = chat_app
     stack.request_items = [item(2, asked_at=time.time() - 60), done(1, done_at=time.time() - 30, asked_at=time.time() - 120)]
     with TestClient(app) as c:
-        d = chat(c, ["Check the nightly build 2"])
-        assert [m["state"] for m in d["motion"]] == ["working"] and d["count"] == 1
+        for _ in range(300):
+            if any(r["path"] == "/client/requests" for r in stack.requests):
+                break
+            c.get("/api/chat")
+            time.sleep(0.02)
+        d = chat(c, [])      # the server lists an item, but no prompt of his made it: no row
+        assert d["count"] == 0
         assert [r["query"] for r in stack.requests if r["path"] == "/client/requests"][0] == {"done_hours": "24"}
-        stack.request_items = []
-        app.state.request_items._swr.expire()
-        chat(c, [])
 
 
 def test_an_older_server_with_no_such_call_leaves_the_strip_as_it_was(chat_app):
