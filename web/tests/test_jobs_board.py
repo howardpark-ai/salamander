@@ -137,7 +137,7 @@ def test_the_other_machine_is_read_over_ssh_with_a_command_that_only_reads():
     got = JB.peer_answer(PEER, run)
     [(argv, timeout)] = seen
     assert argv[0] == "ssh" and "BatchMode=yes" in argv and f"ConnectTimeout={JB.CONNECT_TIMEOUT}" in argv and argv[-2] == PEER
-    assert argv[-1] == JB.REMOTE_CMD and timeout == JB.PEER_TIMEOUT <= 30
+    assert argv[-1] == JB.remote_cmd() and timeout == JB.PEER_TIMEOUT <= 30
     assert not any(w in JB.REMOTE_CMD for w in ("job on", "job off", "systemctl", "rm ", ">", "sudo"))
     assert got["state"] == "ok" and got["machine"] == PEER
     [row] = got["jobs"]
@@ -362,3 +362,29 @@ def test_the_post_keeps_the_guards_of_every_post(env):
     assert r.status_code == 403
     assert not (env["state"] / "job-off").exists()
     assert env["client"].get("/api/jobs/swj/switch").status_code == 405
+
+
+def test_the_other_machines_times_are_worded_in_this_pages_zone_not_in_the_zone_it_runs_in(monkeypatch):
+    """The other machine runs in UTC and this page shows Asia/Seoul: a run whose date differs between the two (the last at 05:00 on the 2nd in Seoul, 20:00 on the 1st
+    in UTC) must read the Seoul way, and so must the next run and the schedule's own hour. The stand-in for ssh runs the command's own environment words."""
+    import re
+    from datetime import datetime, timezone
+    monkeypatch.setenv("SALA_TZ", "Asia/Seoul")
+    last_at = datetime(2030, 1, 1, 20, 0, tzinfo=timezone.utc).timestamp()
+    next_at = datetime(2030, 1, 2, 11, 0, tzinfo=timezone.utc).timestamp()
+
+    def remote(argv, timeout):
+        m = re.search(r"\bSALA_TZ=(\S+)", argv[-1])
+        monkeypatch.setenv("SALA_TZ", m.group(1) if m else "UTC")   # what that shell would run in: its own UTC unless the command carries the zone
+        try:
+            plain, parts = SCH.read_schedule(["OnCalendar=*-*-* 11:00:00 UTC"])
+            reading = {"timers": [{"name": "far-job.timer", "scope": "user", "plain": plain, "plain_parts": parts, "next": SCH.zone_time(next_at),
+                                   "record": {"result": "ok", "summary": "", "start": SCH.zone_time(last_at)}}]}
+            return 0, json.dumps({"machine": PEER, "state": "ok", "jobs": JB.job_rows(reading, Path("/nonexistent"), PEER)})
+        finally:
+            monkeypatch.setenv("SALA_TZ", "Asia/Seoul")
+
+    [row] = JB.peer_answer(PEER, remote)["jobs"]
+    assert row["last"]["when"] == SCH.when_text(last_at) and "Jan 2nd 20:00" not in row["last"]["when"] and "05:00" in row["last"]["when"], row["last"]
+    assert row["next"]["iso"].endswith("+09:00") and row["next"]["when"] == SCH.when_text(next_at) and "20:00" in row["next"]["when"], row["next"]
+    assert "20:00" in row["schedule"], row["schedule"]
