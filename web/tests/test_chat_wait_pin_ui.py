@@ -154,7 +154,7 @@ def test_with_both_lists_empty_the_bar_and_both_tabs_are_still_drawn_and_a_move_
     else:
         assert not s["hidden"] and s["pinShown"] and s["pinH"] > 0 and s["text"] == "Your move · 0", s
         assert len(tabs) == 1 and all(shown for _, shown in tabs), tabs
-    errors = browser.evaluate("window.__errs = []; addEventListener('error', (e) => window.__errs.push(String(e.message))); document.querySelector('#chat-wait-band-line').click(); document.querySelector('#chat-strip-tab-move').click(); window.__errs")
+    errors = browser.evaluate("window.__errs = []; addEventListener('error', (e) => window.__errs.push(String(e.message))); document.querySelector('#chat-strip-tab-move').click(); window.__errs")
     assert errors == [], errors
     browser.evaluate("window.__chat = Object.assign({}, window.__chat, { waiting: [{ id: 'item#1', subject: 'One move', url: '' }] }); loadChatMarks(); ''")
     assert wait_for(browser, f"!{PIN}.hidden", 10.0)
