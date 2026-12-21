@@ -116,7 +116,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     (chatrendered.py) and the superseded log. `not_reached`: the boards the feeds could not read, [{"board", "reason"}] (board.not_reached), passed on as
     `notReached` (only when there is one): the strip says so for each, never leaves a board out unsaid. `requests`: the items the stackshot server filed for
     hand-off messages (requestitems.py), None when none were read (then `motion` is the computed lines alone); with a list, even an empty one, the
-    rows of the items that are not done (and not parked) are in `motion` beside the lines (panelrows.py). `watch`: a function the board items of the open
+    items tell panelrows which request a board item tracks (such a request is no row: panelrows.py). `watch`: a function the board items of the open
     launches are given to, so the item reader follows them (requestitems.RequestItemsCache.watch); the items it reads come back in `requests` on a later read."""
     kept_today, kept_lines, floor = 0, 0, False
     counts = cache.setdefault("counts", {})
@@ -149,7 +149,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                 if len(counts) > 8:
                     counts.clear()
                 counts[str(path)] = (stamp, kept_today, floor, kept_lines)
-    # the panel's rows: ONE list from the lines of the transcript and the board's items (panelrows.py); a failed transcript read leaves the items alone
+    # the panel's rows: ONE list from the lines of the transcript and the request ledger (panelrows.py); a failed transcript read leaves the items alone
     done = {str(it["id"]).lower(): it.get("done_at") for it in requests or [] if it.get("state") == "done" and "#" in str(it.get("id"))}      # the items the board says are over (stripsource.closed_ends)
     got = SS.linked(sess, projects_dir, rendered_dir, now_ms / 1000, cache.setdefault("strip", {}), CC._FACTS, CC._LOCK, done, owner)
     lines, links, follow = got if got is not None else ([], [], [])
@@ -167,18 +167,16 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                 log.warning("chat ledger: item lookup failed: %s", type(ex).__name__)
     opened: list[dict] | None = None
     texts: dict = {}
-    answered: set = set()
     summaries: dict = {}
     if rendered_dir is not None and sess is not None:      # the request ledger says which requests are rows (panelrows.compute); no state dir, no ledger: the lines alone
         try:
             opened = [r for r in LG.open_rows(rendered_dir, now_ms, zone) if LG.mine(r, name, sid) or r["session"] == ""]
-            texts = LG.texts(rendered_dir, [i for r in opened if not r["t"] for i in (r["id"], *r["aliases"])], now_ms, zone)
-            answered = LG.answered_items(rendered_dir, now_ms, zone)
+            texts = LG.texts(rendered_dir, [i for r in opened for i in (r["id"], *r["aliases"])], now_ms, zone)
             summaries = LG.summaries(rendered_dir, [i for r in opened for i in (r["id"], *r["aliases"])], now_ms, zone)
         except Exception as ex:
             log.warning("chat ledger: read failed: %s", type(ex).__name__)
             opened = None      # the lines alone, as with no state dir: [] would say "nothing is open" and blank the panel
-    computed = PR.compute(lines, links, requests, opened, texts, answered, summaries)
+    computed = PR.compute(lines, links, requests, opened, texts, summaries)
     held = SS.peers(sess, projects_dir, rendered_dir, now_ms / 1000, cache["strip"], CC._FACTS, CC._LOCK, owner, done) if sess is not None and rendered_dir is not None else []
     if held:      # a held reply of a turn another session started has no line of the transcript's work: its row comes of the store (stripsource.peer_row); a tap releases it
         computed = PR.newest(computed + [SS.peer_row(g) for g in held])

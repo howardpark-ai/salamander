@@ -24,8 +24,8 @@ The stackshot-message guard. A stackshot message to a peer is work only when its
 day's end drops it. `visible` takes those launches out of the facts before the projection: the row is not drawn at all (not drawn for a day). A turn that also launched an Agent or a background Bash keeps its row, for that work. A message with ids stays work, and a row of it closes
 as the reply arrives.
 
-The cap is not here: `rows` and `linked` give every row, newest first, and panelrows.compute puts the board's items beside them and orders them all with
-PR.newest. A turn whose replies at or after the end have no words (the stub) makes no row (stripproject).
+The cap is not here: `rows` and `linked` give every row, newest first, and panelrows.compute keeps those the ledger holds open (none the board tracks) and orders them
+with PR.newest. A turn whose replies at or after the end have no words (the stub) makes no row (stripproject).
 
 The memo. `rows` keeps the last few results in the caller's cache dict, by (the transcript's stamp and how far back it was read, the drawn logs' stamp, the session
 state, `now` in 5-second buckets), so a poll that finds the same files and the same session state in the same bucket costs the facts' stat and a dict lookup, not a
@@ -288,7 +288,7 @@ def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: di
 
 def linked(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None = None, facts_lock=None, done: dict | None = None,
            owner: str | None = None) -> tuple[list[dict], list, list[str]] | None:
-    """The lines, newest first and not capped, with what panelrows needs to put the board's items beside them: (the lines, each one's hand-off message ids as
+    """The lines, newest first and not capped, with what panelrows needs to tell which request a board item tracks: (the lines, each one's hand-off message ids as
     (ids, only), the board items the open launches name or made: the ones whose state the caller asks the board for); None when the read failed. `done`: the items
     the board says are done, which end a message that names them (`closed_ends`). `owner`: the owner's name, so that the read is the one `peers` makes (the same memo)."""
     got = _read(sess, projects_dir, state_dir, now, cache, facts_cache, facts_lock, done, owner)

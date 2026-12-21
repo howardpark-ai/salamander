@@ -166,6 +166,20 @@ def _cut(text: str) -> str:
     return "".join(_take(text, TEXT_CHARS)[0])
 
 
+_QUOTED = re.compile(r"^ {0,3}>")
+
+
+def own_words(text: str) -> str:
+    """The words of a message that are his own: its lines that do not start with ">" (a quoted line or the block a reply-quote puts first, markdown's own mark, up
+    to three spaces in). "" when the message is only a quote."""
+    return "\n".join(line for line in (text or "").splitlines() if not _QUOTED.match(line))
+
+
+def title_of(text: str) -> str:
+    """A row's title: his own words (own_words), cut as a row shows them (_cut). "" when the message is only a quote or has no words."""
+    return _cut(own_words(text))
+
+
 def head_of(text: str) -> str:
     """A reply's first words for the answer-ready line: NFC, one line, at most HEAD_CHARS graphemes. A longer reply is cut at the last space when that leaves HEAD_MIN
     or more, else at the character, and ends with an ellipsis. A short one is whole."""
@@ -230,8 +244,10 @@ def project(facts: dict, now: float) -> list[Row]:
             if not _still_running(m.get("turn") or m.get("id"), work_of, ends):
                 continue
             row = replace(row, state=WORKING, answer="", reply_head="", due_handoff=False)
-        text = _cut(m.get("text") or "")      # only for a row that is drawn: most messages of a day are closed and gone
-        if text:
+        said = m.get("text") or ""      # cut only for a row that is drawn: most messages of a day are closed and gone
+        own = own_words(said)
+        text = _cut(own)
+        if text or (own != said and _cut(said)):      # a message that is only a quote still owes an answer: its row has no title of its own (the panel names it by another prompt's words)
             rows.append(replace(row, text=text, sent=m.get("ts"), handoffs=tuple(dict.fromkeys(i for w in work if w.get("kind") in HANDOFF_KINDS for i in w.get("ids") or ())),
                                 only_handoffs=all(w.get("kind") in HANDOFF_KINDS for w in work)))
     return rows

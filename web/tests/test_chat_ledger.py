@@ -371,7 +371,16 @@ def test_the_result_drawn_later_closes_that_row_though_it_answers_a_peer_turn(tm
     rec(tmp_path, said("r2", NOW + 30 * MIN, "[for Rowan] demo#7 is finished, the cause was a slow fixture.", to="peer"))
     assert LG.on_rendered(tmp_path, ["r2"], NOW + 31 * MIN, ZONE) == 1
     assert state(tmp_path) == {"p:u1": ("closed", "rendered")}
-    assert LG.answered_items(tmp_path, NOW + 32 * MIN, ZONE) == {"demo#7"}
+
+
+def test_a_drawn_pre_answer_does_not_keep_an_item_less_row_open_for_good(tmp_path):
+    """`rendered` never closes a row for a pre-answer, so the row a drawn pre-answer answered is closed by the next request typed in the session."""
+    rec(tmp_path, prompt("u1", NOW), said("r1", NOW + MIN, "[pre-answer] Looking into it."), prompt("u2", NOW + 5 * MIN))
+    opened(tmp_path, prompt("u1", NOW), prompt("u2", NOW + 5 * MIN))
+    drawn(tmp_path, "r1", NOW + 2 * MIN)
+    assert LG.on_rendered(tmp_path, ["r1"], NOW + 2 * MIN, ZONE) == 0
+    assert LG.supersede(tmp_path, NOW + 6 * MIN, ZONE) == 1
+    assert state(tmp_path) == {"p:u1": ("closed", "superseded_by_later_turn"), "p:u2": ("open", "")}      # the newest request stays owed
 
 
 def test_a_reply_that_names_another_item_or_none_leaves_the_linked_row_open(tmp_path):
