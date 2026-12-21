@@ -1,4 +1,4 @@
-"""A reply labelled [pre-answer] never closes a row of the "Waiting for an answer" panel, and a row says a one-line summary of that reply instead of his own words.
+"""A reply labelled [pre-answer] never closes a row of the "Waiting for an answer" panel, and a row says what is owed (his own words), the reply's first clause only as the last fallback.
 
 The day this came from: four requests with no board item were each answered by a first reply that promised a result, and the first reply closed each row, so the
 panel did not list what was still owed. Held here: a drawn pre-answer keeps a row with no item open (through on_rendered and through settle), the later result
@@ -16,6 +16,7 @@ from sala_web import chatledger as LG
 from sala_web import chatrecord as RC
 from sala_web import chatrendered as CR
 from sala_web import panelrows as PR
+from sala_web import stripproject as SP
 
 ZONE = ZoneInfo("Europe/Berlin")
 NOW = int(datetime.datetime(2026, 10, 14, 12, 0, tzinfo=datetime.timezone.utc).timestamp() * 1000)
@@ -112,7 +113,7 @@ def test_a_korean_summary_is_cut_between_words_never_inside_a_syllable():
     assert len(got) <= 61 and got.endswith("\u2026") and got[:-1].split(" ")[-1] == word
 
 
-def test_the_row_says_the_summary_and_never_his_prompt(tmp_path):
+def test_the_row_says_what_is_owed_and_the_reply_is_only_the_last_fallback(tmp_path):
     asked = "please check the demo build for user@example.test and tell me what you find"
     rec(tmp_path, prompt("u1", NOW, asked), said("r1", NOW + MIN, "[pre-answer] Started the check. I will report at 12:30."))
     opened(tmp_path, prompt("u1", NOW, asked))
@@ -121,5 +122,8 @@ def test_the_row_says_the_summary_and_never_his_prompt(tmp_path):
     assert got == {"p:u1": "Started the check."}
     row = LG.open_rows(tmp_path, NOW + 2 * MIN, ZONE)[0]
     shown = PR.compute([], [], None, [row], {}, summaries=got)
-    assert [r["text"] for r in shown] == ["Started the check."] and shown[0]["mid"] == "u1"
-    assert [r["text"] for r in PR.compute([], [], None, [row], {})] == [asked]       # no pre-answer yet: his words, as before
+    owed = SP.head_of(row["t"])
+    assert [r["text"] for r in shown] == [owed] and shown[0]["mid"] == "u1" and owed.startswith("please check the demo build")      # his words, never the reply's opening
+    assert [r["text"] for r in PR.compute([], [], None, [row], {})] == [owed]       # no pre-answer yet: the same
+    bare = {**row, "t": ""}
+    assert [r["text"] for r in PR.compute([], [], None, [bare], {}, summaries=got)] == ["Started the check."]      # no words of his at all: the reply's clause is the last fallback
