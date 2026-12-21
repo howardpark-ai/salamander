@@ -37,7 +37,7 @@ def rows(now: int) -> list[dict]:
 
 def tap(browser, label: str) -> None:
     """Opens the item of the row whose id label is `label` with real taps (history is pushed only for a gesture of the person)."""
-    open_item_of(browser, "[...document.querySelectorAll('#chat-strip-wait .v3-title')].find((b) => b.dataset.id === %r)" % label)
+    open_item_of(browser, "[...document.querySelectorAll(':is(#chat-strip-wait, #chat-wait-band) .v3-title')].find((b) => b.dataset.id === %r)" % label)
 
 
 def open_strip(browser, served, monkeypatch) -> None:

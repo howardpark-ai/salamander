@@ -29,6 +29,7 @@
 (function () {
   const strip = document.getElementById("chat-strip-wait");
   if (!strip) return;
+  const roots = [strip, document.getElementById("chat-wait-band")].filter(Boolean);   // the Your move list's bar and the band above the composer, which holds the waiting rows
   const phone = matchMedia("(max-width: 640px), (pointer: coarse)");   // the same line v3-strip.css draws
   let scheduled = 0, openKey = null;
 
@@ -126,7 +127,7 @@
   function pass() {
     scheduled = 0;
     const now = Date.now();
-    for (const row of strip.querySelectorAll(".wait-row")) settle(row, now);
+    for (const root of roots) for (const row of root.querySelectorAll(".wait-row")) settle(row, now);
   }
   function soon() {
     if (scheduled) return;
@@ -152,10 +153,10 @@
     pass();
   }
 
-  strip.addEventListener("click", (e) => {
+  const onClick = (e) => {
     const t = e.target instanceof Element ? e.target : null;
     const row = t && t.closest(".wait-row");
-    const title = row && strip.contains(row) ? titleOf(row) : null;
+    const title = row && roots.some((r) => r.contains(row)) ? titleOf(row) : null;
     if (!title) return;
     if (t.closest("button.v3-title")) {
       if (phone.matches) raise(title, title); else toggle(row, title);
@@ -168,11 +169,12 @@
       e.preventDefault();
       raise(t.closest("a.v3-page"), title);
     }
-  });
+  };
+  for (const root of roots) root.addEventListener("click", onClick);
 
   phone.addEventListener("change", soon);
 
-  new MutationObserver(soon).observe(strip, { childList: true, subtree: true });
+  for (const root of roots) new MutationObserver(soon).observe(root, { childList: true, subtree: true });
   setInterval(soon, 60000);   // the minute: each time again, as the page's own refresh of the second list
   soon();
 })();

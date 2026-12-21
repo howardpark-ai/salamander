@@ -3,8 +3,7 @@ is installed, GitHub CI runs it). All names are invented.
 
 What is held:
   - the overview, search and the harness page each draw the strip in the bar, with the tabs' words and the rows the chat page draws for the same answer;
-  - a row of the second list that has no press of its own, pressed from another page, opens the chat view; a title of the first list opens the item's sheet over
-    the page; the answer-ready line's press sends the press and opens the chat view, where the reply is drawn;
+  - a title of the first list opens the item's sheet over the page; the waiting band (the second list) is drawn in the chat view alone;
   - one api/chat read serves the page: the minute's poll is the only one, whatever page is open;
   - a phone's bar stays one row (320, 360, 390 and 412 px) on the overview and search, with Advanced off and on, and the page does not scroll sideways; the Shell
     button, the menu and light and dark still work there."""
@@ -59,19 +58,16 @@ def test_every_page_draws_the_strip_with_the_chat_pages_counts_and_rows(served, 
     want = browser.evaluate(TABS)
     browser.evaluate("document.getElementById('chat-strip-tab-move').click(); ''")
     assert wait_for(browser, "!document.getElementById('chat-strip-wait-panel').hidden", 5.0)
-    browser.evaluate("document.getElementById('chat-strip-tab-onit').click(); ''")
-    assert wait_for(browser, "!document.getElementById('chat-strip-onit-panel').hidden", 5.0)
     rows = browser.evaluate(ROWS)
-    assert len(want) == 2 and rows["move"] and rows["onit"], (want, rows)
+    assert len(want) == 1 and rows["move"], (want, rows)
 
     show(browser, served, monkeypatch, path, mark, size)
     assert browser.evaluate("!!document.getElementById('chat-strip-wait').closest('#v3-bar') && !document.getElementById('v3-bar').classList.contains('v3-nostrip')")
     assert browser.evaluate(TABS) == want
-    browser.evaluate("document.getElementById('chat-strip-tab-onit').click(); ''")
-    assert wait_for(browser, "!document.getElementById('chat-strip-onit-panel').hidden", 5.0)
     browser.evaluate("document.getElementById('chat-strip-tab-move').click(); ''")
     assert wait_for(browser, "!document.getElementById('chat-strip-wait-panel').hidden", 5.0)
     assert browser.evaluate(ROWS) == rows
+    assert browser.evaluate("document.getElementById('chat-wait-band').hidden"), "the waiting band belongs to the chat view alone"
 
 
 def test_the_strip_follows_the_one_api_chat_read_on_another_page(served, browser, monkeypatch):
@@ -83,16 +79,6 @@ def test_the_strip_follows_the_one_api_chat_read_on_another_page(served, browser
     assert browser.evaluate("window.__reads") == 1, "one read for the change: the strip has no poll of its own"
 
 
-@pytest.mark.parametrize("size", [pytest.param(DESKTOP, id="desktop"), pytest.param((412, 915), id="phone")])
-def test_a_line_of_the_second_list_pressed_on_another_page_opens_the_chat_view(served, browser, monkeypatch, size):
-    show(browser, served, monkeypatch, "/overview", "overview-open", size)
-    browser.evaluate("document.getElementById('chat-strip-tab-onit').click(); ''")
-    assert wait_for(browser, "!document.getElementById('chat-strip-onit-panel').hidden", 5.0)
-    browser.evaluate("document.querySelector('#chat-strip-onit-panel .back-row .wait-line').click(); ''")
-    assert wait_for(browser, "document.body.classList.contains('chat-session') && !document.body.classList.contains('overview-open')", 10.0)
-    assert wait_for(browser, "document.getElementById('chat-strip-onit-panel').hidden", 5.0), "the list closes with the move"
-
-
 def test_a_title_of_the_first_list_opens_its_item_over_the_page(served, browser, monkeypatch):
     show(browser, served, monkeypatch, "/search", "search-open", DESKTOP)
     browser.evaluate("document.getElementById('chat-strip-tab-move').click(); ''")
@@ -101,17 +87,6 @@ def test_a_title_of_the_first_list_opens_its_item_over_the_page(served, browser,
     browser.evaluate("document.querySelector('#chat-strip-wait-panel .wait-row a.v3-page').click(); ''")   # a wide screen: the title opens the row, its link the item
     assert wait_for(browser, "!document.getElementById('v3-item').hidden", 10.0)
     assert browser.evaluate("document.body.classList.contains('search-open') && !document.body.classList.contains('chat-session')"), "the page stays under the sheet"
-
-
-def test_the_answer_ready_press_from_another_page_opens_the_reply_and_the_chat_view(served, browser, monkeypatch):
-    now = int(time.time())
-    doc = api_chat(waiting=[], motion=[{"text": "Draft the reply", "at": now - 100, "state": "answer-ready", "answer": "reply-uuid-1", "pressable": True, "reply_head": "Here is the draft"}])
-    show(browser, served, monkeypatch, "/overview", "overview-open", DESKTOP, doc=doc, scripts=(RECORD,))
-    browser.evaluate("document.getElementById('chat-strip-tab-onit').click(); ''")
-    assert wait_for(browser, "!!document.querySelector('#chat-strip-onit-panel .back-row.pressable')", 5.0)
-    browser.evaluate("document.querySelector('#chat-strip-onit-panel .back-row.pressable').click(); ''")
-    assert wait_for(browser, "document.body.classList.contains('chat-session')", 10.0)
-    assert browser.evaluate("window.__press") == [{"uuid": "reply-uuid-1"}]
 
 
 # ── one row on a phone ───────────────────────────────────────────────────────
@@ -134,7 +109,7 @@ def test_a_phones_bar_stays_one_row_with_the_strip_on_the_overview_and_search(se
     time.sleep(0.5)
     g = browser.evaluate(ONE_ROW)
     assert g["barH"] <= 46 and g["drawn"] == [], g
-    assert g["n"] == 2 and g["tabsDrawn"] == 0, g          # the tabs stay in the page for the drawer's rows, drawn none
+    assert g["n"] == 1 and g["tabsDrawn"] == 0, g          # the tabs stay in the page for the drawer's rows, drawn none
     assert all(0 <= m <= 46 for m in g["mids"]) and max(g["mids"]) - min(g["mids"]) <= 6, g          # every control on the one row
     assert g["drawerRight"] > 0 and g["home"], g   # the logo is the icon alone beside the drawer's button
     assert g["scrollW"] <= g["innerW"], g

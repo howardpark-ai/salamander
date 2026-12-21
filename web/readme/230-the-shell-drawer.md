@@ -13,7 +13,7 @@ unless the drawer was closed by then or the focus is in a text field.
 as the first of its right-hand buttons, left of Shell, whatever Advanced says. A tap posts `{"type":"call"}` to the app (the bridge also carries the
 Notifications switch, see *Notifications*). `static/v3-bar.js` adds it
 right before Reload, which keeps its own button on the bar; it is the app's only addition to the bar (see *The bar*), and on a phone the bar stays one row.
-The button is 36 px wide (its tap area is 44 px), and "Your move" and "On it" keep one line, with a count and the late dot, from 320 px up.
+The button is 36 px wide (its tap area is 44 px), and "Your move" keeps one line, with a count and the late dot, from 320 px up.
 
 **The drawer.** `#shell-drawer` sits at the bottom of the main pane, under the chat, and the composer moves up above it.
 A handle on its top edge (a 44 by 4 px bar, `ns-resize`) is dragged to resize it, or focused and moved with the arrow keys; the

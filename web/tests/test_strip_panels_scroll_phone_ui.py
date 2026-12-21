@@ -14,11 +14,11 @@ import time
 import pytest
 
 from helpers_board_items_ui import wait_for
-from helpers_chat_onit_ui import MOVE_TAB, ONIT_TAB
+from helpers_chat_onit_ui import MOVE_TAB
 from helpers_chat_session_view_ui import api_chat
 from helpers_v3_strip_ui import open_list, open_v3
 
-PANELS = [pytest.param(MOVE_TAB, "chat-strip-wait-panel", id="move"), pytest.param(ONIT_TAB, "chat-strip-onit-panel", id="onit")]
+PANELS = [pytest.param(MOVE_TAB, "chat-strip-wait-panel", id="move")]   # the second list is the band above the input, which has its own test (test_chat_wait_band_ui)
 
 
 @pytest.fixture(autouse=True)

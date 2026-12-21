@@ -438,9 +438,9 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
    carries them away. Closed it is one line (the bar of two tabs); opened it adds one list, and the whole box stays within 40vh, the list
    scrolling inside it (up and down only: the sideways scroll is off). With nothing in either list it is hidden. */
 #chat-strip-wait { position: sticky; top: 0; z-index: 3; display: flex; flex-direction: column; width: 100%; max-height: 40vh; min-width: 0; box-sizing: border-box; background: var(--panel); border-bottom: 1px solid var(--border); box-shadow: var(--shadow-pop); }
-#chat-strip-wait[hidden], #chat-strip-wait .wait[hidden] { display: none; }
-#chat-strip-wait :is(h3, p, ul) { margin: 0; padding: 0; }
-#chat-strip-wait ul { list-style: none; }
+#chat-strip-wait[hidden], :is(#chat-strip-wait, #chat-wait-band) .wait[hidden] { display: none; }
+:is(#chat-strip-wait, #chat-wait-band) :is(h3, p, ul) { margin: 0; padding: 0; }
+:is(#chat-strip-wait, #chat-wait-band) ul { list-style: none; }
 #chat-strip-wait .chev { flex: none; width: 7px; height: 7px; margin-right: 4px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: translateY(-2px) rotate(45deg); }
 /* The bar of two tabs: the owner's moves (the red dot), "On it" (a hollow ring, and an amber dot while a row there is late), each with its chevron inside the tab. The second
    tab keeps its own width (a short word and a count); the first, whose name is served, shrinks and wraps. */
@@ -448,12 +448,10 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip-wait .wait-tabs { display: flex; align-items: stretch; min-width: 0; }
 #chat-strip-wait .wait-tab { flex: 0 1 auto; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; box-sizing: border-box; padding: 4px 16px; background: none; border: 0; border-block: 2px solid transparent;   /* the open tab's underline is the bottom border: the top one, the same width and clear, keeps the words on the tab's centre line (with the bottom border alone they sat 1 px above it, over the icons' line) */
   border-radius: 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--text); text-align: left; cursor: pointer; }
-#chat-strip-wait .wait-tab[data-list="onit"] { flex: none; }
 #chat-strip-wait .wait-tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
 #chat-strip-wait .wait-tab.zero { color: var(--text); }
 #chat-strip-wait .wait-tab::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--waiting); }
 #chat-strip-wait .wait-tab.zero::before { background: var(--text); }
-#chat-strip-wait .wait-tab[data-list="onit"]::before { width: 8px; height: 8px; box-sizing: border-box; background: none; border: 1.5px solid var(--text); }
 #chat-strip-wait .wait-tab-line { min-width: 0; overflow-wrap: anywhere; }
 /* Each tab carries its own chevron after its words: down (a shut list), up on the tab whose list is open. It takes the tab's own text colour (the text colour), so it reads in the light and the dark palette alike. */
 #chat-strip-wait .wait-tab .chev { margin: 0 0 0 2px; color: inherit; border-color: currentColor; }
@@ -461,19 +459,19 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 /* The (?) of the bar sits at its far end while a list is open, and a press on it shows the list's help line in a small box under the bar, inside the bar's
    width (right edge 12 px in, at most 320 px wide and never wider than the bar less 24 px, its text wrapping), shown by that press alone. */
 #chat-strip-wait .wait-bar { position: relative; }
-#chat-strip-wait .wait-help { flex: none; display: flex; align-items: center; justify-content: center; width: 36px; min-height: 36px; margin-left: auto; padding: 0; background: none; border: 0; border-radius: 0; color: var(--text); cursor: pointer; }
-#chat-strip-wait .wait-help[hidden] { display: none; }
-#chat-strip-wait .wait-help .q { box-sizing: border-box; width: 18px; height: 18px; border: 1.5px solid currentColor; border-radius: 50%; font-size: 12px; font-weight: 600; line-height: 15px; text-align: center; }
-#chat-strip-wait .wait-help[aria-expanded="true"] { color: var(--text); }
-#chat-strip-wait .wait-pop { position: absolute; z-index: 1; top: 100%; right: 12px; box-sizing: border-box; width: max-content; max-width: min(320px, calc(100% - 24px)); margin-top: 4px; padding: 8px 12px; font-size: 12px; line-height: 1.5;
+:is(#chat-strip-wait, #chat-wait-band) .wait-help { flex: none; display: flex; align-items: center; justify-content: center; width: 36px; min-height: 36px; margin-left: auto; padding: 0; background: none; border: 0; border-radius: 0; color: var(--text); cursor: pointer; }
+:is(#chat-strip-wait, #chat-wait-band) .wait-help[hidden] { display: none; }
+:is(#chat-strip-wait, #chat-wait-band) .wait-help .q { box-sizing: border-box; width: 18px; height: 18px; border: 1.5px solid currentColor; border-radius: 50%; font-size: 12px; font-weight: 600; line-height: 15px; text-align: center; }
+:is(#chat-strip-wait, #chat-wait-band) .wait-help[aria-expanded="true"] { color: var(--text); }
+:is(#chat-strip-wait, #chat-wait-band) .wait-pop { position: absolute; z-index: 1; top: 100%; right: 12px; box-sizing: border-box; width: max-content; max-width: min(320px, calc(100% - 24px)); margin-top: 4px; padding: 8px 12px; font-size: 12px; line-height: 1.5;
   color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-pop); overflow-wrap: anywhere; }
-#chat-strip-wait .wait-pop[hidden] { display: none; }
-#chat-strip-wait .wait-pop > span { display: block; }
-#chat-strip-wait .wait-pop > span + span { margin-top: 8px; }
-#chat-strip-wait :is(.wait-tab, .wait-help):hover { background: var(--hover); }
-#chat-strip-wait :is(.wait-tab, .wait-help):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-#chat-strip-wait .wait-list[hidden] { display: none; }
-#chat-strip-wait .wait { display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; width: 100%; max-width: 920px; margin: 0 auto; padding: 4px 16px 12px; min-width: 0; min-height: 0; box-sizing: border-box; overflow-x: hidden; overflow-y: auto;
+:is(#chat-strip-wait, #chat-wait-band) .wait-pop[hidden] { display: none; }
+:is(#chat-strip-wait, #chat-wait-band) .wait-pop > span { display: block; }
+:is(#chat-strip-wait, #chat-wait-band) .wait-pop > span + span { margin-top: 8px; }
+:is(#chat-strip-wait, #chat-wait-band) :is(.wait-tab, .wait-help):hover { background: var(--hover); }
+:is(#chat-strip-wait, #chat-wait-band) :is(.wait-tab, .wait-help):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+:is(#chat-strip-wait, #chat-wait-band) .wait-list[hidden] { display: none; }
+:is(#chat-strip-wait, #chat-wait-band) .wait { display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; width: 100%; max-width: 920px; margin: 0 auto; padding: 4px 16px 12px; min-width: 0; min-height: 0; box-sizing: border-box; overflow-x: hidden; overflow-y: auto;
   /* THE LIST SCROLLS, AND MORE IS BELOW: a soft band of the text colour in the last 24px of what shows (the shadow, fixed to the box's edge), which a cover of the panel colour
      (attached to the content, at its end) wipes out as the end comes in view, so at the end it is gone. Both are background layers of the list itself, painted under its text
      and borders: they never cover a row, add no box and no width, and work on a phone's Safari and Chrome (local and scroll attachments); a browser that does not know color-mix drops the
@@ -482,65 +480,65 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 /* Under the bar of tabs the list starts 4 px lower and is cut there: a row half scrolled out would otherwise end right on the selected tab's underline and read as struck
    through. The 2 px of its own padding keep the top of the first row's tap area inside the list. */
 #chat-strip-wait .wait[role="tabpanel"] { margin-top: 4px; padding-top: 2px; }
-#chat-strip-wait .wait-list { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+:is(#chat-strip-wait, #chat-wait-band) .wait-list { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 /* ONE KIND OF ROW for both lists (a move, a line of the second list): a card of TWO LINES (see .wait-line: 13px / 20px, the title 600, the label 12px), with
    8px of room above and below. A bar at its left edge says which kind: the owner's move, and for the second list the grey of a line that is on its way (amber
    when it is late, red past that). The line is a grid of two rows that never wraps: the label (the item's number, when the row has an item) and the title (cut with an ellipsis
    when it is too long) first, then what the row says or does (the buttons, the since text, the state word and the arrow of a row that can
    open), each at its own size, none cut off. The body of a row that opens (chatanswer.js) is under the line. */
 /* a row is a card on the panel: its fill is the text colour mixed 10% into the panel's, so it is darker than the panel in light (about 1.22:1) and lighter in dark (about 1.3:1) */
-#chat-strip-wait { --strip-row: color-mix(in srgb, var(--text) 10%, var(--panel)); --strip-row-hover: color-mix(in srgb, var(--text) 16%, var(--panel)); }
+:is(#chat-strip-wait, #chat-wait-band) { --strip-row: color-mix(in srgb, var(--text) 10%, var(--panel)); --strip-row-hover: color-mix(in srgb, var(--text) 16%, var(--panel)); }
 /* the words inside a card: the page's muted, faint, link, warn and waiting pulled --strip-pull of the way to --text, for the card's scope only (the page-wide tokens stay) */
-#chat-strip-wait { --strip-muted: color-mix(in srgb, var(--text) var(--strip-pull), var(--muted)); --strip-faint: color-mix(in srgb, var(--text) var(--strip-pull), var(--faint)); --strip-link: color-mix(in srgb, var(--text) var(--strip-pull), var(--link)); --strip-warn: color-mix(in srgb, var(--text) var(--strip-pull), var(--warn)); --strip-waiting: color-mix(in srgb, var(--text) var(--strip-pull), var(--waiting)); }
-#chat-strip-wait .wait-row { --muted: var(--strip-muted); --faint: var(--strip-faint); --link: var(--strip-link); --warn: var(--strip-warn); --waiting: var(--strip-waiting); --bar: var(--accent); position: relative; flex: none; box-sizing: border-box; min-width: 0; padding: 8px 12px; border: 1px solid var(--border); border-left: 3px solid var(--bar); border-radius: 8px; background: var(--strip-row); color: var(--text); }
-#chat-strip-wait .wait-row.ans-done { --bar: var(--idle); }
-#chat-strip-wait .back-row { --bar: var(--muted); }
-#chat-strip-wait .back-row.ready { --bar: var(--accent); cursor: pointer; }
-#chat-strip-wait .back-row.ready:hover { background: var(--strip-row-hover); }
-#chat-strip-wait .back-row.ready:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:is(#chat-strip-wait, #chat-wait-band) { --strip-muted: color-mix(in srgb, var(--text) var(--strip-pull), var(--muted)); --strip-faint: color-mix(in srgb, var(--text) var(--strip-pull), var(--faint)); --strip-link: color-mix(in srgb, var(--text) var(--strip-pull), var(--link)); --strip-warn: color-mix(in srgb, var(--text) var(--strip-pull), var(--warn)); --strip-waiting: color-mix(in srgb, var(--text) var(--strip-pull), var(--waiting)); }
+:is(#chat-strip-wait, #chat-wait-band) .wait-row { --muted: var(--strip-muted); --faint: var(--strip-faint); --link: var(--strip-link); --warn: var(--strip-warn); --waiting: var(--strip-waiting); --bar: var(--accent); position: relative; flex: none; box-sizing: border-box; min-width: 0; padding: 8px 12px; border: 1px solid var(--border); border-left: 3px solid var(--bar); border-radius: 8px; background: var(--strip-row); color: var(--text); }
+:is(#chat-strip-wait, #chat-wait-band) .wait-row.ans-done { --bar: var(--idle); }
+:is(#chat-strip-wait, #chat-wait-band) .back-row { --bar: var(--muted); }
+:is(#chat-strip-wait, #chat-wait-band) .back-row.ready { --bar: var(--accent); cursor: pointer; }
+:is(#chat-strip-wait, #chat-wait-band) .back-row.ready:hover { background: var(--strip-row-hover); }
+:is(#chat-strip-wait, #chat-wait-band) .back-row.ready:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* the state word of an open line, in the line's first row after the since text: "Working" is quiet text, "Reply ready" the page's own label pill (as .new) */
-#chat-strip-wait .back-state { grid-column: 4; grid-row: 1; margin-inline-end: 8px; white-space: nowrap; font-size: 12px; line-height: 20px; color: var(--muted); }
-#chat-strip-wait .back-state.ready { padding: 0 8px; border-radius: 999px; font-weight: 600; background: var(--label-bg, color-mix(in srgb, var(--accent) 16%, var(--panel))); color: var(--label-fg, var(--link)); }
+:is(#chat-strip-wait, #chat-wait-band) .back-state { grid-column: 4; grid-row: 1; margin-inline-end: 8px; white-space: nowrap; font-size: 12px; line-height: 20px; color: var(--muted); }
+:is(#chat-strip-wait, #chat-wait-band) .back-state.ready { padding: 0 8px; border-radius: 999px; font-weight: 600; background: var(--label-bg, color-mix(in srgb, var(--accent) 16%, var(--panel))); color: var(--label-fg, var(--link)); }
 /* computed rows (the chat strip): "Arrived" (written, not drawn yet) is a quiet accent word with no press, "Stuck" is in the warning tone, "Answered" is faint */
-#chat-strip-wait .back-state.arrived { color: var(--link); }
+:is(#chat-strip-wait, #chat-wait-band) .back-state.arrived { color: var(--link); }
 /* an answer-ready line: the reply's first words under the line (one line, cut with an ellipsis); only the oldest one is pressed, and a press asks the session to write the reply fresh (the row then says "Writing..." as a quiet working word) */
-#chat-strip-wait .back-mark { display: none; }   /* the state mark of a row is drawn by the v3 sheet (v3-strip.css) only */
-#chat-strip-wait .back-mark { color: var(--muted); }
-#chat-strip-wait .back-mark:is(.ready, .arrived) { color: var(--label-fg, var(--link)); }
-#chat-strip-wait .back-mark.stuck { color: var(--warn); }
-#chat-strip-wait .back-head { margin-top: 2px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; line-height: 18px; color: var(--muted); }
-#chat-strip-wait .back-row.pressable { --bar: var(--accent); cursor: pointer; }
-#chat-strip-wait .back-row.pressable:hover { background: var(--strip-row-hover); }
-#chat-strip-wait .back-row.pressable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:is(#chat-strip-wait, #chat-wait-band) .back-mark { display: none; }   /* the state mark of a row is drawn by the v3 sheet (v3-strip.css) only */
+:is(#chat-strip-wait, #chat-wait-band) .back-mark { color: var(--muted); }
+:is(#chat-strip-wait, #chat-wait-band) .back-mark:is(.ready, .arrived) { color: var(--label-fg, var(--link)); }
+:is(#chat-strip-wait, #chat-wait-band) .back-mark.stuck { color: var(--warn); }
+:is(#chat-strip-wait, #chat-wait-band) .back-head { margin-top: 2px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; line-height: 18px; color: var(--muted); }
+:is(#chat-strip-wait, #chat-wait-band) .back-row.pressable { --bar: var(--accent); cursor: pointer; }
+:is(#chat-strip-wait, #chat-wait-band) .back-row.pressable:hover { background: var(--strip-row-hover); }
+:is(#chat-strip-wait, #chat-wait-band) .back-row.pressable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* no session was running when a ready row was pressed: the original messages the reply answered, set as text under the second list (app.js drawOriginals); nothing was sent */
-#chat-strip-wait .open-orig { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; min-width: 0; }
-#chat-strip-wait .open-orig[hidden] { display: none; }
-#chat-strip-wait .open-orig-note { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-#chat-strip-wait .open-orig-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; padding: 8px 12px; max-width: 100%; }
-#chat-strip-wait .open-orig-when { font-size: 12px; color: var(--faint); }
-#chat-strip-wait .open-orig-close { align-self: flex-start; font-size: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 4px 12px; color: var(--text); cursor: pointer; }
-#chat-strip-wait .back-state.stuck { color: var(--warn); font-weight: 600; }
+:is(#chat-strip-wait, #chat-wait-band) .open-orig { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; min-width: 0; }
+:is(#chat-strip-wait, #chat-wait-band) .open-orig[hidden] { display: none; }
+:is(#chat-strip-wait, #chat-wait-band) .open-orig-note { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+:is(#chat-strip-wait, #chat-wait-band) .open-orig-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; padding: 8px 12px; max-width: 100%; }
+:is(#chat-strip-wait, #chat-wait-band) .open-orig-when { font-size: 12px; color: var(--faint); }
+:is(#chat-strip-wait, #chat-wait-band) .open-orig-close { align-self: flex-start; font-size: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 4px 12px; color: var(--text); cursor: pointer; }
+:is(#chat-strip-wait, #chat-wait-band) .back-state.stuck { color: var(--warn); font-weight: 600; }
 /* TWO ROWS (a grid): row 1 is the item's number (never cut, never wrapped), the "new" tag and what the row says (the since text, the buttons, the state word), all on one baseline and packed to the left; row 2 is the title alone, cut with an ellipsis when it is too long. The arrow of a row that
    can open is at the right end, centred between the two rows. The .wait-subj wrapper spans both rows and is a subgrid, so its number, title and tag sit in the line's own tracks, and what follows them in row 1 (the since text) packs after the tag. */
-#chat-strip-wait .wait-line { display: grid; grid-template-columns: auto auto auto auto minmax(0, 1fr) auto; grid-template-rows: 20px 20px; align-items: baseline; min-width: 0; }
-#chat-strip-wait .wait-subj { grid-column: 1 / 6; grid-row: 1 / 3; display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; align-items: baseline; min-width: 0; font-size: 13px; font-weight: 600; line-height: 20px; }
-#chat-strip-wait .wait-id { grid-column: 1; grid-row: 1; max-width: 14em; margin-inline-end: 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--muted); }
-#chat-strip-wait .wait-subj :is(.wait-title, .wait-link) { grid-column: 1 / -1; grid-row: 2; display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-#chat-strip-wait .wait-link { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; }
-#chat-strip-wait .wait-link:hover { text-decoration-color: currentColor; }
-#chat-strip-wait .wait-subj .wait-link, #chat-strip-wait .wait-subj .wait-link:hover { text-decoration: none; }   /* a row's title is a link by its place and its cursor, with no line under it; the result link keeps its line */
-#chat-strip-wait .new { grid-column: 2; grid-row: 1; margin-inline-end: 8px; display: inline-block; white-space: nowrap; font-size: 12px; font-weight: 600; line-height: 20px; padding: 0 8px; border-radius: 999px; background: var(--label-bg, color-mix(in srgb, var(--accent) 16%, var(--panel))); color: var(--label-fg, var(--link)); }
-#chat-strip-wait .wait-err { font-size: 12px; color: var(--warn); overflow-wrap: anywhere; }
+:is(#chat-strip-wait, #chat-wait-band) .wait-line { display: grid; grid-template-columns: auto auto auto auto minmax(0, 1fr) auto; grid-template-rows: 20px 20px; align-items: baseline; min-width: 0; }
+:is(#chat-strip-wait, #chat-wait-band) .wait-subj { grid-column: 1 / 6; grid-row: 1 / 3; display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; align-items: baseline; min-width: 0; font-size: 13px; font-weight: 600; line-height: 20px; }
+:is(#chat-strip-wait, #chat-wait-band) .wait-id { grid-column: 1; grid-row: 1; max-width: 14em; margin-inline-end: 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--muted); }
+:is(#chat-strip-wait, #chat-wait-band) .wait-subj :is(.wait-title, .wait-link) { grid-column: 1 / -1; grid-row: 2; display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+:is(#chat-strip-wait, #chat-wait-band) .wait-link { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; }
+:is(#chat-strip-wait, #chat-wait-band) .wait-link:hover { text-decoration-color: currentColor; }
+:is(#chat-strip-wait, #chat-wait-band) .wait-subj .wait-link, :is(#chat-strip-wait, #chat-wait-band) .wait-subj .wait-link:hover { text-decoration: none; }   /* a row's title is a link by its place and its cursor, with no line under it; the result link keeps its line */
+:is(#chat-strip-wait, #chat-wait-band) .new { grid-column: 2; grid-row: 1; margin-inline-end: 8px; display: inline-block; white-space: nowrap; font-size: 12px; font-weight: 600; line-height: 20px; padding: 0 8px; border-radius: 999px; background: var(--label-bg, color-mix(in srgb, var(--accent) 16%, var(--panel))); color: var(--label-fg, var(--link)); }
+:is(#chat-strip-wait, #chat-wait-band) .wait-err { font-size: 12px; color: var(--warn); overflow-wrap: anywhere; }
 /* what a row says or does at the end of its line: the second list's since text and a ready row's buttons */
-#chat-strip-wait .wait-meta { grid-column: 3; grid-row: 1; margin-inline-end: 8px; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; font-weight: 400; line-height: 20px; white-space: nowrap; color: var(--muted); }
-#chat-strip-wait .back-row .wait-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-#chat-strip-wait .wait { container-type: inline-size; }
-#chat-strip-wait .wait-err:empty { display: none; }
-#chat-strip-wait .wait-meta .wait-exact { color: var(--muted); font-variant-numeric: tabular-nums; }
+:is(#chat-strip-wait, #chat-wait-band) .wait-meta { grid-column: 3; grid-row: 1; margin-inline-end: 8px; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; font-weight: 400; line-height: 20px; white-space: nowrap; color: var(--muted); }
+:is(#chat-strip-wait, #chat-wait-band) .back-row .wait-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+:is(#chat-strip-wait, #chat-wait-band) .wait { container-type: inline-size; }
+:is(#chat-strip-wait, #chat-wait-band) .wait-err:empty { display: none; }
+:is(#chat-strip-wait, #chat-wait-band) .wait-meta .wait-exact { color: var(--muted); font-variant-numeric: tabular-nums; }
 /* an empty list says so in one line, in the card's own style (the row's fill, border and corner); the words are --muted, pulled 40% to --text so they hold 4.5:1 on the light card too */
-#chat-strip-wait .wait-empty { flex: none; margin: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--strip-row); font-size: 13px; line-height: 20px; color: color-mix(in srgb, var(--text) 40%, var(--muted)); overflow-wrap: anywhere; }
-#chat-strip-wait .wait-empty[hidden] { display: none; }
-#chat-strip-wait .wait-board-note { padding: 4px 16px; font-size: 12px; color: var(--muted); }
+:is(#chat-strip-wait, #chat-wait-band) .wait-empty { flex: none; margin: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--strip-row); font-size: 13px; line-height: 20px; color: color-mix(in srgb, var(--text) 40%, var(--muted)); overflow-wrap: anywhere; }
+:is(#chat-strip-wait, #chat-wait-band) .wait-empty[hidden] { display: none; }
+:is(#chat-strip-wait, #chat-wait-band) .wait-board-note { padding: 4px 16px; font-size: 12px; color: var(--muted); }
 #chat-strip .kept-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 16px; border-bottom: 1px solid var(--border); min-width: 0; }
 #chat-strip .kept-toggle { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: 13px; color: var(--muted); cursor: pointer; min-height: 28px; max-width: 100%; }
 #chat-strip .kept-toggle > span { min-width: 0; overflow-wrap: anywhere; }
@@ -548,10 +546,19 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip .kept-toggle input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #chat-strip .count { display: inline-block; font-size: 12px; font-weight: 600; line-height: 1.5; padding: 0 8px; border-radius: 999px; background: var(--label-bg, color-mix(in srgb, var(--accent) 16%, var(--panel))); color: var(--label-fg, var(--link));
   font-variant-numeric: tabular-nums; max-width: 100%; overflow-wrap: anywhere; }
-#chat-strip a:focus-visible, #chat-strip-wait a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#chat-strip a:focus-visible, :is(#chat-strip-wait, #chat-wait-band) a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Under a finger the title's row is 44 px high and its link, centered in it, is padded to the whole row, so the link's tap area is the row's height. */
-@media (max-width: 640px) { #chat-strip .kept-row { padding-inline: 12px; } #chat-strip-wait :is(.wait, .wait-tab) { padding-inline: 12px; } }
-@media (pointer: coarse) { #chat-strip .kept-toggle { min-height: 44px; } #chat-strip-wait :is(.wait-tab, .wait-help) { min-height: 44px; } #chat-strip-wait .wait-help { width: 44px; } #chat-strip-wait .wait-row { padding-block: 4px 0; } #chat-strip-wait .wait-line { grid-template-rows: 20px 44px; } #chat-strip-wait .wait-subj .wait-link { align-self: center; padding-block: 12px; } }
+@media (max-width: 640px) { #chat-strip .kept-row { padding-inline: 12px; } :is(#chat-strip-wait, #chat-wait-band) :is(.wait, .wait-tab) { padding-inline: 12px; } }
+@media (pointer: coarse) { #chat-strip .kept-toggle { min-height: 44px; } :is(#chat-strip-wait, #chat-wait-band) :is(.wait-tab, .wait-help) { min-height: 44px; } :is(#chat-strip-wait, #chat-wait-band) .wait-help { width: 44px; } :is(#chat-strip-wait, #chat-wait-band) .wait-row { padding-block: 4px 0; } :is(#chat-strip-wait, #chat-wait-band) .wait-line { grid-template-rows: 20px 44px; } :is(#chat-strip-wait, #chat-wait-band) .wait-subj .wait-link { align-self: center; padding-block: 12px; } }
+/* THE BAND ABOVE THE INPUT (#chat-wait-band, in #composer; app.js buildChatStrip, paintChatBand): the messages still waiting for an answer. It is the list this panel always was
+   ("On it" as a tab of the bar), drawn on the rows and look of the strip above (the selectors of #chat-strip-wait name it too). Drawn only in the chat view and only while a row waits (app.js
+   sets hidden); a tall list is capped at 40% of the page's height and scrolls inside the band, its head staying. */
+#chat-wait-band { display: flex; flex-direction: column; box-sizing: border-box; width: 100%; max-width: 920px; max-height: calc(var(--app-h, 100dvh) * 0.4); min-width: 0; margin: 0 auto 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+#chat-wait-band[hidden] { display: none; }
+#chat-wait-band .wait-band-head { position: relative; flex: none; display: flex; align-items: center; min-width: 0; }
+#chat-wait-band .wait-band-line { flex: 1 1 auto; min-width: 0; padding: 8px 12px; font-size: 13px; font-weight: 600; line-height: 20px; overflow-wrap: anywhere; }
+#chat-wait-band .wait { padding: 0 8px 8px; margin: 0; max-width: none; }
+@media (pointer: coarse) { #chat-wait-band .wait-band-line { padding-block: 12px; } }
 /* A row's Cancel target: a box of at least 44 px each way under a finger, in the row's own flex line, so it covers neither another target nor the title. Under a
    finger it keeps its drawn size; its 44 px box is an invisible one, 12 px above and below it, and the title's link is padded to 44 px, so a row is 44 px of line
    and no two boxes share a point */

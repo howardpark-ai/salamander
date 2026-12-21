@@ -14,7 +14,7 @@ import pytest
 
 from sala_web.app import STATIC
 
-CSS = (STATIC / "style.css").read_text(encoding="utf-8")
+CSS = (STATIC / "style.css").read_text(encoding="utf-8").replace(":is(#chat-strip-wait, #chat-wait-band)", "#chat-strip-wait")   # the strip's and the band's rows are one rule set
 HEX = re.compile(r"^#[0-9a-f]{6}$")
 
 
@@ -333,8 +333,6 @@ def _color(sheet: str, selector: str) -> str | None:
 def test_the_bars_tabs_and_icons_use_the_text_colour_not_the_muted_one():
     for sel in ("#chat-strip-wait .wait-tab", "#chat-strip-wait .wait-tab.zero", "#chat-strip-wait .wait-help"):
         assert _color(CSS, sel) == "var(--text)", sel
-    assert "var(--text)" in _decls(CSS, '#chat-strip-wait .wait-tab[data-list="onit"]::before')    # the "on it" circle
-    assert "var(--muted)" not in _decls(CSS, '#chat-strip-wait .wait-tab[data-list="onit"]::before')
     assert "var(--faint)" not in _decls(CSS, "#chat-strip-wait .wait-tab.zero::before")           # an empty tab's dot
     assert "bar-faint" not in BAR_SHEET and "--bar-faint" not in CSS
     assert 'html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab.zero' not in BAR_SHEET          # no zero-tab grey in the bar sheet

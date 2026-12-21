@@ -13,7 +13,9 @@ import re
 
 from sala_web.app import STATIC
 
-STYLE = (STATIC / "style.css").read_text()
+# the panel's rules also serve the band above the input (`:is(#chat-strip-wait, #chat-wait-band)`): one name for that pair, so a selector list splits on its commas
+PANEL = ":is(#chat-strip-wait, #chat-wait-band)"
+STYLE = (STATIC / "style.css").read_text().replace(PANEL, "#PANEL")
 ANSWER = (STATIC / "chatanswer.css").read_text()
 
 
@@ -27,15 +29,15 @@ def rules(css: str, selector: str) -> list[str]:
 
 
 def test_a_row_title_in_the_panel_has_no_underline_at_rest_or_on_hover():
-    general = STYLE.index("#chat-strip-wait .wait-link {")
-    for sel in ("#chat-strip-wait .wait-subj .wait-link", "#chat-strip-wait .wait-subj .wait-link:hover"):
+    general = STYLE.index("#PANEL .wait-link {")
+    for sel in ("#PANEL .wait-subj .wait-link", "#PANEL .wait-subj .wait-link:hover"):
         bodies = rules(STYLE, sel)
         assert bodies and all("text-decoration: none" in b for b in bodies), (sel, bodies)
         assert STYLE.index(sel) > general, "the title's rule comes after the general one, as it must win"
 
 
 def test_the_panels_other_links_keep_their_underline():
-    (body,) = rules(STYLE, "#chat-strip-wait .wait-link")
+    (body,) = rules(STYLE, "#PANEL .wait-link")
     assert "text-decoration: underline" in body and "color: inherit" in body, body
 
 

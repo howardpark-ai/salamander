@@ -71,7 +71,8 @@ let entryOn = true;
 const chatEntryOn = () => entryOn;
 const chatSelected = () => true;   // the chat session is the open one (whether the strip is hidden is not under test here)
 const chatView = { data: null, waitOpen: false, waitTab: "move", waitRove: "move", ui: Object.fromEntries(
-  ["wait", "onit", "onitList", "onitNone", "moveNone", "moveTab", "moveLine", "onitTab", "onitLine", "help", "pop"].map((k) => [k, mkEl()])) };
+  ["wait", "onit", "onitList", "moveNone", "moveTab", "moveLine", "band", "bandLine", "bandPop", "help", "pop"].map((k) => [k, mkEl()])) };
+chatView.ui.bandOpen = () => {};
 const chatHelp = () => {};   // opening and shutting the (?) box: not under test here (its lines are: chatHelpParts, chatHelpText)
 %(view)s
 %(group_word)s
@@ -81,10 +82,12 @@ const chatHelp = () => {};   // opening and shutting the (?) box: not under test
 %(help_text)s
 %(count)s
 %(bar)s
+%(band)s
 // what app.js wires on a language change: the entry and the strip are painted again from what they already hold
 SalaI18n.onChange(() => { paintChatEntry(); paintChatWait(); });
 const read = () => ({ line: chatView.ui.moveLine.textContent, aria: chatView.ui.wait.attrs["aria-label"], expanded: chatView.ui.moveTab.attrs["aria-expanded"],
-                      tip: side.title, chip: parts[".wchip"].title, chipAria: parts[".wchip"].attrs["aria-label"], note: (chatView.ui.pop.kids || []).map((k) => k.text).join(" | "),
+                      tip: side.title, chip: parts[".wchip"].title, chipAria: parts[".wchip"].attrs["aria-label"], note: (chatView.ui.pop.kids || []).map((k) => k.text).join(" | "), bandNote: (chatView.ui.bandPop.kids || []).map((k) => k.text).join(" | "),
+                      bandVars: (chatView.ui.bandPop.kids || []).map((k) => k["data-i18n-vars"] || "").join(""),
                       noteVars: (chatView.ui.pop.kids || []).map((k) => k["data-i18n-vars"] || "").join(""), lang: SalaI18n.lang });
 function paint(c) {
   SalaI18n.setLang(c.lang);
@@ -109,7 +112,8 @@ def run_cases(cases: list[dict], page_lang: str = "en") -> list:
         "wait": piece(r"function paintChatWait\(\) \{.*?\n\}\n"),
         "help_text": piece(r"function chatHelpParts\(group\) \{.*?function chatHelpText\(parts\) \{.*?\n\}\n"),
         "count": piece(r"const chatMoveCount = .*?;\n"),
-        "bar": piece(r"function paintChatBar\(onIt, onCount, n, group, open\) \{.*?\n\}\n"),
+        "bar": piece(r"function paintChatBar\(n, group, open\) \{.*?\n\}\n"),
+        "band": piece(r"function paintChatBand\(onIt, onCount, group\) \{.*?\n\}\n"),
         "cases": json.dumps(cases),
     }
     return run_node(prog)
@@ -136,19 +140,19 @@ def test_a_served_group_is_the_name_in_every_word_of_the_strip_in_both_languages
 @pytest.mark.parametrize("group,lang,name", [(GROUP, "en", SERVED_EN), (GROUP, "ko", SERVED_KO), (None, "en", OWN_EN), (None, "ko", OWN_KO)])
 def test_the_second_list_s_help_line_names_the_first_list_where_what_waits_for_the_owner_is(group, lang, name):
     got = run_cases([{"group": group, "lang": lang, "n": 3, "open": True, "tab": "onit"}])[0]
-    assert got["note"] == (KO_T if lang == "ko" else EN_T)["chat.onit.note"].replace("{group}", name) and name in got["note"], got
-    assert json.loads(got["noteVars"]) == {"group": name}, got      # the line holds the name, so the static applier never words it with a bare {group}
+    assert got["bandNote"] == (KO_T if lang == "ko" else EN_T)["chat.onit.note"].replace("{group}", name) and name in got["bandNote"], got
+    assert json.loads(got["bandVars"]) == {"group": name}, got      # the line holds the name, so the static applier never words it with a bare {group}
 
 
 # what the one (?) says, by the open list and what the first one holds (the moves, n); there is no list of done lines to confirm
 STATES = {"moves": (3, "move", ["chat.wait.note"]), "an empty first list": (0, "move", ["chat.wait.note"]),
-          "the second list": (3, "onit", ["chat.onit.note"])}
+          }
 
 
 @needs_node
 @pytest.mark.parametrize("lang", ["en", "ko"])
 @pytest.mark.parametrize("state", STATES)
-def test_the_one_help_box_says_the_notes_of_what_the_open_list_holds(state, lang):
+def test_the_bars_help_box_says_the_note_of_the_first_list(state, lang):
     n, tab, keys = STATES[state]
     got = run_cases([{"group": None, "lang": lang, "n": n, "motion": 1, "open": True, "tab": tab}])[0]
     table, own = (KO_T, OWN_KO) if lang == "ko" else (EN_T, OWN_EN)
@@ -237,7 +241,8 @@ def test_a_change_of_language_repaints_the_strip_and_the_chip_in_the_other_langu
         "wait": piece(r"function paintChatWait\(\) \{.*?\n\}\n"),
         "help_text": piece(r"function chatHelpParts\(group\) \{.*?function chatHelpText\(parts\) \{.*?\n\}\n"),
         "count": piece(r"const chatMoveCount = .*?;\n"),
-        "bar": piece(r"function paintChatBar\(onIt, onCount, n, group, open\) \{.*?\n\}\n"),
+        "bar": piece(r"function paintChatBar\(n, group, open\) \{.*?\n\}\n"),
+        "band": piece(r"function paintChatBand\(onIt, onCount, group\) \{.*?\n\}\n"),
     } + """
 const out = [paint({ group: %s, lang: "en", n: 3 })];
 SalaI18n.setLang("ko"); out.push(read());
@@ -261,7 +266,8 @@ def test_before_the_first_answer_and_with_no_chat_session_the_entry_is_hidden_wi
         "wait": piece(r"function paintChatWait\(\) \{.*?\n\}\n"),
         "help_text": piece(r"function chatHelpParts\(group\) \{.*?function chatHelpText\(parts\) \{.*?\n\}\n"),
         "count": piece(r"const chatMoveCount = .*?;\n"),
-        "bar": piece(r"function paintChatBar\(onIt, onCount, n, group, open\) \{.*?\n\}\n"),
+        "bar": piece(r"function paintChatBar\(n, group, open\) \{.*?\n\}\n"),
+        "band": piece(r"function paintChatBand\(onIt, onCount, group\) \{.*?\n\}\n"),
     } + """
 const out = [], keep = () => out.push({ hidden: side.hidden, tip: side.title });
 entryOn = false; paintChatEntry(); keep();                              // no answer yet

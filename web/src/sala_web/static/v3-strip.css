@@ -19,7 +19,7 @@ html[data-ui="v3"][data-theme="dark"] {
 }
 
 /* the title: a button in the text colour (as the board's own), a link by its cursor and focus ring, no line under it, cut with an ellipsis where it is too long */
-html[data-ui="v3"] #chat-strip-wait .wait-subj .v3-title {
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .wait-subj .v3-title {
   display: block;
   box-sizing: border-box;
   min-width: 0;
@@ -38,22 +38,22 @@ html[data-ui="v3"] #chat-strip-wait .wait-subj .v3-title {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-html[data-ui="v3"] #chat-strip-wait .wait-subj .v3-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .wait-subj .v3-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* a wide screen: the row that a press on its title opened (v3-strip.js) ends with the link to the item's page; a row with no answer frame shows its whole title */
-html[data-ui="v3"] #chat-strip-wait .wait-row > .v3-more { margin: 4px 0 0; font-size: 13px; line-height: 20px; }
-html[data-ui="v3"] #chat-strip-wait .wait-row > .v3-more > .v3-page { display: inline-block; padding: 4px 0; color: var(--text); text-decoration: underline; }
-html[data-ui="v3"] #chat-strip-wait .wait-row > .v3-more > .v3-page:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-html[data-ui="v3"] #chat-strip-wait .wait-row.v3-open:not(.ans) .wait-subj .v3-title { white-space: normal; overflow-wrap: anywhere; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .wait-row > .v3-more { margin: 4px 0 0; font-size: 13px; line-height: 20px; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .wait-row > .v3-more > .v3-page { display: inline-block; padding: 4px 0; color: var(--text); text-decoration: underline; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .wait-row > .v3-more > .v3-page:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .wait-row.v3-open:not(.ans) .wait-subj .v3-title { white-space: normal; overflow-wrap: anywhere; }
 
 /* THE END COLUMN: the line's last track (the arrow of an open row) is the same fixed width on EVERY row, empty or not, so how long ago,
    which ends at the free track's right end, ends at the same place on every row and in every state of a row. Until this was set the track was as wide as what it held (0 on a
    Working row, 24 px with an arrow), and the time moved by that much from row to row and when a row was tapped. The 64 px is kept as it was; the 8 px gap before it is the time's own margin. */
-html[data-ui="v3"] #chat-strip-wait .wait-line { grid-template-columns: auto auto auto auto minmax(0, 1fr) 64px; }
-html[data-ui="v3"] #chat-strip-wait .wait-row .ans-toggle { justify-self: end; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .wait-line { grid-template-columns: auto auto auto auto minmax(0, 1fr) 64px; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .wait-row .ans-toggle { justify-self: end; }
 
 /* how long ago: the free track of the first line, at its right end */
-html[data-ui="v3"] #chat-strip-wait .wait-line > .v3-facts {
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .wait-line > .v3-facts {
   grid-column: 5;
   grid-row: 1;
   justify-self: end;
@@ -69,38 +69,38 @@ html[data-ui="v3"] #chat-strip-wait .wait-line > .v3-facts {
   white-space: nowrap;
   color: var(--v3s-facts);
 }
-html[data-ui="v3"] #chat-strip-wait .v3-facts > .v3-ago { flex: none; font-variant-numeric: tabular-nums; }
-html[data-ui="v3"] #chat-strip-wait .v3-facts > .v3-ago:empty { display: none; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .v3-facts > .v3-ago { flex: none; font-variant-numeric: tabular-nums; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .v3-facts > .v3-ago:empty { display: none; }
 
 /* the second list's own since text (app.js draws it) is shown by .v3-ago, so it is drawn once; its exact time on a long press stays */
-html[data-ui="v3"] #chat-strip-wait .back-row .wait-meta > span:not(.wait-exact) { display: none; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row .wait-meta > span:not(.wait-exact) { display: none; }
 
 /* the second list's row is a STATUS CARD (a mark before the row, the time at the end of the title's line). The row is its own grid of four columns: the mark (16 px and a 12 px
    gap), the state word, a free column, and the time at the end of the first line. The line and the title's wrapper are not boxes of their own
    (display: contents), so each part is placed in the row's grid: the title (cut with an ellipsis) spans the two middle columns, the time is the last, and the number, on the second line, spans the free column and the time's (so it has all the room the line leaves; it is cut with an ellipsis at 14 em, as it always was). Row 2 is the state word and "\00b7 number" (a board's id is long ("name#1234"), so the note does not share the line: it would be left no width on a 320 px phone); row 3 is the note, cut with an ellipsis,
    and a reply's first words, when a row has both them and a note, make a fourth line.
    The state is told by the mark's glyph and colour as well as by the word; no bar at the left edge. A long press shows the exact time (and the longer wording) on a row of its own at the end. */
-html[data-ui="v3"] #chat-strip-wait .back-row { display: grid; grid-template-columns: 28px auto minmax(0, 1fr) auto; align-items: center; border-left-width: 1px; border-left-color: var(--border); }
-html[data-ui="v3"] #chat-strip-wait .back-row > .wait-line, html[data-ui="v3"] #chat-strip-wait .back-row .wait-subj { display: contents; }
-html[data-ui="v3"] #chat-strip-wait .back-row > .back-mark { grid-column: 1; grid-row: 1; display: flex; width: 16px; height: 16px; }
-html[data-ui="v3"] #chat-strip-wait .back-row > .back-mark svg { display: block; }
-html[data-ui="v3"] #chat-strip-wait .back-row > .back-mark .cut { stroke: var(--strip-row); }   /* the cut-out of the filled mark is the row's own fill */
-html[data-ui="v3"] #chat-strip-wait .back-row .wait-subj .wait-title, html[data-ui="v3"] #chat-strip-wait .back-row .wait-subj .wait-link { grid-column: 2 / 4; grid-row: 1; align-self: center; }
-html[data-ui="v3"] #chat-strip-wait .back-row .wait-line > .v3-facts { grid-column: 4; grid-row: 1; justify-self: end; margin-inline: 8px 0; max-width: none; }
-html[data-ui="v3"] #chat-strip-wait .back-row .v3-facts > .v3-ago { flex: none; white-space: nowrap; text-align: end; }
-html[data-ui="v3"] #chat-strip-wait .back-row .back-state { grid-column: 2; grid-row: 2; align-self: center; margin: 0; padding: 0; background: none; border-radius: 0; }
-html[data-ui="v3"] #chat-strip-wait .back-row .wait-id { grid-column: 3 / 5; grid-row: 2; align-self: center; margin: 0; }   /* wider than its text where the line has room; cut with an ellipsis (14 em at most, as before) where it has not */
-html[data-ui="v3"] #chat-strip-wait .back-row .wait-id::before { content: "\00b7"; margin-inline-end: 4px; }
-html[data-ui="v3"] #chat-strip-wait .back-row .wait-id { margin-inline-start: 4px; }
-html[data-ui="v3"] #chat-strip-wait .back-row > .back-head { grid-column: 2 / 5; grid-row: 3; margin: 0; }
-html[data-ui="v3"] #chat-strip-wait .back-row > .back-head ~ .back-head { grid-row: 4; }
-html[data-ui="v3"] #chat-strip-wait .back-row .wait-line > .wait-meta { grid-column: 2 / 5; grid-row: 5; margin: 0; }   /* empty (its text is the time's longer wording, shown only after a long press) */
-html[data-ui="v3"] #chat-strip-wait .back-row.show-exact .wait-meta > span:not(.wait-exact) { display: block; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row { display: grid; grid-template-columns: 28px auto minmax(0, 1fr) auto; align-items: center; border-left-width: 1px; border-left-color: var(--border); }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row > .wait-line, html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row .wait-subj { display: contents; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row > .back-mark { grid-column: 1; grid-row: 1; display: flex; width: 16px; height: 16px; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row > .back-mark svg { display: block; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row > .back-mark .cut { stroke: var(--strip-row); }   /* the cut-out of the filled mark is the row's own fill */
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row .wait-subj .wait-title, html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row .wait-subj .wait-link { grid-column: 2 / 4; grid-row: 1; align-self: center; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row .wait-line > .v3-facts { grid-column: 4; grid-row: 1; justify-self: end; margin-inline: 8px 0; max-width: none; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row .v3-facts > .v3-ago { flex: none; white-space: nowrap; text-align: end; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row .back-state { grid-column: 2; grid-row: 2; align-self: center; margin: 0; padding: 0; background: none; border-radius: 0; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row .wait-id { grid-column: 3 / 5; grid-row: 2; align-self: center; margin: 0; }   /* wider than its text where the line has room; cut with an ellipsis (14 em at most, as before) where it has not */
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row .wait-id::before { content: "\00b7"; margin-inline-end: 4px; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row .wait-id { margin-inline-start: 4px; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row > .back-head { grid-column: 2 / 5; grid-row: 3; margin: 0; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row > .back-head ~ .back-head { grid-row: 4; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row .wait-line > .wait-meta { grid-column: 2 / 5; grid-row: 5; margin: 0; }   /* empty (its text is the time's longer wording, shown only after a long press) */
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row.show-exact .wait-meta > span:not(.wait-exact) { display: block; }
 
 /* under a finger (and at a phone's width) the title's row is 44 px high, so the button is a target of that height */
 @media (max-width: 640px), (pointer: coarse) {
-  html[data-ui="v3"] #chat-strip-wait .wait-line { grid-template-rows: 20px minmax(20px, auto); }
-  html[data-ui="v3"] #chat-strip-wait .wait-subj .v3-title { align-self: center; min-height: 44px; padding-block: 12px; }
+  html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .wait-line { grid-template-rows: 20px minmax(20px, auto); }
+  html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .wait-subj .v3-title { align-self: center; min-height: 44px; padding-block: 12px; }
 }
 
 /* a wide screen: the open list (of the bar, v3-bar.css) is in the tabs' column, so its 920 px column sits under the tabs as it did; up to 920 px (the column's own width) it spans the bar */
@@ -115,7 +115,7 @@ html[data-ui="v3"] #chat-strip-wait .back-row.show-exact .wait-meta > span:not(.
 
 /* the item's number on an "On it" row is a link to the item's page (app.js chatWaitRow). Its words are cut with an ellipsis in an inner span, so the link itself clips nothing and its
    ::after is the 44 px target: 6 px above the line, the line, 20 px below, lying over the title's lower padding (no text there) and the row's own padding */
-html[data-ui="v3"] #chat-strip-wait .back-row a.wait-id { position: relative; z-index: 1; overflow: visible; color: inherit; text-decoration: none; }
-html[data-ui="v3"] #chat-strip-wait .back-row a.wait-id > span { display: inline-block; max-width: calc(100% - 12px); overflow: hidden; vertical-align: top; text-overflow: ellipsis; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; }
-html[data-ui="v3"] #chat-strip-wait .back-row a.wait-id:hover > span { text-decoration-color: currentColor; }
-html[data-ui="v3"] #chat-strip-wait .back-row a.wait-id::after { content: ""; position: absolute; inset: -6px 0 -20px -12px; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row a.wait-id { position: relative; z-index: 1; overflow: visible; color: inherit; text-decoration: none; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row a.wait-id > span { display: inline-block; max-width: calc(100% - 12px); overflow: hidden; vertical-align: top; text-overflow: ellipsis; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row a.wait-id:hover > span { text-decoration-color: currentColor; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row a.wait-id::after { content: ""; position: absolute; inset: -6px 0 -20px -12px; }

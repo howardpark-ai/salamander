@@ -62,7 +62,7 @@ from test_bang_live import STATE as LIVE_BLOCK
 from helpers_board_items_ui import wait_for
 from test_chat_layer import OTHER, add_session
 from helpers_chat_link_cards_ui import ART, reply_text
-from helpers_chat_onit_ui import MOVE_PANEL, MOVE_TAB, ONIT_PANEL, ONIT_TAB, PIN, WIDE_V3, click, cp, key, on_phone, open_list, promises, state, waiting
+from helpers_chat_onit_ui import MOVE_PANEL, MOVE_TAB, ONIT_PANEL, PIN, WIDE_V3, click, cp, on_phone, open_list, promises, state, waiting
 from helpers_chat_onit_ui import hostile as onit_hostile
 from helpers_chat_session_view_ui import CODE, DESKTOP, MEASURE, PHONE, SIZES, TABLE, URL, WORD, api_chat, check, open_page
 from test_chat_thread import ASK, OVERLOADED, answered, api_error, asked, banged, call, command_output, interrupt, local, passed, refusal, task
@@ -786,45 +786,41 @@ PINNED = """(() => { const props = ['display', 'position', 'fontSize', 'fontWeig
             dot.backgroundColor].join('|'); }) }; })()"""
 
 
+# the band above the input (the messages still waiting for an answer): drawn, and how many rows it holds
+BAND = """(() => { const b = document.querySelector('#chat-wait-band'); return { shown: b.getClientRects().length > 0, rows: b.querySelectorAll('.wait-row').length }; })()"""
+
+
 def bar_walk(browser) -> list:
-    """The pinned box through its states, each noted: closed, each tab open, a tab closing its list and opening it again, the open one's tab closing it, and
-    the keyboard moving to the other tab and opening it."""
+    """The pinned box through its states, each noted: closed, the list open, its tab closing it, opening it again and closing it. The band above the input is noted with
+    each (it has no tab: it is drawn while a message waits)."""
     seen = []
 
     def note(step: str) -> None:
         # the chevron turns over .12s (style.css .chev) while the box stands still, so settle alone would let a walk be measured mid-turn
         assert wait_for(browser, f"{PIN}.getAnimations({{ subtree: true }}).length === 0", 10.0), (step, state(browser))
         browser.settle(PIN)
-        seen.append((step, state(browser), browser.evaluate(PINNED)))
+        seen.append((step, {**state(browser), "band": browser.evaluate(BAND)}, browser.evaluate(PINNED)))
 
     note("closed")
-    phone = on_phone(browser)   # a phone's strip draws no tab: the drawer's rows open the lists and a tap in the thread closes the open one
-    for step, which in (("On it", "onit"), ("Your move", "move"), ("its tab closes", "move"), ("its tab opens", "move"), ("its tab closes", "move")):
+    phone = on_phone(browser)   # a phone's strip draws no tab: the drawer's row opens the list and a tap in the thread closes it
+    for step in ("Your move", "its tab closes", "its tab opens", "its tab closes"):
         if "closes" in step:
             click(browser, "document.querySelector('#chat')" if phone else MOVE_TAB)
         else:
-            open_list(browser, which)
+            open_list(browser, "move")
         note(step)
-    if phone:
-        open_list(browser, "onit")
-    else:
-        browser.evaluate(MOVE_TAB + ".focus(); ''")
-        key(browser, "ArrowRight", "ArrowRight", 39)
-        key(browser, "Enter", "Enter", 13, "\r")
-    assert wait_for(browser, f"{ONIT_TAB}.getAttribute('aria-selected') === 'true'", 5.0), state(browser)
-    note("the keyboard")
     return seen
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_the_pinned_bar_and_both_tabs_work_through_each_state(served, browser, monkeypatch, size):
+def test_the_pinned_bar_and_the_band_work_through_each_state(served, browser, monkeypatch, size):
     write(served, *long_thread())   # long enough for the pane to scroll
     doc = api_chat(waiting=waiting(), motion=promises())
     open_chat(browser, served, monkeypatch, size, doc=doc)
-    assert wait_for(browser, f"{LAYERED} && !{PIN}.hidden && document.querySelectorAll('#chat > .msg').length >= 30", 30.0)
+    assert wait_for(browser, f"{LAYERED} && !{PIN}.hidden && document.querySelectorAll('#chat > .msg').length >= 30 && {BAND}.shown", 30.0)
     walk = bar_walk(browser)
-    assert [s["open"] for _, s, _ in walk] == [[], [ONIT_PANEL], [MOVE_PANEL], [], [MOVE_PANEL], [], [ONIT_PANEL]], walk
-    assert all(s["pin"] and s["bar"] and [r["rows"] for r in s["panels"]] == [2, 4] for _, s, _ in walk), walk
+    assert [s["open"] for _, s, _ in walk] == [[], [MOVE_PANEL], [], [MOVE_PANEL], []], walk
+    assert all(s["pin"] and s["bar"] and [r["rows"] for r in s["panels"]] == [2] and s["band"] == {"shown": True, "rows": 4} for _, s, _ in walk), walk
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -837,10 +833,10 @@ def test_the_pinned_bar_stays_and_works_while_the_thread_loads(served, browser, 
     assert browser.evaluate(FRAMES)
     s = state(browser)
     assert s["pin"] and s["bar"] and s["open"] == [] and browser.evaluate(ABOVE) == [True, False], s
-    for node, panel, rows in ((ONIT_TAB, ONIT_PANEL, 4), (MOVE_TAB, MOVE_PANEL, 2)):
-        click(browser, node)
-        s = state(browser)
-        assert s["open"] == [panel] and [p["rows"] for p in s["panels"] if p["id"] == panel] == [rows], s
+    assert browser.evaluate(BAND) == {"shown": True, "rows": 4}, "the band above the input is there while the thread loads"
+    click(browser, MOVE_TAB)
+    s = state(browser)
+    assert s["open"] == [MOVE_PANEL] and [p["rows"] for p in s["panels"] if p["id"] == MOVE_PANEL] == [2], s
     assert browser.evaluate(ABOVE) == [True, False]
     browser.evaluate("window.__hold = false; ''")
     thread_is(browser, SHOWN)
@@ -854,7 +850,7 @@ def test_the_pinned_bar_stays_and_works_while_the_thread_loads(served, browser, 
 # At 320 px the v3 bar's first tab is 40 px wide and what is in it 44 (the tab overflows its box by 4 px with a long group name): that width stays on the old page, where
 # the tab fits, until the bar is fixed.
 @pytest.mark.parametrize("width", [1280, 390, 360, 320])
-def test_no_sideways_scroll_with_the_pinned_bar_closed_and_on_each_tab(served, browser, monkeypatch, width):
+def test_no_sideways_scroll_with_the_pinned_bar_closed_and_open_and_the_band(served, browser, monkeypatch, width):
     write(served, *hostile(served))
     doc = api_chat(name="A" * 40, busy=True, group={"en": "G" * 40, "ko": cp(0xACB0) * 40}, waiting=waiting(12, long=True), motion=onit_hostile(12))
     open_chat(browser, served, monkeypatch, (width, 800 if width > 700 else 844), doc=doc)
@@ -864,17 +860,26 @@ def test_no_sideways_scroll_with_the_pinned_bar_closed_and_on_each_tab(served, b
     assert wait_for(browser, "document.querySelectorAll('#chat > .msg').length >= 3 && !!document.querySelector('#chat > .cl-mark') && "
                              "!!document.querySelector('#chat .msg img') && "
                              "[...document.querySelectorAll('#chat .msg img')].every((i) => i.complete && i.naturalWidth > 0) && "
-                             "document.querySelectorAll('#chat-strip-wait .wait-row').length === 24", 30.0), browser.evaluate(INSIDE)
-    for which, node, panels in (("closed", None, []), ("Your move", "move", [MOVE_PANEL]), ("On it", "onit", [ONIT_PANEL])):
+                             "document.querySelectorAll('#chat-strip-wait .wait-row, #chat-wait-band .wait-row').length === 24", 30.0), browser.evaluate(INSIDE)
+    for which, node, panels in (("closed", None, []), ("Your move", "move", [MOVE_PANEL])):
         if node:
             open_list(browser, node)
         browser.settle(PIN)
         got, where = browser.evaluate(WIDE_V3), f"{width} px, {which}"
-        drawn = (0 if which == "closed" else 1) if width < 700 else (2 if which == "closed" else 3)
-        assert got["vw"] == width and got["parts"] == drawn and got["open"] == panels, (where, got)    # the two tabs (none on a phone); the (?) help button joins them on an open list
+        drawn = (0 if which == "closed" else 1) if width < 700 else (1 if which == "closed" else 2)
+        assert got["vw"] == width and got["parts"] == drawn and got["open"] == panels, (where, got)    # the tab (none on a phone); the (?) help button joins it on an open list
         assert got["doc"][0] <= got["doc"][1] and got["body"][0] <= got["body"][1] and got["pane"][0] <= got["pane"][1], (where, got)
         assert got["over"] == [] and got["wide"] == [] and got["outRow"] == [] and not got["overlap"], (where, got)
+        # the band above the input: its list is always open, its head holds the (?) alone, and nothing of it is wider than the screen
+        band = browser.evaluate(WIDE_BAND)
+        assert band["parts"] == 1 and band["open"] == [ONIT_PANEL], (where, band)
+        assert band["over"] == [] and band["wide"] == [] and band["outRow"] == [] and not band["overlap"], (where, band)
         check_layer(browser, width)
+
+
+# the same measure of the band above the input
+WIDE_BAND = WIDE_V3.replace("document.querySelector('#chat-strip-wait')", "document.querySelector('#chat-wait-band')")
+assert WIDE_BAND != WIDE_V3
 
 
 # ── a running "!" command ────────────────────────────────────────────────────
