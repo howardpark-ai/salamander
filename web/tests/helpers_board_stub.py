@@ -12,7 +12,20 @@ ANCHORS = ["your-move", "agents-at-work", "queued-release", "waiting-list"]
 
 
 FRAGMENT_PATHS = ("/", "/items/")   # the pages the stub draws as a fragment for a shell (the home and an item page); the others are full pages only
+LEAKY = "/items/leaky"              # a fragment whose style holds the page-level rules a board's own page has (html, body, :root, bare tags, @media)
 LOCKED = "/items/locked"            # a bare 401 for a request that asks for the fragment, as a signed-out board answers it
+
+
+LEAKY_CSS = (
+    "*{box-sizing:border-box}html{background:#123456;scrollbar-gutter:stable}"
+    "body{margin:0;padding:0 16px 64px 16px;background:#123456;color:#abcdef;font:15px/1.5 serif}"
+    "main{max-width:920px;margin:0 auto}h1{font-size:20px}a{color:#fedcba}"
+    ":root{--bg:#123456;--text:#abcdef;--ss-test:7px;color-scheme:light}"
+    ":root[data-theme=dark]{--bg:#654321;--ss-test:9px;color-scheme:dark}"
+    "@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--ss-test:9px}}"
+    "@media(max-width:600px){body{padding:0 16px}}"
+    "@font-face{font-family:ss-test-face;src:local(serif)}@keyframes ss-test-spin{to{opacity:.5}}"
+)
 
 
 def fragment(path: str) -> str:
@@ -23,7 +36,8 @@ def fragment(path: str) -> str:
             "document.dispatchEvent(e);return e.defaultPrevented};"
             "window.SSI_init=function(root){window.__ssi=(window.__ssi||0)+1;var b=root.querySelector('#nav-btn');"
             "if(b)b.onclick=function(){SSI_nav('" + BASE + "/items/b2')}}})()")
-    return (f'<div data-ss-fragment="1" data-title="stub board {path}" data-lang="en" style="display:contents"><main><h1 id="where">{path}</h1>'
+    style = f"<style data-ss-style>{LEAKY_CSS}</style><i id=\"ss-probe\"></i>" if path == LEAKY else ""
+    return (f'<div data-ss-fragment="1" data-title="stub board {path}" data-lang="en" style="display:contents">{style}<main><h1 id="where">{path}</h1>'
             f'<p><a id="to-item" href="{BASE}/items/a1">item</a> <a id="to-closed" href="{BASE}/closed">closed</a> <a id="to-home" href="{BASE}/">home</a> '
             f'<a id="bad-hash" href="#%E0%A4%A">bad anchor</a> '
             f'<button id="nav-btn" type="button">next item</button></p>{anchors}</main><script data-ss-boot>{boot}</script></div>')

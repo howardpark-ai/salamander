@@ -7,6 +7,8 @@ Held, at 1280 and at 390 px:
   - a link tapped inside the fragment is the shell's own move: the address changes, the page is not reloaded, the chrome stays, and the board's init ran again after the swap;
   - a board script that asks to go somewhere (SSI_nav) goes through the shell the same way;
   - Chat to Board and back and to Board again keeps ONE shell page (a marker on window survives) and draws the board again;
+  - the board's page CSS (html, body, :root, bare tags) stays inside the fragment: the shell's tab bar, body padding and variables are unchanged, the board's own
+    variable and its dark rule still reach the fragment's content;
   - a bare 401 shows the shell's own sign-in notice, never the board's page."""
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ from __future__ import annotations
 import pytest
 
 from helpers_board_items_ui import wait_for
-from helpers_board_stub import BASE, LOCKED
+from helpers_board_stub import BASE, LEAKY, LOCKED
 from helpers_v3_rail_ui import SHOWN, open_drawer, press, rail_at, reap  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 
@@ -142,3 +144,31 @@ def test_a_malformed_anchor_leaves_the_fragment_alone(served, browser, monkeypat
     assert browser.evaluate("window.__errs") == [], "a tap on a bad anchor raised an error"
     assert browser.evaluate("document.body.classList.contains('board-fragment') && " + WHERE + " === '/'")
     chrome_in_place(browser, size)
+
+
+SHELL_LOOK = """(() => { const cs = getComputedStyle(document.documentElement), t = document.getElementById('v3-tabs').getBoundingClientRect();
+  return { padL: getComputedStyle(document.body).paddingLeft, padR: getComputedStyle(document.body).paddingRight, bg: cs.getPropertyValue('--bg'), text: cs.getPropertyValue('--text'),
+           ssTest: cs.getPropertyValue('--ss-test'), tabLeft: t.left, tabWidth: t.width, view: document.documentElement.clientWidth }; })()"""
+PROBE = "getComputedStyle(document.querySelector('#board-fragment #ss-probe')).getPropertyValue('--ss-test').trim()"
+
+
+def test_the_boards_page_css_does_not_restyle_the_shell(served, browser, monkeypatch):
+    at(browser, served, monkeypatch, PHONE)
+    before = browser.evaluate(SHELL_LOOK)
+    assert before["tabLeft"] == 0 and before["tabWidth"] == before["view"], before
+    at(browser, served, monkeypatch, PHONE, path="/board?" + LEAKY)
+    shows(browser, LEAKY)
+    assert browser.evaluate("document.querySelectorAll('#board-fragment style').length") == 1, "the board's style is in the fragment"
+    after = browser.evaluate(SHELL_LOOK)
+    assert after["tabLeft"] == 0 and after["tabWidth"] == after["view"], ("the tab bar is inset by the board's body padding", after)
+    for k in ("padL", "padR", "bg", "text", "ssTest"):
+        assert after[k] == before[k], (k, before, after)
+    browser.evaluate("document.documentElement.setAttribute('data-theme', 'light'); ''")   # the box may prefer dark: the shell's own choice decides
+    assert browser.evaluate(PROBE) == "7px", "the board's own variable (its :root rule) reaches its content"
+    assert browser.evaluate("getComputedStyle(document.querySelector('#board-fragment main')).maxWidth") == "920px", "a bare-tag rule still styles the content"
+    browser.evaluate("document.documentElement.setAttribute('data-theme', 'dark'); ''")
+    try:
+        assert wait_for(browser, PROBE + " === '9px'", 5.0), "the board's dark rule applies in the fragment when the shell is dark"
+        assert browser.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--ss-test')") == "", "and the page itself never gets it"
+    finally:
+        browser.evaluate("document.documentElement.removeAttribute('data-theme'); ''")
