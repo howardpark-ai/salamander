@@ -263,14 +263,23 @@ def _skip(text: str) -> bool:
     return CT.is_click(t) or t.startswith(OB.READY_TAP) or t.startswith("!")      # a click or a tap on a ready row is no request of his, nor is a shell command
 
 
+BARE_LETTER = "s"      # the bare letter id of the dev board, which links with no boards file; any other owns its letter only in the boards file
+
+
+def _owns_letter(letter: str) -> bool:
+    """A bare letter id (`s9`) names an item only when a board owns the letter (itemref.resolve's rule): `s`, the first letter of a board's name in the boards file, or a letter it lists."""
+    return bool(letter) and (letter == BARE_LETTER or any(letter == n[0] or letter in b.letters for n, b in IR.other_boards().items()))
+
+
 def item_in(text: str) -> str:
     """The board item id the request text names, or "" when it names none or more than one. An id is a word of the text that is, whole (edge punctuation off), an
-    itemref.REF_RE reference with a board name or a letter (`demo#12`, `s9`; a bare number is a count, not an item), compared as written, lowercase."""
+    itemref.REF_RE reference with a board name (`demo#12`, `demo#s9`) or a bare letter id (`s9`) that a board owns (`_owns_letter`); a bare number is a count, not an item, and a letter
+    and digits no board owns (`q17`) is an ordinary name such as an account, not an item. Compared as written, lowercase."""
     found = set()
     for w in (text or "").split():
         w = w.strip("()[]{}<>,.;:!?\"'`")
         m = IR.REF_RE.fullmatch(w) if w.isascii() else None
-        if m and (m.group(1) or m.group(2)):
+        if m and (m.group(1) or _owns_letter(m.group(2) or "")):
             found.add(w.lower())
     return found.pop() if len(found) == 1 else ""
 

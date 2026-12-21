@@ -519,6 +519,16 @@ def _items(root: Path) -> dict[str, str]:
     return {r["id"]: r["item"] for r in LG.fold(LG.events(root, NOW, zone=ZONE))}
 
 
+def test_a_short_name_with_digits_is_no_item_but_a_board_name_and_the_dev_form_are(tmp_path, monkeypatch):
+    monkeypatch.setenv("SALA_WEB_BOARDS", str(tmp_path / "none.toml"))
+    LG.open_web(tmp_path, "ab12", "ask acct q17 about the invoice", NOW, SESSION, ZONE)
+    LG.open_web(tmp_path, "cd34", "see demo#12 and q17", NOW + MIN, SESSION, ZONE)
+    LG.open_web(tmp_path, "ef56", "what about s9 and q17?", NOW + 2 * MIN, SESSION, ZONE)
+    LG.open_web(tmp_path, "gh78", "compare demo#s3 with x5", NOW + 3 * MIN, SESSION, ZONE)
+    assert _items(tmp_path) == {"o:ab12": "", "o:cd34": "demo#12", "o:ef56": "s9", "o:gh78": "demo#s3"}
+    assert LG.item_in("q17") == "" and LG.item_in("s9 demo#12") == ""
+
+
 def test_a_row_opened_from_text_carries_the_one_item_the_text_names(tmp_path):
     LG.open_web(tmp_path, "ab12", "please look at demo#42 today", NOW, SESSION, ZONE)
     LG.open_web(tmp_path, "cd34", "what is the state of s9?", NOW + MIN, SESSION, ZONE)
