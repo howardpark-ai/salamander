@@ -85,7 +85,6 @@
 <link rel="stylesheet" href="static/style.css?v={{sv}}">
 <link rel="stylesheet" href="static/attach.css?v={{sv}}">
 <link rel="stylesheet" href="static/sessions.css?v={{sv}}">
-<link rel="stylesheet" href="static/schedules.css?v={{sv}}">
 <link rel="stylesheet" href="static/machines.css?v={{sv}}">
 <link rel="stylesheet" href="static/usage.css?v={{sv}}">
 <link rel="stylesheet" href="static/usage-digest.css?v={{sv}}">
@@ -144,7 +143,7 @@
   #overview-pane .q-head, #overview-pane .q-head-end { gap: 4px; } }
 
 /* tags: tinted, no outline, 4 px corners, never a button */
-#top .pill, #overview-pane .sp-pill, #ov-schedules .sc-cat, #ov-schedules .sc-chip, #ov-schedules .sc-lane { border: 0 !important; border-radius: 4px; height: 20px; line-height: 20px; padding: 0 8px; font-size: 12px; font-weight: 500; }
+#top .pill, #overview-pane .sp-pill { border: 0 !important; border-radius: 4px; height: 20px; line-height: 20px; padding: 0 8px; font-size: 12px; font-weight: 500; }
 
 /* links: no underline until hover, as on stackshot */
 .md a[href], .bubble a[href], details.fold pre a[href], #ov-machines a { text-decoration: none; }
@@ -325,16 +324,14 @@
           <div id="q-cards" class="q-cards"></div>
           <div id="q-note" class="q-note" role="status"></div>
         </section>
-        <!-- the four tabs of the Overview: Agents (/overview, the default), Schedules (/schedules), Machines (/machines) and Usage analysis (/usage). They are links, so
-             Back, a reload and a shared link reach a tab; app.js sets data-tab on the pane and starts or stops the Schedules, Machines and Usage readings -->
+        <!-- the three tabs of the Overview: Agents (/overview, the default), Machines (/machines) and Usage analysis (/usage). They are links, so
+             Back, a reload and a shared link reach a tab; app.js sets data-tab on the pane and starts or stops the Machines and Usage readings -->
         <div class="ov-bar">
           <div class="ov-tabs" role="tablist" aria-label="Overview" data-i18n-aria-label="common.overview">
             <a id="ov-tab-sessions" class="ov-tab" role="tab" href="overview" aria-selected="true" aria-controls="ov-agents"><span data-i18n="ui.ov.agents">Agents</span> <span id="ov-n-agents" class="ov-n"></span></a>
-            <a id="ov-tab-schedules" class="ov-tab" role="tab" href="schedules" aria-selected="false" aria-controls="ov-schedules" tabindex="-1"><span data-i18n="ui.ov.schedules">Schedules</span> <span id="ov-n-schedules" class="ov-n"></span></a>
             <a id="ov-tab-machines" class="ov-tab" role="tab" href="machines" aria-selected="false" aria-controls="ov-machines" tabindex="-1"><span data-i18n="common.machines">Machines</span> <span id="ov-n-machines" class="ov-n"></span></a>
             <a id="ov-tab-usage" class="ov-tab" role="tab" href="usage" aria-selected="false" aria-controls="ov-usage" tabindex="-1"><span class="ov-tl" data-i18n="ui.ov.usage">Usage analysis</span></a>
           </div>
-          <button id="sc-reload" class="sp-btn ov-reload" type="button" aria-label="Read the schedules again" data-i18n-aria-label="ui.ov.scReload" title="Read again" data-i18n-title="ui.ov.readAgain"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg><span class="ov-rl" data-i18n="common.reload">Reload</span></button>
           <button id="mc-reload" class="sp-btn ov-reload" type="button" aria-label="Read the machines again" data-i18n-aria-label="ui.ov.mcReload" title="Read again" data-i18n-title="ui.ov.readAgain"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg><span class="ov-rl" data-i18n="common.reload">Reload</span></button>
           <button id="us-reload" class="sp-btn ov-reload" type="button" aria-label="Count the usage again" data-i18n-aria-label="ui.ov.usReload" title="Count again" data-i18n-title="ui.ov.countAgain"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg><span class="ov-rl" data-i18n="common.reload">Reload</span></button>
         </div>
@@ -369,48 +366,6 @@
               <tbody><tr><td colspan="8" class="sp-empty" data-i18n="common.loading">Loading…</td></tr></tbody>
             </table>
           </div>
-        </div>
-        <!-- the Schedules tab (/schedules, one sortable table): every timer and cron line on this machine, read
-             live from systemd and cron (api/schedules; the jobs that are ours, not the package-shipped ones); schedules.js fills it.
-             It reads once when the tab opens and again on Reload, never by itself. One table: a heading sorts, again reverses; the
-             Category is the job's own X-Project=. On a phone the rows are cards and the sort menu sits above them (schedules.css) -->
-        <div id="ov-schedules" class="ov-panel" role="tabpanel" aria-labelledby="ov-tab-schedules">
-          <div class="sc-head">
-            <span id="sc-count" class="sc-count"></span>
-            <button type="button" id="sc-all" class="sc-all" hidden></button>
-            <label class="toggle sc-toggle"><input type="checkbox" id="sc-flagged"> <span data-i18n="ui.sc.flaggedOnly">Flagged only</span></label>
-          </div>
-          <div id="sc-note" class="sc-note" role="status"></div>
-          <div id="sc-scope-note" class="sc-note"></div>
-          <div class="sc-sortmenu">
-            <label class="sc-sortlabel" for="sc-sortsel" data-i18n="ui.sc.sortBy">Sort by</label>
-            <select id="sc-sortsel" class="sc-sortsel"></select>
-            <button id="sc-sortdir" class="sc-sortdir" type="button" aria-label="Reverse the sort" title="Reverse the sort" data-i18n-title="ui.sc.reverse"></button>
-          </div>
-          <div id="sc-timers" class="sp-wrap sc-wrap">
-            <table id="sc-table" class="sc-table">
-              <thead>
-                <tr>
-                  <th data-key="name" aria-sort="none"><button type="button" data-i18n="ui.sc.job">Job</button></th>
-                  <th data-key="category" aria-sort="none"><button type="button" data-i18n="ui.sc.category">Category</button></th>
-                  <th data-key="desc" aria-sort="none"><button type="button" data-i18n="ui.sc.whatItDoes">What it does</button></th>
-                  <th data-key="next" aria-sort="none"><button type="button" title="Sorts by the next run" data-i18n-title="ui.sc.whenTip" data-i18n="ui.sc.when">When</button></th>
-                  <th data-key="lane" aria-sort="none"><button type="button" data-i18n="common.lane">Lane</button></th>
-                </tr>
-              </thead>
-              <tbody id="sc-body"><tr><td colspan="5" class="sc-empty" data-i18n="ui.sc.reading">Reading the timers…</td></tr></tbody>
-            </table>
-          </div>
-          <section id="sc-cron-sec" class="sc-sec" aria-labelledby="sc-h-cron" hidden>
-            <h2 id="sc-h-cron" class="sc-h" data-i18n="ui.sc.cronLines">Cron lines</h2>
-            <p id="sc-cron-none" class="sc-note" data-i18n="ui.sc.noCron">No crontab lines.</p>
-            <div class="sc-wrap sc-cronwrap">
-              <table id="sc-cron-table" class="sc-simple">
-                <thead><tr><th><span data-i18n="ui.sc.schedule">Schedule</span></th><th><span data-i18n="ui.sc.command">Command</span></th><th><span data-i18n="ui.sc.flags">Flags</span></th></tr></thead>
-                <tbody id="sc-cron"></tbody>
-              </table>
-            </div>
-          </section>
         </div>
         <!-- the Machines tab (/machines): the machines with their versions; machines.js fills it from api/machines (stackshot's last
              reading, nothing is asked of GitHub). It reads when the tab opens and on Reload (machines.css) -->
@@ -771,7 +726,6 @@
 <script src="static/termclip.js?v={{v}}"></script>
 <script src="static/sessions.js?v={{v}}"></script>
 <script src="static/schedules-words.js?v={{v}}"></script>
-<script src="static/schedules.js?v={{v}}"></script>
 <script src="static/machines.js?v={{v}}"></script>
 <script src="static/usage.js?v={{v}}"></script>
 <script src="static/usage-explorer.js?v={{v}}"></script>

@@ -29,26 +29,21 @@
 
   // <gate-table> (the tests run what is between these two markers in node)
   // kind "element": `at` is a selector, `into` (optional) the selector of the element it is put in when it is shown (else it goes back where it was)
-  // kind "view":    `at` is a pattern for the view form of an address (address.js: "#schedules", "#lane=api", "#s=<name>", ...)
+  // kind "view":    `at` is a pattern for the view form of an address (address.js: "#machines", "#lane=api", "#s=<name>", ...)
   const GATE = [
     { name: "terminal-tab", kind: "element", at: "#menu-view .tabs", when: "advanced" },
     { name: "session-facts", kind: "element", at: "#menu-session", when: "advanced" },
-    // the Sessions group's rows (v3-rail.js): Schedules and Machines are Advanced's, Usage is the owner's
-    { name: "schedules-row", kind: "element", at: "#v3-go-schedules", when: "advanced" },
+    // the Sessions group's rows (v3-rail.js): Machines is Advanced's, Usage is the owner's
     { name: "machines-row", kind: "element", at: "#v3-go-machines", when: "advanced" },
     { name: "usage-row", kind: "element", at: "#v3-go-usage", when: "owner" },
-    // the Overview's tab bar holds the Usage analysis tab and its Reload, so it is shown wherever that is; Schedules is the owner's too; the other tabs and their Reload buttons are Advanced's
+    // the Overview's tab bar holds the Usage analysis tab and its Reload, so it is shown wherever that is; the other tabs and their Reload buttons are Advanced's
     { name: "overview-tabs", kind: "element", at: "#overview-pane .ov-bar", when: "owner" },
     { name: "agents-tab", kind: "element", at: "#ov-tab-sessions", when: "advanced" },
-    { name: "schedules-tab", kind: "element", at: "#ov-tab-schedules", when: "owner" },
     { name: "machines-tab", kind: "element", at: "#ov-tab-machines", when: "advanced" },
-    { name: "schedules-reload", kind: "element", at: "#sc-reload", when: "owner" },
     { name: "machines-reload", kind: "element", at: "#mc-reload", when: "advanced" },
     { name: "agents-table", kind: "element", at: "#ov-agents", when: "advanced" },
-    { name: "schedules-panel", kind: "element", at: "#ov-schedules", when: "owner" },
     { name: "machines-panel", kind: "element", at: "#ov-machines", when: "advanced" },
     { name: "usage-panel", kind: "element", at: "#ov-usage", when: "owner" },
-    { name: "schedules-view", kind: "view", at: "^#schedules$", when: "owner" },
     { name: "machines-view", kind: "view", at: "^#machines$", when: "advanced" },
     { name: "usage-view", kind: "view", at: "^#usage$", when: "owner" },
     { name: "lane-view", kind: "view", at: "^#lane=", when: "advanced" },
