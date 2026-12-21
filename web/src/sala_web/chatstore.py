@@ -18,8 +18,10 @@ Two kinds of control line sit in the same file and take a number too: {"kind": "
 dropped. A line is never rewritten. A third kind, {"kind": "turn_end"}, is the Stop hook's mark that the session's turn is over (`write_turn_end`, bg as at that Stop); it
 is no message, `lines` drops it, and `turn_mark` reads it for the wheel (turnstate.py).
 
-WHO WRITES. The Stop hook (`write_reply`): the session's final reply, to the owner unless it opens with `[sessions only]`, which is the one mark that keeps a reply
-off the owner's chat; a missing mark shows one more line and hides nothing. The UserPromptSubmit hook and the web input route (`write_input`): what the owner typed.
+WHO WRITES. The Stop hook (`write_reply`): the session's final reply. The sending side picks the destination at write time, from the last prompt event of the turn
+(`turn_origin`, `delivers_to_chat`): a turn the owner's prompt started goes to him (`to` "user"); a turn a peer's or a script's message started goes to him only when the reply
+opens with his `[for <name>]` mark; a turn a background task's notice started never does; a scheduled turn does. Anything else is `to` "sessions": kept in the record, off his
+chat. A reply that opens with `[sessions only]` is `to` "sessions" whatever started the turn. No reader judges the words to tell whose turn it was. The UserPromptSubmit hook and the web input route (`write_input`): what the owner typed.
 `[pre-answer]` is stored as such and `[answer]` as such; only a later stage closes a request, and only on `[answer]`. A hook cannot see another Stop hook's verdict
 (they run side by side), so a refusal is learned the one way the payload shows it: the next Stop of that session arrives with stop_hook_active true, which means the last
 reply was blocked and the session is writing again; that line is voided (`void_last`). The writer takes `status="refused"` when the caller knows.
@@ -731,15 +733,35 @@ def write_reply(root: Path, session: str, text: str, bg: int = 0, zone=None, ts_
     if m:
         to, text = "sessions", text[m.end():]
     label, body = CT.split_label(text)
-    if to == "user" and KP.is_void(text, "other") and peer_turn(root, session):
+    origin = turn_origin(root, session)
+    if to == "user" and origin != "human" and KP.is_void(text, "other") and origin is not None:
         return None      # a message another session delivered started this turn and the reply has nothing to read: never queued for the owner
+    if to == "user" and not delivers_to_chat(origin, text):
+        to = "sessions"  # the sending side decides: a turn his own prompt did not start has no reply in his chat (kept in the record, off the chat)
     return append(root, session, frm=session, to=to, body=body.strip(), label=label, bg=bg, status=status, src="hook-stop", ts_ms=ts_ms, zone=zone)
 
 
-def peer_turn(root: Path, session: str) -> bool:
-    """Whether the turn a Stop closes was started by a delivered message: the last line that reached the session is from "other". A web line the terminal has not
-    claimed yet is no such line: the owner typed it while the turn ran, the session holds it until this turn ends, and its claim (write_input) is written after this
-    Stop, so it does not make the turn his. A terminal-typed line is always his."""
+# A turn's start, read from the LAST PROMPT EVENT before the Stop (the hook-prompt line, or a web line the terminal has claimed). "human": his own prompt. "notice": a
+# background task's notice (the session's own subagent or command finished), which is no one's message to the owner. "other": a message a peer or a script delivered.
+# "scheduled": a delivered message with the scheduled-turn mark, whose replies chat has always shown. None: no prompt event is on record.
+OWNER_MARK = re.compile(r"\A\s*\[for [^\]\n]{1,40}\]")
+
+
+def delivers_to_chat(origin: str | None, text: str) -> bool:
+    """Whether a reply to a turn of this origin goes to the owner's chat (`to` "user"). His own prompt's turn: yes. A scheduled turn: yes. A peer's or script's message: only
+    a reply that opens with the owner's mark (`[for <name>]`), as chat has always drawn it. A background task's notice: never, mark or not. No prompt on record: yes (nothing
+    says the turn was not his)."""
+    if origin in (None, "human", "scheduled"):
+        return True
+    if origin == "other":
+        return OWNER_MARK.match(CT.unlabeled(text)) is not None
+    return False
+
+
+def turn_origin(root: Path, session: str) -> str | None:
+    """Who started the turn a Stop closes, from the last prompt event on the session's file (see above). A web line the terminal has not claimed yet is no such event:
+    the owner typed it while the turn ran, the session holds it until this turn ends, and its claim (write_input) is written after this Stop, so it does not make the
+    turn his. A terminal-typed line is always his."""
     raw = _raw(root, session, stem=write_stem(root, session))
     claimed = {r.get("ref") for r in raw if r.get("kind") == "claim"}
     by = None
@@ -747,10 +769,16 @@ def peer_turn(root: Path, session: str) -> bool:
         if r.get("kind") != "text":
             continue
         if r.get("from") == "other":
-            by = "other"
+            body = r.get("body") if isinstance(r.get("body"), str) else ""
+            by = "notice" if body.lstrip().startswith("<task-notification") else "scheduled" if CT.is_scheduled(body) else "other"
         elif r.get("from") == "user" and not (r.get("src") == "web" and r.get("id") not in claimed):
             by = "human"
-    return by == "other"
+    return by
+
+
+def peer_turn(root: Path, session: str) -> bool:
+    """Whether the turn a Stop closes was started by something other than the owner: a delivered message or a background task's notice."""
+    return turn_origin(root, session) in ("other", "notice", "scheduled")
 
 
 def write_turn_end(root: Path, session: str, bg: int = 0, zone=None, ts_ms: int | None = None) -> str | None:

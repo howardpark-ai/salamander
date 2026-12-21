@@ -78,6 +78,7 @@
   const IC = {
     chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
     overview: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
+    jobs: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     schedules: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     machines: '<path d="M4 4.5h16v6H4zM4 13.5h16v6H4zM7.5 7.5h.01M7.5 16.5h.01"/>',
     usage: '<path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/>',
@@ -137,7 +138,7 @@
   const groupNav = (id, key) => el("nav", { id, class: "v3-screens", label: key }, ...(boardHref0 ? [el("div", { class: "v3-gh", role: "heading", "aria-level": "3", text: key })] : []));
   const screens = groupNav("v3-screens", "v3.menu.sessions");
   const top = el("nav", { id: "v3-screens-top", class: "v3-screens" });
-  const SCREENS = [["chat", "ui.hdr.chat", ""], ["overview", "common.overview", "#sessions"], ["schedules", "ui.ov.schedules", "#schedules", "plain"], ["machines", "common.machines", "#machines", "plain"], ["usage", "v3.menu.usage", "#usage"]];
+  const SCREENS = [["chat", "ui.hdr.chat", ""], ["overview", "common.overview", "#sessions"], ["jobs", "jobs.title", "#jobs", "plain"], ["schedules", "ui.ov.schedules", "#schedules", "plain"], ["machines", "common.machines", "#machines", "plain"], ["usage", "v3.menu.usage", "#usage"]];
   const L = {};
   // a count at the row's end: drawn only while it holds a number this page has (never a made-up one); `hot` is the accent chip of the unread and Your move counts
   const countOf = () => el("span", { class: "v3-nav-count", "aria-hidden": "true", hidden: "" });   // THE badge: every count of the rail is this one element and one style (v3-rail.css)
@@ -157,7 +158,7 @@
   };
   // an account that is not the owner's (data-owner="0") never has Schedules, Machines or Usage: its rows are not made, so no state of the switch, and no wait for the gate, can show them
   const notOwner = root.dataset.owner === "0";
-  for (const [name, key, hash, count] of SCREENS) if (!(notOwner && (name === "schedules" || name === "machines" || name === "usage"))) L[name] = rowOf(name, key, addr ? addr.path(hash) || "./" : "./", "v3-go-" + name, count);
+  for (const [name, key, hash, count] of SCREENS) if (!(notOwner && (name === "jobs" || name === "schedules" || name === "machines" || name === "usage"))) L[name] = rowOf(name, key, addr ? addr.path(hash) || "./" : "./", "v3-go-" + name, count);
   const links = Object.values(L);
   top.append(L.chat);
   screens.append(...links.filter((a) => a !== L.chat));
@@ -329,7 +330,7 @@
     tabChat.setAttribute("href", chatHref);
     mark.setAttribute("href", chatHref);
     const here = addr ? addr.here() : "";
-    const on = here === "" || here === "#chat" || here.startsWith("#s=") ? "chat" : here === "#sessions" ? "overview" : ["#schedules", "#machines", "#usage"].includes(here) ? here.slice(1) : "";
+    const on = here === "" || here === "#chat" || here.startsWith("#s=") ? "chat" : here === "#sessions" ? "overview" : here === "#jobs" ? "jobs" : ["#schedules", "#machines", "#usage"].includes(here) ? here.slice(1) : "";
     for (const a of links) { if (a.id === "v3-go-" + on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
     for (const a of Object.values(B)) { if (a.dataset.view && a.dataset.view === here) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
     const tabBoard = tabs.querySelector("#v3-tab-board");

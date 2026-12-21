@@ -210,6 +210,7 @@ html[data-ui="v3"] #v3-bar.v3-has-call { --v3-fixed: 156px; }
   html[data-ui="v3"] body.new-open #v3-bar #v3-home { margin-left: 52px; }
   html[data-ui="v3"] body.search-open #v3-bar #v3-home { margin-left: 52px; }
   html[data-ui="v3"] body.harness-open #v3-bar #v3-home { margin-left: 52px; }
+  html[data-ui="v3"] body.jobs-open #v3-bar #v3-home { margin-left: 52px; }
   html[data-ui="v3"] body.board-open #v3-bar #v3-home { margin-left: 52px; }
   html[data-ui="v3"] #v3-bar:not(.v3-nostrip) #v3-home { padding: 0 12px; }   /* the strip is on every page: the logo is its icon alone (still the 44 px link to the chat), so the tabs keep their room */
   html[data-ui="v3"] #v3-bar:not(.v3-nostrip) #v3-home .v3-home-word { display: none; }
@@ -287,6 +288,7 @@ html[data-ui="v3"] #v3-bar.v3-has-call { --v3-fixed: 156px; }
   html[data-ui="v3"] body.new-open #v3-bar#v3-bar #v3-pill,
   html[data-ui="v3"] body.search-open #v3-bar#v3-bar #v3-pill,
   html[data-ui="v3"] body.board-open #v3-bar#v3-bar #v3-pill,
+  html[data-ui="v3"] body.jobs-open #v3-bar#v3-bar #v3-pill,
   html[data-ui="v3"] body.harness-open #v3-bar#v3-bar #v3-pill { display: none; }   /* a page that is not a session's has no name to show */
   html[data-ui="v3"] #v3-bar#v3-bar #v3-rail-who { display: none; }   /* the pill is the session's name now */
   /* the strip is a card under the controls, drawn only while a list is open (the drawer's rows open it) */

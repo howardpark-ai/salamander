@@ -128,7 +128,7 @@ def test_the_old_list_address_redirects_to_the_overview(env, path, to):
 def test_the_owner_s_sessions_group_has_no_session_list_row_and_no_menu_offers_new_session(served, browser, monkeypatch, size):
     page_at(browser, served, monkeypatch, f"/s/{NAME}", True, size)
     got = browser.evaluate("[...document.querySelectorAll('#v3-screens-top a.v3-nav, #v3-screens a.v3-nav')].map((a) => a.id + ' ' + new URL(a.href).pathname)")
-    assert [x.split(" ")[0] for x in got] == ["v3-go-chat", "v3-go-overview", "v3-go-schedules", "v3-go-machines", "v3-go-usage"], got
+    assert [x.split(" ")[0] for x in got] == ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-schedules", "v3-go-machines", "v3-go-usage"], got
     assert not any("/old/" in x for x in got), got
     drawn = browser.evaluate("""[...document.querySelectorAll('a[href]')].filter((a) => !a.closest('#new-pane') && new URL(a.href).pathname === '/new'
       && a.getClientRects().length > 0).map((a) => a.id)""")

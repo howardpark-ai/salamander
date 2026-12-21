@@ -564,9 +564,20 @@ def test_check_flags_a_relay_whose_turn_ended_with_no_line_to_the_owner(tmp_path
 def test_check_does_not_flag_a_relay_the_front_agent_answered_to_the_owner(tmp_path):
     now = int(time.time() * 1000)
     _relay(tmp_path, now - 4 * MIN)
-    _store(tmp_path).write_reply(tmp_path, SESSION, "[answer] demo-back says it is ready", ts_ms=now - 3 * MIN)
+    _store(tmp_path).write_reply(tmp_path, SESSION, "[for demo-owner] [answer] demo-back says it is ready", ts_ms=now - 3 * MIN)
     _store(tmp_path).write_turn_end(tmp_path, SESSION, ts_ms=now - 2 * MIN)
     assert _run_check(tmp_path) == (1, "check not found\n")
+
+
+def test_check_flags_a_relay_the_front_agent_answered_with_no_mark_for_the_owner(tmp_path):
+    """The relay is a peer's message, so the Stop hook stores an unmarked reply to it for sessions only: the owner was not told, which is what the check looks for."""
+    now = int(time.time() * 1000)
+    _relay(tmp_path, now - 4 * MIN)
+    _store(tmp_path).write_reply(tmp_path, SESSION, "Noted, demo-back is ready.", ts_ms=now - 3 * MIN)
+    _store(tmp_path).write_turn_end(tmp_path, SESSION, ts_ms=now - 2 * MIN)
+    rc, out = _run_check(tmp_path)
+    assert out.splitlines() == ["row r:%s:1 relay-unanswered" % SESSION, "check not found"]
+    assert rc == 1
 
 
 def test_check_does_not_flag_a_relay_whose_turn_has_not_ended(tmp_path):

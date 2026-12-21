@@ -758,8 +758,8 @@ def test_a_delivered_message_does_not_take_the_screen_message_of_a_short_reply(t
     CS.write_input(root, NAME, "Another Claude session sent a message:\nfrom: demo-other\n\nplease say ok when you are done", "hook-prompt", ts_ms=ms(1))
     CS.write_reply(root, NAME, "ok", ts_ms=ms(2))
     rows = CS.compare(root, NAME, sess=None, projects_dir=tmp_path / "projects", owner=OWNER)
-    # the short reply stays held (no day release): flagged, not drawn, and the delivered message did not take its screen message
-    assert [(r["from"], r["drawn"], r["flag"]) for r in rows] == [("other", False, False), (NAME, False, True)]
+    # the reply to a delivered message is stored for sessions only (the Stop hook's choice): not drawn, not flagged, and the delivered message did not take its screen message
+    assert [(r["from"], r["drawn"], r["flag"]) for r in rows] == [("other", False, False), (NAME, False, False)]
 
 
 def test_an_input_stored_twice_and_a_pasted_wrapper_are_one_drawn_message(tmp_path, screen_from_store):
@@ -836,8 +836,9 @@ def test_a_reply_to_a_delivered_message_with_words_is_written(tmp_path):
     root = state(tmp_path)
     CS.write_input(root, NAME, PEER_IN, "hook-prompt")
     assert CS.write_reply(root, NAME, "[for %s] The demo job is done." % OWNER) is not None
-    assert CS.write_reply(root, NAME, "The demo job is done; the result is attached.") is not None
+    assert CS.write_reply(root, NAME, "The demo job is done; the result is attached.") is not None      # no mark: kept in the record, not sent to his chat
     assert len(_texts(root)) == 2
+    assert [r["to"] for r in CS.lines(root, NAME) if r["from"] == NAME] == ["user", "sessions"]
 
 
 def test_a_stub_reply_to_the_owners_own_prompt_is_written(tmp_path):

@@ -1,0 +1,94 @@
+/* The Jobs page (index.html's #jobs-pane; jobs.js fills it): every recurring job in one table, one job a row. Colours and fonts come from style.css's
+   variables (light and dark); every rule is scoped to #jobs-pane. The layout keys off the page's OWN width (a container query on the pane, never the
+   window): the table shows down to 480 px, under that a one-line list takes its place. */
+
+#jobs-pane { overflow-y: auto; overflow-x: hidden; container-type: inline-size; container-name: jobspanel; }
+body.jobs-open #chat-pane, body.jobs-open #terminal-pane, body.jobs-open #composer, body.jobs-open #overview-pane,
+body.jobs-open #menu-reload, body.jobs-open #top-tools, body.jobs-open #top-menu-btn, body.jobs-open #title .dot { display: none; }
+body.jobs-open #jobs-pane { display: block; }
+#jobs-pane [hidden] { display: none !important; }
+#jobs-pane .jb-page { max-width: 920px; margin: 0 auto; padding: 16px 16px 48px; }
+#jobs-pane .jb-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+#jobs-pane .jb-title { margin: 0; font-size: 17px; font-weight: 600; color: var(--text); }
+#jobs-pane .jb-line { font-size: 13px; color: var(--muted); }
+#jobs-pane .jb-reload { margin-left: auto; font: inherit; font-size: 13px; min-height: var(--ctl); padding: 4px 12px; border: 1px solid var(--faint); border-radius: 8px;
+  background: transparent; color: var(--text); cursor: pointer; }
+#jobs-pane .jb-reload:hover { background: var(--hover); }
+#jobs-pane .jb-note { margin: 8px 0 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+#jobs-pane .jb-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+#jobs-pane .jb-chip { font: inherit; font-size: 13px; min-height: var(--ctl); padding: 4px 12px; border: 1px solid var(--faint); border-radius: 8px; background: transparent;
+  color: var(--text); cursor: pointer; }
+#jobs-pane .jb-chip:hover { background: var(--hover); }
+#jobs-pane .jb-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: var(--accent); color: var(--link); font-weight: 600; }
+#jobs-pane button:focus-visible, #jobs-pane a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#jobs-pane .jb-empty { margin: 24px 0; padding: 16px; border: 1px dashed var(--border); border-radius: 8px; color: var(--muted); overflow-wrap: anywhere; }
+#jobs-pane .jb-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* the table */
+#jobs-pane .jb-tablewrap { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+#jobs-pane .jb-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 15px; color: var(--text); }
+#jobs-pane .jb-table th { padding: 8px 12px; text-align: left; font-size: 13px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border); }
+#jobs-pane .jb-table td { padding: 8px 12px; vertical-align: top; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+#jobs-pane .jb-table tbody tr:last-child td { border-bottom: 0; }
+#jobs-pane .jb-c-arrow { width: 60px; }
+#jobs-pane .jb-c-onoff { width: 112px; }
+#jobs-pane .jb-c-job { width: 48%; }
+#jobs-pane .jb-c-result { width: 120px; }
+#jobs-pane .jb-row { cursor: pointer; }
+#jobs-pane .jb-row:hover { background: var(--hover); }
+#jobs-pane .jb-fail td:first-child { box-shadow: inset 4px 0 0 var(--error); }
+#jobs-pane .jb-chev { box-sizing: border-box; width: 36px; height: 36px; padding: 0; border: 1px solid var(--faint); border-radius: 8px; background: transparent; color: var(--text);
+  font: inherit; font-size: 17px; line-height: 1; cursor: pointer; }
+#jobs-pane .jb-chev:hover { background: var(--hover); }
+#jobs-pane .jb-ds { font-weight: 600; overflow-wrap: anywhere; }
+#jobs-pane .jb-nm { margin-top: 2px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+#jobs-pane .jb-muted { color: var(--muted); }
+#jobs-pane .jb-res { font-size: 13px; }
+#jobs-pane .jb-res-failed { font-weight: 600; color: var(--error); }
+#jobs-pane .jb-res-none, #jobs-pane .jb-res-unknown, #jobs-pane .jb-res-skipped { color: var(--muted); }
+
+/* the on/off switch */
+#jobs-pane .jb-swrow { display: flex; align-items: center; gap: 8px; }
+#jobs-pane .jb-sw { position: relative; flex: none; box-sizing: border-box; width: 44px; height: 24px; padding: 0; border: 1px solid var(--faint); border-radius: 999px;
+  background: var(--faint); cursor: pointer; }
+#jobs-pane .jb-sw[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+#jobs-pane .jb-sw:disabled { opacity: 0.5; cursor: default; }
+#jobs-pane .jb-knob { position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 999px; background: #fff; }
+#jobs-pane .jb-sw[aria-checked="true"] .jb-knob { left: 22px; }
+#jobs-pane .jb-swstate { font-size: 13px; color: var(--muted); }
+#jobs-pane .jb-swnote { margin-top: 4px; font-size: 12px; color: var(--muted); }
+#jobs-pane .jb-swerr { color: var(--error); }
+
+/* column help: a click-only box (style.css's .exp-pop) */
+#jobs-pane .jb-exp { position: relative; display: inline-block; }
+#jobs-pane .jb-th { font: inherit; font-weight: 600; min-height: 24px; padding: 2px 0; border: 0; border-bottom: 1px dotted var(--link); background: none; color: var(--muted); cursor: pointer; }
+#jobs-pane .jb-th[aria-expanded="true"] { color: var(--text); border-bottom-color: var(--text); }
+#jobs-pane .jb-pop { left: 0; top: 100%; margin-top: 2px; font-weight: 400; color: var(--text); }
+@media (pointer: coarse) { #jobs-pane .jb-th { min-height: 44px; } }
+
+/* an open row */
+#jobs-pane .jb-xr td { background: var(--bg); }
+#jobs-pane .jb-xin { display: grid; gap: 12px; }
+#jobs-pane .jb-kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px 16px; margin: 0; }
+#jobs-pane .jb-kv dt { font-size: 12px; color: var(--muted); }
+#jobs-pane .jb-kv dd { margin: 2px 0 0; font-size: 15px; overflow-wrap: anywhere; }
+#jobs-pane .jb-k { margin-bottom: 4px; font-size: 13px; color: var(--muted); }
+#jobs-pane .jb-rt { width: 100%; border-collapse: collapse; table-layout: auto; font-size: 13px; }
+#jobs-pane .jb-rt th, #jobs-pane .jb-rt td { padding: 4px 8px; border-bottom: 1px solid var(--border); text-align: left; font-weight: 400; }
+#jobs-pane .jb-rt th { color: var(--muted); font-weight: 600; }
+#jobs-pane .jb-nw { white-space: nowrap; }
+#jobs-pane .jb-all { font-size: 13px; }
+
+/* the phone's list: one line a job; a tap on the line shows the name */
+#jobs-pane .jb-list { display: none; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+#jobs-pane .jb-pr { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+#jobs-pane .jb-pr:last-child { border-bottom: 0; }
+#jobs-pane .jb-pn { flex: 1 1 auto; min-width: 0; min-height: var(--ctl); padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+#jobs-pane .jb-prs { flex: none; max-width: 40%; text-align: right; }
+#jobs-pane .jb-pname { padding: 0 12px 8px 68px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; border-bottom: 1px solid var(--border); }
+
+@container jobspanel (max-width: 480px) {
+  #jobs-pane .jb-tablewrap { display: none; }
+  #jobs-pane .jb-list { display: block; }
+  #jobs-pane .jb-page { padding: 12px 8px 48px; }
+}
