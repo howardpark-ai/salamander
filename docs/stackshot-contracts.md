@@ -642,6 +642,10 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **Test**: `web/tests/test_sessions.py` (the surface only when slack included), `web/tests/test_roles_cmd.py` (the default and the knob).
 - **Stable**: yes.
 
+The Overview's Board column reads a second answer the same way: `SALA_WEB_ROSTER_CMD` (default `... client.py get roster`, `config.py`
+`_roster_cmd`, `roster_ttl` 30 s), JSON `{"agents": {<name>: {"board", "aliases", ...}}}`; owner sala `RosterCache`. An agent the roster does not
+list, or lists with an empty board, reads `none`. A failure keeps the last good answer and sets `rosterError`.
+
 ## 12. Lanes and limit state read by stackshot
 
 - **Direction**: stackshot → sala (stackshot reads sala's state files).

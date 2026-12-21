@@ -536,6 +536,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(S.CatalogCache, "for_pid", lambda self, p: dict(catalog))
     settings = Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude,
                         tmux_socket_name="salaweb-pytest-unused", roles_cmd=["echo", json.dumps(roles)],
+                        roster_cmd=["echo", json.dumps(_roster({"example-x": {"board": "board-b"}}))],
                         sala_models=tmp_path / "models.tsv", home_board="home")
     settings.sala_state_dir.mkdir(parents=True, exist_ok=True)
     (settings.sala_state_dir / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {HELP_ID: {
@@ -553,7 +554,7 @@ def test_overview_endpoint(env):
     assert body["rolesError"] is None
     assert body["sessions"] == [{
         "name": "example-x", "pid": env["pid"], "sessionId": SID_A, "scope": "example", "project": "projects/x",
-        "projectTitle": "x", "role": "front", "status": "working", "lane": "api", "board": "home",
+        "projectTitle": "x", "role": "front", "status": "working", "lane": "api", "board": "board-b",
         "model": "claude-opus-5-5", "effort": "medium", "modelSource": "reply", "effortSource": "reply", "modelAlias": None}]
 
 
@@ -704,26 +705,49 @@ def test_sessions_overview_is_a_view_of_the_main_page(env):
     assert env["client"].get("/static/sessions.js").status_code == 200
 
 
-def test_overview_rows_say_which_board_lists_each_agent():
-    def sess(name):
-        return S.Session(pid=1, session_id=name, name=name, cwd="/tmp", status="idle", tmux="", lane="subscription-1")
-    roles = {"example-x": {"role": "front", "project": "projects/x"}, "example-y": {"role": "back", "project": "projects/y"},
-             "example-z": {"role": "back", "project": None}}
-    live = [sess("example-x"), sess("example-y"), sess("scratch-1"), sess("example-z")]
-    # the one record sala reads is the home board's: an agent it gives a project is on that board, one it does not list is on none
-    one = {r["name"]: r["board"] for r in S.overview_rows(live, roles, boards=S.agent_boards({"home": roles}))}
-    assert one == {"example-x": "home", "example-y": "home", "scratch-1": "none", "example-z": "none"}
-    # an agent two boards' records list shows both, joined, so the violation is visible; a later board's record lists only its own
-    other = {"example-x": {"role": "front", "project": "projects/x2"}, "example-w": {"role": "back", "project": "projects/w"}}
-    both = S.agent_boards({"a": roles, "b": other})
-    assert both["example-x"] == ["a", "b"] and both["example-w"] == ["b"] and "scratch-1" not in both and "example-z" not in both
-    rows = {r["name"]: r["board"] for r in S.overview_rows(live + [sess("example-w")], {**roles, **other}, boards=both)}
-    assert rows == {"example-x": "a + b", "example-y": "a", "scratch-1": "none", "example-z": "none", "example-w": "b"}
-    # the roles map keys a session by its id too: that lists the agent
-    by_id = S.Session(pid=1, session_id="sid-1", name="example-q", cwd="/tmp", status="idle", tmux="", lane="subscription-1")
-    assert S.overview_rows([by_id], {}, boards=S.agent_boards({"home": {"sid-1": {"role": "front", "project": "projects/q"}}}))[0]["board"] == "home"
-    # a caller that passes no record: none, never a missing key
-    assert S.overview_rows([sess("example-x")], roles)[0]["board"] == "none"
+def _roster(agents: dict) -> dict:
+    return {"schema": 1, "generated": "2026-01-01T00:00:00Z", "board": "board-a", "agents": agents, "projects": {}, "drift": []}
+
+
+def test_overview_rows_say_which_board_each_agent_belongs_to():
+    def sess(name, sid=None):
+        return S.Session(pid=1, session_id=sid or name, name=name, cwd="/tmp", status="idle", tmux="", lane="subscription-1")
+    roles = {n: {"role": "front", "project": "projects/p"} for n in ("example-a", "example-b", "example-c", "example-d")}
+    roster = _roster({
+        "example-a": {"board": "board-a", "kind": "board", "aliases": [], "projects": []},
+        "example-b": {"board": "board-b", "kind": "board", "aliases": ["example-b-old"], "projects": []},
+        "example-d": {"board": "", "kind": "board", "aliases": [], "projects": []}})
+    live = [sess("example-a"), sess("example-b"), sess("example-b-old"), sess("example-c"), sess("example-d"), sess("scratch-1")]
+    # each agent reads its own board, never the one whose record the roles map came from; an alias reads its agent's board
+    rows = {r["name"]: r["board"] for r in S.overview_rows(live, roles, boards=S.roster_boards(roster))}
+    assert rows == {"example-a": "board-a", "example-b": "board-b", "example-b-old": "board-b",
+                    "example-c": "none", "example-d": "none", "scratch-1": "none"}
+    # a session's name wins over an alias another agent carries
+    clash = _roster({"example-a": {"board": "board-a", "aliases": ["example-b"]}, "example-b": {"board": "board-b", "aliases": []}})
+    assert S.roster_boards(clash)["example-b"] == "board-b"
+    # a roster that is missing, empty or malformed lists nobody: none, never a missing key or a home board's name
+    for bad in ({}, {"agents": None}, {"agents": []}, {"agents": {"example-a": "board-a"}}):
+        assert S.roster_boards(bad) == {}
+    assert S.overview_rows([sess("example-a")], roles)[0]["board"] == "none"
+
+
+def test_the_roster_is_asked_once_in_its_ttl_and_a_failure_keeps_the_last_good_answer(tmp_path):
+    import asyncio
+    good = tmp_path / "good.json"
+    good.write_text(json.dumps(_roster({"example-a": {"board": "board-b"}})))
+    settings = Settings(roster_cmd=["cat", str(good)], roster_ttl=0.0)
+    cache = S.RosterCache(settings)
+    assert asyncio.run(cache.get())["agents"]["example-a"]["board"] == "board-b" and cache.last_error is None
+    good.write_text("not json")
+    assert asyncio.run(cache.get())["agents"]["example-a"]["board"] == "board-b" and cache.last_error
+    none = S.RosterCache(Settings(roster_cmd=[]))
+    assert asyncio.run(none.get()) == {} and "SALA_STACKSHOT_DIR" in none.last_error
+
+
+def test_overview_names_the_board_the_roster_gives_not_the_home_board(env):
+    # env's roles map gives example-x a project of the home board; the roster says it belongs to board-b
+    body = env["client"].get("/api/overview").json()
+    assert [r["board"] for r in body["sessions"]] == ["board-b"] and body["rosterError"] is None
 
 
 def test_the_home_board_is_named_by_the_environment_then_the_board_address_then_the_instance(tmp_path, monkeypatch):
