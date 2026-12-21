@@ -131,3 +131,14 @@ def test_the_chat_draws_the_image_and_its_url_opens_in_the_tab(served, browser):
         if got is None:
             time.sleep(0.1)
     assert got == {"type": "image/png", "natural": 120}, json.dumps(got)
+
+
+def test_a_prompt_read_in_the_middle_of_a_turn_keeps_its_image_blocks():
+    """A queued_command attachment holds the pictures as image blocks of its prompt: the message has them, drawn through the image route."""
+    from sala_web import transcript as TR
+    d = {"type": "attachment", "uuid": UUID, "timestamp": "2026-01-01T00:00:00.000Z",
+         "attachment": {"type": "queued_command", "commandMode": "prompt", "origin": {"kind": "human"}, "imagePasteIds": [1],
+                        "prompt": [{"type": "text", "text": "look [Image #1]"}, image_block(b"x", "image/png")]}}
+    m = TR.parse_line(d, SID)
+    assert [b["kind"] for b in m["blocks"]] == ["text", "image"]
+    assert m["blocks"][1]["url"] == f"api/image/{SID}/{UUID}/1/-1"
