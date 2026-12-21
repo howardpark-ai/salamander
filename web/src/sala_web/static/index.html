@@ -92,6 +92,7 @@
 <link rel="stylesheet" href="static/usage-explorer.css?v={{sv}}">
 <link rel="stylesheet" href="static/search.css?v={{sv}}">
 <link rel="stylesheet" href="static/harness.css?v={{sv}}">
+<link rel="stylesheet" href="static/board.css?v={{sv}}">
 <link rel="stylesheet" href="static/termclip.css?v={{sv}}">
 <link rel="stylesheet" href="static/dialogcard.css?v={{sv}}"><link rel="stylesheet" href="static/logincard.css?v={{sv}}">
 <link rel="stylesheet" href="static/chatlayer.css?v={{sv}}"><link rel="stylesheet" href="static/chatanswer.css?v={{sv}}">
@@ -533,6 +534,11 @@
         <ol id="se-hits" class="se-hits"></ol>
         <button id="se-more" class="se-more" type="button" hidden></button>
       </div>
+    </section>
+    <!-- the Board page (/board?<path>, v3): the board's own page in ONE same-origin frame (app.js showBoardPage; board.css), so the rail, the drawer and the tab bar stay the shell's.
+         The frame has no address until the page asks for it; it is shown only when the board is on this page's origin -->
+    <section id="board-pane" class="pane" aria-label="Board" data-i18n-aria-label="v3.menu.board">
+      <iframe id="board-frame" class="board-frame" title="Board" data-i18n-title="v3.menu.board"></iframe>
     </section>
     <!-- the Harness page (/harness): the rules sessions follow and the harness (hook, job, audit, text) that enforces each. It only renders the
          file api/harness reads (harness.js; docs/harness-catalog.md): the header line, four filter chips, the strength legend (a click-only tip) and one card per row -->

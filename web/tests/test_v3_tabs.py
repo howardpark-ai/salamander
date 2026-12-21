@@ -54,7 +54,7 @@ def test_the_script_builds_the_bar_in_the_main_column_with_the_screens_addresses
 
 def test_the_board_tab_has_the_bars_link_address_and_exists_only_with_that_link():
     js = code(RAIL_JS)
-    assert re.search(r'if \(boardLink && boardLink\.getAttribute\("href"\)\) tabs\.append\(tabOf\("v3\.bar\.board", "board", boardLink\.getAttribute\("href"\)\)\)', js)
+    assert re.search(r'if \(boardLink && boardLink\.getAttribute\("href"\)\) tabs\.append\(tabOf\("v3\.bar\.board", "board", inShell\(boardLink\.getAttribute\("href"\)\)\)\)', js)
     assert 'const boardLink = $("#v3-board")' in js, "no address of its own: the tab reads the server's Board link"
     assert not re.search(r"https?://", js)
 
@@ -66,10 +66,10 @@ def test_no_tab_for_the_recurring_jobs_or_for_pages():
     assert not re.search(r"recurring|repeat|tabOf\([^)]*(pages|schedules)", js, flags=re.I)
 
 
-def test_the_open_tab_is_marked_for_chat_and_overview_and_never_the_board():
+def test_the_open_tab_is_marked_for_chat_and_overview_and_the_board_only_while_its_page_is_in_the_shell():
     js = code(RAIL_JS)
     assert re.search(r'for \(const a of \[tabChat, tabOvw\]\) \{ if \(a\.id === "v3-tab-" \+ on\) a\.setAttribute\("aria-current", "page"\)', js)
-    assert "tabBoard" not in js and '"v3-tab-board"' not in js
+    assert 'if (here.startsWith("#board=")) tabBoard.setAttribute("aria-current", "page")' in js, "marked only for the board's page shown in the shell's frame, never for a board on another origin"
 
 
 def test_the_bar_is_drawn_in_the_phone_rule_only():

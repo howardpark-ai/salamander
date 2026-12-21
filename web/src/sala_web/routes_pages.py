@@ -103,7 +103,7 @@ def routes(settings, owners, owned, _page, prefs_path) -> list[Route]:
 
     return [
         Route("/", index_v3),
-        *(Route(path, index_v3) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search", "/harness")),
+        *(Route(path, index_v3) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search", "/harness", "/board")),
         Route("/list", to_agents),
         Route("/s/{name:path}", session_page_v3),
         # the addresses of before, /v3 and /old, an earlier page since removed: the same path without the prefix
