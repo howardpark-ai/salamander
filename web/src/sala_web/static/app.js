@@ -5421,14 +5421,14 @@ paintShellTip();
   if (nav.reload) { const n = nav.reload; nav.reload = 0; navBack(n); }  // layers the page had before a reload are left: Back then leaves
   refreshSendButton();
   shellRestore();
-  setInterval(loadSessions, 10000);
+  setInterval(() => { if (!document.hidden) loadSessions(); }, 10000);   // a hidden page asks nothing; it refreshes when it is shown again (below)
   setInterval(checkVersion, 60000);
   setInterval(() => { if (!document.hidden) loadBoard(); }, BOARD_MS);
   setInterval(pollChatMarks, CHAT_MARKS_MS);   // whether or not the chat session is open; a hidden page asks nothing
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
     pollChatMarks();
-    if (state.selected) { loadSessions(); }  // a reply that landed while the page was hidden is read now that it is in view
+    loadSessions();  // the list, and a reply that landed while the page was hidden, is read now that it is in view
     if (Date.now() - board.lastAt > 5000) loadBoard();
   });
 })();
