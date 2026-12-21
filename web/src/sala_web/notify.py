@@ -203,7 +203,7 @@ def rings_for_owner(turn, text: str, owner: str) -> bool:
 
 
 def render(events: list[dict], preview: str, lang: str, combined: bool = False) -> dict:
-    """The message the service worker shows: {"title", "body", "tag", "url"}. With preview "kind" the title and body hold no word of any
+    """The message the service worker shows: {"title", "body", "tag", "url", "id"?}; the id of a reply's message is also the url's fragment, `chat#m=<id>`. With preview "kind" the title and body hold no word of any
     reply, item or session."""
     words = WORDS.get(lang, WORDS["en"])
     if not combined:
@@ -213,7 +213,10 @@ def render(events: list[dict], preview: str, lang: str, combined: bool = False) 
             body = e["line"]
         else:
             title, body = "sala", words[e["kind"]]
-        return {"title": title, "body": body, "tag": e["tag"], "url": e["url"]}
+        out = {"title": title, "body": body, "tag": e["tag"], "url": e["url"]}
+        if e.get("id"):
+            out["id"] = e["id"]      # the message the tap opens the chat at (also in the url's fragment)
+        return out
     if preview == "line":
         lines = [f"{e['who'] or words[e['kind']]}: {e['line']}"[:LINE_MAX] for e in events[:LINES_SHOWN]]
         body = "\n".join(lines + (["…"] if len(events) > LINES_SHOWN else []))
@@ -282,7 +285,7 @@ class Notifier:
 
     def _rang_already(self, state: dict, event: dict) -> bool:
         """Whether this event opens the chat and the other sort (a Your move item, a reply) rang for the chat a moment ago; else it is noted."""
-        if event["url"] != "chat":
+        if event["url"].partition("#")[0] != "chat":
             return False
         sort, other = ("item", "reply") if event["kind"] == "yourmove" else ("reply", "item")
         rang = state.setdefault("rang", {})
@@ -455,7 +458,7 @@ class Notifier:
             if line and not rings_for_owner(turn, reply["text"], owner):
                 line = ""
             if line:
-                out.append(self._reply_event(s, kind, reply["uuid"], line))
+                out.append(self._reply_event(s, kind, reply["uuid"], line, reply["uuid"]))
         return waiting
 
     @staticmethod
@@ -492,6 +495,7 @@ class Notifier:
                 continue
             if thread is None:
                 thread = self._thread_messages(s, owner)
+            message = None
             if thread is not False:
                 got = self._thread_has(thread, first_line(r["body"], owner), at)
                 if got is None:
@@ -503,10 +507,11 @@ class Notifier:
                 marks[r["id"]] = at
                 if got in state["done"]:
                     continue                 # the transcript path handled it already
+                message = got
                 marks[got] = at              # and the transcript path must not ring this thread message when the store cannot be read next tick
             else:
                 marks[r["id"]] = at
-            found.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line))
+            found.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line, message))
         state["done"].update(marks)
         out.extend(found)
         return pending
@@ -553,9 +558,15 @@ class Notifier:
             last = next((r for r in reversed(turn.replies) if r["text"]), None)
             if last is not None:
                 final.add(last["uuid"])
+        # The turns are built from the newest bytes of the transcript, the page holds the newest THREAD_MESSAGES: as the transcript grows, a message of the page
+        # can lie before the first turn the window holds. Its turn is then unknown, which is not "it belongs to no turn": under cards_only it is left alone (the
+        # store rang it or kept it quiet; a card, a file and an API error's line are the newest of the transcript, inside the window).
+        horizon = next((t.start_ts / 1000 for t in turns if t.start_ts), None) if cards_only else None
         for message in TH.read_tail_page(path, s.session_id, owner, THREAD_MESSAGES, True, draw)[0]:
             uuid, at = message.get("uuid"), TH._epoch(message.get("ts"))
             if message["role"] != "assistant" or not uuid or at < floor or uuid in state["done"]:
+                continue
+            if horizon is not None and at < horizon:
                 continue
             if uuid in unfinished:     # it may still turn out to be the final reply of its turn
                 continue
@@ -574,7 +585,7 @@ class Notifier:
             line = message_line(message, owner)
             turn, text = replies.get(uuid, (None, ""))
             if line and rings_for_owner(turn, text, owner):
-                out.append(self._reply_event(s, "scheduled" if uuid in scheduled else "reply", uuid, line))
+                out.append(self._reply_event(s, "scheduled" if uuid in scheduled else "reply", uuid, line, uuid))
         if cards_only:
             return False
         # a final reply the thread does not draw yet (its Stop hooks still run) is asked about again, for THREAD_WAIT_S at most
@@ -592,11 +603,16 @@ class Notifier:
         return waiting
 
     @staticmethod
-    def _reply_event(s, kind: str, uuid: str, line: str) -> dict:
+    def _reply_event(s, kind: str, uuid: str, line: str, message: str | None = None) -> dict:
+        """`message`: the id of the reply in the chat's thread (the transcript's uuid), when it is known; the tap opens the chat at it (`<view>#m=<id>`)."""
         chat = SR.is_ref(s, chat_session())
         url = "s/" + quote(s.agent_id, safe="") if s.agent_id and not chat else "chat"   # never the name: it is renamed, and not an address outside Advanced
-        return {"kind": kind, "key": uuid, "tag": f"sala-chat:{getattr(s, 'agent_id', None) or s.name}", "url": url,
-                "who": chat_name() if chat else s.name, "line": line}
+        event = {"kind": kind, "key": uuid, "tag": f"sala-chat:{getattr(s, 'agent_id', None) or s.name}", "url": url,
+                 "who": chat_name() if chat else s.name, "line": line}
+        if message:
+            event["id"] = message
+            event["url"] = f"{url}#m={quote(message, safe='')}"
+        return event
 
 
 async def notify_loop(st, notifier: Notifier) -> None:

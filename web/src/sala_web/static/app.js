@@ -3590,6 +3590,32 @@ function openAt(name, uuid, place = null) {
   }
   setTimeout(() => { if (state.focusAt === f) state.focusAt = null; }, 15000);   // the chat never loaded: forget it
 }
+// The chat of `name` is about to open (route) at the message `uuid` of its thread, as openAt would have it, with no go(): the address is the view's own already.
+function pendingFocus(name, uuid) {
+  const f = { name, uuid, pos: null, session: null };
+  setTimeout(() => { if (state.focusAt === f) state.focusAt = null; }, 15000);   // the chat never loaded: forget it
+  return f;
+}
+// A tap on a reply's notification in a page that is open already (sw.js posts it the link, or the shell loads the link and only its fragment changes): the same as Search's press.
+function openMessage(view, uuid) {
+  const name = view === "#chat" ? chatSessionName() : hashName(view);
+  if (name && uuid && state.byName.has(name)) openAt(name, uuid, { chat: view === "#chat" });
+}
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.addEventListener("message", (e) => {
+    const d = e.data;
+    if (!d || d.source !== "sala" || d.kind !== "open-message" || typeof d.id !== "string" || !d.id) return;
+    let view = null;
+    try { view = SalaAddress.read(new URL(String(d.url || ""), location.href)); } catch { /* an address that is none */ }
+    if (view) openMessage(view, d.id);
+  });
+}
+window.addEventListener("hashchange", () => {
+  const id = SalaAddress.messageOf(location.hash), view = id && SalaAddress.read(location);
+  if (!id || !view) return;
+  history.replaceState(history.state, "", SalaAddress.url(view));   // the address is the view's own path again
+  openMessage(view, id);
+});
 function focusEntry(chat) {
   const f = state.focusAt;
   state.focusAt = null;
@@ -5415,6 +5441,8 @@ paintShellTip();
     // rewritten (replaceState), so Back is what it is for an /overview deep link
     navWrite(nav.cur, SalaAddress.fallback(!!chatSessionName()), false);
   }
+  const pushedTo = SalaAddress.takeMessage();   // a push's link `chat#m=<id>`: the chat opens at that message (below, as a Search result does)
+  if (pushedTo && hashName()) state.focusAt = pendingFocus(hashName(), pushedTo);
   if (location.hash && SalaAddress.read(location)) navWrite(nav.cur, here(), false);   // a link of before (/#s=<name>) leaves the address as the view's own path (address.js leaves a session's to this, which knows its id)
   route();  // the overview or the session; the session's draft goes back into the composer (selectSession)
   window.SalaSignin?.keeps({ save: keptForSignIn, restore: restoreFromSignIn });

@@ -509,7 +509,7 @@ def test_the_final_answer_to_a_typed_turn_is_pushed_once(rig):
     (rig.settings.sala_state_dir / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {"demo-id-1": {
         "id": "demo-id-1", "name": NAME, "aliases": [], "project": None, "role": None, "state": "live", "created": "2026-01-01T00:00:00Z", "retired_at": None}}}))
     got = rig.answered("[answer] **Two** things are left.\n\nThe first is the form.")
-    assert got == [{"title": NAME, "body": "Two things are left.", "tag": "sala-chat:demo-id-1", "url": "s/demo-id-1"}]   # the id both in the tag and the url, not the name
+    assert got == [{"title": NAME, "body": "Two things are left.", "tag": "sala-chat:demo-id-1", "url": f"s/demo-id-1#m={got[0]['id']}", "id": got[0]["id"]}]   # the id both in the tag and the url, not the name
     assert rig.tick() == []
 
 
@@ -517,9 +517,9 @@ def test_the_chat_session_is_called_by_its_name_and_opens_the_chat(rig, monkeypa
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     monkeypatch.setenv("SALA_CHAT_NAME", "Pier")
     rig.typed()
-    rig.reply("[answer] Two things are left.")
+    uid = rig.reply("[answer] Two things are left.")
     rig.hooks_passed()
-    assert [(m["title"], m["url"]) for m in rig.tick()] == [("Pier", "chat")]
+    assert [(m["title"], m["url"]) for m in rig.tick()] == [("Pier", f"chat#m={uid}")]
 
 
 # ── the chat session: what its thread shows ──────────────────────────────────
@@ -543,7 +543,7 @@ def test_a_reply_marked_for_the_owner_in_the_chat(chat, value, sent):
     got = said(chat, "[for Rowan] urgent: The build is ready for you.") + chat.tick(later=NF.RECORD_WAIT_S)    # "all" waits for the hook's record
     assert len(got) == sent, got
     if sent:
-        assert got[0]["body"] == "The build is ready for you." and got[0]["url"] == "chat"
+        assert got[0]["body"] == "The build is ready for you." and got[0]["url"] == "chat#m=" + got[0]["id"]
 
 
 def test_the_chat_sends_the_answer_to_a_typed_turn_once(chat):
@@ -1408,7 +1408,7 @@ def test_a_peer_turns_quiet_reply_stays_quiet_when_the_transcript_grows_past_the
         stored.reply("Answer %d." % n)
         stored.put("reply", "Answer %d." % n, later=0.2)
         stored.hooks_passed()
-    monkeypatch.setattr(CT, "WINDOW_FIRST", 5500)
+    monkeypatch.setattr(CT, "WINDOW_FIRST", 8000)
     path = stored.transcript
     lines = CT._read_window(path, path.stat().st_size, CT.WINDOW_FIRST)
     seen = {r["uuid"] for t in CT.build_turns(lines) for r in t.replies}
