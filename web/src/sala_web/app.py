@@ -55,6 +55,7 @@ from . import routes_outbox
 from . import routes_pages
 from . import routes_prefs
 from . import routes_push
+from . import routes_jobs
 from . import routes_reads
 from . import routes_send
 from . import routes_shell
@@ -761,6 +762,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/account/name", put_account_name, methods=["PUT"]),
         Route("/sessions", sessions_page),
         *routes_reads.routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset),   # the read-only JSON APIs (routes_reads.py)
+        *routes_jobs.routes(st, settings, owned, owners, read_json_post),   # the recurring jobs of both machines and their on/off switch (routes_jobs.py)
         Route("/api/search", get_search),
         Route("/api/lanes/{lane}", owned(get_lane)),
         *routes_item.routes(st, _live_and_sleeping, read_json_post, owned),   # the board items, v3 item and canvas, color combos (routes_item.py)

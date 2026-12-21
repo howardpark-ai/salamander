@@ -203,7 +203,8 @@ Every scheduled job is a systemd service + timer kept in git in the repo that ow
 
 ```
 sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedule …] --description "…" --lane LANE --project SCOPE/PROJECT [--runs-with servers|sessions|home] [--note "…"] [--args "…"] [--scope user|system] [--checkout DIR]
-sala job list [--unplaced]          # our timers: name, repo, schedule, lane, project, runs with (or unplaced), in git yes/no, scope
+sala job list [--unplaced]          # our timers: name, repo, schedule, lane, project, runs with (or unplaced), in git yes/no, scope, state (on/off)
+sala job on NAME | off NAME [--by WHO]   # off stops the timer and keeps it stopped across a reboot (a marker file + a drop-in, never `systemctl disable`); on starts it; one line a change in <state>/job-switch.log (time, who, job, from, to)
 sala job set-project NAME PROJECT [--checkout DIR] [--quiet]   # write X-Project= into the job's git file; prints what to commit
 sala job set-runs-with NAME servers|sessions|home [--checkout DIR] [--quiet]   # write X-Runs-With= the same way
 sala job remove NAME [--checkout DIR]   # disable --now, unlink (what disable already removed is skipped), daemon-reload, reset-failed, delete the repo copies

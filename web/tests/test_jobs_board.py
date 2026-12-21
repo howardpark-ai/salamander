@@ -1,0 +1,339 @@
+"""The recurring jobs of both machines and their on/off switch (jobs.py, routes_jobs.py, and lib/unitjob.py's `on` / `off` verb behind the switch).
+
+Held, no browser, no real unit and no real ssh:
+  - the rows: one a job with name, use, machine, state, lane, owner, schedule words, next run and last result; the state is the marker `sala job off`
+    leaves in the state folder, read at each answer; an off job has no next run; the last result is the run record's, else systemd's word for it;
+  - the other machine: read over ssh with a command that only reads (BatchMode, a short connect timeout, a fixed command with no write in it); the
+    answer is kept a short while; "unreachable" (ssh did not connect), "unreadable" (it answered something else), "off" (no machine set); a bad host
+    name is never handed to ssh; whatever the other machine does, this machine's rows are still there;
+  - GET /api/jobs and POST /api/jobs/<job>/switch are the owner's: a request that is not the owner's gets 403 and nothing runs;
+  - the switch runs the real verb (bin/salamander job on|off, with a stand-in for systemctl and a unit folder in a temporary tree): the state and the
+    log line say who changed it, the signed-in owner; the same state twice is the same answer; a job that is not on this machine is a 404 and ssh is not called;
+  - GET /api/schedules is not changed by any of it.
+All names and addresses are invented (example.test); every file lives in the test's own temporary folder, which is locked while the test runs.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from starlette.testclient import TestClient
+
+from sala_web import jobs as JB
+from sala_web import schedules as SCH
+from sala_web.app import create_app
+from sala_web.config import Settings
+from helpers_schedules import FAKE, _at
+
+ROOT = Path(__file__).resolve().parents[2]
+OWNER = "owner@example.test"
+OTHER = "trial@example.test"
+HEADER = "X-Test-Identity"
+MINE = "this-box"
+PEER = "peer-box"
+
+
+@pytest.fixture(autouse=True)
+def locked(tmp_path):
+    """The test's temporary folder is held with flock while it runs (systemd-tmpfiles' ageing skips it); pytest removes it after."""
+    fd = os.open(tmp_path, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+def mark_off(state: Path, *names: str) -> None:
+    (state / "job-off").mkdir(parents=True, exist_ok=True)
+    for n in names:
+        (state / "job-off" / n).write_text("2026-01-01T00:00:00Z\tsomeone\n")
+
+
+# ---- the rows ---------------------------------------------------------------------------------------------------------------------
+
+def test_a_row_has_the_nine_things_the_page_shows(tmp_path):
+    rows = {r["name"]: r for r in JB.job_rows(FAKE, tmp_path, MINE)}
+    r = rows["sala-watch"]
+    assert r["use"] == "Run the watchdog: the queue, the heals and the post-boot report"
+    assert (r["machine"], r["state"], r["lane"], r["owner"], r["schedule"]) == (MINE, "on", "subscription-1", "projects/demo", "every 2 min")
+    assert r["next"] == FAKE["timers"][0]["next"]
+    assert set(r) == {"name", "use", "machine", "state", "switchable", "lane", "owner", "schedule", "next", "last"}
+
+
+def test_the_last_result_is_the_run_record_else_systemd_s_word_else_none(tmp_path):
+    recorded = {**FAKE["timers"][0], "record": {"result": "failed", "summary": "disk full", "reason": "", "start": _at(0, 1, 0)}}
+    rows = {r["name"]: r for r in JB.job_rows({"timers": [recorded, *FAKE["timers"][1:]]}, tmp_path, MINE)}
+    assert rows["sala-watch"]["last"] == {"result": "failed", "summary": "disk full", "when": _at(0, 1, 0)["when"]}
+    assert rows["wind-probe"]["last"]["result"] == "failed"      # no record: systemd's own word
+    assert rows["mint-filters"]["last"] is None                  # never ran
+
+
+def test_an_off_job_is_off_and_has_no_next_run_and_the_state_is_read_at_each_answer(tmp_path):
+    assert {r["state"] for r in JB.job_rows(FAKE, tmp_path, MINE)} == {"on"}
+    mark_off(tmp_path, "dusk-run", "not-a-job-of-the-reading")
+    rows = {r["name"]: r for r in JB.job_rows(FAKE, tmp_path, MINE)}
+    assert (rows["dusk-run"]["state"], rows["dusk-run"]["next"]) == ("off", None)
+    assert rows["sala-watch"]["state"] == "on" and rows["sala-watch"]["next"] is not None
+    assert "not-a-job-of-the-reading" not in rows
+
+
+def test_a_system_scope_timer_is_listed_but_cannot_be_switched(tmp_path):
+    system = {**FAKE["timers"][0], "scope": "system", "name": "root-thing.timer"}
+    mark_off(tmp_path, "root-thing")
+    rows = {r["name"]: r for r in JB.job_rows({"timers": [system, FAKE["timers"][1]]}, tmp_path, MINE)}
+    assert (rows["root-thing"]["switchable"], rows["root-thing"]["state"]) == (False, "on")
+    assert rows["relay-cache"]["switchable"] is True
+
+
+# ---- the other machine -------------------------------------------------------------------------------------------------------------
+
+def remote_says(jobs, machine=PEER):
+    return lambda argv, timeout: (0, json.dumps({"machine": machine, "state": "ok", "jobs": jobs}))
+
+
+THEIRS = [{"name": "far-job", "use": "A job over there", "machine": PEER, "state": "off", "lane": "api", "owner": "team/demo",
+           "schedule": "every day at 03:00", "next": None, "last": {"result": "ok", "summary": "", "when": "today 03:00"}, "switchable": True}]
+
+
+def test_the_other_machine_is_read_over_ssh_with_a_command_that_only_reads():
+    seen = []
+
+    def run(argv, timeout):
+        seen.append((argv, timeout))
+        return remote_says(THEIRS)(argv, timeout)
+
+    got = JB.peer_answer(PEER, run)
+    [(argv, timeout)] = seen
+    assert argv[0] == "ssh" and "BatchMode=yes" in argv and f"ConnectTimeout={JB.CONNECT_TIMEOUT}" in argv and argv[-2] == PEER
+    assert argv[-1] == JB.REMOTE_CMD and timeout == JB.PEER_TIMEOUT <= 30
+    assert not any(w in JB.REMOTE_CMD for w in ("job on", "job off", "systemctl", "rm ", ">", "sudo"))
+    assert got["state"] == "ok" and got["machine"] == PEER
+    [row] = got["jobs"]
+    assert (row["name"], row["state"], row["machine"]) == ("far-job", "off", PEER)
+    assert row["switchable"] is False   # never a write over ssh: the other machine's rows are not switchable here
+
+
+@pytest.mark.parametrize("rc,out,state", [(255, "", "unreachable"), (0, "not json", "unreadable"), (1, "", "unreadable"), (0, '{"jobs": "x"}', "unreadable"),
+                                          (0, '{"machine": "m", "jobs": [3]}', "unreadable")])
+def test_an_answer_that_does_not_come_is_a_state_and_never_an_error(rc, out, state):
+    got = JB.peer_answer(PEER, lambda argv, timeout: (rc, out))
+    assert got["state"] == state and got["jobs"] == [] and got["reason"]
+
+
+def test_no_other_machine_set_is_off_and_asks_nobody():
+    def never(argv, timeout):
+        raise AssertionError("ssh must not run")
+
+    assert JB.peer_answer("", never)["state"] == "off"
+
+
+@pytest.mark.parametrize("host", ["-oProxyCommand=x", "a b", "a;b", "$(x)", "x" * 200])
+def test_a_host_name_that_could_be_an_ssh_option_never_reaches_ssh(host):
+    def never(argv, timeout):
+        raise AssertionError("ssh must not run")
+
+    assert JB.peer_answer(host, never)["state"] == "unreadable"
+
+
+def test_ssh_that_is_missing_or_slow_is_unreachable(monkeypatch):
+    monkeypatch.setattr(JB.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError()))
+    assert JB.run_ssh(["ssh", "x"], 1) == (255, "")
+    monkeypatch.setattr(JB.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(subprocess.TimeoutExpired("ssh", 1)))
+    assert JB.run_ssh(["ssh", "x"], 1) == (255, "")
+
+
+def test_the_peer_is_SALA_JOBS_PEER_else_the_first_plain_fleet_host(monkeypatch, tmp_path):
+    monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-config"))
+    monkeypatch.delenv("SALA_JOBS_PEER", raising=False)
+    monkeypatch.delenv("SALA_FLEET_HOSTS", raising=False)
+    assert JB.peer_host() == ""
+    monkeypatch.setenv("SALA_FLEET_HOSTS", "@fleet-names host-b host-c")
+    assert JB.peer_host() == "host-b"
+    monkeypatch.setenv("SALA_JOBS_PEER", "host-z")
+    assert JB.peer_host() == "host-z"
+
+
+def test_the_other_machine_s_answer_is_kept_a_short_while_and_fresh_asks_again():
+    calls, now = [], [100.0]
+    cache = JB.PeerCache(run=lambda argv, t: (calls.append(1), remote_says(THEIRS)(argv, t))[1], host=lambda: PEER, clock=lambda: now[0])
+    cache.get(), cache.get()
+    assert len(calls) == 1
+    cache.get(fresh=True)
+    assert len(calls) == 2
+    now[0] += JB.PEER_TTL + 1
+    cache.get()
+    assert len(calls) == 3
+
+
+def test_both_machines_are_in_one_answer_and_an_unreachable_one_leaves_the_other(tmp_path, monkeypatch):
+    monkeypatch.setattr(JB.socket, "gethostname", lambda: MINE)
+    mark_off(tmp_path, "mystery")
+    both = JB.board(FAKE, tmp_path, JB.PeerCache(run=remote_says(THEIRS), host=lambda: PEER))
+    assert [m["state"] for m in both["machines"]] == ["ok", "ok"]
+    assert {r["machine"] for r in both["jobs"]} == {MINE, PEER}
+    assert len(both["jobs"]) == len(FAKE["timers"]) + 1
+    down = JB.board(FAKE, tmp_path, JB.PeerCache(run=lambda a, t: (255, ""), host=lambda: PEER))
+    assert [(m["machine"], m["state"]) for m in down["machines"]] == [(MINE, "ok"), (PEER, "unreachable")]
+    assert {r["machine"] for r in down["jobs"]} == {MINE} and len(down["jobs"]) == len(FAKE["timers"])
+    assert "jobs" not in down["machines"][0]
+
+
+def test_a_reading_not_yet_made_is_pending_and_lists_nothing_of_this_machine(tmp_path):
+    out = JB.board({"pending": True, "timers": []}, tmp_path, JB.PeerCache(run=remote_says(THEIRS), host=lambda: PEER))
+    assert out["pending"] is True and {r["machine"] for r in out["jobs"]} == {PEER}
+
+
+def test_the_command_the_other_machine_runs_prints_its_rows_and_writes_nothing(tmp_path):
+    state = tmp_path / "state"
+    state.mkdir()
+    mark_off(state, "anything")
+    before = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*"))
+    env = {"PATH": str(tmp_path / "no-bin"), "HOME": str(tmp_path / "home"), "SALA_WEB_SALA_STATE": str(state), "SALA_CONFIG": str(tmp_path / "no-config"),
+           "PYTHONPATH": str(ROOT / "web" / "src")}
+    p = subprocess.run([sys.executable, "-m", "sala_web.jobs"], capture_output=True, text=True, timeout=60, env=env, cwd=tmp_path)
+    assert p.returncode == 0, p.stderr
+    got = json.loads(p.stdout)
+    assert got["state"] == "ok" and got["jobs"] == [] and isinstance(got["machine"], str)   # no systemctl on this PATH: nothing to list
+    assert sorted(x.relative_to(tmp_path).as_posix() for x in tmp_path.rglob("*")) == before
+
+
+# ---- the routes --------------------------------------------------------------------------------------------------------------------
+
+FAKE_CTL = '#!/bin/sh\necho "$*" >> "$SALA_TEST_CTL_LOG"\nexit 0\n'
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    for k in ("SALA_OWNER_EMAILS", "SALA_OWNER_IDENTITY_HEADER", "SALA_ACCOUNT_SOURCE", "SALA_SESSION_ID"):
+        monkeypatch.delenv(k, raising=False)
+    home, units, sysd, bin_ = tmp_path / "home", tmp_path / "units", tmp_path / "sysd", tmp_path / "bin"
+    for d in (home, units, sysd, bin_):
+        d.mkdir()
+    ctl = bin_ / "systemctl"
+    ctl.write_text(FAKE_CTL)
+    ctl.chmod(0o755)
+    (tmp_path / "repos.tsv").write_text("# no repo\n")
+    (units / "swj.service").write_text("[Unit]\nDescription=a test job\nX-Model-Lane=none\nX-Project=team/demo\n[Service]\nType=oneshot\nExecStart=/bin/true\n")
+    (units / "swj.timer").write_text("[Timer]\nOnCalendar=daily\n[Install]\nWantedBy=timers.target\n")
+    for k, v in {"HOME": home, "SALA_CONFIG": "/dev/null", "XDG_STATE_HOME": tmp_path / "xdg", "SALA_JOB_USER_DIR": units, "SALA_JOB_SYSTEM_DIR": sysd,
+                 "SALA_JOB_SYSTEMCTL": ctl, "SALA_JOB_REPOS": tmp_path / "repos.tsv", "SALA_TEST_CTL_LOG": tmp_path / "ctl.log",
+                 "SALA_STATE_DIR": tmp_path / "xdg" / "salamander", "SALA_JOBS_PEER": PEER}.items():
+        monkeypatch.setenv(k, str(v))
+    monkeypatch.setattr(JB.socket, "gethostname", lambda: MINE)
+    asked = []
+
+    def ssh(argv, timeout):
+        asked.append(argv)
+        return remote_says(THEIRS)(argv, timeout)
+
+    monkeypatch.setattr(JB, "run_ssh", ssh)
+    claude = tmp_path / "claude"
+    (claude / "sessions").mkdir(parents=True)
+    (claude / "projects").mkdir()
+    settings = Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude, tmux_socket_name="salaweb-pytest-unused", roles_cmd=["false"],
+                        sala_state_dir=tmp_path / "xdg" / "salamander", sala_cmd=["bash", str(ROOT / "bin" / "salamander")])
+    settings.sala_state_dir.mkdir(parents=True, exist_ok=True)
+    app = create_app(settings)
+    cache = app.state.schedules
+    cache._swr.state = {**FAKE, "timers": [{**FAKE["timers"][0], "name": "swj.timer", "service": "swj.service", "summary": "a test job", "project": "team/demo"}], "fetchedAt": 1}
+    cache._swr._next = float("inf")   # the reading is the test's own: never read again
+    return {"client": TestClient(app, follow_redirects=False), "mp": monkeypatch, "state": settings.sala_state_dir, "ssh": asked, "ctl": tmp_path / "ctl.log"}
+
+
+def only_owner(env):
+    env["mp"].setenv("SALA_OWNER_EMAILS", OWNER.upper())
+    env["mp"].setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
+
+
+def refused(r) -> bool:
+    return r.status_code == 403 and r.text == "owner only"
+
+
+def post(env, name, body, who=OWNER):
+    return env["client"].post(f"/api/jobs/{name}/switch", json=body, headers={HEADER: who} if who else {})
+
+
+def test_both_routes_are_the_owner_s_and_a_request_that_is_not_runs_nothing(env):
+    only_owner(env)
+    for who in (OTHER, None):
+        h = {HEADER: who} if who else {}
+        assert refused(env["client"].get("/api/jobs", headers=h))
+        assert refused(env["client"].post("/api/jobs/swj/switch", json={"state": "off"}, headers=h))
+    assert not (env["state"] / "job-off").exists() and not env["ctl"].exists() and env["ssh"] == []
+    assert env["client"].get("/api/jobs", headers={HEADER: OWNER}).status_code == 200
+    assert post(env, "swj", {"state": "off"}).status_code == 200
+
+
+def test_with_no_owner_list_every_request_is_the_owner_s(env):
+    assert env["client"].get("/api/jobs").status_code == 200
+
+
+def test_get_jobs_lists_both_machines(env):
+    r = env["client"].get("/api/jobs")
+    out = r.json()
+    assert r.headers["cache-control"] == "no-store"
+    assert [(m["machine"], m["state"]) for m in out["machines"]] == [(MINE, "ok"), (PEER, "ok")]
+    assert [(j["machine"], j["name"], j["state"]) for j in out["jobs"]] == [(MINE, "swj", "on"), (PEER, "far-job", "off")]
+
+
+def test_the_other_machine_down_is_said_and_this_one_still_answers(env):
+    env["mp"].setattr(JB, "run_ssh", lambda argv, timeout: (255, ""))
+    out = env["client"].get("/api/jobs?fresh=1").json()
+    assert [(m["machine"], m["state"]) for m in out["machines"]] == [(MINE, "ok"), (PEER, "unreachable")]
+    assert [j["name"] for j in out["jobs"]] == ["swj"]
+
+
+def test_get_schedules_is_what_it_was(env):
+    out = env["client"].get("/api/schedules").json()
+    assert [t["name"] for t in out["timers"]] == ["swj.timer"] and "machines" not in out and "state" not in out["timers"][0]
+
+
+def test_switch_off_then_on_runs_the_verb_and_records_the_signed_in_owner(env):
+    only_owner(env)
+    r = post(env, "swj", {"state": "off"})
+    assert r.status_code == 200 and r.json()["ok"] is True and r.json()["state"] == "off"
+    assert (env["state"] / "job-off" / "swj").is_file()
+    assert "--user stop swj.timer" in env["ctl"].read_text() and "disable" not in env["ctl"].read_text()
+    [row] = [j for j in env["client"].get("/api/jobs", headers={HEADER: OWNER}).json()["jobs"] if j["machine"] == MINE]
+    assert (row["state"], row["next"]) == ("off", None)
+    assert post(env, "swj", {"state": "on"}, who=OWNER.upper()).status_code == 200
+    assert not (env["state"] / "job-off" / "swj").exists() and "--user start swj.timer" in env["ctl"].read_text()
+    lines = [l.split("\t") for l in (env["state"] / "job-switch.log").read_text().splitlines()]
+    assert [(l[1], l[2], l[3], l[4]) for l in lines] == [(OWNER, "swj", "on", "off"), (OWNER, "swj", "off", "on")]
+
+
+def test_the_same_state_twice_is_the_same_answer_and_one_log_line(env):
+    assert post(env, "swj", {"state": "off"}, who=None).status_code == 200
+    again = post(env, "swj", {"state": "off"}, who=None)
+    assert again.status_code == 200 and "already off" in again.json()["message"]
+    assert len((env["state"] / "job-switch.log").read_text().splitlines()) == 1
+    assert (env["state"] / "job-switch.log").read_text().split("\t")[1] == "owner"   # no identity at all: the owner of a single-user install
+
+
+def test_a_job_that_is_not_on_this_machine_is_a_404_and_nothing_is_written_or_asked(env):
+    for name in ("far-job", "nope", "..%2Fetc", "Bad Name"):
+        r = post(env, name, {"state": "off"})
+        assert r.status_code == 404, name
+    assert not (env["state"] / "job-off").exists() and not (env["state"] / "job-switch.log").exists() and env["ssh"] == []
+
+
+@pytest.mark.parametrize("body", [{"state": "pause"}, {"state": "off", "extra": 1}, {}, {"to": "off"}, ["off"], "off"])
+def test_a_body_that_is_not_on_or_off_is_a_400(env, body):
+    assert post(env, "swj", body).status_code == 400
+    assert not (env["state"] / "job-off").exists()
+
+
+def test_the_post_keeps_the_guards_of_every_post(env):
+    r = env["client"].post("/api/jobs/swj/switch", content='{"state": "off"}', headers={"content-type": "text/plain"})
+    assert r.status_code == 415
+    r = env["client"].post("/api/jobs/swj/switch", json={"state": "off"}, headers={"origin": "https://elsewhere.example.test"})
+    assert r.status_code == 403
+    assert not (env["state"] / "job-off").exists()
+    assert env["client"].get("/api/jobs/swj/switch").status_code == 405

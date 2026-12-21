@@ -7,7 +7,10 @@ Standard library only, no model call anywhere; run as `python3 -I -S unitjob.py 
            [--runs-with servers|sessions|home] [--note TEXT] [--args TEXT] [--scope user|system] [--checkout DIR]
            writes NAME.service and NAME.timer into the repo's unit folder (the repo table, ~/.config/salamander/unit-repos.tsv), links them into the user unit folder,
            daemon-reload, enable --now; the system scope only prints the root command. Prints what to commit; commits nothing.
-  list [--unplaced]   our timers (not shipped by a package): name, repo, schedule, lane, project, runs with (servers, sessions, home or unplaced), in git yes/no, scope;
+  on NAME [--by WHO] | off NAME [--by WHO]   switch a job on or off: off stops its timer and keeps it stopped across a reboot (a marker file under the state folder's job-off/
+                                 and a drop-in beside the timer; never `systemctl disable`, which would delete the link of a linked unit), on starts it again;
+                                 every change appends one line to <state folder>/job-switch.log (time, who, job, from, to)
+  list [--unplaced]   our timers (not shipped by a package): name, repo, schedule, lane, project, runs with (servers, sessions, home or unplaced), in git yes/no, scope, state (on or off);
                                  --unplaced: only the jobs with no valid placement
   set-project NAME PROJECT [--checkout DIR] [--quiet]   write X-Project=PROJECT into the service's git file (replacing one, or after X-Model-Lane=); prints what to commit
   set-runs-with NAME PLACEMENT [--checkout DIR] [--quiet]   write X-Runs-With=PLACEMENT (servers | sessions | home) into the service's git file (replacing one, or after X-Project=); prints what to commit
@@ -71,6 +74,8 @@ USAGE = {
     "remove": "usage: sala job remove NAME [--checkout DIR]",
     "relink": "usage: sala job relink NAME",
     "list": "usage: sala job list [--unplaced]",
+    "on": "usage: sala job on NAME [--by WHO]\n  starts the job's timer again and keeps it on across a reboot; NAME is a job of `sala job list`; one line is added to the switch log",
+    "off": "usage: sala job off NAME [--by WHO]\n  stops the job's timer and keeps it stopped across a reboot (never systemctl disable); NAME is a job of `sala job list`; one line is added to the switch log",
     "check": "usage: sala job check [--post] [--quiet]",
     "set-project": "usage: sala job set-project NAME PROJECT [--checkout DIR] [--quiet]",
     "set-record": "usage: sala job set-record NAME|--all [--checkout DIR] [--quiet]",
@@ -659,12 +664,161 @@ def cmd_list(args):
         states = [in_git(row["service_path"], repos, row["script"]), in_git(row["timer_path"], repos, row["script"])]
         repo = next((r for _, _, r, _ in states if r), None) or (repo_of(row["script"], repos) if row["script"] else None)
         git_ok = all(ok for ok, _, _, _ in states)
-        rows.append((row["timer"][:-6], repo or "-", "; ".join(row["schedule"]) or "-", row["lane"] or "-", row["project"] or "-", placed, "yes" if git_ok else "no", row["scope"]))
-    head = ("NAME", "REPO", "SCHEDULE", "LANE", "PROJECT", "RUNS WITH", "IN GIT", "SCOPE")
+        rows.append((row["timer"][:-6], repo or "-", "; ".join(row["schedule"]) or "-", row["lane"] or "-", row["project"] or "-", placed, "yes" if git_ok else "no", row["scope"],
+                     "off" if row["scope"] == "user" and is_off(row["timer"][:-6]) else "on"))
+    head = ("NAME", "REPO", "SCHEDULE", "LANE", "PROJECT", "RUNS WITH", "IN GIT", "SCOPE", "STATE")
     w = [max(len(str(x[i])) for x in rows + [head]) for i in range(len(head))]
     for r in [head] + rows:
         say("  ".join(str(c).ljust(w[i]) for i, c in enumerate(r)).rstrip())
     return 0
+
+
+# ---- on / off ---------------------------------------------------------------------------------------------------------------------------
+# A job is OFF when its marker file <state folder>/job-off/NAME exists. `off` writes the marker, puts a drop-in beside the timer
+# (~/.config/systemd/user/NAME.timer.d/sala-job-off.conf: ConditionPathExists=!MARKER) so that a boot does not start the timer while the marker
+# is there, and stops the timer. It never runs `systemctl disable`: on a linked unit that deletes the link (docs/units.md). `on` removes the marker and
+# starts the timer. The drop-in stays after `on` (with no marker its condition holds), so a later `off` has nothing to write twice.
+
+OFF_DROPIN = "sala-job-off.conf"
+SWITCH_LOG = "job-switch.log"
+WHO_MAX = 80
+
+
+def off_dir():
+    return os.path.join(state_dir(), "job-off")
+
+
+def off_marker(name):
+    return os.path.join(off_dir(), name)
+
+
+def is_off(name):
+    return os.path.lexists(off_marker(name))
+
+
+def dropin_dir(name):
+    return os.path.join(user_dir(), name + ".timer.d")
+
+
+def clean_who(text):
+    """One printable line of at most WHO_MAX characters, with no tab in it (the log's separator)."""
+    out = "".join(c if c.isprintable() and c != "\t" else " " for c in str(text or ""))
+    return " ".join(out.split())[:WHO_MAX]
+
+
+def session_name():
+    """The calling session's name: its id (SALA_SESSION_ID) looked up in the registry (<state folder>/sessions.json); "a session" when the registry
+    does not know the id (an id is no name, so it is not written); empty when no session calls."""
+    sid = (os.environ.get("SALA_SESSION_ID") or "").strip()
+    if not sid:
+        return ""
+    try:
+        import json
+        rows = json.loads(read_text(os.path.join(state_dir(), "sessions.json"))).get("sessions") or {}
+        name = (rows.get(sid) or {}).get("name") if isinstance(rows, dict) else None
+    except (ValueError, AttributeError):
+        name = None
+    return clean_who(name) or "a session"
+
+
+def switch_who(by):
+    """--by WHO (the web gives the signed-in owner), else the calling session's name, else the signed-in user of the shell."""
+    who = clean_who(by) or session_name()
+    if who:
+        return who
+    try:
+        import getpass
+        return clean_who(getpass.getuser()) or "unknown"
+    except Exception:
+        return "unknown"
+
+
+def log_switch(who, name, was, now):
+    line = "\t".join((time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), who, name, was, now)) + "\n"
+    os.makedirs(state_dir(), exist_ok=True)
+    fd = os.open(os.path.join(state_dir(), SWITCH_LOG), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    try:
+        os.write(fd, line.encode("utf-8"))   # one write: lines of two callers never mix
+    finally:
+        os.close(fd)
+
+
+def write_marker(name, who):
+    os.makedirs(off_dir(), exist_ok=True)
+    tmp = off_marker(name) + ".tmp%d" % os.getpid()
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("%s\t%s\n" % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), who))
+    os.replace(tmp, off_marker(name))
+
+
+def dropin_text(name):
+    return ("# Written by `sala job off`: while this file exists, the timer is not started (a reboot keeps the job off). `sala job on` removes it.\n"
+            "[Unit]\nConditionPathExists=!%s\n" % off_marker(name).replace("%", "%%"))
+
+
+def write_dropin(name):
+    d = dropin_dir(name)
+    path = os.path.join(d, OFF_DROPIN)
+    want = dropin_text(name)
+    if read_text(path) == want:
+        return False
+    os.makedirs(d, exist_ok=True)
+    tmp = path + ".tmp%d" % os.getpid()
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(want)
+    os.replace(tmp, path)
+    return True
+
+
+def cmd_switch(args, to):
+    verb = "on" if to == "on" else "off"
+    pos, o = parse_flags(args, {"--by": ("by", 0)}, verb)
+    if len(pos) != 1:
+        die("give the job's name", verb)
+    name = pos[0]
+    if not NAME_RE.match(name):
+        die("%r is not a job name" % name, verb)
+    row = next((r for r in scan(load_repos()) if r["timer"] == name + ".timer"), None)   # sala job's own list: ours, not a package's
+    if row is None:
+        die("no job %r in `sala job list`: sala job switches only the jobs it lists" % name, verb, 1)
+    if row["scope"] != "user":
+        die("%s is a system-scope job: sala never uses root; switch it yourself, as root" % name, verb, 1)
+    was = "off" if is_off(name) else "on"
+    if was == to:
+        say("%s is already %s" % (name, to))
+        return 0
+    who = switch_who(o.get("by"))
+    if to == "off":
+        write_marker(name, who)
+        write_dropin(name)
+        ctl("daemon-reload")
+        r = ctl("stop", name + ".timer")
+        if r.returncode != 0:
+            try:
+                os.unlink(off_marker(name))   # not stopped: the job is still on
+            except OSError:
+                pass
+            die("could not stop %s.timer: %s" % (name, one_line(r.stderr)[:200]), verb, 1)
+    else:
+        try:
+            os.unlink(off_marker(name))
+        except OSError:
+            pass
+        r = ctl("start", name + ".timer")
+        if r.returncode != 0:
+            write_marker(name, who)   # not started: the job is still off
+            die("could not start %s.timer: %s" % (name, one_line(r.stderr)[:200]), verb, 1)
+    log_switch(who, name, was, to)
+    say("%s switched %s (was %s)" % (name, to, was))
+    return 0
+
+
+def cmd_on(args):
+    return cmd_switch(args, "on")
+
+
+def cmd_off(args):
+    return cmd_switch(args, "off")
 
 
 # ---- add / remove / relink --------------------------------------------------------------------------------------------------------
@@ -940,6 +1094,13 @@ def cmd_remove(args):
                 say("unlinked %s" % tilde(f))
             else:
                 say("%s was already removed by systemctl disable" % tilde(f))
+        for left in (os.path.join(dropin_dir(name), OFF_DROPIN), off_marker(name)):   # what `sala job off` left for this job
+            if os.path.lexists(left):
+                os.unlink(left)
+        try:
+            os.rmdir(dropin_dir(name))
+        except OSError:
+            pass
         ctl("daemon-reload")
         # a timer that failed to start (or was left loaded as failed) would otherwise stay in `systemctl --user` once its file is gone; its errors do not matter
         ctl("reset-failed", name + ".timer", name + ".service")
@@ -1163,9 +1324,9 @@ def cmd_unset_record(args):
 def main(argv):
     verb = argv[0] if argv else ""
     fn = {"add": cmd_add, "list": cmd_list, "remove": cmd_remove, "relink": cmd_relink, "check": cmd_check, "set-project": cmd_set_project,
-          "set-runs-with": cmd_set_runs_with, "set-record": cmd_set_record, "unset-record": cmd_unset_record}.get(verb)
+          "set-runs-with": cmd_set_runs_with, "set-record": cmd_set_record, "unset-record": cmd_unset_record, "on": cmd_on, "off": cmd_off}.get(verb)
     if fn is None:
-        print("usage: sala job add|list|remove|relink|check|set-project|set-runs-with|set-record|unset-record …  (sala job --help)", file=sys.stderr)
+        print("usage: sala job add|list|on|off|remove|relink|check|set-project|set-runs-with|set-record|unset-record …  (sala job --help)", file=sys.stderr)
         return 2
     return fn(argv[1:]) or 0
 

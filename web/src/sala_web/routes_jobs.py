@@ -1,0 +1,53 @@
+"""GET /api/jobs and POST /api/jobs/<job>/switch: the recurring jobs of both machines and their on/off switch (jobs.py).
+
+Both are the owner's (app.py's `owned`: the sign-in guard of every route, then the owner list). GET /api/schedules is unchanged beside them.
+The switch runs the verb itself, `sala job on|off NAME --by <the signed-in owner>`, so the page and the command line share one code path, one
+state file and one log. It reaches only this machine's own jobs: the other machine is read over ssh and never written.
+"""
+
+from __future__ import annotations
+
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+
+from . import jobs as JB
+from .apphelpers import _err
+
+HEAD = {"Cache-Control": "no-store"}
+
+
+def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
+    peers = JB.PeerCache()
+
+    async def get_jobs(request: Request) -> Response:
+        # this machine from the last reading of systemd (the Schedules tab's, served at once) with the switch state read now; the other machine
+        # over ssh, read only, kept 30 s; ?fresh=1 asks both again
+        fresh = request.query_params.get("fresh") == "1"
+        reading = st.schedules.get(fresh=fresh)
+        out = await run_in_threadpool(JB.board, reading, settings.sala_state_dir, peers, fresh)
+        return JSONResponse(out, headers=HEAD)
+
+    async def switch_job(request: Request) -> Response:
+        name = request.path_params["job"]
+        if not JB.NAME_RE.match(name):
+            return _err(404, "no such job")
+        body = await read_json_post(request)
+        if isinstance(body, Response):
+            return body
+        to = body.get("state") if isinstance(body, dict) and set(body) == {"state"} else None
+        if to not in ("on", "off"):
+            return _err(400, 'body must be {"state": "on"} or {"state": "off"}')
+        who = await run_in_threadpool(owners.email_of, request) or "owner"
+        rc, words = await run_in_threadpool(JB.switch, settings.sala_cmd, name, to, who)
+        if rc == 0:
+            return JSONResponse({"ok": True, "job": name, "state": to, "message": words}, headers=HEAD)
+        if rc == 1:
+            return _err(404 if " no job " in f" {words} " else 409, words)
+        return _err(502, "the switch did not run")
+
+    return [
+        Route("/api/jobs", owned(get_jobs)),
+        Route("/api/jobs/{job}/switch", owned(switch_job), methods=["POST"]),
+    ]
