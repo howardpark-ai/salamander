@@ -5,6 +5,7 @@
      #sessions                  overview
      #schedules, #machines,     schedules, machines,
      #usage, #new, #harness     usage, new, harness
+     #jobs                      jobs
      (#list, list               read as #sessions: the Session list of before is the Agents tab)
      #s=<name>                  s/<name> in Advanced; outside it chat or s/<the session's id> (`named` below)
      #chat                      chat                (the page only: the chat session's chat view, its strip and panel; #s=<that session> is its plain view)
@@ -35,7 +36,7 @@
   const html = document.documentElement;
   const UI = html && html.dataset ? html.dataset.ui : "";
   const V3 = UI === "v3";
-  const PLAIN = new Map([["#sessions", "overview"], ["#schedules", "schedules"], ["#machines", "machines"], ["#usage", "usage"], ["#new", "new"], ["#harness", "harness"]]);
+  const PLAIN = new Map([["#sessions", "overview"], ["#schedules", "schedules"], ["#machines", "machines"], ["#usage", "usage"], ["#new", "new"], ["#harness", "harness"], ["#jobs", "jobs"]]);
   const root = () => new URL("./", document.baseURI);
   const decode = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
   const hasPayload = (view) => /^#(search|side=|board=)/.test(view);   // a view whose address has a query of its own
@@ -143,7 +144,13 @@
     },
   };
 
-  window.SalaAddress = { path, read, here, url, fallback, board: BOARD, named: (fn) => { named = fn; } };
+  /* A push's link is `<view>#m=<id>`: the id of a message of that view's thread (its data-uuid). It names no view (path() has none), so the view is the path's
+     and the fragment is left over; takeMessage() hands it over once (app.js lights the message), and the address is rewritten to the view's own path. */
+  const messageOf = (hash) => { const m = /^#m=([^&]+)$/.exec(hash || ""); return m ? decode(m[1]) : null; };
+  let pushed = messageOf(location.hash);
+
+  window.SalaAddress = { path, read, here, url, fallback, board: BOARD, named: (fn) => { named = fn; },
+    messageOf, takeMessage: () => { const id = pushed; pushed = null; return id; } };
 
   const written = location.hash && path(location.hash);
   if (written !== "" && written !== null && !/^s\//.test(written) && read(location) !== null) history.replaceState(history.state, "", url(location.hash));   // a session's name waits for app.js: its address is not the name outside Advanced

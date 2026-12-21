@@ -64,7 +64,7 @@ def test_a_row_has_the_nine_things_the_page_shows(tmp_path):
     assert r["use"] == "Run the watchdog: the queue, the heals and the post-boot report"
     assert (r["machine"], r["state"], r["lane"], r["owner"], r["schedule"]) == (MINE, "on", "subscription-1", "projects/demo", "every 2 min")
     assert r["next"] == FAKE["timers"][0]["next"]
-    assert set(r) == {"name", "use", "machine", "state", "switchable", "lane", "owner", "schedule", "next", "last"}
+    assert set(r) == {"name", "use", "use_ko", "machine", "state", "switchable", "lane", "owner", "schedule", "plain_parts", "next", "last"}
 
 
 def test_the_last_result_is_the_run_record_else_systemd_s_word_else_none(tmp_path):

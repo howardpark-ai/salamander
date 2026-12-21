@@ -151,7 +151,7 @@ def ledger_lines(root, session, z, now_ms=None):
 def relay_lines(root, session, now_ms=None, lo=None, hi=None):
     """(lines, bad): `row ROW relay-unanswered` for each relay that reached `session` (a store line from "other" to the session: a message a back session sent it) when the
     session's turn then ended (a `turn_end` line after the relay) and no store line addressed to "user" came after the relay: the front agent answered in its own pane
-    only. A voided (refused) reply does not count as an answer. Only relays of the ledger's look-back (and of --since/--until, when given) are read. `error store <ExceptionName>`
+    only (the Stop hook stores a reply to a relay for "user" only when it opens with the owner's mark, so an unmarked one counts as not told). A voided (refused) reply does not count as an answer. Only relays of the ledger's look-back (and of --since/--until, when given) are read. `error store <ExceptionName>`
     (bad) when the store cannot be read. Read-only."""
     sys.dont_write_bytecode = True
     src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "src")

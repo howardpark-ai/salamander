@@ -188,7 +188,7 @@ window.SalaThreadLayer = (() => {
       if (mine.laterAt !== null && !document.hidden) mine.later = setTimeout(() => { mine.later = 0; if (mine === st) soon(); }, Math.max(mine.laterAt, 0.5) * 1000);
       mine.busy = !!page.busy; mine.loaded = true; mine.failed = false; mine.delay = RETRY_MS;
       // the transcript's copy of a message takes its pending bubble's place
-      for (const m of mine.items) if (ownWords(m) && !had.has(m.uuid)) { const p = matchPending(m, !first); if (p) dropPending(p); }
+      for (const m of mine.items) if (ownWords(m) && !had.has(m.uuid)) mergePending(m, !first);
       const end = mine.items.length ? mine.items[mine.items.length - 1].uuid : null;
       if (!first && end !== last && !chatScroll.pinned) chatScroll.unseen = true;
       render();

@@ -44,6 +44,13 @@ MS = lambda minute: CT._ms(ts(minute))    # noqa: E731  (the epoch ms of a made-
 
 
 @pytest.fixture(autouse=True)
+def _writer_sends_every_reply(monkeypatch):
+    """These tests are about what the view, the count and the push do with a stored reply addressed to the owner, including one of a turn he did not start. The Stop hook now
+    stores no such reply for him (chatstore.delivers_to_chat), so the writer is set to send every reply, and the view's own rules are held as before."""
+    monkeypatch.setattr(CS, "delivers_to_chat", lambda origin, text: True)
+
+
+@pytest.fixture(autouse=True)
 def _rm_tmp(tmp_path):
     yield
     shutil.rmtree(tmp_path, ignore_errors=True)

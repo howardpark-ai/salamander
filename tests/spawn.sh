@@ -802,6 +802,8 @@ if a[:2] == ["post", "project-agent"]:
     o = {a[i]: (a[i + 1] if i + 1 < len(a) else "") for i in range(4, len(a)) if a[i].startswith("--")}
     r = subprocess.run(["tmux", "-S", os.environ["SALA_TMUX_SOCKET"], "has-session", "-t", "=" + name], capture_output=True)
     open(home + "/client-pane-at-call.txt", "a").write("%s %s\n" % (name, "pane-existed" if r.returncode == 0 else "no-pane"))
+    if key.count("/") > 1 or (proj(load(), key) or {}).get("hub"):   # stackshot keeps an agents map on a hub page only: a sub-page, or a page with a hub: line, is a 400 naming the page to use
+        sys.stderr.write("stackshot: agent not registered [400] %s is not a hub page: the agents map is kept on %s; list the agent there\n" % (key, key)); sys.exit(1)
     if mode == "down": sys.stderr.write("stackshot: not reached [0] connection refused\n"); sys.exit(1)
     if mode in ("409", "403", "400"): sys.stderr.write("stackshot: agent not registered [%s] stub reason %s for %s\n" % (mode, mode, name)); sys.exit(1)
     if mode == "stale":   # the published file stays as it was but is an hour old, and it does not list the name yet
@@ -896,6 +898,38 @@ tmux kill-session -t =gamma-rec-rcv 2>/dev/null
 creset; : > "$HOME/tmux-fail-new"; run gamma-rec-rcv2 --project projects/foo --role back --mandate "rcv2 work" --lane subscription-1; rm -f "$HOME/tmux-fail-new"
 run gamma-rec-rcv2 --project projects/foo --role front --mandate "rcv2 work" --lane subscription-1
 [ "$RC" != 0 ] && [ "$(cposts)" = 1 ] && has "$OUT" "as a back agent" && ! tmux has-session -t =gamma-rec-rcv2 2>/dev/null && ok "gate: a retry that names the other side is refused by the record, nothing registered twice" || bad "gate repeat other side: rc=$RC calls=$(cposts) — $OUT"
+
+# A SUB-PAGE (or a page with a hub: line) is no hub page: stackshot keeps the agents map on the hub page and answers a 400 for any other. The spawn lists the agent on the hub page, before any pane
+HUBREC='{"projects/foo": {"gamma-rec-main": [true, "Rowan contact (record)"]}, "projects/foo/sub": {}, "projects/foo/sub/deep": {}, "example/comp": {}}'
+hubrec() { mkrec 5 "$HUBREC"; python3 - "$SALA_PROJECT_RECORD" <<'PY'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p))
+for v in d["projects"].values():
+    if v["key"] == "example/comp": v["hub"] = "projects/foo"
+json.dump(d, open(p, "w"))
+PY
+}
+hubrec; creset; S0=$(sessions)
+fakeenv "$(uuid 71)" gamma-rec-subp
+run gamma-rec-subp --project projects/foo/sub --role back --mandate "sub work" --lane subscription-1
+[ "$RC" = 0 ] && [ "$(cposts)" = 1 ] && grep -q "post project-agent projects/foo gamma-rec-subp --role subp --back --mandate sub work --sender sala-spawn" "$HOME/client-calls.txt" && has "$OUT" "projects/foo/sub is not a hub page: its agents map is kept on projects/foo" && tmux has-session -t =gamma-rec-subp 2>/dev/null \
+    && ok "hub: a spawn on a sub-page lists the agent on its hub page (projects/foo), says so, and starts the pane" || bad "hub sub-page: rc=$RC calls=$(cat "$HOME/client-calls.txt") — $OUT"
+[ "$(cat "$HOME/client-pane-at-call.txt")" = "gamma-rec-subp no-pane" ] && ok "hub: the registration was asked before the pane existed" || bad "hub pane at call: $(cat "$HOME/client-pane-at-call.txt")"
+tmux kill-session -t =gamma-rec-subp 2>/dev/null
+creset; fakeenv "$(uuid 72)" gamma-rec-deepp
+run gamma-rec-deepp --project projects/foo/sub/deep --role back --mandate "deep work" --lane subscription-1
+[ "$RC" = 0 ] && grep -q "post project-agent projects/foo gamma-rec-deepp --role deepp --back" "$HOME/client-calls.txt" && ok "hub: a page two levels down lists on the top-level hub page" || bad "hub deep: rc=$RC calls=$(cat "$HOME/client-calls.txt") — $OUT"
+tmux kill-session -t =gamma-rec-deepp 2>/dev/null
+creset; fakeenv "$(uuid 73)" gamma-rec-linked
+run gamma-rec-linked --project example/comp --role back --mandate "linked work" --lane subscription-1
+[ "$RC" = 0 ] && grep -q "post project-agent projects/foo gamma-rec-linked --role linked --back" "$HOME/client-calls.txt" && ok "hub: a page whose record entry names a hub lists on that hub page" || bad "hub line: rc=$RC calls=$(cat "$HOME/client-calls.txt") — $OUT"
+tmux kill-session -t =gamma-rec-linked 2>/dev/null
+creset; echo 400 > "$HOME/client-mode"; S0=$(sessions); run gamma-rec-subno --project projects/foo/sub --role back --mandate "sub work"
+[ "$RC" = 6 ] && [ "$(sessions)" = "$S0" ] && [ "$(cat "$HOME/client-pane-at-call.txt")" = "gamma-rec-subno no-pane" ] && ok "hub: a refusal on the hub page still ends before any pane (exit 6, no session)" || bad "hub refused: rc=$RC sessions=$(sessions) — $OUT"
+rm -f "$HOME/client-mode"
+creset; run gamma-rec-subdry --project projects/foo/sub --role back --mandate "sub work" --dry-run
+[ "$RC" = 0 ] && has "$OUT" "list it on projects/foo as a back agent" && [ "$(cposts)" = 0 ] && [ "$(sessions)" = "$S0" ] && ok "hub: the dry run names the hub page and asks nothing" || bad "hub dry: rc=$RC — $OUT"
+mkrec 5 "$REC"; creset
 
 # a real spawn with --role none: the pane starts, the row has the project, no role and no_role=1, nothing is registered with stackshot
 creset; run gamma-rec-sess --project projects/foo --role none

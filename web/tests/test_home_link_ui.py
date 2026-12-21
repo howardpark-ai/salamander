@@ -39,6 +39,7 @@ PAGES = {
     "lane": ("/lane/subscription-1", "/lane/{id}"),
     "search": ("/search?q=demo", "/search"),
     "harness": ("/harness", "/harness"),
+    "jobs": ("/jobs", "/jobs"),
     "board": ("/board?/closed", "/board"),
     "new": ("/new", "/new"),
     "side": ("/side", "/side"),
@@ -109,7 +110,7 @@ def _open(browser, served, monkeypatch, name, size, scheme="dark"):
     else:
         open_at(browser, served, monkeypatch, path if name == "board" else "/v3" + path, size, scheme=scheme, ready="")   # /v3/<view> is a 302 to the view; a plain view path would open the old page in these tests (conftest old_url)
         assert wait_for(browser, "document.body.classList.contains('overview-open') || document.body.classList.contains('new-open') || "
-                                 "document.body.classList.contains('search-open') || document.body.classList.contains('harness-open') || document.body.classList.contains('board-open')", 30.0), f"{name}: no page opened"
+                                 "document.body.classList.contains('search-open') || document.body.classList.contains('harness-open') || document.body.classList.contains('jobs-open') || document.body.classList.contains('board-open')", 30.0), f"{name}: no page opened"
 
 
 FACTS = r"""(() => {
@@ -150,7 +151,7 @@ def test_the_logo_is_in_the_header_and_goes_to_the_chat(served, browser, monkeyp
     browser.evaluate("document.getElementById('v3-home').click()")
     assert wait_for(browser, "location.pathname === '/chat'", 15.0), f"{name}: the logo did not open the chat: {browser.evaluate('location.href')}"
     browser.wait_ready()
-    after = browser.evaluate("""(() => ({ pages: ['overview-open', 'new-open', 'search-open', 'harness-open', 'board-open'].filter((c) => document.body.classList.contains(c)),
+    after = browser.evaluate("""(() => ({ pages: ['overview-open', 'new-open', 'search-open', 'harness-open', 'jobs-open', 'board-open'].filter((c) => document.body.classList.contains(c)),
       chat: document.getElementById('chat-pane').getClientRects().length, home: (document.getElementById('v3-home') || {getClientRects: () => []}).getClientRects().length }))()""")
     assert after["pages"] == [] and after["chat"] > 0 and after["home"] == 0, f"{name}: after the logo the page is not the chat, or still has the logo: {after}"
 
@@ -246,7 +247,7 @@ def test_on_a_desktop_the_sidebars_wordmark_is_the_one_logo_and_goes_to_the_chat
     browser.evaluate(f"document.getElementById('{way}').click()")
     assert wait_for(browser, "location.pathname === '/chat'", 15.0), f"{name}: {way} did not open the chat: {browser.evaluate('location.href')}"
     browser.wait_ready()
-    after = browser.evaluate("""(() => ({ pages: ['overview-open', 'new-open', 'search-open', 'harness-open', 'board-open'].filter((c) => document.body.classList.contains(c)), chat: document.getElementById('chat-pane').getClientRects().length }))()""")
+    after = browser.evaluate("""(() => ({ pages: ['overview-open', 'new-open', 'search-open', 'harness-open', 'jobs-open', 'board-open'].filter((c) => document.body.classList.contains(c)), chat: document.getElementById('chat-pane').getClientRects().length }))()""")
     assert after["pages"] == [] and after["chat"] > 0, f"{name}: after the wordmark the page is not the chat: {after}"
 
 

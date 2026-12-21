@@ -31,6 +31,7 @@ from starlette.testclient import TestClient
 from sala_web import chatcausal as CC
 from sala_web import chatstore as CS
 from sala_web import chatthread as TH
+from sala_web import chatturns as CT
 from sala_web import chatunread as CU
 from sala_web import itempanel as IP
 from sala_web import itemref as IR
@@ -188,6 +189,13 @@ class Rig:
         self.typed(question)
         self.reply(text)
         return self.tick()
+
+
+@pytest.fixture(autouse=True)
+def _writer_sends_every_reply(monkeypatch):
+    """These tests are about what the view, the count and the push do with a stored reply addressed to the owner, including one of a turn he did not start. The Stop hook now
+    stores no such reply for him (chatstore.delivers_to_chat), so the writer is set to send every reply, and the view's own rules are held as before."""
+    monkeypatch.setattr(CS, "delivers_to_chat", lambda origin, text: True)
 
 
 @pytest.fixture
@@ -508,7 +516,7 @@ def test_the_final_answer_to_a_typed_turn_is_pushed_once(rig):
     (rig.settings.sala_state_dir / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {"demo-id-1": {
         "id": "demo-id-1", "name": NAME, "aliases": [], "project": None, "role": None, "state": "live", "created": "2026-01-01T00:00:00Z", "retired_at": None}}}))
     got = rig.answered("[answer] **Two** things are left.\n\nThe first is the form.")
-    assert got == [{"title": NAME, "body": "Two things are left.", "tag": "sala-chat:demo-id-1", "url": "s/demo-id-1"}]   # the id both in the tag and the url, not the name
+    assert got == [{"title": NAME, "body": "Two things are left.", "tag": "sala-chat:demo-id-1", "url": f"s/demo-id-1#m={got[0]['id']}", "id": got[0]["id"]}]   # the id both in the tag and the url, not the name
     assert rig.tick() == []
 
 
@@ -516,9 +524,9 @@ def test_the_chat_session_is_called_by_its_name_and_opens_the_chat(rig, monkeypa
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     monkeypatch.setenv("SALA_CHAT_NAME", "Pier")
     rig.typed()
-    rig.reply("[answer] Two things are left.")
+    uid = rig.reply("[answer] Two things are left.")
     rig.hooks_passed()
-    assert [(m["title"], m["url"]) for m in rig.tick()] == [("Pier", "chat")]
+    assert [(m["title"], m["url"]) for m in rig.tick()] == [("Pier", f"chat#m={uid}")]
 
 
 # ── the chat session: what its thread shows ──────────────────────────────────
@@ -542,7 +550,7 @@ def test_a_reply_marked_for_the_owner_in_the_chat(chat, value, sent):
     got = said(chat, "[for Rowan] urgent: The build is ready for you.") + chat.tick(later=NF.RECORD_WAIT_S)    # "all" waits for the hook's record
     assert len(got) == sent, got
     if sent:
-        assert got[0]["body"] == "The build is ready for you." and got[0]["url"] == "chat"
+        assert got[0]["body"] == "The build is ready for you." and got[0]["url"] == "chat#m=" + got[0]["id"]
 
 
 def test_the_chat_sends_the_answer_to_a_typed_turn_once(chat):
@@ -1391,6 +1399,77 @@ def test_a_final_text_reply_rings_once_whether_the_transcript_or_the_store_line_
     assert stored.tick() == [] and stored.tick(later=THREAD_PAST) == []     # the store line that comes after is no second ring
 
 
+# ── one ring per message: across a restart, and as the transcript grows ──────
+def test_a_peer_turns_quiet_reply_stays_quiet_when_the_transcript_grows_past_the_window_that_tells_its_turn(stored, monkeypatch):
+    """The thread page holds 60 messages, the turn window only the newest bytes of the transcript: a message of the page whose turn has left the window is
+    told by no turn, and was rung as a message of no turn once its turn's silence (a peer's plain reply) no longer held."""
+    stored.delivered(PEER)
+    stored.put("delivered", PEER, later=0.1)
+    quiet = stored.reply("[for Rowan] The build is green, no action needed.")
+    stored.put("reply", "[for Rowan] The build is green, no action needed.", later=0.2)
+    stored.hooks_passed()
+    assert stored.tick() == []
+    for n in range(3):
+        stored.typed("Question %d. " % n + "x" * 3000)
+        stored.put("typed", "Question %d. " % n + "x" * 3000, later=0.1)
+        stored.reply("Answer %d." % n)
+        stored.put("reply", "Answer %d." % n, later=0.2)
+        stored.hooks_passed()
+    monkeypatch.setattr(CT, "WINDOW_FIRST", 8000)
+    path = stored.transcript
+    lines = CT._read_window(path, path.stat().st_size, CT.WINDOW_FIRST)
+    seen = {r["uuid"] for t in CT.build_turns(lines) for r in t.replies}
+    assert len(CT.build_turns(lines)) >= 2 and quiet not in seen, "the quiet reply's turn is out of the window the notifier reads"
+    got = stored.tick()
+    assert [m["body"] for m in got] == ["Answer 2."], "only the owner's newest reply rings; the quiet one never does"
+    assert stored.tick(later=600) == []
+
+
+def test_a_reply_rings_once_across_a_restart(stored):
+    stored.typed()
+    uid = stored.reply("All done.")
+    stored.hooks_passed()
+    assert [m["body"] for m in stored.tick()] == ["All done."]
+    again = NF.Notifier(stored.settings, WP.Store(stored.settings.state_dir), NF.Presence(clock=lambda: stored.clock), now=lambda: stored.clock, grace=0)
+    before = len(stored.service.got)
+    stored.clock += 1
+    again.tick([])
+    stored.clock += 600
+    again.tick([])
+    assert len(stored.service.got) == before, "a reply the state on disk knows rings no second time"
+    done = json.loads((stored.settings.state_dir / "push-state.json").read_text())["done"]
+    assert uid in done
+
+
+def test_the_done_record_outlives_the_read_window_of_the_chat_thread(stored):
+    """An id leaves the record only after the notifier would no longer look at the message (older than the floor), never before."""
+    stored.typed()
+    uid = stored.reply("All done.")
+    stored.hooks_passed()
+    stored.tick()
+    stored.tick(later=NF.MAX_AGE_S - 600)
+    assert uid in json.loads((stored.settings.state_dir / "push-state.json").read_text())["done"]
+    assert stored.tick() == []
+
+
+def test_a_reply_push_names_its_message_in_its_payload_and_its_link(stored):
+    stored.typed()
+    uid = stored.reply("All done.")
+    stored.hooks_passed()
+    got = stored.tick()
+    assert [(m["id"], m["url"]) for m in got] == [(uid, f"chat#m={uid}")]
+
+
+def test_a_reply_the_store_rings_names_the_threads_message(stored):
+    stored.typed()
+    stored.put("typed", "status?", later=0.1)
+    uid = stored.reply("The build is green.")
+    stored.put("reply", "The build is green.", later=0.2)
+    stored.hooks_passed()
+    got = stored.tick()
+    assert [(m["body"], m["id"], m["url"]) for m in got] == [("The build is green.", uid, f"chat#m={uid}")]
+
+
 # ── the ring rule of a store reply is main's table (notify.Notifier._store_rings) ──
 PEER = "Another Claude session sent a message:\nfrom: helper\n\nThe build finished."
 
@@ -1769,3 +1848,42 @@ def test_a_reply_notification_is_tagged_by_the_session_id_so_a_rename_replaces_i
     after = Notifier._reply_event(SimpleNamespace(name="new-name", agent_id="a1b2c3d4e5f6"), "reply", "u2", "text")
     assert before["tag"] == after["tag"] == "sala-chat:a1b2c3d4e5f6"
     assert Notifier._reply_event(SimpleNamespace(name="solo", agent_id=None), "reply", "u3", "text")["tag"] == "sala-chat:solo"   # no registry row: the name
+
+
+WORKER_TAP = r"""
+const handlers = {}, posted = [], opened = [], focused = [];
+const open = process.argv[2] === "open";
+const windows = open ? [{ url: "https://sala.example.test/chat", focus: () => focused.push("chat"), postMessage: (m) => posted.push(m) }] : [];
+globalThis.self = {
+  addEventListener: (name, f) => { handlers[name] = f; },
+  skipWaiting: () => {},
+  registration: { scope: "https://sala.example.test/", showNotification: async () => {} },
+  clients: { claim: async () => {}, matchAll: async () => windows, openWindow: async (u) => opened.push(u) },
+};
+require(process.argv[1]);
+const run = async (name, event) => { let p; handlers[name]({ ...event, waitUntil: (x) => { p = x; } }); await p; };
+(async () => {
+  await run("notificationclick", { notification: { close: () => {}, data: { url: "chat#m=abc-1", id: "abc-1" } } });
+  console.log(JSON.stringify({ posted, opened, focused }));
+})();
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_a_tap_with_a_message_id_posts_the_open_window_and_brings_it_forward():
+    out = subprocess.run(["node", "-e", WORKER_TAP, str(STATIC / "sw.js"), "open"], capture_output=True, text=True, timeout=30, check=True).stdout
+    got = json.loads(out)
+    assert got == {"posted": [{"source": "sala", "kind": "open-message", "url": "chat#m=abc-1", "id": "abc-1"}], "opened": [], "focused": ["chat"]}
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_a_tap_with_a_message_id_and_no_open_window_opens_the_full_link():
+    out = subprocess.run(["node", "-e", WORKER_TAP, str(STATIC / "sw.js"), "none"], capture_output=True, text=True, timeout=30, check=True).stdout
+    assert json.loads(out) == {"posted": [], "opened": ["https://sala.example.test/chat#m=abc-1"], "focused": []}
+
+
+def test_the_page_reads_a_pushed_link_against_its_base_not_the_address_it_is_on():
+    """A link is relative to the app's root (`chat#m=..`, `s/<id>#m=..`); a session's page sits a folder below it, where the address would turn it into /s/chat."""
+    page = (STATIC / "app.js").read_text(encoding="utf-8")
+    line = next(ln for ln in page.splitlines() if "SalaAddress.read(new URL(String(d.url" in ln)
+    assert "document.baseURI" in line and "location.href" not in line
