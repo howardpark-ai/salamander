@@ -99,7 +99,7 @@ def test_every_rule_of_the_sheet_sits_under_the_v3_attribute():
 
 def test_the_header_is_hidden_and_the_buttons_are_at_least_as_big_as_a_finger_needs_in_the_sheet():
     css = re.sub(r"/\*.*?\*/", "", BAR_CSS.read_text(), flags=re.S)
-    assert re.search(r'html\[data-ui="v3"\] #top \{ display: none; \}', css)
+    assert re.search(r'html\[data-ui="v3"\] header#top \{ display: none; \}', css)
     assert re.search(r"width: 36px;[^}]*height: 36px", css)
 
 
