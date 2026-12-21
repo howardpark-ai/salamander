@@ -1,7 +1,7 @@
 """A big chat stays cheap to lay out: each message of the thread skips layout and paint while it is off screen (`content-visibility: auto`, style.css), in a headless Chromium.
 
 Held here against the real server, with a transcript of more than a page of messages:
-  - a message of the thread computes `content-visibility: auto`;
+  - an old message of the thread computes `content-visibility: auto`, the newest ones stay `visible` (a just-added node is measured at its real height, as the live `!` block's swap needs);
   - the thread opens at its end (the last message is in view);
   - a jump to a message far up the list (focusEntry, which the address fragment's jump calls) puts that message in view.
 
@@ -36,6 +36,7 @@ def test_thread_messages_skip_layout_off_screen_and_the_end_and_a_jump_still_lan
     open_page(browser, served, monkeypatch, DESKTOP, hash_="chat", layer=True)
     assert wait_for(browser, f"{THREAD}.includes('a{COUNT - 1}')", 20.0)
     assert browser.evaluate("getComputedStyle(document.querySelector('#chat > .msg')).contentVisibility") == "auto"
+    assert browser.evaluate("getComputedStyle([...document.querySelectorAll('#chat > .msg')].at(-1)).contentVisibility") == "visible"
     end = time.time() + 20
     while not browser.evaluate("scrollToBottom(), " + in_view(f"a{COUNT - 1}")) and time.time() < end:
         time.sleep(0.2)
