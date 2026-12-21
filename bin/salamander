@@ -259,6 +259,7 @@
 #                                      `init` only makes the key; `status` = key present, its short fingerprint and the server's state for it (approved | pending | unknown)
 #   salamander version | --version   print `sala <version>`: the release tag of this checkout (`v0.1.0`, or `v0.1.0-<n>-g<sha>` n commits after it), `sala unknown` with no tag (lib/version.sh)
 #   salamander web-identity      print the request headers a local caller of sala-web's socket sends when SALA_REQUIRE_SIGNIN is on (nothing when it is off; lib/web-identity.py)
+#   salamander view-door exec [--lang ko] -- <command>   run <command> with a read-only, loopback-only door to sala-web's signed-in pages for a headless render, only while it runs (lib/view-door.py)
 #   salamander config            print the effective configuration
 #
 # Config: ~/.config/salamander/config (sourced bash; see config.example).
@@ -277,6 +278,7 @@ sub="${1:-}"; shift || true
 # a tool call with nothing waiting costs one file test and no fork (lib/hook.sh sources common.sh itself once it has work)
 case "$sub" in hook) . "$SALA_ROOT/lib/hook.sh"; exit 0 ;; esac
 case "$sub" in web-identity) exec python3 -I "$SALA_ROOT/lib/web-identity.py" "$@" ;; esac   # the headers a local caller of sala-web's socket sends for the sign-in guard: no config sourced, nothing printed when the guard is off
+case "$sub" in view-door) exec python3 -I "$SALA_ROOT/lib/view-door.py" "$@" ;; esac   # the read-only door for a local render: no config sourced, stdlib only, alive only while its wrapped command runs
 case "$sub" in version|--version) . "$SALA_ROOT/lib/version.sh"; version_main "$@"; exit $? ;; esac   # read from the checkout's git tags: no config, no network
 . "$SALA_ROOT/lib/common.sh"
 case "$sub" in
