@@ -936,26 +936,33 @@ const bkTok = (n) => compact.format(n);
    never $0; a total that leaves one out says so in its tooltip. The words behind a (?) are the click-open box only (expEl), never inline. */
 const awTok = (n) => SalaI18n.number(n, { notation: "compact", maximumFractionDigits: 2 });
 const awIn = (f) => f.in + f.cacheRead + f.cacheWrite;
-const awDay = (sec, fmt) => dayWords(new Date(sec * 1000).toISOString(), fmt);
+const awDay = (sec, fmt = zoneDayParts) => {   // a day in its short form ("Dec 14"; Korean: month and day): the month and the day of the formatter's own parts, so a range stays on one line
+  const p = Object.fromEntries(fmt.formatToParts(new Date(sec * 1000)).map((x) => [x.type, x.value]));
+  return p.month + " " + p.day;
+};
 const awMonth = (sec) => new Intl.DateTimeFormat(SalaI18n.locale(), { month: "long", timeZone: "Asia/Seoul" }).format(new Date(sec * 1000));
 function awCost(f) {
-  const usdNode = span("s-usd", typeof f.usd === "number" ? usdEst(f.usd) : tl("ov.bk.noPrice"), f.partial ? tl("ov.bk.partial") : "");
-  usdNode.classList.add("aw-cost");
-  return usdNode;
+  return span("s-usd aw-cost", typeof f.usd === "number" ? usdEst(f.usd) : tl("ov.bk.noPrice"), f.partial ? tl("ov.bk.partial") : "");
+}
+// one entry of the block, in the spend card's own rows: a name and an amount, then a line of smaller words under it
+function awRow(name, title, cost, left, right) {
+  const row = div("s-row aw-row"), nm = div("s-name aw-name", name);
+  nm.title = title || name;
+  row.append(nm, cost);
+  const sub = div("s-row sub aw-subrow");
+  sub.append(left);
+  if (right) sub.append(right);
+  return [row, sub];
 }
 function awsCounts(a) {
   const box = div("aw-counts");
   const head = div("aw-h");
-  head.append(span("aw-title", tl("ov.c.thisWeek")), span("aw-range", tl("ov.aws.toNow", { from: awDay(a.weekStart) })));
-  const cols = div("aw-grid aw-cols");
-  const cost = span("aw-colcost", tl("ov.aws.cost"));
-  cost.append(expEl("ov.aws.costTip"));
-  cols.append(span(""), span("aw-col", tl("ov.aws.in")), span("aw-col", tl("ov.aws.out")), cost);
-  box.append(head, cols);
+  const hint = expEl("ov.aws.costTip");
+  head.append(span("aw-title", tl("ov.c.thisWeek")), span("aw-range", tl("ov.aws.toNow", { from: awDay(a.weekStart) })), hint);
+  box.append(head);
   for (const m of a.models) {
-    const f = m.week, row = div("aw-grid aw-row");
-    row.append(span("aw-name", m.model ? modelLabel(m.model) : m.name), span("aw-n", awTok(awIn(f))), span("aw-n", awTok(f.out)), awCost(f));
-    box.append(row);
+    const f = m.week, name = m.model ? modelLabel(m.model) : m.name;
+    box.append(...awRow(name, name, awCost(f), span("s-in", tl("ov.aws.inOut", { in: awTok(awIn(f)), out: awTok(f.out) }))));
   }
   const lastEnd = a.weekStart - 1;
   const totals = [
@@ -965,11 +972,10 @@ function awsCounts(a) {
   ];
   const sum = div("aw-sums");
   for (const [key, label, range] of totals) {
-    const t = a.total[key], row = div("aw-grid aw-row aw-total aw-" + key);
-    const name = div("aw-name");
-    name.append(div("aw-label", label), div("aw-sub", range));
-    row.append(name, span("aw-n aw-sumn", awTok(awIn(t) + t.out)), awCost(t));
-    sum.append(row);
+    const t = a.total[key];
+    const [row, sub] = awRow(label, label, awCost(t), span("aw-sub", range), span("s-in aw-tok", tl("ov.aws.tokens", { n: awTok(awIn(t) + t.out) })));
+    row.classList.add("aw-total", "aw-" + key);
+    sum.append(row, sub);
   }
   box.append(sum);
   return box;
@@ -1025,24 +1031,23 @@ function bedrockCardBody(a) {
     row.append(div("c-line c-foot s-est", tl("ov.bk.estimate", { asOf: a.pricesAsOf })), expEl(["ov.bk.estTip", { asOf: a.pricesAsOf }]));
     return row;
   };
-  const remove = () => div("l-strip", tl("ov.bk.remove"));
   if (state === "not_connected") {
     const set = a.settings || {};
     card.append(div("q-dormant-line", tl("ov.bk.notConnected")));
     for (const [k, key] of [["ov.bk.set.credentials", "credentials"], ["ov.bk.set.profile", "profile"], ["ov.bk.set.profiles", "profiles"]]) {
       card.append(bkSetting(tl(k), tl(set[key] ? "ov.bk.set.on" : "ov.bk.set.off")));
     }
-    card.append(bkSetting(tl("ov.bk.lineSetting"), String(a.line)), est(), foot(), remove());
+    card.append(bkSetting(tl("ov.bk.lineSetting"), String(a.line)), est(), foot());
   } else if (state === "cant_read") {
-    card.append(div("q-dormant-line", tl(BK_READ_WORDS[a.reason] || BK_READ_WORDS.failed)), bkSetting(tl("ov.bk.lineSetting"), String(a.line)), est(), foot(), remove());
+    card.append(div("q-dormant-line", tl(BK_READ_WORDS[a.reason] || BK_READ_WORDS.failed)), bkSetting(tl("ov.bk.lineSetting"), String(a.line)), est(), foot());
   } else if (state === "ok") {
     card.append(bkLine(a), bkSetting(tl("ov.bk.lineSetting"), String(a.line), "ov.bk.lineTip"), awsCounts(a));
     const unpriced = a.models.filter((m) => !m.model).map((m) => m.name);
     if (unpriced.length) card.append(div("c-line c-warn", tl("ov.bk.unpriced", { names: unpriced.join(", ") })));
-    card.append(awsFoot(a.fetchedAt), remove());
+    card.append(awsFoot(a.fetchedAt));
   } else {   // pending: the lines the answer will fill, quiet, until the first read lands
     card.classList.add("q-pending");
-    card.append(div("c-line", " "), est(), pendingFoot(), remove());
+    card.append(div("c-line", " "), est(), pendingFoot());
   }
   return card;
 }

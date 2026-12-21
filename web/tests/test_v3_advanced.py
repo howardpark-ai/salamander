@@ -70,8 +70,8 @@ def test_the_table_says_which_views_close_with_the_switch_off_and_which_with_it_
 @needs_node
 def test_the_usage_analysis_is_the_one_piece_the_owner_keeps_with_advanced_off():
     rows = {r["name"]: r for r in run("console.log(JSON.stringify(GATE));")}
-    assert {n for n, r in rows.items() if r["when"] == "owner"} == {"overview-tabs", "usage-panel", "usage-view", "usage-row"}
-    for n in ("schedules-row", "machines-row", "agents-tab", "schedules-tab", "machines-tab", "schedules-reload", "machines-reload", "agents-table", "schedules-panel", "machines-panel"):
+    assert {n for n, r in rows.items() if r["when"] == "owner"} == {"overview-tabs", "usage-panel", "usage-view", "usage-row", "schedules-tab", "schedules-reload", "schedules-panel", "schedules-view"}
+    for n in ("schedules-row", "machines-row", "agents-tab", "machines-tab", "machines-reload", "agents-table", "machines-panel"):
         assert rows[n]["when"] == "advanced", n
     # (on, owner) -> is the row shown
     got = run("const r = {}; for (const row of GATE) r[row.name] = [[false, true], [true, true], [false, false], [true, false], [false, 'yes'], [undefined, undefined]].map(([on, o]) => shown(row, on, o)); console.log(JSON.stringify(r));")
@@ -82,7 +82,7 @@ def test_the_usage_analysis_is_the_one_piece_the_owner_keeps_with_advanced_off()
             assert got[n] == [False, True, False, True, False, False], (n, got[n])
     # the views: the usage address opens for the owner with Advanced off, the other fleet views do not
     u = run("const r = {}; for (const v of ['#usage', '#schedules', '#machines', '#lane=api']) r[v] = [[false, true], [false, false]].map(([on, o]) => { const c = closed(v, on, o); return c && c.name; }); console.log(JSON.stringify(r));")
-    assert u == {"#usage": [None, "usage-view"], "#schedules": ["schedules-view", "schedules-view"], "#machines": ["machines-view", "machines-view"], "#lane=api": ["lane-view", "lane-view"]}, u
+    assert u == {"#usage": [None, "usage-view"], "#schedules": [None, "schedules-view"], "#machines": ["machines-view", "machines-view"], "#lane=api": ["lane-view", "lane-view"]}, u
 
 
 @needs_node

@@ -539,6 +539,9 @@
          The frame has no address until the page asks for it; it is shown only when the board is on this page's origin -->
     <section id="board-pane" class="pane" aria-label="Board" data-i18n-aria-label="v3.menu.board">
       <iframe id="board-frame" class="board-frame" title="Board" data-i18n-title="v3.menu.board"></iframe>
+      <!-- the board's home and item page as the board's content-only fragment (board-fragment.js), in place of the frame; the notice is the shell's own sign-in, shown for a bare 401 -->
+      <div id="board-fragment" class="board-fragment"></div>
+      <div id="board-signin" class="board-signin" role="status" hidden><p data-i18n="v3.board.signin">Sign in to see the board.</p><button type="button" id="board-signin-go" data-i18n="v3.board.signin.go">Sign in</button></div>
     </section>
     <!-- the Harness page (/harness): the rules sessions follow and the harness (hook, job, audit, text) that enforces each. It only renders the
          file api/harness reads (harness.js; docs/harness-catalog.md): the header line, four filter chips, the strength legend (a click-only tip) and one card per row -->
@@ -777,6 +780,7 @@
 <!--v3--><script src="static/v3-choice.js?v={{v}}"></script><!--/v3-->
 <!--v3--><script src="static/v3-legend.js?v={{v}}"></script><!--/v3-->
 <!--v3--><script src="static/v3-advanced.js?v={{v}}"></script><!--/v3-->
+<script src="static/board-fragment.js?v={{v}}"></script>
 <script src="static/app.js?v={{v}}"></script>
 <!-- the color tool's button, in the side panel (#side-colors): colortool.js and colortool-sala.js are in the head, which applied the stored look before the first paint -->
 <script>if (window.SalaColors) SalaColors.init();</script>

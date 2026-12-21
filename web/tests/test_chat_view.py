@@ -143,7 +143,10 @@ def stub_store(root, delivered: bool, text: str = NO_REPLY):
         CS.write_input(root, NAME, RELAY + "FYI, the slides are drawn.", "hook-prompt", ts_ms=ms(5))
     else:
         CS.write_input(root, NAME, "Anything new?", "hook-prompt", ts_ms=ms(5))
-    CS.write_reply(root, NAME, text, ts_ms=ms(6, 3))
+    if delivered:      # a line already on disk (write_reply writes none for a delivered message's turn now): the screen still hides it
+        CS.append(root, NAME, frm=NAME, to="user", body=text, src="hook-stop", ts_ms=ms(6, 3))
+    else:
+        CS.write_reply(root, NAME, text, ts_ms=ms(6, 3))
 
 
 def stub_lines(delivered: bool, text: str = NO_REPLY):

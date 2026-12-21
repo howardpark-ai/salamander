@@ -3,6 +3,8 @@
 usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedule SCHEDULE …] --description "…" --lane LANE
                     --project PROJECT [--runs-with PLACEMENT] [--note "…"] [--args "…"] [--scope user|system] [--checkout DIR]
        sala job list [--unplaced]
+       sala job on NAME [--by WHO]
+       sala job off NAME [--by WHO]
        sala job set-project NAME PROJECT [--checkout DIR] [--quiet]
        sala job set-runs-with NAME PLACEMENT [--checkout DIR] [--quiet]
        sala job set-record NAME|--all [--checkout DIR] [--quiet]
@@ -29,7 +31,13 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
           the servers to another box, sessions = it stays with the Claude sessions and sala, home = only on the home box. Left out, the job is still added and
           the output says it is unplaced; an invalid value is refused.
   list    our timers (not a package's): name, repo, schedule, lane, project, runs with (servers, sessions, home, or unplaced when the job has no valid
-          placement), whether the unit files are in git, scope. --unplaced: only the jobs with no placement.
+          placement), whether the unit files are in git, scope, state (on or off). --unplaced: only the jobs with no placement.
+  on|off  switch a job of `list`: off stops its timer and keeps it stopped across a reboot (a marker file in <state folder>/job-off/ and a drop-in
+          NAME.timer.d/sala-job-off.conf beside the timer: never `systemctl disable`, which deletes the link of a linked unit), on starts it again.
+          A job already in the state asked for is left as it is (exit 0, nothing logged). Every change adds one line to <state folder>/job-switch.log:
+          time (UTC), who, job, from, to. WHO: --by WHO (the web gives the signed-in owner), else the calling session's name (SALA_SESSION_ID looked
+          up in the registry), else the shell's user. An unknown NAME, a package's timer and a system-scope job are refused (exit 1); the web page's
+          switch (POST /api/jobs/NAME/switch) runs this same verb. `remove` also clears what `off` left.
   set-project  writes X-Project=PROJECT into a job's service file in git (replaces the line, or adds it after X-Model-Lane=) and prints what to
           commit (--quiet: not that); a flow-pr repo (salamander) needs the worktree as --checkout. A system-scope job (its unit file in /etc/systemd/system links to the git file) is edited the same way, with no root. A unit rendered from a template (stackshot's) is refused: edit the template.
   set-runs-with  writes X-Runs-With=PLACEMENT (servers | sessions | home) into a job's service file in git (replaces the line, or adds it after X-Project=) and
