@@ -22,6 +22,8 @@ from . import tmuxio as T
 from .apphelpers import _err, log
 from .appconst import MOD_ENTER_POLL, MOD_ENTER_WAIT, MOD_SEND_MAX
 
+PASTE_DRAW_WAIT = 0.3   # seconds after the text is pasted for the pane to draw it, before the box is read (a test with a made-up pane sets it to 0)
+
 
 def send_core(st, settings):
     def _duplicate() -> Response:
@@ -296,7 +298,7 @@ def send_core(st, settings):
                     break
         if text.strip():
             await T.paste(settings, pane, (" " if paths else "") + text)
-        await asyncio.sleep(0.3)
+        await asyncio.sleep(PASTE_DRAW_WAIT)
         captured = await T.capture(settings, pane)
         state, _ = T.input_box(captured)
         by_mod = False

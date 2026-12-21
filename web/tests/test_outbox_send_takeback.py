@@ -8,9 +8,16 @@ import time
 import pytest
 import sala_web.app as AP
 from sala_web import outbox as OB
+from sala_web import sendcore as SC
 from sala_web import sessions as S
 from sala_web import tmuxio as T
-from helpers_outbox_send import NAME, VIDEO_REF, append, cancel, cleared, env, filler, other_line, queued_before, transcript, until, user_line
+from helpers_outbox_send import NAME, VIDEO_REF, append, cancel, cleared, env, filler, other_line, queued_before, settled, transcript, until, user_line
+
+
+@pytest.fixture(autouse=True)
+def _pane_draws_at_once(monkeypatch):
+    """The made-up pane draws a pasted text at once: the sender's wait for a real pane to draw it (0.3 s a message) only slows these tests down."""
+    monkeypatch.setattr(SC, "PASTE_DRAW_WAIT", 0)
 
 
 # ── a queued message (the CLI's queue, not yet read): take back, cancel, edit ─────────────────────────────────
@@ -28,7 +35,7 @@ def test_cancel_of_a_queued_message_pulls_the_queue_back_and_the_others_go_in_ag
     assert env.pane.ups == 1 and env.pane.draft == ""                          # one Up, the box emptied again
     assert until(lambda: env.pane.queue == ["A", "C"])                          # A and C re-typed in order, not B
     assert until(lambda: env.states() == [("A", "queued", None), ("B", "withdrawn", None), ("C", "queued", None)])
-    time.sleep(0.3)
+    settled(env)
     assert env.pane.submitted == ["A", "B", "C", "A", "C"] and env.pane.ups == 1
 
 
@@ -111,7 +118,7 @@ def test_a_turn_that_ends_mid_take_back_loses_nothing_and_types_nothing_twice(en
         assert r.status_code == 200, r.text
         assert env.pane.queue == ["C"] and env.pane.submitted == ["A", "B", "C", "C"]
         assert [x[1] for x in env.states()] == ["queued", "withdrawn", "queued"]
-    time.sleep(0.4)
+    settled(env)
     assert env.pane.submitted.count("A") == 1 and env.pane.draft == "" and env.pane.ups == 1
 
 
@@ -122,7 +129,7 @@ def test_a_queue_taken_whole_before_the_up_is_too_late_and_the_recalled_prompt_i
     r = cancel(env, ids[1])
     assert r.status_code == 409 and r.json()["tooLate"] is True, r.text
     assert env.pane.draft == "" and cleared(env) == []                          # it is the session's already: not "lost text"
-    time.sleep(0.4)
+    settled(env)
     assert env.pane.submitted == ["A", "B"] and [x[1] for x in env.states()] == ["queued", "queued"]
 
 
@@ -142,7 +149,7 @@ def test_an_up_that_takes_nothing_back_changes_nothing(env):
     assert r.status_code == 409 and r.json()["busy"] is True and "nothing back" in r.json()["error"], r.text
     assert env.pane.ups == 1 and env.pane.queue == ["A", "B"] and env.pane.edits == []
     assert [x[1] for x in env.states()] == ["queued", "queued"]
-    time.sleep(0.4)
+    settled(env)
     assert env.pane.submitted == ["A", "B"]
     env.pane.up_mute = False                                                    # asked again, it works
     assert cancel(env, ids[1]).status_code == 200 and env.pane.queue == ["A"]
@@ -156,7 +163,7 @@ def test_an_up_that_cannot_be_confirmed_fails_the_queued_messages_with_their_tex
     assert env.pane.ups == 1 and env.pane.draft == "" and [x["text"] for x in cleared(env)] == ["A\nB"]
     assert env.states() == [("A", "failed", None), ("B", "failed", None)]
     assert [m["text"] for m in env.msgs()] == ["A", "B"] and all(m["error"] for m in env.msgs())
-    time.sleep(0.4)
+    settled(env)
     assert env.pane.submitted == ["A", "B"]                                  # nothing typed again by the pump
 
 
@@ -204,7 +211,7 @@ def test_folded_pastes_are_taken_back_and_the_others_are_typed_again_as_they_wer
     assert until(lambda: env.pane.queue == again), env.pane.queue           # each as it was typed, in order, the taken one not
     want = [(t, "withdrawn" if i == gone else "queued") for i, t in enumerate(texts)] + [(t, "queued") for t in new]
     assert until(lambda: [x[:2] for x in env.states()] == want), env.states()
-    time.sleep(0.3)
+    settled(env)
     assert env.pane.draft == "" and env.pane.ups == 1 and env.pane.submitted == texts + again
 
 
@@ -241,7 +248,7 @@ def test_a_folded_box_that_does_not_pair_off_is_left_as_it_is_and_every_text_is_
     assert "may still be in the terminal's input line" in notice["error"] and "Enter there would send it" in notice["error"]
     assert cleared(env)[-1]["text"].count("[Pasted text #") == left_there.count("[Pasted text #")
     assert env.post("after").json()["message"]["state"] == "held"
-    time.sleep(0.4)
+    settled(env)
     assert env.pane.draft == left_there and env.pane.edits == [] and env.pane.submitted == texts
 
 
@@ -294,7 +301,7 @@ def test_a_queue_taller_than_the_box_is_taken_back_and_what_it_showed_is_logged(
     assert until(lambda: env.pane.queue == again), env.pane.queue
     want = [(t, "withdrawn" if i == gone else "queued") for i, t in enumerate(texts)] + [(t, "queued") for t in new]
     assert until(lambda: [x[:2] for x in env.states()] == want), env.states()
-    time.sleep(0.3)
+    settled(env)
     assert env.pane.draft == "" and env.pane.ups == 1 and env.pane.submitted == texts + again
     assert [x["text"] for x in cleared(env)] == shows[:1]                       # what was in view, kept before it was cleared
 
@@ -331,7 +338,7 @@ def test_a_tall_box_that_does_not_match_is_left_as_it_is_and_every_text_is_kept(
     assert "may still be in the terminal's input line" in env.msgs()[-1]["error"]
     assert cleared(env)[-1]["text"].endswith(left_there.split("\n")[-1])        # what was in view is in the log
     assert env.post("after").json()["message"]["state"] == "held"
-    time.sleep(0.4)
+    settled(env)
     assert env.pane.draft == left_there and env.pane.edits == [] and env.pane.submitted == texts
 
 
@@ -355,7 +362,7 @@ def test_a_tall_box_of_folds_alike_is_not_cleared_whether_or_not_a_fold_was_past
     want = [(t, "withdrawn" if i == 5 else "failed") for i, t in enumerate(texts)]
     assert [x[:2] for x in env.states()] == want + [(texts[5], "failed")], env.states()
     assert env.post("after").json()["message"]["state"] == "held"
-    time.sleep(0.4)
+    settled(env)
     assert env.pane.draft == left_there and env.pane.edits == [] and env.pane.submitted == texts
 
 
@@ -369,7 +376,7 @@ def test_text_pasted_at_the_terminal_that_ends_a_folded_message_and_fills_the_vi
     assert env.pane.draft.endswith("\n" + tail) and env.pane.edits == []         # not cleared
     assert [x[:2] for x in env.states()] == [("one", "withdrawn"), ("two", "failed"), (texts[2], "failed"), ("one", "failed")], env.states()
     assert env.post("after").json()["message"]["state"] == "held"
-    time.sleep(0.4)
+    settled(env)
     assert env.pane.draft.endswith("\n" + tail) and env.pane.edits == [] and env.pane.submitted == texts
 
 
@@ -533,7 +540,7 @@ def test_text_in_the_box_that_is_no_message_of_salas_is_kept_as_failed_and_logge
     assert env.pane.draft == "" and [x["text"] for x in cleared(env)] == ["typed in the terminal" if alone else "A\nB\ntyped in the terminal"]
     (kept,) = [m for m in env.msgs() if m["text"] == "typed in the terminal"]
     assert kept["state"] == "failed" and "was not sent" in kept["error"]
-    time.sleep(0.4)
+    settled(env)
     assert "typed in the terminal" not in env.pane.submitted
 
 
@@ -562,7 +569,7 @@ def test_a_box_that_can_not_be_read_whole_is_left_as_it_is_and_every_text_is_kep
     assert all("could not be read whole" in m["error"] for m in env.msgs() if m["state"] == "failed")
     env.pane.mode = "idle"
     d = env.post("D").json()["message"]
-    time.sleep(0.4)                                                              # several ticks of the sender
+    settled(env)                                                              # several ticks of the sender
     assert env.pane.draft == left_there and env.pane.edits == [] and env.pane.submitted == ["A", "B", "C"]
     assert env.states()[-1][:2] == ("D", "held")
     r = cancel(env, d["id"])
@@ -603,7 +610,7 @@ def test_an_up_that_was_not_sala_webs_fails_the_pulled_message_with_its_text(env
     env.pane.queue = []
     assert until(lambda: env.states() == [("A", "failed", None)])
     assert "pulled back" in env.msgs()[0]["error"]
-    time.sleep(0.4)
+    settled(env)
     assert env.pane.submitted == ["A"]
 
 
@@ -614,7 +621,7 @@ def test_a_message_older_than_the_give_up_is_not_failed_the_moment_its_session_i
     box.update(NAME, m["id"], created=int((time.time() - 2 * AP.OUTBOX_GIVE_UP) * 1000))
     env.row.unlink()
     assert until(lambda: env.states() == [("slept long", "held", "gone")])
-    time.sleep(0.4)
+    settled(env)
     assert env.states() == [("slept long", "held", "gone")]                      # the long while counts from when it went missing
     env.register()
     env.pane.mode = "idle"
