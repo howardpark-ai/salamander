@@ -18,7 +18,6 @@
 #   salamander op --list                                                  the queue (and what it is doing)
 #   salamander op --status <id>                                           one operation's record, queued or archived
 #   salamander op --cancel <id>                                           drop a queued one (a running one cannot be dropped)
-#   (a failed spawn, sleep or wake that a later run can pass, such as a timeout, a busy peer or a 5xx, is run again by sala: 3 more tries, 1, 2 and 4 min apart; a refusal that stays is posted once, never retried)
 #   salamander op --run <id> · --settle <id> <set> · --stuck <id>         (internal) the unit's runner; the waiter for a set; the stuck handler
 #   salamander watch --ops                                                (lib/watch.sh) the queue alone, what `op` kicks
 #
@@ -1910,12 +1909,13 @@ op_settle() {  # <id> <set> — the waiter: the set closed → judged; supersede
 # or a held lock, a stackshot that did not answer, a 5xx, 408 or 429) goes back to `queued` with `notbefore=<epoch>`; the tick leaves it alone until then. Attempts: the first run
 # and SALA_OP_RETRIES more, the delay doubling (60, 120, 240 s). Each failed attempt is an `attempt=` line on the marker and a line in the op log; no post, no claude -p, until the
 # last attempt has failed: then the one stuck notice, with the attempts counted. A failure no retry fixes (a 4xx answer other than 408 and 429, a usage error, a name or target
-# that does not resolve, an unlisted agent) is never retried: the one notice at once, with its cause. Only a failure that says it is transient is retried, so an unknown one is final.
+# that does not resolve, an unlisted agent) is never retried; a spawn is retried only for a failure before any pane exists (a status answer of the registration, a lock it never got), since a kill or a timeout can land after the session was made: the one notice at once, with its cause. Only a failure that says it is transient is retried, so an unknown one is final.
 op_retry_verb() { case " $SALA_OP_RETRY_VERBS " in *" ${1:-} "*) return 0;; esac; return 1; }   # <verb>
-op_retryable() {  # <failure text> → 0 when a later run can pass (a 5xx, 408, 429, a timeout, an unreachable or busy peer), 1 for anything else; a 4xx answer decides first
-    local t="$1" c
+op_retryable() {  # <failure text> [<verb>] → 0 when a later run can pass (a 5xx, 408, 429, a timeout, an unreachable or busy peer), 1 for anything else; a 4xx answer decides first. A spawn is run again only for a failure that happens before any pane exists (a status answer of the registration step, or the lock it never got): a kill or a timeout can land after the session was made, and a second spawn of that name would meet "already exists"
+    local t="$1" v="${2:-}" c
     for c in $(grep -o '\[[0-9]\{3\}\]' <<< "$t" | tr -d '[]'); do case "$c" in 408|429) ;; 4??) return 1;; esac; done
     for c in $(grep -o '\[[0-9]\{3\}\]' <<< "$t" | tr -d '[]'); do case "$c" in 408|429|5??) return 0;; esac; done
+    [ "$v" != spawn ] || { grep -qiE '\[0\]|still held after' <<< "$t"; return; }
     grep -qiE '\[0\]|timed out|time out|timeout|did not answer|not reached|connection (refused|reset)|temporar|try again|is busy|still held after|exited (124|137)\b' <<< "$t"
 }
 OP_RETRY_SUFFIX=""
@@ -1923,7 +1923,7 @@ op_retry() {  # <id> <failure text> → rc 0 the operation is queued again (not 
     local id="$1" why="$2" verb n max d nb; OP_RETRY_SUFFIX=""
     verb=$(op_val "$id" verb); op_retry_verb "$verb" || return 1
     max=$SALA_OP_RETRIES; case "$max" in ''|*[!0-9]*) max=3;; esac; n=$(op_val "$id" attempts); case "$n" in ''|*[!0-9]*) n=0;; esac
-    if ! op_retryable "$why"; then
+    if ! op_retryable "$why" "$verb"; then
         [ "$n" = 0 ] || OP_RETRY_SUFFIX=" (attempt $((n + 1)): this failure cannot pass on a retry, so it is not tried again)"
         return 1
     fi
@@ -2001,7 +2001,7 @@ op_run() {  # <id> — the unit's main process
         rw="$(op_run_words) exited $rc: $(op_out_tail "$id" 4)"
         op_retry "$id" "$rw" && return 0
         if [ "$verb" != spawn ] || { [ "$rc" != 3 ] && [ "$rc" != 6 ]; }; then
-            op_auto_release "$id"; op_finish "$id" stuck "$rw$OP_RETRY_SUFFIX (no claude -p: $(op_retryable "$rw" && echo "every try failed" || echo "this failure cannot pass on a retry"))"; return 0
+            op_auto_release "$id"; op_finish "$id" stuck "$rw$OP_RETRY_SUFFIX (no claude -p: $(op_retryable "$rw" "$verb" && echo "every try failed" || echo "this failure cannot pass on a retry"))"; return 0
         fi
     fi
     [ "$rc" = 0 ] || op_auto_release "$id"   # an auto spawn that did not happen gives its place back

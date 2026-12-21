@@ -30,7 +30,8 @@ EOF
 # a copy of the program whose `sleep` verb answers from a plan file (line N for call N, the last line again after that): the copy's own
 # path is the SALA_BIN the runner calls, so the stand-in sits where the verb is dispatched
 cat > "$HOME/hook.sh" <<'EOF'
-if [ "${1:-}" = sleep ] && [ -f "$HOME/plan" ]; then
+case "${1:-}" in sleep|spawn) [ -f "$HOME/plan" ] && __stub=1;; esac
+if [ -n "${__stub:-}" ] && [ -f "$HOME/plan" ]; then
     n=$(( $(cat "$HOME/calls" 2>/dev/null || echo 0) + 1 )); echo $n > "$HOME/calls"
     l=$(sed -n "${n}p" "$HOME/plan"); [ -n "$l" ] || l=$(tail -n 1 "$HOME/plan")
     printf '%s\n' "${l#*|}"; exit "${l%%|*}"
@@ -51,6 +52,8 @@ mval() { local f="$OPS/$1.op"; [ -f "$f" ] || f="$DONE/$1.op"; awk -F= -v k="$2"
 mvals() { local f="$OPS/$1.op"; [ -f "$f" ] || f="$DONE/$1.op"; awk -F= -v k="$2" '$1==k {print substr($0, length(k)+2)}' "$f" 2>/dev/null; }
 helper_runs() { [ -f "$HOME/helper-runs.txt" ] && wc -l < "$HOME/helper-runs.txt" || echo 0; }
 calls() { cat "$HOME/calls" 2>/dev/null || echo 0; }
+newspawn() {  # <id> <name> → a queued spawn of an invented name
+    printf 'id=%s\ntime=%s\nfrom=a test shell\nwords=start the probe agent\nverb=spawn\narg=%s\narg=--project\narg=projects/probe-page\narg=--role\narg=none\nstate=queued\n' "$1" "${1%%-*}" "$2" > "$OPS/$1.op"; }
 newop() {  # <id> → a queued sleep of a throwaway name
     printf 'id=%s\ntime=%s\nfrom=a test shell\nwords=put the example agent to sleep\nverb=sleep\narg=--only\narg=example-a\nstate=queued\n' "$1" "${1%%-*}" > "$OPS/$1.op"; }
 reset() { : > "$POSTS"; rm -f "$HOME/calls" "$HOME/helper-runs.txt"; }
@@ -107,6 +110,20 @@ reset; D="$((now + 4))-4"; newop "$D"
 printf '2|unknown argument --bogus\n' > "$HOME/plan"
 run "$D"
 { [ "$(calls)" = 1 ] && [ "$(mval "$D" state)" = stuck ] && [ "$(nposts "")" = 1 ] && [ "$(helper_runs)" = 0 ]; } && ok "one run, one notice, no helper" || bad "calls=$(calls) state=$(mval "$D" state) posts=$(nposts "") helper=$(helper_runs)"
+
+echo "== a spawn killed or timed out may already own its session: not run again; a failure before any pane still is"
+reset; E="$((now + 5))-5"; newspawn "$E" probe-one
+printf '137|spawn probe-one: waiting for the pane to come up\n' > "$HOME/plan"
+run "$E"
+{ [ "$(calls)" = 1 ] && [ "$(mval "$E" state)" = stuck ] && [ -z "$(mval "$E" attempts)" ]; } && ok "a killed spawn is final: one run, no retry" || bad "calls=$(calls) state=$(mval "$E" state) attempts=$(mval "$E" attempts): $(slurp "$HOME/run-$E.txt")"
+reset; F="$((now + 6))-6"; newspawn "$F" probe-two
+printf '1|spawn probe-one: registration timed out after 30 s\n' > "$HOME/plan"
+run "$F"
+{ [ "$(calls)" = 1 ] && [ "$(mval "$F" state)" = stuck ]; } && ok "a spawn that timed out is final: one run, no retry" || bad "calls=$(calls) state=$(mval "$F" state)"
+reset; G="$((now + 7))-7"; newspawn "$G" probe-three
+printf '1|registration answered [503] temporarily unavailable\n' > "$HOME/plan"
+run "$G"
+{ [ "$(mval "$G" state)" = queued ] && [ "$(mval "$G" attempts)" = 1 ]; } && ok "a 5xx from the registration step is retried" || bad "state=$(mval "$G" state) attempts=$(mval "$G" attempts)"
 
 [ "$fail" = 0 ] && echo "opretry: pass" || echo "opretry: FAIL"
 exit $fail
