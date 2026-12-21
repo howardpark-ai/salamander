@@ -109,7 +109,6 @@ html[data-ui="v3"] #sidebar #v3-nav-onit:focus-visible { outline: 2px solid var(
 html[data-ui="v3"] #v3-side-scroll #v3-screens-top .v3-nav:not(.v3-nav-folded) { padding-right: 56px; }   /* Chat: room for the count */
 @media (min-width: 761px) { html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-nav-onit { display: none; } html[data-ui="v3"][data-v3-side="folded"] #v3-side-scroll #v3-screens-top .v3-nav:not(.v3-nav-folded) { padding-right: 0; } }   /* the folded rail keeps its icons where the open list has them */
 html[data-ui="v3"] #sidebar #v3-screens-top { padding-top: 0; }
-html[data-ui="v3"] #sidebar #v3-waits { display: none; }   /* the phone's drawer only (below) */
 /* the front agent's unread count, at the Chat entry's right end (Advanced) */
 html[data-ui="v3"] #sidebar .v3-nav-count {
   flex: none; margin-left: auto; min-width: 20px; height: 20px; padding: 0 8px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
@@ -230,15 +229,14 @@ html[data-ui="v3"] #v3-bar.v3-has-call { --v3-fixed: 156px; }
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab .chev { display: none; }
 }
 
-/* THE FLOATING TOP, ON A PHONE (up to 760 px). There is no strip: the bar is a box with no height at the top of #main and what it holds floats over the screen, 8 px under the
+/* THE FLOATING TOP, ON A PHONE AND ON A WIDE SCREEN. There is no strip: the bar is a box with no height at the top of #main and what it holds floats over the screen, 8 px under the
    safe area's edge (#main pads that inset itself, style.css) and 8 px in from the sides, plus their insets:
      top left    #v3-rail-open   the round menu button (the drawer), 44 x 44
      top centre  #v3-pill         the avatar and the name of the open session (v3-bar.js); a press opens the ⋯ menu where that button is drawn (Advanced)
      top right   #v3-bar-end     the call button (the Android app only) and the ⋯ button (Advanced), 44 x 44 each, with the menu under them
    The thread starts under them: every pane pads its own top (it scrolls with the content), so the first line is never covered at rest; what is scrolled past goes under the controls, as in
    other chat apps. A list the drawer opens (the strip's panel) is a card under the controls. The doubled #v3-bar id outranks the per-page rules of v3-bar.css (the logo's pages, min-height). */
-@media (max-width: 760px) {
-  html[data-ui="v3"] {
+html[data-ui="v3"] {
     --v3-fl-top: 8px;                       /* the controls' distance from the safe area's edge */
     --v3-fl-size: 44px;                     /* the least tap target (WCAG 2.5.5 and the platforms' 44 pt / 48 dp) */
     --v3-fl-pad: calc(var(--v3-fl-top) + var(--v3-fl-size));   /* the top room a pane keeps: 52 px */
@@ -265,7 +263,8 @@ html[data-ui="v3"] #v3-bar.v3-has-call { --v3-fixed: 156px; }
   html[data-ui="v3"] #v3-bar#v3-bar #v3-bar-end #top-tools { top: calc(var(--v3-fl-size) + 4px); right: 0; }
   /* the logo of the pages that are not the chat: a pill after the menu button */
   html[data-ui="v3"] #v3-bar#v3-bar #v3-home { position: absolute; z-index: 1; top: var(--v3-fl-top); left: calc(60px + env(safe-area-inset-left)); padding: 0 12px; }
-  /* the pill: avatar and name, centred between the zones */
+@media (max-width: 760px) {
+  /* the pill: avatar and name, centred between the zones (a phone's: a wide screen has the docked sidebar) */
   html[data-ui="v3"] #v3-bar#v3-bar #v3-pill {
     position: absolute; z-index: 1; top: var(--v3-fl-top); left: 50%; transform: translateX(-50%);
     display: flex; align-items: center; gap: 8px; max-width: calc(100% - 2 * var(--v3-fl-zone)); padding: 0 16px 0 4px; font: inherit; font-size: 15px; font-weight: 600; line-height: 1; cursor: pointer;
@@ -285,6 +284,7 @@ html[data-ui="v3"] #v3-bar.v3-has-call { --v3-fixed: 156px; }
   html[data-ui="v3"] body.board-open #v3-bar#v3-bar #v3-pill,
   html[data-ui="v3"] body.harness-open #v3-bar#v3-bar #v3-pill { display: none; }   /* a page that is not a session's has no name to show */
   html[data-ui="v3"] #v3-bar#v3-bar #v3-rail-who { display: none; }   /* the pill is the session's name now */
+}
   /* the strip is a card under the controls, drawn only while a list is open (the drawer's rows open it) */
   html[data-ui="v3"] #v3-bar#v3-bar #v3-bar-strip { position: absolute; z-index: 2; left: 0; right: 0; top: calc(var(--v3-fl-pad) + 4px); display: block; pointer-events: none; }
   html[data-ui="v3"] #v3-bar#v3-bar #v3-bar-strip .wait-bar,
@@ -295,11 +295,33 @@ html[data-ui="v3"] #v3-bar.v3-has-call { --v3-fixed: 156px; }
     width: auto; margin: 4px 8px 0; background-color: var(--bar-bg); border: 1px solid var(--bar-line); border-radius: 8px;
     box-shadow: 0 4px 16px color-mix(in srgb, var(--text) 25%, transparent);
   }
+@media (max-width: 760px) {
   /* the thread's room: each pane pads its top (the padding scrolls with a pane that scrolls), and what comes first in the chat's pane (the rows above the thread, the thread) starts under the controls */
   html[data-ui="v3"] #main > .pane { padding-top: var(--v3-fl-pad); }
   html[data-ui="v3"] #chat { padding-top: 0; }
   html[data-ui="v3"] #chat-pane { scroll-padding-top: var(--v3-fl-pad); }
 }
+/* a wide screen has nothing floating at the top but the ⋯ button (Advanced on): only then do the panes keep that room */
+@media (min-width: 761px) {
+  /* the list's card under the top edge, in the thread's own 920 px column */
+  html[data-ui="v3"] #v3-bar#v3-bar #v3-bar-strip { top: 8px; }
+  html[data-ui="v3"] #v3-bar#v3-bar #chat-strip-wait .wait[role="tabpanel"] { width: min(920px, calc(100% - 16px)); margin-inline: auto; }
+  html[data-ui="v3"][data-v3-advanced] #main > .pane { padding-top: var(--v3-fl-pad); }
+  html[data-ui="v3"][data-v3-advanced] #chat { padding-top: 0; }
+  html[data-ui="v3"][data-v3-advanced] #chat-pane { scroll-padding-top: var(--v3-fl-pad); }
+}
+
+/* THE CLEARED TOP STRIP (a phone and a wide screen): the Your move and On it tabs, Reload and Shell are not drawn (the ⋯ button only with Advanced on: line 60 hides it otherwise). The two lists stay in the strip
+   (they are the strip's panels, opened from the drawer's rows: v3-rail.js) and open in the bar's second row; the bar's first row is the drawer's button, the session's label and the call button. */
+html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tabs,
+html[data-ui="v3"] #v3-bar #menu-reload:not([hidden]),
+html[data-ui="v3"] #v3-bar #shell-btn { display: none; }
+/* the drawer's list rows (Your move, where the Board has no tab, and Your move where the Board has no tab): the groups' own look (the class v3-screens), a count at the end; drawn on a phone only, and while a chat session is set */
+html[data-ui="v3"] #sidebar #v3-waits { display: flex; }
+html[data-ui="v3"] #sidebar #v3-waits[hidden], html[data-ui="v3"] #sidebar #v3-waits .v3-nav[hidden] { display: none; }
+html[data-ui="v3"] #sidebar #v3-waits .v3-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* a long group name (the Your move row) is cut with an ellipsis, the count stays at the end */
+/* the drawer holds both groups, the bar's three tabs too (the menu is one list); on a phone the Board link of the bar is the tab */
+@media (max-width: 760px) { html[data-ui="v3"] #v3-bar #v3-board { display: none; } }   /* a phone has the tab; a wide screen keeps the bar's Board link */
 
 /* THE PHONE'S TAB BAR (#v3-tabs, v3-rail.js): Chat, Overview and the Board, at the foot of the main column; not drawn from 761 px up, where the docked sidebar holds them.
    Icon over a 12 px label, 48 px high (the tap target; Android's least is 48 dp, iOS's 44 pt), a 4 px margin round it and a 1 px rule: 57 px, 81 with the 24 px gesture bar's
@@ -326,21 +348,10 @@ html[data-ui="v3"] #v3-tabs { display: none; }
   html[data-ui="v3"] #v3-tabs .v3-nav-count[hidden] { display: none; }
   /* the soft keyboard is up with the editor focused (html.kbd-shown, app.js): the column is as tall as what the keyboard leaves, so the bar would float over the composer; it is not drawn. It is the keyboard that hides it, not the focus: Android's Back closes the keyboard and leaves the focus on the editor, and the bar comes back. Only the editor counts, not a button of the composer: a press on one never takes the focus (app.js), and a focused attach or Send button is no keyboard */
   html[data-ui="v3"].kbd-shown #v3-tabs { display: none; }
-  /* THE CLEARED TOP STRIP: the Your move and On it tabs, Reload and Shell are not drawn (the ⋯ button only with Advanced on: line 60 hides it otherwise). The two lists stay in the strip
-     (they are the strip's panels, opened from the drawer's rows: v3-rail.js) and open in the bar's second row; the bar's first row is the drawer's button, the session's label and the call button. */
-  html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tabs,
-  html[data-ui="v3"] #v3-bar #menu-reload:not([hidden]),
-  html[data-ui="v3"] #v3-bar #shell-btn { display: none; }
   html[data-ui="v3"] #v3-bar { grid-template-columns: auto minmax(0, 1fr) 0 auto; }
   html[data-ui="v3"] #v3-bar #v3-rail-who { grid-column: 2; }
   /* the composer sits right over the tab bar, which pads the gesture bar's inset under itself: the composer pads its own 10 px only, while the bar is drawn. With the keyboard up (html.kbd-shown, app.js) the bar is hidden, so the composer pads the inset itself. It is the keyboard that decides, not the focus: after Android's Back the editor keeps the focus, the keyboard is closed and the bar is drawn again. A calc, as style.css writes the same 10 px, so the 4 px grid test leaves it alone */
   html[data-ui="v3"]:not(.kbd-shown) #main:has(> #v3-tabs) #composer { padding-bottom: calc(10px); }
-  /* the drawer's list rows (Your move, where the Board has no tab, and Your move where the Board has no tab): the groups' own look (the class v3-screens), a count at the end; drawn on a phone only, and while a chat session is set */
-  html[data-ui="v3"] #sidebar #v3-waits { display: flex; }
-  html[data-ui="v3"] #sidebar #v3-waits[hidden], html[data-ui="v3"] #sidebar #v3-waits .v3-nav[hidden] { display: none; }
-  html[data-ui="v3"] #sidebar #v3-waits .v3-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* a long group name (the Your move row) is cut with an ellipsis, the count stays at the end */
-  /* the drawer holds both groups, the bar's three tabs too (the menu is one list); the Board link of the bar is the tab */
-  html[data-ui="v3"] #v3-bar #v3-board { display: none; }
 }
 /* A phone held sideways with the soft keyboard up (html.kbd-shown, app.js) leaves the page about 70 px: the 45 px top strip and the composer's 10 px
    paddings, its row and the model line used to take all of it, so the thread had no room and the editor's lower part sat under the keyboard. The strip and the

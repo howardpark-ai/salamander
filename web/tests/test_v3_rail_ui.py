@@ -65,10 +65,10 @@ def test_the_sidebar_lists_no_session(served, browser, monkeypatch, size):
       sessionLinks: [...document.querySelectorAll('#sidebar a[href]')].filter({SHOWN}).filter((a) => /(^|\\/)s\\/[^/]+$/.test(a.getAttribute('href'))).length,
       old: document.querySelectorAll('#session-list *').length,
       text: document.getElementById('sidebar').innerText }})""")
-    # the search box and the groups scroll as one block between the head and the foot; a phone's drawer has the On it row's nav (v3-waits) after the groups
+    # the search box and the groups scroll as one block between the head and the foot; the drawer has the Your move row's nav (v3-waits) at every width, after the groups
     assert got["blocks"] == ["side-head", "v3-side-scroll", "v3-side-foot"], got
     inner = browser.evaluate(f"[...document.getElementById('v3-side-scroll').children].filter({SHOWN}).map((e) => e.id)")
-    assert inner == ["v3-sec-search", "v3-screens-top", "v3-screens"] + (["v3-waits"] if size == PHONE else []), inner
+    assert inner == ["v3-sec-search", "v3-screens-top", "v3-screens", "v3-waits"], inner
     assert got["entries"] == ["v3-go-chat", "v3-go-overview", "v3-go-schedules", "v3-go-machines", "v3-go-usage"], got
     if size == PHONE:   # the bar keeps Chat and Overview too: the drawer holds the whole menu
         assert browser.evaluate(f"[...document.querySelectorAll('#v3-tabs .v3-tab')].filter({SHOWN}).map((e) => e.id)") == ["v3-tab-chat", "v3-tab-overview"], "the bar holds Chat and Overview"

@@ -75,6 +75,12 @@ def title_of(k: str) -> str:
 
 def press(browser, k: str) -> None:
     """Opens the item with real taps (on a wide screen: the title, then the open row's link): the browser pushes a history entry only for a gesture of the person, as the page notes."""
+    if not browser.evaluate("matchMedia('(max-width: 640px), (pointer: coarse)').matches"):
+        n0 = browser.evaluate("window.__reads.length")
+        # a wide screen: the title opens the row, and the row reads the item's words for itself (one read of its own, not the sheet's); wait for it, then count from the sheet's own
+        browser.evaluate(f"(() => {{ const t = {title_of(k)}; if (t && !{page_link(title_of(k))}) t.click(); return ''; }})()")
+        wait_for(browser, f"window.__reads.length > {n0}", 3.0)
+        browser.evaluate(f"window.__reads.length = {n0}; ''")
     open_item_of(browser, title_of(k))
 
 
