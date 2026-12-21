@@ -92,6 +92,7 @@
 <link rel="stylesheet" href="static/usage-explorer.css?v={{sv}}">
 <link rel="stylesheet" href="static/search.css?v={{sv}}">
 <link rel="stylesheet" href="static/harness.css?v={{sv}}">
+<link rel="stylesheet" href="static/jobs.css?v={{sv}}">
 <link rel="stylesheet" href="static/board.css?v={{sv}}">
 <link rel="stylesheet" href="static/termclip.css?v={{sv}}">
 <link rel="stylesheet" href="static/dialogcard.css?v={{sv}}"><link rel="stylesheet" href="static/logincard.css?v={{sv}}">
@@ -575,6 +576,19 @@
         <ul id="hx-rows" class="hx-rows"></ul>
       </div>
     </section>
+    <!-- the Jobs page (/jobs): every recurring job of both machines in one table, one job a row (jobs.js, api/jobs). The table shows down to 480 px of the
+         page's own width, under that a one-line list (jobs.css); both are filled by jobs.js -->
+    <section id="jobs-pane" class="pane" aria-label="Scheduled jobs" data-i18n-aria-label="jobs.title">
+      <div class="jb-page">
+        <div class="jb-head"><h2 class="jb-title" data-i18n="jobs.title">Scheduled jobs</h2> <span id="jb-line" class="jb-line" role="status"></span>
+          <button type="button" id="jb-reload" class="jb-reload" data-i18n="common.reload">Reload</button></div>
+        <div id="jb-note" class="jb-note" role="status" hidden></div>
+        <div id="jb-chips" class="jb-chips" role="group" aria-label="Machine" data-i18n-aria-label="jobs.machine"></div>
+        <div class="jb-tablewrap"><table id="jb-table" class="jb-table"><thead id="jb-head"></thead><tbody id="jb-body"></tbody></table></div>
+        <div id="jb-list" class="jb-list"></div>
+        <div id="jb-empty" class="jb-empty" role="status" hidden></div>
+      </div>
+    </section>
     <!-- the New session page (/new): a view of the
          main area like the Overview, with a link of its own, so Back, a reload and a shared link reach it (app.js, "new
          session" and "selection, address, history"). It queues `sala op spawn` through POST api/spawn and makes nothing itself.
@@ -762,6 +776,7 @@
 <script src="static/usage-digest.js?v={{v}}"></script>
 <script src="static/search.js?v={{v}}"></script>
 <script src="static/harness.js?v={{v}}"></script>
+<script src="static/jobs.js?v={{v}}"></script>
 <script src="static/chatlayer.js?v={{v}}"></script><script src="static/chatanswer.js?v={{v}}"></script>
 <script src="static/dialogcard.js?v={{v}}"></script><script src="static/logincard.js?v={{v}}"></script><script src="static/usagecard.js?v={{v}}"></script>
 <script src="static/waiting.js?v={{v}}"></script>
