@@ -100,7 +100,7 @@ def test_the_same_job_name_on_both_machines_is_two_rows_and_only_this_machines_c
     theirs = [{**THEIRS[0], "name": twin, "state": "on", "switchable": True}]
     out = JB.board(FAKE, tmp_path, JB.PeerCache(run=remote_says(theirs), host=lambda: PEER))
     both = [r for r in out["jobs"] if r["name"] == twin]
-    assert sorted(r["machine"] for r in both) == [MINE, PEER]
+    assert sorted(r["machine"] for r in both) == sorted([MINE, PEER])
     assert {r["machine"]: r["switchable"] for r in both} == {MINE: True, PEER: False}, "the other machine's row is read only whatever it says"
 
 

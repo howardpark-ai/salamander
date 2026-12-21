@@ -6,7 +6,7 @@
      #schedules, #machines,     schedules, machines,
      #usage, #new, #harness     usage, new, harness
      #jobs                      jobs
-     #job=<name>                jobs/<name>         (a job's own page: its run history)
+     #job=<name>[&on=<machine>] jobs/<name>[/on/<machine>]         (a job's own page: its run history)
      (#list, list               read as #sessions: the Session list of before is the Agents tab)
      #s=<name>                  s/<name> in Advanced; outside it chat or s/<the session's id> (`named` below)
      #chat                      chat                (the page only: the chat session's chat view, its strip and panel; #s=<that session> is its plain view)
@@ -54,8 +54,8 @@
     if (view.startsWith("#board=")) { if (!V3) return null; const q = own(view.slice("#board=".length)); return q ? "board?" + q : "board"; }
     const lane = /^#lane=([^&]+)$/.exec(view);
     if (lane) return "lane/" + encodeURIComponent(decode(lane[1]));
-    const job = /^#job=([^&]+)$/.exec(view);
-    if (job) return "jobs/" + encodeURIComponent(decode(job[1]));
+    const job = /^#job=([^&]+)(?:&on=([^&]+))?$/.exec(view);   // &on=<machine>: the job of that machine (one name can be on both)
+    if (job) return "jobs/" + encodeURIComponent(decode(job[1])) + (job[2] ? "/on/" + encodeURIComponent(decode(job[2])) : "");
     const name = view.startsWith("#") && /(?:^|&)s=([^&]+)/.exec(view.slice(1));
     if (!name) return null;
     const ref = decode(name[1]), given = named ? named(ref) : null;
@@ -84,8 +84,8 @@
     if (m) return "#s=" + encodeURIComponent(decode(m[1]));
     m = /^lane\/([^/]+)$/.exec(rest);
     if (m) return "#lane=" + encodeURIComponent(decode(m[1]));
-    m = /^jobs\/([^/]+)$/.exec(rest);
-    return m ? "#job=" + encodeURIComponent(decode(m[1])) : null;
+    m = /^jobs\/([^/]+)(?:\/on\/([^/]+))?$/.exec(rest);
+    return m ? "#job=" + encodeURIComponent(decode(m[1])) + (m[2] ? "&on=" + encodeURIComponent(decode(m[2])) : "") : null;
   }
 
   /* The view of an address (location, or a link: pathname, search, hash): its form, "" for the root, null for an address that is not one of

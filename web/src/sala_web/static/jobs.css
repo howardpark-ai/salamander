@@ -45,7 +45,7 @@ body.jobs-open #jobs-pane { display: block; }
 #jobs-pane .jb-muted { color: var(--muted); }
 #jobs-pane .jb-res { font-size: 13px; }
 #jobs-pane .jb-res-failed { font-weight: 600; color: var(--error); }
-#jobs-pane .jb-res-none, #jobs-pane .jb-res-unknown, #jobs-pane .jb-res-skipped { color: var(--muted); }
+#jobs-pane .jb-res-none, #jobs-pane .jb-res-held, #jobs-pane .jb-res-unknown, #jobs-pane .jb-res-skipped { color: var(--muted); }
 
 /* the on/off switch */
 #jobs-pane .jb-swrow { display: flex; align-items: center; gap: 8px; }

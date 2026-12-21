@@ -2779,8 +2779,13 @@ const searchHash = (h = here()) => h === "#search" || h.startsWith("#search?");
 const harnessHash = (h = here()) => h === "#harness";                // the Harness page, a page of its own (harness.js)
 // the Jobs page, a page of its own (jobs.js), and a job's own page /jobs/<name> (#job=<name>: its run history, the same pane)
 function jobHashName(h = here()) {
-  const m = /^#job=([^&]+)$/.exec(h);
+  const m = /^#job=([^&]+)(?:&on=[^&]+)?$/.exec(h);
   if (!m) return null;
+  try { return decodeURIComponent(m[1]); } catch { return m[1]; }
+}
+function jobHashMachine(h = here()) {   // the machine a job's address names (#job=<name>&on=<machine>), "" for an address without one (the older form)
+  const m = /^#job=[^&]+&on=([^&]+)$/.exec(h);
+  if (!m) return "";
   try { return decodeURIComponent(m[1]); } catch { return m[1]; }
 }
 const jobsHash = (h = here()) => h === "#jobs" || jobHashName(h) !== null;
@@ -3081,7 +3086,7 @@ function showHarnessPage() {
 // the Jobs page (/jobs): every recurring job of both machines in one table, each with its on/off switch (jobs.js); a view of the main area like Harness,
 // with a link of its own, a row in the rail (v3-rail.js) and a tab of the phone's bar
 function showJobsPage() {
-  if (document.body.classList.contains("jobs-open")) { jobsPage.show(jobHashName()); return; }
+  if (document.body.classList.contains("jobs-open")) { jobsPage.show(jobHashName(), jobHashMachine()); return; }
   perfMark("jobs");
   leaveSession();
   setOverview(false);
@@ -3100,7 +3105,7 @@ function showJobsPage() {
 function setJobsPage(on) {
   if (document.body.classList.contains("jobs-open") === on) return;
   document.body.classList.toggle("jobs-open", on);
-  if (on) { setTopMenu(false); jobsPage.show(jobHashName()); } else jobsPage.hide();
+  if (on) { setTopMenu(false); jobsPage.show(jobHashName(), jobHashMachine()); } else jobsPage.hide();
 }
 /* The Board page (/board?<path>): the board's own page (the path is under the board's address, address.js) in ONE same-origin frame filling the main area, so the rail, the
    drawer and the tab bar stay the shell's. Mounted only when the board is on this page's origin (SalaAddress.board.base; else the board's links are plain links). boardAt is the

@@ -342,7 +342,8 @@ def test_one_job_name_on_two_machines_stays_two_rows_and_the_switch_acts_here_on
     _open(browser, "box-b/twin-job")
     xr = browser.evaluate("document.querySelector('#jb-body .jb-xr').innerText")
     assert "The runs of a job on another machine are not read here." in xr, xr
-    assert "All runs" not in xr, "no link to a history that would be this machine's"
+    href = browser.evaluate("document.querySelector('#jb-body .jb-xr .jb-allrun').getAttribute('href')")
+    assert href.endswith("/on/box-b") or "on=box-b" in href, href   # the link carries the machine: it never opens this machine's job of that name
     assert browser.evaluate(NO_SIDEWAYS)
 
 
@@ -357,3 +358,14 @@ def test_the_lane_none_reads_as_a_phrase_and_an_unset_second_machine_is_noted(se
     assert "No model call" in xr, xr
     assert "none" not in xr.lower().replace("no model call", ""), xr
     assert browser.evaluate(NO_SIDEWAYS)
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+def test_a_jobs_own_page_is_the_one_of_the_machine_its_address_names(served, browser, monkeypatch, size):
+    page = "document.getElementById('jb-job').innerText"
+    gaps_at(browser, served, monkeypatch, size, path="/jobs/twin-job/on/box-b", up="document.body.classList.contains('jobs-open') && document.querySelector('#jb-job .jb-mach')")
+    assert browser.evaluate("document.querySelector('#jb-job .jb-mach').textContent") == "box-b"
+    assert "The runs of a job on another machine are not read here." in browser.evaluate(page), "it says why there are no runs"
+    assert browser.evaluate(NO_SIDEWAYS)
+    gaps_at(browser, served, monkeypatch, size, path="/jobs/twin-job", up="document.body.classList.contains('jobs-open') && document.querySelector('#jb-job .jb-mach')")
+    assert browser.evaluate("document.querySelector('#jb-job .jb-mach').textContent") == "box-a", "an address with no machine still opens this machine's job"

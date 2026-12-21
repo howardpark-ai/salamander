@@ -37,7 +37,7 @@ ADDRESS_JS = A.STATIC / "address.js"
 # a view's path -> the <base> its page carries: the way back to the app's root
 PLAIN = {"/overview": "./", "/schedules": "./", "/machines": "./", "/usage": "./", "/new": "./", "/side": "./", "/search": "./", "/harness": "./",
          "/s/demo-main": "../", "/s/a%2Fb": "../", "/s/item%2338%3F": "../", "/s/a/b": "../../", "/lane/api": "../",
-         "/lane/subscription-1": "../", "/jobs": "./", "/jobs/nightly-sync": "../"}
+         "/lane/subscription-1": "../", "/jobs": "./", "/jobs/nightly-sync": "../", "/jobs/nightly-sync/on/box-b": "../../../"}
 QUERIED = {"/side?item%2338": "./", "/side?from:demo-main": "./", "/search?q=zebra&hours=24": "./", "/s/demo-main?debug=timing": "../"}
 VIEWS = {**PLAIN, **QUERIED}
 BASE = re.compile(r'<base href="([^"]*)">')
@@ -225,7 +225,7 @@ ROOTS = ["https://sala.example.test/", "https://sala.example.test/some/prefix/"]
 # a view form -> its path under the app's root
 FORMS = [("#sessions", "overview"), ("#schedules", "schedules"), ("#machines", "machines"), ("#usage", "usage"), ("#new", "new"),
          ("#s=demo-main", "s/demo-main"), ("#s=a%2Fb", "s/a%2Fb"), ("#s=item%2338%3F", "s/item%2338%3F"),
-         ("#lane=subscription-1", "lane/subscription-1"), ("#jobs", "jobs"), ("#job=nightly-sync", "jobs/nightly-sync"), ("#search", "search"), ("#search?q=zebra&hours=24", "search?q=zebra&hours=24"),
+         ("#lane=subscription-1", "lane/subscription-1"), ("#jobs", "jobs"), ("#job=nightly-sync", "jobs/nightly-sync"), ("#job=nightly-sync&on=box-b", "jobs/nightly-sync/on/box-b"), ("#search", "search"), ("#search?q=zebra&hours=24", "search?q=zebra&hours=24"),
          ("#side=", "side"), ("#side=from:demo-main", "side?from:demo-main"), ("#side=item%2338", "side?item%2338")]
 
 
@@ -238,7 +238,7 @@ def run_node(body: str):
 
 def up(path: str) -> str:
     """The <base> the server writes for a path under the root."""
-    return "../" if "/" in path.split("?")[0] else "./"
+    return "../" * path.split("?")[0].count("/") or "./"
 
 
 @needs_node
