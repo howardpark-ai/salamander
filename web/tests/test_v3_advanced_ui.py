@@ -70,7 +70,7 @@ def test_with_advanced_off_the_fleet_pieces_are_not_in_the_page(served, browser,
     page_at(browser, served, monkeypatch, "/v3/chat", False, size)   # Advanced off: the session's name is no address, its page is the chat
     assert found(browser, PIECES) == [], "absent is not in the document"
     assert browser.evaluate("!!document.getElementById('shell-btn') && !!document.getElementById('shell-drawer')"), "the Shell button and its drawer are not gated"
-    assert browser.evaluate("[...document.querySelectorAll('#v3-screens-top a, #v3-screens a')].map((a) => a.id).filter((i) => i !== 'v3-go-usage')") == ["v3-go-chat", "v3-go-overview"], "Overview and Chat are the daily rows (Usage is the owner's)"
+    assert browser.evaluate("[...document.querySelectorAll('#v3-screens-top a, #v3-screens a')].map((a) => a.id).filter((i) => i !== 'v3-go-usage')") == ["v3-go-chat", "v3-go-overview", "v3-go-jobs"], "Overview, Jobs and Chat are the daily rows (Usage is the owner's)"
     assert browser.evaluate("document.getElementById('v3-sec-fleet') === null && document.getElementById('v3-h-fleet') === null"), "there is no Fleet tools group any more"
 
 
@@ -80,7 +80,7 @@ def test_with_advanced_on_each_of_them_is_in_the_page_and_the_shell_button_stays
     assert found(browser, PIECES) == PIECES
     assert browser.evaluate("document.getElementById('shell-btn').parentElement.id") == "v3-bar-end"
     got = browser.evaluate("""[...document.querySelectorAll('#v3-screens-top a.v3-nav, #v3-screens a.v3-nav')].map((a) => a.id + ' ' + new URL(a.href).pathname + new URL(a.href).hash)""")
-    assert [x.split(" ")[0] for x in got] == ["v3-go-chat", "v3-go-overview", "v3-go-schedules", "v3-go-machines", "v3-go-usage"], got   # Chat, then the Sessions group
+    assert [x.split(" ")[0] for x in got] == ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-schedules", "v3-go-machines", "v3-go-usage"], got   # Chat, then the Sessions group
     assert [x.split(" ")[1].rsplit("/", 1)[-1] for x in got][2:] == ["schedules", "machines", "usage"], got
 
 
@@ -105,7 +105,7 @@ def test_the_overview_has_only_the_usage_analysis_with_advanced_off_and_all_four
     assert browser.evaluate("[...document.querySelectorAll('#overview-pane .ov-tab')].map((a) => a.id)") == ["ov-tab-schedules", "ov-tab-usage"]
     assert browser.evaluate("document.getElementById('ov-n-agents') === null")
     assert browser.evaluate("document.querySelectorAll('#overview-pane .sp-head').length") > 0, "the Overview's cards and head stay"
-    assert browser.evaluate("[...document.querySelectorAll('#v3-screens-top a, #v3-screens a')].map((a) => a.id)") == ["v3-go-chat", "v3-go-overview", "v3-go-usage"], "Advanced off adds no row to the Sessions group"
+    assert browser.evaluate("[...document.querySelectorAll('#v3-screens-top a, #v3-screens a')].map((a) => a.id)") == ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-usage"], "Advanced off adds no row to the Sessions group"
     assert browser.evaluate("document.getElementById('v3-go-schedules') === null && document.getElementById('v3-go-machines') === null"), "the Schedules and Machines rows of the sidebar stay Advanced's"
     assert browser.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "no sideways scroll"
     page_at(browser, served, monkeypatch, "/v3/overview", True, size, ready="", scripts=[OVERVIEW_STUB % 0], peers=False)
