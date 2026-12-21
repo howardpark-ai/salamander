@@ -778,8 +778,8 @@ line, `as of Mon Nov 9th, no newer email`; once the pause-until instant has pass
 
 **The Bedrock lane card and the temporary Bedrock key card (`SALA_BEDROCK_SM_CARD`).** Both show the counts AWS itself keeps, from CloudWatch (namespace `AWS/Bedrock`, metrics
 `InputTokenCount`, `OutputTokenCount`, `CacheReadInputTokenCount` and `CacheWriteInputTokenCount`, dimension `ModelId`), with the dollars at the list prices of `spend.py` (its one price table: the
-cards hold no price). **This week** has a row per model (In, Out, Cost; In is input plus cache reads and writes); **Last week**, **This month** and **Last month** are one total each (tokens in and
-out together, and the dollars), with no model rows. The week is the subscription lane's weekly reset, else Monday 00:00 KST; the months are KST calendar months. CloudWatch has one cache
+cards hold no price). **This week** has a row per model in the spend card's own rows (the name, which gives way with an ellipsis when it is long, and the dollars on the right, the tokens in and out on a line under it; In is input plus cache reads and writes); **Last week**, **This month** and **Last month** are one row each (the label and the dollars, the date range in its short form on one line and the tokens in and
+out together under it), with no model rows. Neither card names a setting on its face. The week is the subscription lane's weekly reset, else Monday 00:00 KST; the months are KST calendar months. CloudWatch has one cache
 write counter and does not say 5 minutes or 1 hour, so cache writes are priced at the 5-minute rate; the (?) beside Cost says so (a click-open box, never inline). A model with no price shows
 *no price*, never $0. The closing line says *from AWS, read <time>*. One `aws cloudwatch get-metric-data` reads the twelve hourly series (three models, four metrics) from the start of last month.
 The **bedrock lane card** reads the lane's pinned base ids (`SALA_LANE_BEDROCK_OPUS_MODEL`, `_SONNET_MODEL`, `_HAIKU_MODEL`) and does not depend on the setting below; its counts ride on the bedrock
