@@ -1,6 +1,6 @@
 """The recurring jobs of both machines, with each one's on/off switch (GET /api/jobs, POST /api/jobs/<job>/switch).
 
-One row a job: name, held (the job is on but a systemd start condition holds it back on this machine), use (one phrase; use_ko the unit file's Korean one, "" when it has none), machine, state (on | off), lane, owner (the job's X-Project=), schedule in plain words (plain_parts: the same as data, which the page words itself in Korean), next run, last result.
+One row a job: name, group (its section's title from job-groups.tsv, None for none; the answer's `groups` lists the titles in order), held (the job is on but a systemd start condition holds it back on this machine), use (one phrase; use_ko the unit file's Korean one, "" when it has none), machine, state (on | off), lane, owner (the job's X-Project=), schedule in plain words (plain_parts: the same as data, which the page words itself in Korean), next run, last result.
 The rows come from what the Schedules tab already reads (schedules.py: systemd, never a write) with two additions read from the state folder:
 
   job-off/<job>         the marker `sala job off` leaves: the job is off while the file exists (lib/unitjob.py). Read at each answer, so a switch shows at once.
@@ -74,7 +74,7 @@ def job_rows(reading: dict, state_dir: Path, machine: str) -> list[dict]:
         rows.append({
             "name": name, "use": t.get("summary") or "", "use_ko": t.get("summary_ko") or "", "machine": machine, "state": "off" if is_off else "on",
             "switchable": t.get("scope") == "user", "held": bool(t.get("held")), "lane": t.get("lane"), "owner": t.get("project"),
-            "schedule": t.get("plain") or "", "plain_parts": t.get("plain_parts"), "next": nxt, "last": last_result(t),
+            "group": t.get("group"), "schedule": t.get("plain") or "", "plain_parts": t.get("plain_parts"), "next": nxt, "last": last_result(t),
         })
     return rows
 
@@ -91,7 +91,17 @@ def machine_name() -> str:
 
 
 def local_answer(reading: dict, state_dir: Path) -> dict:
-    return {"machine": machine_name(), "state": "ok", "jobs": job_rows(reading, state_dir, machine_name())}
+    return {"machine": machine_name(), "state": "ok", "jobs": job_rows(reading, state_dir, machine_name()), "groups": clean_groups(reading.get("groups"))}
+
+
+def clean_groups(groups) -> list[dict]:
+    """The page's section headings, [{"title", "title_ko"}] in the owner's order (job-groups.tsv, read by schedules.py); anything else is dropped."""
+    out = []
+    for g in groups if isinstance(groups, list) else []:
+        if isinstance(g, dict) and isinstance(g.get("title"), str) and g["title"]:
+            ko = g.get("title_ko")
+            out.append({"title": g["title"], "title_ko": ko if isinstance(ko, str) and ko else None})
+    return out
 
 
 def peer_host() -> str:
@@ -132,7 +142,8 @@ def peer_answer(host: str, run: Runner | None = None) -> dict:
     except (ValueError, KeyError, TypeError, AssertionError):
         return {"machine": host, "state": "unreadable", "jobs": [], "reason": f"the command there answered no job list (exit {rc})"}
     name = str(got.get("machine") or host)
-    return {"machine": name, "state": "ok", "jobs": [{**j, "machine": name, "switchable": False} for j in jobs]}
+    return {"machine": name, "state": "ok", "jobs": [{**j, "machine": name, "switchable": False} for j in jobs],
+            "groups": clean_groups(got.get("groups"))}   # a machine on an older version sends none: its jobs then fall under "Other"
 
 
 class PeerCache:
@@ -162,8 +173,12 @@ def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False)
     else:
         mine = local_answer(reading, state_dir)
     theirs = peers.get(fresh)
-    machines = [{k: v for k, v in m.items() if k != "jobs"} for m in (mine, theirs)]
-    out = {"machines": machines, "jobs": [*mine["jobs"], *theirs["jobs"]]}
+    machines = [{k: v for k, v in m.items() if k not in ("jobs", "groups")} for m in (mine, theirs)]
+    groups: list[dict] = []   # this machine's headings first, then the other's new ones: a title is one section on both
+    for g in [*(mine.get("groups") or []), *(theirs.get("groups") or [])]:
+        if all(g["title"] != x["title"] for x in groups):
+            groups.append(g)
+    out = {"machines": machines, "jobs": [*mine["jobs"], *theirs["jobs"]], "groups": groups}
     if mine["state"] == "pending":
         out["pending"] = True
     return out

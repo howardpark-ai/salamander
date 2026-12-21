@@ -1,19 +1,24 @@
 "use strict";
-/* The Jobs page (/jobs; #jobs-pane in index.html, jobs.css): every recurring job of both machines in ONE table, one job a row. It writes nothing of its
+/* The Jobs page (/jobs; #jobs-pane in index.html, jobs.css): every recurring job of both machines, one TABLE A CATEGORY SECTION (the groups of the
+   owner's job-groups.tsv, in its order, each under a heading with its job count; "Other" last; one flat table when the owner set no groups), one job a row. It writes nothing of its
    own but the switch: the list is api/jobs (jobs.py: this machine from the Schedules reading, the other over ssh, read only) and the on/off switch is
    POST api/jobs/<job>/switch, the same `sala job on|off` the command line runs. Columns: a big arrow that opens the row, the on/off switch, Job (the
    job's own one-line description in bold, its name small under it; the name alone when the unit has no description), Schedule (in words) and Last
    result. An open row holds the machine, the lane, the last and the next run, the job's last five runs (api/schedules/<job>/runs, this machine's jobs
    only: time, length, result, and the line of what the run processed when the run record has one) and an "All runs" link to the job's own page
-   (/jobs/<name>, #job=<name>): the same pane, the job's facts and every run in the record, a table at a desktop width and a card a run at a phone's. The list order is fixed: the off jobs first, then by name; the chips above the table filter by machine.
-   A column's name is a button: a click opens a short explanation of the column, a second click, a press elsewhere or Escape shuts it, and hover or focus
-   alone never open it (so the table has no (?) icons). The table and the phone's list are both drawn; jobs.css shows one of them by the page's OWN width
-   (a container query on #jobs-pane, never the window's): the table down to 480 px, under that a list of one line a job (the description; a tap shows
+   (/jobs/<name>, #job=<name>): the same pane, the job's facts and every run in the record, a table at a desktop width and a card a run at a phone's. The
+   default order is the off jobs first, then by name; the chips above filter by machine.
+   Sorting: a column's name is a button (aria-sort on its header); a click sorts by it, a second click reverses it; every section is sorted the same way.
+   At a phone's width, where no header shows, a select and a direction button above the list do the same. Filtering: one row of controls above the
+   sections, one a column (a select for On/off and Last result, a text box for Job and Schedule); a section with no job left is not drawn.
+   A column's explanation is a small button beside its name: a click opens a short text, a second click, a press elsewhere or Escape shuts it, and hover
+   or focus alone never open it (so the table has no (?) icons). The table and the phone's list are both drawn; jobs.css shows one of them by the page's OWN width
+   (a container query on #jobs-pane, never the window's): the tables down to 480 px, under that a list of one line a job (the description; a tap shows
    the name and the All runs link). Every text is set as a text node, never as HTML.
    `el`, `apiFetch`, `tl`, `laneLabel`, `explainPlace` and `scheduleWords` come from app.js, shared.js and schedules-words.js (used at call time).
    Everything else stays in this closure. */
 const jobsPage = (() => {
-const jb = { job: null, data: null, error: null, filter: "all", open: new Set(), runs: new Map(), busy: new Set(), swErr: new Map(), named: new Set(), seq: 0, tries: 0, timer: 0, bound: false, active: false };
+const jb = { job: null, jobOn: "", data: null, error: null, filter: "all", open: new Set(), runs: new Map(), sort: { col: null, dir: 1 }, fil: { onoff: "", job: "", schedule: "", result: "" }, busy: new Set(), swErr: new Map(), named: new Set(), seq: 0, tries: 0, timer: 0, bound: false, active: false };
 const $in = (sel) => document.querySelector("#jobs-pane " + sel);
 const COLUMNS = [   // [id, name, why, what it reads]
   ["onoff", "jobs.col.onoff", "jobs.help.onoff", "jobs.reads.onoff"],
@@ -37,23 +42,115 @@ const elsewhereKv = (r) => (r.held && r.state === "on" && elsewhere(r).length ? 
 const failed = (r) => resultKey(r) === "failed";
 const timeWords = (when) => (when ? scheduleWords.time(typeof when === "string" ? { when } : when) : "—");
 
-/* the rows in the page's fixed order, the off jobs first then by name, with the machine chip's filter applied */
+const byDefault = (a, b) => (a.state === "off" ? 0 : 1) - (b.state === "off" ? 0 : 1) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) || (a.machine < b.machine ? -1 : 1);
+const korean = () => SalaI18n.lang === "ko";
+const scheduleText = (r) => scheduleWords.schedule({ plain: r.schedule || "", plain_parts: r.plain_parts }) || tl("sch.when.noSchedule");
+/* what a job's cell says: the description in bold with the name under it; a job with no description, the name alone. In the Korean view a job with no
+   Korean line (the English text is all there is) shows its name in bold and the English text, marked as English, small under it. */
+function labels(r) {
+  const d = describe(r);
+  if (!d) return { title: r.name, sub: "", subLang: "" };
+  if (korean() && d === r.use) return { title: r.name, sub: d, subLang: "en" };
+  return { title: d, sub: r.name, subLang: "" };
+}
+const RANK = { failed: 0, unknown: 1, skipped: 2, held: 3, none: 4, ok: 5 };
+const SORT_KEY = {   // a column's sort value; null sorts last whichever way the column goes
+  onoff: (r) => (r.state === "on" ? 1 : 0),
+  job: (r) => labels(r).title.toLowerCase(),
+  schedule: (r) => { const t = r.state === "off" || !r.next ? NaN : Date.parse(r.next.iso || ""); return Number.isNaN(t) ? null : t; },
+  result: (r) => RANK[resultKey(r)],
+};
+function compare(col, dir) {
+  const key = SORT_KEY[col];
+  return (a, b) => {
+    const x = key(a), y = key(b);
+    if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
+    return dir * (typeof x === "string" ? x.localeCompare(y, SalaI18n.lang) : x - y);
+  };
+}
+/* the rows that pass the machine chip and the column filters, in the order asked for */
 function visible() {
   const rows = jb.data ? jb.data.jobs : [];
-  return rows.filter((r) => jb.filter === "all" || r.machine === jb.filter)
-    .sort((a, b) => (a.state === "off" ? 0 : 1) - (b.state === "off" ? 0 : 1) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) || (a.machine < b.machine ? -1 : 1));
+  const f = jb.fil, text = (x) => x.trim().toLowerCase();
+  const job = text(f.job), sched = text(f.schedule);
+  const out = rows.filter((r) => (jb.filter === "all" || r.machine === jb.filter) && (!f.onoff || r.state === f.onoff) && (!f.result || resultKey(r) === f.result)
+    && (!job || [labels(r).title, labels(r).sub, r.name, r.use, r.use_ko].join("\n").toLowerCase().includes(job)) && (!sched || scheduleText(r).toLowerCase().includes(sched)));
+  out.sort(byDefault);
+  if (jb.sort.col) out.sort(compare(jb.sort.col, jb.sort.dir));   // a stable sort: ties keep the default order
+  return out;
+}
+/* the sections: [{title, label, rows, total}], the owner's groups in order then "Other"; only a section with a job to show. No groups: one section with no heading */
+function sections(rows) {
+  const groups = (jb.data && jb.data.groups) || [];
+  if (!groups.length) return rows.length ? [{ title: null, label: null, rows, total: rows.length }] : [];
+  const known = new Set(groups.map((g) => g.title)), all = jb.data.jobs;
+  const inGroup = (r, title) => (known.has(r.group) ? r.group : "") === title;
+  return [...groups, { title: "" }].map((g) => ({
+    title: g.title, rows: rows.filter((r) => inGroup(r, g.title)), total: all.filter((r) => inGroup(r, g.title)).length,
+    label: g.title ? (korean() && g.title_ko) || g.title : tl("sch.group.other"),
+  })).filter((x) => x.rows.length);
 }
 
 /* ---------- the column names and their click-only explanations ---------- */
-function head() {
+function headRow(sec) {
   const tr = el("tr", {}, el("th", { class: "jb-c-arrow", scope: "col" }, el("span", { class: "jb-sr", text: tl("jobs.col.open") })));
   for (const [id, name, why, reads] of COLUMNS) {
-    const pop = "jb-help-" + id;
-    tr.append(el("th", { class: "jb-c-" + id, scope: "col" }, el("span", { class: "jb-exp" },
-      el("button", { type: "button", class: "jb-th", "aria-expanded": "false", "aria-controls": pop, text: tl(name) }),
+    const pop = "jb-help-" + id + "-" + sec, on = jb.sort.col === id;
+    const sort = el("button", { type: "button", class: "jb-sort", "data-col": id }, el("span", { text: tl(name) }), el("span", { class: "jb-arr", "aria-hidden": "true", text: on ? (jb.sort.dir > 0 ? "▲" : "▼") : "" }));
+    sort.addEventListener("click", () => setSort(id, sec));
+    tr.append(el("th", { class: "jb-c-" + id, scope: "col", "aria-sort": on ? (jb.sort.dir > 0 ? "ascending" : "descending") : "none" }, el("span", { class: "jb-exp" }, sort,
+      el("button", { type: "button", class: "jb-th", "aria-expanded": "false", "aria-controls": pop, "aria-label": tl("jobs.about", { name: tl(name) }), text: "i" }),
       el("span", { class: "exp-pop jb-pop", id: pop, role: "note", hidden: true }, el("span", { text: tl(why) }), el("span", {}, el("b", { text: tl("jobs.reads") }), tl(reads))))));
   }
-  $in("#jb-head").replaceChildren(tr);
+  return tr;
+}
+/* a click on a column's name sorts by it, a second click reverses; the focus stays on the button (the sections are drawn again) */
+function setSort(col, sec = 0) {
+  if (jb.sort.col === col) jb.sort.dir = -jb.sort.dir; else jb.sort = { col, dir: 1 };
+  render();
+  const sel = document.querySelectorAll('#jb-sections .jb-sort[data-col="' + col + '"]');
+  const b = sel[Math.min(sec, sel.length - 1)];
+  if (b) b.focus({ preventScroll: true });
+}
+/* the filter row: one control a column; the select and the direction button (the phone's sort) share the row */
+function filters() {
+  const box = $in("#jb-filters");
+  const field = (id, name, control) => el("label", { class: "jb-f jb-f-" + id }, el("span", { class: "jb-fl", text: tl(name) }), control);
+  const sel = (id, opts) => {
+    const c = el("select", { id: "jb-f-" + id, "data-fil": id }, ...opts.map(([v, t]) => el("option", { value: v, text: t })));
+    c.value = jb.fil[id];
+    c.addEventListener("change", () => { jb.fil[id] = c.value; render(); });
+    return c;
+  };
+  const txt = (id) => {
+    const c = el("input", { id: "jb-f-" + id, type: "search", "data-fil": id, placeholder: tl("jobs.fil.text"), autocomplete: "off", enterkeyhint: "search" });
+    c.value = jb.fil[id];
+    c.addEventListener("input", () => { jb.fil[id] = c.value; render(); });
+    return c;
+  };
+  const any = ["", tl("jobs.fil.any")];
+  const clear = el("button", { type: "button", class: "jb-clear", id: "jb-fclear", text: tl("jobs.fil.clear"), hidden: true });
+  clear.addEventListener("click", () => { jb.fil = { onoff: "", job: "", schedule: "", result: "" }; filters(); render(); });
+  const sortSel = el("select", { id: "jb-sortsel" }, el("option", { value: "", text: tl("jobs.sort.default") }), ...COLUMNS.map(([id, name]) => el("option", { value: id, text: tl(name) })));
+  sortSel.value = jb.sort.col || "";
+  sortSel.addEventListener("change", () => { jb.sort = sortSel.value ? { col: sortSel.value, dir: 1 } : { col: null, dir: 1 }; render(); });
+  const dir = el("button", { type: "button", class: "jb-sortdir", id: "jb-sortdir", "aria-label": tl("jobs.sort.dir"), text: "▲" });
+  dir.addEventListener("click", () => { if (jb.sort.col) { jb.sort.dir = -jb.sort.dir; render(); } });
+  box.replaceChildren(
+    field("onoff", "jobs.col.onoff", sel("onoff", [any, ["on", tl("jobs.sw.on")], ["off", tl("jobs.sw.off")]])),
+    field("job", "ui.sc.job", txt("job")), field("schedule", "ui.sc.schedule", txt("schedule")),
+    field("result", "jobs.col.result", sel("result", [any, ["failed", tl(RESULT_WORD.failed)], ["ok", tl(RESULT_WORD.ok)], ["skipped", tl(RESULT_WORD.skipped)], ["held", tl("jobs.res.held")], ["unknown", tl(RESULT_WORD.unknown)], ["none", tl("jobs.res.none")]])),
+    el("div", { class: "jb-f jb-sortphone" }, el("label", { class: "jb-fl", for: "jb-sortsel", text: tl("jobs.sort.by") }), el("span", { class: "jb-sortrow" }, sortSel, dir)), clear);
+  syncControls();
+}
+/* what the controls show of the state: the clear button when a filter is set, the phone's select and direction */
+function syncControls() {
+  const clear = $in("#jb-fclear"), sortSel = $in("#jb-sortsel"), dir = $in("#jb-sortdir");
+  if (!clear) return;
+  clear.hidden = !Object.values(jb.fil).some(Boolean);
+  sortSel.value = jb.sort.col || "";
+  dir.textContent = jb.sort.dir > 0 ? "▲" : "▼";
+  dir.disabled = !jb.sort.col;
 }
 const TIPS = "#jobs-pane .jb-th";
 const openTips = () => [...document.querySelectorAll(TIPS + '[aria-expanded="true"]')];
@@ -170,7 +267,7 @@ function toggle(r) {
   const k = keyOf(r);
   if (jb.open.has(k)) jb.open.delete(k); else { jb.open.add(k); loadRuns(r); }
   render();
-  const row = [...document.querySelectorAll("#jb-body .jb-row")].find((x) => x.dataset.key === k);
+  const row = [...document.querySelectorAll("#jb-sections .jb-row")].find((x) => x.dataset.key === k);
   if (row) row.querySelector(".jb-chev").focus({ preventScroll: true });
 }
 
@@ -192,7 +289,7 @@ function renderJob() {
   const state = runsState(r), h = jb.runs.get(k), list = h && h.state === "ok" ? h.runs : [];
   page.replaceChildren(head, el("div", { class: "jb-jobhead" }, ...jobCell(r).map((n) => { n.classList.add("jb-jt"); return n; })),
     el("dl", { class: "jb-kv" }, kv(tl("jobs.f.machine"), el("span", { class: "jb-mach", text: r.machine })), kv(tl("common.lane"), laneNode(r)),
-      kv(tl("ui.sc.schedule"), scheduleWords.schedule({ plain: r.schedule || "", plain_parts: r.plain_parts }) || tl("sch.when.noSchedule")),
+      kv(tl("ui.sc.schedule"), scheduleText(r)),
       kv(tl("jobs.f.last"), l.when ? timeWords(l.when) : "—"), kv(tl("jobs.f.next"), r.state === "off" ? "—" : timeWords(r.next)), ...elsewhereKv(r)),
     el("h3", { class: "jb-sub", text: tl("jobs.job.runs") }),
     state || el("div", { class: "jb-runs" }, el("div", { class: "jb-k", text: tl("jobs.job.count", { n: list.length }) }),
@@ -205,8 +302,8 @@ function resultNode(r) {
   return el("span", { class: "jb-res jb-res-" + k, text: resultWord(k) });
 }
 function jobCell(r) {
-  const d = describe(r);
-  return d ? [el("div", { class: "jb-ds", text: d }), el("div", { class: "jb-nm", text: r.name })] : [el("div", { class: "jb-ds", text: r.name })];
+  const l = labels(r);
+  return l.sub ? [el("div", { class: "jb-ds", text: l.title }), el("div", { class: "jb-nm", text: l.sub, lang: l.subLang || null })] : [el("div", { class: "jb-ds", text: l.title })];
 }
 function tableRows(rows) {
   return rows.flatMap((r) => {
@@ -215,7 +312,7 @@ function tableRows(rows) {
     chev.addEventListener("click", (e) => { e.stopPropagation(); toggle(r); });
     const tr = el("tr", { class: "jb-row" + (failed(r) ? " jb-fail" : "") + (open ? " jb-opened" : ""), "data-key": k },
       el("td", { class: "jb-c-arrow" }, chev), el("td", { class: "jb-c-onoff" }, switchCell(r)), el("td", { class: "jb-c-job" }, ...jobCell(r)),
-      el("td", { class: "jb-c-schedule", text: scheduleWords.schedule({ plain: r.schedule || "", plain_parts: r.plain_parts }) || tl("sch.when.noSchedule") }),
+      el("td", { class: "jb-c-schedule", text: scheduleText(r) }),
       el("td", { class: "jb-c-result" }, resultNode(r)));
     tr.addEventListener("click", (e) => { if (!e.target.closest("a, button")) toggle(r); });
     return open ? [tr, openRow(r)] : [tr];
@@ -226,12 +323,13 @@ function allRunsLink(r) {
 }
 function listRows(rows) {
   return rows.flatMap((r) => {
-    const k = keyOf(r), d = describe(r), shown = jb.named.has(k);
-    const line = el("button", { type: "button", class: "jb-pn", "aria-expanded": String(shown), text: d || r.name });
+    const k = keyOf(r), l = labels(r), shown = jb.named.has(k);
+    const line = el("button", { type: "button", class: "jb-pn", "aria-expanded": String(shown), text: l.title });
     line.addEventListener("click", () => { if (jb.named.has(k)) jb.named.delete(k); else jb.named.add(k); render(); });
     return [el("div", { class: "jb-pr" + (failed(r) ? " jb-fail" : ""), "data-key": k }, switchEl(r), line, el("span", { class: "jb-prs" }, resultNode(r))),
-      shown ? el("div", { class: "jb-pname" }, d ? el("div", { text: tl("jobs.name", { name: r.name }) }) : null, ...elsewhereKv(r).map((n) => el("dl", { class: "jb-kv" }, n)),
-        el("div", {}, allRunsLink(r)), r.machine === local() ? null : el("div", { class: "jb-k", text: tl("jobs.runs.other") })) : null].filter(Boolean);
+      shown ? el("div", { class: "jb-pname" }, l.sub ? (l.subLang ? el("div", { lang: l.subLang, text: l.sub }) : el("div", { text: tl("jobs.name", { name: r.name }) })) : null,
+        ...elsewhereKv(r).map((n) => el("dl", { class: "jb-kv" }, n)), el("div", {}, allRunsLink(r)),
+        r.machine === local() ? null : el("div", { class: "jb-k", text: tl("jobs.runs.other") })) : null].filter(Boolean);
   });
 }
 function chips() {
@@ -251,16 +349,18 @@ function render() {
   jobPage.hidden = jb.job === null;
   if (jb.job !== null) { renderJob(); return; }
   const note = $in("#jb-note"), line = $in("#jb-line"), empty = $in("#jb-empty");
-  const body = $in("#jb-body"), list = $in("#jb-list");
+  const box = $in("#jb-sections");
   note.hidden = true;
   empty.hidden = true;
   if (!jb.data) {
-    body.replaceChildren(); list.replaceChildren(); $in("#jb-chips").replaceChildren();
+    box.replaceChildren(); $in("#jb-chips").replaceChildren(); $in("#jb-filters").hidden = true;
     line.textContent = jb.error ? "" : tl("ui.sc.reading");
     if (jb.error) { empty.hidden = false; empty.textContent = tl("jobs.err", { error: jb.error }); }
     return;
   }
   chips();
+  $in("#jb-filters").hidden = false;
+  syncControls();
   const rows = visible();
   line.textContent = tl("jobs.count", { n: rows.length, total: jb.data.jobs.length });
   const NOTE = { unreachable: "jobs.mach.unreachable", unreadable: "jobs.mach.unreadable", off: "jobs.mach.off" };
@@ -269,9 +369,17 @@ function render() {
     note.hidden = false;
     note.textContent = [...bad.map((m) => tl(NOTE[m.state], { machine: m.machine })), jb.error ? tl("jobs.err", { error: jb.error }) : ""].filter(Boolean).join(" ");
   }
-  body.replaceChildren(...tableRows(rows));
-  list.replaceChildren(...listRows(rows));
+  box.replaceChildren(...sections(rows).map(sectionEl));
   if (!rows.length) { empty.hidden = false; empty.textContent = tl("jobs.empty"); }
+}
+
+/* one section: its heading with the job count, its table (own header, own rows) and, at a phone's width, its own list */
+function sectionEl(s, i) {
+  const hid = "jb-sec-" + i, count = s.rows.length;
+  const head = s.label === null ? null : el("h3", { class: "jb-sechd", id: hid, text: tl(count === s.total ? "jobs.sec.count" : "jobs.sec.countOf", { title: s.label, n: count, m: s.total }) });
+  return el("section", { class: "jb-sec", "data-group": s.title === null ? "" : s.title, "aria-labelledby": head ? hid : null }, head,
+    el("div", { class: "jb-tablewrap" }, el("table", { class: "jb-table", "aria-labelledby": head ? hid : null }, el("thead", {}, headRow(i)), el("tbody", {}, ...tableRows(s.rows)))),
+    el("div", { class: "jb-list" }, ...listRows(s.rows)));
 }
 
 /* ---------- reading ---------- */
@@ -314,8 +422,8 @@ function bind() {
   }, true);
   $in("#jb-reload").addEventListener("click", () => { jb.error = null; load(true); });
 }
-function show(job = null, machine = "") { bind(); jb.active = true; jb.job = job; jb.jobOn = machine; if (job !== null) jb.runs.clear(); head(); render(); load(); }   // read again each time the page opens
+function show(job = null, machine = "") { bind(); jb.active = true; jb.job = job; jb.jobOn = machine; if (job !== null) jb.runs.clear(); filters(); render(); load(); }   // read again each time the page opens
 function hide() { jb.active = false; jb.seq++; clearTimeout(jb.timer); for (const b of openTips()) tip(b, false); }
-SalaI18n.onChange(() => { if (jb.bound) { head(); render(); } });
+SalaI18n.onChange(() => { if (jb.bound) { filters(); render(); } });
 return { show, hide };
 })();

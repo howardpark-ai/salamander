@@ -576,7 +576,7 @@
         <ul id="hx-rows" class="hx-rows"></ul>
       </div>
     </section>
-    <!-- the Jobs page (/jobs, and a job's own page /jobs/<name>): every recurring job of both machines in one table, one job a row (jobs.js, api/jobs). The table shows down to 480 px of the
+    <!-- the Jobs page (/jobs, and a job's own page /jobs/<name>): every recurring job of both machines, one table a category and one job a row (jobs.js, api/jobs). A table shows down to 480 px of the
          page's own width, under that a one-line list (jobs.css); both are filled by jobs.js -->
     <section id="jobs-pane" class="pane" aria-label="Scheduled jobs" data-i18n-aria-label="jobs.title">
       <div class="jb-page" id="jb-main">
@@ -584,8 +584,10 @@
           <button type="button" id="jb-reload" class="jb-reload" data-i18n="common.reload">Reload</button></div>
         <div id="jb-note" class="jb-note" role="status" hidden></div>
         <div id="jb-chips" class="jb-chips" role="group" aria-label="Machine" data-i18n-aria-label="jobs.machine"></div>
-        <div class="jb-tablewrap"><table id="jb-table" class="jb-table"><thead id="jb-head"></thead><tbody id="jb-body"></tbody></table></div>
-        <div id="jb-list" class="jb-list"></div>
+        <!-- the filter row (one control a column) and, at a phone's width, the sort choice: built by jobs.js (filters) -->
+        <div id="jb-filters" class="jb-filters" role="group" aria-label="Filter" data-i18n-aria-label="jobs.fil.title"></div>
+        <!-- one section a category, each with its own heading, table and (at a phone's width) list: built by jobs.js (sections) -->
+        <div id="jb-sections" class="jb-sections"></div>
         <div id="jb-empty" class="jb-empty" role="status" hidden></div>
       </div>
       <!-- a job's own page (/jobs/<name>): filled by jobs.js (renderJob) -->
