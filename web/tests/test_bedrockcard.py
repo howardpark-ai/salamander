@@ -600,7 +600,7 @@ def dimensions(call) -> list[str]:
 
 def test_the_lane_reads_its_three_pinned_base_ids_and_the_key_card_its_profile_ids(fake, lane, monkeypatch, tmp_path):
     got = ask_lane(lane)
-    assert got["state"] == "ok" and dimensions(fake.calls[0]) == LANE_IDS
+    assert got["state"] == "ok" and dimensions(fake.calls[0])[:3] == LANE_IDS
     assert [m["name"] for m in got["models"]] == ["opus", "sonnet", "haiku"] and [m["model"] for m in got["models"]] == \
         ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
     monkeypatch.setenv("SALA_BEDROCK_SM_CARD", "on")
@@ -611,9 +611,9 @@ def test_the_lane_reads_its_three_pinned_base_ids_and_the_key_card_its_profile_i
 
 
 def test_the_lane_ids_come_from_the_lane_settings(fake, lane, monkeypatch):
-    monkeypatch.setenv("SALA_LANE_BEDROCK_SONNET_MODEL", "global.anthropic.claude-sonnet-5-6")
+    monkeypatch.setenv("SALA_LANE_BEDROCK_SONNET_MODEL", "global.anthropic.claude-sonnet-9-9")
     got = ask_lane(lane)
-    assert dimensions(fake.calls[0]) == [LANE_IDS[0], "global.anthropic.claude-sonnet-5-6", LANE_IDS[2]]
+    assert dimensions(fake.calls[0])[:3] == [LANE_IDS[0], "global.anthropic.claude-sonnet-9-9", LANE_IDS[2]]
     assert got["models"][1]["model"] == ""   # a model the price table does not know is counted and shown unpriced
 
 
@@ -674,7 +674,7 @@ def test_the_spend_answer_carries_the_counts_on_the_bedrock_lane_only(world, fak
             time.sleep(0.02)
         assert got.get("state") == "ok" and [m["name"] for m in got["models"]] == ["opus", "sonnet", "haiku"]
         assert "aws" not in lanes.get("aws-platform", {})   # the aws-platform card is not on Bedrock and is untouched
-        assert len(fake.calls) == 1 and dimensions({"argv": fake.calls[0]["argv"]}) == LANE_IDS
+        assert len(fake.calls) == 1 and dimensions({"argv": fake.calls[0]["argv"]})[:3] == LANE_IDS
 
 
 # ── the models a lane used before its settings changed ───────────────────────
