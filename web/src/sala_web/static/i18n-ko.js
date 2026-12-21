@@ -1005,6 +1005,8 @@ window.SALA_I18N_KO = {
   "v3.board.canvas": "\uce94\ubc84\uc2a4",
   "v3.board.deploy": "\ubc30\ud3ec \ub300\uae30",
   "v3.board.done": "\uc644\ub8cc",
+  "v3.board.signin": "\ubcf4\ub4dc\ub97c \ubcf4\ub824\uba74 \ub85c\uadf8\uc778\ud558\uc138\uc694.",
+  "v3.board.signin.go": "\ub85c\uadf8\uc778",
   "v3.board.move": "\ub0b4 \ucc28\ub840",
   "v3.board.projects": "\ud504\ub85c\uc81d\ud2b8",
   "v3.board.wait": "\ub300\uae30 \uc911",

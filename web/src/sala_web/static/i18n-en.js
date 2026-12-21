@@ -1020,6 +1020,8 @@ window.SALA_I18N_EN = {
   "v3.board.canvas": "Canvas",
   "v3.board.deploy": "Awaiting deploy",
   "v3.board.done": "Done",
+  "v3.board.signin": "Sign in to see the board.",
+  "v3.board.signin.go": "Sign in",
   "v3.board.move": "Your move",
   "v3.board.projects": "Projects",
   "v3.board.wait": "Waiting",

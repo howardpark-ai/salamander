@@ -59,6 +59,7 @@ import time
 import zlib
 from pathlib import Path
 
+from . import chatkeep as KP
 from . import chatrecord as RC
 from . import config as CFG
 from . import chatturns as CT
@@ -730,7 +731,26 @@ def write_reply(root: Path, session: str, text: str, bg: int = 0, zone=None, ts_
     if m:
         to, text = "sessions", text[m.end():]
     label, body = CT.split_label(text)
+    if to == "user" and KP.is_void(text, "other") and peer_turn(root, session):
+        return None      # a message another session delivered started this turn and the reply has nothing to read: never queued for the owner
     return append(root, session, frm=session, to=to, body=body.strip(), label=label, bg=bg, status=status, src="hook-stop", ts_ms=ts_ms, zone=zone)
+
+
+def peer_turn(root: Path, session: str) -> bool:
+    """Whether the turn a Stop closes was started by a delivered message: the last line that reached the session is from "other". A web line the terminal has not
+    claimed yet is no such line: the owner typed it while the turn ran, the session holds it until this turn ends, and its claim (write_input) is written after this
+    Stop, so it does not make the turn his. A terminal-typed line is always his."""
+    raw = _raw(root, session, stem=write_stem(root, session))
+    claimed = {r.get("ref") for r in raw if r.get("kind") == "claim"}
+    by = None
+    for r in raw:
+        if r.get("kind") != "text":
+            continue
+        if r.get("from") == "other":
+            by = "other"
+        elif r.get("from") == "user" and not (r.get("src") == "web" and r.get("id") not in claimed):
+            by = "human"
+    return by == "other"
 
 
 def write_turn_end(root: Path, session: str, bg: int = 0, zone=None, ts_ms: int | None = None) -> str | None:

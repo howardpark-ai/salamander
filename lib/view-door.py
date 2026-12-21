@@ -1,0 +1,456 @@
+#!/usr/bin/env python3
+"""view-door.py: `sala view-door exec -- <command ...>`, a read-only way for a headless render on this box to see sala-web's signed-in pages.
+
+A browser cannot add a header to each request, and sala-web has no sign-in of its own (docs/web-proxy.md, *Require a sign-in*): it reads an identity from a
+trusted-proxy header. So a render cannot open the page by itself. This runs a small HTTP forwarder on 127.0.0.1, ONLY while the wrapped command runs, and
+adds the identity headers `sala web-identity` prints (lib/web-identity.py) on the way to sala-web's unix socket. Nothing is always on, no credential is new,
+no cookie is made, and the render's own credentials are never forwarded.
+
+Every request is judged by default deny (docs/subcommands/696-view-door.md has the reasons per route):
+  1. the request's Host is a loopback name with the door's own port, and none of the proxy headers (Forwarded, X-Forwarded-*, Cf-*, ...) is present: it came
+     from the render, not through a tunnel or a proxy; no body and no Upgrade;
+  2. the method is GET or HEAD;
+  3. the path is on the allow list below (ALLOW_EXACT, ALLOW_PATTERNS, /static/);
+  4. what is forwarded is built from a short list of harmless request headers plus the identity headers; Cookie, Authorization and every other header of
+     the request are dropped, and a Set-Cookie of the answer is dropped.
+Every request, allowed or refused, leaves one JSON line in <state>/view-door/<YYYY-MM>.jsonl (mode 0600): time (UTC), method, path, the query's KEYS only,
+the decision, the reason, sala-web's status and the bytes sent. Never a header, a cookie, a body, an identity or a key. A start and a stop line frame each
+run, with the wrapped command's first word only.
+
+Standard library only; web-identity.py is loaded from beside this file."""
+from __future__ import annotations
+
+import datetime
+import http.client
+import importlib.util
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qsl, unquote, urlsplit
+
+ENV_DEFAULT = "SALA_VIEW_DOOR_URL"
+LANGS = {"en": "en-US", "ko": "ko-KR"}
+
+# Refused when present: the request did not come straight from the local render.
+PROXY_HEADERS = ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "true-client-ip",
+                 "cf-connecting-ip", "cf-ray", "cf-visitor", "cdn-loop")
+# The only request headers that go on to sala-web (everything else, Cookie and Authorization first, is dropped).
+PASS_HEADERS = ("accept", "accept-language", "user-agent", "if-none-match", "if-modified-since", "range", "cache-control", "pragma", "last-event-id")
+# Left off the answer: hop-by-hop headers, the ones send_response writes itself, and a cookie sala-web might set (the door mints none).
+DROP_ANSWER = ("connection", "keep-alive", "transfer-encoding", "set-cookie", "upgrade", "te", "trailer", "proxy-authenticate", "proxy-authorization",
+               "server", "date")
+
+NAME = r"[A-Za-z0-9._~%@:+-]{1,200}"
+# The pages the shell serves that a render needs (routes_pages.py): the root, the chat view, the board page and the overview inside the shell, and a
+# session's page. Not /terminal, not the owner-only pages (schedules, machines, usage, harness, new, side, search).
+# The GET /api/* routes those pages read on load. Each was read against its handler in the PR (Scope); none returns a key, token or cookie.
+ALLOW_EXACT = frozenset((
+    "/", "/chat", "/board", "/overview",
+    "/api/config", "/api/account", "/api/prefs", "/api/overview", "/api/sessions", "/api/lane-names", "/api/board-items",
+    "/api/chat", "/api/chat/thread", "/api/chat/replies", "/api/chat/ready", "/api/quota", "/api/credit", "/api/spend",
+))
+ALLOW_PATTERNS = tuple(re.compile(p) for p in (
+    r"/s/" + NAME,                          # a session's page
+    r"/api/s/\d{1,9}/(?:transcript|stream)",  # its transcript and its server-sent events
+    r"/api/sleeping/" + NAME + r"/transcript",
+    r"/api/v3/item/" + NAME,                # the board item sheet
+    r"/api/v3/canvas/\d{1,9}",
+    r"/api/resolve/" + NAME,                # a session reference to the session it is now
+    r"/static/[A-Za-z0-9._~%/-]{1,200}",    # the page's own scripts, styles, fonts and icons
+))
+
+HELP = """usage: sala view-door exec [--lang en|ko] [--upstream <socket|http://127.0.0.1:port>] [--env NAME] [--] <command> [args...]
+
+Run <command> with a read-only door to sala-web's signed-in pages, for a headless render on this box. The door is a small forwarder on 127.0.0.1 (a free
+port) that lives only while <command> runs: it is started first, its address is put in the environment variable SALA_VIEW_DOOR_URL (--env NAME picks
+another name) for <command>, and it is stopped when <command> ends, on an error or a signal too. The exit code is <command>'s (128+n for a signal n).
+No listener stays, no credential is new and no cookie is made. A render opens $SALA_VIEW_DOOR_URL/chat, /board, /overview or /s/<name>.
+
+The door adds the identity headers `sala web-identity` prints, never forwards the request's own Cookie, Authorization or identity headers, and answers 403 to:
+  - a request whose Host is not 127.0.0.1, localhost or [::1] with the door's port, or that carries Forwarded, X-Forwarded-*, Cf-Connecting-Ip, Cf-Ray
+    or another proxy header (it did not come from the local render), or has a body or an Upgrade (no websocket);
+  - any method but GET and HEAD (the two beacons a page posts on load, /api/chat/rendered and /api/read, are refused and never reach sala-web);
+  - any path off the list: the pages /, /chat, /board, /overview and /s/<name>; /static/*; and the read-only /api routes config, account, prefs,
+    overview, sessions, lane-names, board-items, chat, chat/thread, chat/replies, chat/ready, quota, credit, spend, s/<pid>/transcript, s/<pid>/stream,
+    sleeping/<name>/transcript, v3/item/<key>, v3/canvas/<n> and resolve/<ref>. Never /terminal, /api/shell, /api/debug, /api/upload, /api/push,
+    /api/spawn or /api/bedrock-key.
+
+--lang ko|en    the interface language of the render. sala-web does not read Accept-Language: the language is the saved page setting (prefs `lang`), which
+                the page reads from the served page and from /api/prefs. The door passes the request's Accept-Language through, adds the one for --lang
+                when the request has none, and, with --lang, shows that language in the served page and in /api/prefs (the saved setting is not
+                changed: the door writes nothing). Board texts come in the saved language. Default: unset, the saved language.
+--upstream      sala-web's unix socket (default SALA_WEB_SOCKET, else $XDG_RUNTIME_DIR/sala-web/sala-web.sock) or a loopback http address.
+--env NAME      the variable that carries the door's address (default SALA_VIEW_DOOR_URL).
+
+Log: one JSON line per request, allowed or refused, in <state>/view-door/<YYYY-MM>.jsonl (mode 0600): time (UTC), method, path, the query's keys only,
+decision, reason, sala-web's status and bytes; plus a start and a stop line per run holding the command's first word. No header, cookie, body, identity or
+key is ever written.
+
+Private content. The signed-in pages hold private chat material. A render through the door stays on this box: its screenshots and text are never uploaded
+to a board, canvas, pull request or CI artifact. Checks on the chat use synthetic or test-session content where possible. A render of real chat content
+reports layout facts only (sizes, positions, counts), never text.
+"""
+
+
+def _load_identity():
+    here = os.path.dirname(os.path.abspath(__file__))
+    spec = importlib.util.spec_from_file_location("web_identity", os.path.join(here, "web-identity.py"))
+    mod = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True      # no compiled module is left in the checkout
+    spec.loader.exec_module(mod)
+    return mod
+
+
+WI = _load_identity()
+
+
+def state_dir() -> str:
+    return os.environ.get("SALA_STATE_DIR") or os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "salamander")
+
+
+class Log:
+    """One JSON line per event in a monthly file under <state>/view-door/, mode 0600. A write is one os.write under a lock; a failed write loses the line, not the door."""
+
+    def __init__(self, root: str):
+        self.dir = os.path.join(root, "view-door")
+        self.lock = threading.Lock()
+        os.makedirs(self.dir, mode=0o700, exist_ok=True)
+        os.chmod(self.dir, 0o700)
+        self.write({"event": "probe"}, probe=True)
+
+    def write(self, rec: dict, probe: bool = False) -> None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+        path = os.path.join(self.dir, now.strftime("%Y-%m") + ".jsonl")
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            if probe:
+                return
+            line = json.dumps({"t": now.strftime("%Y-%m-%dT%H:%M:%SZ"), **rec}, ensure_ascii=True, separators=(",", ":")) + "\n"
+            with self.lock:
+                os.write(fd, line.encode("ascii"))
+        finally:
+            os.close(fd)
+
+    def event(self, rec: dict) -> None:
+        try:
+            self.write(rec)
+        except OSError:
+            pass
+
+
+def clean(s: str, n: int) -> str:
+    return "".join(c if " " < c < "\x7f" else "?" for c in s)[:n]
+
+
+def split_target(target: str) -> str | None:
+    """The path of an origin-form request target, or None when the target is any other form or could be read two ways. The one string judged here is the
+    one serve() forwards: a single leading "/", no "//", no "#", no space, control or non-ASCII character (absolute-form, asterisk-form, authority-form and
+    empty targets all fail the first test)."""
+    if not target.startswith("/") or target.startswith("//") or "#" in target:
+        return None
+    if any(not " " < c < "\x7f" for c in target):
+        return None
+    return target.split("?", 1)[0]
+
+
+def path_allowed(path: str) -> bool:
+    if not path.startswith("/") or "\\" in path:
+        return False
+    if re.search(r"%(?:2f|5c)", path, re.I):   # an encoded slash or backslash: the upstream may split it into segments the list never saw
+        return False
+    decoded = unquote(path)
+    if "\x00" in decoded or any(seg in (".", "..") for seg in decoded.split("/")):
+        return False
+    if path in ALLOW_EXACT:
+        return True
+    return any(p.fullmatch(path) for p in ALLOW_PATTERNS)
+
+
+def loopback_host(value: str, port: int) -> bool:
+    v = value.strip().lower()
+    if v.startswith("["):
+        host, _, rest = v.partition("]")
+        host += "]"
+        given = rest[1:] if rest.startswith(":") else None
+    else:
+        host, sep, given = v.partition(":")
+        given = given if sep else None
+    return host in ("127.0.0.1", "localhost", "[::1]") and given == str(port)
+
+
+class UnixConn(http.client.HTTPConnection):
+    def __init__(self, path: str, timeout: float):
+        super().__init__("localhost", timeout=timeout)
+        self._path = path
+
+    def connect(self) -> None:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(self.timeout)
+        s.connect(self._path)
+        self.sock = s
+
+
+def resolve_upstream(arg: str | None) -> tuple[str, str | int]:
+    """("unix", path) or ("tcp", (host, port)). A tcp upstream must be loopback: the identity headers go to it."""
+    v = arg or WI.setting("SALA_WEB_SOCKET") or os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "sala-web", "sala-web.sock")
+    if v.startswith("~/"):
+        v = os.path.expanduser(v)
+    if v.startswith("http://"):
+        u = urlsplit(v)
+        if u.hostname not in ("127.0.0.1", "localhost", "::1") or not u.port:
+            raise ValueError("--upstream over http must be a loopback address with a port")
+        return "tcp", (u.hostname, u.port)
+    if not v.startswith("/"):
+        raise ValueError("--upstream is a socket path or http://127.0.0.1:<port>")
+    return "unix", v
+
+
+class Door(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = False
+
+    def __init__(self, upstream, lang: str | None, log: Log):
+        super().__init__(("127.0.0.1", 0), Handler)
+        self.upstream, self.lang, self.log = upstream, lang, log
+        self.port = self.server_address[1]
+
+    def connect(self):
+        kind, where = self.upstream
+        if kind == "unix":
+            return UnixConn(where, 120)
+        return http.client.HTTPConnection(where[0], where[1], timeout=120)
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.0"
+    server_version = "sala-view-door"
+    sys_version = ""
+
+    def log_message(self, *args) -> None:
+        pass
+
+    def handle_one_request(self) -> None:
+        try:
+            self.raw_requestline = self.rfile.readline(65537)
+            self.close_connection = True
+            if len(self.raw_requestline) > 65536:
+                self.requestline, self.request_version, self.command = "", "", ""
+                self.send_error(414)
+                return
+            if not self.raw_requestline or not self.parse_request():
+                return
+            self.serve()
+            self.wfile.flush()
+        except (TimeoutError, ConnectionError, OSError):
+            self.close_connection = True
+
+    def send_error(self, code, message=None, explain=None) -> None:   # a request line the parser refused
+        self.record(self.refuse_with(code, "malformed"), None, 0)
+
+    # -- one request ---------------------------------------------------------------------------------------------------------------------------
+    def record(self, reason: str | None, status: int | None, nbytes: int) -> None:
+        parts = urlsplit(getattr(self, "path", "") or "")
+        keys = sorted({clean(k, 40) for k, _ in parse_qsl(parts.query, keep_blank_values=True)})[:20]
+        self.server.log.event({"event": "request", "method": clean(getattr(self, "command", "") or "", 16), "path": clean(parts.path, 300), "query_keys": keys,
+                               "decision": "refuse" if reason else "allow", "reason": reason, "upstream_status": status, "bytes": nbytes})
+
+    def refuse_with(self, code: int, reason: str) -> str:
+        body = f"refused: {reason}\n".encode()
+        try:
+            self.send_response_only(code)
+            for k, v in (("Content-Type", "text/plain; charset=utf-8"), ("Content-Length", str(len(body))), ("Cache-Control", "no-store"), ("Connection", "close")):
+                self.send_header(k, v)
+            self.end_headers()
+            if getattr(self, "command", "") != "HEAD":
+                self.wfile.write(body)
+        except OSError:
+            pass
+        return reason
+
+    def judge(self) -> str | None:
+        """The reason to refuse, or None."""
+        if self.request_version not in ("HTTP/1.0", "HTTP/1.1"):   # a request line of two words (HTTP/0.9) has no headers to judge
+            return "malformed"
+        hosts = self.headers.get_all("Host") or []
+        if len(hosts) != 1 or not loopback_host(hosts[0], self.server.port):
+            return "host-not-loopback"
+        if any(self.headers.get(h) is not None for h in PROXY_HEADERS):
+            return "proxied"
+        if self.headers.get("Upgrade") is not None or "upgrade" in (self.headers.get("Connection") or "").lower():
+            return "upgrade"
+        if self.headers.get("Transfer-Encoding") is not None or (self.headers.get("Content-Length") or "0").strip() not in ("", "0"):
+            return "body"
+        if self.command not in ("GET", "HEAD"):
+            return "method"
+        path = split_target(self.path)
+        if path is None:
+            return "target-not-origin-form"
+        if not path_allowed(path):
+            return "path-not-listed"
+        return None
+
+    def upstream_headers(self) -> dict[str, str]:
+        out = {k: v for k in PASS_HEADERS if (v := self.headers.get(k)) is not None}
+        lang = self.server.lang
+        if lang and "accept-language" not in out:
+            out["accept-language"] = LANGS[lang]
+        for name, value in WI.headers():   # read at each request, as sala web-identity reads at each call
+            out[name] = value
+        return out
+
+    def serve(self) -> None:
+        reason = self.judge()
+        if reason:
+            self.record(self.refuse_with(403, reason), None, 0)
+            return
+        lang = self.server.lang
+        path_only = self.path.split("?", 1)[0]   # the string judge() judged: the target is origin-form here
+        rewrite = bool(lang) and (path_only == "/api/prefs" or not path_only.startswith(("/api/", "/static/")))
+        conn = self.server.connect()
+        status, sent = None, 0
+        try:
+            try:
+                conn.request(self.command, self.path, headers=self.upstream_headers())
+                resp = conn.getresponse()
+            except (OSError, http.client.HTTPException, ValueError):
+                self.record(self.refuse_with(502, "upstream-error"), None, 0)
+                return
+            status = resp.status
+            ctype = resp.getheader("Content-Type", "") or ""
+            rewrite = rewrite and self.command == "GET" and (ctype.startswith("text/html") or (path_only == "/api/prefs" and "json" in ctype))
+            body = None
+            if rewrite:
+                body = self.rewritten(resp.read(8 << 20), path_only)
+            self.send_response(status)
+            for k, v in resp.getheaders():
+                if k.lower() in DROP_ANSWER or (body is not None and k.lower() == "content-length"):
+                    continue
+                self.send_header(k, v)
+            if body is not None:
+                self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            if self.command == "HEAD":
+                self.record(None, status, 0)
+                return
+            try:
+                if body is not None:
+                    self.wfile.write(body)
+                    sent = len(body)
+                else:
+                    while chunk := resp.read1(65536):   # one chunk at a time: a server-sent event goes out as it arrives
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                        sent += len(chunk)
+            except (OSError, http.client.HTTPException):
+                pass   # the render went away, or sala-web ended the stream
+            self.record(None, status, sent)
+        finally:
+            conn.close()
+
+    def rewritten(self, raw: bytes, path: str) -> bytes:
+        lang = self.server.lang
+        if path == "/api/prefs":
+            try:
+                doc = json.loads(raw)
+                if isinstance(doc, dict):
+                    doc["lang"] = lang
+                    return json.dumps(doc, ensure_ascii=False).encode()
+            except ValueError:
+                pass
+            return raw
+        return re.sub(rb'(<html\s[^>]*?lang=")[a-z]{2}(")', rb"\g<1>" + lang.encode() + rb"\g<2>", raw, count=1)
+
+
+def usage_error(msg: str) -> int:
+    sys.stderr.write(f"sala view-door: {msg}\n(see: sala view-door --help)\n")
+    return 2
+
+
+def run_exec(argv: list[str]) -> int:
+    lang = upstream_arg = None
+    env_name = ENV_DEFAULT
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--":
+            i += 1
+            break
+        if a in ("--lang", "--upstream", "--env"):
+            if i + 1 >= len(argv):
+                return usage_error(f"{a} takes a value")
+            v = argv[i + 1]
+            if a == "--lang":
+                if v not in LANGS:
+                    return usage_error("--lang is en or ko")
+                lang = v
+            elif a == "--upstream":
+                upstream_arg = v
+            else:
+                if not re.fullmatch(r"[A-Z_][A-Z0-9_]{0,63}", v):
+                    return usage_error("--env is an upper case variable name")
+                env_name = v
+            i += 2
+            continue
+        if a.startswith("-"):
+            return usage_error(f"unknown option {a}")
+        break
+    cmd = argv[i:]
+    if not cmd:
+        return usage_error("exec needs a command after --")
+    try:
+        upstream = resolve_upstream(upstream_arg)
+        log = Log(state_dir())
+    except (ValueError, OSError) as e:
+        return usage_error(f"cannot start: {e.strerror if isinstance(e, OSError) and e.strerror else e}")
+    door = Door(upstream, lang, log)
+    threading.Thread(target=door.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
+    first = clean(os.path.basename(cmd[0]), 64)
+    log.event({"event": "start", "command": first, "port": door.port, "lang": lang})
+    env = {**os.environ, env_name: f"http://127.0.0.1:{door.port}"}
+    code, proc, got = 127, None, []
+    old = {}
+    try:
+        try:
+            proc = subprocess.Popen(cmd, env=env)
+        except FileNotFoundError:
+            sys.stderr.write(f"sala view-door: {first}: command not found\n")
+        except PermissionError:
+            code = 126
+            sys.stderr.write(f"sala view-door: {first}: cannot execute\n")
+        if proc is not None:
+            def forward(sig, _frame):
+                got.append(sig)
+                proc.send_signal(sig)
+            for sig in (signal.SIGTERM, signal.SIGHUP):
+                old[sig] = signal.signal(sig, forward)
+            old[signal.SIGINT] = signal.signal(signal.SIGINT, signal.SIG_IGN)   # a ^C reaches the command from the terminal; the door outlives it only until it ends
+            rc = proc.wait()
+            code = 128 - rc if rc < 0 else rc
+    finally:
+        door.shutdown()
+        door.server_close()
+        log.event({"event": "stop", "command": first, "port": door.port, "exit": code})
+        for sig, h in old.items():
+            signal.signal(sig, h)
+    return code
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        sys.stdout.write(HELP)
+        return 0 if argv else 2
+    if argv[0] == "exec":
+        return run_exec(argv[1:])
+    return usage_error(f"unknown argument {argv[0]}")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

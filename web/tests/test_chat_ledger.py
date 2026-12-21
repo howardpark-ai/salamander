@@ -384,12 +384,12 @@ def test_a_reply_that_names_another_item_or_none_leaves_the_linked_row_open(tmp_
     assert state(tmp_path) == {"p:u1": ("open", "")}
 
 
-def test_a_pre_answer_still_closes_a_row_with_no_item_and_a_plain_reply_closes_a_linked_one(tmp_path):
+def test_a_pre_answer_closes_no_row_with_or_without_an_item_and_a_plain_reply_closes_the_one_it_answers(tmp_path):
     rec(tmp_path, prompt("u1", NOW), said("r1", NOW + MIN, "[pre-answer] looking."), prompt("u2", NOW + 5 * MIN), said("r2", NOW + 6 * MIN, "Here is the answer."))
     opened(tmp_path, prompt("u1", NOW), prompt("u2", NOW + 5 * MIN))
     linked(tmp_path, "p:u2", "demo#9")
     LG.on_rendered(tmp_path, ["r1", "r2"], NOW + 7 * MIN, ZONE)
-    assert state(tmp_path) == {"p:u1": ("closed", "rendered"), "p:u2": ("closed", "rendered")}
+    assert state(tmp_path) == {"p:u1": ("open", ""), "p:u2": ("closed", "rendered")}
 
 
 def test_answers_pins_the_windows_and_the_item_results_on_a_mixed_ledger():

@@ -1,0 +1,337 @@
+"""`sala view-door` (lib/view-door.py): the read-only door a headless render on this box opens sala-web's signed-in pages through.
+
+Held, against a fake sala-web on a unix socket (the app itself is not needed: the door is judged by what reaches the fake):
+  - a GET is forwarded with the identity headers added and the request's own Cookie and Authorization dropped, a Set-Cookie of the answer dropped;
+  - a POST (the two page beacons too) is refused 403 and the fake sees nothing; no websocket upgrade, no body;
+  - a path off the list is refused (the terminal, the shell, debug, upload, push, spawn and key routes, dot segments, a doubled slash);
+  - X-Forwarded-For and the other proxy headers, and a Host that is not loopback with the door's port, are refused;
+  - one JSON log line per request, refused ones too, mode 0600, with the query's keys and never a value, header, cookie, identity or key;
+  - the door listens on 127.0.0.1 only;
+  - `exec` returns the command's exit code (a signal as 128+n, a missing command as 127) and the door is gone when it ends, with a start and a stop line;
+  - --lang: Accept-Language added when the request has none, the page's and /api/prefs' language shown;
+  - the help text and the doc page carry the private-content guard.
+All addresses, keys and names are invented."""
+
+from __future__ import annotations
+
+import fcntl
+import http.client
+import importlib.util
+import json
+import os
+import shutil
+import socket
+import socketserver
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "lib" / "view-door.py"
+_spec = importlib.util.spec_from_file_location("view_door", SCRIPT)
+VD = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(VD)
+
+OWNER = "user@example.test"
+IDENT = "X-Test-Identity"
+KEY = "demo-proxy-key-0000"
+KEY_HEADER = "X-Stackshot-Proxy-Key"
+COOKIE = "session=cookie-secret-1111"
+BEARER = "Bearer bearer-secret-2222"
+QUERY_VALUE = "query-value-3333"
+GUARD = "never uploaded to a board, canvas, pull request or CI artifact"
+
+
+class FakeUpstream(socketserver.ThreadingMixIn, HTTPServer):
+    address_family = socket.AF_UNIX
+    daemon_threads = True
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "fake", 0
+
+
+class FakeHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def reply(self):
+        self.server.seen.append({"method": self.command, "path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}})
+        body, ctype = b'{"ok": true}', "application/json"
+        if self.path.startswith("/api/prefs"):
+            body = b'{"lang": "en", "showAll": false}'
+        elif self.path in ("/", "/chat"):
+            body, ctype = b'<!DOCTYPE html>\n<html lang="en" data-ui="v3"><body>page</body></html>', "text/html; charset=utf-8"
+        elif self.path.endswith("/stream"):
+            body, ctype = b"retry: 1000\n\nevent: hello\ndata: {}\n\n", "text/event-stream"
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Set-Cookie", "minted=cookie-secret-4444")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = reply
+
+
+@pytest.fixture
+def env():
+    tmp = Path(tempfile.mkdtemp(prefix="vd-"))
+    lock = open(tmp / ".lock", "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    saved = {k: os.environ.get(k) for k in ("SALA_REQUIRE_SIGNIN", "SALA_OWNER_IDENTITY_HEADER", "SALA_OWNER_EMAILS", "SALA_TRUSTED_PROXY_KEY_FILE",
+                                           "SALA_TRUSTED_PROXY_KEY_HEADER", "SALA_CONFIG", "SALA_STATE_DIR", "SALA_WEB_SOCKET")}
+    keyfile = tmp / "key"
+    keyfile.write_text(KEY + "\n")
+    os.environ.update({"SALA_REQUIRE_SIGNIN": "1", "SALA_OWNER_IDENTITY_HEADER": IDENT, "SALA_OWNER_EMAILS": OWNER, "SALA_TRUSTED_PROXY_KEY_FILE": str(keyfile),
+                       "SALA_CONFIG": str(tmp / "no-config"), "SALA_STATE_DIR": str(tmp / "state"), "SALA_WEB_SOCKET": str(tmp / "w.sock")})
+    os.environ.pop("SALA_TRUSTED_PROXY_KEY_HEADER", None)
+    up = FakeUpstream(str(tmp / "w.sock"), FakeHandler)
+    up.seen = []
+    threading.Thread(target=up.serve_forever, daemon=True).start()
+    doors = []
+
+    def make(lang=None):
+        door = VD.Door(("unix", str(tmp / "w.sock")), lang, VD.Log(str(tmp / "state")))
+        threading.Thread(target=door.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        doors.append(door)
+        return door
+
+    try:
+        yield {"tmp": tmp, "up": up, "make": make, "state": tmp / "state"}
+    finally:
+        for d in doors:
+            d.shutdown()
+            d.server_close()
+        up.shutdown()
+        up.server_close()
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        lock.close()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def ask(door, method="GET", path="/", headers=None, body=None):
+    h = {"Host": f"127.0.0.1:{door.port}", **(headers or {})}
+    c = http.client.HTTPConnection("127.0.0.1", door.port, timeout=10)
+    try:
+        c.request(method, path, body=body, headers=h)
+        r = c.getresponse()
+        return r.status, dict(r.getheaders()), r.read()
+    finally:
+        c.close()
+
+
+def log_lines(env):
+    files = sorted((env["state"] / "view-door").glob("*.jsonl"))
+    return [json.loads(x) for f in files for x in f.read_text().splitlines()]
+
+
+def test_get_forwarded_with_identity_and_without_the_requests_credentials(env):
+    door = env["make"]()
+    status, headers, body = ask(door, path="/api/config?v=" + QUERY_VALUE, headers={"Cookie": COOKIE, "Authorization": BEARER, IDENT: "other@example.test",
+                                                                                   KEY_HEADER: "wrong-key", "Accept": "application/json"})
+    assert status == 200 and json.loads(body) == {"ok": True}
+    assert "set-cookie" not in {k.lower() for k in headers}
+    (seen,) = env["up"].seen
+    assert seen["method"] == "GET" and seen["path"] == "/api/config?v=" + QUERY_VALUE
+    assert seen["headers"][IDENT.lower()] == OWNER and seen["headers"][KEY_HEADER.lower()] == KEY
+    assert "cookie" not in seen["headers"] and "authorization" not in seen["headers"]
+    assert seen["headers"]["accept"] == "application/json"
+    status, _, _ = ask(door, "HEAD", "/api/prefs")
+    assert status == 200
+    status, headers, body = ask(door, path="/api/s/12/stream")
+    assert status == 200 and body.startswith(b"retry:") and headers["Content-Type"] == "text/event-stream"
+
+
+@pytest.mark.parametrize("path", ["/api/chat/rendered", "/api/read", "/api/prefs", "/api/config"])
+@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE"])
+def test_other_methods_are_refused_and_never_reach_sala_web(env, method, path):
+    door = env["make"]()
+    status, _, _ = ask(door, method, path, body=b"{}", headers={"Content-Type": "application/json"})
+    assert status == 403 and env["up"].seen == []
+
+
+def test_upgrade_and_a_body_are_refused(env):
+    door = env["make"]()
+    assert ask(door, path="/api/s/1/stream", headers={"Upgrade": "websocket", "Connection": "Upgrade"})[0] == 403
+    assert ask(door, "GET", "/api/config", body=b"x")[0] == 403
+    assert env["up"].seen == []
+
+
+@pytest.mark.parametrize("path", [
+    "/terminal", "/tty/", "/api/shell/open", "/api/shell/keys", "/api/debug/timing", "/api/upload", "/api/upload/abc/f", "/api/push", "/api/push/key",
+    "/api/spawn", "/api/spawn/options", "/api/bedrock-key", "/api/s/1/dialog", "/api/s/abc/transcript", "/api/s/1/send", "/api/schedules", "/api/machines",
+    "/api/usage", "/api/outbox/x", "/schedules", "/new", "/s/a/b", "/api/config/x", "/static/../app.py", "/static/%2e%2e/app.py", "/static/a/../../x",
+    "/api//config", "/api/config%00", "/static/a\\b", "/sw.js"])
+def test_a_path_off_the_list_is_refused(env, path):
+    door = env["make"]()
+    assert ask(door, path=path)[0] == 403
+    assert env["up"].seen == []
+
+
+def raw_ask(door, target: bytes) -> tuple[int, bytes]:
+    """One GET with the request target sent byte for byte (http.client refuses control characters)."""
+    with socket.create_connection(("127.0.0.1", door.port), timeout=10) as c:
+        c.sendall(b"GET " + target + b" HTTP/1.1\r\nHost: 127.0.0.1:" + str(door.port).encode() + b"\r\n\r\n")
+        data = b""
+        while chunk := c.recv(65536):
+            data += chunk
+    return (int(data.split(b" ", 2)[1]) if data.startswith(b"HTTP/") else 0), data   # 0: an answer with no status line (a two-word request line)
+
+
+@pytest.mark.parametrize("target", [
+    b"http://evil.example.test/api/config", b"http://127.0.0.1/api/config", b"https://evil.example.test/", b"*", b"evil.example.test:443", b"",
+    b"api/config", b"/api/config#/x", b"/api/config#", b"/api/config?a=1#/api/shell", b"/api/config\x00", b"/api/config%00",
+    b"/api/config\x7f", b"/api/con\xc3\xa9", b"/api/config?a=\x01",
+    b"/s/a%2fapi%2fshell", b"/s/a%2Fb", b"/s/a%5cb", b"/s/%2e%2e", b"/static/%2e%2e/app.py", b"/static/%2E%2E%2fapp.py", b"/static/a\\b",
+    b"/static/a/./b", b"//evil.example.test/api/config"])
+def test_a_target_that_is_not_one_listed_origin_form_path_is_refused_and_never_forwarded(env, target):
+    door = env["make"]()
+    status, _ = raw_ask(door, target)
+    assert status in (0, 400, 403) and env["up"].seen == []
+
+
+def test_the_forwarded_target_is_the_judged_string(env):
+    door = env["make"]()
+    for target in ("/api/config?a=1&b=%2e%2e%2f", "/s/agent%20two?x=/..", "/static/fonts/a.woff2?v=1?2"):
+        env["up"].seen.clear()
+        assert raw_ask(door, target.encode())[0] == 200
+        assert [x["path"] for x in env["up"].seen] == [target]
+
+
+@pytest.mark.parametrize("path", ["/", "/chat", "/board", "/overview", "/s/agent-one", "/s/agent%20two", "/static/app.js", "/static/fonts/a.woff2",
+                                  "/api/s/42/transcript", "/api/sleeping/agent-one/transcript", "/api/v3/item/proj%3A7", "/api/v3/canvas/9", "/api/resolve/abc",
+                                  "/api/chat/thread?n=5", "/api/lane-names", "/api/board-items", "/api/quota", "/api/credit", "/api/spend", "/api/sessions"])
+def test_the_listed_paths_are_forwarded(env, path):
+    door = env["make"]()
+    assert ask(door, path=path)[0] == 200
+    assert len(env["up"].seen) == 1
+
+
+@pytest.mark.parametrize("header", ["Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "Cf-Connecting-Ip", "Cf-Ray"])
+def test_a_proxied_request_is_refused(env, header):
+    door = env["make"]()
+    assert ask(door, path="/api/config", headers={header: "198.51.100.7"})[0] == 403
+    assert env["up"].seen == []
+
+
+@pytest.mark.parametrize("host", ["example.test", "example.test:{port}", "127.0.0.1", "127.0.0.1:1", "localhost:1", "192.0.2.1:{port}", "[::2]:{port}"])
+def test_a_host_that_is_not_loopback_with_the_doors_port_is_refused(env, host):
+    door = env["make"]()
+    assert ask(door, path="/api/config", headers={"Host": host.format(port=door.port)})[0] == 403
+    assert env["up"].seen == []
+
+
+def test_localhost_with_the_doors_port_is_served(env):
+    door = env["make"]()
+    assert ask(door, path="/api/config", headers={"Host": f"localhost:{door.port}"})[0] == 200
+
+
+def test_the_door_listens_on_loopback_only(env):
+    door = env["make"]()
+    assert door.server_address[0] == "127.0.0.1"
+    assert door.socket.getsockname()[0] == "127.0.0.1"
+
+
+def test_every_request_is_logged_without_values(env):
+    door = env["make"]()
+    ask(door, path="/api/config?v=" + QUERY_VALUE + "&b=1", headers={"Cookie": COOKIE, "Authorization": BEARER})
+    ask(door, "POST", "/api/read?z=" + QUERY_VALUE, headers={"Cookie": COOKIE})
+    ask(door, path="/terminal", headers={"Cookie": COOKIE})
+    ask(door, path="/api/config", headers={"X-Forwarded-For": "198.51.100.7", "Authorization": BEARER})
+    files = list((env["state"] / "view-door").glob("*.jsonl"))
+    assert len(files) == 1 and stat.S_IMODE(files[0].stat().st_mode) == 0o600
+    assert stat.S_IMODE((env["state"] / "view-door").stat().st_mode) == 0o700
+    text = files[0].read_text()
+    for secret in (QUERY_VALUE, COOKIE, BEARER, "cookie-secret", "bearer-secret", KEY, OWNER, "198.51.100.7"):
+        assert secret not in text
+    rows = log_lines(env)
+    assert [(r["method"], r["path"], r["decision"], r["reason"], r["upstream_status"]) for r in rows] == [
+        ("GET", "/api/config", "allow", None, 200), ("POST", "/api/read", "refuse", "method", None),
+        ("GET", "/terminal", "refuse", "path-not-listed", None), ("GET", "/api/config", "refuse", "proxied", None)]
+    assert rows[0]["query_keys"] == ["b", "v"] and rows[0]["bytes"] == len(b'{"ok": true}') and rows[1]["query_keys"] == ["z"]
+    assert all(r["t"].endswith("Z") and r["event"] == "request" for r in rows)
+
+
+def test_lang_sets_accept_language_only_when_the_request_has_none_and_shows_the_language(env):
+    door = env["make"]("ko")
+    ask(door, path="/api/config")
+    ask(door, path="/api/config", headers={"Accept-Language": "fr-FR"})
+    assert [s["headers"]["accept-language"] for s in env["up"].seen] == ["ko-KR", "fr-FR"]
+    assert b'<html lang="ko" data-ui="v3">' in ask(door, path="/chat")[2]
+    assert json.loads(ask(door, path="/api/prefs")[2]) == {"lang": "ko", "showAll": False}
+    plain = env["make"]()
+    ask(plain, path="/api/config")
+    assert "accept-language" not in env["up"].seen[-1]["headers"]
+    assert b'lang="en"' in ask(plain, path="/chat")[2]
+
+
+def run_exec(env, *args, timeout=60):
+    e = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    return subprocess.run([sys.executable, "-I", str(SCRIPT), "exec", *args], env=e, capture_output=True, text=True, timeout=timeout)
+
+
+CHILD = """
+import os, sys, urllib.request
+url = os.environ['SALA_VIEW_DOOR_URL']
+r = urllib.request.urlopen(url + '/api/config?x=1', timeout=10)
+open(sys.argv[1], 'w').write(url + ' ' + str(r.status))
+sys.exit(7)
+"""
+
+
+def test_exec_runs_the_door_only_while_the_command_runs_and_returns_its_exit_code(env):
+    out = env["tmp"] / "child-out"
+    p = run_exec(env, "--", sys.executable, "-c", CHILD, str(out))
+    assert p.returncode == 7, p.stderr
+    url, status = out.read_text().split()
+    assert status == "200" and url.startswith("http://127.0.0.1:")
+    port = int(url.rsplit(":", 1)[1])
+    with pytest.raises(OSError):
+        socket.create_connection(("127.0.0.1", port), timeout=2).close()
+    rows = log_lines(env)
+    assert [r["event"] for r in rows] == ["start", "request", "stop"]
+    assert rows[0]["command"] == os.path.basename(sys.executable) and rows[0]["port"] == port and rows[2]["exit"] == 7
+    assert str(out) not in json.dumps(rows) and "-c" not in json.dumps(rows)
+    assert [s["path"] for s in env["up"].seen] == ["/api/config?x=1"]
+
+
+def test_exec_exit_codes_for_a_signal_and_a_missing_command(env):
+    p = run_exec(env, "--", sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGTERM)")
+    assert p.returncode == 128 + 15
+    p = run_exec(env, "--env", "TEST_DOOR_URL", "--", sys.executable, "-c", "import os, sys; sys.exit(0 if os.environ.get('TEST_DOOR_URL', '').startswith('http://127.0.0.1:') else 3)")
+    assert p.returncode == 0
+    p = run_exec(env, "--", "no-such-command-for-the-door")
+    assert p.returncode == 127
+    stops = [r for r in log_lines(env) if r["event"] == "stop"]
+    assert [r["exit"] for r in stops] == [143, 0, 127]
+
+
+def test_exec_refuses_bad_calls_before_starting_anything(env):
+    assert run_exec(env).returncode == 2
+    assert run_exec(env, "--lang", "fr", "--", "true").returncode == 2
+    assert run_exec(env, "--upstream", "http://192.0.2.1:80", "--", "true").returncode == 2
+    assert run_exec(env, "--bogus", "--", "true").returncode == 2
+    assert log_lines(env) == []
+
+
+def test_help_and_doc_carry_the_private_content_guard(env):
+    h = subprocess.run([sys.executable, "-I", str(SCRIPT), "--help"], capture_output=True, text=True, timeout=30)
+    words = " ".join(h.stdout.split())   # the help wraps its lines
+    assert h.returncode == 0 and "Private content" in words and GUARD in words and "layout facts only" in words
+    doc = (ROOT / "docs" / "subcommands" / "696-view-door.md").read_text()
+    assert "Private content" in doc and GUARD in doc and "layout facts only" in doc
+    assert VD.HELP == h.stdout

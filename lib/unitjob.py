@@ -677,7 +677,7 @@ def cmd_list(args):
 # A job is OFF when its marker file <state folder>/job-off/NAME exists. `off` writes the marker, puts a drop-in beside the timer
 # (~/.config/systemd/user/NAME.timer.d/sala-job-off.conf: ConditionPathExists=!MARKER) so that a boot does not start the timer while the marker
 # is there, and stops the timer. It never runs `systemctl disable`: on a linked unit that deletes the link (docs/units.md). `on` removes the marker and
-# starts the timer. The drop-in stays after `on` (with no marker its condition holds), so a later `off` has nothing to write twice.
+# the drop-in (and the timer.d folder if that leaves it empty), reloads systemd so it forgets the drop-in, then starts the timer.
 
 OFF_DROPIN = "sala-job-off.conf"
 SWITCH_LOG = "job-switch.log"
@@ -770,6 +770,19 @@ def write_dropin(name):
     return True
 
 
+def remove_dropin(name):
+    """Remove the drop-in `off` wrote and its folder when that leaves it empty; a folder holding anything else stays."""
+    d = dropin_dir(name)
+    try:
+        os.unlink(os.path.join(d, OFF_DROPIN))
+    except OSError:
+        pass
+    try:
+        os.rmdir(d)
+    except OSError:
+        pass
+
+
 def cmd_switch(args, to):
     verb = "on" if to == "on" else "off"
     pos, o = parse_flags(args, {"--by": ("by", 0)}, verb)
@@ -804,9 +817,14 @@ def cmd_switch(args, to):
             os.unlink(off_marker(name))
         except OSError:
             pass
-        r = ctl("start", name + ".timer")
+        remove_dropin(name)
+        r = ctl("daemon-reload")
+        if r.returncode == 0:
+            r = ctl("start", name + ".timer")
         if r.returncode != 0:
             write_marker(name, who)   # not started: the job is still off
+            write_dropin(name)
+            ctl("daemon-reload")
             die("could not start %s.timer: %s" % (name, one_line(r.stderr)[:200]), verb, 1)
     log_switch(who, name, was, to)
     say("%s switched %s (was %s)" % (name, to, was))

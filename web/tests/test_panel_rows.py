@@ -16,14 +16,15 @@ def line(text, ago=60, state="working", **more):
 
 
 def board_item(n, state="open", message_id=None, ago=300):
-    return {"id": f"demo#{n}", "title": f"Item {n}", "state": state, "message_id": message_id, "asked_at": NOW - ago, "progress_at": None,
+    return {"id": f"demo#{n}", "title": f"Item {n}", "state": state, "message_id": message_id or f"m-{n:08d}", "asked_at": NOW - ago, "progress_at": None,
             "mover": "build-agent", "url": f"https://tracker.example.test/{n}", "progress": ""}
 
 
 def test_the_count_is_the_length_of_the_list_with_and_without_the_board():
     rows = [line(f"line {n}", ago=n * 10) for n in range(5)]
     assert len(PR.compute(rows, [], None)) == 5
-    both = PR.compute(rows, [((), False)] * 5, [board_item(1), board_item(2)])
+    items = [board_item(1), board_item(2)]
+    both = PR.compute(rows + own(items)[0], [((), False)] * 5 + own(items)[1], items)
     assert len(both) == 7
 
 
@@ -52,7 +53,7 @@ def test_a_row_is_never_in_a_closed_state():
 def test_no_cap_every_row_stays_newest_first_and_the_count_is_the_true_total():
     lines = [line(f"line {n}", ago=1000 + n) for n in range(6)]
     items = [board_item(n, ago=10 * n + 1) for n in range(1, 8)]
-    got = PR.compute(lines, [((), False)] * 6, items)
+    got = PR.compute(lines + own(items)[0], [((), False)] * 6 + own(items)[1], items)
     assert len(got) == 13
     assert [r["sent"] for r in got] == sorted((r["sent"] for r in got), reverse=True)
     assert [r["item"]["id"] for r in got[:7]] == [f"demo#{n}" for n in range(1, 8)] and got[7]["text"] == "line 0"
@@ -88,6 +89,12 @@ def test_replay_five_rows_four_of_them_finished_is_a_header_of_one_and_one_row()
 
 # ---- every row carries a time: a request's row `sent`, an item's row `at` (its last progress) ----
 
+def own(items, **more):
+    """The lines and links of the owner's own prompts: one prompt per item that has a message id, whose hand-off message made the item."""
+    ids = [it["message_id"] for it in items if it.get("message_id")]
+    return [line("his prompt", mid=f"u{i}", **more) for i in range(len(ids))], [((k,), True) for k in ids]
+
+
 def timed(rows):
     return [r for r in rows if r.get("at") or r.get("sent")]
 
@@ -105,9 +112,10 @@ def test_a_request_row_has_the_time_its_message_was_sent():
 
 def test_an_item_row_from_a_hand_off_message_has_its_last_progress_as_at_and_the_asked_time_as_sent():
     it = {**board_item(1, message_id="m-00000001", ago=3000), "progress_at": NOW - 120, "progress": "step two"}
-    got = PR.compute([], [], [it])
+    got = PR.compute(*own([it]), [it], [])
     assert got[0]["sent"] == NOW - 3000 and got[0]["at"] == NOW - 120 and timed(got) == got
-    quiet = PR.compute([], [], [board_item(2, message_id="m-00000002", ago=3000)])
+    q = [board_item(2, message_id="m-00000002", ago=3000)]
+    quiet = PR.compute(*own(q), q, [])
     assert quiet[0]["sent"] == NOW - 3000 and "at" not in quiet[0]      # no progress yet: only the time it was asked, which is not a progress time
 
 
@@ -119,9 +127,10 @@ def test_a_ledger_rows_item_row_carries_both_the_asked_time_and_the_last_progres
 
 
 def test_an_item_with_no_asked_time_but_a_progress_time_has_that_time_and_sorts_by_it():
-    got = PR.compute([line("old request", 5000)], [((), False)], [made_item(1, progress_at=NOW - 60)])
+    made = [made_item(1, progress_at=NOW - 60)]
+    got = PR.compute([line("old request", 5000), *own(made)[0]], [((), False), *own(made)[1]], made)
     assert [r["text"] for r in got] == ["Made 1", "old request"]
-    assert got[0]["at"] == NOW - 60 and "sent" not in got[0] and timed(got) == got
+    assert got[0]["at"] == NOW - 60 and timed(got) == got
 
 
 def test_an_item_with_neither_time_takes_the_sent_time_of_the_line_that_made_it_then_the_boards_last_write():
@@ -129,8 +138,9 @@ def test_an_item_with_neither_time_takes_the_sent_time_of_the_line_that_made_it_
     links = [(("create:demo#3",), True)]
     got = PR.compute(lines, links, [made_item(3)], [])      # the ledger holds no open row: the item stands alone
     assert [r["item"]["id"] for r in got] == ["demo#3"] and got[0]["sent"] == NOW - 400 and "at" not in got[0]      # the creating line's time is no progress
-    last = PR.compute([], [], [made_item(4, updated=NOW - 900.0)])
-    assert last[0]["at"] == NOW - 900 and "sent" not in last[0]
+    m4 = [made_item(4, updated=NOW - 900.0)]
+    last = PR.compute(*own(m4), m4, [])
+    assert last[0]["at"] == NOW - 900
 
 
 def test_the_1166_shape_a_made_item_beside_a_request_row_both_rows_have_a_time():
@@ -145,7 +155,7 @@ def test_the_1166_shape_a_made_item_beside_a_request_row_both_rows_have_a_time()
 
 def test_no_row_compute_returns_is_without_a_time_when_the_board_gives_one_anywhere():
     items = [board_item(1, message_id="m-1"), made_item(2, progress_at=NOW - 5), made_item(3, updated=NOW - 7), made_item(4)]
-    rows = PR.compute([line("r1"), line("r2", 700)], [((), False)] * 2, items)
+    rows = PR.compute([line("r1"), line("r2", 700)] + own(items, sent=0, at=0)[0], [((), False)] * 2 + own(items)[1], items)
     untimed = [r["item"]["id"] for r in rows if "item" in r and not (r.get("at") or r.get("sent"))]
     assert untimed == ["demo#4"]      # nothing to date it by anywhere: the page then draws no time rather than a made-up one
     assert all(r.get("at") or r.get("sent") for r in rows if "item" not in r)
@@ -166,8 +176,9 @@ def test_an_item_made_at_t0_and_updated_at_t0_plus_14h_has_that_update_as_its_la
 
 
 def test_the_newest_of_progress_at_and_updated_is_the_last_progress_either_way_round():
-    a = PR.compute([], [], [made_item(1, progress_at=NOW - 500, updated=float(NOW - 20))])
-    b = PR.compute([], [], [made_item(2, progress_at=NOW - 20, updated=float(NOW - 500))])
+    ia, ib = [made_item(1, progress_at=NOW - 500, updated=float(NOW - 20))], [made_item(2, progress_at=NOW - 20, updated=float(NOW - 500))]
+    a = PR.compute(*own(ia), ia, [])
+    b = PR.compute(*own(ib), ib, [])
     assert a[0]["at"] == NOW - 20 and b[0]["at"] == NOW - 20
 
 
@@ -193,7 +204,7 @@ def ledger_row(item="", n=1):
 def test_an_item_whose_request_was_answered_in_the_chat_is_no_row_whatever_state_it_is_in():
     open_item = board_item(1, "open", "m-00000001")
     assert PR.compute([], [], [open_item], [], None, {"demo#1"}) == []
-    assert [r["item"]["id"] for r in PR.compute([], [], [open_item], [], None, set())] == ["demo#1"]       # with no answered request it is the session's own item: drawn as before
+    assert [r["item"]["id"] for r in PR.compute(*own([open_item]), [open_item], [], None, set())] == ["demo#1"]       # with no answered request it is his prompt's item: drawn
 
 
 def test_a_request_row_and_its_open_item_are_one_row_and_it_is_the_item_row_until_the_answer():
@@ -201,8 +212,33 @@ def test_a_request_row_and_its_open_item_are_one_row_and_it_is_the_item_row_unti
     assert [(r["state"], r["item"]["id"]) for r in got] == [("working", "demo#1")]
 
 
-def test_an_item_nobody_asked_for_in_the_chat_is_still_a_row_beside_an_answered_one():
-    got = PR.compute([], [], [board_item(1), board_item(2)], [], None, {"demo#1"})
+def test_an_item_he_asked_for_in_the_chat_is_still_a_row_beside_an_answered_one():
+    items = [board_item(1), board_item(2)]
+    got = PR.compute(*own(items), items, [], None, {"demo#1"})
+    assert [r["item"]["id"] for r in got] == ["demo#2"]
+
+
+def test_an_item_made_from_a_session_to_session_message_draws_no_row():
+    items = [board_item(1, message_id="m-handoff1"), board_item(2, message_id="create:demo#2")]
+    assert PR.compute([], [], items, []) == []
+    assert PR.compute([line("something else he asked", mid="u1")], [(("m-other",), True)], items, []) == []
+
+
+def test_his_own_prompt_row_stays_beside_a_session_message_item_and_the_item_draws_no_row():
+    mine, theirs = board_item(1, message_id="m-mine"), board_item(2, message_id="m-handoff2")
+    working = line("his prompt", 120, mid="u1")
+    waiting_result = line("his prompt answered by a promised result", 100, state="answer-ready", mid="u2", answer="r2")
+    lines, links = [working, waiting_result, line("his prompt for an item", 90, mid="u3")], [((), False), ((), False), (("m-mine",), True)]
+    opened = [{"id": "p:u1", "aliases": [], "pts": (NOW - 120) * 1000, "t": "", "item": ""}, {"id": "p:u2", "aliases": [], "pts": (NOW - 100) * 1000, "t": "", "item": ""},
+              {"id": "p:u3", "aliases": [], "pts": (NOW - 90) * 1000, "t": "", "item": "demo#1"}]
+    got = PR.compute(lines, links, [mine, theirs], opened)
+    assert sorted((r["text"], r["state"]) for r in got) == sorted([("his prompt", "working"), ("his prompt answered by a promised result", "answer-ready"), ("Item 1", "working")])
+    assert "demo#2" not in [r.get("item", {}).get("id") for r in got]
+
+
+def test_a_prompt_whose_item_is_answered_in_the_chat_hides_no_other_row_of_his():
+    items = [board_item(1, message_id="m-a"), board_item(2, message_id="m-b")]
+    got = PR.compute(*own(items), items, [], None, {"demo#1"})
     assert [r["item"]["id"] for r in got] == ["demo#2"]
 
 

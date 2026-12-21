@@ -769,11 +769,19 @@ function chatBackRow(m, now) {
     row.addEventListener("keydown", (e) => { if (e.target === row && !e.isComposing && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); show(); } });
   } else {
     // the strip is on every page: a press on a line that has no press of its own, off its links and buttons, opens the chat (where the session's thread is) from any other page
-    row.addEventListener("click", (e) => { if (!(e.target.closest && e.target.closest("a, button"))) chatGoChat(); });
+    // a row of a request carries the prompt's uuid (`mid`): the press opens the chat at that prompt and lights it (openAt, focusEntry)
+    row.addEventListener("click", (e) => { if (!(e.target.closest && e.target.closest("a, button"))) chatToPrompt(m); });
   }
   return row;
 }
 // from a page that is not the chat view: close the open list and open the chat view, where the chat session's thread and its held reply are
+function chatToPrompt(m) {
+  const name = chatView.data && chatView.data.session;
+  if (!m || !m.mid || !name || !chatEntryOn()) { chatGoChat(); return; }
+  chatView.waitOpen = false;
+  paintChatWait();
+  openAt(name, m.mid, { chat: true, push: true });
+}
 function chatGoChat() {
   if (chatSelected() || !chatEntryOn()) return;
   chatView.waitOpen = false;
@@ -3043,9 +3051,14 @@ function showBoardPage() {
     updateJump();
   }
   const want = here();
-  if (want !== boardAt) { boardAt = want; $("#board-frame").src = SalaAddress.board.src(want); }
+  if (want !== boardAt) { boardAt = want; if (!(window.SalaBoardFragment && SalaBoardFragment.show(want))) $("#board-frame").src = SalaAddress.board.src(want); }   // the home and an item page are the board's fragment (board-fragment.js), the rest the frame's
   renderSidebar();
 }
+// the fragment's own moves are the shell's (go), and one it cannot have falls back to the frame
+if (window.SalaBoardFragment) SalaBoardFragment.init({
+  go: (view, replace) => { if (replace) { navWrite(nav.cur, view, false); route(); } else go(view); },
+  frame: (view) => { $("#board-frame").src = SalaAddress.board.src(view); },
+});
 function boardSync() {
   const f = $("#board-frame");
   if (!document.body.classList.contains("board-open")) return;
@@ -3063,6 +3076,7 @@ $("#board-frame").addEventListener("load", (e) => {
 function markBoardView(on) {
   if (document.body.classList.contains("board-open") === on) return;
   document.body.classList.toggle("board-open", on);
+  if (!on && window.SalaBoardFragment && SalaBoardFragment.hide()) boardAt = "";   // the fragment was shown and is gone: the next visit draws it again
   if (on) setTopMenu(false);
 }
 function setHarnessPage(on) {
