@@ -217,7 +217,7 @@ def test_a_reply_that_hands_the_work_on_is_a_deliver_now_row_with_nothing_to_tap
     for now_s in (30, 3600, 6900):
         [row] = w.motion_at(now_s)
         assert (row["text"], row["state"]) == (ASK, "deliver-now")
-        assert set(row) <= {"text", "state", "why", "at", "sent", "reply_head", "due_handoff"}      # no ready, no tapped, no item: no tap on this row
+        assert set(row) <= {"mid", "text", "state", "why", "at", "sent", "reply_head", "due_handoff"}      # no ready, no tapped, no item: no tap on this row
         assert row["reply_head"] == "The agent found a slow test."
     w.draw("a3", 7000)                      # the reply was drawn: it answered a task notice (not him), so the ledger keeps his request open
     assert w.rows(7030) == [(ASK, "working", "")]
@@ -260,7 +260,7 @@ def call(w, now_s):
 def test_the_same_stamps_and_bucket_do_not_project_again(w, projections):
     w.lines(*background_agent_turn())
     first = call(w, 30)
-    assert first == [{"text": ASK, "state": "open", "why": "", "at": int(T0 + 1), "sent": int(T0)}] and len(projections) == 1
+    assert first == [{"mid": "h1", "text": ASK, "state": "open", "why": "", "at": int(T0 + 1), "sent": int(T0)}] and len(projections) == 1
     for now_s in (30, 31, 34.9):                                  # the same 5-second bucket as 30
         assert call(w, now_s) == first
     assert len(projections) == 1
