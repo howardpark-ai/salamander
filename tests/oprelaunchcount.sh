@@ -31,6 +31,9 @@ mkop() {  # <verb> <arg>… → the id of a running marker, its output file empt
     { printf 'id=%s\ntime=%s\nfrom=demo-asker\nwords=count test\nverb=%s\n' "$id" "$K" "$v"; for a in "$@"; do printf 'arg=%s\n' "$a"; done; echo state=running; } > "$OPS/$id.op"
     : > "$(ob op_out "$id")"; echo "$id"
 }
+nos() {  # <id> <targets> <before: the pids before the run> <after: the pid every pane's claude has now> → op_no_set
+    PLR="$4" bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_claude_pid() { echo "$PLR"; }; op_no_set "$2" "$3" "$4"' _ "$ROOT" "$1" "$2" "$3" >/dev/null 2>&1
+}
 say() { printf '%s\n' "${@:2}" >> "$(ob op_out "$1")"; }   # <id> <line>… — what the verb printed
 mkset() { local s="$1"; shift; mkdir -p "$SALA_SET_DIR"; printf '%s\n' kind=Revive "label=$s" "$@" > "$SALA_SET_DIR/$s"; }
 
@@ -44,16 +47,19 @@ ob op_judge_set "$I" cnt-2 >/dev/null 2>&1
 
 echo "== no set at all"
 I=$(mkop revive --only demo-a --only demo-b --force); say "$I" "nothing to relaunch"
-ob op_no_set "$I" "demo-a demo-b" >/dev/null 2>&1
+nos "$I" "demo-a demo-b" "demo-a:100 demo-b:100" 100
 [ "$(mval "$I" state)" != done ] && has "$(mval "$I" result)" "relaunched 0 of 2 named session(s)" && ok "a revive of 2 that relaunched none: not done, 0 of 2" || bad "revive: state=$(mval "$I" state) result=$(mval "$I" result)"
 I=$(mkop model claude-model-b demo-a demo-b); say "$I" "model batch: 2 session(s) -> claude-model-b: 1 switched in place, 1 relaunching" "RESULT demo-a: switched in place to claude-model-b" "RESULT demo-b: relaunch started on claude-model-b (a busy pane is retried until it is idle)"
-ob op_no_set "$I" "demo-a demo-b" >/dev/null 2>&1
+nos "$I" "demo-a demo-b" "demo-a:100 demo-b:100" 100
 [ "$(mval "$I" state)" != done ] && has "$(mval "$I" result)" "relaunched 0 of 1 named session(s)" && ok "a model batch with one relaunch that never happened: 0 of 1" || bad "model: state=$(mval "$I" state) result=$(mval "$I" result)"
+I=$(mkop revive --only demo-a --only demo-b --force); say "$I" "2 relaunching"
+nos "$I" "demo-a demo-b" "demo-a:100 demo-b:100" 200
+[ "$(mval "$I" state)" = done ] && ok "a revive with no set whose panes did start after the run began: done (a sweep that succeeded leaves no set)" || bad "swept: state=$(mval "$I" state) result=$(mval "$I" result)"
 I=$(mkop model claude-model-b demo-a demo-b); say "$I" "model batch: 2 session(s)" "RESULT demo-a: switched in place to claude-model-b" "RESULT demo-b: already on claude-model-b, left alone"
-ob op_no_set "$I" "demo-a demo-b" >/dev/null 2>&1
+nos "$I" "demo-a demo-b" "demo-a:100 demo-b:100" 100
 [ "$(mval "$I" state)" = done ] && ok "a model batch switched in place or left alone: nothing to relaunch, done" || bad "inplace: state=$(mval "$I" state) result=$(mval "$I" result)"
 I=$(mkop lane demo-lane demo-a); say "$I" "every one of them already runs"
-ob op_no_set "$I" "demo-a" >/dev/null 2>&1
+nos "$I" "demo-a" "demo-a:100" 100
 [ "$(mval "$I" state)" = done ] && ok "a lane move of a session already there: done" || bad "lane: state=$(mval "$I" state) result=$(mval "$I" result)"
 
 echo "== the model after the relaunch against the one asked for"
