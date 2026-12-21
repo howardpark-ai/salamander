@@ -177,8 +177,8 @@ def test_upgrade_and_a_body_are_refused(env):
 @pytest.mark.parametrize("path", [
     "/terminal", "/tty/", "/api/shell/open", "/api/shell/keys", "/api/debug/timing", "/api/upload", "/api/upload/abc/f", "/api/push", "/api/push/key",
     "/api/spawn", "/api/spawn/options", "/api/file-image/aaaa1111/bbbb2222/1/1", "/api/md-image/aaaa1111/bbbb2222/1/1", "/api/image", "/api/image/aaaa1111/bbbb2222/1",
-    "/api/image/aaaa1111/bbbb2222/1/x", "/api/image/aaaa1111/bbbb2222/1/1/extra", "/api/image/../config/aaaa1111/1/1", "/api/image/zz/bbbb2222/1/1", "/api/bedrock-key", "/api/s/1/dialog", "/api/s/abc/transcript", "/api/s/1/send", "/api/schedules", "/api/machines",
-    "/api/usage", "/api/outbox/x", "/schedules", "/new", "/s/a/b", "/api/config/x", "/static/../app.py", "/static/%2e%2e/app.py", "/static/a/../../x",
+    "/api/image/aaaa1111/bbbb2222/1/x", "/api/image/aaaa1111/bbbb2222/1/1/extra", "/api/image/../config/aaaa1111/1/1", "/api/image/zz/bbbb2222/1/1", "/api/bedrock-key", "/api/s/1/dialog", "/api/s/abc/transcript", "/api/s/1/send", "/api/machines", "/api/schedules/nightly/runs", "/api/usage/replies", "/api/usage/other", "/api/jobs/x/switch", "/api/lanes/ultra", "/jobs/nightly", "/usage/x", "/schedules/x",
+    "/api/outbox/x", "/machines", "/new", "/s/a/b", "/api/config/x", "/static/../app.py", "/static/%2e%2e/app.py", "/static/a/../../x",
     "/api//config", "/api/config%00", "/static/a\\b", "/sw.js"])
 def test_a_path_off_the_list_is_refused(env, path):
     door = env["make"]()
@@ -219,7 +219,8 @@ def test_the_forwarded_target_is_the_judged_string(env):
 @pytest.mark.parametrize("path", ["/", "/chat", "/board", "/overview", "/s/agent-one", "/s/agent%20two", "/static/app.js", "/static/fonts/a.woff2",
                                   "/api/s/42/transcript", "/api/sleeping/agent-one/transcript", "/api/v3/item/proj%3A7", "/api/v3/canvas/9", "/api/resolve/abc",
                                   "/api/chat/thread?n=5", "/api/lane-names", "/api/board-items", "/api/image/0a1b2c3d-0000-4000-8000-00000000abcd/1f2e3d4c-0000-4000-8000-00000000dcba/0/-1",
-                                  "/api/image/aaaa1111/bbbb2222/2/3", "/api/quota", "/api/credit", "/api/spend", "/api/sessions"])
+                                  "/api/image/aaaa1111/bbbb2222/2/3", "/api/quota", "/api/credit", "/api/spend", "/api/sessions",
+                                  "/usage", "/schedules", "/jobs", "/api/usage?week=1", "/api/usage/digest?week=0", "/api/schedules?fresh=1", "/api/jobs"])
 def test_the_listed_paths_are_forwarded(env, path):
     door = env["make"]()
     assert ask(door, path=path)[0] == 200

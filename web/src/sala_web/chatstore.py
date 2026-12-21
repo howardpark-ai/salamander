@@ -590,7 +590,7 @@ def _next_seq(d: Path, fd: int, left: list[str]) -> int:
 
 
 def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind: str = "text", status: str = "ok", label: str | None = None, bg: int = 0,
-           src: str = "", ts_ms: int | None = None, zone=None, ref: str | None = None, uploads: list | None = None, within=None) -> str:
+           src: str = "", ts_ms: int | None = None, zone=None, ref: str | None = None, uploads: list | None = None, within=None, kept: list | None = None) -> str:
     """Add one line to `session`'s file and return its id. The number is the file's last plus one, taken under the lock the write happens under. Raises OSError when
     the file cannot be written and ValueError for a bad name, before anything is written.
     `within(line, stem)` runs under that lock after the line is written: a promise record opens or voids in the same transaction scope. The reply comes first and is
@@ -612,6 +612,8 @@ def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind:
                     "body": (body or "")[:CT.TEXT_MAX], "ts": ts_ms, "day": RC.day_of(ts_ms, zone), "src": src}
             if ref:
                 line["ref"] = ref
+            if kept:
+                line["kept"] = list(kept)      # the promise ids a reply's kept marker names; nothing reads them yet
             if uploads:
                 line["uploads"] = [{"path": str(p), "image": bool(img)} for p, img in uploads]
             size = os.fstat(fd).st_size
@@ -747,7 +749,7 @@ def write_reply(root: Path, session: str, text: str, bg: int = 0, zone=None, ts_
     if to == "user" and not delivers_to_chat(origin, text):
         to = "sessions"  # the sending side decides: a turn his own prompt did not start has no reply in his chat (kept in the record, off the chat)
     within = (lambda line, stem: PM.open_for(root, session, line, stem)) if label == "pre-answer" else None      # a promise opens with the reply
-    return append(root, session, frm=session, to=to, body=body.strip(), label=label, bg=bg, status=status, src="hook-stop", ts_ms=ts_ms, zone=zone, within=within)
+    return append(root, session, frm=session, to=to, body=body.strip(), label=label, bg=bg, status=status, src="hook-stop", ts_ms=ts_ms, zone=zone, within=within, kept=CT.kept_ids(text))
 
 
 # A turn's start, read from the LAST PROMPT EVENT before the Stop (the hook-prompt line, or a web line the terminal has claimed). "human": his own prompt. "notice": a
@@ -886,10 +888,10 @@ def _own_names(root: Path, session: str) -> frozenset[str]:
 
 def _holds(rows: list[dict], session, body: str, ts_ms: int) -> bool:
     """True when one of `rows` is a reply of `session` (a name, or a set of the names it had) with these words (any status: a refused reply counts as stored) written not before the transcript's `ts_ms`."""
-    want = _norm(CT.strip_addressed(body))
+    want = _norm(CT.strip_markers(body))
     names = {session} if isinstance(session, str) else session
     for d in rows:
-        if d.get("from") in names and d.get("kind", "text") == "text" and isinstance(d.get("body"), str) and _norm(CT.strip_addressed(d["body"])) == want \
+        if d.get("from") in names and d.get("kind", "text") == "text" and isinstance(d.get("body"), str) and _norm(CT.strip_markers(d["body"])) == want \
                 and isinstance(d.get("ts"), int) and d["ts"] >= ts_ms - LATE_MS:
             return True
     return False

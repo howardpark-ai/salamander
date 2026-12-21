@@ -50,13 +50,14 @@ DROP_ANSWER = ("connection", "keep-alive", "transfer-encoding", "set-cookie", "u
                "server", "date")
 
 NAME = r"[A-Za-z0-9._~%@:+-]{1,200}"
-# The pages the shell serves that a render needs (routes_pages.py): the root, the chat view, the board page and the overview inside the shell, and a
-# session's page. Not /terminal, not the owner-only pages (schedules, machines, usage, harness, new, side, search).
+# The pages the shell serves that a render needs (routes_pages.py): the root, the chat view, the board page, the overview and its Usage and Schedules
+# tabs, the Jobs page, and a session's page. Not /terminal, not the other owner pages (machines, harness, new, side, search, lane).
 # The GET /api/* routes those pages read on load. Each was read against its handler in the PR (Scope); none returns a key, token or cookie.
 ALLOW_EXACT = frozenset((
-    "/", "/chat", "/board", "/overview",
+    "/", "/chat", "/board", "/overview", "/usage", "/schedules", "/jobs",
     "/api/config", "/api/account", "/api/prefs", "/api/overview", "/api/sessions", "/api/lane-names", "/api/board-items",
     "/api/chat", "/api/chat/thread", "/api/chat/replies", "/api/chat/ready", "/api/quota", "/api/credit", "/api/spend",
+    "/api/usage", "/api/usage/digest", "/api/schedules", "/api/jobs",
 ))
 ALLOW_PATTERNS = tuple(re.compile(p) for p in (
     r"/s/" + NAME,                          # a session's page
@@ -74,14 +75,14 @@ HELP = """usage: sala view-door exec [--lang en|ko] [--board] [--upstream <socke
 Run <command> with a read-only door to sala-web's signed-in pages, for a headless render on this box. The door is a small forwarder on 127.0.0.1 (a free
 port) that lives only while <command> runs: it is started first, its address is put in the environment variable SALA_VIEW_DOOR_URL (--env NAME picks
 another name) for <command>, and it is stopped when <command> ends, on an error or a signal too. The exit code is <command>'s (128+n for a signal n).
-No listener stays, no credential is new and no cookie is made. A render opens $SALA_VIEW_DOOR_URL/chat, /board, /overview or /s/<name>.
+No listener stays, no credential is new and no cookie is made. A render opens $SALA_VIEW_DOOR_URL/chat, /board, /overview, /usage, /schedules, /jobs or /s/<name>.
 
 The door adds the identity headers `sala web-identity` prints, never forwards the request's own Cookie, Authorization or identity headers, and answers 403 to:
   - a request whose Host is not 127.0.0.1, localhost or [::1] with the door's port, or that carries Forwarded, X-Forwarded-*, Cf-Connecting-Ip, Cf-Ray
     or another proxy header (it did not come from the local render), or has a body or an Upgrade (no websocket);
   - any method but GET and HEAD (the two beacons a page posts on load, /api/chat/rendered and /api/read, are refused and never reach sala-web);
-  - any path off the list: the pages /, /chat, /board, /overview and /s/<name>; /static/*; and the read-only /api routes config, account, prefs,
-    overview, sessions, lane-names, board-items, chat, chat/thread, chat/replies, chat/ready, quota, credit, spend, s/<pid>/transcript, s/<pid>/stream,
+  - any path off the list: the pages /, /chat, /board, /overview, /usage, /schedules, /jobs and /s/<name>; /static/*; and the read-only /api routes config, account, prefs,
+    overview, sessions, lane-names, board-items, chat, chat/thread, chat/replies, chat/ready, quota, credit, spend, usage, usage/digest, schedules, jobs, s/<pid>/transcript, s/<pid>/stream,
     sleeping/<name>/transcript, v3/item/<key>, v3/canvas/<n>, resolve/<ref> and image/<id>/<id>/<n>/<n> (a chat image the
     transcript holds). Never /terminal, /api/shell, /api/debug, /api/upload, /api/push,
     /api/spawn or /api/bedrock-key.

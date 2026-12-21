@@ -222,7 +222,7 @@ def test_the_switch_is_at_the_top_of_both_forms_and_there_are_no_loose_links(sal
     assert wait_for(browser, "document.body.classList.contains('new-open')", 5.0)
     g = form(browser)
     assert g["newOpen"] and not g["sideMode"] and g["nsVisible"] and not g["sdVisible"] and g["title"] == "New session" and g["hash"] == "#new", g
-    assert g["switchFirst"] == "np-switch" and g["switchTop"] <= 24, g           # the very top of the page, above both forms
+    assert g["switchFirst"] == "np-switch" and g["switchTop"] <= 24 + 52, g           # the top of the page, above both forms, under the floating top's 52 px row
     assert [(c["text"], c["current"]) for c in g["chips"]] == [("New session", "page"), ("Quick session", None)], g
     new_box = g["switchBox"]
     # no loose text link left in either form

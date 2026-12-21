@@ -504,27 +504,75 @@ def split_label(text: str) -> tuple[str | None, str]:
 
 
 # THE ADDRESSED MARKER. A reply may end with `<!-- addressed: i:<id>,i:<id> -->` (chatrecord.parse_addressed reads it): the inbox items it answered. Only the very
-# end of the reply counts, trailing whitespace allowed. It is a note for the record and never displayed: strip_addressed takes it off, once, in the place
+# end of the reply counts, trailing whitespace allowed. It is a note for the record and never displayed: strip_markers takes it off, once, in the place
 # where the text enters a surface: reply_of, on the whole reply before it cuts it to TEXT_MAX (a marker the cut falls in never leaves a partial one), and
-# chatkeep for the blocks it shows. A reply that ends in two markers loses the last (the one parse_addressed reads); the other stays text.
+# chatkeep for the blocks it shows.
+# THE KEPT MARKER. A reply that answers an open promise may end with `<!-- kept: q:<id>,q:<id> -->` (kept_ids reads it: the promise record ids, `q:` off), under
+# the same rule. A reply may end in both markers, in either order: each tail is found through the other, and strip_markers takes both off. strip_addressed and
+# strip_kept each take off their own marker only.
 _ADDRESSED_ID = r"i:[A-Za-z0-9][A-Za-z0-9._-]{0,150}"
 ADDRESSED_TAIL = re.compile(r"<!--[ \t]*addressed:[ \t]*(" + _ADDRESSED_ID + r"(?:[ \t]*,[ \t]*" + _ADDRESSED_ID + r")*)[ \t]*-->\s*\Z")
+_KEPT_ID = r"q:[A-Za-z0-9][A-Za-z0-9._:-]{0,200}"
+KEPT_TAIL = re.compile(r"<!--[ \t]*kept:[ \t]*(" + _KEPT_ID + r"(?:[ \t]*,[ \t]*" + _KEPT_ID + r")*)[ \t]*-->\s*\Z")
+
+
+def _tail(rx: "re.Pattern", other: "re.Pattern", text: str) -> "re.Match | None":
+    """The match of `rx` at the last `<!--` of `text`, else (when `other`'s marker ends the text) at the last `<!--` before it. Positions are those of `text`."""
+    at = text.rfind("<!--")
+    if at < 0:
+        return None
+    m = rx.match(text, at)
+    if m:
+        return m
+    o = other.match(text, at)
+    if o is None:
+        return None
+    at = text.rfind("<!--", 0, o.start())
+    return rx.match(text[:o.start()], at) if at >= 0 else None
 
 
 def addressed_tail(text: str) -> "re.Match | None":
-    """The trailing addressed marker of `text` as a match (group 1: the ids), or None. A marker anywhere but the end, or a malformed one, is None."""
-    at = text.rfind("<!--")
-    return ADDRESSED_TAIL.match(text, at) if at >= 0 else None
+    """The trailing addressed marker of `text` as a match (group 1: the ids), or None. A marker anywhere but the end (a kept marker may follow it), or a malformed one, is None."""
+    return _tail(ADDRESSED_TAIL, KEPT_TAIL, text)
+
+
+def kept_tail(text: str) -> "re.Match | None":
+    """The trailing kept marker of `text` as a match (group 1: the `q:` ids), or None. Same rule as addressed_tail (an addressed marker may follow it)."""
+    return _tail(KEPT_TAIL, ADDRESSED_TAIL, text)
+
+
+def kept_ids(text: str) -> list[str]:
+    """The promise record ids of a reply's trailing kept marker, `q:` off, in order, each once; none when there is no marker or it is malformed."""
+    m = kept_tail(text or "")
+    return list(dict.fromkeys(x.strip()[2:] for x in m.group(1).split(","))) if m else []
+
+
+def _cut(text: str, m: "re.Match | None") -> str:
+    """`text` without the marker `m` matched (and the blank space before it); a marker that the other one follows leaves that one at the end."""
+    if m is None:
+        return text
+    after = text[m.end():].strip()
+    head = text[:m.start()].rstrip()
+    return head + ("\n" + after if after and head else after)
 
 
 def strip_addressed(text: str) -> str:
-    """`text` without a trailing addressed marker (and the blank space before it); `text` itself, unchanged, when it has none."""
-    m = addressed_tail(text)
-    return text[:m.start()].rstrip() if m else text
+    """`text` without a trailing addressed marker (and the blank space before it); `text` itself, unchanged, when it has none. A kept marker stays."""
+    return _cut(text, addressed_tail(text))
+
+
+def strip_kept(text: str) -> str:
+    """`text` without a trailing kept marker, as strip_addressed does for its own. An addressed marker stays."""
+    return _cut(text, kept_tail(text))
+
+
+def strip_markers(text: str) -> str:
+    """`text` with both trailing markers off, in either order: the text a surface shows."""
+    return strip_kept(strip_addressed(text))
 
 
 def unlabeled(text: str) -> str:
-    """`text` as the chat shows it: the reply-class label taken off. (The addressed marker is off already: reply_of took it, once.)"""
+    """`text` as the chat shows it: the reply-class label taken off. (The markers are off already: reply_of took them, once.)"""
     return split_label(text)[1]
 
 
@@ -535,8 +583,8 @@ def label_of(turn: "Turn") -> str | None:
 
 
 def reply_of(d: dict, strict: bool) -> dict | None:
-    """{"text", "ts", "uuid"} when an assistant line is a final reply (module docstring, TURNS), else None. `text` has no trailing addressed marker, and
-    is "" for a reply that was only the marker."""
+    """{"text", "ts", "uuid", "kept"} when an assistant line is a final reply (module docstring, TURNS), else None. `text` has no trailing addressed or kept
+    marker, and is "" for a reply that was only the markers. `kept` is the ids of the kept marker (kept_ids), [] when none."""
     if d.get("type") != "assistant" or d.get("isSidechain") or d.get("isMeta"):
         return None
     msg = d.get("message")
@@ -549,7 +597,7 @@ def reply_of(d: dict, strict: bool) -> dict | None:
     text = text.strip()
     if not text:
         return None
-    return {"text": strip_addressed(text)[:TEXT_MAX], "ts": _ms(d.get("timestamp")), "uuid": d.get("uuid") or ""}
+    return {"text": strip_markers(text)[:TEXT_MAX], "ts": _ms(d.get("timestamp")), "uuid": d.get("uuid") or "", "kept": kept_ids(text)}
 
 
 class Turn:

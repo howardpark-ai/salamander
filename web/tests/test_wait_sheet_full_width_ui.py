@@ -110,9 +110,9 @@ def test_on_a_wide_screen_the_sheet_and_its_cards_stay_within_920_px(served, bro
 @pytest.mark.parametrize("advanced", [False, True], ids=["advanced-off", "advanced-on"])
 def test_with_a_sheet_open_every_bar_button_and_tab_is_still_the_one_a_press_reaches(served, browser, monkeypatch, size, name, tab, panel, advanced):
     got = sheet_at(browser, served, monkeypatch, size, "dark", tab, panel, advanced)
-    # up to 760 px with Advanced off none of these is drawn in the strip (the tab, Shell and Reload are gone from it, the menu button needs Advanced): nothing to press;
+    # at every width (the top is the phone's) with Advanced off none of these is drawn in the strip (the tab, Shell and Reload are gone from it, the menu button needs Advanced): nothing to press;
     # with the band the page's other list, it is open in the "onit" case and must not cover any of them either
-    assert got["hit"] or (size[0] <= 760 and not advanced), got["hit"]
+    assert got["hit"] or not advanced, got["hit"]
     assert all(got["hit"].values()), got["hit"]
     assert ("top-menu-btn" in got["btn"]) is advanced, "the menu button is on the bar with Advanced on only (a phone's Shell is a row of the account popup, not of this menu)"
     assert all(v["w"] >= 32 and v["h"] >= 32 for v in got["btn"].values()), got["btn"]

@@ -45,10 +45,10 @@ def keyboard_up(browser, room: int = ROOM, wide: int = WIDE) -> dict:
 
 def test_a_landscape_phone_with_the_keyboard_up_shows_the_editor_and_some_of_the_thread(served, browser, monkeypatch):
     landscape_page(browser, served, monkeypatch)
-    assert browser.evaluate(BAR) == "grid", "the top strip is drawn while the keyboard is closed"
+    assert browser.evaluate(BAR) == "block", "the top (the floating controls' box) is drawn while the keyboard is closed"
     b = keyboard_up(browser)
     assert b["editor"][0] >= 0 and b["editor"][1] <= ROOM + 1, ("the editor is not inside the visible page", b)
     assert b["composer"][1] <= ROOM + 1, ("the composer's lower part is under the keyboard", b)
     assert b["pane"][1] - b["pane"][0] >= FLOOR, (f"the thread's pane is under {FLOOR} px tall", b)
     browser.evaluate("document.activeElement.blur(); ''")
-    assert wait_for(browser, f"{BAR} === 'grid'", 5.0), "the top strip is back when the focus leaves"
+    assert wait_for(browser, f"{BAR} === 'block'", 5.0), "the top is back when the focus leaves"

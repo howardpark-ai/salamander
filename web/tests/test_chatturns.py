@@ -451,3 +451,62 @@ def test_a_half_written_last_line_and_foreign_lines_are_skipped(tmp_path):
     assert [e["k"] for e in view(turns)] == ["me", "reply"]
 
 
+
+
+# THE KEPT MARKER (`<!-- kept: q:<id>,q:<id> -->`): same trailing rule as the addressed marker; invented ids and words.
+KEPT = "<!-- kept: q:r:demo:3,q:r:demo:5 -->"
+ADDR = "<!-- addressed: i:a1,i:b2 -->"
+
+
+def test_kept_marker_alone_gives_ids_and_no_text():
+    assert CT.kept_ids(KEPT) == ["r:demo:3", "r:demo:5"]
+    assert CT.strip_kept(KEPT) == ""
+    r = CT.reply_of(assistant(KEPT), True)
+    assert (r["text"], r["kept"]) == ("", ["r:demo:3", "r:demo:5"])
+
+
+def test_kept_marker_after_text_is_taken_off_with_trailing_space():
+    text = "Done, shipped.\n\n" + KEPT + "  \n"
+    assert CT.strip_kept(text) == "Done, shipped."
+    assert CT.kept_ids(text) == ["r:demo:3", "r:demo:5"]
+    r = CT.reply_of(assistant(text), True)
+    assert (r["text"], r["kept"]) == ("Done, shipped.", ["r:demo:3", "r:demo:5"])
+
+
+def test_kept_ids_are_in_order_and_each_once():
+    assert CT.kept_ids("x <!--kept:q:b,q:a ,q:b-->") == ["b", "a"]
+
+
+@pytest.mark.parametrize("order", ["ak", "ka"])
+def test_both_markers_end_a_reply_in_either_order(order):
+    marks = [ADDR, KEPT] if order == "ak" else [KEPT, ADDR]
+    text = "All done.\n" + "\n".join(marks)
+    assert CT.strip_markers(text) == "All done."
+    assert CT.kept_ids(text) == ["r:demo:3", "r:demo:5"]
+    assert CT.addressed_tail(text).group(1) == "i:a1,i:b2"
+    assert CT.strip_kept(text) == "All done.\n" + ADDR
+    assert CT.strip_addressed(text) == "All done.\n" + KEPT
+    r = CT.reply_of(assistant(text), True)
+    assert (r["text"], r["kept"]) == ("All done.", ["r:demo:3", "r:demo:5"])
+    assert CT.reply_of(assistant("\n".join(marks)), True)["text"] == ""
+
+
+@pytest.mark.parametrize("bad", ["<!-- kept: -->", "<!-- kept: r:1 -->", "<!-- kept: q:a, -->", "<!-- kept: q:a --> tail", "<!-- kept: q:a", "<!-- kept: q:_x -->"])
+def test_malformed_kept_marker_is_left_as_text(bad):
+    text = "Hello.\n" + bad
+    assert CT.kept_ids(text) == []
+    assert CT.strip_kept(text) == text
+    assert CT.strip_markers(text) == text
+    r = CT.reply_of(assistant(text), True)
+    assert (r["text"], r["kept"]) == (text, [])
+
+
+def test_kept_marker_in_the_middle_is_untouched():
+    text = "Before " + KEPT + " after."
+    assert CT.kept_ids(text) == []
+    assert CT.strip_markers(text) == text
+    assert CT.reply_of(assistant(text), True)["kept"] == []
+
+
+def test_a_reply_with_no_marker_has_empty_kept():
+    assert CT.reply_of(assistant("Plain."), True)["kept"] == []

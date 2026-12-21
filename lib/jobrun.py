@@ -8,9 +8,11 @@ Standard library only, no model call. A unit's ExecStart= is
   run UNIT -- COMMAND…   runs COMMAND with this process's stdin, passes its stdout and stderr through as they come (to the same two descriptors), and ends with
                          COMMAND's own status: its exit code, or, when a signal ended it, the same signal on this process. When it ended, one JSON line is appended
                          to <state folder>/job-runs/<UNIT>.jsonl:
-                           {"v":1,"job":…,"start":epoch,"end":epoch,"result":"ok"|"failed"|"skipped","exit":N,"summary":"…","reason":"…"}
+                           {"v":1,"job":…,"start":epoch,"end":epoch,"result":"ok"|"failed"|"skipped","exit":N,"summary":"…","reason":"…","item":"…"}
                          summary: the text of the last `sala-run-summary: TEXT` line the job printed, else the last line of its output, else `exit status N`.
-                         `sala-run-skipped: WHY` (exit 0) makes the run `skipped`, WHY its summary. reason (a failed run only): the last line of its stderr
+                         `sala-run-skipped: WHY` (exit 0) makes the run `skipped`, WHY its summary.
+                         item (optional): the last `sala-run-item: REF` line the job printed, when REF looks like a board item (`team/123`): the
+                         item a failed run links to. Any other text is dropped, and a record without the key is as valid as one with it. reason (a failed run only): the last line of its stderr
                          (else of its output), else `exit status N` or `killed by signal N`.
   The record is a courtesy: any error in writing it is one line on stderr, nothing else, and never changes the status the job ends with. A job whose command
   cannot be started ends 127 (a shell's code for it) and leaves a failed record.
@@ -28,6 +30,8 @@ TEXT_MAX = 300                   # characters of the summary and of the reason
 LINE_MAX = 8192                  # characters of an output line looked at (a longer line is cut)
 SUMMARY_PREFIX = "sala-run-summary:"
 SKIPPED_PREFIX = "sala-run-skipped:"
+ITEM_PREFIX = "sala-run-item:"
+ITEM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,60}/[0-9]{1,9}$")
 UNIT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:_.@\\-]{0,200}$")
 DIR_NAME = "job-runs"
 # what `job add` and `job set-record` put in front of a job's own command; %n is the unit's name
@@ -134,7 +138,7 @@ class Tail:
     """What the run printed that the record needs: the last summary and skipped lines, the last non-blank line of the stream (and of both)."""
 
     def __init__(self):
-        self.summary = self.skipped = self.last = self.last_err = None
+        self.summary = self.skipped = self.item = self.last = self.last_err = None
 
     def line(self, text, is_err):
         text = text.strip()
@@ -144,6 +148,10 @@ class Tail:
             self.summary = text[len(SUMMARY_PREFIX):].strip()
         elif text.startswith(SKIPPED_PREFIX):
             self.skipped = text[len(SKIPPED_PREFIX):].strip()
+        elif text.startswith(ITEM_PREFIX):
+            ref = text[len(ITEM_PREFIX):].strip()
+            if ITEM_RE.match(ref):
+                self.item = ref
         if is_err:
             self.last_err = text
         self.last = text
@@ -200,6 +208,8 @@ def record_of(job, start, end, code, sig, tail, started):
     rec["summary"] = summary
     if reason:
         rec["reason"] = reason
+    if tail.item:
+        rec["item"] = tail.item
     return rec
 
 

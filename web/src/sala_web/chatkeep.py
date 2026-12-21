@@ -148,13 +148,13 @@ def _strip_mark(m: dict, mark) -> dict:
 
 
 def _strip_addressed(m: dict) -> dict:
-    """The addressed marker (CT.strip_addressed) taken off the end of the last text block of a shown reply; a block that is only the marker goes. A reply with no marker is untouched."""
+    """The addressed and kept markers (CT.strip_markers) taken off the end of the last text block of a shown reply; a block that is only the marker goes. A reply with no marker is untouched."""
     for b in reversed(m.get("blocks", [])):
         if b.get("kind") == "text":
             text = b.get("text") or ""
-            if CT.addressed_tail(text) is not None:
-                if CT.strip_addressed(text).strip():
-                    b["text"] = CT.strip_addressed(text)
+            if CT.strip_markers(text) != text:
+                if CT.strip_markers(text).strip():
+                    b["text"] = CT.strip_markers(text)
                 else:
                     m["blocks"] = [x for x in m["blocks"] if x is not b]
             break

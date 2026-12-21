@@ -47,6 +47,7 @@ def test_off_by_default_nothing_is_redirected_and_the_page_is_the_same_bytes(cli
     ("/s/alpha", "", "/sessions/s/alpha"),
     ("/overview", "tab=a&x=%2F", "/sessions/overview?tab=a&x=%2F"),
     ("/lane/12", "", "/sessions/lane/12"),
+    ("/jobs/nightly-sync", "", "/sessions/jobs/nightly-sync"),
 ])
 def test_on_a_page_request_goes_to_the_new_address_under_sessions(client, env, path, query, want):
     env.setenv("SALA_REDIRECT_OLD_ADDRESS_TO", BASE + "/")

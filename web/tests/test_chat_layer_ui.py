@@ -866,8 +866,8 @@ def test_no_sideways_scroll_with_the_pinned_bar_closed_and_open_and_the_band(ser
             open_list(browser, node)
         browser.settle(PIN)
         got, where = browser.evaluate(WIDE_V3), f"{width} px, {which}"
-        drawn = (0 if which == "closed" else 1) if width < 700 else (1 if which == "closed" else 2)
-        assert got["vw"] == width and got["parts"] == drawn and got["open"] == panels, (where, got)    # the tab (none on a phone); the (?) help button joins it on an open list
+        drawn = 0 if which == "closed" else 1
+        assert got["vw"] == width and got["parts"] == drawn and got["open"] == panels, (where, got)    # no tab at any width; the (?) help button joins an open list
         assert got["doc"][0] <= got["doc"][1] and got["body"][0] <= got["body"][1] and got["pane"][0] <= got["pane"][1], (where, got)
         assert got["over"] == [] and got["wide"] == [] and got["outRow"] == [] and not got["overlap"], (where, got)
         # the band above the input: its list is always open, its head holds the (?) alone, and nothing of it is wider than the screen

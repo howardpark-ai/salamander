@@ -19,7 +19,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
-from .appconst import (IMAGE_TYPES, UPLOAD_CHUNK, UPLOAD_DIR_RE, UPLOAD_DISK_CHECK_EVERY, UPLOAD_META, UPLOAD_PART_MAX, UPLOAD_PARTIAL,
+from .appconst import (IMAGE_HEADERS, IMAGE_TYPES, UPLOAD_RE, UPLOAD_CHUNK, UPLOAD_DIR_RE, UPLOAD_DISK_CHECK_EVERY, UPLOAD_META, UPLOAD_PART_MAX, UPLOAD_PARTIAL,
                        VIDEO_TYPES)
 from .apphelpers import _cross_origin, _err, logged, safe_upload_name, valid_file_ref
 
@@ -312,6 +312,20 @@ def routes(settings, owned) -> list[Route]:
         return FileResponse(path, media_type="application/octet-stream", headers=headers, filename=path.name,
                             content_disposition_type="attachment")
 
+    async def serve_image(request: Request) -> Response:
+        """GET /api/upload-image/<flat image name>: an image the composer stored (its random name and image extension, as upload_path accepts it) read back
+        as the picture it is, so that a page that did not send the message (another device, a reload) draws the thumbnail of a message still waiting in
+        the outbox. Only a name the image upload could have made, and only a file inside the uploads folder."""
+        name = request.path_params["name"]
+        if not UPLOAD_RE.fullmatch(name):   # fullmatch: match lets a trailing newline through
+            return _err(400, "bad image name")
+        root = settings.uploads_dir.resolve()
+        path = (root / name).resolve()
+        if not path.is_relative_to(root) or not path.is_file():
+            return _err(404, "no such image")
+        mt = {ext: ctype for ctype, ext in IMAGE_TYPES.items()}[name.rsplit(".", 1)[1]]
+        return FileResponse(path, media_type=mt, headers={"Cache-Control": "private, max-age=300", **IMAGE_HEADERS})
+
     return [
         Route("/api/upload", owned(logged("upload", upload)), methods=["POST"]),
         # every upload route is the owner's (owned(), as the call-record and push routes are), not only the read-back; the chunked paths come before the read-back, whose pattern they also fit
@@ -321,4 +335,5 @@ def routes(settings, owned) -> list[Route]:
         Route("/api/upload/chunked/{folder}", owned(logged("upload", chunk_finish)), methods=["POST"]),
         Route("/api/upload/chunked/{folder}", owned(logged("upload", chunk_abort)), methods=["DELETE"]),
         Route("/api/upload/{folder}/{name}", owned(serve_upload), methods=["GET"]),
+        Route("/api/upload-image/{name}", owned(serve_image), methods=["GET"]),
     ]
