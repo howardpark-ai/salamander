@@ -189,3 +189,4 @@ suite webinstall .github/scripts/clean_text.py config.example contrib/compact.ts
 suite webshard .github/scripts/deal.py .github/scripts/web-shard.sh web/tests/timings.json
 suite wrapup lib/adopt.sh lib/barepane.sh lib/continuedin.sh lib/holders.py lib/hook.sh lib/lanewords.py lib/note.sh lib/op.sh lib/plugin-reload.sh lib/recycle-request.sh lib/rename.sh lib/roster.py lib/sessions.py lib/sessions.sh lib/settings-apply.sh lib/stackshot_record.py lib/stuck.sh lib/watch.sh lib/where.py lib/where.sh lib/wrapup.sh
 suite where lib/machines.py lib/notice.py lib/where.py lib/where.sh
+suite agentkey lib/agent-key.sh lib/agent_key.py lib/retire.sh lib/roster.py lib/spawn.sh lib/stackshot_record.py

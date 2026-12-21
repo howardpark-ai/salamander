@@ -165,6 +165,17 @@ class Seats:
             self.fell_back(key, why or "no-board-front")
         return got
 
+    def agent_board(self, name):
+        """The board the roster places agent NAME on -> (board, "") or ("", why): the default board's roster lists every agent with its board."""
+        try:
+            d, why = self._read("")
+            if d is None:
+                return "", why
+            b = (d["agents"].get(name) or {}).get("board")
+            return (b, "") if isinstance(b, str) and b else ("", "not-in-roster")
+        except Exception as e:  # noqa: BLE001
+            return "", type(e).__name__
+
     def of(self, key, p):
         """The Seat of the project with page key KEY; P is its entry in the project record, the fallback."""
         # the record's own reading: a -main agent (SALA_CHAT_SESSION set: any but that front session; unset: one listed front), and its one background agent
