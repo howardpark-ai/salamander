@@ -2875,7 +2875,10 @@ window.addEventListener("popstate", (e) => {
   if (!st) {
     // an entry without a record (above): the same place again is a same-view navigation that wiped the record, put
     // back; else the entry is taken as it is and recorded
-    if (here() === shownHash()) { navWrite(was, here(), false); return; }
+    if (here() === shownHash()) {
+      if (SalaAddress.messageOf(location.hash) === null) navWrite(was, here(), false);   // a push's link only gained its fragment (#m=<id>): the hashchange below takes it, and writes the address
+      return;
+    }
     nav.pending = null;
     st = { layers: [], idx: ++nav.idx };
     navWrite(st, here(), false);
@@ -3584,7 +3587,8 @@ function openAt(name, uuid, place = null) {
     const s = state.current;
     const here = $("#chat").querySelector(`:scope > .msg[data-uuid="${CSS.escape(uuid)}"]`);
     // a fresh reset, then openAround; the chat session's own layer reads any entry itself (what its thread keeps back, an earlier transcript's too)
-    if (!here && pos !== null && s && (s.sessionId === f.session || inChatView(state.byName.get(name)))) selectSession(name, { force: true });
+    // (no line, a push's link: only the chat session's layer can find it, and it reads the thread afresh when the view just changed)
+    if (!here && s && (pos !== null ? s.sessionId === f.session || inChatView(state.byName.get(name)) : inChatView(state.byName.get(name)))) selectSession(name, { force: true });
     else focusEntry($("#chat"));
     return;
   }
@@ -3599,7 +3603,7 @@ function pendingFocus(name, uuid) {
 // A tap on a reply's notification in a page that is open already (sw.js posts it the link, or the shell loads the link and only its fragment changes): the same as Search's press.
 function openMessage(view, uuid) {
   const name = view === "#chat" ? chatSessionName() : hashName(view);
-  if (name && uuid && state.byName.has(name)) openAt(name, uuid, { chat: view === "#chat" });
+  if (name && uuid) openAt(name, uuid, { chat: view === "#chat" });
 }
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.addEventListener("message", (e) => {
@@ -3613,7 +3617,7 @@ if ("serviceWorker" in navigator) {
 window.addEventListener("hashchange", () => {
   const id = SalaAddress.messageOf(location.hash), view = id && SalaAddress.read(location);
   if (!id || !view) return;
-  history.replaceState(history.state, "", SalaAddress.url(view));   // the address is the view's own path again
+  if (nav.cur) navWrite(nav.cur, view, false);   // the address is the view's own path again (its history record put back: the fragment's entry has none)
   openMessage(view, id);
 });
 function focusEntry(chat) {
