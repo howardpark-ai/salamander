@@ -51,7 +51,7 @@ from conftest import CDP, NAME, chromium_binary
 from helpers_board_items_ui import wait_for
 from test_chat_layer import OTHER, OTHER_SID, add_session
 from helpers_chat_layer_ui import LIVE_LAST, WAITING, append, live, write
-from helpers_chat_onit_ui import CUT, MOVE_TAB, ONIT_TAB, change, click, open_list, promises
+from helpers_chat_onit_ui import CUT, MOVE_TAB, change, click, open_list, promises
 from helpers_chat_session_view_ui import DESKTOP, MEASURE, PHONE, api_chat, check, open_page
 from test_chatturns import assistant, human
 from helpers_v3_strip_ui import cap_lists, open_answer_v3 as open_answer
@@ -185,7 +185,6 @@ def test_no_repaint_and_no_growing_thread_moves_or_remakes_a_live_frame(served, 
     wait(browser, f"{ROWS}.length === 4 && {row(2)}.querySelector('.wait-subj').textContent.includes('bigger')")
     assert order() == ["item#4", "item#3", "item#2", "item#1"]
     same("a new row and new words")
-    click(browser, ONIT_TAB)
     wait(browser, "!document.querySelector('#chat-strip-onit-panel').hidden")
     click(browser, MOVE_TAB)
     wait(browser, "!document.querySelector('#chat-strip-wait-panel').hidden")

@@ -22,7 +22,7 @@ import time
 import pytest
 
 from helpers_chat_answer_ui import ROWS, Frames, frames, row, tap, wait  # noqa: F401  (frames: the fixture)
-from helpers_chat_onit_ui import MOVE_TAB, ONIT_TAB, click
+from helpers_chat_onit_ui import MOVE_TAB, click
 from helpers_chat_session_view_ui import DESKTOP, PHONE
 from helpers_v3_strip_ui import cap_lists, open_answer_v3 as open_answer
 
@@ -108,7 +108,6 @@ def test_the_first_list_keeps_its_scroll_and_its_open_row_through_a_read_with_th
 @pytest.mark.parametrize("size", [PHONE, DESKTOP], ids=["phone", "desktop"])
 def test_the_second_list_keeps_its_scroll_through_a_read_with_the_same_data_and_with_a_changed_one(served, browser, monkeypatch, frames, size):
     start(browser, served, monkeypatch, frames, size)
-    click(browser, ONIT_TAB)
     wait(browser, f"!{panel('onit')}.hidden")
     at = scroll_to(browser, "onit")
     browser.evaluate("document.querySelectorAll('#chat-strip-onit-panel .wait-row').forEach((r) => { r.dataset.drawn = '1'; }); ''")

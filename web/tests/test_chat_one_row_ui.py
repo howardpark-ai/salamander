@@ -17,7 +17,7 @@ import json
 import pytest
 
 from helpers_chat_answer_ui import ROWS, STUB, frames, ready, row, talk, wait, write, own_setup  # noqa: F401  (fixtures and helpers)
-from helpers_chat_onit_ui import MOVE_TAB, ONIT_TAB, change, click
+from helpers_chat_onit_ui import MOVE_TAB, change, click
 from helpers_chat_session_view_ui import DESKTOP, PHONE, api_chat, open_page
 
 
@@ -127,7 +127,6 @@ def both_tabs(browser, served, monkeypatch, frames, size) -> None:
 def test_every_row_of_both_tabs_is_the_same_two_row_line_with_its_number_before_its_title(served, browser, monkeypatch, frames, size):
     both_tabs(browser, served, monkeypatch, frames, size)
     moves = browser.evaluate(f"({MEASURE})({MOVE_PANEL!r})")
-    click(browser, ONIT_TAB)
     wait(browser, f"!document.querySelector('#{ONIT_PANEL}').hidden")
     onit = browser.evaluate(f"({MEASURE})({ONIT_PANEL!r})")
     rows = moves + onit
@@ -175,7 +174,6 @@ def test_at_390_px_the_number_and_the_new_tag_share_a_height_the_number_is_whole
         assert r["titleBelow"], ("the title is on the second row", theme, r)
     long_move = next(r for r in moves if LONG in r["text"])
     assert long_move["titleCut"] and long_move["ellipsis"] == "ellipsis", ("a long title is cut with an ellipsis", theme, long_move)
-    click(browser, ONIT_TAB)
     wait(browser, f"!document.querySelector('#{ONIT_PANEL}').hidden")
     onit = browser.evaluate(f"({FIRST_ROW})({ONIT_PANEL!r})")
     for r in onit:

@@ -18,7 +18,6 @@ import urllib.request
 import pytest
 
 from helpers_board_items_ui import wait_for
-from helpers_chat_onit_ui import ONIT_TAB, click
 from helpers_chat_session_view_ui import api_chat
 from helpers_v3_strip_ui import open_v3, tap_node
 
@@ -68,7 +67,6 @@ def put_lang(served, lang: str) -> None:
 def show(browser, served, monkeypatch, lang: str, size: tuple[int, int]) -> dict:
     put_lang(served, lang)
     open_v3(browser, served, monkeypatch, size, doc=api_chat(waiting=[], motion=motion(int(time.time()))))
-    click(browser, ONIT_TAB)
     assert wait_for(browser, "!document.getElementById('chat-strip-onit-panel').hidden && document.querySelectorAll('#chat-strip-onit-panel .back-row').length === 5", 10.0)
     time.sleep(0.5)
     return browser.evaluate(READ)

@@ -49,7 +49,10 @@ def scheme(browser, dark: bool) -> None:
 
 
 def open_list(browser, tab: str) -> None:
-    """Press a tab and wait for its list to be shown."""
+    """Press a tab and wait for its list to be shown. The waiting band's list has no tab: its head folds it, so it is only waited for."""
+    if tab != MOVE_TAB:
+        assert wait_for(browser, "!document.getElementById('chat-strip-onit-panel').hidden", 10.0)
+        return
     click(browser, tab)
     panel = "chat-strip-wait-panel" if tab == MOVE_TAB else "chat-strip-onit-panel"
     assert wait_for(browser, f"!document.getElementById('{panel}').hidden", 10.0)

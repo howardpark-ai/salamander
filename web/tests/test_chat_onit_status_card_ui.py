@@ -19,7 +19,6 @@ import urllib.request
 import pytest
 
 from helpers_board_items_ui import wait_for
-from helpers_chat_onit_ui import ONIT_TAB, click
 from helpers_chat_session_view_ui import api_chat
 from helpers_v3_strip_ui import open_v3
 
@@ -83,7 +82,6 @@ def test_a_row_is_a_status_card(served, browser, monkeypatch, lang, width, dark)
     urllib.request.urlopen(req, timeout=60).read()
     title, note = (KO_TITLE, KO_NOTE) if lang == "ko" else (EN_TITLE, EN_NOTE)
     open_v3(browser, served, monkeypatch, (width, 844), dark=dark, doc=api_chat(waiting=[], motion=motion(int(time.time()), title, note)))
-    click(browser, ONIT_TAB)
     assert wait_for(browser, "!document.getElementById('chat-strip-onit-panel').hidden && document.querySelectorAll('#chat-strip-onit-panel .back-row').length === 5", 10.0)
     time.sleep(0.5)
     rows = browser.evaluate(MEASURE)

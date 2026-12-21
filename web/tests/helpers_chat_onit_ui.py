@@ -225,7 +225,6 @@ def open_states(browser, served, monkeypatch, size, motion=None, hash_=None):
     open_strip(browser, served, monkeypatch, size, hash_=hash_, waiting=[], motion=states() if motion is None else motion)
     if size[0] < 700:
         phone(browser, size[0])
-    click(browser, ONIT_TAB)
     browser.settle(PIN)
 
 

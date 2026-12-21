@@ -16,7 +16,7 @@ from __future__ import annotations
 import time
 
 from helpers_board_items_ui import wait_for
-from helpers_chat_onit_ui import MOVE_TAB, ONIT_TAB, click
+from helpers_chat_onit_ui import MOVE_TAB, click
 from helpers_chat_session_view_ui import api_chat
 from test_item_ref import DEV_WEB, HOME_WEB, asked, world  # noqa: F401  (world: the two stand-in boards, the boards file and the app's settings)
 from helpers_v3_item_ui import sheet_open, wait_open
@@ -42,7 +42,6 @@ def tap(browser, label: str) -> None:
 
 def open_strip(browser, served, monkeypatch) -> None:
     open_v3(browser, served, monkeypatch, DESKTOP, doc=api_chat(waiting=[], motion=rows(int(time.time())), mine=[]))
-    click(browser, ONIT_TAB)
     assert wait_for(browser, "!document.getElementById('chat-strip-onit-panel').hidden", 10.0)
 
 
