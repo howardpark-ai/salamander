@@ -559,6 +559,16 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-wait-band .wait-band-line { flex: 1 1 auto; min-width: 0; padding: 8px 12px; font-size: 13px; font-weight: 600; line-height: 20px; overflow-wrap: anywhere; }
 #chat-wait-band .wait { padding: 0 8px 8px; margin: 0; max-width: none; }
 @media (pointer: coarse) { #chat-wait-band .wait-band-line { padding-block: 12px; } }
+/* The fold: the head's words are a disclosure button (chevron down while the list shows, turned right while it is folded); at least 44 px high on a phone and on touch, so a
+   finger hits it. A folded band is its head alone. The pill before a grouped row's title is the number of prompts the row stands for. */
+#chat-wait-band .wait-band-fold { flex: 1 1 auto; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 0 0 0 12px; background: none; border: 0; border-radius: 8px; font: inherit; color: var(--text); text-align: left; cursor: pointer; }
+#chat-wait-band .wait-band-fold .chev { flex: none; width: 7px; height: 7px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: translateY(-2px) rotate(45deg); }
+#chat-wait-band .wait-band-fold[aria-expanded="false"] .chev { transform: translateX(-2px) rotate(-45deg); }
+#chat-wait-band .wait-band-fold .wait-band-line { padding-left: 0; }
+#chat-wait-band .wait-band-fold:hover { background: var(--hover); }
+#chat-wait-band .wait-band-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 600px), (pointer: coarse) { #chat-wait-band .wait-band-fold { min-height: 44px; } #chat-wait-band .wait-help { min-width: 44px; min-height: 44px; } #chat-wait-band .wait-band-fold .wait-band-line { padding-block: 0; } }
+#chat-wait-band .back-n { display: inline-block; min-width: 18px; margin-right: 6px; padding: 0 5px; box-sizing: border-box; border-radius: 999px; background: var(--label-bg, color-mix(in srgb, var(--accent) 16%, var(--panel))); color: var(--label-fg, var(--link)); font-size: 12px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 /* A row's Cancel target: a box of at least 44 px each way under a finger, in the row's own flex line, so it covers neither another target nor the title. Under a
    finger it keeps its drawn size; its 44 px box is an invisible one, 12 px above and below it, and the title's link is padded to 44 px, so a row is 44 px of line
    and no two boxes share a point */

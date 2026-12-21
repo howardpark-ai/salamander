@@ -67,6 +67,15 @@ def _from_ledger(r: dict, text: str) -> dict:
     return {"text": text, "state": SP.WORKING, "why": "", "sent": int(r["pts"] // 1000), **({"mid": r["id"][2:]} if r["id"].startswith("p:") else {})}
 
 
+def _one_topic(loose: list[tuple[float, dict]]) -> dict:
+    """The open prompts of the session that have no board item and are being worked, as ONE row (`opened` is the one session's rows): the newest prompt's row (its title,
+    its `mid`), `sent` the oldest one's time, `n` how many prompts it stands for (only when more than one). It never guesses a topic from words: the agent that owes
+    the answers is the same, so they are one thing owed. A prompt answered or closed leaves `loose` (the ledger no longer holds it open), so `n` falls and the row goes with the last."""
+    newest_row = max(loose, key=lambda x: x[0])[1]
+    sent = min((r["sent"] for _, r in loose if r.get("sent")), default=0)
+    return {**newest_row, **({"sent": int(sent)} if sent else {}), **({"n": len(loose)} if len(loose) > 1 else {})}
+
+
 def _as_open(lines: list[dict], links: list, items: list[dict] | None) -> list[dict]:
     """Open rows for a page with no ledger (no state directory): every line is one request, linked to the item filed for the first message it sent."""
     by_msg = {it["message_id"]: it for it in items or [] if it.get("message_id")}
@@ -86,8 +95,9 @@ def compute(lines: list[dict], links: list, items: list[dict] | None, opened: li
     is linked to (`item`) is not done and the row has no line or only hand-off messages (a parked item, `phase` waiting or your-move, draws no row while a working row would stand for it: it stays open in the ledger and is drawn again when the board works it), the item's row stands in for it (a parked item draws no working row: see below); a done item ends the row. An open row with an item the read
     `items` holds no entry for (and no line) is not drawn from the ledger's words: the item's state is unknown, and the row would show as working what may be the owner's move.
     Then the items no row stands for, newest first: `answered` is the set of lowercased item ids whose request row was closed by the answer reaching the chat
-    (chatledger.answered_items), which are no row. `summaries` {row id: one line}: what the row says instead of his words (chatledger.summaries); a row with none shows his
-    words cut as before. The caller's `lines` are not changed."""
+    (chatledger.answered_items), which are no row. `summaries` {row id: one line}: the first clause of a pre-answer reply (chatledger.summaries), used only as the LAST fallback, for a row whose own words are empty: a
+    reply's opening words ("Got it.") say nothing of what is owed, so a row is titled by its board item, else by his own words. The open prompts of the session with no
+    item that are being worked are one row (`_one_topic`, `n` its count). The caller's `lines` are not changed."""
     if opened is None:
         opened = _as_open(lines, links, items)
     texts = texts or {}
@@ -95,6 +105,7 @@ def compute(lines: list[dict], links: list, items: list[dict] | None, opened: li
     by_mid = {"p:" + str(row.get("mid") or f"line{i}"): (row, links[i] if i < len(links) else ((), False)) for i, row in enumerate(lines)}
     by_item = {str(it["id"]).lower(): it for it in items or []}
     kept: list[dict] = []
+    loose: list[tuple[float, dict]] = []      # (prompt time, row) of the open prompts of this session with no board item that are being worked
     shadowed: set[str] = set()      # the message ids of a line that stays: its item is not drawn beside it
     stood: set[str] = set()         # the items a row of the ledger stands for: no second row for them
     for r in sorted(opened, key=lambda r: (r["pts"], r["id"])):
@@ -110,13 +121,22 @@ def compute(lines: list[dict], links: list, items: list[dict] | None, opened: li
                 kept.append(_row(it, r["pts"] // 1000))
                 continue
         said = next((summaries[i] for i in (r["id"], *r["aliases"]) if summaries.get(i)), "")
+        own = SP.head_of(r["t"] or texts.get(r["id"]) or "")      # what is owed: his own words, cut the way a reply's head is; the reply's words only when there are none
         if line is not None:
             shadowed.update(ids)
-            kept.append(_plain(line, said))
+            row = _plain(line, "" if line.get("text") else own or said)      # the line's own text is his words already
         elif r["item"] and items is not None:
             continue      # the board was read and says nothing of this row's item (not read yet after a restart, or its read failed): its state is unknown, and an unknown state is not "working"
-        elif r["t"] or texts.get(r["id"]):
-            kept.append(_from_ledger(r, said or r["t"] or texts[r["id"]]))
+        elif own or said:
+            row = _from_ledger(r, own or said)
+        else:
+            continue
+        if not r["item"] and row.get("state") == SP.WORKING:
+            loose.append((r["pts"], row))      # no item, still being worked: one row for the session's prompts (below)
+        else:
+            kept.append(row)
+    if loose:
+        kept.append(_one_topic(loose))
     if items is None:
         return newest(kept)
     drawn: set[str] = set()         # the message ids of the item rows so far: one message filed on two boards is one row
