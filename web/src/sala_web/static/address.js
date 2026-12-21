@@ -6,6 +6,7 @@
      #schedules, #machines,     schedules, machines,
      #usage, #new, #harness     usage, new, harness
      #jobs                      jobs
+     #job=<name>                jobs/<name>         (a job's own page: its run history)
      (#list, list               read as #sessions: the Session list of before is the Agents tab)
      #s=<name>                  s/<name> in Advanced; outside it chat or s/<the session's id> (`named` below)
      #chat                      chat                (the page only: the chat session's chat view, its strip and panel; #s=<that session> is its plain view)
@@ -17,7 +18,7 @@
      ""                         the root itself: no view
 
    Every path is relative, so the app may sit under a proxy's path prefix. The server puts <base href> in the page ("./", or "../" for the
-   two-segment paths s/<name> and lane/<id>; app.py _page); this script fixes it to the root's full address before the page's address
+   two-segment paths s/<name>, lane/<id> and jobs/<name>; app.py _page); this script fixes it to the root's full address before the page's address
    changes, so "api/…", "static/…" and the links keep resolving against the root whatever view is shown.
 
    An address of before, with the view after "#" (/#s=<name>, /#sessions, …: saved and shared links use them), is read as that view, and is
@@ -53,6 +54,8 @@
     if (view.startsWith("#board=")) { if (!V3) return null; const q = own(view.slice("#board=".length)); return q ? "board?" + q : "board"; }
     const lane = /^#lane=([^&]+)$/.exec(view);
     if (lane) return "lane/" + encodeURIComponent(decode(lane[1]));
+    const job = /^#job=([^&]+)$/.exec(view);
+    if (job) return "jobs/" + encodeURIComponent(decode(job[1]));
     const name = view.startsWith("#") && /(?:^|&)s=([^&]+)/.exec(view.slice(1));
     if (!name) return null;
     const ref = decode(name[1]), given = named ? named(ref) : null;
@@ -80,7 +83,9 @@
     let m = /^s\/(.+)$/.exec(rest);
     if (m) return "#s=" + encodeURIComponent(decode(m[1]));
     m = /^lane\/([^/]+)$/.exec(rest);
-    return m ? "#lane=" + encodeURIComponent(decode(m[1])) : null;
+    if (m) return "#lane=" + encodeURIComponent(decode(m[1]));
+    m = /^jobs\/([^/]+)$/.exec(rest);
+    return m ? "#job=" + encodeURIComponent(decode(m[1])) : null;
   }
 
   /* The view of an address (location, or a link: pathname, search, hash): its form, "" for the root, null for an address that is not one of

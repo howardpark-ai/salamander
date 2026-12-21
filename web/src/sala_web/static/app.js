@@ -2745,7 +2745,13 @@ const schedulesHash = (h = here()) => h === "#schedules";        // the Overview
 // /search?q=…: the Search results page, a page of its own (search.js); the query and the filters are in the address
 const searchHash = (h = here()) => h === "#search" || h.startsWith("#search?");
 const harnessHash = (h = here()) => h === "#harness";                // the Harness page, a page of its own (harness.js)
-const jobsHash = (h = here()) => h === "#jobs";                      // the Jobs page, a page of its own (jobs.js)
+// the Jobs page, a page of its own (jobs.js), and a job's own page /jobs/<name> (#job=<name>: its run history, the same pane)
+function jobHashName(h = here()) {
+  const m = /^#job=([^&]+)$/.exec(h);
+  if (!m) return null;
+  try { return decodeURIComponent(m[1]); } catch { return m[1]; }
+}
+const jobsHash = (h = here()) => h === "#jobs" || jobHashName(h) !== null;
 const boardShown = (h = here()) => h.startsWith("#board=") && !!SalaAddress.board.src(h);   // a page of the board, shown in the shell's frame (showBoardPage); with no board on this page's origin the address is no view, and opens the default
 const machinesHash = (h = here()) => h === "#machines";            // the Overview's Machines tab
 const usageHash = (h = here()) => h === "#usage";                    // the Overview's Usage analysis tab
@@ -2873,7 +2879,7 @@ function syncLayers(st, back) {
 // the view of the page shown now (what route() last drew)
 const shownHash = () => (document.body.classList.contains("new-open") ? (sideHash() ? here() : "#new") : document.body.classList.contains("search-open") ? searchAt
   : document.body.classList.contains("harness-open") ? "#harness"
-  : document.body.classList.contains("jobs-open") ? "#jobs"
+  : document.body.classList.contains("jobs-open") ? (jobHashName() !== null ? here() : "#jobs")
   : document.body.classList.contains("board-open") ? boardAt
   : document.body.classList.contains("overview-open")
   ? (overview.laneId() !== null ? "#lane=" + encodeURIComponent(overview.laneId()) : TAB_HASH[overviewTab] || "#sessions")
@@ -3040,7 +3046,7 @@ function showHarnessPage() {
 // the Jobs page (/jobs): every recurring job of both machines in one table, each with its on/off switch (jobs.js); a view of the main area like Harness,
 // with a link of its own, a row in the rail (v3-rail.js) and a tab of the phone's bar
 function showJobsPage() {
-  if (document.body.classList.contains("jobs-open")) { jobsPage.show(); return; }
+  if (document.body.classList.contains("jobs-open")) { jobsPage.show(jobHashName()); return; }
   perfMark("jobs");
   leaveSession();
   setOverview(false);
@@ -3059,7 +3065,7 @@ function showJobsPage() {
 function setJobsPage(on) {
   if (document.body.classList.contains("jobs-open") === on) return;
   document.body.classList.toggle("jobs-open", on);
-  if (on) { setTopMenu(false); jobsPage.show(); } else jobsPage.hide();
+  if (on) { setTopMenu(false); jobsPage.show(jobHashName()); } else jobsPage.hide();
 }
 /* The Board page (/board?<path>): the board's own page (the path is under the board's address, address.js) in ONE same-origin frame filling the main area, so the rail, the
    drawer and the tab bar stay the shell's. Mounted only when the board is on this page's origin (SalaAddress.board.base; else the board's links are plain links). boardAt is the

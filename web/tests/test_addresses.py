@@ -37,7 +37,7 @@ ADDRESS_JS = A.STATIC / "address.js"
 # a view's path -> the <base> its page carries: the way back to the app's root
 PLAIN = {"/overview": "./", "/schedules": "./", "/machines": "./", "/usage": "./", "/new": "./", "/side": "./", "/search": "./", "/harness": "./",
          "/s/demo-main": "../", "/s/a%2Fb": "../", "/s/item%2338%3F": "../", "/s/a/b": "../../", "/lane/api": "../",
-         "/lane/subscription-1": "../"}
+         "/lane/subscription-1": "../", "/jobs": "./", "/jobs/nightly-sync": "../"}
 QUERIED = {"/side?item%2338": "./", "/side?from:demo-main": "./", "/search?q=zebra&hours=24": "./", "/s/demo-main?debug=timing": "../"}
 VIEWS = {**PLAIN, **QUERIED}
 BASE = re.compile(r'<base href="([^"]*)">')
@@ -106,7 +106,7 @@ def test_an_old_terminal_query_redirects_from_a_view_s_path_as_from_the_root(cli
     assert visits == []
 
 
-@pytest.mark.parametrize("path", ["/s", "/s/", "/lane", "/lane/", "/lane/a/b", "/overview/x", "/new/x", "/side/x", "/search/x", "/Overview", "/nothing",
+@pytest.mark.parametrize("path", ["/s", "/s/", "/lane", "/lane/", "/lane/a/b", "/jobs/a/b", "/overview/x", "/new/x", "/side/x", "/search/x", "/Overview", "/nothing",
                                   "/chat/x", "/static/s/demo", "/harness/x"])
 def test_a_path_that_is_no_view_is_not_found(client, visits, path):
     assert client.get(path, follow_redirects=False).status_code in (404, 307), path   # 307: the router's own slash redirect, which ends in the 404
@@ -225,7 +225,7 @@ ROOTS = ["https://sala.example.test/", "https://sala.example.test/some/prefix/"]
 # a view form -> its path under the app's root
 FORMS = [("#sessions", "overview"), ("#schedules", "schedules"), ("#machines", "machines"), ("#usage", "usage"), ("#new", "new"),
          ("#s=demo-main", "s/demo-main"), ("#s=a%2Fb", "s/a%2Fb"), ("#s=item%2338%3F", "s/item%2338%3F"),
-         ("#lane=subscription-1", "lane/subscription-1"), ("#search", "search"), ("#search?q=zebra&hours=24", "search?q=zebra&hours=24"),
+         ("#lane=subscription-1", "lane/subscription-1"), ("#jobs", "jobs"), ("#job=nightly-sync", "jobs/nightly-sync"), ("#search", "search"), ("#search?q=zebra&hours=24", "search?q=zebra&hours=24"),
          ("#side=", "side"), ("#side=from:demo-main", "side?from:demo-main"), ("#side=item%2338", "side?item%2338")]
 
 

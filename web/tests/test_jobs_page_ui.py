@@ -7,7 +7,10 @@ Held, at a desktop and a phone size:
   - a press on a row's arrow opens it and shows the machine, the lane, the last run and the next run, and the All runs link;
   - the on/off switch sends the change and shows it;
   - a press on a column name opens its explanation, a second press shuts it, so does Escape, and hover alone never opens it; the table has no (?) icon;
-  - at 390 px the table is gone, the list of lines is there and the page does not scroll sideways.
+  - at 390 px the table is gone, the list of lines is there and the page does not scroll sideways;
+  - a job's own page (/jobs/<name>): its facts and every run with the time, the length in words and the result in words, the one line of what a run
+    processed only for a run whose record has it, and a failed run with its result and the reason; a table at a desktop width, a card a run at 390 px;
+  - the open row has the same columns, and its All runs link opens that page in place (no reload), with a link back to the list.
 All names are invented."""
 
 from __future__ import annotations
@@ -37,8 +40,9 @@ FAKE = {
     ],
 }
 RUNS = {"job": "nightly-backup", "source": "record", "runs": [
-    {"start": {"when": "today 03:00", "iso": "2030-01-02T03:00:00+04:00"}, "end": None, "seconds": 4, "result": "ok", "exit": 0, "summary": "copied 12 files", "reason": "", "source": "record"},
+    {"start": {"when": "today 03:00", "iso": "2030-01-02T03:00:00+04:00"}, "end": None, "seconds": 36, "result": "ok", "exit": 0, "summary": "copied 12 files", "reason": "", "source": "record"},
     {"start": {"when": "yesterday 03:00", "iso": "2030-01-01T03:00:00+04:00"}, "end": None, "seconds": 5, "result": "failed", "exit": 2, "summary": "", "reason": "disk full", "source": "record"},
+    {"start": {"when": "Fri 03:00", "iso": "2029-12-30T03:00:00+04:00"}, "end": None, "seconds": 125, "result": "ok", "exit": 0, "summary": "", "reason": "", "source": "record"},
 ]}
 
 # api/jobs, the switch and a job's runs answered here; every other call goes to the real server. The switch calls are kept in window.__sw
@@ -106,7 +110,7 @@ def test_the_table_shows_its_columns_and_the_job_cell(served, browser, monkeypat
 def test_a_row_opens_to_the_machine_the_lane_and_the_runs(served, browser, monkeypatch):
     jobs_at(browser, served, monkeypatch, DESKTOP)
     browser.evaluate((ROW % "nightly-backup") + ".querySelector('.jb-chev').click(); ''")
-    assert wait_for(browser, "document.querySelectorAll('#jb-body .jb-xr .jb-rt tbody tr').length === 2", 15.0), browser.evaluate("document.getElementById('jb-body').textContent")
+    assert wait_for(browser, "document.querySelectorAll('#jb-body .jb-xr .jb-rt tbody tr').length === 3", 15.0), browser.evaluate("document.getElementById('jb-body').textContent")
     text = browser.evaluate("document.querySelector('#jb-body .jb-xr').textContent")
     for want in ("box-a", "Machine", "Lane", "Last run", "Next run", "03:00", "All runs"):
         assert want in text, (want, text)
@@ -164,3 +168,73 @@ def test_a_switch_pressed_while_the_list_reloads_keeps_the_state_it_was_given(se
     browser.evaluate(sw + ".click(); document.getElementById('jb-reload').click(); ''")
     assert wait_for(browser, "window.__sw.length === 1", 15.0)
     assert wait_for(browser, "(() => { const e = " + ROW % "weekly-report" + ".querySelector('.jb-sw'); return e && !e.disabled && e.getAttribute('aria-checked') === 'true'; })()", 15.0)
+
+
+JOB_UP = "document.body.classList.contains('jobs-open') && document.querySelectorAll('#jb-job .jb-rt tbody tr').length === 3"
+JOB_TEXT = "document.getElementById('jb-job').innerText"
+
+
+def job_page_at(browser, served, monkeypatch, size, name="nightly-backup"):
+    open_at(browser, served, monkeypatch, "/jobs/" + name, size, "light", scripts=[STUB], ready="")
+    assert wait_for(browser, JOB_UP, 20.0), browser.evaluate("document.body.className + ' ' + location.href + ' ' + document.getElementById('jb-job').innerText")
+
+
+def test_a_job_page_at_a_desktop_width_lists_every_run_in_plain_words(served, browser, monkeypatch):
+    job_page_at(browser, served, monkeypatch, DESKTOP)
+    assert browser.evaluate("location.pathname").endswith("/jobs/nightly-backup"), "the address was kept"
+    assert browser.evaluate("document.getElementById('jb-main').hidden") is True and browser.evaluate(f"({DRAWN})('#jb-job')")
+    assert browser.evaluate("document.getElementById('v3-go-jobs').getAttribute('aria-current')") == "page", "the Jobs row of the rail stays the open one"
+    text = browser.evaluate(JOB_TEXT)
+    for want in ("Copies the notes folder every night", "nightly-backup", "Machine", "Run history", "box-a"):
+        assert want in text, (want, text)
+    assert browser.evaluate("[...document.querySelectorAll('#jb-job .jb-rt thead th')].map((e) => e.textContent)") == ["Started", "Length", "Result", "Summary"]
+    rows = browser.evaluate("[...document.querySelectorAll('#jb-job .jb-rt tbody tr')].map((tr) => [...tr.children].map((td) => td.innerText.trim()))")
+    assert rows[0] == ["today 03:00", "36 s", "ok", "copied 12 files"], rows
+    assert rows[1][1:3] == ["5 s", "failed"] and "disk full" in rows[1][3], "a failed run shows its result in words and why"
+    assert rows[2] == ["Fri 03:00", "2 min 5 s", "ok", ""], "a run whose record has no summary shows none, nothing made up"
+    assert browser.evaluate("getComputedStyle(document.querySelector('#jb-job .jb-rnarrow')).display") == "none"
+    assert browser.evaluate("getComputedStyle(document.querySelector('#jb-job .jb-rt .jb-fail td')).boxShadow") != "none", "the failed run is marked"
+    assert browser.evaluate("document.querySelectorAll('#jobs-pane [title], #jobs-pane .qm').length") == 0
+
+
+def test_a_job_page_at_phone_width_is_a_card_a_run_and_does_not_scroll_sideways(served, browser, monkeypatch):
+    job_page_at(browser, served, monkeypatch, PHONE)
+    assert browser.evaluate("getComputedStyle(document.querySelector('#jb-job .jb-rwide')).display") == "none"
+    assert browser.evaluate(f"({DRAWN})('#jb-job .jb-rcard')")
+    cards = browser.evaluate("[...document.querySelectorAll('#jb-job .jb-rcard')].map((c) => c.innerText)")
+    assert len(cards) == 3
+    assert "copied 12 files" in cards[0] and "36 s" in cards[0] and "ok" in cards[0], cards[0]
+    assert "failed" in cards[1] and "disk full" in cards[1] and "5 s" in cards[1], cards[1]
+    assert "2 min 5 s" in cards[2], cards[2]
+    assert browser.evaluate("document.querySelectorAll('#jb-job .jb-rcard.jb-fail').length") == 1
+    assert browser.evaluate("document.documentElement.scrollWidth <= innerWidth && document.getElementById('jobs-pane').scrollWidth <= document.getElementById('jobs-pane').clientWidth")
+
+
+def test_a_job_that_is_not_in_the_list_says_so(served, browser, monkeypatch):
+    open_at(browser, served, monkeypatch, "/jobs/no-such-job", DESKTOP, "light", scripts=[STUB], ready="")
+    assert wait_for(browser, "document.body.classList.contains('jobs-open') && document.querySelectorAll('#jb-job .jb-empty').length === 1", 20.0)
+    assert "not in the list" in browser.evaluate(JOB_TEXT)
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+def test_the_all_runs_link_opens_the_job_page_in_place_and_back_returns(served, browser, monkeypatch, size):
+    jobs_at(browser, served, monkeypatch, size)
+    if size == DESKTOP:
+        browser.evaluate((ROW % "nightly-backup") + ".querySelector('.jb-chev').click(); ''")
+        assert wait_for(browser, "document.querySelectorAll('#jb-body .jb-xr .jb-rt tbody tr').length === 3", 15.0)
+        head = browser.evaluate("[...document.querySelectorAll('#jb-body .jb-xr .jb-rt thead th')].map((e) => e.textContent)")
+        assert head == ["Started", "Length", "Result", "Summary"], head
+        assert browser.evaluate("document.querySelector('#jb-body .jb-xr .jb-rt tbody tr td:nth-child(2)').textContent") == "36 s"
+        browser.evaluate("window.__same = 1; document.querySelector('#jb-body .jb-xr .jb-allrun').click(); ''")
+        assert wait_for(browser, JOB_UP, 15.0), browser.evaluate("location.href")
+        assert browser.evaluate("location.pathname").endswith("/jobs/nightly-backup") and browser.evaluate("window.__same") == 1, "no page reload"
+        browser.evaluate("document.querySelector('#jb-job .jb-back').click(); ''")
+        assert wait_for(browser, UP + " && !document.getElementById('jb-main').hidden", 15.0), "back to the list"
+        assert browser.evaluate("location.pathname").endswith("/jobs")
+    else:
+        browser.evaluate("window.__same = 1; [...document.querySelectorAll('#jb-list .jb-pr')].find((e) => e.dataset.key === 'box-a/nightly-backup').querySelector('.jb-pn').click(); ''")
+        assert wait_for(browser, "document.querySelectorAll('#jb-list .jb-pname .jb-allrun').length === 1", 5.0), "a tap on a line shows the link"
+        browser.evaluate("document.querySelector('#jb-list .jb-pname .jb-allrun').click(); ''")
+        assert wait_for(browser, JOB_UP, 15.0), browser.evaluate("location.href")
+        assert browser.evaluate("window.__same") == 1, "no page reload"
+        assert browser.evaluate(f"({DRAWN})('#jb-job .jb-rcard')")
