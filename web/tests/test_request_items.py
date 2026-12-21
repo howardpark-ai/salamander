@@ -400,8 +400,8 @@ def test_a_line_the_ledger_holds_no_open_row_for_is_no_row_whatever_it_says():
              line("still waiting on the peer", 9, ["m-000000f1"]), line("ask the peer and fix the test", 9, ["m-000000g1"], only=False)]
     lines.append(line("a prompt that made an item", 1, ["m-000000b9"]))
     got = panel(lines, [item(2, message_id="m-000000b9", asked_at=NOW - 600)], [2, 3])      # the ledger closed the first two and the last one's item stands alone
-    assert sorted(r["text"] for r in got) == sorted(["Check the nightly build 2", "still waiting on the peer", "ask the peer and fix the test"])
-    assert all(r["state"] == "working" for r in got)
+    assert sorted(r["text"] for r in got)[0] == "Check the nightly build 2" and len(got) == 2      # the two item-less prompts are one row
+    assert sorted(r.get("n", 1) for r in got) == [1, 2] and all(r["state"] == "working" for r in got)
 
 
 def test_an_open_row_with_a_line_and_an_open_item_for_a_message_it_sent_is_one_row():

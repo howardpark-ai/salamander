@@ -19,7 +19,6 @@ import urllib.request
 import pytest
 
 from helpers_board_items_ui import wait_for
-from helpers_chat_onit_ui import ONIT_TAB, click
 from helpers_chat_session_view_ui import api_chat
 from helpers_v3_strip_ui import open_v3
 
@@ -87,7 +86,6 @@ def test_the_hover_time_of_a_row_says_what_it_is_the_time_of(served, browser, mo
     req = urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"lang": lang}).encode(), method="PUT", headers={"Content-Type": "application/json"})
     urllib.request.urlopen(req, timeout=60).read()
     open_v3(browser, served, monkeypatch, (width, 844), doc=api_chat(waiting=[], motion=motion(int(time.time()))))
-    click(browser, ONIT_TAB)
     assert wait_for(browser, "!document.getElementById('chat-strip-onit-panel').hidden && document.querySelectorAll('#chat-strip-onit-panel .back-row').length === 5", 10.0)
     time.sleep(0.5)
     got = browser.evaluate(READ)

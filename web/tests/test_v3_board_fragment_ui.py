@@ -17,7 +17,7 @@ import pytest
 
 from helpers_board_items_ui import wait_for
 from helpers_board_stub import BASE, LEAKY, LOCKED
-from helpers_v3_rail_ui import SHOWN, open_drawer, press, rail_at, reap  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
+from helpers_v3_rail_ui import SHOWN, press, rail_at, reap  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 
 WIDE = (1280, 800)
@@ -29,7 +29,7 @@ WHERE = "(document.querySelector('#board-fragment #where') || {}).textContent"
 def at(browser, served, monkeypatch, size, path="/chat") -> None:
     monkeypatch.setenv("SALA_BOARD_URL", served["url"] + BASE)
     rail_at(browser, served, monkeypatch, size, path=path, on=False, **({} if path == "/chat" else {"ready": "true"}))
-    assert wait_for(browser, "!!document.getElementById('v3-board-canvas')", 20.0)
+    assert wait_for(browser, "!!document.getElementById('v3-board-open')", 20.0)
 
 
 def chrome_in_place(browser, size) -> None:
@@ -45,9 +45,8 @@ def shows(browser, path: str) -> None:
 
 
 def to_home(browser, size) -> None:
-    if size == PHONE:
-        open_drawer(browser)
-    press(browser, "#v3-board-canvas")
+    # the rail has no link to the board's home (its one board link is the Open items page, a frame page): the shell is moved to the board's bare address the way Back does
+    browser.evaluate("history.pushState(null, '', location.pathname.replace(/\\/[^/]*$/, '') + '/board'); dispatchEvent(new PopStateEvent('popstate')); ''")
 
 
 def to_chat(browser, size) -> None:

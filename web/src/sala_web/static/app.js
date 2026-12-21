@@ -605,7 +605,10 @@ function buildChatStrip() {
   document.addEventListener("click", (e) => { if (!bandPop.hidden && !bandHelp.contains(e.target)) bandOpen(false); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing && !bandPop.hidden) { bandOpen(false); if (bandPop.contains(document.activeElement)) bandHelp.focus(); } });
   const band = $("#chat-wait-band");
-  band.replaceChildren(el("div", { class: "wait-band-head" }, bandLine, bandHelp, bandPop), onit);
+  // the fold: a disclosure button over the whole head text (chevron, the words and the count); it hides the list, never the head. The state is the device's own (CHAT_FOLD_KEY)
+  const bandFold = el("button", { type: "button", class: "wait-band-fold", "aria-expanded": "true", "aria-controls": "chat-strip-onit-panel" }, el("span", { class: "chev", "aria-hidden": "true" }), bandLine);
+  bandFold.addEventListener("click", () => { chatView.waitFolded = !chatView.waitFolded; chatSaveFold(chatView.waitFolded); paintChatWait(); });
+  band.replaceChildren(el("div", { class: "wait-band-head" }, bandFold, bandHelp, bandPop), onit);
   // the switch: shows or hides the kept-back lines of the thread (a class on the body; the server already holds back the turns the owner did not start)
   const sw = el("input", { type: "checkbox", id: "chat-strip-kept" });
   sw.checked = chatView.kept;
@@ -614,7 +617,7 @@ function buildChatStrip() {
   const kept = el("div", { class: "kept-row" },
     el("label", { class: "kept-toggle", for: "chat-strip-kept" }, sw, swText, countEl));
   $("#chat-strip").replaceChildren(kept);
-  chatView.ui = { waitList, waitNote, moveNone, onitNote, openOrig, wait, onit, onitList, band, bandLine, bandPop, bandHelp, bandOpen, help, pop, moveTab, moveLine, swText, countEl };
+  chatView.ui = { waitList, waitNote, moveNone, onitNote, openOrig, wait, onit, onitList, band, bandLine, bandFold, bandPop, bandHelp, bandOpen, help, pop, moveTab, moveLine, swText, countEl };
 }
 // the lines of the bar's (?), each [key] or [key, vars]: the note on the owner's moves (the band's own (?) has its note, chat.onit.note)
 function chatHelpParts(group) {
@@ -660,7 +663,7 @@ function chatOpenList(key) {
 }
 // the pinned bar and its list of the owner's moves (shown only while it is opened), and the band above the input with the messages still waiting for an answer (drawn only while one waits, in the chat view)
 function paintChatWait() {
-  const u = chatView.ui, d = chatView.data || {}, n = chatMoveCount(d), onIt = d.motion || [], onCount = d.count | 0;   // the header number is the server's `count` of the list: this page counts nothing
+  const u = chatView.ui, d = chatView.data || {}, n = chatMoveCount(d), onIt = d.motion || [], onCount = chatPromptCount(onIt);   // the header number: the open prompts the rows stand for (a grouped row says how many in `n`), summed from what the server sent
   const open = chatView.waitOpen;
   $("#chat-strip-wait").hidden = !chatEntryOn();   // never by the counts: the bar and its tab are there at 0 too, on every page; only no chat session hides it
   u.wait.hidden = !open;
@@ -673,11 +676,23 @@ function paintChatWait() {
   paintChatBand(onIt, onCount, group);
   if (window.SalaV3Waits) SalaV3Waits.paint({ on: chatEntryOn(), n, onit: onCount, group });   // the sidebar's counts say the same numbers the bar and the band do
 }
+// the number of open prompts a list of rows stands for: the sum of each row's `n` (one for a row of one prompt), not the number of rows
+function chatPromptCount(rows) { return rows.reduce((a, m) => a + (m.n > 1 ? m.n | 0 : 1), 0); }
+// whether the owner folded the band, kept on this device only (one key); a browser that refuses its storage keeps the fold for the page's life
+const CHAT_FOLD_KEY = "sala.chat.wait-folded";
+function chatLoadFold() { try { return localStorage.getItem(CHAT_FOLD_KEY) === "1"; } catch { return false; } }   // a private window has no storage
+function chatSaveFold(on) { try { if (on) localStorage.setItem(CHAT_FOLD_KEY, "1"); else localStorage.removeItem(CHAT_FOLD_KEY); } catch { /* private window */ } }
 // the band above the input: there while the chat view is open and a message waits, so it holds the room of its rows only then
 function paintChatBand(onIt, onCount, group) {
   const u = chatView.ui, show = chatSelected() && onIt.length > 0;
+  if (chatView.waitFolded === undefined) chatView.waitFolded = chatLoadFold();
+  const folded = chatView.waitFolded;
   u.band.hidden = !show;
-  u.bandLine.textContent = tl("chat.onit.line", { n: onCount });
+  u.bandLine.textContent = tl("chat.onit.line", { n: onCount });      // the open PROMPTS, so a folded band still says how many messages wait
+  u.onit.hidden = folded;
+  u.bandFold.setAttribute("aria-expanded", String(!folded));
+  u.bandFold.setAttribute("aria-label", tl(folded ? "chat.onit.unfold" : "chat.onit.fold") + " · " + u.bandLine.textContent);
+  u.band.classList.toggle("folded", folded);
   u.onit.setAttribute("aria-label", u.bandLine.textContent);
   const parts = [["chat.onit.note", { group }]], says = JSON.stringify(parts);   // the band's own (?) note, with the first list's name
   if (u.bandPop.getAttribute("data-says") !== says) { u.bandPop.replaceChildren(...parts.map(([key, vars]) => el("span", tx(key, vars)))); u.bandPop.setAttribute("data-says", says); }
@@ -737,9 +752,25 @@ function cleanRowText(t) { return String(t || "").replace(INPUT_MARKS, " ").repl
 // the title of an "On it" row: the row's words with the marks taken out. A row that comes from a board item carries the item's own subject as its words (panelrows `_row`:
 // text = the item's title), so that is what it shows; nothing left says "Request" (chat.onit.untitled).
 function chatBackTitle(m) { return cleanRowText(m.text) || tl("chat.onit.untitled"); }
+// The words of a row's stage ({kind: "test" | "queue" | "live", by?: epoch seconds of the estimate}) as the attributes of a translated text (tx); null for a row with none,
+// which keeps its state word.
+function chatStageWords(m) {
+  const g = m && m.stage;
+  if (!g || typeof g.kind !== "string") return null;
+  if (g.kind === "queue") return tx("chat.stage.queue");
+  if (g.kind === "live") return tx("chat.stage.live");
+  if (g.kind !== "test") return null;
+  if (!(g.by > 0)) return tx("chat.stage.test");
+  const d = new Date(g.by * 1000), two = (n) => String(n).padStart(2, "0");
+  return tx("chat.stage.testBy", { time: two(d.getHours()) + ":" + two(d.getMinutes()) });
+}
 function chatBackRow(m, now) {
   const row = chatWaitRow({ subject: chatBackTitle(m), id: m.item && m.item.id, named: !!(m.item && m.item.named), url: m.item && m.item.url, ref: m.item && m.item.ref, home: m.item && m.item.home, idLink: !!(m.item && m.item.url) }, false);
   row.classList.add("back-row");
+  if (m.n > 1) {      // one row for several prompts of the session: the count is a small pill before the title (language-neutral: the number alone)
+    const t = row.querySelector(".wait-title, .wait-link");
+    if (t) t.prepend(el("span", { class: "back-n", title: tl("chat.onit.many", { n: m.n }), "aria-label": tl("chat.onit.many", { n: m.n }), text: String(m.n) }));
+  }
   row.line = m;
   row.meta = el("span", { class: "wait-meta" });
   row.wline.append(row.meta);
@@ -758,7 +789,8 @@ function chatBackRow(m, now) {
   const pressable = state === "held" && !!m.answer && m.pressable === true && !writing;     // the server names the one reply a press may open (deliveryqueue.head)
   if (pressable) { row.classList.add("pressable"); row.title = tl("chat.onit.pressHint"); }
   row.prepend(chatBackMark(writing ? "working" : state === "held" ? "ready" : state === "working" && m.replied === true ? "replied" : state));
-  row.wline.append(el("span", { class: "back-state " + (writing ? "working" : state === "held" ? "ready" : state), ...tx(writing ? "chat.onit.writing" : m.state === "working" && m.replied === true ? "chat.onit.workingReplied" : BACK_STATE_WORD[state]) }));
+  const stage = !writing && state === "working" ? chatStageWords(m) : null;      // a row of a board item says how far the item is (the server reads it from the item), in place of "Working"
+  row.wline.append(el("span", { class: "back-state " + (writing ? "working" : state === "held" ? "ready" : state), ...(stage || tx(writing ? "chat.onit.writing" : m.state === "working" && m.replied === true ? "chat.onit.workingReplied" : BACK_STATE_WORD[state])) }));
   paintBackRow(row, now);
   chatExactPress(row);
   if (pressable) {

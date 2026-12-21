@@ -14,8 +14,11 @@ from test_chat_ledger import MIN, NOW, SESSION, ZONE, delivery, item, opened, pr
 
 
 @pytest.fixture(autouse=True)
-def _no_boards_file(monkeypatch, tmp_path):
-    monkeypatch.setenv("SALA_WEB_BOARDS", str(tmp_path / "none.toml"))
+def _boards_file(monkeypatch, tmp_path):
+    """The boards that own the letters the tests type (`a7`, `b7`, `c7`): a bare letter id links only when a board owns its letter."""
+    f = tmp_path / "boards.toml"
+    f.write_text("".join(f'[boards.{n}]\nurl = "https://{n}.example.test"\n' for n in ("amber", "birch", "cedar")))
+    monkeypatch.setenv("SALA_WEB_BOARDS", str(f))
 
 
 def row_typed(root, text: str) -> None:

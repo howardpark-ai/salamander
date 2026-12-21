@@ -71,8 +71,10 @@ let entryOn = true;
 const chatEntryOn = () => entryOn;
 const chatSelected = () => true;   // the chat session is the open one (whether the strip is hidden is not under test here)
 const chatView = { data: null, waitOpen: false, waitTab: "move", waitRove: "move", ui: Object.fromEntries(
-  ["wait", "onit", "onitList", "moveNone", "moveTab", "moveLine", "band", "bandLine", "bandPop", "help", "pop"].map((k) => [k, mkEl()])) };
+  ["wait", "onit", "onitList", "moveNone", "moveTab", "moveLine", "band", "bandLine", "bandFold", "bandPop", "help", "pop"].map((k) => [k, mkEl()])) };
 chatView.ui.bandOpen = () => {};
+const chatLoadFold = () => false;   // the fold is kept in the browser: not under test here (test_chat_wait_fold_ui.py)
+%(prompts)s
 const chatHelp = () => {};   // opening and shutting the (?) box: not under test here (its lines are: chatHelpParts, chatHelpText)
 %(view)s
 %(group_word)s
@@ -111,6 +113,7 @@ def run_cases(cases: list[dict], page_lang: str = "en") -> list:
         "entry": piece(r"function paintChatEntry\(\) \{.*?\n\}\n"),
         "wait": piece(r"function paintChatWait\(\) \{.*?\n\}\n"),
         "help_text": piece(r"function chatHelpParts\(group\) \{.*?function chatHelpText\(parts\) \{.*?\n\}\n"),
+        "prompts": piece(r"function chatPromptCount\(rows\) \{[^\n]*\}\n"),
         "count": piece(r"const chatMoveCount = .*?;\n"),
         "bar": piece(r"function paintChatBar\(n, group, open\) \{.*?\n\}\n"),
         "band": piece(r"function paintChatBand\(onIt, onCount, group\) \{.*?\n\}\n"),
@@ -240,6 +243,7 @@ def test_a_change_of_language_repaints_the_strip_and_the_chip_in_the_other_langu
         "entry": piece(r"function paintChatEntry\(\) \{.*?\n\}\n"),
         "wait": piece(r"function paintChatWait\(\) \{.*?\n\}\n"),
         "help_text": piece(r"function chatHelpParts\(group\) \{.*?function chatHelpText\(parts\) \{.*?\n\}\n"),
+        "prompts": piece(r"function chatPromptCount\(rows\) \{[^\n]*\}\n"),
         "count": piece(r"const chatMoveCount = .*?;\n"),
         "bar": piece(r"function paintChatBar\(n, group, open\) \{.*?\n\}\n"),
         "band": piece(r"function paintChatBand\(onIt, onCount, group\) \{.*?\n\}\n"),
@@ -265,6 +269,7 @@ def test_before_the_first_answer_and_with_no_chat_session_the_entry_is_hidden_wi
         "entry": piece(r"function paintChatEntry\(\) \{.*?\n\}\n"),
         "wait": piece(r"function paintChatWait\(\) \{.*?\n\}\n"),
         "help_text": piece(r"function chatHelpParts\(group\) \{.*?function chatHelpText\(parts\) \{.*?\n\}\n"),
+        "prompts": piece(r"function chatPromptCount\(rows\) \{[^\n]*\}\n"),
         "count": piece(r"const chatMoveCount = .*?;\n"),
         "bar": piece(r"function paintChatBar\(n, group, open\) \{.*?\n\}\n"),
         "band": piece(r"function paintChatBand\(onIt, onCount, group\) \{.*?\n\}\n"),
@@ -302,9 +307,8 @@ def test_only_the_fallback_row_carries_the_group_s_literal_words():
     en = {k for k, v in EN_T.items() if re.search(r"your move", v, re.I)}
     ko = {k for k, v in KO_T.items() if OWN_KO in v}
     # chat.group is sala's own copy, the fallback
-    # v3.board.move is the menu's Board row for the board's own list of that name (a link to the board, not the chat's group)
-    assert en == {"chat.group", "v3.board.move"}, sorted(en)
-    assert ko == {"chat.group", "v3.board.move"}, sorted(ko)
+    assert en == {"chat.group"}, sorted(en)
+    assert ko == {"chat.group"}, sorted(ko)
     assert EN_T["chat.group"] == OWN_EN and KO_T["chat.group"] == OWN_KO
 
 

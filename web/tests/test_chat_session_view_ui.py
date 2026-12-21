@@ -156,7 +156,6 @@ def test_no_sideways_scroll_with_hostile_text_in_the_thread_the_strip_and_the_en
                    motion=[{"text": WORD + " " + "m" * 100, "at": int(time.time())} for _ in range(6)])
     open_page(browser, served, monkeypatch, (width, 800 if width > 700 else 844), doc, hash_="chat")
     assert wait_for(browser, "document.querySelectorAll('#chat-strip-wait-panel .wait-row').length === 3 && document.querySelectorAll('#chat-strip-onit-panel .back-row').length === 6", 10.0)
-    browser.evaluate("document.querySelector('#chat-wait-band-line').click(); ''")          # the promised lines' list is the open one while the page is measured
     if width < 700:
         browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": True})
         assert wait_for(browser, f"document.documentElement.clientWidth === {width}", 10.0)
