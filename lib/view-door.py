@@ -149,8 +149,21 @@ def clean(s: str, n: int) -> str:
     return "".join(c if " " < c < "\x7f" else "?" for c in s)[:n]
 
 
+def split_target(target: str) -> str | None:
+    """The path of an origin-form request target, or None when the target is any other form or could be read two ways. The one string judged here is the
+    one serve() forwards: a single leading "/", no "//", no "#", no space, control or non-ASCII character (absolute-form, asterisk-form, authority-form and
+    empty targets all fail the first test)."""
+    if not target.startswith("/") or target.startswith("//") or "#" in target:
+        return None
+    if any(not " " < c < "\x7f" for c in target):
+        return None
+    return target.split("?", 1)[0]
+
+
 def path_allowed(path: str) -> bool:
     if not path.startswith("/") or "\\" in path:
+        return False
+    if re.search(r"%(?:2f|5c)", path, re.I):   # an encoded slash or backslash: the upstream may split it into segments the list never saw
         return False
     decoded = unquote(path)
     if "\x00" in decoded or any(seg in (".", "..") for seg in decoded.split("/")):
@@ -263,6 +276,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def judge(self) -> str | None:
         """The reason to refuse, or None."""
+        if self.request_version not in ("HTTP/1.0", "HTTP/1.1"):   # a request line of two words (HTTP/0.9) has no headers to judge
+            return "malformed"
         hosts = self.headers.get_all("Host") or []
         if len(hosts) != 1 or not loopback_host(hosts[0], self.server.port):
             return "host-not-loopback"
@@ -274,7 +289,10 @@ class Handler(BaseHTTPRequestHandler):
             return "body"
         if self.command not in ("GET", "HEAD"):
             return "method"
-        if self.path.startswith("//") or not path_allowed(urlsplit(self.path).path):
+        path = split_target(self.path)
+        if path is None:
+            return "target-not-origin-form"
+        if not path_allowed(path):
             return "path-not-listed"
         return None
 
@@ -293,7 +311,7 @@ class Handler(BaseHTTPRequestHandler):
             self.record(self.refuse_with(403, reason), None, 0)
             return
         lang = self.server.lang
-        path_only = urlsplit(self.path).path
+        path_only = self.path.split("?", 1)[0]   # the string judge() judged: the target is origin-form here
         rewrite = bool(lang) and (path_only == "/api/prefs" or not path_only.startswith(("/api/", "/static/")))
         conn = self.server.connect()
         status, sent = None, 0

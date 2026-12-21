@@ -182,6 +182,36 @@ def test_a_path_off_the_list_is_refused(env, path):
     assert env["up"].seen == []
 
 
+def raw_ask(door, target: bytes) -> tuple[int, bytes]:
+    """One GET with the request target sent byte for byte (http.client refuses control characters)."""
+    with socket.create_connection(("127.0.0.1", door.port), timeout=10) as c:
+        c.sendall(b"GET " + target + b" HTTP/1.1\r\nHost: 127.0.0.1:" + str(door.port).encode() + b"\r\n\r\n")
+        data = b""
+        while chunk := c.recv(65536):
+            data += chunk
+    return (int(data.split(b" ", 2)[1]) if data.startswith(b"HTTP/") else 0), data   # 0: an answer with no status line (a two-word request line)
+
+
+@pytest.mark.parametrize("target", [
+    b"http://evil.example.test/api/config", b"http://127.0.0.1/api/config", b"https://evil.example.test/", b"*", b"evil.example.test:443", b"",
+    b"api/config", b"/api/config#/x", b"/api/config#", b"/api/config?a=1#/api/shell", b"/api/config\x00", b"/api/config%00",
+    b"/api/config\x7f", b"/api/con\xc3\xa9", b"/api/config?a=\x01",
+    b"/s/a%2fapi%2fshell", b"/s/a%2Fb", b"/s/a%5cb", b"/s/%2e%2e", b"/static/%2e%2e/app.py", b"/static/%2E%2E%2fapp.py", b"/static/a\\b",
+    b"/static/a/./b", b"//evil.example.test/api/config"])
+def test_a_target_that_is_not_one_listed_origin_form_path_is_refused_and_never_forwarded(env, target):
+    door = env["make"]()
+    status, _ = raw_ask(door, target)
+    assert status in (0, 400, 403) and env["up"].seen == []
+
+
+def test_the_forwarded_target_is_the_judged_string(env):
+    door = env["make"]()
+    for target in ("/api/config?a=1&b=%2e%2e%2f", "/s/agent%20two?x=/..", "/static/fonts/a.woff2?v=1?2"):
+        env["up"].seen.clear()
+        assert raw_ask(door, target.encode())[0] == 200
+        assert [x["path"] for x in env["up"].seen] == [target]
+
+
 @pytest.mark.parametrize("path", ["/", "/chat", "/board", "/overview", "/s/agent-one", "/s/agent%20two", "/static/app.js", "/static/fonts/a.woff2",
                                   "/api/s/42/transcript", "/api/sleeping/agent-one/transcript", "/api/v3/item/proj%3A7", "/api/v3/canvas/9", "/api/resolve/abc",
                                   "/api/chat/thread?n=5", "/api/lane-names", "/api/board-items", "/api/quota", "/api/credit", "/api/spend", "/api/sessions"])
