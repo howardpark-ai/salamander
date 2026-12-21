@@ -16,7 +16,7 @@ colour scheme is held in a phone's width (390 x 844) and a desktop's (1280 x 800
   - 390 px, a count of 99 in the first tab: the bar and the page do not scroll sideways;
   - the overview and the New session page keep a bar with the two buttons alone, in the window, and ⋯ opens the menu there too;
   - the stale-page banner, shown, stays above the bar;
-  - layout shift over the load and the 10 s after it: no shift names a node of the bar, and the sum of the page's shifts is at most 0.03.
+  - layout shift over the load and the 10 s after it: no shift names a node of the bar, and the sum of the page's shifts is at most 0.04.
 Not held here: the first paint against `/`'s (a median of five loads under a 4x slowed CPU on a shared runner is not steady to 10 percent; v3_probe.py prints it
 for a person who runs it on both addresses), and a real iPhone's inset."""
 
@@ -214,15 +214,15 @@ SHIFTS = """(() => { window.__shifts = []; new PerformanceObserver((l) => { for 
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_nothing_in_the_bar_shifts_over_the_load_and_ten_seconds_and_the_page_shifts_no_more_than_0_03(served, browser, monkeypatch, size):
+def test_nothing_in_the_bar_shifts_over_the_load_and_ten_seconds_and_the_page_shifts_no_more_than_0_04(served, browser, monkeypatch, size):
     """The risk the bar adds is its buttons moving after the strip draws. `/v3/chat` is loaded and watched for 10 s: no shift names a node inside the bar, and the sum of the page's
-    layout shifts is at most 0.03 (the waiting band above the input draws once, when the first read says a message waits)."""
+    layout shifts is at most 0.04. The waiting band above the input draws once, when the first read says a message waits, and that one shift measures about 0.03 (0.0307 once in CI), so the budget leaves room above it and still fails on a second shift of that size."""
     open_at(browser, served, monkeypatch, "/v3/chat", size, doc=api_chat(), scripts=[SHIFTS])
     assert wait_for(browser, STRIP_UP, 15.0)
     time.sleep(10)
     got = browser.evaluate("({ sum: window.__shifts.reduce((a, s) => a + s.v, 0), inBar: window.__shifts.filter((s) => s.bar).length, n: window.__shifts.length })")
     assert got["inBar"] == 0, got
-    assert got["sum"] <= 0.03, got
+    assert got["sum"] <= 0.04, got
 
 
 # ── the installed app on a phone ─────────────────────────────────────────────
