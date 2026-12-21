@@ -57,7 +57,7 @@ def sheets() -> str:
 
 def test_there_are_stylesheets_to_check():
     # a glob that finds nothing would pass every check below
-    assert {"style.css", "sessions.css", "schedules.css", "machines.css", "search.css"} <= set(CSS_FILES)
+    assert {"style.css", "sessions.css", "machines.css", "search.css"} <= set(CSS_FILES)
     assert sum(1 for _ in all_decls()) > 1000
 
 

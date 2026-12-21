@@ -50,7 +50,7 @@ def run(body: str):
     return json.loads(out)
 
 
-VIEWS = ["#sessions", "#s=ada", "#s=a%2Fb", "#schedules", "#machines", "#usage", "#lane=api", "#new", "#side=item%2338", "#search?q=x", "#harness", "#sessions-x"]
+VIEWS = ["#sessions", "#s=ada", "#s=a%2Fb", "#machines", "#usage", "#lane=api", "#new", "#side=item%2338", "#search?q=x", "#harness", "#sessions-x"]
 
 
 @needs_node
@@ -58,20 +58,20 @@ def test_the_table_says_which_views_close_with_the_switch_off_and_which_with_it_
     got = run("const r = {}; for (const v of %s) r[v] = [false, true, undefined, 'yes'].map((on) => { const c = closed(v, on); return c && c.name; }); console.log(JSON.stringify(r));" % json.dumps(VIEWS))
     off = lambda v: got[v][0]  # noqa: E731
     on = lambda v: got[v][1]  # noqa: E731
-    for v, name in (("#schedules", "schedules-view"), ("#machines", "machines-view"), ("#usage", "usage-view"), ("#lane=api", "lane-view"), ("#new", "new-view"), ("#side=item%2338", "side-view")):
+    for v, name in (("#machines", "machines-view"), ("#usage", "usage-view"), ("#lane=api", "lane-view"), ("#new", "new-view"), ("#side=item%2338", "side-view")):
         assert off(v) == name and on(v) is None, (v, got[v])   # with no owner given (any other account) the usage analysis closes like the rest
     for v in ("#sessions", "#s=ada", "#s=a%2Fb", "#search?q=x", "#harness", "#sessions-x"):
         assert off(v) is None and on(v) is None, (v, got[v])
     # only a switch that is exactly on shows a row: a missing or odd value is the daily look
-    for v in ("#schedules", "#machines", "#usage", "#lane=api", "#new"):
+    for v in ("#machines", "#usage", "#lane=api", "#new"):
         assert got[v][2] and got[v][3], (v, got[v])
 
 
 @needs_node
 def test_the_usage_analysis_is_the_one_piece_the_owner_keeps_with_advanced_off():
     rows = {r["name"]: r for r in run("console.log(JSON.stringify(GATE));")}
-    assert {n for n, r in rows.items() if r["when"] == "owner"} == {"overview-tabs", "usage-panel", "usage-view", "usage-row", "schedules-tab", "schedules-reload", "schedules-panel", "schedules-view"}
-    for n in ("schedules-row", "machines-row", "agents-tab", "machines-tab", "machines-reload", "agents-table", "machines-panel"):
+    assert {n for n, r in rows.items() if r["when"] == "owner"} == {"overview-tabs", "usage-panel", "usage-view", "usage-row"}
+    for n in ("machines-row", "agents-tab", "machines-tab", "machines-reload", "agents-table", "machines-panel"):
         assert rows[n]["when"] == "advanced", n
     # (on, owner) -> is the row shown
     got = run("const r = {}; for (const row of GATE) r[row.name] = [[false, true], [true, true], [false, false], [true, false], [false, 'yes'], [undefined, undefined]].map(([on, o]) => shown(row, on, o)); console.log(JSON.stringify(r));")
@@ -81,8 +81,8 @@ def test_the_usage_analysis_is_the_one_piece_the_owner_keeps_with_advanced_off()
         else:
             assert got[n] == [False, True, False, True, False, False], (n, got[n])
     # the views: the usage address opens for the owner with Advanced off, the other fleet views do not
-    u = run("const r = {}; for (const v of ['#usage', '#schedules', '#machines', '#lane=api']) r[v] = [[false, true], [false, false]].map(([on, o]) => { const c = closed(v, on, o); return c && c.name; }); console.log(JSON.stringify(r));")
-    assert u == {"#usage": [None, "usage-view"], "#schedules": [None, "schedules-view"], "#machines": ["machines-view", "machines-view"], "#lane=api": ["lane-view", "lane-view"]}, u
+    u = run("const r = {}; for (const v of ['#usage', '#machines', '#lane=api']) r[v] = [[false, true], [false, false]].map(([on, o]) => { const c = closed(v, on, o); return c && c.name; }); console.log(JSON.stringify(r));")
+    assert u == {"#usage": [None, "usage-view"], "#machines": ["machines-view", "machines-view"], "#lane=api": ["lane-view", "lane-view"]}, u
 
 
 @needs_node
@@ -98,8 +98,8 @@ def test_the_table_is_data_names_are_one_each_and_every_row_has_a_kind_and_a_sta
     assert len(names) == len(set(names)) and len(rows) >= 15, names
     for r in rows:
         assert r["kind"] in ("element", "view") and r["when"] in ("advanced", "owner", "never") and r["at"], r
-    assert {r["name"] for r in rows if r["kind"] == "view"} >= {"schedules-view", "machines-view", "usage-view", "lane-view", "new-view", "side-view"}
-    assert {r["name"] for r in rows if r["kind"] == "element"} >= {"terminal-tab", "session-facts", "agents-table", "overview-tabs", "agents-tab", "schedules-tab", "machines-tab", "schedules-panel", "machines-panel", "usage-panel"}
+    assert {r["name"] for r in rows if r["kind"] == "view"} >= {"machines-view", "usage-view", "lane-view", "new-view", "side-view"}
+    assert {r["name"] for r in rows if r["kind"] == "element"} >= {"terminal-tab", "session-facts", "agents-table", "overview-tabs", "agents-tab", "machines-tab", "machines-panel", "usage-panel"}
 
 
 @needs_node
@@ -117,7 +117,7 @@ def test_every_element_row_names_a_piece_the_page_or_the_menus_script_makes():
 def test_no_style_sheet_hides_what_the_table_takes_out():
     for name in ("v3-bar.css", "v3-menu.css", "v3.css", "v3-rail.css"):
         css = re.sub(r"/\*.*?\*/", "", (A.STATIC / name).read_text(), flags=re.S)
-        for sel in ("#menu-session", "#menu-view .tabs", "#ov-agents", "#ov-schedules", "#ov-machines", "#ov-usage", ".ov-bar"):
+        for sel in ("#menu-session", "#menu-view .tabs", "#ov-agents", "#ov-machines", "#ov-usage", ".ov-bar"):
             hits = [m for m in re.findall(r"([^{}]+)\{([^{}]*)\}", css) if sel in m[0] and re.search(r"display\s*:\s*none|visibility\s*:\s*hidden|height\s*:\s*0", m[1])]
             assert not hits, (name, sel, hits)
 

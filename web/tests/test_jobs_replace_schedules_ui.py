@@ -5,7 +5,7 @@ Held, at 390 and 1280 px:
   - an old /schedules address, and the older /#schedules form, and a tap on a link to it, land on the Jobs page;
   - the Overview has three tabs (Agents, Machines, Usage analysis), no Schedules panel, no Schedules Reload and no Schedules row in the rail;
   - a crontab line is a row of the one table, with no switch and the plain words that it has no switch and no run history;
-  - a job's open row and its own page show its category, flags, failure flow and lane note, each only when the job has it, as label and value rows;
+  - a job's open row and its own page show its flags, failure flow and lane note, each only when the job has it, as label and value rows;
     the reason behind a flag or a failure flow opens on a click, never inline.
 All names are invented."""
 
@@ -95,16 +95,16 @@ def test_an_open_cron_row_has_its_flag_and_says_it_has_no_history(served, browse
     assert browser.evaluate("document.querySelectorAll('#jb-sections .jb-xr .jb-sw').length") == 0
 
 
-def test_an_open_timer_row_shows_category_flags_flow_and_lane_note_when_it_has_them(served, browser, monkeypatch):
+def test_an_open_timer_row_shows_flags_flow_and_lane_note_when_it_has_them(served, browser, monkeypatch):
     open_at(browser, served, monkeypatch, "/jobs", DESKTOP, "light", scripts=[STUB], ready="")
     assert wait_for(browser, UP, 25.0)
     browser.evaluate((ROW % "weekly-report") + ".querySelector('.jb-chev').click(); ''")
     assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-xr').length === 1", 10.0)
     labels = browser.evaluate(ROWS_OF)
-    for want in ("Category", "Flags", "Failure flow", "Lane note"):
+    for want in ("Flags", "Failure flow", "Lane note"):
         assert want in labels, (want, labels)
     text = browser.evaluate("document.querySelector('#jb-sections .jb-xr').textContent")
-    assert "not in git" in text and "kept for the weekly report only" in text and "demo" in text, text
+    assert "not in git" in text and "kept for the weekly report only" in text, text
     assert "service unit: the file is not in git" not in browser.evaluate("document.querySelector('#jb-sections .jb-xr').innerText"), "the reason is not inline"
     # a job with none of these shows none of the rows
     browser.evaluate((ROW % "weekly-report") + ".querySelector('.jb-chev').click(); ''")
@@ -135,7 +135,7 @@ def test_a_job_page_shows_the_same_facts_and_a_cron_line_has_a_page_with_no_runs
     open_at(browser, served, monkeypatch, "/jobs/weekly-report", size, "light", scripts=[STUB], ready="")
     assert wait_for(browser, "document.querySelectorAll('#jb-job .jb-kv dt').length > 0", 25.0), browser.evaluate("location.href")
     labels = browser.evaluate("[...document.querySelectorAll('#jb-job dt')].map((e) => e.textContent)")
-    for want in ("Category", "Flags", "Failure flow", "Lane note"):
+    for want in ("Flags", "Failure flow", "Lane note"):
         assert want in labels, (want, labels)
     open_at(browser, served, monkeypatch, "/jobs/cron-backup.sh", size, "light", scripts=[STUB], ready="")
     assert wait_for(browser, "document.querySelectorAll('#jb-job .jb-kv dt').length > 0", 25.0), browser.evaluate("location.href")

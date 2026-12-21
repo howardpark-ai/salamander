@@ -786,7 +786,6 @@ window.SALA_I18N_KO = {
   "ui.ov.readAgain": "\uc0c8\ub85c\uace0\uce68",
   "ui.ov.usReload": "\uc0ac\uc6a9\ub7c9 \ub2e4\uc2dc \uacc4\uc0b0",
   "ui.ov.usage": "\uc0ac\uc6a9\ub7c9 \ubd84\uc11d",
-  "ui.sc.category": "\ubd84\ub958",
   "ui.sc.flags": "\ud655\uc778 \uc0ac\ud56d",
   "ui.sc.job": "\uc791\uc5c5",
   "ui.sc.reading": "\ud0c0\uc774\uba38\ub97c \ubd88\ub7ec\uc624\ub294 \uc911\u2026",

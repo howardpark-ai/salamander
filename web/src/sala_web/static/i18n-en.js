@@ -795,7 +795,6 @@ window.SALA_I18N_EN = {
   "ui.ov.readAgain": "Read again",
   "ui.ov.usReload": "Count the usage again",
   "ui.ov.usage": "Usage analysis",
-  "ui.sc.category": "Category",
   "ui.sc.flags": "Flags",
   "ui.sc.job": "Job",
   "ui.sc.reading": "Reading the timers…",

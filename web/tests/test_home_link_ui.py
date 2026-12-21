@@ -33,7 +33,6 @@ from helpers_v3_bar_ui import SCHEMES, open_at
 # page -> (address as opened, the route's path in the table). The route of each is in the app's table; the terminal page is a page of its own, the rest are views of the one page.
 PAGES = {
     "overview": ("/overview", "/overview"),
-    "schedules": ("/schedules", "/schedules"),
     "machines": ("/machines", "/machines"),
     "usage": ("/usage", "/usage"),
     "lane": ("/lane/subscription-1", "/lane/{id}"),
@@ -54,7 +53,7 @@ CHAT_VIEWS = {"/": "the root opens the chat (or the Overview when no chat sessio
 CLOSED_ON_V3: dict[str, str] = {}
 # the routes that are not a page of the app (a person never reads them as one): data, an asset, a redirect, a plain-text log
 NOT_PAGES = {
-    "/manifest.webmanifest": "the install manifest", "/sw.js": "the service worker", "/sessions": "a redirect to /overview", "/list": "a redirect to /overview",
+    "/manifest.webmanifest": "the install manifest", "/sw.js": "the service worker", "/sessions": "a redirect to /overview", "/list": "a redirect to /overview", "/schedules": "a redirect to /jobs",
     "/mockup": "a redirect to the board's canvas", "/mockup/{n:path}": "a redirect to the board's canvas",
     "/op": "a plain-text log of an operation", "/op/{id:path}": "a plain-text log of an operation",
     "/v3": "a redirect to /", "/v3/{rest:path}": "a redirect to /", "/old": "a redirect to /", "/old/{rest:path}": "a redirect to /",
@@ -89,7 +88,7 @@ def test_every_page_the_app_serves_is_in_the_list(tmp_path):
 
 
 # the views the daily page does not have: with Advanced off they open the Overview instead (v3-advanced.js), so the test saves the setting first, which also draws the drawer's button on a phone
-ADVANCED = {"schedules", "machines", "usage", "lane", "new", "side", "list"}
+ADVANCED = {"machines", "usage", "lane", "new", "side", "list"}
 
 
 def _open(browser, served, monkeypatch, name, size, scheme="dark"):

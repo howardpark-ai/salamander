@@ -322,7 +322,7 @@ def test_the_group_parameter_is_in_the_strip_s_and_the_entry_s_keys_and_in_no_ot
 def test_no_script_or_markup_of_the_page_holds_the_group_s_words_outside_the_fallback_table():
     assert not re.search(r"your move", APP_JS, re.I), "app.js words the group only through tl() and the served name"
     assert OWN_KO not in APP_JS
-    for name in ("shared.js", "sessions.js", "machines.js", "schedules.js", "search.js", "usage.js"):
+    for name in ("shared.js", "sessions.js", "machines.js", "search.js", "usage.js"):
         assert OWN_KO not in (STATIC / name).read_text(encoding="utf-8") and not re.search(r"your move", (STATIC / name).read_text(encoding="utf-8"), re.I), name
     strip = re.search(r'<div id="chat-strip-wait"[^>]*>(.*?)</div>', INDEX, re.S)
     assert strip and strip.group(1).strip() == "", "the pinned strip's markup holds no words of its own"

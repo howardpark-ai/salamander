@@ -16,7 +16,7 @@ adding no history entry (`tests/test_addresses.py`, `tests/test_addresses_ui.py`
 
 ### The page
 
-The page is served at `/` and at `/<view>` (`/s/<name>`, `/overview`, `/schedules`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness`). `/list`, the address of the Session list of before, is a relative 302 to `overview`, whose Agents tab has every session.
+The page is served at `/` and at `/<view>` (`/s/<name>`, `/overview`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness`). `/schedules`, the address of the old Schedules tab, is a relative 302 to `jobs` (the query kept), and `#schedules` is rewritten to `#jobs` by the page. `/list`, the address of the Session list of before, is a relative 302 to `overview`, whose Agents tab has every session.
 It is one `index.html` and `app.js` with `<html data-ui="v3">`, the script `static/v3.js` and the style sheet `static/v3.css` added (the server writes the
 block between `<!--v3-->` and `<!--/v3-->` into the page). Every rule in `v3.css` sits under
 `html[data-ui="v3"]`. `static/address.js` reads the attribute: on the page a view's path has no prefix (`s/<id>`, and `./` for the root), and a link

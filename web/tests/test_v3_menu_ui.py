@@ -283,7 +283,7 @@ def test_the_advanced_switch_is_off_saves_on_the_server_and_is_there_after_a_rel
     assert json.loads((served["settings"].state_dir / "prefs.json").read_text())["v3Advanced"] is True
     # the switch now brings back what Advanced holds (v3-advanced.js GATE): the session's facts above the groups, and the Schedules and Machines rows of the Sessions group; nothing else moves
     assert browser.evaluate(ROWS)["ids"] == before, "the popup's sections do not move"
-    assert wait_for(browser, "!!document.getElementById('v3-go-schedules') && !!document.getElementById('v3-go-machines')", 5.0), "with Advanced on the Sessions group gains Schedules and Machines"
+    assert wait_for(browser, "!!document.getElementById('v3-go-machines')", 5.0), "with Advanced on the Sessions group gains Machines"
     assert wait_for(browser, "document.getElementById('top-tools').contains(document.getElementById('menu-session')) && document.getElementById('top-menu-btn').getClientRects().length > 0", 5.0), "and the ⋯ menu (the session's facts, Chat / Terminal) is back on the bar"
     browser.evaluate("window.__stale = true; location.reload(); ''")
     browser.wait_ready(f"{CHAT_READY} && !window.__stale")

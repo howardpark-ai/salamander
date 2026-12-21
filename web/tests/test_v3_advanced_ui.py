@@ -3,7 +3,7 @@
 What is held (390 x 844 and 1280 x 800 where a width matters, against the real server with api/chat answered by a stand-in; the fleet is the chat session and
 nine others, as test_v3_rail_ui.py builds it):
   - Advanced off: the Chat / Terminal switch, the session's facts, the Shell button and its drawer, the Schedules and Machines rows are not in the page
-    (not found by a selector: absent is not hidden), and the Overview has no Agents, Schedules or Machines tab, no table and no schedules or machines panel; its tab
+    (not found by a selector: absent is not hidden), and the Overview has no Agents or Machines tab, no table and no machines panel; its tab
     bar holds the Usage analysis tab alone and the panel is drawn and opens first (390 and 1280 px), for the owner's account; for any other account the bar and the panel are absent too;
   - Advanced on: each of them is in the page, the Shell button on the bar, and the Overview has its four tabs and its table, opening on Agents;
   - a view only Advanced shows (Schedules, Machines, a lane's page) asked for with it off is replaced in place by the chat's or the Overview's address
@@ -31,7 +31,7 @@ from helpers_v3_menu_ui import open_menu
 from helpers_v3_rail_ui import SESSIONS_STUB, add_peers, reap, save_advanced  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 
-PIECES = ["#menu-view .tabs", "#menu-session", "#v3-go-schedules", "#v3-go-machines"]
+PIECES = ["#menu-view .tabs", "#menu-session", "#v3-go-machines"]
 FOUND = "(sels) => sels.filter((s) => document.querySelector(s))"
 
 # api/overview with `window.__blocked` of its sessions needing input and no other (a stand-in over the answer the page reads)
@@ -80,12 +80,11 @@ def test_with_advanced_on_each_of_them_is_in_the_page_and_the_shell_button_stays
     assert found(browser, PIECES) == PIECES
     assert browser.evaluate("document.getElementById('shell-btn').parentElement.id") == "v3-bar-end"
     got = browser.evaluate("""[...document.querySelectorAll('#v3-screens-top a.v3-nav, #v3-screens a.v3-nav')].map((a) => a.id + ' ' + new URL(a.href).pathname + new URL(a.href).hash)""")
-    assert [x.split(" ")[0] for x in got] == ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-schedules", "v3-go-machines", "v3-go-usage"], got   # Chat, then the Sessions group
-    assert [x.split(" ")[1].rsplit("/", 1)[-1] for x in got][3:] == ["schedules", "machines", "usage"], got
+    assert [x.split(" ")[0] for x in got] == ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-machines", "v3-go-usage"], got   # Chat, then the Sessions group
+    assert [x.split(" ")[1].rsplit("/", 1)[-1] for x in got][3:] == ["machines", "usage"], got
 
 
 OVERVIEW_OFF_ABSENT = ["#ov-tab-sessions", "#ov-tab-machines", "#mc-reload", "#ov-agents", "#sp-table", "#ov-machines"]
-SCHEDULES_PIECES = ["#ov-tab-schedules", "#sc-reload", "#ov-schedules"]   # the owner's with Advanced off too
 USAGE_PIECES = ["#overview-pane .ov-bar", "#ov-tab-usage", "#us-reload", "#ov-usage"]
 # the Usage analysis panel is drawn: its tab selected, the pane on that tab, the panel in view and inside the page's width
 USAGE_UP = """(() => {
@@ -96,24 +95,24 @@ USAGE_UP = """(() => {
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_the_overview_has_only_the_usage_analysis_with_advanced_off_and_all_four_tabs_with_it_on(served, browser, monkeypatch, size):
+def test_the_overview_has_only_the_usage_analysis_with_advanced_off_and_all_three_tabs_with_it_on(served, browser, monkeypatch, size):
     page_at(browser, served, monkeypatch, "/v3/overview", False, size, ready="", scripts=[OVERVIEW_STUB % 0])
     overview_up(browser)
     assert wait_for(browser, USAGE_UP, 20.0), browser.evaluate("[location.href, document.getElementById('overview-pane').dataset.tab]")
     assert found(browser, OVERVIEW_OFF_ABSENT) == [], "Agents and Machines are not in the page"
     assert found(browser, USAGE_PIECES) == USAGE_PIECES
-    assert browser.evaluate("[...document.querySelectorAll('#overview-pane .ov-tab')].map((a) => a.id)") == ["ov-tab-schedules", "ov-tab-usage"]
+    assert browser.evaluate("[...document.querySelectorAll('#overview-pane .ov-tab')].map((a) => a.id)") == ["ov-tab-usage"]
     assert browser.evaluate("document.getElementById('ov-n-agents') === null")
     assert browser.evaluate("document.querySelectorAll('#overview-pane .sp-head').length") > 0, "the Overview's cards and head stay"
     assert browser.evaluate("[...document.querySelectorAll('#v3-screens-top a, #v3-screens a')].map((a) => a.id)") == ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-usage"], "Advanced off adds no row to the Sessions group"
-    assert browser.evaluate("document.getElementById('v3-go-schedules') === null && document.getElementById('v3-go-machines') === null"), "the Schedules and Machines rows of the sidebar stay Advanced's"
+    assert browser.evaluate("document.getElementById('v3-go-machines') === null"), "the Machines row of the sidebar stays Advanced's"
     assert browser.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "no sideways scroll"
     page_at(browser, served, monkeypatch, "/v3/overview", True, size, ready="", scripts=[OVERVIEW_STUB % 0], peers=False)
     overview_up(browser)
     assert wait_for(browser, "document.querySelectorAll('#sp-table tbody tr').length >= 1", 20.0)
-    all_four = [*OVERVIEW_OFF_ABSENT, *SCHEDULES_PIECES, *USAGE_PIECES]
-    assert found(browser, all_four) == all_four
-    assert browser.evaluate("[...document.querySelectorAll('#overview-pane .ov-tab')].map((a) => a.id)") == ["ov-tab-sessions", "ov-tab-schedules", "ov-tab-machines", "ov-tab-usage"]
+    all_three = [*OVERVIEW_OFF_ABSENT, *USAGE_PIECES]
+    assert found(browser, all_three) == all_three
+    assert browser.evaluate("[...document.querySelectorAll('#overview-pane .ov-tab')].map((a) => a.id)") == ["ov-tab-sessions", "ov-tab-machines", "ov-tab-usage"]
     assert browser.evaluate("document.getElementById('overview-pane').dataset.tab") == "sessions", "with Advanced on the Overview opens on Agents as before"
 
 
@@ -148,7 +147,7 @@ def test_for_an_account_that_is_not_the_owner_the_overview_has_no_usage_analysis
 
 # ── the views ────────────────────────────────────────────────────────────────
 GATED = ["/v3/machines", "/v3/lane/api", "/v3/new", "/v3/side", "/v3/list"]
-LEFT = "!/^\\/(schedules|machines|usage|lane|new|side|list)(\\/|$)/.test(location.pathname)"
+LEFT = "!/^\\/(machines|usage|lane|new|side|list)(\\/|$)/.test(location.pathname)"
 
 
 @pytest.mark.parametrize("path", GATED)
@@ -161,7 +160,7 @@ def test_a_gated_view_asked_for_with_advanced_off_is_replaced_in_place_by_the_ch
     assert wait_for(browser, "!document.querySelector('#ov-machines')", 20.0)
 
 
-@pytest.mark.parametrize("path, pane", [("/v3/schedules", "#ov-schedules"), ("/v3/machines", "#ov-machines"), ("/v3/usage", "#ov-usage")])
+@pytest.mark.parametrize("path, pane", [("/v3/machines", "#ov-machines"), ("/v3/usage", "#ov-usage")])
 def test_with_advanced_on_the_fleet_views_open(served, browser, monkeypatch, path, pane):
     page_at(browser, served, monkeypatch, path, True, ready="")
     assert wait_for(browser, f"location.pathname.endsWith({json.dumps(path.removeprefix(chr(47) + "v3"))}) && document.body.classList.contains('overview-open') && !!document.querySelector({json.dumps(pane)})", 20.0), browser.evaluate("location.href")
@@ -263,7 +262,7 @@ def test_for_an_account_that_is_not_the_owner_the_switch_and_the_fleet_tools_are
     monkeypatch.setenv("SALA_OWNER_EMAILS", "owner@example.test")   # a list is set and this visit carries no identity on it
     open_at(browser, served, monkeypatch, "/v3/chat", DESKTOP, "light", doc=api_chat(), scripts=[SESSIONS_STUB], ready=CHAT_READY)
     assert browser.evaluate("document.documentElement.dataset.owner") == "0"
-    assert browser.evaluate("[document.getElementById('v3-advanced'), document.getElementById('v3-sec-advanced'), document.getElementById('v3-go-schedules'), document.getElementById('v3-go-machines')].every((n) => n === null)")
+    assert browser.evaluate("[document.getElementById('v3-advanced'), document.getElementById('v3-sec-advanced'), document.getElementById('v3-go-machines')].every((n) => n === null)")
     assert found(browser, PIECES) == []
     assert browser.evaluate("document.documentElement.hasAttribute('data-v3-advanced')") is False
 

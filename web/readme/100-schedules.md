@@ -1,10 +1,9 @@
 ## Schedules
 
-The Overview holds four tabs under the lane cards: **Agents** (the default, `/overview`; the sessions
-table, whose first column reads *Agent*), **Schedules** (`/schedules`; once a page of its own under the sidebar's Schedules
-entry, which is gone) **Machines** (`/machines`, *Machines*, below) and **Usage analysis** (`/usage`, *Usage analysis*, below). Search is not a tab: it is the sidebar's search box and a page of its own (*Search*, below). An old `#schedules` link opens the Overview with the Schedules tab selected; the tab is a link, so the back button and
-a copied address keep it. The Schedules tab lists every scheduled job of ours on the machine, as systemd and cron hold it (`schedules.py`, `GET /api/schedules`,
-`static/schedules.js`, `static/schedules.css`); no database, nothing written. **It draws at once, from the last reading, and refreshes
+The Overview holds three tabs under the lane cards: **Agents** (the default, `/overview`; the sessions
+table, whose first column reads *Agent*), **Machines** (`/machines`, *Machines*, below) and **Usage analysis** (`/usage`, *Usage analysis*, below). Search is not a tab: it is the sidebar's search box and a page of its own (*Search*, below). **There is no Schedules tab.** Scheduled jobs are the **Jobs** page (`/jobs`, below), a page of its own; an old `/schedules` address and an old `#schedules` link open it (a 302 on the server, a rewrite of the hash in `address.js`). This section describes the reading the Jobs page and the other readers draw from: every scheduled job of ours on the machine, as systemd and cron hold it (`schedules.py`, `GET /api/schedules`, which stays; `static/schedules-words.js` words the schedules); no database, nothing written. Each crontab line of the machine is a row on the Jobs page too, with no switch and no run history (a cron line has neither), and a job's flags, failure flow and lane note show in its open row and its page. Paragraphs below that speak of the tab, its sort, its *Flagged only* box or its Reload button describe the removed tab; the data they describe is unchanged, and the Jobs page draws what it needs of it.
+
+**It draws at once, from the last reading, and refreshes
 behind it, as the lane cards do** (`swr.py`): systemd is asked about every job with a few short commands, which
 would be waited for on every open if the page did not draw first, and now the server keeps the last reading in memory and answers with it in a few milliseconds. A
 request that finds the reading older than 30 s (`schedules.TTL`) starts one read in a thread and still answers at once, with the old
@@ -57,7 +56,7 @@ file is read with each reading of the timers, so an edit shows on the next Reloa
 **The Category is the job's own project**. It is the `X-Project=<scope/project>` line in the **service** unit's `[Unit]` section
 (`schedules.py` `model_project`, API field `project`, `null` when absent), stored as the label an agent's name tooltip on the Agents tab shows
 (*projects/demo-docs*, *work/docs*, *home/garden*), so the two tabs name a project the same way. A job gets it when it is added
-(`sala job add --project`, `docs/units.md`) and the page holds no table that places a job: nothing in `schedules.py` or `schedules.js`
+(`sala job add --project`, `docs/units.md`) and the page holds no table that places a job: nothing in `schedules.py` or `jobs.js`
 maps a name to a category, and the category order is read off the jobs on screen (the projects A-Z, a job with none last). A job with no
 `X-Project=` shows "—" as its Category and is flagged `no project`. **Flagged only** hides the clean rows. The `SALA_UNIT_PROJECT_MAP` setting (`from=to` pairs, `schedules.py` `project_map`) shows a unit's `X-Project=` value under another category without editing the unit; unset, the unit's own value shows.
 

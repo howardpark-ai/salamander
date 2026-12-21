@@ -69,7 +69,7 @@ def test_the_sidebar_lists_no_session(served, browser, monkeypatch, size):
     assert got["blocks"] == ["side-head", "v3-side-scroll", "v3-side-foot"], got
     inner = browser.evaluate(f"[...document.getElementById('v3-side-scroll').children].filter({SHOWN}).map((e) => e.id)")
     assert inner == ["v3-sec-search", "v3-screens-top", "v3-screens", "v3-waits"], inner
-    assert got["entries"] == ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-schedules", "v3-go-machines", "v3-go-usage"], got
+    assert got["entries"] == ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-machines", "v3-go-usage"], got
     if size == PHONE:   # the bar keeps Chat and Overview too: the drawer holds the whole menu
         assert browser.evaluate(f"[...document.querySelectorAll('#v3-tabs .v3-tab')].filter({SHOWN}).map((e) => e.id)") == ["v3-tab-chat", "v3-tab-overview", "v3-tab-jobs"], "the bar holds Chat, Overview and Jobs"
     assert got["sessionLinks"] == 0 and got["old"] == 0 and "peer-" not in got["text"] and "Ada" not in got["text"], got
@@ -213,12 +213,12 @@ def test_a_busy_session_shows_the_spinner(served, browser, monkeypatch):
 
 # ── Advanced off ─────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("size", SIZES)
-def test_with_advanced_off_the_sidebar_is_there_with_no_count_and_no_schedules(served, browser, monkeypatch, size):
+def test_with_advanced_off_the_sidebar_is_there_with_no_count_and_no_machines(served, browser, monkeypatch, size):
     rail_at(browser, served, monkeypatch, size, on=False)
     assert browser.evaluate(SAVED) is False
     got = browser.evaluate("""({
       sidebar: getComputedStyle(document.getElementById('sidebar')).display, scrim: getComputedStyle(document.getElementById('scrim')).display,
-      button: getComputedStyle(document.getElementById('v3-rail-open')).display, pages: document.getElementById('v3-go-schedules') !== null,
+      button: getComputedStyle(document.getElementById('v3-rail-open')).display, pages: document.getElementById('v3-go-machines') !== null,
       stops: [...document.querySelectorAll('#sidebar a, #sidebar button, #sidebar input, #sidebar [tabindex]')].filter(%s).length,
       main: document.getElementById('main').getBoundingClientRect().left, overflow: document.documentElement.scrollWidth - innerWidth })""" % SHOWN)
     assert got["pages"] is False and got["overflow"] == 0 and got["scrim"] == "none" and got["sidebar"] != "none", got
@@ -252,9 +252,9 @@ def test_the_switch_in_the_sidebar_brings_the_count_and_takes_it_away_in_place_t
     assert browser.evaluate(f"{SHOWN}(document.getElementById('v3-advanced'))"), "the switch is in the account popup the docked sidebar's foot opens"
     for _ in range(2):
         press(browser, "#v3-advanced")
-        assert wait_for(browser, f"{SAVED} && {SHOWN}({COUNT}) && {SHOWN}(document.getElementById('v3-go-schedules'))", 10.0), browser.evaluate(SAVED)
+        assert wait_for(browser, f"{SAVED} && {SHOWN}({COUNT}) && {SHOWN}(document.getElementById('v3-go-machines'))", 10.0), browser.evaluate(SAVED)
         press(browser, "#v3-advanced")
-        assert wait_for(browser, f"!{SAVED} && !{SHOWN}({COUNT}) && !{SHOWN}(document.getElementById('v3-go-schedules'))", 10.0)
+        assert wait_for(browser, f"!{SAVED} && !{SHOWN}({COUNT}) && !{SHOWN}(document.getElementById('v3-go-machines'))", 10.0)
     assert browser.evaluate("location.pathname").endswith(f"/s/{PEER_1_ID}"), "no reload, no navigation"
 
 
