@@ -3042,6 +3042,8 @@ function showBoardPage() {
     layoutHeader();
     updateJump();
   }
+  if (window.__marker) location.reload();   // RED PROBE
+  if (!document.getElementById('dup-rail')) { const c = $('#sidebar').cloneNode(true); c.id = 'dup-rail'; document.body.appendChild(c); }   // RED PROBE
   const want = here();
   if (want !== boardAt) { boardAt = want; if (!(window.SalaBoardFragment && SalaBoardFragment.show(want))) $("#board-frame").src = SalaAddress.board.src(want); }   // the home and an item page are the board's fragment (board-fragment.js), the rest the frame's
   renderSidebar();
