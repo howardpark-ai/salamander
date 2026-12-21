@@ -68,7 +68,7 @@ STUB = """(() => {
 UP = "document.body.classList.contains('jobs-open') && document.querySelectorAll('#jb-sections .jb-row').length === 4"
 DRAWN = """((sel) => { const e = document.querySelector(sel); if (!e) return false; const r = e.getBoundingClientRect();
   return e.getClientRects().length > 0 && r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= innerWidth + 1; })"""
-HEADS = "[...document.querySelectorAll('#jb-sections thead th')].map((e) => (e.querySelector('.jb-sort') || e).textContent.trim())"
+HEADS = "[...document.querySelector('#jb-sections thead').querySelectorAll('th')].map((e) => (e.querySelector('.jb-sort') || e).textContent.trim())"
 ROW = "document.querySelector('#jb-sections .jb-row[data-key=\"box-a/%s\"]')"
 
 
