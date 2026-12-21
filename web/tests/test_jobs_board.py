@@ -117,6 +117,47 @@ def test_a_system_scope_timer_is_listed_but_cannot_be_switched(tmp_path):
     assert rows["relay-cache"]["switchable"] is True
 
 
+CRON_TEXT = "# nightly copy\nMAILTO=nobody@example.test\n*/10 * * * * bash /srv/demo/backup.sh --token=abc\n@daily /srv/demo/tidy.sh\n30 4 * * 1 bash /srv/demo/backup.sh\n"
+
+
+def test_every_crontab_line_is_a_row_with_no_switch_and_no_history(tmp_path):
+    reading = {**FAKE, "cron": SCH.parse_crontab(CRON_TEXT)}
+    rows = JB.job_rows(reading, tmp_path, MINE)
+    cron = [r for r in rows if r.get("kind") == "cron"]
+    assert len(cron) == 3 and len({r["name"] for r in cron}) == 3, "one row a line, each with a name of its own"
+    first = cron[0]
+    assert (first["schedule"], first["machine"], first["switchable"], first["state"]) == ("*/10 * * * *", MINE, False, "on")
+    assert "--token=abc" not in first["use"] and "backup.sh" in first["use"], "the command is the row's description, its secret starred"
+    assert first["last"] is None and first["next"] is None and first["lane"] is None
+    assert [f["code"] for f in first["flags"]] == ["cron"]
+    assert cron[1]["schedule"] == "@daily"
+    assert {r["name"] for r in rows if r.get("kind") != "cron"} == {t["name"].removesuffix(".timer") for t in FAKE["timers"]}
+
+
+def test_a_timer_row_carries_its_flags_flow_and_lane_note_only_as_data(tmp_path):
+    flow = {"alert": True, "retry": False, "cause": "type", "why": "", "why_ko": ""}
+    t = {**FAKE["timers"][2], "flow": flow, "lane_note": "kept for the nightly cycle"}
+    rows = {r["name"]: r for r in JB.job_rows({"timers": [t]}, tmp_path, MINE)}
+    r = rows["dusk-run"]
+    assert r["flags"] == t["flags"] and r["flow"] == flow and r["lane_note"] == "kept for the nightly cycle" and r["kind"] == "timer"
+
+
+def test_a_machine_that_cannot_read_system_timers_says_so_in_its_entry(tmp_path, monkeypatch):
+    monkeypatch.setattr(JB.socket, "gethostname", lambda: MINE)
+    out = JB.board({**FAKE, "scopes": {"user": True, "system": False}}, tmp_path, JB.PeerCache(run=remote_says(THEIRS), host=lambda: PEER))
+    assert out["machines"][0]["system_read"] is False
+
+
+def test_the_old_schedules_address_is_sent_on_to_the_jobs_page(env):
+    r = env["client"].get("/schedules?debug=timing")
+    assert r.status_code == 302 and r.headers["location"] == "jobs?debug=timing"
+
+
+@pytest.mark.parametrize("key", ["jobs.sw.cron", "jobs.runs.cron", "jobs.f.flags", "jobs.f.category", "jobs.f.flow", "jobs.f.laneNote", "jobs.details", "jobs.mach.noSystem"])
+def test_the_words_of_the_carried_over_facts_are_in_both_languages(key):
+    assert EN[key].strip() and KO[key].strip() and EN[key] != KO[key]
+
+
 # ---- the other machine -------------------------------------------------------------------------------------------------------------
 
 def remote_says(jobs, machine=PEER):
