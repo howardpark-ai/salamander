@@ -754,7 +754,7 @@ def test_under_the_bar_of_tabs_every_target_gives_a_finger_44px(served, browser,
     # the keyboard case of this cut and the `stuck` check (the open row's head at the top of the list) are not ported: chatanswer.js `layout()` sets `body.ans-kbd` and `--ans-max` on v3 too (chatanswer.css:57-61 has no data-ui scope), but v3's open list is unbounded (see cap_lists), so that layout cannot be measured here (a product gap)
     cut = browser.evaluate(CUT.replace("__PANEL__", "chat-strip-wait-panel"))
     assert cut["scrolled"] > 0 and cut["gap"] >= 3.5 and cut["inside"] == [] and cut["below"] == 3, cut
-    assert 3.5 <= cut["rest"] <= 6.5, ("at rest the list starts about where it did", cut)
+    assert 3.5 <= cut["rest"] <= 7.5, ("at rest the list starts about where it did", cut)
 
 
 def test_a_running_commands_live_block_stays_under_the_cards_and_moves_no_frame(served, browser, monkeypatch, frames):

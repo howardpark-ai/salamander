@@ -103,8 +103,9 @@ def test_phone_the_bars_button_and_the_drawers_toggle_are_one_spot_and_the_toggl
     side_at(browser, served, monkeypatch, "/chat", PHONE, scheme, on=True)
     time.sleep(0.3)
     shut = measure(browser, **{"open-btn": "#v3-rail-open"})
-    assert near(shut["open-btn"], [8, 0, 52, 44]), shut["open-btn"]
-    assert shut["bar"][3] == pytest.approx(45, abs=0.6) or shut["bar"][3] > 45, ("the bar holds the 44 px row and its rule", shut["bar"])
+    # the button floats 8 px under the top edge (the bar has no height on a phone); the drawer's toggle, below, keeps the row it had: the same column and size
+    assert near(shut["open-btn"], [8, 8, 52, 52]), shut["open-btn"]
+    assert shut["bar"][3] == pytest.approx(0, abs=0.6), ("the bar has no height: the controls float", shut["bar"])
     open_drawer(browser)
     time.sleep(0.3)
     opened = measure(browser, **{"close-x": "#side-close", "mark": "#v3-wordmark", "open-search": "#v3-sec-search .v3-search"})

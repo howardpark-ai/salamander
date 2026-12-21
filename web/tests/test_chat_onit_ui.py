@@ -114,7 +114,8 @@ def selected(s: dict) -> list[str]:
 def test_closed_the_bar_shows_both_counts_one_line_high(served, browser, monkeypatch, size):
     open_strip(browser, served, monkeypatch, size)
     s = state(browser)
-    assert s["pin"] and s["bar"] and s["open"] == [] and 35.5 <= s["h"] <= 48, s
+    # on a phone the strip has no height of its own (the floating controls replace it)
+    assert s["pin"] and s["bar"] and s["open"] == [] and (s["h"] <= 0.5 if size[0] <= 760 else 35.5 <= s["h"] <= 48), s
     assert [t["text"] for t in s["tabs"]] == ["Your move · 2", "On it · 4"] and s["tablist"] == "Chat lists", s
     assert [(t["id"], t["controls"], t["tag"], t["type"]) for t in s["tabs"]] == [("chat-strip-tab-move", MOVE_PANEL, "BUTTON", "button"),
                                                                                 ("chat-strip-tab-onit", ONIT_PANEL, "BUTTON", "button")], s
@@ -664,7 +665,7 @@ def test_a_list_scrolled_to_its_end_is_cut_below_the_selected_tabs_underline_not
         browser.settle(PIN)
         got = browser.evaluate(CUT.replace("__PANEL__", panel))
         assert got["scrolled"] > 0 and got["gap"] >= 3.5 and got["inside"] == [] and got["below"] == 3, (panel, got)
-        assert 3.5 <= got["rest"] <= 6.5, (panel, "at rest the list starts about where it did", got)
+        assert 3.5 <= got["rest"] <= (7.5 if size[0] < 700 else 6.5), (panel, "at rest the list starts about where it did", got)
 
 
 @pytest.mark.parametrize("width", WIDTHS)

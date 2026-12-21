@@ -1,9 +1,9 @@
 """The /v3 page's bar is ONE row on a phone, 360 to 430 px wide, with Advanced off and on and in both languages, in a headless Chromium (skipped when none is
 installed; GitHub CI runs it). All names are invented. The world is the chat strip's: two lines in "Your move", one in "On it".
 At 360, 390 and 412 px, in English and in Korean, with Advanced off and on, in light and dark:
-  - the bar is one row: at most 46 px high, the bar does not scroll sideways;
+  - the bar is one row: at most 46 px high (on a phone it has no height: the controls float over the screen), the bar does not scroll sideways;
   - the strip has no tabs, no Reload button, no Shell button and no search icon: what is left is the drawer's button, the session label, the call button when
-    the app has one, and (Advanced on) the menu's button; every box of them lies inside the bar and is at least 36 px tall and 36 px wide;
+    the app has one, and (Advanced on) the menu's button; the pill with the session's name floats between them; every box of them lies in the 52 px band at the top of the window, inside its sides, and is at least 36 px tall and 36 px wide;
   - a count of two or three digits changes nothing (the counts are in the drawer's rows, not in the bar);
   - a 44 px call button added to the right-hand group still leaves the bar one row at 360 px.
 On a phone (up to 760 px) the Shell entry is a row of the account popup (#v3-acc-shell), which opens and closes the same drawer the button does, with the mouse and
@@ -27,7 +27,7 @@ ROW = r"""(() => {
   const shown = (e) => !!e && e.getClientRects().length > 0;
   const box = (e) => { const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, b: b.bottom, w: b.width, h: b.height }; };
   const bar = q('#v3-bar');
-  const ids = ['#v3-rail-open', '#shell-btn', '#menu-reload', '#top-menu-btn', '#v3-bar-search'];
+  const ids = ['#v3-rail-open', '#v3-pill', '#shell-btn', '#menu-reload', '#top-menu-btn', '#v3-bar-search'];
   const parts = {};
   for (const s of ids) { const e = q(s); if (shown(e)) parts[s] = box(e); }
   const who = q('#v3-rail-who');
@@ -58,7 +58,8 @@ def check_one_row(m):
     everything = list(m["parts"].values())
     for b in everything:
         assert b["h"] >= 36 and b["w"] >= 36, (b, m)
-        assert b["l"] >= bar["l"] - 0.5 and b["r"] <= bar["r"] + 0.5 and b["t"] >= bar["t"] - 0.5 and b["b"] <= bar["b"] + 0.5, (b, m)
+        # the bar has no height on a phone: the controls lie in the 52 px band under the safe area's edge, inside the window's sides
+        assert b["l"] >= bar["l"] - 0.5 and b["r"] <= bar["r"] + 0.5 and b["t"] >= bar["t"] - 0.5 and b["b"] <= bar["t"] + 52.5, (b, m)
     rects = sorted(everything, key=lambda b: b["l"])
     for a, b in zip(rects, rects[1:]):
         assert a["r"] <= b["l"] + 0.5, ("overlap", a, b, m)
@@ -155,11 +156,11 @@ def test_from_761_px_the_shell_button_is_in_the_bar_and_the_popup_has_no_tool_ro
 
 @pytest.mark.parametrize("width", [360, 412])
 def test_where_the_bar_has_no_tabs_the_session_label_is_drawn_on_a_phone(served, browser, monkeypatch, width):
-    """The tabs are gone from the bar, so the label (an open session that is not the chat) has the room and is drawn inside the bar."""
+    """The tabs are gone from the bar, so the label (an open session that is not the chat) has the room: the session's pill floats between the drawer's button and the menu button."""
     row_at(browser, served, monkeypatch, width, "en", True)
-    browser.evaluate("""(() => { const w = document.getElementById('v3-rail-who'); w.hidden = false; w.textContent = 'backend-reviewer-lane-3-b';
-      document.getElementById('v3-bar').classList.add('v3-nostrip'); })()""")
-    assert wait_for(browser, "document.getElementById('v3-rail-who').getClientRects().length > 0", 5.0)
-    got = browser.evaluate("""(() => { const b = document.getElementById('v3-rail-who').getBoundingClientRect(), bar = document.getElementById('v3-bar').getBoundingClientRect();
-      return { w: b.width, l: b.left, r: b.right, barL: bar.left, barR: bar.right, h: bar.height }; })()""")
-    assert got["w"] >= 60 and got["l"] >= got["barL"] and got["r"] <= got["barR"] and got["h"] <= 46, got
+    browser.evaluate("SalaV3Rail.pill('probe-key', 'backend-reviewer-lane-3-b'); ''")
+    assert wait_for(browser, "document.getElementById('v3-pill').getClientRects().length > 0", 5.0)
+    got = browser.evaluate("""(() => { const b = document.getElementById('v3-pill').getBoundingClientRect(), bar = document.getElementById('v3-bar').getBoundingClientRect(),
+      o = document.getElementById('v3-rail-open').getBoundingClientRect(), m = document.getElementById('top-menu-btn').getBoundingClientRect();
+      return { w: b.width, l: b.left, r: b.right, barL: bar.left, barR: bar.right, h: bar.height, openR: o.right, moreL: m.left }; })()""")
+    assert got["w"] >= 60 and got["l"] >= got["openR"] and got["r"] <= got["moreL"] and got["l"] >= got["barL"] and got["r"] <= got["barR"] and got["h"] <= 46, got

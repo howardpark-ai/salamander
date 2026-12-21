@@ -225,6 +225,76 @@ html[data-ui="v3"] #v3-bar.v3-has-call { --v3-fixed: 156px; }
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab .chev { display: none; }
 }
 
+/* THE FLOATING TOP, ON A PHONE (up to 760 px). There is no strip: the bar is a box with no height at the top of #main and what it holds floats over the screen, 8 px under the
+   safe area's edge (#main pads that inset itself, style.css) and 8 px in from the sides, plus their insets:
+     top left    #v3-rail-open   the round menu button (the drawer), 44 x 44
+     top centre  #v3-pill         the avatar and the name of the open session (v3-bar.js); a press opens the ⋯ menu where that button is drawn (Advanced)
+     top right   #v3-bar-end     the call button (the Android app only) and the ⋯ button (Advanced), 44 x 44 each, with the menu under them
+   The thread starts under them: every pane pads its own top (it scrolls with the content), so the first line is never covered at rest; what is scrolled past goes under the controls, as in
+   other chat apps. A list the drawer opens (the strip's panel) is a card under the controls. The doubled #v3-bar id outranks the per-page rules of v3-bar.css (the logo's pages, min-height). */
+@media (max-width: 760px) {
+  html[data-ui="v3"] {
+    --v3-fl-top: 8px;                       /* the controls' distance from the safe area's edge */
+    --v3-fl-size: 44px;                     /* the least tap target (WCAG 2.5.5 and the platforms' 44 pt / 48 dp) */
+    --v3-fl-pad: calc(var(--v3-fl-top) + var(--v3-fl-size));   /* the top room a pane keeps: 52 px */
+    --v3-fl-zone: 60px;                     /* what the side controls take at each side of the name (8 + 44 + 8) */
+  }
+  html[data-ui="v3"] #v3-bar#v3-bar.v3-has-call { --v3-fl-zone: 108px; }
+  html[data-ui="v3"] #v3-bar#v3-bar { display: block; position: relative; height: 0; min-height: 0; padding: 0; border: 0; background: none; overflow: visible; pointer-events: none; }
+  html[data-ui="v3"] #v3-bar#v3-bar > * { pointer-events: auto; }
+  /* the round look the three share: the bar's tint and line, a soft shadow so they read over any thread */
+  html[data-ui="v3"] #v3-bar#v3-bar #v3-rail-open,
+  html[data-ui="v3"] #v3-bar#v3-bar #v3-pill,
+  html[data-ui="v3"] #v3-bar#v3-bar #v3-home,
+  html[data-ui="v3"] #v3-bar#v3-bar #call-btn,
+  html[data-ui="v3"] #v3-bar#v3-bar #top-menu-btn:not([hidden]) {
+    box-sizing: border-box; height: var(--v3-fl-size); min-height: var(--v3-fl-size); margin: 0;
+    background: var(--bar-bg); border: 1px solid var(--bar-line); border-radius: calc(var(--v3-fl-size) / 2);
+    box-shadow: 0 1px 4px color-mix(in srgb, var(--text) 25%, transparent); color: var(--text);
+  }
+  html[data-ui="v3"] #v3-bar#v3-bar #v3-rail-open { position: absolute; z-index: 1; top: var(--v3-fl-top); left: calc(8px + env(safe-area-inset-left)); width: var(--v3-fl-size); min-width: var(--v3-fl-size); padding: 0; }
+  html[data-ui="v3"] #v3-bar#v3-bar #v3-bar-end { position: absolute; z-index: 1; top: var(--v3-fl-top); right: calc(8px + env(safe-area-inset-right)); grid-column: auto; grid-row: auto; display: flex; gap: 4px; padding: 0; align-self: auto; }
+  html[data-ui="v3"] #v3-bar#v3-bar #call-btn,
+  html[data-ui="v3"] #v3-bar#v3-bar #top-menu-btn:not([hidden]) { width: var(--v3-fl-size); min-width: var(--v3-fl-size); padding: 0; }
+  html[data-ui="v3"] #v3-bar#v3-bar #call-btn::after { display: none; }   /* the button is the whole 44 px already */
+  html[data-ui="v3"] #v3-bar#v3-bar #v3-bar-end #top-tools { top: calc(var(--v3-fl-size) + 4px); right: 0; }
+  /* the logo of the pages that are not the chat: a pill after the menu button */
+  html[data-ui="v3"] #v3-bar#v3-bar #v3-home { position: absolute; z-index: 1; top: var(--v3-fl-top); left: calc(60px + env(safe-area-inset-left)); padding: 0 12px; }
+  /* the pill: avatar and name, centred between the zones */
+  html[data-ui="v3"] #v3-bar#v3-bar #v3-pill {
+    position: absolute; z-index: 1; top: var(--v3-fl-top); left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 8px; max-width: calc(100% - 2 * var(--v3-fl-zone)); padding: 0 16px 0 4px; font: inherit; font-size: 15px; font-weight: 600; line-height: 1; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  html[data-ui="v3"]:not([data-v3-advanced]) #v3-bar#v3-bar #v3-pill { cursor: default; }   /* a label while the ⋯ button is not drawn */
+  html[data-ui="v3"] #v3-bar#v3-bar #v3-pill[hidden] { display: none; }
+  html[data-ui="v3"] #v3-bar#v3-bar #v3-pill .v3-pill-face {
+    flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%;
+    background: hsl(var(--v3-hue, 210) 55% 36%); color: #fff; font-size: 15px; font-weight: 600;   /* white on a dark tone of the hue: at least 4.5:1 in both themes */
+  }
+  html[data-ui="v3"] #v3-bar#v3-bar #v3-pill .v3-pill-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  html[data-ui="v3"] #v3-bar#v3-bar #v3-pill:focus-visible, html[data-ui="v3"] #v3-bar#v3-bar #v3-rail-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  html[data-ui="v3"] body.overview-open #v3-bar#v3-bar #v3-pill,
+  html[data-ui="v3"] body.new-open #v3-bar#v3-bar #v3-pill,
+  html[data-ui="v3"] body.search-open #v3-bar#v3-bar #v3-pill,
+  html[data-ui="v3"] body.harness-open #v3-bar#v3-bar #v3-pill { display: none; }   /* a page that is not a session's has no name to show */
+  html[data-ui="v3"] #v3-bar#v3-bar #v3-rail-who { display: none; }   /* the pill is the session's name now */
+  /* the strip is a card under the controls, drawn only while a list is open (the drawer's rows open it) */
+  html[data-ui="v3"] #v3-bar#v3-bar #v3-bar-strip { position: absolute; z-index: 2; left: 0; right: 0; top: calc(var(--v3-fl-pad) + 4px); display: block; pointer-events: none; }
+  html[data-ui="v3"] #v3-bar#v3-bar #v3-bar-strip .wait-bar,
+  html[data-ui="v3"] #v3-bar#v3-bar #v3-bar-strip .wait { pointer-events: auto; }
+  html[data-ui="v3"] #v3-bar#v3-bar.v3-nostrip #v3-bar-strip { display: none; }   /* a page with no chat session has no strip, here as on a wide screen */
+  html[data-ui="v3"] #v3-bar#v3-bar #chat-strip-wait:not([hidden]) { display: block; max-height: none; }   /* the 40vh cap of the strip's own rule would cut the box short of the card it holds */
+  html[data-ui="v3"] #v3-bar#v3-bar #chat-strip-wait .wait[role="tabpanel"] {
+    width: auto; margin: 4px 8px 0; background-color: var(--bar-bg); border: 1px solid var(--bar-line); border-radius: 8px;
+    box-shadow: 0 4px 16px color-mix(in srgb, var(--text) 25%, transparent);
+  }
+  /* the thread's room: each pane pads its top (the padding scrolls with a pane that scrolls), and what comes first in the chat's pane (the rows above the thread, the thread) starts under the controls */
+  html[data-ui="v3"] #main > .pane { padding-top: var(--v3-fl-pad); }
+  html[data-ui="v3"] #chat { padding-top: 0; }
+  html[data-ui="v3"] #chat-pane { scroll-padding-top: var(--v3-fl-pad); }
+}
+
 /* THE PHONE'S TAB BAR (#v3-tabs, v3-rail.js): Chat, Overview and the Board, at the foot of the main column; not drawn from 761 px up, where the docked sidebar holds them.
    Icon over a 12 px label, 48 px high (the tap target; Android's least is 48 dp, iOS's 44 pt), a 4 px margin round it and a 1 px rule: 57 px, 81 with the 24 px gesture bar's
    inset that is padded under it. The open one is marked (the selection fill, 600 weight). It is in the column's flow, so nothing sits behind it, and it keeps the
@@ -276,8 +346,9 @@ html[data-ui="v3"] #v3-tabs { display: none; }
    model line are not drawn while the keyboard is up (they are back when the focus leaves, as the phone's tab bar is) and the composer and its row pad 4 px,
    so the editor and a line of the thread show. */
 @media (orientation: landscape) and (max-height: 480px) {
-  html[data-ui="v3"].kbd-shown #v3-bar { display: none; }
+  html[data-ui="v3"].kbd-shown #v3-bar#v3-bar { display: none; }
   html[data-ui="v3"].kbd-shown #composer { padding: 4px 12px; }
   html[data-ui="v3"].kbd-shown #composer .compose-row { padding: 4px; }
   html[data-ui="v3"].kbd-shown #composer #model-line { display: none; }
+  html[data-ui="v3"].kbd-shown #main > .pane { padding-top: 0; }   /* the floating controls are not drawn either: the panes take their top room back */
 }

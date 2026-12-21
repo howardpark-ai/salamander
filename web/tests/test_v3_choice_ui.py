@@ -105,7 +105,7 @@ def test_a_waiting_choice_is_a_card_at_the_top_of_the_pane_with_the_sessions_nam
     assert m["first"] and not m["inChat"], m
     assert m["opts"] == 3, m
     assert m["name"] == f"{m['chatName']} is waiting for your choice", m
-    assert abs(m["top"] - m["paneTop"]) <= 1, m                      # the box is the top of the pane, under the bar
+    assert abs(m["top"] - m["paneTop"] - (52 if size[0] <= 760 else 0)) <= 1, m      # the box is the top of the pane, under the bar (on a phone under the floating controls)
     btns = [b for b in m["btns"] if "q-opt" in b["cls"]]
     assert btns and all(b["h"] >= 43.5 for b in m["btns"]), m           # every button, the options and Cancel
     assert all(b["l"] >= -0.5 and b["rt"] <= m["vw"] + 0.5 and b["t"] >= 0 and b["b"] <= m["vh"] for b in m["btns"]), m
@@ -127,7 +127,7 @@ def test_the_box_stays_at_the_top_of_the_pane_when_the_thread_is_scrolled(served
     card_up(browser)
     scroll_thread_up(browser)
     top = browser.evaluate("document.getElementById('v3-choice').getBoundingClientRect().top - document.getElementById('chat-pane').getBoundingClientRect().top")
-    assert abs(top) <= 1, top
+    assert abs(top - 52) <= 1, top      # phone: the box sticks at the pane's padding edge, under the floating controls
 
 
 @pytest.mark.parametrize("size", SIZES)
