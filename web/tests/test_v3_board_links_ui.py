@@ -94,7 +94,7 @@ def test_open_items_shows_the_number_on_the_owners_move_and_a_red_dot_while_it_i
     r, g, b = [int(x) for x in red[red.index("(") + 1:-1].split(",")[:3]]
     assert r > 150 and r > g + 60 and r > b + 60, ("the dot is red", red)
     assert browser.evaluate("document.getElementById('v3-board-open').getAttribute('aria-describedby')") == "v3-board-open-count v3-board-open-dot"
-    assert browser.evaluate("document.getElementById('v3-board-open-dot').getAttribute('aria-label')") == "Something is waiting on your move"
+    assert browser.evaluate("document.getElementById('v3-board-open-dot').getAttribute('aria-label')") == "Something needs a decision"
     set_feed(browser, feed({"mine": 0, "active": 4, "release": 0, "waiting": 0, "total": 4}))
     assert wait_for(browser, "document.querySelector('#v3-board-open .v3-nav-count').hidden", 10.0)
     got = shown(browser)
