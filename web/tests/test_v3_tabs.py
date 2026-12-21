@@ -1,9 +1,9 @@
 """The phone's tab bar (static/v3-rail.js, v3-rail.css), the part that needs no browser (test_v3_tabs_ui.py holds the rest). The address is invented.
 
 Held:
-  - the script builds #v3-tabs in the main column with a Chat tab and an Overview tab that take the Screens' own addresses, and a Board tab only when the page
-    has the Board link (#v3-board), with that link's address; none for the recurring jobs (the Schedules page) and none for Pages;
-  - the open tab is marked with aria-current, for Chat and Overview and never for the Board (another page);
+  - the script builds #v3-tabs in the main column with a Chat tab, an Overview tab and a Jobs tab (only for an account that has the Jobs row) that take the
+    Screens' own addresses, and a Board tab only when the page has the Board link (#v3-board), with that link's address; none for Pages;
+  - the open tab is marked with aria-current, for Chat, Overview and Jobs and never for the Board (another page);
   - the bar is not drawn by its base rule and is drawn (flex) only inside the 760 px phone rule; the hiding of the
     drawer's Chat and Overview entries is in that rule too (the bar has no search icon any more); the bar is out of the flow of nothing (it is in the column: no fixed position), keeps the
     home indicator's room, and is not drawn while the composer has the focus;
@@ -59,16 +59,19 @@ def test_the_board_tab_has_the_bars_link_address_and_exists_only_with_that_link(
     assert not re.search(r"https?://", js)
 
 
-def test_no_tab_for_the_recurring_jobs_or_for_pages():
+def test_the_jobs_page_has_its_own_tab_between_overview_and_the_board_and_pages_have_none():
     js = code(RAIL_JS)
     tabs = re.findall(r"tabOf\(\"([^\"]+)\"", js)
-    assert tabs == ["ui.hdr.chat", "common.overview", "v3.bar.board"], tabs
-    assert not re.search(r"recurring|repeat|tabOf\([^)]*(pages|schedules)", js, flags=re.I)
+    assert tabs == ["ui.hdr.chat", "common.overview", "jobs.tab", "v3.bar.board"], tabs
+    assert re.search(r'tabOf\("jobs\.tab", "jobs", L\.jobs\.getAttribute\("href"\)\)', js), "the Jobs row's own address"
+    assert re.search(r"L\.jobs \?", js), "an account with no Jobs row has no Jobs tab"
+    assert js.index('tabOf("common.overview"') < js.index('tabOf("jobs.tab"') < js.index('tabOf("v3.bar.board"'), "Chat, Overview, Jobs, Board"
+    assert not re.search(r"tabOf\([^)]*(pages|schedules)", js, flags=re.I)
 
 
-def test_the_open_tab_is_marked_for_chat_and_overview_and_the_board_only_while_its_page_is_in_the_shell():
+def test_the_open_tab_is_marked_for_chat_overview_and_jobs_and_the_board_only_while_its_page_is_in_the_shell():
     js = code(RAIL_JS)
-    assert re.search(r'for \(const a of \[tabChat, tabOvw\]\) \{ if \(a\.id === "v3-tab-" \+ on\) a\.setAttribute\("aria-current", "page"\)', js)
+    assert re.search(r'for \(const a of \[tabChat, tabOvw, tabJobs\]\.filter\(Boolean\)\) \{ if \(a\.id === "v3-tab-" \+ on\) a\.setAttribute\("aria-current", "page"\)', js)
     assert 'if (here.startsWith("#board=")) tabBoard.setAttribute("aria-current", "page")' in js, "marked only for the board's page shown in the shell's frame, never for a board on another origin"
 
 
@@ -105,7 +108,7 @@ def test_the_bar_is_in_no_at_rule_of_the_bar_sheet():
     assert "@" not in code(A.STATIC / "v3-bar.css")
 
 
-@pytest.mark.parametrize("key", ["v3.rail.tabs", "ui.hdr.chat", "common.overview", "v3.bar.board", "common.search"])
+@pytest.mark.parametrize("key", ["v3.rail.tabs", "ui.hdr.chat", "common.overview", "jobs.tab", "v3.bar.board", "common.search"])
 def test_every_word_is_in_both_tables_and_the_korean_is_escaped(key):
     assert EN[key].strip() and KO[key].strip() and EN[key] != KO[key]
     assert re.search(r"[^\x00-\x7f]", (A.STATIC / "i18n-ko.js").read_text()) is None

@@ -45,20 +45,28 @@ RUNS = {"job": "nightly-backup", "source": "record", "runs": [
     {"start": {"when": "Fri 03:00", "iso": "2029-12-30T03:00:00+04:00"}, "end": None, "seconds": 125, "result": "ok", "exit": 0, "summary": "", "reason": "", "source": "record"},
 ]}
 
-# api/jobs, the switch and a job's runs answered here; every other call goes to the real server. The switch calls are kept in window.__sw
-STUB = """(() => {
+# api/jobs, the switch and a job's runs answered here; every other call goes to the real server. The switch calls are kept in window.__sw. The switch acts on
+# this machine's job only (the first of `machines`), as the server does: another machine's row of the same name keeps its state
+STUB_JS = """(() => {
   const jobs = %s, runs = %s, real = window.fetch.bind(window);
   window.__sw = [];
-  const st = {};
+  const st = {}, mine = jobs.machines[0].machine;
   const ok = (b) => Promise.resolve(new Response(JSON.stringify(b), { headers: { "Content-Type": "application/json" } }));
   window.fetch = (url, opts) => {
     const u = String(url), m = u.match(/^api\\/jobs\\/([^/?]+)\\/switch/);
     if (m) { const b = JSON.parse(opts.body); window.__sw.push([decodeURIComponent(m[1]), b.state]); st[decodeURIComponent(m[1])] = b.state; return ok({ ok: true, job: m[1], state: b.state, message: "" }); }
-    if (/^api\\/jobs(\\?|$)/.test(u)) return ok({ ...jobs, jobs: jobs.jobs.map((j) => ({ ...j, state: st[j.name] || j.state })) });
+    if (/^api\\/jobs(\\?|$)/.test(u)) return ok({ ...jobs, jobs: jobs.jobs.map((j) => ({ ...j, state: (j.machine === mine && st[j.name]) || j.state })) });
     if (/^api\\/schedules\\/[^/]+\\/runs/.test(u)) return ok(runs);
     return real(url, opts);
   };
-})();""" % (json.dumps(FAKE), json.dumps(RUNS))
+})();"""
+
+
+def stub_for(fake):
+    return STUB_JS % (json.dumps(fake), json.dumps(RUNS))
+
+
+STUB = stub_for(FAKE)
 
 UP = "document.body.classList.contains('jobs-open') && document.querySelectorAll('#jb-body .jb-row').length === 4"
 DRAWN = """((sel) => { const e = document.querySelector(sel); if (!e) return false; const r = e.getBoundingClientRect();
@@ -238,3 +246,114 @@ def test_the_all_runs_link_opens_the_job_page_in_place_and_back_returns(served, 
         assert wait_for(browser, JOB_UP, 15.0), browser.evaluate("location.href")
         assert browser.evaluate("window.__same") == 1, "no page reload"
         assert browser.evaluate(f"({DRAWN})('#jb-job .jb-rcard')")
+
+
+# ---- the design gaps: the phone bar's Jobs tab, a held-back job, the lane word, the note for "off", and one name on two machines ----
+
+def _job(name, machine, **kw):
+    row = {"name": name, "use": "", "use_ko": "", "machine": machine, "state": "on", "switchable": machine == "box-a", "lane": "api", "owner": "demo",
+           "schedule": "every hour", "plain_parts": None, "next": {"when": "today 10:00", "iso": "2030-01-02T10:00:00+04:00"}, "last": None, "held": False}
+    row.update(kw)
+    return row
+
+
+GAPS = {
+    "machines": [{"machine": "box-a", "state": "ok"}, {"machine": "box-b", "state": "ok"}],
+    "jobs": [
+        _job("twin-job", "box-a", last={"result": "ok", "summary": "", "when": "today 09:00"}),
+        _job("twin-job", "box-b", last={"result": "failed", "summary": "", "when": "today 09:00"}),
+        _job("held-with-twin", "box-a", next=None, last={"result": "ok", "summary": "", "when": "yesterday"}, held=True),
+        _job("held-with-twin", "box-b", last={"result": "ok", "summary": "", "when": "today 09:00"}),
+        _job("held-alone", "box-a", next=None, last=None, held=True),
+        _job("no-model-job", "box-a", lane="none"),
+    ],
+}
+GAPS_UP = "document.body.classList.contains('jobs-open') && document.querySelectorAll('#jb-body .jb-row').length === 6"
+NO_SIDEWAYS = "document.documentElement.scrollWidth <= window.innerWidth"
+GROW = "document.querySelector('#jb-body .jb-row[data-key=\"%s\"]')"
+
+
+def gaps_at(browser, served, monkeypatch, size, fake=GAPS, up=GAPS_UP, path="/jobs"):
+    open_at(browser, served, monkeypatch, path, size, "light", scripts=[stub_for(fake)], ready="")
+    assert wait_for(browser, up, 20.0), browser.evaluate("document.body.className + ' ' + location.href")
+
+
+def _open(browser, key):
+    # on a phone the rows are list lines whose arrow opens them too; both draw one .jb-chev
+    browser.evaluate((GROW % key) + ".querySelector('.jb-chev').click(); ''")
+    assert wait_for(browser, "document.querySelectorAll('#jb-body .jb-xr').length >= 1", 15.0), key
+
+
+def _visible_text(browser):
+    return browser.evaluate("document.getElementById('jobs-pane').innerText")
+
+
+def test_a_tap_on_the_phone_bars_jobs_tab_opens_the_page(served, browser, monkeypatch):
+    open_at(browser, served, monkeypatch, "/", PHONE, "light", scripts=[stub_for(GAPS)], ready="")
+    assert wait_for(browser, "document.getElementById('v3-tab-jobs') !== null", 20.0), "the bar has a Jobs tab"
+    ids = browser.evaluate("[...document.querySelectorAll('#v3-tabs > *')].map((e) => e.id)")
+    assert ids[:3] == ["v3-tab-chat", "v3-tab-overview", "v3-tab-jobs"], ids
+    assert browser.evaluate("document.getElementById('v3-tab-jobs').getAttribute('aria-current')") is None
+    browser.evaluate("document.getElementById('v3-tab-jobs').click(); ''")
+    assert wait_for(browser, GAPS_UP, 20.0), browser.evaluate("document.body.className + ' ' + location.href")
+    assert browser.evaluate("document.getElementById('v3-tab-jobs').getAttribute('aria-current')") == "page"
+    assert browser.evaluate("document.getElementById('v3-tab-overview').getAttribute('aria-current')") is None
+    assert browser.evaluate(NO_SIDEWAYS)
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+def test_a_held_back_job_says_it_is_paused_here_and_stays_switched_on(served, browser, monkeypatch, size):
+    gaps_at(browser, served, monkeypatch, size)
+    for name in ("held-with-twin", "held-alone"):
+        cell = browser.evaluate("(() => { const r = " + GROW % ("box-a/" + name) + "; return r.innerText; })()")
+        assert "Paused on this machine" in cell, (name, cell)
+        assert "no run record" not in cell, (name, cell)
+        assert browser.evaluate((GROW % ("box-a/" + name)) + ".querySelector('.jb-sw').getAttribute('aria-checked')") == "true", "the switch still reads on"
+    assert "Paused on this machine" not in browser.evaluate((GROW % "box-b/held-with-twin") + ".innerText")
+    assert browser.evaluate(NO_SIDEWAYS)
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+def test_a_held_job_names_the_other_machine_only_when_that_one_runs_it(served, browser, monkeypatch, size):
+    gaps_at(browser, served, monkeypatch, size)
+    _open(browser, "box-a/held-with-twin")
+    assert "Also running on" in browser.evaluate("document.querySelector('#jb-body .jb-xr').innerText")
+    assert "box-b" in browser.evaluate("document.querySelector('#jb-body .jb-xr').innerText")
+    _open(browser, "box-a/held-alone")
+    texts = browser.evaluate("[...document.querySelectorAll('#jb-body .jb-xr')].map((e) => e.innerText)")
+    assert sum("Also running on" in t for t in texts) == 1, "the job with no twin makes no claim about another machine"
+    assert browser.evaluate(NO_SIDEWAYS)
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+def test_one_job_name_on_two_machines_stays_two_rows_and_the_switch_acts_here_only(served, browser, monkeypatch, size):
+    gaps_at(browser, served, monkeypatch, size)
+    keys = browser.evaluate("[...document.querySelectorAll('#jb-body .jb-row')].map((e) => e.dataset.key)")
+    assert "box-a/twin-job" in keys and "box-b/twin-job" in keys and len(set(keys)) == len(keys), keys
+    far = (GROW % "box-b/twin-job") + ".querySelector('.jb-sw')"
+    assert browser.evaluate(far + ".disabled"), "the other machine's job cannot be switched here"
+    browser.evaluate(far + ".click(); ''")
+    near = (GROW % "box-a/twin-job") + ".querySelector('.jb-sw')"
+    browser.evaluate(near + ".click(); ''")
+    assert wait_for(browser, "window.__sw.length === 1", 15.0)
+    assert browser.evaluate("window.__sw") == [["twin-job", "off"]], "one change, for this machine's job"
+    assert wait_for(browser, "(() => { const e = " + near + "; return e && e.getAttribute('aria-checked') === 'false'; })()", 15.0)
+    assert browser.evaluate(far + ".getAttribute('aria-checked')") == "true", "the other machine's row is untouched"
+    _open(browser, "box-b/twin-job")
+    xr = browser.evaluate("document.querySelector('#jb-body .jb-xr').innerText")
+    assert "The runs of a job on another machine are not read here." in xr, xr
+    assert "All runs" not in xr, "no link to a history that would be this machine's"
+    assert browser.evaluate(NO_SIDEWAYS)
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+def test_the_lane_none_reads_as_a_phrase_and_an_unset_second_machine_is_noted(served, browser, monkeypatch, size):
+    fake = dict(GAPS, machines=[{"machine": "box-a", "state": "ok"}, {"machine": "", "state": "off"}],
+                jobs=[j for j in GAPS["jobs"] if j["machine"] == "box-a"])
+    gaps_at(browser, served, monkeypatch, size, fake=fake, up="document.body.classList.contains('jobs-open') && document.querySelectorAll('#jb-body .jb-row').length === 4")
+    assert "No other machine is set" in _visible_text(browser)
+    _open(browser, "box-a/no-model-job")
+    xr = browser.evaluate("document.querySelector('#jb-body .jb-xr').innerText")
+    assert "No model call" in xr, xr
+    assert "none" not in xr.lower().replace("no model call", ""), xr
+    assert browser.evaluate(NO_SIDEWAYS)

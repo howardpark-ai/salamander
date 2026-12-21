@@ -30,6 +30,7 @@ from sala_web import schedules as SCH
 from sala_web.app import create_app
 from sala_web.config import Settings
 from helpers_schedules import FAKE, _at
+from test_i18n import EN, KO
 
 ROOT = Path(__file__).resolve().parents[2]
 OWNER = "owner@example.test"
@@ -64,7 +65,8 @@ def test_a_row_has_the_nine_things_the_page_shows(tmp_path):
     assert r["use"] == "Run the watchdog: the queue, the heals and the post-boot report"
     assert (r["machine"], r["state"], r["lane"], r["owner"], r["schedule"]) == (MINE, "on", "subscription-1", "projects/demo", "every 2 min")
     assert r["next"] == FAKE["timers"][0]["next"]
-    assert set(r) == {"name", "use", "use_ko", "machine", "state", "switchable", "lane", "owner", "schedule", "plain_parts", "next", "last"}
+    assert set(r) == {"name", "use", "use_ko", "machine", "state", "switchable", "lane", "owner", "schedule", "plain_parts", "next", "last", "held"}
+    assert r["held"] is False
 
 
 def test_the_last_result_is_the_run_record_else_systemd_s_word_else_none(tmp_path):
@@ -82,6 +84,29 @@ def test_an_off_job_is_off_and_has_no_next_run_and_the_state_is_read_at_each_ans
     assert (rows["dusk-run"]["state"], rows["dusk-run"]["next"]) == ("off", None)
     assert rows["sala-watch"]["state"] == "on" and rows["sala-watch"]["next"] is not None
     assert "not-a-job-of-the-reading" not in rows
+
+
+def test_a_timer_held_back_by_a_start_condition_is_a_row_that_says_so_and_stays_on(tmp_path):
+    held = {**FAKE["timers"][0], "held": True}
+    rows = {r["name"]: r for r in JB.job_rows({"timers": [held, FAKE["timers"][1]]}, tmp_path, MINE)}
+    first, second = FAKE["timers"][0]["name"].removesuffix(".timer"), FAKE["timers"][1]["name"].removesuffix(".timer")
+    assert rows[first]["held"] is True and rows[second]["held"] is False
+    assert rows[first]["state"] == "on", "the switch keeps its meaning: held is not off"
+
+
+def test_the_same_job_name_on_both_machines_is_two_rows_and_only_this_machines_can_be_switched(tmp_path, monkeypatch):
+    monkeypatch.setattr(JB.socket, "gethostname", lambda: MINE)
+    twin = FAKE["timers"][0]["name"].removesuffix(".timer")
+    theirs = [{**THEIRS[0], "name": twin, "state": "on", "switchable": True}]
+    out = JB.board(FAKE, tmp_path, JB.PeerCache(run=remote_says(theirs), host=lambda: PEER))
+    both = [r for r in out["jobs"] if r["name"] == twin]
+    assert sorted(r["machine"] for r in both) == [MINE, PEER]
+    assert {r["machine"]: r["switchable"] for r in both} == {MINE: True, PEER: False}, "the other machine's row is read only whatever it says"
+
+
+@pytest.mark.parametrize("key", ["jobs.tab", "jobs.mach.off", "jobs.res.held", "jobs.f.elsewhere", "jobs.lane.none"])
+def test_the_words_of_the_design_gaps_are_in_both_languages(key):
+    assert EN[key].strip() and KO[key].strip() and EN[key] != KO[key]
 
 
 def test_a_system_scope_timer_is_listed_but_cannot_be_switched(tmp_path):
