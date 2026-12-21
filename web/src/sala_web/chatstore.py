@@ -66,6 +66,7 @@ from . import chatrecord as RC
 from . import config as CFG
 from . import chatturns as CT
 from . import clientkind as CK
+from . import promises as PM
 from . import transcript as TR
 
 log = logging.getLogger("sala.chatstore")
@@ -589,9 +590,11 @@ def _next_seq(d: Path, fd: int, left: list[str]) -> int:
 
 
 def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind: str = "text", status: str = "ok", label: str | None = None, bg: int = 0,
-           src: str = "", ts_ms: int | None = None, zone=None, ref: str | None = None, uploads: list | None = None) -> str:
+           src: str = "", ts_ms: int | None = None, zone=None, ref: str | None = None, uploads: list | None = None, within=None) -> str:
     """Add one line to `session`'s file and return its id. The number is the file's last plus one, taken under the lock the write happens under. Raises OSError when
-    the file cannot be written and ValueError for a bad name, before anything is written."""
+    the file cannot be written and ValueError for a bad name, before anything is written.
+    `within(line, stem)` runs under that lock after the line is written: a promise record opens or voids in the same transaction scope. The reply comes first and is
+    never undone: when `within` raises, the error is logged once with the line's id and the line stays (a line with no record is the sign of the failed record)."""
     if status not in ("ok", "refused"):
         _stem(session)
         raise ValueError(f"bad status {status!r}")
@@ -614,6 +617,11 @@ def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind:
             size = os.fstat(fd).st_size
             glue = b"\n" if size and os.pread(fd, 1, size - 1) != b"\n" else b""     # a cut-short last line ends first
             os.write(fd, glue + (json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
+            if within:
+                try:
+                    within(line, stem)
+                except Exception as e:      # noqa: BLE001 - the line is stored; a line with no record is the sign the record failed
+                    log.warning("chat store: record for %s failed: %s", line["id"], type(e).__name__)
         finally:
             os.close(fd)
         try:
@@ -738,7 +746,8 @@ def write_reply(root: Path, session: str, text: str, bg: int = 0, zone=None, ts_
         return None      # a message another session delivered started this turn and the reply has nothing to read: never queued for the owner
     if to == "user" and not delivers_to_chat(origin, text):
         to = "sessions"  # the sending side decides: a turn his own prompt did not start has no reply in his chat (kept in the record, off the chat)
-    return append(root, session, frm=session, to=to, body=body.strip(), label=label, bg=bg, status=status, src="hook-stop", ts_ms=ts_ms, zone=zone)
+    within = (lambda line, stem: PM.open_for(root, session, line, stem)) if label == "pre-answer" else None      # a promise opens with the reply
+    return append(root, session, frm=session, to=to, body=body.strip(), label=label, bg=bg, status=status, src="hook-stop", ts_ms=ts_ms, zone=zone, within=within)
 
 
 # A turn's start, read from the LAST PROMPT EVENT before the Stop (the hook-prompt line, or a web line the terminal has claimed). "human": his own prompt. "notice": a
@@ -791,7 +800,8 @@ def void_last(root: Path, session: str, zone=None) -> str | None:
     last = [r for r in lines(root, session) if r["from"] == session and r["kind"] == "text" and r["to"] != session and r.get("src") == "hook-stop"]
     if not last or last[-1]["status"] != "ok":
         return None
-    return append(root, session, frm=session, to="user", kind="void", ref=last[-1]["id"], src="hook-stop", zone=zone)
+    ref = last[-1]["id"]
+    return append(root, session, frm=session, to="user", kind="void", ref=ref, src="hook-stop", zone=zone, within=lambda line, stem: PM.void_for(root, session, ref))
 
 
 MARK_SCAN = 4 * 1024 * 1024     # how far back from the end `turn_mark` looks for a line that says whether a turn runs
