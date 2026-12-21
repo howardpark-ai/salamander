@@ -121,6 +121,17 @@ def test_what_is_a_launch(tmp_path):
     assert {w["turn"] for w in read(p)["launched"]} == {"h"}
 
 
+def test_a_direct_stackshot_message_call_is_a_launch_but_another_servers_message_is_not(tmp_path):
+    p = write(tmp_path / "t.jsonl", [
+        user("h", 0, "go"),
+        assistant("a1", 1, use("toolu_1", "mcp__stackshot__message", to=" Agent-A ", text="hello there"), "tool_use"),
+        assistant("a2", 2, use("toolu_2", "mcp__other__message", to="agent-a", text="not ours"), "tool_use"),
+        assistant("a3", 3, use("toolu_3", "mcp__stackshot2__message", to="agent-a", text="not ours"), "tool_use"),
+    ])
+    got = read(p)["launched"]
+    assert [(w["id"], w["kind"], w["text"], w.get("to")) for w in got] == [("toolu_1", "message", "hello there", "agent-a")]
+
+
 @pytest.mark.parametrize("status,mapped", [("completed", "done"), ("killed", "stopped"), ("failed", "failed"), ("stopped", "failed"), ("", "failed")])
 def test_the_status_map(tmp_path, status, mapped):
     p = write(tmp_path / "t.jsonl", [user("n", 1, notice("toolu_1", status), origin="task-notification")])
