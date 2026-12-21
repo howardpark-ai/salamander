@@ -81,7 +81,7 @@ def test_with_advanced_on_each_of_them_is_in_the_page_and_the_shell_button_stays
     assert browser.evaluate("document.getElementById('shell-btn').parentElement.id") == "v3-bar-end"
     got = browser.evaluate("""[...document.querySelectorAll('#v3-screens-top a.v3-nav, #v3-screens a.v3-nav')].map((a) => a.id + ' ' + new URL(a.href).pathname + new URL(a.href).hash)""")
     assert [x.split(" ")[0] for x in got] == ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-schedules", "v3-go-machines", "v3-go-usage"], got   # Chat, then the Sessions group
-    assert [x.split(" ")[1].rsplit("/", 1)[-1] for x in got][2:] == ["schedules", "machines", "usage"], got
+    assert [x.split(" ")[1].rsplit("/", 1)[-1] for x in got][3:] == ["schedules", "machines", "usage"], got
 
 
 OVERVIEW_OFF_ABSENT = ["#ov-tab-sessions", "#ov-tab-machines", "#mc-reload", "#ov-agents", "#sp-table", "#ov-machines"]
