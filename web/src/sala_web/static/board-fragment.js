@@ -40,7 +40,8 @@
   function scrollToHash(hash) {
     const h = host();
     if (!h) return;
-    const id = hash && decodeURIComponent(hash.slice(1));
+    let id = "";
+    try { id = hash ? decodeURIComponent(hash.slice(1)) : ""; } catch { return; }   // a malformed anchor names nothing: no scroll, and the page stays
     const t = id ? h.querySelector("#" + CSS.escape(id)) : null;
     if (t) t.scrollIntoView(); else if (!id) h.scrollTop = 0;
   }

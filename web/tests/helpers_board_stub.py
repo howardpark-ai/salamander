@@ -25,6 +25,7 @@ def fragment(path: str) -> str:
             "if(b)b.onclick=function(){SSI_nav('" + BASE + "/items/b2')}}})()")
     return (f'<div data-ss-fragment="1" data-title="stub board {path}" data-lang="en" style="display:contents"><main><h1 id="where">{path}</h1>'
             f'<p><a id="to-item" href="{BASE}/items/a1">item</a> <a id="to-closed" href="{BASE}/closed">closed</a> <a id="to-home" href="{BASE}/">home</a> '
+            f'<a id="bad-hash" href="#%E0%A4%A">bad anchor</a> '
             f'<button id="nav-btn" type="button">next item</button></p>{anchors}</main><script data-ss-boot>{boot}</script></div>')
 
 

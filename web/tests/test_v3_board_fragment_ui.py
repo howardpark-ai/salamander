@@ -129,3 +129,16 @@ def test_a_bare_401_shows_the_shells_sign_in_and_never_the_boards(served, browse
     assert browser.evaluate("document.getElementById('board-fragment').childElementCount") == 0
     assert browser.evaluate("document.getElementById('board-frame').getAttribute('src') || 'about:blank'") == "about:blank", "no frame shows the board's own sign-in"
     chrome_in_place(browser, size)
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_malformed_anchor_leaves_the_fragment_alone(served, browser, monkeypatch, size):
+    at(browser, served, monkeypatch, size, path="/board?/%23%25E0%25A4%25A")   # the board's home with the anchor "#%E0%A4%A" (not valid percent-encoding)
+    shows(browser, "/")
+    assert browser.evaluate("document.body.classList.contains('board-fragment')"), "a bad anchor on load threw the fragment away"
+    assert browser.evaluate("document.getElementById('board-frame').getAttribute('src') || 'about:blank'") == "about:blank", "no frame fallback"
+    browser.evaluate("window.__errs = []; addEventListener('error', (e) => window.__errs.push(String(e.message))); ''")
+    browser.evaluate("document.querySelector('#board-fragment #bad-hash').click(); ''")
+    assert browser.evaluate("window.__errs") == [], "a tap on a bad anchor raised an error"
+    assert browser.evaluate("document.body.classList.contains('board-fragment') && " + WHERE + " === '/'")
+    chrome_in_place(browser, size)
