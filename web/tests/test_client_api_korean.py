@@ -23,7 +23,6 @@ from starlette.testclient import TestClient
 from fake_stackshot import FakeStackshot
 from sala_web import board as B
 from sala_web import itempanel as IP
-from sala_web import requestitems as RI
 from sala_web import sessions as S
 from sala_web import yourmove as YM
 from sala_web.app import create_app
@@ -50,16 +49,10 @@ def test_english_reads_carry_no_locale_and_korean_reads_carry_locale_ko(tmp_path
         ss.by_locale[("/client/items", "en")] = ss.by_locale[("/client/items", "ko")] = {"items": []}
         B.fetch_items(ss.url, ss.token, "demo-a")
         B.fetch_items(ss.url, ss.token, "demo-a", "ko")
-        RI.fetch_requests(ss.url, ss.token)
-        RI.fetch_requests(ss.url, ss.token, 24, "ko")
         YM.fetch_your_move(ss.url, ss.token)
         YM.fetch_your_move(ss.url, ss.token, "ko")
-        RI.fetch_item(ss.url, ss.token, 7)
-        RI.fetch_item(ss.url, ss.token, 7, "ko")
         assert queries(ss, "/client/items") == [{"key": "demo-a"}, {"key": "demo-a", "locale": "ko"}]
-        assert queries(ss, "/client/requests") == [{"done_hours": "24"}, {"done_hours": "24", "locale": "ko"}]
         assert queries(ss, "/client/your-move") == [{}, {"locale": "ko"}]
-        assert queries(ss, "/client/items/7") == [{}, {"locale": "ko"}]
     finally:
         ss.close()
 
@@ -122,54 +115,6 @@ def make_cfg(tmp_path):
     (cfg / "client.token").write_text(TOKEN + "\n")
     (cfg / "client.url").write_text(URL + "\n")
     return cfg / "client.token", cfg / "client.url"
-
-
-def test_the_request_items_cache_serves_each_language_its_own_title_progress_and_outcome(tmp_path):
-    asked = []
-
-    def fetch(url, token, hours=24, locale="en"):
-        asked.append(locale)
-        ko = locale == "ko"
-        return {"items": [request_row("\uc9c4\ud589" if ko else "running", KO_TITLE if ko else EN_TITLE)]}
-
-    tok, url = make_cfg(tmp_path)
-    cache = RI.RequestItemsCache(tok, url, tmp_path / "state" / "request-items.json", fetch=fetch, boards=lambda: {}, home_name="demo", read_item=None)
-
-    async def go():
-        out = {}
-        for lang in ("en", "ko", "en", "ko"):
-            cache.items(lang)
-            await cache._for(lang)._task
-            out.setdefault(lang, [(r["title"], r["progress"]) for r in cache.items(lang)])
-        return out
-
-    assert asyncio.run(go()) == {"en": [(EN_TITLE, "running")], "ko": [(KO_TITLE, "\uc9c4\ud589")]}
-    assert asked == ["en", "ko"]                                       # one read each, then served from the cache of its language
-    assert cache.items() == cache.items("en") and cache.items("ko") != cache.items("en")
-    assert (tmp_path / "state" / "request-items.json").exists() and (tmp_path / "state" / "request-items-ko.json").exists()
-
-
-def test_the_followed_items_title_is_read_in_the_ui_language(tmp_path):
-    asked = []
-
-    def read_item(url, token, n, locale="en"):
-        asked.append(locale)
-        return {"state": "your-move", "title": KO_TITLE if locale == "ko" else EN_TITLE}
-
-    def fetch(url, token, hours=24, locale="en"):
-        return {"items": []}
-
-    tok, url = make_cfg(tmp_path)
-    cache = RI.RequestItemsCache(tok, url, None, fetch=fetch, boards=lambda: {}, home_name="demo", read_item=read_item)
-    cache.watch(["create:demo#5"])
-
-    async def go():
-        cache.items("ko")
-        await cache._for("ko")._task
-        return cache.items("ko")
-
-    rows = asyncio.run(go())
-    assert [r["title"] for r in rows] == [KO_TITLE] and asked == ["ko"]
 
 
 def test_the_your_move_cache_serves_each_language_its_own_subject(tmp_path):

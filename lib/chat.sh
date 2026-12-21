@@ -1,10 +1,11 @@
-# lib/chat.sh — `sala chat log` and `sala chat delivered`: read the delivered log, what sala-web's chat view put on a visible screen. Sourced by bin/salamander;
-# the work is lib/chatlog.py and lib/chatdelivered.py (standard library, read-only).
+# lib/chat.sh — `sala chat log` and `sala chat delivered` read the delivered log, what sala-web's chat view put on a visible screen; `sala chat settle` closes one
+# promise record. Sourced by bin/salamander; the work is lib/chatlog.py and lib/chatdelivered.py (read-only) and lib/chatsettle.py (standard library).
 chat_usage() {
     cat <<'USAGE'
 usage: sala chat log --session NAME [--since T] [--until T] [--json]
        sala chat log --session NAME --check TEXT_OR_ID [--since T] [--until T]
        sala chat delivered --session NAME [--json] <message-id>...
+       sala chat settle <record-id> <message-id>
 
   "The chat" is what was rendered on the owner's screen in sala's chat view, and nothing else. The session's transcript is a record of what the model
   wrote, never proof that a message was shown. The delivered log is the record of what was shown: the page reports each message once it sits in the
@@ -34,6 +35,10 @@ usage: sala chat log --session NAME [--since T] [--until T] [--json]
                   drawn     that reply is in the delivered log (reply and drawn_at set)
                 Read-only: it writes no file and takes no lock. A reply drawn before the log began reads as answered.
 
+  settle        close one open promise record (the "Waiting for an answer" panel) by naming the chat message that answered it, for an answer that carried
+                no `kept` mark. The message id is one `sala chat log` prints, or the store line's. Exit 1, nothing changed: the record is not open, or the message
+                is not a reply to the owner in the chat record after the promise.
+
   Exit: 0 done (--check: a match; delivered: the states are the answer), 1 --check found no match or an unanswered relay, 2 a call that is wrong (no --session, an unknown option, a time
   that is not one, a message id of another shape, more than 50, a session the registry does not know) or a --check that could not run to an answer (any error line).
 USAGE
@@ -41,8 +46,10 @@ USAGE
 case "${1:-}" in
     ''|-h|--help|help) chat_usage; [ -n "${1:-}" ] || exit 2; exit 0 ;;
     log|delivered) case "${2:-}" in -h|--help) chat_usage; exit 0 ;; esac ;;
+    settle) shift; case "${1:-}" in -h|--help) chat_usage; exit 0 ;; esac
+            export SALA_STATE_DIR SALA_SESSIONS_FILE; exec python3 -I -S "$SALA_ROOT/lib/chatsettle.py" "$@" ;;
     -*) echo "sala chat: unknown option '$1'" >&2; chat_usage >&2; exit 2 ;;
-    *) echo "sala chat: unknown verb '$1' (log, delivered)" >&2; chat_usage >&2; exit 2 ;;
+    *) echo "sala chat: unknown verb '$1' (log, delivered, settle)" >&2; chat_usage >&2; exit 2 ;;
 esac
 export SALA_STATE_DIR SALA_TZ SALA_SESSIONS_FILE SALA_PROJECTS
 exec python3 -I -S "$SALA_ROOT/lib/chatlog.py" "$@"

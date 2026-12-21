@@ -33,7 +33,7 @@ def held_rows() -> list[dict]:
     now = int(time.time())
     return [{"text": "Older ask", "state": "answer-ready", "why": "", "at": now - 900, "sent": now - 1000, "answer": "u-old", "pressable": True, "reply_head": HOSTILE},
             {"text": "Newer ask", "state": "answer-ready", "why": "", "at": now - 300, "sent": now - 400, "answer": "u-new", "reply_head": "Second reply"},
-            {"text": "Free ask", "state": "deliver-now", "why": "", "at": now - 100, "sent": now - 200, "answer": "u-free", "reply_head": "Free reply"}]
+            {"text": "Free ask", "state": "arrived", "why": "", "at": now - 100, "sent": now - 200, "answer": "u-free", "reply_head": "Free reply"}]
 
 
 def rows(browser):

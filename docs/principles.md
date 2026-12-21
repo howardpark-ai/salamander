@@ -8,7 +8,8 @@ Each principle has a code `SA-NN`, the principle, a why where one is recorded an
 
 A message the user sent that is still unanswered always shows as a row under in-progress.
 Why: what is pending must not be missing from the panel.
-Test: test_panel_close
+Test: no test yet
+Note: not yet reconciled with today's code. The panel lists open promise records only, so a sent message that got no promise has no row.
 
 ## SA-02 The panel is right as a whole
 
@@ -49,8 +50,8 @@ Test: no test yet
 
 An answer to the user's message must reliably reach the user. Its state (being prepared, ready but not yet delivered, delivered) and the place to find it must be clear and predictable. The chat must not fill with messages until it is hard to read. A quick answer goes to the chat at once, or a ready row waits in the panel for a tap. When a board item is created, the chat says so.
 Why: the user should not have to keep checking another place to see the whole picture.
-Test: test_request_items
-Note: the test covers one request handed to an item keeping a single row until its result is drawn. It does not check that the chat reports a created board item.
+Test: test_promise_panel
+Note: the test covers a promised answer keeping its row until its message is drawn. It does not check that the chat reports a created board item.
 
 ## SA-09 The last chat message decides where the next goes
 
@@ -74,7 +75,7 @@ Note: today an answer left unanswered for a day becomes a question on the user's
 
 The panel assumes no fixed time limit (such as 3 or 24 hours) that the user never set.
 Test: no test yet
-Note: the code once carried such limits.
+Note: not yet reconciled with today's code: after one hour (unless the config says otherwise) a record whose answer the chat holds with no drawn report closes from the record, and an unanswered one alerts the session's lead. No record closes on its age.
 
 ## SA-13 One clear source of truth for each thing
 
@@ -104,6 +105,7 @@ Note: the owner has decided the rule itself. The server no longer replays a held
 
 The panel draws the prompts not yet answered from the app's own chat record.
 Test: test_chat_record
+Note: not yet reconciled with today's code. The panel draws open promise records, not prompts.
 
 ## SA-18 Panel fixes merge as soon as they are ready
 

@@ -23,7 +23,7 @@ ROW = "document.querySelector('#chat-strip-onit-panel .back-row')"
 
 
 def merged(n: int) -> list[dict]:
-    """One merged row of `n` open requests of the session (what panelrows.compute sends): newest first, the row dated by the oldest."""
+    """One merged row of `n` open requests of the session (what promiserows.compute sends): newest first, the row dated by the oldest."""
     now = int(time.time())
     reqs = [{"mid": f"u{i}", "text": f"Request number {i} with some words of his own", "sent": now - 600 * (n - i) - 60} for i in range(n, 0, -1)]
     return [{"text": reqs[0]["text"], "state": "working", "why": "", "mid": reqs[0]["mid"], "sent": reqs[-1]["sent"], "n": n, "reqs": reqs}]

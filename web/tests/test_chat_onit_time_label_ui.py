@@ -1,9 +1,8 @@
 """The time a row of the "In progress" list shows on hover says what it is the time of (a headless Chromium; skipped where none is installed, GitHub CI runs it).
 
-For a board item's row with a last progress, one with only the time it was asked, one with both (asked older), a request's row with the time it was sent and a
-request's row with only the time its line was set, in English and Korean, at 320, 360 and 390 px:
+For a row of one request and a row of several (the oldest one's time), in English and Korean, at 320, 360 and 390 px:
   - the row's hover text and the hover text of the short time at the end of the title line carry the words, then the exact time:
-    "last progress T", "asked T", "asked T . last progress T", "asked T", "since T" (the Korean pages the same in Korean);
+    "asked T", "oldest T" (the Korean pages the same in Korean);
   - a touch long-press on the row shows the same words and time as its exact line;
   - the short time ("5m") and the row words are not changed;
   - inside the wait (the long-press line open), the row, the title and the short time do not overlap and the page has no sideways scroll.
@@ -33,27 +32,19 @@ def cp(*codes: int) -> str:
 
 
 ASKED_KO = cp(0xC694, 0xCCAD)
-LAST_KO = cp(0xB9C8, 0xC9C0, 0xB9C9, 0x20, 0xC9C4, 0xD589)
-SINCE_KO = cp(0xBD80, 0xD130)
+OLDEST_KO = cp(0xAC00, 0xC7A5, 0x20, 0xC624, 0xB798, 0xB41C)
 
 # title -> the pattern its hover text must match, in each language
 EXPECT = {
-    "lp": {"en": rf"last progress {T}", "ko": rf"{LAST_KO} {T}"},
-    "asked": {"en": rf"asked {T}", "ko": rf"{ASKED_KO} {T}"},
-    "both": {"en": rf"asked {T} \u00b7 last progress {T}", "ko": rf"{ASKED_KO} {T} \u00b7 {LAST_KO} {T}"},
     "request": {"en": rf"asked {T}", "ko": rf"{ASKED_KO} {T}"},
-    "since": {"en": rf"since {T}", "ko": rf"{T}{SINCE_KO}"},
+    "several": {"en": rf"oldest {T}", "ko": rf"{OLDEST_KO} {T}"},
 }
 
 
 def motion(now: int) -> list[dict]:
-    asked, last = now - 19 * HOUR, now - 1800
-
-    def item(name: str, n: int, **times) -> dict:
-        return {"text": f"Row {name}", "state": "working", "item": {"id": f"demo-board-dev#{1400 + n}", "url": f"https://example.com/moves/{n}"}, **times}
-
-    return [item("lp", 1, at=last), item("asked", 2, sent=asked), item("both", 3, sent=asked, at=last),
-            {"text": "Row request", "state": "working", "sent": asked}, {"text": "Row since", "state": "working", "at": last}]
+    asked = now - 19 * HOUR
+    reqs = [{"mid": "u2", "text": "Row several", "sent": now - HOUR}, {"mid": "u1", "text": "an earlier request", "sent": asked}]
+    return [{"text": "Row request", "state": "working", "sent": asked}, {"text": "Row several", "state": "working", "sent": asked, "n": 2, "reqs": reqs}]
 
 
 # per row: the row's hover text, the short time's hover text and text, the exact line after a touch long-press, and the boxes
@@ -62,7 +53,7 @@ READ = r"""(async () => {
   const rows = [...document.querySelectorAll('#chat-strip-onit-panel .back-row')];
   const out = {};
   for (const row of rows) {
-    const title = row.querySelector('.v3-title, .wait-title, .wait-link'), key = title.textContent.replace('Row ', '').trim();
+    const title = row.querySelector('.v3-title, .wait-title, .wait-link'), key = title.textContent.includes('several') ? 'several' : 'request';
     const ago = row.querySelector('.v3-ago');
     const before = { tip: row.title, agoTip: ago.title, agoText: ago.textContent, aria: ago.getAttribute('aria-label') };
     row.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true }));
@@ -86,7 +77,7 @@ def test_the_hover_time_of_a_row_says_what_it_is_the_time_of(served, browser, mo
     req = urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"lang": lang}).encode(), method="PUT", headers={"Content-Type": "application/json"})
     urllib.request.urlopen(req, timeout=60).read()
     open_v3(browser, served, monkeypatch, (width, 844), doc=api_chat(waiting=[], motion=motion(int(time.time()))))
-    assert wait_for(browser, "!document.getElementById('chat-strip-onit-panel').hidden && document.querySelectorAll('#chat-strip-onit-panel .back-row').length === 5", 10.0)
+    assert wait_for(browser, "!document.getElementById('chat-strip-onit-panel').hidden && document.querySelectorAll('#chat-strip-onit-panel .back-row').length === 2", 10.0)
     time.sleep(0.5)
     got = browser.evaluate(READ)
     rows = got["rows"]

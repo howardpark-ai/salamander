@@ -508,7 +508,6 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 :is(#chat-strip-wait, #chat-wait-band) .back-mark { display: none; }   /* the state mark of a row is drawn by the v3 sheet (v3-strip.css) only */
 :is(#chat-strip-wait, #chat-wait-band) .back-mark { color: var(--muted); }
 :is(#chat-strip-wait, #chat-wait-band) .back-mark:is(.ready, .arrived) { color: var(--label-fg, var(--link)); }
-:is(#chat-strip-wait, #chat-wait-band) .back-mark.stuck { color: var(--warn); }
 :is(#chat-strip-wait, #chat-wait-band) .back-head { margin-top: 2px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; line-height: 18px; color: var(--muted); }
 :is(#chat-strip-wait, #chat-wait-band) .back-row.pressable { --bar: var(--accent); cursor: pointer; }
 :is(#chat-strip-wait, #chat-wait-band) .back-row.pressable:hover { background: var(--strip-row-hover); }
@@ -520,7 +519,6 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 :is(#chat-strip-wait, #chat-wait-band) .open-orig-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; padding: 8px 12px; max-width: 100%; }
 :is(#chat-strip-wait, #chat-wait-band) .open-orig-when { font-size: 12px; color: var(--faint); }
 :is(#chat-strip-wait, #chat-wait-band) .open-orig-close { align-self: flex-start; font-size: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 4px 12px; color: var(--text); cursor: pointer; }
-:is(#chat-strip-wait, #chat-wait-band) .back-state.stuck { color: var(--warn); font-weight: 600; }
 /* TWO ROWS (a grid): row 1 is the item's number (never cut, never wrapped), the "new" tag and what the row says (the since text, the buttons, the state word), all on one baseline and packed to the left; row 2 is the title alone, cut with an ellipsis when it is too long. The arrow of a row that
    can open is at the right end, centred between the two rows. The .wait-subj wrapper spans both rows and is a subgrid, so its number, title and tag sit in the line's own tracks, and what follows them in row 1 (the since text) packs after the tag. */
 :is(#chat-strip-wait, #chat-wait-band) .wait-line { display: grid; grid-template-columns: auto auto auto auto minmax(0, 1fr) auto; grid-template-rows: 20px 20px; align-items: baseline; min-width: 0; }

@@ -1,7 +1,7 @@
 """The panel's lines drawn by the same rule as the screen's (stage P2f): the chat store decides which messages and replies the chat draws (chatview.py), and the
 strip's facts (stripfacts.py, read from the transcript) are corrected to say the same.
 
-The panel's ROWS still come from the request ledger and the transcript's work (a launch, its end): the store holds neither. What the store changes is the
+The strip's rows come from the transcript's work (a launch, its end), which the store does not hold. What the store changes is the
 `messages` and `replies` facts, the lines the panel's gate (deliveryqueue.decide, through stripproject) reads as "what the chat shows":
   - a transcript reply the store holds as a line the screen does not draw (a reply to sessions only, a refused or voided one, a stub of a turn the owner did
     not start: chatview._lines) becomes `void`, so it is nobody's answer and no row waits for it;

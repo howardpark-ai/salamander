@@ -23,8 +23,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from sala_web import chatcapture as CAP
-from sala_web import chatledger as LG
 from sala_web import chatpage as CP
 from sala_web import stripfacts as SF
 from sala_web import stripsource as SSRC
@@ -57,14 +55,11 @@ class World:
             f.write(f"{stamp}\t{NAME}\t{uuid}\t{kind}\t000000000000\ttext\n")
 
     def doc(self, now_s, sess="same"):
-        at = int((T0 + now_s) * 1000)
-        CAP.Watcher(self.state, now=lambda: at / 1000).tick(self.transcript, None)      # the ledger is fed as the app feeds it: capture meets the transcript, then the delivered log settles
-        LG.settle(self.state, at)
         return CP.assemble(name=NAME, display="A", owner="Rowan", sess=self.sess if sess == "same" else sess, projects_dir=self.projects, zone=None,
                            now_ms=int((T0 + now_s) * 1000), board_doc={"sessions": {}}, cache=self.cache, rendered_dir=self.state)
 
     def motion_at(self, now_s):
-        return self.doc(now_s)["motion"]
+        return SSRC.rows(self.sess, self.projects, self.state, T0 + now_s, self.cache.setdefault("strip", {})) or []
 
     def rows(self, now_s):
         return [(r["text"], r["state"], r["why"]) for r in self.motion_at(now_s)]
@@ -109,7 +104,7 @@ def test_a_facts_error_shows_no_rows_and_logs_once_a_minute(w, monkeypatch, capl
     monkeypatch.setattr(SF, "read_facts", boom)
     caplog.set_level(logging.WARNING, logger="sala_web")
     for now_s, logged in ((100, 1), (110, 1), (159, 1), (161, 2), (170, 2)):   # one line a minute at most
-        assert [r["state"] for r in w.motion_at(now_s)] == ["working"]             # never raises; the ledger still holds the request, drawn with no facts of its work
+        assert w.motion_at(now_s) == []                                            # never raises, no rows stand
         assert sum("strip-source" in r.getMessage() for r in caplog.records) == logged, now_s
     monkeypatch.setattr(SF, "read_facts", real)
     assert w.rows(200) == [(ASK, "open", "")]                                  # the next good read is computed again
@@ -128,20 +123,20 @@ def test_an_absent_session_has_no_computed_rows(w):
 
 # ---------- his question, work handed to a background Agent, the turn ends ----------
 
-def test_work_handed_to_a_background_agent_keeps_the_row_until_the_digest_is_drawn(w, monkeypatch):
+def test_work_handed_to_a_background_agent_keeps_its_line_until_the_digest_is_drawn(w, monkeypatch):
     turn = background_agent_turn()
     w.lines(*turn)
     assert w.rows(10) == [(ASK, "open", "")]                                  # the turn ended (a2 is its reply) and the Agent has not finished: still open
-    assert w.rows(3000) == [(ASK, "open", "")]                                # however long the Agent runs
+    assert w.rows(3000) == [(ASK, "open", "")]                                # however long the Agent runs (within a day)
+    w.draw("a2", 3)                                                            # his screen drew the "handed it off" reply: that is not the answer
+    assert w.rows(60) == [(ASK, "open", "")]
     w.lines(*turn, user("n1", 20, notice("toolu_A"), origin="task-notification"))
     assert w.rows(25) == [(ASK, "working", "")]                               # the Agent finished, the digesting turn has not replied
     w.lines(*turn, user("n1", 20, notice("toolu_A"), origin="task-notification"), assistant("a3", 21, say("The agent found a slow test.")))
-    assert w.rows(30) == [(ASK, "deliver-now", "")]                           # the answer is written and the screen has not drawn it: the ledger holds the row open
+    assert w.rows(30) == [(ASK, "deliver-now", "")]                           # the answer is written and not drawn
     w.draw("a3", 22)
-    assert w.rows(40) == [(ASK, "working", "")]                               # the digest answers the task notice (a peer's), not him: drawing it closes nothing of his
-    w.draw("a2", 41)
-    assert w.rows(50) == []                                                   # the reply to him is drawn: closed
-    assert w.rows(40 + 700) == []
+    assert w.rows(40) == []
+    assert w.rows(40 + 700) == []                                              # and then it is gone
     w.cache = {}
     assert w.rows(40 + 700) == []                                              # a cold read of the same files gives the same rows (a restart)
 
@@ -160,25 +155,22 @@ def message_turn(*middle):
             assistant("a2", 4, say("I asked."))]
 
 
-def test_a_stackshot_message_with_no_id_is_still_the_open_request_until_its_reply_is_drawn(w, monkeypatch):
-    w.lines(*message_turn(sent("toolu_M", 2)))     # the sender's result has no `message id`: no work for a line, but the request is the ledger's row
-    for now_s in (30, 3600, 20 * 3600):
-        assert w.rows(now_s) == [("ask the peer about the log", "working", "")], now_s
-    w.draw("a2", 40)
-    assert w.rows(60) == []                                                      # the reply was drawn: closed
+def test_a_stackshot_message_with_no_id_makes_no_row_at_any_time(w, monkeypatch):
+    w.lines(*message_turn(sent("toolu_M", 2)))     # the sender's result has no `message id`
+    for now_s in (30, 3600, 20 * 3600, 23 * 3600 + 3000):
+        assert w.rows(now_s) == [], now_s                                        # not open for a day...
+    assert w.rows(24 * 3600 + 100) == []                                         # ...and not closed wrongly either: never drawn
 
 
-def test_a_stackshot_message_with_an_id_is_a_row_that_closes_with_its_reply(w, monkeypatch):
+def test_a_stackshot_message_with_an_id_is_a_line_that_waits_on_its_reply(w, monkeypatch):
     first = message_turn(sent("toolu_M", 2, "m-0a1b2c3d"))
     w.lines(*first)
     assert w.rows(60) == [("ask the peer about the log", "open", "")]
     reply = [peer("p", 20, " · id m-99887766 · re m-0a1b2c3d"), assistant("a3", 21, say("They looked at it."))]
     w.lines(*first, *reply)
-    assert [r[0] for r in w.rows(30)] == ["ask the peer about the log"]         # their reply is written and not drawn: still the ledger's row
+    assert w.rows(30) == [("ask the peer about the log", "deliver-now", "")]
     w.draw("a3", 31)
-    assert [r[0] for r in w.rows(40)] == ["ask the peer about the log"]      # the line after the peer's message answers the peer, not him
-    w.draw("a2", 41)
-    assert w.rows(50) == []                                                   # the reply to him is drawn: closed
+    assert w.rows(40) == []
 
 
 def test_an_agent_in_the_same_turn_keeps_the_row_when_the_message_has_no_id(w, monkeypatch):
@@ -219,8 +211,8 @@ def test_a_reply_that_hands_the_work_on_is_a_deliver_now_row_with_nothing_to_tap
         assert (row["text"], row["state"]) == (ASK, "deliver-now")
         assert set(row) <= {"mid", "text", "state", "why", "at", "sent", "reply_head", "due_handoff"}      # no ready, no tapped, no item: no tap on this row
         assert row["reply_head"] == "The agent found a slow test."
-    w.draw("a3", 7000)                      # the reply was drawn: it answered a task notice (not him), so the ledger keeps his request open
-    assert w.rows(7030) == [(ASK, "working", "")]
+    w.draw("a3", 7000)                      # the reply was drawn
+    assert w.rows(7030) == []
 
 
 def test_an_arrived_row_nothing_closed_stays_past_two_hours(w, monkeypatch):
@@ -388,22 +380,18 @@ def answered_turn():
     return [*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"), assistant("a3", 21, say("The agent found a slow test."))]
 
 
-def test_a_written_answer_stays_a_row_until_it_is_drawn_or_a_later_request_supersedes_it(w):
-    """A screen that never reports the reply as drawn (a hidden tab) must not keep the row all day: his next request closes it (chatledger.supersede)."""
+def test_a_written_answer_the_screen_never_drew_is_a_line_that_waits(w):
+    """All the work ended and the session replied to it: the line says the answer is written and not drawn."""
     w.lines(*answered_turn())
     for now_s in (30, 3600, 20 * 3600):
         assert w.rows(now_s) == [(ASK, "deliver-now", "")], now_s
     assert SSRC.owed(w.sess, w.projects, w.state, T0 + 30, {}) == frozenset({"a3"})     # the thread still learns of the reply it owes
-    w.lines(*answered_turn(), user("h2", 30, "a later request"))
-    assert w.rows(40) == [("a later request", "working", "")]                # the old row is closed by the later request, which is the one open row now
 
 
-def test_a_drawn_acknowledgement_closes_the_row(w):
-    """The ledger closes a request when a reply to the person is drawn, whatever the reply says (no guess from its words)."""
+def test_an_acknowledgement_is_not_an_answer(w):
     w.lines(*background_agent_turn())                                           # "I handed that to an agent.", and the agent still runs
-    assert w.rows(20 * 3600) == [(ASK, "open", "")]
     w.draw("a2", 3)
-    assert w.rows(20 * 3600 + 10) == []
+    assert w.rows(20 * 3600) == [(ASK, "open", "")]
 
 
 def test_a_reply_that_hands_the_work_on_keeps_the_row_until_that_work_ends_too(w):
@@ -416,13 +404,13 @@ def test_a_reply_that_hands_the_work_on_keeps_the_row_until_that_work_ends_too(w
     assert w.rows(50) == [(ASK, "deliver-now", "")]                            # written, not drawn: the ledger keeps the row
 
 
-def test_a_request_whose_reply_was_never_drawn_is_closed_by_his_next_one_and_its_passed_reply_is_not_owed(w):
+def test_a_passed_reply_that_handed_the_work_on_is_not_delivered_but_the_running_work_keeps_its_row(w):
     w.lines(*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"),
             assistant("b1", 21, use("toolu_B", "Agent", description="fix", run_in_background=True), "tool_use"),
             assistant("a3", 22, say("It found the cause. A second agent is fixing it.")),
             user("h2", 30, "unrelated question"), assistant("a4", 31, say("Unrelated answer.")))
     w.draw("a4", 40)
-    assert w.rows(50) == []                       # a2 (his first turn's reply) was recorded and never drawn; h2 came after it: superseded_by_later_turn
+    assert w.rows(50) == [(ASK, "working", "")]
     assert SSRC.owed(w.sess, w.projects, w.state, T0 + 50, {}) == frozenset()
 
 
@@ -441,38 +429,11 @@ def test_work_handed_on_after_the_first_of_two_ends_keeps_the_row_when_the_secon
 
 # ---------- a drawn reply leaves at once ----------
 
-def test_a_drawn_reply_to_a_task_notice_closes_nothing_of_his(w, monkeypatch):
-    """The reply to a notice is addressed to the session, not to him: drawing it does not answer his request (the ledger's rule)."""
+def test_a_drawn_reply_leaves_no_row(w, monkeypatch):
+    """A drawn reply leaves no row (delivered at once); before the draw it is a row while the work it started runs."""
     w.lines(*handed_on_turn())
-    assert w.rows(30 - 1) == [(ASK, "deliver-now", "")]
     w.draw("a3", 30)
-    assert w.rows(60) == [(ASK, "working", "")]
+    assert w.rows(60) == []
+    assert w.rows(30 - 1) == [(ASK, "deliver-now", "")]
 
 
-# ── the words of an answer-ready row of a held peer reply (stripsource.peer_label) ──────────────────────────
-TRIGGER = ("from: demo-relay\n[stackshot message] from demo-relay at 10:05 id m-1\n"
-           "[demo-a#12](https://example.test/demo-a/items/12) needs a decision on the cache\nmore words")
-
-
-def test_the_label_is_the_item_ref_and_the_subject_of_the_message_that_started_the_turn():
-    got = SSRC.peer_label(TRIGGER, "Option two is ready")
-    assert got.startswith("demo-a#12") and "needs a decision on the cache" in got
-
-
-def test_the_label_is_the_sender_when_the_message_names_no_item():
-    assert SSRC.peer_label("from: demo-relay\n[stackshot message] from demo-relay id m-2\nwhich option?", "x") == "demo-relay which option?"
-    tag = '<cross-session-message from-name="demo-relay">\nwhich option?\n</cross-session-message>'
-    assert SSRC.peer_label(tag, "x") == "demo-relay which option?"
-
-
-def test_the_label_is_the_reply_head_with_no_message_and_never_markup_or_an_address():
-    got = SSRC.peer_label("", "[demo-a#12](https://example.test/demo-a/items/12) is done, see https://example.test/x")
-    assert got.startswith("demo-a#12 is done")
-    for text in (got, SSRC.peer_label(TRIGGER, "r"), SSRC.peer_label("", "**bold** `code` text")):
-        assert "](" not in text and "http" not in text and "*" not in text and "`" not in text
-    assert len(SSRC.peer_label(TRIGGER + "x" * 300, "r")) <= SSRC.LABEL_MAX
-
-
-def test_a_peer_row_has_the_reply_head_in_plain_words():
-    row = SSRC.peer_row([{"id": "m-9", "ts": 5000, "text": "[demo-a#12](https://example.test/demo-a/items/12)'s fix is in", "copy": None, "trigger": TRIGGER}])
-    assert row["answer"] == "m-9" and row["reply_head"] == "demo-a#12's fix is in" and row["text"].startswith("demo-a#12 ")

@@ -542,7 +542,7 @@ def _has_screen(root: Path, session: str, stem: str) -> bool:
 
 
 def _check_root(root: Path) -> None:
-    """The refusal `chatledger.rows` makes: a root that is no folder, or the chat-record folder itself, would read as an empty store and hide the mistake."""
+    """A root that is no folder, or the chat-record folder itself, would read as an empty store and hide the mistake."""
     if not Path(root).is_dir():
         raise ValueError(f"store root {str(root)!r} is not a directory; expected sala's state dir (it holds {RC.DIR_NAME}/)")
     if (Path(root) / DIR_NAME).is_dir() and not (Path(root) / RC.DIR_NAME).exists():

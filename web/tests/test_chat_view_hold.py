@@ -19,7 +19,6 @@ Held here, on made-up transcripts and stores under tmp_path (names are invented)
 
 from __future__ import annotations
 
-import datetime
 import shutil
 import time
 
@@ -28,15 +27,16 @@ import pytest
 import test_chatturns as TT
 from sala_web import chatcausal as CC
 from sala_web import chatopen as CO
+from sala_web import stripsource as SSRC
+from sala_web import stripproject as SP
 from sala_web import chatstore as CS
 from sala_web import chatsuperseded as CSUP
-from sala_web import chatpage as CP
 from sala_web import chatview as CV
 from test_chat_causal import ASK, NAME, OTHER, OWNER, SID, World, relay_shape, task, two_works_then_another_question
 from test_chat_thread import said
 from test_chat_view import CWD, RELAY, home, sess
 from test_chat_open import live, open_      # noqa: F401 - the route's server fixture
-from helpers_chat_held import feed_ledger, shifted
+from helpers_chat_held import shifted
 from test_strip_facts import T0, assistant, say, user
 
 PEER_NAME = "alpha"      # the chat store's session name in the plain cases
@@ -296,24 +296,22 @@ def pw(w, monkeypatch):
 
 
 def strip(w, now_s=60):
-    """GET /api/chat's rows, as chatpage.assemble gives them (the request ledger fed first, as the app does)."""
-    feed_ledger(w.state, w.path, T0 + now_s - 10)
-    doc = CP.assemble(name=NAME, display="Sala", owner=OWNER, sess=w.sess, projects_dir=w.projects, zone=datetime.timezone.utc, now_ms=int((T0 + now_s) * 1000), board_doc={},
-                      cache={}, rendered_dir=w.state)
-    return [r for r in doc["motion"] if r.get("state") == "answer-ready"]
+    """The held replies a tap releases, one per group, as stripsource.peers gives them."""
+    got = SSRC.peers(w.sess, w.projects, w.state, T0 + now_s, {}, CC._FACTS, CC._LOCK, OWNER)
+    return [{"answer": g[0]["id"], "reply_head": SP.head_of(g[0]["text"])} for g in got]
 
 
-def test_a_held_reply_to_an_ordinary_peer_turn_is_an_answer_ready_row(pw):
+def test_a_reply_to_an_ordinary_peer_turn_is_held_for_a_tap(pw):
     peer_store(pw)
     assert HELD_ANSWER not in world_texts(pw)
     [row] = strip(pw)
-    assert row["text"] == "beta-dev which option?" and row["reply_head"].startswith("Option two is ready") and row["pressable"] is True and row["answer"] == next(x["id"] for x in CS.lines(pw.state, NAME) if x["body"] == HELD_ANSWER)
+    assert row["reply_head"].startswith("Option two is ready") and row["answer"] == next(x["id"] for x in CS.lines(pw.state, NAME) if x["body"] == HELD_ANSWER)
 
 
-def test_a_held_reply_the_transcript_has_no_copy_of_is_an_answer_ready_row(pw):
+def test_a_reply_the_transcript_has_no_copy_of_is_held_for_a_tap(pw):
     peer_store(pw, copy=False)
     assert HELD_ANSWER not in world_texts(pw)
-    assert [(r["text"], r["reply_head"][:10]) for r in strip(pw)] == [("beta-dev which option?", "Option two")]
+    assert [r["reply_head"][:10] for r in strip(pw)] == ["Option two"]
 
 
 def test_a_held_reply_the_owner_wrote_after_is_no_row(pw):
@@ -394,17 +392,13 @@ def test_a_tap_on_the_row_releases_the_reply_into_the_chat_and_the_row_is_gone(l
     uuid = next(x["id"] for x in CS.lines(state, live["name"]) if x["body"] == HELD_ANSWER)
     from helpers_chat_held import call
 
-    def motion():
-        return [r for r in call(live["url"] + "/api/chat", method="GET")[1]["motion"] if r.get("state") == "answer-ready"]
-
     def thread():
         return [m for m in call(live["url"] + "/api/chat/thread", method="GET")[1]["messages"] if m["role"] == "assistant"]
 
-    assert [r["answer"] for r in motion()] == [uuid] and motion()[0]["pressable"] is True
     assert HELD_ANSWER not in repr(thread())
     code, doc = open_(live, uuid)
     assert code == 200 and doc["ok"] is True and doc["again"] is False and doc["released"] == [uuid]
-    assert motion() == [] and HELD_ANSWER in repr(thread())
+    assert HELD_ANSWER in repr(thread())
     code, doc = open_(live, uuid)
     assert code == 200 and doc["again"] is True
     assert open_(live, "not-a-held-reply")[0] == 404
@@ -458,15 +452,3 @@ def test_a_reply_released_before_the_log_kept_times_keeps_its_own_time(tmp_path)
     got = next(m for m in page["messages"] if m["uuid"] == ident)
     assert CV._stamp_ms(got) == was
     assert CSUP.released_at(root) == {}
-
-def test_held_rows_beyond_eight_are_all_listed_and_counted_with_the_computed_ones(pw, monkeypatch):
-    peer_store(pw)
-    groups = [[{"id": f"held-{n:02d}", "text": f"Held answer number {n}", "ts": int((T0 + 100 + n) * 1000)}] for n in range(21)]
-    monkeypatch.setattr(CP.SS, "peers", lambda *a, **k: groups)
-    feed_ledger(pw.state, pw.path, T0 + 50)
-    doc = CP.assemble(name=NAME, display="Sala", owner=OWNER, sess=pw.sess, projects_dir=pw.projects, zone=datetime.timezone.utc, now_ms=int((T0 + 200) * 1000), board_doc={},
-                      cache={}, rendered_dir=pw.state)
-    ready = [r["answer"] for r in doc["motion"] if r.get("state") == "answer-ready"]
-    assert sorted(ready) == [f"held-{n:02d}" for n in range(21)]
-    assert doc["count"] == len(doc["motion"]) >= 21
-    assert ready == [f"held-{n:02d}" for n in range(20, -1, -1)]      # newest first

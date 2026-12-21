@@ -101,11 +101,11 @@ SHAPE = """(() => [...document.querySelectorAll(':is(#chat-strip-wait, #chat-wai
 def test_every_row_has_the_same_shape_and_the_tabs_show_both_counts(served, browser, monkeypatch):
     open_v3(browser, served, monkeypatch, DESKTOP)
     rows = browser.evaluate(SHAPE)
-    assert len(rows) == 5, rows                       # 2 moves, 3 lines of the second list (the one with no item has no number)
+    assert len(rows) == 5, rows                       # 2 moves, 3 rows of the second list
     assert {r["facts"] for r in rows} == {"v3-ago"}, rows   # no owner's name on a row: it would say the same on each
     assert all(r["last"] for r in rows), rows
-    # a line with a board item has its number and a title button (the number of a line of the second list is a link, a row of the first list's is text); the line with no item has no number and a plain title
-    assert sorted(r["shape"] for r in rows) == ["a.id,button.title"] * 2 + ["span.id,button.title"] * 2 + ["span.wait-title"], rows
+    # a row of the first list has its number (text) and a title button; a row of the second list has no number and a plain title
+    assert sorted(r["shape"] for r in rows) == ["span.id,button.title"] * 2 + ["span.wait-title"] * 3, rows
     tabs = browser.evaluate("[...document.querySelectorAll('#chat-strip-wait [role=tab]')].map((t) => t.textContent.trim())")
     assert tabs == ["Your move · 2"], tabs      # the second list is the band above the input
     got = browser.evaluate("""(() => [...document.querySelectorAll(':is(#chat-strip-wait, #chat-wait-band) .v3-title')].map((b) => ({ type: b.type, href: b.getAttribute('href'),
@@ -122,7 +122,7 @@ def test_the_facts_say_how_long_ago_and_the_first_lists_rows_have_no_time(served
     assert {r["who"] for r in got} == {0}, got   # the owner's name ("Ada" in this world) is on no row
     moves = [r for r in got if "back-row" not in r["cls"]]
     assert [r["ago"] for r in moves] == ["", ""], got
-    # the time at the end of a row's title line is the short one (relative words alone); the longer "asked ... last progress ..." wording is shown by a long press
+    # the time at the end of a row's title line is the short one (relative words alone); the longer "asked ..." wording is shown by a long press
     assert [r["ago"] for r in got if "back-row" in r["cls"]] == ["2 hours ago", "5 min ago", "just now"], got
     assert all(r["own"] and set(r["own"]) == {"none"} for r in got if "back-row" in r["cls"]), got   # the page's own since text is not drawn beside it
 
@@ -140,9 +140,6 @@ def test_on_a_phone_a_press_on_a_title_raises_one_event_and_opens_no_window(serv
     got = browser.evaluate("({ opened: window.__opened, windows: window.__windows, href: location.href })")
     assert got["opened"] == [{"key": "6", "id": "demo#6", "url": "https://example.com/moves/6", "title": "Pick a venue", "on": "BUTTON"}], got
     assert got["windows"] == 0 and got["href"] == here, got
-    open_list(browser, ONIT_TAB)
-    click(browser, "document.querySelector('#chat-strip-onit-panel .wait-row .v3-title')")
-    assert [o["key"] for o in browser.evaluate("window.__opened")] == ["6", "7"]
 
 
 @pytest.mark.parametrize("name,code,vk,text", [("Enter", "Enter", 13, "\r"), (" ", "Space", 32, " ")], ids=["enter", "space"])
@@ -223,7 +220,7 @@ def test_the_answer_frame_is_the_same_node_after_the_strip_is_drawn_again_and_th
     assert browser.evaluate("document.querySelector('#chat-strip-wait-panel .ans-toggle').getAttribute('aria-expanded')") == "true"
     browser.evaluate("window.__frame = document.querySelector('#chat-strip-wait-panel .ans-slot iframe'); window.__row = document.querySelector('#chat-strip-wait-panel .ans'); ''")
     now = int(time.time())
-    browser.evaluate("(() => { window.__chat = Object.assign({}, window.__chat, { motion: window.__chat.motion.concat([{ text: 'One more', at: %d }]) }); loadChatMarks(); return ''; })()" % now)
+    browser.evaluate("(() => { window.__chat = Object.assign({}, window.__chat, { motion: window.__chat.motion.concat([{ text: 'One more', sent: %d }]) }); loadChatMarks(); return ''; })()" % now)
     assert wait_for(browser, "document.querySelectorAll('#chat-strip-onit-panel .wait-row').length === 4", 10.0)
     same = browser.evaluate("""({ frame: document.querySelector('#chat-strip-wait-panel .ans-slot iframe') === window.__frame, row: document.querySelector('#chat-strip-wait-panel .ans') === window.__row,
       title: document.querySelector('#chat-strip-wait-panel .ans .v3-title').tagName, facts: document.querySelectorAll('#chat-strip-wait-panel .ans .v3-facts').length })""")
@@ -236,8 +233,8 @@ LOOK = """(() => { const num = (c) => { const v = (c.match(/[\\d.e-]+/g) || []).
   const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
   const vw = document.documentElement.clientWidth;
   return { vw, scroll: document.documentElement.scrollWidth,
-    titles: [...document.querySelectorAll(':is(#chat-strip-wait, #chat-wait-band) .wait-row')].filter((r) => r.getClientRects().length).map((r) => { const t = r.querySelector('.v3-title'), s = t && getComputedStyle(t), box = r.getBoundingClientRect();
-      return t ? { text: t.textContent, h: t.getBoundingClientRect().height, ratio: ratio(num(s.color), num(getComputedStyle(r).backgroundColor)), cut: t.scrollWidth > t.clientWidth, ellipsis: s.textOverflow,
+    titles: [...document.querySelectorAll(':is(#chat-strip-wait, #chat-wait-band) .wait-row')].filter((r) => r.getClientRects().length).map((r) => { const t = r.querySelector('.v3-title, .wait-title'), s = t && getComputedStyle(t), box = r.getBoundingClientRect();
+      return t ? { button: t.matches('.v3-title'), text: t.textContent, h: t.getBoundingClientRect().height, ratio: ratio(num(s.color), num(getComputedStyle(r).backgroundColor)), cut: t.scrollWidth > t.clientWidth, ellipsis: s.textOverflow,
         wide: box.right > vw + 0.5 || box.left < -0.5 } : null; }) }; })()"""
 
 
@@ -253,7 +250,7 @@ def test_titles_are_in_the_text_colour_tall_enough_and_cut_with_an_ellipsis(serv
         for t in titles:
             assert t["ratio"] >= 4.5, (panel, t)
             assert t["ellipsis"] == "ellipsis" and not t["wide"], (panel, t)
-            if size == PHONE:
+            if size == PHONE and t["button"]:
                 assert t["h"] >= 44 - 0.5, (panel, t)
         assert got["scroll"] <= got["vw"], got
     longest = [t for t in measured(browser)["titles"] if t and t["text"] == LONGEST]

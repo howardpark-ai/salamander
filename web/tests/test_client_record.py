@@ -12,25 +12,17 @@ All words and names are invented; the User-Agent strings are real."""
 
 from __future__ import annotations
 
-import json
-import subprocess
-import sys
-import time
-from pathlib import Path
 
 import pytest
 
-from sala_web import chatledger as LG
 from sala_web import clientkind as CK
 from sala_web import outbox as OB
-from sala_web import tz as TZ
 from helpers_outbox_send import NAME as SEND_NAME, env, until                  # noqa: F401  (env is a fixture)
 
 PC = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
 ANDROID = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36"
 IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1"
 APP = ANDROID + " salaapp/0.5.2"
-TOOLS = Path(__file__).resolve().parent.parent / "tools"
 
 
 def test_the_android_app_is_told_by_its_token_and_names_its_version():
@@ -88,11 +80,6 @@ def post(env, ua, text="made up words", build=None, **kw):
     return env.client.post(f"/api/outbox/{SEND_NAME}", json={"text": text, **kw}, headers=headers)
 
 
-def ledger_open(env):
-    rows = LG.rows(env.settings.sala_state_dir, int(time.time() * 1000), zone=TZ.zone())
-    return [r for r in rows if r["id"].startswith("o:")]
-
-
 @pytest.fixture
 def chat_env(env, monkeypatch):                                          # noqa: F811
     monkeypatch.setenv("SALA_CHAT_SESSION", SEND_NAME)
@@ -108,21 +95,9 @@ def test_a_send_from_a_known_client_types_one_sent_from_line_after_the_message(c
     assert [m["text"] for m in chat_env.msgs()] == ["made up words"]
 
 
-def test_the_ledger_row_of_a_send_carries_the_client(chat_env):
-    assert post(chat_env, APP, build="r9-test").status_code == 200
-    [row] = ledger_open(chat_env)
-    c = row["client"]
-    assert (c["kind"], c["app_version"], c["web_build"]) == ("android-app", "0.5.2", "r9-test")
-    assert c["label"] == "Android app 0.5.2, web build r9-test" and c["ua"] == APP and len(c["ua"]) <= 200
-    assert set(c) == {"kind", "app_version", "label", "ua", "web_build"}   # no address, cookie or token
-    assert row["h"] == LG.text_hash("made up words")                       # joins the transcript line, which holds the line's text cut as the page shows it
-
-
-def test_an_unknown_client_is_recorded_and_the_message_is_typed_as_it_was(chat_env):
+def test_an_unknown_client_s_message_is_typed_as_it_was(chat_env):
     assert post(chat_env, "curl/8.5.0").status_code == 200
     assert chat_env.pane.submitted == ["made up words"]
-    [row] = ledger_open(chat_env)
-    assert row["client"]["kind"] == "unknown"
 
 
 def test_a_slash_command_is_typed_as_it_was(chat_env):
@@ -143,24 +118,6 @@ def test_an_edit_types_the_new_text_with_the_line_of_the_edit(chat_env):
     chat_env.pane.mode = "idle"
     assert until(lambda: chat_env.pane.submitted)
     assert chat_env.pane.submitted == ["other made up words\n\n<system-reminder>sent from: Android app 0.5.2</system-reminder>"]
-
-
-# ---------- rows of today ----------
-
-def test_a_row_with_no_client_still_folds_and_the_replay_tool_still_runs_on_it(tmp_path):
-    root = tmp_path / "state"
-    now = int(time.time() * 1000)
-    day = LG.RC.day_of(now, TZ.zone())
-    d = root / "chat-record" / "ledger"
-    d.mkdir(parents=True)
-    old = {"kind": "open", "id": "o:aaaa", "ts": now - 1000, "src": "web", "session": "me", "h": "0123456789ab", "c": "ba9876543210"}
-    (d / f"{day}.jsonl").write_text(json.dumps(old) + "\n")
-    LG.append(root, [LG.event("open", "o:bbbb", now, src="web", session="me", client=CK.client_from_user_agent(APP))], TZ.zone())
-    rows = {r["id"]: r for r in LG.rows(root, now, zone=TZ.zone())}
-    assert "client" not in rows["o:aaaa"] and rows["o:bbbb"]["client"]["label"] == "Android app 0.5.2"
-    (root / "chat-record").mkdir(exist_ok=True)
-    out = subprocess.run([sys.executable, str(TOOLS / "ledger_replay.py"), "--state-dir", str(root), "--day", day], capture_output=True, text=True, timeout=60)
-    assert out.returncode in (0, 1) and "Traceback" not in out.stderr, out.stderr[-600:]
 
 
 def test_a_stamp_inside_a_folded_paste_wrapper_is_still_taken_off():

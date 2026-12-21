@@ -28,9 +28,8 @@ from sala_web import chatcausal as CC
 from sala_web import chatthread as CTH
 from sala_web import stripsource as SSRC
 from sala_web import transcript as TR
-from sala_web import tz as TZ
 from test_chat_causal import ASK, OTHER, OWNER, World, task
-from helpers_chat_held import call, feed_ledger, shifted
+from helpers_chat_held import call, shifted
 from test_strip_facts import T0, assistant, say, use, user, write
 
 BODY = "The slow test is test_cache; I fixed its fixture."
@@ -211,7 +210,6 @@ def live(served, monkeypatch):
         write(path, shifted(lines, time.time() - 600))
         if drawn:
             call(served["url"] + "/api/chat/rendered", {"items": [{"id": u, "kind": "assistant", "text": "x"} for u in drawn]})
-        feed_ledger(served["settings"].sala_state_dir, path, zone=TZ.zone())
     served["put"], served["path"] = put, path
     yield served
     for c in (CC._MEMO, CC._FACTS, CTH._PINNED, CTH._MISSED):
@@ -222,20 +220,12 @@ def thread(live, n=2):
     return call(live["url"] + f"/api/chat/thread?replies=1&n={n}", method="GET")[1]["messages"]
 
 
-def motion(live):
-    return call(live["url"] + "/api/chat", method="GET")[1]["motion"]
-
-
 def test_an_undrawn_reply_the_page_cannot_reach_is_at_the_bottom_until_the_page_reports_it(live):
     live["put"](far_reply(), drawn=["a5"])
-    assert [(r["state"], r["answer"]) for r in motion(live)] == [("answer-ready", "r1")]
     before = live["path"].read_bytes()
     assert [m["uuid"] for m in thread(live)] == ["a4", "a5", "r1"] and thread(live)[-1]["pinned"] is True
     assert live["path"].read_bytes() == before                         # the session was sent nothing
-    assert [r["state"] for r in motion(live)] == ["answer-ready"]      # listed is not drawn
     call(live["url"] + "/api/chat/rendered", {"items": [{"id": "r1", "kind": "assistant", "text": "x"}]})
-    assert [r["state"] for r in motion(live)] == ["working"]           # the page drew the digest: a reply to a notice, not to him, so his request stays open
     call(live["url"] + "/api/chat/rendered", {"items": [{"id": "a2", "kind": "assistant", "text": "x"}]})
-    assert motion(live) == []                                          # and the reply to him drawn: the row is gone at once
     assert [m["uuid"] for m in thread(live)] == ["a4", "a5"]
 

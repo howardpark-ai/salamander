@@ -23,11 +23,13 @@ from types import SimpleNamespace
 
 import pytest
 
+from sala_web import chatcausal as CC
 from sala_web import chatpage as CP
 from sala_web import chatstore as CS
 from sala_web import chatturns as CT
 from sala_web import chatview as CV
 from sala_web import panelstore as PS
+from sala_web import stripsource as SS
 from test_strip_facts import T0, assistant, say, user
 
 NAME = "demo-a"
@@ -86,6 +88,7 @@ def request(w):
     with open(w.tr, "a", encoding="utf-8") as f:
         f.write(transcript_line(i))
     w.step += 1
+    SS.peers(w.sess, w.projects, w.state, T0 + i + 1, w.cache.setdefault("strip", {}), CC._FACTS, CC._LOCK, "Rowan")    # the panel's read when a reply keeps an open record
     return CP.assemble(name=NAME, display="A", owner="Rowan", sess=w.sess, projects_dir=w.projects, zone=None, now_ms=int((T0 + i + 1) * 1000),
                        board_doc={"sessions": {}}, cache=w.cache, rendered_dir=w.state)
 

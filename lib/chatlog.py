@@ -5,8 +5,8 @@ Read-only. Times are shown in SALA_TZ (an IANA name), else this machine's own zo
 
   chat log --session NAME [--since T] [--until T] [--json]       the lines of the session, oldest first
   chat log --session NAME --check TEXT_OR_ID [--since T] [--until T]
-                                                                 prints a line for each open request row of the session: `found ROW item ID state open`,
-                                                                 `not found ROW` (no item), or `error ROW reason`, and `row ROW relay-unanswered` for a
+                                                                 prints a line for each open promise record of the session (`not found RECORD`), or
+                                                                 `error records REASON`, and `row ROW relay-unanswered` for a
                                                                  relay the front session ended its turn on with no line to the owner; then one last line:
                                                                  `check found`, `check not found` or `check error REASON`
   chat delivered --session NAME [--json] <message-id>...         per hand-off message id: was the reply that carried it drawn, and when (lib/chatdelivered.py)
@@ -27,6 +27,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 NAME = "chat-rendered.log"
+RELAY_DAYS = 3
 MAX_TEXT = 400
 PREFIX = 80            # characters of a message the log keeps (chatrendered.py)
 _CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -101,57 +102,25 @@ def matches(r, want):
     return bool(t) and w[:PREFIX].rstrip().casefold() == t.casefold()
 
 
-def ledger_lines(root, session, z, now_ms=None):
-    """(lines, bad): one line per open row of the request ledger (<sala state>/chat-record/ledger, web/src/sala_web/chatledger.py) of `session`, oldest first, and
-    whether any of them is an error. `found <row id> item <item id> state <state>` is a row the work was handed over for (the ledger holds its item id; `state` is the
-    ledger row's own state, "open", not the board item's), `not found <row id>` a row with none, `error <row id> <reason>` a row whose item cannot be read, or a ledger
-    line that is not an event but still shows the id of an open row of the session (a corrupt line that cannot be tied to the session prints nothing), or
-    `error ledger <ExceptionName>` a ledger that cannot be read at all. The scan reads the same day files and applies the same line rule as the reader
-    (chatledger.day_files, chatledger.valid). No open row, or no ledger, gives no line. Read-only: no
-    network, no board call, no write."""
-    d = os.path.join(root, "chat-record", "ledger")
-    if not os.path.isdir(d):
-        return [], False
+def record_lines(root, session):
+    """(lines, bad): `not found <record id>` for each open promise record of `session` (web/src/sala_web/promises.py: an answer promised in the chat and not shown yet),
+    oldest first, or `error records <ExceptionName>` when they cannot be read. No record gives no line. Read-only."""
     sys.dont_write_bytecode = True
     src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "src")
     if src not in sys.path:
         sys.path.insert(0, src)
-    now = now_ms if now_ms is not None else int(datetime.datetime.now().timestamp() * 1000)
-    lines = []
     try:
-        from sala_web import chatledger
-        from sala_web import sessionref
-        sid = sessionref.id_of(Path(root) / "sessions.json", session)      # the registry id the session's newer rows carry beside the name ("" when it has no row)
-        rows = chatledger.fold(chatledger.events(root, now, zone=z))
-        for r in rows:
-            if r["state"] != "open" or not chatledger.mine(r, session, sid):
-                continue
-            if not isinstance(r["item"], str):
-                lines.append("error %s item unreadable" % r["id"])
-            else:
-                lines.append("found %s item %s state %s" % (r["id"], r["item"], r["state"]) if r["item"] else "not found %s" % r["id"])
-        mine = {i for r in rows if r["state"] == "open" and chatledger.mine(r, session, sid) for i in (r["id"], *r["aliases"])}
-        for n in chatledger.day_files(root, now, zone=z):
-            with open(os.path.join(d, n), encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    try:
-                        e = json.loads(line)
-                    except ValueError:
-                        e = None
-                    if chatledger.valid(e):
-                        continue
-                    m = re.search(r'"id"\s*:\s*"([^"]{1,160})"', line)
-                    if m is not None and m.group(1) in mine:
-                        lines.append("error %s unreadable ledger line" % m.group(1))
+        from sala_web import promises
+        records = [r for _, r in promises.of_session(Path(root), session) if r.get("state") == promises.OPEN]
+        return ["not found %s" % fold(r["id"]) for r in sorted(records, key=lambda r: r.get("opened_at") or 0)], False
     except Exception as x:
-        lines.append("error ledger %s" % fold(type(x).__name__))
-    return lines, any(l.startswith("error ") for l in lines)
+        return ["error records %s" % fold(type(x).__name__)], True
 
 
 def relay_lines(root, session, now_ms=None, lo=None, hi=None):
     """(lines, bad): `row ROW relay-unanswered` for each relay that reached `session` (a store line from "other" to the session: a message a back session sent it) when the
     session's turn then ended (a `turn_end` line after the relay) and no store line addressed to "user" came after the relay: the front agent answered in its own pane
-    only (the Stop hook stores a reply to a relay for "user" only when it opens with the owner's mark, so an unmarked one counts as not told). A voided (refused) reply does not count as an answer. Only relays of the ledger's look-back (and of --since/--until, when given) are read. `error store <ExceptionName>`
+    only (the Stop hook stores a reply to a relay for "user" only when it opens with the owner's mark, so an unmarked one counts as not told). A voided (refused) reply does not count as an answer. Only relays of the last RELAY_DAYS days (and of --since/--until, when given) are read. `error store <ExceptionName>`
     (bad) when the store cannot be read. Read-only."""
     sys.dont_write_bytecode = True
     src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "src")
@@ -159,11 +128,10 @@ def relay_lines(root, session, now_ms=None, lo=None, hi=None):
         sys.path.insert(0, src)
     now = now_ms if now_ms is not None else int(datetime.datetime.now().timestamp() * 1000)
     try:
-        from pathlib import Path
-        from sala_web import chatledger, chatrecord, chatstore
+        from sala_web import chatrecord, chatstore
         raw = chatstore._raw(Path(root), session, stem=chatstore.write_stem(Path(root), session))
         voided = {d.get("ref") for d in raw if d.get("kind") == "void"}
-        floor = now - chatledger.LOOKBACK_DAYS * chatrecord.DAY_MS
+        floor = now - RELAY_DAYS * chatrecord.DAY_MS
         out = []
         for i, d in enumerate(raw):
             ts = d.get("ts")
@@ -248,7 +216,7 @@ def main(argv, root, out=sys.stdout, err=sys.stderr):
             hi = t
     rows = [r for r in read(root, session) if (lo is None or r["time"] >= lo) and (hi is None or r["time"] <= hi)]
     if check is not None:
-        lines, bad = ledger_lines(root, session, z)
+        lines, bad = record_lines(root, session)
         more, bad2 = relay_lines(root, session, None, lo, hi)
         lines += more
         for line in lines:

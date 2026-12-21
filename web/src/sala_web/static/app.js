@@ -719,18 +719,15 @@ function chatExactText(seconds, now) {
   const d = new Date(seconds * 1000);
   return CHAT_YMD.format(d) === CHAT_YMD.format(new Date(now)) ? CHAT_HM.format(d) + " " + zoneLabel(d) : sleptAt(d.toISOString());
 }
-// a row of the second list: one line of the session's own (`at`: when it was first set), the topic as the first list draws a title: plain text (the computed
-// rows carry no `item`; a row that did would show the same id label and link as a row of the first list); then, at the end of the same line, since when
-// (relTime of `at`). The row is never two lines (style.css: the title shrinks with an ellipsis). All of it is set as text.
-const BACK_STATE_WORD = { held: "chat.onit.ready", working: "chat.onit.working", arrived: "chat.onit.arrived", stuck: "chat.onit.stuck" };
+// a row of the second list: one promised answer not yet shown in the chat (api/chat `motion`): its words as plain text and, at the end of the same line, since when the
+// owner asked (relTime of `sent`). The row is never two lines (style.css: the title shrinks with an ellipsis). All of it is set as text.
+const BACK_STATE_WORD = { held: "chat.onit.ready", working: "chat.onit.working", arrived: "chat.onit.arrived" };
 // the mark before a row (v3-strip.css draws it): one 16 px glyph per state, in the state's colour (currentColor); the cut-out of the filled one is the row's own fill
 const MARK_NS = "http://www.w3.org/2000/svg";
 const BACK_MARKS = {
   working: [["circle", { cx: 8, cy: 8, r: 6, fill: "none", "stroke-width": 1.5 }], ["circle", { cx: 8, cy: 8, r: 2, fill: "currentColor", stroke: "none" }]],
-  replied: [["circle", { cx: 8, cy: 8, r: 6, fill: "none", "stroke-width": 1.5 }], ["path", { d: "M5.3 8.3l1.9 1.9 3.5-3.9", fill: "none", "stroke-width": 1.5 }]],
   ready: [["circle", { cx: 8, cy: 8, r: 7, fill: "currentColor", stroke: "none" }], ["path", { class: "cut", d: "M5 8.2l2.2 2.2L11 6", fill: "none", "stroke-width": 1.6 }]],
   arrived: [["path", { d: "M8 2.5v7M5 6.8l3 3 3-3M3.5 13h9", fill: "none", "stroke-width": 1.5 }]],
-  stuck: [["path", { d: "M8 2l6.5 11.5h-13z", fill: "none", "stroke-width": 1.5 }], ["path", { d: "M8 6.5v3M8 11.5v.2", fill: "none", "stroke-width": 1.5 }]],
 };
 function chatBackMark(kind) {
   const svg = document.createElementNS(MARK_NS, "svg");
@@ -749,11 +746,10 @@ function chatBackMark(kind) {
 // "[Pasted image]", "[...Truncated text #2 +9 lines]"): never part of a row's words
 const INPUT_MARKS = /\[(?:\.\.\.)?(?:Image|Pasted (?:text|image)|Truncated text)(?: #\d+)?(?: \+\d+ lines?)?\]/gi;
 function cleanRowText(t) { return String(t || "").replace(INPUT_MARKS, " ").replace(/\s+/g, " ").trim(); }
-// the title of an "On it" row: the row's words with the marks taken out. A row that comes from a board item carries the item's own subject as its words (panelrows `_row`:
-// text = the item's title), so that is what it shows; nothing left says "Request" (chat.onit.untitled).
+// the title of an "On it" row: the row's words with the marks taken out; nothing left says "Request" (chat.onit.untitled).
 function chatBackTitle(m) { return cleanRowText(m.text) || tl("chat.onit.untitled"); }
 function chatBackRow(m, now) {
-  const row = chatWaitRow({ subject: chatBackTitle(m), id: m.item && m.item.id, named: !!(m.item && m.item.named), url: m.item && m.item.url, ref: m.item && m.item.ref, home: m.item && m.item.home, idLink: !!(m.item && m.item.url) }, false);
+  const row = chatWaitRow({ subject: chatBackTitle(m) }, false);
   row.classList.add("back-row");
   if (m.n > 1) {      // one row for several prompts of the session: the count is a small button before the title (language-neutral: the number alone) that opens the row into its requests
     const t = row.querySelector(".wait-title, .wait-link");
@@ -765,20 +761,17 @@ function chatBackRow(m, now) {
   row.wline.append(row.meta);
   const state = chatBackState(m);
   if (state === "held") {
-    // an answer-ready line of a computed row: the reply's first words (set as text: a reply may hold markup) and, on the oldest held one only, a press that asks the session
-    // to write the reply fresh (pressHeld). The others wait for it.
+    // a promised answer that is written and held back: the reply's first words (set as text: a reply may hold markup) and, when the server says so, a press that asks the
+    // session to write the reply fresh (pressHeld)
     row.classList.add("held");
     if (typeof m.reply_head === "string" && m.reply_head) row.append(el("div", { class: "back-head", text: m.reply_head }));
   }
-  // a row that comes from a board item shows how far it is, on one line under the title (set as text; the line is cut, never wrapped: style.css .back-head); no session name, and no line without a note
-  const note = typeof m.progress === "string" ? m.progress : "";
-  if (note) row.append(el("div", { class: "back-head", text: note }));
   // a reply whose open the server took shows "Writing..." (quiet text, no press) for as long as the strip still lists it (pruneOpening)
   const writing = state === "held" && !!m.answer && chatView.opening.has(m.answer);
-  const pressable = state === "held" && !!m.answer && m.pressable === true && !writing;     // the server names the one reply a press may open (deliveryqueue.head)
+  const pressable = state === "held" && !!m.answer && m.pressable === true && !writing;     // the server says which held reply a press may open
   if (pressable) { row.classList.add("pressable"); row.title = tl("chat.onit.pressHint"); }
-  row.prepend(chatBackMark(writing ? "working" : state === "held" ? "ready" : state === "working" && m.replied === true ? "replied" : state));
-  row.wline.append(el("span", { class: "back-state " + (writing ? "working" : state === "held" ? "ready" : state), ...tx(writing ? "chat.onit.writing" : m.state === "working" && m.replied === true ? "chat.onit.workingReplied" : BACK_STATE_WORD[state]) }));
+  row.prepend(chatBackMark(writing ? "working" : state === "held" ? "ready" : state));
+  row.wline.append(el("span", { class: "back-state " + (writing ? "working" : state === "held" ? "ready" : state), ...tx(writing ? "chat.onit.writing" : BACK_STATE_WORD[state]) }));
   paintBackRow(row, now);
   chatExactPress(row);
   if (pressable) {
@@ -831,9 +824,9 @@ function chatGoChat() {
   paintChatWait();
   go(V3 ? "#chat" : "#s=" + encodeURIComponent(chatView.data.session), { push: true });
 }
-// A row of the computed strip carries its own `state`: open and working are both "working", arrived (the answer is written, not drawn yet; so are deliver-now and answer-ready, which have no words of their own yet) and stuck are their own words;
-// Its answer-ready line is "held": the words "Reply ready", the reply's first words, and a press on the oldest one asks the session to write it fresh (pressHeld).
-const BACK_COMPUTED = { open: "working", working: "working", arrived: "arrived", "deliver-now": "arrived", "answer-ready": "held", stuck: "stuck" };
+// A row carries its own `state`: working (no answer written yet), arrived (written, not drawn yet) and answer-ready, which is "held": the words "Reply ready", the
+// reply's first words, and a press asks the session to write it fresh (pressHeld).
+const BACK_COMPUTED = { working: "working", arrived: "arrived", "answer-ready": "held" };
 function chatBackState(m) {
   return BACK_COMPUTED[m.state] || "working";
 }
@@ -899,43 +892,24 @@ function pruneOpening(d) {
   const listed = new Set((d.motion || []).filter((m) => chatBackState(m) === "held" && m.answer).map((m) => m.answer)), now = Date.now();
   for (const [uuid, at] of chatView.opening) if (!listed.has(uuid) || now - at > OPENING_MS) chatView.opening.delete(uuid);
 }
-// a row's since text, painted again in place (the minute refresh, refreshChatOnit): the same row is kept, so the list keeps its scroll and its open state
-// the time a row shows: when he sent the message (a computed row's `sent`, the time its bubble shows), else when the stored line was set
-// a row that stands for a board item (`item`) shows its last progress, said so ("last progress 5 min ago"), and only when the row has one (`at`); with only the time it was
-// asked or made (`sent`) it says "asked 5 min ago", never "last progress"; with both, and the asked time older, it says both ("asked 3 hours ago \u00b7 last progress 5 min ago"). A request's row shows when the request was sent, in the relative words alone.
-// The times mean different things and the words tell them apart; a row with none shows none.
-function chatRowAt(m) { return m.item ? m.at || m.sent : m.sent || m.at; }
-function chatRowWords(m, now) {
-  const at = chatRowAt(m);
-  if (!at) return "";
-  const ago = relTime(at * 1000, now);
-  if (m.n > 1) return tl("chat.onit.oldest", { time: ago });      // the time of a row of several requests is the oldest one's, and says so
-  if (!m.item) return ago;
-  if (!m.at) return tl("chat.onit.asked", { time: ago });
-  // an item row with both times says both ("asked 3 hours ago · last progress 5 min ago"), unless they read the same (then the last progress alone)
-  const asked = m.sent && m.sent < m.at ? relTime(m.sent * 1000, now) : "";
-  return asked && asked !== ago ? tl("chat.onit.askedLast", { asked, time: ago }) : tl("chat.onit.lastProgress", { time: ago });
-}
-// the exact time of a row, said what it is the time of (the hover text, the long-press line): the same choice as chatRowWords, with the clock in place of the relative words;
-// a request's row that has only the time its line was set says "since"
-function chatRowTimeLabel(m, now) {
-  const at = chatRowAt(m);
-  if (!at) return "";
-  const time = chatExactText(at, now);
-  if (m.n > 1) return tl("chat.onit.oldest", { time });
-  if (!m.item) return m.sent ? tl("chat.onit.asked", { time }) : tl("chat.onit.since", { time });
-  if (!m.at) return tl("chat.onit.asked", { time });
-  const asked = m.sent && m.sent < m.at && relTime(m.sent * 1000, now) !== relTime(m.at * 1000, now) ? chatExactText(m.sent, now) : "";
-  return asked ? tl("chat.onit.askedLast", { asked, time }) : tl("chat.onit.lastProgress", { time });
-}
-// the short time a row shows at the end of its title line (relTime of the row's time); chatRowWords, the longer wording, stays in the row's long-press line
+// a row's since text, painted again in place (the minute refresh, refreshChatOnit): the same row is kept, so the list keeps its scroll and its open state.
+// The time is when the owner asked (`sent`); a row of several requests shows the oldest one's, and says so.
+const chatRowAt = (m) => m.sent || 0;
+// the short time a row shows at the end of its title line (v3-strip.js); chatRowWords, the same in words, stays in the row's long-press line
 function chatRowAgo(m, now) {
-  const at = chatRowAt(m);
-  if (at && m.n > 1) return tl("chat.onit.oldest", { time: relTime(at * 1000, now) });
-  return at ? relTime(at * 1000, now) : "";
+  if (!m.sent) return "";
+  const ago = relTime(m.sent * 1000, now);
+  return m.n > 1 ? tl("chat.onit.oldest", { time: ago }) : ago;
+}
+const chatRowWords = chatRowAgo;
+// the exact time of a row, said what it is the time of (the hover text, the long-press line)
+function chatRowTimeLabel(m, now) {
+  if (!m.sent) return "";
+  const time = chatExactText(m.sent, now);
+  return tl(m.n > 1 ? "chat.onit.oldest" : "chat.onit.asked", { time });
 }
 function paintBackRow(row, now) {
-  const m = row.line, kids = [], at = chatRowAt(m);
+  const m = row.line, kids = [], at = m.sent;
   const label = chatRowTimeLabel(m, now);
   if (at) row.title = label;
   if (at) kids.push(el("span", { text: chatRowWords(m, now), title: label }));
@@ -975,12 +949,9 @@ function chatWaitRow(w, tagNew = true) {
   // shows the id as its title, once. `named`: the row's text already holds its item's id (the server checks), so the label is left off.
   const subj = el("span", { class: "wait-subj" }), title = w.subject || w.id;
   // a row of another board names its board in that label: stackshot writes `pier#7` already; an id with no board in it takes the row's `board` in front
-  // `idLink` (the second list): the label is a link that opens the item's page in a new tab, and its click is its own (the row and the title do not hear it)
   if (w.id && w.subject && !w.named) {
     const label = w.board && !w.id.includes("#") ? w.board + "#" + w.id : w.id;
-    subj.append(w.idLink && w.url
-      ? el("a", { class: "wait-id", href: w.url, target: "_blank", rel: "noopener noreferrer", onclick: (e) => e.stopPropagation() }, el("span", { text: label }))
-      : el("span", { class: "wait-id", text: label }));
+    subj.append(el("span", { class: "wait-id", text: label }));
   }
   subj.append(w.url ? el("a", { class: "wait-link", href: w.url, target: "_blank", rel: "noopener noreferrer", text: title }) : el("span", { class: "wait-title", text: title }));
   if (tagNew && chatView.fresh.has(w.id)) subj.append(el("span", { class: "new", ...tx("chat.wait.new") }));

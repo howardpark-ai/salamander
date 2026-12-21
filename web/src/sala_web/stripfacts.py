@@ -32,7 +32,7 @@ What each fact is, in the session's transcript (each rule was checked against re
             the launch text names (the launch names at least one) or, when the launch names none, names the addressee `to` as a whole name (no letter, digit,
             `_` or `-` beside it, any case; `infra-general` is not in `infra-general-2`). The launch told the addressee to answer a third session, who wrote
             instead. The earliest end wins. A create with a `mover:` is a "create" launch (`ref` the item) that ends on such a notice for its item; the board's
-            state of the item ends or hides it in stripsource/panelrows.
+            state of the item ends or hides it in stripsource.
   replies   an assistant line of the session's own model that is a final reply by chatturns.reply_of (strict): uuid, time, turn, and `void: true` when it
             has no words to draw (empty, or the stub chatkeep.is_stub names), or when a Stop hook refused it (chatkeep.is_refusal: the feedback line, or a
             `stop_hook_summary` with a non-empty `hookErrors`, comes right after it in its turn, and the chat drops such a reply for good): it is no answer,
@@ -382,7 +382,7 @@ class _Walk:
     def facts(self) -> dict:
         # a message launch carries the message ids its result named: the panel draws a row for a message only when it has them (stripsource.visible)
         launched = [({**w, "ids": list(self.sent[w["id"]])} if w["kind"] == "message" and self.sent.get(w["id"]) else w) for w in self.f["launched"]]
-        # a create the session made with a mover is work it took as an item: a launch whose end is the item's (panelrows.py reads the board; a notice in the transcript ends it too)
+        # a create the session made with a mover is work it took as an item: a launch whose end is the item's (a notice in the transcript ends it)
         made = [{"id": c["id"], "ts": c["ts"], "turn": c["turn"], "kind": "create", "ref": f'{c["board"]}#{c["item"]}'.lower(), "ids": [f'create:{c["board"]}#{c["item"]}'.lower()]}
                 for c in self.f["created"] if c.get("mover")]
         firsts = [(w, next(((t, turn) for t, turn in self.closed.get(w["ref"], ()) if t >= w["ts"]), None)) for w in made]

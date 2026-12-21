@@ -30,9 +30,8 @@ from sala_web import chatcausal as CC
 from sala_web import deliveryqueue as DQ
 from sala_web import stripproject as SP
 from sala_web import transcript as TR
-from sala_web import tz as TZ
 from test_chat_causal import OWNER, handed_over, task, two_works_then_another_question
-from helpers_chat_held import HELD, call, feed_ledger, held_world, no_later_ask, shifted, two_rows_held, w  # noqa: F401  (w is the fixture)
+from helpers_chat_held import HELD, call, held_world, shifted, two_rows_held, w  # noqa: F401  (w is the fixture)
 from test_strip_facts import T0, assistant, say, user, write
 
 STATIC = Path(__file__).resolve().parent.parent / "src" / "sala_web" / "static"
@@ -72,28 +71,6 @@ def test_held_one_at_a_time_oldest_first(w):
     assert "The first ask is finished." not in w.texts() and "The second ask is finished." not in w.texts()
 
 
-def test_the_page_marks_only_the_head_of_the_queue_pressable(w):
-    from sala_web import chatpage as CP
-    w.lines(*no_later_ask(two_rows_held()))
-    w.draw("a3", 22)
-    feed_ledger(w.state, w.path, T0 + 50)
-    doc = CP.assemble(name=NAME, display="Sala", owner=OWNER, sess=w.sess, projects_dir=w.projects, zone=datetime.timezone.utc, now_ms=(T0 + 60) * 1000, board_doc={}, cache={},
-                      rendered_dir=w.state)
-    marked = {r["answer"]: r.get("pressable") for r in doc["motion"] if r.get("state") == "answer-ready"}
-    assert marked == {"rB2": True}, marked          # the first ask was superseded by the second (its reply never drawn): one row, and it is the head; the page reads the mark, it works out no order
-
-
-def test_a_ledger_read_that_fails_leaves_the_panel_on_the_lines_alone(w, monkeypatch):
-    from sala_web import chatledger as LG
-    from sala_web import chatpage as CP
-    w.lines(*handed_over(), task("n1", 20), assistant("r1", 21, say("The agent found a slow test.")))
-    kw = dict(name=NAME, display="Sala", owner=OWNER, sess=w.sess, projects_dir=w.projects, zone=datetime.timezone.utc, now_ms=(T0 + 60) * 1000, board_doc={}, cache={},
-              rendered_dir=w.state)
-    monkeypatch.setattr(LG, "open_rows", lambda *a, **k: (_ for _ in ()).throw(ValueError("bad ledger line")))
-    got = CP.assemble(**{**kw, "cache": {}})
-    assert [r["state"] for r in got["motion"]] == ["deliver-now"] and got["count"] == 1      # the line's row is still there, and the header counts it
-
-
 def test_a_dead_or_asleep_session_still_has_its_held_reply_listed(w):
     held_world(w)
     for state in ({"pid": 0, "sleeping": None}, {"pid": None, "sleeping": object()}):
@@ -109,7 +86,7 @@ def test_a_dead_or_asleep_session_still_has_its_held_reply_listed(w):
 
 def test_the_reply_head_is_set_as_text_never_as_markup():
     app = (STATIC / "app.js").read_text()
-    row = app[app.index("function chatBackRow("):app.index("// A row of the computed strip carries its own")]
+    row = app[app.index("function chatBackRow("):app.index("// the requests a merged row stands for")]
     assert 'el("div", { class: "back-head", text: m.reply_head })' in row
     assert "m.pressable === true" in row and "oldestHeld" not in row     # the page does not choose which row is pressable: the server marks it
     assert "innerHTML" not in row and "insertAdjacentHTML" not in row
@@ -119,14 +96,6 @@ def test_the_reply_head_is_set_as_text_never_as_markup():
     assert "doc.session === false || (doc.no_addresses === true" in press and "r.status === 404" in press and "chat.onit.openGone" in press
     assert "u.openOrig.replaceChildren()" in press, "a taken open clears an earlier originals block"
     assert "chatView.confirming.has(key)" in press and "chatView.opening.set(" in press and "drawOriginals(doc)" in press
-
-
-def test_an_item_row_shows_only_the_progress_note_never_the_session_name():
-    app = (STATIC / "app.js").read_text()
-    row = app[app.index("function chatBackRow("):app.index("// A row of the computed strip carries its own")]
-    assert 'if (note) row.append(el("div", { class: "back-head", text: note }));' in row
-    assert "mover" not in row and "m.mover" not in row and " · " not in row, "the row's text never joins a holder's name to the note"
-    assert "typeof m.progress" in row
 
 
 def test_the_originals_are_drawn_as_text_and_the_click_turn_is_a_short_tap():
@@ -172,23 +141,17 @@ def live(served, monkeypatch):
         write(path, shifted(lines, time.time() - 600))
         if drawn:
             call(served["url"] + "/api/chat/rendered", {"items": [{"id": u, "kind": "assistant", "text": "x"} for u in drawn]})
-        feed_ledger(served["settings"].sala_state_dir, path, zone=TZ.zone())
     served["put"], served["path"] = put, path
     yield served
     CC._MEMO.clear()
     CC._FACTS.clear()
 
 
-def motion(live):
-    return call(live["url"] + "/api/chat", method="GET")[1]["motion"]
-
-
 def test_the_old_press_route_is_gone(live):
-    live["put"](no_later_ask(two_rows_held()), drawn=["a3"])
+    live["put"](two_rows_held(), drawn=["a3"])
     for uuid in ("rA2", "rB2", "a3"):
         assert call(live["url"] + "/api/chat/press", {"uuid": uuid})[0] in (404, 405)      # the head of the queue, a later one and one not held: all the same
     assert not (live["settings"].sala_state_dir / "chat-pressed.log").exists()
-    assert {r["answer"] for r in motion(live) if r["state"] == "answer-ready"} == {"rB2"}      # nothing was pressed: the one open row is still held (the first ask was superseded by the second)
 
 
 # ---------- the shared facts dict: one lock, own drawn keys, same strip facts ----------

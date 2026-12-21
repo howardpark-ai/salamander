@@ -30,8 +30,8 @@ def cp(*codes) -> str:
 
 
 def line(text: str, ago: float = 60) -> dict:
-    """One line of `motion`: what was promised, first set `ago` seconds ago."""
-    return {"text": text, "at": int(time.time() - ago)}
+    """One row of `motion`: an answer promised and not shown yet, asked `ago` seconds ago."""
+    return {"text": text, "sent": int(time.time() - ago)}
 
 
 def promises() -> list[dict]:
@@ -183,14 +183,13 @@ def press_at(browser, x: float, y: float) -> None:
 
 
 def states() -> list[dict]:
-    """The computed rows of the strip: a working line and three answer-ready ones, the oldest of them carrying a board item (only the oldest held row is pressed)."""
+    """The rows of the panel: a working one and three whose answer is held back, the first of them pressable."""
     now = int(time.time())
-    held = {"state": "answer-ready", "why": ""}
-    return [{"text": "Working line", "state": "working", "why": "", "at": now - 400, "sent": now - 400},
-            {"text": "Item line", **held, "at": now - 300, "sent": now - 300, "answer": "u-item", "pressable": True, "reply_head": "Item reply",
-             "item": {"id": "demo#7", "url": "https://example.com/moves/seven"}},
-            {"text": "Ready line", **held, "at": now - 200, "sent": now - 200, "answer": "u-ready", "reply_head": "Ready reply"},
-            {"text": "Ready, second", **held, "at": now - 100, "sent": now - 100, "answer": "u-second", "reply_head": "Second reply"}]
+    held = {"state": "answer-ready"}
+    return [{"text": "Working line", "state": "working", "sent": now - 400},
+            {"text": "Oldest line", **held, "sent": now - 300, "answer": "u-oldest", "pressable": True, "reply_head": "Oldest reply"},
+            {"text": "Ready line", **held, "sent": now - 200, "answer": "u-ready", "reply_head": "Ready reply"},
+            {"text": "Ready, second", **held, "sent": now - 100, "answer": "u-second", "reply_head": "Second reply"}]
 
 
 SPY = """(() => { window.__errs = []; window.__opened = [];

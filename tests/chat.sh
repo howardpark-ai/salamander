@@ -34,6 +34,11 @@ out=$($S nope 2>&1 >/dev/null); rc=$?
 out=$($S --bogus 2>&1 >/dev/null); rc=$?
 [ "$rc" = 2 ] && [[ $out == *"unknown option"* ]] && ok "an unknown option: exit 2 and a sentence" || bad "unknown option: rc=$rc [$out]"
 
+out=$($S settle 2>&1); rc=$?
+[ "$rc" = 2 ] && [[ $out == *"usage: sala chat settle"* ]] && ok "settle: no ids: exit 2 and its usage" || bad "settle bare: rc=$rc [$out]"
+out=$($S settle r:chat-a:1 msg-first-one 2>&1); rc=$?
+[ "$rc" = 1 ] && [[ $out == *"refused: no such record"* ]] && ok "settle: a record that is not there: refused, exit 1" || bad "settle unknown record: rc=$rc [$out]"
+
 # -- no log ----------------------------------------------------------------------------------------------------------------------------------
 out=$($S log --session chat-a 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] && ok "no log yet: nothing printed, exit 0" || bad "no log: rc=$rc [$out]"
