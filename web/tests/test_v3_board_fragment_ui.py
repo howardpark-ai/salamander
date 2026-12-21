@@ -163,6 +163,7 @@ def test_the_boards_page_css_does_not_restyle_the_shell(served, browser, monkeyp
     assert after["tabLeft"] == 0 and after["tabWidth"] == after["view"], ("the tab bar is inset by the board's body padding", after)
     for k in ("padL", "padR", "bg", "text", "ssTest"):
         assert after[k] == before[k], (k, before, after)
+    browser.evaluate("document.documentElement.setAttribute('data-theme', 'light'); ''")   # the box may prefer dark: the shell's own choice decides
     assert browser.evaluate(PROBE) == "7px", "the board's own variable (its :root rule) reaches its content"
     assert browser.evaluate("getComputedStyle(document.querySelector('#board-fragment main')).maxWidth") == "920px", "a bare-tag rule still styles the content"
     browser.evaluate("document.documentElement.setAttribute('data-theme', 'dark'); ''")
