@@ -217,7 +217,8 @@ def test_the_check_sees_each_way_out_when_the_box_holds_nothing(served, browser)
     staged(browser, served)
     for name in SEEN_WITHOUT:
         put(browser, f"Case {name}, words of the reply.\n\nMore words.\n\n{ESCAPES[name]}\n")
-        browser.evaluate("""new Promise((r) => { for (const d of T.msg.querySelectorAll(".md")) { d.style.contain = "none"; d.style.overflow = "visible"; }
+        browser.evaluate("""new Promise((r) => { T.msg.style.contentVisibility = "visible";   // the thread's messages clip their own overflow too (style.css): off, so only the reply's box is under test
+          for (const d of T.msg.querySelectorAll(".md")) { d.style.contain = "none"; d.style.overflow = "visible"; }
           requestAnimationFrame(() => requestAnimationFrame(() => r(""))); })""")
         assert red(browser)["outside"] > 0, name
 
