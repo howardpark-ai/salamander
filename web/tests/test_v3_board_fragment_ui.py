@@ -172,3 +172,23 @@ def test_the_boards_page_css_does_not_restyle_the_shell(served, browser, monkeyp
         assert browser.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--ss-test')") == "", "and the page itself never gets it"
     finally:
         browser.evaluate("document.documentElement.removeAttribute('data-theme'); ''")
+
+
+SIZED = """(() => { const h = document.getElementById('board-fragment'), out = [];
+  for (const e of h.querySelectorAll('main, main *')) { if (e.closest('style, script')) continue; out.push([e.tagName, e.getBoundingClientRect().width]); }
+  return { main: getComputedStyle(h.querySelector('main')).display, wrapper: getComputedStyle(h.firstElementChild).display, host: h.getBoundingClientRect().width, boxes: out }; })()"""
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_the_boards_content_is_sized_though_its_main_shares_an_id_with_the_shells_header(served, browser, monkeypatch, size):
+    """The board's <main> is id="top", the shell's header is #top and the page hides that header: its rule must not reach the board's main (then nothing in the fragment has a width)."""
+    at(browser, served, monkeypatch, size)
+    to_home(browser, size)
+    shows(browser, "/")
+    r = browser.evaluate(SIZED)
+    assert r["wrapper"] == "contents" and r["host"] > 200, r
+    assert r["main"] != "none", ("the shell's header rule hides the board's main", r)
+    assert all(w > 0 for tag, w in r["boxes"] if tag != "STYLE"), r
+    assert dict(r["boxes"])["MAIN"] > 200 and dict(r["boxes"])["NAV"] > 100, r
+    assert browser.evaluate("document.querySelectorAll('header#top').length") == 1, "the shell still has its one header"
+    assert browser.evaluate("getComputedStyle(document.querySelector('header#top')).display") == "none", "and the page still hides it"

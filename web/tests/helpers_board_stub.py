@@ -26,6 +26,9 @@ LEAKY_CSS = (
     "@media(max-width:600px){body{padding:0 16px}}"
     "@font-face{font-family:ss-test-face;src:local(serif)}@keyframes ss-test-spin{to{opacity:.5}}"
 )
+# the layout rules a board page has (a page-level container, a centred main, a grid of cards): they must size the content in the shell, whose own rules name ids too
+BOARD_CSS = ("html{container:page/inline-size}body{margin:0;padding:0 16px}main{max-width:920px;margin:0 auto}"
+             "nav.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;max-width:calc(100cqw - 40px)}")
 
 
 def fragment(path: str) -> str:
@@ -36,8 +39,8 @@ def fragment(path: str) -> str:
             "document.dispatchEvent(e);return e.defaultPrevented};"
             "window.SSI_init=function(root){window.__ssi=(window.__ssi||0)+1;var b=root.querySelector('#nav-btn');"
             "if(b)b.onclick=function(){SSI_nav('" + BASE + "/items/b2')}}})()")
-    style = f"<style data-ss-style>{LEAKY_CSS}</style><i id=\"ss-probe\"></i>" if path == LEAKY else ""
-    return (f'<div data-ss-fragment="1" data-title="stub board {path}" data-lang="en" style="display:contents">{style}<main><h1 id="where">{path}</h1>'
+    style = f"<style data-ss-style>{LEAKY_CSS if path == LEAKY else BOARD_CSS}</style>" + ("<i id=\"ss-probe\"></i>" if path == LEAKY else "")
+    return (f'<div data-ss-fragment="1" data-title="stub board {path}" data-lang="en" style="display:contents">{style}<main id="top"><h1 id="where">{path}</h1><nav class="cards"><a>one</a><a>two</a><a>three</a></nav>'
             f'<p><a id="to-item" href="{BASE}/items/a1">item</a> <a id="to-closed" href="{BASE}/closed">closed</a> <a id="to-home" href="{BASE}/">home</a> '
             f'<a id="bad-hash" href="#%E0%A4%A">bad anchor</a> '
             f'<button id="nav-btn" type="button">next item</button></p>{anchors}</main><script data-ss-boot>{boot}</script></div>')
