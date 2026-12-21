@@ -56,6 +56,11 @@ body.jobs-open #jobs-pane { display: block; }
 #jobs-pane .jb-knob { position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 999px; background: #fff; }
 #jobs-pane .jb-sw[aria-checked="true"] .jb-knob { left: 22px; }
 #jobs-pane .jb-swstate { font-size: 13px; color: var(--muted); }
+#jobs-pane .jb-swgap { flex: none; width: 44px; height: 24px; }   /* a cron line has no switch: the place stays, so the lines of a phone's list align */
+#jobs-pane .jb-flags { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; }
+#jobs-pane .jb-flagb { font: inherit; min-height: 24px; padding: 2px 0; border: 0; border-bottom: 1px dotted var(--link); background: none; color: var(--text); cursor: pointer; }
+#jobs-pane .jb-flagb[aria-expanded="true"] { border-bottom-color: var(--text); }
+@media (pointer: coarse) { #jobs-pane .jb-flagb { min-height: 44px; } }
 #jobs-pane .jb-swnote { margin-top: 4px; font-size: 12px; color: var(--muted); }
 #jobs-pane .jb-swerr { color: var(--error); }
 

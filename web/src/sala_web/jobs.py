@@ -75,6 +75,36 @@ def job_rows(reading: dict, state_dir: Path, machine: str) -> list[dict]:
             "name": name, "use": t.get("summary") or "", "use_ko": t.get("summary_ko") or "", "machine": machine, "state": "off" if is_off else "on",
             "switchable": t.get("scope") == "user", "held": bool(t.get("held")), "lane": t.get("lane"), "owner": t.get("project"),
             "schedule": t.get("plain") or "", "plain_parts": t.get("plain_parts"), "next": nxt, "last": last_result(t),
+            "kind": "timer", "flags": t.get("flags") or [], "flow": t.get("flow"), "lane_note": t.get("lane_note"),
+        })
+    rows.extend(cron_rows(reading.get("cron") or [], machine, {r["name"] for r in rows}))
+    return rows
+
+
+def cron_name(command: str) -> str:
+    """A name for a crontab line: "cron-" and the program's file name (cron-backup.sh), for the page's address and the row's key."""
+    words = (command or "").split()
+    while words and "=" in words[0] and not words[0].startswith("/"):
+        words = words[1:]   # a leading NAME=value
+    base = words[0].rsplit("/", 1)[-1] if words else ""
+    slug = re.sub(r"[^a-z0-9_.-]+", "-", base.lower()).strip("-.")[:40]
+    return "cron-" + (slug or "job")
+
+
+def cron_rows(lines: list[dict], machine: str, taken: set[str]) -> list[dict]:
+    """One row for each crontab line. A line has no on/off switch and keeps no run record, so those fields stay empty."""
+    rows, used = [], set(taken)
+    for c in lines:
+        base = cron_name(c.get("command") or "")
+        name, n = base, 1
+        while name in used:
+            n += 1
+            name = f"{base}-{n}"
+        used.add(name)
+        rows.append({
+            "name": name, "use": c.get("command") or "", "use_ko": "", "machine": machine, "state": "on", "switchable": False, "held": False,
+            "lane": None, "owner": None, "schedule": c.get("schedule") or "", "plain_parts": None, "next": None, "last": None,
+            "kind": "cron", "flags": c.get("flags") or [], "flow": None, "lane_note": None,
         })
     return rows
 
@@ -91,7 +121,7 @@ def machine_name() -> str:
 
 
 def local_answer(reading: dict, state_dir: Path) -> dict:
-    return {"machine": machine_name(), "state": "ok", "jobs": job_rows(reading, state_dir, machine_name())}
+    return {"machine": machine_name(), "state": "ok", "system_read": bool((reading.get("scopes") or {}).get("system", True)), "jobs": job_rows(reading, state_dir, machine_name())}
 
 
 def peer_host() -> str:
@@ -132,7 +162,10 @@ def peer_answer(host: str, run: Runner | None = None) -> dict:
     except (ValueError, KeyError, TypeError, AssertionError):
         return {"machine": host, "state": "unreadable", "jobs": [], "reason": f"the command there answered no job list (exit {rc})"}
     name = str(got.get("machine") or host)
-    return {"machine": name, "state": "ok", "jobs": [{**j, "machine": name, "switchable": False} for j in jobs]}
+    seen = {"machine": name, "state": "ok", "jobs": [{**j, "machine": name, "switchable": False} for j in jobs]}
+    if isinstance(got.get("system_read"), bool):
+        seen["system_read"] = got["system_read"]
+    return seen
 
 
 class PeerCache:
@@ -156,7 +189,7 @@ class PeerCache:
 
 
 def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False) -> dict:
-    """The page's answer: {"machines": [{machine, state, reason?}], "jobs": [rows of both machines], "pending"?}."""
+    """The page's answer: {"machines": [{machine, state, system_read?, reason?}], "jobs": [rows of both machines], "pending"?}."""
     if reading.get("pending"):
         mine = {"machine": machine_name(), "state": "pending", "jobs": []}
     else:

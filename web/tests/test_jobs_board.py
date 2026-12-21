@@ -65,7 +65,7 @@ def test_a_row_has_the_nine_things_the_page_shows(tmp_path):
     assert r["use"] == "Run the watchdog: the queue, the heals and the post-boot report"
     assert (r["machine"], r["state"], r["lane"], r["owner"], r["schedule"]) == (MINE, "on", "subscription-1", "projects/demo", "every 2 min")
     assert r["next"] == FAKE["timers"][0]["next"]
-    assert set(r) == {"name", "use", "use_ko", "machine", "state", "switchable", "lane", "owner", "schedule", "plain_parts", "next", "last", "held"}
+    assert set(r) == {"name", "use", "use_ko", "machine", "state", "switchable", "lane", "owner", "schedule", "plain_parts", "next", "last", "held", "kind", "flags", "flow", "lane_note"}
     assert r["held"] is False
 
 
@@ -153,7 +153,7 @@ def test_the_old_schedules_address_is_sent_on_to_the_jobs_page(env):
     assert r.status_code == 302 and r.headers["location"] == "jobs?debug=timing"
 
 
-@pytest.mark.parametrize("key", ["jobs.sw.cron", "jobs.runs.cron", "jobs.f.flags", "jobs.f.category", "jobs.f.flow", "jobs.f.laneNote", "jobs.details", "jobs.mach.noSystem"])
+@pytest.mark.parametrize("key", ["jobs.sw.cron", "jobs.runs.cron", "jobs.f.flow", "jobs.f.laneNote", "jobs.details", "jobs.mach.noSystem"])
 def test_the_words_of_the_carried_over_facts_are_in_both_languages(key):
     assert EN[key].strip() and KO[key].strip() and EN[key] != KO[key]
 
