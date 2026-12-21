@@ -809,7 +809,7 @@ usage: sala version | --version
   already in the checkout; a deploy fetches them). Exit 0 · 2 usage.
 
 ### sala view-door --help (exit 0)
-usage: sala view-door exec [--lang en|ko] [--upstream <socket|http://127.0.0.1:port>] [--env NAME] [--] <command> [args...]
+usage: sala view-door exec [--lang en|ko] [--board] [--upstream <socket|http://127.0.0.1:port>] [--env NAME] [--] <command> [args...]
 
 Run <command> with a read-only door to sala-web's signed-in pages, for a headless render on this box. The door is a small forwarder on 127.0.0.1 (a free
 port) that lives only while <command> runs: it is started first, its address is put in the environment variable SALA_VIEW_DOOR_URL (--env NAME picks
@@ -830,6 +830,11 @@ The door adds the identity headers `sala web-identity` prints, never forwards th
                 the page reads from the served page and from /api/prefs. The door passes the request's Accept-Language through, adds the one for --lang
                 when the request has none, and, with --lang, shows that language in the served page and in /api/prefs (the saved setting is not
                 changed: the door writes nothing). Board texts come in the saved language. Default: unset, the saved language.
+--board         also show the board page inside the shell frame. The page's Board link is made the door's own address (/_board), so the frame mounts, and
+                the door forwards GET and HEAD of /_board, /_board/ and /_board/items/<id> (the two pages the frame fetches) to the board at SALA_BOARD_URL
+                with X-Sala-Shell: 1 and the board's read-only render cookie. The cookie is read from ~/.config/stackshot/render-cookie (or render-cookie.<name>
+                when the board's URL path starts with that name) inside the door, sent only to the board's own host, never to the render and never to
+                sala-web, and a Set-Cookie of the board is dropped. With no cookie file the door answers 503 for those paths. Default: off, the board is not served.
 --upstream      sala-web's unix socket (default SALA_WEB_SOCKET, else $XDG_RUNTIME_DIR/sala-web/sala-web.sock) or a loopback http address.
 --env NAME      the variable that carries the door's address (default SALA_VIEW_DOOR_URL).
 
