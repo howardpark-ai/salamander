@@ -11,6 +11,8 @@
      #lane=<id>                 lane/<id>
      #search?<query>            search?<query>
      #side=<payload>            side?<payload>      (a "#" inside the payload, as in a board item's id, is %23)
+     #board=<payload>           board?<payload>     (the page's v3 only: a page of the board shown in the shell's frame; the payload is the board's own path, query and anchor
+                                                     under the board's address, "#" as %23 and "%" as %25; empty: the board's home)
      ""                         the root itself: no view
 
    Every path is relative, so the app may sit under a proxy's path prefix. The server puts <base href> in the page ("./", or "../" for the
@@ -36,7 +38,7 @@
   const PLAIN = new Map([["#sessions", "overview"], ["#schedules", "schedules"], ["#machines", "machines"], ["#usage", "usage"], ["#new", "new"], ["#harness", "harness"]]);
   const root = () => new URL("./", document.baseURI);
   const decode = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
-  const hasPayload = (view) => /^#(search|side=)/.test(view);   // a view whose address has a query of its own
+  const hasPayload = (view) => /^#(search|side=|board=)/.test(view);   // a view whose address has a query of its own
 
   // a view form -> its path under the root; null for what names no view
   function path(view) {
@@ -47,6 +49,7 @@
     const own = (t) => t.replace(/#/g, "%23");
     if (view === "#search" || view.startsWith("#search?")) return "search" + own(view.slice("#search".length));
     if (view.startsWith("#side=")) { const q = own(view.slice("#side=".length)); return q ? "side?" + q : "side"; }
+    if (view.startsWith("#board=")) { if (!V3) return null; const q = own(view.slice("#board=".length)); return q ? "board?" + q : "board"; }
     const lane = /^#lane=([^&]+)$/.exec(view);
     if (lane) return "lane/" + encodeURIComponent(decode(lane[1]));
     const name = view.startsWith("#") && /(?:^|&)s=([^&]+)/.exec(view.slice(1));
@@ -72,6 +75,7 @@
     if (rest === "search") return "#search" + at.search;
     // typed with a bare "#" in the item's id (side?item#38), the rest of the payload is in the fragment
     if (rest === "side") return "#side=" + at.search.slice(1) + at.hash;
+    if (rest === "board") return V3 ? "#board=" + at.search.slice(1) + at.hash : null;
     let m = /^s\/(.+)$/.exec(rest);
     if (m) return "#s=" + encodeURIComponent(decode(m[1]));
     m = /^lane\/([^/]+)$/.exec(rest);
@@ -102,7 +106,37 @@
     return to.href;
   }
 
-  window.SalaAddress = { path, read, here, url, fallback, named: (fn) => { named = fn; } };
+  /* The board in the shell's frame (app.js showBoardPage). It is mounted only when the board's address has this page's own origin (the board refuses a frame of another
+     origin): base() is that address (a URL, no trailing "/"), null otherwise, and the board's links then stay plain links. v3-rail.js keeps the address it settled on in
+     #v3-board's data-at (the link itself becomes the shell's address). view(at) names the board page `at` (a link or a location) as a view form, null for another page;
+     src(view) is the address the frame loads; link(href) is a board address as the shell's own address when the frame is on, else the address it was. */
+  const BOARD = {
+    base() {
+      const a = V3 ? document.getElementById("v3-board") : null, h = a && (a.dataset.at || a.getAttribute("href"));
+      if (!h) return null;
+      try {
+        const u = new URL(h, location.href);
+        if (u.origin !== location.origin) return null;
+        u.search = ""; u.hash = ""; u.pathname = u.pathname.replace(/\/+$/, "");
+        return u;
+      } catch { return null; }
+    },
+    view(at) {
+      const b = BOARD.base();
+      if (!b || !at || at.origin !== b.origin || !(at.pathname === b.pathname || at.pathname.startsWith(b.pathname + "/"))) return null;
+      return "#board=" + (at.pathname.slice(b.pathname.length) + at.search + at.hash).replace(/%/g, "%25").replace(/#/g, "%23");
+    },
+    src(view) {
+      const b = BOARD.base();
+      return b ? b.origin + (b.pathname + view.slice("#board=".length).replace(/%(23|25)/g, (m, x) => (x === "23" ? "#" : "%")) || "/") : "";
+    },
+    link(href) {
+      if (!href) return href;
+      try { const v = BOARD.view(new URL(href, location.href)); return v ? url(v) : href; } catch { return href; }
+    },
+  };
+
+  window.SalaAddress = { path, read, here, url, fallback, board: BOARD, named: (fn) => { named = fn; } };
 
   const written = location.hash && path(location.hash);
   if (written !== "" && written !== null && !/^s\//.test(written) && read(location) !== null) history.replaceState(history.state, "", url(location.hash));   // a session's name waits for app.js: its address is not the name outside Advanced

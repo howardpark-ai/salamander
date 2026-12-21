@@ -129,7 +129,9 @@
     if (!href || !boardOrigins.includes(location.origin.toLowerCase())) return href;
     try { const u = new URL(href, location.href); return boardOrigins.includes(u.origin.toLowerCase()) ? u.pathname + u.search + u.hash : href; } catch { return href; }
   };
-  if (boardEl && boardEl.getAttribute("href")) boardEl.setAttribute("href", rel(boardEl.getAttribute("href")));
+  if (boardEl && boardEl.getAttribute("href")) { boardEl.setAttribute("href", rel(boardEl.getAttribute("href"))); boardEl.dataset.at = boardEl.getAttribute("href"); }   // data-at: the address the board is at (address.js board.base reads it; the link itself may become the shell's own address below)
+  // a board address as the shell's own (the board's page in the shell's frame, address.js) when the board is on this page's origin; any other board stays a plain link
+  const inShell = (href) => (addr && addr.board ? addr.board.link(href) : href);
   const boardHref0 = ($("#v3-board") || document.createElement("a")).getAttribute("href") || "";
   const groupNav = (id, key) => el("nav", { id, class: "v3-screens", label: key }, ...(boardHref0 ? [el("div", { class: "v3-gh", role: "heading", "aria-level": "3", text: key })] : []));
   const screens = groupNav("v3-screens", "v3.menu.sessions");
@@ -168,7 +170,10 @@
   const B = {};
   if (boardNav) {
     const base = boardHref.replace(/\/+$/, "");
-    for (const [name, key, path, count] of BOARD) B[name] = rowOf(name, key, path ? base + path : boardHref, "v3-board-" + name, count);
+    for (const [name, key, path, count] of BOARD) {
+      B[name] = rowOf(name, key, inShell(path ? base + path : boardHref), "v3-board-" + name, count);
+      B[name].dataset.view = (addr && addr.board && addr.board.view(new URL(path ? base + path : boardHref, location.href))) || "";
+    }
     boardNav.append(...Object.values(B));
   }
   // the front agent's replies not yet read, on the Chat entry (Advanced); the link says it too (aria-describedby: its own name stays "Chat")
@@ -197,7 +202,8 @@
   const tabChat = tabOf("ui.hdr.chat", "chat", L.chat.getAttribute("href"));
   const tabOvw = tabOf("common.overview", "overview", L.overview.getAttribute("href"));
   tabs.append(tabChat, tabOvw);
-  if (boardLink && boardLink.getAttribute("href")) tabs.append(tabOf("v3.bar.board", "board", boardLink.getAttribute("href")));
+  if (boardLink && boardLink.getAttribute("href")) tabs.append(tabOf("v3.bar.board", "board", inShell(boardLink.getAttribute("href"))));
+  if (boardLink && boardLink.dataset.at) boardLink.setAttribute("href", inShell(boardLink.dataset.at));
   const tabCount = el("span", { id: "v3-tab-unread", class: "v3-nav-count", hidden: "", "aria-hidden": "true" });
   tabChat.append(tabCount);
   const mainCol = $("#main");
@@ -294,6 +300,9 @@
     const here = addr ? addr.here() : "";
     const on = here === "" || here === "#chat" || here.startsWith("#s=") ? "chat" : here === "#sessions" ? "overview" : ["#schedules", "#machines", "#usage"].includes(here) ? here.slice(1) : "";
     for (const a of links) { if (a.id === "v3-go-" + on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
+    for (const a of Object.values(B)) { if (a.dataset.view && a.dataset.view === here) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
+    const tabBoard = tabs.querySelector("#v3-tab-board");
+    if (tabBoard) { if (here.startsWith("#board=")) tabBoard.setAttribute("aria-current", "page"); else tabBoard.removeAttribute("aria-current"); }
     for (const a of [tabChat, tabOvw]) { if (a.id === "v3-tab-" + on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
   }
   mark.addEventListener("click", () => { if (typeof setDrawer === "function") setDrawer(false); });

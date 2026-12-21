@@ -241,7 +241,10 @@ def served(tmp_path, monkeypatch, request):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(create_app(settings), host="127.0.0.1", port=port, log_level="warning"))
+    app = create_app(settings)
+    from helpers_board_stub import add_board_stub
+    add_board_stub(app)   # a tiny local page at /board-stub, the board of the tests that set SALA_BOARD_URL to this server's own address
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     t = threading.Thread(target=server.run, daemon=True)
     t.start()
     for _ in range(100):

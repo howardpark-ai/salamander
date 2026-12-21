@@ -1,0 +1,9 @@
+/* The Board page (index.html's #board-pane; app.js showBoardPage): the board's own page in one frame that fills the main area under the bar. The pane is the main
+   column's flex child like every page, so on a wide screen the sidebar stays at the left, and on a phone the frame sits between the floating top controls (the pane pads
+   its top for them, v3-rail.css) and the tab bar at the foot of the column. */
+
+#board-pane { flex-direction: column; overflow: hidden; }
+body.board-open #chat-pane, body.board-open #terminal-pane, body.board-open #composer, body.board-open #overview-pane,
+body.board-open #menu-reload, body.board-open #top-tools, body.board-open #top-menu-btn, body.board-open #title .dot { display: none; }
+body.board-open #board-pane { display: flex; }
+#board-pane .board-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--bg); }

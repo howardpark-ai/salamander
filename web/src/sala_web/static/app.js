@@ -2736,6 +2736,7 @@ const schedulesHash = (h = here()) => h === "#schedules";        // the Overview
 // /search?q=…: the Search results page, a page of its own (search.js); the query and the filters are in the address
 const searchHash = (h = here()) => h === "#search" || h.startsWith("#search?");
 const harnessHash = (h = here()) => h === "#harness";                // the Harness page, a page of its own (harness.js)
+const boardHash = (h = here()) => h.startsWith("#board=");           // a page of the board, shown in the shell's frame (showBoardPage)
 const machinesHash = (h = here()) => h === "#machines";            // the Overview's Machines tab
 const usageHash = (h = here()) => h === "#usage";                    // the Overview's Usage analysis tab
 const overviewHash = () => here() === "#sessions" || schedulesHash() || machinesHash() || usageHash();   // any of the Overview's four tabs
@@ -2761,9 +2762,11 @@ function route() {
   // a view only Advanced shows, asked for with Advanced off, is replaced in place by the chat's address (v3-advanced.js); the gated pieces of the page are put in or out first
   const away = window.SalaV3Advanced ? SalaV3Advanced.route(here()) : null;
   if (away !== null) navWrite(nav.cur, away, false);
+  if (boardHash() && !SalaAddress.board.base()) navWrite(nav.cur, SalaAddress.fallback(!!chatSessionName()), false);   // no board on this page's origin: no frame to show it in
   if (newPageHash()) { showNewPage(); sdMode(); }
   else if (searchHash()) showSearchPage();
   else if (harnessHash()) showHarnessPage();
+  else if (boardHash()) showBoardPage();
   else if (overviewFamily()) {
     if (!document.body.classList.contains("overview-open")) showOverview();
     overview.showLane(laneHashId());  // a lane's details page, or (null) the Overview itself
@@ -2860,6 +2863,7 @@ function syncLayers(st, back) {
 // the view of the page shown now (what route() last drew)
 const shownHash = () => (document.body.classList.contains("new-open") ? (sideHash() ? here() : "#new") : document.body.classList.contains("search-open") ? searchAt
   : document.body.classList.contains("harness-open") ? "#harness"
+  : document.body.classList.contains("board-open") ? boardAt
   : document.body.classList.contains("overview-open")
   ? (overview.laneId() !== null ? "#lane=" + encodeURIComponent(overview.laneId()) : TAB_HASH[overviewTab] || "#sessions")
   : (state.selected ? (V3 && state.chatOpen ? "#chat" : "#s=" + encodeURIComponent(state.selected)) : ""));
@@ -2951,6 +2955,7 @@ function showOverview() {
   setNewPage(false);
   setSearchPage(false);
   setHarnessPage(false);
+  setBoardPage(false);
   setOverview(true);
   renderSidebar();
   setTitle(tl("common.overview"));
@@ -2968,6 +2973,7 @@ function showNewPage() {
   setOverview(false);
   setSearchPage(false);
   setHarnessPage(false);
+  setBoardPage(false);
   setNewPage(true);
   renderSidebar();
   setTitle(tl("ui.newSession"));
@@ -2987,6 +2993,7 @@ function showSearchPage() {
     setOverview(false);
     setNewPage(false);
     setHarnessPage(false);
+    setBoardPage(false);
     setSearchPage(true);
     renderSidebar();
     setTitle(tl("common.search"));
@@ -3006,6 +3013,7 @@ function showHarnessPage() {
   setOverview(false);
   setNewPage(false);
   setSearchPage(false);
+  setBoardPage(false);
   setHarnessPage(true);
   renderSidebar();
   setTitle(tl("ui.hx.title"));
@@ -3013,6 +3021,49 @@ function showHarnessPage() {
   clearHeaderBadges();
   layoutHeader();
   updateJump();
+}
+/* The Board page (/board?<path>): the board's own page (the path is under the board's address, address.js) in ONE same-origin frame filling the main area, so the rail, the
+   drawer and the tab bar stay the shell's. Mounted only when the board is on this page's origin (SalaAddress.board.base; else the board's links are plain links). boardAt is the
+   view the frame shows: set at once when the address asks for another page, and again from the frame's own location when it has loaded (a link clicked inside the frame
+   navigates the frame alone, and the shell's address follows it, rewritten in place, so a reload or a shared link lands on the same page). */
+let boardAt = "";
+function showBoardPage() {
+  if (!document.body.classList.contains("board-open")) {
+    perfMark("board");
+    leaveSession();
+    setOverview(false);
+    setNewPage(false);
+    setSearchPage(false);
+    setHarnessPage(false);
+    setBoardPage(true);
+    setTitle(tl("v3.menu.board"));
+    $("#title .name").textContent = tl("v3.menu.board");
+    clearHeaderBadges();
+    layoutHeader();
+    updateJump();
+  }
+  const want = here();
+  if (want !== boardAt) { boardAt = want; $("#board-frame").src = SalaAddress.board.src(want); }
+  renderSidebar();
+}
+function boardSync() {
+  const f = $("#board-frame");
+  if (!document.body.classList.contains("board-open")) return;
+  let at = null;
+  try { at = SalaAddress.board.view(f.contentWindow.location); } catch { /* a page of another origin in the frame: the address stays */ }
+  if (!at || at === boardAt) return;
+  boardAt = at;
+  if (at !== here()) navWrite(nav.cur, at, false);
+  renderSidebar();
+}
+$("#board-frame").addEventListener("load", (e) => {
+  boardSync();
+  try { const w = e.target.contentWindow; w.addEventListener("hashchange", boardSync); w.addEventListener("popstate", boardSync); } catch { /* not ours to watch */ }
+});
+function setBoardPage(on) {
+  if (document.body.classList.contains("board-open") === on) return;
+  document.body.classList.toggle("board-open", on);
+  if (on) setTopMenu(false);
 }
 function setHarnessPage(on) {
   if (document.body.classList.contains("harness-open") === on) return;
@@ -3046,6 +3097,7 @@ function retitle() {
   if (on("overview-open")) setOverviewTitle();
   else if (on("new-open")) sdMode();
   else if (on("harness-open")) { setTitle(tl("ui.hx.title")); $("#title .name").textContent = tl("ui.hx.title"); }
+  else if (on("board-open")) { setTitle(tl("v3.menu.board")); $("#title .name").textContent = tl("v3.menu.board"); }
   else if (on("search-open")) { setTitle(tl("common.search")); $("#title .name").textContent = tl("common.search"); }
   else if (state.current && state.selected) updateHeader(state.current);
   else {
@@ -3140,6 +3192,7 @@ function selectSession(name, { force = false } = {}) {
   setNewPage(false);
   setSearchPage(false);
   setHarnessPage(false);
+  setBoardPage(false);
   const wasChat = state.chatOpen, now = state.byName.get(name);
   const chatOpen = V3 ? here() === "#chat" : !!(now && now.chat === true);   // the chat view is the address "#chat", whatever the flag says
   if (!force && name === state.selected && state.es && (!V3 || chatOpen === wasChat)) return;   // the same session in the other view is opened again: the server's turns differ
@@ -5347,11 +5400,11 @@ paintShellTip();
   restoreHeld();   // what a reload left held for a sleeping session comes back before the chat is drawn
   const name = hashName();
   if (name) perfMark("restore", { session: name });
-  if (replaceMode() && !name && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash()) {
+  if (replaceMode() && !name && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !boardHash()) {
     // a phone or the installed app launched with no view: the view it was last on (a session still live), else the Overview
     const saved = rememberedView(), last = saved === "#list" ? "#sessions" : saved, lastName = hashName(last);   // a saved Session list is the Agents tab
     navWrite(nav.cur, (lastName !== null && state.byName.has(lastName)) || last === "#sessions" ? last : SalaAddress.fallback(!!chatSessionName()), false);   // a saved view wins over the default
-  } else if (!replaceMode() && name === null && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash()) {
+  } else if (!replaceMode() && name === null && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !boardHash()) {
     // a wide browser launched with no view: SalaAddress.fallback (the Overview; the chat view on the page with a chat session), not an empty "Select a session" page; the launch entry is
     // rewritten (replaceState), so Back is what it is for an /overview deep link
     navWrite(nav.cur, SalaAddress.fallback(!!chatSessionName()), false);
