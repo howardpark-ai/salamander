@@ -1873,3 +1873,10 @@ def test_a_tap_with_a_message_id_posts_the_open_window_and_brings_it_forward():
 def test_a_tap_with_a_message_id_and_no_open_window_opens_the_full_link():
     out = subprocess.run(["node", "-e", WORKER_TAP, str(STATIC / "sw.js"), "none"], capture_output=True, text=True, timeout=30, check=True).stdout
     assert json.loads(out) == {"posted": [], "opened": ["https://sala.example.test/chat#m=abc-1"], "focused": []}
+
+
+def test_the_page_reads_a_pushed_link_against_its_base_not_the_address_it_is_on():
+    """A link is relative to the app's root (`chat#m=..`, `s/<id>#m=..`); a session's page sits a folder below it, where the address would turn it into /s/chat."""
+    page = (STATIC / "app.js").read_text(encoding="utf-8")
+    line = next(ln for ln in page.splitlines() if "SalaAddress.read(new URL(String(d.url" in ln)
+    assert "document.baseURI" in line and "location.href" not in line

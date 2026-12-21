@@ -3606,7 +3606,7 @@ if ("serviceWorker" in navigator) {
     const d = e.data;
     if (!d || d.source !== "sala" || d.kind !== "open-message" || typeof d.id !== "string" || !d.id) return;
     let view = null;
-    try { view = SalaAddress.read(new URL(String(d.url || ""), location.href)); } catch { /* an address that is none */ }
+    try { view = SalaAddress.read(new URL(String(d.url || ""), document.baseURI)); } catch { /* an address that is none */ }
     if (view) openMessage(view, d.id);
   });
 }

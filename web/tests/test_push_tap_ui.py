@@ -91,3 +91,16 @@ def test_a_link_loaded_into_the_open_chat_by_its_fragment_alone_is_followed(serv
     assert wait_for(browser, f"!!{LIT}", 30.0), browser.evaluate("document.querySelector('#send-status').textContent")
     assert lit_uuid(browser) == target["uuid"]
     assert browser.evaluate("location.hash === ''") is True
+
+
+def test_the_worker_posts_a_root_relative_link_to_a_chat_open_on_its_session_page(served, browser, monkeypatch):
+    """The window is at s/<id> (a folder below the root): the link `chat#m=..` is still the root's, not s/chat."""
+    lines, target = long_thread()
+    write(served, *lines)
+    open_chat(browser, served, monkeypatch, DESKTOP, hash_=f"s/{NAME}")
+    wait_for(browser, "document.querySelectorAll('#chat > .msg').length > 10", 30.0)
+    assert browser.evaluate(f"!{LIT}") is True
+    browser.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: %s })); 0"
+                     % json.dumps({"source": "sala", "kind": "open-message", "url": f"chat#m={target['uuid']}", "id": target["uuid"]}))
+    assert wait_for(browser, f"!!{LIT}", 30.0), browser.evaluate("document.querySelector('#send-status').textContent")
+    assert lit_uuid(browser) == target["uuid"]
