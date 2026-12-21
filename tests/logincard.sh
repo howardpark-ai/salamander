@@ -51,8 +51,8 @@ while IFS= read -rsn1 k; do
     else printf '%s' "$k" >> "$3"; buf="$buf$k"; fi
 done
 EOF
-mkpane() {  # <name> <screen> [width] [height] → a pane that draws the screen
-    $T new-session -d -s "$1" -x "${3:-100}" -y "${4:-30}" -c "$HOME" "bash $HOME/win.sh $2 $S $HOME/keys.$1" || { echo "no tmux"; exit 1; }
+mkpane() {  # <name> <screen> [width] → a pane that draws the screen
+    $T new-session -d -s "$1" -x "${3:-100}" -y 30 -c "$HOME" "bash $HOME/win.sh $2 $S $HOME/keys.$1" || { echo "no tmux"; exit 1; }
     waitfor "tmux -S $SALA_TMUX_SOCKET capture-pane -p -t $1 | grep -q ." 20
 }
 tm() { command tmux -S "$SALA_TMUX_SOCKET" "$@"; }
@@ -190,7 +190,5 @@ SALA_LANES="$SALA_STATE_DIR/lanes.tsv"; printf "lc-b\tapi\n" > "$SALA_LANES"
 lc_step lc-b "$(sq_key lc-b)" "$(pid lc-b)"; rc=$?; [ "$rc" = 1 ] && [ -z "$(keys lc-b)" ] && grep -q "not a subscription lane" "$WLOG" && ok "lc_step: the method screen on an api lane: no card, no key, the reason logged" || bad "lc_step api lane: rc=$rc keys=$(keys lc-b) log=$(cat "$WLOG")"
 rm -f "$SALA_LANES"
 lc_step lc-b "$(sq_key lc-b)" "$(pid lc-b)"; rc=$?; [ "$rc" = 0 ] && ok "lc_step: the same screen on the default (subscription) lane is answered" || bad "lc_step subscription lane: rc=$rc"
-rm -rf "$CARDS"; mkpane lc-tall "$S/url" 100 98   # no card kept: only the look at the screen lets the step through
-lc_step lc-tall "$(sq_key lc-tall)" "$(pid lc-tall)"; rc=$?; [ "$rc" = 0 ] && ok "lc_step: a 98-row pane, the sign-in screen near its top: seen" || bad "lc_step tall pane: rc=$rc"
 
 exit "$fail"

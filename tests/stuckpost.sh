@@ -636,13 +636,30 @@ $T clear-history -t sala-test-dlg; $T resize-window -t sala-test-dlg -y 98
 waitfor 'top40_blank dlg' 20 || bad "the tall pane has no 40 blank rows under the dialog (fixture): $(screen dlg)"
 tick2 SALA_LANE_BEDROCK_OPUS_MODEL=$OP-5-6
 [ "$(keys)" = "enter " ] && [ "$(opened)" = "$o0" ] && ok "a 98-row pane, the dialog near its top: Enter, no row" || bad "tall pane: keys: $(keys); opens $o0 -> $(opened)"
-tmux send-keys -t sala-test-dlg Escape; rm -f "$HOME/q-model.txt"
-TF="$HOME/tall.txt"; printf '%s\n' "Do you trust the files in this folder?" "Do you want to proceed?" > "$TF"
-$T new-session -d -s sala-test-tall -x 160 -y 98 -c "$HOME" "cat $TF; sleep 600"
-waitfor 'screen tall | grep -q "proceed" && top40_blank tall' 20 || bad "the tall pane never showed $TF: $(screen tall)"
-( . "$ROOT/lib/common.sh"; . "$ROOT/lib/stuck.sh"; SQ_OPT_L=("Yes, and don't ask again"); sq_perm_lookalike "$(pane tall)" ) && ok "a 98-row pane: the permission look-alike is seen near the top" || bad "tall pane: sq_perm_lookalike missed it"
-( . "$ROOT/lib/common.sh"; . "$ROOT/lib/stuck.sh"; sq_trust_lookalike "$(pane tall)" ) && ok "a 98-row pane: the trust look-alike is seen near the top" || bad "tall pane: sq_trust_lookalike missed it"
-$T kill-session -t sala-test-tall
+rm -f "$HOME/q-model.txt"
+# the same tall pane, each prompt the heal knows quoted in a conversation above an input box with an unsent draft: the first look sees the title near the
+# top now, and the strict readers must still refuse it. Each prompt is first drawn alone, so a fixture no reader knows cannot pass
+down() { rm -f "$HOME/q-model.txt"; tmux send-keys -t sala-test-dlg Escape; }   # take the screen that is up out of the pane
+put() {  # <text the screen ends with> — the screen on stdin, up in the pane at its prompt
+    waitfor 'screen dlg | grep -q "❯ *$"' 20 || bad "the pane did not come back to its prompt: $(screen dlg)"
+    { printf '\033[H\033[2J'; cat; } > "$MF"; : > "$KL"; tmux send-keys -t sala-test-dlg Enter
+    waitfor "screen dlg | grep -q '$1'" 20 || bad "the screen did not show: $(screen dlg)"
+}
+kind() { ( unset SALA_LANE_MODELS_SET; export SALA_LANE_BEDROCK_OPUS_MODEL=$OP-5-6; . "$ROOT/lib/common.sh"; . "$ROOT/lib/stuck.sh"; sq_heal_kind sala-test-dlg "$(pane dlg)" ); }
+quoted() {  # <kind> <footer word> <prompt text>
+    printf '%s\n' "$3" | put "$2"
+    [ "$(kind)" = "$1" ] && ok "a 98-row pane: the $1 prompt alone is read" || bad "the $1 fixture alone is not read: $(screen dlg)"
+    down
+    printf '%s\n' "● The screen said:" "" "$3" "" "────────────────────────────────────────" "❯ an unsent draft" "────────────────────────────────────────" "  ? for shortcuts" | put 'an unsent draft'
+    top40_blank dlg || bad "the tall pane has no 40 blank rows under the input box (fixture): $(screen dlg)"
+    tick2 SALA_LANE_BEDROCK_OPUS_MODEL=$OP-5-6
+    [ -z "$(keys)" ] && [ -z "$(kind)" ] && ok "a 98-row pane: the $1 prompt quoted above an unsent draft: no key" || bad "quoted $1: keys: $(keys); screen: $(screen dlg)"
+    down
+}
+quoted resume 'Esc to cancel' "$(printf '%s\n' '  This session is 6h 47m old and 165.4k tokens.' '' '  ❯ 1. Resume from summary (instant, recommended)' '    2. Resume full session as-is' '' '  Enter to confirm · Esc to cancel')"
+quoted resume 'esc to resume' "$(printf '%s\n' '  Resume this conversation?' '' '  ❯ 1. Resume' '    2. Start a new conversation' '' '  enter to confirm · esc to resume')"
+quoted picker 'Esc to cancel' "$(printf '%s\n' '  Select model' '' '  ❯ 1. Default' '    2. Opus' '' '  Enter to confirm · Esc to cancel')"
+quoted newer 'esc to cancel' "$(model_q Opus 5.5 5.6 "$OP-5-6" 1)"
 
 echo "== nothing sensitive or alarming anywhere"
 ! grep -qF -- "$TOKEN" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$DUMMY" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$HEX" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$HOOK" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" \

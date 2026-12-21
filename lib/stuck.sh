@@ -608,7 +608,7 @@ sq_perm_load() {
 # sq_perm_lookalike <pane> → 0 when the screen says "Do you want to" and a row (SQ_OPT_L, loaded) offers a standing grant: no item for it
 sq_perm_lookalike() {
     local l
-    tmux capture-pane -p -t "$1" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 30 | grep -q 'Do you want to ' || return 1
+    tmux capture-pane -p -t "$1" 2>/dev/null | tail -n 30 | grep -q 'Do you want to ' || return 1
     for l in "${SQ_OPT_L[@]}"; do case "${l,,}" in "yes, and"*|"yes, during"*|"yes, allow"*|*"ask again"*|*"keep allowing"*) return 0;; esac; done
     return 1
 }
@@ -676,7 +676,7 @@ sq_trust_load() {
 # sq_trust_lookalike <pane> → 0 when the screen's tail names the trust dialog and sq_trust_load did not take it: no item, so the ordinary choice item
 # never offers a trust dialog this strict reader refused
 sq_trust_lookalike() {
-    tmux capture-pane -p -t "$1" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 30 | grep -qE 'Do you trust the files in this folder|Is this a project you created or one you trust'
+    tmux capture-pane -p -t "$1" 2>/dev/null | tail -n 30 | grep -qE 'Do you trust the files in this folder|Is this a project you created or one you trust'
 }
 sq_trust_rows() {  # → the rows the raise seam reads for the card (sq_trust_load has run)
     printf 'mode\ttrust\ndetail\tFolder: %s\n' "${SQ_TRUST_FOLDER:-not shown by the dialog}"
