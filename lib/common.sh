@@ -5500,9 +5500,49 @@ lane_env_prefix() {
 }
 # lane_args <lane> → the arguments the lane adds after the command (" --mcp-config <file>" on api when the file is there, as
 # the hand-made lane-relaunch.sh did: the claude.ai connectors are gone under a key, that file names their stand-ins)
+# A second argument, the session, adds the pane's own agent-key file (agent_key_args, below) on every lane that runs the claude CLI.
 lane_args() {
     local _ln; _lane_norm_r _ln "${1:-subscription-1}"
     case "$_ln" in api|bedrock|aws-platform) [ -n "$SALA_LANE_API_MCP_CONFIG" ] && [ -r "$SALA_LANE_API_MCP_CONFIG" ] && printf ' --mcp-config %s' "$SALA_LANE_API_MCP_CONFIG" ;; esac
+    [ "$_ln" = sdk ] || agent_key_args "${2:-}"
+    return 0
+}
+# ---- a pane's own stackshot agent key (lib/agent_key.py, docs/agent-keys.md; OFF while SALA_AGENT_KEY_MCP_URL is empty) ----
+# The feature is on for a session when the address is set and the session matches SALA_AGENT_KEY_PANES (names or globs, or *). A pane it is on for launches with
+# `--mcp-config <state>/agent-keys/<session>.mcp.json` BESIDE the lane's own file (the flag takes several files; never --strict-mcp-config: the user's own MCP
+# entries stay). The file holds the address and the command that prints the header, never the key. The line is built fresh on every launch, so the flag never stacks.
+: "${SALA_AGENT_KEY_MCP_URL=}" "${SALA_AGENT_KEY_PANES=}"
+agent_key_on() {  # <session> → 0 when the feature is on for the session
+    [ -n "${SALA_AGENT_KEY_MCP_URL//[[:space:]]/}" ] || return 1
+    local s="${1:-}" p; local -a pl
+    [[ $s =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1
+    read -ra pl <<< "${SALA_AGENT_KEY_PANES//,/ }"   # no pathname expansion of a *
+    for p in ${pl[@]+"${pl[@]}"}; do
+        # shellcheck disable=SC2254
+        case "$s" in $p) return 0 ;; esac
+    done
+    return 1
+}
+agent_key_file() { printf '%s/agent-keys/%s.mcp.json' "$SALA_STATE_DIR" "$1"; }   # <session> → the pane's MCP config file (the same path as `sala agent-key path`)
+agent_key_args() {  # <session> → " --mcp-config <file>" when the feature is on for it and its key and config file are there; nothing otherwise
+    local f; agent_key_on "${1:-}" || return 0
+    f=$(agent_key_file "$1")
+    [ -r "$f" ] && [ -r "${f%.mcp.json}.key" ] && lane_plain_path "$f" && printf ' --mcp-config %s' "$f"
+    return 0
+}
+agent_key_drop() {  # <session> → on retire: revokes the session's key and deletes its files (`sala agent-key revoke`); never fails, never blocks the retire: a failure is one line in the lanes log
+    local s="${1:-}" kf out rc=0; kf="$SALA_STATE_DIR/agent-keys/$s.key"
+    [[ $s =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && [ -e "$kf" ] || return 0
+    out=$(timeout --kill-after=5 "${SALA_AGENT_KEY_ENSURE_TIMEOUT:-150}" "$SALA_BIN" agent-key revoke "$s" </dev/null 2>&1) || rc=$?
+    [ "$rc" = 0 ] || lane_log agent-key "$s" "revoke failed (exit $rc), the key file stays (sala agent-key revoke $s): $(printf '%s' "$out" | tail -n 1 | tr -d '\t' | cut -c1-200)"
+    return 0
+}
+agent_key_prepare() {  # <session> → makes the pane's key and config file when missing (`sala agent-key ensure`); never fails, never blocks a launch: one line in the lanes log, no key text
+    local s="${1:-}" f out rc=0; agent_key_on "$s" || return 0
+    [ "${SALA_AGENT_KEY_NOENSURE:-}" = 1 ] && return 0
+    f=$(agent_key_file "$s"); [ -r "$f" ] && [ -r "${f%.mcp.json}.key" ] && return 0
+    out=$(timeout --kill-after=5 "${SALA_AGENT_KEY_ENSURE_TIMEOUT:-150}" "$SALA_BIN" agent-key ensure "$s" </dev/null 2>&1) || rc=$?
+    [ "$rc" = 0 ] || lane_log agent-key "$s" "ensure failed (exit $rc), the pane launches without its key: $(printf '%s' "$out" | tail -n 1 | tr -d '\t' | cut -c1-200)"
     return 0
 }
 # permission_mode_args [<lane>] → " --permission-mode <mode>" when the settings.json the relaunched claude will read sets
@@ -7099,7 +7139,8 @@ resume_cmd() {
     # (the wrapper reads the lane's files itself); no mod prefix — the SDK's CLI loads the user settings, whose env names the mod
     [ "$lane" = sdk ] && { echo "$SALA_BIN sdk-pane $1 ${2:--}${fam:+ --model $fam}${eff:+ --effort $eff}"; return; }
     compact_tokens_r cmp "${2:-}"   # the session's compact window (compact.tsv); none: the project setting applies
-    echo "$(lane_env_prefix "$lane")$(mod_env_prefix)$(resume_env_prefix)claude --resume $1$nm${fam:+ --model $fam}${eff:+ --effort $eff}${cmp:+ --autocompact $cmp}$(lane_args "$lane")$(permission_mode_args "$lane")"
+    agent_key_prepare "${2:-}"   # the pane's own agent key and config file, when the feature is on for it and they are missing (a failure is one log line)
+    echo "$(lane_env_prefix "$lane")$(mod_env_prefix)$(resume_env_prefix)claude --resume $1$nm${fam:+ --model $fam}${eff:+ --effort $eff}${cmp:+ --autocompact $cmp}$(lane_args "$lane" "${2:-}")$(permission_mode_args "$lane")"
 }
 # mod_reply_field <reply json> <key> → that field as text (empty when absent; true/false for ok)
 mod_reply_field() {
