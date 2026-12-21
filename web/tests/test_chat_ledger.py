@@ -564,7 +564,7 @@ def test_check_flags_a_relay_whose_turn_ended_with_no_line_to_the_owner(tmp_path
 def test_check_does_not_flag_a_relay_the_front_agent_answered_to_the_owner(tmp_path):
     now = int(time.time() * 1000)
     _relay(tmp_path, now - 4 * MIN)
-    _store(tmp_path).write_reply(tmp_path, SESSION, "[answer] demo-back says it is ready", ts_ms=now - 3 * MIN)
+    _store(tmp_path).write_reply(tmp_path, SESSION, "[for demo-owner] [answer] demo-back says it is ready", ts_ms=now - 3 * MIN)
     _store(tmp_path).write_turn_end(tmp_path, SESSION, ts_ms=now - 2 * MIN)
     assert _run_check(tmp_path) == (1, "check not found\n")
 
