@@ -46,6 +46,7 @@ READ = r"""(async () => {
     const lh = parseFloat(getComputedStyle(title).lineHeight) || 20;
     const rec = { title: title.textContent, titleH: title.getBoundingClientRect().height, lh, row: box(row) };
     if (id) {
+      id.scrollIntoView({ block: 'center' });   // a person scrolls the capped list to a row first: what is probed is what covers the link, not the list's own edge
       const b = id.getBoundingClientRect(), cx = b.left + Math.min(b.width, 40) / 2;
       const at = (y) => { const e = document.elementFromPoint(cx, y); return !!e && (e === id || id.contains(e)); };
       const after = getComputedStyle(id, '::after');

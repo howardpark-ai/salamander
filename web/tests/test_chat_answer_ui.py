@@ -186,7 +186,6 @@ def test_no_repaint_and_no_growing_thread_moves_or_remakes_a_live_frame(served, 
     assert order() == ["item#4", "item#3", "item#2", "item#1"]
     same("a new row and new words")
     wait(browser, "!document.querySelector('#chat-strip-onit-panel').hidden")
-    click(browser, MOVE_TAB)
     wait(browser, "!document.querySelector('#chat-strip-wait-panel').hidden")
     same("both tabs")
     browser.evaluate("SalaI18n.setLang('ko'); ''")

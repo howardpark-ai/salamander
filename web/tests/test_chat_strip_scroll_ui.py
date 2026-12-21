@@ -22,7 +22,7 @@ import time
 import pytest
 
 from helpers_chat_answer_ui import ROWS, Frames, frames, row, tap, wait  # noqa: F401  (frames: the fixture)
-from helpers_chat_onit_ui import MOVE_TAB, click
+from helpers_chat_onit_ui import click
 from helpers_chat_session_view_ui import DESKTOP, PHONE
 from helpers_v3_strip_ui import cap_lists, open_answer_v3 as open_answer
 
@@ -119,5 +119,4 @@ def test_the_second_list_keeps_its_scroll_through_a_read_with_the_same_data_and_
     read(browser, motion=changed)
     wait(browser, f"{panel('onit')}.textContent.includes('Working on a changed line')")
     assert top_of(browser, "onit") == at
-    click(browser, MOVE_TAB)                                        # the other list is where it was left
     wait(browser, f"!{panel('wait')}.hidden")
