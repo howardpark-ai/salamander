@@ -2736,7 +2736,7 @@ const schedulesHash = (h = here()) => h === "#schedules";        // the Overview
 // /search?q=…: the Search results page, a page of its own (search.js); the query and the filters are in the address
 const searchHash = (h = here()) => h === "#search" || h.startsWith("#search?");
 const harnessHash = (h = here()) => h === "#harness";                // the Harness page, a page of its own (harness.js)
-const boardHash = (h = here()) => h.startsWith("#board=");           // a page of the board, shown in the shell's frame (showBoardPage)
+const boardShown = (h = here()) => h.startsWith("#board=") && !!SalaAddress.board.base();   // a page of the board, shown in the shell's frame (showBoardPage); with no board on this page's origin the address is no view, and opens the default
 const machinesHash = (h = here()) => h === "#machines";            // the Overview's Machines tab
 const usageHash = (h = here()) => h === "#usage";                    // the Overview's Usage analysis tab
 const overviewHash = () => here() === "#sessions" || schedulesHash() || machinesHash() || usageHash();   // any of the Overview's four tabs
@@ -2762,11 +2762,10 @@ function route() {
   // a view only Advanced shows, asked for with Advanced off, is replaced in place by the chat's address (v3-advanced.js); the gated pieces of the page are put in or out first
   const away = window.SalaV3Advanced ? SalaV3Advanced.route(here()) : null;
   if (away !== null) navWrite(nav.cur, away, false);
-  if (boardHash() && !SalaAddress.board.base()) navWrite(nav.cur, SalaAddress.fallback(!!chatSessionName()), false);   // no board on this page's origin: no frame to show it in
   if (newPageHash()) { showNewPage(); sdMode(); }
   else if (searchHash()) showSearchPage();
   else if (harnessHash()) showHarnessPage();
-  else if (boardHash()) showBoardPage();
+  else if (boardShown()) showBoardPage();
   else if (overviewFamily()) {
     if (!document.body.classList.contains("overview-open")) showOverview();
     overview.showLane(laneHashId());  // a lane's details page, or (null) the Overview itself
@@ -5400,11 +5399,11 @@ paintShellTip();
   restoreHeld();   // what a reload left held for a sleeping session comes back before the chat is drawn
   const name = hashName();
   if (name) perfMark("restore", { session: name });
-  if (replaceMode() && !name && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !boardHash()) {
+  if (replaceMode() && !name && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !boardShown()) {
     // a phone or the installed app launched with no view: the view it was last on (a session still live), else the Overview
     const saved = rememberedView(), last = saved === "#list" ? "#sessions" : saved, lastName = hashName(last);   // a saved Session list is the Agents tab
     navWrite(nav.cur, (lastName !== null && state.byName.has(lastName)) || last === "#sessions" ? last : SalaAddress.fallback(!!chatSessionName()), false);   // a saved view wins over the default
-  } else if (!replaceMode() && name === null && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !boardHash()) {
+  } else if (!replaceMode() && name === null && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !boardShown()) {
     // a wide browser launched with no view: SalaAddress.fallback (the Overview; the chat view on the page with a chat session), not an empty "Select a session" page; the launch entry is
     // rewritten (replaceState), so Back is what it is for an /overview deep link
     navWrite(nav.cur, SalaAddress.fallback(!!chatSessionName()), false);

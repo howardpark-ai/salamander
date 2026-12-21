@@ -118,7 +118,7 @@
 
   /* ---- the menu's groups, top to bottom: Search and Chat, the Board group, then Sessions (this app's own views): Overview, Schedules, Machines, Usage; Schedules and Machines are Advanced's and Usage the owner's
      (v3-advanced.js takes each out of the page, and puts it back, with Advanced off and on). Board (drawn only when the page has a Board link, #v3-board, SALA_BOARD_URL):
-     the board's own views, each a plain link to the board's address (the board is another page, with its own sign-in). Folded, only the icons show; each link keeps its
+     the board's own views, each a link to the board's address: with the board on this page's origin the link is the shell's own address (/board?<path>, the page in the shell's frame), else a plain link (the board is another page, with its own sign-in). Folded, only the icons show; each link keeps its
      name as aria-label (no hover text); a click on one always goes where the link goes ---- */
   // a small heading over each group, drawn only when there are two (the Sessions group alone needs none: the menu is then as it was, one list at the same places)
   // the board's links: on an origin the board's pages are served on too (the page's data-origins on #v3-board: SALA_BOARD_ORIGINS and the board's own), a link is the
@@ -196,7 +196,7 @@
   }
   /* ---- the phone's tab bar: Chat, Overview and, when the page has a Board link (#v3-board, SALA_BOARD_URL), the Board, at the bottom of the main column (v3-rail.css
      draws it under 760 px only; the drawer then holds what the bar does not). The first two are the Sessions group's own links, kept in step by paintScreens; the Board tab
-     has the bar link's address and is never the open one (the Board is another page) ---- */
+     has the bar link's address (the shell's own address for the board's page when the board is on this page's origin, and then the open one while that page is shown) ---- */
   const tabs = el("nav", { id: "v3-tabs", class: "v3-tabs", label: "v3.rail.tabs" });
   const tabOf = (key, name, href) => el("a", { class: "v3-tab", id: "v3-tab-" + name, href }, icon(IC[name]), el("span", { class: "v3-tab-t", text: key }));
   const tabChat = tabOf("ui.hdr.chat", "chat", L.chat.getAttribute("href"));

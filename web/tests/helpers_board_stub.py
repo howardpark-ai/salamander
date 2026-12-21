@@ -22,5 +22,7 @@ def page(request: Request) -> HTMLResponse:
 
 def add_board_stub(app) -> None:
     """The stub's routes, in front of the app's own (a path of the stub is no page of the app)."""
+    if not hasattr(app, "router"):   # a test that wraps the app (a proxy in front) serves no board
+        return
     app.router.routes.insert(0, Route(BASE, page))
     app.router.routes.insert(0, Route(BASE + "/{rest:path}", page))
