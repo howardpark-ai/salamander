@@ -111,7 +111,7 @@ def _time(v: object) -> float | None:
 
 def parse(body: object, board: str = "", multi: bool = False) -> list[dict]:
     """The items of one answer, in the order sent, each id once: {id, board, url, title, mover, state, asked_at, done_at, outcome, progress, progress_at,
-    message_id}. `id` is `shown` (with more than one board, `name#N`); an item whose `from_request` is false or that has no id or no title is left out.
+    message_id, expected_by (epoch seconds, only when the item has an estimate)}. `id` is `shown` (with more than one board, `name#N`); an item whose `from_request` is false or that has no id or no title is left out.
     RuntimeError for an answer that is no list of items."""
     items = body.get("items") if isinstance(body, dict) else None
     if not isinstance(items, list):
@@ -133,7 +133,8 @@ def parse(body: object, board: str = "", multi: bool = False) -> list[dict]:
                     "title": title, "mover": _text(it.get("mover"), MOVER_MAX), "state": "done" if it.get("state") == "done" else "open",
                     "asked_at": _time(it.get("asked_at")), "done_at": _time(it.get("done_at")), "outcome": _text(it.get("outcome"), TEXT_MAX),
                     "progress": _text(it.get("progress"), TEXT_MAX), "progress_at": _time(it.get("progress_at")),
-                    "message_id": _text(it.get("message_id"), 40)})
+                    "message_id": _text(it.get("message_id"), 40),
+                    **({"expected_by": _time(it.get("expected_by"))} if _time(it.get("expected_by")) else {})})
         if len(out) >= ITEMS_MAX:
             break
     return out

@@ -83,3 +83,18 @@ def test_the_stage_does_not_change_when_a_row_closes():
     assert rows(done) == []
     parked = item("in test", phase="waiting")
     assert rows(parked) == []
+
+
+@pytest.mark.parametrize("progress", ["Contesting the result", "The latesting pass", "Unreleased and unverifying", "the requeue queue", "Pretesting is done"])
+def test_a_phrase_inside_a_longer_word_gives_no_stage(progress):
+    assert IS.stage_of({"progress": progress}) is None
+
+
+def test_the_estimate_reaches_the_row_through_parse():
+    from sala_web import requestitems as RI
+    body = {"items": [{"number": 5, "board": "demo", "title": "Fix the sample", "progress": "in test", "expected_by": EST},
+                      {"number": 6, "board": "demo", "title": "Other", "progress": "in test", "expected_by": ""}]}
+    first, second = RI.parse(body)
+    assert first["expected_by"] == EST and "expected_by" not in second
+    [row] = PR.compute([], [], [first], [{"id": "p:u1", "aliases": [], "pts": ASKED * 1000, "t": "Please fix", "item": first["id"]}])
+    assert row["stage"] == {"kind": "test", "by": EST}
