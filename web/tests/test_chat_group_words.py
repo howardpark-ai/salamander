@@ -302,9 +302,8 @@ def test_only_the_fallback_row_carries_the_group_s_literal_words():
     en = {k for k, v in EN_T.items() if re.search(r"your move", v, re.I)}
     ko = {k for k, v in KO_T.items() if OWN_KO in v}
     # chat.group is sala's own copy, the fallback
-    # v3.board.move is the menu's Board row for the board's own list of that name (a link to the board, not the chat's group)
-    assert en == {"chat.group", "v3.board.move"}, sorted(en)
-    assert ko == {"chat.group", "v3.board.move"}, sorted(ko)
+    assert en == {"chat.group"}, sorted(en)
+    assert ko == {"chat.group"}, sorted(ko)
     assert EN_T["chat.group"] == OWN_EN and KO_T["chat.group"] == OWN_KO
 
 

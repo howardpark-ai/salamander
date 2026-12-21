@@ -2,9 +2,9 @@
 test_v3_tabs.py and test_v3_rail.py.
 
 Held, with a board address given (SALA_BOARD_URL), at 1280 x 800 unless said, in the light and the dark scheme:
-  - the menu, top to bottom: Search, Chat, the Board group (Your move, Working, Awaiting deploy, Waiting, Done, Projects, Canvas), then the Sessions group (Overview,
+  - the menu, top to bottom: Search, Chat, the Board group (Open items, Closed, then Project and Canvas greyed), then the Sessions group (Overview,
     Schedules and Machines with Advanced on, Usage), the two groups each under a small heading; the same order open, folded and in the 390 px drawer;
-  - a click on a Board row follows the row's address, under the board's own address; Canvas, which has no list of its own, opens the board's address;
+  - a click on a Board row follows the row's address, under the board's own address; Open items opens the board's /open page;
   - the folded rail shows icons only, each with its name as aria-label and no native title; a pointer click on a row follows its link (no tip), and nothing opens on hover;
   - at 390 px the menu button opens the drawer and the drawer holds both groups;
   - with no board address the Board group is not drawn, and nor is a heading over the one group left.
@@ -23,8 +23,8 @@ from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that kee
 from helpers_v3_rail_ui import SHOWN, open_drawer, press, rail_at, reap  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
 
 BOARD = "https://board.example.test"
-BOARD_ROWS = [("move", "Your move", "/#your-move"), ("work", "Working", "/#agents-at-work"), ("deploy", "Awaiting deploy", "/#queued-release"),
-              ("wait", "Waiting", "/#waiting-list"), ("done", "Done", "/closed"), ("projects", "Projects", "/projects"), ("canvas", "Canvas", "/")]
+# the Board group's two links (Project and Canvas are greyed spans, not links: test_v3_board_links_ui.py)
+BOARD_ROWS = [("open", "Open items", "/open"), ("done", "Closed", "/closed")]
 SESSION_ROWS = ["v3-go-overview", "v3-go-schedules", "v3-go-machines", "v3-go-usage"]
 # a pointer tap: a click with a detail, as a finger or a mouse gives (a script's .click() and a key press have none)
 TAP = "((s) => { document.querySelector(s).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })); return true; })"
@@ -91,7 +91,7 @@ def test_the_folded_rail_shows_icons_only_with_the_name_as_aria_label_and_no_tit
     assert wait_for(browser, "document.documentElement.getAttribute('data-v3-side') === 'folded'", 5.0)
     assert browser.evaluate("[...document.querySelectorAll('#sidebar .v3-lbl')].filter((e) => e.getClientRects().length).length") == 0, "icons only"
     assert browser.evaluate("document.querySelector('#v3-board-group .v3-gh').getClientRects().length") == 0, "no heading on the rail"
-    assert browser.evaluate("document.getElementById('v3-board-done').getAttribute('aria-label')") == "Done", "the name is the aria-label"
+    assert browser.evaluate("document.getElementById('v3-board-done').getAttribute('aria-label')") == "Closed", "the name is the aria-label"
     assert browser.evaluate("document.getElementById('v3-go-chat').getAttribute('aria-label')") == "Chat"
     assert browser.evaluate("[...document.querySelectorAll('#sidebar a.v3-nav')].filter((a) => a.hasAttribute('title')).length") == 0, "no native title: it opens on a hover"
     assert browser.evaluate("!document.getElementById('v3-rail-tip')"), "there is no tip element"
@@ -137,7 +137,7 @@ def test_with_no_board_address_the_board_group_is_not_drawn(served, browser, mon
 
 
 LINKS = """(() => [...document.querySelectorAll('#sidebar a[href], #v3-tabs a[href], #v3-bar a[href]')].map((a) => [a.id, new URL(a.href, location.href).origin, location.origin]))()"""
-BOARD_IDS = {"v3-board-move", "v3-board-work", "v3-board-deploy", "v3-board-wait", "v3-board-done", "v3-board-projects", "v3-board-canvas", "v3-board", "v3-tab-board"}
+BOARD_IDS = {"v3-board-open", "v3-board-done", "v3-board", "v3-tab-board"}
 
 
 @pytest.mark.parametrize("size", [pytest.param(DESKTOP, id="desktop"), pytest.param(PHONE, id="phone")])

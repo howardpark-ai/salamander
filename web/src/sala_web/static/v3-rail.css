@@ -89,28 +89,32 @@ html[data-ui="v3"] #sidebar .v3-nav {
   background: none; color: var(--text); font: inherit; font-size: 15px; line-height: 1.2; text-align: left; text-decoration: none; cursor: pointer;
 }
 html[data-ui="v3"] #sidebar .v3-nav:hover { background: var(--hover); }
+/* a row whose page is not ready (Project, Canvas): greyed, no hover, no pointer; it is a span, not a link, so it is no tab stop and a click does nothing */
+html[data-ui="v3"] #sidebar .v3-nav-off, html[data-ui="v3"] #sidebar .v3-nav-off:hover { background: none; color: var(--muted); opacity: .6; cursor: default; }
+/* the red dot of the open items: something waits on the owner's move (--error is the page's red in both schemes); on the folded rail it sits on the icon's corner */
+html[data-ui="v3"] #sidebar .v3-nav { position: relative; }
+html[data-ui="v3"] #sidebar .v3-nav-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--error); }
+html[data-ui="v3"] #sidebar .v3-nav-dot[hidden] { display: none; }
+@media (min-width: 761px) { html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-nav-dot { position: absolute; top: 8px; right: 8px; } }
 html[data-ui="v3"] #sidebar .v3-nav[aria-current="page"] { background: var(--v3r-sel-bg); color: var(--v3r-sel-fg); font-weight: 600; }
 html[data-ui="v3"] #sidebar .v3-nav-folded { display: none; }
 /* the two groups: a small heading over each (not drawn on the folded rail); the Sessions group sits 12 px under the Board group */
 html[data-ui="v3"] #sidebar .v3-gh { margin: 0; padding: 8px 12px 4px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--muted); }
 /* a thin rule keeps the blocks apart: the top block (Search, Chat), the Board group, the Sessions group */
 html[data-ui="v3"] #sidebar .v3-screens + .v3-screens { margin: 8px 8px 0; padding: 8px 0 0; border-top: 1px solid var(--v3r-rule); }
-/* a count that is a plain number (every count but the accent chips of Your move and the unread replies) */
-html[data-ui="v3"] #sidebar .v3-nav-count.v3-cnt-plain { background: none; color: var(--muted); padding: 0 4px; }
-html[data-ui="v3"] #sidebar .v3-nav[aria-current="page"] .v3-nav-count.v3-cnt-plain { color: var(--v3r-sel-fg); }
 html[data-ui="v3"] #sidebar .v3-ic { flex: none; width: 20px; height: 20px; display: inline-flex; }
 html[data-ui="v3"] #sidebar .v3-ic svg { display: block; }
 html[data-ui="v3"] #sidebar #v3-sec-search { box-sizing: border-box; padding: 0 8px; margin: 4px 0 8px; flex: none; }   /* the box is at y 48 to 92 and Chat at 100: the same 8 px the groups keep apart (the folded rail's search icon keeps it too) */
 html[data-ui="v3"] #sidebar #v3-screens-top { position: relative; }
 /* the waiting count: a 44 px button over the Chat entry's right end (the entry leaves it room), on every width while the sidebar shows its labels (not on the folded icon rail); a press takes the owner to the band above the chat's input */
-html[data-ui="v3"] #sidebar #v3-nav-onit { position: absolute; right: 8px; bottom: 0; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px; background: none; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+html[data-ui="v3"] #sidebar #v3-nav-onit { position: absolute; right: 8px; bottom: 0; width: 56px; height: 44px; padding: 0 12px 0 0; border: 0; border-radius: 8px; background: none; display: flex; align-items: center; justify-content: flex-end; cursor: pointer; }
 html[data-ui="v3"] #sidebar #v3-nav-onit[hidden] { display: none; }
 html[data-ui="v3"] #sidebar #v3-nav-onit:focus-visible { outline: 2px solid var(--v3r-ring); outline-offset: -2px; }
-html[data-ui="v3"] #v3-side-scroll #v3-screens-top .v3-nav:not(.v3-nav-folded) { padding-right: 56px; }   /* Chat: room for the count */
-@media (min-width: 761px) { html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-nav-onit { display: none; } html[data-ui="v3"][data-v3-side="folded"] #v3-side-scroll #v3-screens-top .v3-nav:not(.v3-nav-folded) { padding-right: 0; } }   /* the folded rail keeps its icons where the open list has them */
+html[data-ui="v3"] #v3-side-scroll #v3-screens-top:has(#v3-nav-onit:not([hidden])) .v3-nav:not(.v3-nav-folded) { padding-right: 56px; }   /* Chat: room for the On it count, which holds the right edge every count has */
+@media (min-width: 761px) { html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-nav-onit { display: none; } html[data-ui="v3"][data-v3-side="folded"] #v3-side-scroll #v3-screens-top:has(#v3-nav-onit:not([hidden])) .v3-nav:not(.v3-nav-folded) { padding-right: 0; } }   /* the folded rail keeps its icons where the open list has them */
 html[data-ui="v3"] #sidebar #v3-screens-top { padding-top: 0; }
 html[data-ui="v3"] #sidebar #v3-waits { display: none; }   /* the phone's drawer only (below) */
-/* the front agent's unread count, at the Chat entry's right end (Advanced) */
+/* THE count badge: one style for every count of the rail (Chat, On it, Overview, Schedules, Machines, Open items); a row ends it 12 px in from its right edge, so all share one right edge. The On it button's own end is 12 px in too (above) */
 html[data-ui="v3"] #sidebar .v3-nav-count {
   flex: none; margin-left: auto; min-width: 20px; height: 20px; padding: 0 8px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
   border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 1; background: var(--v3r-count-bg); color: var(--v3r-count-fg);

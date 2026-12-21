@@ -109,7 +109,7 @@
   /* The board in the shell's frame (app.js showBoardPage). It is mounted only when the board's address has this page's own origin (the board refuses a frame of another
      origin): base() is that address (a URL, no trailing "/"), null otherwise, and the board's links then stay plain links. v3-rail.js keeps the address it settled on in
      #v3-board's data-at (the link itself becomes the shell's address). view(at) names the board page `at` (a link or a location) as a view form, null for another page;
-     src(view) is the address the frame loads; link(href) is a board address as the shell's own address when the frame is on, else the address it was. */
+     src(view) is the address the frame loads; at(path) is a path under the board as a full address (null off this origin); link(href) is a board address as the shell's own address when the frame is on, else the address it was. */
   const BOARD = {
     base() {
       const a = V3 ? document.getElementById("v3-board") : null, h = a && (a.dataset.at || a.getAttribute("href"));
@@ -136,6 +136,10 @@
         const u = new URL(b.pathname.replace(/\/+$/, "") + p || "/", b.origin + "/");
         return u.origin === b.origin ? u.href : "";
       } catch { return ""; }
+    },
+    at(path) {   // a path under the board's address as a full address on the page's own origin (a path or a query of the board, "/..."); null when the board is not on this origin
+      const b = BOARD.base();
+      return b && /^\/(?![/\\])/.test(path || "") ? new URL(b.pathname.replace(/\/+$/, "") + path, b.origin + "/").href : null;
     },
     link(href) {
       if (!href) return href;

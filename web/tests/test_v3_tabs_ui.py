@@ -84,7 +84,7 @@ def test_the_drawer_holds_both_groups_as_well_as_the_tabs_and_the_search_icon_op
     assert wait_for(browser, "document.activeElement === document.getElementById('side-q')", 5.0)
     assert wait_for(browser, "(document.getAnimations().forEach((a) => a.finish()), document.getElementById('sidebar').getBoundingClientRect().left === 0)", 5.0)
     shown = browser.evaluate("[...document.querySelectorAll('#sidebar a, #sidebar button')].filter((e) => e.getClientRects().length > 0).map((e) => e.id)")
-    assert "v3-go-chat" in shown and "v3-go-overview" in shown and "v3-board-move" in shown, shown   # the drawer holds the whole menu; the bar keeps its tabs too
+    assert "v3-go-chat" in shown and "v3-go-overview" in shown and "v3-board-open" in shown, shown   # the drawer holds the whole menu; the bar keeps its tabs too
     assert browser.evaluate(SHOWN + "(document.querySelector('#sidebar #v3-sec-account, #sidebar .v3-sec'))"), "the foot is still in the drawer"
 
 
