@@ -862,3 +862,13 @@ def test_a_web_message_typed_while_a_delivered_message_ran_does_not_make_its_stu
     CS.write_input(root, NAME, "a question typed meanwhile", "hook-prompt")      # now his turn starts
     assert CS.write_reply(root, NAME, "No response requested.") is not None
     assert _texts(root) == ["No response requested."]
+
+
+def test_a_reply_ending_in_a_kept_marker_stores_the_ids_on_its_line(tmp_path):
+    root = state(tmp_path)
+    CS.write_reply(root, NAME, "All done.\n<!-- kept: q:r:demo:3,q:r:demo:5 -->", ts_ms=1)
+    CS.write_reply(root, NAME, "Done.\n<!-- kept: q:r:demo:7 -->\n<!-- addressed: i:a1 -->", ts_ms=2)
+    CS.write_reply(root, NAME, "No marker here.", ts_ms=3)
+    rows = [r for r in CS.lines(root, NAME) if r["kind"] == "text" and r["from"] == NAME]
+    assert [r.get("kept") for r in rows] == [["r:demo:3", "r:demo:5"], ["r:demo:7"], None]
+    assert "kept" not in rows[2]
