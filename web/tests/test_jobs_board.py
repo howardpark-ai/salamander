@@ -179,7 +179,7 @@ def test_the_other_machine_is_read_over_ssh_with_a_command_that_only_reads():
     [(argv, timeout)] = seen
     assert argv[0] == "ssh" and "BatchMode=yes" in argv and f"ConnectTimeout={JB.CONNECT_TIMEOUT}" in argv and argv[-2] == PEER
     assert argv[-1] == JB.remote_cmd() and timeout == JB.PEER_TIMEOUT <= 30
-    assert not any(w in JB.REMOTE_CMD for w in ("job on", "job off", "systemctl", "rm ", ">", "sudo"))
+    assert not any(w in argv[-1] for w in ("job on", "job off", "systemctl", "rm ", ">", "sudo"))
     assert got["state"] == "ok" and got["machine"] == PEER
     [row] = got["jobs"]
     assert (row["name"], row["state"], row["machine"]) == ("far-job", "off", PEER)
