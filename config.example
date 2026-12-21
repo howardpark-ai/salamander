@@ -646,3 +646,17 @@
                                  #   record, else SALA_DEFAULT_SCOPE, else the first of SALA_SCOPES, the first of them the instance takes as a prefix, else the instance's first prefix
 #SALA_BGAGENTS_SPAWN_CMD=        # the start command, called with <name> --project <key> --role back --mandate <line> appended. Unset: this sala's `spawn`
 #SALA_BGAGENTS_ALIVE_CMD=        # the liveness command, called with <name> --live appended (exit 0 = a live session, 1 = none; any other exit says nothing). Unset: this sala's `sessions resolve`
+
+# ---- a pane's own stackshot agent key (docs/agent-keys.md; sala agent-key --help). OFF while the address is empty: nothing below changes any pane or lane. ----
+#SALA_AGENT_KEY_MCP_URL=         # agent_key.mcp_url: the address of the stackshot MCP route a pane connects to directly (e.g. https://stackshot.example.test/mcp). Empty (the default): the whole feature is off
+#SALA_AGENT_KEY_PANES=           # agent_key.panes: the sessions it is on for: names or globs separated by spaces or commas, or * for every pane. Empty: none
+#SALA_AGENT_KEY_BOARD_HOST=      # agent_key.board_host: the ssh host of the machine that issues the keys (the board host). No default
+#SALA_AGENT_KEY_ISSUE_CMD=       # agent_key.issue_cmd: what the board host runs to issue a key (the key alone on standard output). {agent} is the session, {board} its board (from stackshot's roster),
+                                 #   {board_config} the board's entry of SALA_AGENT_KEY_BOARD_CONFIGS. An invented example: cd /srv/example-board && EXAMPLE_CONFIG={board_config} uv run python tools/agent_keys.py issue {agent}
+#SALA_AGENT_KEY_REVOKE_CMD=      # agent_key.revoke_cmd: the same for revoking: cd /srv/example-board && EXAMPLE_CONFIG={board_config} uv run python tools/agent_keys.py revoke {agent}
+#SALA_AGENT_KEY_BOARD_CONFIGS=   # agent_key.board_configs: board=path pairs separated by spaces, each the board's config path on the board host: "alpha=/etc/example/alpha.toml beta=/etc/example/beta.toml"
+#SALA_AGENT_KEY_HEADER_NAME=Authorization        # agent_key.header_name: the request header that carries the key
+#SALA_AGENT_KEY_HEADER_FORMAT="Bearer {key}"     # agent_key.header_format: its value, {key} replaced by the key (change both lines if the route takes another shape)
+#SALA_AGENT_KEY_EXTRA_HEADERS=   # agent_key.extra_headers: literal "Name: value" lines, one per line, sent beside the key's header. This is where a second credential (an Authorization
+                                 #   token for a front door) can be added later; the key's own header wins over a line of the same name. Empty: none
+#SALA_AGENT_KEY_TIMEOUT=90       # seconds one ssh call to the board host may take
