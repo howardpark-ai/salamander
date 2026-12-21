@@ -81,8 +81,8 @@ def test_chat_to_a_board_route_and_back_keeps_one_shell_instance(served, browser
     phone = size == PHONE
     at(browser, served, monkeypatch, size)
     browser.evaluate("window.__marker = 'same page'; ''")
-    for _ in range(2):   # the frame's route, then the fragment's, each from Chat and back to Chat
-        for link, kind, want in (("done", "frame", BASE + "/closed|"), ("canvas", "fragment", "/")):
+    for _ in range(2):   # the Closed route, then the Open items route (Project and Canvas are greyed, they open nothing), each from Chat and back to Chat
+        for link, kind, want in (("done", "frame", BASE + "/closed|"), ("open", "frame", BASE + "/open|")):
             if phone:
                 open_drawer(browser)
             press(browser, f"#v3-board-{link}")
