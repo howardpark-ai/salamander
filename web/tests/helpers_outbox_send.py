@@ -110,6 +110,12 @@ def until(fn, secs=10.0):
         time.sleep(0.05)
     return fn()
 
+def settled(env, looks: int = 4, secs: float = 5.0) -> None:
+    """Return once the sender has made a whole pass over what it holds since this call, so that "nothing else happened" is asserted after it looked again, not after a
+    guessed number of seconds. Every pass makes at least one look and the sender's loop is sequential, so `looks` more looks include one whole pass."""
+    want = env.looks[0] + looks
+    assert until(lambda: env.looks[0] >= want, secs), "the sender made no pass"
+
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     claude = tmp_path / "claude"
@@ -234,12 +240,20 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(S, "live_tmux_names", lambda: {})
     monkeypatch.setattr(AP, "bring_up_shell", no_shell)
     monkeypatch.setattr(AP, "OUTBOX_TICK", 0.1)
+    looks = [0]
+    names_with_work = OB.Outbox.names_with_work
+
+    def counted_names_with_work(self):
+        looks[0] += 1
+        return names_with_work(self)
+
+    monkeypatch.setattr(OB.Outbox, "names_with_work", counted_names_with_work)   # the sender's own look at what it holds: once, or twice when there is work, per pass
     monkeypatch.setattr(AP, "OUTBOX_GAP", 0)
     register()
     app = create_app(settings)
     with TestClient(app) as client:
         e = SimpleNamespace(client=client, pane=pane, settings=settings, register=register, row=row, pid=pid, app=app, claude=claude,
-                            monkeypatch=monkeypatch, write_lines=write_lines)
+                            monkeypatch=monkeypatch, write_lines=write_lines, looks=looks)
         e.post = lambda text, **kw: client.post(f"/api/outbox/{NAME}", json={"text": text, **kw})
         e.msgs = lambda: client.get(f"/api/outbox/{NAME}").json()["messages"]
         e.states = lambda: [(m["text"], m["state"], m["reason"]) for m in e.msgs()]

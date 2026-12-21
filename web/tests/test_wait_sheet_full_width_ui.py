@@ -107,7 +107,7 @@ def test_with_a_sheet_open_every_bar_button_and_tab_is_still_the_one_a_press_rea
     assert all(v["w"] >= 32 and v["h"] >= 32 for v in got["btn"].values()), got["btn"]
 
 
-LABELS = [pytest.param("helper", id="short"), pytest.param("backend-reviewer-lane-3-b", id="long")]
+LONG = "backend-reviewer-lane-3-b"
 # The tabs' words 10% wider than the page's own face (a CI machine's fonts are not a dev box's): the tabs' room must come from what they need, not from one measurement
 WIDE = "#chat-strip-wait .wait-tab, #v3-pill { letter-spacing: .1em !important; }"
 ADV_MEASURE = """((label, panel, advanced, wide) => {
@@ -130,11 +130,22 @@ ADV_MEASURE = """((label, panel, advanced, wide) => {
 ADV_SIZES = [pytest.param((w, 800), id=str(w)) for w in (320, 360, 390, 399, 400, 401, 412, 480, 640)]
 
 
-@pytest.mark.parametrize("advanced", [pytest.param(True, id="advanced"), pytest.param(False, id="plain")])
-@pytest.mark.parametrize("wide", [pytest.param(None, id="font"), pytest.param(WIDE, id="wide")])
-@pytest.mark.parametrize("size", ADV_SIZES)
-@pytest.mark.parametrize("label", LABELS)
-@pytest.mark.parametrize("opened", [pytest.param(False, id="shut"), pytest.param(True, id="open")])
+def _adv_cases():
+    """A pairwise set, not the 144-case product: with Advanced on every pair of values (width, wide face, label, shut or open) appears at least once, and with it off every pair
+    of (width, wide face, shut or open) does (the label is not drawn then, so it is no factor there). Each width gets two complementary rows from each set."""
+    on = [((False, "helper", False), (True, LONG, True)), ((False, LONG, True), (True, "helper", False)),
+          ((False, "helper", True), (True, LONG, False)), ((False, LONG, False), (True, "helper", True))]
+    off = [((False, False), (True, True)), ((False, True), (True, False))]
+    cases = []
+    for i, size in enumerate(ADV_SIZES):
+        for wide, label, opened in on[i % 4]:
+            cases.append(pytest.param(label, opened, size.values[0], WIDE if wide else None, True, id=f"{size.id}-advanced-{'long' if label == LONG else 'short'}-{'wide' if wide else 'font'}-{'open' if opened else 'shut'}"))
+        for wide, opened in off[i % 2]:
+            cases.append(pytest.param("helper", opened, size.values[0], WIDE if wide else None, False, id=f"{size.id}-plain-{'wide' if wide else 'font'}-{'open' if opened else 'shut'}"))
+    return cases
+
+
+@pytest.mark.parametrize("label,opened,size,wide,advanced", _adv_cases())
 def test_with_advanced_on_a_long_session_label_leaves_the_tabs_their_room(served, browser, monkeypatch, label, opened, size, wide, advanced):
     """Up to 760 px the strip holds the drawer's button, the session's label and the buttons that remain, so a long name never pushes a button off the bar: the label ellipsizes
     between the drawer's button and the menu button, the bar is one row and no wider than the screen, in a wider face, at every phone width from 320 px."""

@@ -25,9 +25,13 @@ from helpers_chat_boot_ui import CHAT_DRAWN, check_chat_load, frames, LANGS, loa
 
 
 # ── the chat session's address ───────────────────────────────────────────────
-@pytest.mark.parametrize("path", ["chat", "#chat", ""], ids=["direct", "older-link", "no-address"])
-@pytest.mark.parametrize("size", SIZES)
-@pytest.mark.parametrize("lang", LANGS)
+# A pairwise set of (address, size, language), not their 12-case product: each address is tried at both sizes and in both languages, and each size in each language (two
+# rows an address; the address is what the page's script decides on, the language and the size only change the words and the layout it paints).
+LOADS = [("chat", "phone", "en"), ("chat", "desktop", "ko"), ("#chat", "desktop", "en"), ("#chat", "phone", "ko"), ("", "phone", "en"), ("", "desktop", "ko")]
+IDS = {"chat": "direct", "#chat": "older-link", "": "no-address"}
+
+
+@pytest.mark.parametrize("path,size,lang", [pytest.param(p, next(z for z in SIZES if z.id == z_).values[0], lang, id=f"{lang}-{z_}-{IDS[p]}") for p, z_, lang in LOADS])
 def test_a_load_of_the_chat_address_shows_nothing_of_another_view(served, browser, monkeypatch, lang, size, path):
     """v3: the chat view's address is /chat (also written /#chat); a launch with no address opens it too, whatever the width."""
     prepare(browser, served, monkeypatch, lang, in_turn=True)
