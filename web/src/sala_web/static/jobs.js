@@ -83,14 +83,15 @@ async function flip(r) {
     const res = await fetch("api/jobs/" + encodeURIComponent(r.name) + "/switch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state: to }) });
     const d = await res.json().catch(() => null);
     if (!res.ok || !d || !d.ok) throw new Error((d && d.error) || tl("common.serverAnswered", { status: res.status }));
-    r.state = to;
-    if (to === "off") r.next = null;
+    // a reload may have replaced jb.data while the POST ran: set the state on the row of the current data (gone: nothing to set)
+    const cur = jb.data && jb.data.jobs.find((x) => keyOf(x) === k);
+    if (cur) { cur.state = to; if (to === "off") cur.next = null; }
   } catch (e) {
     jb.swErr.set(k, tl("jobs.sw.failed", { error: e && e.message ? e.message : String(e) }));
   }
   jb.busy.delete(k);
   render();
-  if (!jb.swErr.has(k)) load(false, false, true);   // the next run of a job that was switched on is the server's to say
+  if (!jb.swErr.has(k)) load();   // the next run of a job that was switched on is the server's to say
 }
 
 /* ---------- an open row ---------- */
@@ -209,7 +210,7 @@ function render() {
 }
 
 /* ---------- reading ---------- */
-async function load(fresh = false, follow = false, quiet = false) {
+async function load(fresh = false, follow = false) {
   const seq = ++jb.seq;
   clearTimeout(jb.timer);
   if (!follow) jb.tries = 0;
@@ -226,8 +227,7 @@ async function load(fresh = false, follow = false, quiet = false) {
     if (seq !== jb.seq) return;
     jb.error = e && e.message ? e.message : String(e);   // the last answer, if any, stays on the page
   }
-  if (jb.active && !quiet) render();
-  else if (jb.active && quiet) render();
+  if (jb.active) render();
   if (again && jb.active && jb.tries++ < FOLLOW_MAX) jb.timer = setTimeout(() => load(false, true), FOLLOW_MS);
 }
 function bind() {

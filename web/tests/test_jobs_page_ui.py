@@ -156,3 +156,11 @@ def test_at_phone_width_the_table_gives_way_to_the_list_and_nothing_scrolls_side
     assert browser.evaluate("document.documentElement.scrollWidth <= innerWidth && document.getElementById('jobs-pane').scrollWidth <= document.getElementById('jobs-pane').clientWidth")
     browser.evaluate("document.querySelector('#jb-list .jb-pn[aria-expanded]').click(); ''")
     assert wait_for(browser, "document.querySelectorAll('#jb-list .jb-pname').length === 1", 5.0), "a tap shows the name"
+
+
+def test_a_switch_pressed_while_the_list_reloads_keeps_the_state_it_was_given(served, browser, monkeypatch):
+    jobs_at(browser, served, monkeypatch, DESKTOP)
+    sw = (ROW % "weekly-report") + ".querySelector('.jb-sw')"
+    browser.evaluate(sw + ".click(); document.getElementById('jb-reload').click(); ''")
+    assert wait_for(browser, "window.__sw.length === 1", 15.0)
+    assert wait_for(browser, "(() => { const e = " + ROW % "weekly-report" + ".querySelector('.jb-sw'); return e && !e.disabled && e.getAttribute('aria-checked') === 'true'; })()", 15.0)
