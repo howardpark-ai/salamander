@@ -1131,6 +1131,65 @@ def shown_project(r, keys, rec):
     return hits[0][0] if len(hits) == 1 else proj
 
 
+RUN_TAIL = 524288   # bytes read from the end of a transcript to find the newest assistant turn (a transcript can reach tens of MB)
+
+
+def running_model(projects, row):
+    """The model a live session answers on: `message.model` of the newest real assistant turn in the tail of its current conversation's transcript
+    (the CLI writes it per turn; the registry row of a pid has no model field). None when it cannot be read (no projects folder, no transcript, no turn yet).
+    A "<synthetic>" notice, an API error and a skill's own pinned turn are not the session's model."""
+    ts = [t.get("id") for t in (row.get("transcripts") or []) if isinstance(t, dict) and t.get("id")]
+    if not projects or not ts or "/" in ts[-1] or ts[-1].startswith("."):
+        return None
+    best = None
+    for f in glob.glob(os.path.join(glob.escape(projects), "*", ts[-1] + ".jsonl")):
+        try:
+            if best is None or os.path.getmtime(f) > os.path.getmtime(best):
+                best = f
+        except OSError:
+            pass
+    if best is None:
+        return None
+    try:
+        with open(best, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - RUN_TAIL))
+            tail = fh.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    for line in reversed(tail.splitlines()):
+        if '"assistant"' not in line:
+            continue
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(r, dict) or r.get("type") != "assistant" or r.get("isApiErrorMessage") or r.get("attributionSkill"):
+            continue
+        m = (r.get("message") or {}).get("model")
+        if isinstance(m, str) and m and m != "<synthetic>":
+            return m
+    return None
+
+
+def same_model(recorded, running):
+    """A recorded family word (opus) agrees with a running full id (claude-opus-…); a recorded full id must be the running one."""
+    rec = (recorded or "").split("[")[0].strip()
+    return rec == running or running.startswith("claude-%s-" % rec) or running.startswith(rec + "-")
+
+
+def shown_model(r, projects):
+    """The MODEL cell's model: what the session runs, read from its transcript, with the recorded one beside it when they differ
+    (`model-a (recorded model-b)`); the recorded one marked `(recorded, running unknown)` when the running one cannot be read."""
+    rec = r.get("model")
+    run = running_model(projects, r) if r.get("state") == "live" else None
+    if run is None:
+        return "%s (recorded, running unknown)" % rec if rec else "-"
+    if not rec or same_model(rec, run):
+        return run
+    return "%s (recorded %s)" % (run, rec)
+
+
 def cmd_list(R, a):
     rows = [r for r in R.rows.values() if a.all or r.get("state") == "live"]
     keys, rec = set(), {}
@@ -1157,7 +1216,7 @@ def cmd_list(R, a):
     for r in rows:
         if not a.full and is_plain_row(r, a.sleeping):   # a live row with nothing recorded but its name: one line below, not a line of dashes
             plain.append(r.get("name") or "-"); continue
-        me = "%s%s" % (r.get("model") or "-", "/" + r["effort"] if r.get("effort") else "")
+        me = "%s%s" % (shown_model(r, a.projects), "/" + r["effort"] if r.get("effort") else "")
         out.append((r["id"][:8], r.get("name") or "-", row_state_shown(r, a.sleeping), norm_lane(r.get("lane")) or "-", me, shown_project(r, keys, rec) or "-",
                     (r.get("role") or ("side" if r.get("side") else "-")) + (" [slack]" if row_surface(r) else ""),   # a side session (spawn --side) has no role: its column says so; a slack agent's mark follows it
                     len(r.get("transcripts") or []), ",".join(r.get("aliases") or []) or "-"))

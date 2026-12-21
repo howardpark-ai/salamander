@@ -169,7 +169,7 @@ done
 
 if [ "$MODE" = list ]; then
     lrec=(); [ -n "$JSON" ] || { record_file_r lrf projects || true; lrec=(--record "$lrf" --record-max-age "$SALA_PROJECT_RECORD_MAX_AGE"); }   # the text table's PROJECT column follows the project record for a row whose own project key the record no longer has (the JSON is the row as stored)
-    sessions_py list --sleeping "$SALA_SLEEP_DIR" ${lrec[@]+"${lrec[@]}"} ${ALL:+$ALL} ${FULL:+$FULL} ${JSON:+$JSON}; exit $?   # --sleeping: the markers' directory, for the STATE column's `sleeping` (display only, never in the JSON)
+    sessions_py list --sleeping "$SALA_SLEEP_DIR" --projects "$SALA_PROJECTS" ${lrec[@]+"${lrec[@]}"} ${ALL:+$ALL} ${FULL:+$FULL} ${JSON:+$JSON}; exit $?   # --sleeping: the markers' directory, for the STATE column's `sleeping` (display only, never in the JSON)
 fi
 
 # a dry run only reads; a repair or the migration writes the registry under the pane map's lock, on the fleet's tmux server only (the map is its)

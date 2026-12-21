@@ -50,7 +50,7 @@ has "$(row demo-synth)" "model-a (recorded model-b)" && ok "a synthetic notice i
 
 echo "== only the tail of a big transcript is read"
 mk demo-big conv-bigg-0006 model-b
-head -c 3000000 /dev/zero | tr '\0' 'x' | sed 's/^/{"type":"user","message":{"model":"model-b"},"pad":"/; s/$/"}/' > "$T/conv-bigg-0006.jsonl"
+python3 -c 'import json,sys; [sys.stdout.write(json.dumps({"type": "user", "message": {"model": "model-b"}, "pad": "x" * 1000}) + "\n") for _ in range(3000)]' > "$T/conv-bigg-0006.jsonl"   # 3 MB of older turns
 turn conv-bigg-0006 model-a
 OUT=$(timeout 20 "$SALA" sessions --full 2>&1)
 has "$(row demo-big)" "model-a (recorded model-b)" && ok "a 3 MB transcript: the newest turn found from its tail" || bad "big: $(row demo-big)"
