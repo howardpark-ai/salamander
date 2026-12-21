@@ -125,9 +125,8 @@ def compute(lines: list[dict], links: list, items: list[dict] | None, opened: li
         if it["state"] == "done" or parked(it) or it.get("quiet") or str(it["id"]).lower() in stood or str(it["id"]).lower() in answered:
             continue
         mid = it.get("message_id")
-        if mid and (mid in shadowed or mid in drawn):
+        if mid not in when or mid in shadowed or mid in drawn:      # a row is the owner's own prompt: an item no line of his made (a hand-off between sessions) is no row
             continue
-        kept.append(_row(it, when.get(mid or "") or None))
-        if mid:
-            drawn.add(mid)
+        kept.append(_row(it, when.get(mid) or None))
+        drawn.add(mid)
     return newest(kept)

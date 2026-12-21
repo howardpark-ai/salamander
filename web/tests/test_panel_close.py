@@ -95,11 +95,19 @@ def board_item(n, **kw):
             "mover": "build-agent", "url": "", "progress": "", **kw}
 
 
+def own(items):
+    """The lines and links of the owner's own prompts: one prompt per item that has a message id, whose hand-off message made the item."""
+    ids = [it["message_id"] for it in items if it.get("message_id")]
+    lines = [{"mid": f"u{i}", "text": "his prompt", "state": "working", "why": "", "sent": int(time.time()) - 600, "at": int(time.time()) - 600} for i in range(len(ids))]
+    return lines, [((k,), True) for k in ids]
+
+
 def test_a_parked_item_is_no_row_and_a_worked_one_is():
     for phase in ("waiting", "your-move"):
         assert PR.compute([], [], [board_item(1, phase=phase)]) == []
     for phase in ("agents", None):
-        got = PR.compute([], [], [board_item(1, **({"phase": phase} if phase else {}))])
+        its = [board_item(1, **({"phase": phase} if phase else {}))]
+        got = PR.compute(*own(its), its, [])
         assert [r["item"]["id"] for r in got] == ["demo#1"]
 
 
@@ -125,7 +133,7 @@ def test_the_cache_reads_the_phase_of_open_items_and_follows_the_named_ones(tmp_
     assert got["demo#1"]["phase"] == "waiting" and got["demo#2"]["phase"] == "agents"
     assert got["demo#90"]["state"] == "done" and got["demo#91"]["state"] == "open" and got["demo#91"]["message_id"] == "create:demo#91"
     assert got["demo#92"].get("quiet") and got["demo#92"]["message_id"] == ""
-    rows = PR.compute([], [], list(got.values()))
+    rows = PR.compute(*own(list(got.values())), list(got.values()), [])
     assert sorted(r["item"]["id"] for r in rows) == ["demo#2", "demo#91"]
 
 
@@ -137,7 +145,8 @@ def test_every_item_the_cache_serves_carries_its_page_address_a_followed_one_inc
     got = {r["id"]: r["url"] for r in run(settled(cache))}
     page = lambda n: "/".join(("https://tracker.example.test", "items", str(n)))
     assert got == {"demo#1": page(1), "demo#90": page(90)}
-    rows = PR.compute([], [], run(settled(cache)))
+    served = run(settled(cache))
+    rows = PR.compute(*own(served), served, [])
     assert all(r["item"]["url"] for r in rows) and len(rows) == 2
 
 
