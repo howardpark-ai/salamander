@@ -2736,7 +2736,7 @@ const schedulesHash = (h = here()) => h === "#schedules";        // the Overview
 // /search?q=…: the Search results page, a page of its own (search.js); the query and the filters are in the address
 const searchHash = (h = here()) => h === "#search" || h.startsWith("#search?");
 const harnessHash = (h = here()) => h === "#harness";                // the Harness page, a page of its own (harness.js)
-const boardShown = (h = here()) => h.startsWith("#board=") && !!SalaAddress.board.base();   // a page of the board, shown in the shell's frame (showBoardPage); with no board on this page's origin the address is no view, and opens the default
+const boardShown = (h = here()) => h.startsWith("#board=") && !!SalaAddress.board.src(h);   // a page of the board, shown in the shell's frame (showBoardPage); with no board on this page's origin the address is no view, and opens the default
 const machinesHash = (h = here()) => h === "#machines";            // the Overview's Machines tab
 const usageHash = (h = here()) => h === "#usage";                    // the Overview's Usage analysis tab
 const overviewHash = () => here() === "#sessions" || schedulesHash() || machinesHash() || usageHash();   // any of the Overview's four tabs

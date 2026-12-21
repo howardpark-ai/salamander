@@ -35,9 +35,9 @@ LINKS = [
 ]
 
 
-def at(browser, served, monkeypatch, size, path="/chat", board=None) -> None:
+def at(browser, served, monkeypatch, size, path="/chat", board=None, **kw) -> None:
     monkeypatch.setenv("SALA_BOARD_URL", board or served["url"] + BASE)
-    rail_at(browser, served, monkeypatch, size, path=path, on=False)
+    rail_at(browser, served, monkeypatch, size, path=path, on=False, **kw)
     assert wait_for(browser, "!!document.getElementById('v3-board-done')", 20.0)
 
 
@@ -126,3 +126,18 @@ def test_a_board_on_another_origin_is_not_framed_and_its_links_stay_plain(served
     assert wait_for(browser, "!!state.selected || document.body.classList.contains('overview-open')", 15.0)
     assert browser.evaluate("document.body.classList.contains('board-open')") is False
     assert browser.evaluate("document.getElementById('board-frame').getAttribute('src')") is None
+
+
+@pytest.mark.parametrize("payload", ["@evil.example/x", "//evil.example/x", "/\\evil.example/x", "https://evil.example/x", "javascript:alert(1)", "user@example.test/x"])
+def test_a_root_mounted_board_never_frames_a_third_party_page_for_a_shared_address(served, browser, monkeypatch, payload):
+    at(browser, served, monkeypatch, WIDE, path="/board?" + payload, board=served["url"], ready="true")
+    assert wait_for(browser, "!!state.selected || document.body.classList.contains('overview-open')", 15.0), browser.evaluate("location.href")
+    assert browser.evaluate("document.body.classList.contains('board-open')") is False, "the shell shows its normal page instead of the frame"
+    src = browser.evaluate("document.getElementById('board-frame').getAttribute('src')")
+    assert src is None or src.startswith(served["url"] + "/"), src
+
+
+def test_a_root_mounted_board_still_frames_a_normal_path(served, browser, monkeypatch):
+    at(browser, served, monkeypatch, WIDE, path="/board?" + BASE + "/closed", board=served["url"], ready="true")
+    frame_shows(browser, BASE + "/closed|")
+    assert browser.evaluate(FRAME + ".getAttribute('src')") == served["url"] + BASE + "/closed"

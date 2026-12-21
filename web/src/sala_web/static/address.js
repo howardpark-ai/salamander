@@ -128,9 +128,14 @@
       const rest = at.pathname.slice(top.length) + at.search + at.hash;
       return "#board=" + (rest === "/" ? "" : rest).replace(/%/g, "%25").replace(/#/g, "%23");   // the board's home is the bare view, whether the board is at the root or in a folder
     },
-    src(view) {
+    src(view) {   // "" for a payload that is no path of the board: it must be empty or start with "/", "?" or "#" (never "@host", "https:", "javascript:", "//host" or "/\\host") and stay on the board's origin
       const b = BOARD.base();
-      return b ? b.origin + (b.pathname.replace(/\/+$/, "") + view.slice("#board=".length).replace(/%(23|25)/g, (m, x) => (x === "23" ? "#" : "%")) || "/") : "";
+      const p = view.slice("#board=".length).replace(/%(23|25)/g, (m, x) => (x === "23" ? "#" : "%"));
+      if (!b || (p && !/^[/?#]/.test(p)) || /^[/\\]{2}/.test(p) || p.startsWith("/\\")) return "";
+      try {
+        const u = new URL(b.pathname.replace(/\/+$/, "") + p || "/", b.origin + "/");
+        return u.origin === b.origin ? u.href : "";
+      } catch { return ""; }
     },
     link(href) {
       if (!href) return href;
