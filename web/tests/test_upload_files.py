@@ -453,3 +453,11 @@ def test_a_flat_name_that_is_no_stored_image_is_refused(tmp_path, name):
     (st.uploads_dir.parent / "secret.png").write_bytes(b"secret")
     r = c.get(f"/api/upload-image/{name}")
     assert r.status_code in (400, 404, 405) and b"secret" not in r.content and r.content != PNG_BYTES
+
+
+def test_a_stored_name_with_a_trailing_newline_is_refused_not_a_server_error(tmp_path):
+    c, st = make(tmp_path)
+    name = stored(c, "x.png", PNG_BYTES, "image/png")
+    (st.uploads_dir / (name + "\n")).write_bytes(PNG_BYTES)   # the file exists, so only the name check can refuse it
+    r = c.get(f"/api/upload-image/{name}%0A")
+    assert r.status_code == 400 and r.content != PNG_BYTES

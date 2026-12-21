@@ -317,7 +317,7 @@ def routes(settings, owned) -> list[Route]:
         as the picture it is, so that a page that did not send the message (another device, a reload) draws the thumbnail of a message still waiting in
         the outbox. Only a name the image upload could have made, and only a file inside the uploads folder."""
         name = request.path_params["name"]
-        if not UPLOAD_RE.match(name):
+        if not UPLOAD_RE.fullmatch(name):   # fullmatch: match lets a trailing newline through
             return _err(400, "bad image name")
         root = settings.uploads_dir.resolve()
         path = (root / name).resolve()
