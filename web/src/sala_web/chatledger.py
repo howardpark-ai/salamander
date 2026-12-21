@@ -444,8 +444,7 @@ def supersede(root: Path, now_ms: int, zone=None) -> int:
     """Close the rows whose reply is recorded but was never reported drawn (a hidden tab draws nothing) once he has typed a later request in the same session:
     why `superseded_by_later_turn`, `by` the first reply that answers it (`windows`). A later request is a row of the same session whose time is after that
     reply's, so a request typed in the same turn, before the reply, keeps both rows open until the reply is drawn. A row with a reply the delivered log holds as
-    drawn is left to `rendered` (the page's report may be a moment behind), unless that reply is a `[pre-answer]`: `rendered` never closes a row for one, so leaving the
-    row to it would keep it open for good (a request with no item to end it). Returns how many closes were written."""
+    drawn is left to `rendered` (the page's report may be a moment behind). Returns how many closes were written."""
     all_ = _rows(root, now_ms, zone=zone)
     open_ = [r for r in all_ if r["state"] == "open"]
     if not open_:
@@ -454,11 +453,10 @@ def supersede(root: Path, now_ms: int, zone=None) -> int:
     at = {e["id"]: e["ts"] for e in rec if e["kind"] == "delivery"}
     first: dict[str, tuple[int, str]] = {}      # record id -> (when the first reply to it was written, that delivery's id)
     drawn = {d["uuid"] for d in CR.drawn_lines([root / (CR.LOG_NAME + ".1"), root / CR.LOG_NAME])}
-    first_look = pre_answers(rec)      # a drawn `[pre-answer]` closes no row (`_close`), so it does not hand the row to `rendered` either: a later request ends it here
     shown: set[str] = set()      # record ids with a reply the log holds as drawn: `rendered` (settle, on_rendered) closes those, never this
     for did, ids in windows(rec).items():
         for i in ids:
-            if RC.uuid_of(did) in drawn and did not in first_look:
+            if RC.uuid_of(did) in drawn:
                 shown.add(i)
             if did in at and (i not in first or at[did] < first[i][0]):
                 first[i] = (at[did], did)
