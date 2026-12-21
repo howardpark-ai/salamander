@@ -23,15 +23,15 @@ PHONE = (390, 844)
 FRAME = "document.getElementById('board-frame')"
 # the frame's own location, as "<path>|<hash>", once its document is loaded
 FRAME_AT = f"(() => {{ try {{ const w = {FRAME}.contentWindow; return w.document.readyState === 'complete' ? w.location.pathname + '|' + w.location.hash : ''; }} catch {{ return ''; }} }})()"
-# (rail link, the frame's path and hash, the shell's address query)
+# (rail link, where the page shows, the shell's address query); the board's home is the fragment's (its heading names "/"), the other pages the frame's (its path and hash)
 LINKS = [
-    ("move", BASE + "/|#your-move", "?/%23your-move"),
-    ("work", BASE + "/|#agents-at-work", "?/%23agents-at-work"),
-    ("deploy", BASE + "/|#queued-release", "?/%23queued-release"),
-    ("wait", BASE + "/|#waiting-list", "?/%23waiting-list"),
+    ("move", "/", "?/%23your-move"),
+    ("work", "/", "?/%23agents-at-work"),
+    ("deploy", "/", "?/%23queued-release"),
+    ("wait", "/", "?/%23waiting-list"),
     ("done", BASE + "/closed|", "?/closed"),
     ("projects", BASE + "/projects|", "?/projects"),
-    ("canvas", BASE + "|", ""),
+    ("canvas", "/", ""),
 ]
 
 
@@ -47,6 +47,12 @@ def open_link(browser, name: str, phone: bool) -> None:
     press(browser, f"#v3-board-{name}")
 
 
+def fragment_shows(browser, want: str) -> None:
+    """The board's home or an item page as the fragment (board-fragment.js): its heading names the path; the frame is hidden."""
+    assert wait_for(browser, f"document.body.classList.contains('board-open') && document.body.classList.contains('board-fragment') && (document.querySelector('#board-fragment #where') || {{}}).textContent === {want!r}", 20.0), browser.evaluate(
+        "[document.body.className, location.href, document.getElementById('board-fragment').innerHTML.slice(0, 200)]")
+
+
 def frame_shows(browser, want: str) -> None:
     assert wait_for(browser, f"document.body.classList.contains('board-open') && {FRAME_AT} === {want!r}", 20.0), browser.evaluate(
         f"[document.body.className, location.href, {FRAME_AT}]")
@@ -59,14 +65,15 @@ def test_each_board_link_opens_its_page_in_the_frame_with_the_shells_controls_in
     at(browser, served, monkeypatch, size)
     browser.evaluate("window.__marker = 'same page'; ''")
     open_link(browser, name, phone)
-    frame_shows(browser, want)
+    page = "board-fragment" if want == "/" else "board-frame"
+    (fragment_shows if want == "/" else frame_shows)(browser, want)
     assert browser.evaluate("location.pathname.endsWith('/board') && location.search") == query
     assert wait_for(browser, "!document.body.classList.contains('side-open') && (document.getAnimations().forEach((a) => a.finish()), true)", 5.0), "the drawer stays open over the page"
     assert browser.evaluate("window.__marker") == "same page", "the page was reloaded"
     m = browser.evaluate("""(() => { const r = (e) => { const b = e.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
-      const f = document.getElementById('board-frame'), fr = r(f), pts = [[fr.l + 6, fr.t + 6], [fr.r - 6, fr.t + 6], [fr.l + 6, fr.b - 6], [fr.r - 6, fr.b - 6], [(fr.l + fr.r) / 2, (fr.t + fr.b) / 2]];
+      const f = document.getElementById(%r), fr = r(f), pts = [[fr.l + 6, fr.t + 6], [fr.r - 6, fr.t + 6], [fr.l + 6, fr.b - 6], [fr.r - 6, fr.b - 6], [(fr.l + fr.r) / 2, (fr.t + fr.b) / 2]];
       const q = (id) => { const e = document.getElementById(id); return e ? r(e) : null; };
-      return { frame: fr, covered: pts.filter(([x, y]) => document.elementFromPoint(x, y) !== f).length, sidebar: q('sidebar'), open: q('v3-rail-open'), tabs: q('v3-tabs'), win: [innerWidth, innerHeight] }; })()""")
+      return { frame: fr, covered: pts.filter(([x, y]) => !f.contains(document.elementFromPoint(x, y))).length, sidebar: q('sidebar'), open: q('v3-rail-open'), tabs: q('v3-tabs'), win: [innerWidth, innerHeight] }; })()""" % page)
     assert m["covered"] == 0, ("something covers the frame", m)
     assert m["frame"]["r"] - m["frame"]["l"] > 200 and m["frame"]["b"] - m["frame"]["t"] > 200, m
     if phone:
@@ -107,14 +114,14 @@ def test_a_reload_on_the_boards_address_returns_to_the_board_view(served, browse
 
 def test_a_link_inside_the_frame_moves_the_frame_alone_and_the_address_follows_it(served, browser, monkeypatch):
     at(browser, served, monkeypatch, WIDE)
-    open_link(browser, "canvas", False)
-    frame_shows(browser, BASE + "|")
-    browser.evaluate("window.__marker = 'same page'; " + FRAME + ".contentDocument.getElementById('to-closed').click(); ''")
+    open_link(browser, "done", False)
     frame_shows(browser, BASE + "/closed|")
-    assert wait_for(browser, "location.search === '?/closed'", 10.0), browser.evaluate("location.href")
+    browser.evaluate("window.__marker = 'same page'; " + FRAME + ".contentDocument.getElementById('to-projects').click(); ''")
+    frame_shows(browser, BASE + "/projects|")
+    assert wait_for(browser, "location.search === '?/projects'", 10.0), browser.evaluate("location.href")
     assert browser.evaluate("window.__marker") == "same page"
     browser.reload()
-    frame_shows(browser, BASE + "/closed|")
+    frame_shows(browser, BASE + "/projects|")
 
 
 def test_a_board_on_another_origin_is_not_framed_and_its_links_stay_plain(served, browser, monkeypatch):

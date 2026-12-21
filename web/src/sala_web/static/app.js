@@ -3043,9 +3043,14 @@ function showBoardPage() {
     updateJump();
   }
   const want = here();
-  if (want !== boardAt) { boardAt = want; $("#board-frame").src = SalaAddress.board.src(want); }
+  if (want !== boardAt) { boardAt = want; if (!(window.SalaBoardFragment && SalaBoardFragment.show(want))) $("#board-frame").src = SalaAddress.board.src(want); }   // the home and an item page are the board's fragment (board-fragment.js), the rest the frame's
   renderSidebar();
 }
+// the fragment's own moves are the shell's (go), and one it cannot have falls back to the frame
+if (window.SalaBoardFragment) SalaBoardFragment.init({
+  go: (view, replace) => { if (replace) { navWrite(nav.cur, view, false); route(); } else go(view); },
+  frame: (view) => { $("#board-frame").src = SalaAddress.board.src(view); },
+});
 function boardSync() {
   const f = $("#board-frame");
   if (!document.body.classList.contains("board-open")) return;
@@ -3063,6 +3068,7 @@ $("#board-frame").addEventListener("load", (e) => {
 function markBoardView(on) {
   if (document.body.classList.contains("board-open") === on) return;
   document.body.classList.toggle("board-open", on);
+  if (!on && window.SalaBoardFragment && SalaBoardFragment.hide()) boardAt = "";   // the fragment was shown and is gone: the next visit draws it again
   if (on) setTopMenu(false);
 }
 function setHarnessPage(on) {
