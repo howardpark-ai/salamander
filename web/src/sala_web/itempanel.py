@@ -32,6 +32,7 @@ import re
 import threading
 import time
 import urllib.parse
+import weakref
 from pathlib import Path
 
 from . import board as B
@@ -146,6 +147,7 @@ class ItemReader:
         self.token_path, self.url_path, self._now = token_path, url_path, now
         self._good: dict[tuple[str, ...], tuple[float, dict]] = {}   # (board, id), and "ko" after them for the Korean text of the same item
         self._lock = threading.Lock()
+        self._flight: weakref.WeakValueDictionary = weakref.WeakValueDictionary()   # one lock per key while a read of it is on its way: a second reader of the key waits for the first, then takes its copy
 
     def _get(self, route: IR.Route, path: str | None = None, timeout: float | None = None, lang: str = "en") -> PP.Reply:
         """One GET of the route's board: the item (`path` None) or another client path of the same board (previewpanel.py). `lang` "ko" asks for the item's stored Korean text."""
@@ -200,8 +202,19 @@ class ItemReader:
         now = self._now()
         with self._lock:
             hit = self._good.get(ck)
-        if hit and not fresh and now - hit[0] < TTL:   # `fresh`: a card whose answer was refused as stale reads the ask again, not the copy
-            return 200, _on(hit[1], route)
+            if hit and not fresh and now - hit[0] < TTL:   # `fresh`: a card whose answer was refused as stale reads the ask again, not the copy
+                return 200, _on(hit[1], route)
+            gate = self._flight.get(ck)
+            if gate is None:
+                gate = self._flight[ck] = threading.Lock()
+        with gate:   # the sheet and a row's words ask for the same item together: the board is read once, the other reader takes that copy
+            with self._lock:
+                late = self._good.get(ck)
+            if late and late is not hit and (late[0] >= now if fresh else self._now() - late[0] < TTL):
+                return 200, _on(late[1], route)
+            return self._read_board(route, ref, ck, lang, now, hit)
+
+    def _read_board(self, route: IR.Route, ref: object, ck: tuple[str, ...], lang: str, now: float, hit: tuple[float, dict] | None) -> tuple[int, dict]:
         rep = self._get(route, lang=lang)
         item = parse(rep.data, route.ref.shown, TAP.enabled()) if rep.status == 200 else None
         if item is not None:

@@ -111,8 +111,9 @@
     let sec, body;
     if (k === "ask") {
       parts.askText = el("p", { class: "v3-item-ask" });
+      parts.opts = el("ul", { class: "v3-item-opts", hidden: "" });   // the choices the read lists (a page that offers a tap answer sends them), as words
       parts.slot = el("div", { class: "v3-item-slot" });
-      sec = el("section", { class: "v3-item-sec", "data-sec": k, hidden: "" }, head, parts.askText, parts.slot);
+      sec = el("section", { class: "v3-item-sec", "data-sec": k, hidden: "" }, head, parts.askText, parts.opts, parts.slot);
     } else {
       body = el("div", { class: k === "canvas" ? "v3-item-cards" : "v3-item-text" });
       sec = el("section", { class: "v3-item-sec", "data-sec": k, hidden: "" }, head, body);
@@ -244,12 +245,15 @@
     }).filter(Boolean));
     fill(parts.askText, has(item.ask) ? item.ask.trim() : "");
     setHidden(parts.askText, !s.ask);
+    const labels = Array.isArray(item.options) ? item.options.filter((x) => typeof x === "string" && x.trim()) : [];
+    parts.opts.replaceChildren(...labels.map((x) => el("li", { raw: x.trim() })));
+    setHidden(parts.opts, !labels.length);
     showAsk();
     if (cur) mark("v3-item:content", { key: cur.key });
   }
   // the ask part is drawn while it has words or a frame with something to pick
   function showAsk() {
-    const words = !parts.askText.hidden, frame = !!(cur && cur.frame && !cur.plain);
+    const words = !parts.askText.hidden || !parts.opts.hidden, frame = !!(cur && cur.frame && !cur.plain);
     setHidden(parts.askSec, !words && !frame);
     setHidden(parts.slot, !(cur && cur.frame) || cur.plain);
   }

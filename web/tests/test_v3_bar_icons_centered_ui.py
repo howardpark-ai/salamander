@@ -28,7 +28,7 @@ def test_the_icons_are_centred_on_the_tabs_and_the_question_mark(served, browser
     assert wait_for(browser, "!!document.querySelector('#chat-strip-wait .wait-help') && document.querySelector('#chat-strip-wait .wait-help').getClientRects().length > 0", 5.0)
     steady(browser, "#chat-pane")
     m = browser.evaluate(CENTRES)
-    phone = size[0] <= 640
+    phone = True   # the top is the phone's at every width
     if phone:
         # the strip draws no tab and the bar no Reload, Shell or menu button (Advanced off): the (?) of the open list is centred on the bar's row
         assert m["tab"] is None and m["tab2"] is None and m["reload"] is None and m["shell"] is None and m["more"] is None, m
@@ -52,16 +52,11 @@ def test_with_no_strip_the_icons_are_centred_in_the_row(served, browser, monkeyp
     steady(browser, "#v3-bar")
     m = browser.evaluate(CENTRES)
     off = offsets(m, "bar")
-    if size[0] <= 640:
-        assert off["reload"] is None, "a phone's bar draws no Reload (the account popup has it)"
-    else:
-        assert abs(off["reload"]) <= 1, off
-    if advanced and size[0] <= 640:
+    assert off["reload"] is None, "the bar draws no Reload at any width (the account popup has it)"
+    if advanced:
         # the bar has no height on a phone: the ⋯ button floats on the menu button's line
-        rail = browser.evaluate("(() => { const b = document.querySelector('#v3-rail-open').getBoundingClientRect(); return b.top + b.height / 2; })()")
+        rail = browser.evaluate("(() => { const e = document.querySelector('#v3-rail-open'); const b = e.getClientRects().length ? e.getBoundingClientRect() : { top: 8, height: 44 }; return b.top + b.height / 2; })()")   # a docked sidebar has no drawer button: the floating row is 8 px from the top, 44 px high
         assert abs(m["more"] - rail) <= 1, (m, rail)
-    elif advanced:
-        assert abs(off["more"]) <= 1, off
     else:
         assert off["more"] is None, "no ⋯ button with Advanced off (its menu is empty)"
 
@@ -81,9 +76,8 @@ def test_the_menu_opens_where_it_always_did_under_the_centred_icons(served, brow
     assert wait_for(browser, "document.body.classList.contains('top-menu-open') && document.querySelector('#top-tools').getClientRects().length > 0", 5.0)
     steady(browser, "#chat-pane")
     m = browser.evaluate(MENU)
-    # a wide screen: the bar's 45 px (it was 36 px of buttons and the 4 px gap, 40): the stretched container (the tabs' height) does not move it;
-    # a phone: 4 px under the floating ⋯ button (8 px from the top, 44 px high)
-    assert abs(m["top"] - (56 if width <= 760 else 45)) <= 0.5, m
+    # at every width: 4 px under the floating ⋯ button (8 px from the top, 44 px high)
+    assert abs(m["top"] - 56) <= 0.5, m
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)

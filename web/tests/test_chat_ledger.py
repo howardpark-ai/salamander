@@ -689,3 +689,21 @@ def test_the_reply_that_closed_the_row_first_does_not_close_it_again_on_the_sing
     next_day = NOW + 20 * 60 * MIN      # another day's file: the first close is not in it, so only the row itself can refuse
     assert LG.close_for_delivery(tmp_path, "d:r1", "rendered", next_day, ZONE) == 0
     assert state(tmp_path, next_day + MIN)["p:u1"] == ("open", "")
+
+
+def test_a_row_the_owner_purged_is_closed_with_its_why_stays_closed_and_is_not_answered(tmp_path):
+    opened(tmp_path, prompt("u1", NOW, "request one"))
+    lines, links = lines_and_links(NOW, "request one", ("m-1f2e3d4c",))
+    reqs = [item("demo#1", "m-1f2e3d4c")]
+    LG.sync_items(tmp_path, lines, links, reqs, NOW + MIN, ZONE)                       # the row is open and linked to an item
+    assert LG.append(tmp_path, [LG.event("close", "p:u1", NOW + 2 * MIN, why="purged_on_request", by="owner")], ZONE) == 1
+    assert state(tmp_path) == {"p:u1": ("closed", "purged_on_request")}
+    assert [r["by"] for r in LG.rows(tmp_path, NOW + 60 * MIN, zone=ZONE)] == ["owner"]
+    LG.append(tmp_path, [LG.event("link", "p:u1", NOW + 3 * MIN, item="demo#2")], ZONE)    # a late link does not give it back
+    assert state(tmp_path) == {"p:u1": ("closed", "purged_on_request")}
+    assert LG.answered_items(tmp_path, NOW + 60 * MIN, ZONE) == set()                  # a purge is no answer: the item still shows
+
+
+def test_a_close_with_an_unknown_why_still_raises():
+    with pytest.raises(ValueError):
+        LG.event("close", "p:u1", NOW, why="purged_by_nobody", by="owner")

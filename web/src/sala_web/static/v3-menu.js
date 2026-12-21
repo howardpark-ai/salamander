@@ -426,8 +426,7 @@
      everything. The tip box is in the body: the sidebar and the menu both open it, and the sidebar clips what is inside it ---- */
   side.append(sSearch, foot);
   // Advanced is the owner's (owner.py): the server marks the page data-owner="0" for any other account, and then the switch is not in the page at all
-  // Shell and Reload, a phone's two (v3-menu.css draws the section up to 760 px only: the bar has Shell and Reload buttons from 761 px): each presses the page's own button (hidden on a
-  // phone, its one handler and its aria-expanded stay the page's), after the popup shuts; a key press (detail 0) leaves the focus on the account row
+  // Shell and Reload, the popup's two (the bar has neither button, on a phone or on a wide screen): each presses the page's own button (hidden, its one handler and its aria-expanded stay the page's), after the popup shuts; a key press (detail 0) leaves the focus on the account row
   const shellBtn = $("#shell-btn"), reloadBtn = $("#menu-reload");
   const toolRow = (id, icon, key, target) => {
     const b = el("button", { type: "button", class: "v3-row v3-acc-tool", id }, rowIcon(icon), el("span", { class: "v3-grow", text: key }));

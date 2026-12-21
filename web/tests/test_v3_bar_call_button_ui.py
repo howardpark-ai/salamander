@@ -58,11 +58,11 @@ def test_a_tap_on_the_call_button_posts_the_one_message_once(served, browser, mo
     assert browser.evaluate("window.__posts") == ['{"type":"call"}']
 
 
-def test_on_a_wide_screen_the_call_button_is_a_36_px_square_with_a_big_tap_area(served, browser, monkeypatch):
+def test_on_a_wide_screen_the_call_button_is_the_phones_44_px_round_tap_target(served, browser, monkeypatch):
     chat_at(browser, served, monkeypatch, (1280, 800), "light", scripts=[BRIDGE])
     steady(browser, "#chat-pane")
     m = browser.evaluate(BOXES)
-    assert m["first"] and round(m["call"]["w"], 1) == 36 and round(m["call"]["h"], 1) == 36 and m["afterW"] >= 44 and m["afterH"] >= 44, m
+    assert m["first"] and round(m["call"]["w"], 1) == 44 and round(m["call"]["h"], 1) == 44, m
 
 
 def test_the_call_button_is_drawn_with_advanced_off_and_on(served, browser, monkeypatch):

@@ -82,8 +82,9 @@
     if (phone.matches) title.removeAttribute("aria-expanded");
     else if (title.getAttribute("aria-expanded") !== String(open)) title.setAttribute("aria-expanded", String(open));
     let more = row.querySelector(":scope > .v3-more");
-    if (!open) { if (more) more.remove(); return; }
+    if (!open) { if (more) more.remove(); const w = row.querySelector(":scope > .v3-words"); if (w) w.remove(); return; }
     if (window.SalaAnswerFrame) SalaAnswerFrame.show(title.dataset.id);   // a step row's words are read now (chatanswer.js), shown above this link
+    paintWords(row, title);
     if (!more) {
       more = document.createElement("p");
       more.className = "v3-more";
@@ -100,6 +101,39 @@
     // the link opens the item's brief page (chatanswer.js reads the row's address); the row's own url is kept as it is
     const page = window.SalaAnswerFrame ? SalaAnswerFrame.briefPage(title.dataset.url) : title.dataset.url;
     if (a.getAttribute("href") !== page) a.setAttribute("href", page);
+  }
+
+  // The words of the row's item, read for ANY row (a row of the first list, a card of the band, one a reply carries or not): its ask, the options and a step's words, from the item's own read
+  // (api/v3/item/<key>, chatanswer.js words()), drawn under the link to its page (the link does not move when they arrive). Where the board's own frame is up it draws the question and the choices itself (.ans-framed hides this)
+  function paintWords(row, title) {
+    const e = window.SalaAnswerFrame && SalaAnswerFrame.words ? SalaAnswerFrame.words({ id: title.dataset.id, ref: title.dataset.ref || "", home: !!title.dataset.home }, soon) : null;
+    let box = row.querySelector(":scope > .v3-words");
+    const opts = e ? SalaAnswerFrame.tapOptions(e.ask, e.options) : [], stepped = !!row.querySelector(":scope > .ans-step");   // a step row of the first list shows its step in its own box
+    const key = e ? JSON.stringify([e.ask, opts, stepped ? "" : e.text]) : "";
+    if (!box) {
+      box = document.createElement("div");
+      box.className = "v3-words";
+    }
+    if (box.dataset.key !== key) {
+      box.dataset.key = key;
+      const kids = e && e.ask ? SalaAnswerFrame.askLines(e.ask) : [];
+      if (opts.length) {
+        const ul = document.createElement("ul");
+        ul.className = "v3-opts";
+        for (const o of opts) { const li = document.createElement("li"); li.textContent = o.label; li.classList.toggle("v3-rec", o.rec); ul.append(li); }
+        kids.push(ul);
+      }
+      if (e && e.text && !stepped) {
+        const p = document.createElement("p");
+        p.className = "v3-step";
+        p.textContent = e.text;
+        kids.push(p);
+      }
+      box.replaceChildren(...kids);
+    }
+    box.hidden = !box.firstChild;
+    const more = row.querySelector(":scope > .v3-more");
+    if (more) { if (more.nextElementSibling !== box) more.after(box); } else if (box.parentNode !== row) row.append(box);
   }
 
   // the row's time in seconds (app.js chatRowAt: a board item's row its last progress, a request's row when it was sent); 0 when the page has no time for it

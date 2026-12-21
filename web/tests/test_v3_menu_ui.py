@@ -182,8 +182,8 @@ def test_the_sidebar_holds_the_screens_the_search_box_and_three_sections_with_th
     menu_at(browser, served, monkeypatch, size, scheme)
     m = browser.evaluate(ROWS)
     assert m["heads"] == ["Settings"], m["heads"]   # the Advanced switch is a row with no title over it; the groups and the search box sit above the foot
-    assert m["ids"] == (["v3-sec-tools"] if size == PHONE else []) + ["v3-sec-settings", "v3-sec-advanced"], m["ids"]   # a phone's popup also holds the Shell and Reload rows (Tools)   # the popup's sections (no account source here); the version line is in the foot, outside it
-    assert [r["cls"] for r in m["rows"]] == (["v3-acc-tool"] * 2 if size == PHONE else []) + ["v3-color"] + (["v3-color-pick"] if scheme == "dark" else []) + ["v3-lang", "v3-push", "v3-adv"], [r["cls"] for r in m["rows"]]   # a phone's Shell and Reload rows lead
+    assert m["ids"] == ["v3-sec-tools"] + ["v3-sec-settings", "v3-sec-advanced"], m["ids"]   # a phone's popup also holds the Shell and Reload rows (Tools)   # the popup's sections (no account source here); the version line is in the foot, outside it
+    assert [r["cls"] for r in m["rows"]] == ["v3-acc-tool"] * 2 + ["v3-color"] + (["v3-color-pick"] if scheme == "dark" else []) + ["v3-lang", "v3-push", "v3-adv"], [r["cls"] for r in m["rows"]]   # a phone's Shell and Reload rows lead
     by = {r["cls"]: r["text"].replace("?", "").strip() for r in m["rows"]}
     SESSIONS = [["v3-go-chat", "Chat"], ["v3-go-overview", "Overview"], ["v3-go-jobs", "Scheduled jobs"], ["v3-go-usage", "Usage"]]   # Schedules and Machines are Advanced's, Usage the owner's (this server has no owner list)
     assert m["screens"] == SESSIONS, m["screens"]   # the drawer holds the whole menu, a phone's too
@@ -530,7 +530,7 @@ def test_each_section_s_rows_sit_in_one_group_and_a_titled_section_starts_furthe
     # a signed-in account, so the popup holds all four of its sections: the account, Settings, Advanced, Sign out
     account_menu(browser, served, monkeypatch, size, signed("a@example.com"), scheme)
     secs = all_sections(browser)
-    assert [s["id"] for s in secs] == ["v3-sec-search", "v3-sec-account"] + (["v3-sec-tools"] if size == PHONE else []) + ["v3-sec-settings", "v3-sec-advanced", "v3-sec-signout"], [s["id"] for s in secs]
+    assert [s["id"] for s in secs] == ["v3-sec-search", "v3-sec-account"] + ["v3-sec-tools"] + ["v3-sec-settings", "v3-sec-advanced", "v3-sec-signout"], [s["id"] for s in secs]
     for s in secs:
         assert s["grps"] == 1 and s["rowsInGrp"] and s["rowsInside"], s
         if s["title"]:
@@ -546,7 +546,7 @@ def test_each_section_s_rows_sit_in_one_group_and_a_titled_section_starts_furthe
     lines = browser.evaluate("""(() => { const f = document.getElementById('v3-acc-pop'), top = (e) => getComputedStyle(e).borderTopWidth;
       return { secs: [...f.querySelectorAll('section.v3-sec')].filter((s) => s.getClientRects().length).map((s) => [s.id, top(s)]),
                grps: [...f.querySelectorAll('.v3-grp, .v3-grp > *')].map(top) }; })()""")
-    assert lines["secs"] == [["v3-sec-account", "0px"]] + ([["v3-sec-tools", "0px"]] if size == PHONE else []) + [["v3-sec-settings", "1px"], ["v3-sec-advanced", "0px"], ["v3-sec-signout", "1px"]], lines
+    assert lines["secs"] == [["v3-sec-account", "0px"]] + [["v3-sec-tools", "0px"]] + [["v3-sec-settings", "1px"], ["v3-sec-advanced", "0px"], ["v3-sec-signout", "1px"]], lines
     assert set(lines["grps"]) == {"0px"}, lines
 
 
@@ -559,22 +559,17 @@ def test_the_theme_is_one_button_and_the_old_three_buttons_are_gone(served, brow
     assert browser.evaluate("[...document.querySelectorAll('#v3-theme svg')].filter((s) => getComputedStyle(s).display !== 'none').length") == 1, "one icon shown, the one for where it stands"
 
 
-def test_the_shell_button_is_on_the_bar_with_advanced_off_and_opens_and_closes_the_drawer(served, browser, monkeypatch):
-    """From 641 px the Shell button is on the bar; on a phone it is an entry in the menu (test_v3_bar_one_row_ui.py)."""
+def test_the_shell_is_a_row_of_the_popup_with_advanced_off_on_a_wide_screen_too_and_opens_and_closes_the_drawer(served, browser, monkeypatch):
+    """At every width the Shell button is not on the bar: it is a row of the account popup (the top is the phone's)."""
     menu_at(browser, served, monkeypatch, DESKTOP)
-    got = browser.evaluate("""(() => { const b = document.getElementById('shell-btn'), r = b.getBoundingClientRect(), bar = document.getElementById('v3-bar').getBoundingClientRect(),
-      n = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2), up = document.elementFromPoint(r.left + r.width / 2, r.top + 2);
-      return { inBar: document.getElementById('v3-bar').contains(b), shown: r.width > 0 && r.height > 0, inside: r.top >= bar.top - 0.5 && r.bottom <= bar.bottom + 0.5 && r.right <= innerWidth,
-               hit: b.contains(n), word: getComputedStyle(b.querySelector('.shell-label')).display, adv: state.prefs.v3Advanced === true, menuHas: document.getElementById('sidebar').contains(b),
-               label: b.getAttribute('aria-label'), w: r.width, h: r.height }; })()""")
-    assert got["inBar"] and got["shown"] and got["inside"] and got["hit"] and got["word"] == "none" and not got["adv"] and not got["menuHas"], got
-    assert got["label"] == "Shell" and got["w"] >= 32 and got["h"] >= 32, got
-    browser.evaluate("setDrawer(false); ''")   # close the drawer so the bar is clear
-    assert wait_for(browser, "!document.body.classList.contains('side-open')", 5.0)
-    click(browser, "#shell-btn")
-    assert wait_for(browser, "shell.open === true && document.body.classList.contains('shell-open') && !document.getElementById('shell-drawer').hidden && document.getElementById('shell-btn').getAttribute('aria-expanded') === 'true'", 10.0), browser.evaluate(
+    assert browser.evaluate("(() => { const r = document.getElementById('shell-btn').getBoundingClientRect(); return r.width === 0 && r.height === 0; })()")
+    assert not browser.evaluate("state.prefs.v3Advanced === true")
+    open_menu(browser)
+    assert browser.evaluate("document.getElementById('v3-acc-shell').getClientRects().length > 0")
+    click(browser, "#v3-acc-shell")
+    assert wait_for(browser, "shell.open === true && document.body.classList.contains('shell-open') && !document.getElementById('shell-drawer').hidden", 10.0), browser.evaluate(
         "[shell.open, document.body.className, document.getElementById('shell-drawer').hidden]")
-    click(browser, "#shell-btn")
+    browser.evaluate("document.getElementById('shell-close').click(); ''")
     assert wait_for(browser, "shell.open === false && !document.body.classList.contains('shell-open')", 10.0)
 
 

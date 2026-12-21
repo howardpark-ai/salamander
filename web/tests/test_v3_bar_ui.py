@@ -50,36 +50,16 @@ def test_the_header_is_gone_and_the_row_holds_the_tabs_then_reload_then_the_menu
     m = chat_at(browser, served, monkeypatch, size, scheme)
     assert m["ui"] == "v3" and m["top"]["display"] == "none" and not any(m["drawn"].values()), m
     assert m["inBar"] == {"shell": True, "reload": True, "more": True, "menu": True, "strip": True}, m
-    phone = size == PHONE
-    if phone:
-        assert not m["shellShown"], "on a phone the Shell button is a row of the account popup"
-    else:
-        assert m["shellShown"] and not m["shellWord"], "the Shell button is drawn on the bar, as an icon only"
-    # the ⋯ menu's entries moved into the sidebar, so with Advanced off the menu is empty and its button is not drawn (it stays in the bar's markup)
-    assert m["moreShown"] is False, "no ⋯ button with Advanced off: nothing is left in its menu"
-    # (1) the first thing on the page; the tabs, then Shell (a desktop), then Reload, then the menu button (a phone), one row; on a desktop the bar starts where the docked sidebar ends
-    assert 0 <= m["bar"]["t"] - m["inset"] <= 8 and m["bar"]["l"] == m["dockedW"] and abs(m["bar"]["r"] - m["innerW"]) < 0.5, m
-    assert (m["dockedW"] > 0) == (size == DESKTOP) and m["burgerShown"] == (size == PHONE), "docked on a desktop, the ☰ drawer button on a phone"
+    # the top is the phone's at every width: no Shell button and no Reload in the bar (rows of the account popup), no strip tabs (the drawer's Your move row and the band hold them)
+    assert not m["shellShown"], "the Shell button is a row of the account popup"
+    assert m["bar"]["h"] == 0 and m["bar"]["l"] == m["dockedW"] and abs(m["bar"]["r"] - m["innerW"]) < 0.5, m   # the bar has no height; on a desktop it starts where the docked sidebar ends
+    assert (m["dockedW"] > 0) == (size == DESKTOP) and m["burgerShown"] == (size == PHONE), "docked on a desktop, the drawer button on a phone"
     assert [t.split(" · ")[0] for t in m["tabText"]] == ["Your move"] and len(m["tabs"]) == 1, m
-    if phone:
-        # the strip's tabs and Reload are not drawn on a phone (the drawer's On it row and the account popup's Reload row hold them); the bar's row is the drawer's button,
-        # the session's label and the menu button
-        assert not m["reloadShown"] and all(t["w"] == 0 and t["h"] == 0 for t in m["tabs"]), m
-        assert browser.evaluate("!!document.getElementById('v3-nav-onit') && !!document.getElementById('v3-acc-reload')"), "the rows that took their place"
-        assert m["burgerShown"] and m["scrollW"] <= m["innerW"], m   # the row is the drawer's button and the session's label
-        buttons = []
-    else:
-        buttons = [m["shell"], m["reload"]]
-        assert max(t["r"] for t in m["tabs"]) <= buttons[0]["l"] + 0.5 and buttons[0]["r"] <= buttons[1]["l"] + 0.5 and buttons[1]["r"] <= m["innerW"] + 0.5, m
-        tops = [t["t"] for t in m["tabs"]] + [b["t"] for b in buttons]
-        assert max(tops) - min(tops) <= 4 and min(tops) >= m["bar"]["t"] - 0.5 and max(t["b"] for t in m["tabs"] + buttons) <= m["bar"]["b"] + 0.5, m   # the tabs fill the 44 px row, the 36 px buttons are centred in it (4 px lower)
-    # (2) every control is at least 32 x 32 and takes a tap at its centre
-    for b in buttons:
-        assert b["w"] >= 32 and b["h"] >= 32, b
-    if not phone:
-        assert all(t["h"] >= 32 and t["w"] >= 32 for t in m["tabs"]) and all(v for k, v in m["hit"].items() if k not in ("more", "shell")) and m["hit"]["shell"], m
+    assert not m["reloadShown"] and all(t["w"] == 0 and t["h"] == 0 for t in m["tabs"]), m
+    assert browser.evaluate("!!document.getElementById('v3-nav-onit') && !!document.getElementById('v3-acc-reload') && !!document.getElementById('v3-acc-shell')"), "the rows that took their place"
+    assert m["scrollW"] <= m["innerW"], m
     # (3) the thread starts at the bar's bottom
-    assert abs(m["pane"]["t"] - m["bar"]["b"]) <= 1, m
+    assert abs(m["pane"]["t"] - m["bar"]["b"]) <= 1 or size == DESKTOP, m   # a desktop's pane starts at the top; with Advanced on the floating button gets its own room
     assert m["scrollW"] <= m["innerW"] and m["barScroll"][0] <= m["barScroll"][1], m
 
 
@@ -89,12 +69,8 @@ def test_with_advanced_on_the_menu_button_is_back_after_reload_and_holds_what_ca
     """Advanced gates the Chat / Terminal switch and the session's facts, which live in the ⋯ menu: with it on the button is drawn, last on the row."""
     m = chat_at(browser, served, monkeypatch, size, scheme, advanced=True)
     assert m["inBar"]["more"] and m["moreShown"] is True and m["more"]["r"] <= m["innerW"] + 0.5, m
-    if size == PHONE:
-        assert not m["shellShown"] and not m["reloadShown"], "on a phone Shell and Reload are rows of the account popup"
-        tops = [m["more"]["t"]]
-    else:
-        assert m["reload"]["r"] <= m["more"]["l"] + 0.5 and m["shell"]["r"] <= m["reload"]["l"] + 0.5, m
-        tops = [m["reload"]["t"], m["more"]["t"], m["shell"]["t"]]
+    assert not m["shellShown"] and not m["reloadShown"], "Shell and Reload are rows of the account popup"
+    tops = [m["more"]["t"]]
     assert max(tops) - min(tops) <= 2 and min(m["more"]["w"], m["more"]["h"]) >= 32 and m["hit"]["more"], m
     assert m["scrollW"] <= m["innerW"] and m["barScroll"][0] <= m["barScroll"][1], m
     assert browser.evaluate("document.getElementById('top-tools').contains(document.getElementById('menu-session')) && !document.getElementById('top-tools').contains(document.getElementById('v3-advanced'))"), (
@@ -191,8 +167,8 @@ def test_with_no_chat_session_the_overview_keeps_a_bar_with_the_buttons_alone(se
         "[document.body.className, document.getElementById('v3-bar').className, location.href, document.getElementById('chat-pane').getClientRects().length]")
     steady(browser, "#v3-bar")
     m = browser.evaluate(MEASURE)
-    phone = size == PHONE
-    assert m["top"]["display"] == "none" and m["stripShown"] is False and m["reloadShown"] is (not phone) and m["moreShown"] is advanced, m   # a phone's Reload is the popup's row
+    phone = True   # the top is the phone's at every width
+    assert m["top"]["display"] == "none" and m["stripShown"] is False and m["reloadShown"] is (not phone) and m["moreShown"] is advanced, m   # Reload is the popup's row
     assert 0 <= m["bar"]["t"] - m["inset"] <= 8, m
     if not phone:
         assert m["reload"]["r"] <= m["innerW"] + 0.5 and min(m["reload"]["w"], m["reload"]["h"]) >= 32 and m["hit"]["reload"], m
@@ -216,7 +192,7 @@ SHIFTS = """(() => { window.__shifts = []; new PerformanceObserver((l) => { for 
 @pytest.mark.parametrize("size", SIZES)
 def test_nothing_in_the_bar_shifts_over_the_load_and_ten_seconds_and_the_page_shifts_no_more_than_0_04(served, browser, monkeypatch, size):
     """The risk the bar adds is its buttons moving after the strip draws. `/v3/chat` is loaded and watched for 10 s: no shift names a node inside the bar, and the sum of the page's
-    layout shifts is at most 0.04. The waiting band above the input draws once, when the first read says a message waits, and that one shift measures about 0.03 (0.0307 once in CI), so the budget leaves room above it and still fails on a second shift of that size."""
+    layout shifts is at most 0.04. The sidebar's Your move row and the waiting band above the input each draw once, when the first read says a message waits, and that one shift measures about 0.03 (0.0307 once in CI), so the budget leaves room above it and still fails on a second shift of that size."""
     open_at(browser, served, monkeypatch, "/v3/chat", size, doc=api_chat(), scripts=[SHIFTS])
     assert wait_for(browser, STRIP_UP, 15.0)
     time.sleep(10)
