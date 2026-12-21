@@ -163,13 +163,23 @@ cat > "$FC/client.py" <<'PY'
 import os, sys
 # a fake stackshot client.py: `post terminal-prompt open|clear`; appends "verb TAB session TAB question TAB sender" to ./calls; refuses (exit 1) while ./fail exists.
 # STRICT like the real one (stackshot client.py `_opts` and `terminal_prompt`): `--name value` pairs only, in two argv slots; `--question=x` or anything else left over
-# prints the usage and exits 1; the question one line, 200 characters at most (TERMINAL_PROMPT_Q_MAX)
+# prints the usage and exits 1; the question one line, 200 characters at most (TERMINAL_PROMPT_Q_MAX). `--board` is cut out first, as the real client's `_select_board`
+# does: the argument after any `--option` that takes a value is that value, so a question starting with `--` hides a `--board` right after it
 a = sys.argv[1:]; d = os.path.dirname(os.path.abspath(__file__))
 USAGE = "usage: client.py post terminal-prompt open --session <name|id> --question \"<one line, at most 200 characters>\" --sender <label>"
 if a[:2] != ["post", "terminal-prompt"]: sys.exit(2)
 v, r, opt = (a[2] if len(a) > 2 else ""), a[3:], {}
 if v not in ("open", "clear"): print(USAGE, file=sys.stderr); sys.exit(1)
-for k in (("session", "question", "sender", "board") if v == "open" else ("session", "sender", "board")):
+SWITCHES = ("--apply", "--back", "--dry-run", "--failed", "--front", "--fyi", "--json", "--ok", "--question", "--test")
+i, board = 0, ""
+while i < len(r):   # `v` and the words before it hold no option, so the walk over the rest is the real one
+    if i > 0 and r[i - 1].startswith("--") and "=" not in r[i - 1] and r[i - 1] not in SWITCHES and r[i - 1] != "--board": i += 1
+    elif r[i] == "--board":
+        if i + 1 >= len(r) or not r[i + 1].strip() or r[i + 1].startswith("--"): print("stackshot: --board needs a board name", file=sys.stderr); sys.exit(1)
+        board = r[i + 1].strip(); del r[i:i + 2]
+    elif r[i].startswith("--board="): board = r[i].partition("=")[2].strip(); del r[i]
+    else: i += 1
+for k in (("session", "question", "sender") if v == "open" else ("session", "sender")):
     if "--" + k in r:
         i = r.index("--" + k)
         if i + 1 >= len(r): print("--" + k + " needs a value\n" + USAGE, file=sys.stderr); sys.exit(1)
@@ -178,7 +188,7 @@ if r: print(USAGE, file=sys.stderr); sys.exit(1)
 s, q, snd = opt.get("session", "").strip(), opt.get("question", "").strip(), opt.get("sender", "").strip()
 if not s or not snd or (v == "open" and not q): print(USAGE, file=sys.stderr); sys.exit(1)
 if v == "open" and ("\n" in q or "\r" in q or len(q) > 200): print("the question must be one line of at most 200 characters\n" + USAGE, file=sys.stderr); sys.exit(1)
-open(os.path.join(d, "calls"), "a").write("\t".join([v, s, q, snd, opt.get("board", "")]) + "\n")
+open(os.path.join(d, "calls"), "a").write("\t".join([v, s, q, snd, board]) + "\n")
 if os.path.exists(os.path.join(d, "longfail")):   # a library's warnings ahead of the refusal, as the real client's stderr has them
     for i in range(30): print("UserWarning: the registry database is not readable %03d %s" % (i, "w" * 80), file=sys.stderr)
     print("stackshot: terminal prompt not opened [400] " + "r" * 600 + " END-OF-REASON", file=sys.stderr); sys.exit(1)
@@ -549,9 +559,9 @@ boardcol() { fclast | cut -f5; }
 export SALA_STACKSHOT_CLIENT="$FC/client.py"   # (unset again by the real-client section above)
 export SALA_ROSTER_FILE="$HOME/roster.json"
 printf '{"schema":1,"generated":"%s","board":"home","projects":{},"agents":{"sala-test-far":{"board":"other"},"sala-test-near":{"board":"home"}}}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$SALA_ROSTER_FILE"
-row() {  # <session> <open|settle> — sq_row_open / sq_settle as the watch calls them, under the fleet's socket
+row() {  # <session> <open|settle> [summary] — sq_row_open / sq_settle as the watch calls them, under the fleet's socket
     ( . "$ROOT/lib/common.sh"; . "$ROOT/lib/stuck.sh"; on_fleet_server() { return 0; }
-      if [ "$2" = open ]; then sq_row_open "$1" "s.$1" %1 "Bash command · ls · Do you want to proceed?"; else sq_settle "$1" "s.$1"; fi ) > "$HOME/row.out" 2>&1 || echo "row $1 $2: $(<"$HOME/row.out")"
+      if [ "$2" = open ]; then sq_row_open "$1" "s.$1" %1 "${3:-Bash command · ls · Do you want to proceed?}"; else sq_settle "$1" "s.$1"; fi ) > "$HOME/row.out" 2>&1 || echo "row $1 $2: $(<"$HOME/row.out")"
 }
 for s in far:other near: unlisted:; do
     n="sala-test-${s%%:*}"; want=${s#*:}
@@ -560,6 +570,9 @@ for s in far:other near: unlisted:; do
     row "$n" settle
     [ "$(fclast | cut -f1,2)" = "clear"$'\t'"$n" ] && [ "$(boardcol)" = "$want" ] && ok "$n: cleared on board '${want:-default}'" || bad "$n: $(fclast)"
 done
+row sala-test-far open '--force is set · Do you want to proceed?'
+[ "$(fclast | cut -f1,2,3,5)" = $'open\tsala-test-far\t--force is set · Do you want to proceed?\tother' ] && ok "a question starting with '--' on another board: opened there, the question whole" || bad "$(fclast); log: $(grep 'terminal-prompt open failed' "$WLOG" | tail -1 | cut -c1-200)"
+row sala-test-far settle
 row sala-test-far open; rm -f "$HOME/roster.json"; row sala-test-far settle
 [ "$(boardcol)" = other ] && ok "the clear goes to the board the row was opened on, with the roster gone" || bad "$(fclast)"
 unset SALA_ROSTER_FILE
