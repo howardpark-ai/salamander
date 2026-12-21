@@ -156,8 +156,8 @@ def test_the_chat_bars_marker_answers_a_press_and_the_keyboard_and_not_a_hover(s
     shows(browser, pop, False)
     click(browser, "#chat-strip-tab-move")        # that press shut the list too, and the (?) with it
     assert wait_for(browser, f"{HELP_BTN}.getClientRects().length > 0", 5.0)
-    browser.evaluate(MOVE_TAB + ".focus(); ''")
-    key(browser, "Tab", "Tab", 9)                 # the other tab is not in the tab order: the (?) is next
+    key(browser, "Shift", "ShiftLeft", 16)        # a key press first, so that the focus below counts as the keyboard's (:focus-visible)
+    browser.evaluate(f"{HELP_BTN}.focus(); ''")   # the tabs are not drawn here (the top is the phone's), so the (?) is the first stop of the keyboard
     assert wait_for(browser, f"document.activeElement === {HELP_BTN}", 5.0), browser.evaluate("document.activeElement.outerHTML")
     shows(browser, pop, True)
     key(browser, "Escape", "Escape", 27)

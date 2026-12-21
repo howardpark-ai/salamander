@@ -54,7 +54,7 @@ def entries(m: dict, folded: bool) -> None:
     for name, top in (("chat", 100), ("overview", 161), ("pages", 206)):
         assert m[name][1] == pytest.approx(top, abs=0.6) and m[name][3] == pytest.approx(top + 44, abs=0.6), (name, m[name])
         assert m[name][0] == pytest.approx(8, abs=0.6) and m[name + "-icon"][0] == pytest.approx(20, abs=0.6) and m[name + "-icon"][2] == pytest.approx(40, abs=0.6), (name, m)
-    assert m["bar"][3] == pytest.approx(45, abs=0.6), ("the bar is as high as the head's row and its rule", m["bar"])
+    assert m["bar"][3] == pytest.approx(0, abs=0.6), ("the bar has no height: the controls float", m["bar"])
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)

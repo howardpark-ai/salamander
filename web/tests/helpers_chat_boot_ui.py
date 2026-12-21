@@ -177,12 +177,12 @@ LATE_STREAM_MS = 1200
 
 ROWS = 1     # the kept-back switch
 
-TABS = 1     # the pinned part is a bar of one tab (from 761 px; a phone's strip draws none: the drawer's rows open the list); the waiting messages are the band above the input
+TABS = 0     # the pinned part draws no tab at any width (the top is the phone's: the drawer's rows open the list); the waiting messages are the band above the input
 
 
 def tabs_drawn(f: dict) -> int:
-    """The tabs a frame `f` shows: one from 761 px, none on a phone."""
-    return 0 if f["narrow"] else TABS
+    """The tabs a frame `f` shows: none, on a phone or on a wide screen."""
+    return TABS
 
 PANE = """(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), p = document.querySelector('#chat-pane');
   return { paneTop: box('#chat-pane').top, paneBottom: box('#chat-pane').bottom, stripTop: box('#chat-strip').top, stripBottom: box('#chat-strip').bottom,
@@ -214,16 +214,12 @@ def check_rows_above_a_long_thread(browser, rows: int = ROWS) -> None:
     assert (end["stripH"] > 0) is (rows > 0) and end["top"] > 0 and end["below"] <= 1 and end["wide"] <= 0, end
     assert end["stripBottom"] <= end["paneTop"] + 1, end
     phone = browser.evaluate("innerWidth <= 760")
-    if phone:
-        assert end["barH"] <= 0.5, end      # phone: the bar has no height, its controls float over the pane
-    else:
-        assert end["barH"] > 0 and 0 <= end["paneTop"] - end["barBottom"] <= 1, end      # v3: the pinned bar is the row of #v3-bar, which ends where the pane starts (its own rule is the 1 px)
+    assert end["barH"] <= 0.5, end      # the bar has no height at any width, its controls float over the pane
     top = browser.evaluate(f"(document.querySelector('#chat-pane').scrollTop = 0, {PANE})")     # one call: nothing scrolls between the two
     if phone:
         assert top["paneTop"] + 51 <= top["stripTop"] <= top["stripBottom"] <= top["paneBottom"], top      # under the floating controls
     else:
-        assert top["barBottom"] - 1 <= top["stripTop"] <= top["stripBottom"] <= top["paneBottom"], top
-        assert 0 <= top["paneTop"] - top["barBottom"] <= 1, top
+        assert top["paneTop"] - 1 <= top["stripTop"] <= top["stripBottom"] <= top["paneBottom"], top      # a wide screen's pane has no room kept for the controls
 
 
 LANGS = ["en", "ko"]

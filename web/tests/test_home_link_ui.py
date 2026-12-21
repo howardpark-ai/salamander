@@ -230,7 +230,7 @@ def test_on_a_desktop_the_sidebars_wordmark_is_the_one_logo_and_goes_to_the_chat
     if browser.evaluate("document.documentElement.getAttribute('data-v3-side')") != want:
         browser.evaluate("document.getElementById('v3-side-fold').click(); document.getAnimations().forEach((a) => a.finish()); ''")
         assert wait_for(browser, f"document.documentElement.getAttribute('data-v3-side') === '{want}'", 5.0)
-    assert browser.evaluate("getComputedStyle(document.getElementById('v3-bar')).gridTemplateColumns.split(' ')[0]") == "0px", f"{name}: the bar leaves a gap at its left end where the logo was"
+    assert browser.evaluate("document.getElementById('v3-bar').getBoundingClientRect().height") == 0, f"{name}: the bar is the floating top (no height), so no gap is left at its left end where the logo was"
     got = browser.evaluate(LINKS)
     assert got["side"] == (60 if folded else 260), got
     if folded:   # the closed rail has the toggle and the icons only: no logo link, and the bar's logo is not drawn either; the Chat entry is the way to the chat
