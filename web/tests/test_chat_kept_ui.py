@@ -113,7 +113,7 @@ def test_the_header_stays_when_the_thread_scrolls_and_there_is_one_composer(serv
     time.sleep(0.4)
     after = browser.evaluate("(() => { const r = document.querySelector('#v3-bar').getBoundingClientRect(), p = document.querySelector('#chat-pane');"
                              " return [r.top, r.height, p.scrollTop, document.scrollingElement.scrollTop]; })()")
-    assert after[0] == before[0] and after[1] == before[1] > 0 and after[2] > 0 and after[3] == 0, (before, after)
+    assert after[0] == before[0] and after[1] == before[1] == 0 and after[2] > 0 and after[3] == 0, (before, after)
     assert browser.evaluate("[document.querySelectorAll('#composer').length, document.querySelectorAll('#input').length, document.querySelectorAll('#attach-btn, #attach').length]")[:2] == [1, 1]
 
 

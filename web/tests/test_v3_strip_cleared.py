@@ -5,7 +5,7 @@ Held:
     home-indicator inset, and the inset is counted once: the bar pads it, the composer above the bar does not;
   - the phone rule hides the strip's tabs, the Reload button and the Shell button, and has no search icon; the wide layout is not changed by it;
   - v3-rail.js builds the drawer's "On it" row, and a "Your move" row only where the bar has no Board tab; the rows open the strip's lists through chatOpenList;
-  - v3-menu.js builds the popup's Shell and Reload rows; they are drawn on a phone only;
+  - v3-menu.js builds the popup's Shell and Reload rows; they are drawn at every width;
   - the new label is in both string tables, the Korean as escapes.
 
 What a wrong answer costs: a bar taller than the platforms' own, a phone with no way to the On it list, Shell or Reload."""
@@ -52,10 +52,10 @@ def test_the_inset_is_counted_once_the_bar_pads_it_and_the_composer_above_the_ba
     assert "safe-area-inset-bottom" not in rule.group(1) and "padding-bottom: calc(10px)" in rule.group(1)
 
 
-def test_the_phone_rule_hides_the_strips_tabs_reload_and_shell_and_keeps_the_list_panels():
-    phone = phone_block(code("v3-rail.css"))
-    hide = re.search(r"([^{}]*#chat-strip-wait \.wait-tabs[^{}]*)\{ display: none; \}", phone)
-    assert hide and "#menu-reload" in hide.group(1) and "#shell-btn" in hide.group(1), "the three are hidden in one rule of the phone block"
+def test_the_top_rule_hides_the_strips_tabs_reload_and_shell_and_keeps_the_list_panels():
+    css = code("v3-rail.css")
+    hide = re.search(r"([^{}]*#chat-strip-wait \.wait-tabs[^{}]*)\{ display: none; \}", css)
+    assert hide and "#menu-reload" in hide.group(1) and "#shell-btn" in hide.group(1), "the three are hidden in one rule, at every width (the PC top is the phone's)"
     assert ".wait[role" not in hide.group(1), "the lists are still the strip's panels"
     assert "v3-bar-search" not in code("v3-rail.css") + code("v3-bar.css") + code("v3-rail.js")
 
@@ -70,17 +70,16 @@ def test_on_it_is_a_count_on_the_chat_entry_and_your_move_a_row_only_without_a_b
     assert "function chatOpenList" in code("app.js") and "SalaV3Waits.paint" in code("app.js")
 
 
-def test_the_waits_are_drawn_on_a_phone_only():
+def test_the_waits_are_drawn_at_every_width():
     css = code("v3-rail.css")
-    phone = phone_block(css)
-    assert re.search(r'#sidebar #v3-waits \{ display: none; \}', css.replace(phone, ""))
-    assert re.search(r'#sidebar #v3-waits \{ display: flex; \}', phone)
+    assert re.search(r'#sidebar #v3-waits \{ display: flex; \}', css)
+    assert not re.search(r'#sidebar #v3-waits \{ display: none; \}', css)
 
 
-def test_the_popup_rows_press_the_pages_own_buttons_and_are_drawn_on_a_phone_only():
+def test_the_popup_rows_press_the_pages_own_buttons_and_are_drawn_at_every_width():
     js = code("v3-menu.js")
     assert 'toolRow("v3-acc-shell"' in js and 'toolRow("v3-acc-reload"' in js
-    assert re.search(r"@media \(min-width: 761px\)[^}]*#v3-sec-tools \{ display: none; \}", code("v3-menu.css"))
+    assert not re.search(r"@media \(min-width: 761px\)[^}]*#v3-sec-tools \{ display: none; \}", code("v3-menu.css"))
     assert "v3-shell-row" not in code("v3-bar.js") + code("v3-bar.css") + (S / "index.html").read_text()
 
 

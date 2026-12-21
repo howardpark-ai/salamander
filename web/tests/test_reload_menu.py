@@ -67,7 +67,7 @@ def test_reload_from_the_menu_keeps_the_draft_and_loads_the_fresh_build(served, 
     # the page loaded is the server's current build (what the update banner compares against)
     api = browser.evaluate("fetch('api/config', { cache: 'no-store' }).then((r) => r.json()).then((d) => d.version)")
     assert got["version"] == api == loaded and api, got
-    # on a wide screen the icon sits in the header itself, no menu to open
+    # a wide screen is the phone's top: the button stays in the page (hidden) and the account popup's Reload row presses it
     browser.send("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False})
     wide = browser.evaluate(MENU)
-    assert wide["width"] == 1280 and wide["shown"] and wide["inBar"] and not wide["open"] and wide["h"] >= 28 and wide["text"] == "", wide
+    assert wide["width"] == 1280 and not wide["shown"] and wide["inBar"] and not wide["open"] and wide["text"] == "", wide

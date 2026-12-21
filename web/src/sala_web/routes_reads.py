@@ -42,10 +42,10 @@ def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset)
         return JSONResponse({"scopes": scopes, "groups": [g for sc in scopes for g in sc["groups"]],
                              "rolesError": st.roles.last_error})
 
-    def _overview_rows(r: dict[str, dict], types: dict[str, str] | None) -> list[dict]:
-        # the project record is the home board's: an agent the roles map gives a project is on that board
+    def _overview_rows(r: dict[str, dict], roster: dict, types: dict[str, str] | None) -> list[dict]:
+        # the Board column is each agent's own board from stackshot's roster, never the home board's by default
         rows = S.overview_rows(_live_and_sleeping(), r, S.side_records(settings.sala_state_dir / "side"), types,
-                               S.agent_boards({settings.home_board or "board": r}))
+                               S.roster_boards(roster))
         records = S.sala_models(settings.sala_models)  # read once per poll; {} when sala keeps no record
         # what the CLI follows with no flag and no record: the default lane's settings.json, as the New session
         # form reads it; one small file, read once per poll like the record ("" for what it cannot read: no default)
@@ -78,8 +78,9 @@ def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset)
 
     async def overview(request: Request) -> Response:
         r = await st.roles.get()
-        rows = await run_in_threadpool(_overview_rows, r, await st.pages.types())
-        return JSONResponse({"sessions": rows, "rolesError": st.roles.last_error}, headers={"Cache-Control": "no-store"})
+        roster = await st.roster.get()
+        rows = await run_in_threadpool(_overview_rows, r, roster, await st.pages.types())
+        return JSONResponse({"sessions": rows, "rolesError": st.roles.last_error, "rosterError": st.roster.last_error}, headers={"Cache-Control": "no-store"})
 
     async def get_lane_names(request: Request) -> Response:
         return JSONResponse(await st.lane_names.get(), headers={"Cache-Control": "no-store"})

@@ -16,7 +16,7 @@ the last LOOKBACK_DAYS days: a single file would grow for good and be read whole
          that had no item reopens the row (the reply was no answer to the work, which was handed off after it): there is no reopen event, `fold` reads the link as one.
   close  {id, ts, why, by?}  `why` is rendered (a reply addressed to the person was drawn in the chat; a drawn `[pre-answer]` reply closes no row, linked to a board item or not), click (he clicked the row), item_done (the linked board
          item finished) or superseded_by_later_turn (a reply to it is recorded, the page never reported it drawn, and he has since typed a later request in the same
-         session: `supersede`). `by` is the delivery that closed it.
+         session: `supersede`) or purged_on_request (the owner asked for the open row to be closed; it was not answered). `by` is the delivery that closed it, or the owner.
 
 A row is open when it has an open and no close. A repeated append writes nothing (a key of kind, id and why or item). The rule that ties a reply to requests
 (`windows`): a reply is a record `delivery`; one whose `to` is not "peer" answers the prompts of its turn (those since the previous turn's last reply, and
@@ -43,7 +43,7 @@ from . import stripproject as SP
 
 DIR_NAME = "ledger"
 KINDS = ("open", "link", "close")
-WHYS = ("rendered", "click", "item_done", "superseded_by_later_turn")
+WHYS = ("rendered", "click", "item_done", "superseded_by_later_turn", "purged_on_request")
 LOOKBACK_DAYS = 3                 # a row older than this is not read (the panel covers a day)
 JOIN_MAX_MS = 6 * 3_600_000       # an outbox message and its transcript line are at most this far apart
 LATE_LINK_MS = 30 * 60_000        # a row a reply closed (why rendered) with no item is given back when its hand-off item is linked at most this long after the close

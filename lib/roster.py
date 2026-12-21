@@ -22,9 +22,11 @@ $SALA_LOG_DIR/salamander-record.log (at most one an hour for each such line):
     no-board-front                                            asked who may be front, and the board's roster names nobody
 A roster that cannot be read therefore never refuses what the record allows.
 
-Command line: `python3 -I roster.py board-front [PAGE KEY]` prints the board front's name, or nothing. Standard library only."""
+Command line: `python3 -I roster.py board-front [PAGE KEY]` prints the board front's name, or nothing; `board-of SESSION` prints the board that
+session is on when it is not the default one, or nothing. Standard library only."""
 import json
 import os
+import re
 import sys
 from datetime import datetime
 
@@ -32,6 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stackshot_record as SR  # noqa: E402
 
 LOG_GAP = 3600
+BOARD_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 ENDINGS = ("-main", "-engineer")
 
 
@@ -143,6 +146,16 @@ class Seats:
         SR.log_line("roster fallback: %s %s%s" % (self.reader, key or "-", ": " + why if why else ""), LOG_GAP)
 
     # ---- the answers ----
+    def board_of(self, name):
+        """The board session NAME is on when that is not the default board, else "" (also when the roster cannot be read or does not list it)."""
+        d, why = self._read("")
+        if d is None:
+            self.fell_back(name, why)
+            return ""
+        board = (d["agents"].get(name) or {}).get("board")
+        ok = isinstance(board, str) and BOARD_NAME.fullmatch(board) and board != d["board"]
+        return board if ok else ""
+
     def _board_fronts(self, d):
         return _ordered(n for n, e in d["agents"].items()
                         if e.get("board") == d["board"] and e.get("front") and e.get("kind") != "surface" and not self._session(n).get("retired"))
@@ -164,6 +177,17 @@ class Seats:
         if not got:
             self.fell_back(key, why or "no-board-front")
         return got
+
+    def agent_board(self, name):
+        """The board the roster places agent NAME on -> (board, "") or ("", why): the default board's roster lists every agent with its board."""
+        try:
+            d, why = self._read("")
+            if d is None:
+                return "", why
+            b = (d["agents"].get(name) or {}).get("board")
+            return (b, "") if isinstance(b, str) and b else ("", "not-in-roster")
+        except Exception as e:  # noqa: BLE001
+            return "", type(e).__name__
 
     def of(self, key, p):
         """The Seat of the project with page key KEY; P is its entry in the project record, the fallback."""
@@ -212,8 +236,11 @@ class Seats:
 
 
 def _main(argv):
+    if len(argv) == 2 and argv[0] == "board-of":
+        print(Seats("board_of").board_of(argv[1]))
+        return 0
     if not argv or argv[0] != "board-front" or len(argv) > 2:
-        print("usage: roster.py board-front [PAGE KEY]", file=sys.stderr)
+        print("usage: roster.py board-front [PAGE KEY] | board-of SESSION", file=sys.stderr)
         return 2
     print(Seats("one_front").board_front(argv[1] if len(argv) > 1 else ""))
     return 0

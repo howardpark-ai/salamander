@@ -256,6 +256,7 @@ window.SalaAnswerFrame = (() => {
     const s = it.state, off = plain(it, r.box), open = openId === it.id && !off;
     r.li.classList.toggle("ans-plain", off);
     r.li.classList.toggle("ans-open", open);
+    r.li.classList.toggle("ans-framed", open && !!r.box && !!r.box.reported && !r.box.silent);   // the board's frame draws the question and its choices itself: the row's own words (v3-strip.js) stay out
     r.li.classList.toggle("ans-done", s === "answered" && !(r.box && r.box.quiet));
     r.toggler.hidden = off;
     r.toggler.setAttribute("aria-expanded", String(open));
@@ -418,6 +419,7 @@ window.SalaAnswerFrame = (() => {
     e.at = Date.now();
     e.busy = false;
     if (items.get(it.id) === it) repaint(it);
+    for (const f of [...e.on]) f(e);
   }
   function pump() {
     while (reading < STEP_PARALLEL && waits.length) {
@@ -430,17 +432,37 @@ window.SalaAnswerFrame = (() => {
   function wantStep(it, ask) {
     const r = (it.kind === "step" || ask) && it.listed ? readOf(it.id, it.w) : null;
     if (!r) return;
-    let e = steps.get(r.ck);
-    if (!e) {
-      e = { text: "", ask: "", at: 0, busy: false, r };
-      steps.set(r.ck, e);
-      while (steps.size > STEP_KEEP) steps.delete(steps.keys().next().value);
-    }
+    const e = entryOf(r);
     it.stepKey = r.ck;
     if (e.busy || Date.now() - e.at < STEP_FRESH) return;
     e.busy = true;
     waits.push([it, e]);
     pump();
+  }
+  // the item's one copy of its words, made when first asked for
+  function entryOf(r) {
+    let e = steps.get(r.ck);
+    if (!e) {
+      e = { text: "", ask: "", options: [], at: 0, busy: false, r, on: new Set() };
+      steps.set(r.ck, e);
+      while (steps.size > STEP_KEEP) steps.delete(steps.keys().next().value);
+    }
+    return e;
+  }
+  // The words of the item of ANY row of the strip or the band, a row the page knows as a chat reply's card or not: `w` is {id, ref, home} as the row's title holds them.
+  // Read like a step's (one read per STEP_FRESH, shared with every other place of the item); `done(e)` is called each time a read lands, and the copy so far is returned
+  // ({ text, ask, options, at }; null when the id holds no number). `off()` takes the listener away.
+  function words(w, done) {
+    const r = w && w.id ? readOf(w.id, w) : null;
+    if (!r) return null;
+    const e = entryOf(r);
+    if (done) e.on.add(done);
+    if (!e.busy && Date.now() - e.at >= STEP_FRESH) {
+      e.busy = true;
+      waits.push([{ id: r.ck, listed: false }, e]);
+      pump();
+    }
+    return e;
   }
 
   /* ---------- a sheet's frame ---------- */
@@ -693,5 +715,5 @@ window.SalaAnswerFrame = (() => {
 
   // the strip's open step row asks for its words (v3-strip.js)
   const show = (id) => { const it = items.get(id); if (it) wantStep(it); };
-  return { strip, thread, show, stepParts, askParts, tapOptions, tapBody, readOf, attach, timing, address, briefPage, markers, hideMarks, read, itemIdLabel, legacyId };
+  return { strip, thread, show, words, askLines, stepParts, askParts, tapOptions, tapBody, readOf, attach, timing, address, briefPage, markers, hideMarks, read, itemIdLabel, legacyId };
 })();

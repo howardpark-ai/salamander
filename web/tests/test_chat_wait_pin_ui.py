@@ -124,18 +124,6 @@ def test_a_click_opens_the_list_and_a_second_closes_it_and_a_read_of_the_strip_l
     assert s["expanded"] == "false" and s["selected"] == "false" and not s["listShown"] and s["pinShown"], s
 
 
-def test_the_keyboard_reaches_the_button_and_enter_opens_and_closes_it(served, browser, monkeypatch):
-    open_pin(browser, served, monkeypatch, DESKTOP)
-    assert browser.evaluate(BTN + ".tabIndex") >= 0 and browser.evaluate(BTN + ".disabled") is False
-    browser.evaluate(BTN + ".focus(); ''")
-    assert browser.evaluate("document.activeElement === " + BTN)
-    for want in ("true", "false"):
-        browser.send("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"})
-        browser.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
-        assert wait_for(browser, f"{BTN}.getAttribute('aria-selected') === '{want}'", 5.0), want
-    assert browser.evaluate("document.activeElement === " + BTN), "the focus stays on the button"
-
-
 @pytest.mark.parametrize("size", SIZES)
 def test_with_both_lists_empty_the_bar_and_both_tabs_are_still_drawn_and_a_move_counts_up(served, browser, monkeypatch, size):
     """From 761 px the bar and both tabs are drawn at 0. A phone's strip draws no tab (the drawer's rows are the way to the lists): the tabs still count in the page, and the drawer's
@@ -143,7 +131,7 @@ def test_with_both_lists_empty_the_bar_and_both_tabs_are_still_drawn_and_a_move_
     open_pin(browser, served, monkeypatch, size, waiting=[])
     assert wait_for(browser, f"!{PIN}.hidden", 10.0)
     s = state(browser)
-    phone = size != DESKTOP
+    phone = True   # the top is the phone's at every width: no tab is drawn, the drawer's rows hold the lists
     tabs = browser.evaluate("[...document.querySelectorAll('#chat-strip-wait .wait-tab')].map((t) => [t.textContent.trim(), t.getClientRects().length > 0])")
     if phone:
         assert not s["hidden"], s
@@ -239,7 +227,7 @@ def test_another_session_has_the_bars_lines_and_its_thread_starts_at_the_top_of_
       chat = document.querySelector('#chat').getBoundingClientRect(), strip = document.querySelector('#chat-strip');
       return { pinHidden: p.hidden, pinRects: p.getClientRects().length, pinH: p.getBoundingClientRect().height, stripHidden: strip.hidden, cls: document.body.classList.contains('chat-session'),
                gap: Math.round(chat.top - pane.top + document.querySelector('#chat-pane').scrollTop), buttons: document.querySelectorAll('#chat-strip-wait button').length }; })()""")
-    assert not s["pinHidden"] and s["pinRects"] > 0 and s["stripHidden"] and not s["cls"] and s["gap"] == (52 if size[0] <= 760 else 0) and s["buttons"] >= 2, s     # the pinned lists are the bar's, drawn here too; the thread is the plain one (on a phone it starts under the floating controls, 52 px)
+    assert not s["pinHidden"] and s["pinRects"] > 0 and s["stripHidden"] and not s["cls"] and s["gap"] == 52 and s["buttons"] >= 2, s     # the pinned lists are the bar's, drawn here too; the thread is the plain one (on a phone it starts under the floating controls, 52 px)
 
 
 # ── no sideways scroll ───────────────────────────────────────────────────────

@@ -7,7 +7,7 @@ At 360, 390 and 412 px, in English and in Korean, with Advanced off and on, in l
   - a count of two or three digits changes nothing (the counts are in the drawer's rows, not in the bar);
   - a 44 px call button added to the right-hand group still leaves the bar one row at 360 px.
 On a phone (up to 760 px) the Shell entry is a row of the account popup (#v3-acc-shell), which opens and closes the same drawer the button does, with the mouse and
-with the keyboard; the Reload entry is the row below it (#v3-acc-reload). From 761 px up the bar has the Shell button and the popup has neither row."""
+with the keyboard; the Reload entry is the row below it (#v3-acc-reload). From 761 px up it is the same: the bar has no Shell button."""
 
 from __future__ import annotations
 
@@ -144,13 +144,15 @@ def test_the_shell_row_opens_the_drawer_from_the_keyboard(served, browser, monke
 
 
 @pytest.mark.parametrize("width", [761, 800, 1280])
-def test_from_761_px_the_shell_button_is_in_the_bar_and_the_popup_has_no_tool_rows(served, browser, monkeypatch, width):
+def test_from_761_px_the_shell_is_a_popup_row_as_on_a_phone_and_the_bar_has_no_button(served, browser, monkeypatch, width):
     row_at(browser, served, monkeypatch, width, "en", True)
+    assert not browser.evaluate(SHELL_STATE)["barShell"]
+    open_menu(browser)
     m = browser.evaluate(SHELL_STATE)
-    assert m["barShell"] and not m["rowShown"], m
-    click(browser, "#shell-btn")
+    assert m["rowShown"] and m["rowCount"] == 1 and m["rowIn"] and m["word"] == "Shell", m
+    click(browser, "#v3-acc-shell")
     assert wait_for(browser, DRAWER_OPEN, 10.0), browser.evaluate(SHELL_STATE)
-    click(browser, "#shell-btn")
+    browser.evaluate("document.getElementById('shell-close').click(); ''")
     assert wait_for(browser, DRAWER_SHUT, 10.0)
 
 

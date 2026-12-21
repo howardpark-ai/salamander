@@ -308,8 +308,8 @@ def test_no_sideways_scroll_with_the_bar_closed_and_on_each_tab_and_hostile_text
     browser.settle(PIN)
     where = f"{width} px, drawer {'open' if drawer else 'shut'}, {which}"
     got = browser.evaluate(WIDE)
-    # the parts the strip draws: two tabs and the (?) of an open list from 761 px; on a phone no tab, the (?) of an open list alone
-    drawn = (0 if which == "closed" else 1) if width < 700 else (1 if which == "closed" else 2)
+    # the parts the strip draws: no tab at any width, the (?) of an open list alone
+    drawn = 0 if which == "closed" else 1
     want_open = {"closed": [], "move": [MOVE_PANEL]}[which]
     if width < 700 and drawer:
         # the drawer is a layer over the page: opening it closes the open list, so what is held with it open is the drawer's own rows (the long group name of the Your move
