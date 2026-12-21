@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 84
+contract-version: 85
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -350,6 +350,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **82** — Fri Dec 11th 2026. Interface 20 (project record): a project's entry may carry `"agent_prefix"`, the name its agents start with, and sala reads it. With it, `lib/roster.py` answers what a project's agents' names start with from that field (`Seat.stem`, `stems`), not from the ending of its front agent's or lead's name (`-main`, `-engineer`), so renaming an agent changes no answer: the project a new name belongs to, a new name's role word, a side session's prefix, the register command's role, the name suggestion's prefix, and the reply target of a retired project-name pane (`project_front_of_prefix`: the project's front agent as the record lists it). A project whose entry has no `agent_prefix`, or one that is no name (not a string, blank, or holding a space), is answered by the name-derived rule exactly as before. Additive and optional: a stackshot that never writes the field changes nothing. `project_record_agent`'s answer for a name not on the agents map gains a fifth line, the project's name (the prefix, else the namer's name without its ending).
 - **83** — Sat Dec 12th 2026. Interface 37 (a caller's own key): the pass is no longer the home board's alone. For every other board of `boards.toml` sala trades a pass of its own (the claim's `aud` is the board's public address, `web`; the POST goes to the address the board is reached at, `url`) and `lib/stackshot_form.py` sets it in `STACKSHOT_CLIENT_PASS_<BOARD>` (the board's name upper-cased, every non-alphanumeric character an underscore) for stackshot's client to send with a call routed to that board; the home pass is never sent there. `sala stackshot-key enroll|status` take `--board NAME`. A board whose trade fails costs one stderr line and keeps the machine token. stackshot's client reads the new variable (its change).
 - **84** — Mon Dec 14th 2026. Interface 36 (failed scheduled runs): the marker has a third form, `<ISO-Z time><TAB><project><TAB>unsent<TAB><the refusal>`, left when stackshot refused a `job-failed`; `sala watch` posts it again an hour later, the first refusal is told to every live session with `sala notice`, and a success removes it without a `job-ok`. The `<project>` of `job-failed` can now differ from the unit's label: a label that is no active project page with a front or builder agent is sent as the page `SALA_JOB_ALERT_FALLBACK` names (unset: as before). New offline verb `sala job check-alerts`.
+- **85** — Mon Dec 21st 2026. Interface 24 (terminal-prompt row): `open` and `clear` gain `--board <name>` for a session the roster puts on a board other than the default one (without it the server refuses the row), and the roster's `agents[name].board` has a new reader (`lib/roster.py board-of`). Nothing changes for a session on the default board.
 
 ## How each entry reads
 
@@ -641,6 +642,10 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
   roles. An empty `SALA_STACKSHOT_DIR` runs nothing and sets `rolesError` to say so. Fail-open.
 - **Test**: `web/tests/test_sessions.py` (the surface only when slack included), `web/tests/test_roles_cmd.py` (the default and the knob).
 - **Stable**: yes.
+
+The Overview's Board column reads a second answer the same way: `SALA_WEB_ROSTER_CMD` (default `... client.py get roster`, `config.py`
+`_roster_cmd`, `roster_ttl` 30 s), JSON `{"agents": {<name>: {"board", "aliases", ...}}}`; owner sala `RosterCache`. An agent the roster does not
+list, or lists with an empty board, reads `none`. A failure keeps the last good answer and sets `rosterError`.
 
 ## 12. Lanes and limit state read by stackshot
 
@@ -973,10 +978,12 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
   the reason on stderr; a second open for the same session updates the question. `<text>` is the post's own summary (`sq_read`, border lines
   dropped), whitespace folded to one line, at most 200 characters, passed as `--question=<text>` so a text starting with `-` is no option.
   `post terminal-prompt clear --session <name> --sender sala-stuck`: closes that session's open item; with none open it is a no-op, exit 0.
+  For a session on another board than the default one (the roster's `agents[name].board`), both carry `--board <name>`, and `clear` uses the board
+  its `open` used (`stuck.state`); a session the roster cannot place is sent without it.
   Both run under `timeout` (`SALA_STUCK_ROW_TIMEOUT`, 10 s), stdin `/dev/null`, output to the sala log (`salamander-watch.log`). `open` runs after the
   notice is sent and only once per question (the notice's own dedup in `stuck.state`); `clear` runs when the watch tick finds the question gone or
   the session gone, or a PostToolUse / Stop hook runs in the pane after the dialog went. `stuck.state` keeps `row` (1 open; 2 to 4 failed clears),
-  `pane` and `sess` per session; a clear that stays refused is dropped after four tries.
+  `pane`, `sess` and `board` per session; a clear that stays refused is dropped after four tries.
 - **Owners**: sala `lib/stuck.sh` (`sq_row_run`, `sq_row_open`, `sq_settle`, `sq_row_hook`), `lib/watch.sh` (`sq_locked`), `lib/hook.sh` (`_row_check`),
   `docs/stuck-question-recovery.md`. stackshot: the `terminal-prompt` post kind (being built when this was written; unread by sala beyond the above).
 - **Absent or changed**: no `client.py` on the box, a stackshot without the kind, a refusal or a timeout: logged, nothing else; the notice, its retry and

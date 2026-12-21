@@ -13,6 +13,8 @@ Every request is judged by default deny (docs/subcommands/696-view-door.md has t
   3. the path is on the allow list below (ALLOW_EXACT, ALLOW_PATTERNS, /static/);
   4. what is forwarded is built from a short list of harmless request headers plus the identity headers; Cookie, Authorization and every other header of
      the request are dropped, and a Set-Cookie of the answer is dropped.
+  5. with --board, the board's frame (its home and an item page, GET and HEAD) is answered on the door's own origin under /_board and forwarded to the
+     board's own host with the board's read-only render cookie, read from its file inside this process; see BoardRoute.
 Every request, allowed or refused, leaves one JSON line in <state>/view-door/<YYYY-MM>.jsonl (mode 0600): time (UTC), method, path, the query's KEYS only,
 the decision, the reason, sala-web's status and the bytes sent. Never a header, a cookie, a body, an identity or a key. A start and a stop line frame each
 run, with the wrapped command's first word only.
@@ -35,6 +37,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 ENV_DEFAULT = "SALA_VIEW_DOOR_URL"
+BOARD_MOUNT = "/_board"   # where --board puts the board on the door's own origin (the board's own root would be the shell's "/")
 LANGS = {"en": "en-US", "ko": "ko-KR"}
 
 # Refused when present: the request did not come straight from the local render.
@@ -67,7 +70,7 @@ ALLOW_PATTERNS = tuple(re.compile(p) for p in (
     r"/static/[A-Za-z0-9._~%/-]{1,200}",    # the page's own scripts, styles, fonts and icons
 ))
 
-HELP = """usage: sala view-door exec [--lang en|ko] [--upstream <socket|http://127.0.0.1:port>] [--env NAME] [--] <command> [args...]
+HELP = """usage: sala view-door exec [--lang en|ko] [--board] [--upstream <socket|http://127.0.0.1:port>] [--env NAME] [--] <command> [args...]
 
 Run <command> with a read-only door to sala-web's signed-in pages, for a headless render on this box. The door is a small forwarder on 127.0.0.1 (a free
 port) that lives only while <command> runs: it is started first, its address is put in the environment variable SALA_VIEW_DOOR_URL (--env NAME picks
@@ -88,6 +91,11 @@ The door adds the identity headers `sala web-identity` prints, never forwards th
                 the page reads from the served page and from /api/prefs. The door passes the request's Accept-Language through, adds the one for --lang
                 when the request has none, and, with --lang, shows that language in the served page and in /api/prefs (the saved setting is not
                 changed: the door writes nothing). Board texts come in the saved language. Default: unset, the saved language.
+--board         also show the board page inside the shell frame. The page's Board link is made the door's own address (/_board), so the frame mounts, and
+                the door forwards GET and HEAD of /_board, /_board/ and /_board/items/<id> (the two pages the frame fetches) to the board at SALA_BOARD_URL
+                with X-Sala-Shell: 1 and the board's read-only render cookie. The cookie is read from ~/.config/stackshot/render-cookie (or render-cookie.<name>
+                when the board's URL path starts with that name) inside the door, sent only to the board's own host, never to the render and never to
+                sala-web, and a Set-Cookie of the board is dropped. With no cookie file the door answers 503 for those paths. Default: off, the board is not served.
 --upstream      sala-web's unix socket (default SALA_WEB_SOCKET, else $XDG_RUNTIME_DIR/sala-web/sala-web.sock) or a loopback http address.
 --env NAME      the variable that carries the door's address (default SALA_VIEW_DOOR_URL).
 
@@ -163,6 +171,18 @@ def split_target(target: str) -> str | None:
     return target.split("?", 1)[0]
 
 
+def board_path(path: str) -> str | None:
+    """The path under the board for a path the frame fetches (the board's home or an item page), else None. Judged like path_allowed."""
+    if not path.startswith(BOARD_MOUNT) or "\\" in path or re.search(r"%(?:2f|5c)", path, re.I):
+        return None
+    rest = path[len(BOARD_MOUNT):]
+    if rest in ("", "/") or re.fullmatch(r"/items/" + NAME + r"/?", rest):
+        if any(seg in (".", "..") for seg in unquote(rest).split("/")):
+            return None
+        return rest or "/"
+    return None
+
+
 def path_allowed(path: str) -> bool:
     if not path.startswith("/") or "\\" in path:
         return False
@@ -215,13 +235,43 @@ def resolve_upstream(arg: str | None) -> tuple[str, str | int]:
     return "unix", v
 
 
+class BoardRoute:
+    """The board behind --board: its origin pinned from SALA_BOARD_URL, and the render cookie's file. The cookie is read from the file at each request, inside
+    this process, and goes only to this host; it is never logged, never in an answer and never sent to sala-web."""
+
+    def __init__(self, url: str, cookie_dir: str):
+        u = urlsplit(url.strip().rstrip("/"))
+        if u.scheme not in ("http", "https") or not u.hostname or u.query or u.fragment:
+            raise ValueError("--board needs SALA_BOARD_URL set to an http(s) address of the board")
+        if u.scheme == "http" and u.hostname not in ("127.0.0.1", "localhost", "::1"):
+            raise ValueError("--board sends a cookie only over https (or to a loopback board)")
+        self.scheme, self.host, self.port, self.prefix = u.scheme, u.hostname, u.port or (443 if u.scheme == "https" else 80), u.path.rstrip("/")
+        first = self.prefix.strip("/").split("/")[0]
+        named = os.path.join(cookie_dir, "render-cookie." + first)
+        self.cookie_file = named if first and re.fullmatch(r"[a-z][a-z0-9-]{1,31}", first) and os.path.isfile(named) else os.path.join(cookie_dir, "render-cookie")
+
+    def cookie(self) -> str | None:
+        """The one `name=value` line of the file, or None when the file is missing or is not one such line."""
+        try:
+            with open(self.cookie_file, encoding="ascii") as f:
+                line = f.read(4096).strip()
+        except (OSError, UnicodeDecodeError):
+            return None
+        return line if re.fullmatch(r"[A-Za-z0-9_]{1,64}=[\x21-\x7e]{1,2048}", line) and ";" not in line else None
+
+    def connect(self):
+        if self.scheme == "https":
+            return http.client.HTTPSConnection(self.host, self.port, timeout=60)
+        return http.client.HTTPConnection(self.host, self.port, timeout=60)
+
+
 class Door(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, upstream, lang: str | None, log: Log):
+    def __init__(self, upstream, lang: str | None, log: Log, board: BoardRoute | None = None):
         super().__init__(("127.0.0.1", 0), Handler)
-        self.upstream, self.lang, self.log = upstream, lang, log
+        self.upstream, self.lang, self.log, self.board = upstream, lang, log, board
         self.port = self.server_address[1]
 
     def connect(self):
@@ -295,7 +345,7 @@ class Handler(BaseHTTPRequestHandler):
         path = split_target(self.path)
         if path is None:
             return "target-not-origin-form"
-        if not path_allowed(path):
+        if not path_allowed(path) and not (self.server.board and board_path(path) is not None):
             return "path-not-listed"
         return None
 
@@ -315,7 +365,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         lang = self.server.lang
         path_only = self.path.split("?", 1)[0]   # the string judge() judged: the target is origin-form here
-        rewrite = bool(lang) and (path_only == "/api/prefs" or not path_only.startswith(("/api/", "/static/")))
+        if self.server.board and board_path(path_only) is not None:
+            self.serve_board(path_only)
+            return
+        rewrite = (bool(lang) or bool(self.server.board)) and (path_only == "/api/prefs" or not path_only.startswith(("/api/", "/static/")))
         conn = self.server.connect()
         status, sent = None, 0
         try:
@@ -327,7 +380,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             status = resp.status
             ctype = resp.getheader("Content-Type", "") or ""
-            rewrite = rewrite and self.command == "GET" and (ctype.startswith("text/html") or (path_only == "/api/prefs" and "json" in ctype))
+            rewrite = rewrite and self.command == "GET" and (ctype.startswith("text/html") or (bool(lang) and path_only == "/api/prefs" and "json" in ctype))
             body = None
             if rewrite:
                 body = self.rewritten(resp.read(8 << 20), path_only)
@@ -358,8 +411,53 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             conn.close()
 
+    def serve_board(self, path_only: str) -> None:
+        """The board's frame: GET or HEAD of its home or an item page, forwarded to the pinned board host with X-Sala-Shell and the render cookie."""
+        board = self.server.board
+        cookie = board.cookie()
+        if cookie is None:
+            self.record(self.refuse_with(503, "board-cookie-missing"), None, 0)
+            return
+        query = self.path[len(path_only):]
+        target = board.prefix + (board_path(path_only) or "/") + query
+        headers = {k: v for k in PASS_HEADERS if (v := self.headers.get(k)) is not None}
+        headers["X-Sala-Shell"] = "1"
+        headers["Cookie"] = cookie
+        conn = board.connect()
+        sent = 0
+        try:
+            try:
+                conn.request(self.command, target, headers=headers)
+                resp = conn.getresponse()
+            except (OSError, http.client.HTTPException, ValueError):
+                self.record(self.refuse_with(502, "board-upstream-error"), None, 0)
+                return
+            self.send_response(resp.status)
+            for k, v in resp.getheaders():
+                if k.lower() in DROP_ANSWER or k.lower() == "location":   # no cookie, and no redirect off the door's origin
+                    continue
+                self.send_header(k, v)
+            self.send_header("Connection", "close")
+            self.end_headers()
+            if self.command != "HEAD":
+                try:
+                    while chunk := resp.read(65536):
+                        self.wfile.write(chunk)
+                        sent += len(chunk)
+                except (OSError, http.client.HTTPException):
+                    pass
+            self.record(None, resp.status, sent)
+        finally:
+            conn.close()
+
     def rewritten(self, raw: bytes, path: str) -> bytes:
         lang = self.server.lang
+        if path != "/api/prefs":
+            if self.server.board:   # the page's Board link is the door's own address, so the board's frame mounts on this origin (address.js board.base)
+                to = f"http://127.0.0.1:{self.server.port}{BOARD_MOUNT}".encode()
+                raw = re.sub(rb'(<a\s[^>]*?id="v3-board"[^>]*?\shref=")[^"]*(")', lambda m: m.group(1) + to + m.group(2), raw, count=1)
+            if not lang:
+                return raw
         if path == "/api/prefs":
             try:
                 doc = json.loads(raw)
@@ -379,6 +477,7 @@ def usage_error(msg: str) -> int:
 
 def run_exec(argv: list[str]) -> int:
     lang = upstream_arg = None
+    use_board = False
     env_name = ENV_DEFAULT
     i = 0
     while i < len(argv):
@@ -386,6 +485,10 @@ def run_exec(argv: list[str]) -> int:
         if a == "--":
             i += 1
             break
+        if a == "--board":
+            use_board = True
+            i += 1
+            continue
         if a in ("--lang", "--upstream", "--env"):
             if i + 1 >= len(argv):
                 return usage_error(f"{a} takes a value")
@@ -410,13 +513,14 @@ def run_exec(argv: list[str]) -> int:
         return usage_error("exec needs a command after --")
     try:
         upstream = resolve_upstream(upstream_arg)
+        board = BoardRoute(WI.setting("SALA_BOARD_URL"), os.path.join(os.path.expanduser("~"), ".config", "stackshot")) if use_board else None
         log = Log(state_dir())
     except (ValueError, OSError) as e:
         return usage_error(f"cannot start: {e.strerror if isinstance(e, OSError) and e.strerror else e}")
-    door = Door(upstream, lang, log)
+    door = Door(upstream, lang, log, board)
     threading.Thread(target=door.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
     first = clean(os.path.basename(cmd[0]), 64)
-    log.event({"event": "start", "command": first, "port": door.port, "lang": lang})
+    log.event({"event": "start", "command": first, "port": door.port, "lang": lang, "board": use_board})
     env = {**os.environ, env_name: f"http://127.0.0.1:{door.port}"}
     code, proc, got = 127, None, []
     old = {}

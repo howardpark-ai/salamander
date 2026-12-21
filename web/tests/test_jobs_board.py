@@ -65,7 +65,7 @@ def test_a_row_has_the_nine_things_the_page_shows(tmp_path):
     assert r["use"] == "Run the watchdog: the queue, the heals and the post-boot report"
     assert (r["machine"], r["state"], r["lane"], r["owner"], r["schedule"]) == (MINE, "on", "subscription-1", "projects/demo", "every 2 min")
     assert r["next"] == FAKE["timers"][0]["next"]
-    assert set(r) == {"name", "use", "use_ko", "machine", "state", "switchable", "lane", "owner", "schedule", "plain_parts", "next", "last", "held", "kind", "flags", "flow", "lane_note"}
+    assert set(r) == {"name", "use", "use_ko", "machine", "state", "switchable", "lane", "owner", "group", "schedule", "plain_parts", "next", "last", "held", "kind", "flags", "flow", "lane_note"}
     assert r["held"] is False
 
 
@@ -249,6 +249,20 @@ def test_both_machines_are_in_one_answer_and_an_unreachable_one_leaves_the_other
     assert [(m["machine"], m["state"]) for m in down["machines"]] == [(MINE, "ok"), (PEER, "unreachable")]
     assert {r["machine"] for r in down["jobs"]} == {MINE} and len(down["jobs"]) == len(FAKE["timers"])
     assert "jobs" not in down["machines"][0]
+
+
+def test_each_row_names_its_group_and_the_answer_lists_the_headings_of_both_machines(tmp_path, monkeypatch):
+    monkeypatch.setattr(JB.socket, "gethostname", lambda: MINE)
+    timers = [{**FAKE["timers"][0], "group": "Alpha"}, {**FAKE["timers"][1], "group": None}]
+    reading = {**FAKE, "timers": timers, "groups": [{"title": "Alpha", "title_ko": "A-ko"}, {"title": "Beta", "title_ko": None}, {"nope": 1}]}
+    theirs = {"machine": PEER, "state": "ok", "jobs": [{**THEIRS[0], "group": "Gamma"}], "groups": [{"title": "Beta", "title_ko": None}, {"title": "Gamma", "title_ko": None}]}
+    out = JB.board(reading, tmp_path, JB.PeerCache(run=lambda a, t: (0, json.dumps(theirs)), host=lambda: PEER))
+    assert out["groups"] == [{"title": "Alpha", "title_ko": "A-ko"}, {"title": "Beta", "title_ko": None}, {"title": "Gamma", "title_ko": None}]
+    assert [r["group"] for r in out["jobs"] if r["machine"] == MINE] == ["Alpha", None]
+    assert [r["group"] for r in out["jobs"] if r["machine"] == PEER] == ["Gamma"]
+    assert all("groups" not in m for m in out["machines"])
+    old = JB.board(reading, tmp_path, JB.PeerCache(run=remote_says(THEIRS), host=lambda: PEER))   # a machine on an older version sends no groups
+    assert [g["title"] for g in old["groups"]] == ["Alpha", "Beta"] and [r.get("group") for r in old["jobs"] if r["machine"] == PEER] == [None]
 
 
 def test_a_reading_not_yet_made_is_pending_and_lists_nothing_of_this_machine(tmp_path):

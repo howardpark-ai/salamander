@@ -111,11 +111,13 @@ sq_exit_dialog() {
     sq_log "stuck: $sess: the exit dialog was still there after $(( now - since )) s: answered it with Esc (Stay), so no work is stopped; the relaunch tries again once the work is done"
     return 0
 }
-# THE SELF-HEAL (docs/stuck-question-recovery.md, *Dialogs sala answers itself*): two dialogs of the CLI have a mechanical answer, so the watch
+# THE SELF-HEAL (docs/stuck-question-recovery.md, *Dialogs sala answers itself*): three dialogs of the CLI have a mechanical answer, so the watch
 # answers them from the screen and never posts them, the way resume_wait answers "Resume this conversation?" (common.sh) for a resume sala typed:
 #   resume  the resume menu ("This session is Nh old and N k tokens", or "Resume this conversation?") shown on a pane sala did not just resume
 #           (a claude slow to register, or a resume typed by hand): the choice that resumes the FULL session, nothing lost, as the Full resume note says.
 #   picker  the "Select model" picker (a bare /model) with no `sala op model` for the session still to run: Esc, which closes it and changes nothing.
+#   newer   "Newer <family> model available" (the CLI's startup check of a pinned model): "Yes", and only when the model it offers is the one the
+#           recorded pick names (sq_model_pick). Any other pick, or none, gets no key and the row; "No" is never pressed.
 # A key goes in only when the screen is exactly that dialog and the dialog fills its tail (title, its text, its numbered rows in one run with a cursor on one, the footer as the last line, nothing else between: sq_heal_tail), so the same
 # words quoted above the input box or above another dialog are not it, at most two keys, each after a fresh look, a pane in copy mode taken out of it first. Any other screen,
 # a reworded dialog included, gets no key and is posted as before. The folder-trust dialog is NOT answered by the watch: sala never makes the folder a pane
@@ -165,7 +167,40 @@ sq_heal_tail() {
         }
         END { if (t && isfoot && rows) { print cur + 0, full + 0, sum + 0, rows; exit 0 } exit 1 }'
 }
-# sq_heal_key <session> <pane> <resume|picker> → prints the key that answers that dialog and returns 0 when the pane shows exactly it; 1 and nothing for any other screen
+# sq_model_of_id <model id> → "<Family> <version>" (claude-opus-5-6 → "Opus 5.6", behind any provider prefix, before any date), 1 for anything else
+sq_model_of_id() {
+    [[ $1 =~ claude-(opus|sonnet|haiku)-([0-9]{1,2})(-([0-9]{1,2}))?($|[^0-9]) ]] || return 1
+    local f=${BASH_REMATCH[1]}
+    printf '%s %s%s\n' "${f^}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[4]:+.${BASH_REMATCH[4]}}"
+}
+# sq_model_pick <session> <Family> → the model the owner picked for that family, as sq_model_of_id prints it: the session's own full model id
+# (`sala model`) when it is of that family, else the pin of its lane (bedrock, aws-platform) when the config or environment sets it. 1 when none is
+# recorded: a family alias names no version, and a built-in default is nobody's pick.
+sq_model_pick() {
+    local fam=${2,,} m lane v
+    m=$(model_row "$1"); m=${m%%$'\t'*}
+    if [[ $m == *"claude-$fam-"* ]]; then sq_model_of_id "$m"; return; fi
+    lane=$(lane_for_session "$1")
+    case $lane in bedrock) v=SALA_LANE_BEDROCK_${fam^^}_MODEL;; aws-platform) v=SALA_LANE_AWSPLATFORM_${fam^^}_MODEL;; *) return 1;; esac
+    case " ${SALA_LANE_MODELS_SET:-} " in *" $v "*) ;; *) return 1;; esac
+    sq_model_of_id "${!v}"
+}
+# sq_newer_model <session> <pane> → "<cursor row>\t<offered model>" when the pane shows exactly the newer-model dialog (CLI 2.1.354) AND the offered
+# model is the recorded pick; 1 and nothing otherwise. The whole text from the title to the footer is matched, lines a narrow pane wrapped joined.
+sq_newer_model() {
+    local cur full sum rows text re pick
+    read -r cur full sum rows < <(sq_heal_tail "$2" '^ *Newer [A-Za-z]+ model available *$' '^ *enter to confirm · esc to cancel *$') || return 1
+    [ "${rows:-0}" = 2 ] && [ "${cur:-0}" -gt 0 ] || return 1
+    text=$(tmux capture-pane -p -t "$2" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 30 | sed 's/\xc2\xa0/ /g; s/[│┃]/ /g' \
+        | awk '/^ *Newer [A-Za-z]+ model available *$/ { s = "" } { s = s " " $0 } END { print s }' | tr -s ' ')
+    re='^ ?Newer (Opus|Sonnet|Haiku) model available Currently pinned: (Opus|Sonnet|Haiku) [0-9.]+ Latest available: (Opus|Sonnet|Haiku) ([0-9.]+) \([^()]*\) Update settings to use (Opus|Sonnet|Haiku) ([0-9.]+)\? Claude Code will restart to apply\. (❯ )?1\. Yes (❯ )?2\. No enter to confirm · esc to cancel ?$'
+    [[ $text =~ $re ]] || return 1
+    local fam=${BASH_REMATCH[1]} latest=${BASH_REMATCH[4]}
+    [ "${BASH_REMATCH[2]}" = "$fam" ] && [ "${BASH_REMATCH[3]}" = "$fam" ] && [ "${BASH_REMATCH[5]}" = "$fam" ] && [ "${BASH_REMATCH[6]}" = "$latest" ] || return 1
+    pick=$(sq_model_pick "$1" "$fam") && [ "$pick" = "$fam $latest" ] || return 1
+    printf '%s\t%s\n' "$cur" "$pick"
+}
+# sq_heal_key <session> <pane> <resume|picker|newer> → prints the key that answers that dialog and returns 0 when the pane shows exactly it; 1 and nothing for any other screen
 sq_heal_key() {
     local key
     case "$3" in
@@ -184,15 +219,20 @@ sq_heal_key() {
             read -r cur full sum rows < <(sq_heal_tail "$2" '^ *Select model *$' 'Esc to cancel *$') && [ "${rows:-0}" -ge 2 ] || return 1
             model_op_pending "$1" && return 1
             echo Escape ;;
+        newer)
+            local got
+            got=$(sq_newer_model "$1" "$2") || return 1
+            [ "${got%%$'\t'*}" = 1 ] && echo Enter || echo 1 ;;
         *) return 1 ;;
     esac
 }
-# sq_heal_kind <session> <pane> → prints the dialog kind (resume or picker) the pane shows and sala answers; 1 for any other screen. The first look
-# is one capture and a word test: a pane that shows none of the three titles costs nothing more.
+# sq_heal_kind <session> <pane> → prints the dialog kind (resume, picker or newer) the pane shows and sala answers; 1 for any other screen. The first
+# look is one capture and a word test: a pane that shows none of the titles costs nothing more.
 sq_heal_kind() {
-    tmux capture-pane -p -t "$2" 2>/dev/null | tail -n 40 | grep -qE 'This session is|Resume this conversation\?|Select model' || return 1
+    tmux capture-pane -p -t "$2" 2>/dev/null | tail -n 40 | grep -qE 'This session is|Resume this conversation\?|Select model|Newer [A-Za-z]+ model available' || return 1
     sq_heal_key "$1" "$2" resume >/dev/null && { echo resume; return 0; }
     sq_heal_key "$1" "$2" picker >/dev/null && { echo picker; return 0; }
+    sq_heal_key "$1" "$2" newer >/dev/null && { echo newer; return 0; }
     return 1
 }
 # sq_heal_covers <session> <key prefix> <pane> → 0 when the pane shows a dialog the self-heal answers and has not already failed on in this episode
@@ -210,7 +250,11 @@ sq_heal() {
         return 1
     fi
     [ -z "$tried" ] || return 1
-    case "$kind" in resume) name="resume dialog"; how="the full resume";; picker) name="model picker"; how="Esc";; esac
+    case "$kind" in
+        resume) name="resume dialog"; how="the full resume";;
+        picker) name="model picker"; how="Esc";;
+        newer) name="newer-model dialog"; how=$(sq_newer_model "$sess" "$pane"); how="Yes (the recorded pick is ${how#*$'\t'})";;
+    esac
     _now_r now; sq_get_r since "$k.healdlg"
     if [ -z "$since" ]; then
         [ "$SQ_DRY" = 1 ] && { echo "$sess: shows the $name; sala answers it with $how if it is still there after $SALA_HEAL_AFTER s"; return 0; }
@@ -265,7 +309,9 @@ sq_row_run() {  # <open|clear> <client args…> → 0 when stackshot took the ca
     local verb=$1 c out rc; shift
     c=$(stackshot_client) || { sq_log "stuck: terminal-prompt $verb: no stackshot client.py on this box (SALA_STACKSHOT_CLIENT, SALA_STACKSHOT_DIR/stackshot/fleet/client.py)"; return 1; }
     out=$(timeout "${SALA_STUCK_ROW_TIMEOUT:-10}" python3 "$c" post terminal-prompt "$verb" "$@" --sender "$SALA_STUCK_SENDER" 2>&1 </dev/null); rc=$?
-    out=${out//$'\n'/ }; out=${out:0:300}
+    # the client's own lines first, so a library's warnings never push the server's refusal past the bound
+    out=$(grep '^stackshot:' <<< "$out"; grep -v '^stackshot:' <<< "$out")
+    out=${out//$'\n'/ }; out=${out:0:4000}
     if [ "$rc" = 0 ]; then sq_log "stuck: terminal-prompt $verb ok${out:+: $out}"; return 0; fi
     sq_log "stuck: terminal-prompt $verb failed (exit $rc)${out:+: $out}"; return 1
 }
@@ -274,22 +320,24 @@ sq_row_open() {  # <session> <key prefix> <pane id> <summary> — opens (or upda
     local q; q=$(printf '%s' "$4" | tr -s '[:space:]' ' '); q=${q:0:200}   # one line, 200 characters at most (stackshot's TERMINAL_PROMPT_Q_MAX)
     # `--question` and its text are two arguments: client.py cuts `--name value` pairs out of argv, so `--question=…` is left over and
     # prints the usage (exit 1; seen on the first live run), while a text starting with "-" is fine, taken from the next slot as it is
-    sq_row_run open --session "$1" --question "$q" || return 0
-    sq_set "$2.row" 1; sq_set "$2.pane" "$3"; sq_set "$2.sess" "$1"
+    # the row goes to the board the session is on (the roster; no flag for the default board), and its clear to the same one (.board)
+    local b; b=$(roster_run python3 -I "$SALA_ROSTER_PY" board-of "$1" 2>/dev/null)
+    sq_row_run open --session "$1" --question "$q" ${b:+--board "$b"} || return 0
+    sq_set "$2.row" 1; sq_set "$2.pane" "$3"; sq_set "$2.sess" "$1"; sq_set "$2.board" "$b"
 }
 sq_settle() {  # <session> <key prefix> — the pane shows no question any more: close its row and its board item and drop its record (a failed clear or close keeps what the retry needs, four tries at most)
-    local sess=$1 k=$2 row pane bpend bpendn
+    local sess=$1 k=$2 row pane bpend bpendn board
     sq_board_retire "$sess" "$k" "moot: the window was answered in the terminal, so nothing was typed; a tap now is too late"   # one flush of the close per tick, made inside the retire
     sq_get_r bpend "$k.bpend"; sq_get_r bpendn "$k.bpendn"
-    sq_get_r row "$k.row"; sq_get_r pane "$k.pane"
+    sq_get_r row "$k.row"; sq_get_r pane "$k.pane"; sq_get_r board "$k.board"
     if [ -n "$row" ]; then
         [[ $row =~ ^[0-9]+$ ]] || row=1
-        if sq_row_run clear --session "$sess"; then row=""
+        if sq_row_run clear --session "$sess" ${board:+--board "$board"}; then row=""
         elif [ "$row" -ge 4 ]; then sq_log "stuck: terminal-prompt clear for $sess given up after $row tries"; row=""
         else row=$(( row + 1 )); fi
     fi
     sq_drop "$k"
-    [ -z "$row" ] || sq_set "$k.row" "$row"
+    [ -z "$row" ] || { sq_set "$k.row" "$row"; sq_set "$k.board" "$board"; }
     [ -z "$bpend" ] || { sq_set "$k.bpend" "$bpend"; sq_set "$k.bpendn" "$bpendn"; }
     [ -z "$row$bpend" ] || { sq_set "$k.pane" "$pane"; sq_set "$k.sess" "$sess"; }
 }
@@ -315,7 +363,7 @@ sq_instant() {
     local sess="$1" pane="$2" pid="$3" ntype="$4" msg="$5" dry="${6:-}" now k r hash sum prev since posted tries rc
     now=$(date +%s); k=$(sq_key "$sess")
     pane_exit_dialog "$pane" && return 0   # the exit dialog is sala's to answer (sq_exit_dialog, at the watch's tick), not an alert
-    sq_heal_covers "$sess" "$k" "$pane" && return 0   # the resume menu and the model picker too (sq_heal, at the watch's tick)
+    sq_heal_covers "$sess" "$k" "$pane" && return 0   # the dialogs sala answers too (sq_heal, at the watch's tick)
     if r=$(sq_read "$pane") && [ -n "$r" ]; then hash=${r%%$'\t'*}; sum=${r#*$'\t'}
     else
         sum=$(printf '%s' "${msg:-$ntype}" | scrub_text | tr -s '[:space:]' ' ' | cut -c1-200)
@@ -645,7 +693,7 @@ sq_board_run() {  # <RAISE|POLL|CLOSE> [VAR=value…] → the seam's output (std
     local cmd verb=$1 scope; shift
     cmd=$(sq_board_cmd "$verb") || return 3
     scope=${SALA_QUESTION_SCOPE:-${SALA_DEFAULT_SCOPE:-${SALA_SCOPES:-}}}; scope=${scope%% *}
-    env "$@" SALA_ROOT="$SALA_ROOT" SALA_QUESTION_SCOPE="$scope" SALA_CHOICE_SENDER="$SALA_CHOICE_SENDER" SALA_STATE_DIR="$SALA_STATE_DIR" timeout -k 5 "${SALA_CHOICE_TIMEOUT:-${SQ_SEND_TIMEOUT:-25}}" sh -c "$cmd" 2>&1
+    env "$@" SALA_ROOT="$SALA_ROOT" SALA_QUESTION_SCOPE="$scope" SALA_CHOICE_SENDER="$SALA_CHOICE_SENDER" SALA_STATE_DIR="$SALA_STATE_DIR" SALA_QUESTION_PROJECT="${SALA_QUESTION_PROJECT:-}" timeout -k 5 "${SALA_CHOICE_TIMEOUT:-${SQ_SEND_TIMEOUT:-25}}" sh -c "$cmd" 2>&1
 }
 sq_board_note() {  # <key prefix> <text> — one log line per change of what the board path says about a pane (a held press is not logged every tick)
     local old; sq_get_r old "$1.bnote"; [ "$old" != "$2" ] || return 0

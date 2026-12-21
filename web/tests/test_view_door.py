@@ -9,6 +9,9 @@ Held, against a fake sala-web on a unix socket (the app itself is not needed: th
   - the door listens on 127.0.0.1 only;
   - `exec` returns the command's exit code (a signal as 128+n, a missing command as 127) and the door is gone when it ends, with a start and a stop line;
   - --lang: Accept-Language added when the request has none, the page's and /api/prefs' language shown;
+  - --board: the page's Board link becomes the door's own address; the board's home and item pages are forwarded (GET and HEAD) to a stub board on loopback with
+    X-Sala-Shell and the fake cookie file's line, which reaches only the stub, never sala-web, never the answer or the log; a POST, a path off the board list and a
+    missing cookie file are refused; a Set-Cookie of the board is dropped; with the switch off the board paths are refused;
   - the help text and the doc page carry the private-content guard.
 All addresses, keys and names are invented."""
 
@@ -343,3 +346,131 @@ def test_help_and_doc_carry_the_private_content_guard(env):
 def test_web_proxy_doc_guard_names_real_chats_and_test_content():
     text = " ".join((ROOT / "docs" / "web-proxy.md").read_text().split())
     assert "a render of a real chat stays on this box, never on a board item, canvas, PR or CI artifact; checks use test content" in text
+
+
+# -- --board ------------------------------------------------------------------------------------------------------------------------------------
+FAKE_COOKIE = "fake_ui=fake-render-cookie-5555"
+
+
+class StubBoard(HTTPServer):
+    pass
+
+
+class StubHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def reply(self):
+        self.server.seen.append({"method": self.command, "path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}})
+        body = b'<div data-ss-fragment="1">board</div>'
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Set-Cookie", "minted=cookie-secret-6666")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    do_GET = do_HEAD = do_POST = reply
+
+
+@pytest.fixture
+def board(env):
+    stub = StubBoard(("127.0.0.1", 0), StubHandler)
+    stub.seen = []
+    threading.Thread(target=stub.serve_forever, daemon=True).start()
+    cdir = env["tmp"] / "stackshot"
+    cdir.mkdir()
+    (cdir / "render-cookie").write_text(FAKE_COOKIE + "\n")
+    route = VD.BoardRoute(f"http://127.0.0.1:{stub.server_address[1]}", str(cdir))
+    door = VD.Door(("unix", str(env["tmp"] / "w.sock")), None, VD.Log(str(env["state"])), route)
+    threading.Thread(target=door.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    try:
+        yield {"stub": stub, "door": door, "cookie_file": cdir / "render-cookie"}
+    finally:
+        door.shutdown()
+        door.server_close()
+        stub.shutdown()
+        stub.server_close()
+
+
+def test_board_link_in_the_served_page_is_the_doors_own_address(env, board):
+    html = b'<a id="v3-board" class="v3-board" href="https://board.example.test/x" data-origins="a">Board</a><html lang="en">'
+    out = board["door"].RequestHandlerClass.rewritten(type("H", (), {"server": board["door"]})(), html, "/chat")
+    assert out.startswith(f'<a id="v3-board" class="v3-board" href="http://127.0.0.1:{board["door"].port}/_board"'.encode())
+    assert b"board.example.test" not in out
+
+
+@pytest.mark.parametrize("path,upstream", [("/_board", "/"), ("/_board/", "/"), ("/_board/items/abc-1", "/items/abc-1"), ("/_board/?q=1", "/?q=1")])
+def test_board_frame_paths_reach_the_board_with_the_cookie_only(env, board, path, upstream):
+    env["up"].seen.clear()
+    status, headers, body = ask(board["door"], path=path, headers={"X-Sala-Shell": "1", "Cookie": "mine=client-cookie-7777"})
+    assert status == 200 and b"data-ss-fragment" in body
+    seen = board["stub"].seen[-1]
+    assert seen["path"] == upstream and seen["headers"]["x-sala-shell"] == "1"
+    assert seen["headers"]["cookie"] == FAKE_COOKIE
+    assert env["up"].seen == []                       # sala-web never saw the request
+    assert not any(k.lower() == "set-cookie" for k in headers)
+    assert FAKE_COOKIE.encode() not in body and "fake-render-cookie-5555" not in json.dumps(headers)
+    assert "fake-render-cookie-5555" not in "".join(f.read_text() for f in (env["state"] / "view-door").glob("*.jsonl"))
+
+
+def test_board_head_is_forwarded(env, board):
+    assert ask(board["door"], "HEAD", "/_board")[0] == 200
+    assert board["stub"].seen[-1]["method"] == "HEAD"
+
+
+def test_the_cookie_never_goes_to_sala_web(env, board):
+    ask(board["door"], path="/api/config")
+    ask(board["door"], path="/chat")
+    assert env["up"].seen and all("fake-render-cookie-5555" not in json.dumps(s) for s in env["up"].seen)
+    assert board["stub"].seen == []
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE"])
+def test_a_refused_method_never_reaches_the_board(env, board, method):
+    status, _, _ = ask(board["door"], method, "/_board", body=b"x=1" if method != "DELETE" else None)
+    assert status == 403 and board["stub"].seen == []
+
+
+@pytest.mark.parametrize("path", ["/_board/closed", "/_board/api/x", "/_board/items", "/_board/items/a/brief", "/_board/../chat", "/_board/items/%2e%2e",
+                                  "/_board//x", "/_boardx", "/_board/items/a%2fb", "/_board/canvas/1"])
+def test_a_path_off_the_board_list_is_refused(env, board, path):
+    status, _, _ = ask(board["door"], path=path)
+    assert status == 403 and board["stub"].seen == []
+
+
+def test_a_missing_cookie_file_is_a_clear_refusal_and_nothing_is_sent(env, board):
+    board["cookie_file"].unlink()
+    status, _, body = ask(board["door"], path="/_board")
+    assert status == 503 and b"board-cookie-missing" in body and board["stub"].seen == []
+    assert ask(board["door"], path="/api/config")[0] == 200   # the rest of the door still works
+
+
+def test_a_cookie_file_that_is_not_one_cookie_line_is_refused(env, board):
+    board["cookie_file"].write_text("a=b; c=d\n")
+    assert ask(board["door"], path="/_board")[0] == 503 and board["stub"].seen == []
+
+
+def test_the_board_paths_are_refused_when_the_switch_is_off(env):
+    door = env["make"]()
+    status, _, _ = ask(door, path="/_board")
+    assert status == 403
+    assert not env["up"].seen
+
+
+def test_the_cookie_goes_to_the_pinned_host_only():
+    r = VD.BoardRoute("https://board.example.test/stackshot-dev", "/nonexistent")
+    assert (r.scheme, r.host, r.port, r.prefix) == ("https", "board.example.test", 443, "/stackshot-dev")
+    assert r.cookie_file.endswith("render-cookie")
+    for bad in ("", "ftp://x.test", "http://board.example.test", "https://x.test/?a=1"):
+        with pytest.raises(ValueError):
+            VD.BoardRoute(bad, "/nonexistent")
+
+
+def test_exec_board_needs_a_board_url(env, monkeypatch):
+    monkeypatch.delenv("SALA_BOARD_URL", raising=False)
+    p = run_exec(env, "--board", "--", sys.executable, "-c", "pass")
+    assert p.returncode == 2 and "SALA_BOARD_URL" in p.stderr

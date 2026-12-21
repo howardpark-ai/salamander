@@ -128,7 +128,7 @@ sleep_list_json() {
     while IFS=$'\t' read -r u t nm; do
         [ -n "$u" ] && [ -n "$nm" ] || continue
         lane=$(lane_for_session "$nm")
-        line=$(SALA_LANE_LOG=/dev/null resume_cmd "$u" "$nm")
+        line=$(SALA_AGENT_KEY_NOENSURE=1 SALA_LANE_LOG=/dev/null resume_cmd "$u" "$nm")
         printf '%s\t%s\t%s\t%s\t%s\n' "$nm" "$u" "$t" "$lane" "$line"
     done < <(sleeping_list) | python3 -c '
 import json, re, sys

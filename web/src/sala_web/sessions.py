@@ -689,6 +689,41 @@ class RolesCache:
             return self._roles
 
 
+class RosterCache:
+    """`client.py get roster`, cached for settings.roster_ttl seconds. A failure keeps the last good answer."""
+
+    def __init__(self, settings: Settings):
+        self.settings = settings
+        self._roster: dict = {}
+        self._fetched: float | None = None
+        self._lock = asyncio.Lock()
+        self.last_error: str | None = None
+
+    async def get(self) -> dict:
+        async with self._lock:
+            if self._fetched is not None and time.monotonic() - self._fetched < self.settings.roster_ttl:
+                return self._roster
+            self._fetched = time.monotonic()
+            if not self.settings.roster_cmd:   # SALA_STACKSHOT_DIR is empty: no stackshot on this box, nothing to ask
+                self.last_error = "no roster command: SALA_STACKSHOT_DIR is empty (no stackshot on this box)"
+                return self._roster
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    *self.settings.roster_cmd,
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
+                if proc.returncode != 0:
+                    raise RuntimeError(f"roster command exited {proc.returncode}")
+                roster = json.loads(stdout)
+                if not isinstance(roster, dict) or not isinstance(roster.get("agents"), dict):
+                    raise ValueError("roster: 'agents' is not an object")
+                self._roster = roster
+                self.last_error = None
+            except Exception as e:  # tolerate failure: keep the last good roster
+                self.last_error = f"{type(e).__name__}: {e}"
+            return self._roster
+
+
 # The fleet names sessions <scope>-<project>...; the scopes are this box's (scopes.py: SALA_SCOPES, else stackshot's list, else
 # none); anything else is "other".
 OTHER_SCOPE = "other"
@@ -921,29 +956,33 @@ def group_sessions(sessions: list[Session], roles: dict[str, dict], side: dict[s
 STATUS_LABEL = {"busy": "working", "shell": "shell", "waiting": "needs input"}   # "sleeping" and "idle" go as they are
 
 
-NO_BOARD = "none"   # the Board column of an agent no project record lists
+NO_BOARD = "none"   # the Board column of an agent the roster does not list, or lists with no board
 
 
-def agent_boards(by_board: dict[str, dict[str, dict]]) -> dict[str, list[str]]:
-    """Which boards list each agent: `by_board` maps a board's name to the roles map of its project record (`client.py get roles`:
-    an agent's name, or its session id, to {"role", "project", ...}). An agent is on a board when that map gives it a project.
-    The answer maps the agent to its boards in `by_board`'s order; an agent in no record is not in it. A board agent belongs to
-    one board, so a list of two names is a fault the Board column shows as it is."""
-    out: dict[str, list[str]] = {}
-    for board, roles in by_board.items():
-        for who, r in (roles or {}).items():
-            if isinstance(r, dict) and r.get("project") and board not in out.setdefault(who, []):
-                out[who].append(board)
+def roster_boards(roster: dict) -> dict[str, str]:
+    """Each agent's own board from stackshot's roster (`client.py get roster`: {"agents": {name: {"board", "aliases", ...}}}), keyed
+    by the agent's name and by each alias (a name wins over another agent's alias). An agent the roster gives no board is not in it."""
+    agents = roster.get("agents") if isinstance(roster, dict) else None
+    if not isinstance(agents, dict):
+        return {}
+    out: dict[str, str] = {}
+    for name, a in agents.items():
+        if isinstance(a, dict) and isinstance(a.get("board"), str) and a["board"].strip():
+            out[name] = a["board"].strip()
+    for name, a in agents.items():
+        if name in out:
+            for alias in a.get("aliases") or []:
+                if isinstance(alias, str):
+                    out.setdefault(alias, out[name])
     return out
 
 
 def overview_rows(sessions: list[Session], roles: dict[str, dict], side: dict[str, dict] | None = None,
-                  types: dict[str, str] | None = None, boards: dict[str, list[str]] | None = None) -> list[dict]:
+                  types: dict[str, str] | None = None, boards: dict[str, str] | None = None) -> list[dict]:
     """One row per session for the sessions table, in the sidebar's order (scope, project, front/back, name).
     The rows carry cwd, sessionId, tmuxSession and startedAt so the caller can find each transcript and sala's record
-    and tell a reply newer than the process; it adds the model (running_model). `board` is the board whose project record
-    lists the agent (`boards` is agent_boards(): looked up by the session's name, then its id), two joined with " + " when
-    more than one does, "none" when no record lists it."""
+    and tell a reply newer than the process; it adds the model (running_model). `board` is the agent's own board (`boards` is
+    roster_boards(): looked up by the session's name, then its id), "none" when the roster does not give it one."""
     boards = boards or {}
     rows = []
     for sc in group_sessions(sessions, roles, side, types):
@@ -955,7 +994,7 @@ def overview_rows(sessions: list[Session], roles: dict[str, dict], side: dict[st
                     "scope": sc["key"], "project": s["project"],
                     "projectTitle": g["title"] if s["project"] else None,
                     "role": s["role"], "status": STATUS_LABEL.get(s["status"], s["status"]), "lane": s["lane"],
-                    "board": " + ".join(boards.get(s["name"]) or boards.get(s["sessionId"]) or []) or NO_BOARD,
+                    "board": boards.get(s["name"]) or boards.get(s["sessionId"]) or NO_BOARD,
                     **({"parkedJob": s["parkedJob"]} if s.get("parkedJob") else {}),
                     **({"surface": "slack"} if s.get("surface") == "slack" else {}),
                     **({"sleeping": s["sleeping"]} if s.get("sleeping") is not None else {}),

@@ -26,8 +26,8 @@ FLAGGED = {"name": "weekly-report", "kind": "timer", "flags": [{"code": "not-git
            "flow": {"alert": True, "retry": False, "cause": "type", "why": "", "why_ko": ""}, "lane_note": "kept for the weekly report only"}
 DATA = {**FAKE, "jobs": [{**j, **(FLAGGED if j["name"] == "weekly-report" else {}), "owner": j["owner"]} for j in FAKE["jobs"]] + [CRON]}
 STUB = stub_for(DATA)
-UP = "document.body.classList.contains('jobs-open') && document.querySelectorAll('#jb-body .jb-row').length === 5"
-ROWS_OF = "[...document.querySelectorAll('#jb-body .jb-xr dt')].map((e) => e.textContent)"
+UP = "document.body.classList.contains('jobs-open') && document.querySelectorAll('#jb-sections .jb-row').length === 5"
+ROWS_OF = "[...document.querySelectorAll('#jb-sections .jb-xr dt')].map((e) => e.textContent)"
 SIZES = [PHONE, DESKTOP]
 
 
@@ -73,43 +73,43 @@ def test_the_overview_has_three_tabs_and_no_schedules(served, browser, monkeypat
 def test_a_crontab_line_is_a_row_with_no_switch(served, browser, monkeypatch, size):
     open_at(browser, served, monkeypatch, "/jobs", size, "light", scripts=[STUB], ready="")
     assert wait_for(browser, UP, 25.0), browser.evaluate("document.body.className + ' ' + location.href")
-    row = "document.querySelector('#jb-body .jb-row[data-key=\"box-a/cron-backup.sh\"]')"
+    row = "document.querySelector('#jb-sections .jb-row[data-key=\"box-a/cron-backup.sh\"]')"
     assert browser.evaluate(row + " !== null")
     assert browser.evaluate(row + ".querySelectorAll('.jb-sw').length") == 0, "no switch that does nothing"
     cells = browser.evaluate("[...(" + row + ").querySelectorAll('td')].map((e) => e.textContent.trim())")
     assert "bash /srv/demo/backup.sh" in cells[2] and cells[3] == "*/10 * * * *", cells
     assert "cron" in cells[1].lower(), "the switch place says plainly that it runs from cron"
-    assert browser.evaluate("document.querySelectorAll('#jb-body .jb-row .jb-sw').length") == 4, "every timer row keeps its switch, the cron row has none"
+    assert browser.evaluate("document.querySelectorAll('#jb-sections .jb-row .jb-sw').length") == 4, "every timer row keeps its switch, the cron row has none"
 
 
 def test_an_open_cron_row_has_its_flag_and_says_it_has_no_history(served, browser, monkeypatch):
     open_at(browser, served, monkeypatch, "/jobs", DESKTOP, "light", scripts=[STUB], ready="")
     assert wait_for(browser, UP, 25.0)
     browser.evaluate((ROW % "cron-backup.sh") + ".querySelector('.jb-chev').click(); ''")
-    assert wait_for(browser, "document.querySelectorAll('#jb-body .jb-xr').length === 1", 10.0)
+    assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-xr').length === 1", 10.0)
     labels = browser.evaluate(ROWS_OF)
     assert "Flags" in labels and "Machine" in labels, labels
-    text = browser.evaluate("document.querySelector('#jb-body .jb-xr').textContent")
+    text = browser.evaluate("document.querySelector('#jb-sections .jb-xr').textContent")
     assert "cron" in text and "no run history" in text.lower(), text
-    assert browser.evaluate("document.querySelectorAll('#jb-body .jb-xr .jb-rt').length") == 0, "no run table for a line that keeps no history"
-    assert browser.evaluate("document.querySelectorAll('#jb-body .jb-xr .jb-sw').length") == 0
+    assert browser.evaluate("document.querySelectorAll('#jb-sections .jb-xr .jb-rt').length") == 0, "no run table for a line that keeps no history"
+    assert browser.evaluate("document.querySelectorAll('#jb-sections .jb-xr .jb-sw').length") == 0
 
 
 def test_an_open_timer_row_shows_category_flags_flow_and_lane_note_when_it_has_them(served, browser, monkeypatch):
     open_at(browser, served, monkeypatch, "/jobs", DESKTOP, "light", scripts=[STUB], ready="")
     assert wait_for(browser, UP, 25.0)
     browser.evaluate((ROW % "weekly-report") + ".querySelector('.jb-chev').click(); ''")
-    assert wait_for(browser, "document.querySelectorAll('#jb-body .jb-xr').length === 1", 10.0)
+    assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-xr').length === 1", 10.0)
     labels = browser.evaluate(ROWS_OF)
     for want in ("Category", "Flags", "Failure flow", "Lane note"):
         assert want in labels, (want, labels)
-    text = browser.evaluate("document.querySelector('#jb-body .jb-xr').textContent")
+    text = browser.evaluate("document.querySelector('#jb-sections .jb-xr').textContent")
     assert "not in git" in text and "kept for the weekly report only" in text and "demo" in text, text
-    assert "service unit: the file is not in git" not in browser.evaluate("document.querySelector('#jb-body .jb-xr').innerText"), "the reason is not inline"
+    assert "service unit: the file is not in git" not in browser.evaluate("document.querySelector('#jb-sections .jb-xr').innerText"), "the reason is not inline"
     # a job with none of these shows none of the rows
     browser.evaluate((ROW % "weekly-report") + ".querySelector('.jb-chev').click(); ''")
     browser.evaluate((ROW % "quiet-job") + ".querySelector('.jb-chev').click(); ''")
-    assert wait_for(browser, "document.querySelectorAll('#jb-body .jb-xr').length === 1", 10.0)
+    assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-xr').length === 1", 10.0)
     labels = browser.evaluate(ROWS_OF)
     for none in ("Flags", "Failure flow", "Lane note"):
         assert none not in labels, (none, labels)
@@ -119,8 +119,8 @@ def test_the_reason_behind_a_flag_opens_on_a_click_and_shuts_on_a_second(served,
     open_at(browser, served, monkeypatch, "/jobs", DESKTOP, "light", scripts=[STUB], ready="")
     assert wait_for(browser, UP, 25.0)
     browser.evaluate((ROW % "weekly-report") + ".querySelector('.jb-chev').click(); ''")
-    assert wait_for(browser, "document.querySelectorAll('#jb-body .jb-xr .jb-flagb').length === 2", 10.0)
-    btn = "document.querySelector('#jb-body .jb-xr .jb-flagb')"
+    assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-xr .jb-flagb').length === 2", 10.0)
+    btn = "document.querySelector('#jb-sections .jb-xr .jb-flagb')"
     shown = f"(() => {{ const p = document.getElementById({btn}.getAttribute('aria-controls')); return !p.hidden && p.getClientRects().length > 0; }})()"
     assert not browser.evaluate(shown), "hover or focus alone shows nothing"
     browser.evaluate(f"{btn}.click(); ''")

@@ -61,6 +61,7 @@ class AppState:
         weekly_reset: Callable,
     ) -> None:
         self.roles = S.RolesCache(settings)
+        self.roster = S.RosterCache(settings)
         self.models = TR.ModelCache()
         # which front agents have a reply the owner has not opened yet (unread.py): the sidebar's orange count
         self.read_state = UR.ReadState(settings.state_dir / UR.FILE_NAME, settings.projects_dir, store_root=settings.sala_state_dir)
