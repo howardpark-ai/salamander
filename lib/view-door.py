@@ -102,6 +102,7 @@ def _load_identity():
     here = os.path.dirname(os.path.abspath(__file__))
     spec = importlib.util.spec_from_file_location("web_identity", os.path.join(here, "web-identity.py"))
     mod = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True      # no compiled module is left in the checkout
     spec.loader.exec_module(mod)
     return mod
 
