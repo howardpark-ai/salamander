@@ -1186,14 +1186,14 @@ _pset_told() { local id="$1" e; shift; for e in "$@"; do _set_drop "$id" tell "$
 _inbox_push() {
     local target="$1" pane mpid="" sock
     pane=$(tmux list-panes -t "$(tmux_win_t "$target")" -F '#{pane_id}' 2>/dev/null | head -1)
-    [ -n "$pane" ] && mpid=$(claude_pid_under "$(tmux display -p -t "$pane" '#{pane_pid}')" 2>/dev/null)
+    [ -n "$pane" ] && mpid=$(claude_pid_pushable "$(tmux display -p -t "$pane" '#{pane_pid}')" 2>/dev/null)
     [ -n "$mpid" ] || return 2
     sock=$(session_socket "$mpid"); [ -n "$sock" ] || return 4
     session_push "$sock" "$2" >/dev/null 2>&1 || return 4
 }
 # pset_tell <id> — tell SALA_PSET_TARGET (a session name, unset = none: a front agent) about the set's session/owner items
-# not told yet, `[for <owner>]` on the first line of the text. A target that is not live or whose push fails changes
-# nothing: the items go out as one post to sala's alert destination (config BRIEFING_BOT_*) naming `sala provision --sets`, and count as told (nothing to retry against).
+# not told yet, `[for <owner>]` on the first line of the text. A target that is not live changes
+# nothing: the items go out as one post to sala's alert destination (config BRIEFING_BOT_*) naming `sala provision --sets`, and count as told (nothing to retry against). A live target whose push fails (exit 4) keeps its items open: the one post, retried each tick.
 pset_tell() {
     local id="$1" txt tells trc=0
     # the list first, then the text: an item added in between is sent and told again later, never marked told unsent
@@ -1205,6 +1205,10 @@ pset_tell() {
             _set_locked _pset_told "$id" "${tells[@]}"; pset_log "set $id: told $SALA_PSET_TARGET about ${#tells[@]} item(s)"; return 0
         fi
         pset_log "set $id: $SALA_PSET_TARGET (SALA_PSET_TARGET) could not be told (exit $trc)"
+        if [ "$trc" = 4 ]; then   # the session is live but nothing reached it: not told; the Slack post goes out once, the tick retries the push
+            [ "$(set_val "$id" tellfail)" = 1 ] || sala_post "⚠️ *Provision $(set_val "$id" label) left $(plural "${#tells[@]}" item) that $SALA_PSET_TARGET did not receive*" "the push to its inbox failed, so the items stay open and are retried" "the items and the commands that settle them: sala provision --sets (set $id)" "Details: $SALA_PSET_LOG"
+            _set_locked _set_put "$id" tellfail 1; pset_log "set $id: ${#tells[@]} item(s) NOT delivered, kept open (not counted as told)"; return 0
+        fi
     fi
     sala_post "⚠️ *Provision $(set_val "$id" label) left $(plural "${#tells[@]}" item) with nobody to hand them to*" "no session is set to take them (SALA_PSET_TARGET), so they are posted here instead of a session's inbox" "the items and the commands that settle them: sala provision --sets (set $id)" "Details: $SALA_PSET_LOG"
     _set_locked _pset_told "$id" "${tells[@]}"; pset_log "set $id: ${#tells[@]} item(s) posted to Slack instead"
@@ -2930,6 +2934,15 @@ _own_claude_under() {
                       q = pp[q]; d++ } }
               if (best == "") exit 1
               print best }'
+}
+# claude_pid_pushable <root-pid> → the claude under root a message can be pushed to: of several (an outer launcher claude with no registry row
+# above the session's own), the nearest one that has a registry row with a messaging socket that exists (_own_claude_under's rule among those
+# only, so a nested helper without a row stays ignored); none has one: claude_pid_under's pick, as before.
+claude_pid_pushable() {
+    local pids reg="" p c; _claude_pids_r pids || return 1
+    for p in $pids; do [ -n "$(session_socket "$p")" ] && reg+="$p "; done
+    if [ -n "$reg" ]; then c=$(_own_claude_under "$1" $reg) && [ -n "$c" ] && { printf '%s\n' "$c"; return 0; }; fi
+    _own_claude_under "$1" $pids
 }
 claude_alive() {  # <pid> → 0 while that pid is a process named claude (a number reused by another program is not)
     local _c=""
