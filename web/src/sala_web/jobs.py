@@ -1,6 +1,6 @@
 """The recurring jobs of both machines, with each one's on/off switch (GET /api/jobs, POST /api/jobs/<job>/switch).
 
-One row a job: name, use (one phrase), machine, state (on | off), lane, owner (the job's X-Project=), schedule in plain words, next run, last result.
+One row a job: name, use (one phrase; use_ko the unit file's Korean one, "" when it has none), machine, state (on | off), lane, owner (the job's X-Project=), schedule in plain words (plain_parts: the same as data, which the page words itself in Korean), next run, last result.
 The rows come from what the Schedules tab already reads (schedules.py: systemd, never a write) with two additions read from the state folder:
 
   job-off/<job>         the marker `sala job off` leaves: the job is off while the file exists (lib/unitjob.py). Read at each answer, so a switch shows at once.
@@ -70,9 +70,9 @@ def job_rows(reading: dict, state_dir: Path, machine: str) -> list[dict]:
         is_off = t.get("scope") == "user" and name in off
         nxt = None if is_off else t.get("next")
         rows.append({
-            "name": name, "use": t.get("summary") or "", "machine": machine, "state": "off" if is_off else "on",
+            "name": name, "use": t.get("summary") or "", "use_ko": t.get("summary_ko") or "", "machine": machine, "state": "off" if is_off else "on",
             "switchable": t.get("scope") == "user", "lane": t.get("lane"), "owner": t.get("project"),
-            "schedule": t.get("plain") or "", "next": nxt, "last": last_result(t),
+            "schedule": t.get("plain") or "", "plain_parts": t.get("plain_parts"), "next": nxt, "last": last_result(t),
         })
     return rows
 
