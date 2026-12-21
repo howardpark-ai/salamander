@@ -62,6 +62,7 @@ ALLOW_PATTERNS = tuple(re.compile(p) for p in (
     r"/api/v3/item/" + NAME,                # the board item sheet
     r"/api/v3/canvas/\d{1,9}",
     r"/api/resolve/" + NAME,                # a session reference to the session it is now
+    r"/api/image/[0-9A-Fa-f-]{8,64}/[0-9A-Fa-f-]{8,64}/\d{1,9}/-?\d{1,9}",   # a chat image the transcript holds (read-only; the route answers only the raster types, read from the transcript by its two ids)
     r"/static/[A-Za-z0-9._~%/-]{1,200}",    # the page's own scripts, styles, fonts and icons
 ))
 
@@ -78,7 +79,8 @@ The door adds the identity headers `sala web-identity` prints, never forwards th
   - any method but GET and HEAD (the two beacons a page posts on load, /api/chat/rendered and /api/read, are refused and never reach sala-web);
   - any path off the list: the pages /, /chat, /board, /overview and /s/<name>; /static/*; and the read-only /api routes config, account, prefs,
     overview, sessions, lane-names, board-items, chat, chat/thread, chat/replies, chat/ready, quota, credit, spend, s/<pid>/transcript, s/<pid>/stream,
-    sleeping/<name>/transcript, v3/item/<key>, v3/canvas/<n> and resolve/<ref>. Never /terminal, /api/shell, /api/debug, /api/upload, /api/push,
+    sleeping/<name>/transcript, v3/item/<key>, v3/canvas/<n>, resolve/<ref> and image/<id>/<id>/<n>/<n> (a chat image the
+    transcript holds). Never /terminal, /api/shell, /api/debug, /api/upload, /api/push,
     /api/spawn or /api/bedrock-key.
 
 --lang ko|en    the interface language of the render. sala-web does not read Accept-Language: the language is the saved page setting (prefs `lang`), which
