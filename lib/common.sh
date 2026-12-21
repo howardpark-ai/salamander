@@ -5163,6 +5163,13 @@ SALA_LIMIT_STATE="${SALA_LIMIT_STATE:-$SALA_LOG_DIR/salamander-limit.json}"; SAL
 #   Haiku 5.5  global.anthropic.claude-haiku-5-5    Anthropic's Models overview and "Claude in Amazon Bedrock" pages, and the Claude Code page says the
 #              prefix goes onto the built-in id; no primary doc prints these two global. strings. Unverified until a first launch: if Bedrock
 #              refuses one, set SALA_LANE_BEDROCK_SONNET_MODEL / _HAIKU_MODEL in the sala config (the lane then runs as the ids say, nothing else changes)
+# which of the model pins below the owner set (the config or the environment), taken before the defaults hide it: the newer-model
+# dialog is answered from a set pin only, never from a built-in default (lib/stuck.sh sq_model_pick)
+if [ -z "${SALA_LANE_MODELS_SET+x}" ]; then
+    SALA_LANE_MODELS_SET=""
+    for _lm in SALA_LANE_BEDROCK_{OPUS,SONNET,HAIKU}_MODEL SALA_LANE_AWSPLATFORM_{OPUS,SONNET,HAIKU}_MODEL; do [ -z "${!_lm:-}" ] || SALA_LANE_MODELS_SET+=" $_lm"; done
+    unset _lm
+fi
 : "${SALA_LANE_BEDROCK_OPUS_MODEL:=global.anthropic.claude-opus-5-5}"
 : "${SALA_LANE_BEDROCK_SONNET_MODEL:=global.anthropic.claude-sonnet-5-5}"
 : "${SALA_LANE_BEDROCK_HAIKU_MODEL:=global.anthropic.claude-haiku-5-5}"

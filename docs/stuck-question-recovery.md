@@ -66,9 +66,11 @@ does and posts at once.
 - **The Your move row**: wherever a notice is posted, the instant alert's or the watch's 90 s post, sala also runs
   stackshot's `client.py post terminal-prompt open --session <name> --question=<the post's summary, one line, 200 characters
   at most> --sender sala-stuck` (`sq_row_open`), which opens a "Your move" row for the owner (a second open for the same session
-  updates the question), and records `row=1` (with `pane` and `sess`) in `stuck.state`. It runs after the post, under
+  updates the question), and records `row=1` (with `pane`, `sess` and `board`) in `stuck.state`. For a session the roster puts on a board
+  other than the default one (`lib/roster.py board-of`), `open` and `clear` carry `--board <name>`: the server refuses a row for another
+  board's session. It runs after the post, under
   `timeout` (`SALA_STUCK_ROW_TIMEOUT`, 10 s), with stdin from `/dev/null` and its answer in the sala log, never in the notice;
-  a failure, or a stackshot that does not have the call yet, is logged and changes nothing about the post, its retry or its
+  a failure (the client's refusal in full, its own lines first, up to 4,000 characters), or a stackshot that does not have the call yet, is logged and changes nothing about the post, its retry or its
   dedup (the row is not retried for the same question). `... terminal-prompt clear --session <name> --sender sala-stuck` closes
   it (`sq_settle`) at the earliest of: the watch tick that finds the question gone (or the session gone), and a PostToolUse or
   Stop hook run in that pane (`hook.sh` `_row_check`, only when `stuck.state` holds a `pane=` line for it; the hook clears in
@@ -238,7 +240,7 @@ dialog (a version that draws no footer is skipped, not answered), and a real boa
 
 ## Dialogs sala answers itself
 
-An ordinary user never solves a stuck prompt in the terminal. Two dialogs of the CLI have a mechanical answer, so the stuck watch
+An ordinary user never solves a stuck prompt in the terminal. Three dialogs of the CLI have a mechanical answer, so the stuck watch
 (`stuck_tick`, `sq_heal` in `lib/stuck.sh`) answers them from the screen, the way `resume_wait` answers "Resume this conversation?" for a
 resume sala typed, instead of posting them:
 
@@ -246,6 +248,11 @@ resume sala typed, instead of posting them:
 |---|---|---|
 | The resume menu: "This session is Nh old and N k tokens", rows "Resume from summary", "Resume full session as-is", "Don't ask again" (and "Resume this conversation?") | the row that resumes the FULL session: Enter when the cursor is on it, else its number; nothing is lost, as in the Full resume note of `docs/design-notes.md` | the screen is not exactly that menu |
 | The "Select model" picker (a bare `/model`) | Esc: it closes and changes nothing | a `sala op model` naming the session is queued, running or waiting, or the recycle lock is held (a relaunch or a hand-run `sala model` may have opened it) |
+| "Newer &lt;family&gt; model available" (the CLI's check of a pinned model at startup): rows "1. Yes", "2. No" | "Yes" (Enter when the cursor is on it, else `1`), and only when the model it offers is the recorded pick. The CLI then writes that model to its user settings and restarts. "No" is never pressed | no pick is recorded, or the pick names another model; the text differs in any way from the dialog of CLI 2.1.354 |
+
+The **recorded pick** for a family is the session's own full model id (`sala model`) when it is of that family, else the model pin of its lane
+(`SALA_LANE_BEDROCK_*_MODEL`, `SALA_LANE_AWSPLATFORM_*_MODEL`) when the config or the environment sets it. A family alias (`opus`) names no
+version and a built-in default pin is nobody's pick, so neither is answered. A dialog left unanswered is posted and gets its row.
 
 How: the screen is read, and a key goes in only when it is exactly the dialog (the title, a cursor on a numbered row, the rows that name
 the answer, and the footer as the screen's last line, so the same words quoted above the input box, typed into the prompt or reworded are
@@ -254,7 +261,7 @@ after the first; a pane in copy mode is taken out of it first. Any other screen 
 did not clear (it is not keyed again until it has gone). The dialog must have been on the screen for `SALA_HEAL_AFTER` seconds (60, so the
 second tick), which leaves a relaunch's own answer first, and a pane someone is attached to (`SALA_PAUSE_QUIET`) is left to them. An answer writes one
 line to the watch log naming the dialog and the pane (no screen text); nothing is posted and no board row opens, and the instant alert
-(`sq_instant`) stays quiet for these two dialogs for the same reason. The exit dialog is the older case of the same rule (`sq_exit_dialog`).
+(`sq_instant`) stays quiet for these dialogs for the same reason. The exit dialog is the older case of the same rule (`sq_exit_dialog`).
 
 Not answered by the watch on purpose: the folder-trust dialog ("Do you trust the files in this folder?"). sala never makes the folder a pane starts in
 (`spawn --cwd` is the caller's folder, the default is `$HOME`; nothing in `lib/spawn.sh` creates or registers it), and trusting a folder lets
