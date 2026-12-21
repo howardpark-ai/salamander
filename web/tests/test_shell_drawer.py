@@ -149,12 +149,12 @@ def test_the_markup_has_the_button_and_the_drawer():
 
 def test_the_button_is_on_every_page_and_nothing_loads_before_it_is_used(chat, fake):
     b = chat
-    wide(b)   # from 641 px the button is in the bar on every page; on a phone the chat page holds it in the menu (test_v3_bar_one_row_ui.py)
+    wide(b)   # at every width the bar has no Shell button: the account popup's row presses the page's own, hidden one (test_v3_bar_one_row_ui.py)
     for hash_ in (f"#s={NAME}", "#sessions", "#new"):
         b.evaluate("location.hash = %s; ''" % json.dumps(hash_))
         settle(b)
         s = st(b)
-        assert s["btnShown"] and s["btn"]["r"] <= s["vw"], (hash_, s["btn"])
+        assert not s["btnShown"], (hash_, s["btn"])
         assert s["expanded"] == "false" and s["hidden"] and s["frames"] == [] and not s["open"], (hash_, s)
     assert b.evaluate("document.querySelector('#shell-btn').getAttribute('aria-label')") == "Shell"
     assert fake.opens == 0 and fake.keys == []
@@ -280,7 +280,7 @@ def test_a_wide_screen_docks_the_drawer_under_the_composer(chat, fake):
     b = chat
     wide(b)
     s = st(b)
-    assert s["btnShown"] and s["btn"]["h"] <= 36
+    assert not s["btnShown"]   # the button is the popup row's hidden target
     click(b, "#shell-btn")
     assert until(b, "document.querySelectorAll('#shell-term iframe').length")
     settle(b)
@@ -339,7 +339,7 @@ def test_open_state_survives_a_reload_and_leaving_for_the_overview(chat, fake):
     b.evaluate("document.querySelector('#shell-term iframe').dataset.mark = 'kept'; location.hash = '#sessions'; ''")
     settle(b)
     s = st(b)
-    assert not s["hidden"] and s["btnShown"] and s["drawer"]["b"] >= s["vh"] - 1       # still there on the Overview, at the bottom
+    assert not s["hidden"] and s["drawer"]["b"] >= s["vh"] - 1       # still there on the Overview, at the bottom
     assert b.evaluate("document.querySelector('#shell-term iframe').dataset.mark") == "kept"
     b.evaluate("location.hash = '#s=%s'; ''" % NAME)
     settle(b)

@@ -41,6 +41,13 @@ html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .wait-subj .v3-title {
 html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .wait-subj .v3-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* a wide screen: the row that a press on its title opened (v3-strip.js) ends with the link to the item's page; a row with no answer frame shows its whole title */
+/* the open row's words (v3-strip.js paintWords): the ask, the options, a step's words; the board's own frame, when it is up, draws them itself */
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .wait-row > .v3-words { margin: 4px 0 0; font-size: 13px; line-height: 20px; color: var(--text); overflow-wrap: anywhere; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .wait-row > .v3-words[hidden], html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .wait-row.ans-framed > .v3-words { display: none; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .v3-words p { margin: 0 0 4px; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .v3-words .ans-step-link { color: inherit; text-decoration: underline; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .v3-opts { margin: 0 0 4px; padding: 0 0 0 20px; }
+html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .v3-opts .v3-rec { font-weight: 600; }
 html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .wait-row > .v3-more { margin: 4px 0 0; font-size: 13px; line-height: 20px; }
 html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .wait-row > .v3-more > .v3-page { display: inline-block; padding: 4px 0; color: var(--text); text-decoration: underline; }
 html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .wait-row > .v3-more > .v3-page:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -103,15 +110,8 @@ html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .back-row.show-exact .
   html[data-ui="v3"] :is(#chat-strip-wait, #chat-wait-band) .wait-subj .v3-title { align-self: center; min-height: 44px; padding-block: 12px; }
 }
 
-/* a wide screen: the open list (of the bar, v3-bar.css) is in the tabs' column, so its 920 px column sits under the tabs as it did; up to 920 px (the column's own width) it spans the bar */
-@media (min-width: 921px) {
-  html[data-ui="v3"] #v3-bar #chat-strip-wait .wait[role="tabpanel"] { grid-column: 2; }
-}
-
-/* up to 920 px the open list spans the bar, where the strip's 40vh bounds nothing (a subgrid's rows): the list is cut here, so a long one scrolls; a wide screen keeps its column uncapped */
-@media (max-width: 920px) {
-  html[data-ui="v3"] #v3-bar #chat-strip-wait .wait[role="tabpanel"] { max-height: 40vh; }
-}
+/* the open list is a card under the top edge (v3-rail.css), where the strip's 40vh bounds nothing (the bar has no height): it is cut here, so a long list scrolls */
+html[data-ui="v3"] #v3-bar #chat-strip-wait .wait[role="tabpanel"] { max-height: min(40vh, calc(var(--app-h, 100dvh) - 170px)); }
 
 /* the item's number on an "On it" row is a link to the item's page (app.js chatWaitRow). Its words are cut with an ellipsis in an inner span, so the link itself clips nothing and its
    ::after is the 44 px target: 6 px above the line, the line, 20 px below, lying over the title's lower padding (no text there) and the row's own padding */

@@ -209,6 +209,26 @@ def test_a_read_within_15_seconds_makes_no_second_request(world):
     assert get(world).status_code == 200 and len(asked(world["ss"])) == 2
 
 
+def test_two_reads_of_one_key_at_once_make_one_request(world, monkeypatch):
+    """The sheet and a strip row's words ask for the same item together: the board is read once and both get the copy."""
+    import threading
+    import time
+
+    reader, real, calls = world["client"].app.state.item_reader, IP.ItemReader._get, []
+
+    def slow(route, *a, **k):
+        calls.append(1)
+        time.sleep(0.3)
+        return real(reader, route, *a, **k)
+
+    monkeypatch.setattr(reader, "_get", slow)
+    out = []
+    ts = [threading.Thread(target=lambda: out.append(reader.read("4417")[0])) for _ in range(4)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert out == [200] * 4 and len(calls) == 1
+
+
 def test_each_key_has_its_own_copy(world):
     world["ss"].items["12"] = {"title": "Other"}
     assert get(world).json()["title"] == SAMPLE["title"] and get(world, "12").json()["title"] == "Other"

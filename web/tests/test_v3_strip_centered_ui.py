@@ -48,14 +48,14 @@ def test_the_chips_are_centred_on_the_bar(served, browser, monkeypatch, size, sc
         browser.evaluate(SQUEEZE)
         steady(browser, "#chat-strip-wait")
     m = browser.evaluate(MEASURE_CENTERS)
-    if size == PHONE:
+    if True:   # the top is the phone's at every width
         # a phone's strip draws no chip and the bar no Shell, Reload or menu button (Advanced off): what is on the row is the drawer's button, centred on the bar, and a bar
         # of one 44 px row however long the counts and the squeezed tab are (the tabs are not drawn to wrap)
         assert len(m["chips"]) == 1 and all(c["h"] == 0 for c in m["chips"]) and m["icons"] == [], m
         # the bar has no height on a phone: the button floats 8 px under the safe area's edge, so its centre is 8 + 22 px under it
-        rail = browser.evaluate("(() => { const b = document.getElementById('v3-rail-open').getBoundingClientRect(); return (b.top + b.bottom) / 2; })()")
+        rail = browser.evaluate("(() => { const e = document.getElementById('v3-rail-open'); if (!e.getClientRects().length) return null; const b = e.getBoundingClientRect(); return (b.top + b.bottom) / 2; })()")
         top = browser.evaluate("parseFloat(getComputedStyle(document.getElementById('main')).paddingTop) || 0")
-        assert abs(rail - (top + 30)) <= 1 and m["barH"] <= 46, (rail, m)
+        assert (rail is None or abs(rail - (top + 30)) <= 1) and m["barH"] <= 46, (rail, m)   # a docked sidebar has no drawer button
         return
     assert len(m["chips"]) == 1 and m["icons"], m
     if squeeze:

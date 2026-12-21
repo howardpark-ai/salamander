@@ -264,10 +264,7 @@ html[data-ui="v3"] #v3-acc-pop #v3-color-pick .ct-btn {
 }
 html[data-ui="v3"] #v3-acc-pop #v3-color-pick .ct-btn:hover { background: var(--hover); }
 
-/* the account popup's Shell and Reload rows: a phone's (up to 760 px), where the bar has neither button; from 761 px the bar's own buttons are drawn and the popup has no second pair */
-@media (min-width: 761px) {
-  html[data-ui="v3"] #v3-acc-pop #v3-sec-tools { display: none; }
-}
+/* the account popup's Shell and Reload rows: the bar has neither button, on a phone or on a wide screen */
 html[data-ui="v3"] #v3-acc-pop .v3-acc-tool { width: 100%; border: 0; background: none; font: inherit; font-size: 15px; text-align: left; cursor: pointer; padding-right: 12px; }
 html[data-ui="v3"] #v3-acc-pop .v3-acc-tool:hover { background: var(--hover); }
 html[data-ui="v3"] #v3-acc-pop .v3-acc-tool:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
