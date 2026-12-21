@@ -22,10 +22,10 @@ def board_item(n, state="open", message_id=None, ago=300):
 
 def test_the_count_is_the_length_of_the_list_with_and_without_the_board():
     rows = [line(f"line {n}", ago=n * 10) for n in range(5)]
-    assert len(PR.compute(rows, [], None)) == 5
+    assert [r["n"] for r in PR.compute(rows, [], None)] == [5]      # five open prompts with no item are one row that says how many
     items = [board_item(1), board_item(2)]
     both = PR.compute(rows + own(items)[0], [((), False)] * 5 + own(items)[1], items)
-    assert len(both) == 7
+    assert len(both) == 3 and sum(r.get("n", 1) for r in both) == 7
 
 
 def test_the_input_lines_are_not_changed():
@@ -54,14 +54,13 @@ def test_no_cap_every_row_stays_newest_first_and_the_count_is_the_true_total():
     lines = [line(f"line {n}", ago=1000 + n) for n in range(6)]
     items = [board_item(n, ago=10 * n + 1) for n in range(1, 8)]
     got = PR.compute(lines + own(items)[0], [((), False)] * 6 + own(items)[1], items)
-    assert len(got) == 13
+    assert len(got) == 8 and sum(r.get("n", 1) for r in got) == 13      # the six item-less prompts are one row, counted six
     assert [r["sent"] for r in got] == sorted((r["sent"] for r in got), reverse=True)
-    assert [r["item"]["id"] for r in got[:7]] == [f"demo#{n}" for n in range(1, 8)] and got[7]["text"] == "line 0"
-    assert got[-1]["text"] == "line 5"
+    assert [r["item"]["id"] for r in got[:7]] == [f"demo#{n}" for n in range(1, 8)] and got[7]["text"] == "line 0" and got[7]["n"] == 6
 
 
 def test_thirty_rows_are_thirty_rows_newest_first():
-    lines = [line(f"line {n}", ago=100 + n) for n in range(30)]
+    lines = [line(f"line {n}", ago=100 + n, state="answer-ready", mid=f"u{n}", answer=f"r{n}") for n in range(30)]      # rows that wait on a reply each stay a row
     got = PR.compute(lines, [((), False)] * 30, [])
     assert [r["text"] for r in got] == [f"line {n}" for n in range(30)]
     assert len(PR.newest(got + [dict(r, text="more") for r in got])) == 60

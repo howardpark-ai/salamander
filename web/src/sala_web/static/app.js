@@ -605,7 +605,10 @@ function buildChatStrip() {
   document.addEventListener("click", (e) => { if (!bandPop.hidden && !bandHelp.contains(e.target)) bandOpen(false); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing && !bandPop.hidden) { bandOpen(false); if (bandPop.contains(document.activeElement)) bandHelp.focus(); } });
   const band = $("#chat-wait-band");
-  band.replaceChildren(el("div", { class: "wait-band-head" }, bandLine, bandHelp, bandPop), onit);
+  // the fold: a disclosure button over the whole head text (chevron, the words and the count); it hides the list, never the head. The state is the device's own (CHAT_FOLD_KEY)
+  const bandFold = el("button", { type: "button", class: "wait-band-fold", "aria-expanded": "true", "aria-controls": "chat-strip-onit-panel" }, el("span", { class: "chev", "aria-hidden": "true" }), bandLine);
+  bandFold.addEventListener("click", () => { chatView.waitFolded = !chatView.waitFolded; chatSaveFold(chatView.waitFolded); paintChatWait(); });
+  band.replaceChildren(el("div", { class: "wait-band-head" }, bandFold, bandHelp, bandPop), onit);
   // the switch: shows or hides the kept-back lines of the thread (a class on the body; the server already holds back the turns the owner did not start)
   const sw = el("input", { type: "checkbox", id: "chat-strip-kept" });
   sw.checked = chatView.kept;
@@ -614,7 +617,7 @@ function buildChatStrip() {
   const kept = el("div", { class: "kept-row" },
     el("label", { class: "kept-toggle", for: "chat-strip-kept" }, sw, swText, countEl));
   $("#chat-strip").replaceChildren(kept);
-  chatView.ui = { waitList, waitNote, moveNone, onitNote, openOrig, wait, onit, onitList, band, bandLine, bandPop, bandHelp, bandOpen, help, pop, moveTab, moveLine, swText, countEl };
+  chatView.ui = { waitList, waitNote, moveNone, onitNote, openOrig, wait, onit, onitList, band, bandLine, bandFold, bandPop, bandHelp, bandOpen, help, pop, moveTab, moveLine, swText, countEl };
 }
 // the lines of the bar's (?), each [key] or [key, vars]: the note on the owner's moves (the band's own (?) has its note, chat.onit.note)
 function chatHelpParts(group) {
@@ -660,7 +663,7 @@ function chatOpenList(key) {
 }
 // the pinned bar and its list of the owner's moves (shown only while it is opened), and the band above the input with the messages still waiting for an answer (drawn only while one waits, in the chat view)
 function paintChatWait() {
-  const u = chatView.ui, d = chatView.data || {}, n = chatMoveCount(d), onIt = d.motion || [], onCount = d.count | 0;   // the header number is the server's `count` of the list: this page counts nothing
+  const u = chatView.ui, d = chatView.data || {}, n = chatMoveCount(d), onIt = d.motion || [], onCount = chatPromptCount(onIt);   // the header number: the open prompts the rows stand for (a grouped row says how many in `n`), summed from what the server sent
   const open = chatView.waitOpen;
   $("#chat-strip-wait").hidden = !chatEntryOn();   // never by the counts: the bar and its tab are there at 0 too, on every page; only no chat session hides it
   u.wait.hidden = !open;
@@ -673,11 +676,23 @@ function paintChatWait() {
   paintChatBand(onIt, onCount, group);
   if (window.SalaV3Waits) SalaV3Waits.paint({ on: chatEntryOn(), n, onit: onCount, group });   // the sidebar's counts say the same numbers the bar and the band do
 }
+// the number of open prompts a list of rows stands for: the sum of each row's `n` (one for a row of one prompt), not the number of rows
+function chatPromptCount(rows) { return rows.reduce((a, m) => a + (m.n > 1 ? m.n | 0 : 1), 0); }
+// whether the owner folded the band, kept on this device only (one key); a browser that refuses its storage keeps the fold for the page's life
+const CHAT_FOLD_KEY = "sala.chat.wait-folded";
+function chatLoadFold() { try { return localStorage.getItem(CHAT_FOLD_KEY) === "1"; } catch { return false; } }   // a private window has no storage
+function chatSaveFold(on) { try { if (on) localStorage.setItem(CHAT_FOLD_KEY, "1"); else localStorage.removeItem(CHAT_FOLD_KEY); } catch { /* private window */ } }
 // the band above the input: there while the chat view is open and a message waits, so it holds the room of its rows only then
 function paintChatBand(onIt, onCount, group) {
   const u = chatView.ui, show = chatSelected() && onIt.length > 0;
+  if (chatView.waitFolded === undefined) chatView.waitFolded = chatLoadFold();
+  const folded = chatView.waitFolded;
   u.band.hidden = !show;
-  u.bandLine.textContent = tl("chat.onit.line", { n: onCount });
+  u.bandLine.textContent = tl("chat.onit.line", { n: onCount });      // the open PROMPTS, so a folded band still says how many messages wait
+  u.onit.hidden = folded;
+  u.bandFold.setAttribute("aria-expanded", String(!folded));
+  u.bandFold.setAttribute("aria-label", tl(folded ? "chat.onit.unfold" : "chat.onit.fold") + " · " + u.bandLine.textContent);
+  u.band.classList.toggle("folded", folded);
   u.onit.setAttribute("aria-label", u.bandLine.textContent);
   const parts = [["chat.onit.note", { group }]], says = JSON.stringify(parts);   // the band's own (?) note, with the first list's name
   if (u.bandPop.getAttribute("data-says") !== says) { u.bandPop.replaceChildren(...parts.map(([key, vars]) => el("span", tx(key, vars)))); u.bandPop.setAttribute("data-says", says); }
@@ -737,9 +752,25 @@ function cleanRowText(t) { return String(t || "").replace(INPUT_MARKS, " ").repl
 // the title of an "On it" row: the row's words with the marks taken out. A row that comes from a board item carries the item's own subject as its words (panelrows `_row`:
 // text = the item's title), so that is what it shows; nothing left says "Request" (chat.onit.untitled).
 function chatBackTitle(m) { return cleanRowText(m.text) || tl("chat.onit.untitled"); }
+// The words of a row's stage ({kind: "test" | "queue" | "live", by?: epoch seconds of the estimate}) as the attributes of a translated text (tx); null for a row with none,
+// which keeps its state word.
+function chatStageWords(m) {
+  const g = m && m.stage;
+  if (!g || typeof g.kind !== "string") return null;
+  if (g.kind === "queue") return tx("chat.stage.queue");
+  if (g.kind === "live") return tx("chat.stage.live");
+  if (g.kind !== "test") return null;
+  if (!(g.by > 0)) return tx("chat.stage.test");
+  const d = new Date(g.by * 1000), two = (n) => String(n).padStart(2, "0");
+  return tx("chat.stage.testBy", { time: two(d.getHours()) + ":" + two(d.getMinutes()) });
+}
 function chatBackRow(m, now) {
   const row = chatWaitRow({ subject: chatBackTitle(m), id: m.item && m.item.id, named: !!(m.item && m.item.named), url: m.item && m.item.url, ref: m.item && m.item.ref, home: m.item && m.item.home, idLink: !!(m.item && m.item.url) }, false);
   row.classList.add("back-row");
+  if (m.n > 1) {      // one row for several prompts of the session: the count is a small pill before the title (language-neutral: the number alone)
+    const t = row.querySelector(".wait-title, .wait-link");
+    if (t) t.prepend(el("span", { class: "back-n", title: tl("chat.onit.many", { n: m.n }), "aria-label": tl("chat.onit.many", { n: m.n }), text: String(m.n) }));
+  }
   row.line = m;
   row.meta = el("span", { class: "wait-meta" });
   row.wline.append(row.meta);
@@ -758,7 +789,8 @@ function chatBackRow(m, now) {
   const pressable = state === "held" && !!m.answer && m.pressable === true && !writing;     // the server names the one reply a press may open (deliveryqueue.head)
   if (pressable) { row.classList.add("pressable"); row.title = tl("chat.onit.pressHint"); }
   row.prepend(chatBackMark(writing ? "working" : state === "held" ? "ready" : state === "working" && m.replied === true ? "replied" : state));
-  row.wline.append(el("span", { class: "back-state " + (writing ? "working" : state === "held" ? "ready" : state), ...tx(writing ? "chat.onit.writing" : m.state === "working" && m.replied === true ? "chat.onit.workingReplied" : BACK_STATE_WORD[state]) }));
+  const stage = !writing && state === "working" ? chatStageWords(m) : null;      // a row of a board item says how far the item is (the server reads it from the item), in place of "Working"
+  row.wline.append(el("span", { class: "back-state " + (writing ? "working" : state === "held" ? "ready" : state), ...(stage || tx(writing ? "chat.onit.writing" : m.state === "working" && m.replied === true ? "chat.onit.workingReplied" : BACK_STATE_WORD[state])) }));
   paintBackRow(row, now);
   chatExactPress(row);
   if (pressable) {
@@ -2886,7 +2918,10 @@ window.addEventListener("popstate", (e) => {
   if (!st) {
     // an entry without a record (above): the same place again is a same-view navigation that wiped the record, put
     // back; else the entry is taken as it is and recorded
-    if (here() === shownHash()) { navWrite(was, here(), false); return; }
+    if (here() === shownHash()) {
+      if (SalaAddress.messageOf(location.hash) === null) navWrite(was, here(), false);   // a push's link only gained its fragment (#m=<id>): the hashchange below takes it, and writes the address
+      return;
+    }
     nav.pending = null;
     st = { layers: [], idx: ++nav.idx };
     navWrite(st, here(), false);
@@ -3626,12 +3661,39 @@ function openAt(name, uuid, place = null) {
     const s = state.current;
     const here = $("#chat").querySelector(`:scope > .msg[data-uuid="${CSS.escape(uuid)}"]`);
     // a fresh reset, then openAround; the chat session's own layer reads any entry itself (what its thread keeps back, an earlier transcript's too)
-    if (!here && pos !== null && s && (s.sessionId === f.session || inChatView(state.byName.get(name)))) selectSession(name, { force: true });
+    // (no line, a push's link: only the chat session's layer can find it, and it reads the thread afresh when the view just changed)
+    if (!here && s && (pos !== null ? s.sessionId === f.session || inChatView(state.byName.get(name)) : inChatView(state.byName.get(name)))) selectSession(name, { force: true });
     else focusEntry($("#chat"));
     return;
   }
   setTimeout(() => { if (state.focusAt === f) state.focusAt = null; }, 15000);   // the chat never loaded: forget it
 }
+// The chat of `name` is about to open (route) at the message `uuid` of its thread, as openAt would have it, with no go(): the address is the view's own already.
+function pendingFocus(name, uuid) {
+  const f = { name, uuid, pos: null, session: null };
+  setTimeout(() => { if (state.focusAt === f) state.focusAt = null; }, 15000);   // the chat never loaded: forget it
+  return f;
+}
+// A tap on a reply's notification in a page that is open already (sw.js posts it the link, or the shell loads the link and only its fragment changes): the same as Search's press.
+function openMessage(view, uuid) {
+  const name = view === "#chat" ? chatSessionName() : hashName(view);
+  if (name && uuid) openAt(name, uuid, { chat: view === "#chat" });
+}
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.addEventListener("message", (e) => {
+    const d = e.data;
+    if (!d || d.source !== "sala" || d.kind !== "open-message" || typeof d.id !== "string" || !d.id) return;
+    let view = null;
+    try { view = SalaAddress.read(new URL(String(d.url || ""), document.baseURI)); } catch { /* an address that is none */ }
+    if (view) openMessage(view, d.id);
+  });
+}
+window.addEventListener("hashchange", () => {
+  const id = SalaAddress.messageOf(location.hash), view = id && SalaAddress.read(location);
+  if (!id || !view) return;
+  if (nav.cur) navWrite(nav.cur, view, false);   // the address is the view's own path again (its history record put back: the fragment's entry has none)
+  openMessage(view, id);
+});
 function focusEntry(chat) {
   const f = state.focusAt;
   state.focusAt = null;
@@ -5472,20 +5534,22 @@ paintShellTip();
     // rewritten (replaceState), so Back is what it is for an /overview deep link
     navWrite(nav.cur, SalaAddress.fallback(!!chatSessionName()), false);
   }
+  const pushedTo = SalaAddress.takeMessage();   // a push's link `chat#m=<id>`: the chat opens at that message (below, as a Search result does)
+  if (pushedTo && hashName()) state.focusAt = pendingFocus(hashName(), pushedTo);
   if (location.hash && SalaAddress.read(location)) navWrite(nav.cur, here(), false);   // a link of before (/#s=<name>) leaves the address as the view's own path (address.js leaves a session's to this, which knows its id)
   route();  // the overview or the session; the session's draft goes back into the composer (selectSession)
   window.SalaSignin?.keeps({ save: keptForSignIn, restore: restoreFromSignIn });
   if (nav.reload) { const n = nav.reload; nav.reload = 0; navBack(n); }  // layers the page had before a reload are left: Back then leaves
   refreshSendButton();
   shellRestore();
-  setInterval(loadSessions, 10000);
+  setInterval(() => { if (!document.hidden) loadSessions(); }, 10000);   // a hidden page asks nothing; it refreshes when it is shown again (below)
   setInterval(checkVersion, 60000);
   setInterval(() => { if (!document.hidden) loadBoard(); }, BOARD_MS);
   setInterval(pollChatMarks, CHAT_MARKS_MS);   // whether or not the chat session is open; a hidden page asks nothing
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
     pollChatMarks();
-    if (state.selected) { loadSessions(); }  // a reply that landed while the page was hidden is read now that it is in view
+    loadSessions();  // the list, and a reply that landed while the page was hidden, is read now that it is in view
     if (Date.now() - board.lastAt > 5000) loadBoard();
   });
 })();

@@ -149,7 +149,6 @@ def freeze(browser, now: int) -> None:
 def test_a_row_shows_its_time_since_on_its_first_row_above_the_topic_in_no_tone(served, browser, monkeypatch, size):
     base = int(time.time())
     open_strip(browser, served, monkeypatch, size, motion=aged(base))
-    click(browser, ONIT_TAB)
     freeze(browser, base)
     got = browser.evaluate(ROWS)
     assert got["sum"] is None and got["empty"] is None and got["list"] and got["caps"] == 0, got
@@ -188,7 +187,6 @@ FIT = """(() => { const rows = [...document.querySelectorAll('#chat-strip-onit-p
 def test_a_very_long_title_is_cut_with_an_ellipsis_and_the_row_stays_two_rows_with_its_time_on_the_first(served, browser, monkeypatch, width):
     long_text = "a promise that keeps going and going " * 12
     open_strip(browser, served, monkeypatch, (width, 800 if width > 700 else 844), motion=[line("Short", 3600), line(long_text, 3600)])
-    click(browser, ONIT_TAB)
     short, long = browser.evaluate(FIT)
     # the long title is cut, not wrapped: clipped, with an ellipsis, in a row exactly as high as the short title's row (a third line would add 20 px)
     assert long["ellipsis"] == "ellipsis" and long["clipped"] and not short["clipped"], (short, long)
@@ -209,7 +207,6 @@ def test_a_line_that_belongs_to_a_board_item_links_to_it_like_a_row_of_the_first
     item = {"id": "demo#1", "url": "https://example.com/moves/1"}
     motion = [dict(line("Report on the first move", 3600), item=item), line("A line with no item", 60)]
     open_strip(browser, served, monkeypatch, size, motion=motion)
-    click(browser, ONIT_TAB)
     got = browser.evaluate(LINKED)
     first = got["move"][0]
     linked, plain = got["onit"]
@@ -234,7 +231,6 @@ def test_a_line_naming_its_own_item_draws_no_number_and_a_line_naming_another_it
     # stub hands the strip the rows as that server would
     motion = [dict(line("Report on the first move (demo#1)", 3600), item={**item, "named": True}), dict(line("Report on demo#2 for the first move", 60), item=item)]
     open_strip(browser, served, monkeypatch, size, motion=motion)
-    click(browser, ONIT_TAB)
     text = browser.evaluate("[...document.querySelectorAll('#chat-strip-onit-panel .wait-row .wait-subj')].map((n) => n.textContent)")
     # a named line draws no number label and its whole text is the link; a line naming another item keeps its item's number
     assert text == ["Report on the first move (demo#1)", "demo#1Report on demo#2 for the first move"], text
@@ -243,7 +239,6 @@ def test_a_line_naming_its_own_item_draws_no_number_and_a_line_naming_another_it
 @pytest.mark.parametrize("size", SIZES)
 def test_a_line_taken_off_leaves_the_list_and_the_count_follows(served, browser, monkeypatch, size):
     open_strip(browser, served, monkeypatch, size)
-    click(browser, ONIT_TAB)
     change(browser, motion=promises()[2:])
     assert wait_for(browser, f"{ONIT_TAB}.textContent.trim() === 'Waiting for an answer · 2'", 10.0)
     s = state(browser)
@@ -283,7 +278,6 @@ _HELP_CASES = [pytest.param(w, lang, id=f"{lang}-{w}") for lang in ("en", "ko") 
 def test_markup_in_a_line_is_drawn_as_text(served, browser, monkeypatch, size):
     bad = '<img src=x onerror="window.__ran=1"><b>bold</b>'
     open_strip(browser, served, monkeypatch, size, motion=[line(bad), line(bad + " https://example.com/x")])
-    click(browser, ONIT_TAB)
     rows = browser.evaluate(ROWS)["rows"]
     assert [(r["title"], r["href"]) for r in rows] == [(bad, None), (bad + " https://example.com/x", None)], rows
     assert browser.evaluate(f"[document.querySelectorAll('#chat-strip-wait img, #chat-strip-wait b, #{ONIT_PANEL} a').length, window.__ran === undefined]") == [0, True]

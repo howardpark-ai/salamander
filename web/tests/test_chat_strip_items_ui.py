@@ -16,7 +16,7 @@ import time
 import pytest
 
 from helpers_board_items_ui import wait_for
-from helpers_chat_onit_ui import ONIT_TAB, click, open_strip, waiting
+from helpers_chat_onit_ui import open_strip, waiting
 
 SIZES = [pytest.param((1280, 800), id="1280"), pytest.param((390, 844), id="390"), pytest.param((320, 640), id="320")]
 LONG = "running the slow nightly test with the full fixture set and checking the log for the cause " * 3
@@ -42,7 +42,6 @@ def items() -> list[dict]:
 @pytest.mark.parametrize("size", SIZES)
 def test_item_rows_show_the_progress_on_one_line_without_the_session_name(served, browser, monkeypatch, size):
     open_strip(browser, served, monkeypatch, size, hash_="v3/chat", motion=items())
-    click(browser, ONIT_TAB)
     assert wait_for(browser, "!document.getElementById('chat-strip-onit-panel').hidden && document.querySelectorAll('#chat-strip-onit-panel .back-row').length === 3", 10.0)
     rows = browser.evaluate(ROWS)
     first, second, third = rows
@@ -55,6 +54,5 @@ def test_item_rows_show_the_progress_on_one_line_without_the_session_name(served
 
 def test_no_explanation_of_an_item_row_opens_on_hover(served, browser, monkeypatch):
     open_strip(browser, served, monkeypatch, (390, 844), hash_="v3/chat", motion=items())
-    click(browser, ONIT_TAB)
     assert wait_for(browser, "document.querySelectorAll('#chat-strip-onit-panel .back-row').length === 3", 10.0)
     assert browser.evaluate("document.querySelectorAll('#chat-strip-onit-panel [role=tooltip], #chat-strip-onit-panel .back-row:hover .pop').length") == 0

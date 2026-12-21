@@ -148,7 +148,13 @@
     },
   };
 
-  window.SalaAddress = { path, read, here, url, fallback, board: BOARD, named: (fn) => { named = fn; } };
+  /* A push's link is `<view>#m=<id>`: the id of a message of that view's thread (its data-uuid). It names no view (path() has none), so the view is the path's
+     and the fragment is left over; takeMessage() hands it over once (app.js lights the message), and the address is rewritten to the view's own path. */
+  const messageOf = (hash) => { const m = /^#m=([^&]+)$/.exec(hash || ""); return m ? decode(m[1]) : null; };
+  let pushed = messageOf(location.hash);
+
+  window.SalaAddress = { path, read, here, url, fallback, board: BOARD, named: (fn) => { named = fn; },
+    messageOf, takeMessage: () => { const id = pushed; pushed = null; return id; } };
 
   const written = location.hash && path(location.hash);
   if (written !== "" && written !== null && !/^s\//.test(written) && read(location) !== null) history.replaceState(history.state, "", url(location.hash));   // a session's name waits for app.js: its address is not the name outside Advanced

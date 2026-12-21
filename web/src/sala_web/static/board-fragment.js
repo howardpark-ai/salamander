@@ -51,12 +51,85 @@
     h.replaceChildren();
     if (typeof window.SSI_init === "function") { try { window.SSI_init(h); } catch { /* the board's own cleanup failed: the host is empty anyway */ } }
   }
+  /* The board's page CSS is written for a page of its own (`html`, `body`, `:root`, bare tags): inserted as it is, it would restyle the shell. Each <style> of the fragment
+     is rebuilt rule by rule, from the browser's own parse of it, so that it reaches only the wrapper's content:
+       - a selector that starts at the page (`:root`, `html`, `body`, with any attribute or pseudo on it, e.g. `:root[data-theme=dark]`) names the wrapper instead, so the
+         board's variables, font, colors and background are still defined for its content; what is put on the page element (the shell's `data-theme`) stays a condition
+         on the page: `html[data-theme=dark] [data-ss-fragment]`;
+       - every other selector is made a descendant of the wrapper;
+       - @media, @supports, @layer and @container blocks are rebuilt inside; @font-face, @keyframes and the other at-rules stay as they are (global by name). */
+  const WRAP = "[data-ss-fragment]";
+  // the end of the selector part that starts at i: the first character matching `stop` outside any bracket, parenthesis or string
+  function partEnd(s, i, stop) {
+    let depth = 0, q = "";
+    for (; i < s.length; i++) {
+      const c = s[i];
+      if (q) { if (c === "\\") i++; else if (c === q) q = ""; continue; }
+      if (c === '"' || c === "'") q = c;
+      else if (c === "[" || c === "(") depth++;
+      else if (c === "]" || c === ")") depth--;
+      else if (depth === 0 && stop.test(c)) break;
+    }
+    return i;
+  }
+  function splitList(s) {   // a selector list at its top-level commas
+    const out = [];
+    for (let at = 0; at <= s.length; ) {
+      const end = partEnd(s, at, /,/);
+      out.push(s.slice(at, end).trim());
+      at = end + 1;
+    }
+    return out.filter(Boolean);
+  }
+  function scopeSelector(sel) {
+    const mods = { html: "", body: "" };
+    let rest = sel, took = false;
+    for (;;) {   // the leading `html`, `:root`, `body` compounds (`html body main` and `:root > body` too)
+      const m = /^(:root|html|body)(?![\w-])/i.exec(rest);
+      if (!m) break;
+      const end = partEnd(rest, 0, /[\s>+~,]/);
+      const mod = rest.slice(m[0].length, end);
+      if (m[1].toLowerCase() === "body") mods.body += mod; else mods.html += mod;
+      took = true;
+      rest = rest.slice(end);
+      const c = /^\s*[>\s]\s*/.exec(rest);
+      if (!c || !/^(:root|html|body)(?![\w-])/i.test(rest.slice(c[0].length))) break;
+      rest = rest.slice(c[0].length);
+    }
+    if (!took) return WRAP + " " + sel;
+    const head = (mods.html ? "html" + mods.html + " " : "") + (mods.body ? "body" + mods.body + " " : "");
+    return head + WRAP + rest;
+  }
+  function scopeRules(rules) {
+    let out = "";
+    for (const r of rules) {
+      if (r instanceof CSSStyleRule) {
+        const sel = splitList(r.selectorText).map(scopeSelector).join(", ");
+        const t = r.cssText;
+        out += sel + (t.startsWith(r.selectorText) ? t.slice(r.selectorText.length) : " {" + r.style.cssText + "}") + "\n";
+      } else if (r instanceof CSSGroupingRule) {
+        const t = r.cssText;
+        out += t.slice(0, t.indexOf("{")) + "{" + scopeRules(r.cssRules) + "}\n";
+      } else out += r.cssText + "\n";
+    }
+    return out;
+  }
+  function scopeStyles(frag) {
+    for (const el of Array.from(frag.querySelectorAll("style"))) {
+      try {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(el.textContent);
+        el.textContent = scopeRules(sheet.cssRules);
+      } catch { el.remove(); }   // a sheet that cannot be read is dropped: an unstyled board page, never a restyled shell
+    }
+    return frag;
+  }
   function swap(text, u) {
     const h = host();
     h.replaceChildren();
     const range = document.createRange();
     range.selectNodeContents(h);
-    h.appendChild(range.createContextualFragment(text));   // a script element made by the parser's fragment runs when it is inserted: the board's boot
+    h.appendChild(scopeStyles(range.createContextualFragment(text)));   // a script element made by the parser's fragment runs when it is inserted: the board's boot
     const w = h.querySelector("[data-ss-fragment]");
     w.setAttribute("data-url", keyOf(u));
     window.SSI_init(h);

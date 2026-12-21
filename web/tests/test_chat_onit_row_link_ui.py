@@ -18,7 +18,6 @@ import urllib.request
 import pytest
 
 from helpers_board_items_ui import wait_for
-from helpers_chat_onit_ui import ONIT_TAB, click
 from helpers_chat_session_view_ui import api_chat
 from helpers_v3_strip_ui import open_v3, tap_node
 
@@ -47,6 +46,7 @@ READ = r"""(async () => {
     const lh = parseFloat(getComputedStyle(title).lineHeight) || 20;
     const rec = { title: title.textContent, titleH: title.getBoundingClientRect().height, lh, row: box(row) };
     if (id) {
+      id.scrollIntoView({ block: 'center' });   // a person scrolls the capped list to a row first: what is probed is what covers the link, not the list's own edge
       const b = id.getBoundingClientRect(), cx = b.left + Math.min(b.width, 40) / 2;
       const at = (y) => { const e = document.elementFromPoint(cx, y); return !!e && (e === id || id.contains(e)); };
       const after = getComputedStyle(id, '::after');
@@ -68,7 +68,6 @@ def put_lang(served, lang: str) -> None:
 def show(browser, served, monkeypatch, lang: str, size: tuple[int, int]) -> dict:
     put_lang(served, lang)
     open_v3(browser, served, monkeypatch, size, doc=api_chat(waiting=[], motion=motion(int(time.time()))))
-    click(browser, ONIT_TAB)
     assert wait_for(browser, "!document.getElementById('chat-strip-onit-panel').hidden && document.querySelectorAll('#chat-strip-onit-panel .back-row').length === 5", 10.0)
     time.sleep(0.5)
     return browser.evaluate(READ)
