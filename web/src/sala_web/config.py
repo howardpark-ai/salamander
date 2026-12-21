@@ -240,6 +240,13 @@ def _roles_cmd() -> list[str]:
     return ["python3", str(_stackshot_client_in(Path(d).expanduser())), "get", "roles"] if d else []
 
 
+def _roster_cmd() -> list[str]:
+    """The roster command the Overview's Board column reads: SALA_WEB_ROSTER_CMD, else `python3 <client.py> get roster` (the same
+    stackshot directory as the roles command; empty when SALA_STACKSHOT_DIR is empty)."""
+    explicit = os.environ.get("SALA_WEB_ROSTER_CMD", "").split()
+    return explicit or _stackshot_get_cmd("get", "roster")
+
+
 def _state_home() -> Path:
     v = os.environ.get("XDG_STATE_HOME")
     return Path(v) if v else Path.home() / ".local" / "state"
@@ -268,7 +275,7 @@ def _stackshot_web() -> str:
 
 
 def _home_board() -> str:
-    """The home board's name, which the Overview's Board column shows for an agent in its project record: SALA_WEB_HOME_BOARD, else the
+    """The home board's name, the name of a bare item id of this machine's own board: SALA_WEB_HOME_BOARD, else the
     last path segment of stackshot's board_url ([instance]; `https://host/home` is `home`), else the instance's name, else ""."""
     v = os.environ.get("SALA_WEB_HOME_BOARD")
     if v is not None:
@@ -381,6 +388,8 @@ class Settings:
     tmux_socket_name: str = field(default_factory=lambda: os.environ.get("SALA_WEB_TMUX_SOCKET", ""))
     roles_cmd: list[str] = field(default_factory=_roles_cmd)
     roles_ttl: float = 30.0
+    roster_cmd: list[str] = field(default_factory=_roster_cmd)   # each agent's own board, for the Overview's Board column
+    roster_ttl: float = 30.0
     projects_cmd: list[str] = field(default_factory=_projects_cmd)   # the New session form's project list (stackshot's project record)
     # sala's record of the model and effort a session is relaunched on (salamander lib/common.sh "models"): one
     # "<tmux session>\t<model>\t<effort or ->" row per session with a model of its own; read-only here
@@ -414,7 +423,7 @@ class Settings:
     stackshot_url: Path = field(default_factory=lambda: Path(
         os.environ.get("SALA_WEB_STACKSHOT_URL") or _config_home() / "stackshot" / "client.url"))
     stackshot_web: str = field(default_factory=_stackshot_web)
-    home_board: str = field(default_factory=_home_board)   # the name the Overview's Board column gives an agent of the project record read through roles_cmd
+    home_board: str = field(default_factory=_home_board)   # the home board's name: what a bare item id of this machine's own board is named
     # THE NEW SESSION FORM (spawn.py): the one write to sala. `sala op spawn …` is run as an argv list (the
     # program found on PATH, else sala's own install places); the project list is read from the pages under stackshot's
     # pages checkout (stackshot.toml [paths] brain, [pages] dirs; read-only, names and titles); the queued operation's state
