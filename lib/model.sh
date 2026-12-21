@@ -367,7 +367,7 @@ _inplace_step() {
     tui_send "$pane" "$text" || { INPLACE_WHY="'$text' could not be typed into the pane (see above)"; return 1; }
     deadline=$(( $(date +%s) + SALA_MODEL_INPLACE_WAIT ))
     while [ "$(date +%s)" -le "$deadline" ]; do
-        scr=$(tmux capture-pane -p -t "$pane" 2>/dev/null | tail -40)
+        scr=$(tmux capture-pane -p -t "$pane" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -40)
         after=$(_inplace_count "$pane" "$re")
         [ "$after" -gt "$before" ] && return 0
         if grep -q 'Switch model?' <<< "$scr"; then

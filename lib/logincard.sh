@@ -16,7 +16,7 @@ lc_step() {
     lc_on || return 1
     local sess=$1 k=$2 pane=$3 out rc ok=0 hold="" last
     # a cheap look first: a pane whose screen holds none of the three phrases, with no card kept anywhere, is no business of this tick (no python for it)
-    if ! tmux capture-pane -p -t "$pane" 2>/dev/null | tail -n 30 | grep -qE "Browser didn't open|Paste code here if prompted|Select login method:"; then
+    if ! tmux capture-pane -p -t "$pane" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 30 | grep -qE "Browser didn't open|Paste code here if prompted|Select login method:"; then
         compgen -G "$SALA_STATE_DIR/logincards/*.json" >/dev/null || return 1   # no card kept for any pane either
     fi
     lc_lane_ok "$sess" && ok=1

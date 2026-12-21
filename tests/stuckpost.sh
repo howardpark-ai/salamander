@@ -629,7 +629,20 @@ model_q Opus 5.5 5.6 "$OP-5-6" 1 | show; o0=$(opened); tick2 SALA_LANE_BEDROCK_O
 [ -z "$(keys)" ] && ok "the dialog's words above an input box: no key" || bad "keys: $(keys)"
 model_q Opus 5.5 5.6 "$OP-5-6" 1 | sed 's/1\. Yes/1. Yes, and more/' | show; tick2 SALA_LANE_BEDROCK_OPUS_MODEL=$OP-5-6
 [ -z "$(keys)" ] && ok "a reworded dialog: no key" || bad "keys: $(keys)"
+# a tall pane with the dialog near its top: the blank rows under it are not part of the screen's tail
+top40_blank() { ! tmux capture-pane -p -t "$(pane "$1")" | tail -n 40 | grep -q '[^[:space:]]'; }   # <suffix> → 0 when the raw last 40 rows are empty
+model_q Opus 5.5 5.6 "$OP-5-6" 1 | show; o0=$(opened)
+$T clear-history -t sala-test-dlg; $T resize-window -t sala-test-dlg -y 98
+waitfor 'top40_blank dlg' 20 || bad "the tall pane has no 40 blank rows under the dialog (fixture): $(screen dlg)"
+tick2 SALA_LANE_BEDROCK_OPUS_MODEL=$OP-5-6
+[ "$(keys)" = "enter " ] && [ "$(opened)" = "$o0" ] && ok "a 98-row pane, the dialog near its top: Enter, no row" || bad "tall pane: keys: $(keys); opens $o0 -> $(opened)"
 tmux send-keys -t sala-test-dlg Escape; rm -f "$HOME/q-model.txt"
+TF="$HOME/tall.txt"; printf '%s\n' "Do you trust the files in this folder?" "Do you want to proceed?" > "$TF"
+$T new-session -d -s sala-test-tall -x 160 -y 98 -c "$HOME" "cat $TF; sleep 600"
+waitfor 'screen tall | grep -q "proceed" && top40_blank tall' 20 || bad "the tall pane never showed $TF: $(screen tall)"
+( . "$ROOT/lib/common.sh"; . "$ROOT/lib/stuck.sh"; SQ_OPT_L=("Yes, and don't ask again"); sq_perm_lookalike "$(pane tall)" ) && ok "a 98-row pane: the permission look-alike is seen near the top" || bad "tall pane: sq_perm_lookalike missed it"
+( . "$ROOT/lib/common.sh"; . "$ROOT/lib/stuck.sh"; sq_trust_lookalike "$(pane tall)" ) && ok "a 98-row pane: the trust look-alike is seen near the top" || bad "tall pane: sq_trust_lookalike missed it"
+$T kill-session -t sala-test-tall
 
 echo "== nothing sensitive or alarming anywhere"
 ! grep -qF -- "$TOKEN" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$DUMMY" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$HEX" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$HOOK" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" \

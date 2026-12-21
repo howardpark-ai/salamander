@@ -66,7 +66,7 @@ same_as() { same_file "$1" "$2"; }                                              
 for n in 1 2 3 4 5 6 7 8 9 10 11; do u=$(uuid $n); { arec "$u" claude-opus-5 high; arec "$u" claude-opus-5 high; } > "$HOME/.claude/projects/x/$u.jsonl"; done
 
 echo "== setup: panes on the fake claude, each answering /model in its own way"
-mk a  "$(uuid 1)"  -e FAKE_MODEL_MODE=ok
+mk a  "$(uuid 1)"  -e FAKE_MODEL_MODE=ok -y 98   # a tall pane: its dialog is drawn near the top, with far more than 40 blank rows under it
 mk b  "$(uuid 2)"  -e FAKE_MODEL_MODE=nodialog
 mk c  "$(uuid 3)"  -e FAKE_MODEL_MODE=ok
 mk d  "$(uuid 4)"  -e FAKE_MODEL_MODE=ok

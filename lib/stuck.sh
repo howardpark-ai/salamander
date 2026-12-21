@@ -227,9 +227,10 @@ sq_heal_key() {
     esac
 }
 # sq_heal_kind <session> <pane> → prints the dialog kind (resume, picker or newer) the pane shows and sala answers; 1 for any other screen. The first
-# look is one capture and a word test: a pane that shows none of the titles costs nothing more.
+# look is one capture and a word test: a pane that shows none of the titles costs nothing more. It counts non-blank lines, as sq_heal_tail does: on a tall
+# pane a dialog drawn near the top has more blank rows under it than the window holds.
 sq_heal_kind() {
-    tmux capture-pane -p -t "$2" 2>/dev/null | tail -n 40 | grep -qE 'This session is|Resume this conversation\?|Select model|Newer [A-Za-z]+ model available' || return 1
+    tmux capture-pane -p -t "$2" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 40 | grep -qE 'This session is|Resume this conversation\?|Select model|Newer [A-Za-z]+ model available' || return 1
     sq_heal_key "$1" "$2" resume >/dev/null && { echo resume; return 0; }
     sq_heal_key "$1" "$2" picker >/dev/null && { echo picker; return 0; }
     sq_heal_key "$1" "$2" newer >/dev/null && { echo newer; return 0; }
@@ -607,7 +608,7 @@ sq_perm_load() {
 # sq_perm_lookalike <pane> → 0 when the screen says "Do you want to" and a row (SQ_OPT_L, loaded) offers a standing grant: no item for it
 sq_perm_lookalike() {
     local l
-    tmux capture-pane -p -t "$1" 2>/dev/null | tail -n 30 | grep -q 'Do you want to ' || return 1
+    tmux capture-pane -p -t "$1" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 30 | grep -q 'Do you want to ' || return 1
     for l in "${SQ_OPT_L[@]}"; do case "${l,,}" in "yes, and"*|"yes, during"*|"yes, allow"*|*"ask again"*|*"keep allowing"*) return 0;; esac; done
     return 1
 }
@@ -675,7 +676,7 @@ sq_trust_load() {
 # sq_trust_lookalike <pane> → 0 when the screen's tail names the trust dialog and sq_trust_load did not take it: no item, so the ordinary choice item
 # never offers a trust dialog this strict reader refused
 sq_trust_lookalike() {
-    tmux capture-pane -p -t "$1" 2>/dev/null | tail -n 30 | grep -qE 'Do you trust the files in this folder|Is this a project you created or one you trust'
+    tmux capture-pane -p -t "$1" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 30 | grep -qE 'Do you trust the files in this folder|Is this a project you created or one you trust'
 }
 sq_trust_rows() {  # → the rows the raise seam reads for the card (sq_trust_load has run)
     printf 'mode\ttrust\ndetail\tFolder: %s\n' "${SQ_TRUST_FOLDER:-not shown by the dialog}"
