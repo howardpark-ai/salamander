@@ -795,7 +795,6 @@ usage: sala version | --version
   salamander op --list                                                  the queue (and what it is doing)
   salamander op --status <id>                                           one operation's record, queued or archived
   salamander op --cancel <id>                                           drop a queued one (a running one cannot be dropped)
-  (a failed spawn, sleep or wake that a later run can pass, such as a timeout, a busy peer or a 5xx, is run again by sala: 3 more tries, 1, 2 and 4 min apart; a refusal that stays is posted once, never retried)
   salamander op --run <id> · --settle <id> <set> · --stuck <id>         (internal) the unit's runner; the waiter for a set; the stuck handler
   salamander watch --ops                                                (lib/watch.sh) the queue alone, what `op` kicks
 verbs:
