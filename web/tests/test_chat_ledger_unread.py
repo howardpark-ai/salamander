@@ -38,13 +38,13 @@ class Reader:
         return got
 
 
-def make(tmp_path, reader, feed=()):
+def make(tmp_path, reader, feed=(), home="demo"):
     cfg = tmp_path / "cfg"
     cfg.mkdir(exist_ok=True)
     (cfg / "client.token").write_text("made-up-token\n")
     (cfg / "client.url").write_text("https://board.example.test\n")
     return RI.RequestItemsCache(cfg / "client.token", cfg / "client.url", None, fetch=lambda url, token, hours=24, locale="en": {"items": list(feed)},
-                                boards=lambda: {}, home_name="demo", read_item=reader)
+                                boards=lambda: {}, home_name=home, read_item=reader)
 
 
 class Page:
@@ -76,10 +76,10 @@ class Page:
         self.shown()
 
 
-def settle(tmp_path, reader, text="please look at demo#12", feed=()):
+def settle(tmp_path, reader, text="please look at demo#12", feed=(), home="demo"):
     root = tmp_path / "state"
     ask(root, text)
-    page = Page(tmp_path, make(tmp_path, reader, feed))
+    page = Page(tmp_path, make(tmp_path, reader, feed, home))
     page.two_polls()
     return root, page
 
@@ -156,9 +156,9 @@ def test_only_the_pages_own_session_rows_are_looked_up(tmp_path):
 
 def test_a_row_whose_item_is_a_short_letter_id_is_looked_up_by_its_boards_long_id(tmp_path):
     root = tmp_path / "state"
-    ask(root, "please look at d12")
-    assert LG.unread_items(root, [], NOW + MIN, ZONE, SESSION, home="demo") == ["demo#12"]
-    assert LG.unread_items(root, [item("demo#12", "m-1", "open")], NOW + MIN, ZONE, SESSION, home="demo") == []
+    ask(root, "please look at s12")
+    assert LG.unread_items(root, [], NOW + MIN, ZONE, SESSION, home="stage") == ["stage#12"]
+    assert LG.unread_items(root, [item("stage#12", "m-1", "open")], NOW + MIN, ZONE, SESSION, home="stage") == []
 
 
 def test_a_short_letter_id_of_a_listed_board_is_looked_up_by_that_boards_name(tmp_path, monkeypatch):
@@ -168,30 +168,30 @@ def test_a_short_letter_id_of_a_listed_board_is_looked_up_by_that_boards_name(tm
     root = tmp_path / "state"
     ask(root, "please look at q5", "aa01", NOW + 1)
     ask(root, "please look at z6", "aa02", NOW + 2)
-    ask(root, "please look at h7", "aa03", NOW + 3)
+    ask(root, "please look at s7", "aa03", NOW + 3)
     ask(root, "please look at d8", "aa04", NOW + 4)
-    assert LG.unread_items(root, [], NOW + MIN, ZONE, SESSION, home="hub-a") == ["demo-b#5", "zeta#6", "hub-a#7", "demo-b#8"]
+    assert LG.unread_items(root, [], NOW + MIN, ZONE, SESSION, home="stage") == ["demo-b#5", "zeta#6", "stage#7", "demo-b#8"]
 
 
 def test_a_short_id_of_no_board_and_a_bare_number_are_never_looked_up(tmp_path):
     root = tmp_path / "state"
     ask(root, "please look at x9", "aa01")
     ask(root, "please look at 7", "aa02")
-    ask(root, "please look at d8", "aa03")
-    assert LG.unread_items(root, [], NOW + MIN, ZONE, SESSION, home="demo") == ["demo#8"]
-    assert LG.unread_items(root, [], NOW + MIN, ZONE, SESSION) == []      # no board named d, no home name: nothing to ask
+    ask(root, "please look at s8", "aa03")
+    assert LG.unread_items(root, [], NOW + MIN, ZONE, SESSION, home="stage") == ["stage#8"]
+    assert LG.unread_items(root, [], NOW + MIN, ZONE, SESSION) == []      # no board named s, no home name: nothing to ask
 
 
 def test_a_row_typed_as_a_short_id_closes_when_the_board_says_its_item_is_done(tmp_path):
     reader = Reader({12: {"state": "closed", "title": "a made up item", "updated": NOW / 1000}})
-    root, page = settle(tmp_path, reader, text="please look at d12")
+    root, page = settle(tmp_path, reader, text="please look at s12", home="stage")
     assert reader.calls == [12]
     assert state(root, NOW + 9 * MIN) == {"o:ab12": ("closed", "item_done")}
 
 
 def test_a_row_typed_as_a_short_id_stays_open_while_its_item_is_open(tmp_path):
     reader = Reader({12: {"state": "agents", "title": "a made up item"}})
-    root, page = settle(tmp_path, reader, text="please look at d12")
+    root, page = settle(tmp_path, reader, text="please look at s12", home="stage")
     assert reader.calls == [12]
     assert state(root, NOW + 9 * MIN) == {"o:ab12": ("open", "")}
 
