@@ -250,7 +250,10 @@ async function flip(r) {
     if (cur) {
       cur.state = to;
       for (const c of copiesOf(cur)) if (c.machine === cur.machine) { c.state = to; if (to === "off") c.next = null; }
-      if (to === "off" && !copiesOf(cur).some((c) => c.state === "on")) cur.next = null;
+      if (to === "off") {   // the next run is that of a copy still on, one that runs first (jobs.py `arrange`)
+        const left = copiesOf(cur).filter((c) => c.state === "on"), run = left.find((c) => !c.held) || left[0];
+        cur.next = (run && run.next) || null;
+      }
     }
   } catch (e) {
     jb.swErr.set(k, tl("jobs.sw.failed", { error: e && e.message ? e.message : String(e) }));
@@ -320,7 +323,7 @@ const openRuns = (r) => runBlocks(r, (list) => [el("div", { class: "jb-k", text:
 /* the facts a row and a job's page share: the machine, then (a timer) its lane and the last and next run, then what the job has of category, flags, failure flow and lane note */
 function baseKv(r) {
   const l = r.last || {};
-  const timer = isCron(r) ? [] : [kv(tl("common.lane"), laneNode(r)), kv(tl("jobs.f.last"), l.when ? timeWords(l.when) : "—"), kv(tl("jobs.f.next"), r.state === "off" ? "—" : timeWords(r.next))];
+  const timer = isCron(r) ? [] : [kv(tl("common.lane"), laneNode(r)), kv(tl("jobs.f.last"), l.when ? timeWords(l.when) : "—"), kv(tl("jobs.f.next"), timeWords(r.next))];
   return [kv(tl("jobs.f.machine"), el("span", { class: "jb-mach", text: machineText(r) })), kv(tl("jobs.f.board"), boardText(r)), ...timer, ...factsKv(r)];
 }
 function openRow(r) {

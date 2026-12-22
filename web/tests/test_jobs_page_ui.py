@@ -431,7 +431,8 @@ def test_a_jobs_own_page_is_the_one_of_the_machine_its_address_names(served, bro
 # machine's copy on and off; the stub hands out the one the last switch call asked for, and each machine's runs from its own path
 def _two_copies(state):
     def copy(machine, st, result):
-        return _job("pair-job", machine, state=st, group=None, next=None if st == "off" else {"when": "x", "iso": "2030-01-02T10:00:00+04:00"},
+        hour = "04" if machine == "box-a" else "05"
+        return _job("pair-job", machine, state=st, group=None, next=None if st == "off" else {"when": f"today {hour}:00", "iso": f"2030-01-02T{hour}:00:00+04:00"},
                     last={"result": result, "summary": "", "when": "today 09:00"})
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(JB.socket, "gethostname", lambda: "box-a")
@@ -446,7 +447,7 @@ PAIR_JS = """(() => {
   window.fetch = (url, opts) => {
     const u = String(url);
     if (/^api\\/jobs\\/pair-job\\/switch/.test(u)) { state = JSON.parse(opts.body).state; window.__sw.push(state); return json({ ok: true }); }
-    if (/^api\\/jobs(\\?|$)/.test(u)) return json(answers[state]);
+    if (/^api\\/jobs(\\?|$)/.test(u)) return window.__hang && window.__sw.length ? new Promise(() => {}) : json(answers[state]);
     if (/^api\\/schedules\\/pair-job\\/runs/.test(u)) return json({ runs: [run("run of the first")] });
     if (/^api\\/jobs\\/pair-job\\/runs/.test(u)) return json({ state: "ok", runs: [run("run of the second")] });
     return prev(url, opts);
@@ -480,6 +481,30 @@ def test_a_job_with_two_copies_switches_this_machines_copy_and_shows_the_other_o
         first, second = browser.evaluate(blocks)
         assert "box-a" in first and "run of the first" in first and "box-b" in second and "run of the second" in second and "failed" in second, (first, second)
     assert browser.evaluate(NO_SIDEWAYS)
+
+
+NEXT_RUN = "[...document.querySelectorAll('%s .jb-kv > div')].filter((d) => d.querySelector('dt').textContent === tl('jobs.f.next')).map((d) => d.querySelector('dd').textContent).join()"
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+def test_a_job_off_on_this_machine_still_shows_the_next_run_of_the_copy_that_runs(served, browser, monkeypatch, size):
+    gaps_at(browser, served, monkeypatch, size, fake=_two_copies("off"), path="/jobs/pair-job", up="document.body.classList.contains('jobs-open') && !!document.querySelector('#jb-job .jb-mach')")
+    assert browser.evaluate(NEXT_RUN % "#jb-job") == "today 05:00"
+    gaps_at(browser, served, monkeypatch, size, fake=_two_copies("off"), up="document.body.classList.contains('jobs-open') && !!document.querySelector('#jb-sections .jb-row')")
+    _open(browser, "box-a/pair-job")
+    assert browser.evaluate(NEXT_RUN % "#jb-sections .jb-xr") == "today 05:00"
+
+
+def test_a_switch_turned_off_here_shows_the_other_copys_next_run_before_the_list_is_read_again(served, browser, monkeypatch):
+    script = PAIR_JS % json.dumps({s: _two_copies(s) for s in ("on", "off")})
+    open_at(browser, served, monkeypatch, "/jobs", DESKTOP, "light", scripts=[script], ready="")
+    row = GROW % "box-a/pair-job"
+    assert wait_for(browser, "!!" + row, 20.0), browser.evaluate("document.body.textContent")
+    _open(browser, "box-a/pair-job")
+    assert browser.evaluate(NEXT_RUN % "#jb-sections .jb-xr") == "today 04:00"
+    browser.evaluate("window.__hang = true; " + row + ".querySelector('.jb-sw').click(); ''")
+    assert wait_for(browser, "(() => { const e = " + row + ".querySelector('.jb-sw'); return !e.disabled && e.getAttribute('aria-checked') === 'false'; })()", 15.0)
+    assert browser.evaluate(NEXT_RUN % "#jb-sections .jb-xr") == "today 05:00"
 
 
 HEAD_BTN = "document.querySelector('#jb-sections .jb-c-%s .jb-sort')"
