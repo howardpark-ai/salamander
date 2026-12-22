@@ -169,6 +169,7 @@ def tick(st, settings, rows, now_ms: int, send=send_alert) -> None:
     if chat is None:
         return
     PM.void_outside(settings.sala_state_dir, chat[0], now_ms)
+    PM.fill_asked(settings.sala_state_dir, chat[0], st.promise_cache.setdefault("asked", set()))      # before reconcile, which notes the request's transcript uuid
     reconcile(settings.sala_state_dir, *chat, settings.projects_dir, owner_name(), st.promise_cache, now_ms)      # before the alerts: an answer that was drawn is not late
     try:
         PL.link(settings, *chat, st.promise_cache.setdefault("link", {}), now_ms)      # after reconcile, which notes the request's transcript uuid

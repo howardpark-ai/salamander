@@ -149,6 +149,32 @@ def _asked(root: Path, session: str, line: dict, stem: str) -> dict | None:
     return {"id": found[-1]["id"], "ts": found[-1].get("ts"), "title": SP.title_of(found[-1]["body"]), "item": PL.item_in(found[-1]["body"])} if found else None
 
 
+def fill_asked(root: Path, name: str, tried: set) -> int:
+    """Give each open record of session `name` that has no `asked` the one `open_for` would have written, read from its own stored turn: the records opened before
+    records carried it. A record whose line is not in the store, or whose turn his message did not start, stays as it is (`tried`: not read again). Returns how many."""
+    from . import chatstore as CS
+    filled = 0
+    for path, rec in open_of(root, name):
+        if rec.get("asked") or rec["id"] in tried:
+            continue
+        tried.add(rec["id"])
+        try:
+            rows = CS._raw(root, rec["session"], stem=rec["sid"])
+            asked = _asked(root, rec["session"], {"id": rec["id"]}, rec["sid"]) if any(r.get("id") == rec["id"] for r in rows) else None
+        except Exception:      # noqa: BLE001 - the record stays without its request: its row says less
+            continue
+        if not asked:
+            continue
+        item = asked.pop("item", "")
+
+        def note(r, asked=asked, item=item):
+            if r.get("state") != OPEN:
+                return False
+            r.update(asked=asked, **({"item": item} if item else {}))
+        filled += update(root, path, note) is not None
+    return filled
+
+
 @contextlib.contextmanager
 def locked(root: Path):
     """One writer at a time for the changes after a record was opened (close, alert state)."""

@@ -44,8 +44,9 @@ def compute(records: list[dict], answered: dict[str, str] | None = None, held: l
     for rec in sorted(records, key=lambda r: (r.get("opened_at") or 0, r["id"])):      # oldest first: the first record of a message makes the row
         asked, answer = rec.get("asked") or {}, answered.get(rec["id"])
         mid = asked.get("mid") or asked.get("id")
-        if rec.get("item"):
-            h = _held_for(rec, answer, [x for x in held if rec["id"] not in x["ids"]])
+        if rec.get("item"):      # its own answer only: not its promise, nor another record's promise or answer to the same message
+            others = {r["id"] for r in records} | {a for i, a in answered.items() if i != rec["id"] and a != answer}
+            h = _held_for(rec, answer, [x for x in held if not others & set(x["ids"])])
             if h is None and not answer:
                 continue
         else:

@@ -1,7 +1,7 @@
 """The waiting band over real promise records in a headless Chromium (skipped when none is installed; GitHub CI runs it), at a phone's width and on a desktop.
 
 The real server, store and transcript, nothing about api/chat replaced: a promised answer has a row; the row stays while the result is stored and not on the page;
-it is gone once the chat draws it (the page reports what it drew, and the server closes the record). All names are invented."""
+it is gone once the chat draws it (the page reports what it drew, and the server closes the record). Two messages with a promise each are two rows. All names are invented."""
 
 from __future__ import annotations
 
@@ -44,3 +44,24 @@ def test_a_row_stays_until_its_answer_is_drawn(served, browser, monkeypatch, siz
     assert wait_for(browser, f"{ROWS}.length === 0", 40.0)
     (rec,) = PM.all_records(root)
     assert (rec["state"], rec["why"]) == (PM.CLOSED, PM.SHOWN) and rec["closed_by"]
+
+
+@pytest.mark.parametrize("size", [pytest.param(PHONE, id="phone"), pytest.param(DESKTOP, id="desktop")])
+def test_two_messages_with_a_promise_each_are_two_rows_with_their_own_words(served, browser, monkeypatch, size):
+    root = served["settings"].sala_state_dir
+    asks = [(ASKED, PROMISE), ("read the demo notes", "Reading the demo notes.")]
+    write(served, stamp([d for i, (ask, said) in enumerate(asks) for d in (human(ask, 2 * i + 1), assistant("[pre-answer] " + said, 2 * i + 2))]))
+    now = int(time.time() * 1000)
+    for i, (ask, said) in enumerate(asks):
+        CS.append(root, NAME, frm="user", to=NAME, body=ask, ts_ms=now - 30000 + 10000 * i)
+        CS.write_reply(root, NAME, "[pre-answer] " + said, ts_ms=now - 25000 + 10000 * i)
+    assert [r["state"] for r in PM.all_records(root)] == [PM.OPEN, PM.OPEN]
+    for _ in range(4):      # a server may take 30 s to read new messages off the transcript: load the page again until a row is there
+        open_real(browser, served, monkeypatch, size)
+        if wait_for(browser, f"{ROWS}.length > 0", 15.0):
+            break
+    time.sleep(12.0)      # past one watch tick: what the server settles on
+    got = browser.evaluate(f"[...{ROWS}].map((r) => r.textContent)")
+    assert len(got) == 2 and ASKED in got[1] and asks[1][0] in got[0], got
+    assert ASKED not in got[0] and asks[1][0] not in got[1], got
+    assert browser.evaluate(f"[...{ROWS}].filter((r) => r.querySelector('.back-n')).length") == 0

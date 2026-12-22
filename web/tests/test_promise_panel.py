@@ -648,6 +648,18 @@ def test_a_merged_row_counts_and_lists_only_the_records_that_are_drawn():
     assert (row["id"], "n" in row, "reqs" in row) == (records[0]["id"], False, False)
 
 
+def test_a_held_reply_of_another_record_does_not_draw_a_linked_record_of_the_same_message():
+    asked = {"id": f"r:{NAME}:1", "title": "check the demo build", "mid": "u1"}
+    plain, linked = ({"id": f"r:{NAME}:{n}", "opened_at": T + n * 1000, "text": "Looking.", "asked": asked} for n in (2, 3))
+    linked["item"] = "demo#7"
+    answer = f"r:{NAME}:4"
+    for answered, reply in (({plain["id"]: answer}, held(answer, mid="u1")), ({}, held(plain["id"], mid="u1"))):
+        (row,) = promiserows.compute([plain, linked], answered, [reply])
+        assert (row["id"], row.get("n", 1)) == (plain["id"], 1)
+    (row,) = promiserows.compute([plain, linked], {plain["id"]: answer, linked["id"]: answer}, [held(answer, mid="u1")])
+    assert row["n"] == 2      # one reply that keeps both is the answer of both
+
+
 def test_a_linked_record_stays_open_and_the_lead_is_still_told(root):
     ask(root, "where is demo#7 now?", T)
     rid = promise(root, T)
@@ -657,15 +669,56 @@ def test_a_linked_record_stays_open_and_the_lead_is_still_told(root):
     assert by_id(root)[rid]["state"] == PM.OPEN
 
 
-def test_a_record_opened_before_this_rule_is_linked_from_its_stored_request(root, tmp_path, monkeypatch):
+MAIN_KEYS = ("id", "session", "sid", "reply_id", "opened_at", "text", "state")
+
+
+def as_main_wrote_them(root):
+    """Cut each record to the fields it had before records named their request: no `asked`, no `item`."""
+    for path, _ in PM.entries(root):
+        rec = json.loads(path.read_text("utf-8"))
+        path.write_text(json.dumps({k: rec[k] for k in MAIN_KEYS}) + "\n", "utf-8")
+
+
+def test_the_first_round_gives_an_older_record_its_request_so_one_message_is_one_row(root, tmp_path, monkeypatch):
+    mid = ask(root, "> quoted words\ncheck the demo build", T)
+    rids = [promise(root, T + 1000), promise(root, T + 2000)]
+    as_main_wrote_them(root)
+    assert drawn_ids(root, tmp_path) == rids[::-1]
+    with feed(tmp_path) as settings:
+        round_of(tmp_path, monkeypatch, settings, T + MIN)
+    (row,) = panel(root, tmp_path)
+    assert (row["n"], row["text"]) == (2, "check the demo build")
+    assert [(r["asked"]["id"], r["state"]) for r in by_id(root).values()] == [(mid, PM.OPEN)] * 2
+
+
+def test_an_older_record_whose_request_names_an_item_is_linked_by_the_first_round(root, tmp_path, monkeypatch):
     ask(root, "where is demo#7 now?", T)
     rid = promise(root, T + 1000)
-    ((path, _),) = PM.entries(root)
-    PM.update(root, path, lambda r: r.pop("item", None) and None)
+    as_main_wrote_them(root)
     with feed(tmp_path) as settings:
         round_of(tmp_path, monkeypatch, settings, T + MIN)
     assert drawn_ids(root, tmp_path) == []
-    assert by_id(root)[rid]["state"] == PM.OPEN
+    assert (by_id(root)[rid]["item"], by_id(root)[rid]["state"]) == ("demo#7", PM.OPEN)
+
+
+@pytest.mark.parametrize("case", ["a turn something else started", "a reply no longer in the store"])
+def test_an_older_record_with_no_request_to_find_stays_as_it_was(root, tmp_path, monkeypatch, case):
+    ask(root, "check the demo build", T)
+    rid = promise(root, T + 1000)
+    as_main_wrote_them(root)
+    if case == "a turn something else started":      # such a record is no longer opened; the older ones are there: another's message stands between his and the reply
+        (store,) = (root / "chat-record" / "store").glob("*.jsonl")
+        first, *rest = store.read_text("utf-8").splitlines()
+        other = {**json.loads(first), "id": f"r:{NAME}:99", "from": "other"}
+        store.write_text("\n".join([first, json.dumps(other), *rest]) + "\n", "utf-8")
+    if case == "a reply no longer in the store":
+        ((path, rec),) = PM.entries(root)
+        path.write_text(json.dumps({**rec, "id": rid + "0", "reply_id": rid + "0"}), "utf-8")
+        rid += "0"
+    with feed(tmp_path) as settings:
+        round_of(tmp_path, monkeypatch, settings, T + MIN)
+    (rec,) = PM.all_records(root)
+    assert (rec["id"], "asked" in rec, "item" in rec, rec["state"]) == (rid, False, False, PM.OPEN)
 
 
 @pytest.mark.parametrize("on_board, rows", [(True, 0), (False, 1)])
