@@ -194,6 +194,25 @@ def test_a_card_moves_with_the_arrow_keys_and_the_order_is_remembered(world, pag
     assert ids(browser) == want
 
 
+def test_a_second_move_is_not_overwritten_by_a_first_save_that_is_slow(world, page, browser):
+    record(world["rec"])
+    open_cards(browser, page())
+    # the first save's write is held for a second; the second move is made meanwhile
+    browser.evaluate("""(() => { const real = window.fetch; let held = false; window.__puts = 0;
+      window.fetch = async (u, o) => {
+        if (!(o && o.method === 'PUT' && String(u).includes('api/prefs'))) return real(u, o);
+        if (!held) { held = true; await new Promise((done) => setTimeout(done, 1000)); }
+        const r = await real(u, o); window.__puts += 1; return r;
+      }; return ''; })()""")
+    focus_grip(browser, "subscription-1")
+    press(browser, "ArrowRight", 39)
+    press(browser, "ArrowRight", 39)
+    want = ["subscription-2", "api", "subscription-1", "aws-platform", "bedrock"]
+    assert ids(browser) == want
+    assert wait_for(browser, "window.__puts === 2")
+    assert json.loads((world["state"] / "prefs.json").read_text())["laneOrder"] == want
+
+
 def test_a_card_drags_by_its_handle_and_the_drag_opens_nothing(world, page, browser):
     record(world["rec"])
     url = adv(page())
