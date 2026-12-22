@@ -35,8 +35,9 @@ LINKS = """document.addEventListener("DOMContentLoaded", () => {
   side.insertBefore(box, side.querySelector(":scope > #v3-side-foot"));
 });""" % json.dumps(list(NAMES))
 
-# the list read, no layers of an earlier page still being walked back over (a reload with layers), the test's links in the sidebar
-READY = """typeof nav !== 'undefined' && !!nav.cur && nav.reload === 0 && state.byName.size >= %d && document.querySelectorAll('%s').length === %d""" % (len(NAMES), PEERS, len(NAMES))
+# the sessions read (the list, where the view reads it), no layers of an earlier page still being walked back over (a reload with layers), the test's links in the sidebar
+READY = """typeof nav !== 'undefined' && !!nav.cur && nav.reload === 0 && state.listRead === true && (!listWanted() || state.byName.size >= %d)
+  && document.querySelectorAll('%s').length === %d""" % (len(NAMES), PEERS, len(NAMES))
 
 
 # no history step in flight, and the drawer not mid-slide (.18 s; a tap meanwhile would land on it)
