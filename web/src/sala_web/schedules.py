@@ -88,7 +88,17 @@ TIMER_PROPS = "Id,LoadState,FragmentPath,Unit,Description,TimersCalendar,TimersM
 SYSTEM_PACKAGE_DIRS = ("/usr/", "/lib/")   # a unit (system or user scope) shipped by a package: not ours, left out of the list
 KNOWN_REPOS = ("salamander", "stackshot")   # under $HOME: where a unit file's git source is looked for (then the unit-repo table's checkouts)
 NEVER_TEXT = "not yet run since boot"   # a timer with no last run on record: neutral, never a failure
-_SECRET = re.compile(r"(?i)(\b[\w.-]*(?:token|secret|passw(?:or)?d|api[_-]?key|apikey|credential)[\w.-]*=)(\S+)")
+# the shapes a secret takes on a command line or in a run's own words: group 1 stays, what follows it is starred (`redact`)
+_VALUE = r"""("[^"]*"|'[^']*'|\S+)"""
+_SCHEME = r"(?:bearer|basic|token|apikey)"
+_SECRETS = [re.compile(p) for p in (
+    r"(?i)(\b[\w.-]*(?:token|secret|passw(?:or)?d|api[_-]?key|apikey|credential)[\w.-]*=)" + _VALUE,        # NAME=value
+    r"(?i)((?<![\w-])--(?:[\w-]*-)?(?:token|secret|passw(?:or)?d|key|apikey)(?:\s*=\s*|\s+))(?!-)" + _VALUE,   # --token value
+    r"(?i)(\bauthorization[\"']?\s*[:=]\s*[\"']?(?:" + _SCHEME + r"\s+)?)(?!" + _SCHEME + r"\b)([^\s\"',;]+)",   # a header
+    r"(?i)(\b(?:x-[\w-]*(?:key|token|secret|auth)|api-key)[\"']?\s*:\s*[\"']?)([^\s\"',;]+)",                   # a key header
+    r"(\bBearer\s+)([A-Za-z0-9._~+/=-]{8,})",
+    r"(\b[A-Za-z][A-Za-z0-9+.-]*://)([^\s/?#\"']+)(?=@)",                                                      # user:password@ in an address
+)]
 
 Runner = Callable[[list[str]], "tuple[int, str]"]
 
@@ -266,7 +276,9 @@ def unwrap_record(argv: list[str]) -> list[str]:
 
 
 def redact(text: str) -> str:
-    return _SECRET.sub(lambda m: m.group(1) + "***", text)
+    for shape in _SECRETS:
+        text = shape.sub(lambda m: m.group(1) + "***", text)
+    return text
 
 
 def summary_of(description: str, name: str) -> str:

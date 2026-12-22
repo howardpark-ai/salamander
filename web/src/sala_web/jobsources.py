@@ -5,7 +5,10 @@ Both are off unless set (the way SALA_JOBS_PEER is), both are read only, and not
   SALA_JOBS_WINDOWS_HOSTS   ssh aliases of Windows machines, space separated. Each is asked for its scheduled tasks (outside \\Microsoft\\)
                             with a PowerShell command that only reads; only the tasks job-boards.tsv names are shown.
   SALA_JOBS_STATUS_FILE     an absolute path on the peer machine (SALA_JOBS_PEER) of a file another user there writes with
-                            `python3 -m sala_web.jobs --status PATH`. It is read with `cat` over the peer's ssh.
+                            `python3 -m sala_web.jobs --status PATH`. It is read over the peer's ssh (`read_command`).
+
+The file is another user's, so nothing in it is taken as it stands: every row is built from fields whose type and size were checked, and a
+value that fails is dropped.
 
 A request never waits: `Sources.get` answers from memory and starts a read in a thread once the answer is TTL old. A machine that does not
 answer keeps its last rows, each marked `stale` (the page says "not reached"), and so does a status file older than STATUS_MAX_AGE.
@@ -32,7 +35,8 @@ TTL = 60.0              # seconds an answer is served before it is read again
 TIMEOUT = 30.0          # seconds for one machine's whole ssh call
 STATUS_MAX_AGE = 900.0  # seconds: a status file written longer ago than this is not the state now
 CLOCK_SKEW = 300.0      # how far in the future `written` may be
-MAX_BYTES = 4_000_000
+READ_TIMEOUT = 20       # seconds the peer itself gives the read, so a stuck one ends there
+_LIMIT = 1e11           # a number past this is no time, span or exit code (as an epoch: the year 5138)
 
 # ---- Windows scheduled tasks ------------------------------------------------------------------------------------------
 
@@ -183,7 +187,8 @@ def task_schedule(xml: str, offset_min: int) -> tuple[str, list[dict] | None, st
 
 
 def _number(v) -> float | None:
-    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    """v when it is a number a clock can hold: an int or a float within _LIMIT, so no NaN, no infinity and no huge integer."""
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and -_LIMIT <= v <= _LIMIT else None
 
 
 def _task_last(t: dict, now: float) -> dict | None:
@@ -223,11 +228,120 @@ def windows_rows(tasks: list[dict], host: str, table: dict[str, str], now: float
 
 # ---- the second user's status file ------------------------------------------------------------------------------------
 
+_SPANS = ("sec", "min", "hour", "day")
+_CAUSES = ("system", "type", "table", "watch")
+
+
+def _str(v) -> str | None:
+    """v when it is a string the page's answer can carry: it encodes as UTF-8 (no half of a surrogate pair)."""
+    if not isinstance(v, str):
+        return None
+    try:
+        v.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    return v
+
+
+def _whole(v) -> bool:
+    return isinstance(v, int) and _number(v) is not None and v >= 0
+
+
+def _epoch(v) -> float | None:
+    n = _number(v)
+    return n if n is not None and n >= 0 else None
+
+
+def _times(v) -> list[str] | None:
+    return v if isinstance(v, list) and all(_str(x) is not None for x in v) else None
+
+
+def _span(v) -> dict | None:
+    return {"n": v["n"], "unit": v["unit"]} if isinstance(v, dict) and _whole(v.get("n")) and v.get("unit") in _SPANS else None
+
+
+def _date(v) -> str | None:
+    if not (isinstance(v, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", v)):
+        return None
+    try:
+        date.fromisoformat(v)
+    except ValueError:
+        return None
+    return v
+
+
+def _part(p) -> dict | None:
+    """One `plain_parts` entry the page can word (schedules.py `read_schedule` and the Windows trigger kinds), rebuilt from checked fields."""
+    if not isinstance(p, dict):
+        return None
+    kind = p.get("kind")
+    if kind in ("days", "month", "monthstep"):
+        got = {"times": _times(p.get("times"))}
+        if kind == "days":
+            days = p.get("days")
+            got["days"] = days if isinstance(days, list) and days and all(_whole(d) and d <= 6 for d in days) else None
+        else:
+            got.update({k: p[k] if _whole(p.get(k)) else None for k in (("day",) if kind == "month" else ("day", "n"))})
+    elif kind == "date":
+        got = {"date": _date(p.get("date")), "time": _str(p.get("time"))}
+    elif kind in ("once", "afterRun"):
+        got = {"span": _span(p.get("span"))}
+    elif kind == "every":
+        got = _span(p) or {"n": None}
+        if "at" in p:
+            got["at"] = _times(p["at"])
+    elif kind in ("boot", "logon", "event", "demand"):
+        got = {}
+    else:
+        return None
+    if "first" in p:
+        got["first"] = _span(p["first"])
+    if p.get("from") == "start":
+        got["from"] = "start"
+    return None if any(v is None for v in got.values()) else {"kind": kind, **got}
+
+
+def _parts(v) -> list[dict] | None:
+    """All the parts or none: with one missing, the page's words would say less than the schedule does."""
+    got = [_part(p) for p in v] if isinstance(v, list) else []
+    return got if got and all(got) else None
+
+
+def _flags(v) -> list[dict]:
+    return [{"code": f["code"], "text": f["text"]} for f in (v if isinstance(v, list) else [])
+            if isinstance(f, dict) and _str(f.get("code")) is not None and _str(f.get("text")) is not None]
+
+
+def _flow(v) -> dict | None:
+    if not (isinstance(v, dict) and isinstance(v.get("alert"), bool) and isinstance(v.get("retry"), bool)):
+        return None
+    cause = {"cause": v["cause"]} if v.get("cause") in _CAUSES else {}
+    return {"alert": v["alert"], "retry": v["retry"], "why": _str(v.get("why")), "why_ko": _str(v.get("why_ko")), **cause}
+
+
+def _last(v) -> dict | None:
+    if not isinstance(v, dict) or _str(v.get("result")) is None:
+        return None
+    ran = _epoch(v.get("epoch"))
+    return {"result": v["result"], "summary": _str(v.get("summary")) or "", "when": _str(v.get("when")), **({} if ran is None else {"epoch": ran})}
+
+
+def _status_row(j: dict) -> dict | None:
+    """A file's job as a row, field by field; None when its name cannot be shown. `next` keeps its number only: `reword` words it."""
+    if _str(j["name"]) is None:
+        return None
+    nxt = _epoch(j["next"].get("epoch")) if isinstance(j.get("next"), dict) else None
+    return _row(name=j["name"], state=j["state"], use=_str(j.get("use")) or "", use_ko=_str(j.get("use_ko")) or "", held=j.get("held") is True,
+                lane=_str(j.get("lane")), owner=_str(j.get("owner")), schedule=_str(j.get("schedule")) or "", plain_parts=_parts(j.get("plain_parts")),
+                next=None if nxt is None else {"epoch": nxt}, last=_last(j.get("last")), kind="cron" if j.get("kind") == "cron" else "timer",
+                flags=_flags(j.get("flags")), flow=_flow(j.get("flow")), lane_note=_str(j.get("lane_note")))
+
+
 def parse_status(text: str) -> dict:
-    """The file `jobs --status` writes; ValueError for anything else."""
+    """The file `jobs --status` writes; ValueError for anything else. Its rows are still unchecked: `status_rows` builds them."""
     doc = json.loads(text)
     if not (isinstance(doc, dict) and doc.get("format") == 1 and _number(doc.get("written")) is not None
-            and all(isinstance(doc.get(k), str) and doc[k] for k in ("machine", "user")) and isinstance(doc.get("jobs"), list)
+            and all(_str(doc.get(k)) for k in ("machine", "user")) and isinstance(doc.get("jobs"), list)
             and all(isinstance(j, dict) and isinstance(j.get("name"), str) and j["name"] and j.get("state") in ("on", "off") for j in doc["jobs"])):
         raise ValueError("no status file")
     return doc
@@ -244,16 +358,17 @@ def is_old(doc: dict, now: float) -> bool:
 def status_rows(doc: dict, now: float, stale: bool = False) -> list[dict]:
     """The file's rows, read only, under the writer's machine and user, their times worded at `now`."""
     stale = stale or is_old(doc, now)
-    keep = _row().keys()
     rows = []
-    for j in doc["jobs"]:
-        row = _row(**{k: v for k, v in j.items() if k in keep})
-        row.update(machine=status_label(doc), user=doc["user"], switchable=False, readonly=True, stale=stale, group=None)
-        for k in ("next", "last"):
-            if not isinstance(row[k], dict):
-                row[k] = None
+    for row in filter(None, map(_status_row, doc["jobs"])):
+        row.update(machine=status_label(doc), user=doc["user"], stale=stale)
         rows.append(JB.reword(row, now))
     return rows
+
+
+def read_command(path: str) -> str:
+    """What runs on the peer: a plain file only (a pipe or a device would never end), no more than one byte past the limit, under a time limit."""
+    q = shlex.quote(path)
+    return f"timeout {READ_TIMEOUT} sh -c {shlex.quote(f'test -f {q} && head -c {JB.MAX_BYTES + 1} -- {q}')}"
 
 
 # ---- reading behind the page ------------------------------------------------------------------------------------------
@@ -281,7 +396,7 @@ class Sources:
         rc, out = (self._run or JB.run_ssh)(argv, TIMEOUT)
         if rc == 255:
             return "unreachable", None
-        if rc != 0 or len(out) > MAX_BYTES:
+        if rc != 0 or len(out) > JB.MAX_BYTES:
             return "unreadable", None
         try:
             return "ok", parse(out)
@@ -293,7 +408,7 @@ class Sources:
                for h in sala_setting("SALA_JOBS_WINDOWS_HOSTS").split() if JB.HOST_RE.match(h)]
         path, peer = sala_setting("SALA_JOBS_STATUS_FILE").strip(), JB.peer_host()
         if path.startswith("/") and JB.HOST_RE.match(peer):
-            got.append((("status", peer, path), lambda: self._ask(_ssh(peer, f"cat -- {shlex.quote(path)}"), parse_status)))
+            got.append((("status", peer, path), lambda: self._ask(_ssh(peer, read_command(path)), parse_status)))
         return got
 
     def _read(self, source: _Source) -> None:

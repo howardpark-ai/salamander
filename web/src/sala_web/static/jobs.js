@@ -400,6 +400,11 @@ function renderJob() {
 function resultNode(r) {
   return el("span", { class: "jb-res jb-res-" + resultKey(r), text: resultText(r) });
 }
+/* a failure known only from copies that were not reached is not current: the phone's line, which has no Machine column, says so under "failed" */
+function oldFailureNote(r) {
+  const bad = copiesOf(r).filter((c) => c.last && c.last.result === "failed");
+  return bad.length && bad.every((c) => c.stale) ? el("div", { class: "jb-res jb-res-stale", text: tl("jobs.res.stale") }) : null;
+}
 function jobCell(r) {
   const l = labels(r);
   return l.sub ? [el("div", { class: "jb-ds", text: l.title }), el("div", { class: "jb-nm", text: l.sub, lang: l.subLang || null })] : [el("div", { class: "jb-ds", text: l.title })];
@@ -425,7 +430,7 @@ function listRows(rows) {
     const k = keyOf(r), l = labels(r), shown = jb.named.has(k);
     const line = el("button", { type: "button", class: "jb-pn", "aria-expanded": String(shown), text: l.title });
     line.addEventListener("click", () => { if (jb.named.has(k)) jb.named.delete(k); else jb.named.add(k); render(); });
-    return [el("div", { class: "jb-pr" + (failed(r) ? " jb-fail" : ""), "data-key": k }, noSwitch(r) ? el("span", { class: "jb-swgap", "aria-hidden": "true" }) : switchEl(r), line, el("span", { class: "jb-prs" }, resultNode(r))),
+    return [el("div", { class: "jb-pr" + (failed(r) ? " jb-fail" : ""), "data-key": k }, noSwitch(r) ? el("span", { class: "jb-swgap", "aria-hidden": "true" }) : switchEl(r), line, el("span", { class: "jb-prs" }, ...[resultNode(r), oldFailureNote(r)].filter(Boolean))),
       shown ? el("div", { class: "jb-pname" }, l.sub ? (l.subLang ? el("div", { lang: l.subLang, text: l.sub }) : el("div", { text: tl("jobs.name", { name: r.name }) })) : null,
         el("div", {}, el("span", { class: "jb-mach", text: machineText(r) })), ...(noSwitch(r) ? [el("div", { class: "jb-k", text: tl(noSwitch(r)) })] : []),
         el("div", {}, allRunsLink(r))) : null, swTip(r, "jb-pname")].filter(Boolean);
