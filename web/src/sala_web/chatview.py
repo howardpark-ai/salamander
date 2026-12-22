@@ -336,14 +336,19 @@ def peer_candidate(r: dict, peer: bool, shown: bool) -> str | None:
     return r["body"]
 
 
-def holds(ident: str, body: str, ts: int, copy_uuid: str | None, drawable: frozenset, released: frozenset, mark, owner: str, now: float) -> bool:
+def holds(ident: str, body: str, ts: int, copy_uuid: str | None, drawable: frozenset, released: frozenset, mark, owner: str, now: float,
+          superseded: frozenset = frozenset()) -> bool:
     """Whether the candidate reply (`peer_candidate`) with store id `ident`, words `body` written at `ts` (ms) waits (the module text): it is not urgent, not marked for
-    the owner and not released. `copy_uuid`: the uuid of the transcript's copy of it (None: the transcript has none, or has not caught up yet); `drawable`: the
-    uuids the causal rule draws by any rule (CC.drawable); `released`: the ids a tap released (chatsuperseded.released); `now`: epoch seconds. The turn's start is the
+    the owner, not released and not drawn before under its own id (`ident in drawable`: the chat-rendered logs, chatcausal; unless a click superseded the copy).
+    `copy_uuid`: the uuid of the transcript's copy of it (None: the transcript has none, or has not caught up yet); `drawable`: the uuids the causal rule draws by
+    any rule, and the ids the page has drawn (CC.drawable); `released`: the ids a tap released (chatsuperseded.released); `superseded`: the uuids a click replaced
+    (chatsuperseded.uuids); `now`: epoch seconds. The turn's start is the
     store's (the last input line before the reply), so a transcript that lags does not change the answer: the line waits until its copy shows up and the rule says.
     A line the transcript has no copy of waits by deliveryqueue.decide with the gate closed (the owner did not start the turn, so nothing opens it): only the urgent
     mark delivers it. The strip's rows (panelstore.peer_held) ask this same function."""
     if ident in released or copy_uuid in released:
+        return False
+    if ident in drawable and copy_uuid not in superseded:      # drawn once from this line: it stays, whatever the copy's turn now says
         return False
     text = CT.unlabeled(body)
     if copy_uuid is not None:
@@ -354,10 +359,11 @@ def holds(ident: str, body: str, ts: int, copy_uuid: str | None, drawable: froze
     return DQ.decide(DQ.ReplyFacts(ident, ts, RA.urgent_mark(text, owner)), closed).kind == DQ.HOLD
 
 
-def _waits(ln: _Line, mark, owner: str, copy_uuid: str | None, drawable: frozenset, now: float, released: frozenset = frozenset()) -> bool:
+def _waits(ln: _Line, mark, owner: str, copy_uuid: str | None, drawable: frozenset, now: float, released: frozenset = frozenset(),
+           superseded: frozenset = frozenset()) -> bool:
     """Whether the store line `ln` waits (`holds`); False for a line that is not a candidate (`peer_candidate`)."""
     got = peer_candidate(ln.r, ln.peer, ln.shown)
-    return got is not None and holds(ln.r["id"], got, ln.ts, copy_uuid, drawable, released, mark, owner, now)
+    return got is not None and holds(ln.r["id"], got, ln.ts, copy_uuid, drawable, released, mark, owner, now, superseded)
 
 
 def _stamp_ms(m: dict) -> float:
@@ -580,8 +586,9 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
     got: set[int] = set()              # the store lines of this page that the transcript's messages stand for, or that wait
     copy_of = {id(ln): all_msgs[i].get("uuid") for i, ln in matched.items()}
     opened = SUP.released(state_dir)    # the held replies a tap on their ready row released
+    replaced = SUP.uuids(state_dir)
     for ln in page:                    # the hold: a waiting line is neither drawn as the transcript's message nor built from the line
-        if _waits(ln, mark, owner, copy_of.get(id(ln)), drawable, now, opened):
+        if _waits(ln, mark, owner, copy_of.get(id(ln)), drawable, now, opened, replaced):
             got.add(id(ln))
     for i, m in enumerate(all_msgs):
         ln = matched.get(i)

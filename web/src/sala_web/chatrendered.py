@@ -16,7 +16,8 @@ The file is tab-separated, one line a message, appended in the order the reports
   text     the first PREFIX characters of the same, with every control character folded to a space.
 A message is logged once for a session: a report of an id the log already holds (this page load's retry, a reload, a second tab) writes nothing.
 One writer (the app, under an exclusive lock on chat-rendered.lock), mode 600; the file keeps at most LOG_CAP bytes plus one rotated copy
-(chat-rendered.log.1), a 1 MB x 2 cap.
+(chat-rendered.log.1), a 1 MB x 2 cap. What the page drew is not forgotten with a rotation: before the rotated copy is overwritten, its `assistant` lines are
+appended to chat-rendered.kept (the same columns less the text), which is never rotated.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ import time
 from pathlib import Path
 
 LOG_NAME = "chat-rendered.log"
+KEPT_NAME = "chat-rendered.kept"
 LOG_CAP = 1024 * 1024
 KINDS = ("assistant", "user", "row")
 MAX_ITEMS = 100        # ids in one report
@@ -139,6 +141,7 @@ def record(root: Path, session: str, items: list[dict], zone=None, now: float | 
         path = root / LOG_NAME
         try:
             if path.stat().st_size >= LOG_CAP:
+                _keep(root)      # first: a failed append leaves both logs as they are
                 os.replace(path, str(path) + ".1")
         except OSError:
             pass
@@ -148,6 +151,19 @@ def record(root: Path, session: str, items: list[dict], zone=None, now: float | 
         return len(lines)
     finally:
         os.close(lock)
+
+
+def _keep(root: Path) -> None:
+    """Appends the `assistant` lines of the rotated copy, less their text, to the kept file. A line appended twice (a crash before the rotation) is read as one."""
+    try:
+        with open(root / (LOG_NAME + ".1"), encoding="utf-8", errors="replace") as f:
+            cols = [line.rstrip("\n").split("\t") for line in f]
+    except FileNotFoundError:
+        return
+    lines = "".join("\t".join(c[:5]) + "\n" for c in cols if len(c) >= 5 and c[3] == "assistant")
+    fd = os.open(root / KEPT_NAME, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as f:
+        f.write(lines)
 
 
 def drawn(root: Path, mine) -> dict[str, float]:
