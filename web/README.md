@@ -1078,12 +1078,12 @@ sidebar opens (a phone's drawer, or the wide sidebar unfolded) the page calls `c
 An answer that is not JSON, or names an unknown state, draws no row. The row and its button are 44 px high, and the orange accent (`--accent`, 4.5:1 or better
 in both themes) shows while an update is available. The row carries no explanation: the app's text is the whole message.
 
-**The two groups** (`static/v3-rail.js`). Search and Chat come first (`#v3-sec-search`, the folded rail's `#v3-nav-search`, and `#v3-screens-top`). *Sessions* (`#v3-screens`) is this app's other views, under the Board group: Overview, Schedules, Machines, Usage. Schedules and Machines are
-Advanced's (`static/v3-advanced.js` takes them out of the page with it off); Usage is the owner's, with Advanced off or on. For an account that is not the owner's (`data-owner="0"`) the page never makes the Schedules, Machines and Usage rows at all. *Board* (`#v3-board-group`) is the board
+**The two groups** (`static/v3-rail.js`). Search and Chat come first (`#v3-sec-search`, the folded rail's `#v3-nav-search`, and `#v3-screens-top`). *Sessions* (`#v3-screens`) is this app's other views, under the Board group: Overview, Jobs, Machines, Usage. Machines is
+Advanced's (`static/v3-advanced.js` takes it out of the page with it off); Jobs and Usage are the owner's, with Advanced off or on. For an account that is not the owner's (`data-owner="0"`) the page never makes the Jobs, Machines and Usage rows at all. *Board* (`#v3-board-group`) is the board
 the page links to (`SALA_BOARD_URL`): Open items, Closed, Project and Canvas. Open items is one link (the board's `/open` page) with the number of items on the owner's move and a red dot while there is one, read from the board's signed-in count feed (`/open-counts.json`) (`static/board-open-count.js`, which holds every address of the group; no number and no dot when the feed does not answer, never a zero); Closed
 is a link to the board's `/closed`; Project and Canvas are greyed spans marked `aria-disabled` (no link, no tab stop, no hover, a click does nothing) with "(in preparation)" in their names, until their pages exist. The one request the page makes to the board is that count feed (30 s cache). With no board address configured
 the Board group is not drawn, and with it the two groups' small headings are not either (the menu is the one Sessions list). A count shows only where this page already
-has the number: Open items carries the feed's `mine`, Overview none (the owner does not see the session list), Schedules and Machines the counts their tabs load; the other
+has the number: Open items carries the feed's `mine`, Overview none (the owner does not see the session list), Jobs and Machines a hidden badge that `v3-rail.js` puts no number in; the other
 rows have none. Folded to the icon rail, each row keeps its name as `aria-label` (no native `title`: nothing opens on a hover); a click on an icon always follows the link, as it does on the open rail. A phone's drawer holds both groups (the bottom tab bar
 keeps its Chat and Overview tabs), and the search box and the groups scroll inside the drawer, so the foot stays in reach on a short window.
 
@@ -1104,7 +1104,7 @@ that opens it also closes it (there is no close X). Escape, a tap outside it, an
 (`tests/test_v3_sidebar_ui.py`, `tests/test_v3_sidebar_one_spot_ui.py`, `tests/test_display_name.py`, `tests/test_v3_rail_ui.py`, `tests/test_v3_menu_ui.py`).
 
 
-The full-size terminal page (`/terminal`) has no sidebar of its own, so it carries the same icon rail as fixed links at its left (`#term-rail` in `static/terminal.html`, 48 px: Search, Chat, Overview, Schedules, Machines, Usage; a press follows the link), and its frame starts right of it (`tests/test_terminal_rail_ui.py`). The board's own pages are served by the board and carry the sidebar only when the board draws it (the one-shell stage).
+The full-size terminal page (`/terminal`) has no sidebar of its own, so it carries the same icon rail as fixed links at its left (`#term-rail` in `static/terminal.html`, 48 px: Search, Chat, Overview, Jobs, Machines, Usage; a press follows the link), and its frame starts right of it (`tests/test_terminal_rail_ui.py`). The board's own pages are served by the board and carry the sidebar only when the board draws it (the one-shell stage).
 ## The header
 
 The title bar is light. It has a **three-column grid**:
@@ -1233,13 +1233,13 @@ the login moment. Tests: `web/tests/test_account.py` (the source, the cache, the
 
 ## The owner's accounts: Advanced is an admin feature
 
-The **Advanced** switch in the sidebar foot and what it brings (the Schedules and Machines rows of the Sessions group, and the fleet
+The **Advanced** switch in the sidebar foot and what it brings (the Machines row of the Sessions group, and the fleet
 pieces of the page) are for the owner's accounts. Any other signed-in account (a trial user, an invited person) gets a page with no switch and none of those rows,
 and the server refuses the routes behind them, so hiding is not the only thing keeping them out.
 
 **The Usage analysis is the one fleet piece the owner keeps with Advanced off.** The Overview's tab bar then holds the Usage analysis tab alone (Reload at its
-right end), its panel is drawn under the lane cards and the Overview opens on it, and `/usage` opens it too. The Agents table, the Schedules and Machines tabs
-and panels, the Schedules and Machines rows and the other fleet views stay Advanced's. It reads `GET /api/usage` as it did, so for an account that is not the owner (the
+right end), its panel is drawn under the lane cards and the Overview opens on it, and `/usage` opens it too. The Agents table, the Machines tab
+and panel, the Machines row and the other fleet views stay Advanced's. The Jobs page and its row are the owner's, with Advanced off or on. It reads `GET /api/usage` as it did, so for an account that is not the owner (the
 route answers `403`) the bar, the panel and `/usage` stay absent: the gate row says `when: "owner"` (`static/v3-advanced.js`), shown with Advanced on or for the owner's page.
 
 **Who is the owner.** `SALA_OWNER_EMAILS` (the environment, else sala's config file; addresses split by commas, spaces or new lines, any case; read on each
@@ -1261,7 +1261,7 @@ is judged as before; an empty or unreadable file passes no request. Unset, nothi
 **What a non-owner gets.** `403` with the body `owner only` from `GET /api/schedules`, `GET /api/jobs`, `POST /api/jobs/<job>/switch`, `/api/machines`, `/api/usage`, `/api/usage/digest`, `/api/usage/replies`, `/api/harness`, `/api/lanes/<id>`, `/api/shell/open`, `/api/shell/keys`, `/api/shell/keylog`, `/api/call-record` (a phone app's upload of a voice call's record), `/api/debug/<kind>` (the opt-in timing recorder's post and the maintainer's read), the full-size terminal page `/terminal`, every `/api/spawn` route (the New session form and Quick session's: options, suggested name, the spawn, its state, the project list and its writes; the one exception is `GET /api/spawn/status?op=<id>` for a wake operation, below).
 A `PUT /api/prefs` that
 carries `v3Advanced` is `403` too (the other settings still save), and `GET /api/prefs` reads `v3Advanced` as `false` whatever the file holds. The page is served with
-`<html data-owner="0">`, and then the sidebar builds no Advanced switch and no Schedules or Machines rows. The routes the daily page uses (`/api/sessions`, the chat, the
+`<html data-owner="0">`, and then the sidebar builds no Advanced switch and no Jobs or Machines rows. The routes the daily page uses (`/api/sessions`, the chat, the
 composer) are not gated, and neither is `POST /api/wake`: the Wake button of a sleeping session and a message sent to one are the daily session view's. So that a non-owner still sees a wake fail, `GET /api/spawn/status?op=<id>` answers any account for a wake operation, with `op`, `state` and `result` and no other field (no arguments, no unit, no queue); for any other operation, an unknown or malformed id, or no id it answers `403 owner only` to a non-owner. The owner's answer is the full record.
 
 **New session** has no row: `/new`, the page that starts a session through sala's queue (`sala op spawn`), is opened by its address,
@@ -1321,7 +1321,7 @@ letters = ["s"]                          # bare letter ids (`s7`) that belong to
 ## Addresses
 
 
-Every view has a path of its own: `s/<id>` (a session; `s/<name>` in Advanced only, see below), `overview`, `schedules`, `machines`, `usage`, `lane/<id>`,
+Every view has a path of its own: `s/<id>` (a session; `s/<name>` in Advanced only, see below), `overview`, `jobs`, `machines`, `usage`, `lane/<id>`,
 `new`, `side?<what to prefill>`, `search?<query>` and `chat` (the chat session's chat view). The page is served at the root `/` and at each of them
 (`/s/<name>`, `/overview`, `/lane/<id>`, …) with no prefix; any other path is a 404. The addresses the page had under `/v3` (`/v3`, `/v3/s/<name>`,
 `/v3/overview`, …) are a relative 302 to the same path without `/v3`, the query kept, so a link written earlier opens the same view; the installed
@@ -1336,7 +1336,7 @@ adding no history entry (`tests/test_addresses.py`, `tests/test_addresses_ui.py`
 
 ### The page
 
-The page is served at `/` and at `/<view>` (`/s/<name>`, `/overview`, `/schedules`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness`). `/list`, the address of the Session list of before, is a relative 302 to `overview`, whose Agents tab has every session.
+The page is served at `/` and at `/<view>` (`/s/<name>`, `/overview`, `/jobs`, `/jobs/<name>`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness`). `/schedules`, the address of the old Schedules tab, is a relative 302 to `jobs` (the query kept), and `#schedules` is rewritten to `#jobs` by the page. `/list`, the address of the Session list of before, is a relative 302 to `overview`, whose Agents tab has every session.
 It is one `index.html` and `app.js` with `<html data-ui="v3">`, the script `static/v3.js` and the style sheet `static/v3.css` added (the server writes the
 block between `<!--v3-->` and `<!--/v3-->` into the page). Every rule in `v3.css` sits under
 `html[data-ui="v3"]`. `static/address.js` reads the attribute: on the page a view's path has no prefix (`s/<id>`, and `./` for the root), and a link
@@ -1397,7 +1397,7 @@ terminal) the bar holds the three buttons alone. The thread has the header's hei
 bar shifts over the load.
 
 **The logo, the way back to the chat.** (From 761 px wide the sidebar is drawn and its wordmark is the logo: the bar's logo below is not drawn there, see the header's section; it is drawn on a phone with the drawer shut and on the terminal page.) On every page that is not the chat, the bar's left end is the sala logo (`#v3-home` in `index.html`: the app's icon and the word
-"sala"), a plain link to `chat`. The pages are the Overview (its tabs Schedules, Machines and Usage, and a lane's page), Search and
+"sala"), a plain link to `chat`. The pages are the Overview (its tabs Agents, Machines and Usage, and a lane's page), Jobs (`/jobs`), Search and
 Harness and New session (`/new` and `/side` are Advanced's, the owner's only: with Advanced off v3-advanced.js opens the chat in their place); the body's class (`overview-open`, `new-open`, `search-open`, `harness-open`) shows it (`static/v3-bar.css`), so the chat, a session's own view and the item sheet (a layer over the chat
 with its own Back) keep the bar as it was. The link is the chat view's own address: a press opens the view in place (the page's link handler), a new tab or a modified press loads `/chat`,
 which `chat_page` serves as the chat view, and the chat session is the one `SALA_CHAT_SESSION` names, so "the last chat" is that session, not state of its own. With no chat session set `_page`
@@ -1409,7 +1409,7 @@ terminal page (`/terminal`, `terminal.html`) has the same link in a 44 px bar of
 
 **The menu.** On the page the ⋯ menu holds five short sections, then the version line. A section is a small dim title over ONE rounded box that holds its
 rows, with a hairline between two rows; the gap between two sections (16 px) is wider than the gap between a title and its box (6 px), so what belongs to
-what shows at a glance, and a title is never said again by its first row. The sections: the Board and Sessions groups (Sessions: Overview, Chat, Schedules, Machines, Usage; the open one has a tick), the search
+what shows at a glance, and a title is never said again by its first row. The sections: the Board and Sessions groups (Sessions: Overview, Chat, Jobs, Machines, Usage; the open one has a tick), the search
 box (no title: the sidebar's own `#side-search` form and `#side-q` input, moved, so Ctrl+K and `/` open the menu and put the cursor in the box, and Enter opens
 the results in place), View (one row, Theme), Settings (Language, the sidebar foot's switch, moved and drawn small) and Advanced (one switch, no title). The
 session's facts and the Chat / Terminal switch are not drawn (with Advanced on they come back above the groups). The Shell button is on the bar, not in
@@ -1422,7 +1422,7 @@ tap area through `::after`) and the colours of what is new, set for the light an
 over the thread with an opaque background. `tests/test_v3_menu_layout_ui.py` holds it at 1440 and 390 px, light and dark, in both languages. Theme is one icon
 button that steps Auto, Light, Dark and round (the icon shows where it stands; its `aria-label` names the current mode and the next one, `v3.menu.colorNext`, "Theme: Light. Press for Dark", repainted on every press), kept in this browser (`localStorage`, `sala-v3-theme`) and
 applied as `<html data-theme>`, which the page's sheets already read. The Advanced switch is the saved setting `v3Advanced` (*Preferences*, `PUT api/prefs`,
-through the page's `savePrefs` as `showTools` is); with it on, the Sessions group of the menu gains the Schedules and Machines rows (the Usage row is the owner's, Advanced or not). Explanatory text
+through the page's `savePrefs` as `showTools` is); with it on, the Sessions group of the menu gains the Machines row (the Jobs and Usage rows are the owner's, Advanced or not). Explanatory text
 is a tooltip: a small button after the label opens one box (`#v3-tip`), a second click on it, a click outside or Escape closes it (Escape leaves the menu
 open); nothing opens on a hover or on focus alone, and no native `title` is left on what moved in. `tests/test_v3_menu_ui.py` holds the setting, the files,
 the sections in order, that no title is said again and no label is in the menu twice, the one group of rows per section (a line over each titled one, an icon on every menu row), the one Theme button, the shell button on the
@@ -1674,42 +1674,19 @@ session, the typed name stays (`sdOwnSeen`).
 
 ## Schedules
 
-The Overview holds four tabs under the lane cards: **Agents** (the default, `/overview`; the sessions
-table, whose first column reads *Agent*), **Schedules** (`/schedules`; once a page of its own under the sidebar's Schedules
-entry, which is gone) **Machines** (`/machines`, *Machines*, below) and **Usage analysis** (`/usage`, *Usage analysis*, below). Search is not a tab: it is the sidebar's search box and a page of its own (*Search*, below). An old `#schedules` link opens the Overview with the Schedules tab selected; the tab is a link, so the back button and
-a copied address keep it. The Schedules tab lists every scheduled job of ours on the machine, as systemd and cron hold it (`schedules.py`, `GET /api/schedules`,
-`static/schedules.js`, `static/schedules.css`); no database, nothing written. **It draws at once, from the last reading, and refreshes
-behind it, as the lane cards do** (`swr.py`): systemd is asked about every job with a few short commands, which
-would be waited for on every open if the page did not draw first, and now the server keeps the last reading in memory and answers with it in a few milliseconds. A
-request that finds the reading older than 30 s (`schedules.TTL`) starts one read in a thread and still answers at once, with the old
-reading and `refreshing: true`; a second request while it runs starts no other. The reading carries `fetchedAt` (epoch ms, when it was read) and
-`generated` (the same moment in the zone's words, which the tab's count line shows as *read Mon Jan 5th 14:07 UTC*). The very first
-request after a restart has no reading yet: the answer is `pending: true` (the tab says *Reading the timers…*) and the read runs; the reading is kept in
-memory only, because its *today* and *tomorrow* are counted from the moment it was read. **Agents updates live** as it always did; **Schedules asks
-when the tab opens and when its own Reload button is pressed**, and while an answer says `refreshing` it asks again every 1.5 s (40 times at most, as the
-lane cards do) and **replaces the table in one step when a reading with a new `fetchedAt` arrives**; an answer it already drew is not drawn again, and the
-sort, the *Flagged only* box and the scroll position are untouched by a refresh. There is no standing timer, the Agents tab's polling does not
-read it, and leaving the tab ends the follow-up. Reload asks for `?fresh=1`, which makes the reading due at once: the table
-stays as it is and the new reading replaces it a moment later. A read that fails keeps the last reading and puts `error` on it (a plain sentence, never the
-exception's text): the tab keeps its table and says *Could not read the schedules just now; showing the reading from …*.
-The unit files are read with one `systemctl [--user] cat` for all the units of a scope, cut apart at each unit's
-`# <path>` header; a unit the batch does not return is asked alone, as before, so a missing unit costs one call and never the others' text.
+The Overview holds three tabs under the lane cards: **Agents** (the default, `/overview`; the sessions
+table, whose first column reads *Agent*), **Machines** (`/machines`, *Machines*, below) and **Usage analysis** (`/usage`, *Usage analysis*, below). Search is not a tab: it is the sidebar's search box and a page of its own (*Search*, below). **There is no Schedules tab.** Scheduled jobs are the **Jobs** page (`/jobs`, below), a page of its own; an old `/schedules` address and an old `#schedules` link open it (a 302 on the server, a rewrite of the hash in `address.js`). This section describes the reading the Jobs page and the other readers draw from: every scheduled job of ours on the machine, as systemd and cron hold it (`schedules.py`, `GET /api/schedules`, which stays; `static/schedules-words.js` words the schedules); no database, nothing written. Each crontab line of the machine is a row on the Jobs page too, with no switch and no run history (a cron line has neither), and a job's flags, failure flow and lane note show in its open row and its page.
 
-Only jobs that are ours are listed: a unit that a package ships (a file under `/usr/` or `/lib/`, in either scope: apt-daily,
-fstrim, certbot…) is left out of the list and of every count, and the tab says so in one muted note (*N packaged system
-timers hidden*, `counts.packaged` in the API). System timers (`systemctl list-timers` without `--user`) are listed when that
-answers without sudo (`scope` in the API); otherwise the tab says they were left out.
+**The reading draws at once, from the last reading, and refreshes behind it, as the lane cards do** (`swr.py`): systemd is asked about every job with a few short commands, which would be waited for on every open if the page did not draw first, so the server keeps the last reading in memory and answers with it in a few milliseconds. A request that finds the reading older than 30 s (`schedules.TTL`) starts one read in a thread and still answers at once, with the old reading and `refreshing: true`; a second request while it runs starts no other. The reading carries `fetchedAt` (epoch ms, when it was read) and `generated` (the same moment in the zone's words). The very first request after a restart has no reading yet: the answer is `pending: true` and the read runs. The reading is kept in memory only, because its *today* and *tomorrow* are counted from the moment it was read.
 
-**One table, sorted by a heading.** The columns, in order: **Job**, **Category**, **What it does**, **When**
-(the schedule, the next run and the last run), **Lane**. A heading is a button that sorts the table by its column; a second click on the same heading reverses it (the
-arrow beside the heading, and `aria-sort` on it, show which way). The default is **Category, then Job A-Z**. A tie (two jobs with the same
-value in the sorted column) falls back to the category order and then the job's name, whichever way the sort runs; a job with nothing in the
-sorted column (no category, no next run, no last run, no lane) comes last in both directions. Without a job-groups file (below)
-there are no groups and nothing folds. Nothing drags, and the saved preferences `scheduleOrder` and `scheduleFolded` are gone (a
-`PUT api/prefs` with them is refused).
+**The Jobs page asks `GET /api/jobs` each time it opens and when its Reload button is pressed.** The Reload button asks for `?fresh=1`, which makes this machine's reading due at once and reads the other machine again; this machine's answer still holds the old reading and says `refreshing`. The page draws that old reading at once and asks again (without `fresh`) every 1.5 s, 40 times at most, while an answer says `refreshing` or `pending`; the new reading is drawn when it lands, with no second press. A follow-up that brings nothing new redraws nothing, so an open row, an open explanation and the focus stay, and the asks stop when the page is left. While an answer says `pending` (no reading yet) the page shows *Reading the timers...* and draws nothing of this machine. The page has no standing timer. If the page's own request fails it keeps the last answer and adds a note, *Could not read the jobs: ...*. A read of systemd that fails keeps the last reading and puts `error` on it in `GET /api/schedules` (a plain sentence, never the exception's text); `GET /api/jobs` does not pass that field on.
+The unit files are read with one `systemctl [--user] cat` for all the units of a scope, cut apart at each unit's `# <path>` header; a unit the batch does not return is asked alone, as before, so a missing unit costs one call and never the others' text.
 
-**Groups** are yours to define, in `~/.config/salamander/job-groups.tsv`. Fields are separated by one tab, and `#` starts a comment
-line. An invented example (`<TAB>` stands for the tab):
+Only jobs that are ours are listed: a unit that a package ships (a file under `/usr/` or `/lib/`, in either scope: apt-daily, fstrim, certbot...) is left out of the list and of every count (`counts.packaged` in `GET /api/schedules`; the Jobs page does not show that number). System timers (`systemctl list-timers` without `--user`) are listed when that answers without sudo (`scope` in the API); otherwise the Jobs page says that machine's system timers were left out.
+
+**The Jobs page is one table a section.** The columns, in order: an arrow that opens the row, the on/off switch, **Job**, **Schedule** and **Last result**. A column's name is a button that sorts by it; a second click reverses it (`aria-sort` on the header shows which way). Without a sort the order is off jobs first, then by name. A job with nothing in the sorted column (no next run) comes last in both directions. A small *i* button beside a name opens a short text about the column, and what it reads. Above the sections, chips filter by machine, and one control a column filters: a select for On/off and Last result, a text box for Job and Schedule. A section with no job left is not drawn. Nothing drags, and the saved preferences `scheduleOrder` and `scheduleFolded` are gone (a `PUT api/prefs` with them is refused).
+
+**Sections** are yours to define, in `~/.config/salamander/job-groups.tsv`. Fields are separated by one tab, and `#` starts a comment line. An invented example (`<TAB>` stands for the tab):
 
 ```
 # @group <TAB> title <TAB> Korean title (optional). These lines set the order of the groups.
@@ -1722,20 +1699,17 @@ site-*<TAB>Website
 ```
 
 With the file, the table lists the jobs under a heading per group, in the `@group` lines' order (a group only a pattern names comes
-after them), and a job no pattern matches is under **Other**, last. A group with no job is not shown. A heading shows how many jobs
-the group holds and, when any of them failed, *N failed*; clicking it opens or closes the group. Every group starts open. **Collapse all**
-closes every group (**Expand all** once any is closed). What you opened or closed stays through a refresh until the page is reloaded. Inside a
-group, failed jobs come first and then Job A-Z; a click on a column heading sorts inside each group by that column instead. The
-file is read with each reading of the timers, so an edit shows on the next Reload (API: `groups`, and `group` on each timer).
+after them), and a job no pattern matches is under **Other**, last. A heading shows the group's title and how many jobs it holds (*Title (3)*, or *Title (2 of 3)* while a filter hides some); a group with no job to show is not drawn. Sections do not fold. Every
+section is sorted the same way, by the sort in force. Without the file there is one table with no heading. Both machines' headings count: a title the other machine sends and this one does not
+is added after this machine's. The file is read with each reading of the timers, so an edit shows on the next Reload (API: `groups`, and `group` on each timer; the Korean title is used in the Korean view).
 
-**The Category is the job's own project**. It is the `X-Project=<scope/project>` line in the **service** unit's `[Unit]` section
-(`schedules.py` `model_project`, API field `project`, `null` when absent), stored as the label an agent's name tooltip on the Agents tab shows
-(*projects/demo-docs*, *work/docs*, *home/garden*), so the two tabs name a project the same way. A job gets it when it is added
-(`sala job add --project`, `docs/units.md`) and the page holds no table that places a job: nothing in `schedules.py` or `schedules.js`
-maps a name to a category, and the category order is read off the jobs on screen (the projects A-Z, a job with none last). A job with no
-`X-Project=` shows "—" as its Category and is flagged `no project`. **Flagged only** hides the clean rows. The `SALA_UNIT_PROJECT_MAP` setting (`from=to` pairs, `schedules.py` `project_map`) shows a unit's `X-Project=` value under another category without editing the unit; unset, the unit's own value shows.
+**The project** is the job's own. It is the `X-Project=<scope/project>` line in the **service** unit's `[Unit]` section
+(`schedules.py` `model_project`, API field `project`, `null` when absent; `owner` on `GET /api/jobs`), stored as the label an agent's name tooltip on the Agents tab shows
+(*projects/demo-docs*, *work/docs*, *home/garden*). A job gets it when it is added
+(`sala job add --project`, `docs/units.md`). The Jobs page has no Category column and does not show the value; a job with no
+`X-Project=` carries the `no project` flag, and nothing in `schedules.py` or `jobs.js` maps a name to a project: the page's sections come from `job-groups.tsv`. The `SALA_UNIT_PROJECT_MAP` setting (`from=to` pairs, `schedules.py` `project_map`) reads a unit's `X-Project=` value as another one without editing the unit; unset, the unit's own value shows.
 
-**What happens when a job fails** is one line under its project (API field `flow` on each timer, `schedules.py` `failure_flow`):
+**What happens when a job fails** is one line in the job's open row and page, *Failure flow* (API field `flow` on each timer, `schedules.py` `failure_flow`):
 
 - **On failure: default**. The service has `OnFailure=sala-job-failed@%n.service` (`docs/units.md`, *A failed run reaches
   stackshot*) and nothing says otherwise. The default flow runs a failed job once more, and only a second failure opens an item.
@@ -1746,7 +1720,7 @@ maps a name to a category, and the category order is read off the jobs on screen
 
 The line is about the job, not about one run: a run that exits with status 78 is not run again, whatever the line says.
 
-Which jobs are not run again is yours to say, in `~/.config/salamander/job-flow.tsv`. The tab only displays the file. One line a
+Which jobs are not run again is yours to say, in `~/.config/salamander/job-flow.tsv`. The Jobs page only displays the file. One line a
 rule, the fields separated by one tab: a shell pattern on the job's name (`NAME.service`, `NAME` or `NAME.timer`; case counts),
 `0` (do not run again) or `1` (run again), the reason in English and the reason in Korean (both optional). The first line that
 matches wins; blank lines and `#` lines are skipped. With no file, or no matching line, a job has the default. **One line of any
@@ -1758,62 +1732,54 @@ send-digest.service<TAB>0<TAB>A second run would send the message twice.
 publish-*.service<TAB>0<TAB>A second run would publish twice.
 ```
 
-Each row (the columns stack into a card on a phone, so the page never scrolls sideways):
+Each row (the table sits in a card list on a phone, so the page never scrolls sideways; `static/jobs.js`):
 
-- **Job**: the job's name (the script it runs is its tooltip).
-- **Category**: the project, as a quiet chip (the full `X-Project=` value is its tooltip), and the line that says what happens
-  when the job fails (above).
-- **What it does**: the description, with the leading *name -* of the unit's `Description=` trimmed (`summary` in the API; `description`
-  stays as written), and the flag chips (*failed*, *not in git*, *differs from git*, *no lane*, *no project*, *cron*..., one chip a kind,
-  the reason only in the chip's tooltip) under it.
-- **When**: three lines, one under the other (on a phone the card has one *When* label and the same three lines under it). The column
-  sorts by the next run; the phone's sort menu offers *Next run* and *Last run* both.
-  Line one: the schedule in plain words, with no zone label (the header line names the zone), computed from the raw systemd lines (`plain_schedule`, a pure function; `plain` in the API; the
-  raw `On...` lines are the tooltip of the plain words, and `schedule` in the API):
+- **The arrow** opens the row; a click on the row does the same.
+- **On/off**: the switch (`POST /api/jobs/<job>/switch`, which runs `sala job on|off`) with the word *On* or *Off*. It is disabled, and says *Read only here*, for a job on the other machine and for a system-scope job. A crontab row has no switch and says so.
+- **Job**: the job's one-line description in bold (`summary` in the API, the leading *name -* of the unit's `Description=` trimmed; `description` stays as written) and its name small under it; a job with no description shows the name alone.
+- **Schedule**: the schedule in plain words, with no zone label, computed from the raw systemd lines (`plain_schedule`, a pure function; `plain` in the API; the
+  raw `On...` lines are `schedule` in the API):
   `OnUnitActiveSec=5min` is *every 5 min*, `OnCalendar=*:0/10` *every 10 min*, `*-*-* *:00,30:00` *every 30 min, at :00 and :30*,
   `hourly` *every hour*, `daily` *every day at 09:00*, `weekly` *every Monday at 09:00*, `monthly` *on the 1st of every
   month at 09:00*, `OnBootSec=1min` alone *once, 1 min after boot*, with `OnUnitActiveSec=5min` *every 5 min, first 1 min
   after boot*. A seconds field is read too: `*-*-* *:*:07` is *every minute, at :07*, `*:*:0/20` *every 20 sec*, `*:*:07/30`
   *every 30 sec, at :07 and :37*, `*:*:*` *every second*, a daily `15:30:45` *every day at 00:30:45*. Calendar times are read
   in the box's zone (`Etc/UTC`, or a zone the line names) and shown in the **`SALA_TZ` zone** (its own label, `UTC` when it is `Etc/UTC`), the weekday or day of the month moving with them
-  across midnight; a line the function does not recognize shows as written.
-  Lines two and three: *next* and *last* (the two words muted), each with the run's time. One format for every time in the column, in the `SALA_TZ` zone and with
-  no zone label: *today 08:45*, *tomorrow 08:45*, *yesterday 08:45*, any other day *Sun Jan 11th 05:17* (ordinal suffixes 1st, 2nd, 3rd,
-  4th, 11th-13th). The day is counted in the `SALA_TZ` zone, not the browser's or the box's: the server writes it as `when` beside `iso`
-  and `text` in each of `next` and `last` (`schedules.py` `when_text`), at the moment it reads, so the words are as old as the reading
-  (30 s at the most when the tab opens, then replaced). The ISO string with `+04:00` is the tooltip of the time, the raw `On...` lines the tooltip of the schedule words. A job
-  that has not run says *not yet run since boot* in muted words. A failed or running result is added as a line under *last* (failed
-  in red, running in the busy colour).
-- **Lane**: the lane chip (below); a unit with no lane reads *not set*.
+  across midnight; a line the function does not recognize shows as written. Sorting this column orders the jobs by their next run (an off job has none).
+- **Last result**: how the last run ended, *ok*, *failed*, *skipped*, *unknown*, *no run record*, or *Paused on this machine* (the job is on, but a start condition holds it back here). The result is the newest run record, else what systemd says of the last run.
 
-**In Korean** the *When* column and the descriptions read in Korean (`static/schedules-words.js`); English is the server's own text.
+An open row holds the machine, the lane (*not set* when a unit has none), the last and the next run, and, only when the job has them, its flags, failure flow and lane note, and *Also running on* (the other machines that run the same name, for a paused job). Under them are the job's last five runs (`GET /api/schedules/<job>/runs`; this machine's jobs only): time, length, result and, when the run record has one, the line of what the run processed. The *All runs* link opens the job's own page (`/jobs/<name>`, `#job=<name>`): the same facts and the schedule, and every run in the record, as a table at a desktop width and a card a run on a phone. A crontab row has no runs and its link reads *Details*.
+
+The time of a run is one format for every time on the page, in the `SALA_TZ` zone and with no zone label: *today 08:45*, *tomorrow 08:45*, *yesterday 08:45*, any other day *Sun Jan 11th 05:17* (ordinal suffixes 1st, 2nd, 3rd,
+4th, 11th-13th). The day is counted in the `SALA_TZ` zone, not the browser's or the box's: the server writes it as `when` beside `iso`
+and `text` in each of `next` and `last` (`schedules.py` `when_text`), at the moment it reads, so the words are as old as the reading.
+
+**In Korean** the schedules and the descriptions read in Korean (`static/schedules-words.js`); English is the server's own text.
 The server sends each schedule as data too (`plain_parts`) and the page words it; lines for the same days merge into one with all
 the times, and a line the server cannot read shows as written. A job's Korean description comes from
 `~/.config/salamander/job-descriptions.ko.tsv`, one job a line, the name (without `.timer`), a tab, the text (`#` starts a comment;
 API field `summary_ko`). The jobs this repo ships have Korean in the page's own table, so the file is only needed for your own
-jobs, or to reword a shipped one. A job with no Korean shows its English description.
+jobs, or to reword a shipped one. A job with no Korean shows its name in bold and its English description, marked as English, under it.
 
-The tab shows no link to the service or timer unit files, no script path and no *via* line (the API still sends `links`, `rendered` and
-`unit_files`; the script is the name's tooltip). The user's crontab (`crontab -l`) is listed under the table, every line flagged
-`cron: move to a timer`; no crontab is an empty list.
+The Jobs page shows no link to the service or timer unit files, no script path and no *via* line (the API still sends `links`, `rendered` and
+`unit_files`). The user's crontab (`crontab -l`) is the `cron` list of `GET /api/schedules`, every line flagged
+`cron: move to a timer`; no crontab is an empty list. The Jobs page shows each line as a row (above).
 
 **On a phone** (760 px and narrower) the lane cards above the tabs fold into **one chip strip** (*<lane name> 40% · 10%*, *bedrock $12*,
-*1 dormant*, read off the cards just drawn) that opens the cards when tapped and closes them when tapped again; the tabs fill the width; each
-job row is a card with its Category chip beside the name; and a **sort menu** (a column choice and an ascending/descending button) sits above
-the list and does the headings' work.
+*1 dormant*, read off the cards just drawn) that opens the cards when tapped and closes them when tapped again; the tabs fill the width. On the Jobs
+page, below 480 px of the page's own width (not the window's) the tables give way to a list of one line a job (the description, its switch and its result; a tap on the line shows the name and the *All runs* link), and a **Sort by** select with a direction button above the list does the headings' work.
 
 A timer's **last run** is the service's own start time, else the timer's `LastTriggerUSec`, else the newest journal entry of the
 service (`journalctl [--user] -u <service> -n 1`; a boot clears the first two, so a weekly or monthly job would otherwise look
-as if it never ran). With none of the three the row reads *last not yet run since boot* in neutral muted grey (`result.state`
-`never`): it is not a failure, has no flag and is not counted as one.
+as if it never ran). With none of the three the job has no last run (`result.state`
+`never`): it is not a failure, has no flag and is not counted as one, and the Jobs page says *no run record* when the job has no run record either.
 
 - **The model lane** is the `X-Model-Lane=<lane>` key in the **service** unit's `[Unit]` section (systemd ignores `X-` keys;
   read from `systemctl --user cat <service>`, a comment line above it is fine, a drop-in's later value wins). The values:
   `subscription-1`, `bedrock`, `aws-platform`, `api`, `subscription-2`, `sdk`, `none`; the old `max` and `team` still read as subscription-1 and subscription-2 (`schedules.model_lane`). An optional `X-Model-Note=<text>` in the same section
-  (for example `+ api key check when an api/sdk session runs`) is the tooltip of the lane chip (the chip column is too narrow
-  for text), API field `lane_note` (`null` when absent); a missing note is never a flag.
-  A unit of ours with no `X-Model-Lane` reads *not set* (muted italics, no chip) and is flagged `no lane`; only the declared value `none`
-  is an outlined chip reading `none` (tooltip: declared: no model call), so the two cannot be mistaken for each other.
+  (for example `+ api key check when an api/sdk session runs`) is API field `lane_note` (`null` when absent), shown as *Lane note* in a job's open row and page; a missing note is never a flag.
+  A unit of ours with no `X-Model-Lane` reads *not set* in the open row and is flagged `no lane`; only the declared value `none`
+  reads *No model call*, so the two cannot be mistaken for each other.
 - **The links** (in the API only, as `links`; the page no longer shows them) are GitHub links, `https://github.com/<owner>/<repo>/blob/<branch>/<path>`, for the script, the service unit
   file and the timer unit file when each lives in a git repo with a GitHub `origin`: the unit file is resolved with `readlink -f`
   (`realpath`), the repo root with `git -C <dir> rev-parse --show-toplevel`, owner and repo from `git remote get-url origin`
@@ -1823,19 +1789,19 @@ as if it never ran). With none of the three the row reads *last not yet run sinc
 - **A unit rendered from a template** is not loose. A unit file that is a regular file but whose **first line** is
   `# Rendered by <tool> from <template>.in …` (stackshot's `install.sh` writes `# Rendered by install.sh from
   units/example-job.service.in — edit the template, not this file.`; the pattern is `^#\s*Rendered by\s+\S+\s+from\s+(\S+\.in)\b`)
-  shows as "rendered from `<template>`" with a link to the template, which is looked up under `~/stackshot` and the repo of
-  the unit's script; with the template not found the row still says it was rendered, without a link.
+  is reported in the API as `rendered` (`{template, link}`), with a link to the template, which is looked up under `~/stackshot` and the repo of
+  the unit's script; with the template not found it is still reported as rendered, without a link.
 - **A unit file copied from a repo** is in git. A provisioning step installs the owner's unit files from a separate repo as byte-identical copies, not symlinks. A plain unit file is
   looked up by its name among the files `git ls-files` lists in the owner's separate unit-file repo, `~/salamander`, `~/stackshot`, the render
-  roots and the repo of the unit's script: a byte-identical tracked file counts as in git and is the row's link; a file of
-  that name that differs from every such file is flagged `differs from git` (the reason names the git file; the row still
-  links it); with no git source at all it keeps `not in git`.
-- **The flags**, each a chip (one a kind) with its reason as the tooltip only: `failed` (the service's last run did not
+  roots and the repo of the unit's script: a byte-identical tracked file counts as in git (and is the `links` entry); a file of
+  that name that differs from every such file is flagged `differs from git` (the reason names the git file; `links` still
+  has it); with no git source at all it keeps `not in git`.
+- **The flags**, each one word a kind in a job's open row and page; a click on the word opens its reason: `failed` (the service's last run did not
   succeed: `ActiveState=failed` or a `Result` other than `success`), `not-git` (the service unit or the timer unit is
   neither a symlink into a git repo, nor rendered from a template, nor a copy of a tracked file; the reason names which and
   why), `git-differs` (a copy that differs from its git file), `no-lane` (no `X-Model-Lane=`), `bad-lane` (a value outside the
-  list above), `no-project` (no `X-Project=`: the job has no Category), `no-service` (the timer's service unit is not loaded), `cron` (every crontab line). The header counts each
-  reason once per row (`counts.byReason`).
+  list above), `no-project` (no `X-Project=`), `no-service` (the timer's service unit is not loaded), `cron` (every crontab line). The API counts each
+  reason once per row (`counts.byReason`); the Jobs page shows no such count.
 - A command line that carries `NAME=value` with a name that says token, key, secret, password or credential shows the value
   as `***`.
 
@@ -1914,7 +1880,7 @@ the chips, the click-only tips, the empty state, both palettes, a phone's width)
 
 ## Machines
 
-The third Overview tab (`/machines`, next to Agents and Schedules) shows which version of each tool every machine runs: **Machines**, one card per machine, with a
+The second Overview tab (`/machines`, next to Agents) shows which version of each tool every machine runs: **Machines**, one card per machine, with a
 footer that says how old the reading is ("updated 4 min ago", the age of `site/versions.json`). sala reads no runner file. It is a view: no button or field in it, apart from the tab bar's Reload. It **reads when the tab opens and when
 Reload is pressed, and at no other time**; a local timer re-words only the footer's age. On a phone the cards stack to one column and the page never scrolls sideways at 390 px (the tab bar's Reload is its icon alone there, so the four tabs fit).
 Code: `machines.py`, `GET /api/machines`, `static/machines.js`, `static/machines.css`, the tab and panel in `static/index.html`, the tab routing in `static/app.js`.
@@ -1942,7 +1908,7 @@ In the cards "latest ✓" is green (`--state-active`) and a pending update is `-
 
 ## Usage analysis
 
-The fourth Overview tab (`/usage`, after Agents, Schedules and Machines) shows **what the Claude Code replies on this machine cost, at list prices**, by week, day, lane,
+The third Overview tab (`/usage`, after Agents and Machines) shows **what the Claude Code replies on this machine cost, at list prices**, by week, day, lane,
 model, project, agent and folder. One data layer (`usage.py`, `GET /api/usage`) sits under three views, switched by the small control at the top of the tab: **Report** (the
 default), **Explorer** and **Digest**. This release builds the data layer, the tab and all three views. The tab shows **dollars
 only**: the server keeps the token counts on each row and the page never shows them. Other machines are not counted: the tab says so.
@@ -1987,7 +1953,7 @@ only**: the server keeps the token counts on each row and the page never shows t
   `usage-scan.json` in the state directory (tens of MB on a busy machine; saved at the end of every count), and reaches an
   hour back of the oldest week so a reset moving a little never rebuilds it. A half hour's growth is read in seconds, so the count is not throttled.
 - **When it counts.** The count is **a job of its own, every 30 minutes (it was once a day, and the tab then showed a day-old total and limit as if current), plus the tab's Reload; opening the tab, the Explorer or the Digest never starts one.** The job is
-  `contrib/sala-web-usage-count` (`python -m sala_web.usage_job` in the web environment; a timer made with `sala job add`, listed on the Schedules tab; no model call, nothing asked
+  `contrib/sala-web-usage-count` (`python -m sala_web.usage_job` in the web environment; a timer made with `sala job add`, listed on the Jobs page; no model call, nothing asked
   of AWS, and of Anthropic only the usage check of a live lane whose saved reading is due, the quota route's own refresh, so the digest keeps its weekly percent): it counts with the code Reload uses, saves `usage-answer.json`, `usage-replies.json` and `usage-scan.json` in the state directory, and exits 1 with one plain line on
   stderr when the count failed, leaving the last saved count in place. The app serves the last saved count at once (`swr.py` `peek`), however old, and reads the files again when the
   job has written newer ones, so a restart or a scheduled count needs nothing from anyone. Each answer carries `generated`, and the tab says *as of Fri Dec 11th 05:00 KST* above the totals and the limits from it, and *Old: as of …* when that is more than an hour back (the job did not run or failed). `?fresh=1` (the
@@ -2014,7 +1980,7 @@ each with a tooltip naming its language in the page's own (`side.lang.en`, `side
 tooltips, the status and error lines the page itself words, relative ages ("5 min ago") and the dates in tooltips. Never
 translated: the chat (messages, tool names and output, the thinking and terminal text), session, project and machine names, paths and
 commands, and any text the server sends through (a queue note, an error reason from sala or stackshot, the Usage digest's
-sentences, the plan and lane names); those show as sent. The Schedules tab's times and job descriptions are the exception
+sentences, the plan and lane names); those show as sent. The Jobs page's times, schedules and job descriptions are the exception
 (*Schedules*, above). The text of board items is another exception, and sala translates none of it: with Korean saved, the reads of stackshot's
 client API (the items of each session, the filed requests, the Your move list and one item's card) carry `locale=ko`, and the
 subjects, work lines, outcomes and card texts shown are the Korean stackshot stores (English where it has none yet). English asks
@@ -2047,7 +2013,7 @@ reads the pref when it loads, so a change made on another device is taken up.
 
 **Changing the language redraws, it does not reload.** Text the page stored for later (a status line, a note under a form) is stored
 as a function that words itself when it is drawn, and each part of the page that builds text from held data (the sidebar, the
-Overview, Schedules, Machines, Search, Usage, the forms, the composer's hint, the chips, the header pills) registers with
+Overview, Jobs, Machines, Search, Usage, the forms, the composer's hint, the chips, the header pills) registers with
 `SalaI18n.onChange` and draws again from what it holds. The chat's text is not touched.
 
 **Adding a string.** Add the key to `i18n-en.js` (and `<key>.one`/`<key>.other` if it has a count), the Korean text to `i18n-ko.js`
@@ -2195,7 +2161,7 @@ under it answer a 404, like any unknown path, and nothing refers to `/v2`.
 monospace face on code only, the grid, the two radii and one column width; the page keeps its manifest link and its one `look` style
 after every stylesheet link; every inline icon is on the 24 grid), `tests/test_look_redirect.py` (HTTP: `/v2` and what is under it
 answer 404, no `/v2` address in the page, the manifest, the worker and the font with its licence are served) and `tests/test_look_browser.py` (a
-headless Chromium at 390, 768, 1024 and 1440 px over the Agents, Schedules and Machines tabs, a chat, Search results and the New session
+headless Chromium at 390, 768, 1024 and 1440 px over the Agents and Machines tabs, a chat, Search results and the New session
 page: no sideways scroll, a column of at most 920 px on a wide screen, no error logged, the monospace font loaded, the manifest linked and
 the worker registered). What they do not cover is in `docs/test-coverage.md`.
 
@@ -2896,7 +2862,7 @@ Two settings, both empty by default (nothing changes while they are empty, and b
 | Transcript | `~/.claude/projects/<cwd, every non-alphanumeric char as ->/<sessionId>.jsonl`, falling back to a glob on the sessionId |
 | Projects (the New session form) | stackshot's client API with the same token and address as the board items: `GET <client.url>/client/projects?scope=…[&q=…]` (the scope's listed projects, and with `q` its hidden matches), and on Create `POST /client/project` (a new project and its page), `/client/project-list` and `/client/project-agent`, always with the label `sala-web`; these are `client.py get projects` and `post project`, `post project-list`, `post project-agent`; `docs/stackshot-contracts.md`, interface 21 |
 | Project pages (the old project list; `GET /api/spawn/options` still sends it, the form does not read it) | stackshot's pages checkout: `[paths] brain` and `[pages] dirs` from `$XDG_CONFIG_HOME/stackshot/stackshot.toml` (a local mirror of the pages; `projects` among the dirs), every `<dir>/**/*.md` but a README and a `type: redirect` or `archive` stub, the key and the frontmatter's title only, read-only, cached 30 s (*New session*) |
-| Scheduled jobs (the Schedules tab) | `systemctl [--user] list-timers --all --output=json`, `systemctl [--user] show` per timer and service and `cat` for all the units of a scope at once, `crontab -l`, and `git -C <dir> rev-parse / remote get-url / symbolic-ref` for the links; all read-only; `cat` is one call per scope, and a reading is kept for 30 s before the next request has it read again (*Schedules*) |
+| Scheduled jobs (the Jobs page) | `systemctl [--user] list-timers --all --output=json`, `systemctl [--user] show` per timer and service and `cat` for all the units of a scope at once, `crontab -l`, and `git -C <dir> rev-parse / remote get-url / symbolic-ref` for the links; all read-only; `cat` is one call per scope, and a reading is kept for 30 s before the next request has it read again (*Schedules*) |
 | Machines (the Machines tab) | read-only files, once per request: `site/versions.json`, `clients/fleet/<letter>/machine.json` and `clients/advertised-commit` under the stackshot state folder (the cards), sala's machine list (the fleet names file and the machine files beside it, through `lib/machines.py`) and `[fleet] publisher_letter` in `stackshot.toml` (the names and their order), a follow list `machines.toml` and `<host>.json` under the follow state folder (each card's last line). No network call, no command, nothing written (*Machines*) |
 | Transcripts (the Search page) | `~/.claude/projects/**/*.jsonl` (the `claude_dir` setting), opened read-only at each search and only when modified inside the range; the agent's permanent id and name from sala's `sessions.json`, the role from the registry or stackshot's roles (*Search*) |
 | An operation's state (the New session form) | sala's own marker, `$XDG_STATE_HOME/salamander/ops/<id>.op`, then `ops/done/`, read-only |
@@ -3170,7 +3136,7 @@ part of `web/`.
 | Method, path | |
 |---|---|
 | `GET /` | the page |
-| `GET /s/<id>` (`/s/<name>` with Advanced on; with it off a name is a 302 to `/chat` or `/s/<id>`), `/overview`, `/schedules`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness` | the same page, by the same handler: a view's own path (*Addresses*) |
+| `GET /s/<id>` (`/s/<name>` with Advanced on; with it off a name is a 302 to `/chat` or `/s/<id>`), `/overview`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness` | the same page, by the same handler: a view's own path (*Addresses*) |
 | `GET /list` | a relative 302 to `overview`, the query kept (the Session list of before is the Overview's Agents tab) |
 | `GET /v3`, `/v3/<view>`, `/old`, `/old/<view>` | a relative 302 to the same path without the prefix, the query kept (an address of before) |
 | `GET /manifest.webmanifest` | the web app manifest (*Install as an app*), `application/manifest+json` |
@@ -3191,9 +3157,9 @@ part of `web/`.
 | `GET /api/lanes/<id>` | a lane's details page: `{lane, record, state, error}`. `record` is the lane's row of sala's lane table, from `sala lane --json` run at each request (read-only; 15 s at most): `id`, `label`, `provider`, `client`, `org`, `project`, `billing`, `payment`, `plan`, `account`, `credential` (how it signs in), `region`, `status`, each plain text, `""` for an empty field, with every file path taken out. `state` is `{state: active}`, `{state: dormant, reason, since}` (lane-state.tsv, read at each request; the sdk word reads as api), for the api lane with no row there and a refusal in the shared API-credit record `{state: dormant, reason: "credit used up", since, source: "refusal"}` (the same record, reason and time as `/api/credit`), `{state: "not set up"}` (the table's status) or `{state: unknown}` (no record and not dormant). A table sala cannot print (not found, a non-zero exit, no JSON) is 200 with `record: null` and `error` in plain words, so the state still comes; 404 when the table has no such lane, 400 for a malformed id. Never cached by the browser; no credential or token is read |
 | `GET /api/spend` | the aws-platform and bedrock lanes' month-to-date spend as an estimate at list prices, counted from this machine's transcripts (`spend.py`; nothing is asked of AWS or Anthropic): `month` (`2026-01`, KST), `since`, `lanes`: `[{lane, configured, monthUsd, calls, models: [{model, usd, calls}], sessions: [{sessionId, name, usd, calls, share, live}], unpriced: [{model, calls, tokens}], unmatched: [name], unmatchedWhy: {name: reason}}]`, `configured` from the lane table's status (null when sala cannot print it), `scannedBytes`, `sessionsRead`; a lane the dormant record lists keeps its entry and gains `dormant: {reason, since}` (before the first count it is just `{lane, dormant}`). Served at once from the last good answer (`refreshing`, `pending`, `fetchedAt`), counted in a thread at most every 5 minutes, kept in `state_dir/spend-aws.json` (figures, session names and times); a failed count (a plain `error`: sala's records or the transcripts folder unreadable) keeps the last answer and is tried again after a minute. The read cache is `spend-scan.sqlite3` (totals per transcript and the ids counted, no message list), the live-lane sightings `spend-lanes.json` |
 | `GET /api/bedrock-key` | the temporary Bedrock key card (*The temporary Bedrock key card*): `{"on": false}` unless `SALA_BEDROCK_SM_CARD` is on; else `{label, line, region, pricesAsOf, today, since, state, ...}` with `state` one of `ok` (`models`, `total`: `today`, `week`, `lastWeek`, `month` and `lastMonth` each `{in, out, cacheRead, cacheWrite, usd, partial}`, and the period starts `weekStart`, `lastWeekStart`, `monthStart`, `lastMonthStart`, `weekStartKnown`), `pending`, `not_connected` or `cant_read` (`reason`: `denied`, `refused`, `timeout`, `nocli`, `failed`); the last read at once, refreshed in the background (5 minutes; a failure 60 seconds) |
-| `GET /api/jobs` | the jobs of `sala job list` on this machine and the other fleet machine (name, use, on or off, lane, owner, schedule, next run, last result); the other machine is read over ssh, read-only, and says `unreachable` when it does not answer; owner only |
+| `GET /api/jobs` | the jobs of `sala job list` on this machine and the other fleet machine (name, use, on or off, lane, owner, schedule, next run, last result; flags, failure flow and lane note; a crontab line is a row too, with no switch); the other machine is read over ssh, read-only, and says `unreachable` when it does not answer; owner only |
 | `POST /api/jobs/<job>/switch` | body `{"state": "on" or "off"}`: runs `sala job on` or `sala job off` for a job of this machine with the signed-in owner as the one who changed it; owner only |
-| `GET /api/schedules` | every scheduled job, from the server's last reading (*Schedules*; the same access as the other `/api` routes, held in memory only; a reading older than 30 s is read again in the background and the answer comes at once; `?fresh=1` makes it due now): `fetchedAt` (epoch ms the reading was taken), `refreshing` (true while a newer one is read), `pending` (true until the first reading exists; `timers` is then empty), `error`/`errorKind` (a read that failed; the last reading stays),  `generated`, `timezone` (the `SALA_TZ` setting, `""` = local time), `tzLabel` (the zone's abbreviation now), `timers` as `[{scope, name, service, description, summary (the description without a leading `name -`), project (the service unit's `X-Project=`, the job's Category, `null` when absent), runs: {command, script, line}, schedule: [the timer's On… lines as written], plain (the schedule in plain words, times in the `SALA_TZ` zone), next, last (each `{epoch, iso, text}` in that zone with its offset, e.g. `+04:00`, or `null`), result: {state: ok/failed/running/never/unknown, text}, lane (the service unit's `X-Model-Lane=`, `null` when absent), lane_note (its optional `X-Model-Note=`, `null` when absent), links: {script, service, timer} (GitHub, `null` when not in a GitHub-backed repo), rendered: {service?, timer?: {template, link}} (a unit whose first line is `# Rendered by <tool> from <template>.in`), unit_files, flags: [{code, text}]}]`, `cron` as `[{schedule, command, flags}]`, `counts` (`timers`, `cron`, `flagged`, `byReason`, `packaged`: the package-shipped timers left out of the list), and `scopes` (`user`, `system`: whether each could be listed without sudo). Flag codes: `failed`, `no-service`, `not-git`, `git-differs`, `no-lane`, `bad-lane`, `no-project`, `cron`. Never cached by the browser |
+| `GET /api/schedules` | every scheduled job, from the server's last reading (*Schedules*; the Jobs page reads it through `/api/jobs`; the same access as the other `/api` routes, held in memory only; a reading older than 30 s is read again in the background and the answer comes at once; `?fresh=1` makes it due now): `fetchedAt` (epoch ms the reading was taken), `refreshing` (true while a newer one is read), `pending` (true until the first reading exists; `timers` is then empty), `error`/`errorKind` (a read that failed; the last reading stays),  `generated`, `timezone` (the `SALA_TZ` setting, `""` = local time), `tzLabel` (the zone's abbreviation now), `timers` as `[{scope, name, service, description, summary (the description without a leading `name -`), project (the service unit's `X-Project=`, `null` when absent), runs: {command, script, line}, schedule: [the timer's On… lines as written], plain (the schedule in plain words, times in the `SALA_TZ` zone), next, last (each `{epoch, iso, text}` in that zone with its offset, e.g. `+04:00`, or `null`), result: {state: ok/failed/running/never/unknown, text}, lane (the service unit's `X-Model-Lane=`, `null` when absent), lane_note (its optional `X-Model-Note=`, `null` when absent), links: {script, service, timer} (GitHub, `null` when not in a GitHub-backed repo), rendered: {service?, timer?: {template, link}} (a unit whose first line is `# Rendered by <tool> from <template>.in`), unit_files, flags: [{code, text}]}]`, `cron` as `[{schedule, command, flags}]`, `counts` (`timers`, `cron`, `flagged`, `byReason`, `packaged`: the package-shipped timers left out of the list), and `scopes` (`user`, `system`: whether each could be listed without sudo). Flag codes: `failed`, `no-service`, `not-git`, `git-differs`, `no-lane`, `bad-lane`, `no-project`, `cron`. Never cached by the browser |
 | `GET /api/machines` | the Machines tab, read from files at each request (*Machines*; read-only, nothing stored, `Cache-Control: no-store`, always 200): `generated` (epoch), `tzLabel`, `updated` (epoch of `site/versions.json`, the reading the footer dates, or `null`), `machines` as `{ok, reason, ts, cards: [{name, alert, rows: [{package, version, state (latest/update/offline/unknown), text}], alerts: [{kind (setup/update), detail, tip}], follow: {kind (publisher/follows/self/unknown), text, tip}}]}`. There is no `runners` key. Missing or unreadable files answer `machines.ok: false` with a one-line `reason`. No token or session name is ever in the answer. |
 | `GET /api/usage/digest` | the Usage analysis tab's Digest view (*Usage analysis*, Digest; from the saved count of `GET /api/usage`, so no second scan and never a count of its own; `?week=0` (default), `1` or `2` and `?fresh=1` as there, anything else is a 400 `{error}`, `Cache-Control: no-store`): `week`, `now`, `generated`, `tz`, `tzLabel`, `resetKnown`, `scope` (the words that only this machine's sessions are counted), `range` (`startKst`, `endKst`, `end`, `current`; null before the first count) and `sentences` (1 to 7 plain sentences written by code). `noCount: true` with no sentences before the first count, `pending: true` (and `refreshing` with an older count on screen) while a Reload's count runs, `error` in words when a count failed (the last sentences stay). |
 | `GET /api/usage` | the Usage analysis tab (*Usage analysis*; the last saved count, held in memory and in `usage-answer.json`, served at once whatever its age: the count is a daily job and the tab's Reload, never a visit; `?fresh=1` starts a count in a thread, or joins the one that runs; a newer file written by the job is read in; `Cache-Control: no-store`): `?week=0` (default), `1` or `2`, anything else is a 400 `{error}`. The answer: `week`, `now` (epoch s), `tz`, `tzLabel`, `resetKnown`, `anchor`, `generated`, `weeks` (`id`, `start`, `end`, `startKst`, `endKst`, `days`, `current`, `total`, `billed`, `replies` for all three), `lanes` (`code`, `label`, `billing`, `flat`, `known`, `quota` of the weekly limit when known), `fields`, `rows` (one per day, lane, model, project, agent and folder of the week asked for, as arrays in the order of `fields`: dollars, replies and the five token counts; the page shows dollars only), `sameHours` (week 0 only), `unpriced`, `prices` (`asOf`, `unit`, `models`). With no count made yet the answer is `{noCount: true}` (the tab says so and offers Reload); while a Reload's count runs it is `{pending: true}` (nothing on screen yet) or the last answer with `refreshing: true`; a failed count keeps the last answer and adds `error` in words. |
@@ -3221,6 +3187,7 @@ part of `web/`.
 | `POST /api/upload/chunked?name=&size=`, `PUT /api/upload/chunked/<hex>?offset=`, `GET` (held bytes), `POST` (finish), `DELETE` (abort) | a file in pieces, for one over 32 MiB (a proxy in front may refuse a request body over 100 MB): the start answers `{ok, id, size, held: 0, partMax}`, each piece (64 MB at most) is appended at its offset (`409` with `held` for any other offset), finish answers as the single POST does once the server holds the declared size; the same name, size, disk and empty-file rules and the same access as `POST /api/upload`; a refused upload leaves no folder, an abandoned one is swept after a day |
 | `GET /api/upload/<hex>/<name>` | a stored file (the owner only: 403 otherwise), by the reference `/api/upload` returned: a video (mp4, m4v, webm, mov) inline with its type and byte ranges (`206`, `Accept-Ranges`, `416`), any other file as an `application/octet-stream` download; 400 for a reference `valid_file_ref` refuses, 404 for no such file |
 | `POST /api/call-record` | the owner's only (*The owner's accounts*). The zip of one voice call, as a phone app records it (`Content-Type: application/zip`, with an `events.log` inside) → `{ok, name}`. Stored `0600` under `$XDG_STATE_HOME/salamander/call-records/` (by default `~/.local/state/salamander/call-records/`, or under `SALA_WEB_SALA_STATE`) as `call-<time received, UTC>-<digest of its contents>.zip`; nothing in the request names the file, and the zip is not unpacked. The same record sent again answers with the name it already has and stores nothing. 500 MB at most (413), refused when it would leave under 2 GB free, at the start or while it arrives (507), 415 for another content type, 400 for a body that is no call record (a zip of more than 50,000 files is none); origin checked like the other POSTs. One log line for each upload, stored, refused or dropped by the client. A half-written file left by a killed server is removed at a start a day or more later |
+| `POST /api/app-error`, `GET /api/app-error` | the owner's only (*The owner's accounts*). The Android app's page-load error (`application/json`, 1 KB at most): `kind` (`load-error`, `http-error`, `start-timeout` or `reload-after-send-failed`), and optionally `code`, `path`, `app`, `sdk`, `retry`, `t_client`. Each stored line is rebuilt from the checked fields only, so no free text is kept; `path` is cut to its route shape (no scheme, host, query or fragment; a segment is kept only when it is a fixed word of a route the app registers, and the segment after `s`, `sessions`, `chat` or `session` is always `:id`; every other segment becomes `:id`; at most 6 segments and 80 characters), and the server adds the time. Appended `0600` to `app-errors.jsonl` in sala's state directory (1 MB, then one rotation to `app-errors.jsonl.1`). At most one stored report per 30 s and 20 per day; a report over the limit is answered `204` like a stored one, so the app does not retry. 415 for another content type, 413 over 1 KB, 400 for a body that is not JSON or has no valid `kind`; origin checked like the other POSTs. `GET` answers `{days, total, kinds, codes, paths, last}`: counts for the last 7 days and the last 20 stored lines as written |
 | `GET /app-update/latest`, `GET /app-update/apk` | the owner's only, with the sign-in of the app's other calls (the WebView's session cookie, *The app sign-in*), except on the app-only door: a request the proxy marked `X-Sala-Door: app` (exactly that value; *The app door* in the proxy page) is answered with no sign-in, as is a request the proxy marked `X-Sala-Door: key` that carries the right proxy key (*The key door* in the proxy page), and any other request keeps the owner check. The Android app asks which version of itself is published and downloads it. `latest` → `{"versionCode": int, "versionName": str, "size": int, "sha256": <64 hex>}`, `apk` → the package (`Content-Type: application/vnd.android.package-archive`, with its `Content-Length` and `Accept-Ranges: bytes`; one `Range: bytes=a-b`, `bytes=a-` or `bytes=-n` is answered `206` with its `Content-Range` and the slice's `Content-Length`, a range that starts past the end is `416` with `Content-Range: bytes */<size>`, and any other `Range` header is ignored and answered in full, so a dropped download resumes). Two files under sala's state directory hold the publication (`$XDG_STATE_HOME/salamander/app-update/`, or under `SALA_WEB_SALA_STATE`): `latest.json` and `app.apk`, fixed names that nothing in the request can change. Both are read on every request, so a new publication is seen at once. `404 {"error": "none published"}` with no `latest.json`; `503 {"error": ...}` for a `latest.json` that is not a publication, a missing `app.apk`, or one whose size or SHA-256 is not the one `latest.json` names (never half a pair). The publisher writes `app.apk` and then `latest.json`, each by rename; this server does not write either. Answers are `no-store` |
 | `POST /api/s/<pid>/send` | `{"text": "...", "uploads": ["<name as /api/upload returned it>"]}` as `application/json`; with a dialog open, `{"text": "2"}` or `{"text": "esc"}` answers it (`dialogAnswer` in the reply); text in the pane's input box is cleared first and kept in `<state dir>/outbox-cleared.jsonl`, and a box the keys cannot empty is a 409 with `boxText` and nothing typed; a refusal (status 400 and up) is logged with its path, status and reason |
 | `GET /api/outbox/<name>` | the messages the server holds for a session (live or sleeping), oldest first: `{ok, messages: [{id, cid, text, uploads, state, reason, detail, error, created, updated, sentAt, attempts, resent}], version}` (a reply to a line also has `reply` `{text, at}` and `own`, the sender's words; its `text` is what is typed; the turn a tap on a ready row sent has `reply` `{text, at, ready}` and `own` equal to `text`); the same list is the stream's `outbox` event (*Messages held by the server*) |
