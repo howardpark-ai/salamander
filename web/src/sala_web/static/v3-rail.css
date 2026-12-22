@@ -306,18 +306,21 @@ html[data-ui="v3"] {
   html[data-ui="v3"] #chat { padding-top: 0; }
   html[data-ui="v3"] #chat-pane { scroll-padding-top: var(--v3-fl-pad); }
 }
-/* a wide screen has nothing floating at the top but the chat session's pill and the ⋯ button (Advanced on): only then do the panes keep that room */
+/* a wide screen has nothing floating at the top but the chat session's pill, the ⋯ button (Advanced on) and the call button (the Android app): only then do the panes keep that room */
 @media (min-width: 761px) {
   html[data-ui="v3"] body:not(.chat-session) #v3-bar#v3-bar #v3-pill { display: none; }
   /* the list's card under the top edge, in the thread's own 920 px column */
   html[data-ui="v3"] body:not(.chat-session) #v3-bar#v3-bar #v3-bar-strip { top: 8px; }   /* over the chat session the card stays under the pill */
   html[data-ui="v3"] #v3-bar#v3-bar #chat-strip-wait .wait[role="tabpanel"] { width: min(920px, calc(100% - 16px)); margin-inline: auto; }
   html[data-ui="v3"][data-v3-advanced] #main > .pane,
+  html[data-ui="v3"]:has(.v3-has-call) #main > .pane,
   html[data-ui="v3"] body.chat-session #chat-pane,
   html[data-ui="v3"] body.chat-session #terminal-pane { padding-top: var(--v3-fl-pad); }
   html[data-ui="v3"][data-v3-advanced] #chat,
+  html[data-ui="v3"]:has(.v3-has-call) #chat,
   html[data-ui="v3"] body.chat-session #chat { padding-top: 0; }
   html[data-ui="v3"][data-v3-advanced] #chat-pane,
+  html[data-ui="v3"]:has(.v3-has-call) #chat-pane,
   html[data-ui="v3"] body.chat-session #chat-pane { scroll-padding-top: var(--v3-fl-pad); }
 }
 
