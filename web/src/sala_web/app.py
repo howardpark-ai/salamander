@@ -327,7 +327,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # there is no chat to go back to, so the link is not in the page (the Overview is what a launch opens then)
         html = (html.replace("{{home}}", "chat").replace("<!--home-->", "").replace("<!--/home-->", "") if chat
                 else re.sub(r"<!--home-->.*?<!--/home-->", "", html, flags=re.S))
-        # the Board link at the right end of the bar (index.html #v3-board) goes to the address SALA_BOARD_URL names; with none set the link is not in the page
+        # the board's address (index.html #v3-board, a link drawn at no width; the rail and the phone's tab read it) is SALA_BOARD_URL; with none set the link is not in the page
         board = board_url()
         html = (html.replace("{{boardUrl}}", htmllib.escape(board)).replace("{{boardOrigins}}", htmllib.escape(board_origins())).replace("<!--board-->", "").replace("<!--/board-->", "") if board
                 else re.sub(r"<!--board-->.*?<!--/board-->", "", html, flags=re.S))
