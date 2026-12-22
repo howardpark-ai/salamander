@@ -22,7 +22,7 @@
    api/search, and each group is drawn and fails on its own. The chips All / Chat / Board pick what shows (`in=chat|board` in the
    address; none is All: the newest 3 of each, the filters hidden). Elsewhere the page is the conversation search alone, with one link
    to the board's own search when a board is set. The board's titles and lines are someone else's text: text nodes only, and a result
-   links only to a relative href on the board's origin.
+   links only to a full https:// href or a relative href on the board's origin.
    `el`, `apiFetch`, `state`, `openAt`, `zone`, `zoneFormat`, `go` and `replaceHash` come from app.js and shared.js, `SalaAddress` from
    address.js (used at call time). Everything else stays in this closure. */
 const search = (() => {
@@ -174,10 +174,13 @@ async function loadBoard(q) {
   render();
 }
 
-/* a result's href as given, when it is a relative address on the board's origin; else null (the row is no link) */
+/* a result's href as an address to follow: a full https:// one (a session's may be), or a relative one on the board's origin; else null
+   (no link: every other scheme, and a protocol-relative string) */
 function boardHref(href) {
   const base = boardAt();
-  if (!base || typeof href !== "string" || !href || /^\s*(?:[a-z][a-z0-9+.-]*:|[/\\]{2})/i.test(href)) return null;
+  if (!base || typeof href !== "string" || !href) return null;
+  if (/^https:\/\//i.test(href)) { try { return new URL(href).href; } catch { return null; } }
+  if (/^\s*(?:[a-z][a-z0-9+.-]*:|[/\\]{2})/i.test(href)) return null;
   try {
     const u = new URL(href, base.origin + "/");
     return u.origin === base.origin ? u.href : null;

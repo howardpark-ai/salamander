@@ -13,14 +13,18 @@ def _row(kind: str, board: str, ident: str, title: str, href: str, updated: int,
 
 
 def results() -> list[dict]:
-    """Newest last on the wire for two of them, so the page's own order is what is read. From the fourth newest on, no href is a
-    relative address of this origin."""
+    """Newest last on the wire for two of them, so the page's own order is what is read. The fourth and fifth newest carry a full
+    https URL; from the sixth on, no href is one the page may follow."""
     return [
         _row("history", "beta", "2", "Send zebra reminders", "board-stub/items/2", 1_700_000_500, "closed"),
         _row("item", "alpha", "1", XSS, "/board-stub/items/1", 1_700_000_900, "open"),
         _row("project", "alpha", "3", "Zebra billing", "/board-stub/projects/3", 1_700_000_400),
         _row("session", "beta", "4", "A session", "https://elsewhere.example.test/x", 1_700_000_300),
+        _row("item", "beta", "8", "Full address", "https://elsewhere.example.test/y", 1_700_000_250),
         _row("item", "beta", "5", "Script address", "javascript:window.__pwned=3", 1_700_000_200),
+        _row("item", "beta", "9", "Plain http", "http://elsewhere.example.test/x", 1_700_000_180),
+        _row("item", "beta", "10", "Data address", "data:text/html,x", 1_700_000_160),
+        _row("item", "beta", "11", "No slashes", "https:elsewhere.example.test/x", 1_700_000_140),
         _row("item", "beta", "6", "Other host", "//elsewhere.example.test/x", 1_700_000_100),
         _row("item", "beta", "7", "Hidden slashes", "\t/\\elsewhere.example.test/x", 1_700_000_000),
     ]

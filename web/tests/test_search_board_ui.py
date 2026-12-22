@@ -79,8 +79,17 @@ def test_all_shows_the_three_newest_of_each_apart_and_each_scope_the_full_list(s
     browser.evaluate('document.querySelector("#se-board-more").click()')
     wait(browser, f"{ROWS}.length === {len(results())}", "the board's full list")
     assert browser.evaluate(f"""location.href.includes("in=board") && !({SHOWN % "#se-chat"}) && !({SHOWN % "#se-filters"})""")
-    # a result whose href is no relative address of the board's origin is no link
-    assert browser.evaluate(f"[...{ROWS}].slice(3).map((li) => li.querySelector('a'))") == [None] * (len(results()) - 3)
+    # a full https href is a link as given (same tab); any other scheme and a protocol-relative string are none
+    full = ["https://elsewhere.example.test/x", "https://elsewhere.example.test/y"]
+    assert browser.evaluate(f"[...{ROWS}].slice(3).map((li) => {{ const a = li.querySelector('a'); return a && a.getAttribute('href'); }})") == full + [None] * (len(results()) - 5)
+    # and a tap on one is left to the browser: nothing in the page takes it over
+    assert browser.evaluate(f"""(() => {{
+      let taken = null;
+      addEventListener("click", (e) => {{ taken = e.defaultPrevented; e.preventDefault(); }}, {{ once: true }});
+      const a = {ROWS}[3].querySelector("a");
+      a.querySelector(".se-title").click();
+      return [taken, a.target];
+    }})()""") == [False, ""]
 
     browser.evaluate('document.querySelector(\'#se-scope [data-in="chat"]\').click()')
     wait(browser, f"{CHAT_ROWS}.length === 6", "the conversations' full list")
