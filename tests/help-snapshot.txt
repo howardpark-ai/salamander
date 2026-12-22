@@ -242,6 +242,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      our own merge queue for a repo without GitHub's (lib/mq.sh, lib/mq/, docs/mq.md): PRs wait in a line, each one is
                                      an entry stacked on the entry ahead, pushed as a queue/main/g<seq> branch and tested at once, a failed one is failed alone. Host file mode = "shadow" tests and writes
                                      the verdict down, merging nothing; mode = "on" merges; off is the default. `mq --help --full` has the rest; `mq drive` is internal
+  sala chat send --kind answer|urgent|news [--to q:<id>] [--interim] [--soon] [--reason TEXT]   the chat session stores one message (stdin) for the owner's chat
   sala chat log --session NAME [--since T] [--until T] [--json] | --check TEXT_OR_ID
                                      what the chat view put on the owner's screen, and nothing else (lib/chat.sh, lib/chatlog.py): the page reports each message it rendered
                                      in view; this prints that record (times in SALA_TZ) or, with --check, exits 0 when a rendered message matches and 1 when none does. The
@@ -601,7 +602,8 @@ the next argument is the headline, even if it starts with `-`.
 exit: 0 posted · 1 the notify command failed · 2 usage (a channel name that is not [a-z0-9-]+ included) · 3 no notify command configured
 
 ### sala chat --help (exit 0)
-usage: sala chat log --session NAME [--since T] [--until T] [--json]
+usage: sala chat send --kind answer|urgent|news [--to q:<id>] [--interim] [--soon] [--reason TEXT]   (message on stdin)
+       sala chat log --session NAME [--since T] [--until T] [--json]
        sala chat log --session NAME --check TEXT_OR_ID [--since T] [--until T]
        sala chat delivered --session NAME [--json] <message-id>...
        sala chat settle <record-id> <message-id>
@@ -610,6 +612,8 @@ usage: sala chat log --session NAME [--since T] [--until T] [--json]
   "The chat" is what was rendered on the owner's screen in sala's chat view, and nothing else. The session's transcript is a record of what the model
   wrote, never proof that a message was shown. The delivered log is the record of what was shown: the page reports each message once it sits in the
   chat view, is laid out and in view, and the document is visible ($SALA_STATE_DIR/chat-rendered.log; 1 MB, then chat-rendered.log.1).
+
+  send          store one message for the owner's chat; only the chat session may (SALA_CHAT_SESSION). `sala chat send --help` explains every option
 
   log           the session's rendered messages, oldest first, one line each: date and time, kind (assistant, user or row), id, the first 80 characters.
                 Times are in SALA_TZ (an IANA name), else this machine's own zone. A session with nothing logged prints nothing and exits 0.
@@ -747,9 +751,9 @@ usage: sala agent-key ensure <session>
        sala agent-key list
        sala agent-key path <session>
 
-  ensure  the pane's own stackshot agent key: when the session has none, asks the board host (over ssh, the issue command of agent_key.issue_cmd) and keeps the
+  ensure  the pane's own stackshot agent key: when the session has none, or the one there was issued to an earlier session of the name, asks the board host (over ssh, the issue command of agent_key.issue_cmd) and keeps the
           answer in $SALA_STATE_DIR/agent-keys/<session>.key (folder 700, file 600); then writes the pane's MCP config file (no secret in it). Prints ok or
-          already there, never the key. A session with a key is never issued another (issue replaces the earlier key). Refused with a short text when the
+          already there, never the key. A session keeps its own key across relaunches (issue replaces the earlier key). Refused with a short text when the
           feature is off for the session or the roster places the agent on no board.
   header  one JSON object of request headers, for Claude Code's `headersHelper` (the MCP config file names this command): {"Authorization": "Bearer <key>"} by
           default (agent_key.header_name, agent_key.header_format), plus the literal lines of agent_key.extra_headers. Exit 1 and a short text when there is no key.
