@@ -83,7 +83,7 @@ def rail_at(browser, served, monkeypatch, size=DESKTOP, scheme="dark", path=None
     open_at(browser, served, monkeypatch, path or "/chat", size, scheme, doc=doc or api_chat(), scripts=[SESSIONS_STUB], ready=ready)
     assert wait_for(browser, "typeof state !== 'undefined' && state.byName.size === 10", 20.0), browser.evaluate("[location.href, state.byName.size]")
     if on:
-        assert wait_for(browser, "document.documentElement.hasAttribute('data-v3-advanced') && !!document.getElementById('v3-go-schedules')", 20.0)
+        assert wait_for(browser, "document.documentElement.hasAttribute('data-v3-advanced') && !!document.getElementById('v3-go-machines')", 20.0)
 
 
 def press(browser, selector: str) -> None:

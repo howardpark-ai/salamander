@@ -191,7 +191,7 @@ def test_the_scripts_load_in_the_order_the_lookup_needs():
     html = (STATIC / "index.html").read_text()
     order = [html.index(f'src="static/{n}') for n in ("i18n-en.js", "i18n-ko.js", "i18n.js", "shared.js")]
     assert order == sorted(order), "i18n-en.js, i18n-ko.js, i18n.js, then shared.js"
-    for later in ("sessions.js", "schedules.js", "machines.js", "search.js", "usage.js", "app.js"):
+    for later in ("sessions.js", "machines.js", "search.js", "usage.js", "app.js"):
         assert html.index('src="static/i18n.js') < html.index(f'src="static/{later}'), later
     term = (STATIC / "terminal.html").read_text()
     assert term.index('src="static/i18n.js') < term.index('src="static/termclip.js') < term.index('src="static/terminal.js')

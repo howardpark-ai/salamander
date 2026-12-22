@@ -39,14 +39,14 @@ def test_every_rail_count_is_the_same_bubble_on_one_right_edge_and_overview_has_
     browser.evaluate("SalaBoardOpen.setFeed('data:application/json,' + JSON.stringify({ mine: 1, total: 12 })); ''")
     browser.evaluate("SalaV3Waits.paint({ on: true, n: 2, onit: 3 }); ''")
     if advanced:
-        browser.evaluate("SalaV3Rail.count('schedules', 4); SalaV3Rail.count('machines', 5); ''")
+        browser.evaluate("SalaV3Rail.count('machines', 5); ''")
     assert wait_for(browser, "document.querySelector('#v3-board-open .v3-nav-count').textContent === '1'", 10.0)
     assert browser.evaluate("document.querySelectorAll('#v3-go-overview .v3-nav-count').length") == 0, "the Overview row has no count"
     got = browser.evaluate(BADGES)
     ids = {g["id"] for g in got}
     assert {"v3-nav-onit", "v3-board-open"} <= ids, got
     if advanced:
-        assert {"v3-go-schedules", "v3-go-machines"} <= ids, got
+        assert {"v3-go-machines"} <= ids, got
     assert all(g["bg"] not in ("rgba(0, 0, 0, 0)", "transparent") for g in got), ("a plain grey number", got)
     assert len({(g["bg"], g["fg"], g["radius"]) for g in got}) == 1, ("one style", got)
     stand = [g for g in got if g["id"] != "v3-go-chat"]   # Chat's own badge sits left of On it while both show: they cannot share one edge

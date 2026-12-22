@@ -1,4 +1,4 @@
-"""Every scheduled job on this machine (the Overview's Schedules tab, GET /api/schedules).
+"""Every scheduled job on this machine (the reading the Jobs page lists, GET /api/schedules).
 
 No database and no file of its own: systemd and cron are asked what they hold right now, but not by a request. `SchedulesCache`
 serves the last reading at once and has a fresh one read in the background once it is TTL old (swr.py: the lane cards' way), so
@@ -112,7 +112,7 @@ def ordinal(n: int) -> str:
 
 
 def when_text(epoch_s: float, now_s: float | None = None) -> str:
-    """A time as the Schedules tab's When column writes it, in the SALA_TZ zone (local time when unset), the day counted in that zone
+    """A time as the Jobs page writes it, in the SALA_TZ zone (local time when unset), the day counted in that zone
     and not in the browser's or the box's: "today 08:45", "tomorrow 08:45", "yesterday 08:45", any other day "Sun Nov 8th 05:17".
     No zone label: the tab's header names the zone. `now_s` is the moment "today" is read at (default: now)."""
     z = TZ.zone()

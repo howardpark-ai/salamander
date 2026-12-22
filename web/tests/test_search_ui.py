@@ -65,7 +65,7 @@ def test_the_markup_has_the_box_in_the_sidebar_the_page_of_its_own_and_no_overvi
     from sala_web.app import STATIC
     index = (STATIC / "index.html").read_text()
     tabs = re.findall(r'<a id="ov-tab-(\w+)" class="ov-tab" role="tab" href="(\w+)"', index)
-    assert tabs == [("sessions", "overview"), ("schedules", "schedules"), ("machines", "machines"), ("usage", "usage")]                  # the Overview's Search tab is gone
+    assert tabs == [("sessions", "overview"), ("machines", "machines"), ("usage", "usage")]                  # the Overview's Search tab is gone
     assert "ov-search" not in index and "ov-tab-search" not in index and 'id="se-q"' not in index
     side = index[index.index('<aside id="sidebar">'):index.index("</aside>")]
     # the box is at the top of the sidebar: just under its header, before the views and the session list; it has no filters
@@ -271,18 +271,18 @@ def test_a_snippet_is_text_never_markup(served, browser):
     assert xss[0]["marks"] == ["zebra"]
 
 
-def test_the_overview_has_four_tabs_and_an_old_search_link_opens_the_page(served, advanced, browser):   # the Overview's tab bar is drawn only with Advanced on (v3-advanced.js)
+def test_the_overview_has_three_tabs_and_an_old_search_link_opens_the_page(served, advanced, browser):   # the Overview's tab bar is drawn only with Advanced on (v3-advanced.js)
     open_page(served, browser, "#sessions")
     got = browser.evaluate("""(() => ({ tabs: [...document.querySelectorAll("#overview-pane .ov-tab")].map((t) => t.getAttribute("href")),
       panels: [...document.querySelectorAll("#overview-pane .ov-panel")].map((p) => p.id) }))()""")
-    assert got == {"tabs": ["overview", "schedules", "machines", "usage"], "panels": ["ov-agents", "ov-schedules", "ov-machines", "ov-usage"]}, got
+    assert got == {"tabs": ["overview", "machines", "usage"], "panels": ["ov-agents", "ov-machines", "ov-usage"]}, got
     seen = []
-    for _ in range(4):
+    for _ in range(3):
         browser.evaluate("""document.querySelector('#overview-pane .ov-tab[aria-selected="true"]').dispatchEvent(
           new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }))""")
         wait(browser, 'SalaAddress.here() !== %s' % json.dumps(seen[-1] if seen else "#sessions"), "the tab changes")
         seen.append(browser.evaluate("SalaAddress.here()"))
-    assert seen == ["#schedules", "#machines", "#usage", "#sessions"]                                      # the arrows walk four tabs and wrap
+    assert seen == ["#machines", "#usage", "#sessions"]                                      # the arrows walk three tabs and wrap
     # an old #search link (the tab it was) opens the Search page, which asks for a query and searches nothing
     browser.evaluate('go("#search")')
     wait(browser, 'document.body.classList.contains("search-open")', "the Search page")

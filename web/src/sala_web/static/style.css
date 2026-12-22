@@ -593,7 +593,7 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
   border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent); border-top-color: var(--accent); }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
-/* the Overview (/overview, with its Schedules tab /schedules) takes the main area: no session tabs, view options or composer */
+/* the Overview (/overview) takes the main area: no session tabs, view options or composer */
 #overview-pane { overflow-y: auto; overflow-x: hidden; }
 body.overview-open #chat-pane, body.overview-open #terminal-pane, body.overview-open #composer,
 body.overview-open #menu-reload, body.overview-open #top-tools, body.overview-open #top-menu-btn, body.overview-open #title .dot { display: none; }

@@ -6,7 +6,7 @@ each with a tooltip naming its language in the page's own (`side.lang.en`, `side
 tooltips, the status and error lines the page itself words, relative ages ("5 min ago") and the dates in tooltips. Never
 translated: the chat (messages, tool names and output, the thinking and terminal text), session, project and machine names, paths and
 commands, and any text the server sends through (a queue note, an error reason from sala or stackshot, the Usage digest's
-sentences, the plan and lane names); those show as sent. The Schedules tab's times and job descriptions are the exception
+sentences, the plan and lane names); those show as sent. The Jobs page's times, schedules and job descriptions are the exception
 (*Schedules*, above). The text of board items is another exception, and sala translates none of it: with Korean saved, the reads of stackshot's
 client API (the items of each session, the filed requests, the Your move list and one item's card) carry `locale=ko`, and the
 subjects, work lines, outcomes and card texts shown are the Korean stackshot stores (English where it has none yet). English asks
@@ -39,7 +39,7 @@ reads the pref when it loads, so a change made on another device is taken up.
 
 **Changing the language redraws, it does not reload.** Text the page stored for later (a status line, a note under a form) is stored
 as a function that words itself when it is drawn, and each part of the page that builds text from held data (the sidebar, the
-Overview, Schedules, Machines, Search, Usage, the forms, the composer's hint, the chips, the header pills) registers with
+Overview, Jobs, Machines, Search, Usage, the forms, the composer's hint, the chips, the header pills) registers with
 `SalaI18n.onChange` and draws again from what it holds. The chat's text is not touched.
 
 **Adding a string.** Add the key to `i18n-en.js` (and `<key>.one`/`<key>.other` if it has a count), the Korean text to `i18n-ko.js`

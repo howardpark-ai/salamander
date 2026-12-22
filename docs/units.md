@@ -1,7 +1,7 @@
 # sala's systemd units, and the model lane each runs on
 
 The unit files of sala's scheduled jobs live in this repo; the scripts they run live in their own
-repos. The Schedules tab of sala's Overview page (before that a page of its own) lists them all and reads these lines from each
+repos. The Jobs page of sala's web app (`/jobs`) lists them all and reads these lines from each
 service unit:
 
 ```
@@ -9,13 +9,11 @@ X-Model-Lane=<lane>      # subscription-1, bedrock, aws-platform, api, subscript
 X-Project=<scope/project> # the job's project, as an agent's name tooltip on the Agents tab shows it: projects/demo-docs, team/docs …
 ```
 
-An optional `X-Model-Note=<text>` line in `[Unit]` (at most one) is the tooltip of the lane chip on the Schedules tab, for a call the lane
+An optional `X-Model-Note=<text>` line in `[Unit]` (at most one) is shown as the *Lane note* in the job's open row on the Jobs page, for a call the lane
 alone does not say (`sala-watch.service` uses it for the hourly api key check).
 
-**The project.** `X-Project=` is the job's Category on the Schedules tab: the tab is one table, sorted by Category and then Job by
-default, and the Category is this line, never a mapping kept in the web code. The value is stored as the label an agent's name tooltip on the Agents tab
-shows (`<scope>/<project>`, lower case), so the two tabs name a project the same way. A job with no `X-Project=` shows "—" as its Category,
-sorts last, and `sala job check` reports it as the gap `no-project`. Set it when the job is added (`sala job add --project`) or later with
+**The project.** `X-Project=` is the job's project: the value of `project` in `GET /api/schedules` (`owner` in `GET /api/jobs`), never a mapping kept in the web code. The Jobs page does not show it; it flags a job with none as `no project`. The value is stored as the label an agent's name tooltip on the Agents tab
+shows (`<scope>/<project>`, lower case). A job with no `X-Project=` has no project, and `sala job check` reports it as the gap `no-project`. Set it when the job is added (`sala job add --project`) or later with
 `sala job set-project NAME PROJECT`.
 
 **The placement.** `X-Runs-With=` says where the job runs when the fleet moves to another box, so a move script can enable and disable timers by it: `servers`
@@ -28,7 +26,7 @@ servers|sessions|home`) or later with `sala job set-runs-with NAME PLACEMENT` (a
 
 **Showing a project under another name.** The units sala ships carry the neutral `X-Project=sala/salamander`, and they are copied byte for byte, so an
 instance does not edit them. `SALA_UNIT_PROJECT_MAP` in the sala config (space-separated `from=to` pairs, for example `sala/salamander=lab/sala`) makes
-`sala job list`, the gap check and the Schedules tab show a unit's `X-Project=` value `from` as `to`. A pair with no `=` or an empty side is ignored,
+`sala job list`, the gap check and the Jobs page's data (`GET /api/schedules`) show a unit's `X-Project=` value `from` as `to`. A pair with no `=` or an empty side is ignored,
 a `from` named twice takes the last, and unset or empty means no mapping. It changes what is shown and checked, never a file; `set-project` and `add`
 still write the value they are given.
 
@@ -238,7 +236,7 @@ sala job check [--post] [--quiet]   # the gap watcher's pass
 `X-Project=`), `not-git` (a
 unit file that is neither a symlink into a git repo, nor a stackshot-rendered file whose template exists, nor byte for byte a tracked
 file of the same name in a repo of the table, or in the repo of the unit's script) or `git-differs` (a plain copy that differs from the git file of its name). It reads files; the only git call is for a regular file's tracked twin, and a hit is
-remembered (`unit-gaps.twin` in the state folder). It mirrors `web/src/sala_web/schedules.py` (the Schedules tab flags the same).
+remembered (`unit-gaps.twin` in the state folder). It mirrors `web/src/sala_web/schedules.py` (the Jobs page flags the same).
 `--post` opens each gap as **one board item**, `client.py post job-gap open <timer> <code> --repo <owner/name> --detail "<the gap, the
 files and the fix, one line of at most 600 characters>" --sender sala-unit-gaps --project <page>`, which prints the item's id (`docs/stackshot-contracts.md`, interface 26). `--project` is the table's `project` column for that repo (it picks the board that holds the project, so the item is not filed on a machine's own board when the project is on another; a repo with no project there sends no `--project`; a `clear` takes none). `--repo` is the GitHub owner/name of the repo that owns the unit's script, the
 table's last column (`github`; a script in no repo of the table
@@ -274,7 +272,7 @@ systemctl --user enable --now sala-unit-gaps.path`.
 
 ## The run record
 
-Every scheduled job can leave one line per run, which the Schedules tab shows as the job's last result and as its History list. `lib/jobrun.py` does it: a unit's `ExecStart=` is
+Every scheduled job can leave one line per run, which the Jobs page shows as the job's last result, its last five runs and, on the job's own page, every run in the record. `lib/jobrun.py` does it: a unit's `ExecStart=` is
 `/usr/bin/python3 -I -S %h/salamander/lib/jobrun.py run %n -- COMMAND [ARGS...]`. The wrapper runs COMMAND with the same stdin, passes its stdout and stderr on as they come, ends with COMMAND's own
 exit status (a signal that ended it is raised again on the wrapper), and then appends one JSON line to `~/.local/state/salamander/job-runs/<unit>.jsonl` (`SALA_STATE_DIR` moves the folder):
 `{"v":1,"job","start","end","result" (ok | failed | skipped),"exit","summary","reason","item"}` (epoch seconds). `summary` is always there; `reason` only on a failed run; `item` only when the job named one (below). A record without `item` is as valid as one with it, and a reader treats a missing key as "none".
@@ -324,7 +322,7 @@ ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
   ```
 
   `<unit>` is the unit's name as systemd gives it (`nightly.service`), `<host>` the box's hostname, the time is `ExecMainExitTimestamp` of the unit (else `StateChangeTimestamp`, else now)
-  as `2026-11-23T01:58:38Z`, and `<project>` is the unit's `X-Project=` as the Schedules tab shows it (`SALA_UNIT_PROJECT_MAP` applied), or a single `-` for a unit with none or one that is
+  as `2026-11-23T01:58:38Z`, and `<project>` is the unit's `X-Project=` as `GET /api/schedules` reports it (`SALA_UNIT_PROJECT_MAP` applied), or a single `-` for a unit with none or one that is
   not `scope/project`: stackshot files that under the general builder. With `SALA_JOB_ALERT_FALLBACK` set, a project that is no active project page (a label the map does not turn into a page key) is sent as the fallback page. The check of every job's route is `sala job check-alerts` (above). A job that keeps failing posts again (one call per failing run, with no further retry); stackshot dedups.
 - **A post that stackshot refuses is not forgotten.** The marker becomes `TIME TAB PROJECT TAB unsent TAB the refusal` (the refusal as the client said it, at most 300 characters),
   `sala notice` tells every live session once ("job alert: UNIT failed and stackshot did not take the report ..."), and `sala watch` (`job-retries:` in `salamander-watch.log`)

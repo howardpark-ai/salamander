@@ -1,12 +1,11 @@
-"""A scheduled job's run record and the Schedules tab's history of it.
+"""A scheduled job's run record and the Jobs page's history of it.
 
 lib/jobrun.py is the wrapper a unit's ExecStart= goes through: it must hand the job's exit status, its output and its signals on exactly, leave one JSON
 line a run in the job's file, and never be a reason for a job to fail. jobruns.py reads those files (or, for a job that has none, its journal) for
-GET /api/schedules/<job>/runs and for the "record" of each row of /api/schedules; schedules.js draws them. A wrong answer here costs a job that fails
-because of its own bookkeeping, a failed run shown as fine, or a page that scrolls sideways on a phone.
+GET /api/schedules/<job>/runs and for the "record" of each row of /api/schedules; jobs.js draws them. A wrong answer here costs a job that fails
+because of its own bookkeeping or a failed run shown as fine.
 
-The browser tests need a headless Chromium, else they are skipped; api/schedules is answered by a stub installed before the page loads. The jobs and
-their output here are invented.
+The jobs and their output here are invented.
 """
 
 from __future__ import annotations
@@ -30,7 +29,6 @@ from sala_web import schedules as SCH
 from sala_web.app import create_app
 from sala_web.config import Settings
 from helpers_schedules import FAKE, _at, _job
-from test_schedules import wait_for
 
 JOBRUN = Path(__file__).resolve().parents[2] / "lib" / "jobrun.py"
 spec = importlib.util.spec_from_file_location("jobrun_under_test", JOBRUN)
@@ -457,130 +455,6 @@ def test_a_name_with_only_an_empty_record_file_never_reaches_the_journal(env, mo
 def test_the_route_reads_only(env, method):
     assert getattr(env["client"], method)("/api/schedules/mover/runs").status_code == 405
     assert not env["runs"].exists()
-
-
-# ---- the page, on a phone ----------------------------------------------------------------------------------------------------
-
-LONG = "x" * 220   # one unbreakable word: the page must wrap it, not scroll
-
-
-def ui_reading() -> dict:
-    a = _job("a-failing", "projects/demo", desc="Runs and fails", last=_at(-1, 8, 15))
-    a["record"] = {"result": "failed", "summary": "copied 0 of 4", "reason": "disk is full", "start": _at(-1, 8, 15)}
-    b = _job("b-fine", "projects/demo", desc="Runs and works", last=_at(-1, 9, 15))
-    b["record"] = {"result": "ok", "summary": "moved 4 files", "reason": "", "start": _at(-1, 9, 15)}
-    c = _job("c-oldstyle", "projects/demo", desc="No wrapper yet", last=_at(-1, 10, 15))
-    c["record"] = None
-    d = _job("d-quiet", "projects/demo", desc="Never recorded, nothing in the journal")
-    d["record"] = None
-    timers = [a, b, c, d]
-    return {**FAKE, "timers": timers, "fetchedAt": 1_000, "counts": {**FAKE["counts"], "timers": 4, "flagged": 0, "byReason": {}}}
-
-
-def ui_runs() -> dict:
-    def row(h, result, summary, reason="", exit_=0, source="record"):
-        t = _at(-1, h, 15)
-        return {"start": t, "end": t, "seconds": 2.0, "result": result, "exit": exit_, "summary": summary, "reason": reason, "source": source}
-    return {
-        "a-failing": {"job": "a-failing", "source": "record", "runs": [row(8, "failed", "copied 0 of 4", LONG, 1), row(7, "ok", "copied 4 of 4"), row(6, "skipped", "nothing due")]},
-        "c-oldstyle": {"job": "c-oldstyle", "source": "logs", "runs": [row(10, "ok", "swept 2 folders", source="logs", exit_=None), row(9, "unknown", "", source="logs", exit_=None)]},
-        "d-quiet": {"job": "d-quiet", "source": "none", "runs": []},
-    }
-
-
-STUB = """(() => { const d = %s, runs = %s, real = window.fetch.bind(window); window.__runUrls = [];
-  const reply = (b, s) => Promise.resolve(new Response(JSON.stringify(b), { status: s || 200, headers: { "Content-Type": "application/json" } }));
-  window.fetch = (url, opts) => { const u = String(url);
-    if (/^api\\/schedules\\/[^/]+\\/runs$/.test(u)) { window.__runUrls.push(u); const j = decodeURIComponent(u.split("/")[2]); return runs[j] ? reply(runs[j]) : reply({ error: "no such job" }, 404); }
-    return u.startsWith("api/schedules") ? reply(d) : real(url, opts); }; })();"""
-
-ROWS = "document.querySelectorAll('#sc-body .sc-row').length === 4"
-
-
-def open_ui(served, browser, dark: bool) -> None:
-    browser.send("Page.enable")
-    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUB % (json.dumps(ui_reading()), json.dumps(ui_runs()))})
-    browser.open(f"{served['url']}/#schedules", dark=dark)
-    assert wait_for(browser, ROWS)
-
-
-def press(browser, job: str) -> None:
-    browser.evaluate(f"document.querySelector('#sc-body .sc-row[data-job=\"{job}.timer\"] .sc-hist-btn').click(); ''")
-
-
-HIST = "document.querySelectorAll('#sc-body .sc-hist-row[data-job=\"%s.timer\"] %s')"
-
-
-@pytest.fixture
-def advanced_on(advanced):
-    return None
-
-
-@pytest.mark.parametrize("dark", [True, False], ids=["dark", "light"])
-def test_on_a_phone_the_history_opens_on_a_press_and_the_page_never_scrolls_sideways(served, browser, advanced_on, dark):
-    open_ui(served, browser, dark)
-    assert browser.evaluate("document.documentElement.clientWidth") == 390
-    scroll = "document.documentElement.scrollWidth"
-    assert browser.evaluate(scroll) <= 390
-
-    # the last result is on the row: a failed run is marked, a good one is a quiet line, a job with no record has neither
-    m = browser.evaluate("""Object.fromEntries([...document.querySelectorAll("#sc-body .sc-row")].map((r) => [r.dataset.job, {
-      rec: r.querySelector(".sc-when-rec")?.innerText || null, chip: [...r.querySelectorAll(".sc-chip.sc-failed")].map((c) => c.innerText) }]))""")
-    assert m["a-failing.timer"]["rec"] == "failed copied 0 of 4" and m["a-failing.timer"]["chip"] == ["last run failed"], m
-    assert m["b-fine.timer"]["rec"] == "ok moved 4 files" and m["b-fine.timer"]["chip"] == [], m
-    assert m["c-oldstyle.timer"]["rec"] is None and m["d-quiet.timer"]["rec"] is None, m
-
-    # nothing is read until a button is pressed; a press reads one job and opens its list under its row
-    assert browser.evaluate("window.__runUrls.length") == 0
-    press(browser, "a-failing")
-    assert wait_for(browser, HIST % ("a-failing", ".sc-run") + ".length === 3")
-    assert browser.evaluate("window.__runUrls") == ["api/schedules/a-failing/runs"]
-    got = browser.evaluate("""(() => { const l = [...document.querySelectorAll('.sc-hist-row[data-job="a-failing.timer"] .sc-run')];
-      return { words: l.map((x) => x.querySelector(".sc-run-res").innerText), why: l[0].querySelector(".sc-run-why")?.innerText || null,
-               pressed: document.querySelector('.sc-row[data-job="a-failing.timer"] .sc-hist-btn').getAttribute("aria-expanded") }; })()""")
-    assert got["words"] == ["failed", "ok", "skipped"] and got["why"] == "why: " + LONG and got["pressed"] == "true", got
-    assert browser.evaluate(scroll) <= 390, "the list made the page scroll sideways"
-    wide = browser.evaluate("""[...document.querySelectorAll("#ov-schedules .sc-hist *")].filter((e) => e.getBoundingClientRect().right > 390.5).map((e) => e.className)""")
-    assert wide == [], wide
-
-    # light and dark each state their colors: a failure is not the color of a success, and neither is the color of the card it sits on
-    colors = browser.evaluate("""(() => { const c = (s) => getComputedStyle(document.querySelector(s)).color;
-      return { fail: c(".sc-run-failed .sc-run-res"), ok: c(".sc-run-ok .sc-run-res"), text: c(".sc-run-ok .sc-run-sum"),
-               bg: getComputedStyle(document.querySelector(".sc-hist-cell")).backgroundColor, scheme: matchMedia("(prefers-color-scheme: dark)").matches }; })()""")
-    assert colors["scheme"] is dark
-    assert colors["fail"] != colors["ok"] and colors["fail"] != colors["bg"] and colors["text"] != colors["bg"], colors
-
-    # a second press closes it
-    press(browser, "a-failing")
-    assert wait_for(browser, HIST % ("a-failing", ".sc-run") + ".length === 0")
-
-
-def test_a_job_read_from_logs_is_marked_and_its_why_opens_on_a_press_only(served, browser, advanced_on):
-    open_ui(served, browser, True)
-    press(browser, "c-oldstyle")
-    assert wait_for(browser, HIST % ("c-oldstyle", ".sc-run") + ".length === 2")
-    got = browser.evaluate("""(() => { const r = document.querySelector('.sc-hist-row[data-job="c-oldstyle.timer"]'), b = r.querySelector(".exp-help"), p = r.querySelector(".exp-pop");
-      return { chip: r.querySelector(".sc-fromlogs").innerText, words: [...r.querySelectorAll(".sc-run-res")].map((x) => x.innerText), shut: [b.getAttribute("aria-expanded"), p.hidden] }; })()""")
-    assert got == {"chip": "from logs", "words": ["ok", "unknown"], "shut": ["false", True]}, got   # a tooltip is not open until pressed
-    browser.evaluate("document.querySelector('.sc-hist-row[data-job=\"c-oldstyle.timer\"] .exp-help').click(); ''")
-    assert wait_for(browser, "document.querySelector('.sc-hist-row[data-job=\"c-oldstyle.timer\"] .exp-pop').hidden === false")
-    assert browser.evaluate("document.documentElement.scrollWidth") <= 390
-
-
-def test_a_job_with_no_record_and_nothing_in_the_journal_says_there_is_no_record_yet(served, browser, advanced_on):
-    open_ui(served, browser, True)
-    press(browser, "d-quiet")
-    assert wait_for(browser, HIST % ("d-quiet", ".sc-hist-note") + ".length === 1")
-    assert browser.evaluate("document.querySelector('.sc-hist-row[data-job=\"d-quiet.timer\"] .sc-hist-note').innerText") == "No record yet."
-    assert browser.evaluate("document.querySelectorAll('.sc-hist-row .sc-run').length") == 0
-
-
-def test_a_history_that_cannot_be_read_says_so_and_the_page_goes_on(served, browser, advanced_on):
-    open_ui(served, browser, True)
-    press(browser, "b-fine")   # the stub knows no runs for this job and answers 404
-    assert wait_for(browser, HIST % ("b-fine", ".sc-hist-err") + ".length === 1")
-    assert "404" in browser.evaluate("document.querySelector('.sc-hist-err').innerText")
-    assert browser.evaluate("document.querySelectorAll('#sc-body .sc-row').length") == 4
 
 
 # ---- the optional board item a run names --------------------------------------------------------------------------------------

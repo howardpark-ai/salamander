@@ -1,6 +1,6 @@
 ## Machines
 
-The third Overview tab (`/machines`, next to Agents and Schedules) shows which version of each tool every machine runs: **Machines**, one card per machine, with a
+The second Overview tab (`/machines`, next to Agents) shows which version of each tool every machine runs: **Machines**, one card per machine, with a
 footer that says how old the reading is ("updated 4 min ago", the age of `site/versions.json`). sala reads no runner file. It is a view: no button or field in it, apart from the tab bar's Reload. It **reads when the tab opens and when
 Reload is pressed, and at no other time**; a local timer re-words only the footer's age. On a phone the cards stack to one column and the page never scrolls sideways at 390 px (the tab bar's Reload is its icon alone there, so the four tabs fit).
 Code: `machines.py`, `GET /api/machines`, `static/machines.js`, `static/machines.css`, the tab and panel in `static/index.html`, the tab routing in `static/app.js`.

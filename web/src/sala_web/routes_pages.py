@@ -87,6 +87,11 @@ def routes(settings, owners, owned, _page, prefs_path) -> list[Route]:
         query = request.scope["query_string"].decode("latin-1")
         return RedirectResponse("overview" + ("?" + query if query else ""), status_code=302)
 
+    async def to_jobs(request: Request) -> Response:
+        # /schedules was the Overview's Schedules tab; the Jobs page lists those jobs now. Relative, the query kept, like to_agents
+        query = request.scope["query_string"].decode("latin-1")
+        return RedirectResponse("jobs" + ("?" + query if query else ""), status_code=302)
+
     async def chat_page(request: Request) -> Response:
         # /chat is the chat session's chat view (the page reads the address "#chat", static/address.js); /s/<name> is the same session as a plain session view.
         # With no chat session set there is no chat view: the root (relative, so a path prefix is kept)
@@ -103,8 +108,9 @@ def routes(settings, owners, owned, _page, prefs_path) -> list[Route]:
 
     return [
         Route("/", index_v3),
-        *(Route(path, index_v3) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/search", "/harness", "/board", "/jobs")),
+        *(Route(path, index_v3) for path in ("/overview", "/machines", "/usage", "/lane/{id}", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/search", "/harness", "/board", "/jobs")),
         Route("/list", to_agents),
+        Route("/schedules", to_jobs),
         Route("/s/{name:path}", session_page_v3),
         # the addresses of before, /v3 and /old, an earlier page since removed: the same path without the prefix
         Route("/old", to_root),

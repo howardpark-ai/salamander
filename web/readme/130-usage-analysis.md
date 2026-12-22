@@ -1,6 +1,6 @@
 ## Usage analysis
 
-The fourth Overview tab (`/usage`, after Agents, Schedules and Machines) shows **what the Claude Code replies on this machine cost, at list prices**, by week, day, lane,
+The third Overview tab (`/usage`, after Agents and Machines) shows **what the Claude Code replies on this machine cost, at list prices**, by week, day, lane,
 model, project, agent and folder. One data layer (`usage.py`, `GET /api/usage`) sits under three views, switched by the small control at the top of the tab: **Report** (the
 default), **Explorer** and **Digest**. This release builds the data layer, the tab and all three views. The tab shows **dollars
 only**: the server keeps the token counts on each row and the page never shows them. Other machines are not counted: the tab says so.
@@ -45,7 +45,7 @@ only**: the server keeps the token counts on each row and the page never shows t
   `usage-scan.json` in the state directory (tens of MB on a busy machine; saved at the end of every count), and reaches an
   hour back of the oldest week so a reset moving a little never rebuilds it. A half hour's growth is read in seconds, so the count is not throttled.
 - **When it counts.** The count is **a job of its own, every 30 minutes (it was once a day, and the tab then showed a day-old total and limit as if current), plus the tab's Reload; opening the tab, the Explorer or the Digest never starts one.** The job is
-  `contrib/sala-web-usage-count` (`python -m sala_web.usage_job` in the web environment; a timer made with `sala job add`, listed on the Schedules tab; no model call, nothing asked
+  `contrib/sala-web-usage-count` (`python -m sala_web.usage_job` in the web environment; a timer made with `sala job add`, listed on the Jobs page; no model call, nothing asked
   of AWS, and of Anthropic only the usage check of a live lane whose saved reading is due, the quota route's own refresh, so the digest keeps its weekly percent): it counts with the code Reload uses, saves `usage-answer.json`, `usage-replies.json` and `usage-scan.json` in the state directory, and exits 1 with one plain line on
   stderr when the count failed, leaving the last saved count in place. The app serves the last saved count at once (`swr.py` `peek`), however old, and reads the files again when the
   job has written newer ones, so a restart or a scheduled count needs nothing from anyone. Each answer carries `generated`, and the tab says *as of Fri Dec 11th 05:00 KST* above the totals and the limits from it, and *Old: as of …* when that is more than an hour back (the job did not run or failed). `?fresh=1` (the
