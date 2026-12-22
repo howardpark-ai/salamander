@@ -112,10 +112,15 @@ def test_a_reload_logs_nothing_twice(served, browser, monkeypatch, size):
     write(served, stamp(scenario()))
     open_real(browser, served, monkeypatch, size)
     assert wait_log(browser, served, 2)
-    before = [r[2] for r in rows(served)]
+    before = rows(served)
     open_real(browser, served, monkeypatch, size)
-    _until(lambda: False, browser, 4.0)                  # the second load has had time to report
-    assert [r[2] for r in rows(served)] == before and len(set(before)) == len(before)
+    # the second load's report is answered, so the server has written whatever it was going to write
+    assert _until(lambda: browser.evaluate("window.SalaChatRendered.last.status") == 200, browser, 15.0)
+    after = rows(served)
+    # One load may show a message the other did not: headless Chromium does not always draw a frame, and until it does an older message keeps its
+    # placeholder height (style.css, content-visibility), which holds the oldest ones above the view. So a new line is fine, a second line for a message is not.
+    assert after[:len(before)] == before
+    assert len({r[2] for r in after}) == len(after) == len({r[4] for r in after}), "one line a message, by its id and by its text"
 
 
 @pytest.mark.parametrize("size", SIZES)
