@@ -7,7 +7,9 @@ Held, at 1152 and 1440 px (Advanced off and on):
   - the header's title starts within 20 px of the window's top, and no control of the bar lies over it;
   - a page the shell shows in its frame starts at the window's top;
   - with the Android app's call button in the bar, the board starts under it.
-Held at all three widths: the board does not scroll sideways, and nothing lies over the button at its header's right end.
+Held at 390, 800, 900, 1152 and 1440 px: the board does not scroll sideways, and on a wide screen its header stays at the top as it scrolls.
+Held at 390, 1152 and 1440 px: nothing lies over the button at its header's right end (Advanced off and on).
+Held at 800, 900, 1152 and 1440 px: the home's card row is as wide as the board's own container rules make it against the window.
 At 390 px the row holds the drawer's button and the logo, so it stays: no control of the bar lies over the title."""
 
 from __future__ import annotations
@@ -31,6 +33,11 @@ CSS = ("body{margin:0;padding:0 16px 64px}main{max-width:1600px;margin:0 auto}"
 HOME = (f'<div data-ss-fragment="1" data-title="board" data-lang="en" style="display:contents"><style data-ss-style>{CSS}</style><main><header class="top"><div class="hbar">'
         '<h1 class="site">stand-in board</h1></div><button type="button" class="pbtn">p</button></header><div style="height:2000px"></div></main><script data-ss-boot>window.SSI_init=function(){}</script></div>')
 
+# the home's card row under the board's own container rules: the page is the container `page`, and the row stops short of it by the width of the board's docked panel
+CARD_CSS = ("html{container:page/inline-size}nav.hcards{display:grid;grid-template-columns:repeat(5,minmax(0,148px));gap:8px;container:hcards/inline-size}"
+            "nav.hcards{max-width:calc(100cqw - 304px)}")
+CARDS = HOME.replace("</style>", CARD_CSS + "</style>").replace("</header>", '</header><nav class="hcards">' + '<a class="hcard">c</a>' * 5 + "</nav>")
+
 # the title's box, and the drawn controls of the bar that meet it
 MEASURE = r"""(() => {
   const t = document.querySelector('#board-fragment header.top .site').getBoundingClientRect();
@@ -40,8 +47,8 @@ MEASURE = r"""(() => {
   return { top: t.top, left: t.left, over }; })()"""
 
 
-def board_at(browser, served, monkeypatch, size, advanced, path="/board") -> None:
-    monkeypatch.setattr(stub, "fragment", lambda _path: HOME)
+def board_at(browser, served, monkeypatch, size, advanced, path="/board", home=HOME) -> None:
+    monkeypatch.setattr(stub, "fragment", lambda _path: home)
     monkeypatch.setenv("SALA_BOARD_URL", served["url"] + stub.BASE)
     monkeypatch.setenv("SALA_BOARD_ORIGINS", served["url"])
     rail_at(browser, served, monkeypatch, size, path=path, on=advanced, ready="true")
@@ -59,17 +66,23 @@ def test_the_board_header_has_no_blank_band_and_no_control_lies_over_it(served, 
     assert not m["over"], ("a control of the bar lies over the title", m)
 
 
-@pytest.mark.parametrize("size", [*WIDE, PHONE], ids=["1152", "1440", "390"])
-def test_the_board_does_not_scroll_sideways(served, browser, monkeypatch, size):
-    board_at(browser, served, monkeypatch, size, False)
+@pytest.mark.parametrize("size", [*WIDE, (800, 800), (900, 800), PHONE], ids=["1152", "1440", "800", "900", "390"])
+def test_the_board_does_not_scroll_sideways_and_its_header_sticks(served, browser, monkeypatch, size):
+    board_at(browser, served, monkeypatch, size, False, home=CARDS)
     assert wait_for(browser, "!!document.querySelector('#board-fragment header.top .site')", 20.0)
     wide, room = browser.evaluate("[document.getElementById('board-fragment').scrollWidth, document.getElementById('board-fragment').clientWidth]")
     assert wide <= room, (wide, room)
+    if size != PHONE:   # a phone's header scrolls away with the page
+        top = "document.querySelector('#board-fragment header.top').getBoundingClientRect().top"
+        was = browser.evaluate(top)
+        browser.evaluate("document.getElementById('board-fragment').scrollTop = 600")
+        assert browser.evaluate(top) == was
 
 
+@pytest.mark.parametrize("advanced", [False, True], ids=["plain", "advanced"])
 @pytest.mark.parametrize("size", [*WIDE, PHONE], ids=["1152", "1440", "390"])
-def test_nothing_lies_over_the_button_at_the_boards_top_right(served, browser, monkeypatch, size):
-    board_at(browser, served, monkeypatch, size, False)
+def test_nothing_lies_over_the_button_at_the_boards_top_right(served, browser, monkeypatch, size, advanced):
+    board_at(browser, served, monkeypatch, size, advanced)
     assert wait_for(browser, "!!document.querySelector('#board-fragment header.top .pbtn')", 20.0)
     hit = browser.evaluate("(() => { const b = document.querySelector('#board-fragment .pbtn'), r = b.getBoundingClientRect(), out = [];"
                            " for (const x of [r.left + 2, r.left + r.width / 2, r.right - 2]) for (const y of [r.top + 2, r.top + r.height / 2, r.bottom - 2]) {"
@@ -82,6 +95,14 @@ def test_a_page_in_the_frame_starts_at_the_top_on_a_wide_screen(served, browser,
     board_at(browser, served, monkeypatch, size, False, path="/board?/closed")
     assert wait_for(browser, "document.getElementById('board-frame').getBoundingClientRect().height > 0", 20.0)
     assert browser.evaluate("document.getElementById('board-frame').getBoundingClientRect().top") == 0
+
+
+@pytest.mark.parametrize("size, row", [((800, 800), 496), ((900, 800), 596), ((1152, 800), 848), ((1440, 900), 1136)], ids=["800", "900", "1152", "1440"])
+def test_the_boards_card_row_is_sized_by_the_window_not_by_the_pane(served, browser, monkeypatch, size, row):
+    board_at(browser, served, monkeypatch, size, False, home=CARDS)
+    assert wait_for(browser, "!!document.querySelector('#board-fragment nav.hcards')", 20.0)
+    wide, card = browser.evaluate("['nav.hcards', 'a.hcard'].map((s) => document.querySelector('#board-fragment ' + s).getBoundingClientRect().width)")
+    assert (wide, card) == (row, pytest.approx(min(148, (row - 32) / 5), abs=0.1)), (wide, card)
 
 
 def test_with_the_call_button_the_board_starts_under_it_on_a_wide_screen(served, browser, monkeypatch):
