@@ -200,7 +200,9 @@ class PeerCache:
 
 
 def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False) -> dict:
-    """The page's answer: {"machines": [{machine, state, system_read?, reason?}], "jobs": [rows of both machines], "pending"?}."""
+    """The page's answer: {"machines": [{machine, state, system_read?, reason?}], "jobs": [rows of both machines], "pending"?, "refreshing"?}.
+    `pending`: this machine has no reading yet. `refreshing`: the rows are the old reading and a new one is being read (the Reload button, or a reading
+    gone stale); in both the page asks again shortly."""
     if reading.get("pending"):
         mine = {"machine": machine_name(), "state": "pending", "jobs": []}
     else:
@@ -214,6 +216,8 @@ def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False)
     out = {"machines": machines, "jobs": [*mine["jobs"], *theirs["jobs"]], "groups": groups}
     if mine["state"] == "pending":
         out["pending"] = True
+    if reading.get("refreshing"):
+        out["refreshing"] = True
     return out
 
 

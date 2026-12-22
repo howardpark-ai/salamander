@@ -424,24 +424,32 @@ function sectionEl(s, i) {
 }
 
 /* ---------- reading ---------- */
+/* The server answers at once with its last reading (swr.py). `refreshing` on the answer: that reading is the old one and a newer one is on its way (the
+   Reload button asks for one; a reading gone stale starts one); `pending`: there is no reading of this machine yet, so the answer is not drawn. In both the page
+   asks again every FOLLOW_MS (FOLLOW_MAX times at most), without fresh, and stops when the page is left. An ask that follows another redraws only when the
+   answer differs from the one on screen (its flags aside), so an open tip, the focus and the scroll position stay where they are. */
+const noFlags = (k, v) => (k === "pending" || k === "refreshing" ? undefined : v);
+const sameAnswer = (a, b) => JSON.stringify(a, noFlags) === JSON.stringify(b, noFlags);
 async function load(fresh = false, follow = false) {
   const seq = ++jb.seq;
   clearTimeout(jb.timer);
   if (!follow) jb.tries = 0;
-  let again = false;
+  let again = false, redraw = true;
   try {
     const r = await apiFetch("api/jobs" + (fresh ? "?fresh=1" : ""), { cache: "no-store" }, { tries: 2 });
     const d = await r.json().catch(() => null);
     if (seq !== jb.seq) return;
     if (!r.ok || !d || !Array.isArray(d.jobs)) throw new Error(tl("common.serverAnswered", { status: r.status }));
-    again = !!d.pending;   // the server has no reading of this machine yet: ask again a few times
-    if (!d.pending || !jb.data) jb.data = d;
+    again = !!(d.pending || d.refreshing);
+    const drawn = !d.pending || !jb.data;   // a pending answer lists nothing of this machine: it never replaces one that is on screen
+    redraw = !follow || jb.error !== null || (drawn && !(jb.data && sameAnswer(jb.data, d)));
+    if (drawn) jb.data = d;
     jb.error = null;
   } catch (e) {
     if (seq !== jb.seq) return;
     jb.error = e && e.message ? e.message : String(e);   // the last answer, if any, stays on the page
   }
-  if (jb.active) render();
+  if (jb.active && redraw) render();
   if (again && jb.active && jb.tries++ < FOLLOW_MAX) jb.timer = setTimeout(() => load(false, true), FOLLOW_MS);
 }
 function bind() {
