@@ -318,6 +318,28 @@ def test_the_spend_cards_keep_every_label_on_one_line_at_any_width(world, page, 
     report(browser.evaluate(f"({MEASURE_S})('#q-cards > .q-card')"), width)
 
 
+# the widest "since" the estimate line can say in English: the 1st of a May that is a Wednesday (KST)
+WIDEST_SINCE = "2030-04-30T15:00:00Z"
+
+
+@pytest.mark.parametrize("width", [320, 1100])   # the narrowest phone, and the narrowest three-column grid (the rail docks open at 1100)
+def test_the_spend_cards_estimate_line_is_never_cut_in_a_wider_font(world, page, browser, width):
+    """The page's font comes from a CDN: until it arrives the line is set in whatever the machine has, which may be far wider.
+    Monospace stands for that here, so the check does not depend on this machine's fonts or on the CDN. A phone has no hover to
+    read the rest of a cut line, so it wraps instead."""
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": wide_stub({**WIDE, "since": WIDEST_SINCE})})
+    open_overview(browser, page(), width=width)
+    viewport(browser, width)
+    assert wait_for(browser, "document.querySelectorAll('#q-cards .s-card .lane-chip:not(.lane-chip-pending)').length === 2")
+    got = browser.evaluate("""(() => { const style = document.createElement('style');
+      style.textContent = '#overview-pane .s-est { font-family: monospace !important; }'; document.head.append(style);
+      return [...document.querySelectorAll('#q-cards > .s-card .s-est')].map((e) => { const r = e.getBoundingClientRect(), c = e.closest('.q-card').getBoundingClientRect();
+        return { text: e.textContent, over: e.scrollWidth - e.clientWidth, inside: r.left >= c.left && r.right <= c.right }; }); })()""")
+    assert [g["text"] for g in got] == ["Estimate at list prices since Wed May 1st"] * 2, got
+    assert all(g["over"] <= 1 and g["inside"] for g in got), (width, got)
+
+
 @pytest.mark.parametrize("lane", ["aws-platform", "bedrock"])
 @pytest.mark.parametrize("width", WIDTHS)
 def test_the_details_page_card_keeps_every_label_on_one_line_at_any_width(world, page, browser, lane, width):
