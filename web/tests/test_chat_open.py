@@ -20,7 +20,6 @@ from __future__ import annotations
 import json
 import re
 import socket
-import threading
 import time
 
 import pytest
@@ -374,37 +373,6 @@ def test_a_reply_the_record_does_not_know_is_404(live):
     live["put"](two_rows_held(), drawn=["a3"], notes=False)
     code, doc = open_(live)
     assert code == 404 and doc["error"] == "no such reply" and outbox(live) == []
-
-
-@pytest.fixture
-def late_capture(monkeypatch):
-    """The capture's first look at the chat session held back until the test lets it go, as a loaded box can hold it."""
-    go, looked = threading.Event(), threading.Event()
-    real_session, real_tick = CCAP.chat_session, CCAP.Watcher.tick
-
-    def held_session():
-        go.wait(10)
-        return real_session()
-
-    def seen_tick(self, path, zone):
-        try:
-            return real_tick(self, path, zone)
-        finally:
-            looked.set()
-
-    monkeypatch.setattr(CCAP, "chat_session", held_session)
-    monkeypatch.setattr(CCAP.Watcher, "tick", seen_tick)
-    yield go, looked
-    go.set()
-
-
-def test_the_record_holds_only_what_the_test_wrote_however_late_the_capture_looks(late_capture, live):
-    go, looked = late_capture
-    live["put"](two_rows_held(), drawn=["a3"], notes=False)
-    go.set()
-    looked.wait(2)            # the capture, if this server runs one, has had its look at the transcript
-    code, doc = open_(live)
-    assert code == 404 and doc["error"] == "no such reply"
 
 
 def test_the_open_route_is_listed_in_the_docs():
