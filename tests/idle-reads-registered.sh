@@ -4,8 +4,9 @@
 #   - claude_pid_registered picks the inner (a row, no socket needed); with no row anywhere, the nearest, as claude_pid_under does;
 #   - the readers' own pid lookups (model.sh and lane.sh session_cpid, op.sh op_claude_pid, the retry worker's per-round lookup) get the
 #     inner, so is_idle_reason says "idle" instead of "no registry status for pid <outer>";
-#   - the sweep, the deferred list and the pane-reading callers are wired to it; the stop and exists paths (retire, close-shell, forget-row,
-#     rename, reboot) still use claude_pid_under, which still answers the outer.
+#   - reboot's pane list, retire and rename (both --dry-run) read the inner;
+#   - the sweep, the deferred list and the pane-reading callers are wired to it; the paths that only ask whether a pane runs a claude
+#     (close-shell, forget-row) still use claude_pid_under, which still answers the outer.
 # Isolated HOME, nothing real: no session, no tmux server.
 # Usage: bash tests/idle-reads-registered.sh   (exit 0 = pass)
 set -u
@@ -77,6 +78,34 @@ echo "== adopt reads the registered claude's row"
 r=$( (set -- sala-test-t; on_fleet_server() { return 0; }; . "$ROOT/lib/adopt.sh") 2>&1 )
 [ "$(sidecar_uuid_for_session sala-test-t)" = s-inner ] && ok "adopt puts the inner's conversation in the pane map" || bad "adopt: $r"
 
+echo "== reboot, retire and rename read the registered claude"
+printf '{"pid":%s,"sessionId":"s-inner","status":"idle","statusUpdatedAt":1000000000000,"bridgeSessionId":"b-inner"}\n' "$INNER" > "$HOME/.claude/sessions/$INNER.json"
+# one pane, answering in the format each caller asks for; no key is ever sent
+pane_tmux() { case "$*" in
+    has-session*sala-test-new*) return 1 ;;
+    has-session*) return 0 ;;
+    list-panes*'#{pane_id}|#{session_name}|#{pane_pid}'*) echo "%1|sala-test-t|$$" ;;
+    list-panes*'#{pane_id} #{pane_pid}'*) echo "%1 $$" ;;
+    list-panes*) echo "$$" ;;
+    display*'#{session_name} #{pane_pid}'*) echo "sala-test-t $$" ;;
+    display*) echo "$$" ;;
+esac; }
+eval "$(sed -n '/^claude_panes() {/,/^}/p' "$ROOT/lib/reboot.sh")"
+r=$(tmux() { pane_tmux "$@"; }; claude_panes --bridge)
+[ "$r" = "%1|sala-test-t|$INNER|s-inner|b-inner" ] && ok "reboot's pane list holds the inner's pid, conversation and claude.ai id" || bad "claude_panes: $r (inner=$INNER outer=$OUTER)"
+w=$(is_idle_reason "$(printf '%s' "$r" | cut -d'|' -f3)")
+[ -z "$w" ] && ok "so the drain reads the pane as idle" || bad "drain: $w"
+
+r=$( (tmux() { pane_tmux "$@"; }; on_fleet_server() { return 0; }; set -- sala-test-t --dry-run --leave-items; . "$ROOT/lib/retire.sh") 2>&1 )
+case "$r" in *"claude pid $INNER in pane %1, conversation s-inner"*) ok "retire takes the inner and its conversation" ;; *) bad "retire: $r" ;; esac
+case "$r" in *"would refuse"*) bad "retire refuses: $r" ;; *"would kill tmux session"*) ok "retire passes the idle check without --busy" ;; *) bad "retire stopped early: $r" ;; esac
+eval "$(sed -n '/^retire_still_same() {/,/^}/p' "$ROOT/lib/retire.sh")"
+r=$(tmux() { pane_tmux "$@"; }; other_claude_pids() { :; }; name=sala-test-t pane=%1 panepid=$$ cpid=$INNER uuid=s-inner uuid_reg=s-inner SLEEPING=0 BUSY=0 OWN_TURN=0 OTHERS_BEFORE=" "; retire_still_same; echo "rc=$? $RV_WHY")
+[ "$r" = "rc=0 " ] && ok "retire's second look finds the same claude" || bad "retire_still_same: $r"
+
+r=$( (tmux() { pane_tmux "$@"; }; on_fleet_server() { return 0; }; set -- sala-test-t sala-test-new --dry-run; . "$ROOT/lib/rename.sh") 2>&1 )
+case "$r" in *"type /rename sala-test-new"*"; idle)"*) ok "rename reads the inner's registry entry and finds the pane idle" ;; *) bad "rename: $r" ;; esac
+
 echo "== who is wired to which"
 uses() { grep -v '^ *#' "$ROOT/lib/$1" | grep -c "$2"; }
 for f in model.sh lane.sh op.sh watch.sh revive.sh sleep.sh wrapup.sh plugin-reload.sh unpark.sh feedback.sh note.sh box.sh; do
@@ -85,8 +114,11 @@ done
 grep -qE 'cpid=\$\(claude_pid_registered "\$panepid"\)' "$ROOT/lib/revive.sh" && ok "the revive sweep takes the registered claude" || bad "revive sweep"
 grep -qE 'c=\$\(claude_pid_registered "\$pp"\) \|\|' "$ROOT/lib/watch.sh" && ok "watch's deferred list takes the registered claude" || bad "watch deferred list"
 grep -q 'cpid=$(claude_pid_pushable' "$ROOT/lib/op.sh" && ok "op_push goes to the claude with a socket" || bad "op_push"
-for f in retire.sh close-shell.sh forget-row.sh rename.sh reboot.sh; do
-    [ "$(uses $f claude_pid_under)" -gt 0 ] && [ "$(uses $f 'claude_pid_registered\|claude_pid_pushable')" = 0 ] && ok "$f (stops or tests the pane) still uses claude_pid_under" || bad "$f changed"
+for f in retire.sh rename.sh reboot.sh; do
+    [ "$(uses $f claude_pid_registered)" -gt 0 ] && ok "$f reads through claude_pid_registered" || bad "$f does not use claude_pid_registered"
+done
+for f in close-shell.sh forget-row.sh; do
+    [ "$(uses $f claude_pid_under)" -gt 0 ] && [ "$(uses $f 'claude_pid_registered\|claude_pid_pushable')" = 0 ] && ok "$f (tests the pane) still uses claude_pid_under" || bad "$f changed"
 done
 
 echo "== cleanup stops the fake claudes"
