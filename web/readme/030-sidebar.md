@@ -483,12 +483,12 @@ sidebar opens (a phone's drawer, or the wide sidebar unfolded) the page calls `c
 An answer that is not JSON, or names an unknown state, draws no row. The row and its button are 44 px high, and the orange accent (`--accent`, 4.5:1 or better
 in both themes) shows while an update is available. The row carries no explanation: the app's text is the whole message.
 
-**The two groups** (`static/v3-rail.js`). Search and Chat come first (`#v3-sec-search`, the folded rail's `#v3-nav-search`, and `#v3-screens-top`). *Sessions* (`#v3-screens`) is this app's other views, under the Board group: Overview, Schedules, Machines, Usage. Schedules and Machines are
-Advanced's (`static/v3-advanced.js` takes them out of the page with it off); Usage is the owner's, with Advanced off or on. For an account that is not the owner's (`data-owner="0"`) the page never makes the Schedules, Machines and Usage rows at all. *Board* (`#v3-board-group`) is the board
+**The two groups** (`static/v3-rail.js`). Search and Chat come first (`#v3-sec-search`, the folded rail's `#v3-nav-search`, and `#v3-screens-top`). *Sessions* (`#v3-screens`) is this app's other views, under the Board group: Overview, Jobs, Machines, Usage. Machines is
+Advanced's (`static/v3-advanced.js` takes it out of the page with it off); Jobs and Usage are the owner's, with Advanced off or on. For an account that is not the owner's (`data-owner="0"`) the page never makes the Jobs, Machines and Usage rows at all. *Board* (`#v3-board-group`) is the board
 the page links to (`SALA_BOARD_URL`): Open items, Closed, Project and Canvas. Open items is one link (the board's `/open` page) with the number of items on the owner's move and a red dot while there is one, read from the board's signed-in count feed (`/open-counts.json`) (`static/board-open-count.js`, which holds every address of the group; no number and no dot when the feed does not answer, never a zero); Closed
 is a link to the board's `/closed`; Project and Canvas are greyed spans marked `aria-disabled` (no link, no tab stop, no hover, a click does nothing) with "(in preparation)" in their names, until their pages exist. The one request the page makes to the board is that count feed (30 s cache). With no board address configured
 the Board group is not drawn, and with it the two groups' small headings are not either (the menu is the one Sessions list). A count shows only where this page already
-has the number: Open items carries the feed's `mine`, Overview none (the owner does not see the session list), Schedules and Machines the counts their tabs load; the other
+has the number: Open items carries the feed's `mine`, Overview none (the owner does not see the session list), Jobs and Machines a hidden badge that `v3-rail.js` puts no number in; the other
 rows have none. Folded to the icon rail, each row keeps its name as `aria-label` (no native `title`: nothing opens on a hover); a click on an icon always follows the link, as it does on the open rail. A phone's drawer holds both groups (the bottom tab bar
 keeps its Chat and Overview tabs), and the search box and the groups scroll inside the drawer, so the foot stays in reach on a short window.
 
@@ -509,4 +509,4 @@ that opens it also closes it (there is no close X). Escape, a tap outside it, an
 (`tests/test_v3_sidebar_ui.py`, `tests/test_v3_sidebar_one_spot_ui.py`, `tests/test_display_name.py`, `tests/test_v3_rail_ui.py`, `tests/test_v3_menu_ui.py`).
 
 
-The full-size terminal page (`/terminal`) has no sidebar of its own, so it carries the same icon rail as fixed links at its left (`#term-rail` in `static/terminal.html`, 48 px: Search, Chat, Overview, Schedules, Machines, Usage; a press follows the link), and its frame starts right of it (`tests/test_terminal_rail_ui.py`). The board's own pages are served by the board and carry the sidebar only when the board draws it (the one-shell stage).
+The full-size terminal page (`/terminal`) has no sidebar of its own, so it carries the same icon rail as fixed links at its left (`#term-rail` in `static/terminal.html`, 48 px: Search, Chat, Overview, Jobs, Machines, Usage; a press follows the link), and its frame starts right of it (`tests/test_terminal_rail_ui.py`). The board's own pages are served by the board and carry the sidebar only when the board draws it (the one-shell stage).

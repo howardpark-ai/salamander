@@ -1,7 +1,7 @@
 ## Addresses
 
 
-Every view has a path of its own: `s/<id>` (a session; `s/<name>` in Advanced only, see below), `overview`, `schedules`, `machines`, `usage`, `lane/<id>`,
+Every view has a path of its own: `s/<id>` (a session; `s/<name>` in Advanced only, see below), `overview`, `jobs`, `machines`, `usage`, `lane/<id>`,
 `new`, `side?<what to prefill>`, `search?<query>` and `chat` (the chat session's chat view). The page is served at the root `/` and at each of them
 (`/s/<name>`, `/overview`, `/lane/<id>`, …) with no prefix; any other path is a 404. The addresses the page had under `/v3` (`/v3`, `/v3/s/<name>`,
 `/v3/overview`, …) are a relative 302 to the same path without `/v3`, the query kept, so a link written earlier opens the same view; the installed
@@ -16,7 +16,7 @@ adding no history entry (`tests/test_addresses.py`, `tests/test_addresses_ui.py`
 
 ### The page
 
-The page is served at `/` and at `/<view>` (`/s/<name>`, `/overview`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness`). `/schedules`, the address of the old Schedules tab, is a relative 302 to `jobs` (the query kept), and `#schedules` is rewritten to `#jobs` by the page. `/list`, the address of the Session list of before, is a relative 302 to `overview`, whose Agents tab has every session.
+The page is served at `/` and at `/<view>` (`/s/<name>`, `/overview`, `/jobs`, `/jobs/<name>`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness`). `/schedules`, the address of the old Schedules tab, is a relative 302 to `jobs` (the query kept), and `#schedules` is rewritten to `#jobs` by the page. `/list`, the address of the Session list of before, is a relative 302 to `overview`, whose Agents tab has every session.
 It is one `index.html` and `app.js` with `<html data-ui="v3">`, the script `static/v3.js` and the style sheet `static/v3.css` added (the server writes the
 block between `<!--v3-->` and `<!--/v3-->` into the page). Every rule in `v3.css` sits under
 `html[data-ui="v3"]`. `static/address.js` reads the attribute: on the page a view's path has no prefix (`s/<id>`, and `./` for the root), and a link
@@ -77,7 +77,7 @@ terminal) the bar holds the three buttons alone. The thread has the header's hei
 bar shifts over the load.
 
 **The logo, the way back to the chat.** (From 761 px wide the sidebar is drawn and its wordmark is the logo: the bar's logo below is not drawn there, see the header's section; it is drawn on a phone with the drawer shut and on the terminal page.) On every page that is not the chat, the bar's left end is the sala logo (`#v3-home` in `index.html`: the app's icon and the word
-"sala"), a plain link to `chat`. The pages are the Overview (its tabs Schedules, Machines and Usage, and a lane's page), Search and
+"sala"), a plain link to `chat`. The pages are the Overview (its tabs Agents, Machines and Usage, and a lane's page), Jobs (`/jobs`), Search and
 Harness and New session (`/new` and `/side` are Advanced's, the owner's only: with Advanced off v3-advanced.js opens the chat in their place); the body's class (`overview-open`, `new-open`, `search-open`, `harness-open`) shows it (`static/v3-bar.css`), so the chat, a session's own view and the item sheet (a layer over the chat
 with its own Back) keep the bar as it was. The link is the chat view's own address: a press opens the view in place (the page's link handler), a new tab or a modified press loads `/chat`,
 which `chat_page` serves as the chat view, and the chat session is the one `SALA_CHAT_SESSION` names, so "the last chat" is that session, not state of its own. With no chat session set `_page`
@@ -89,7 +89,7 @@ terminal page (`/terminal`, `terminal.html`) has the same link in a 44 px bar of
 
 **The menu.** On the page the ⋯ menu holds five short sections, then the version line. A section is a small dim title over ONE rounded box that holds its
 rows, with a hairline between two rows; the gap between two sections (16 px) is wider than the gap between a title and its box (6 px), so what belongs to
-what shows at a glance, and a title is never said again by its first row. The sections: the Board and Sessions groups (Sessions: Overview, Chat, Schedules, Machines, Usage; the open one has a tick), the search
+what shows at a glance, and a title is never said again by its first row. The sections: the Board and Sessions groups (Sessions: Overview, Chat, Jobs, Machines, Usage; the open one has a tick), the search
 box (no title: the sidebar's own `#side-search` form and `#side-q` input, moved, so Ctrl+K and `/` open the menu and put the cursor in the box, and Enter opens
 the results in place), View (one row, Theme), Settings (Language, the sidebar foot's switch, moved and drawn small) and Advanced (one switch, no title). The
 session's facts and the Chat / Terminal switch are not drawn (with Advanced on they come back above the groups). The Shell button is on the bar, not in
@@ -102,7 +102,7 @@ tap area through `::after`) and the colours of what is new, set for the light an
 over the thread with an opaque background. `tests/test_v3_menu_layout_ui.py` holds it at 1440 and 390 px, light and dark, in both languages. Theme is one icon
 button that steps Auto, Light, Dark and round (the icon shows where it stands; its `aria-label` names the current mode and the next one, `v3.menu.colorNext`, "Theme: Light. Press for Dark", repainted on every press), kept in this browser (`localStorage`, `sala-v3-theme`) and
 applied as `<html data-theme>`, which the page's sheets already read. The Advanced switch is the saved setting `v3Advanced` (*Preferences*, `PUT api/prefs`,
-through the page's `savePrefs` as `showTools` is); with it on, the Sessions group of the menu gains the Schedules and Machines rows (the Usage row is the owner's, Advanced or not). Explanatory text
+through the page's `savePrefs` as `showTools` is); with it on, the Sessions group of the menu gains the Machines row (the Jobs and Usage rows are the owner's, Advanced or not). Explanatory text
 is a tooltip: a small button after the label opens one box (`#v3-tip`), a second click on it, a click outside or Escape closes it (Escape leaves the menu
 open); nothing opens on a hover or on focus alone, and no native `title` is left on what moved in. `tests/test_v3_menu_ui.py` holds the setting, the files,
 the sections in order, that no title is said again and no label is in the menu twice, the one group of rows per section (a line over each titled one, an icon on every menu row), the one Theme button, the shell button on the

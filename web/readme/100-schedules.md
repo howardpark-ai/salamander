@@ -1,40 +1,18 @@
 ## Schedules
 
 The Overview holds three tabs under the lane cards: **Agents** (the default, `/overview`; the sessions
-table, whose first column reads *Agent*), **Machines** (`/machines`, *Machines*, below) and **Usage analysis** (`/usage`, *Usage analysis*, below). Search is not a tab: it is the sidebar's search box and a page of its own (*Search*, below). **There is no Schedules tab.** Scheduled jobs are the **Jobs** page (`/jobs`, below), a page of its own; an old `/schedules` address and an old `#schedules` link open it (a 302 on the server, a rewrite of the hash in `address.js`). This section describes the reading the Jobs page and the other readers draw from: every scheduled job of ours on the machine, as systemd and cron hold it (`schedules.py`, `GET /api/schedules`, which stays; `static/schedules-words.js` words the schedules); no database, nothing written. Each crontab line of the machine is a row on the Jobs page too, with no switch and no run history (a cron line has neither), and a job's flags, failure flow and lane note show in its open row and its page. Paragraphs below that speak of the tab, its sort, its *Flagged only* box or its Reload button describe the removed tab; the data they describe is unchanged, and the Jobs page draws what it needs of it.
+table, whose first column reads *Agent*), **Machines** (`/machines`, *Machines*, below) and **Usage analysis** (`/usage`, *Usage analysis*, below). Search is not a tab: it is the sidebar's search box and a page of its own (*Search*, below). **There is no Schedules tab.** Scheduled jobs are the **Jobs** page (`/jobs`, below), a page of its own; an old `/schedules` address and an old `#schedules` link open it (a 302 on the server, a rewrite of the hash in `address.js`). This section describes the reading the Jobs page and the other readers draw from: every scheduled job of ours on the machine, as systemd and cron hold it (`schedules.py`, `GET /api/schedules`, which stays; `static/schedules-words.js` words the schedules); no database, nothing written. Each crontab line of the machine is a row on the Jobs page too, with no switch and no run history (a cron line has neither), and a job's flags, failure flow and lane note show in its open row and its page.
 
-**It draws at once, from the last reading, and refreshes
-behind it, as the lane cards do** (`swr.py`): systemd is asked about every job with a few short commands, which
-would be waited for on every open if the page did not draw first, and now the server keeps the last reading in memory and answers with it in a few milliseconds. A
-request that finds the reading older than 30 s (`schedules.TTL`) starts one read in a thread and still answers at once, with the old
-reading and `refreshing: true`; a second request while it runs starts no other. The reading carries `fetchedAt` (epoch ms, when it was read) and
-`generated` (the same moment in the zone's words, which the tab's count line shows as *read Mon Jan 5th 14:07 UTC*). The very first
-request after a restart has no reading yet: the answer is `pending: true` (the tab says *Reading the timers…*) and the read runs; the reading is kept in
-memory only, because its *today* and *tomorrow* are counted from the moment it was read. **Agents updates live** as it always did; **Schedules asks
-when the tab opens and when its own Reload button is pressed**, and while an answer says `refreshing` it asks again every 1.5 s (40 times at most, as the
-lane cards do) and **replaces the table in one step when a reading with a new `fetchedAt` arrives**; an answer it already drew is not drawn again, and the
-sort, the *Flagged only* box and the scroll position are untouched by a refresh. There is no standing timer, the Agents tab's polling does not
-read it, and leaving the tab ends the follow-up. Reload asks for `?fresh=1`, which makes the reading due at once: the table
-stays as it is and the new reading replaces it a moment later. A read that fails keeps the last reading and puts `error` on it (a plain sentence, never the
-exception's text): the tab keeps its table and says *Could not read the schedules just now; showing the reading from …*.
-The unit files are read with one `systemctl [--user] cat` for all the units of a scope, cut apart at each unit's
-`# <path>` header; a unit the batch does not return is asked alone, as before, so a missing unit costs one call and never the others' text.
+**The reading draws at once, from the last reading, and refreshes behind it, as the lane cards do** (`swr.py`): systemd is asked about every job with a few short commands, which would be waited for on every open if the page did not draw first, so the server keeps the last reading in memory and answers with it in a few milliseconds. A request that finds the reading older than 30 s (`schedules.TTL`) starts one read in a thread and still answers at once, with the old reading and `refreshing: true`; a second request while it runs starts no other. The reading carries `fetchedAt` (epoch ms, when it was read) and `generated` (the same moment in the zone's words). The very first request after a restart has no reading yet: the answer is `pending: true` and the read runs. The reading is kept in memory only, because its *today* and *tomorrow* are counted from the moment it was read.
 
-Only jobs that are ours are listed: a unit that a package ships (a file under `/usr/` or `/lib/`, in either scope: apt-daily,
-fstrim, certbot…) is left out of the list and of every count, and the tab says so in one muted note (*N packaged system
-timers hidden*, `counts.packaged` in the API). System timers (`systemctl list-timers` without `--user`) are listed when that
-answers without sudo (`scope` in the API); otherwise the tab says they were left out.
+**The Jobs page asks `GET /api/jobs` each time it opens and when its Reload button is pressed.** The Reload button asks for `?fresh=1`, which makes this machine's reading due at once and reads the other machine again; this machine's answer still holds the old reading, and the new one shows the next time the page asks. While an answer says `pending` the page shows *Reading the timers...* and asks again every 1.5 s, 40 times at most; it does not follow `refreshing`, and it has no standing timer. If the page's own request fails it keeps the last answer and adds a note, *Could not read the jobs: ...*. A read of systemd that fails keeps the last reading and puts `error` on it in `GET /api/schedules` (a plain sentence, never the exception's text); `GET /api/jobs` does not pass that field on.
+The unit files are read with one `systemctl [--user] cat` for all the units of a scope, cut apart at each unit's `# <path>` header; a unit the batch does not return is asked alone, as before, so a missing unit costs one call and never the others' text.
 
-**One table, sorted by a heading.** The columns, in order: **Job**, **Category**, **What it does**, **When**
-(the schedule, the next run and the last run), **Lane**. A heading is a button that sorts the table by its column; a second click on the same heading reverses it (the
-arrow beside the heading, and `aria-sort` on it, show which way). The default is **Category, then Job A-Z**. A tie (two jobs with the same
-value in the sorted column) falls back to the category order and then the job's name, whichever way the sort runs; a job with nothing in the
-sorted column (no category, no next run, no last run, no lane) comes last in both directions. Without a job-groups file (below)
-there are no groups and nothing folds. Nothing drags, and the saved preferences `scheduleOrder` and `scheduleFolded` are gone (a
-`PUT api/prefs` with them is refused).
+Only jobs that are ours are listed: a unit that a package ships (a file under `/usr/` or `/lib/`, in either scope: apt-daily, fstrim, certbot...) is left out of the list and of every count (`counts.packaged` in `GET /api/schedules`; the Jobs page does not show that number). System timers (`systemctl list-timers` without `--user`) are listed when that answers without sudo (`scope` in the API); otherwise the Jobs page says that machine's system timers were left out.
 
-**Groups** are yours to define, in `~/.config/salamander/job-groups.tsv`. Fields are separated by one tab, and `#` starts a comment
-line. An invented example (`<TAB>` stands for the tab):
+**The Jobs page is one table a section.** The columns, in order: an arrow that opens the row, the on/off switch, **Job**, **Schedule** and **Last result**. A column's name is a button that sorts by it; a second click reverses it (`aria-sort` on the header shows which way). Without a sort the order is off jobs first, then by name. A job with nothing in the sorted column (no next run) comes last in both directions. A small *i* button beside a name opens a short text about the column, and what it reads. Above the sections, chips filter by machine, and one control a column filters: a select for On/off and Last result, a text box for Job and Schedule. A section with no job left is not drawn. Nothing drags, and the saved preferences `scheduleOrder` and `scheduleFolded` are gone (a `PUT api/prefs` with them is refused).
+
+**Sections** are yours to define, in `~/.config/salamander/job-groups.tsv`. Fields are separated by one tab, and `#` starts a comment line. An invented example (`<TAB>` stands for the tab):
 
 ```
 # @group <TAB> title <TAB> Korean title (optional). These lines set the order of the groups.
@@ -47,20 +25,17 @@ site-*<TAB>Website
 ```
 
 With the file, the table lists the jobs under a heading per group, in the `@group` lines' order (a group only a pattern names comes
-after them), and a job no pattern matches is under **Other**, last. A group with no job is not shown. A heading shows how many jobs
-the group holds and, when any of them failed, *N failed*; clicking it opens or closes the group. Every group starts open. **Collapse all**
-closes every group (**Expand all** once any is closed). What you opened or closed stays through a refresh until the page is reloaded. Inside a
-group, failed jobs come first and then Job A-Z; a click on a column heading sorts inside each group by that column instead. The
-file is read with each reading of the timers, so an edit shows on the next Reload (API: `groups`, and `group` on each timer).
+after them), and a job no pattern matches is under **Other**, last. A heading shows the group's title and how many jobs it holds (*Title (3)*, or *Title (2 of 3)* while a filter hides some); a group with no job to show is not drawn. Sections do not fold. Every
+section is sorted the same way, by the sort in force. Without the file there is one table with no heading. Both machines' headings count: a title the other machine sends and this one does not
+is added after this machine's. The file is read with each reading of the timers, so an edit shows on the next Reload (API: `groups`, and `group` on each timer; the Korean title is used in the Korean view).
 
-**The Category is the job's own project**. It is the `X-Project=<scope/project>` line in the **service** unit's `[Unit]` section
-(`schedules.py` `model_project`, API field `project`, `null` when absent), stored as the label an agent's name tooltip on the Agents tab shows
-(*projects/demo-docs*, *work/docs*, *home/garden*), so the two tabs name a project the same way. A job gets it when it is added
-(`sala job add --project`, `docs/units.md`) and the page holds no table that places a job: nothing in `schedules.py` or `jobs.js`
-maps a name to a category, and the category order is read off the jobs on screen (the projects A-Z, a job with none last). A job with no
-`X-Project=` shows "—" as its Category and is flagged `no project`. **Flagged only** hides the clean rows. The `SALA_UNIT_PROJECT_MAP` setting (`from=to` pairs, `schedules.py` `project_map`) shows a unit's `X-Project=` value under another category without editing the unit; unset, the unit's own value shows.
+**The project** is the job's own. It is the `X-Project=<scope/project>` line in the **service** unit's `[Unit]` section
+(`schedules.py` `model_project`, API field `project`, `null` when absent; `owner` on `GET /api/jobs`), stored as the label an agent's name tooltip on the Agents tab shows
+(*projects/demo-docs*, *work/docs*, *home/garden*). A job gets it when it is added
+(`sala job add --project`, `docs/units.md`). The Jobs page has no Category column and does not show the value; a job with no
+`X-Project=` carries the `no project` flag, and nothing in `schedules.py` or `jobs.js` maps a name to a project: the page's sections come from `job-groups.tsv`. The `SALA_UNIT_PROJECT_MAP` setting (`from=to` pairs, `schedules.py` `project_map`) reads a unit's `X-Project=` value as another one without editing the unit; unset, the unit's own value shows.
 
-**What happens when a job fails** is one line under its project (API field `flow` on each timer, `schedules.py` `failure_flow`):
+**What happens when a job fails** is one line in the job's open row and page, *Failure flow* (API field `flow` on each timer, `schedules.py` `failure_flow`):
 
 - **On failure: default**. The service has `OnFailure=sala-job-failed@%n.service` (`docs/units.md`, *A failed run reaches
   stackshot*) and nothing says otherwise. The default flow runs a failed job once more, and only a second failure opens an item.
@@ -71,7 +46,7 @@ maps a name to a category, and the category order is read off the jobs on screen
 
 The line is about the job, not about one run: a run that exits with status 78 is not run again, whatever the line says.
 
-Which jobs are not run again is yours to say, in `~/.config/salamander/job-flow.tsv`. The tab only displays the file. One line a
+Which jobs are not run again is yours to say, in `~/.config/salamander/job-flow.tsv`. The Jobs page only displays the file. One line a
 rule, the fields separated by one tab: a shell pattern on the job's name (`NAME.service`, `NAME` or `NAME.timer`; case counts),
 `0` (do not run again) or `1` (run again), the reason in English and the reason in Korean (both optional). The first line that
 matches wins; blank lines and `#` lines are skipped. With no file, or no matching line, a job has the default. **One line of any
@@ -83,62 +58,54 @@ send-digest.service<TAB>0<TAB>A second run would send the message twice.
 publish-*.service<TAB>0<TAB>A second run would publish twice.
 ```
 
-Each row (the columns stack into a card on a phone, so the page never scrolls sideways):
+Each row (the table sits in a card list on a phone, so the page never scrolls sideways; `static/jobs.js`):
 
-- **Job**: the job's name (the script it runs is its tooltip).
-- **Category**: the project, as a quiet chip (the full `X-Project=` value is its tooltip), and the line that says what happens
-  when the job fails (above).
-- **What it does**: the description, with the leading *name -* of the unit's `Description=` trimmed (`summary` in the API; `description`
-  stays as written), and the flag chips (*failed*, *not in git*, *differs from git*, *no lane*, *no project*, *cron*..., one chip a kind,
-  the reason only in the chip's tooltip) under it.
-- **When**: three lines, one under the other (on a phone the card has one *When* label and the same three lines under it). The column
-  sorts by the next run; the phone's sort menu offers *Next run* and *Last run* both.
-  Line one: the schedule in plain words, with no zone label (the header line names the zone), computed from the raw systemd lines (`plain_schedule`, a pure function; `plain` in the API; the
-  raw `On...` lines are the tooltip of the plain words, and `schedule` in the API):
+- **The arrow** opens the row; a click on the row does the same.
+- **On/off**: the switch (`POST /api/jobs/<job>/switch`, which runs `sala job on|off`) with the word *On* or *Off*. It is disabled, and says *Read only here*, for a job on the other machine and for a system-scope job. A crontab row has no switch and says so.
+- **Job**: the job's one-line description in bold (`summary` in the API, the leading *name -* of the unit's `Description=` trimmed; `description` stays as written) and its name small under it; a job with no description shows the name alone.
+- **Schedule**: the schedule in plain words, with no zone label, computed from the raw systemd lines (`plain_schedule`, a pure function; `plain` in the API; the
+  raw `On...` lines are `schedule` in the API):
   `OnUnitActiveSec=5min` is *every 5 min*, `OnCalendar=*:0/10` *every 10 min*, `*-*-* *:00,30:00` *every 30 min, at :00 and :30*,
   `hourly` *every hour*, `daily` *every day at 09:00*, `weekly` *every Monday at 09:00*, `monthly` *on the 1st of every
   month at 09:00*, `OnBootSec=1min` alone *once, 1 min after boot*, with `OnUnitActiveSec=5min` *every 5 min, first 1 min
   after boot*. A seconds field is read too: `*-*-* *:*:07` is *every minute, at :07*, `*:*:0/20` *every 20 sec*, `*:*:07/30`
   *every 30 sec, at :07 and :37*, `*:*:*` *every second*, a daily `15:30:45` *every day at 00:30:45*. Calendar times are read
   in the box's zone (`Etc/UTC`, or a zone the line names) and shown in the **`SALA_TZ` zone** (its own label, `UTC` when it is `Etc/UTC`), the weekday or day of the month moving with them
-  across midnight; a line the function does not recognize shows as written.
-  Lines two and three: *next* and *last* (the two words muted), each with the run's time. One format for every time in the column, in the `SALA_TZ` zone and with
-  no zone label: *today 08:45*, *tomorrow 08:45*, *yesterday 08:45*, any other day *Sun Jan 11th 05:17* (ordinal suffixes 1st, 2nd, 3rd,
-  4th, 11th-13th). The day is counted in the `SALA_TZ` zone, not the browser's or the box's: the server writes it as `when` beside `iso`
-  and `text` in each of `next` and `last` (`schedules.py` `when_text`), at the moment it reads, so the words are as old as the reading
-  (30 s at the most when the tab opens, then replaced). The ISO string with `+04:00` is the tooltip of the time, the raw `On...` lines the tooltip of the schedule words. A job
-  that has not run says *not yet run since boot* in muted words. A failed or running result is added as a line under *last* (failed
-  in red, running in the busy colour).
-- **Lane**: the lane chip (below); a unit with no lane reads *not set*.
+  across midnight; a line the function does not recognize shows as written. Sorting this column orders the jobs by their next run (an off job has none).
+- **Last result**: how the last run ended, *ok*, *failed*, *skipped*, *unknown*, *no run record*, or *Paused on this machine* (the job is on, but a start condition holds it back here). The result is the newest run record, else what systemd says of the last run.
 
-**In Korean** the *When* column and the descriptions read in Korean (`static/schedules-words.js`); English is the server's own text.
+An open row holds the machine, the lane (*not set* when a unit has none), the last and the next run, and, only when the job has them, its flags, failure flow and lane note, and *Also running on* (the other machines that run the same name, for a paused job). Under them are the job's last five runs (`GET /api/schedules/<job>/runs`; this machine's jobs only): time, length, result and, when the run record has one, the line of what the run processed. The *All runs* link opens the job's own page (`/jobs/<name>`, `#job=<name>`): the same facts and the schedule, and every run in the record, as a table at a desktop width and a card a run on a phone. A crontab row has no runs and its link reads *Details*.
+
+The time of a run is one format for every time on the page, in the `SALA_TZ` zone and with no zone label: *today 08:45*, *tomorrow 08:45*, *yesterday 08:45*, any other day *Sun Jan 11th 05:17* (ordinal suffixes 1st, 2nd, 3rd,
+4th, 11th-13th). The day is counted in the `SALA_TZ` zone, not the browser's or the box's: the server writes it as `when` beside `iso`
+and `text` in each of `next` and `last` (`schedules.py` `when_text`), at the moment it reads, so the words are as old as the reading.
+
+**In Korean** the schedules and the descriptions read in Korean (`static/schedules-words.js`); English is the server's own text.
 The server sends each schedule as data too (`plain_parts`) and the page words it; lines for the same days merge into one with all
 the times, and a line the server cannot read shows as written. A job's Korean description comes from
 `~/.config/salamander/job-descriptions.ko.tsv`, one job a line, the name (without `.timer`), a tab, the text (`#` starts a comment;
 API field `summary_ko`). The jobs this repo ships have Korean in the page's own table, so the file is only needed for your own
-jobs, or to reword a shipped one. A job with no Korean shows its English description.
+jobs, or to reword a shipped one. A job with no Korean shows its name in bold and its English description, marked as English, under it.
 
-The tab shows no link to the service or timer unit files, no script path and no *via* line (the API still sends `links`, `rendered` and
-`unit_files`; the script is the name's tooltip). The user's crontab (`crontab -l`) is listed under the table, every line flagged
-`cron: move to a timer`; no crontab is an empty list.
+The Jobs page shows no link to the service or timer unit files, no script path and no *via* line (the API still sends `links`, `rendered` and
+`unit_files`). The user's crontab (`crontab -l`) is the `cron` list of `GET /api/schedules`, every line flagged
+`cron: move to a timer`; no crontab is an empty list. The Jobs page shows each line as a row (above).
 
 **On a phone** (760 px and narrower) the lane cards above the tabs fold into **one chip strip** (*<lane name> 40% · 10%*, *bedrock $12*,
-*1 dormant*, read off the cards just drawn) that opens the cards when tapped and closes them when tapped again; the tabs fill the width; each
-job row is a card with its Category chip beside the name; and a **sort menu** (a column choice and an ascending/descending button) sits above
-the list and does the headings' work.
+*1 dormant*, read off the cards just drawn) that opens the cards when tapped and closes them when tapped again; the tabs fill the width. On the Jobs
+page, below 480 px of the page's own width (not the window's) the tables give way to a list of one line a job (the description, its switch and its result; a tap on the line shows the name and the *All runs* link), and a **Sort by** select with a direction button above the list does the headings' work.
 
 A timer's **last run** is the service's own start time, else the timer's `LastTriggerUSec`, else the newest journal entry of the
 service (`journalctl [--user] -u <service> -n 1`; a boot clears the first two, so a weekly or monthly job would otherwise look
-as if it never ran). With none of the three the row reads *last not yet run since boot* in neutral muted grey (`result.state`
-`never`): it is not a failure, has no flag and is not counted as one.
+as if it never ran). With none of the three the job has no last run (`result.state`
+`never`): it is not a failure, has no flag and is not counted as one, and the Jobs page says *no run record* when the job has no run record either.
 
 - **The model lane** is the `X-Model-Lane=<lane>` key in the **service** unit's `[Unit]` section (systemd ignores `X-` keys;
   read from `systemctl --user cat <service>`, a comment line above it is fine, a drop-in's later value wins). The values:
   `subscription-1`, `bedrock`, `aws-platform`, `api`, `subscription-2`, `sdk`, `none`; the old `max` and `team` still read as subscription-1 and subscription-2 (`schedules.model_lane`). An optional `X-Model-Note=<text>` in the same section
-  (for example `+ api key check when an api/sdk session runs`) is the tooltip of the lane chip (the chip column is too narrow
-  for text), API field `lane_note` (`null` when absent); a missing note is never a flag.
-  A unit of ours with no `X-Model-Lane` reads *not set* (muted italics, no chip) and is flagged `no lane`; only the declared value `none`
-  is an outlined chip reading `none` (tooltip: declared: no model call), so the two cannot be mistaken for each other.
+  (for example `+ api key check when an api/sdk session runs`) is API field `lane_note` (`null` when absent), shown as *Lane note* in a job's open row and page; a missing note is never a flag.
+  A unit of ours with no `X-Model-Lane` reads *not set* in the open row and is flagged `no lane`; only the declared value `none`
+  reads *No model call*, so the two cannot be mistaken for each other.
 - **The links** (in the API only, as `links`; the page no longer shows them) are GitHub links, `https://github.com/<owner>/<repo>/blob/<branch>/<path>`, for the script, the service unit
   file and the timer unit file when each lives in a git repo with a GitHub `origin`: the unit file is resolved with `readlink -f`
   (`realpath`), the repo root with `git -C <dir> rev-parse --show-toplevel`, owner and repo from `git remote get-url origin`
@@ -148,19 +115,19 @@ as if it never ran). With none of the three the row reads *last not yet run sinc
 - **A unit rendered from a template** is not loose. A unit file that is a regular file but whose **first line** is
   `# Rendered by <tool> from <template>.in …` (stackshot's `install.sh` writes `# Rendered by install.sh from
   units/example-job.service.in — edit the template, not this file.`; the pattern is `^#\s*Rendered by\s+\S+\s+from\s+(\S+\.in)\b`)
-  shows as "rendered from `<template>`" with a link to the template, which is looked up under `~/stackshot` and the repo of
-  the unit's script; with the template not found the row still says it was rendered, without a link.
+  is reported in the API as `rendered` (`{template, link}`), with a link to the template, which is looked up under `~/stackshot` and the repo of
+  the unit's script; with the template not found it is still reported as rendered, without a link.
 - **A unit file copied from a repo** is in git. A provisioning step installs the owner's unit files from a separate repo as byte-identical copies, not symlinks. A plain unit file is
   looked up by its name among the files `git ls-files` lists in the owner's separate unit-file repo, `~/salamander`, `~/stackshot`, the render
-  roots and the repo of the unit's script: a byte-identical tracked file counts as in git and is the row's link; a file of
-  that name that differs from every such file is flagged `differs from git` (the reason names the git file; the row still
-  links it); with no git source at all it keeps `not in git`.
-- **The flags**, each a chip (one a kind) with its reason as the tooltip only: `failed` (the service's last run did not
+  roots and the repo of the unit's script: a byte-identical tracked file counts as in git (and is the `links` entry); a file of
+  that name that differs from every such file is flagged `differs from git` (the reason names the git file; `links` still
+  has it); with no git source at all it keeps `not in git`.
+- **The flags**, each one word a kind in a job's open row and page; a click on the word opens its reason: `failed` (the service's last run did not
   succeed: `ActiveState=failed` or a `Result` other than `success`), `not-git` (the service unit or the timer unit is
   neither a symlink into a git repo, nor rendered from a template, nor a copy of a tracked file; the reason names which and
   why), `git-differs` (a copy that differs from its git file), `no-lane` (no `X-Model-Lane=`), `bad-lane` (a value outside the
-  list above), `no-project` (no `X-Project=`: the job has no Category), `no-service` (the timer's service unit is not loaded), `cron` (every crontab line). The header counts each
-  reason once per row (`counts.byReason`).
+  list above), `no-project` (no `X-Project=`), `no-service` (the timer's service unit is not loaded), `cron` (every crontab line). The API counts each
+  reason once per row (`counts.byReason`); the Jobs page shows no such count.
 - A command line that carries `NAME=value` with a name that says token, key, secret, password or credential shows the value
   as `***`.
 
