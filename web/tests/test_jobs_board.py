@@ -230,11 +230,9 @@ def test_a_host_name_that_could_be_an_ssh_option_never_reaches_ssh(host):
     assert JB.peer_answer(host, never)["state"] == "unreadable"
 
 
-def test_ssh_that_is_missing_or_slow_is_unreachable(monkeypatch):
-    monkeypatch.setattr(JB.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError()))
-    assert JB.run_ssh(["ssh", "x"], 1) == (255, "")
-    monkeypatch.setattr(JB.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(subprocess.TimeoutExpired("ssh", 1)))
-    assert JB.run_ssh(["ssh", "x"], 1) == (255, "")
+def test_ssh_that_is_missing_or_slow_is_unreachable(tmp_path):
+    assert JB.run_ssh([str(tmp_path / "no-ssh")], 1) == (255, "")
+    assert JB.run_ssh(["sh", "-c", "exec sleep 30"], 0.2) == (255, "")
 
 
 def test_the_peer_is_SALA_JOBS_PEER_else_the_first_plain_fleet_host(monkeypatch, tmp_path):

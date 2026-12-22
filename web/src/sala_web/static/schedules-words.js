@@ -41,6 +41,8 @@ function onDays(days, times) {
   return tl("sch.p.weekly", { days: names.join("\u00b7"), times });
 }
 
+const AT = { boot: "sch.p.atBoot", logon: "sch.p.atLogon", event: "sch.p.event", demand: "sch.p.demand" };
+
 function one(p) {
   const times = (p.times || []).join(", ");
   let words;
@@ -57,7 +59,8 @@ function one(p) {
       words = p.n === 1 && p.unit === "day" ? tl("sch.p.everyDay") : tl(EVERY[p.unit], { n: p.n });
       if (at) words = `${words} (${at})`;
     }
-  } else return null;   // a shape a newer server sends: the English shows
+  } else if (Object.hasOwn(AT, p.kind)) words = tl(AT[p.kind]);
+  else return null;   // a shape a newer server sends: the English shows
   return p.first ? tl(p.from === "start" ? "sch.p.firstStart" : "sch.p.first", { words, span: span(p.first) }) : words;
 }
 

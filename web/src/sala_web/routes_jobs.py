@@ -13,6 +13,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import jobs as JB
+from . import jobsources as JS
 from . import schedules as SCH
 from .apphelpers import _err
 
@@ -22,13 +23,14 @@ HEAD = {"Cache-Control": "no-store"}
 def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
     peers = JB.PeerCache()
     peer_runs = JB.PeerRuns()
+    sources = JS.Sources()
 
     async def get_jobs(request: Request) -> Response:
         # this machine from the last reading of systemd (schedules.py's, served at once) with the switch state read now; the other machine
-        # over ssh, read only, kept 30 s; ?fresh=1 asks both again
+        # over ssh, read only, kept 30 s; ?fresh=1 asks both again. Windows tasks and a second user's jobs (jobsources.py) are read behind the answer
         fresh = request.query_params.get("fresh") == "1"
         reading = st.schedules.get(fresh=fresh)
-        out = await run_in_threadpool(JB.board, reading, settings.sala_state_dir, peers, fresh)
+        out = await run_in_threadpool(JB.board, reading, settings.sala_state_dir, peers, fresh, sources)
         # one row a job name, each with its board; the page shows the boards of the signed-in user (jobs.py `boards_of`), whatever machine runs a job
         table = SCH.job_boards()
         who = await run_in_threadpool(owners.email_of, request) or ""
