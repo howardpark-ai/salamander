@@ -12,15 +12,24 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from sala_web import chatrendered as RN
 from sala_web import chatstore as CS
+from sala_web import chatturns as CT
+from sala_web import chatview as CV
+from sala_web import panelstore as PS
+from sala_web import promiserows as PR
 from sala_web import promises as PM
 from sala_web import promisewatch as PW
 from sala_web import readyauto as RA
+from sala_web import transcript as TR
+from test_chat_thread import said, write
+from test_chatturns import assistant, human
 
 ROOT = Path(__file__).resolve().parents[2]
 NAME, OTHER = "demo-chat", "demo-back"
@@ -196,13 +205,120 @@ def test_interim_then_final_opens_a_row_and_closes_it_when_the_answer_is_shown(b
     assert late["reply_to"] == rec["id"] and "kept" not in late      # no open promise: reply_to
 
 
-def test_the_promise_of_a_send_reads_the_input_line_not_the_turns_origin(box):
+def test_a_promise_sent_in_a_turn_another_session_started_names_no_request(box):
     hook(box, "prompt", prompt="Check the backup.")
     hook(box, "stop", last_assistant_message="")
-    hook(box, "prompt", prompt="Another Claude session sent a message: the backup log is in")
-    assert CS.turn_origin(box[0], NAME) == "other"
-    ok(send(box, "Reading the backup log.", "--kind", "answer", "--interim"))
-    assert PM.all_records(box[0])[0]["asked"]["title"] == "Check the backup."
+    for note, words in (("the disk report is in", "Reading the disk report."), ("the cert is old", "Renewing the cert.")):
+        hook(box, "prompt", prompt=f"Another Claude session sent a message: {note}")
+        assert CS.turn_origin(box[0], NAME) == "other"
+        ok(send(box, words, "--kind", "answer", "--interim"))
+    records = PM.all_records(box[0])
+    assert ["asked" in r for r in records] == [False, False]
+    assert [r["text"] for r in PR.compute(records)] == ["Renewing the cert.", "Reading the disk report."]      # a row each, in its own words
+
+
+@pytest.mark.parametrize("first,second", [({}, {"interim": True}), ({}, {"soon": True}), ({}, {"to_id": "r:demo-chat:99"}),
+                                          ({"to_id": "r:demo-chat:98"}, {"to_id": "r:demo-chat:99"})], ids=["interim", "soon", "to", "another-to"])
+def test_the_same_words_with_another_to_interim_or_soon_are_not_a_repeat(box, first, second):
+    say = lambda **kw: CS.write_send(box[0], NAME, "On it.", send="answer", owner="Rowan", **kw)
+    one, two = say(**first), say(**second)
+    assert two[1] is True and two[0] != one[0] and len(sent(box)) == 2
+    assert say(**first) == (one[0], False) and say(**second) == (two[0], False)      # the very same call is still one line
+
+
+def test_a_second_promise_in_the_same_words_is_closed_by_its_own_id(box):
+    q1 = CS.write_send(box[0], NAME, "Looking at the disk.", send="answer", interim=True, owner="Rowan")[0]
+    q2 = CS.write_send(box[0], NAME, "Looking at the cert.", send="answer", interim=True, owner="Rowan")[0]
+    for q in (q1, q2):
+        ok(send(box, "It is fixed.", "--kind", "answer", "--to", f"q:{q}"))
+    assert [r.get("kept") for r in sent(box)[2:]] == [[q1], [q2]]
+
+
+@pytest.mark.parametrize("to", [["--to="], ["--to", ""], ["--to", "q:junk"], ["--to", "q:r:demo-chat:999"]], ids=["empty", "empty-arg", "malformed", "unknown"])
+def test_a_to_that_names_no_open_promise_stores_the_message_and_says_so(box, to):
+    r = ok(send(box, "Words.", "--kind", "answer", *to))
+    assert "warning" in r.stderr and "--to" in r.stderr and [x["body"] for x in sent(box)] == ["Words."]
+    assert "warning" in ok(send(box, "Words.", "--kind", "answer", *to)).stderr      # the repeat says so too
+
+
+def test_a_to_that_names_an_open_promise_says_nothing(box):
+    q = CS.write_send(box[0], NAME, "Looking.", send="answer", interim=True, owner="Rowan")[0]
+    assert ok(send(box, "Found it.", "--kind", "answer", "--to", f"q:{q}")).stderr == ""
+
+
+# ── a sent line is never the copy of transcript text ──────────────────────────────────────────────
+CWD = "/w/demo"
+LONG = "Deploy done. Two checks ran after it and both passed, so nothing else is needed."
+
+
+def at(minute: int, second: int = 0) -> int:
+    return int(datetime(2026, 10, 14, 10, minute, second, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def projects(tmp_path, transcript):
+    p = tmp_path / "projects" / TR.project_slug(CWD) / f"{SID}.jsonl"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    write(p, transcript)
+    return tmp_path / "projects"
+
+
+SESS = SimpleNamespace(cwd=CWD, session_id=SID, name=NAME, status="idle")
+
+
+def screen(box, tmp_path, transcript):
+    page = CV.answer(name=NAME, sess=SESS, projects_dir=projects(tmp_path, transcript), owner="Rowan", n=100, before=None, after=None, host="", cache={},
+                     state_dir=box[0])
+    return [text for _, text in said(page["messages"])]
+
+
+@pytest.fixture
+def no_age_roll(monkeypatch):
+    monkeypatch.setattr(CS, "ROLL_DAYS", 10 ** 6)
+
+
+@pytest.mark.parametrize("words,kw,final,also", [
+    ("Deploy done.", {"send": "answer"}, LONG, []),
+    ("Yes.", {"send": "answer"}, "Yes. It is on.", []),
+    ("Deploy done.", {"send": "news"}, LONG, [LONG]),
+    ("Deploy done.", {"send": "answer", "interim": True}, LONG, [LONG]),
+], ids=["answer", "short", "news", "interim"])
+def test_the_screen_draws_a_sent_line_as_sent(box, tmp_path, no_age_roll, words, kw, final, also):
+    CS.write_input(box[0], NAME, "Is it done?", "hook-prompt", ts_ms=at(1))
+    CS.write_send(box[0], NAME, words, owner="Rowan", ts_ms=at(2), **kw)
+    CS.write_reply(box[0], NAME, final, ts_ms=at(3, 1))
+    assert screen(box, tmp_path, [human("Is it done?", 1), assistant(final, 3)]) == ["Is it done?", words, *also]
+
+
+def test_narration_that_holds_the_sent_words_does_not_replace_the_sent_line(box, tmp_path, no_age_roll):
+    narration = "Deploy done. Now I check the logs."
+    CS.write_input(box[0], NAME, "Is it done?", "hook-prompt", ts_ms=at(1))
+    CS.write_send(box[0], NAME, "Deploy done.", send="news", owner="Rowan", ts_ms=at(2))
+    got = screen(box, tmp_path, [human("Is it done?", 1), assistant(narration, 2, stop="tool_use", tool=True)])
+    assert sorted(got[1:]) == sorted(["Deploy done.", narration])
+
+
+def test_the_panel_takes_no_transcript_reply_for_a_sent_line(box, no_age_roll):
+    rid = CS.write_send(box[0], NAME, "Deploy done.", send="news", owner="Rowan", ts_ms=at(2))[0]
+    facts = {"replies": [{"uuid": "a1", "ts": at(3) / 1000, "turn": "h1", "text": LONG}], "messages": []}
+    for lines in (PS.lines_of(box[0], NAME, {}), PS._Lines.of(CV._lines(CS.lines(box[0], NAME), CT._mark_re("Rowan")))):
+        got = PS.apply(facts, lines, at(1) / 1000, {})
+        assert [(r["uuid"], r["text"]) for r in got["replies"]] == [("a1", LONG), (rid, "Deploy done.")]
+
+
+def test_compare_gives_a_sent_line_no_transcript_message(box, tmp_path, no_age_roll):
+    CS.write_input(box[0], NAME, "Is it on?", "hook-prompt", ts_ms=at(1))
+    CS.write_input(box[0], NAME, "Another Claude session sent a message: status?", "hook-prompt", ts_ms=at(5))
+    rid = CS.write_send(box[0], NAME, "Yes.", send="news", owner="Rowan", ts_ms=at(6))[0]      # held: not drawn
+    rows = CS.compare(box[0], NAME, sess=SESS, projects_dir=projects(tmp_path, [human("Is it on?", 1), assistant("Yes. It is on.", 2)]), owner="Rowan")
+    assert [(r["drawn"], r["why"]) for r in rows if r["id"] == rid] == [(False, "not drawn by the screen path")]
+    assert not any(r["flag"] for r in rows if r["id"] != rid)
+
+
+def test_a_sent_line_is_not_the_stored_copy_of_a_final_reply(box):
+    CS.write_send(box[0], NAME, "All green.", send="news", owner="Rowan", ts_ms=at(2))
+    assert not CS.has_reply(box[0], NAME, "All green.", at(2))
+    assert CS.append_recovered(box[0], NAME, "All green.", at(2))
+    assert lines(box)[-1]["to"] == "sessions"      # recorded, and off the chat: the send already said it
 
 
 def test_news_then_final(box):
