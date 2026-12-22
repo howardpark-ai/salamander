@@ -8,6 +8,7 @@ weekly reset time. The route order in create_app is unchanged: app.py splats thi
 
 from __future__ import annotations
 
+import asyncio
 import time
 from pathlib import Path
 
@@ -31,7 +32,35 @@ from . import usage_digest as USGD
 from .config import sala_setting
 
 
+LAST_ANSWER_GRACE = 0.005  # a cache that is still fresh answers well inside this; a longer read is left to run for the next ask
+
+
+class LastAnswer:
+    """A slow cached read that an ask does not wait for: the last answer comes back at once, however old, and the read runs on for the
+    next ask. Only the first ask waits for it."""
+
+    def __init__(self, read):
+        self._read = read
+        self._task: asyncio.Task | None = None
+        self._last: tuple | None = None   # (answer,): None until a read has finished; None can itself be an answer
+
+    async def _run(self) -> None:
+        self._last = (await self._read(),)
+
+    async def get(self):
+        if self._task is None or self._task.done():
+            self._task = asyncio.create_task(self._run())
+        if self._last is None:
+            await asyncio.shield(self._task)
+        else:
+            await asyncio.wait([self._task], timeout=LAST_ANSWER_GRACE)
+        return self._last[0]
+
+
 def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset) -> list[Route]:
+    # the Overview's three stackshot reads, each a command that takes hundreds of milliseconds once its cache expires
+    last_roles, last_roster, last_types = LastAnswer(st.roles.get), LastAnswer(st.roster.get), LastAnswer(st.pages.types)
+
     async def list_sessions(request: Request) -> Response:
         live = await run_in_threadpool(_live_and_sleeping)
         await run_in_threadpool(lambda: S.attach_agent_ids(live, S.load_agent_rows(settings.sala_state_dir / "sessions.json")))
@@ -51,7 +80,7 @@ def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset)
         # form reads it; one small file, read once per poll like the record ("" for what it cannot read: no default)
         default = SP.claude_defaults(settings.claude_dir)
         # a sleeper's lane and model are what its wake will start (sala's own answer: sleep --list --json), never "unknown" and never an alias with no version
-        plans = st.wake_plans.get() if any(row.get("sleeping") is not None for row in rows) else {}
+        plans = st.wake_plans.latest() if any(row.get("sleeping") is not None for row in rows) else {}
         wake_cat = S.wake_catalog(st.catalogs, [row["pid"] for row in rows if row["pid"]]) if plans else {}
         for row in rows:
             path = TR.transcript_path(settings.projects_dir, row.pop("cwd"), row["sessionId"])
@@ -77,9 +106,8 @@ def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset)
         return rows
 
     async def overview(request: Request) -> Response:
-        r = await st.roles.get()
-        roster = await st.roster.get()
-        rows = await run_in_threadpool(_overview_rows, r, roster, await st.pages.types())
+        r, roster, types = await asyncio.gather(last_roles.get(), last_roster.get(), last_types.get())
+        rows = await run_in_threadpool(_overview_rows, r, roster, types)
         return JSONResponse({"sessions": rows, "rolesError": st.roles.last_error, "rosterError": st.roster.last_error}, headers={"Cache-Control": "no-store"})
 
     async def get_lane_names(request: Request) -> Response:
