@@ -151,6 +151,11 @@ server sends back only the matches, as short snippets, never a transcript.
   messages only** (every other box off). Changing a filter searches again and rewrites the address in place (no new history entry).
   Because the query and the filters are in the address, a reload, Back and a shared link open the same search; Back from a
   result's chat shows the results again without asking the server. An old `#search` link opens the page with no query.
+- **The board's items** show beside the transcripts where the board is on the page's own origin (`SALA_BOARD_URL`, `SALA_BOARD_ORIGINS`):
+  the page asks `GET <origin>/search.json?q=…&limit=100` there, and each group is drawn and fails on its own. The chips **All**, **Chat**
+  and **Board** pick what shows (`in=chat` or `in=board` in the address; none is All, the newest 3 of each with the filters hidden).
+  A board title or line is drawn as text, and a result links only to a relative address on that origin. Elsewhere the page searches
+  the transcripts alone and, with a board set, ends with one link to `<board origin>/sessions/search?q=…`.
 - **The query** is plain text, case-insensitive: every word must be in the same entry (a transcript line), and a quoted phrase is
   one word. It is never a regular expression, and no part of it reaches the file system (up to 200 characters and 8 words).
 - **When** is a range: 1 h, 6 h (the box's default), 24 h, 3 days, 7 days, or **Pick dates** (two `datetime-local` boxes read in the
