@@ -18,8 +18,13 @@
    stay in memory, so Back from a result's chat (the same address) shows them again without asking the server. Opening a result is
    a history entry at every width (go's push option: on a phone the other moves replace the entry, this one does not), so Back from
    the chat returns to the results page, with the query and filters read from its address.
-   `el`, `apiFetch`, `state`, `openAt`, `zone`, `go` and `replaceHash` come from app.js and shared.js (used at call time). Everything
-   else stays in this closure. */
+   Where the board is on the page's own origin (SalaAddress.board.base), the page searches it too (GET <origin>/search.json), beside
+   api/search, and each group is drawn and fails on its own. The chips All / Chat / Board pick what shows (`in=chat|board` in the
+   address; none is All: the newest 3 of each, the filters hidden). Elsewhere the page is the conversation search alone, with one link
+   to the board's own search when a board is set. The board's titles and lines are someone else's text: text nodes only, and a result
+   links only to a relative href on the board's origin.
+   `el`, `apiFetch`, `state`, `openAt`, `zone`, `zoneFormat`, `go` and `replaceHash` come from app.js and shared.js, `SalaAddress` from
+   address.js (used at call time). Everything else stays in this closure. */
 const search = (() => {
 const PAGE = 25;                      // results shown at first, and each "Show more"
 const BOXES = ["front", "back", "sub", "unknown", "messages", "tools", "output", "thinking"];
@@ -32,7 +37,13 @@ const KIND_WORD = { messages: "srch.kind.messages", tools: "srch.kind.tools", ou
 const PRESET_WORD = { 1: "ui.se.h1", 6: "ui.se.h6", 24: "ui.se.h24", 72: "ui.se.d3", 168: "ui.se.d7" };
 /* error: what failed, as { status, detail } (an HTTP status the page words itself, or a text from the server or the browser, shown as it is);
    msg: the page's own line while there is no answer ({ key, cls }). Both are worded when drawn, so a language change words them again. */
-const se = { hours: DEFAULT_HOURS, ran: null, hash: "", data: null, shown: PAGE, seq: 0, ctl: null, error: null, msg: null };
+const se = { in: "all", hours: DEFAULT_HOURS, ran: null, hash: "", data: null, shown: PAGE, seq: 0, ctl: null, error: null, msg: null };
+/* the board's answer for the query q: data { results, total, missing }, or error { status }; while neither, the request is out */
+const bd = { q: null, data: null, error: null, ctl: null, shown: PAGE };
+const TOP = 3;                        // results of each group under All
+const BOARD_LIMIT = 200, BOARD_WAIT_MS = 10000, BOARD_MIN_CHARS = 2;
+const BOARD_KIND = { item: "app.pick.item.hk", history: "srch.board.history", project: "ui.col.project", session: "common.session" };
+const BOARD_STATE = { open: "srch.board.open", closed: "v3.board.done" };
 const $in = (sel) => document.querySelector("#search-pane " + sel);
 const num = (n) => SalaI18n.number(Number(n));
 const errText = (er) => tl("srch.err.failed", { error: er.status ? tl("common.serverAnswered", { status: er.status }) : er.detail });
@@ -48,12 +59,13 @@ function params(f) {
   for (const b of BOXES) p.set(b, f.boxes[b] ? "1" : "0");
   return p;
 }
-const hashOf = (f) => "#search?" + params(f);
+const keyOf = (f) => "#search?" + params(f);                      // what api/search is asked
+const hashOf = (f) => keyOf(f) + (f.in === "all" ? "" : "&in=" + f.in);   // the page's address
 // a search the box starts: its defaults
 function fresh(q) {
   const boxes = {};
   for (const b of BOXES) boxes[b] = DEFAULT_ON.has(b);
-  return { q, hours: DEFAULT_HOURS, from: "", to: "", boxes };
+  return { q, in: "all", hours: DEFAULT_HOURS, from: "", to: "", boxes };
 }
 // the search an address describes; what it leaves out is the box's default
 function parse(h) {
@@ -62,25 +74,28 @@ function parse(h) {
   if (p.get("from")) { f.hours = "dates"; f.from = p.get("from"); f.to = p.get("to") || ""; }
   else if (HOURS.includes(p.get("hours"))) f.hours = p.get("hours");
   for (const b of BOXES) if (p.has(b)) f.boxes[b] = p.get(b) === "1";
+  if (p.get("in") === "chat" || p.get("in") === "board") f.in = p.get("in");
   return f;
 }
 function readForm() {
   const boxes = {};
   for (const b of BOXES) boxes[b] = $in("#se-" + b).checked;
-  return { q: se.ran ? se.ran.q : "", hours: se.hours, from: $in("#se-from").value, to: $in("#se-to").value, boxes };
+  return { q: se.ran ? se.ran.q : "", in: se.in, hours: se.hours, from: $in("#se-from").value, to: $in("#se-to").value, boxes };
 }
 function fillForm(f) {
   for (const b of BOXES) $in("#se-" + b).checked = f.boxes[b];
   $in("#se-from").value = f.from;
   $in("#se-to").value = f.to;
   setRange(f.hours);
+  se.in = f.in;
   for (const box of [$in("#se-query"), document.getElementById("side-q")]) if (box && document.activeElement !== box) box.value = f.q;
 }
 
 /* run the search f describes; a newer one cancels the one still running */
 async function run(f) {
   se.ran = f;
-  se.hash = hashOf(f);
+  se.hash = keyOf(f);
+  loadBoard(f.q);
   if (se.ctl) { se.ctl.abort(); se.ctl = null; }
   const seq = ++se.seq;
   se.data = null; se.error = null;
@@ -119,10 +134,133 @@ function rerunQuery() {
   $in("#se-query").value = q;   // trimmed, as the address will have it
   const f = { ...readForm(), q };
   if (f.hours === "dates" && !f.from) return;
+  bd.q = null;                  // Enter asks the board again too
   replaceHash(hashOf(f));
   const side = document.getElementById("side-q");
   if (side && document.activeElement !== side) side.value = q;   // the sidebar's box follows
   run(f);
+}
+
+/* ---------- the board's search ---------- */
+const boardAt = () => SalaAddress.board.base();   // the board's address when it is on this page's origin, else null (then no call is made)
+
+/* ask the board for q, unless its answer (or its request) for q is already held */
+async function loadBoard(q) {
+  if (bd.q === q) return;
+  if (bd.ctl) bd.ctl.abort();
+  const base = boardAt();
+  Object.assign(bd, { q, data: null, error: null, ctl: null, shown: PAGE });
+  if (!base || q.length < BOARD_MIN_CHARS) return;
+  const ctl = bd.ctl = new AbortController();
+  const late = setTimeout(() => ctl.abort(), BOARD_WAIT_MS);
+  let data = null, error = null;
+  try {
+    const r = await fetch(base.origin + "/search.json?" + new URLSearchParams({ q, limit: BOARD_LIMIT }), { cache: "no-store", signal: ctl.signal });
+    if (!r.ok) error = { status: r.status };
+    else {
+      const d = await r.json();
+      if (!d || !Array.isArray(d.results) || !Number.isFinite(d.total)) error = {};
+      else {
+        const results = d.results.filter((x) => x && typeof x === "object").sort((a, b) => (Number(b.updated) || 0) - (Number(a.updated) || 0));
+        data = { results, total: d.total, missing: Array.isArray(d.missing) ? d.missing.map(String) : [] };
+      }
+    }
+  } catch { error = {}; }
+  clearTimeout(late);
+  if (bd.ctl !== ctl) return;   // a newer query, or the page was left
+  Object.assign(bd, { data, error, ctl: null });
+  render();
+}
+
+/* a result's href as given, when it is a relative address on the board's origin; else null (the row is no link) */
+function boardHref(href) {
+  const base = boardAt();
+  if (!base || typeof href !== "string" || !href || /^\s*(?:[a-z][a-z0-9+.-]*:|[/\\]{2})/i.test(href)) return null;
+  try {
+    const u = new URL(href, base.origin + "/");
+    return u.origin === base.origin ? u.href : null;
+  } catch { return null; }
+}
+
+/* text as nodes, the words api/search returned in <mark> */
+function markNodes(text) {
+  const words = ((se.data && se.data.words) || []).filter(Boolean).map((w) => String(w).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!words.length) return [document.createTextNode(text)];
+  return String(text).split(new RegExp("(" + words.join("|") + ")", "i" + "g")).map((part, i) => (i % 2 ? el("mark", { text: part }) : document.createTextNode(part)));
+}
+
+const boardTime = zoneFormat("en-US", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+function boardWhen(epoch) {
+  const d = new Date(Number(epoch) * 1000);
+  if (!Number(epoch) || Number.isNaN(d.getTime())) return "";
+  const p = Object.fromEntries(boardTime.formatToParts(d).map((x) => [x.type, x.value]));
+  return `${p.month}-${p.day} ${p.hour}:${p.minute}`;
+}
+
+function boardRow(h) {
+  const kind = String(h.kind || ""), board = String(h.board || "");
+  const meta = el("div", { class: "se-meta" },
+    el("span", { class: "se-t", text: boardWhen(h.updated) }),
+    el("span", { class: "se-name", text: (kind === "item" || kind === "history") && h.id ? board + "#" + h.id : board }),
+    el("span", { class: "se-role unknown", text: BOARD_KIND[kind] ? tl(BOARD_KIND[kind]) : kind }),
+    BOARD_STATE[h.state] ? el("span", { class: "se-gone", text: tl(BOARD_STATE[h.state]) }) : null);
+  const title = el("div", { class: "se-title" }, ...markNodes(String(h.title || "")));
+  const line = el("div", { class: "se-x" }, ...markNodes(String(h.line || "")));
+  const href = boardHref(h.href);
+  const li = el("li", { class: "se-hit" + (href ? " open" : "") });
+  if (href) li.append(el("a", { class: "se-link", href }, meta, title, line));
+  else li.append(meta, title, line);
+  return li;
+}
+
+/* a group's "show more": under All it opens the group's own scope, in the scope it adds the next page */
+function drawMore(button, total, rows, scope) {
+  const left = total - rows;
+  button.hidden = left <= 0;
+  if (left > 0) button.textContent = tl("srch.more", { n: num(scope === "all" ? left : Math.min(PAGE, left)) });
+}
+
+function renderBoard(scope) {
+  const status = $in("#se-board-status"), list = $in("#se-board-hits"), more = $in("#se-board-more");
+  const say = (...lines) => status.replaceChildren(...lines.filter(Boolean).map((text) => el("div", { text })));
+  const d = bd.data;
+  status.className = "se-summary" + (bd.error ? " error" : "");
+  list.replaceChildren(); more.hidden = true;
+  if (!bd.q) { say(); return; }
+  if (bd.q.length < BOARD_MIN_CHARS) { say(tl("srch.board.short")); return; }
+  if (bd.error) { say(tl("srch.board.unavailable"), bd.error.status === 401 ? tl("v3.board.signin") : ""); return; }
+  if (!d) { say(tl("srch.msg.searching")); return; }
+  const rows = d.results.slice(0, scope === "all" ? TOP : bd.shown).map(boardRow);
+  list.replaceChildren(...rows);
+  say(d.missing.length ? tl("srch.board.missing", { list: d.missing.join(", ") }) : "",
+    scope !== "all" && d.total > d.results.length ? tl("srch.board.capped", { shown: num(d.results.length), matches: num(d.total) }) : "",
+    !d.results.length && !d.missing.length ? tl("srch.none") : "");
+  drawMore(more, d.results.length, rows.length, scope);
+}
+
+/* which groups, chips and filters show: with no board on this origin the page is the chat's search alone, with the link to the board's */
+function layout() {
+  const on = !!boardAt(), scope = on ? se.in : "chat";
+  $in("#se-scope").hidden = !on;
+  for (const c of document.querySelectorAll("#search-pane #se-scope [data-in]")) c.setAttribute("aria-pressed", String(c.dataset.in === scope));
+  $in("#se-filters").hidden = scope !== "chat";
+  $in("#se-chat").hidden = scope === "board";
+  $in("#se-chat-head").hidden = !on;
+  $in("#se-board").hidden = scope === "chat";
+  const link = document.getElementById("v3-board"), at = link && (link.dataset.at || link.getAttribute("href")), q = se.ran ? se.ran.q : "";
+  let to = "";
+  if (!on && at && q) {
+    try { to = new URL(at, location.href).origin + "/sessions/search?" + new URLSearchParams({ q }); } catch { to = ""; }
+  }
+  $in("#se-elsewhere").hidden = !to;
+  if (to) $in("#se-board-link").href = to;
+  return scope;
+}
+
+function setScope(scope) {
+  se.in = scope;
+  if (se.ran) { se.ran = { ...se.ran, in: scope }; replaceHash(hashOf(se.ran)); }
+  render();
 }
 
 /* ---------- drawing ---------- */
@@ -193,10 +331,19 @@ function emptyHint(d) {
 }
 
 function render() {
+  const scope = layout();
+  if (scope !== "chat") renderBoard(scope);
+  renderChat(scope);
+}
+
+function renderChat(scope) {
   const sum = $in("#se-summary"), list = $in("#se-hits"), more = $in("#se-more");
   drawCounts();
   $in("#se-think-note").hidden = !$in("#se-thinking").checked;
   const d = se.data;
+  const range = se.ran && PRESET_WORD[se.ran.hours] ? tl(PRESET_WORD[se.ran.hours]) : d ? tl("srch.range", { from: d.fromText, to: d.toText }) : "";
+  $in("#se-chat-range").textContent = range;
+  sum.hidden = false;
   if (!d) {
     list.replaceChildren(); more.hidden = true;
     if (se.error) say(errText(se.error), "error");
@@ -205,14 +352,13 @@ function render() {
   }
   sum.className = "se-summary";
   sum.replaceChildren(summaryLine(d));
-  if (!d.matches) sum.append(" " + tl("srch.none") + emptyHint(d));
+  if (!d.matches) sum.append(" " + tl("srch.none") + (scope === "all" ? "" : emptyHint(d)));
   if (d.capped) sum.append(el("div", { class: "se-warn", text: tl("srch.capped", { shown: num(d.shown), matches: num(d.matches) }) }));
   if (d.timedOut) sum.append(el("div", { class: "se-warn", text: tl("srch.timedOut", { secs: num(d.deadlineS) }) }));
-  const rows = d.results.slice(0, se.shown).map(hitRow);
+  sum.hidden = scope === "all" && d.matches > 0 && !d.timedOut;   // All: the heading says the range; the count line is the Chat scope's
+  const rows = d.results.slice(0, scope === "all" ? TOP : se.shown).map(hitRow);
   list.replaceChildren(...rows);
-  const left = d.results.length - rows.length;
-  more.hidden = left <= 0;
-  if (left > 0) more.textContent = tl("srch.more", { n: Math.min(PAGE, left) });
+  drawMore(more, d.results.length, rows.length, scope);
 }
 
 /* ---------- the filters ---------- */
@@ -238,7 +384,9 @@ function bind() {
   }
   for (const id of ["#se-from", "#se-to"]) $in(id).addEventListener("change", () => { if (se.hours === "dates") rerun(); });
   for (const b of BOXES) $in("#se-" + b).addEventListener("change", () => { $in("#se-think-note").hidden = !$in("#se-thinking").checked; rerun(); });
-  $in("#se-more").addEventListener("click", () => { se.shown += PAGE; render(); });
+  for (const c of document.querySelectorAll("#search-pane #se-scope [data-in]")) c.addEventListener("click", () => setScope(c.dataset.in));
+  $in("#se-more").addEventListener("click", () => { if (layout() === "all") setScope("chat"); else { se.shown += PAGE; render(); } });
+  $in("#se-board-more").addEventListener("click", () => { if (se.in === "all") setScope("board"); else { bd.shown += PAGE; render(); } });
 }
 
 /* the page is shown for the address h: the same search as the last one is drawn from memory (Back from a result's chat), any other runs */
@@ -246,13 +394,14 @@ function show(h) {
   bind();
   const f = parse(h);
   fillForm(f);
-  if (hashOf(f) === se.hash && (se.data || se.error || se.ctl)) { render(); return; }
+  if (keyOf(f) === se.hash && (se.data || se.error || se.ctl)) { se.ran = f; loadBoard(f.q); render(); return; }
   run(f);
 }
 /* the language changed: the page is worded again from the answer it holds (no new search); the typed query and filters are not touched */
 SalaI18n.onChange(() => { if (bound) { setRange(se.hours); render(); } });
 function hide() {
   if (se.ctl) { se.ctl.abort(); se.ctl = null; se.hash = ""; }   // a search cut short is not kept: the page asks again when it comes back
+  if (bd.ctl) { bd.ctl.abort(); bd.ctl = null; bd.q = null; }
 }
 /* Enter in the sidebar's box: the address of the results page with the box's defaults ("" for a blank box) */
 function boxHash(q) {

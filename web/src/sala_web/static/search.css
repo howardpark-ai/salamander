@@ -70,6 +70,16 @@ body.search-open #search-pane { display: block; }
   font-size: 15px; font-weight: 600; cursor: pointer; }
 #search-pane .se-more:hover { background: var(--hover); }
 
+/* the board's group beside the chat's, and the one link where the board is not on this address */
+#search-pane .se-filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+#search-pane .se-head { display: flex; align-items: center; gap: 8px; margin: 16px 0 0; padding: 0 2px 4px; font-size: 15px; border-bottom: 1px solid var(--border); }
+#search-pane .se-head small { color: var(--faint); font-weight: 400; font-size: 12px; }
+#search-pane .se-title { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+#search-pane .se-title mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inherit; border-radius: 2px; }
+#search-pane .se-elsewhere { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 32px; padding: 8px 2px; border-top: 1px dashed var(--border); font-size: 13px; }
+#search-pane .se-elsewhere a { color: var(--link); }
+@media (pointer: coarse) { #search-pane .se-elsewhere a { display: inline-flex; align-items: center; min-height: 44px; } }
+
 /* the entry a result opened in the chat */
 .msg.search-hit { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 8px; }
 

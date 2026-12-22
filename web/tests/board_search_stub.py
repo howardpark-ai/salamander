@@ -1,0 +1,43 @@
+"""The board's GET /search.json as a fetch stub in the page (test_search_board_ui.py). MODE, replaced by the test: "ok", "401",
+"404", "bad" (not the shape) or "hang" (no answer until the page gives up)."""
+
+import json
+
+XSS = '<img src=x onerror="window.__pwned=1"> zebra <script>window.__pwned=2</script>'
+
+
+def _row(kind: str, board: str, ident: str, title: str, href: str, updated: int, state: str = "") -> dict:
+    return {"kind": kind, "board": board, "id": ident, "title": title, "line": f"a zebra line of {board} {ident}", "href": href,
+            "state": state, "updated": updated}
+
+
+def results() -> list[dict]:
+    """Newest last on the wire for two of them, so the page's own order is what is read. From the fourth newest on, no href is a
+    relative address of this origin."""
+    return [
+        _row("history", "beta", "2", "Send zebra reminders", "board-stub/items/2", 1_700_000_500, "closed"),
+        _row("item", "alpha", "1", XSS, "/board-stub/items/1", 1_700_000_900, "open"),
+        _row("project", "alpha", "3", "Zebra billing", "/board-stub/projects/3", 1_700_000_400),
+        _row("session", "beta", "4", "A session", "https://elsewhere.example.test/x", 1_700_000_300),
+        _row("item", "beta", "5", "Script address", "javascript:window.__pwned=3", 1_700_000_200),
+        _row("item", "beta", "6", "Other host", "//elsewhere.example.test/x", 1_700_000_100),
+        _row("item", "beta", "7", "Hidden slashes", "\t/\\elsewhere.example.test/x", 1_700_000_000),
+    ]
+
+
+BODY = json.dumps({"query": "zebra", "total": len(results()), "results": results(), "missing": ["gamma"]})
+
+BOARD_STUB = """(() => {
+  const mode = MODE, body = %s;
+  window.__boardCalls = [];
+  const real = window.fetch.bind(window);
+  window.fetch = (url, opts) => {
+    const u = String(url);
+    if (!u.includes("/search.json")) return real(url, opts);
+    window.__boardCalls.push(u);
+    if (mode === "hang") return new Promise((res, rej) => opts.signal.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError"))));
+    if (mode === "bad") return Promise.resolve(new Response("<html>sign in</html>", { status: 200 }));
+    if (mode !== "ok") return Promise.resolve(new Response("{}", { status: Number(mode) }));
+    return Promise.resolve(new Response(body, { headers: { "Content-Type": "application/json" } }));
+  };
+})();""" % json.dumps(BODY)

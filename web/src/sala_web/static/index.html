@@ -460,6 +460,13 @@
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
             <input id="se-query" type="search" name="q" maxlength="200" placeholder="Search" data-i18n-placeholder="common.search" aria-label="Search the transcripts" data-i18n-aria-label="ui.side.searchLabel" enterkeyhint="search" spellcheck="false" autocapitalize="off">
           </div>
+          <div class="se-row" id="se-scope" role="group" aria-label="Search" data-i18n-aria-label="common.search" hidden>
+            <button type="button" class="se-chip" data-in="all" aria-pressed="true" data-i18n="ui.hx.all">All</button>
+            <button type="button" class="se-chip" data-in="chat" aria-pressed="false" data-i18n="ui.hdr.chat">Chat</button>
+            <button type="button" class="se-chip" data-in="board" aria-pressed="false" data-i18n="v3.bar.board">Board</button>
+            <span class="exp"><button type="button" class="exp-help" aria-expanded="false" aria-controls="exp-srch-in-note" data-i18n-aria-label="ui.explain" aria-label="More about this"><span class="q" aria-hidden="true">?</span></button><span class="exp-pop" id="exp-srch-in-note" role="note" hidden data-i18n="srch.in.note">All shows the newest 3 of each. Chat and Board each show the full list. The When, Agents and Content filters belong to Chat and show only there.</span></span>
+          </div>
+          <div id="se-filters" class="se-filters">
           <div class="se-row" id="se-range" role="group" aria-label="When" data-i18n-aria-label="ui.se.when"><b data-i18n="ui.se.when">When</b>
             <button type="button" class="se-chip" data-hours="1" aria-pressed="false" data-i18n="ui.se.h1">1 h</button>
             <button type="button" class="se-chip" data-hours="6" aria-pressed="true" data-i18n="ui.se.h6">6 h</button>
@@ -485,10 +492,21 @@
             <label><input type="checkbox" id="se-output" data-box="output"> <span data-i18n="ui.se.output">Tool output</span> <small></small></label>
             <span class="se-pair"><label><input type="checkbox" id="se-thinking" data-box="thinking"> <span data-i18n="ui.se.thinking">Thinking</span> <small></small></label><span class="exp" id="se-think-note" hidden><button type="button" class="exp-help" aria-expanded="false" aria-controls="exp-ui-se-thinkNote" data-i18n-aria-label="ui.explain" aria-label="More about this"><span class="q" aria-hidden="true">?</span></button><span class="exp-pop" id="exp-ui-se-thinkNote" role="note" hidden data-i18n="ui.se.thinkNote">Claude Code saves the text of only about 6% of thinking blocks; the rest are stored without it. This box can only find what was saved.</span></span></span>
           </div>
+          </div>
         </form>
-        <div id="se-summary" class="se-summary" role="status"></div>
-        <ol id="se-hits" class="se-hits"></ol>
-        <button id="se-more" class="se-more" type="button" hidden></button>
+        <div id="se-chat">
+          <h2 id="se-chat-head" class="se-head" hidden><span data-i18n="ui.hdr.chat">Chat</span> <small id="se-chat-range"></small><span class="exp"><button type="button" class="exp-help" aria-expanded="false" aria-controls="exp-srch-chat-note" data-i18n-aria-label="ui.explain" aria-label="More about this"><span class="q" aria-hidden="true">?</span></button><span class="exp-pop" id="exp-srch-chat-note" role="note" hidden data-i18n="srch.chat.note">This machine's conversations, over the range picked under Chat (the last 6 hours unless changed).</span></span></h2>
+          <div id="se-summary" class="se-summary" role="status"></div>
+          <ol id="se-hits" class="se-hits"></ol>
+          <button id="se-more" class="se-more" type="button" hidden></button>
+        </div>
+        <div id="se-board" hidden>
+          <h2 class="se-head"><span data-i18n="v3.bar.board">Board</span> <small data-i18n="srch.board.allTime">All time</small><span class="exp"><button type="button" class="exp-help" aria-expanded="false" aria-controls="exp-srch-board-note" data-i18n-aria-label="ui.explain" aria-label="More about this"><span class="q" aria-hidden="true">?</span></button><span class="exp-pop" id="exp-srch-board-note" role="note" hidden data-i18n="srch.board.note">Every board you are on: items, history, projects and sessions. The board's own search answers. Back returns here.</span></span></h2>
+          <div id="se-board-status" class="se-summary" role="status"></div>
+          <ol id="se-board-hits" class="se-hits"></ol>
+          <button id="se-board-more" class="se-more" type="button" hidden></button>
+        </div>
+        <div id="se-elsewhere" class="se-elsewhere" hidden><a id="se-board-link" data-i18n="srch.board.link">Board search ↗</a><span class="exp"><button type="button" class="exp-help" aria-expanded="false" aria-controls="exp-srch-board-linkNote" data-i18n-aria-label="ui.explain" aria-label="More about this"><span class="q" aria-hidden="true">?</span></button><span class="exp-pop" id="exp-srch-board-linkNote" role="note" hidden data-i18n="srch.board.linkNote">This address cannot reach the board, so the link opens the same words on the board's own address.</span></span></div>
       </div>
     </section>
     <!-- the Board page (/board?<path>, v3): the board's own page in ONE same-origin frame (app.js showBoardPage; board.css), so the rail, the drawer and the tab bar stay the shell's.
