@@ -157,19 +157,24 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             # the chat store (chatstore.py): what the owner typed is a line of that session's store, whichever session it is; a failure is a log line and nothing else.
             # It goes in BEFORE enqueue: the session's prompt hook may fire while enqueue types the text in, and it claims a web line it finds instead of storing a second one
             # A page that asks again with the same cid gets the entry it already has (outbox.add), so it is not stored a second time
+            # st.outbox.posting: until the entry holds the line's id, the thread does not draw that line (outbox.not_read)
             async with _one_at_a_time(name, cid):
-                retry = bool(cid) and any(e.get("cid") == cid for e in st.outbox.entries(name))
-                stored = await run_in_threadpool(CST.safely, CST.write_input, settings.sala_state_dir, s.name, text, "web", TZ.zone(), None,
-                                                                        [(str(p), p.parent == settings.uploads_dir) for p in paths]) if CST.enabled() and not retry else None
-                try:
-                    view = await enqueue(name, s, CK.stamp(text, client), names, cid)
-                except Exception:
-                    if stored:     # the message did not go in: its line is voided, so it reads as refused and never as a typed line
-                        await run_in_threadpool(CST.safely, CST.append, settings.sala_state_dir, s.name, frm="user", to=s.name, kind="void", ref=stored, src="web", zone=TZ.zone())
-                    raise
+                with st.outbox.posting(name) as noted:
+                    retry = bool(cid) and any(e.get("cid") == cid for e in st.outbox.entries(name))
+                    stored = await run_in_threadpool(CST.safely, CST.write_input, settings.sala_state_dir, s.name, text, "web", TZ.zone(), None,
+                                                                            [(str(p), p.parent == settings.uploads_dir) for p in paths], noted=noted) if CST.enabled() and not retry else None
+                    try:
+                        view = await enqueue(name, s, CK.stamp(text, client), names, cid, stored)
+                    except Exception:
+                        if stored:     # the message did not go in: its line is voided, so it reads as refused and never as a typed line
+                            await _void_line(s.name, stored)
+                        raise
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}")
         return JSONResponse(_renamed({"ok": True, "message": view, "messages": OB.public(st.outbox.entries(name))}, asked, s), headers={"Cache-Control": "no-store"})
+
+    async def _void_line(session: str, line: str) -> None:
+        await run_in_threadpool(CST.safely, CST.append, settings.sala_state_dir, session, frm="user", to=session, kind="void", ref=line, src="web", zone=TZ.zone())
 
     def _forget_sent(pane: str | None, sig: tuple) -> None:
         """A message taken back may be sent again at once: the pane's double-submit window forgets it."""
@@ -491,6 +496,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             return _err(404, "no such message")
         except OB.TooLate as late:
             return _too_late(name, late.entry)
+        if e.get("line"):     # Claude never read it: its chat-store line is voided, so the thread does not draw it as sent
+            await _void_line(named.name if named else e["line"][len("r:"):].rsplit(":", 1)[0], e["line"])
         _forget_sent(pane, sig)
         return JSONResponse(_renamed({"ok": True, "message": message_view(name, e["id"]), "messages": OB.public(st.outbox.entries(name))}, asked, named),
                             headers={"Cache-Control": "no-store"})
@@ -530,6 +537,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             st.outbox.withdraw(name, old["id"])
         except OB.TooLate as late:
             return _too_late(name, late.entry)
+        if old.get("line"):     # as a cancel: the old words were never read, so their line is voided
+            await _void_line(s.name, old["line"])
         try:
             view = await enqueue(name, s, CK.stamp(text, _client(request)), names, None)
         except T.TmuxError as e:

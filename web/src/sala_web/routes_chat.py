@@ -24,6 +24,7 @@ from . import chatrendered as RN
 from . import chatthread as CTH
 from . import chatview as CV
 from . import itemref as IR
+from . import outbox as OB
 from . import promisewatch as PWA
 from . import stripsource as SS
 from . import transcript as TR
@@ -38,6 +39,12 @@ from . import sessionref as SR
 
 REPLY_IDS_MAX = 60
 _MESSAGE_ID = re.compile(r"m-[0-9a-f]{8}")
+
+
+def _drop_not_read(doc: dict, ids: set[str]) -> None:
+    """Take out of the thread `doc` the owner's messages it built from the chat store's lines `ids`. A message drawn from the transcript has the transcript's
+    uuid and stays: Claude has read it."""
+    doc["messages"] = [m for m in doc.get("messages", []) if not (m.get("role") == "user" and m.get("uuid") in ids)]
 
 
 def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
@@ -221,6 +228,8 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
                     host=host, cache=st.thread_cache, rest=rest, state_dir=settings.sala_state_dir, webs=webs))
         except TR.BadCursor as e:
             return _err(400, str(e))
+        # after the store's lines were read: a message Claude has not read is its waiting bubble alone (outbox.not_read)
+        _drop_not_read(doc, st.outbox.not_read(OB.key_of(sess) if sess else name))
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
 
     async def api_chat_replies(request: Request) -> Response:
