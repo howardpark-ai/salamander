@@ -561,5 +561,23 @@ out=$($S job check-alerts --bogus 2>&1); rc=$?
 [ "$rc" = 2 ] && case "$out" in *"usage: sala job check-alerts"*) true;; *) false;; esac && ok "check-alerts with an unknown flag: usage, exit 2" || bad "bad flag (exit $rc): $out"
 for j in routed lost empty; do rm -f "$T/u/ck$j.service"; done
 
+# ---- a client in a stackshot checkout runs in that checkout's uv project ------------------------------------------------------------------------------
+# the plain python3 has no database driver, so the client could not read the registry. systemd's PATH has no ~/.local/bin, where uv sits.
+mkdir -p "$T/ss/stackshot/fleet" "$HOME/.local/bin"; : > "$T/ss/pyproject.toml"; cp "$T/bin/client" "$T/ss/stackshot/fleet/client.py"
+cat > "$HOME/.local/bin/uv" <<'SH'
+#!/bin/sh
+echo "$*" >> "$JA_T/uv.log"
+while [ $# -gt 0 ] && [ "$1" != python ]; do shift; done
+shift; exec python3 "$@"
+SH
+chmod +x "$HOME/.local/bin/uv"
+printf '*\t0\tthis part of the suite is about the post\t-\n' > "$FLOW"; rm -f "$T/projects.json"
+in_checkout() { : > "$LOG"; : > "$T/uv.log"; env -u SALA_STACKSHOT_CLIENT -u SALA_STACKSHOT_UV PATH=/usr/bin:/bin SALA_STACKSHOT_DIR="$T/ss" $S job alert failed "$1" > /dev/null 2> "$T/err"; }
+in_checkout env1.service
+case "$(cat "$T/uv.log")" in "run --quiet --frozen --project $T/ss --extra server python $T/ss/stackshot/fleet/client.py job-failed env1.service $HOST "*) ok "a client in a stackshot checkout runs through uv in that checkout's project, with uv found outside PATH" ;; *) bad "uv was run as: '$(cat "$T/uv.log")' / $(cat "$T/err")" ;; esac
+[ "$(calls)" = 1 ] && [ "$(cut -f1,2 "$LOG")" = "$(printf 'job-failed\tenv1.service')" ] && ok "and the client gets the same words as before" || bad "client log: $(cat "$LOG")"
+rm -f "$HOME/.local/bin/uv"; in_checkout env2.service
+[ "$(calls)" = 1 ] && [ ! -s "$T/uv.log" ] && ok "a box with no uv: the client still runs, under python3" || bad "no uv: calls $(calls), $(cat "$T/err")"
+
 echo "jobalert: $([ $fail = 0 ] && echo pass || echo FAIL)"
 exit $fail
