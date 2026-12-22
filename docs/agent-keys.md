@@ -31,11 +31,13 @@ SALA_AGENT_KEY_BOARD_CONFIGS='alpha=/etc/example/alpha.toml'
 
 | Call | What it does |
 |---|---|
-| `ensure <session>` | when the session has no key file: asks the board host to issue one (the agent's board comes from stackshot's roster, `lib/roster.py`), and writes the answer straight into `<state>/agent-keys/<session>.key` (folder 0700, file 0600, created exclusively, no symlink followed). Writes the pane's MCP config file. Prints `ok` or `already there`. **It never calls `issue` while a key file exists: issue replaces the earlier key.** A concurrent call waits on a lock |
+| `ensure <session>` | when the session has no key file, or a stale one (below): asks the board host to issue one (the agent's board comes from stackshot's roster, `lib/roster.py`), and writes the answer straight into `<state>/agent-keys/<session>.key` (folder 0700, file 0600, created exclusively, no symlink followed). Writes the pane's MCP config file. Prints `ok` or `already there`. **It never calls `issue` while the session's own key file exists: issue replaces the earlier key.** A concurrent call waits on a lock |
 | `header <session>` | one JSON object for `headersHelper`, e.g. `{"Authorization": "Bearer <key>"}`. Exit 1 and a short text when there is no key |
 | `revoke <session>` | asks the board host to revoke, then deletes the key file and the config file. No key file: nothing to do. A failed revoke keeps the file and exits 1 |
 | `list` | the sessions that have a key file, names only |
 | `path <session>` | the pane's MCP config file |
+
+A key belongs to one session, not to its name. `ensure` notes the session's registry id ([session-registry.md](session-registry.md)) in `<session>.owner`. When the live session of the name has another id, or the key has none noted, the key is stale: `ensure` deletes the files, revokes, and issues a new one. A failed revoke does not stop the issue. A failed issue leaves no key, so the pane starts without one and the next launch tries again. A relaunch or resume keeps the id and the key. With no registry row (`SALA_SESSIONS=off`) there is nothing to compare and the key is kept. `header` refuses a pane whose `SALA_SESSION_ID` had the name and is not the key's owner: a renamed session never reads the next holder's key.
 
 The pane's config file `<state>/agent-keys/<session>.mcp.json` holds no secret:
 
@@ -47,7 +49,7 @@ The pane's config file `<state>/agent-keys/<session>.mcp.json` holds no secret:
 
 A pane the feature is on for launches with `--mcp-config <that file>` on every lane that runs the claude CLI (subscription-1, subscription-2, api, bedrock, aws-platform, team), beside the lane's own `--mcp-config` file where it has one (the flag takes several files). `--strict-mcp-config` is never added, so the user's own MCP entries stay. The sdk lane's pane program is not changed: it takes one config file, and a pane on it launches as before.
 
-`ensure` runs at spawn, and at every revive, recycle and unpark when the files are missing. A failed `ensure` never blocks a launch: one line without any key goes to `lanes.log` and the pane starts without the flag. The line is built fresh each time, so the flag never stacks.
+`ensure` runs at spawn, and at every revive, recycle and unpark; it asks the board host only when the key is missing or stale. A failed `ensure` never blocks a launch: one line without any key goes to `lanes.log` and the pane starts without the flag. The line is built fresh each time, so the flag never stacks.
 
 `sala retire` revokes the session's key and deletes its files. A failed revoke does not stop the retire: one line in `lanes.log`, and `sala agent-key revoke <session>` repeats it.
 
