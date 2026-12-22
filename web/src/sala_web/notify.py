@@ -58,6 +58,7 @@ from urllib.parse import quote
 
 from starlette.concurrency import run_in_threadpool
 
+from . import chatstore as CS
 from . import chatsuperseded as SUP
 from . import chatturns as CT
 from . import chatunread as CU
@@ -438,6 +439,7 @@ class Notifier:
         owner = owner_name()
         if prefs.replies == "chat" and SR.is_ref(s, chat_session()):
             return self._thread_events(s, path, turns, lines, state, floor, prefs, owner, out, cards_only=by_store)
+        since = CS.sends_only_since(self.settings.sala_state_dir, s.name)      # the chat session's own replies are no news to him from then on
         for n, turn in enumerate(turns):
             reply = next((r for r in reversed(turn.replies) if r["text"]), None)
             if reply is None or reply["ts"] is None or not reply["uuid"]:
@@ -467,6 +469,7 @@ class Notifier:
                 if record is not None and record["class"] == "pre-answer":
                     label = "pre-answer"
             state["done"][reply["uuid"]] = at
+            wanted = wanted and (since is None or reply["ts"] < since)
             line = first_line(reply["text"], owner, turn.by) if wanted and label != "pre-answer" else ""
             if line and not rings_for_owner(turn, reply["text"], owner):
                 line = ""
@@ -586,7 +589,8 @@ class Notifier:
         # can lie before the first turn the window holds. Its turn is then unknown, which is not "it belongs to no turn": under cards_only it is left alone (the
         # store rang it or kept it quiet; a card, a file and an API error's line are the newest of the transcript, inside the window).
         horizon = next((t.start_ts / 1000 for t in turns if t.start_ts), None) if cards_only else None
-        for message in TH.read_tail_page(path, s.session_id, owner, THREAD_MESSAGES, True, draw)[0]:
+        page = TH.read_tail_page(path, s.session_id, owner, THREAD_MESSAGES, True, draw)[0]
+        for message in TH.without_free_words(page, CS.sends_only_since(self.settings.sala_state_dir, s.name)):
             uuid, at = message.get("uuid"), TH._epoch(message.get("ts"))
             if message["role"] != "assistant" or not uuid or at < floor or uuid in state["done"]:
                 continue

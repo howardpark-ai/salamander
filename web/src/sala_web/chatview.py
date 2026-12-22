@@ -583,6 +583,7 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
     matched = _match(_bounded(lines, lo_ms, hi_ms), all_msgs, twins)
 
     kept: list[dict] = []
+    since = CS.sends_only_since(state_dir, name)
     got: set[int] = set()              # the store lines of this page that the transcript's messages stand for, or that wait
     copy_of = {id(ln): all_msgs[i].get("uuid") for i, ln in matched.items()}
     opened = SUP.released(state_dir)    # the held replies a tap on their ready row released
@@ -601,7 +602,8 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
             continue                   # on another page, or the store keeps it off the screen
         if i >= len(t_shown) or not (lo_ms <= _stamp_ms(m) and (hi_ms is None or _stamp_ms(m) < hi_ms)):
             continue
-        kept.append(_linked(m, webs) if webs else m)
+        for m in CTH.without_free_words([m], since):
+            kept.append(_linked(m, webs) if webs else m)
     stamps = [_stamp_ms(m) for m in kept]
     for ln in page:
         if id(ln) in got or id(ln) in twins:
