@@ -1147,7 +1147,8 @@ def write_input(root: Path, session: str, text: str, src: str, zone=None, ts_ms:
                 uploads: list | None = None, noted=None) -> str | None:
     """What reached `session` as a prompt. `src` "web": typed in the web chat. `src` "hook-prompt": the UserPromptSubmit payload's prompt, which also fires for a
     message that was delivered (the payload carries no origin): a text that looks delivered is stored as from "other"; a typed one that a web line of the last
-    hours already holds is that web message arriving, so only a claim goes in; any other is the terminal's own input. `uploads`: (path, is_image) of a web
+    hours already holds is that web message arriving, so only a claim goes in; any other is the terminal's own input, the words of a voided (cancelled) web line
+    included. `uploads`: (path, is_image) of a web
     message's files, kept on its line so the terminal's copy, which opens with them, can be told from a different prompt that ends in the same words. A web message with files and
     no text is stored too (an empty body), so one upload message is one line. `noted`: `append`'s, for a web line."""
     if not isinstance(text, str) or not (text.strip() or (src == "web" and uploads)):
@@ -1160,7 +1161,7 @@ def write_input(root: Path, session: str, text: str, src: str, zone=None, ts_ms:
     claimed = {r["ref"] for r in _raw(root, session, stem=adopted_stem(root, session)) if r.get("kind") == "claim"}
     want = _norm(text)
     for r in reversed(lines(root, session)):
-        if r["src"] == "web" and r["from"] == "user" and r["id"] not in claimed and ts_ms - r["ts"] <= JOIN_MS and _carries(want, r):
+        if r["src"] == "web" and r["from"] == "user" and r["status"] == "ok" and r["id"] not in claimed and ts_ms - r["ts"] <= JOIN_MS and _carries(want, r):
             return append(root, session, frm="user", to=session, kind="claim", ref=r["id"], src=src, ts_ms=ts_ms, zone=zone)
     return append(root, session, frm="user", to=session, body=CK.unstamp(text).strip(), src=src, ts_ms=ts_ms, zone=zone)
 
