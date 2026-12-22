@@ -1,4 +1,4 @@
-"""Which promise records (promises.py) a board item tracks: the panel draws such a record only when its answer is written and not shown (promiserows.py).
+"""Which promise records (promises.py) a board item tracks. The link hides no row of the panel (promiserows.py).
 
 A record is linked when its `item` names one. Two things link it, and nothing else:
   - his message names exactly one item id (`item_in`): set when the record is opened;
