@@ -146,11 +146,11 @@ def test_the_line_of_a_message_never_read_stays_hidden_after_its_entry_is_droppe
     box.t["now"] += OB.RETAIN_S * 1000 + 1
     box.add("s1", "new", [])
     assert [e["text"] for e in box.entries("s1")] == ["new"]
-    assert box.not_read("s1")[0] == {"r:s1:0", "r:s1:1"}                       # the delivered one's line is drawn
+    assert box.not_read("s1") == {"r:s1:0", "r:s1:1"}                       # the delivered one's line is drawn
     again = OB.Outbox(tmp_path / "outbox", clock=lambda: box.t["now"])          # a restarted server
-    assert again.not_read("s1")[0] == {"r:s1:0", "r:s1:1"}
+    assert again.not_read("s1") == {"r:s1:0", "r:s1:1"}
     assert again.adopt("demo-id", ["s1"])                                       # the list moves to the session's id
-    assert again.not_read("demo-id")[0] == {"r:s1:0", "r:s1:1"}
+    assert again.not_read("demo-id") == {"r:s1:0", "r:s1:1"}
 
 
 def test_an_update_that_changes_nothing_is_not_a_new_version(box):

@@ -117,7 +117,7 @@ class Outbox:
         self._scanned = False
         self._adopted: set[str] = set()        # keys whose name-keyed lists were moved in (adopt)
         self._add_lock = threading.Lock()      # `add` reads the list for its cid and appends under it, so a cid never makes two entries
-        self._posting: dict[object, tuple[str, int]] = {}      # a message between its chat-store line and its entry here: (key, since)
+        self._posting: dict[object, tuple[str, str | None]] = {}      # a message not yet in its entry here: (key, its chat-store line once named)
 
     # ── disk ──────────────────────────────────────────────────────────────────────────────────────────────
     def _file(self, name: str) -> Path:
@@ -301,22 +301,26 @@ class Outbox:
     # ── writing ───────────────────────────────────────────────────────────────────────────────────────────
     @contextlib.contextmanager
     def posting(self, name: str):
-        """Around a page's message from before its chat-store line is written until its entry here holds that line (not_read)."""
+        """Around a page's message from before its chat-store line is written until its entry here holds that line (not_read). Yields the call that
+        names that line."""
         token = object()
-        self._posting[token] = (name, self._clock())
+        self._posting[token] = (name, None)
         try:
-            yield
+            yield lambda line: self._posting.__setitem__(token, (name, line))
         finally:
             del self._posting[token]
 
-    def not_read(self, name: str) -> tuple[set[str], int | None]:
+    def not_read(self, name: str) -> set[str]:
         """The chat-store lines of `name`'s messages that Claude has not read, which the page shows as their waiting or failed bubbles and the thread
         must not draw as sent: the line ids of the entries not delivered (held, typing, queued, failed, or withdrawn, so a cancel hides its line
-        before the void line is written, and for good when that write fails), those of such entries since dropped from the list, and the time
-        since which a message has a line and maybe no entry yet (None when none is on its way)."""
-        ids = {e["line"] for e in self._load(name) if e.get("line") and e["state"] != DELIVERED}
+        before the void line is written, and for good when that write fails), those of such entries since dropped from the list, and those of
+        messages still being posted, which no entry holds yet."""
+        box = self._load(name)
+        held = {e.get("line") for e in box}
+        ids = {e["line"] for e in box if e.get("line") and e["state"] != DELIVERED}
         ids.update(self._unread.get(name, ()))
-        return ids, min((since for key, since in self._posting.values() if key == name), default=None)
+        ids.update(line for key, line in self._posting.values() if key == name and line and line not in held)
+        return ids
 
     def add(self, name: str, text: str, uploads: list[str], cid: str | None = None, line: str | None = None) -> tuple[dict, bool]:
         """A new held entry at the end of the list. A `cid` the list already has (the page asked twice) returns that entry, created False."""

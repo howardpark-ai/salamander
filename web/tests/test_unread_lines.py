@@ -4,6 +4,7 @@ short answer typed at the terminal. The thread is read through the real route, o
 (helpers_outbox_send.py)."""
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 
@@ -12,6 +13,7 @@ from starlette.testclient import TestClient
 
 from sala_web import chatstore as CST
 from sala_web import panelstore as PS
+from sala_web import tmuxio as T
 from sala_web.app import create_app
 from helpers_outbox_send import NAME, append, cancel, env, iso, transcript, until, user_line  # noqa: F401  (env is the fixture)
 
@@ -184,3 +186,38 @@ def test_the_panel_lists_a_message_sent_again_after_a_cancel_once():
     lines = PS._Lines(("r:s1:1", "r:s1:3"), (1_000_000, 1_002_000), ("go on", "go on"), ("user", "user"), (False, True))
     facts = {"messages": [{"id": "t1", "ts": 1003.0, "text": "go on", "turn": "t1"}], "replies": []}
     assert PS.apply(facts, lines, 0.0) == facts
+
+
+def test_a_read_as_soon_as_the_posted_line_is_written_does_not_draw_it(env, monkeypatch):
+    env.register("busy")
+    env.pane.busy = True
+    real, seen = CST.append, []
+
+    def reading(*args, **kw):
+        line = real(*args, **kw)
+        if kw.get("src") == "web":
+            seen.append(drawn(env))      # the line is on disk and the write has not returned
+        return line
+
+    monkeypatch.setattr(CST, "append", reading)
+    r = env.client.post(f"/api/outbox/{NAME}", json={"text": TEXT})
+    assert r.status_code == 200, r.text
+    assert seen == [0]
+
+
+def test_a_post_on_its_way_hides_no_line_but_its_own(env, monkeypatch):
+    earlier(env)
+    env.register("busy")
+    env.pane.busy = True
+    real, seen = T.paste, []
+
+    async def paste(*args):
+        if not seen:      # the post has its line and no entry holds it yet: a prompt typed at the terminal gets its hook line
+            CST.write_input(env.settings.sala_state_dir, NAME, "Also check the demo header.", "hook-prompt")
+            seen.append(await asyncio.to_thread(owners, env))
+        await real(*args)
+
+    monkeypatch.setattr(T, "paste", paste)
+    r = env.client.post(f"/api/outbox/{NAME}", json={"text": TEXT})
+    assert r.status_code == 200, r.text
+    assert [[words for words, _kinds in got] for got in seen] == [["Check the demo build.", "Also check the demo header."]]

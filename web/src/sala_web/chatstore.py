@@ -619,12 +619,12 @@ def _next_seq(d: Path, fd: int, left: list[str]) -> int:
 
 
 def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind: str = "text", status: str = "ok", label: str | None = None, bg: int = 0,
-           src: str = "", ts_ms: int | None = None, zone=None, ref: str | None = None, uploads: list | None = None, within=None, kept: list | None = None, extra: dict | None = None, once=None, strict: bool = False) -> str:
+           src: str = "", ts_ms: int | None = None, zone=None, ref: str | None = None, uploads: list | None = None, within=None, kept: list | None = None, extra: dict | None = None, once=None, strict: bool = False, noted=None) -> str:
     """Add one line to `session`'s file and return its id. The number is the file's last plus one, taken under the lock the write happens under. Raises OSError when
     the file cannot be written and ValueError for a bad name, before anything is written.
     `within(line, stem)` runs under that lock after the line is written: a promise record opens or voids in the same transaction scope. The reply comes first and is
     never undone: when `within` raises, the error is logged once with the line's id and the line stays (a line with no record is the sign of the failed record).
-    `strict` (a send) undoes it instead and raises. `once(stem)` runs under the lock before the write: an id it returns is returned and nothing is written."""
+    `strict` (a send) undoes it instead and raises. `noted(id)` runs under the lock before the write, so it has the id before any reader can see the line. `once(stem)` runs under the lock before the write: an id it returns is returned and nothing is written."""
     if status not in ("ok", "refused"):
         _stem(session)
         raise ValueError(f"bad status {status!r}")
@@ -649,6 +649,8 @@ def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind:
             if uploads:
                 line["uploads"] = [{"path": str(p), "image": bool(img)} for p, img in uploads]
             line.update(extra or {})
+            if noted:
+                noted(line["id"])
             size = os.fstat(fd).st_size
             glue = b"\n" if size and os.pread(fd, 1, size - 1) != b"\n" else b""     # a cut-short last line ends first
             data = glue + (json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
@@ -1142,17 +1144,17 @@ def after_uploads(prompt: str, ups: list[dict]) -> str | None:
 
 
 def write_input(root: Path, session: str, text: str, src: str, zone=None, ts_ms: int | None = None,
-                uploads: list | None = None) -> str | None:
+                uploads: list | None = None, noted=None) -> str | None:
     """What reached `session` as a prompt. `src` "web": typed in the web chat. `src` "hook-prompt": the UserPromptSubmit payload's prompt, which also fires for a
     message that was delivered (the payload carries no origin): a text that looks delivered is stored as from "other"; a typed one that a web line of the last
     hours already holds is that web message arriving, so only a claim goes in; any other is the terminal's own input. `uploads`: (path, is_image) of a web
     message's files, kept on its line so the terminal's copy, which opens with them, can be told from a different prompt that ends in the same words. A web message with files and
-    no text is stored too (an empty body), so one upload message is one line."""
+    no text is stored too (an empty body), so one upload message is one line. `noted`: `append`'s, for a web line."""
     if not isinstance(text, str) or not (text.strip() or (src == "web" and uploads)):
         return None
     ts_ms = int(time.time() * 1000) if ts_ms is None else int(ts_ms)
     if src == "web":
-        return append(root, session, frm="user", to=session, body=CK.unstamp(text).strip(), src="web", ts_ms=ts_ms, zone=zone, uploads=uploads)
+        return append(root, session, frm="user", to=session, body=CK.unstamp(text).strip(), src="web", ts_ms=ts_ms, zone=zone, uploads=uploads, noted=noted)
     if looks_delivered(text):
         return append(root, session, frm="other", to=session, body=CK.unstamp(text).strip(), src=src, ts_ms=ts_ms, zone=zone)
     claimed = {r["ref"] for r in _raw(root, session, stem=adopted_stem(root, session)) if r.get("kind") == "claim"}
