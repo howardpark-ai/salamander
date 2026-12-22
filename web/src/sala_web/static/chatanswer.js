@@ -45,7 +45,7 @@ window.SalaAnswerFrame = (() => {
   // the frame of an item: from the address of its page on a web server (.../items/<n>); null for any other address
   function address(url) {
     let u;
-    try { u = new URL(String(url || "")); } catch { return null; }
+    try { u = new URL(String((window.SalaAppLinks ? SalaAppLinks.page(url) : url) || "")); } catch { return null; }   // in the app, the page on the app's board (applinks.js)
     if (u.protocol !== "https:" && u.protocol !== "http:") return null;
     // the board's own link to an item is `<site root>/?item=<board name>/<id>` (the home page with the item open): the item's page, and so its frame, is under the board's name
     if (/^\/*$/.test(u.pathname)) {
