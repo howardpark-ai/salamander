@@ -8,18 +8,63 @@ after the app is built). The route order in create_app is unchanged: app.py spla
 
 from __future__ import annotations
 
+import re
 from urllib.parse import quote
 
 from starlette.concurrency import run_in_threadpool
-from starlette.requests import Request
+from starlette.requests import HTTPConnection, Request
 from starlette.responses import RedirectResponse, Response
-from starlette.routing import Route
+from starlette.routing import Match, Route
 
 from . import sessionref as SR
 from . import sessions as S
 from . import wheresight as WS
 from .apphelpers import _read_prefs
 from .config import chat_session, prefix_or
+from .prefix_header import chat_root_prefix
+
+# The pages at the root of the address (prefix_header.chat_root_prefix): the first segment of each page's address there. "find" is the search page,
+# /search being the board's at the root; _NEW_NAMES is what an older name of a page under the app's root moved to.
+_AT_ROOT = frozenset(("chat", "s", "overview", "machines", "usage", "lane", "jobs", "new", "side", "find", "harness", "board"))
+_NEW_NAMES = {"search": "find", "list": "overview", "schedules": "jobs"}
+_LINK = re.compile(r'(<a\b[^>]*?\shref=")([^"#?:]+)"')
+
+
+def root_address(rest: str) -> str | None:
+    """The address at the root for `rest`, a path under the app's root: "" is the chat, or the Overview with no chat session. None for what is no page,
+    or stays under the prefix (the terminal)."""
+    if not rest:
+        return "/chat" if chat_session() else "/overview"
+    head, slash, tail = rest.partition("/")
+    head = _NEW_NAMES.get(head, head)
+    return "/" + head + slash + tail if head in _AT_ROOT else None
+
+
+def links_at_root(html: str) -> str:
+    """The served page's links to its own pages, as addresses at the root: the page's <base> stays the app's root, where "overview" would land."""
+    def moved_link(m: re.Match) -> str:
+        to = root_address(m[2])
+        return m[0] if to is None else m[1] + to + '"'
+    return _LINK.sub(moved_link, html)
+
+
+def moved(request: Request, rest: str) -> Response | None:
+    """With the pages at the root: the permanent redirect from `rest` under the app's root to the page's address there; None when nothing moves.
+    Not stored by the browser, so the front server's switch can go back."""
+    to = root_address(rest) if chat_root_prefix(request) else None
+    if to is None:
+        return None
+    query = request.scope["query_string"].decode("latin-1")   # as sent
+    return RedirectResponse(to + ("?" + query if query else ""), status_code=301, headers={"Cache-Control": "no-store"})
+
+
+class _RootOnly(Route):
+    """A page address that is one only with the pages at the root: for any other request there is no such route."""
+    def matches(self, scope):
+        match, child = super().matches(scope)
+        if match is not Match.NONE and not chat_root_prefix(HTTPConnection(scope)):
+            return Match.NONE, {}
+        return match, child
 
 
 def routes(settings, owners, owned, _page, prefs_path) -> list[Route]:
@@ -33,6 +78,9 @@ def routes(settings, owners, owned, _page, prefs_path) -> list[Route]:
         # counted on the path as sent, where a %2F inside a name is no step
         sent = request.scope.get("raw_path") or request.url.path.encode()
         owner = await run_in_threadpool(owners.is_owner, request)   # owner.py: a page for any other account has no Advanced switch (data-owner="0")
+        pfx = chat_root_prefix(request)
+        if pfx:   # the page is at the root of the address, outside the app's root: <base> names the root itself, so assets and the API stay under it
+            return _page("index.html", base=pfx + "/", ui=ui, owner=owner, pages=True)
         return _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./", ui=ui, owner=owner)
 
     async def session_page(request: Request, ui: str = "") -> Response:
@@ -43,6 +91,13 @@ def routes(settings, owners, owned, _page, prefs_path) -> list[Route]:
 
     async def index_v3(request: Request) -> Response:
         return await index(request, ui="v3")
+
+    async def root_page(request: Request) -> Response:
+        # the app's root: with the pages at the root of the address it is the chat's address now (the ?arg= links keep their own redirect)
+        return (None if "arg" in request.query_params else moved(request, "")) or await index_v3(request)
+
+    async def search_page(request: Request) -> Response:
+        return moved(request, "search") or await index_v3(request)
 
     def name_target(name: str) -> str | None:
         """Where a /s/<ref> goes with Advanced off, or None when it is the page: a session's name is never an address there (a name is renamed and reused).
@@ -80,21 +135,22 @@ def routes(settings, owners, owned, _page, prefs_path) -> list[Route]:
         up = "../" * (sent.count(b"/") - 1) or "./"
         rest = sent[1:].decode("latin-1").partition("/")[2]   # what follows the first segment, "v3" or "old"
         query = request.scope["query_string"].decode("latin-1")
-        return RedirectResponse(up + rest + ("?" + query if query else ""), status_code=302)
+        return moved(request, rest) or RedirectResponse(up + rest + ("?" + query if query else ""), status_code=302)
 
     async def to_agents(request: Request) -> Response:
         # /list was the Session list; the Agents tab of the Overview has it all now. Relative, the query kept, like to_root
         query = request.scope["query_string"].decode("latin-1")
-        return RedirectResponse("overview" + ("?" + query if query else ""), status_code=302)
+        return moved(request, "list") or RedirectResponse("overview" + ("?" + query if query else ""), status_code=302)
 
     async def to_jobs(request: Request) -> Response:
         # /schedules was the Overview's Schedules tab; the Jobs page lists those jobs now. Relative, the query kept, like to_agents
         query = request.scope["query_string"].decode("latin-1")
-        return RedirectResponse("jobs" + ("?" + query if query else ""), status_code=302)
+        return moved(request, "schedules") or RedirectResponse("jobs" + ("?" + query if query else ""), status_code=302)
 
     async def chat_page(request: Request) -> Response:
         # /chat is the chat session's chat view (the page reads the address "#chat", static/address.js); /s/<name> is the same session as a plain session view.
-        # With no chat session set there is no chat view: the root (relative, so a path prefix is kept)
+        # With no chat session set there is no chat view: the root (relative, so a path prefix is kept). A front server that serves the pages at the
+        # root of its address and answers its own "/" with the chat sends this answer somewhere else
         if not chat_session():
             return RedirectResponse("./", status_code=302)
         return await index(request, ui="v3")
@@ -104,11 +160,13 @@ def routes(settings, owners, owned, _page, prefs_path) -> list[Route]:
         # window, so that the clipboard code (static/termclip.js) is on it; bare /tty/ in a tab has none. Under the same login as
         # "/" (the proxy sends only /tty to ttyd, everything else here), and ?arg=<tmux session> is read by the page, not here.
         WS.note(request, settings)
-        return _page("terminal.html")
+        return _page("terminal.html", pages=bool(chat_root_prefix(request)))   # the terminal stays under the app's root; its links to the pages move
 
     return [
-        Route("/", index_v3),
-        *(Route(path, index_v3) for path in ("/overview", "/machines", "/usage", "/lane/{id}", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/search", "/harness", "/board", "/jobs")),
+        Route("/", root_page),
+        *(Route(path, index_v3) for path in ("/overview", "/machines", "/usage", "/lane/{id}", "/jobs/{name}", "/jobs/{name}/on/{machine}", "/new", "/side", "/harness", "/board", "/jobs")),
+        Route("/search", search_page),
+        _RootOnly("/find", index_v3),
         Route("/list", to_agents),
         Route("/schedules", to_jobs),
         Route("/s/{name:path}", session_page_v3),

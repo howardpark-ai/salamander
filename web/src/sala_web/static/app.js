@@ -3154,8 +3154,10 @@ if (window.SalaBoardFragment) SalaBoardFragment.init({
 function boardSync() {
   const f = $("#board-frame");
   if (!document.body.classList.contains("board-open")) return;
-  let at = null;
-  try { at = SalaAddress.board.view(f.contentWindow.location); } catch { /* a page of another origin in the frame: the address stays */ }
+  let at = null, own = null;
+  try { own = SalaAddress.own(f.contentWindow.location); at = SalaAddress.board.view(f.contentWindow.location); } catch { /* a page of another origin in the frame: the address stays */ }
+  // one of this app's own pages in the frame (a board page's link to the chat) would be the app inside itself: the frame is emptied and the shell goes there
+  if (own !== null) { boardAt = ""; f.contentWindow.location.replace("about:blank"); go(own); return; }
   if (!at || at === boardAt) return;
   boardAt = at;
   if (at !== here()) navWrite(nav.cur, at, false);

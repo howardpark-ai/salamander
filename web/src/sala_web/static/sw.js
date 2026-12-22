@@ -37,8 +37,12 @@ self.addEventListener("notificationclick", (event) => {
   const data = event.notification.data || {};
   const url = new URL(data.url || "./", self.registration.scope).href;
   const at = (href) => href.split("#")[0];
+  // with the pages at the root of the address (web/readme/250-hosts.md) the chat's window is at /chat and a session's at /s/<name>, outside the scope
+  const top = new URL(self.registration.scope).pathname, to = new URL(at(url));
+  const rest = to.pathname.startsWith(top) ? to.pathname.slice(top.length) : "";
+  const atRoot = /^(chat$|s\/.)/.test(rest) ? new URL("/" + rest + to.search, to.origin).href : "";
   event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((all) => {
-    const there = all.find((w) => w.url === url) || all.find((w) => at(w.url) === at(url));
+    const there = all.find((w) => w.url === url) || all.find((w) => at(w.url) === at(url)) || all.find((w) => at(w.url) === atRoot);
     if (!there) return self.clients.openWindow(url);
     if (data.id && there.postMessage) there.postMessage({ source: "sala", kind: "open-message", url: data.url, id: data.id });
     return there.focus();

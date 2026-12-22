@@ -68,11 +68,19 @@
     const reg = await navigator.serviceWorker.getRegistration();
     return reg ? reg.pushManager.getSubscription() : null;
   }
+  // the registration once its worker is active. Not navigator.serviceWorker.ready, which answers only a page under the worker's scope: a page at the
+  // root of the address (web/readme/250-hosts.md) is outside it and would wait for ever
+  const activeOf = (reg) => new Promise((resolve, reject) => {
+    const w = reg.installing || reg.waiting;
+    if (reg.active || !w) return resolve(reg);
+    const seen = () => { if (w.state === "activated") resolve(reg); else if (w.state === "redundant") reject(new Error("failed")); };
+    w.addEventListener("statechange", seen);
+    seen();
+  });
   async function turnOn() {
     if ((await Notification.requestPermission()) !== "granted") throw new Error("blocked");
     const key = bytes(await serverKey());
-    await navigator.serviceWorker.register("sw.js");
-    const reg = await navigator.serviceWorker.ready;
+    const reg = await activeOf(await navigator.serviceWorker.register("sw.js"));
     let sub = await reg.pushManager.getSubscription();
     if (sub && !same(sub.options.applicationServerKey, key)) { await sub.unsubscribe(); sub = null; }
     sub = sub || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });

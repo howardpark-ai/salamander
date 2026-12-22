@@ -22,6 +22,9 @@
    two-segment paths s/<name>, lane/<id> and jobs/<name>; app.py _page); this script fixes it to the root's full address before the page's address
    changes, so "api/…", "static/…" and the links keep resolving against the root whatever view is shown.
 
+   With <base data-pages> (the front server serves the pages at the root of its address, web/readme/250-hosts.md) the addresses above are "/<path>",
+   outside the app's root, and search is find (/search is the board's there). "api/…" and "static/…" stay under the app's root, which <base> names.
+
    An address of before, with the view after "#" (/#s=<name>, /#sessions, …: saved and shared links use them), is read as that view, and is
    rewritten to the view's path in place: here at a load, by app.js when it arrives in an open page. The server never sees a fragment.
 
@@ -34,6 +37,7 @@
 (function () {
   const base = document.querySelector("base[href]");
   if (base) base.href = base.href;
+  const ROOT_PAGES = !!(base && base.dataset) && base.dataset.pages !== undefined;
 
   const html = document.documentElement;
   const UI = html && html.dataset ? html.dataset.ui : "";
@@ -43,8 +47,14 @@
   const decode = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
   const hasPayload = (view) => /^#(search|side=|board=)/.test(view);   // a view whose address has a query of its own
 
-  // a view form -> its path under the root; null for what names no view
+  // a view form -> its page's address: the path under the root, or with data-pages the address at the root; null for what names no view
   function path(view) {
+    const p = under(view);
+    return !ROOT_PAGES || p === null ? p : "/" + p.replace(/^search(?=\?|$)/, "find");
+  }
+
+  // a view form -> its path under the root; null for what names no view
+  function under(view) {
     if (view === "") return "";
     if (PLAIN.has(view)) return PLAIN.get(view);
     if (view === "#list") return "overview";
@@ -79,7 +89,7 @@
     if (rest === "list") return "#sessions";
     if (rest === "schedules") return "#jobs";
     if (rest === "chat") return V3 ? "#chat" : null;
-    if (rest === "search") return "#search" + at.search;
+    if (rest === "search" || (ROOT_PAGES && rest === "find")) return "#search" + at.search;
     // typed with a bare "#" in the item's id (side?item#38), the rest of the payload is in the fragment
     if (rest === "side") return "#side=" + at.search.slice(1) + at.hash;
     if (rest === "board") return V3 ? "#board=" + at.search.slice(1) + at.hash : null;
@@ -91,12 +101,18 @@
     return m ? "#job=" + encodeURIComponent(decode(m[1])) + (m[2] ? "&on=" + encodeURIComponent(decode(m[2])) : "") : null;
   }
 
+  // with data-pages: the path of one of this page's own addresses at the root, less its "/"; null for any other (the bare root and the board's pages)
+  const AT_ROOT = /^(chat|overview|machines|usage|new|harness|side|find|board|jobs|(s|lane|jobs)\/.+)$/;
+  const atRoot = (at) => (ROOT_PAGES && AT_ROOT.test(at.pathname.slice(1)) ? at.pathname.slice(1) : null);
+  // the path of an address as ofPath reads it: under the app's root, or one of the pages at the root
+  const restOf = (at) => { const top = root().pathname; return at.pathname.startsWith(top) ? at.pathname.slice(top.length) : atRoot(at); };
+
   /* The view of an address (location, or a link: pathname, search, hash): its form, "" for the root, null for an address that is not one of
      this page's views (another path, or another query than the page's own on a view that has none). A view written after "#" wins. */
   function read(at) {
-    const top = root().pathname;
-    if (!at.pathname.startsWith(top)) return null;
-    const own = ofPath(at.pathname.slice(top.length), at);
+    const rest = restOf(at);
+    if (rest === null) return null;
+    const own = ofPath(rest, at);
     if (own === null) return null;
     const view = at.hash && path(at.hash) !== null ? at.hash : own;
     return !hasPayload(view) && at.search && at.search !== location.search ? null : view === "#list" ? "#sessions" : view === "#schedules" ? "#jobs" : view;
@@ -107,6 +123,14 @@
   /* The view a launch with no view in its address (and no saved one to reopen) opens: THE one place the default lives. On the page it is the chat
      view when a chat session is configured (`chat`), else the Overview. */
   const fallback = (chat) => (V3 && chat === true ? "#chat" : "#sessions");
+
+  // with data-pages: the view of one of this page's own addresses (never the bare root), whatever its query; null otherwise. A document at one
+  // inside the board's frame is this app inside itself (app.js boardSync)
+  function own(at) {
+    if (!ROOT_PAGES || at.origin !== location.origin) return null;
+    const rest = restOf(at);
+    return rest ? ofPath(rest, at) : null;
+  }
 
   // the full address of a view; the page's own query (?debug=…) goes along, never another view's
   function url(view) {
@@ -134,7 +158,9 @@
       const b = BOARD.base();
       const top = b && b.pathname.replace(/\/+$/, "");   // a board at the origin's root has the pathname "/" (a URL's pathname is never empty): no prefix
       if (!b || !at || at.origin !== b.origin || !(at.pathname === top || at.pathname.startsWith(top + "/"))) return null;
-      const rest = at.pathname.slice(top.length) + at.search + at.hash;
+      if (own(at) !== null) return null;   // one of this page's own addresses, not the board's
+      let rest = at.pathname.slice(top.length) + at.search + at.hash;
+      if (ROOT_PAGES) rest = rest.replace(/^\/\?view=board(?=#|$)/, "/");   // the home's address in the frame (src below)
       return "#board=" + (rest === "/" ? "" : rest).replace(/%/g, "%25").replace(/#/g, "%23");   // the board's home is the bare view, whether the board is at the root or in a folder
     },
     src(view) {   // "" for a payload that is no path of the board: it must be empty or start with "/", "?" or "#" (never "@host", "https:", "javascript:", "//host" or "/\\host") and stay on the board's origin
@@ -143,6 +169,7 @@
       if (!b || (p && !/^[/?#]/.test(p)) || /^[/\\]{2}/.test(p) || p.startsWith("/\\")) return "";
       try {
         const u = new URL(b.pathname.replace(/\/+$/, "") + p || "/", b.origin + "/");
+        if (ROOT_PAGES && u.pathname === "/" && !u.search) u.search = "view=board";   // the bare root of the address opens the chat: the board's home is asked for with a query
         return u.origin === b.origin ? u.href : "";
       } catch { return ""; }
     },
@@ -161,9 +188,17 @@
   const messageOf = (hash) => { const m = /^#m=([^&]+)$/.exec(hash || ""); return m ? decode(m[1]) : null; };
   let pushed = messageOf(location.hash);
 
-  window.SalaAddress = { path, read, here, url, fallback, board: BOARD, named: (fn) => { named = fn; },
+  window.SalaAddress = { path, read, here, own, url, fallback, board: BOARD, named: (fn) => { named = fn; },
     messageOf, takeMessage: () => { const id = pushed; pushed = null; return id; } };
 
-  const written = location.hash && path(location.hash);
+  // data-pages at an address from before the move (under the app's root): the page's own address takes its place. A front server that passes both on
+  // alike leaves nothing for the server to tell them apart by
+  const top = root().pathname;
+  if (ROOT_PAGES && location.pathname.startsWith(top)) {
+    const rest = location.pathname.slice(top.length).replace(/^search$/, "find");
+    if (AT_ROOT.test(rest)) history.replaceState(history.state, "", "/" + rest + location.search + location.hash);
+  }
+
+  const written = location.hash && under(location.hash);
   if (written !== "" && written !== null && !/^s\//.test(written) && read(location) !== null) history.replaceState(history.state, "", url(location.hash));   // a session's name waits for app.js: its address is not the name outside Advanced
 })();

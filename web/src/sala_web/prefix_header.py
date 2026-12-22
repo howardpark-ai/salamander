@@ -19,6 +19,7 @@ from . import owner
 from .config import header_prefix, request_prefix
 
 HEADER = "x-forwarded-prefix"
+CHAT_ROOT_HEADER = "x-forwarded-chat-root"
 
 
 def trusted_prefix(conn: HTTPConnection) -> str | None:
@@ -29,6 +30,14 @@ def trusted_prefix(conn: HTTPConnection) -> str | None:
     if value is None or owner._proxy_state(conn) != "ok":
         return None
     return value
+
+
+def chat_root_prefix(conn: HTTPConnection) -> str | None:
+    """The request's prefix when the trusted front server also serves the pages at the root of its address (`X-Forwarded-Chat-Root: 1`), else None.
+    The header chooses addresses only (web/readme/250-hosts.md): no check reads it."""
+    if conn.headers.get(CHAT_ROOT_HEADER) != "1":
+        return None
+    return trusted_prefix(conn) or None
 
 
 class PrefixHeader:
