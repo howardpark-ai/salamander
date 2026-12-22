@@ -694,9 +694,7 @@ models and lanes; `tests/test_table_width.py` holds both tables with sleeping ro
 
 **The columns and Group by.** The Agents table's columns are Agent, Role, Surface, Status, Model, Effort, Lane and Board; there is no Project column, the project
 (`scope/project`, or "unregistered") is the second line of the tooltip of the agent's name, whose first line is the name, and the lane page's table has the same columns. **Board** (its words are the key `ui.col.board`, in both languages; last and
-as wide as its longest name up to 120 px; a joined name wraps at its `+` inside that, so it shows whole) is the board whose project record lists the agent: the row's `board` in `api/overview`, which is the home board's name (`SALA_WEB_HOME_BOARD`,
-else the last segment of stackshot's `board_url`, else the instance's name) for an agent the roles read from stackshot gives a project, `none` (drawn muted) for one in no
-record, and, if records of two boards ever list the same agent, both names joined with ` + ` so the fault shows. A board agent belongs to one board. The column sorts like the others,
+as wide as its longest name up to 120 px; a joined name wraps at its `+` inside that, so it shows whole) is the agent's own board: the row's `board` in `api/overview`, read from stackshot's roster (`client.py get roster`, `agents.<name>.board`, looked up by the session's name, then its aliases), `none` (drawn muted) for an agent the roster does not list or lists with no board, and never the home board's name by default; a failed roster read sets `rosterError` and keeps the last good roster. The column sorts like the others,
 with `none` last either way, and a phone's card carries it after the lane. **Surface** says where a front
 agent answers its owner: `sala`, or `slack` (in the accent colour) for a row the server marks `surface: "slack"`, each after a 16 px icon (sala's own app icon,
 `static/icons/icon-192.png`, and the Slack logo, `static/icons/slack-logo.svg`, a trademark of Slack Technologies, LLC, kept with its notice in
@@ -2966,13 +2964,14 @@ Settings (environment):
 | `SALA_WEB_CLAUDE_DIR` | `~/.claude` |
 | `SALA_WEB_TMUX_SOCKET` (or `--tmux-socket`) | empty = the default tmux server; tests use a private `-L` name |
 | `SALA_WEB_ROLES_CMD` | `python3 $SALA_STACKSHOT_DIR/stackshot/fleet/client.py get roles` (`$SALA_STACKSHOT_DIR/client.py` on a checkout from before stackshot's package) |
+| `SALA_WEB_ROSTER_CMD` | `python3 $SALA_STACKSHOT_DIR/stackshot/fleet/client.py get roster`: the Overview's Board column reads each agent's own board from it |
 | `SALA_STACKSHOT_DIR` | `~/stackshot`: where stackshot's checkout is, sala's one knob for it (`config.example`). Read from the environment here, not from sala's config file, so a unit that needs another path sets it in its own `Environment=`. Set empty on a machine with no stackshot: no roles command |
 | `SALA_WEB_SALA_MODELS` | `$XDG_STATE_HOME/salamander/models.tsv` (sala's model record; missing or unreadable = none) |
 | `SALA_WEB_TERMINAL_URL` | `/tty/?arg=` (ttyd on the same host, `--base-path /tty`; the tmux session name is appended); with `SALA_WEB_PATH_PREFIX` set, the prefix first. A value set here is used as written |
 | `SALA_WEB_PATH_PREFIX` | empty = served at the root. `/sessions` when a strip-prefix reverse proxy serves the app at `https://host/sessions/` (`docs/web-proxy.md`, *Under a path prefix*); also read from sala's config file |
 | `SALA_WEB_STACKSHOT_TOKEN` | `$XDG_CONFIG_HOME/stackshot/client.token`: stackshot's client token file, sent as the bearer and never kept or logged (*Board items*) |
 | `SALA_WEB_STACKSHOT_URL` | `$XDG_CONFIG_HOME/stackshot/client.url`: the file with stackshot's server address; `STACKSHOT_URL` in the environment wins, as for stackshot's own client |
-| `SALA_WEB_HOME_BOARD` | the name the Overview's Board column gives an agent of stackshot's project record. Unset: the last segment of `[instance] board_url` (`https://host/home` is `home`), else `[instance] name`, else empty |
+| `SALA_WEB_HOME_BOARD` | the home board's name, the name of a bare item id of this machine's own board. Unset: the last segment of `[instance] board_url` (`https://host/home` is `home`), else `[instance] name`, else empty |
 | `SALA_WEB_STACKSHOT_WEB` | the board as a phone reaches it; an item's page is `<this>/items/<n>`. Unset: `[instance] board_url` in `~/.config/stackshot/stackshot.toml`, else empty, and an item in `api/board-items` carries no link. Set to an empty string to turn the links off |
 | `SALA_WEB_SALA_CMD` | `sala`: the command the New session form queues through (`<this> op spawn …`, `<this> spawn --suggest-name …`), split on spaces; a bare name is looked for on PATH, then at `~/.local/bin/sala` and `~/salamander/bin/salamander` |
 | `SALA_WEB_SAID_VOUCH` | on. Also read from sala's config file. `0`, `off`, `no` or `false` turns the said-vouch task off (*Said vouch*); read on each cycle, so no restart is needed |

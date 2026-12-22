@@ -180,7 +180,7 @@ def test_prices_are_list_price_with_each_cache_tier_apart():
     assert SPD.price("claude-haiku-5-5", [100] * 5) == pytest.approx(0.0000935)
     # a Bedrock id is the same model at the same price
     assert SPD.price("global.anthropic.claude-sonnet-5-5-v1:0", [1000, 2000, 3000, 4000, 500]) == pytest.approx(0.0244)
-    assert SPD.price("claude-opus-4-8", [1, 1, 1, 1, 1]) is None     # no rate: None, never 0
+    assert SPD.price("claude-opus-4-7", [1, 1, 1, 1, 1]) is None     # no rate: None, never 0
 
 
 @pytest.mark.parametrize("model, usd", [
@@ -293,12 +293,12 @@ def test_a_model_without_a_price_is_listed_not_counted_as_zero(w):
     w.registry("aws-one", A, lane="aws-platform")
     w.transcript(A,
                  line("p", "us.anthropic.claude-haiku-5-5-v1:0", "2026-10-12T00:00:00Z", inp=1_000_000),   # a Bedrock id: Haiku 5.5, $0.10
-                 line("u1", "claude-opus-4-8", "2026-10-12T00:00:01Z", out=1000),
-                 line("u2", "claude-opus-4-8", "2026-10-12T00:00:02Z", out=2000),
+                 line("u1", "claude-opus-4-7", "2026-10-12T00:00:01Z", out=1000),
+                 line("u2", "claude-opus-4-7", "2026-10-12T00:00:02Z", out=2000),
                  line("s", "<synthetic>", "2026-10-12T00:00:03Z", out=5))
     aws = w.lane(w.count(), "aws-platform")
     assert aws["monthUsd"] == pytest.approx(0.1) and [m["model"] for m in aws["models"]] == ["claude-haiku-5-5"]
-    assert aws["unpriced"] == [{"model": "claude-opus-4-8", "calls": 2, "tokens": 3000}]
+    assert aws["unpriced"] == [{"model": "claude-opus-4-7", "calls": 2, "tokens": 3000}]
     assert aws["calls"] == 3      # the replies that were counted or listed; a <synthetic> refusal is neither
 
 

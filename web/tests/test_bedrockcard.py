@@ -58,6 +58,7 @@ class Fake:
 
     def __init__(self):
         self.calls, self.series, self.fail = [], {}, None
+        self.by_model = {}   # {ModelId: {tag (i, o, r or w): [(hour datetime, value)]}}: answers a query by the id it asks for
 
     def __call__(self, argv, env, timeout):
         self.calls.append({"argv": argv, "env": env, "timeout": timeout})
@@ -67,7 +68,8 @@ class Fake:
             return self.fail[0], "", self.fail[1]
         out = []
         for q in json.loads(argv[argv.index("--metric-data-queries") + 1]):
-            pts = self.series.get(q["Id"], [])
+            m = q["MetricStat"]["Metric"]
+            pts = self.by_model.get(m["Dimensions"][0]["Value"], {}).get(q["Id"][0]) or self.series.get(q["Id"], [])
             out.append({"Id": q["Id"], "Label": q["Id"], "Timestamps": [hour(t) for t, _ in pts], "Values": [v for _, v in pts], "StatusCode": "Complete"})
         return 0, json.dumps({"MetricDataResults": out}), ""
 
@@ -598,7 +600,7 @@ def dimensions(call) -> list[str]:
 
 def test_the_lane_reads_its_three_pinned_base_ids_and_the_key_card_its_profile_ids(fake, lane, monkeypatch, tmp_path):
     got = ask_lane(lane)
-    assert got["state"] == "ok" and dimensions(fake.calls[0]) == LANE_IDS
+    assert got["state"] == "ok" and dimensions(fake.calls[0])[:3] == LANE_IDS
     assert [m["name"] for m in got["models"]] == ["opus", "sonnet", "haiku"] and [m["model"] for m in got["models"]] == \
         ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
     monkeypatch.setenv("SALA_BEDROCK_SM_CARD", "on")
@@ -609,9 +611,9 @@ def test_the_lane_reads_its_three_pinned_base_ids_and_the_key_card_its_profile_i
 
 
 def test_the_lane_ids_come_from_the_lane_settings(fake, lane, monkeypatch):
-    monkeypatch.setenv("SALA_LANE_BEDROCK_SONNET_MODEL", "global.anthropic.claude-sonnet-5-6")
+    monkeypatch.setenv("SALA_LANE_BEDROCK_SONNET_MODEL", "global.anthropic.claude-sonnet-9-9")
     got = ask_lane(lane)
-    assert dimensions(fake.calls[0]) == [LANE_IDS[0], "global.anthropic.claude-sonnet-5-6", LANE_IDS[2]]
+    assert dimensions(fake.calls[0])[:3] == [LANE_IDS[0], "global.anthropic.claude-sonnet-9-9", LANE_IDS[2]]
     assert got["models"][1]["model"] == ""   # a model the price table does not know is counted and shown unpriced
 
 
@@ -672,4 +674,54 @@ def test_the_spend_answer_carries_the_counts_on_the_bedrock_lane_only(world, fak
             time.sleep(0.02)
         assert got.get("state") == "ok" and [m["name"] for m in got["models"]] == ["opus", "sonnet", "haiku"]
         assert "aws" not in lanes.get("aws-platform", {})   # the aws-platform card is not on Bedrock and is untouched
-        assert len(fake.calls) == 1 and dimensions({"argv": fake.calls[0]["argv"]}) == LANE_IDS
+        assert len(fake.calls) == 1 and dimensions({"argv": fake.calls[0]["argv"]})[:3] == LANE_IDS
+
+
+# ── the models a lane used before its settings changed ───────────────────────
+
+def _id(model: str) -> str:
+    return f"global.anthropic.{model}"
+
+
+def test_the_newest_models_have_their_list_prices():
+    for model, row in {"claude-opus-5-6": (4, 5, 8, 0.20, 20), "claude-sonnet-5-6": (2, 2.5, 4, 0.10, 10), "claude-opus-4-8": (5, 6.25, 10, 0.50, 25)}.items():
+        assert SPD.PRICES.get(model) == row, model
+        assert SPD.price(_id(model), [1_000_000, 0, 0, 0, 0]) == row[0]
+
+
+def test_an_earlier_pin_still_counts_in_every_period_at_its_own_price(fake, lane, monkeypatch):
+    monkeypatch.setenv("SALA_LANE_BEDROCK_OPUS_MODEL", _id("claude-opus-5-6"))
+    monkeypatch.setenv("SALA_LANE_BEDROCK_SONNET_MODEL", _id("claude-sonnet-5-6"))
+    fake.by_model = {_id("claude-opus-5-5"): {"i": [(kst(2026, 12, 15, 5), 1_000_000), (kst(2026, 11, 20, 5), 2_000_000)], "o": [(kst(2026, 12, 15, 5), 100_000)]},
+                     _id("claude-opus-5-6"): {"i": [(kst(2026, 12, 15, 6), 1_000_000)]},
+                     _id("claude-opus-4-8"): {"i": [(kst(2026, 11, 3, 5), 1_000_000)]}}
+    got = ask_lane(lane)
+    assert len(fake.calls) == 1
+    total = got["total"]
+    assert total["month"]["in"] == 2_000_000 and total["month"]["usd"] == round((1_000_000 * 4 + 100_000 * 20 + 1_000_000 * 4) / 1e6, 4)
+    assert total["lastMonth"]["in"] == 3_000_000 and total["lastMonth"]["usd"] == round((2_000_000 * 4 + 1_000_000 * 5) / 1e6, 4) and not total["lastMonth"]["partial"]
+    rows = {m["model"]: m for m in got["models"]}
+    assert rows["claude-opus-5-5"]["week"]["usd"] == round((1_000_000 * 4 + 100_000 * 20) / 1e6, 4)   # a model with tokens this week has its row
+    assert rows["claude-opus-5-6"]["week"]["usd"] == 4.0
+    assert "claude-opus-4-8" not in rows   # none this week and not pinned: counted in last month's total, with no row of its own
+
+
+def test_a_model_with_no_tokens_this_week_and_no_pin_has_no_row_but_the_pins_always_do(fake, lane):
+    got = ask_lane(lane)
+    assert [m["name"] for m in got["models"]] == ["opus", "sonnet", "haiku"]
+    assert got["total"]["week"]["usd"] == 0.0 and got["total"]["week"]["partial"] is False
+
+
+def test_the_lane_asks_each_priced_model_once_in_one_call(fake, lane, monkeypatch):
+    monkeypatch.setenv("SALA_LANE_BEDROCK_OPUS_MODEL", _id("claude-opus-5-6"))
+    ask_lane(lane)
+    ids = dimensions(fake.calls[0])
+    assert len(fake.calls) == 1 and len(ids) == len(set(ids))
+    assert {SPD.normalize_model(i) for i in ids} >= set(SPD.PRICES) and ids[:3] == [_id("claude-opus-5-6"), LANE_IDS[1], LANE_IDS[2]]
+    assert len(ids) * 4 <= 500   # GetMetricData takes at most 500 queries
+
+
+def test_the_key_card_still_reads_only_its_own_profiles(fake, monkeypatch, tmp_path):
+    card, _ = card_at(tmp_path, kst(2026, 12, 16, 10))
+    assert ask(card)["state"] == "ok"
+    assert dimensions(fake.calls[0]) == [IDS["opus"], IDS["sonnet"], IDS["haiku"]]

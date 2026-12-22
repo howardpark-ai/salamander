@@ -5,7 +5,8 @@ one price table: nothing here copies a price; CloudWatch has one cache write cou
 5 minute rate) and a marker at a daily token line.
 
 The same read also gives the bedrock LANE card its counts (LaneCounts): the ModelId is then each of the lane's pinned base model ids
-(SALA_LANE_BEDROCK_OPUS_MODEL, _SONNET_MODEL, _HAIKU_MODEL), the credential the one below. That read does not depend on SALA_BEDROCK_SM_CARD.
+(SALA_LANE_BEDROCK_OPUS_MODEL, _SONNET_MODEL, _HAIKU_MODEL) and every other priced model's global id (lane_profiles), so a model the lane
+was pinned to earlier still counts, the credential the one below. That read does not depend on SALA_BEDROCK_SM_CARD.
 
 It is meant to be removed: SALA_BEDROCK_SM_CARD off (the default) means no card, and not one call to CloudWatch. The settings are read at each
 ask (sala_setting: the environment, else sala's config file), so a change needs no restart:
@@ -107,11 +108,15 @@ def settings() -> dict:
 
 
 def lane_profiles() -> list[dict]:
-    """The bedrock lane's three pinned base model ids as read entries (the ModelId is the id itself): opus, sonnet, haiku."""
+    """The bedrock lane's read entries (the ModelId is the id itself): its three pinned base model ids first (opus, sonnet, haiku), then
+    "global.anthropic.<row>" for every other row of the price table, so a model the lane was pinned to earlier still counts in every period.
+    One get-metric-data call asks for all of them; an id with no data answers empty."""
     out = []
     for fam, (name, default) in LANE_MODEL_SETTINGS.items():
         mid = sala_setting(name).strip() or default
         out.append({"model": SPD.normalize_model(mid) if SPD.normalize_model(mid) in SPD.PRICES else "", "name": fam, "arn": mid})
+    taken = {p["arn"] for p in out}
+    out += [{"model": row, "name": row, "arn": f"global.anthropic.{row}"} for row in SPD.PRICES if f"global.anthropic.{row}" not in taken]
     return out
 
 
@@ -336,7 +341,12 @@ class LaneCounts:
         got = self.reader.read(cfg, profiles, now)
         series = got.pop("series", None)
         out = {**head, **got}
-        return {**out, **figures(series, profiles, now, reset)} if series is not None else out
+        if series is None:
+            return out
+        fig = figures(series, profiles, now, reset)
+        pinned = len(LANE_MODEL_SETTINGS)   # the pinned ids always have their row; another model has one only with tokens this week (the totals keep all)
+        fig["models"] = [m for n, m in enumerate(fig["models"]) if n < pinned or any(m["week"][f] for f in ("in", "out", "cacheRead", "cacheWrite"))]
+        return {**out, **fig}
 
 
 __all__ = ["BedrockCard", "LaneCounts", "settings", "parse_profiles", "figures", "read_metrics", "Unreadable"]
