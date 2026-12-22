@@ -27,8 +27,9 @@ chat. A reply that opens with `[sessions only]` is `to` "sessions" whatever star
 reply was blocked and the session is writing again; that line is voided (`void_last`). The writer takes `status="refused"` when the caller knows.
 
 SENDS (`write_send`, `sala chat send`): a line the chat session stored on purpose, `src` "send". It also holds `send` (answer, urgent or news), and when given `soon`,
-`reason`, `kept` (the open promise ids it answers) or `reply_to` (an id named with `--to` that has no open record). The same words sent twice in one turn are one line,
-except that an urgent send is only ever a repeat of an urgent one with the same reason.
+`reason`, `kept` (the open promise ids it answers) or `reply_to` (an id named with `--to` that has no open record). The same words sent twice in one turn with the same
+`--to`, interim and soon are one line, except that an urgent send is only ever a repeat of an urgent one with the same reason. A sent line is never taken for the copy of
+transcript text: the screen, the panel and the notice read it from the store as sent.
 An urgent send's body opens with the urgent line readyauto.py reads. The Stop's final reply of a turn that sent an answer or an urgent message (not an interim one), or
 those same words, is stored to "sessions". A turn starts after the last input line (or claim), and, for the final reply, after the last turn_end unless the Stop
 continues a blocked one. A void (`void_last`) never names a sent line.
@@ -795,7 +796,7 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
                to_id: str = "", zone=None, ts_ms: int | None = None) -> tuple[str, bool]:
     """Store a message the chat session sends (`sala chat send`): (its line id, True when this call wrote it). `to_id`: a promise record id; an open one of this
     session goes in `kept` (it closes when the chat draws the line), any other in `reply_to`. `interim` opens a promise record with the line. The same words already
-    sent in this turn (for urgent: the same urgent message, reason included): that line's id and False. Raises ValueError for a message that is refused and OSError when the line or its record cannot be written; either
+    sent in this turn with the same `to_id`, `interim` and `soon` (for urgent: the same urgent message, reason included): that line's id and False. Raises ValueError for a message that is refused and OSError when the line or its record cannot be written; either
     way nothing is stored."""
     if any(i != to_id for i in CT.kept_ids(body)):
         raise ValueError("name the promise with --to q:<id>, not with a kept marker")
@@ -827,8 +828,15 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
             extra["reply_to"] = to_id
     had: list[str] = []
 
+    def repeats(r: dict) -> bool:
+        if (r.get("reply_to") or (r.get("kept") or [""])[0], r.get("label") == "pre-answer", bool(r.get("soon"))) != (to_id, interim, soon):
+            return False
+        if send == "urgent":
+            return r.get("send") == "urgent" and _norm(r.get("body")) == _norm(body)
+        return _words_of(r.get("body")) == words
+
     def once(stem: str) -> str | None:
-        had.extend(r["id"] for r in _turn_sends(_raw(root, session, stem=stem), ends=False) if (r.get("send") == "urgent" and _norm(r.get("body")) == _norm(body) if send == "urgent" else _words_of(r.get("body")) == words))
+        had.extend(r["id"] for r in _turn_sends(_raw(root, session, stem=stem), ends=False) if repeats(r))
         return had[0] if had else None
 
     def opened(line: dict, stem: str) -> None:
@@ -1006,11 +1014,12 @@ def _own_names(root: Path, session: str) -> frozenset[str]:
 
 
 def _holds(rows: list[dict], session, body: str, ts_ms: int) -> bool:
-    """True when one of `rows` is a reply of `session` (a name, or a set of the names it had) with these words (any status: a refused reply counts as stored) written not before the transcript's `ts_ms`."""
+    """True when one of `rows` is a reply of `session` (a name, or a set of the names it had) with these words (any status: a refused reply counts as stored) written not before the transcript's `ts_ms`.
+    A sent line (`src` "send") is not a stored copy of any reply."""
     want = _norm(CT.strip_markers(body))
     names = {session} if isinstance(session, str) else session
     for d in rows:
-        if d.get("from") in names and d.get("kind", "text") == "text" and isinstance(d.get("body"), str) and _norm(CT.strip_markers(d["body"])) == want \
+        if d.get("from") in names and d.get("kind", "text") == "text" and d.get("src") != "send" and isinstance(d.get("body"), str) and _norm(CT.strip_markers(d["body"])) == want \
                 and isinstance(d.get("ts"), int) and d["ts"] >= ts_ms - LATE_MS:
             return True
     return False
@@ -1269,7 +1278,7 @@ def compare(root: Path, session: str, *, sess, projects_dir: Path, owner: str, h
         else:      # the owner's words as the screen draws them: without Claude Code's pasted_content wrapper and any system-reminder block
             text = TR.PASTED_RE.sub("", TR.REMINDER_RE.sub("", text)).strip()
         hit = at.get(r["id"]) if r["kind"] == "text" else None
-        if hit is None and r["kind"] == "text" and r["status"] == "ok" and r["from"] != "other" and r["to"] != "sessions" and r["id"] not in void:      # a line the screen leaves out never takes a message
+        if hit is None and r["kind"] == "text" and r.get("src") != "send" and r["status"] == "ok" and r["from"] != "other" and r["to"] != "sessions" and r["id"] not in void:      # a line the screen leaves out never takes a message
             hit = next((i for i, (ro, tx) in enumerate(screen) if not used[i] and ro == role and _same(tx, text)), None)
             if hit is not None:
                 used[hit] = True

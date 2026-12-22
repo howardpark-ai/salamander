@@ -30,7 +30,9 @@ USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>] [--inte
   --reason TEXT     why it is urgent (one line, 3 characters or more)
 
   After a non-interim answer or an urgent message, or when it repeats a sent message word for word, the turn's final reply stays off the chat.
-  The same words sent twice in one turn are stored once; an urgent message is never dropped as a repeat of another kind.
+  The same words sent twice in one turn with the same --to, --interim and --soon are stored once; an urgent message is never
+  dropped as a repeat of another kind.
+  A --to that names no open promise still stores the message and warns on stderr.
 
   Exit: 0 stored, 1 refused or not written (nothing is stored), 2 a wrong call."""
 
@@ -44,7 +46,7 @@ class Refused(Exception):
 
 
 def parse(argv: list[str]) -> dict:
-    opts = {"kind": "", "to": "", "interim": False, "soon": False, "reason": ""}
+    opts = {"kind": "", "to": None, "interim": False, "soon": False, "reason": ""}
     args = list(argv)
     while args:
         a = args.pop(0)
@@ -110,13 +112,15 @@ def send(opts: dict) -> str:
     body = sys.stdin.buffer.read().decode("utf-8", "replace")
     command = CFG.sala_setting("SALA_CHAT_SEND_CHECK").strip()
     if command and body.strip():
-        check(command, {"session": name, "body": body, **opts})
+        check(command, {"session": name, "body": body, **opts, "to": opts["to"] or ""})
     try:
         zone = tz.zone()
     except Exception:      # noqa: BLE001 - as the hooks: no zone is the process's own
         zone = None
     rid, wrote = CS.write_send(state, name, body, send=opts["kind"], owner=CFG.owner_name(), interim=opts["interim"], soon=opts["soon"],
-                               reason=opts["reason"], to_id=opts["to"][2:], zone=zone)
+                               reason=opts["reason"], to_id=(opts["to"] or "")[2:], zone=zone)
+    if opts["to"] is not None and not any(r["id"] == rid and r.get("kept") for r in CS.lines(state, name)):
+        print(f"sala chat send: warning: --to '{opts['to']}' names no open promise of this session; the message is stored and closes no row", file=sys.stderr)
     if not wrote:
         return f"already sent this turn as {rid}; stored once"
     return f"sent {rid}" + (f"\npromise open: answer it with --to q:{rid}" if opts["interim"] else "")

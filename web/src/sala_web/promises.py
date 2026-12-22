@@ -136,16 +136,15 @@ def clause_of(text: str) -> str:
 
 def _asked(root: Path, session: str, line: dict, stem: str) -> dict | None:
     """The owner's message that started the turn of the reply `line`: his last one stored before it, when it is what started the turn (chatstore.origin_of). None for a turn
-    something else started: his last message is then another matter, and two promises made in such turns are not one request. A sent line (`src` "send") does not ask who
-    started the turn: its request is his last input line before it. Called under the store's append lock."""
+    something else started: his last message is then another matter, and two promises made in such turns are not one request (a sent line `sala chat send` wrote, too).
+    Called under the store's append lock."""
     from . import chatstore as CS, promiselink as PL, stripproject as SP
-    before, sent = [], False
+    before = []
     for r in CS._raw(root, session, stem=stem):
         if r.get("id") == line["id"]:
-            sent = r.get("src") == "send"
             break
         before.append(r)
-    if not sent and CS.origin_of(before) != "human":
+    if CS.origin_of(before) != "human":
         return None
     found = [r for r in CS.taken_up(before) if r.get("from") == "user" and isinstance(r.get("body"), str)]
     return {"id": found[-1]["id"], "ts": found[-1].get("ts"), "title": SP.title_of(found[-1]["body"]), "item": PL.item_in(found[-1]["body"])} if found else None
