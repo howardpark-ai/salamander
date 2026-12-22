@@ -1054,7 +1054,7 @@ async function loadSessions() {
 }
 /* Which of the two a view reads. A view that draws sessions reads the whole list (api/sessions). The chat view, and the pages that draw none, read only the rows of
    the chat session and of the sessions a held message or a wake waits on (api/chat/session): the chat never asks for the list. */
-const listWanted = (h = here()) => !(h === "#chat" || jobsHash(h) || harnessHash(h) || machinesHash(h) || usageHash(h) || boardShown(h));
+const listWanted = (h = here()) => !(h === "#chat" || jobsHash(h) || harnessHash(h) || boardShown(h));   // the Machines and Usage tabs count the listed agents (sessions.js paintCounts)
 const refreshSessions = () => (listWanted() ? loadSessions() : loadSessionRows());
 const ROWS_MAX = 20;   // the names api/chat/session takes beside the chat's (routes_chat.py ALSO_MAX)
 function waitedFor() {
@@ -5624,7 +5624,7 @@ paintShellTip();
   const opening = !bare ? here() : last === "#sessions" || hashName(last) !== null ? last : SalaAddress.fallback(!!chatSessionName());
   const wholeList = listWanted((window.SalaV3Advanced && SalaV3Advanced.route(opening)) || opening);
   if (wholeList) await lanes;
-  const asked = wholeList ? await loadSessions() : await loadSessionRows(window.SalaFirstRead && window.SalaFirstRead.rows);
+  const asked = wholeList ? await readList() : await loadSessionRows(window.SalaFirstRead && window.SalaFirstRead.rows);   // readList: a tab drawn above has asked already
   restoreHeld(asked);   // what a reload left held for a sleeping session comes back before the chat is drawn
   const name = hashName();
   if (name) perfMark("restore", { session: name });

@@ -12,7 +12,7 @@ import os
 
 import pytest
 
-from conftest import NAME
+from conftest import NAME, advanced_on
 from helpers_board_items_ui import wait_for
 from helpers_chat_layer_ui import write
 from helpers_chat_session_view_ui import DESKTOP, PHONE, open_page
@@ -68,6 +68,14 @@ def test_leaving_the_chat_for_a_session_view_reads_the_list_then(readable, brows
     browser.evaluate("go('#s=%s'); ''" % SLEEPER)
     assert wait_for(browser, "state.sleepView === %s" % json.dumps(SLEEPER), 20.0), browser.evaluate("[location.href, state.selected]")
     assert browser.evaluate(LIST_READS) == 1
+
+
+def test_a_tab_that_counts_the_agents_reads_the_list_once_at_its_start(served, browser, monkeypatch):
+    watch(browser)
+    advanced_on(served)   # Machines is a view only Advanced shows
+    open_page(browser, served, monkeypatch, DESKTOP, hash_="machines", ready=False, layer=True)
+    assert wait_for(browser, "(document.getElementById('ov-n-agents') || {}).textContent === '1'", 20.0), browser.evaluate("[location.href, window.__asked]")
+    assert browser.evaluate(LIST_READS) == 1, browser.evaluate("window.__asked")
 
 
 def hold_a_message(browser, served, wake) -> None:
