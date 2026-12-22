@@ -357,10 +357,15 @@ async function savePrefs(patch) {
    (or the old order) over the stored one; a drag of one project's agents rewrote every project's. So: `compute(list)` gives the
    new list from a list (the page's copy first, so the page redraws at once), the server's current list is read, `compute` is
    applied to THAT, and only that key is sent. When the server's list cannot be read nothing is sent (and the setting says so). */
-const listSaves = {};
-async function saveList(key, compute) {
+const listSaves = {}, listWrites = {};
+function saveList(key, compute) {
   state.prefs[key] = compute(state.prefs[key] || []);
   const n = (listSaves[key] = (listSaves[key] || 0) + 1);
+  // one read-and-write of a list at a time: two in flight can reach the server in either order, and the older one would stay
+  const write = () => writeList(key, compute, n);
+  return (listWrites[key] = Promise.resolve(listWrites[key]).then(write, write));
+}
+async function writeList(key, compute, n) {
   let cur;
   try {
     const r = await apiFetch("api/prefs", { cache: "no-store" });

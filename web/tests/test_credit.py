@@ -6,7 +6,6 @@ The Admin API is a fake here; the real key file is never read. The card itself i
 when one is installed (conftest.py: `browser`), else those tests are skipped."""
 
 import json
-import socket
 import threading
 import time
 import urllib.error
@@ -462,8 +461,6 @@ def lane_creds(d, sub="max", tier="tier_a_20x"):
 def page_app(tmp_path, monkeypatch):
     """start(saved=..., fresh=...) → the app on a loopback port, as after a restart: `saved` (an /api/credit answer
     and quota answers that old) on disk or none, upstream held at a gate until the test opens it."""
-    import uvicorn
-
     claude, team = tmp_path / "claude", tmp_path / "claude-team"
     (claude / "sessions").mkdir(parents=True)
     lane_creds(claude)
@@ -500,17 +497,8 @@ def page_app(tmp_path, monkeypatch):
                             admin_key=key)
         app = create_app(settings)
         app.state.quota.fetch = gated_usage
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
-        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-        t = threading.Thread(target=server.run, daemon=True)
-        t.start()
-        for _ in range(100):
-            if server.started:
-                break
-            time.sleep(0.05)
-        assert server.started
+        from helpers_serve import serve_app
+        server, t, port = serve_app(app)
         servers.append((server, t))
         return f"http://127.0.0.1:{port}"
 

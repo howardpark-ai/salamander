@@ -2,8 +2,6 @@
 
 import json
 import pytest
-import socket
-import threading
 import time
 import urllib.request
 from sala_web import credit as CR
@@ -91,22 +89,11 @@ CARDS = """(() => [...document.querySelectorAll("#q-cards > *")].map((c) => ({
 
 @pytest.fixture
 def page(world):
-    import uvicorn
-
     servers = []
 
     def start():
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
-        server = uvicorn.Server(uvicorn.Config(world["app"], host="127.0.0.1", port=port, log_level="warning"))
-        t = threading.Thread(target=server.run, daemon=True)
-        t.start()
-        for _ in range(100):
-            if server.started:
-                break
-            time.sleep(0.05)
-        assert server.started
+        from helpers_serve import serve_app
+        server, t, port = serve_app(world["app"])
         servers.append((server, t))
         return f"http://127.0.0.1:{port}"
 
