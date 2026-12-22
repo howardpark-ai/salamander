@@ -46,7 +46,7 @@ here_pane() {  # → "session|pid|uuid" for the calling pane, or fail
     [ -n "${TMUX_PANE:-}" ] || { echo "a note belongs to a pane: run it from the session that should continue" >&2; return 1; }
     local sess cpid uuid
     sess=$(tmux display -p -t "$TMUX_PANE" '#{session_name}' 2>/dev/null)
-    cpid=$(claude_pid_under "$(tmux display -p -t "$TMUX_PANE" '#{pane_pid}')" 2>/dev/null)
+    cpid=$(claude_pid_registered "$(tmux display -p -t "$TMUX_PANE" '#{pane_pid}')" 2>/dev/null)
     uuid=""; [ -n "$cpid" ] && uuid=$(registry_field "$cpid" sessionId 2>/dev/null); [ "$uuid" = null ] && uuid=""
     [ -n "$sess" ] && [ -n "$uuid" ] || { echo "no Claude session found in this pane" >&2; return 1; }
     echo "$sess|$cpid|$uuid"

@@ -116,7 +116,7 @@ pane="${2:-}"; sid="${3:-}"; [ -n "$pane" ] || die "drain needs a pane id"
 # whose drafts: the given session id, else the conversation the pane's claude process is on. Drafts carry
 # source_session_id, so a pane is only opened for ITS OWN drafts (a global check once opened
 # /feedback in a pane with none, that panel has no draft rows, and the drain reported "did not open")
-given="$sid"; [ -n "$sid" ] || sid=$(registry_field "$(claude_pid_under "$(tmux display -p -t "$pane" '#{pane_pid}' 2>/dev/null)" 2>/dev/null)" sessionId 2>/dev/null)
+given="$sid"; [ -n "$sid" ] || sid=$(registry_field "$(claude_pid_registered "$(tmux display -p -t "$pane" '#{pane_pid}' 2>/dev/null)" 2>/dev/null)" sessionId 2>/dev/null)
 # nothing queued for this conversation and no panel/gate already showing → nothing to do, and say so AT ONCE: before the
 # idle wait and the resize below, which cost a recycle seconds per pane for every pane that had nothing to send
 if ! drafts_queued "$sid" && ! drafts_panel_up "$pane" && ! drafts_gate_up "$pane"; then exit 0; fi

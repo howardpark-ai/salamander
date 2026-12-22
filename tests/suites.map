@@ -86,6 +86,7 @@ suite holdend lib/barepane.sh lib/continuedin.sh lib/feedback.sh lib/holders.py 
 suite holders lib/holders.py lib/hook.sh lib/ready.sh
 suite holdmatch lib/barepane.sh lib/continuedin.sh lib/feedback.sh lib/holders.py lib/note.sh lib/op.sh lib/plugin-reload.sh lib/ready.sh lib/recycle-request.sh lib/rename.sh lib/revive.sh lib/settings-apply.sh lib/stuck.sh lib/watch.sh lib/where.py lib/where.sh lib/wrapup.sh
 suite hookbeat lib/holders.py lib/hook.sh
+suite idle-reads-registered
 suite inbox-pick
 suite inboxboards lib/inboxhold.py lib/wrapup.sh tests/fake-inbox-client.py
 suite inboxboards2 lib/bgagents.py lib/inboxhold.py lib/pauseinfo.py lib/stackshot_record.py lib/wrapup.sh tests/fake-inbox-client.py

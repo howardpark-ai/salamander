@@ -110,7 +110,7 @@ set -- ${args[@]+"${args[@]}"}
 batch_child() { [ -n "${SALA_MODEL_BATCH_OUT:-}" ]; }
 batch_note() { batch_child || return 0; printf '%s\t%s\t%s\n' "$SESS" "$1" "${2:-}" >> "$SALA_MODEL_BATCH_OUT"; return 0; }   # <kind> [detail]
 
-session_cpid() { local pp; pp=$(tmux list-panes -t "$(tmux_win_t "$1")" -F '#{pane_pid}' 2>/dev/null) || return 1; claude_pid_under "${pp%%$'\n'*}"; }   # <session> → the claude in its first pane
+session_cpid() { local pp; pp=$(tmux list-panes -t "$(tmux_win_t "$1")" -F '#{pane_pid}' 2>/dev/null) || return 1; claude_pid_registered "${pp%%$'\n'*}"; }   # <session> → the claude in its first pane
 # launched_with <claude-pid> → "<model>\t<effort>" from the process's command line ("-" for a flag it does not carry)
 launched_with() {   # the awk of old, in the shell: the --flag value pairs first, then a --flag=value overrides, words split as ps's line was
     local m=- e=- m2="" e2="" w prev="" words IFS=$' \t\n' line m2set="" e2set=""

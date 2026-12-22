@@ -814,7 +814,7 @@ _set_pane_read() {
     tmux list-sessions >/dev/null 2>&1 || { echo wait; return 0; }
     tmux has-session -t "=$1" 2>/dev/null || { echo gone; return 0; }
     pp=$(tmux list-panes -t "$(tmux_win_t "$1")" -F '#{pane_pid}' 2>/dev/null | head -1)
-    c=$(claude_pid_under "$pp" 2>/dev/null) || { echo wait; return 0; }
+    c=$(claude_pid_registered "$pp" 2>/dev/null) || { echo wait; return 0; }
     registry_field_r sa "$c" startedAt
     case "$sa" in ''|*[!0-9]*) echo wait; return 0;; esac
     echo "live $sa $(proc_version "$c")"
@@ -2935,15 +2935,22 @@ _own_claude_under() {
               if (best == "") exit 1
               print best }'
 }
-# claude_pid_pushable <root-pid> → the claude under root a message can be pushed to: of several (an outer launcher claude with no registry row
-# above the session's own), the nearest one that has a registry row with a messaging socket that exists (_own_claude_under's rule among those
-# only, so a nested helper without a row stays ignored); none has one: claude_pid_under's pick, as before.
-claude_pid_pushable() {
+# _claude_pid_having <row|socket> <root-pid> → the claude under root that has what is asked: of several (an outer launcher claude with no
+# registry row above the session's own), the nearest one that has a registry row (row) or a row with a messaging socket that exists (socket)
+# (_own_claude_under's rule among those only, so a nested helper without a row stays ignored); none has one: claude_pid_under's pick, as before.
+_claude_pid_having() {
     local pids reg="" p c; _claude_pids_r pids || return 1
-    for p in $pids; do [ -n "$(session_socket "$p")" ] && reg+="$p "; done
-    if [ -n "$reg" ]; then c=$(_own_claude_under "$1" $reg) && [ -n "$c" ] && { printf '%s\n' "$c"; return 0; }; fi
-    _own_claude_under "$1" $pids
+    for p in $pids; do
+        if [ "$1" = socket ]; then [ -n "$(session_socket "$p")" ] && reg+="$p "; else [ -r "$SALA_REG_DIR/$p.json" ] && reg+="$p "; fi
+    done
+    if [ -n "$reg" ]; then c=$(_own_claude_under "$2" $reg) && [ -n "$c" ] && { printf '%s\n' "$c"; return 0; }; fi
+    _own_claude_under "$2" $pids
 }
+# claude_pid_pushable <root-pid> → the claude under root a message can be pushed to (has a row and a socket that exists)
+claude_pid_pushable() { _claude_pid_having socket "$1"; }
+# claude_pid_registered <root-pid> → the claude under root whose registry row holds the session's state: what a caller that READS state
+# (idle, status, model, conversation id, lane) asks. Callers that stop, kill or test "does the pane run a claude" keep claude_pid_under.
+claude_pid_registered() { _claude_pid_having row "$1"; }
 claude_alive() {  # <pid> → 0 while that pid is a process named claude (a number reused by another program is not)
     local _c=""
     [ -n "${1:-}" ] || return 1
@@ -3307,7 +3314,7 @@ _hold_listed() {  # <uuid> → 0 when a pane on the deferred list hosts this con
     [ -s "$SALA_DEFERRED" ] || return 1
     while IFS=$'\t' read -r sess _r; do
         pp=$(tmux list-panes -t "$(tmux_win_t "$sess")" -F '#{pane_pid}' 2>/dev/null </dev/null | head -1)
-        [ -n "$pp" ] && c=$(claude_pid_under "$pp" </dev/null) && registry_conv_r cv "$c" && [ "$cv" = "$1" ] && return 0
+        [ -n "$pp" ] && c=$(claude_pid_registered "$pp" </dev/null) && registry_conv_r cv "$c" && [ "$cv" = "$1" ] && return 0
     done < "$SALA_DEFERRED"
     return 1
 }
@@ -5074,7 +5081,7 @@ net_stopped_sessions() {
     local s pane pid
     for s in "$@"; do
         pane=$(tmux list-panes -t "$(tmux_win_t "$s")" -F '#{pane_pid}' 2>/dev/null | head -1); [ -n "$pane" ] || continue
-        pid=$(claude_pid_under "$pane" 2>/dev/null); [ -n "$pid" ] && echo "$s|$pid"
+        pid=$(claude_pid_registered "$pane" 2>/dev/null); [ -n "$pid" ] && echo "$s|$pid"
     done | net_scan
 }
 
@@ -7387,7 +7394,7 @@ end_stuck_claude() {  # <pane> <session> <claude-pid>
     [ -n "$paneid" ] && [ -n "$panepid" ] || { STUCK_WHY="the pane cannot be read"; return 1; }
     if [ "$pid" = "$$" ] || is_under "$$" "$pid" || { [ -n "${TMUX_PANE:-}" ] && [ "$TMUX_PANE" = "$paneid" ]; }; then STUCK_WHY="it is the session this command runs in"; return 1; fi
     [ "$pid" != "$panepid" ] || { STUCK_WHY="the claude is the pane's own process: no shell to come back to"; return 1; }
-    [ "$(claude_pid_under "$panepid" 2>/dev/null)" = "$pid" ] || { STUCK_WHY="pid $pid is not the claude under pane $paneid"; return 1; }
+    [ "$(claude_pid_under "$panepid" 2>/dev/null)" = "$pid" ] || [ "$(claude_pid_registered "$panepid" 2>/dev/null)" = "$pid" ] || { STUCK_WHY="pid $pid is not the claude under pane $paneid"; return 1; }
     _stuck_identity "$pid" || return 1
     envpane=$(proc_env_val "$pid" TMUX_PANE) || envpane=""
     [ -z "$envpane" ] || [ "$envpane" = "$paneid" ] || { STUCK_WHY="pid $pid started in pane $envpane, not $paneid"; return 1; }

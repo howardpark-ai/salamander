@@ -339,7 +339,7 @@ _reload_locked() {
             continue
         fi
         ppid=$(tmux list-panes -t "$(tmux_win_t "$sess")" -F '#{pane_pid}' 2>/dev/null | head -1)
-        pid=""; [ -z "$ppid" ] || pid=$(claude_pid_under "$ppid" 2>/dev/null)
+        pid=""; [ -z "$ppid" ] || pid=$(claude_pid_registered "$ppid" 2>/dev/null)
         if [ -z "$pid" ]; then
             if _reload_shown; then if is_sleeping "$sess"; then echo "$sess: skipped: asleep"; else echo "$sess: skipped: no claude in its pane"; fi; fi
             [ -z "$RELOAD_ONLY" ] || rc=1
