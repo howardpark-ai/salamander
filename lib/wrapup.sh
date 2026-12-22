@@ -334,7 +334,7 @@ sleep_ready() {
     pane=$(tmux list-panes -t "$(tmux_win_t "$sess")" -F '#{pane_id}' 2>/dev/null | head -1)
     ppid=$(tmux list-panes -t "$(tmux_win_t "$sess")" -F '#{pane_pid}' 2>/dev/null | head -1)
     [ -n "$pane" ] && [ -n "$ppid" ] || { _sleep_no "no tmux pane"; return 1; }
-    pid=$(claude_pid_under "$ppid" 2>/dev/null)
+    pid=$(claude_pid_registered "$ppid" 2>/dev/null)
     [ -n "$pid" ] || { _sleep_no "no claude is running in its pane"; return 1; }
     is_rc_child "$pid" && { _sleep_no "a Remote Control served session"; return 1; }
     _proc_lane_r lane "$pid"
@@ -717,7 +717,7 @@ agent_sleep_cap() { case "${SALA_AGENT_SLEEP_PER_TICK:-1}" in ''|*[!0-9]*) echo 
 agent_idle_age_r() {
     local ag_pp ag_pid ag_st ag_age; printf -v "$1" %s -1
     ag_pp=$(tmux list-panes -t "$(tmux_win_t "$2")" -F '#{pane_pid}' 2>/dev/null | head -1); [ -n "$ag_pp" ] || return 1
-    ag_pid=$(claude_pid_under "$ag_pp" 2>/dev/null); [ -n "$ag_pid" ] || return 1
+    ag_pid=$(claude_pid_registered "$ag_pp" 2>/dev/null); [ -n "$ag_pid" ] || return 1
     registry_field_r ag_st "$ag_pid" statusUpdatedAt
     [[ ${ag_st:0:10} =~ ^[0-9]{10}$ ]] || return 1
     _stamp_age_r ag_age "$ag_st"; printf -v "$1" %s "$ag_age"

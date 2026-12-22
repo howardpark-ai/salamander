@@ -26,7 +26,7 @@ shift; while [ $# -gt 0 ]; do case "$1" in --dry-run) DRY=1 ;; *) die "unknown o
 tmux has-session -t "=$name" 2>/dev/null || die "no tmux session '$name'"
 pane=$(tmux list-panes -t "$(tmux_win_t "$name")" -F '#{pane_id}' | head -1)
 panepid=$(tmux display -p -t "$pane" '#{pane_pid}')
-cpid=$(claude_pid_under "$panepid") || die "'$name': no claude process in the pane"
+cpid=$(claude_pid_registered "$panepid") || die "'$name': no claude process in the pane"
 old=$(registry_field "$cpid" sessionId); fork=$(registry_field "$cpid" parkedJobId); [ "$fork" = null ] && fork=""
 label=$(registry_field "$cpid" name)
 [ -n "$fork" ] || die "'$name' is not parked (registry has no parkedJobId for pid $cpid)"
@@ -64,7 +64,7 @@ why=$(resume_send "$pane" "$fork" "$cmd") || die "$why"
 resume_wait "$pane" "$fork" 30; rc=$?   # live, not merely started
 [ "$rc" = 2 ] && die "the resume started and died within 30 s — the pane is back at a shell, the error above its prompt; run by hand: $cmd"
 [ "$rc" = 0 ] || die "resume did not start within 30 s — the pane is at a shell; run by hand: $cmd"
-npid=""; for ((i=0; i<40; i++)); do npid=$(claude_pid_under "$(tmux display -p -t "$pane" '#{pane_pid}')"); b=$(registry_field "$npid" bridgeSessionId 2>/dev/null); [ -n "$b" ] && [ "$b" != null ] && break; sleep 1; done
+npid=""; for ((i=0; i<40; i++)); do npid=$(claude_pid_registered "$(tmux display -p -t "$pane" '#{pane_pid}')"); b=$(registry_field "$npid" bridgeSessionId 2>/dev/null); [ -n "$b" ] && [ "$b" != null ] && break; sleep 1; done
 if [ -n "${label:-}" ] && [ "$(registry_field "$npid" name)" != "$label" ]; then
     sleep 2; pane_rename "$pane" "$npid" "$label" && sleep 3   # the mod first, else /rename typed (lib/common.sh)
 fi

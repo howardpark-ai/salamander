@@ -987,7 +987,7 @@ op_auto_retired() {  # <op id> → a finished auto retire gives its place back a
 op_auto_idle_age() {  # <name> → on stdout the seconds the session has been idle (its registry row's status is idle since statusUpdatedAt); 1 and nothing when it is not idle or the row cannot say
     local ppid pid st stamp age
     ppid=$(tmux list-panes -t "$(tmux_win_t "$1")" -F '#{pane_pid}' 2>/dev/null | head -1); [ -n "$ppid" ] || return 1
-    pid=$(claude_pid_under "$ppid" 2>/dev/null); [ -n "$pid" ] || return 1
+    pid=$(claude_pid_registered "$ppid" 2>/dev/null); [ -n "$pid" ] || return 1
     registry_field_r st "$pid" status; [ "$st" = idle ] || return 1
     registry_field_r stamp "$pid" statusUpdatedAt; [[ ${stamp:0:10} =~ ^[0-9]{10}$ ]] || return 1
     _stamp_age_r age "$stamp"; echo "$age"
@@ -2042,7 +2042,7 @@ op_done() {  # <id> <result> — done; a model change adds a line for each sessi
 }
 op_stuck_plain() { op_finish "$1" stuck "$2"; }   # <id> <why> — not done, no claude -p: the count is the whole answer
 # op_claude_pid <session> → the pid of the claude in its pane, empty when there is none
-op_claude_pid() { local pp; pp=$(tmux list-panes -t "$(tmux_win_t "$1")" -F '#{pane_pid}' 2>/dev/null | head -n 1); [ -n "$pp" ] && claude_pid_under "$pp" 2>/dev/null; return 0; }
+op_claude_pid() { local pp; pp=$(tmux list-panes -t "$(tmux_win_t "$1")" -F '#{pane_pid}' 2>/dev/null | head -n 1); [ -n "$pp" ] && claude_pid_registered "$pp" 2>/dev/null; return 0; }
 # op_pids_of <sessions> → "<session>:<pid> …" (a session with no claude: "<session>:")
 op_pids_of() { local s out=""; for s in $1; do out="$out $s:$(op_claude_pid "$s")"; done; echo "${out# }"; }
 # op_no_set <id> <the sessions the verb names> <op_pids_of before the run> — a relaunching verb that ended well and left no relaunch set (a sweep
@@ -2074,7 +2074,7 @@ op_model_note() (
     [ -n "$want" ] && [ "${a[0]:-}" != --clear ] && [ "$want" != --clear ] || exit 0
     for s in $OP_TARGETS; do
         pp=$(tmux list-panes -t "$(tmux_win_t "$s")" -F '#{pane_pid}' 2>/dev/null | head -n 1); [ -n "$pp" ] || continue
-        c=$(claude_pid_under "$pp") || continue; [ -n "$c" ] || continue
+        c=$(claude_pid_registered "$pp") || continue; [ -n "$c" ] || continue
         ip=$(inplace_get "$c"); m=${ip%%$'\t'*}
         [ -n "$m" ] || m=$(proc_args "$c" | tr ' ' '\n' | awk -v w=--model 'p {print $0; exit} $0 == w {p=1; next} index($0, w "=") == 1 {print substr($0, length(w) + 2); exit}')
         [ -n "$m" ] || continue
@@ -2212,7 +2212,7 @@ op_push() {  # <tmux session> <text> → 0 pushed into that session's inbox · 1
     # "=$s:" (with the colon): list-panes reads a bare "=name" as a window/pane target and falls through to a PREFIX match, so the
     # retired "demo" would have found the live "demo-main" and delivered without its [for <owner>] line (tmux 3.6)
     pane=$(tmux list-panes -t "=$s:" -F '#{pane_id}' 2>/dev/null | head -1)
-    if [ -n "$pane" ] && cpid=$(claude_pid_under "$(tmux display -p -t "$pane" '#{pane_pid}' 2>/dev/null)" 2>/dev/null) && [ -n "$cpid" ] \
+    if [ -n "$pane" ] && cpid=$(claude_pid_pushable "$(tmux display -p -t "$pane" '#{pane_pid}' 2>/dev/null)" 2>/dev/null) && [ -n "$cpid" ] \
        && sock=$(session_socket "$cpid") && [ -n "$sock" ]; then
         if session_push "$sock" "$2" 2>/dev/null; then op_log "told $s (pid $cpid): ${2:0:120}"; return 0; fi
         return 2

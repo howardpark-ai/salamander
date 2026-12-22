@@ -212,7 +212,7 @@ lane_sessions() {
       tmux list-panes -a -F '#{session_name}|#{pane_pid}' 2>/dev/null | while IFS='|' read -r s pp; do claude_pid_under "$pp" >/dev/null 2>&1 && echo "$s"; done
     } | awk -v rc="$SALA_RC_SESSION" -v sh="$SALA_SHELL_SESSION" 'NF && $0 != rc && $0 != sh && !seen[$0]++' | LC_ALL=C sort
 }
-session_cpid() { local pp; tmux has-session -t "=$1" 2>/dev/null || return 1; pp=$(tmux list-panes -t "$(tmux_win_t "$1")" -F '#{pane_pid}' 2>/dev/null); claude_pid_under "${pp%%$'\n'*}"; }   # <session> → the claude in its first pane
+session_cpid() { local pp; tmux has-session -t "=$1" 2>/dev/null || return 1; pp=$(tmux list-panes -t "$(tmux_win_t "$1")" -F '#{pane_pid}' 2>/dev/null); claude_pid_registered "${pp%%$'\n'*}"; }   # <session> → the claude in its first pane
 # running_lane <session> → the lane its claude runs on (proc_lane): subscription-1 · api · subscription-2 · sdk · other (a config directory sala
 # does not know) · ? (unreadable); "-" when no claude runs there (a shell pane, or no tmux session)
 running_lane() { local c; c=$(session_cpid "$1") || { echo "-"; return; }; proc_lane "$c"; }
