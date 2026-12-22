@@ -13,6 +13,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import jobs as JB
+from . import schedules as SCH
 from .apphelpers import _err
 
 HEAD = {"Cache-Control": "no-store"}
@@ -20,6 +21,7 @@ HEAD = {"Cache-Control": "no-store"}
 
 def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
     peers = JB.PeerCache()
+    peer_runs = JB.PeerRuns()
 
     async def get_jobs(request: Request) -> Response:
         # this machine from the last reading of systemd (schedules.py's, served at once) with the switch state read now; the other machine
@@ -27,6 +29,17 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
         fresh = request.query_params.get("fresh") == "1"
         reading = st.schedules.get(fresh=fresh)
         out = await run_in_threadpool(JB.board, reading, settings.sala_state_dir, peers, fresh)
+        # one row a job name, each with its board; the page shows the boards of the signed-in user (jobs.py `boards_of`), whatever machine runs a job
+        table = SCH.job_boards()
+        who = await run_in_threadpool(owners.email_of, request) or ""
+        return JSONResponse(JB.arrange(out, table, JB.boards_of(who, table)), headers=HEAD)
+
+    async def get_runs(request: Request) -> Response:
+        # one job's runs as the other machine reads them (jobs.py PeerRuns: ssh, read only, kept 30 s); this machine's own are api/schedules/<job>/runs
+        name = request.path_params["job"]
+        if not JB.NAME_RE.match(name):
+            return _err(404, "no such job")
+        out = await run_in_threadpool(peer_runs.get, name, request.query_params.get("fresh") == "1")
         return JSONResponse(out, headers=HEAD)
 
     async def switch_job(request: Request) -> Response:
@@ -49,5 +62,6 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
 
     return [
         Route("/api/jobs", owned(get_jobs)),
+        Route("/api/jobs/{job}/runs", owned(get_runs)),
         Route("/api/jobs/{job}/switch", owned(switch_job), methods=["POST"]),
     ]

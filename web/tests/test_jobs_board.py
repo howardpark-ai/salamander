@@ -9,6 +9,9 @@ Held, no browser, no real unit and no real ssh:
   - GET /api/jobs and POST /api/jobs/<job>/switch are the owner's: a request that is not the owner's gets 403 and nothing runs;
   - the switch runs the real verb (bin/salamander job on|off, with a stand-in for systemctl and a unit folder in a temporary tree): the state and the
     log line say who changed it, the signed-in owner; the same state twice is the same answer; a job that is not on this machine is a 404 and ssh is not called;
+  - the page's scope is the user's boards, not a machine: `arrange` turns the rows of both machines into one row a job name (the copy that runs gives the
+    result; a standby copy never does), each with its board from job-boards.tsv, set by name for this machine's and the second machine's rows alike;
+  - a job's runs on the second machine are read over ssh with a read-only command (`python3 -m sala_web.jobs --runs NAME`), kept a short while;
   - GET /api/schedules is not changed by any of it.
 All names and addresses are invented (example.test); every file lives in the test's own temporary folder, which is locked while the test runs.
 """
@@ -110,9 +113,22 @@ def test_the_same_job_name_on_both_machines_is_two_rows_and_only_this_machines_c
     assert {r["machine"]: r["switchable"] for r in both} == {MINE: True, PEER: False}, "the other machine's row is read only whatever it says"
 
 
-@pytest.mark.parametrize("key", ["jobs.tab", "jobs.mach.off", "jobs.res.held", "jobs.f.elsewhere", "jobs.lane.none"])
+@pytest.mark.parametrize("key", ["jobs.tab", "jobs.mach.off", "jobs.res.held", "jobs.lane.none", "jobs.sw.runsOn", "jobs.chip.none", "jobs.f.board", "jobs.col.machine",
+                                 "jobs.help.machine", "jobs.reads.machine"])
 def test_the_words_of_the_design_gaps_are_in_both_languages(key):
     assert EN[key].strip() and KO[key].strip() and EN[key] != KO[key]
+
+
+def test_the_column_and_filter_labels_are_status_and_latest_result_in_both_languages():
+    assert (EN["jobs.col.onoff"], EN["jobs.col.result"]) == ("Status", "Latest result")
+    assert (KO["jobs.col.onoff"], KO["jobs.col.result"]) == (chr(0xC0C1) + chr(0xD0DC), chr(0xCD5C) + chr(0xADFC) + " " + chr(0xACB0) + chr(0xACFC))
+    for lang in (EN, KO):   # no text of the page says what the old labels said, or calls a machine another one
+        words = " ".join(v for k, v in lang.items() if k.startswith("jobs."))
+        assert "On/off" not in words and "Last result" not in words and "other machine" not in words.lower() and "another machine" not in words.lower()
+    other = chr(0xB2E4) + chr(0xB978) + " " + chr(0xCEF4) + chr(0xD4E8) + chr(0xD130)
+    assert not any(other in v for k, v in KO.items() if k.startswith("jobs."))
+    for gone in ("jobs.runs.other", "jobs.f.elsewhere", "jobs.sw.readonly"):
+        assert gone not in EN and gone not in KO
 
 
 def test_a_system_scope_timer_is_listed_but_cannot_be_switched(tmp_path):
@@ -494,3 +510,188 @@ def test_the_other_machines_times_are_worded_in_this_pages_zone_not_in_the_zone_
     assert row["last"]["when"] == SCH.when_text(last_at) and "Jan 2nd 20:00" not in row["last"]["when"] and "05:00" in row["last"]["when"], row["last"]
     assert row["next"]["iso"].endswith("+09:00") and row["next"]["when"] == SCH.when_text(next_at) and "20:00" in row["next"]["when"], row["next"]
     assert "20:00" in row["schedule"], row["schedule"]
+
+
+# ---- one row a job name, the board of each row ---------------------------------------------------------------------------------------
+
+def row(machine, name="job-a", **kw):
+    r = {"name": name, "use": "", "use_ko": "", "machine": machine, "state": "on", "switchable": machine == MINE, "held": False, "lane": "api", "owner": "team/demo",
+         "group": None, "schedule": "every day at 03:00", "plain_parts": None, "next": {"when": "x", "iso": "2030-01-02T03:00:00+09:00"}, "last": None}
+    r.update(kw)
+    return r
+
+
+def arranged(rows, table=None, allowed=None, monkeypatch=None):
+    return JB.arrange({"machines": [], "jobs": rows, "groups": []}, table or {}, allowed)["jobs"]
+
+
+@pytest.fixture
+def here(monkeypatch):
+    monkeypatch.setattr(JB.socket, "gethostname", lambda: MINE)
+
+
+def test_crontab_lines_that_only_share_a_program_name_stay_two_rows_and_the_same_line_is_one(here):
+    def line(machine, command):
+        return row(machine, "cron-tidy.sh", kind="cron", use=command, schedule="0 4 * * *", switchable=False)
+    two = arranged([line(MINE, "/opt/a/tidy.sh"), line(PEER, "/opt/b/tidy.sh --deep")])
+    assert [(r["machine"], r["use"], r["machines"]) for r in two] == [(MINE, "/opt/a/tidy.sh", [MINE]), (PEER, "/opt/b/tidy.sh --deep", [PEER])]
+    [one] = arranged([line(MINE, "/opt/a/tidy.sh"), line(PEER, "/opt/a/tidy.sh")])
+    assert one["machines"] == [MINE, PEER]
+
+
+def test_a_standby_copy_and_an_enabled_copy_are_one_row_with_the_result_of_the_copy_that_runs(here):
+    standby = row(MINE, held=True, next=None, last={"result": "ok", "summary": "", "when": "old"})
+    running = row(PEER, last={"result": "failed", "summary": "disk", "when": "new"})
+    [one] = arranged([standby, running])
+    assert (one["machine"], one["machines"], one["state"], one["held"]) == (PEER, [PEER], "on", False)
+    assert one["last"]["result"] == "failed" and one["next"] == running["next"], "the result and next run are the running copy's"
+    assert one["switchable"] is False, "the copy that runs is not this machine's: nothing here can switch it"
+    assert [(c["machine"], c["held"]) for c in one["copies"]] == [(MINE, True), (PEER, False)]
+
+
+def test_the_order_of_the_machines_does_not_decide_which_copy_is_shown(here):
+    standby = row(MINE, held=True, last={"result": "ok", "summary": "", "when": "old"})
+    running = row(PEER, last={"result": "failed", "summary": "", "when": "new"})
+    for rows in ([standby, running], [running, standby]):
+        [one] = arranged(rows)
+        assert (one["machine"], one["held"], one["last"]["result"]) == (PEER, False, "failed")
+
+
+def test_two_copies_that_both_run_are_one_row_listing_both_machines_with_this_machines_first(here):
+    [one] = arranged([row(PEER), row(MINE)])
+    assert (one["machine"], one["machines"], one["switchable"]) == (MINE, [PEER, MINE], True)
+
+
+def test_an_off_copy_here_and_an_on_copy_there_is_an_on_row_and_an_off_job_is_off_on_both(here):
+    [one] = arranged([row(MINE, state="off", next=None), row(PEER)])
+    assert (one["machine"], one["state"], one["machines"]) == (PEER, "on", [PEER])
+    [off] = arranged([row(MINE, state="off", next=None), row(PEER, state="off", next=None)])
+    assert (off["machine"], off["state"], off["machines"], off["next"]) == (MINE, "off", [MINE, PEER], None)
+
+
+def test_a_job_that_every_copy_holds_back_stays_a_held_row_and_a_job_held_beside_a_running_copy_never_is(here):
+    [one] = arranged([row(MINE, held=True), row(PEER, held=True)])
+    assert (one["held"], one["state"], one["machines"]) == (True, "on", [MINE, PEER])
+    [two] = arranged([row(MINE, held=True), row(PEER)])
+    assert two["held"] is False
+
+
+def test_each_row_has_the_board_of_its_name_whatever_machine_it_came_from(here):
+    rows = arranged([row(MINE, "job-a"), row(PEER, "job-b"), row(PEER, "job-c"), row(MINE, "job-d")], {"job-a": "board-a", "job-b": "board-b", "job-c": "board-c"})
+    assert {r["name"]: r["board"] for r in rows} == {"job-a": "board-a", "job-b": "board-b", "job-c": "board-c", "job-d": ""}
+
+
+def test_boards_of_gives_the_owner_every_board_of_the_table_and_the_rows_with_none(here):
+    table = {"job-a": "board-a", "job-b": "board-b"}
+    assert JB.boards_of("owner@example.test", table) == {"board-a", "board-b", ""}
+    rows = [row(MINE, "job-a"), row(MINE, "job-b"), row(PEER, "job-z")]
+    assert [r["name"] for r in arranged(rows, table, JB.boards_of("owner@example.test", table))] == ["job-a", "job-b", "job-z"]
+    assert [r["name"] for r in arranged(rows, table, {"board-b"})] == ["job-b"], "a user of one board sees that board's jobs only"
+
+
+def test_the_board_table_is_read_by_name_beside_the_group_table(tmp_path, monkeypatch):
+    conf = tmp_path / "xdg" / "salamander"
+    conf.mkdir(parents=True)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    assert SCH.job_boards() == {}, "no file: no board"
+    (conf / "job-boards.tsv").write_text("# a comment\njob-a\tboard-a\njob-b.timer\tboard-b\n\njob-c\njob-a\tboard-z\n  job-d \t board-c \n", encoding="utf-8")
+    assert SCH.job_boards() == {"job-a": "board-a", "job-b": "board-b", "job-d": "board-c"}, "exact names, the first line of a name wins, a line with no board is dropped"
+    (conf / "job-boards.tsv").write_bytes(b"\xff\xfe not utf-8")
+    assert SCH.job_boards() == {}
+
+
+# ---- a job's runs on the second machine --------------------------------------------------------------------------------------------
+
+RUNS = [{"start": {"when": "today 03:00", "iso": "2030-01-02T03:00:00+09:00"}, "seconds": 36, "result": "ok", "summary": "", "reason": "", "source": "record"}]
+
+
+def test_the_runs_of_a_job_on_the_second_machine_are_read_over_ssh_with_a_command_that_only_reads():
+    seen = []
+
+    def run(argv, timeout):
+        seen.append((argv, timeout))
+        return 0, json.dumps({"job": "job-a", "runs": RUNS})
+
+    got = JB.peer_runs(PEER, "job-a", run)
+    [(argv, timeout)] = seen
+    assert got == {"state": "ok", "runs": RUNS}
+    assert argv[0] == "ssh" and "BatchMode=yes" in argv and argv[-2] == PEER and argv[-1].endswith(" --runs job-a") and timeout == JB.PEER_TIMEOUT == 15.0
+    assert not any(w in argv[-1] for w in ("job on", "job off", "systemctl", "rm ", ">", "sudo"))
+
+
+@pytest.mark.parametrize("rc,out,state", [(255, "", "unreachable"), (0, "not json", "unreadable"), (1, "", "unreadable"), (0, '{"runs": "x"}', "unreadable"), (0, '{"runs": [3]}', "unreadable")])
+def test_runs_that_do_not_come_are_a_state_never_an_error(rc, out, state):
+    got = JB.peer_runs(PEER, "job-a", lambda argv, timeout: (rc, out))
+    assert got["state"] == state and got["runs"] == [] and got["reason"]
+
+
+def test_runs_ask_nobody_for_no_host_a_bad_host_or_a_name_that_could_be_a_command():
+    def never(argv, timeout):
+        raise AssertionError("ssh must not run")
+
+    assert JB.peer_runs("", "job-a", never)["state"] == "off"
+    assert JB.peer_runs("-oProxyCommand=x", "job-a", never)["state"] == "unreadable"
+    for name in ("a; rm -rf x", "$(x)", "A B", "../x", "-x", ""):
+        assert JB.peer_runs(PEER, name, never)["state"] == "unreadable", name
+
+
+def test_the_runs_are_kept_a_short_while_a_job_and_fresh_asks_again():
+    calls, now = [], [100.0]
+
+    def run(argv, timeout):
+        calls.append(argv[-1])
+        return 0, json.dumps({"runs": RUNS})
+
+    cache = JB.PeerRuns(run=run, host=lambda: PEER, clock=lambda: now[0])
+    cache.get("job-a"), cache.get("job-a"), cache.get("job-b")
+    assert len(calls) == 2
+    cache.get("job-a", fresh=True)
+    assert len(calls) == 3
+    now[0] += JB.PEER_TTL + 1
+    cache.get("job-a")
+    assert len(calls) == 4
+
+
+def test_the_command_the_second_machine_runs_for_runs_prints_them_and_writes_nothing(tmp_path):
+    state = tmp_path / "state"
+    (state / "job-runs").mkdir(parents=True)
+    (state / "job-runs" / "job-a.jsonl").write_text(json.dumps({"job": "job-a", "start": 1893553200, "end": 1893553236, "result": "ok", "exit": 0, "summary": "did it"}) + "\n")
+    before = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*"))
+    env = {"PATH": str(tmp_path / "no-bin"), "HOME": str(tmp_path / "home"), "SALA_WEB_SALA_STATE": str(state), "SALA_CONFIG": str(tmp_path / "no-config"),
+           "PYTHONPATH": str(ROOT / "web" / "src")}
+    ok = subprocess.run([sys.executable, "-m", "sala_web.jobs", "--runs", "job-a"], capture_output=True, text=True, timeout=60, env=env, cwd=tmp_path)
+    assert ok.returncode == 0, ok.stderr
+    got = json.loads(ok.stdout)
+    assert got["job"] == "job-a" and isinstance(got["runs"], list) and got["runs"][0]["result"] == "ok"
+    bad = subprocess.run([sys.executable, "-m", "sala_web.jobs", "--runs", "no-such-job"], capture_output=True, text=True, timeout=60, env=env, cwd=tmp_path)
+    assert bad.returncode == 1 and json.loads(bad.stdout)["runs"] == []
+    assert sorted(x.relative_to(tmp_path).as_posix() for x in tmp_path.rglob("*")) == before
+
+
+# ---- the routes, with the board table ----------------------------------------------------------------------------------------------
+
+def test_get_jobs_names_each_job_s_board_and_a_job_on_both_machines_is_one_row(env, tmp_path):
+    conf = tmp_path / "home" / ".config" / "salamander"
+    conf.mkdir(parents=True)
+    env["mp"].setenv("XDG_CONFIG_HOME", str(tmp_path / "home" / ".config"))
+    (conf / "job-boards.tsv").write_text("swj\tboard-a\nfar-job\tboard-b\n", encoding="utf-8")
+    env["mp"].setattr(JB.socket, "gethostname", lambda: MINE)
+    theirs = [{**THEIRS[0], "name": "swj", "state": "on", "held": False}, THEIRS[0]]
+    env["mp"].setattr(JB, "run_ssh", lambda argv, timeout: (0, json.dumps({"machine": PEER, "state": "ok", "jobs": theirs})))
+    out = env["client"].get("/api/jobs?fresh=1").json()
+    assert sorted((j["name"], j["board"]) for j in out["jobs"]) == [("far-job", "board-b"), ("swj", "board-a")]
+    [swj] = [j for j in out["jobs"] if j["name"] == "swj"]
+    assert swj["machines"] == [MINE, PEER] and swj["machine"] == MINE
+
+
+def test_get_jobs_runs_is_the_owners_and_reads_the_second_machine_only(env):
+    only_owner(env)
+    for who in (OTHER, None):
+        assert refused(env["client"].get("/api/jobs/far-job/runs", headers={HEADER: who} if who else {}))
+    assert env["ssh"] == []
+    env["mp"].setattr(JB, "run_ssh", lambda argv, timeout: env["ssh"].append(argv) or (0, json.dumps({"runs": RUNS})))
+    r = env["client"].get("/api/jobs/far-job/runs", headers={HEADER: OWNER})
+    assert r.status_code == 200 and r.json() == {"state": "ok", "runs": RUNS} and r.headers["cache-control"] == "no-store"
+    assert env["ssh"][0][-1].endswith(" --runs far-job")
+    assert env["client"].get("/api/jobs/Bad%20Name/runs", headers={HEADER: OWNER}).status_code == 404
+    assert len(env["ssh"]) == 1

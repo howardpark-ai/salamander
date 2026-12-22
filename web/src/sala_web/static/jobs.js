@@ -1,19 +1,20 @@
 "use strict";
-/* The Jobs page (/jobs; #jobs-pane in index.html, jobs.css): every recurring job of both machines, one TABLE A CATEGORY SECTION (the groups of the
+/* The Jobs page (/jobs; #jobs-pane in index.html, jobs.css): every recurring job of the user's boards, whatever machine runs it (the page's scope is the boards, not a machine; a job both machines hold is ONE row, the copy that runs giving its result and runs), one TABLE A CATEGORY SECTION (the groups of the
    owner's job-groups.tsv, in its order, each under a heading with its job count; "Other" last; one flat table when the owner set no groups), one job a row. It writes nothing of its
    own but the switch: the list is api/jobs (jobs.py: this machine from the schedules reading, the other over ssh, read only) and the on/off switch is
-   POST api/jobs/<job>/switch, the same `sala job on|off` the command line runs. Columns: a big arrow that opens the row, the on/off switch, Job (the
-   job's own one-line description in bold, its name small under it; the name alone when the unit has no description), Schedule (in words) and Last
-   result. An open row holds the machine, the lane, the last and the next run, the job's last five runs (api/schedules/<job>/runs, this machine's jobs
-   only: time, length, result, and the line of what the run processed when the run record has one) and an "All runs" link to the job's own page
+   POST api/jobs/<job>/switch, the same `sala job on|off` the command line runs (a job switched on another machine's side shows its switch at full weight and a click opens a note
+   that it is switched where it runs). Columns: a big arrow that opens the row, Status (the switch), Job (the
+   job's own one-line description in bold, its name small under it; the name alone when the unit has no description), Schedule (in words), Machine and Latest
+   result. An open row holds the machine, the board, the lane, the last and the next run, the job's last five runs (api/schedules/<job>/runs for this machine's copy,
+   api/jobs/<job>/runs, read over ssh, for a copy that runs elsewhere: time, length, result, and the line of what the run processed when the run record has one) and an "All runs" link to the job's own page
    (/jobs/<name>, #job=<name>): the same pane, the job's facts and every run in the record, a table at a desktop width and a card a run at a phone's. The
-   default order is the off jobs first, then by name; the chips above filter by machine.
+   default order is the off jobs first, then by name; the chips above filter by board.
    Sorting: a column's name is a button (aria-sort on its header); a click sorts by it, a second click reverses it; every section is sorted the same way.
    At a phone's width, where no header shows, a select and a direction button above the list do the same. Filtering: one row of controls above the
-   sections, one a column (a select for On/off and Last result, a text box for Job and Schedule); a section with no job left is not drawn.
+   sections, one a column (a select for Status and Latest result, a text box for Job and Schedule); a section with no job left is not drawn.
    A column's explanation is a small button beside its name: a click opens a short text, a second click, a press elsewhere or Escape shuts it, and hover
    or focus alone never open it (so the table has no (?) icons). The table and the phone's list are both drawn; jobs.css shows one of them by the page's OWN width
-   (a container query on #jobs-pane, never the window's): the tables down to 480 px, under that a list of one line a job (the description; a tap shows
+   (a container query on #jobs-pane, never the window's): the tables down to 760 px, under that a list of one line a job (the description; a tap shows
    the name and the All runs link). Every text is set as a text node, never as HTML.
    A crontab line is a row too (kind "cron"): it has no switch and keeps no run record, so its switch place and its open row say so in words, and the row has no runs.
    An open row and the job's page also hold, only when the job has them, its flags, failure flow and lane note; the reason behind a
@@ -21,12 +22,13 @@
    `el`, `apiFetch`, `tl`, `laneLabel`, `explainPlace`, `expEl` and `scheduleWords` come from app.js, shared.js, i18n.js and schedules-words.js (used at call time).
    Everything else stays in this closure. */
 const jobsPage = (() => {
-const jb = { job: null, jobOn: "", data: null, error: null, filter: "all", open: new Set(), runs: new Map(), sort: { col: null, dir: 1 }, fil: { onoff: "", job: "", schedule: "", result: "" }, busy: new Set(), swErr: new Map(), named: new Set(), seq: 0, tries: 0, timer: 0, bound: false, active: false };
+const jb = { job: null, jobOn: "", data: null, error: null, filter: "all", open: new Set(), runs: new Map(), sort: { col: null, dir: 1 }, fil: { onoff: "", job: "", schedule: "", result: "" }, busy: new Set(), swErr: new Map(), swTip: new Set(), named: new Set(), seq: 0, tries: 0, timer: 0, bound: false, active: false };
 const $in = (sel) => document.querySelector("#jobs-pane " + sel);
 const COLUMNS = [   // [id, name, why, what it reads]
   ["onoff", "jobs.col.onoff", "jobs.help.onoff", "jobs.reads.onoff"],
   ["job", "ui.sc.job", "jobs.help.job", "jobs.reads.job"],
   ["schedule", "ui.sc.schedule", "jobs.help.schedule", "jobs.reads.schedule"],
+  ["machine", "jobs.col.machine", "jobs.help.machine", "jobs.reads.machine"],
   ["result", "jobs.col.result", "jobs.help.result", "jobs.reads.result"],
 ];
 const RESULT_WORD = { ok: "sch.hist.ok", failed: "sch.hist.failed", skipped: "sch.hist.skipped", unknown: "sch.hist.unknown" };
@@ -36,12 +38,12 @@ const FOLLOW_MAX = 40;
 const keyOf = (r) => r.machine + "/" + r.name;
 const local = () => (jb.data && jb.data.machines && jb.data.machines[0] ? jb.data.machines[0].machine : "");
 const describe = (r) => scheduleWords.description({ summary: r.use || "", summary_ko: r.use_ko || "", name: r.name + ".timer" });
-/* a job that is on but held back by a start condition on this machine (the row's `held`, read from systemd) says so in the result place, whatever its last run was */
+/* a job that is on but that no machine runs (the row's `held`: every copy is held back by a start condition) says so in the result place, whatever its last run was; a row whose copy runs never says it */
 const resultKey = (r) => (r.held && r.state === "on" ? "held" : r.last && r.last.result ? (Object.hasOwn(RESULT_WORD, r.last.result) ? r.last.result : "unknown") : "none");
 const resultWord = (k) => (k === "none" ? tl("jobs.res.none") : k === "held" ? tl("jobs.res.held") : tl(RESULT_WORD[k]));
-/* the other machines that run the same job name right now (their row is on and not held): the only ground for saying a held job runs elsewhere */
-const elsewhere = (r) => (jb.data ? jb.data.jobs.filter((x) => x.name === r.name && x.machine !== r.machine && x.state === "on" && !x.held).map((x) => x.machine) : []);
-const elsewhereKv = (r) => (r.held && r.state === "on" && elsewhere(r).length ? [kv(tl("jobs.f.elsewhere"), el("span", { class: "jb-mach", text: elsewhere(r).join(", ") }))] : []);
+const machinesOf = (r) => (Array.isArray(r.machines) && r.machines.length ? r.machines : [r.machine]);
+const machineText = (r) => machinesOf(r).join(", ");
+const boardText = (r) => r.board || tl("jobs.chip.none");
 const failed = (r) => resultKey(r) === "failed";
 const timeWords = (when) => (when ? scheduleWords.time(typeof when === "string" ? { when } : when) : "—");
 
@@ -61,6 +63,7 @@ const SORT_KEY = {   // a column's sort value; null sorts last whichever way the
   onoff: (r) => (r.state === "on" ? 1 : 0),
   job: (r) => labels(r).title.toLowerCase(),
   schedule: (r) => { const t = r.state === "off" || !r.next ? NaN : Date.parse(r.next.iso || ""); return Number.isNaN(t) ? null : t; },
+  machine: (r) => machineText(r).toLowerCase(),
   result: (r) => RANK[resultKey(r)],
 };
 function compare(col, dir) {
@@ -71,12 +74,12 @@ function compare(col, dir) {
     return dir * (typeof x === "string" ? x.localeCompare(y, SalaI18n.lang) : x - y);
   };
 }
-/* the rows that pass the machine chip and the column filters, in the order asked for */
+/* the rows that pass the board chip and the column filters, in the order asked for */
 function visible() {
   const rows = jb.data ? jb.data.jobs : [];
   const f = jb.fil, text = (x) => x.trim().toLowerCase();
   const job = text(f.job), sched = text(f.schedule);
-  const out = rows.filter((r) => (jb.filter === "all" || r.machine === jb.filter) && (!f.onoff || r.state === f.onoff) && (!f.result || resultKey(r) === f.result)
+  const out = rows.filter((r) => (jb.filter === "all" || (jb.filter === "none" ? !r.board : jb.filter === "b:" + r.board)) && (!f.onoff || r.state === f.onoff) && (!f.result || resultKey(r) === f.result)
     && (!job || [labels(r).title, labels(r).sub, r.name, r.use, r.use_ko].join("\n").toLowerCase().includes(job)) && (!sched || scheduleText(r).toLowerCase().includes(sched)));
   out.sort(byDefault);
   if (jb.sort.col) out.sort(compare(jb.sort.col, jb.sort.dir));   // a stable sort: ties keep the default order
@@ -199,17 +202,29 @@ function factsKv(r) {
 const isCron = (r) => r.kind === "cron";
 
 /* ---------- the switch ---------- */
+/* a job whose running copy is on the second machine keeps its switch at full weight: a click opens a note (a second click, a press elsewhere or Escape shuts it) that the job is switched where it runs; nothing is written */
+const tipId = (r) => "jb-swtip-" + keyOf(r).replace(/[^A-Za-z0-9_-]/g, "_");
 function switchEl(r) {
-  const on = r.state === "on", k = keyOf(r);
-  const b = el("button", { type: "button", class: "jb-sw", role: "switch", "aria-checked": String(on), "aria-label": r.name, "data-sw": k, disabled: jb.busy.has(k) || !r.switchable }, el("span", { class: "jb-knob" }));
-  b.addEventListener("click", (e) => { e.stopPropagation(); flip(r); });
+  const on = r.state === "on", k = keyOf(r), open = !r.switchable && jb.swTip.has(k);
+  const b = el("button", { type: "button", class: "jb-sw", role: "switch", "aria-checked": String(on), "aria-label": r.name, "data-sw": k, "data-away": r.switchable ? null : "1",
+    "aria-describedby": open ? tipId(r) : null, disabled: jb.busy.has(k) }, el("span", { class: "jb-knob" }));
+  b.addEventListener("click", (e) => { e.stopPropagation(); if (r.switchable) flip(r); else tipToggle(r); });
   return b;
+}
+const swTip = (r, cls) => (!r.switchable && jb.swTip.has(keyOf(r)) ? el("div", { class: cls, id: tipId(r), role: "note", text: tl("jobs.sw.runsOn", { machine: machineText(r) }) }) : null);
+function tipToggle(r) {
+  const k = keyOf(r), was = jb.swTip.has(k);
+  jb.swTip.clear();
+  if (!was) jb.swTip.add(k);
+  render();
+  const b = [...document.querySelectorAll("#jb-sections .jb-sw")].find((x) => x.dataset.sw === k);
+  if (b) b.focus({ preventScroll: true });
 }
 function switchCell(r) {
   if (isCron(r)) return el("div", { class: "jb-swcol" }, el("div", { class: "jb-swnote jb-swcron", text: tl("jobs.sw.cron") }));   // no switch that does nothing
   const k = keyOf(r), note = jb.swErr.get(k);
   return el("div", { class: "jb-swcol" }, el("div", { class: "jb-swrow" }, switchEl(r), el("span", { class: "jb-swstate", text: tl(r.state === "on" ? "jobs.sw.on" : "jobs.sw.off") })),
-    !r.switchable ? el("div", { class: "jb-swnote", text: tl("jobs.sw.readonly") }) : null, note ? el("div", { class: "jb-swnote jb-swerr", role: "alert", text: note }) : null);
+    swTip(r, "jb-swtip"), note ? el("div", { class: "jb-swnote jb-swerr", role: "alert", text: note }) : null);
 }
 async function flip(r) {
   const k = keyOf(r), to = r.state === "on" ? "off" : "on";
@@ -268,7 +283,6 @@ function runCards(list) {
 /* the state line of a job's runs while they load, or the reason there are none: a node to show in place of the runs, else null */
 function runsState(r) {
   if (isCron(r)) return el("div", { class: "jb-k", text: tl("jobs.runs.cron") });
-  if (r.machine !== local()) return el("div", { class: "jb-k", text: tl("jobs.runs.other") });
   const h = jb.runs.get(keyOf(r));
   if (!h || h.state === "loading") return el("div", { class: "jb-k", text: tl("sch.hist.loading") });
   if (h.state === "error") return el("div", { class: "jb-k", text: tl("sch.hist.err", { error: h.err }) });
@@ -284,21 +298,24 @@ function runsBox(r) {
 function baseKv(r) {
   const l = r.last || {};
   const timer = isCron(r) ? [] : [kv(tl("common.lane"), laneNode(r)), kv(tl("jobs.f.last"), l.when ? timeWords(l.when) : "—"), kv(tl("jobs.f.next"), r.state === "off" ? "—" : timeWords(r.next))];
-  return [kv(tl("jobs.f.machine"), el("span", { class: "jb-mach", text: r.machine })), ...timer, ...factsKv(r), ...elsewhereKv(r)];
+  return [kv(tl("jobs.f.machine"), el("span", { class: "jb-mach", text: machineText(r) })), kv(tl("jobs.f.board"), boardText(r)), ...timer, ...factsKv(r)];
 }
 function openRow(r) {
-  return el("tr", { class: "jb-xr", "data-open": keyOf(r) }, el("td", { colSpan: 5 }, el("div", { class: "jb-xin" },
+  return el("tr", { class: "jb-xr", "data-open": keyOf(r) }, el("td", { colSpan: 6 }, el("div", { class: "jb-xin" },
     el("dl", { class: "jb-kv" }, ...baseKv(r)),
     runsBox(r), el("div", { class: "jb-all" }, allRunsLink(r)))));
 }
 async function loadRuns(r) {
   const k = keyOf(r);
-  if (r.machine !== local() || isCron(r)) return;
+  if (isCron(r)) return;
   jb.runs.set(k, { state: "loading", runs: [] });
   try {
-    const res = await apiFetch("api/schedules/" + encodeURIComponent(r.name) + "/runs", { cache: "no-store" }, { tries: 2 });
+    // this machine's copy: its own run records; a copy that runs on another machine: the server reads them there over ssh (read only)
+    const mine = r.machine === local();
+    const res = await apiFetch((mine ? "api/schedules/" : "api/jobs/") + encodeURIComponent(r.name) + "/runs", { cache: "no-store" }, { tries: 2 });
     if (!res.ok) throw new Error(tl("common.serverAnswered", { status: res.status }));
     const d = await res.json();
+    if (!mine && d.state !== "ok") throw new Error(d.reason || d.state || "");
     jb.runs.set(k, { state: "ok", runs: Array.isArray(d.runs) ? d.runs : [] });
   } catch (e) {
     jb.runs.set(k, { state: "error", err: e && e.message ? e.message : String(e), runs: [] });
@@ -336,10 +353,10 @@ function renderJob() {
     return;
   }
   const k = keyOf(r);
-  if (r.machine === local() && !isCron(r) && !jb.runs.has(k)) loadRuns(r);
+  if (!isCron(r) && !jb.runs.has(k)) loadRuns(r);
   const state = runsState(r), h = jb.runs.get(k), list = h && h.state === "ok" ? h.runs : [];
   page.replaceChildren(head, ...(fnote ? [fnote] : []), el("div", { class: "jb-jobhead" }, ...jobCell(r).map((n) => { n.classList.add("jb-jt"); return n; })),
-    el("dl", { class: "jb-kv" }, ...baseKv(r).flatMap((n, i) => (i === (isCron(r) ? 0 : 1) ? [n, kv(tl("ui.sc.schedule"), scheduleText(r))] : [n]))),
+    el("dl", { class: "jb-kv" }, ...baseKv(r).flatMap((n, i) => (i === (isCron(r) ? 1 : 2) ? [n, kv(tl("ui.sc.schedule"), scheduleText(r))] : [n]))),
     el("h3", { class: "jb-sub", text: tl("jobs.job.runs") }),
     state || el("div", { class: "jb-runs" }, el("div", { class: "jb-k", text: tl("jobs.job.count", { n: list.length }) }),
       el("div", { class: "jb-rwide" }, runTable(list)), el("div", { class: "jb-rnarrow" }, runCards(list))));
@@ -361,7 +378,7 @@ function tableRows(rows) {
     chev.addEventListener("click", (e) => { e.stopPropagation(); toggle(r); });
     const tr = el("tr", { class: "jb-row" + (failed(r) ? " jb-fail" : "") + (open ? " jb-opened" : ""), "data-key": k },
       el("td", { class: "jb-c-arrow" }, chev), el("td", { class: "jb-c-onoff" }, switchCell(r)), el("td", { class: "jb-c-job" }, ...jobCell(r)),
-      el("td", { class: "jb-c-schedule", text: scheduleText(r) }),
+      el("td", { class: "jb-c-schedule", text: scheduleText(r) }), el("td", { class: "jb-c-machine", text: machineText(r) }),
       el("td", { class: "jb-c-result" }, resultNode(r)));
     tr.addEventListener("click", (e) => { if (!e.target.closest("a, button")) toggle(r); });
     return open ? [tr, openRow(r)] : [tr];
@@ -377,14 +394,17 @@ function listRows(rows) {
     line.addEventListener("click", () => { if (jb.named.has(k)) jb.named.delete(k); else jb.named.add(k); render(); });
     return [el("div", { class: "jb-pr" + (failed(r) ? " jb-fail" : ""), "data-key": k }, isCron(r) ? el("span", { class: "jb-swgap", "aria-hidden": "true" }) : switchEl(r), line, el("span", { class: "jb-prs" }, resultNode(r))),
       shown ? el("div", { class: "jb-pname" }, l.sub ? (l.subLang ? el("div", { lang: l.subLang, text: l.sub }) : el("div", { text: tl("jobs.name", { name: r.name }) })) : null,
-        ...elsewhereKv(r).map((n) => el("dl", { class: "jb-kv" }, n)), ...(isCron(r) ? [el("div", { class: "jb-k", text: tl("jobs.sw.cron") })] : []), el("div", {}, allRunsLink(r)),
-        r.machine === local() || isCron(r) ? null : el("div", { class: "jb-k", text: tl("jobs.runs.other") })) : null].filter(Boolean);
+        el("div", {}, el("span", { class: "jb-mach", text: machineText(r) })), ...(isCron(r) ? [el("div", { class: "jb-k", text: tl("jobs.sw.cron") })] : []),
+        el("div", {}, allRunsLink(r))) : null, swTip(r, "jb-pname")].filter(Boolean);
   });
 }
+/* the chips are the boards: "All", one a board of the rows (by name), and "No board" for the jobs the table has no entry for */
 function chips() {
   const rows = jb.data ? jb.data.jobs : [];
-  const names = [...new Set(rows.map((r) => r.machine))].sort();
-  const list = [["all", tl("jobs.chip.all", { n: rows.length })], ...names.map((m) => [m, m + " (" + rows.filter((r) => r.machine === m).length + ")"])];
+  const names = [...new Set(rows.map((r) => r.board).filter(Boolean))].sort();
+  const bare = rows.filter((r) => !r.board).length;
+  const list = [["all", tl("jobs.chip.all", { n: rows.length })], ...names.map((m) => ["b:" + m, m + " (" + rows.filter((r) => r.board === m).length + ")"]),
+    ...(bare ? [["none", tl("jobs.chip.none") + " (" + bare + ")"]] : [])];
   if (!list.some(([id]) => id === jb.filter)) jb.filter = "all";
   $in("#jb-chips").replaceChildren(...list.map(([id, text]) => {
     const b = el("button", { type: "button", class: "jb-chip", "data-f": id, "aria-pressed": String(jb.filter === id), text });
@@ -467,6 +487,7 @@ function bind() {
   jb.bound = true;
   document.addEventListener("click", (e) => {
     if (!document.body.classList.contains("jobs-open")) return;
+    if (jb.swTip.size && !(e.target.closest && e.target.closest(".jb-swtip, .jb-pname"))) { jb.swTip.clear(); render(); }
     const btn = e.target.closest ? e.target.closest(TIPS) : null;
     const inBox = e.target.closest ? e.target.closest("#jobs-pane .jb-pop") : null;
     for (const b of openTips()) if (b !== btn && !(inBox && inBox.id === b.getAttribute("aria-controls"))) tip(b, false);
@@ -474,6 +495,7 @@ function bind() {
   });
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || e.isComposing) return;
+    if (jb.swTip.size && document.body.classList.contains("jobs-open")) { jb.swTip.clear(); render(); e.preventDefault(); e.stopPropagation(); return; }
     const open = openTips();
     if (!open.length) return;
     for (const b of open) tip(b, false);

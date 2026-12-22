@@ -12,6 +12,11 @@ writes nothing. An answer that does not come is a state ("unreachable": ssh did 
 the command failed or printed something else; "off": no other machine is set), never an error for the page, and never a write over ssh.
 
 The switch itself is lib/unitjob.py's `on` / `off` verb, run as `sala job on|off NAME --by WHO`: the same code as the command line.
+
+The page's scope is the signed-in user's boards, not a machine: `arrange` turns board()'s rows of both machines into one row a job name, each row
+with its `board` (from job-boards.tsv, by name, on this machine) and `machines` (every machine that runs it). A job both machines hold is one row
+whose result, next run and runs are those of the copy that runs (on and not held), this machine's first. `boards_of` says which boards a user may see.
+A job's runs on the other machine are read the same way as its rows: `python3 -m sala_web.jobs --runs NAME`, read only, kept a short while.
 """
 
 from __future__ import annotations
@@ -26,6 +31,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from . import jobruns as JR
 from . import schedules as SCH
 from . import tz as TZ
 from .config import sala_setting
@@ -233,6 +239,92 @@ def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False)
     return out
 
 
+def boards_of(email: str, table: dict[str, str]) -> set[str]:
+    """The boards a user may see, "" being the jobs with no board. The page is the owner's today, so every board of the table; the seam where a
+    membership source (which boards this email belongs to) plugs in later."""
+    return {*table.values(), ""}
+
+
+def arrange(out: dict, table: dict[str, str], allowed: set[str] | None = None) -> dict:
+    """board()'s answer with one row a job name and each row's board. A job on both machines is one row: the copy that runs (on and not held,
+    this machine's first) gives the result, next run and the runs read; `machines` lists every machine that runs it (every machine that holds it
+    when none runs it) and `copies` each copy's own state. The switch stays the row's own only when its copy is this machine's. `allowed` (a set of
+    boards, "" for none) drops the rows of other boards; None keeps all. A crontab line's name is made from its program's file name, so
+    two machines' lines are one row only when the command and the schedule are the same too."""
+    here = machine_name()
+    by: dict[tuple, list[dict]] = {}
+    for r in out["jobs"]:
+        cron = r.get("kind") == "cron"
+        by.setdefault((r["name"], r.get("use"), r.get("schedule")) if cron else (r["name"],), []).append(r)
+    rows = []
+    for (name, *_), copies in by.items():
+        running = [c for c in copies if c["state"] == "on" and not c.get("held")]
+        pool = running or [c for c in copies if c["state"] == "on"] or copies
+        rep = next((c for c in pool if c["machine"] == here), pool[0])
+        board_name = table.get(name, "")
+        if allowed is not None and board_name not in allowed:
+            continue
+        rows.append({**rep, "board": board_name, "machines": [c["machine"] for c in (running or pool)], "switchable": bool(rep.get("switchable")) and rep["machine"] == here,
+                     "copies": [{"machine": c["machine"], "state": c["state"], "held": bool(c.get("held"))} for c in copies]})
+    return {**out, "jobs": rows}
+
+
+def peer_runs(host: str, name: str, run: Runner | None = None) -> dict:
+    """One job's runs on the other machine, over ssh with a command that only reads. {"state", "runs", "reason"?}; the state is a word, never an error."""
+    run = run or run_ssh
+    if not host:
+        return {"state": "off", "runs": [], "reason": "no other machine is set (SALA_JOBS_PEER)"}
+    if not HOST_RE.match(host) or not NAME_RE.match(name):
+        return {"state": "unreadable", "runs": [], "reason": "the host or the job name is not valid"}
+    rc, out = run(["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={CONNECT_TIMEOUT}", "-o", "StrictHostKeyChecking=accept-new",
+                   host, f"{remote_cmd()} --runs {name}"], PEER_TIMEOUT)
+    if rc == 255:
+        return {"state": "unreachable", "runs": [], "reason": "ssh did not connect, or took longer than it may"}
+    try:
+        got = json.loads(out)
+        runs = got["runs"]
+        assert isinstance(runs, list) and all(isinstance(x, dict) for x in runs)
+    except (ValueError, KeyError, TypeError, AssertionError):
+        return {"state": "unreadable", "runs": [], "reason": f"the command there answered no run list (exit {rc})"}
+    return {"state": "ok", "runs": runs}
+
+
+class PeerRuns:
+    """The other machine's runs of a job, kept PEER_TTL seconds a job name (at most 64 names; the table is emptied when full)."""
+
+    def __init__(self, run: Runner | None = None, host: Callable[[], str] = peer_host, clock: Callable[[], float] = time.monotonic):
+        self._run, self._host, self._clock = run, host, clock
+        self._lock = threading.Lock()
+        self._kept: dict[tuple[str, str], tuple[float, dict]] = {}
+
+    def get(self, name: str, fresh: bool = False) -> dict:
+        host = self._host()
+        with self._lock:
+            hit = self._kept.get((host, name))
+            if hit and not fresh and self._clock() - hit[0] < PEER_TTL:
+                return hit[1]
+            answer = peer_runs(host, name, self._run)
+            if len(self._kept) >= 64:
+                self._kept.clear()
+            self._kept[(host, name)] = (self._clock(), answer)
+            return answer
+
+
+def runs_answer(name: str, reading: dict, state_dir: Path) -> dict | None:
+    """This machine's runs of one job, as GET /api/schedules/<job>/runs answers them; None for a name that is no job here."""
+    if not JR.NAME_RE.match(name):
+        return None
+    row = next((t for t in reading.get("timers", []) if str(t.get("name", "")).removesuffix(".timer") == name), None)
+    service = (row.get("service") if row else "") or f"{name}.service"
+    file_job = service.removesuffix(".service")
+    runs_dir = Path(state_dir) / "job-runs"
+    if row is None and not (runs_dir / f"{file_job}.jsonl").is_file():
+        return None
+    out = JR.history(runs_dir, file_job, (row or {}).get("scope", "user"), service, journal=row is not None)
+    out["job"] = name
+    return out
+
+
 def switch(sala_cmd: list[str], name: str, to: str, who: str) -> tuple[int, str]:
     """Run `sala job on|off NAME --by WHO` (the verb's own code); (exit status, its words)."""
     argv = [*sala_cmd, "job", to, name, "--by", who]
@@ -248,6 +340,13 @@ def main() -> int:
     from .config import Settings
     state_dir = Settings().sala_state_dir
     reading = SCH.collect(runs_dir=state_dir / "job-runs")
+    if len(sys.argv) == 3 and sys.argv[1] == "--runs":
+        answer = runs_answer(sys.argv[2], reading, state_dir)
+        if answer is None:
+            print(json.dumps({"error": "no such job", "runs": []}))
+            return 1
+        print(json.dumps(answer))
+        return 0
     print(json.dumps(local_answer(reading, state_dir)))
     return 0
 
