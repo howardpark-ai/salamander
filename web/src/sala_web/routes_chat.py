@@ -27,6 +27,7 @@ from . import itemref as IR
 from . import outbox as OB
 from . import promisewatch as PWA
 from . import sessions as S
+from . import spawn as SP
 from . import stripsource as SS
 from . import transcript as TR
 from . import tmuxio as T
@@ -67,7 +68,8 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
         chat = SR.pick(rows, name) if name else None
         wanted = [s for s in rows if s is chat or s.name in names]
         side = await run_in_threadpool(S.side_records, settings.sala_state_dir / "side")
-        scopes = S.group_sessions(wanted, await st.roles.get(), side, await st.pages.types())
+        ended = await run_in_threadpool(SP.ops_ended, settings.sala_state_dir)   # the role and project lists as the list route reads them
+        scopes = S.group_sessions(wanted, await st.roles.listed(ended), side, await st.pages.listed_types(ended))
         await run_in_threadpool(st.read_state.annotate, scopes)
         return JSONResponse({"sessions": [r for sc in scopes for g in sc["groups"] for r in g["sessions"]]}, headers={"Cache-Control": "no-store"})
 
