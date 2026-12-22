@@ -1,7 +1,7 @@
 """The bar's Board link never lies over a page's own buttons, in a headless Chromium (skipped when none is installed; GitHub CI runs it).
 
 On a wide screen the bar has no height: its buttons float at the top right of the window, over the page. The Board link is one of them (drawn only when the
-page has a board address, SALA_BOARD_URL). At 1152 px the Jobs page's Reload button and the Overview's Reload and help buttons sit under that corner.
+page has a board address, SALA_BOARD_URL). At 1152 px the Jobs page's Reload button and the Overview's help link sit under that corner (with Advanced off the Overview has no Reload: its tab row, and the Reload on the Agents tab, are Advanced's).
 
 At 1152, 1100, 1280 and 1440 px, on the Jobs page and on the Overview page, with the board address set:
   - the Board link is drawn and lies inside the window;
@@ -19,7 +19,7 @@ from helpers_v3_bar_ui import open_at, steady
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 
 WIDTHS = [1152, 1100, 1280, 1440]
-PAGES = [("/jobs", "#jb-reload"), ("/overview", "#sp-reload")]
+PAGES = [("/jobs", "#jb-reload"), ("/v3/overview", "#sp-help")]
 
 MEASURE = r"""(() => {
   const link = document.getElementById('v3-board');
