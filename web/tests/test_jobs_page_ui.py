@@ -183,6 +183,38 @@ def test_a_switch_pressed_while_the_list_reloads_keeps_the_state_it_was_given(se
     assert wait_for(browser, "(() => { const e = " + ROW % "weekly-report" + ".querySelector('.jb-sw'); return e && !e.disabled && e.getAttribute('aria-checked') === 'true'; })()", 15.0)
 
 
+# The server's Reload answer: the old reading at once, with `refreshing`; every later ask (no fresh=1) gets the new reading, whose one change is the
+# description of nightly-backup. window.__asks keeps every address the page asked for.
+RELOAD_JS = """(() => {
+  const prev = window.fetch.bind(window), json = (b) => new Response(JSON.stringify(b), { headers: { "Content-Type": "application/json" } });
+  window.__asks = [];
+  let reloaded = false;
+  window.fetch = async (url, opts) => {
+    const u = String(url);
+    if (!/^api\\/jobs(\\?|$)/.test(u)) return prev(url, opts);
+    window.__asks.push(u);
+    const d = await (await prev(url, opts)).json(), fresh = /fresh=1/.test(u);
+    if (fresh) { reloaded = true; return json({ ...d, refreshing: true }); }
+    if (!reloaded) return json(d);
+    return json({ ...d, jobs: d.jobs.map((j) => (j.name === "nightly-backup" ? { ...j, use: "Copies the notes folder every morning" } : j)) });
+  };
+})();"""
+NEW_READING = "((e) => !!e && e.textContent.includes('every morning'))(" + ROW % "nightly-backup" + ")"
+OLD_READING = "((e) => !!e && e.textContent.includes('every night'))(" + ROW % "nightly-backup" + ")"
+
+
+def test_reload_draws_the_old_reading_then_the_new_one_with_no_second_click(served, browser, monkeypatch):
+    open_at(browser, served, monkeypatch, "/jobs", DESKTOP, "light", scripts=[STUB, RELOAD_JS], ready="")
+    assert wait_for(browser, UP, 20.0), browser.evaluate("document.body.className + ' ' + location.href")
+    assert browser.evaluate(OLD_READING), "the first reading is the old one"
+    browser.evaluate((ROW % "nightly-backup") + ".querySelector('.jb-chev').click(); document.getElementById('jb-reload').click(); ''")
+    assert wait_for(browser, NEW_READING, 15.0), (browser.evaluate("window.__asks"), browser.evaluate("document.getElementById('jb-sections').textContent"))
+    asks = browser.evaluate("window.__asks")
+    assert [a for a in asks if "fresh=1" in a] == ["api/jobs?fresh=1"], "only the click asks for a fresh reading"
+    assert asks[-1] == "api/jobs", asks
+    assert browser.evaluate((ROW % "nightly-backup") + ".querySelector('.jb-chev').getAttribute('aria-expanded')") == "true", "the open row stays open"
+
+
 JOB_UP = "document.body.classList.contains('jobs-open') && document.querySelectorAll('#jb-job .jb-rt tbody tr').length === 3"
 JOB_TEXT = "document.getElementById('jb-job').innerText"
 

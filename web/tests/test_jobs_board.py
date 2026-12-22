@@ -270,6 +270,17 @@ def test_a_reading_not_yet_made_is_pending_and_lists_nothing_of_this_machine(tmp
     assert out["pending"] is True and {r["machine"] for r in out["jobs"]} == {PEER}
 
 
+def test_a_reading_that_is_being_read_again_says_so_and_one_that_is_not_does_not(tmp_path, monkeypatch):
+    monkeypatch.setattr(JB.socket, "gethostname", lambda: MINE)
+    reading = FAKE
+    peers = JB.PeerCache(run=remote_says(THEIRS), host=lambda: PEER)
+    assert "refreshing" not in JB.board(reading, tmp_path, peers)
+    out = JB.board({**reading, "refreshing": True}, tmp_path, peers)
+    assert out["refreshing"] is True and "pending" not in out and out["jobs"], "the old reading is listed, the page asks again for the new one"
+    both = JB.board({"pending": True, "refreshing": True, "timers": []}, tmp_path, peers)
+    assert both["pending"] is True and both["refreshing"] is True
+
+
 def test_the_command_the_other_machine_runs_prints_its_rows_and_writes_nothing(tmp_path):
     state = tmp_path / "state"
     state.mkdir()
@@ -361,6 +372,14 @@ def test_get_jobs_lists_both_machines(env):
     assert r.headers["cache-control"] == "no-store"
     assert [(m["machine"], m["state"]) for m in out["machines"]] == [(MINE, "ok"), (PEER, "ok")]
     assert [(j["machine"], j["name"], j["state"]) for j in out["jobs"]] == [(MINE, "swj", "on"), (PEER, "far-job", "off")]
+
+
+def test_get_jobs_carries_refreshing_while_the_server_reads_again(env):
+    cache = env["client"].app.state.schedules
+    got = cache._swr.state
+    env["mp"].setattr(cache, "get", lambda fresh=False: {**got, "refreshing": True})
+    out = env["client"].get("/api/jobs?fresh=1").json()
+    assert out["refreshing"] is True and [j["name"] for j in out["jobs"]] == ["swj", "far-job"]
 
 
 def test_the_other_machine_down_is_said_and_this_one_still_answers(env):
