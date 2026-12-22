@@ -31,7 +31,9 @@
  * says waiting while /feedback's panel is open, then idle with a fresh stamp, as the CLI's) · FAKE_PANEL_TURN=<after ms>,<turn ms>
  * (that long after the panel closed a turn starts and runs that long, then idle with a fresh stamp) · FAKE_PANEL_CHILD=1 (Linux:
  * as the panel closes, before the row goes idle, a live child starts: what a turn during the send that ran no Stop hook left) ·
- * FAKE_PANEL_APPEND=<file> (at that same moment one assistant line is appended to the file). */
+ * FAKE_PANEL_APPEND=<file> (at that same moment one assistant line is appended to the file) ·
+ * SIGTERM, in any state: the CLI's clean exit (one "term <uuid> <epoch.micros>" line in FAKE_LOG, the terminal's modes put
+ * back, the registry row and the socket removed); a SIGTERM the caller set to be ignored stays ignored. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -217,6 +219,12 @@ static void footer(void) {   /* FAKE_FOOTER: its rows under the composer's row, 
     printf("\033[%dA", rows);
 }
 static char g_path[1024], g_sock[1024], g_sess[256], g_cwd[1024], g_sidbuf[64]; static const char *g_name, *g_tmux, *g_src = ""; static long g_started_s;
+static struct termios g_tty; static int g_have_tty = 0; static const char *g_cur = "";   /* the conversation a SIGTERM is logged for */
+static void on_term(int sig) {   /* FAKE_LOG's "term" line, then what a clean exit leaves behind; children go by PDEATHSIG */
+    (void)sig; note("term", g_cur);
+    if (g_have_tty) tcsetattr(0, TCSANOW, &g_tty);
+    unlink(g_path); if (g_sock[0]) unlink(g_sock); _exit(143);
+}
 static void write_row(const char *sid, const char *status, long stamp_s) {   /* the registry row again (a /clear, a turn): temp file and rename, so a reader never sees half a row */
     char tmp[1100]; snprintf(tmp, sizeof tmp, "%s.tmp", g_path);
     FILE *f = fopen(tmp, "w"); if (!f) return;
@@ -263,6 +271,8 @@ int main(int argc, char **argv) {
     fprintf(f, "{\"pid\":%d,\"sessionId\":\"%s\",\"name\":\"%s\",%s\"status\":\"idle\",\"startedAt\":%ld000,\"statusUpdatedAt\":%ld000,\"tmux\":\"%s:@%s.%s\",\"cwd\":\"%s\",\"bridgeSessionId\":\"session_01FAKE\",\"messagingSocketPath\":\"%s\",\"version\":\"9.9.9\"}\n",
         (int)getpid(), sid, name ? name : "fake", g_src, started_s, (long)time(NULL) - idle_age, sess, tmux ? tmux + 1 : "0", tmux ? tmux : "%0", cwd, sock);
     fclose(f);
+    g_cur = sid; g_have_tty = tcgetattr(0, &g_tty) == 0;
+    { struct sigaction was; if (sigaction(SIGTERM, NULL, &was) == 0 && was.sa_handler != SIG_IGN) signal(SIGTERM, on_term); }
     note("start", sid); child_start();
     { const char *el = getenv("FAKE_ENV_LOG"), *pd = getenv("CLAUDE_CODE_PLUGIN_DIRS");
       FILE *e = el ? fopen(el, "a") : NULL; if (e) { fprintf(e, "%s %s\n", sid, pd && *pd ? pd : "-"); fclose(e); } }
@@ -300,7 +310,7 @@ int main(int argc, char **argv) {
         if (!strcmp(line, "/clear\n")) {                                       /* /clear: same row and pid, a new sessionId, a fresh idle stamp, a cleared screen */
             static int seeded = 0; if (!seeded) { srand((unsigned)getpid() ^ (unsigned)time(NULL)); seeded = 1; }
             snprintf(g_sidbuf, sizeof g_sidbuf, "c1ea%04x-%04x-4000-8000-%08x%04x", (unsigned)getpid() & 0xffff, (unsigned)rand() & 0xffff, (unsigned)rand(), (unsigned)rand() & 0xffff);
-            sid = g_sidbuf; note("clear", sid);
+            sid = g_sidbuf; g_cur = sid; note("clear", sid);
             fputs("\033[2J\033[H", stdout); fflush(stdout);
             write_row(sid, "idle", (long)time(NULL));
             continue;

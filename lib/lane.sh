@@ -20,7 +20,7 @@
 #                                                                   (SALA_LANE_FALLBACK_AUTO) the sessions on it are also queued onto its fallback (below); --no-fallback records only
 #   salamander lane fallback <lane> [--dry-run]                     THE LANE FALLBACK: move everything on a DORMANT lane — its sessions, the default if it was the default, and the jobs from then on — to the lane SALA_LANE_FALLBACK names for it,
 #                                                                   when that lane is active and ready; --dry-run prints the moves. Exit 4: no usable fallback. For a lane held by a monthly usage
-#                                                                   cap a pane that is mid-turn is first sent ONE Escape (pane_cut_turn, SALA_CUT_WAIT) so it can be relaunched
+#                                                                   cap a pane that is mid-turn has its claude stopped by its pid at the relaunch (no Escape)
 #                                                                   A pane whose claude is still running SALA_EXIT_WAIT s after its /exit is ended by its pid (end_stuck_claude, common.sh) and the session
 #                                                                   resumed on the fallback; --dry-run says "will end a stuck process"
 #   salamander lane active <lane>   [--dry-run]                     mark it active again (the only way back for the API lane, api and sdk)
@@ -70,7 +70,7 @@
 # each session, each model change, the default). `lane fallback` itself does the move: every session whose running lane is the dead
 # one (recorded on it, or on "(default)" while the default is that lane) is recorded on the fallback — its home (the lane it left)
 # in lane-home.tsv — and relaunched through the ordinary switch (`lane <fallback> <session>…`: a busy pane is deferred to the retry
-# worker and relaunched when idle, never interrupted — except on a lane held by a monthly usage cap, where a pane mid-turn is a retry loop that never goes idle and gets ONE Escape first, pane_cut_turn); a Fable
+# worker and relaunched when idle, never interrupted — except on a lane held by a monthly usage cap, where a pane mid-turn is a retry loop that never goes idle: its claude is stopped by its pid at the relaunch, revive.sh lane_cut); a Fable
 # session moving onto bedrock is recorded on Opus (models.tsv) in the same move; the default lane follows. "Stay": nothing moves a
 # session back when the lane is active again; `salamander lane <home> <session>` does and clears its home. A job (`lane exec`) whose
 # lane is dormant runs on the fallback for as long as it is, with one line on stderr. One hop; no usable fallback → nothing moves
@@ -216,36 +216,6 @@ session_cpid() { local pp; tmux has-session -t "=$1" 2>/dev/null || return 1; pp
 # running_lane <session> → the lane its claude runs on (proc_lane): subscription-1 · api · subscription-2 · sdk · other (a config directory sala
 # does not know) · ? (unreadable); "-" when no claude runs there (a shell pane, or no tmux session)
 running_lane() { local c; c=$(session_cpid "$1") || { echo "-"; return; }; proc_lane "$c"; }
-# pane_cut_turn <session> → 0 when the pane is idle afterwards (it was, or an Escape ended its turn), 1 when it is left as it is.
-# THE CUT, used only by the fallback of a lane that a MONTHLY USAGE CAP stopped (lane_dormant_capped): every request on that lane is refused
-# until the provider's regain time, so a pane mid-turn there is a retry loop that never ends and never goes idle, and the idle-aware
-# relaunch (`revive --force`) would skip it as busy for ever. One Escape (the key that interrupts a running turn, as the user would press
-# it) ends the turn; then the pane is polled for up to SALA_CUT_WAIT seconds until is_idle_reason is empty (the registry's idle settle
-# included), and the ordinary relaunch takes it from there. Sent ONLY to a pane whose registry status is exactly "busy" (a dialog is
-# "waiting", a background shell is "shell": both are left alone) with no work child process under its claude, no dialog on the
-# screen (pane_prompt) and no unsent text in its box (pane_draft): an Escape would dismiss a dialog, and one sent while text is there
-# is not ours to guess. Nothing is typed. A pane that does not come to rest is left to the relaunch's own verdict (skipped as busy).
-: "${SALA_CUT_WAIT:=40}"
-pane_cut_turn() {
-    local s="$1" cpid pane st i
-    cpid=$(session_cpid "$s") || return 1
-    [ -n "$cpid" ] || return 1
-    [ -z "$(is_idle_reason "$cpid")" ] && return 0
-    registry_field_r st "$cpid" status
-    [ "$st" = busy ] || return 1
-    [ -z "$(work_children "$cpid")" ] || return 1
-    pane=$(tmux list-panes -t "$(tmux_win_t "$s")" -F '#{pane_id}' 2>/dev/null | head -1)
-    [ -n "$pane" ] || return 1
-    pane_prompt "$pane" && return 1
-    [ -z "$(pane_draft "$pane" "$cpid")" ] || return 1
-    tmux send-keys -t "$pane" Escape 2>/dev/null || return 1
-    for ((i=0; i<SALA_CUT_WAIT; i+=2)); do
-        sleep 2
-        [ -z "$(is_idle_reason "$cpid")" ] && return 0
-    done
-    return 1
-}
-
 # ── the lane fields (common.sh "THE LANE FIELDS") ──────────────────
 # lane_list_table → the rows of lane_fields_tsv under a header, columns aligned; an empty field is "-", billing carries its payment
 lane_list_table() {
@@ -431,13 +401,17 @@ if [ "$MODE" = fallback ]; then
     rc=0
     for s in ${MV_DEAD[@]+"${MV_DEAD[@]}"}; do lane_write "$s" "$fb" || { echo "⚠ could not record the lane for $s" >&2; rc=1; }; done
     # a lane a monthly usage cap stopped: a pane mid-turn there is a retry loop that never goes idle, so the ordinary (idle-aware) relaunch
-    # would skip it for ever. Its turn is cut first (pane_cut_turn, above); every other dormant lane keeps the idle-aware move.
+    # would skip it for ever. Those panes are named in SALA_CUT_SESSIONS, and the relaunch stops their claude by its pid (revive.sh lane_cut: no
+    # Escape, which the CLI records as the user stopping the work, and nothing typed); every other dormant lane keeps the idle-aware move.
+    cut=""
     if lane_dormant_capped "$L"; then
         for s in ${MV_LIVE[@]+"${MV_LIVE[@]}"}; do
-            if pane_cut_turn "$s"; then :; else echo "  $s: its turn could not be cut (not busy on its own, a dialog, a draft or a background task): it is relaunched when it is idle" >&2; fi
+            cpid=$(session_cpid "$s") && [ -n "$(is_idle_reason "$cpid")" ] || continue
+            if cut_ok "$(tmux list-panes -t "$(tmux_win_t "$s")" -F '#{pane_id}' 2>/dev/null | head -1)" "$cpid"; then cut+=" $s"
+            else echo "  $s: its turn could not be cut (not busy on its own, a dialog, a draft or a background task): it is relaunched when it is idle" >&2; fi
         done
     fi
-    if [ ${#MV_LIVE[@]} -gt 0 ]; then "$SALA_BIN" lane "$fb" "${MV_LIVE[@]}" || rc=$?; fi
+    if [ ${#MV_LIVE[@]} -gt 0 ]; then SALA_CUT_SESSIONS="${cut# }" "$SALA_BIN" lane "$fb" "${MV_LIVE[@]}" || rc=$?; fi
     for s in ${PLAN_ON[@]+"${PLAN_ON[@]}"}; do
         chg=${CHG[$s]}; got=$(lane_row "$s")
         echo "RESULT $s: $L → $fb$([ -n "$chg" ] && echo ", model ${chg%%$'\t'*} → ${chg#*$'\t'}")$([ "$got" = "$fb" ] || echo " (NOT moved: still recorded on ${got:-the default})")"

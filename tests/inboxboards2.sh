@@ -185,7 +185,7 @@ echo "== (f) the pause note names a line waiting on another board"
 reset; export SALA_STACKSHOT_INBOX="$T/ownbox"; mkdir -p "$SALA_STACKSHOT_INBOX/hub" "$SALA_STACKSHOT_INBOX/msg"; line second hub
 out=$(pause_inbox_lines "$NAME" "$U")
 [ "$out" = "$(printf 'inboxother\thub')" ] && ok "files mode: a line only on the second board is reported by its kind" || bad "f1: [$out]"
-note=$(PAUSE_ESC=0 pause_note_text "test" 1000000 60 <<< "$out")
+note=$(PAUSE_CUT=0 pause_note_text "test" 1000000 60 <<< "$out")
 grep -q "another board" <<< "$note" && ok "the note says a line was also waiting on another board" || bad "f2: $note"
 reset; export SALA_STACKSHOT_INBOX="$T/ownbox"
 out=$(pause_inbox_lines "$NAME" "$U"); [ -z "$out" ] && ok "nothing on any board: no line" || bad "f3: [$out]"

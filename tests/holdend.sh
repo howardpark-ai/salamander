@@ -10,7 +10,7 @@
 #     is gone, a sweep that leaves the pane, the retry window running out;
 #   - silent: a relaunch that worked, and a newer recycle taking the pane over;
 #   - the cap (SALA_HOLD_MAX, THE CAP): a hold past it is lifted by the pre-tool hook and by watch, whoever owns the flag, with one note;
-#     watch raising the flag again refuses nothing; a newer relaunch starts a new clock; no Escape after it; not under a relaunch that is
+#     watch raising the flag again refuses nothing; a newer relaunch starts a new clock; no turn cut after it; not under a relaunch that is
 #     running, not for a reboot, not with 0; its clock goes with a hold that ends for good and stays for a deferred pane;
 #   - the cap's edges: nothing lifted or replaced under a reboot, a lift clears `sala ready`, asked again under the lock, a bounded
 #     SALA_HOLD_MAX, no pause predicted past it; the self-worker, the sweep and the pause gate mark a running relaunch and drop its clock.
@@ -336,15 +336,16 @@ out=$(SALA_HOLD_MAX=60 pre "$A"); [ -z "$out" ] && htext "$A" | grep -q 'it has 
 reset; waiting_raise "$A" reboot reboot-9 $$; age "$A" 999999; watch_tick
 out=$(pre "$A"); [[ $out == *'"deny"'* && $out != *'at the latest'* ]] && ok "a reboot's drain is not capped and its text names no limit" || bad "reboot: $out"
 
-echo "== the cap: no Escape after it; a newer relaunch pauses as before"
-P=$(uuid 35); mk p "$P" -e FAKE_ESC_IDLE=1 -e FAKE_FOOTER='  esc to interrupt'; fake_up p || exit 1   # (the hint: an Escape goes only into a running turn)
+echo "== the cap: no turn cut after it; a newer relaunch pauses as before"
+P=$(uuid 35); mk p "$P" -e FAKE_ESC_IDLE=1 -e FAKE_FOOTER='  esc to interrupt'; fake_up p || exit 1   # (the hint: only a running turn is cut)
 export SALA_INBOX_MODE=files; mkdir -p "$SALA_INBOX_HOLD_DIR"
 escs() { local n; n=$(grep -c "^esc $P " "$FAKE_LOG" 2>/dev/null); echo "${n:-0}"; }
+terms() { local n; n=$(grep -c "^term $P " "$FAKE_LOG" 2>/dev/null); echo "${n:-0}"; }   # the SIGTERMs the fake got: how a turn is cut
 age_clock() { mkdir -p "$SALA_PAUSE_DIR"; printf '%s %s\n' "$(( $(date +%s) - 100 ))" "$(date +%s)" > "$SALA_PAUSE_DIR/$P.wait"; }
 rows() { grep -c "	$P	" "$SALA_INBOX_LEDGER" 2>/dev/null || true; }
 paused_try() {  # <set> [revive flags] — one revive pass over the busy pane with the pause switched on
     local s="$1"; shift; lock_wait "$SALA_RECYCLE_LOCK" 80
-    SALA_PAUSE_AFTER=6 SALA_PAUSE_SCOPE=all SALA_PAUSE_QUIET=0 SALA_PAUSE_IDLE_WAIT=4 SALA_IDLE_SETTLE=2 SALA_MOD_WAIT=1 SALA_DEFERRED_TRY=1 SALA_SET="$s" "$SALA" revive --force --only sala-test-p "$@" > "$HOME/pause.out" 2>&1
+    SALA_PAUSE_AFTER=6 SALA_PAUSE_SCOPE=all SALA_PAUSE_QUIET=0 SALA_IDLE_SETTLE=2 SALA_MOD_WAIT=1 SALA_DEFERRED_TRY=1 SALA_SET="$s" "$SALA" revive --force --only sala-test-p "$@" > "$HOME/pause.out" 2>&1
 }
 bullet() { local x=""; SALA_PAUSE_AFTER=900 SALA_PAUSE_SCOPE=all pause_bullet_r x sala-test-p "$P"; echo "$x"; }
 reset; waiting_raise "$P" recycle 100-1 $$; b0=$(bullet); age "$P"; b1=$(bullet)
@@ -353,15 +354,15 @@ reset; setstatus p busy; PP=$(cpid p); waiting_raise "$P" recycle 100-1 $$; age 
 paused_try 100-1 --dry-run
 grep -q 'it would not be paused: this relaunch has waited past SALA_HOLD_MAX' "$HOME/pause.out" && ok "the dry run says it would not be paused" || bad "dry: $(<"$HOME/pause.out")"
 paused_try 100-1
-[ "$(escs)" = 0 ] && [ "$(cpid p)" = "$PP" ] && ok "a due clock past the cap: no Escape, the pane waits" || bad "escaped: $(escs) $(<"$HOME/pause.out")"
+[ "$(escs)$(terms)" = 00 ] && [ "$(cpid p)" = "$PP" ] && ok "a due clock past the cap: nothing cut, the pane waits" || bad "cut: $(escs) $(terms) $(<"$HOME/pause.out")"
 [ ! -e "$SALA_PAUSE_DIR/$P.wait" ] && [ "$(rows)" = 0 ] && ok "the clock and the inbox it held are let go" || bad "left: $(ls "$SALA_PAUSE_DIR") rows=$(rows)"
 age_clock; row p 100 1; SALA_PAUSE_AFTER=6 SALA_PAUSE_SCOPE=all SALA_PAUSE_QUIET=0 watch_tick
-[ "$(escs)" = 0 ] && [ "$(cpid p)" = "$PP" ] && [ ! -e "$SALA_PAUSE_DIR/$P.wait" ] && ok "watch's deferred list sends none either" || bad "watch escaped: $(escs) $(tail -5 "$WLOG")"
+[ "$(escs)$(terms)" = 00 ] && [ "$(cpid p)" = "$PP" ] && [ ! -e "$SALA_PAUSE_DIR/$P.wait" ] && ok "watch's deferred list cuts nothing either" || bad "watch cut: $(escs) $(terms) $(tail -5 "$WLOG")"
 rm -f "$SALA_DEFERRED"; hold_told "$P" "$PP" sala-test-p; age_clock; inbox_hold "$P" p; rm -f "$CAP/$P.run"
 sed -i '/^capped=/d' "$CAP/$P"
 [ -z "$(pre "$P")" ] && waitfor '[ "$(rows)" = 0 ]' 40 && [ ! -e "$SALA_PAUSE_DIR/$P.wait" ] && ok "a lift from the hook frees the pause's inbox hold and clock too" || bad "hook lift: rows=$(rows) $(ls "$SALA_PAUSE_DIR")"
 age_clock; paused_try 200-2
-[ "$(escs)" = 1 ] && ok "a newer relaunch: the Escape is sent as before" || bad "newer: $(escs) $(<"$HOME/pause.out")"
+[ "$(escs)" = 0 ] && [ "$(terms)" = 1 ] && ok "a newer relaunch: the turn is cut as before, by stopping claude (no Escape)" || bad "newer: esc $(escs) term $(terms) $(<"$HOME/pause.out")"
 waitfor '[ -n "$(cpid p)" ] && [ "$(cpid p)" != "$PP" ]' 40 && [ ! -e "$CAP/$P" ] && ok "relaunched: its clock is gone" || bad "relaunch: $(ls "$CAP") $(<"$HOME/pause.out")"
 unset SALA_INBOX_MODE
 
@@ -430,7 +431,7 @@ marked() {
 marked a "$SALA" revive --self-worker "$(tmux display -p -t sala-test-a '#{pane_id}')"
 marked b "$SALA" revive --force --only sala-test-b
 
-echo "== the pause gate: the cap is asked again right before the Escape"
+echo "== the pause gate: the cap is asked again right before the pause"
 # pause_try alone, from lib/revive.sh: pause_hold, which runs between its first look and the gate, can let the cap pass (LATE=1)
 gate_try() (
     eval "$(sed -n '/^pause_try() {/,/^}/p' "$ROOT/lib/revive.sh")"
@@ -442,7 +443,7 @@ gate_try() (
 reset; : > "$HOME/gate"; waiting_raise "$P" recycle 100-1 $$; age_clock; gate_try
 [ "$(grep -c . "$HOME/gate")" = 2 ] && ok "within the cap: the pane is marked, then interrupted" || bad "gate: $(<"$HOME/gate")"
 reset; : > "$HOME/gate"; waiting_raise "$P" recycle 100-1 $$; age_clock; LATE=1 gate_try
-[ ! -s "$HOME/gate" ] && ok "the cap passed on the way: no Escape" || bad "interrupted past the cap: $(<"$HOME/gate")"
+[ ! -s "$HOME/gate" ] && ok "the cap passed on the way: not paused" || bad "interrupted past the cap: $(<"$HOME/gate")"
 
 echo "== SALA_PAUSE_AFTER at or past the cap: no pause is predicted"
 reset; x=$(SALA_PAUSE_AFTER=3600 SALA_PAUSE_SCOPE=all; pause_bullet_r x sala-test-p "$P"; echo "$x")
