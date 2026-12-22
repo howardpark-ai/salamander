@@ -383,7 +383,7 @@ def test_a_count_of_forty_minutes_is_not_called_old(served, browser):
 
 # ── the layout ───────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("size,name", [(DESKTOP, "desktop"), (PHONE, "phone")])
-def test_the_layout_never_scrolls_sideways_and_a_phone_has_44px_targets_and_four_tabs_in_one_bar(served, browser, size, name):
+def test_the_layout_never_scrolls_sideways_and_a_phone_has_44px_targets_and_three_tabs_in_one_bar(served, browser, size, name):
     open_tab(served, browser, size)
     if name == "phone":
         browser.touch()   # the 44 px targets are the touch size: the look draws controls 32 px under a mouse
@@ -408,7 +408,7 @@ def test_the_layout_never_scrolls_sideways_and_a_phone_has_44px_targets_and_four
     assert m["doc"] <= m["vw"] and m["body"] <= m["vw"] + 1 and m["pane"] <= m["paneClient"], m      # no sideways scroll ("wide": what reaches past the pane)
     assert m["over"] == [], m["over"]
     drawn = f"loaded faces of the page's typeface: {m['typeface']} (at 0 the machine's own draws the tabs); {m}"
-    assert m["bar"][0] <= m["bar"][1] and m["tabs"][1:] == ["Schedules", "Machines", "Usage analysis"], drawn             # four tabs and the Reload fit the bar
+    assert m["bar"][0] <= m["bar"][1] and m["tabs"][1:] == ["Machines", "Usage analysis"], drawn             # three tabs and the Reload fit the bar
     assert m["lastRight"] <= m["reload"][0] and m["clipped"] == [], drawn                          # the Reload sits beside the last tab, never over it
     if name == "phone":
         assert m["small"] == [], m["small"]                                                         # every control a comfortable target

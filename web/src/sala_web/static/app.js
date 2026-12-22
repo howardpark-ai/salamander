@@ -2760,7 +2760,6 @@ function hashName(h = here()) {
   if (!m) return null;
   try { return decodeURIComponent(m[1]); } catch { return m[1]; }
 }
-const schedulesHash = (h = here()) => h === "#schedules";        // the Overview's Schedules tab (it was a page of its own once, so an old link lands here)
 // /search?q=…: the Search results page, a page of its own (search.js); the query and the filters are in the address
 const searchHash = (h = here()) => h === "#search" || h.startsWith("#search?");
 const harnessHash = (h = here()) => h === "#harness";                // the Harness page, a page of its own (harness.js)
@@ -2779,8 +2778,8 @@ const jobsHash = (h = here()) => h === "#jobs" || jobHashName(h) !== null;
 const boardShown = (h = here()) => h.startsWith("#board=") && !!SalaAddress.board.src(h);   // a page of the board, shown in the shell's frame (showBoardPage); with no board on this page's origin the address is no view, and opens the default
 const machinesHash = (h = here()) => h === "#machines";            // the Overview's Machines tab
 const usageHash = (h = here()) => h === "#usage";                    // the Overview's Usage analysis tab
-const overviewHash = () => here() === "#sessions" || schedulesHash() || machinesHash() || usageHash();   // any of the Overview's four tabs
-const TAB_HASH = { sessions: "#sessions", schedules: "#schedules", machines: "#machines", usage: "#usage" };    // each tab's link
+const overviewHash = () => here() === "#sessions" || machinesHash() || usageHash();   // any of the Overview's three tabs
+const TAB_HASH = { sessions: "#sessions", machines: "#machines", usage: "#usage" };    // each tab's link
 // /lane/<id>: a lane's details page, a view of the Overview's pane; null for any other view
 function laneHashId(h = here()) {
   const m = /^#lane=([^&]*)$/.exec(h);
@@ -2810,8 +2809,8 @@ function route() {
   else if (overviewFamily()) {
     if (!document.body.classList.contains("overview-open")) showOverview();
     overview.showLane(laneHashId());  // a lane's details page, or (null) the Overview itself
-    // /schedules, /machines and /usage open the Overview on their tabs
-    setOverviewTab(laneHashId() !== null ? "sessions" : schedulesHash() ? "schedules" : machinesHash() ? "machines" : usageHash() ? "usage" : window.SalaV3Advanced ? SalaV3Advanced.home() : "sessions");   // no tab named: the first one the page has (v3-advanced.js: with Advanced off, Usage analysis)
+    // /machines and /usage open the Overview on their tabs
+    setOverviewTab(laneHashId() !== null ? "sessions" : machinesHash() ? "machines" : usageHash() ? "usage" : window.SalaV3Advanced ? SalaV3Advanced.home() : "sessions");   // no tab named: the first one the page has (v3-advanced.js: with Advanced off, Usage analysis)
     setOverviewTitle();
   } else selectSession(hashName());
   if (overviewHash() || hashName()) rememberView(here());
@@ -3199,11 +3198,11 @@ function setOverviewTitle() {
   setTitle(t);
   $("#title .name").textContent = t;
 }
-/* the Overview's four tabs: "sessions" (Agents, /overview), "schedules" (/schedules), "machines" (/machines) and "usage" (Usage analysis, /usage). The pane's data-tab shows the
-   one panel (sessions.css); the Schedules, Machines and Usage tabs read their api when they open, and again on their Reload, never by themselves, so
-   schedules.start() / machines.start() / usage.start() run on the change to the tab only and .stop() on any change away (the Overview closing included).
+/* the Overview's three tabs: "sessions" (Agents, /overview), "machines" (/machines) and "usage" (Usage analysis, /usage). The pane's data-tab shows the
+   one panel (sessions.css); the Machines and Usage tabs read their api when they open, and again on their Reload, never by themselves, so
+   machines.start() / usage.start() run on the change to the tab only and .stop() on any change away (the Overview closing included).
    Search is not a tab: it is the sidebar's box and a page of its own (search.js) */
-const OV_TABS = ["sessions", "schedules", "machines", "usage"];
+const OV_TABS = ["sessions", "machines", "usage"];
 let overviewTab = "sessions";
 function setOverviewTab(tab) {
   const was = overviewTab;
@@ -3216,7 +3215,6 @@ function setOverviewTab(tab) {
     a.tabIndex = t === tab ? 0 : -1;
   }
   if (tab === was) return;
-  if (tab === "schedules") schedules.start(); else if (was === "schedules") schedules.stop();
   if (tab === "machines") machines.start(); else if (was === "machines") machines.stop();
   if (tab === "usage") usage.start(); else if (was === "usage") usage.stop();
 }

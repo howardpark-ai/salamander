@@ -1,4 +1,4 @@
-"""A scheduled job's run history (GET /api/schedules/<job>/runs, and the Schedules tab's "last run" line).
+"""A scheduled job's run history (GET /api/schedules/<job>/runs, and the "last run" of the Jobs page).
 
 Read only. Two sources, the first wins:
 

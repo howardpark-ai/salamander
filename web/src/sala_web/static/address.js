@@ -3,11 +3,12 @@
 
      view form                  address
      #sessions                  overview
-     #schedules, #machines,     schedules, machines,
-     #usage, #new, #harness     usage, new, harness
+     #machines, #usage,         machines, usage,
+     #new, #harness             new, harness
      #jobs                      jobs
      #job=<name>[&on=<machine>] jobs/<name>[/on/<machine>]         (a job's own page: its run history)
      (#list, list               read as #sessions: the Session list of before is the Agents tab)
+     (#schedules, schedules     read as #jobs: the Overview's Schedules tab of before is the Jobs page)
      #s=<name>                  s/<name> in Advanced; outside it chat or s/<the session's id> (`named` below)
      #chat                      chat                (the page only: the chat session's chat view, its strip and panel; #s=<that session> is its plain view)
      #lane=<id>                 lane/<id>
@@ -37,7 +38,7 @@
   const html = document.documentElement;
   const UI = html && html.dataset ? html.dataset.ui : "";
   const V3 = UI === "v3";
-  const PLAIN = new Map([["#sessions", "overview"], ["#schedules", "schedules"], ["#machines", "machines"], ["#usage", "usage"], ["#new", "new"], ["#harness", "harness"], ["#jobs", "jobs"]]);
+  const PLAIN = new Map([["#sessions", "overview"], ["#machines", "machines"], ["#usage", "usage"], ["#new", "new"], ["#harness", "harness"], ["#jobs", "jobs"]]);
   const root = () => new URL("./", document.baseURI);
   const decode = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
   const hasPayload = (view) => /^#(search|side=|board=)/.test(view);   // a view whose address has a query of its own
@@ -47,6 +48,7 @@
     if (view === "") return "";
     if (PLAIN.has(view)) return PLAIN.get(view);
     if (view === "#list") return "overview";
+    if (view === "#schedules") return "jobs";
     if (view === "#chat") return V3 ? "chat" : null;   // the chat view is a view of the page: the session's own address is its plain view
     const own = (t) => t.replace(/#/g, "%23");
     if (view === "#search" || view.startsWith("#search?")) return "search" + own(view.slice("#search".length));
@@ -75,6 +77,7 @@
     if (rest === "") return "";
     for (const [view, p] of PLAIN) if (rest === p) return view;
     if (rest === "list") return "#sessions";
+    if (rest === "schedules") return "#jobs";
     if (rest === "chat") return V3 ? "#chat" : null;
     if (rest === "search") return "#search" + at.search;
     // typed with a bare "#" in the item's id (side?item#38), the rest of the payload is in the fragment
@@ -96,7 +99,7 @@
     const own = ofPath(at.pathname.slice(top.length), at);
     if (own === null) return null;
     const view = at.hash && path(at.hash) !== null ? at.hash : own;
-    return !hasPayload(view) && at.search && at.search !== location.search ? null : view === "#list" ? "#sessions" : view;
+    return !hasPayload(view) && at.search && at.search !== location.search ? null : view === "#list" ? "#sessions" : view === "#schedules" ? "#jobs" : view;
   }
 
   const here = () => read(location) || "";

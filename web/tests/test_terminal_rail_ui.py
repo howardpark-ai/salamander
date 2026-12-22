@@ -17,7 +17,7 @@ from conftest import NAME
 from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import DESKTOP, PHONE
 
-ORDER = [("search", "Search"), ("chat", "Chat"), ("overview", "Overview"), ("schedules", "Schedules"), ("machines", "Machines"), ("usage", "Usage")]
+ORDER = [("search", "Search"), ("chat", "Chat"), ("overview", "Overview"), ("jobs", "Scheduled jobs"), ("machines", "Machines"), ("usage", "Usage")]
 
 FACTS = r"""(() => {
   const rail = document.getElementById('term-rail');

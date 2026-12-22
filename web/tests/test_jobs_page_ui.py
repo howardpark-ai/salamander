@@ -20,6 +20,7 @@ All names are invented."""
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -181,6 +182,38 @@ def test_a_switch_pressed_while_the_list_reloads_keeps_the_state_it_was_given(se
     browser.evaluate(sw + ".click(); document.getElementById('jb-reload').click(); ''")
     assert wait_for(browser, "window.__sw.length === 1", 15.0)
     assert wait_for(browser, "(() => { const e = " + ROW % "weekly-report" + ".querySelector('.jb-sw'); return e && !e.disabled && e.getAttribute('aria-checked') === 'true'; })()", 15.0)
+
+
+# The server's Reload answer: the old reading at once, with `refreshing`; every later ask (no fresh=1) gets the new reading, whose one change is the
+# description of nightly-backup. window.__asks keeps every address the page asked for.
+RELOAD_JS = """(() => {
+  const prev = window.fetch.bind(window), json = (b) => new Response(JSON.stringify(b), { headers: { "Content-Type": "application/json" } });
+  window.__asks = [];
+  let reloaded = false;
+  window.fetch = async (url, opts) => {
+    const u = String(url);
+    if (!/^api\\/jobs(\\?|$)/.test(u)) return prev(url, opts);
+    window.__asks.push(u);
+    const d = await (await prev(url, opts)).json(), fresh = /fresh=1/.test(u);
+    if (fresh) { reloaded = true; return json({ ...d, refreshing: true }); }
+    if (!reloaded) return json(d);
+    return json({ ...d, jobs: d.jobs.map((j) => (j.name === "nightly-backup" ? { ...j, use: "Copies the notes folder every morning" } : j)) });
+  };
+})();"""
+NEW_READING = "((e) => !!e && e.textContent.includes('every morning'))(" + ROW % "nightly-backup" + ")"
+OLD_READING = "((e) => !!e && e.textContent.includes('every night'))(" + ROW % "nightly-backup" + ")"
+
+
+def test_reload_draws_the_old_reading_then_the_new_one_with_no_second_click(served, browser, monkeypatch):
+    open_at(browser, served, monkeypatch, "/jobs", DESKTOP, "light", scripts=[STUB, RELOAD_JS], ready="")
+    assert wait_for(browser, UP, 20.0), browser.evaluate("document.body.className + ' ' + location.href")
+    assert browser.evaluate(OLD_READING), "the first reading is the old one"
+    browser.evaluate((ROW % "nightly-backup") + ".querySelector('.jb-chev').click(); document.getElementById('jb-reload').click(); ''")
+    assert wait_for(browser, NEW_READING, 15.0), (browser.evaluate("window.__asks"), browser.evaluate("document.getElementById('jb-sections').textContent"))
+    asks = browser.evaluate("window.__asks")
+    assert [a for a in asks if "fresh=1" in a] == ["api/jobs?fresh=1"], "only the click asks for a fresh reading"
+    assert asks[-1] == "api/jobs", asks
+    assert browser.evaluate((ROW % "nightly-backup") + ".querySelector('.jb-chev').getAttribute('aria-expanded')") == "true", "the open row stays open"
 
 
 JOB_UP = "document.body.classList.contains('jobs-open') && document.querySelectorAll('#jb-job .jb-rt tbody tr').length === 3"
@@ -520,3 +553,119 @@ def test_the_machine_note_stays_while_a_filter_hides_every_row(served, browser, 
     browser.evaluate("(() => { const i = document.getElementById('jb-f-job'); i.value = 'no-such'; i.dispatchEvent(new Event('input', { bubbles: true })); })(); ''")
     assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-row').length === 0 && !document.getElementById('jb-empty').hidden", 5.0)
     assert not browser.evaluate("document.getElementById('jb-note').hidden"), "the note about the other machine does not depend on the filters"
+
+
+# ---- a reading that failed, and the page asking again (the follow-up) ----
+# Every api/jobs ask is answered with FAKE plus whatever window.__extra(n) returns (n counts the asks); window.__asks keeps the addresses. The follow-up's
+# 1500 ms wait is cut to window.__delay (5 ms unless a test sets more), so no test waits the real time.
+SEQ_JS = """(() => {
+  const prev = window.fetch.bind(window), later = window.setTimeout.bind(window);
+  window.__delay = 5; window.__asks = []; window.__extra = () => ({});
+  window.setTimeout = (f, ms, ...rest) => later(f, ms === 1500 ? window.__delay : ms, ...rest);
+  window.fetch = async (url, opts) => {
+    const u = String(url);
+    if (!/^api\\/jobs(\\?|$)/.test(u)) return prev(url, opts);
+    window.__asks.push(u);
+    const d = await (await prev(url, opts)).json();
+    return new Response(JSON.stringify({ ...d, ...window.__extra(window.__asks.length) }), { headers: { "Content-Type": "application/json" } });
+  };
+})();"""
+FAILED = "window.__extra = () => ({ error: 'could not be read (OSError)', generated: { text: 'Tue Dec 22nd 03:00 KST' } });"
+SAID = "Could not read the schedules just now; showing the reading from Tue Dec 22nd 03:00 KST."
+NOTE = "document.getElementById('jb-note')"
+
+
+def seq_at(browser, served, monkeypatch, path, *more):
+    open_at(browser, served, monkeypatch, path, DESKTOP, "light", scripts=[STUB, SEQ_JS, *more], ready="")
+
+
+def test_a_failed_reading_keeps_the_old_rows_and_says_so_until_a_good_one_comes(served, browser, monkeypatch):
+    seq_at(browser, served, monkeypatch, "/jobs")
+    assert wait_for(browser, UP, 20.0)
+    assert browser.evaluate(NOTE + ".hidden") is True
+    browser.evaluate(FAILED + " document.getElementById('jb-reload').click(); ''")
+    assert wait_for(browser, f"!{NOTE}.hidden && {NOTE}.textContent.includes({json.dumps(SAID)})", 15.0), browser.evaluate(NOTE + ".textContent")
+    assert browser.evaluate("document.querySelectorAll('#jb-sections .jb-row').length") == 4, "the old rows stay"
+    assert "could not be read (OSError)" not in browser.evaluate(NOTE + ".textContent"), "the sentence has no error text"
+    browser.evaluate("window.__extra = () => ({}); document.getElementById('jb-reload').click(); ''")
+    assert wait_for(browser, NOTE + ".hidden", 15.0), browser.evaluate(NOTE + ".textContent")
+    assert browser.evaluate("document.querySelectorAll('#jb-sections .jb-row').length") == 4
+
+
+def test_a_follow_up_that_differs_only_by_the_failure_redraws(served, browser, monkeypatch):
+    seq_at(browser, served, monkeypatch, "/jobs")
+    assert wait_for(browser, UP, 20.0)
+    browser.evaluate("(() => { const base = window.__asks.length; window.__extra = (n) => (n === base + 1 ? { refreshing: true } : { error: 'x', generated: null }); })(); document.getElementById('jb-reload').click(); ''")
+    want = "Could not read the schedules just now; showing the reading from earlier."
+    assert wait_for(browser, f"!{NOTE}.hidden && {NOTE}.textContent.includes({json.dumps(want)})", 15.0), browser.evaluate("[window.__asks, document.getElementById('jb-note').textContent]")
+
+
+def test_a_failed_reading_with_no_earlier_rows_is_no_empty_list_and_ends_the_follow_up(served, browser, monkeypatch):
+    only_far = "window.__extra = () => ({ pending: true, error: 'could not be read (OSError)', jobs: [] });"
+    seq_at(browser, served, monkeypatch, "/jobs", only_far)
+    assert wait_for(browser, f"!{NOTE}.hidden && {NOTE}.textContent.includes('Could not read the jobs: could not be read (OSError)')", 20.0), browser.evaluate("document.getElementById('jb-sections').textContent + document.getElementById('jb-empty').textContent")
+    assert browser.evaluate("document.getElementById('jb-empty').hidden") is True, "no 'no jobs' line over a reading that failed"
+    n = browser.evaluate("window.__asks.length")
+    time.sleep(0.6)
+    assert browser.evaluate("window.__asks.length") == n == 1, "a failed reading is not asked for again by the page"
+    browser.evaluate("window.__extra = () => ({}); document.getElementById('jb-reload').click(); ''")
+    assert wait_for(browser, NOTE + ".hidden && document.querySelectorAll('#jb-sections .jb-row').length === 4", 15.0), "a good reading clears it"
+
+
+def test_a_job_page_says_a_reading_failed_and_clears_it_after_a_good_one(served, browser, monkeypatch):
+    seq_at(browser, served, monkeypatch, "/jobs/nightly-backup")
+    assert wait_for(browser, JOB_UP, 20.0)
+    assert SAID not in browser.evaluate(JOB_TEXT)
+    browser.evaluate(FAILED + " document.querySelector('#jb-job .jb-reload').click(); ''")
+    assert wait_for(browser, f"document.getElementById('jb-job').innerText.includes({json.dumps(SAID)})", 15.0), browser.evaluate(JOB_TEXT)
+    assert browser.evaluate("document.querySelectorAll('#jb-job .jb-rt tbody tr').length") == 3, "the job's facts and runs stay"
+    browser.evaluate("window.__extra = () => ({}); document.querySelector('#jb-job .jb-reload').click(); ''")
+    assert wait_for(browser, f"!document.getElementById('jb-job').innerText.includes({json.dumps(SAID)}) && {JOB_UP}", 15.0)
+
+
+def test_the_follow_up_stops_at_its_cap_of_forty(served, browser, monkeypatch):
+    seq_at(browser, served, monkeypatch, "/jobs", "window.__extra = () => ({ refreshing: true });")
+    assert wait_for(browser, "window.__asks.length >= 41", 30.0), browser.evaluate("window.__asks.length")
+    time.sleep(0.8)
+    assert browser.evaluate("window.__asks.length") == 41, "the first ask and forty after it, then no more"
+
+
+def test_the_follow_up_stops_when_the_page_is_left(served, browser, monkeypatch):
+    seq_at(browser, served, monkeypatch, "/jobs", "window.__delay = 150; window.__extra = () => ({ refreshing: true });")
+    assert wait_for(browser, "window.__asks.length >= 3", 15.0)
+    browser.evaluate("document.getElementById('v3-go-chat').click(); ''")
+    assert wait_for(browser, "!document.body.classList.contains('jobs-open')", 10.0)
+    time.sleep(0.3)
+    n = browser.evaluate("window.__asks.length")
+    assert n < 41
+    time.sleep(0.8)
+    assert browser.evaluate("window.__asks.length") == n, "no ask after the page was left"
+
+
+def test_an_unchanged_answer_does_not_redraw_so_an_open_row_stays_as_it_is(served, browser, monkeypatch):
+    seq_at(browser, served, monkeypatch, "/jobs", "window.__delay = 150; window.__extra = (n) => (n <= 3 ? { refreshing: true } : {});")
+    assert wait_for(browser, UP, 20.0)
+    browser.evaluate((ROW % "nightly-backup") + ".querySelector('.jb-chev').click(); ''")
+    assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-xr .jb-rt tbody tr').length === 3", 15.0), "the row's runs are in (opening a row draws the list again)"
+    browser.evaluate("window.__row = " + ROW % "nightly-backup" + "; ''")
+    assert wait_for(browser, "window.__asks.length >= 4", 15.0)
+    time.sleep(0.3)
+    assert browser.evaluate(ROW % "nightly-backup" + " === window.__row"), "the row's node is the one that was drawn: nothing was redrawn"
+    assert browser.evaluate("window.__row.querySelector('.jb-chev').getAttribute('aria-expanded')") == "true"
+
+
+STRAY = "[...document.getElementById('jb-job').childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent)"
+
+
+def test_a_job_page_holds_no_stray_text_when_healthy_missing_or_after_a_failure_clears(served, browser, monkeypatch):
+    seq_at(browser, served, monkeypatch, "/jobs/nightly-backup")
+    assert wait_for(browser, JOB_UP, 20.0)
+    assert browser.evaluate(STRAY) == [] and "null" not in browser.evaluate(JOB_TEXT).split(), browser.evaluate(JOB_TEXT)
+    browser.evaluate(FAILED + " document.querySelector('#jb-job .jb-reload').click(); ''")
+    assert wait_for(browser, f"document.getElementById('jb-job').innerText.includes({json.dumps(SAID)})", 15.0)
+    browser.evaluate("window.__extra = () => ({}); document.querySelector('#jb-job .jb-reload').click(); ''")
+    assert wait_for(browser, f"!document.getElementById('jb-job').innerText.includes({json.dumps(SAID)}) && {JOB_UP}", 15.0)
+    assert browser.evaluate(STRAY) == [], "a cleared failure leaves no text behind"
+    seq_at(browser, served, monkeypatch, "/jobs/no-such-job")
+    assert wait_for(browser, "document.body.classList.contains('jobs-open') && document.querySelectorAll('#jb-job .jb-empty').length === 1", 20.0)
+    assert browser.evaluate(STRAY) == [] and "null" not in browser.evaluate(JOB_TEXT).split(), browser.evaluate(JOB_TEXT)

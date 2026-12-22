@@ -17,7 +17,7 @@ MOVED = ["ui.ns.sessionHint", "ui.ns.backHint", "ui.ns.nameHint", "ui.ns.dragHin
 INLINE = ["ui.ns.mandateHintNone", "ui.sd.lead"]
 # the texts a script draws, each through the one helper in i18n.js
 MOVED_JS = {"usage.js": ["us.howTo", "us.machines", "us.prices", "us.asOf"], "usage-explorer.js": ["usx.howTo", "us.machines", "us.prices", "us.asOf"],
-            "sessions.js": ["ov.unrated.note", "ov.s.counted"], "schedules.js": ["sch.count.hint"]}
+            "sessions.js": ["ov.unrated.note", "ov.s.counted"]}
 
 
 def pop_of(key: str) -> str:

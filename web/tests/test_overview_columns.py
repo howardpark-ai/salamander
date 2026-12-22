@@ -100,7 +100,7 @@ def open_overview(served, browser, dark: bool = True) -> None:
 
 
 def test_the_table_has_an_effort_column_right_after_model_and_no_project_column():
-    keys = re.findall(r'<th data-key="(\w+)" aria-sort="none"><button type="button"(?: data-i18n="[\w.]+")?>(\w+)</button></th>', INDEX.split('id="ov-schedules"')[0])   # the Agents tab's table; the Schedules tab has its own
+    keys = re.findall(r'<th data-key="(\w+)" aria-sort="none"><button type="button"(?: data-i18n="[\w.]+")?>(\w+)</button></th>', INDEX.split('id="ov-machines"')[0])   # the Agents tab's table; the other tabs have their own
     assert keys == [("name", "Agent"), ("role", "Role"), ("surface", "Surface"), ("status", "Status"),
                     ("model", "Model"), ("effort", "Effort"), ("lane", "Lane"), ("board", "Board")], keys
     assert '<td colspan="8" class="sp-empty"' in INDEX

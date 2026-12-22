@@ -30,7 +30,7 @@ after a run, and the sweep reads only the markers.
 The stackshot client's verbs are named once, in CLIENT_VERBS: if stackshot renames them (or files them under `post`), change that line.
 
 Environment (the tests point these at a temporary tree): SALA_STATE_DIR, SALA_JOB_USER_DIR, SALA_JOB_SYSTEM_DIR, SALA_JOB_SYSTEMCTL, SALA_STACKSHOT_CLIENT /
-SALA_STACKSHOT_DIR (as for `sala job check`), SALA_UNIT_PROJECT_MAP (the project is written as the Schedules tab shows it), XDG_CONFIG_HOME (where
+SALA_STACKSHOT_DIR (as for `sala job check`), SALA_UNIT_PROJECT_MAP (the project is written as the Jobs page's flag reads it), XDG_CONFIG_HOME (where
 job-flow.tsv is), SALA_JOB_ALERT_FALLBACK (a project page key: where a failure goes when its X-Project= is no project page), SALA_PROJECT_RECORD / SALA_ROSTER_FILE / SALA_RECORD_LIVE (where the
 record and the roster are read, lib/stackshot_record.py), SALA_JOB_SYSTEMD_RUN (systemd-run), SALA_JOB_RETRY_DELAY (5min) and SALA_JOB_SWEEP_TIMER (sala-watch.timer), both for tests only.
 """
@@ -141,7 +141,7 @@ def failed_at(unit):
 
 
 def project_of(unit):
-    """The unit's X-Project= (as the Schedules tab shows it: SALA_UNIT_PROJECT_MAP applied) when it is scope/project, else `-`."""
+    """The unit's X-Project= (as schedules.py reads it for the Jobs page: SALA_UNIT_PROJECT_MAP applied) when it is scope/project, else `-`."""
     u = uj()
     for d in (u.user_dir(), u.system_dir()):
         p = os.path.join(d, unit)

@@ -10,8 +10,8 @@
      Chat            the chat's own entry, directly under Search. With Advanced on, it carries the count of the front agent's replies not yet read (the page's own `unread_count`)
      Board           Open items (with the number on the owner's move, and a red dot while there is one; board-open-count.js), Closed, and Project and Canvas greyed until their pages are
                      ready; links to the board's address, drawn only when the page has a Board link (#v3-board, SALA_BOARD_URL)
-     Sessions        Overview, Schedules, Machines, Usage (Schedules and Machines are Advanced's, Usage the owner's: v3-advanced.js); the open one is marked (aria-current).
-                     Overview carries no number (the session list is not on this page); Schedules and Machines carry the number their tabs have read. Folded: icons only; the name is the aria-label (no native title: it opens on a hover), a click follows the link
+     Sessions        Overview, Jobs, Machines, Usage (Machines is Advanced's, Usage the owner's: v3-advanced.js); the open one is marked (aria-current).
+                     Overview carries no number (the session list is not on this page); Machines carries the number its tab has read. Folded: icons only; the name is the aria-label (no native title: it opens on a hover), a click follows the link
      the foot        Account, Theme, Language, the Advanced switch, the version line (v3-menu.js, v3-advanced.js, v3.js).
                      What the ⋯ menu held and the page itself does not need to keep in a menu moved here; the menu keeps the open session's facts and the Chat / Terminal switch.
 
@@ -79,7 +79,6 @@
     chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
     overview: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
     jobs: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
-    schedules: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     machines: '<path d="M4 4.5h16v6H4zM4 13.5h16v6H4zM7.5 7.5h.01M7.5 16.5h.01"/>',
     usage: '<path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/>',
     work: '<path d="M13 3L5 13h6l-1 8 8-10h-6z"/>',
@@ -118,7 +117,7 @@
   fold.append(icon(IC.fold));
   if (head) head.prepend(fold, mark); else side.prepend(fold, mark);
 
-  /* ---- the menu's groups, top to bottom: Search and Chat, the Board group, then Sessions (this app's own views): Overview, Schedules, Machines, Usage; Schedules and Machines are Advanced's and Usage the owner's
+  /* ---- the menu's groups, top to bottom: Search and Chat, the Board group, then Sessions (this app's own views): Overview, Jobs, Machines, Usage; Machines is Advanced's and Usage the owner's
      (v3-advanced.js takes each out of the page, and puts it back, with Advanced off and on). Board (drawn only when the page has a Board link, #v3-board, SALA_BOARD_URL):
      the board's views, each a link to the board's address (the greyed ones no link): with the board on this page's origin the link is the shell's own address (/board?<path>, the page in the shell's frame), else a plain link (the board is another page, with its own sign-in). Folded, only the icons show; each link keeps its
      name as aria-label (no hover text); a click on one always goes where the link goes ---- */
@@ -138,7 +137,7 @@
   const groupNav = (id, key) => el("nav", { id, class: "v3-screens", label: key }, ...(boardHref0 ? [el("div", { class: "v3-gh", role: "heading", "aria-level": "3", text: key })] : []));
   const screens = groupNav("v3-screens", "v3.menu.sessions");
   const top = el("nav", { id: "v3-screens-top", class: "v3-screens" });
-  const SCREENS = [["chat", "ui.hdr.chat", ""], ["overview", "common.overview", "#sessions"], ["jobs", "jobs.title", "#jobs", "plain"], ["schedules", "ui.ov.schedules", "#schedules", "plain"], ["machines", "common.machines", "#machines", "plain"], ["usage", "v3.menu.usage", "#usage"]];
+  const SCREENS = [["chat", "ui.hdr.chat", ""], ["overview", "common.overview", "#sessions"], ["jobs", "jobs.title", "#jobs", "plain"], ["machines", "common.machines", "#machines", "plain"], ["usage", "v3.menu.usage", "#usage"]];
   const L = {};
   // a count at the row's end: drawn only while it holds a number this page has (never a made-up one); `hot` is the accent chip of the unread and Your move counts
   const countOf = () => el("span", { class: "v3-nav-count", "aria-hidden": "true", hidden: "" });   // THE badge: every count of the rail is this one element and one style (v3-rail.css)
@@ -156,9 +155,9 @@
     a.addEventListener("click", () => { if (typeof setDrawer === "function") setDrawer(false); });
     return a;
   };
-  // an account that is not the owner's (data-owner="0") never has Schedules, Machines or Usage: its rows are not made, so no state of the switch, and no wait for the gate, can show them
+  // an account that is not the owner's (data-owner="0") never has Jobs, Machines or Usage: its rows are not made, so no state of the switch, and no wait for the gate, can show them
   const notOwner = root.dataset.owner === "0";
-  for (const [name, key, hash, count] of SCREENS) if (!(notOwner && (name === "jobs" || name === "schedules" || name === "machines" || name === "usage"))) L[name] = rowOf(name, key, addr ? addr.path(hash) || "./" : "./", "v3-go-" + name, count);
+  for (const [name, key, hash, count] of SCREENS) if (!(notOwner && (name === "jobs" || name === "machines" || name === "usage"))) L[name] = rowOf(name, key, addr ? addr.path(hash) || "./" : "./", "v3-go-" + name, count);
   const links = Object.values(L);
   top.append(L.chat);
   screens.append(...links.filter((a) => a !== L.chat));
@@ -332,7 +331,7 @@
     tabChat.setAttribute("href", chatHref);
     mark.setAttribute("href", chatHref);
     const here = addr ? addr.here() : "";
-    const on = here === "" || here === "#chat" || here.startsWith("#s=") ? "chat" : here === "#sessions" ? "overview" : here === "#jobs" || here.startsWith("#job=") ? "jobs" : ["#schedules", "#machines", "#usage"].includes(here) ? here.slice(1) : "";
+    const on = here === "" || here === "#chat" || here.startsWith("#s=") ? "chat" : here === "#sessions" ? "overview" : here === "#jobs" || here.startsWith("#job=") ? "jobs" : ["#machines", "#usage"].includes(here) ? here.slice(1) : "";
     for (const a of links) { if (a.id === "v3-go-" + on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
     for (const a of Object.values(B)) { if (a.dataset.view && a.dataset.view === here) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
     const tabBoard = tabs.querySelector("#v3-tab-board");
@@ -404,7 +403,7 @@
 
   // the switch in the menu changed (v3-menu.js saves it with savePrefs, which sets the page's copy at once): what it gates comes or goes now
   document.addEventListener("change", (e) => { if (e.target && e.target.id === "v3-advanced") paint(); });
-  // a count the Schedules or Machines panel has read (schedules.js, machines.js call this after a load that holds one); the row draws no count until then
+  // a count the Machines panel has read (machines.js calls this after a load that holds one); the row draws no count until then
   const count = (name, n) => { if (L[name]) setCount(L[name], n); };
   window.SalaV3Rail = { paint, railModel, showSearch, count, rel, pill, hueOf };
   try { if (state.current) pill(sessKey(state.current), ($("#title .name") || {}).textContent); } catch { /* no session is open yet: app.js updateHeader draws the pill when one is */ }

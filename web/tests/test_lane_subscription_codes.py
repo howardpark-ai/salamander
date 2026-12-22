@@ -333,15 +333,15 @@ def test_laneNorm_and_laneLabel_in_node():
 
 
 def test_the_css_draws_both_codes_and_keeps_the_old_classes_as_aliases():
-    style, sessions_css, schedules_css = static("style.css"), static("sessions.css"), static("schedules.css")
+    style, sessions_css = static("style.css"), static("sessions.css")
     for var in ("--lane-subscription-1", "--lane-subscription-2"):
         assert style.count(var + ":") >= 3, f"{var}: light, dark by preference and dark by choice"
     assert re.search(r"\.lane-subscription-1\s*,\s*\.lane-max\s*\{\s*--lane:\s*var\(--lane-subscription-1\)", style)
     assert re.search(r"\.lane-subscription-2\s*,\s*\.lane-team\s*\{\s*--lane:\s*var\(--lane-subscription-2\)", style)
-    for css in (style, sessions_css, schedules_css):
+    for css in (style, sessions_css):
         for cls in (".lane-subscription-1", ".lane-subscription-2", ".lane-max", ".lane-team"):
             assert cls in css, (cls, "missing from a coloured-pill list")
-    assert "--lane-max" not in style + sessions_css + schedules_css and "--lane-team" not in style + sessions_css + schedules_css, \
+    assert "--lane-max" not in style + sessions_css and "--lane-team" not in style + sessions_css, \
         "no variable under an old name is left behind"
 
 
@@ -362,10 +362,10 @@ def test_no_display_name_and_no_lane_called_max_is_written_in_the_page_or_the_se
 
 
 def test_the_pages_read_a_lane_s_name_through_laneLabel():
-    app, sessions, schedules, shared = static("app.js"), static("sessions.js"), static("schedules.js"), static("shared.js")
-    assert "laneLabel(" in app and "laneLabel(" in sessions and "laneLabel(" in schedules
+    app, sessions, shared = static("app.js"), static("sessions.js"), static("shared.js")
+    assert "laneLabel(" in app and "laneLabel(" in sessions
     assert "loadLaneNames" in app and "api/lane-names" in shared
-    for text in (app, sessions, schedules):
+    for text in (app, sessions):
         assert "LANE_LABEL[" not in text, "a label read straight from the override table would skip sala's names"
     assert 'PLACEHOLDER_LANES=["subscription-1","subscription-2"]' in sessions.replace(" ", "")
 
@@ -374,5 +374,5 @@ def test_the_js_files_parse():
     node = shutil.which("node")
     if not node:
         pytest.skip("no node")
-    for name in ("shared.js", "app.js", "sessions.js", "schedules.js"):
+    for name in ("shared.js", "app.js", "sessions.js"):
         subprocess.run([node, "--check", str(STATIC / name)], check=True, capture_output=True, timeout=30)

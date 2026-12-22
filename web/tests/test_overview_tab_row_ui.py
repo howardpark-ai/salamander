@@ -3,7 +3,7 @@
 What a wrong answer costs: the last tab's name sits under the button, so it cannot be read, and a tap on it presses Reload.
 
 A headless Chromium runs it when one is installed (conftest.py: `browser`), else it is skipped. Set SALA_TAB_ROW_SHOTS to a folder to leave a
-screenshot of the Schedules tab at 390 px there, light and dark.
+screenshot of the Machines tab at 390 px there, light and dark.
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ import urllib.request
 
 import pytest
 
-from helpers_schedules import FAKE, STUB, WAIT_ROWS
 from test_credit import wait_for
 
 pytestmark = pytest.mark.usefixtures("advanced")
@@ -26,7 +25,7 @@ SHOTS = os.environ.get("SALA_TAB_ROW_SHOTS")
 MEASURE = r"""(() => {
   const box = (name, tab, r) => ({ name, tab, l: r.left, r: r.right, t: r.top, b: r.bottom });
   const bar = document.querySelector("#overview-pane .ov-bar"), boxes = [];
-  for (const [id, n] of [["ov-n-agents", "24"], ["ov-n-schedules", "38"], ["ov-n-machines", "6"]]) document.getElementById(id).textContent = n;   // a real fleet's counts are wider than the fixture's
+  for (const [id, n] of [["ov-n-agents", "24"], ["ov-n-machines", "6"]]) document.getElementById(id).textContent = n;   // a real fleet's counts are wider than the fixture's
   for (const a of bar.querySelectorAll(".ov-tab")) {
     boxes.push(box(a.id, a.id, a.getBoundingClientRect()));
     const walk = document.createTreeWalker(a, NodeFilter.SHOW_TEXT);
@@ -48,34 +47,32 @@ MEASURE = r"""(() => {
            tabs: bar.querySelectorAll(".ov-tab").length, lang: document.documentElement.lang };
 })()"""
 
-TABS = {"sessions": None, "schedules": "sc-reload", "machines": "mc-reload", "usage": "us-reload"}
+TABS = {"sessions": None, "machines": "mc-reload", "usage": "us-reload"}
 
 
-def open_schedules_tab(served, browser, lang: str, width: int, dark: bool = True) -> None:
+def open_machines_tab(served, browser, lang: str, width: int, dark: bool = True) -> None:
     req = urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"lang": lang}).encode(), method="PUT",
                                  headers={"Content-Type": "application/json"})
     urllib.request.urlopen(req, timeout=60).read()
-    browser.send("Page.enable")
-    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUB})
-    browser.open(f"{served['url']}/#schedules", dark=dark)
+    browser.open(f"{served['url']}/#machines", dark=dark)
     browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": width < 800})
     if not dark:
         browser.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "light"}]})
     browser.wait_ready()
-    assert browser.evaluate(WAIT_ROWS) == len(FAKE["timers"])
+    assert wait_for(browser, "document.querySelector('#overview-pane').dataset.tab === 'machines'")
     browser.evaluate("document.fonts.ready.then(() => 1)")
 
 
 @pytest.mark.parametrize("lang", ["en", "ko"])
 @pytest.mark.parametrize("width", [360, 390, 1280])
 def test_no_tab_runs_under_another_or_under_reload(served, browser, lang, width):
-    open_schedules_tab(served, browser, lang, width)
+    open_machines_tab(served, browser, lang, width)
     wrong = {}
     for tab, button in TABS.items():
         browser.evaluate(f"document.querySelector('#ov-tab-{tab}').click(); ''")
         assert wait_for(browser, f"document.querySelector('#overview-pane').dataset.tab === '{tab}'")
         m = browser.evaluate(MEASURE)
-        assert m["lang"] == lang and m["tabs"] == 4 and m["buttons"] == ([button] if button else []), m
+        assert m["lang"] == lang and m["tabs"] == 3 and m["buttons"] == ([button] if button else []), m
         if m["hits"] or m["past"]:
             wrong[tab] = m["hits"] + m["past"]
     assert not wrong, f"{lang} at {width} px: {wrong}"
@@ -85,7 +82,7 @@ def test_no_tab_runs_under_another_or_under_reload(served, browser, lang, width)
 @pytest.mark.parametrize("lang", ["en", "ko"])
 @pytest.mark.parametrize("dark", [False, True])
 def test_screenshot(served, browser, lang, dark):
-    open_schedules_tab(served, browser, lang, 390, dark=dark)
+    open_machines_tab(served, browser, lang, 390, dark=dark)
     os.makedirs(SHOTS, exist_ok=True)
     with open(os.path.join(SHOTS, f"tabs-390-{'dark' if dark else 'light'}-{lang}.png"), "wb") as f:
         f.write(base64.b64decode(browser.send("Page.captureScreenshot", {"format": "png"})["data"]))

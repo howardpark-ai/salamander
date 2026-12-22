@@ -53,9 +53,8 @@ html[data-ui="v3"] #sidebar #side-foot,
 html[data-ui="v3"] #side-open,
 html[data-ui="v3"] #side-edge { display: none; }
 
-/* Advanced off: Schedules and Machines are not drawn (Usage only for an account that is not the owner's), and the ⋯ button is not (its menu would hold nothing: the open session's facts and the Chat / Terminal
+/* Advanced off: Machines is not drawn (Usage only for an account that is not the owner's), and the ⋯ button is not (its menu would hold nothing: the open session's facts and the Chat / Terminal
    switch are Advanced's) */
-html[data-ui="v3"]:not([data-v3-advanced]) #v3-go-schedules,
 html[data-ui="v3"]:not([data-v3-advanced]) #v3-go-machines,
 html[data-ui="v3"][data-owner="0"]:not([data-v3-advanced]) #v3-go-usage { display: none !important; }   /* what the Advanced gate (v3-advanced.js) takes out is not drawn before it has run: no shift of the search and the foot when it does */
 html[data-ui="v3"]:not([data-v3-advanced]) body #v3-bar #top-menu-btn { display: none; }
@@ -113,7 +112,7 @@ html[data-ui="v3"] #sidebar #v3-nav-onit:focus-visible { outline: 2px solid var(
 html[data-ui="v3"] #v3-side-scroll #v3-screens-top:has(#v3-nav-onit:not([hidden])) .v3-nav:not(.v3-nav-folded) { padding-right: 56px; }   /* Chat: room for the On it count, which holds the right edge every count has */
 @media (min-width: 761px) { html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-nav-onit { display: none; } html[data-ui="v3"][data-v3-side="folded"] #v3-side-scroll #v3-screens-top:has(#v3-nav-onit:not([hidden])) .v3-nav:not(.v3-nav-folded) { padding-right: 0; } }   /* the folded rail keeps its icons where the open list has them */
 html[data-ui="v3"] #sidebar #v3-screens-top { padding-top: 0; }
-/* THE count badge: one style for every count of the rail (Chat, On it, Overview, Schedules, Machines, Open items); a row ends it 12 px in from its right edge, so all share one right edge. The On it button's own end is 12 px in too (above) */
+/* THE count badge: one style for every count of the rail (Chat, On it, Overview, Jobs, Machines, Open items); a row ends it 12 px in from its right edge, so all share one right edge. The On it button's own end is 12 px in too (above) */
 html[data-ui="v3"] #sidebar .v3-nav-count {
   flex: none; margin-left: auto; min-width: 20px; height: 20px; padding: 0 8px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
   border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 1; background: var(--v3r-count-bg); color: var(--v3r-count-fg);
