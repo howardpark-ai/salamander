@@ -36,7 +36,6 @@ from conftest import CHAT_READY, NAME
 from sala_web.app import STATIC
 from helpers_new_session import open_form
 from helpers_new_session import sala  # noqa: F401  (fixture)
-from helpers_schedules import open_schedules
 from helpers_search_ui import open_page as open_search_page
 from helpers_side_sessions import open_hash as open_quick_form
 from test_usage_explorer_ui import open_explorer
@@ -111,12 +110,12 @@ def assert_all_16px(browser, where: str, must: tuple[str, ...] = (), width: int 
     return got
 
 
-PAGE_FIELDS = ("#input", "#side-q", "#se-query", "#se-from", "#se-to", "#sc-sortsel", "#ns-filter", "#ns-name", "#ns-mandate",
+PAGE_FIELDS = ("#input", "#side-q", "#se-query", "#se-from", "#se-to", "#ns-filter", "#ns-name", "#ns-mandate",
                "#ns-model-other", "#ns-lane", "#ns-model", "#ns-effort", "#sd-project", "#sd-agents", "#sd-name", "#sd-mandate")
 
 
 @pytest.mark.parametrize("width,height,mobile", [(1280, 800, False), (390, 844, True)])
-def test_every_field_in_the_page_is_16px_whether_it_is_on_the_screen_or_not(served, advanced, browser, width, height, mobile):   # Advanced on: v3 takes the Schedules panel (#sc-sortsel) out of the page without it
+def test_every_field_in_the_page_is_16px_whether_it_is_on_the_screen_or_not(served, advanced, browser, width, height, mobile):
     browser.open(f"{served['url']}/#s={NAME}")
     browser.wait_ready(CHAT_READY)
     resize(browser, width, height, mobile)
@@ -153,7 +152,6 @@ VIEWS = {
     "new session": ("#ns-filter", "#ns-name", "#ns-mandate", "#ns-model-other", "#ns-lane", "#ns-model", "#ns-effort"),
     "quick session": ("#sd-project", "#sd-agents", "#sd-name", "#sd-mandate"),
     "search page": ("#side-q", "#se-query", "#se-from", "#se-to"),
-    "schedules": ("#sc-sortsel",),
     "usage explorer": ("#ex-sa", "#ex-sb"),
 }
 
@@ -174,8 +172,6 @@ def open_view(view: str, served, browser, width: int) -> None:
         until(browser, "document.querySelector('#se-form').getClientRects().length", "the search page")
         browser.evaluate("document.querySelector('#se-range [data-hours=\"dates\"]').click(); 1")       # the date boxes
         until(browser, "document.querySelector('#se-from').getClientRects().length", "the date boxes")
-    elif view == "schedules":
-        open_schedules(served, browser, wide=width > 400)
     elif view == "usage explorer":
         open_explorer(served, browser, DESKTOP if width > 400 else PHONE)
 

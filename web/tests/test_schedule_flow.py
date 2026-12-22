@@ -13,8 +13,7 @@ from __future__ import annotations
 import pytest
 
 from sala_web import schedules as SCH
-from helpers_schedules import _at, _job, FAKE
-from test_schedules import NEXT, Box, by_name, open_with_answers, screenshot, wait_for
+from test_schedules import NEXT, Box, by_name
 
 KO_WHY = "".join(map(chr, (0xB450, 0x20, 0xBC88, 0x20, 0xBCF4, 0xB0C4)))   # "sent twice" in Korean
 ALERT = "[Unit]\nOnFailure=sala-job-failed@%n.service\n"
@@ -158,87 +157,3 @@ def test_a_unit_whose_text_cannot_be_read_claims_nothing(box):
     add(box, "site-build")
     box.missing.add("site-build.service")
     assert by_name(SCH.collect(box, now=NEXT), "site-build.timer")["flow"] is None
-
-
-# ---- the page -------------------------------------------------------------------------------------------------------------
-
-def flow_job(name, flow, project="projects/demo"):
-    return {**_job(name, project, desc=f"Run {name}", last=_at(-1, 8, 15)), "flow": flow}
-
-
-WHY = "A second run would send the same message twice."
-NO_RETRY = {"alert": True, "retry": False, "why": WHY, "why_ko": KO_WHY}
-JOBS = [flow_job("build-site", DEFAULT), flow_job("check-links", {"alert": False}), flow_job("read-nothing", None),
-        flow_job("send-digest", NO_RETRY, "projects/newsletter")]
-READING = {**FAKE, "timers": JOBS, "fetchedAt": 1_000, "groups": [],
-           "counts": {"timers": len(JOBS), "cron": 0, "packaged": 0, "flagged": 0, "byReason": {}}}
-
-# each job's failure line as the page shows it, "" for none; the (?) is not part of the words
-LINES_JS = """Object.fromEntries([...document.querySelectorAll("#sc-body .sc-row")].map((r) =>
-  [r.dataset.job.replace(/\\.timer$/, ""), r.querySelector(".sc-c-cat .sc-flow > span:first-child")?.innerText || ""]))"""
-BTN = """document.querySelector('[data-job="send-digest.timer"] .exp-help')"""
-# the reason's box: is it on screen, and what it says
-POP_JS = """(() => { const p = document.querySelector('[data-job="send-digest.timer"] .exp-pop'); return [!p.hidden, p.textContent]; })()"""
-
-
-def open_flows(served, browser, width: int, scheme: str = "light") -> None:
-    open_with_answers(served, browser, [READING], wide=False)
-    browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 900, "deviceScaleFactor": 1, "mobile": width < 760})
-    browser.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": scheme}]})
-    assert wait_for(browser, "document.querySelectorAll('#sc-body .sc-row').length === 4")
-
-
-def test_each_row_says_how_its_failure_is_handled_and_only_no_retry_has_a_reason(served, browser, advanced):
-    open_flows(served, browser, 1280)
-    assert browser.evaluate(LINES_JS) == {"build-site": "On failure: default", "check-links": "No failure alert", "read-nothing": "",
-                                          "send-digest": "On failure: default, no retry"}
-    assert browser.evaluate("[...document.querySelectorAll('#sc-body .exp-help')].map((b) => b.closest('tr').dataset.job)") == ["send-digest.timer"]
-    assert browser.evaluate(POP_JS)[0] is False and WHY not in browser.evaluate("document.querySelector('#sc-body').innerText")
-
-
-@pytest.mark.parametrize("cause", ["system", "type", "table", "watch"])
-@pytest.mark.parametrize("lang", ["en", "ko"])
-def test_a_built_in_reason_for_no_retry_is_said_behind_the_help_button(served, browser, advanced, cause, lang):
-    job = flow_job("send-digest", no_retry(cause))
-    open_with_answers(served, browser, [{**READING, "timers": [job]}], wide=False)
-    assert wait_for(browser, "document.querySelectorAll('#sc-body .sc-row').length === 1")
-    browser.evaluate(f"SalaI18n.setLang('{lang}'); ''")
-    words = browser.evaluate(f"tl('sch.flow.cause.{cause}')")
-    assert words != f"sch.flow.cause.{cause}" and words not in browser.evaluate("document.querySelector('#sc-body').innerText")
-    assert browser.evaluate(LINES_JS)["send-digest"] == browser.evaluate("tl('sch.flow.noRetry')")
-    browser.evaluate(BTN + ".click(); ''")
-    assert browser.evaluate(POP_JS) == [True, words]
-
-
-@pytest.mark.parametrize("close", [BTN + ".click()", "document.querySelector('#sc-count').click()",
-                                   "document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))"],
-                         ids=["second click", "outside click", "escape"])
-def test_the_reason_opens_on_a_click_and_closes_again(served, browser, advanced, close):
-    open_flows(served, browser, 390)
-    browser.evaluate(BTN + ".click(); ''")
-    assert browser.evaluate(POP_JS) == [True, WHY]
-    browser.evaluate(close + "; ''")
-    assert browser.evaluate(POP_JS)[0] is False
-
-
-def test_in_korean_the_reason_is_the_korean_one(served, browser, advanced):
-    open_flows(served, browser, 390)
-    browser.evaluate("SalaI18n.setLang('ko'); ''")
-    assert "On failure" not in browser.evaluate(LINES_JS)["send-digest"]
-    browser.evaluate(BTN + ".click(); ''")
-    assert browser.evaluate(POP_JS) == [True, KO_WHY]
-
-
-@pytest.mark.parametrize("width", [1280, 390], ids=["desktop", "phone"])
-@pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_the_open_reason_of_the_last_row_is_not_clipped_and_nothing_scrolls_sideways(served, browser, advanced, width, scheme):
-    open_flows(served, browser, width, scheme)
-    screenshot(browser, f"flow-{width}-{scheme}.png")
-    browser.evaluate(BTN + ".scrollIntoView({ block: 'center' }); " + BTN + ".click(); ''")
-    # the pixel at each corner of the box (just inside its rounding) is the box itself: nothing cuts it off or covers it
-    hits = browser.evaluate("""(() => { const p = document.querySelector('[data-job="send-digest.timer"] .exp-pop'), r = p.getBoundingClientRect();
-      return [[r.left + 6, r.top + 6], [r.right - 6, r.top + 6], [r.left + 6, r.bottom - 6], [r.right - 6, r.bottom - 6]]
-        .map(([x, y]) => p.contains(document.elementFromPoint(x, y))); })()""")
-    assert hits == [True] * 4
-    assert browser.evaluate("document.documentElement.scrollWidth") <= width
-    screenshot(browser, f"flow-{width}-{scheme}-open.png")

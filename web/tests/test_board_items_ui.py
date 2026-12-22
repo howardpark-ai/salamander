@@ -69,7 +69,7 @@ GONE_JS = ["board-chip", "board-sheet", "board-scrim", "fillBoardChip", "updateB
 
 def sources() -> dict:
     """Every file the page loads that could carry the removed pieces, as text."""
-    names = ["index.html", "app.js", "sessions.js", "shared.js", "style.css", "sessions.css", "search.css", "machines.css", "schedules.css", "termclip.css"]
+    names = ["index.html", "app.js", "sessions.js", "shared.js", "style.css", "sessions.css", "search.css", "machines.css", "termclip.css"]
     return {n: (STATIC / n).read_text(encoding="utf-8") for n in names}   # index.html carries the look's inline <style>
 
 

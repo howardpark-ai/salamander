@@ -68,7 +68,7 @@ USAGE = {
            "  REPO      %s\n  SCHEDULE  an OnCalendar expression (\"*-*-* 03:00:00 UTC\", \"daily\") or OnXxx=value (\"OnBootSec=5min\", \"OnUnitActiveSec=1h\")\n"
            "  LANE      " + " | ".join(LANES) + "   (the model lane the script runs on; none = no model call; any lane but none, api and sdk runs it as `salamander lane exec LANE -- SCRIPT`, and the run clears the credentials and lane variables the unit set)\n"
            "  PROJECT   scope/project, as an agent's name tooltip on the Agents table shows it (for example team/demo, team/web-app)\n"
-           "            (the job's category on the Overview's Schedules tab; kept as X-Project= in the service's [Unit])\n"
+           "            (a job with none is flagged `no project` on the Jobs page; kept as X-Project= in the service's [Unit])\n"
            "  --runs-with " + " | ".join(RUNS_WITH) + "   where the job runs when the fleet moves (kept as X-Runs-With=): servers = with the servers, sessions = with the\n"
            "            Claude sessions and sala, home = only on the home box; left out, the job is added and reported unplaced",
     "remove": "usage: sala job remove NAME [--checkout DIR]",
@@ -968,7 +968,7 @@ def cmd_add(args):
     rec = repos[repo]
     desc = o["description"].strip()
     if not desc or "\n" in desc or "\r" in desc or len(desc) > 200:
-        die("--description is one line of 1 to 200 characters (it is shown on the Overview's Schedules tab)", "add")
+        die("--description is one line of 1 to 200 characters (it is the job's line on the Jobs page)", "add")
     o["lane"] = lanewords.norm_lane(o["lane"])   # max and team are accepted: the unit is written with the lane's current code
     if o["lane"] not in LANES:
         die("--lane %r is none of: %s (max and team are read as subscription-1 and subscription-2)" % (o["lane"], ", ".join(LANES)), "add")

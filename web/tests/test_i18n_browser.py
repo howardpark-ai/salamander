@@ -33,7 +33,7 @@ WORDS = """
   const a = (s, n) => (document.querySelector(s) || { getAttribute: () => null }).getAttribute(n);
   return {
     lang: document.documentElement.lang,
-    schedules: t("#v3-go-schedules .v3-lbl"), overview: t("#v3-go-overview .v3-lbl"),   // the row's word: its count is another element
+    machines: t("#v3-go-machines .v3-lbl"), overview: t("#v3-go-overview .v3-lbl"),   // the row's word: its count is another element
     searchPh: a("#side-q", "placeholder"), sendLabel: a("#send", "aria-label"),
     composerPh: (document.querySelector("#composer .cm-placeholder") || {}).textContent,
     langLabels: [...document.querySelectorAll(".side-lang [data-lang]")].map((b) => b.textContent),
@@ -62,7 +62,7 @@ def test_the_page_starts_in_english_with_the_control_showing_it(served, browser,
     open_page(served, browser)
     w = browser.evaluate(WORDS)
     assert w["lang"] == "en"
-    assert w["schedules"] == "Schedules" and w["overview"] == "Overview"
+    assert w["machines"] == "Machines" and w["overview"] == "Overview"
     assert w["langLabels"] == ["EN", "KO"], w
     assert w["searchPh"] == "Search" and w["sendLabel"] == "Send"
     assert w["langPressed"] == ["en:true", "ko:false"], w
@@ -76,7 +76,7 @@ def test_ko_words_the_chrome_in_korean_saves_it_and_keeps_it_over_a_reload(serve
     choose(browser, "ko")
     ko = browser.evaluate(WORDS)
     assert ko["lang"] == "ko"
-    for k in ("schedules", "overview", "searchPh", "sendLabel"):
+    for k in ("machines", "overview", "searchPh", "sendLabel"):
         assert ko[k] != en[k] and HANGUL.search(ko[k]), (k, ko[k])
     assert ko["composerPh"] and ko["composerPh"] != en["composerPh"] and HANGUL.search(ko["composerPh"]), ko["composerPh"]
     assert ko["langPressed"] == ["en:false", "ko:true"], ko
@@ -172,7 +172,7 @@ SNAP = """(() => { const out = []; for (const e of document.querySelectorAll('*'
     if (e.hasAttribute(a)) out.push([(e.id || e.className || e.tagName) + ' ' + a, t === 'text' ? e.textContent : e.getAttribute(t)]);
   } } return out; })()"""
 VIEWS = {"chat": "0", "shell": "document.querySelector('#shell-btn').click()", "overview": "location.hash = '#sessions'",
-         "schedules": "location.hash = '#schedules'", "new": "location.hash = '#new'", "search": "location.hash = '#search'"}
+         "machines": "location.hash = '#machines'", "new": "location.hash = '#new'", "search": "location.hash = '#search'"}
 
 
 def test_the_markup_apply_never_overwrites_a_text_that_script_painted(served, browser, advanced):

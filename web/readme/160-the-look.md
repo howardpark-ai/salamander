@@ -47,7 +47,7 @@ under it answer a 404, like any unknown path, and nothing refers to `/v2`.
 monospace face on code only, the grid, the two radii and one column width; the page keeps its manifest link and its one `look` style
 after every stylesheet link; every inline icon is on the 24 grid), `tests/test_look_redirect.py` (HTTP: `/v2` and what is under it
 answer 404, no `/v2` address in the page, the manifest, the worker and the font with its licence are served) and `tests/test_look_browser.py` (a
-headless Chromium at 390, 768, 1024 and 1440 px over the Agents, Schedules and Machines tabs, a chat, Search results and the New session
+headless Chromium at 390, 768, 1024 and 1440 px over the Agents and Machines tabs, a chat, Search results and the New session
 page: no sideways scroll, a column of at most 920 px on a wide screen, no error logged, the monospace font loaded, the manifest linked and
 the worker registered). What they do not cover is in `docs/test-coverage.md`.
 

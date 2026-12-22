@@ -36,7 +36,7 @@ from test_i18n import EN, KO
 from helpers_v3_shell import app_client, needs_node, NODE, visits  # noqa: F401 (visits used only as fixtures)
 
 BASE = re.compile(r'<base href="([^"]*)">')
-VIEWS = {"/": "./", "/overview": "./", "/schedules": "./", "/machines": "./", "/usage": "./", "/new": "./",
+VIEWS = {"/": "./", "/overview": "./", "/machines": "./", "/usage": "./", "/new": "./",
          "/side": "./", "/search": "./", "/harness": "./", "/lane/api": "../", "/s/x": "../", "/s/a%2Fb": "../",
          "/s/a/b": "../../", "/side?item%2338": "./", "/s/x?debug=timing": "../"}
 # the earlier addresses and where each goes: relative, the query kept
@@ -346,7 +346,7 @@ const load = (href, base, ui) => {
 };
 """
 ROOTS = ["https://sala.example.test/", "https://sala.example.test/some/prefix/"]
-FORMS = [("#sessions", "overview"), ("#schedules", "schedules"), ("#machines", "machines"), ("#usage", "usage"), ("#new", "new"),
+FORMS = [("#sessions", "overview"), ("#machines", "machines"), ("#usage", "usage"), ("#new", "new"),
          ("#s=demo-main", "s/demo-main"), ("#s=a%2Fb", "s/a%2Fb"), ("#lane=subscription-1", "lane/subscription-1"), ("#search", "search"),
          ("#search?q=zebra&hours=24", "search?q=zebra&hours=24"), ("#side=", "side"), ("#side=item%2338", "side?item%2338")]
 

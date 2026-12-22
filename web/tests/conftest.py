@@ -506,6 +506,21 @@ class CDP:
             raise RuntimeError(f"{what}\n  in the expression: {expression.strip()[:300]}")
         return r["result"].get("value")
 
+    NAVIGATED = "Inspected target navigated or closed"
+
+    def evaluate_navigating(self, expression: str, timeout_ms: int = 25000) -> None:
+        """Run an expression that itself starts a navigation to another document (`history.go(-1)` onto an entry that is not this
+        document). The page may replace the document before DevTools has sent the answer to this very call, and DevTools then
+        answers `Inspected target navigated or closed` for it: the call did its work and only its reply was lost. That one error
+        text is taken as "the navigation started" and nothing is returned; any other error surfaces. It is NOT a retry (running
+        `history.go` again would walk twice), and it proves nothing about the navigation: the caller waits for the new document,
+        which fails the test when the navigation never happened."""
+        try:
+            self.evaluate(expression, timeout_ms)
+        except RuntimeError as e:
+            if self.NAVIGATED not in str(e):
+                raise
+
     def _recv(self) -> dict:
         while b"\0" not in self.buf:
             if not select.select([self.r], [], [], 30)[0]:

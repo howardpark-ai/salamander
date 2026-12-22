@@ -52,15 +52,6 @@ def test_a_listed_letter_names_its_board(tmp_path, monkeypatch):
     assert IR.resolve("x7", {"pier#7", "birch#7"}) == "pier#7"
 
 
-def test_the_panel_ties_a_short_row_to_its_item_and_draws_no_second_row_for_an_answered_one():
-    row = {"id": "o:ab12", "aliases": [], "pts": NOW, "item": "a7", "t": "made up words", "session": SESSION}
-    items = [{"id": "amber#7", "state": "open", "title": "a made up item", "message_id": "", "phase": "agents", "url": "", "mover": "", "progress": "", "asked_at": None, "done_at": None, "progress_at": None}]
-    got = PR.compute([], [], items, [row], {}, frozenset())
-    assert [r.get("item", {}).get("id") for r in got] == ["amber#7"]       # the item's row stands in for the request row: one row
-    assert PR.compute([], [], items, [], {}, frozenset({"a7"})) == []             # the answer reached the person: no row of the item's own
-    assert PR.compute([], [], [{**items[0], "state": "done"}], [row], {}, frozenset()) == []
-
-
 def test_a_delivery_that_names_the_item_answers_a_short_row(tmp_path):
     row_typed(tmp_path, "please look at a7")
     d = delivery("r1", NOW + 2 * MIN)

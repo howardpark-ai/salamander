@@ -35,7 +35,7 @@ needs_node = pytest.mark.skipif(not NODE, reason="node is not installed")
 ADDRESS_JS = A.STATIC / "address.js"
 
 # a view's path -> the <base> its page carries: the way back to the app's root
-PLAIN = {"/overview": "./", "/schedules": "./", "/machines": "./", "/usage": "./", "/new": "./", "/side": "./", "/search": "./", "/harness": "./",
+PLAIN = {"/overview": "./", "/machines": "./", "/usage": "./", "/new": "./", "/side": "./", "/search": "./", "/harness": "./",
          "/s/demo-main": "../", "/s/a%2Fb": "../", "/s/item%2338%3F": "../", "/s/a/b": "../../", "/lane/api": "../",
          "/lane/subscription-1": "../", "/jobs": "./", "/jobs/nightly-sync": "../", "/jobs/nightly-sync/on/box-b": "../../../"}
 QUERIED = {"/side?item%2338": "./", "/side?from:demo-main": "./", "/search?q=zebra&hours=24": "./", "/s/demo-main?debug=timing": "../"}
@@ -187,7 +187,7 @@ def test_the_help_link_is_the_help_session_s_path_and_is_absent_with_none_set(cl
 def test_every_page_link_in_the_served_page_is_a_path_the_server_answers(client, visits, monkeypatch):
     monkeypatch.setenv("SALA_HELP_SESSION", "help-session")
     links = [h for h in re.findall(r'<a\s[^>]*?href="([^"]*)"', client.get("/").text) if not h.startswith(("http:", "https:"))]
-    assert {"overview", "schedules", "machines", "usage", "new", "side", f"s/{HELP_ID}"} <= set(links), links
+    assert {"overview", "machines", "usage", "new", "side", f"s/{HELP_ID}"} <= set(links), links
     for href in links:
         assert not href.startswith(("#", "/", "v3", "old")), href
         r = client.get("/" + href, follow_redirects=False)   # no redirect: a link that bounces through one is not a path of the page
@@ -223,7 +223,7 @@ const load = (href, base = "./") => {
 
 ROOTS = ["https://sala.example.test/", "https://sala.example.test/some/prefix/"]
 # a view form -> its path under the app's root
-FORMS = [("#sessions", "overview"), ("#schedules", "schedules"), ("#machines", "machines"), ("#usage", "usage"), ("#new", "new"),
+FORMS = [("#sessions", "overview"), ("#machines", "machines"), ("#usage", "usage"), ("#new", "new"),
          ("#s=demo-main", "s/demo-main"), ("#s=a%2Fb", "s/a%2Fb"), ("#s=item%2338%3F", "s/item%2338%3F"),
          ("#lane=subscription-1", "lane/subscription-1"), ("#jobs", "jobs"), ("#job=nightly-sync", "jobs/nightly-sync"), ("#job=nightly-sync&on=box-b", "jobs/nightly-sync/on/box-b"), ("#search", "search"), ("#search?q=zebra&hours=24", "search?q=zebra&hours=24"),
          ("#side=", "side"), ("#side=from:demo-main", "side?from:demo-main"), ("#side=item%2338", "side?item%2338")]

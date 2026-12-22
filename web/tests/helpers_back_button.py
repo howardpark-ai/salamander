@@ -139,7 +139,9 @@ def once_more_if_navigated(fn):
 def travel(browser, n: int) -> dict:
     """history.go(n), waited for (the traversal is asynchronous), then settled."""
     before = browser.send("Page.getNavigationHistory")["currentIndex"]
-    browser.evaluate(f"history.go({n}); ''")
+    # a traversal onto another document can replace this one before the reply to this call is sent (DevTools: "Inspected target
+    # navigated or closed", which happens on a loaded runner): the loop below is what proves the traversal happened
+    browser.evaluate_navigating(f"history.go({n}); ''")
     end = time.time() + 5
     while time.time() < end:
         try:   # a traversal to another document has a moment with no active page to ask

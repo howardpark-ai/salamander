@@ -86,7 +86,7 @@ def test_back_and_forward_walk_the_addresses_before_and_after_a_reload(served, b
     reload(browser, f"state.selected === '{B}'")
     for step, path, shown in ((1, f"/s/{C}", f"state.selected === '{C}'"), (-1, f"/s/{B}", f"state.selected === '{B}'"),
                               (-1, "/overview", "document.body.classList.contains('overview-open')")):
-        browser.evaluate(f"history.go({step}); ''")
+        browser.evaluate_navigating(f"history.go({step}); ''")
         until(browser, f"{PAGE_READY} && location.pathname === '{path}' && {shown}")
         assert browser.evaluate(MISPLACED) == []
     assert addresses(browser) == ["/overview", f"/s/{B}", f"/s/{C}"]

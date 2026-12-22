@@ -1,7 +1,7 @@
 """The recurring jobs of both machines, with each one's on/off switch (GET /api/jobs, POST /api/jobs/<job>/switch).
 
 One row a job: name, group (its section's title from the job-groups.tsv of the machine that shows the page, looked up by name for the rows of both machines, None for none; the answer's `groups` lists the titles in order), held (the job is on but a systemd start condition holds it back on this machine), use (one phrase; use_ko the unit file's Korean one, "" when it has none), machine, state (on | off), lane, owner (the job's X-Project=), schedule in plain words (plain_parts: the same as data, which the page words itself in Korean), next run, last result.
-The rows come from what the Schedules tab already reads (schedules.py: systemd, never a write) with two additions read from the state folder:
+The rows come from what the schedules reading holds (schedules.py: systemd, never a write) with two additions read from the state folder:
 
   job-off/<job>         the marker `sala job off` leaves: the job is off while the file exists (lib/unitjob.py). Read at each answer, so a switch shows at once.
   job-runs/<job>.jsonl  the run records (jobruns.py): the last result is the newest record, else what systemd says of the last run.
@@ -75,6 +75,36 @@ def job_rows(reading: dict, state_dir: Path, machine: str) -> list[dict]:
             "name": name, "use": t.get("summary") or "", "use_ko": t.get("summary_ko") or "", "machine": machine, "state": "off" if is_off else "on",
             "switchable": t.get("scope") == "user", "held": bool(t.get("held")), "lane": t.get("lane"), "owner": t.get("project"),
             "group": t.get("group"), "schedule": t.get("plain") or "", "plain_parts": t.get("plain_parts"), "next": nxt, "last": last_result(t),
+            "kind": "timer", "flags": t.get("flags") or [], "flow": t.get("flow"), "lane_note": t.get("lane_note"),
+        })
+    rows.extend(cron_rows(reading.get("cron") or [], machine, {r["name"] for r in rows}))
+    return rows
+
+
+def cron_name(command: str) -> str:
+    """A name for a crontab line: "cron-" and the program's file name (cron-backup.sh), for the page's address and the row's key."""
+    words = (command or "").split()
+    while words and "=" in words[0] and not words[0].startswith("/"):
+        words = words[1:]   # a leading NAME=value
+    base = words[0].rsplit("/", 1)[-1] if words else ""
+    slug = re.sub(r"[^a-z0-9_.-]+", "-", base.lower()).strip("-.")[:40]
+    return "cron-" + (slug or "job")
+
+
+def cron_rows(lines: list[dict], machine: str, taken: set[str]) -> list[dict]:
+    """One row for each crontab line. A line has no on/off switch and keeps no run record, so those fields stay empty."""
+    rows, used = [], set(taken)
+    for c in lines:
+        base = cron_name(c.get("command") or "")
+        name, n = base, 1
+        while name in used:
+            n += 1
+            name = f"{base}-{n}"
+        used.add(name)
+        rows.append({
+            "name": name, "use": c.get("command") or "", "use_ko": "", "machine": machine, "state": "on", "switchable": False, "held": False,
+            "lane": None, "owner": None, "group": None, "schedule": c.get("schedule") or "", "plain_parts": None, "next": None, "last": None,
+            "kind": "cron", "flags": c.get("flags") or [], "flow": None, "lane_note": None,
         })
     return rows
 
@@ -91,7 +121,7 @@ def machine_name() -> str:
 
 
 def local_answer(reading: dict, state_dir: Path) -> dict:
-    return {"machine": machine_name(), "state": "ok", "jobs": job_rows(reading, state_dir, machine_name()), "groups": clean_groups(reading.get("groups"))}
+    return {"machine": machine_name(), "state": "ok", "system_read": bool((reading.get("scopes") or {}).get("system", True)), "jobs": job_rows(reading, state_dir, machine_name()), "groups": clean_groups(reading.get("groups"))}
 
 
 def clean_groups(groups) -> list[dict]:
@@ -142,8 +172,11 @@ def peer_answer(host: str, run: Runner | None = None) -> dict:
     except (ValueError, KeyError, TypeError, AssertionError):
         return {"machine": host, "state": "unreadable", "jobs": [], "reason": f"the command there answered no job list (exit {rc})"}
     name = str(got.get("machine") or host)
-    return {"machine": name, "state": "ok", "jobs": [{**j, "machine": name, "switchable": False} for j in jobs],
+    seen = {"machine": name, "state": "ok", "jobs": [{**j, "machine": name, "switchable": False} for j in jobs],
             "groups": clean_groups(got.get("groups"))}   # an older machine sends none; board() groups its jobs by this machine's table
+    if isinstance(got.get("system_read"), bool):
+        seen["system_read"] = got["system_read"]
+    return seen
 
 
 class PeerCache:
@@ -167,7 +200,10 @@ class PeerCache:
 
 
 def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False) -> dict:
-    """The page's answer: {"machines": [{machine, state, reason?}], "jobs": [rows of both machines], "pending"?}."""
+    """The page's answer: {"machines": [{machine, state, system_read?, reason?}], "jobs": [rows of both machines], "pending"?, "refreshing"?}.
+    `pending`: this machine has no reading yet. `refreshing`: the rows are the old reading and a new one is being read (the Reload button, or a reading
+    gone stale); in both the page asks again shortly. `error` (+ `generated`, the kept reading's time): the last reading failed; with `pending` no
+    earlier rows exist, without it the rows are the earlier reading."""
     if reading.get("pending"):
         mine = {"machine": machine_name(), "state": "pending", "jobs": []}
     else:
@@ -186,6 +222,14 @@ def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False)
     out = {"machines": machines, "jobs": jobs, "groups": groups}
     if mine["state"] == "pending":
         out["pending"] = True
+    if reading.get("refreshing"):
+        out["refreshing"] = True
+    if reading.get("error"):
+        # the last reading failed (schedules.py: it keeps the last rows and says so; swr.py words the text, never an exception's own). The page
+        # says so; `generated` (the kept reading's time, as the old Schedules tab showed it) only beside it, so a good reading adds nothing to the answer.
+        out["error"] = str(reading["error"])
+        if reading.get("generated") and not reading.get("pending"):
+            out["generated"] = reading["generated"]
     return out
 
 

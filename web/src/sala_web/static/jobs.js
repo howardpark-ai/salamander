@@ -1,7 +1,7 @@
 "use strict";
 /* The Jobs page (/jobs; #jobs-pane in index.html, jobs.css): every recurring job of both machines, one TABLE A CATEGORY SECTION (the groups of the
    owner's job-groups.tsv, in its order, each under a heading with its job count; "Other" last; one flat table when the owner set no groups), one job a row. It writes nothing of its
-   own but the switch: the list is api/jobs (jobs.py: this machine from the Schedules reading, the other over ssh, read only) and the on/off switch is
+   own but the switch: the list is api/jobs (jobs.py: this machine from the schedules reading, the other over ssh, read only) and the on/off switch is
    POST api/jobs/<job>/switch, the same `sala job on|off` the command line runs. Columns: a big arrow that opens the row, the on/off switch, Job (the
    job's own one-line description in bold, its name small under it; the name alone when the unit has no description), Schedule (in words) and Last
    result. An open row holds the machine, the lane, the last and the next run, the job's last five runs (api/schedules/<job>/runs, this machine's jobs
@@ -15,7 +15,10 @@
    or focus alone never open it (so the table has no (?) icons). The table and the phone's list are both drawn; jobs.css shows one of them by the page's OWN width
    (a container query on #jobs-pane, never the window's): the tables down to 480 px, under that a list of one line a job (the description; a tap shows
    the name and the All runs link). Every text is set as a text node, never as HTML.
-   `el`, `apiFetch`, `tl`, `laneLabel`, `explainPlace` and `scheduleWords` come from app.js, shared.js and schedules-words.js (used at call time).
+   A crontab line is a row too (kind "cron"): it has no switch and keeps no run record, so its switch place and its open row say so in words, and the row has no runs.
+   An open row and the job's page also hold, only when the job has them, its flags, failure flow and lane note; the reason behind a
+   flag or a failure flow opens on a click, like a column's explanation.
+   `el`, `apiFetch`, `tl`, `laneLabel`, `explainPlace`, `expEl` and `scheduleWords` come from app.js, shared.js, i18n.js and schedules-words.js (used at call time).
    Everything else stays in this closure. */
 const jobsPage = (() => {
 const jb = { job: null, jobOn: "", data: null, error: null, filter: "all", open: new Set(), runs: new Map(), sort: { col: null, dir: 1 }, fil: { onoff: "", job: "", schedule: "", result: "" }, busy: new Set(), swErr: new Map(), named: new Set(), seq: 0, tries: 0, timer: 0, bound: false, active: false };
@@ -152,7 +155,7 @@ function syncControls() {
   dir.textContent = jb.sort.dir > 0 ? "▲" : "▼";
   dir.disabled = !jb.sort.col;
 }
-const TIPS = "#jobs-pane .jb-th";
+const TIPS = "#jobs-pane .jb-th, #jobs-pane .jb-flagb";
 const openTips = () => [...document.querySelectorAll(TIPS + '[aria-expanded="true"]')];
 function tip(btn, on) {
   const pop = document.getElementById(btn.getAttribute("aria-controls"));
@@ -162,6 +165,39 @@ function tip(btn, on) {
   if (on && typeof explainPlace === "function") explainPlace(pop);
 }
 
+/* ---------- a job's flags and failure flow (moved from the old Schedules tab) ---------- */
+const FLAG_KEYS = { failed: "app.ns.sw.failed", "no-service": "sch.flag.noService", "not-git": "sch.flag.notGit", "git-differs": "sch.flag.gitDiffers", "no-lane": "sch.flag.noLane", "bad-lane": "sch.flag.badLane", "no-project": "sch.flag.noProject", cron: "sch.flag.cron" };
+const flagWord = (code) => (Object.hasOwn(FLAG_KEYS, code) ? tl(FLAG_KEYS[code]) : code);
+const FLOW_CAUSES = { system: "sch.flow.cause.system", type: "sch.flow.cause.type", table: "sch.flow.cause.table", watch: "sch.flow.cause.watch" };
+/* what happens when the job fails: the default, the default with no second run (the reason behind it opens on a click: the file's own, in Korean when it has
+   one, or the page's words for a `cause`), or no failure alert at all */
+function flowNode(f) {
+  const key = !f.alert ? "sch.flow.noAlert" : f.retry ? "sch.flow.default" : "sch.flow.noRetry";
+  const line = el("span", {}, el("span", { text: tl(key) }));
+  const why = f.alert && !f.retry && ((SalaI18n.lang === "ko" && f.why_ko) || f.why);
+  const cause = f.alert && !f.retry && FLOW_CAUSES[f.cause];
+  if (cause) line.append(" ", expEl(cause));
+  else if (why) line.append(" ", expEl(["sch.flow.why", { why }]));
+  return line;
+}
+/* a flag: its word is a button whose click opens the reason (the flag's own text), as a column's name does */
+let popN = 0;
+function flagNode(f) {
+  const pop = "jb-flag-" + ++popN;
+  return el("span", { class: "jb-exp jb-flag" },
+    el("button", { type: "button", class: "jb-flagb", "aria-expanded": "false", "aria-controls": pop, text: flagWord(f.code) }),
+    el("span", { class: "exp-pop jb-pop", id: pop, role: "note", hidden: true }, el("span", { text: f.text || flagWord(f.code) })));
+}
+/* the rows a job's open row and page add to its facts: each only when the job has it */
+function factsKv(r) {
+  const out = [];
+  if (Array.isArray(r.flags) && r.flags.length) out.push(kv(tl("ui.sc.flags"), el("span", { class: "jb-flags" }, ...r.flags.map(flagNode))));
+  if (r.flow) out.push(kv(tl("jobs.f.flow"), flowNode(r.flow)));
+  if (r.lane_note) out.push(kv(tl("jobs.f.laneNote"), r.lane_note));
+  return out;
+}
+const isCron = (r) => r.kind === "cron";
+
 /* ---------- the switch ---------- */
 function switchEl(r) {
   const on = r.state === "on", k = keyOf(r);
@@ -170,6 +206,7 @@ function switchEl(r) {
   return b;
 }
 function switchCell(r) {
+  if (isCron(r)) return el("div", { class: "jb-swcol" }, el("div", { class: "jb-swnote jb-swcron", text: tl("jobs.sw.cron") }));   // no switch that does nothing
   const k = keyOf(r), note = jb.swErr.get(k);
   return el("div", { class: "jb-swcol" }, el("div", { class: "jb-swrow" }, switchEl(r), el("span", { class: "jb-swstate", text: tl(r.state === "on" ? "jobs.sw.on" : "jobs.sw.off") })),
     !r.switchable ? el("div", { class: "jb-swnote", text: tl("jobs.sw.readonly") }) : null, note ? el("div", { class: "jb-swnote jb-swerr", role: "alert", text: note }) : null);
@@ -230,6 +267,7 @@ function runCards(list) {
 }
 /* the state line of a job's runs while they load, or the reason there are none: a node to show in place of the runs, else null */
 function runsState(r) {
+  if (isCron(r)) return el("div", { class: "jb-k", text: tl("jobs.runs.cron") });
   if (r.machine !== local()) return el("div", { class: "jb-k", text: tl("jobs.runs.other") });
   const h = jb.runs.get(keyOf(r));
   if (!h || h.state === "loading") return el("div", { class: "jb-k", text: tl("sch.hist.loading") });
@@ -242,16 +280,20 @@ function runsBox(r) {
   box.append(el("div", { class: "jb-k", text: tl("jobs.runs.title", { n: RUNS_SHOWN }) }), runTable(jb.runs.get(keyOf(r)).runs.slice(0, RUNS_SHOWN)));
   return box;
 }
-function openRow(r) {
+/* the facts a row and a job's page share: the machine, then (a timer) its lane and the last and next run, then what the job has of category, flags, failure flow and lane note */
+function baseKv(r) {
   const l = r.last || {};
+  const timer = isCron(r) ? [] : [kv(tl("common.lane"), laneNode(r)), kv(tl("jobs.f.last"), l.when ? timeWords(l.when) : "—"), kv(tl("jobs.f.next"), r.state === "off" ? "—" : timeWords(r.next))];
+  return [kv(tl("jobs.f.machine"), el("span", { class: "jb-mach", text: r.machine })), ...timer, ...factsKv(r), ...elsewhereKv(r)];
+}
+function openRow(r) {
   return el("tr", { class: "jb-xr", "data-open": keyOf(r) }, el("td", { colSpan: 5 }, el("div", { class: "jb-xin" },
-    el("dl", { class: "jb-kv" }, kv(tl("jobs.f.machine"), el("span", { class: "jb-mach", text: r.machine })), kv(tl("common.lane"), laneNode(r)),
-      kv(tl("jobs.f.last"), l.when ? timeWords(l.when) : "—"), kv(tl("jobs.f.next"), r.state === "off" ? "—" : timeWords(r.next)), ...elsewhereKv(r)),
+    el("dl", { class: "jb-kv" }, ...baseKv(r)),
     runsBox(r), el("div", { class: "jb-all" }, allRunsLink(r)))));
 }
 async function loadRuns(r) {
   const k = keyOf(r);
-  if (r.machine !== local()) return;
+  if (r.machine !== local() || isCron(r)) return;
   jb.runs.set(k, { state: "loading", runs: [] });
   try {
     const res = await apiFetch("api/schedules/" + encodeURIComponent(r.name) + "/runs", { cache: "no-store" }, { tries: 2 });
@@ -271,6 +313,14 @@ function toggle(r) {
   if (row) row.querySelector(".jb-chev").focus({ preventScroll: true });
 }
 
+/* The server's answer says when this machine's last reading failed (`error`): with `pending` there are no earlier rows (the jobs.err line, never an empty
+   list as the truth), without it the rows are the earlier reading (`generated`: its time, when the server has one). A later good reading carries none. */
+function readFailed(d) {
+  if (!d || !d.error) return "";
+  if (d.pending) return tl("jobs.err", { error: d.error });
+  return d.generated && d.generated.text ? tl("jobs.err.stale", { when: d.generated.text }) : tl("jobs.err.staleNoTime");
+}
+
 /* ---------- a job's own page (#job=<name>): its facts and every run in the record ---------- */
 function renderJob() {
   const page = $in("#jb-job"), name = jb.job;
@@ -280,17 +330,16 @@ function renderJob() {
   const reload = el("button", { type: "button", class: "jb-reload", text: tl("common.reload") });
   reload.addEventListener("click", () => { jb.error = null; jb.runs.clear(); load(true); });
   const head = el("div", { class: "jb-head" }, back, reload);
+  const failed = readFailed(jb.data), fnote = failed ? el("div", { class: "jb-note", role: "status", text: failed }) : null;
   if (!r) {
-    page.replaceChildren(head, el("div", { class: jb.data ? "jb-empty" : "jb-line", role: "status", text: jb.data ? tl("jobs.job.missing") : jb.error ? tl("jobs.err", { error: jb.error }) : tl("ui.sc.reading") }));
+    page.replaceChildren(head, ...(fnote ? [fnote] : []), el("div", { class: jb.data ? "jb-empty" : "jb-line", role: "status", text: jb.data ? tl("jobs.job.missing") : jb.error ? tl("jobs.err", { error: jb.error }) : tl("ui.sc.reading") }));
     return;
   }
-  const k = keyOf(r), l = r.last || {};
-  if (r.machine === local() && !jb.runs.has(k)) loadRuns(r);
+  const k = keyOf(r);
+  if (r.machine === local() && !isCron(r) && !jb.runs.has(k)) loadRuns(r);
   const state = runsState(r), h = jb.runs.get(k), list = h && h.state === "ok" ? h.runs : [];
-  page.replaceChildren(head, el("div", { class: "jb-jobhead" }, ...jobCell(r).map((n) => { n.classList.add("jb-jt"); return n; })),
-    el("dl", { class: "jb-kv" }, kv(tl("jobs.f.machine"), el("span", { class: "jb-mach", text: r.machine })), kv(tl("common.lane"), laneNode(r)),
-      kv(tl("ui.sc.schedule"), scheduleText(r)),
-      kv(tl("jobs.f.last"), l.when ? timeWords(l.when) : "—"), kv(tl("jobs.f.next"), r.state === "off" ? "—" : timeWords(r.next)), ...elsewhereKv(r)),
+  page.replaceChildren(head, ...(fnote ? [fnote] : []), el("div", { class: "jb-jobhead" }, ...jobCell(r).map((n) => { n.classList.add("jb-jt"); return n; })),
+    el("dl", { class: "jb-kv" }, ...baseKv(r).flatMap((n, i) => (i === (isCron(r) ? 0 : 1) ? [n, kv(tl("ui.sc.schedule"), scheduleText(r))] : [n]))),
     el("h3", { class: "jb-sub", text: tl("jobs.job.runs") }),
     state || el("div", { class: "jb-runs" }, el("div", { class: "jb-k", text: tl("jobs.job.count", { n: list.length }) }),
       el("div", { class: "jb-rwide" }, runTable(list)), el("div", { class: "jb-rnarrow" }, runCards(list))));
@@ -319,17 +368,17 @@ function tableRows(rows) {
   });
 }
 function allRunsLink(r) {
-  return el("a", { class: "jb-allrun", href: (window.SalaAddress && SalaAddress.path("#job=" + encodeURIComponent(r.name) + (r.machine === local() ? "" : "&on=" + encodeURIComponent(r.machine)))) || "./", text: tl("jobs.all") + " →" });
+  return el("a", { class: "jb-allrun", href: (window.SalaAddress && SalaAddress.path("#job=" + encodeURIComponent(r.name) + (r.machine === local() ? "" : "&on=" + encodeURIComponent(r.machine)))) || "./", text: tl(isCron(r) ? "jobs.details" : "jobs.all") + " →" });
 }
 function listRows(rows) {
   return rows.flatMap((r) => {
     const k = keyOf(r), l = labels(r), shown = jb.named.has(k);
     const line = el("button", { type: "button", class: "jb-pn", "aria-expanded": String(shown), text: l.title });
     line.addEventListener("click", () => { if (jb.named.has(k)) jb.named.delete(k); else jb.named.add(k); render(); });
-    return [el("div", { class: "jb-pr" + (failed(r) ? " jb-fail" : ""), "data-key": k }, switchEl(r), line, el("span", { class: "jb-prs" }, resultNode(r))),
+    return [el("div", { class: "jb-pr" + (failed(r) ? " jb-fail" : ""), "data-key": k }, isCron(r) ? el("span", { class: "jb-swgap", "aria-hidden": "true" }) : switchEl(r), line, el("span", { class: "jb-prs" }, resultNode(r))),
       shown ? el("div", { class: "jb-pname" }, l.sub ? (l.subLang ? el("div", { lang: l.subLang, text: l.sub }) : el("div", { text: tl("jobs.name", { name: r.name }) })) : null,
-        ...elsewhereKv(r).map((n) => el("dl", { class: "jb-kv" }, n)), el("div", {}, allRunsLink(r)),
-        r.machine === local() ? null : el("div", { class: "jb-k", text: tl("jobs.runs.other") })) : null].filter(Boolean);
+        ...elsewhereKv(r).map((n) => el("dl", { class: "jb-kv" }, n)), ...(isCron(r) ? [el("div", { class: "jb-k", text: tl("jobs.sw.cron") })] : []), el("div", {}, allRunsLink(r)),
+        r.machine === local() || isCron(r) ? null : el("div", { class: "jb-k", text: tl("jobs.runs.other") })) : null].filter(Boolean);
   });
 }
 function chips() {
@@ -364,13 +413,15 @@ function render() {
   const rows = visible();
   line.textContent = tl("jobs.count", { n: rows.length, total: jb.data.jobs.length });
   const NOTE = { unreachable: "jobs.mach.unreachable", unreadable: "jobs.mach.unreadable", off: "jobs.mach.off" };
+  const failed = readFailed(jb.data), noRows = !!jb.data.error && !!jb.data.pending;   // no earlier rows: the failure is said where the list would be
   const bad = (jb.data.machines || []).filter((m) => Object.hasOwn(NOTE, m.state));
-  if (bad.length || jb.error) {
+  const noSystem = (jb.data.machines || []).filter((m) => m.state === "ok" && m.system_read === false);   // that machine's system timers could not be read, so they are not in the table
+  if (bad.length || noSystem.length || jb.error || failed) {
     note.hidden = false;
-    note.textContent = [...bad.map((m) => tl(NOTE[m.state], { machine: m.machine })), jb.error ? tl("jobs.err", { error: jb.error }) : ""].filter(Boolean).join(" ");
+    note.textContent = [...bad.map((m) => tl(NOTE[m.state], { machine: m.machine })), ...noSystem.map((m) => tl("jobs.mach.noSystem", { machine: m.machine })), jb.error ? tl("jobs.err", { error: jb.error }) : "", failed].filter(Boolean).join(" ");
   }
   box.replaceChildren(...sections(rows).map(sectionEl));
-  if (!rows.length) { empty.hidden = false; empty.textContent = tl("jobs.empty"); }
+  if (!rows.length && !noRows) { empty.hidden = false; empty.textContent = tl("jobs.empty"); }   // not when the reading failed: the note above says so, an empty list would be a false answer
 }
 
 /* one section: its heading with the job count, its table (own header, own rows) and, at a phone's width, its own list */
@@ -383,24 +434,32 @@ function sectionEl(s, i) {
 }
 
 /* ---------- reading ---------- */
+/* The server answers at once with its last reading (swr.py). `refreshing` on the answer: that reading is the old one and a newer one is on its way (the
+   Reload button asks for one; a reading gone stale starts one); `pending`: there is no reading of this machine yet, so the answer is not drawn. In both the page
+   asks again every FOLLOW_MS (FOLLOW_MAX times at most), without fresh, and stops when the page is left. An ask that follows another redraws only when the
+   answer differs from the one on screen (its flags aside), so an open tip, the focus and the scroll position stay where they are. */
+const noFlags = (k, v) => (k === "pending" || k === "refreshing" ? undefined : v);
+const sameAnswer = (a, b) => JSON.stringify(a, noFlags) === JSON.stringify(b, noFlags);
 async function load(fresh = false, follow = false) {
   const seq = ++jb.seq;
   clearTimeout(jb.timer);
   if (!follow) jb.tries = 0;
-  let again = false;
+  let again = false, redraw = true;
   try {
     const r = await apiFetch("api/jobs" + (fresh ? "?fresh=1" : ""), { cache: "no-store" }, { tries: 2 });
     const d = await r.json().catch(() => null);
     if (seq !== jb.seq) return;
     if (!r.ok || !d || !Array.isArray(d.jobs)) throw new Error(tl("common.serverAnswered", { status: r.status }));
-    again = !!d.pending;   // the server has no reading of this machine yet: ask again a few times
-    if (!d.pending || !jb.data) jb.data = d;
+    again = !!(d.refreshing || (d.pending && !d.error));   // a failed reading with nothing to wait for ends the follow-up (the Reload button asks again)
+    const drawn = !d.pending || !jb.data;   // a pending answer lists nothing of this machine: it never replaces one that is on screen
+    redraw = !follow || jb.error !== null || (drawn && !(jb.data && sameAnswer(jb.data, d)));
+    if (drawn) jb.data = d;
     jb.error = null;
   } catch (e) {
     if (seq !== jb.seq) return;
     jb.error = e && e.message ? e.message : String(e);   // the last answer, if any, stays on the page
   }
-  if (jb.active) render();
+  if (jb.active && redraw) render();
   if (again && jb.active && jb.tries++ < FOLLOW_MAX) jb.timer = setTimeout(() => load(false, true), FOLLOW_MS);
 }
 function bind() {

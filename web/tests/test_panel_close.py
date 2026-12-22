@@ -90,64 +90,12 @@ def test_a_create_without_a_mover_is_no_launch(tmp_path):
     assert f["launched"] == []
 
 
-def board_item(n, **kw):
-    return {"id": f"demo#{n}", "title": f"Item {n}", "state": "open", "message_id": f"m-{n:08x}", "asked_at": time.time() - 300, "progress_at": None,
-            "mover": "build-agent", "url": "", "progress": "", **kw}
-
-
-def own(items):
-    """The lines and links of the owner's own prompts: one prompt per item that has a message id, whose hand-off message made the item."""
-    ids = [it["message_id"] for it in items if it.get("message_id")]
-    lines = [{"mid": f"u{i}", "text": "his prompt", "state": "working", "why": "", "sent": int(time.time()) - 600, "at": int(time.time()) - 600} for i in range(len(ids))]
-    return lines, [((k,), True) for k in ids]
-
-
-def test_a_parked_item_is_no_row_and_a_worked_one_is():
-    for phase in ("waiting", "your-move"):
-        assert PR.compute([], [], [board_item(1, phase=phase)]) == []
-    for phase in ("agents", None):
-        its = [board_item(1, **({"phase": phase} if phase else {}))]
-        got = PR.compute(*own(its), its, [])
-        assert [r["item"]["id"] for r in got] == ["demo#1"]
-
-
-def test_an_unanswered_message_still_shows(tmp_path):
-    f = facts(tmp_path, *handoff(), assistant("a2", 10, say("sent")))
-    assert f["ends"] == [] and states(f)
-
-
 def reading(states_by_n):
     def read(url, token, n):
         if n not in states_by_n:
             raise OSError("no such item")
         return {"state": states_by_n[n], "title": f"Made item {n}", "mover": "build-agent", "updated": time.time()}
     return read
-
-
-def test_the_cache_reads_the_phase_of_open_items_and_follows_the_named_ones(tmp_path):
-    stand = Stand([item(1), item(2)])
-    cache = make_cache(tmp_path, stand)
-    cache.read_item = reading({1: "waiting", 2: "agents", 90: "closed", 91: "agents", 92: "waiting"})
-    cache.watch(["create:demo#90", "create:demo#91", "demo#92", "create:bad ref"])
-    got = {r["id"]: r for r in run(settled(cache))}
-    assert got["demo#1"]["phase"] == "waiting" and got["demo#2"]["phase"] == "agents"
-    assert got["demo#90"]["state"] == "done" and got["demo#91"]["state"] == "open" and got["demo#91"]["message_id"] == "create:demo#91"
-    assert got["demo#92"].get("quiet") and got["demo#92"]["message_id"] == ""
-    rows = PR.compute(*own(list(got.values())), list(got.values()), [])
-    assert sorted(r["item"]["id"] for r in rows) == ["demo#2", "demo#91"]
-
-
-def test_every_item_the_cache_serves_carries_its_page_address_a_followed_one_included(tmp_path):
-    cache = make_cache(tmp_path, Stand([item(1, url="")]))
-    cache.home_web = "https://tracker.example.test/"
-    cache.read_item = reading({1: "agents", 90: "agents"})
-    cache.watch(["create:demo#90"])
-    got = {r["id"]: r["url"] for r in run(settled(cache))}
-    page = lambda n: "/".join(("https://tracker.example.test", "items", str(n)))
-    assert got == {"demo#1": page(1), "demo#90": page(90)}
-    served = run(settled(cache))
-    rows = PR.compute(*own(served), served, [])
-    assert all(r["item"]["url"] for r in rows) and len(rows) == 2
 
 
 def test_an_item_with_its_own_address_keeps_it(tmp_path):

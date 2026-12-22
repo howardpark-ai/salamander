@@ -1,5 +1,5 @@
 "use strict";
-/* What a row of the Schedules tab says in the language in use. In English every text is the server's own (`plain`, `when`,
+/* What a row of the Jobs page says in the language in use. In English every text is the server's own (`plain`, `when`,
    `result.text`, `summary`), untouched. In Korean it is built here: the schedule from `plain_parts` (the server's reading as data,
    schedules.py `read_schedule`), a run time from its `when` and `iso`, and the description from the owner's file (`summary_ko`),
    else, for a job this repo ships, from the table, else the English one. Whatever has no Korean shows as the server wrote it.

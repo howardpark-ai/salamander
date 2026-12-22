@@ -1,6 +1,5 @@
 """Helpers that other web test files import, moved here from the test file that first defined them."""
 
-import json
 from datetime import datetime, timedelta
 from sala_web import schedules as SCH
 from zoneinfo import ZoneInfo
@@ -42,33 +41,3 @@ FAKE = {
 }
 
 FAKE["counts"] = {"timers": len(FAKE["timers"]), "cron": 0, "packaged": 20, "flagged": 2, "byReason": {"no-lane": 1, "not-git": 1, "no-project": 1}}
-
-STUB = """(() => {
-  const d = %s, real = window.fetch.bind(window);
-  window.__scFetches = 0;
-  window.fetch = (url, opts) => String(url).startsWith("api/schedules")
-    ? (window.__scFetches++, Promise.resolve(new Response(JSON.stringify(d), { headers: { "Content-Type": "application/json" } })))
-    : real(url, opts);
-})();""" % json.dumps(FAKE)
-
-WAIT_ROWS = """new Promise((res) => { const t0 = Date.now(); (function poll() {
-  const n = document.querySelectorAll("#sc-body .sc-row").length;
-  if (n === %d || Date.now() - t0 > 15000) res(n); else setTimeout(poll, 100);
-})(); })""" % len(FAKE["timers"])
-
-WIDE = {"width": 1280, "height": 1600, "deviceScaleFactor": 1, "mobile": False}
-
-
-def open_page(served, browser, hash_: str, wide: bool = False, tag: str = "") -> None:
-    browser.send("Page.enable")
-    if not getattr(browser, "_sc_stub", False):
-        browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUB})
-        browser._sc_stub = True
-    browser.open(f"{served['url']}/?t={tag}{hash_}", dark=True)
-    if wide:
-        browser.send("Emulation.setDeviceMetricsOverride", WIDE)
-
-
-def open_schedules(served, browser, wide: bool = False, tag: str = "") -> None:
-    open_page(served, browser, "#schedules", wide=wide, tag=tag)
-    assert browser.evaluate(WAIT_ROWS) == len(FAKE["timers"])

@@ -39,7 +39,7 @@ PAGES = [pytest.param("/chat", id="chat"), pytest.param("/v3/overview", id="over
 
 
 # the Sessions group's rows, by the Advanced switch (the test server's account is the owner's, so Usage is there with it off too)
-ROWS = {False: ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-usage"], True: ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-schedules", "v3-go-machines", "v3-go-usage"]}
+ROWS = {False: ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-usage"], True: ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-machines", "v3-go-usage"]}
 
 
 def side_at(browser, served, monkeypatch, path="/chat", size=DESKTOP, scheme="light", on=False, scripts=(), peers=False) -> None:
@@ -52,7 +52,7 @@ def side_at(browser, served, monkeypatch, path="/chat", size=DESKTOP, scheme="li
     assert wait_for(browser, "document.documentElement.hasAttribute('data-v3-side')", 10.0)
     # data-v3-side is set when the script loads, before the saved prefs are read: the page is in step with the switch only when the gate has taken the Schedules and Machines rows
     # out (off) or kept it (on) and the rail has set data-v3-advanced, which un-hides it
-    gate = f"!!document.getElementById('v3-go-schedules') === {json.dumps(on)} && document.documentElement.hasAttribute('data-v3-advanced') === {json.dumps(on)}"
+    gate = f"!!document.getElementById('v3-go-machines') === {json.dumps(on)} && document.documentElement.hasAttribute('data-v3-advanced') === {json.dumps(on)}"
     assert wait_for(browser, gate, 20.0), browser.evaluate("[...document.querySelectorAll('#v3-screens-top .v3-nav, #v3-screens .v3-nav')].map((a) => a.id)")
 
 
@@ -169,7 +169,7 @@ def test_the_entries_the_menu_held_are_reachable_inside_the_sidebar_and_work_the
     click(browser, ".side-lang [data-lang='en']")
     assert wait_for(browser, "document.documentElement.lang === 'en'", 5.0)
     click(browser, "#v3-advanced")                                                    # Advanced: saved on the server, the gated pieces come in place
-    assert wait_for(browser, "state.prefs.v3Advanced === true && !!document.getElementById('v3-go-schedules')", 10.0)
+    assert wait_for(browser, "state.prefs.v3Advanced === true && !!document.getElementById('v3-go-machines')", 10.0)
     assert browser.evaluate("location.pathname").endswith("/chat"), "no navigation"
 
 
@@ -183,7 +183,7 @@ def test_the_more_button_is_not_drawn_with_advanced_off_and_with_it_on_its_menu_
     got = browser.evaluate("""({ sections: [...document.querySelectorAll('#top-tools section')].map((s) => s.id), tabs: !!document.querySelector('#top-tools .tabs'), facts: !!document.getElementById('menu-session'),
       searchIn: !!document.querySelector('#top-tools #side-search'), advanced: !!document.querySelector('#top-tools #v3-advanced'), fleet: !!document.querySelector('#top-tools #v3-screens') })""")
     assert got["sections"] == ["menu-session", "menu-view"] and got["tabs"] and got["facts"] and not got["searchIn"] and not got["advanced"] and not got["fleet"], got
-    assert browser.evaluate("!!document.querySelector('#sidebar #v3-go-schedules') && !!document.querySelector('#sidebar #v3-go-machines')"), "Schedules and Machines are rows of the sidebar's Sessions group"
+    assert browser.evaluate("!!document.querySelector('#sidebar #v3-go-machines')"), "Machines is a row of the sidebar's Sessions group"
 
 
 # ── fold ─────────────────────────────────────────────────────────────────────

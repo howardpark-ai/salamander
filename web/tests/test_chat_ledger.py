@@ -371,7 +371,6 @@ def test_the_result_drawn_later_closes_that_row_though_it_answers_a_peer_turn(tm
     rec(tmp_path, said("r2", NOW + 30 * MIN, "[for Rowan] demo#7 is finished, the cause was a slow fixture.", to="peer"))
     assert LG.on_rendered(tmp_path, ["r2"], NOW + 31 * MIN, ZONE) == 1
     assert state(tmp_path) == {"p:u1": ("closed", "rendered")}
-    assert LG.answered_items(tmp_path, NOW + 32 * MIN, ZONE) == {"demo#7"}
 
 
 def test_a_reply_that_names_another_item_or_none_leaves_the_linked_row_open(tmp_path):
@@ -692,7 +691,7 @@ def test_the_reply_that_closed_the_row_first_does_not_close_it_again_on_the_sing
     assert state(tmp_path, next_day + MIN)["p:u1"] == ("open", "")
 
 
-def test_a_row_the_owner_purged_is_closed_with_its_why_stays_closed_and_is_not_answered(tmp_path):
+def test_a_row_the_owner_purged_is_closed_with_its_why_stays_closed_and_leaves_no_open_row(tmp_path):
     opened(tmp_path, prompt("u1", NOW, "request one"))
     lines, links = lines_and_links(NOW, "request one", ("m-1f2e3d4c",))
     reqs = [item("demo#1", "m-1f2e3d4c")]
@@ -702,7 +701,7 @@ def test_a_row_the_owner_purged_is_closed_with_its_why_stays_closed_and_is_not_a
     assert [r["by"] for r in LG.rows(tmp_path, NOW + 60 * MIN, zone=ZONE)] == ["owner"]
     LG.append(tmp_path, [LG.event("link", "p:u1", NOW + 3 * MIN, item="demo#2")], ZONE)    # a late link does not give it back
     assert state(tmp_path) == {"p:u1": ("closed", "purged_on_request")}
-    assert LG.answered_items(tmp_path, NOW + 60 * MIN, ZONE) == set()                  # a purge is no answer: the item still shows
+    assert LG.open_rows(tmp_path, NOW + 60 * MIN, ZONE) == []                          # nothing is owed in the chat now, and an item alone is never a row
 
 
 def test_a_close_with_an_unknown_why_still_raises():
