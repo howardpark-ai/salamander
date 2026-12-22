@@ -162,7 +162,8 @@ recycles was counted back in only one and the other set stayed open. Now:
 - **The pane's claude, and "relaunched".** The pane's claude is the one nearest the pane's own process (that process itself, or the fewest
   parent steps below it), so a claude it started (a nested `claude -p`, a fork before its exec) is never taken for it, whatever its pid (pids
   wrap, so the younger one can be the lower number). Two at the same depth: the one whose process started first, then the lower pid (the only
-  tie rule on a system with no `/proc`). Every lookup of a pane's claude reads it this way (`claude_pid_under`). The retry worker and the
+  tie rule on a system with no `/proc`). A lookup that stops a claude, or asks whether a pane runs one, takes it this way (`claude_pid_under`); one that reads
+  the session's state takes the nearest claude with a registry row, when one has it (`claude_pid_registered`). The retry worker and the
   deferred list call a pane relaunched only when the pid they recorded no longer runs.
 - **The pause** (a relaunch does not wait for ever for a busy pane;): drain mode cannot help a turn that is already running, and a
   builder whose turn ran 28 minutes with a subagent waiting on a release held a recycle for three hours. A relaunch (a recycle, a revive, a
