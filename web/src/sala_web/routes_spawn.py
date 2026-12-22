@@ -203,6 +203,11 @@ def routes(st, settings, owners, owned, spawn_lanes, read_json_post) -> list[Rou
             return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
         return JSONResponse({"ok": True, **data}, headers={"Cache-Control": "no-store"})
 
+    def projects_changed() -> None:
+        """A project or its agents were written from the page: the next read of either list waits for the new one."""
+        st.pages.invalidate()
+        st.roles.invalidate()
+
     async def spawn_project_new(request: Request) -> Response:
         body = await read_json_post(request)
         if isinstance(body, Response):
@@ -215,6 +220,7 @@ def routes(st, settings, owners, owned, spawn_lanes, read_json_post) -> list[Rou
 
         def work() -> tuple[int, dict]:
             rep = st.stackshot.new_project(req)
+            projects_changed()
             if rep.status == 200 and isinstance(rep.data, dict):
                 return 200, PP.project_success(rep)
             return PP.failure(rep, "project")
@@ -235,6 +241,7 @@ def routes(st, settings, owners, owned, spawn_lanes, read_json_post) -> list[Rou
         if isinstance(req, tuple):
             return _err(*req)
         rep = await run_in_threadpool(st.stackshot.list_project, req)
+        projects_changed()
         if rep.status == 200 and isinstance(rep.data, dict):
             return JSONResponse(PP.project_success(rep))
         status, out = PP.failure(rep, "list")
@@ -248,6 +255,7 @@ def routes(st, settings, owners, owned, spawn_lanes, read_json_post) -> list[Rou
         if isinstance(req, tuple):
             return _err(*req)
         rep = await run_in_threadpool(st.stackshot.add_agent, req)
+        projects_changed()
         if rep.status == 200 and isinstance(rep.data, dict):
             return JSONResponse(PP.project_success(rep))
         status, out = PP.failure(rep, "agent")

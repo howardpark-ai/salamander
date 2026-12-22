@@ -21,7 +21,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
@@ -219,11 +219,14 @@ class SalaVersion:
 
 class RevalidatedStatic(StaticFiles):
     """Static files that the browser re-checks on every load (a cheap 304 by ETag), so a deploy shows at the next
-    reload instead of after the browser's heuristic cache expires."""
+    reload instead of after the browser's heuristic cache expires. A script or style sheet asked for by a version of what it
+    holds now is kept without re-checking: a change to it gives it another address (pageversion.py)."""
 
     async def get_response(self, path: str, scope) -> Response:
         resp = await super().get_response(path, scope)
-        resp.headers["Cache-Control"] = "no-cache"
+        asked = parse_qs(scope.get("query_string", b"").decode("latin-1")).get("v", [""])[0]
+        kept = resp.status_code in (200, 304) and PV.current(Path(self.directory), path, asked)
+        resp.headers["Cache-Control"] = "private, max-age=31536000, immutable" if kept else "no-cache"
         return resp
 
 
@@ -305,7 +308,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         suffix = brand_suffix()
         brand = htmllib.escape("salamander : " + suffix if suffix else "salamander")
         page, styles = page_versions()
-        html = ((STATIC / name).read_text().replace("{{build}}", page).replace("{{v}}", page).replace("{{sv}}", styles)
+        html = (PV.stamp(STATIC, (STATIC / name).read_text()).replace("{{build}}", page).replace("{{v}}", page).replace("{{sv}}", styles)
                 .replace("{{brand}}", brand).replace("{{owner}}", htmllib.escape(owner_name()))
                 .replace("{{lang}}", _read_prefs(st.prefs_path)["lang"])   # the saved language is in the served page: no flash of the other
                 .replace("{{base}}", base).replace("{{pages}}", " data-pages" if pages else "").replace("{{ui}}", (f' data-ui="{ui}"' if ui else "") + ("" if owner else ' data-owner="0"')

@@ -10,6 +10,9 @@ The style sheets have their own version (`styles`): a change there is applied to
 place (app.js swapStyles), with no reload, so it never moves `page`. A `<style>` block inside index.html or terminal.html is part of
 that HTML file, so it counts as the page.
 
+A page's HTML names each script and style sheet by that file's OWN version (`stamp`), so a release gives a new address only to the
+files it changed. A browser keeps a file asked for by the version of what it holds now (`current`) without checking again.
+
 A file is hashed once and again only when its size or modification time changes (the time is only the cache's key, never part of the
 version), so a call costs one stat per file.
 """
@@ -17,10 +20,13 @@ version), so a call costs one stat per file.
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 
 STYLE_SUFFIX = ".css"
 DIGITS = 12
+KEPT_SUFFIXES = (".js", STYLE_SUFFIX)
+_ADDRESS = re.compile(r"(static/([\w./-]+)\?v=)\{\{s?v\}\}")
 
 # (path, size, mtime_ns) -> the file's sha256 hex: a file is read again only when it changed
 _hashes: dict[tuple[str, int, int], str] = {}
@@ -35,6 +41,29 @@ def _file_hash(p: Path, st) -> str:
             _hashes.clear()
         _hashes[key] = h
     return h
+
+
+def file_version(root: Path, rel: str) -> str:
+    """One file's version, a short hex digest of its content; "" when `root` has no such file."""
+    p = root / rel
+    try:
+        return _file_hash(p, p.stat())[:DIGITS]
+    except OSError:
+        return ""
+
+
+def stamp(root: Path, html: str) -> str:
+    """The page with each `static/<file>?v={{v}}` (or `{{sv}}`) given that file's own version. A name with no file keeps its placeholder."""
+    return _ADDRESS.sub(lambda m: m[1] + v if (v := file_version(root, m[2])) else m[0], html)
+
+
+def current(root: Path, rel: str, asked: str) -> bool:
+    """Whether `asked` is a version of what the script or style sheet `rel` holds now: its own, or its whole set's (page or
+    styles, which moves whenever any file of the set does: app.js asks by that one when it swaps sheets or loads a script)."""
+    suffix = Path(rel).suffix
+    if suffix not in KEPT_SUFFIXES or not asked:
+        return False
+    return asked == file_version(root, rel) or asked == versions(root)[suffix == STYLE_SUFFIX]
 
 
 def versions(root: Path) -> tuple[str, str]:

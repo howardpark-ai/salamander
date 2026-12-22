@@ -23,9 +23,14 @@ What open browser windows see:
   style sheets (`*.css`) left out. It carries no file time and no commit, so the same files give the same version, and a
   release that only changes server code, tests or documents (a restart) leaves it as it was. It is `version` in
   `GET /api/config`, in the first event of every SSE stream (`event: version`) and in a `<meta name="sala-web-version">`
-  in the page; the scripts' `?v=` is the same value. The style sheets have a version of their own, `styles` (the same three
-  places, `<meta name="sala-web-styles">`, and the sheets' `?v=`), a hash of the `*.css` files. A `<style>` block inside
-  `index.html` or `terminal.html` is part of that HTML file, so a change to it is a page change.
+  in the page. The style sheets have a version of their own, `styles` (the same three places,
+  `<meta name="sala-web-styles">`), a hash of the `*.css` files. A `<style>` block inside `index.html` or `terminal.html`
+  is part of that HTML file, so a change to it is a page change.
+- **What the browser keeps.** The page names each script and style sheet with `?v=` and that file's own hash, so a release
+  gives a new address only to the files it changed. A script or sheet asked for by a version of what it holds now (its own
+  hash, or `version` or `styles` of its whole set) is answered `private, max-age=31536000, immutable`. Everything else
+  under `static/` (an address with no `?v=` or an old one, icons, fonts), the pages, the manifest and the service worker
+  are `no-cache`: asked for again at every load.
 - **The page** compares both with the ones it loaded, at the start of every stream, every 60 s, and when the tab
   comes back into view or gets focus. A different page version shows a strip at the top, "sala was updated. Reload". A
   different styles version never does: the page copies each local sheet's `<link>` with the new `?v=` right after the old
@@ -39,7 +44,7 @@ What open browser windows see:
   `localStorage` per session across any reload and put back after it (*Back*; attached images are not).
   The header carries a Reload of its own (an icon in the bar, a row in its ⋯ menu once the session name needs the room, *The header* above),
   always there, because the installed app has no browser bar to reload from; it takes the same path as the banner's button, the draft stored first, and a plain reload
-  brings the current build (the static files are served `no-cache` and the worker never caches).
+  brings the current build (the page is served `no-cache`, a changed file has a new address and the worker never caches).
 - **A static file that failed to load** is asked for again by the page itself, with no reload. A request a phone's network drops never reaches
   the server, and a stylesheet or script that fails is skipped without a word (the side panel's search box came up unstyled, with no
   Colors button, until a reload). `index.html` opens its head with a small inline script (so it hears every failure, whatever fails after it):

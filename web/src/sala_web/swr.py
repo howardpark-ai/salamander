@@ -24,11 +24,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import tempfile
 import time
 from pathlib import Path
 from typing import Awaitable, Callable
+
+log = logging.getLogger("sala_web")
 
 BACKOFF = (60.0, 120.0, 240.0, 480.0, 960.0, 1800.0)  # the n-th failure in a row waits BACKOFF[n]; the last one from then on
 RETRY_AFTER_MIN = 60.0          # a Retry-After shorter than a minute is a minute: the page polls every 60 s anyway
@@ -50,6 +53,48 @@ class Failed(Exception):
         self.kind = kind
         self.backoff = backoff
         self.retry_after = retry_after
+
+
+class Held:
+    """A cache that one reader, the session list, does not wait on: `held` leaves what the last read gave in place and starts the
+    next read in the background when it is due, and `fresh` waits for a read that is due. One read runs at a time.
+
+    A subclass gives `_due()` (never read, or older than its lifetime) and `_load()` (the read, which keeps its own answer and
+    failure). After `invalidate()`, or a `mark` that differs from the last one `held` was given, what is kept is from before a
+    change made through sala: the next caller of either waits for a new read."""
+
+    def __init__(self) -> None:
+        self._lock = asyncio.Lock()
+        self._changes = 0
+        self._read = -1   # the `_changes` the last completed read started at; -1: none yet
+        self._mark = None
+        self._task: asyncio.Task | None = None
+
+    def invalidate(self) -> None:
+        self._changes += 1
+
+    async def fresh(self) -> None:
+        async with self._lock:
+            if self._read == self._changes and not self._due():
+                return
+            changes = self._changes
+            await self._load()
+            self._read = changes
+
+    async def held(self, mark=None) -> None:
+        if mark != self._mark:
+            self._mark = mark
+            self.invalidate()
+        if self._read != self._changes:
+            await self.fresh()
+        elif self._due() and (self._task is None or self._task.done()):
+            self._task = asyncio.create_task(self.fresh())
+            self._task.add_done_callback(_log_failed_read)
+
+
+def _log_failed_read(task: asyncio.Task) -> None:
+    if not task.cancelled() and task.exception() is not None:
+        log.warning("a background read failed", exc_info=task.exception())
 
 
 class Revalidating:

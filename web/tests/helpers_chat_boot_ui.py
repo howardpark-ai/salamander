@@ -82,11 +82,14 @@ def prepare(browser, served, monkeypatch, lang="en", fail=(), extra=(), broken=N
     real = APP.RevalidatedStatic.get_response
 
     async def get_response(self, path, scope):
-        if path == "i18n-en.js":          # the first script at the end of the body: the served markup is on screen while it is on its way
-            await asyncio.sleep(1.0)
         if path == broken:
             return PlainTextResponse("throw new Error('staged');", media_type="text/javascript")
-        return await real(self, path, scope)
+        if path != "i18n-en.js":
+            return await real(self, path, scope)
+        await asyncio.sleep(1.0)          # the first script at the end of the body: the served markup is on screen while it is on its way
+        resp = await real(self, path, scope)
+        resp.headers["Cache-Control"] = "no-store"   # on every load: a browser would otherwise keep it and not ask again (app.py RevalidatedStatic)
+        return resp
 
     monkeypatch.setattr(APP.RevalidatedStatic, "get_response", get_response)
     browser.send("Page.enable")

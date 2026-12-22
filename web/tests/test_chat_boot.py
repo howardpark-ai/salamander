@@ -20,6 +20,7 @@ import subprocess
 import pytest
 from starlette.testclient import TestClient
 
+from sala_web import pageversion as PV
 from sala_web.app import STATIC, create_app
 from sala_web.config import Settings
 
@@ -63,7 +64,7 @@ def test_with_a_chat_session_the_page_adds_one_script_in_the_head_and_nothing_el
     assert len(HOME_LINK.findall(html)) == 1 and not HOME_LINK.search(plain)
     html = HOME_LINK.sub("", html)
     tags = re.findall(r'<script src="static/chatboot\.js\?v=([0-9a-f]+)" data-chat-session="demo-chat"></script>', html)
-    assert len(tags) == 1 and f'static/app.js?v={tags[0]}"' in html, "versioned as the other scripts are"
+    assert tags == [PV.file_version(STATIC, "chatboot.js")], "versioned as the other scripts are"
     assert html.index("static/chatboot.js") < html.index('<style id="look">') < html.index("</head>")
     assert len(BLOCK.findall(html)) == 1 and BLOCK.sub("", html) == plain, "the block is the only difference"
     assert "{{chatSession}}" not in html and "Demo Label" not in html
