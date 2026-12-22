@@ -868,6 +868,7 @@ KOLONG=""; for k in $(seq 1 40); do KOLONG+="$KOW1 $KOW2 $KOW3 $KOW4 $KOW5 "; do
 MB=$(( $(date +%s) + 1200 ))
 KN=1
 KB0="$MB-1"; mkfin "$KB0" sala-test-h retire sala-test-zz; mkdir -p "$HOME/klog"   # the prompt holds the tail of two logs that other work in this suite still writes: an empty log folder keeps three runs of it comparable
+echo "started=$MB" >> "$OPS/$KB0.op"   # a fixed start time: with none, each build of the prompt prints the current minute, and the byte compares below fail when the minute turns
 BU=$(env -u SALA_OWNER_LANG SALA_LOG_DIR="$HOME/klog" bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_brief "$2" "it exited 1"' _ "$ROOT" "$KB0"; printf x); BU=${BU%x}
 BE=$(SALA_OWNER_LANG=en SALA_LOG_DIR="$HOME/klog" bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_brief "$2" "it exited 1"' _ "$ROOT" "$KB0"; printf x); BE=${BE%x}
 BK=$(SALA_OWNER_LANG=ko SALA_LOG_DIR="$HOME/klog" bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_brief "$2" "it exited 1"' _ "$ROOT" "$KB0"; printf x); BK=${BK%x}
