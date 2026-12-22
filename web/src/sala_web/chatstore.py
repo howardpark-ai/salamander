@@ -78,6 +78,7 @@ from . import chatrecord as RC
 from . import config as CFG
 from . import chatturns as CT
 from . import clientkind as CK
+from . import deliveryqueue as DQ
 from . import promises as PM
 from .readyauto import urgent_mark
 from . import transcript as TR
@@ -1251,6 +1252,28 @@ def _fold(raw: list[dict]) -> list[dict]:
             d["from"] = "other"      # stored as the owner's before the rules knew it; the file is append-only, so only what is read changes
         out.append(d)
     return out
+
+
+def chat_code(r: dict) -> str:
+    """What the stored line `r` (as `lines` gives it) is to the send queue (deliveryqueue.send_states)."""
+    body = r.get("body") if isinstance(r.get("body"), str) else ""
+    if r.get("from") == "user":
+        text = CK.unstamp(body).strip()
+        typed_for_him = r.get("src") != "web" and (text.startswith(CT._CONTINUATION_TEXT) or "<task-notification" in text)
+        return "owner" if text and not (typed_for_him or CT._SALA_MARK_AT_START.match(text) or CT.is_click(text)) else ""
+    if r.get("from") == "other" or r.get("status") != "ok" or r.get("to") != "user" or not body.strip():
+        return ""
+    interim = r.get("label") == "pre-answer"
+    if r.get("src") == "send":
+        return ("now" if r.get("send") == "urgent" or r.get("soon") else "send") + ("-interim" if interim else "")
+    return "interim" if interim else "reply"
+
+
+def send_states(rows: list[dict], released: dict) -> dict[str, str]:
+    """{id: deliveryqueue.SHOWN, WAITING or WITHDRAWN} of the sends in `rows` (`lines`' rows); empty, and nothing is read, when there is none."""
+    if not any(r.get("src") == "send" for r in rows):
+        return {}
+    return DQ.send_states(((r["id"], r["ts"] if type(r.get("ts")) is int else 0, chat_code(r)) for r in rows if r.get("kind") == "text"), released)
 
 
 def read(root: Path, session: str, archive: bool = False) -> list[dict]:

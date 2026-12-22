@@ -77,6 +77,18 @@ def uuids(state_dir) -> frozenset:
     return read(state_dir)[1]
 
 
+def released_at(state_dir) -> dict:
+    """{id: epoch seconds} of the newest tap that released it, of the ids a line with a time names."""
+    if state_dir is None:
+        return {}
+    f = Path(state_dir) / FILE
+    try:
+        st = f.stat()
+    except OSError:
+        return {}
+    return _entry(state_dir, f, (st.st_size, st.st_mtime_ns, st.st_ino))[3]
+
+
 def released(state_dir) -> frozenset:
     """The store ids of the held replies of another session's turn that a tap on their ready row released: the chat draws them (chatview), no row lists them."""
     if state_dir is None:
