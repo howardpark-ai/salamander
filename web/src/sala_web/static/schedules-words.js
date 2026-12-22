@@ -28,6 +28,10 @@ const span = (s) => tl(SPAN[s.unit], { n: s.n });
 /* 0 = Monday; 2024-01-01 was one */
 const dayName = (d, weekday) => new Intl.DateTimeFormat(SalaI18n.locale(), { weekday, timeZone: "UTC" }).format(Date.UTC(2024, 0, 1 + d));
 
+/* "2026-12-22" as the language writes a date */
+const longDate = (date) => new Intl.DateTimeFormat(SalaI18n.locale(), { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" })
+  .format(new Date(date + "T00:00:00Z"));
+
 function onDays(days, times) {
   const is = (...want) => days.join() === want.join();
   if (days.length === 7) return tl("sch.p.daily", { times });
@@ -43,7 +47,8 @@ function one(p) {
   if (p.kind === "days") words = onDays(p.days, times);
   else if (p.kind === "month") words = tl("sch.p.monthly", { day: p.day, times });
   else if (p.kind === "monthstep") words = tl("sch.p.monthStep", { day: p.day, n: p.n, times });
-  else if (p.kind === "once") words = tl("sch.p.once", { span: span(p.span) });
+  else if (p.kind === "date") words = tl("sch.p.date", { date: longDate(p.date), time: p.time });
+  else if (p.kind === "once") words = tl(p.from === "start" ? "sch.p.onceStart" : "sch.p.once", { span: span(p.span) });
   else if (p.kind === "afterRun") words = tl("sch.p.afterRun", { span: span(p.span) });
   else if (p.kind === "every") {
     const at = (p.at || []).join(", ");
@@ -53,7 +58,7 @@ function one(p) {
       if (at) words = `${words} (${at})`;
     }
   } else return null;   // a shape a newer server sends: the English shows
-  return p.first ? tl("sch.p.first", { words, span: span(p.first) }) : words;
+  return p.first ? tl(p.from === "start" ? "sch.p.firstStart" : "sch.p.first", { words, span: span(p.first) }) : words;
 }
 
 function schedule(t) {
