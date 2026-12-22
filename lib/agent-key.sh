@@ -8,9 +8,9 @@ usage: sala agent-key ensure <session>
        sala agent-key list
        sala agent-key path <session>
 
-  ensure  the pane's own stackshot agent key: when the session has none, asks the board host (over ssh, the issue command of agent_key.issue_cmd) and keeps the
+  ensure  the pane's own stackshot agent key: when the session has none, or the one there was issued to an earlier session of the name, asks the board host (over ssh, the issue command of agent_key.issue_cmd) and keeps the
           answer in $SALA_STATE_DIR/agent-keys/<session>.key (folder 700, file 600); then writes the pane's MCP config file (no secret in it). Prints ok or
-          already there, never the key. A session with a key is never issued another (issue replaces the earlier key). Refused with a short text when the
+          already there, never the key. A session keeps its own key across relaunches (issue replaces the earlier key). Refused with a short text when the
           feature is off for the session or the roster places the agent on no board.
   header  one JSON object of request headers, for Claude Code's `headersHelper` (the MCP config file names this command): {"Authorization": "Bearer <key>"} by
           default (agent_key.header_name, agent_key.header_format), plus the literal lines of agent_key.extra_headers. Exit 1 and a short text when there is no key.
@@ -30,6 +30,6 @@ case "${1:-}" in
 esac
 # the config file's variables are not exported: hand the feature's settings (and the state folder) to the Python, with the roster's own environment (roster_run)
 for _ak in MCP_URL PANES BOARD_HOST ISSUE_CMD REVOKE_CMD BOARD_CONFIGS HEADER_NAME HEADER_FORMAT EXTRA_HEADERS TIMEOUT; do export "SALA_AGENT_KEY_$_ak"; done
-export SALA_BIN SALA_STATE_DIR
+export SALA_BIN SALA_STATE_DIR SALA_SESSIONS_FILE
 roster_run python3 -I "$SALA_ROOT/lib/agent_key.py" "$@"
 exit $?

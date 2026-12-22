@@ -5581,10 +5581,9 @@ agent_key_drop() {  # <session> → on retire: revokes the session's key and del
     [ "$rc" = 0 ] || lane_log agent-key "$s" "revoke failed (exit $rc), the key file stays (sala agent-key revoke $s): $(printf '%s' "$out" | tail -n 1 | tr -d '\t' | cut -c1-200)"
     return 0
 }
-agent_key_prepare() {  # <session> → makes the pane's key and config file when missing (`sala agent-key ensure`); never fails, never blocks a launch: one line in the lanes log, no key text
-    local s="${1:-}" f out rc=0; agent_key_on "$s" || return 0
+agent_key_prepare() {  # <session> → makes the pane's key and config file when missing, and replaces a key of an earlier session of the name (`sala agent-key ensure` decides); never fails, never blocks a launch: one line in the lanes log, no key text
+    local s="${1:-}" out rc=0; agent_key_on "$s" || return 0
     [ "${SALA_AGENT_KEY_NOENSURE:-}" = 1 ] && return 0
-    f=$(agent_key_file "$s"); [ -r "$f" ] && [ -r "${f%.mcp.json}.key" ] && return 0
     out=$(timeout --kill-after=5 "${SALA_AGENT_KEY_ENSURE_TIMEOUT:-150}" "$SALA_BIN" agent-key ensure "$s" </dev/null 2>&1) || rc=$?
     [ "$rc" = 0 ] || lane_log agent-key "$s" "ensure failed (exit $rc), the pane launches without its key: $(printf '%s' "$out" | tail -n 1 | tr -d '\t' | cut -c1-200)"
     return 0
