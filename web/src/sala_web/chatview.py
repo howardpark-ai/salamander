@@ -370,7 +370,9 @@ def _match(lines: list[_Line], msgs: list[dict], skip: set[int] | None = None) -
     """{index in msgs: the store line it is the transcript's copy of}: per line in order, the unused message of the same role with the same words that is
     nearest in time and within MATCH_MS. A message's words are normalized once, and only when a line comes near it; the messages of a role are sorted by
     time, so a line looks at those within MATCH_MS only. `skip`, when given, takes the id of each shown user line that is only a second store line of a message
-    (the same words within DUP_MS of a line that claimed the transcript's copy, or of a store-only line, of which the longer is kept): drawn nowhere."""
+    (the same words within DUP_MS of a line that claimed the transcript's copy, or of a store-only line, of which the longer is kept): drawn nowhere.
+    A refused line of the owner's (a cancelled message's) takes no transcript message: what the transcript has of those words is another message, or one
+    that was read after all."""
     out: dict[int, _Line] = {}
     stamps = [_stamp_ms(m) for m in msgs]
     by_role: dict[str, tuple[list[float], list[int]]] = {}
@@ -381,7 +383,7 @@ def _match(lines: list[_Line], msgs: list[dict], skip: set[int] | None = None) -
     seen: list[tuple[_Line, bool]] = []      # the shown user lines so far, and whether each claimed a transcript message
     gone: set[int] = skip if skip is not None else set()
     for ln in lines:
-        if not ln.words:
+        if not ln.words or (ln.role == "user" and not ln.shown):
             continue
         best, gap = None, 0.0
         if ln.role in by_role:
@@ -524,6 +526,7 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
         return _older(name=name, sess=sess, path=path, owner=owner, n=n, pos=cut - TBASE, host=host, cache=cache, rest=rest, state_dir=state_dir, webs=webs,
                       lines=lines, store_start=store_start)
     vis = [ln for ln in lines if ln.shown and ln.words]
+    quiet = not vis and any(ln.role == "user" and not ln.shown for ln in lines)      # cancelled lines alone: the transcript is still read
     tail = _released_tail(vis, state_dir, n) if before is None else []      # a reply a tap released: drawn at the tap, at the bottom (the live page)
     if tail:
         gone = {id(ln) for ln in tail}
@@ -546,7 +549,7 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
         page = vis[-n:]
         nxt = None
     first = not page or page[0] is vis[0]      # the page reaches the store's first line
-    lo_ms = (store_start if first else page[0].ts) if page else 0     # the first page covers the time from the store's start
+    lo_ms = (store_start if first else page[0].ts) if page else store_start if quiet else 0     # the first page covers the time from the store's start
     hi_ms = nxt.ts if nxt is not None else None
     first_seq, last_seq = (page[0].seq, page[-1].seq) if page else (0, 0)
     at_end = nxt is None and (after is None or not page or page[-1] is vis[-1])
@@ -556,7 +559,7 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
     t_held: list[dict] = []
     draw = None
     drawable: frozenset = frozenset()
-    if path is not None and page:
+    if path is not None and (page or quiet):
         draw = CC.draw(path, owner, now, state_dir=state_dir)
         drawable = CC.drawable(path, owner, state_dir, now)      # the same memo as `draw`: no second read
         t_shown, t_held = _window(path, sess.session_id, owner, rest, draw, lo_ms / 1000 - SLACK_S, None if hi_ms is None else hi_ms / 1000 + SLACK_S, cache)

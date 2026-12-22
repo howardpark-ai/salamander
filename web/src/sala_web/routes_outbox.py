@@ -537,6 +537,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
             st.outbox.withdraw(name, old["id"])
         except OB.TooLate as late:
             return _too_late(name, late.entry)
+        if old.get("line"):     # as a cancel: the old words were never read, so their line is voided
+            await _void_line(s.name, old["line"])
         try:
             view = await enqueue(name, s, CK.stamp(text, _client(request)), names, None)
         except T.TmuxError as e:

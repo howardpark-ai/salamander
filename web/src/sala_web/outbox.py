@@ -64,6 +64,7 @@ REASONS = ("asleep",           # the session sleeps: its pane has no Claude (the
 RETAIN_S = 6 * 3600            # a delivered, withdrawn or failed entry stays this long (the page shows the last states, then it is gone)
 MAX_ENTRIES = 200
 MAX_TEXT = 200_000
+MAX_UNREAD = 1000              # chat-store lines of dropped entries that were never delivered, kept per session (not_read)
 SLACK_MS = 3000                # a transcript line may be stamped this much before the entry's own clock
 
 
@@ -112,6 +113,7 @@ class Outbox:
         self._clock = clock
         self._boxes: dict[str, list[dict]] = {}
         self._versions: dict[str, int] = {}
+        self._unread: dict[str, list[str]] = {}      # lines that stay hidden after their entry is dropped
         self._scanned = False
         self._adopted: set[str] = set()        # keys whose name-keyed lists were moved in (adopt)
         self._add_lock = threading.Lock()      # `add` reads the list for its cid and appends under it, so a cid never makes two entries
@@ -121,7 +123,7 @@ class Outbox:
     def _file(self, name: str) -> Path:
         return self.root / (file_key(name) + ".json")
 
-    def _read(self, path: Path) -> tuple[str, list[dict]] | None:
+    def _read(self, path: Path) -> tuple[str, list[dict], list[str]] | None:
         try:
             with open(path, "rb") as f:
                 raw = f.read(32 * 1024 * 1024)
@@ -135,7 +137,8 @@ class Outbox:
             if isinstance(e, dict) and isinstance(e.get("id"), str) and e.get("state") in STATES and isinstance(e.get("text"), str):
                 e.setdefault("uploads", [])
                 out.append(e)
-        return d["name"], out
+        unread = d.get("unread")
+        return d["name"], out, [x for x in unread if isinstance(x, str)] if isinstance(unread, list) else []
 
     def _settle_after_restart(self, entries: list[dict]) -> bool:
         """An entry left `typing` by a stopped server may or may not have gone in: it is failed (its text stays, Edit takes it back), never resent."""
@@ -154,6 +157,7 @@ class Outbox:
         got = self._read(self._file(name)) if self._file(name).exists() else None
         box = got[1] if got and got[0] == name else []
         self._boxes[name] = box
+        self._unread[name] = got[2] if got and got[0] == name else []
         self._versions.setdefault(name, 1)
         if self._settle_after_restart(box):
             self._save(name)
@@ -162,7 +166,11 @@ class Outbox:
     def _save(self, name: str) -> None:
         box = self._boxes[name]
         cutoff = self._clock() - RETAIN_S * 1000
-        box[:] = [e for e in box if e["state"] in (HELD, TYPING, QUEUED) or e.get("updated", 0) >= cutoff][-MAX_ENTRIES:]
+        keep = [e for e in box if e["state"] in (HELD, TYPING, QUEUED) or e.get("updated", 0) >= cutoff][-MAX_ENTRIES:]
+        kept = {e["id"] for e in keep}
+        unread = self._unread.get(name, []) + [e["line"] for e in box if e["id"] not in kept and e.get("line") and e["state"] != DELIVERED]
+        self._unread[name] = unread = unread[-MAX_UNREAD:]
+        box[:] = keep
         self._versions[name] = self._versions.get(name, 0) + 1
         path = self._file(name)
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -171,7 +179,7 @@ class Outbox:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump({"version": 1, "name": name, "messages": box}, f, ensure_ascii=False)
+                json.dump({"version": 1, "name": name, "messages": box, **({"unread": unread} if unread else {})}, f, ensure_ascii=False)
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp, path)
@@ -195,6 +203,7 @@ class Outbox:
             got = self._read(p)
             if got and got[0] not in self._boxes:
                 self._boxes[got[0]] = got[1]
+                self._unread[got[0]] = got[2]
                 self._versions.setdefault(got[0], 1)
                 if self._settle_after_restart(got[1]):
                     self._save(got[0])
@@ -208,24 +217,25 @@ class Outbox:
         with self._add_lock:
             moved = False
             names = [n for n in dict.fromkeys(legacy) if n and n != key]
-            found: list[tuple[str, list[dict]]] = []
+            found: list[tuple[str, list[dict], list[str]]] = []
             gone: list[str] = []                   # names whose file is removed after the merge: read and merged, or not there at all
             for n in names:
-                box = self._boxes.get(n)
+                box, lines = self._boxes.get(n), self._unread.get(n, [])
                 if self._file(n).exists():
                     got = self._read(self._file(n))
                     if not got or got[0] != n:
                         continue                   # unreadable or kept for another name: left on disk, never deleted unmerged (whatever a look cached)
                     if box is None:
-                        box = got[1]
+                        box, lines = got[1], got[2]
                         self._settle_after_restart(box)
                 gone.append(n)
-                if box:
-                    found.append((n, box))
+                if box or lines:
+                    found.append((n, box or [], lines))
             if found:
                 mine = self._load(key)
                 have = {e["id"] for e in mine}
-                for _n, box in found:
+                for _n, box, lines in found:
+                    self._unread[key] += [x for x in lines if x not in self._unread[key]]
                     for e in box:
                         if e["id"] not in have:
                             have.add(e["id"])
@@ -235,6 +245,7 @@ class Outbox:
                 moved = True
             for n in gone:
                 self._boxes.pop(n, None)
+                self._unread.pop(n, None)
                 self._versions.pop(n, None)
                 try:
                     self._file(n).unlink()
@@ -300,9 +311,11 @@ class Outbox:
 
     def not_read(self, name: str) -> tuple[set[str], int | None]:
         """The chat-store lines of `name`'s messages that Claude has not read, which the page shows as their waiting or failed bubbles and the thread
-        must not draw a second time: the line ids of the entries still held, typing, queued or failed, and the time since which a message has a line
-        and maybe no entry yet (None when none is on its way)."""
-        ids = {e["line"] for e in self._load(name) if e.get("line") and e["state"] in (HELD, TYPING, QUEUED, FAILED)}
+        must not draw as sent: the line ids of the entries not delivered (held, typing, queued, failed, or withdrawn, so a cancel hides its line
+        before the void line is written, and for good when that write fails), those of such entries since dropped from the list, and the time
+        since which a message has a line and maybe no entry yet (None when none is on its way)."""
+        ids = {e["line"] for e in self._load(name) if e.get("line") and e["state"] != DELIVERED}
+        ids.update(self._unread.get(name, ()))
         return ids, min((since for key, since in self._posting.values() if key == name), default=None)
 
     def add(self, name: str, text: str, uploads: list[str], cid: str | None = None, line: str | None = None) -> tuple[dict, bool]:

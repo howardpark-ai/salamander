@@ -530,7 +530,8 @@ def _store_side(lines: _Lines, lo: float, was: tuple | None) -> tuple:
     """apply's side of the match that is the store's alone, for `lines` from `lo` on: (lines, lo, how many lines are from `lo` on, the assistant's lines and the
     owner's (by index), the words and times of each, then by place in those: whether an assistant's line is one apply adds when it takes no transcript line
     (drawn, with words), whether an owner's line is (drawn, with words, no click: chatturns.is_click), the lines of any other role that are (by index), and the
-    assistant's lines the screen does not draw (a transcript reply that is the copy of one is void)).
+    assistant's lines the screen does not draw (a transcript reply that is the copy of one is void)). An owner's line the screen does not draw has no words
+    here, so it takes no transcript line (chatview._match).
     Grown from `was`, the one made for the lines before, when these are those lines with more after them (the store's file only grows, and a busy turn adds a
     line on each request): the new lines alone are looked at, and the answer is the one a start from nothing gives."""
     from . import chatturns as CT
@@ -556,7 +557,7 @@ def _store_side(lines: _Lines, lo: float, was: tuple | None) -> tuple:
         kept += len(new)
         asst, owner = asst + a, owner + o
         lw_a, lt_a = lw_a + tuple(words[k] for k in a), lt_a + tuple(at[k] for k in a)
-        lw_o, lt_o = lw_o + tuple(words[k] for k in o), lt_o + tuple(at[k] for k in o)
+        lw_o, lt_o = lw_o + tuple(words[k] if shown[k] else "" for k in o), lt_o + tuple(at[k] for k in o)
     return (lines, lo, kept, asst, owner, lw_a, lt_a, lw_o, lt_o, ok_r, ok_m, others, hide_r)
 
 
