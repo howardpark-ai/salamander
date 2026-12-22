@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from urllib.parse import quote
 
-from starlette.datastructures import Headers
+from starlette.datastructures import Headers, QueryParams
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import HTTPConnection
 from starlette.responses import PlainTextResponse, RedirectResponse, Response
@@ -34,6 +34,8 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from .config import board_url, path_prefix, sala_setting
 from .door import is_app_door, is_key_door
 from .owner import proxy_key_matches
+from .prefix_header import chat_root_prefix
+from .routes_pages import root_address
 
 SETTING = "SALA_REQUIRE_SIGNIN"
 ON_VALUES = ("1", "true", "on", "yes")
@@ -83,9 +85,13 @@ def is_navigation(scope: Scope, headers: Headers) -> bool:
 
 
 def local_next(scope: Scope) -> str:
-    """The request's path and query as a local path: one leading "/", never "//" or "/\\" (a browser reads both as a host), no scheme."""
-    path = (path_prefix() + scope["path"]).lstrip("/\\")
+    """The request's path and query as a local path: one leading "/", never "//" or "/\\" (a browser reads both as a host), no scheme.
+    With the pages at the root of the address, a page is named by its address there."""
     query = scope.get("query_string", b"").decode("latin-1")
+    path = None
+    if chat_root_prefix(HTTPConnection(scope)) and "arg" not in QueryParams(query):   # ?arg= is the terminal's link of before, under the prefix
+        path = root_address(scope["path"][1:])
+    path = (path or path_prefix() + scope["path"]).lstrip("/\\")
     return "/" + path + ("?" + query if query else "")
 
 

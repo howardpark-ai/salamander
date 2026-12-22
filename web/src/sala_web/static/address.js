@@ -92,7 +92,8 @@
     if (rest === "search" || (ROOT_PAGES && rest === "find")) return "#search" + at.search;
     // typed with a bare "#" in the item's id (side?item#38), the rest of the payload is in the fragment
     if (rest === "side") return "#side=" + at.search.slice(1) + at.hash;
-    if (rest === "board") return V3 ? "#board=" + at.search.slice(1) + at.hash : null;
+    // board?<payload>; a plain query (board?x=1) is the board's home with that query, so it gets the payload's "?". Only name=value does: anything else stays no path of the board
+    if (rest === "board") { const q = at.search.slice(1); return V3 ? "#board=" + (/^[\w.%-]+=/.test(q) ? "?" + q : q) + at.hash : null; }
     let m = /^s\/(.+)$/.exec(rest);
     if (m) return "#s=" + encodeURIComponent(decode(m[1]));
     m = /^lane\/([^/]+)$/.exec(rest);

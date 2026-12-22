@@ -29,7 +29,7 @@ function applyLaneNames(doc) {
 // </lane-words>
 // the address of one of the page's views as a link: the view's path with the page's own prefix (s/<name>, none for the root), relative to <base>, so a link
 // keeps the path prefix the app is served under; `plain` when there is no address script (a test in node)
-const viewHref = (view, plain) => { const p = globalThis.SalaAddress && SalaAddress.path(view); return typeof p === "string" ? p : plain; };
+const viewHref = (view, plain) => { const p = globalThis.SalaAddress && SalaAddress.path(view); return p === "/" ? "./" : typeof p === "string" ? p : plain; };   // "/" (data-pages, a session with no address of its own): the front server's own, so the app's root
 // <unread-words> (the tests run what is between these two markers in node)
 // The unread reply count of one session as the side panel shows it: a front agent has one, and so has a session the owner works with that has a
 // project and no role (`sala spawn --role none`: no role, no `side`; unread.py counts_unread is the same rule). The server sends every other
