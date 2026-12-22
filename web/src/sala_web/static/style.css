@@ -569,6 +569,17 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-wait-band .wait-band-fold:hover { background: var(--hover); }
 #chat-wait-band .wait-band-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 @media (max-width: 600px), (pointer: coarse) { #chat-wait-band .wait-band-fold { min-height: 44px; } #chat-wait-band .wait-help { min-width: 44px; min-height: 44px; } #chat-wait-band .wait-band-fold .wait-band-line { padding-block: 0; } }
+#chat-wait-band .back-n { display: inline-block; min-width: 18px; margin-right: 4px; padding: 0 4px; box-sizing: border-box; border-radius: 999px; background: var(--label-bg, color-mix(in srgb, var(--accent) 16%, var(--panel))); color: var(--label-fg, var(--link)); font-size: 12px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+#chat-wait-band button.back-n { position: relative; border: 0; font-family: inherit; cursor: pointer; }
+#chat-wait-band button.back-n::after { content: ""; position: absolute; inset: -13px -6px; }   /* a 44 px tall tap area round the 18 px badge */
+#chat-wait-band button.back-n:focus-visible, #chat-wait-band .back-req:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#chat-wait-band .back-row.merged { cursor: pointer; }
+#chat-wait-band .back-reqs { grid-column: 1 / -1; grid-row: 6; display: flex; flex-direction: column; gap: 2px; min-width: 0; margin: 8px 0 0; padding: 0; border-top: 1px solid var(--border); list-style: none; }
+#chat-wait-band .back-req { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 36px; padding: 4px 0; background: none; border: 0; border-radius: 4px; font: inherit; font-size: 13px; color: var(--text); text-align: left; cursor: pointer; }
+#chat-wait-band .back-req:hover { background: var(--strip-row-hover); }
+#chat-wait-band .back-req-text { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#chat-wait-band .back-req-ago { flex: none; white-space: nowrap; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (pointer: coarse) { #chat-wait-band .back-req { min-height: 44px; } }
 /* A row's Cancel target: a box of at least 44 px each way under a finger, in the row's own flex line, so it covers neither another target nor the title. Under a
    finger it keeps its drawn size; its 44 px box is an invisible one, 12 px above and below it, and the title's link is padded to 44 px, so a row is 44 px of line
    and no two boxes share a point */

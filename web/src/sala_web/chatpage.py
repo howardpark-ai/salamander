@@ -107,20 +107,23 @@ def panel(state_dir: Path, name: str, sess, projects_dir: Path, owner: str, now_
     """The panel's rows: the open promise records of session `name`, with what the chat store says of each one's reply, and the replies the chat holds back
     (promiserows.compute). A failed read of the store or of the held replies drops no record: its row says less."""
     from . import chatcausal as CC, chatstore as CST     # here, not at the top: both build on chatkeep, which imports this module
-    records = [r for _, r in PM.open_of(state_dir, name)]
+    mine = [r for _, r in PM.of_session(state_dir, name)]
+    records = [r for r in mine if r.get("state") == PM.OPEN]
+    removed = [r for r in mine if r.get("why") == PM.REMOVED]
+    known = records + removed      # a removed record's kept reply is looked up too: held back, it goes with the row
     answered, held = {}, []
     try:
         # the store is read again only when its file or the set of open records changed: a poll every few seconds does not parse the day's lines each time
-        key = (PS.stamp(state_dir, name), tuple(sorted(r["id"] for r in records)))
+        key = (PS.stamp(state_dir, name), tuple(sorted(r["id"] for r in known)))
         memo = cache.setdefault("promise-answered", {})
-        if records and memo.get(name, (None,))[0] != key:
-            memo[name] = (key, {i: lines[-1]["id"] for i, lines in PM.answered(CST.lines(state_dir, name), records).items()})
-        answered = memo[name][1] if records else {}
+        if known and memo.get(name, (None,))[0] != key:
+            memo[name] = (key, {i: lines[-1]["id"] for i, lines in PM.answered(CST.lines(state_dir, name), known).items()})
+        answered = memo[name][1] if known else {}
     except Exception as ex:      # noqa: BLE001
         log.warning("promise panel: replies not read: %s", type(ex).__name__)
     if sess is not None:
         held = SS.held(sess, projects_dir, state_dir, now_ms / 1000, cache.setdefault("strip", {}), CC._FACTS, CC._LOCK, owner)
-    return PW.compute(records, answered, held)
+    return PW.compute(records, answered, held, removed)
 
 
 def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, zone, now_ms: int, board_doc: dict, cache: dict,

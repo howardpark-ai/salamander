@@ -21,7 +21,7 @@ The pairing is the strip's, read from the web package (web/src/sala_web: stripfa
   drawn     that reply is in the drawn log (either log file): `reply` and `drawn_at` (the log's time, in the owner's zone) are filled
             or a promise record (<state>/chat-record/promises, web/src/sala_web/promises.py) of the owner's request this message was sent for closed `shown` at or after the
             peer's answer, by the digest turn's own reply: the peer needs no `re` header then. The join is the launch's turn -> the owner's message(s) of that turn -> the record
-            whose `asked.mid` is that message. A record closed by its hour, or still open, does not count. `drawn_at` is then the record's close time
+            whose `asked.mid` is that message. A record closed for another reason, or still open, does not count. `drawn_at` is then the record's close time
 
 The drawn log began at some moment and a rotated copy is only so long: a reply drawn before that reads as `answered`, never as an error.
 Exit: 0 the call worked (the states are the answer), 2 a wrong call (an id of another shape, more than 50, no or an unknown session, an option that is not one).

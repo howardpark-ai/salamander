@@ -381,6 +381,8 @@ window.SALA_I18N_EN = {
   "chat.onit.asked": "asked {time}",
   "chat.onit.fold": "Hide the waiting list",
   "chat.onit.unfold": "Show the waiting list",
+  "chat.onit.oldest": "oldest {time}",
+  "chat.onit.many": "{n} promised answers on this row",
   "chat.onit.line": "Waiting for an answer · {n}",
   "chat.onit.untitled": "Request",
   "chat.onit.note": "What the assistant has said it will report back on in this chat. When it is done, the line leaves this list; what waits for you is in the {group} list. Tap a line marked Reply ready and the session checks where it stands now and answers at the bottom of the chat. The tap shows only a short bubble marked with an arrow on your side. If no session is running, nothing is sent and the original message is shown under this list instead.",

@@ -406,7 +406,7 @@ async function saveList(key, compute) {
    On the page all of this (the entry's link, the strip, the label, the kept-back turns, the chat layer) is the CHAT VIEW, the address "#chat" (chat); the session's own address
    "#s=<name>" there is a PLAIN session view: no strip, no label, every turn (the page asks the transcript and the stream for `all=1`). (chatViewShown keeps a `v3` false branch, where the session's own address is the chat view; no page takes it, the node tests do.) */
 const CHAT_MARKS_MS = 25000, CHAT_STRIP_MS = 350;
-const chatView = { data: null, reading: false, again: false, soon: 0, seen: null, fresh: new Set(), ui: null, drawn: "", kept: false, waitOpen: false, confirming: new Set(), opening: new Map() };   // data: the last answer of api/chat; drawn: the key of what the strip shows; kept: the switch (show the kept-back lines); waitOpen: the bar's list is opened (closed at every page load); confirming: the ready rows whose tap is on its way; opening: the replies whose open the server took (uuid -> the time it did), shown as "Writing..." until the strip no longer lists them
+const chatView = { data: null, reading: false, again: false, soon: 0, seen: null, fresh: new Set(), ui: null, drawn: "", kept: false, waitOpen: false, confirming: new Set(), opening: new Map(), reqOpen: new Set() };   // data: the last answer of api/chat; drawn: the key of what the strip shows; kept: the switch (show the kept-back lines); waitOpen: the bar's list is opened (closed at every page load); confirming: the ready rows whose tap is on its way; opening: the replies whose open the server took (uuid -> the time it did), shown as "Writing..." until the strip no longer lists them; reqOpen: the merged rows opened into their entries (chatReqKey)
 const V3 = document.documentElement.getAttribute("data-ui") === "v3";
 // the open session is shown as the chat view: its strip and panel, the label, the chat layer, the kept-back turns. On the page only at "#chat"; "#s=<the chat session>" there is a plain session (chatViewShown, shared.js)
 const inChatView = (s) => chatViewShown(s, V3, !!s && s.name === state.selected && state.chatOpen);
@@ -749,6 +749,11 @@ function chatBackTitle(m) { return cleanRowText(m.text) || tl("chat.onit.untitle
 function chatBackRow(m, now) {
   const row = chatWaitRow({ subject: chatBackTitle(m) }, false);
   row.classList.add("back-row");
+  if (m.n > 1) {      // one row for several records of one message: the count is a small button before the title that opens the row into them
+    const t = row.querySelector(".wait-title, .wait-link");
+    row.classList.add("merged");
+    if (t) t.prepend(el("button", { type: "button", class: "back-n", "aria-expanded": "false", title: tl("chat.onit.many", { n: m.n }), "aria-label": tl("chat.onit.many", { n: m.n }), text: String(m.n), onclick: () => chatToggleReqs(row) }));
+  }
   row.line = m;
   row.meta = el("span", { class: "wait-meta" });
   row.wline.append(row.meta);
@@ -776,9 +781,37 @@ function chatBackRow(m, now) {
   } else {
     // the strip is on every page: a press on a line that has no press of its own, off its links and buttons, opens the chat (where the session's thread is) from any other page
     // a row of a request carries the prompt's uuid (`mid`): the press opens the chat at that prompt and lights it (openAt, focusEntry)
-    row.addEventListener("click", (e) => { if (!(e.target.closest && e.target.closest("a, button"))) chatToPrompt(m); });
+    // a row of several records opens into them on a press (the badge or the row); each entry then goes to its own prompt
+    row.addEventListener("click", (e) => { if (!(e.target.closest && e.target.closest("a, button"))) { if (m.n > 1) chatToggleReqs(row); else chatToPrompt(m); } });
   }
+  if (m.n > 1) chatPaintReqs(row, now);
   return row;
+}
+// the entries a merged row stands for (`reqs`, newest first), under the row while it is open: each is a button with its own words and time that goes to its prompt, or, when
+// the server says a press may open its held reply, opens that. Which rows are open is kept by the message's id (chatView.reqOpen), so a redraw of the list keeps them open.
+const chatReqKey = (m) => String(m.mid || m.id || "");
+function chatToggleReqs(row) {
+  const key = chatReqKey(row.line);
+  if (chatView.reqOpen.has(key)) chatView.reqOpen.delete(key); else chatView.reqOpen.add(key);
+  chatPaintReqs(row, Date.now());
+}
+function chatReqButton(q) {
+  const writing = !!q.answer && chatView.opening.has(q.answer), pressable = !!q.answer && q.pressable === true && !writing;
+  const word = writing ? el("span", { class: "back-state working", ...tx("chat.onit.writing") }) : pressable ? el("span", { class: "back-state ready", ...tx("chat.onit.ready") }) : null;
+  return el("button", { type: "button", class: "back-req", ...(pressable ? { title: tl("chat.onit.pressHint") } : {}), onclick: () => (pressable ? pressHeld(q) : chatToPrompt(q)) },
+    el("span", { class: "back-req-text", text: cleanRowText(q.text) || tl("chat.onit.untitled") }), ...(word ? [word] : []), el("span", { class: "back-req-ago" }));
+}
+function chatPaintReqs(row, now) {
+  const m = row.line, open = chatView.reqOpen.has(chatReqKey(m)), badge = row.querySelector(".back-n");
+  if (badge) badge.setAttribute("aria-expanded", String(open));
+  row.classList.toggle("reqs-open", open);
+  let ul = row.querySelector(":scope > .back-reqs");
+  if (!open) { if (ul) ul.remove(); return; }
+  if (!ul) {
+    ul = el("ul", { class: "back-reqs" }, ...m.reqs.map((q) => el("li", {}, chatReqButton(q))));
+    row.append(ul);
+  }
+  m.reqs.forEach((q, i) => { const ago = ul.children[i] && ul.children[i].querySelector(".back-req-ago"); if (ago) ago.textContent = q.sent ? relTime(q.sent * 1000, now) : ""; });
 }
 // from a page that is not the chat view: close the open list and open the chat view, where the chat session's thread and its held reply are
 function chatToPrompt(m) {
@@ -859,7 +892,7 @@ function drawOriginals(doc) {
 const OPENING_MS = 180000;
 function pruneOpening(d) {
   if (!chatView.opening.size) return;
-  const listed = new Set((d.motion || []).filter((m) => chatBackState(m) === "held" && m.answer).map((m) => m.answer)), now = Date.now();
+  const listed = new Set((d.motion || []).flatMap((m) => [m, ...(m.reqs || [])]).filter((m) => chatBackState(m) === "held" && m.answer).map((m) => m.answer)), now = Date.now();
   for (const [uuid, at] of chatView.opening) if (!listed.has(uuid) || now - at > OPENING_MS) chatView.opening.delete(uuid);
 }
 // a row's since text, painted again in place (the minute refresh, refreshChatOnit): the same row is kept, so the list keeps its scroll and its open state.
@@ -867,13 +900,15 @@ function pruneOpening(d) {
 const chatRowAt = (m) => m.sent || 0;
 // the short time a row shows at the end of its title line (v3-strip.js); chatRowWords, the same in words, stays in the row's long-press line
 function chatRowAgo(m, now) {
-  return m.sent ? relTime(m.sent * 1000, now) : "";
+  if (!m.sent) return "";
+  const ago = relTime(m.sent * 1000, now);
+  return m.n > 1 ? tl("chat.onit.oldest", { time: ago }) : ago;      // the time of a row of several records is the oldest one's, and says so
 }
 const chatRowWords = chatRowAgo;
 // the exact time of a row, said what it is the time of (the hover text, the long-press line)
 function chatRowTimeLabel(m, now) {
   if (!m.sent) return "";
-  return tl("chat.onit.asked", { time: chatExactText(m.sent, now) });
+  return tl(m.n > 1 ? "chat.onit.oldest" : "chat.onit.asked", { time: chatExactText(m.sent, now) });
 }
 function paintBackRow(row, now) {
   const m = row.line, kids = [], at = m.sent;
@@ -904,7 +939,7 @@ function refreshChatOnit() {
   const u = chatView.ui;
   if (!u || !chatEntryOn()) return;
   const now = Date.now();
-  for (const row of u.onitList.children) paintBackRow(row, now);
+  for (const row of u.onitList.children) { paintBackRow(row, now); if (row.line.n > 1) chatPaintReqs(row, now); }      // each entry's time moves with the minute too
   paintChatWait();
 }
 setInterval(refreshChatOnit, 60000);
