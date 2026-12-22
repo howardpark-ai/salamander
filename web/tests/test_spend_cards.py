@@ -223,13 +223,13 @@ def test_the_spend_answer_of_a_dormant_lane_has_its_figures_and_the_record(world
 
 def test_models_without_a_price_and_sessions_without_a_transcript_are_said_in_plain_words(world, aws, page, browser):
     populate(aws)
-    aws.transcript(B, line("u1", "claude-opus-4-8", WHEN, out=5), line("u2", "claude-opus-4-8", WHEN, out=5))
+    aws.transcript(B, line("u1", "claude-opus-4-7", WHEN, out=5), line("u2", "claude-opus-4-7", WHEN, out=5))
     aws.log(("2026-10-02T00:00:00+00:00", "set", "ghost", "(default) → aws-platform"))
     open_overview(browser, page())
     assert wait_for(browser, READY)
     p = card_of(cards(browser), "aws-platform")
     assert p["figure"] == "$5.00"                                       # the unpriced replies add nothing, and say so
-    assert p["warns"] == ["Not counted (no list price known): 2 replies on Opus 4.8.",
+    assert p["warns"] == ["Not counted (no list price known): 2 replies on Opus 4.7.",
                           "Not counted: a session on this lane whose transcript was not found (ghost)."], p["warns"]
 
 
@@ -278,7 +278,7 @@ def test_a_failed_request_keeps_the_figures_and_says_so(world, aws, page, browse
 WIDE = {"month": "2026-10", "since": START.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "fetchedAt": int((NOW - timedelta(minutes=40)).timestamp() * 1000),
         "lanes": [
             {"lane": "aws-platform", "configured": True, "monthUsd": 12345.67, "calls": 9, "unmatched": ["ghost-one", "ghost-two"],
-             "unpriced": [{"model": "claude-opus-4-8", "calls": 1200, "tokens": 5}],
+             "unpriced": [{"model": "claude-opus-4-7", "calls": 1200, "tokens": 5}],
              "models": [{"model": "claude-fable-5-1", "usd": 9000.0, "calls": 4}, {"model": "claude-opus-5-5", "usd": 3000.5, "calls": 4},
                         {"model": "claude-haiku-4-5", "usd": 0.001, "calls": 1}],
              "sessions": [{"name": n, "sessionId": str(i), "usd": 2000.0 / (i + 1), "share": 2000.0 / (i + 1) / 12345.67, "live": i % 2 == 0}
