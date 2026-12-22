@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 86
+contract-version: 87
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -351,6 +351,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **84** — Mon Dec 14th 2026. Interface 36 (failed scheduled runs): the marker has a third form, `<ISO-Z time><TAB><project><TAB>unsent<TAB><the refusal>`, left when stackshot refused a `job-failed`; `sala watch` posts it again an hour later, the first refusal is told to every live session with `sala notice`, and a success removes it without a `job-ok`. The `<project>` of `job-failed` can now differ from the unit's label: a label that is no active project page with a front or builder agent is sent as the page `SALA_JOB_ALERT_FALLBACK` names (unset: as before). New offline verb `sala job check-alerts`.
 - **85** — Mon Dec 21st 2026. Interface 24 (terminal-prompt row): `open` and `clear` gain `--board <name>` for a session the roster puts on a board other than the default one (without it the server refuses the row), and the roster's `agents[name].board` has a new reader (`lib/roster.py board-of`). Nothing changes for a session on the default board.
 - **86** — Tue Dec 22nd 2026. Interface 17 (briefing link resolver): the new setting `BRIEFING_BOARD_IDS` names a JSON file of board ids (a list, or an object whose `items` is one) that is used instead of listing `BRIEFING_BOARD_DIR`. Unset, the folder is listed as before. An unreadable or malformed file leaves ids plain.
+- **87** — Tue Dec 22nd 2026. Interface 43 (agent key commands), listed for the first time: the configured `issue` command now runs with `STACKSHOT_KEY_SESSION` set to the session's registry id, which stackshot's `tools/agent_keys.py issue` notes on the key.
 
 ## How each entry reads
 
@@ -412,6 +413,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 | 40 | sala-web's Your move list (`GET /client/your-move`) | sala web → stackshot | stable (the route is live) | `web/tests/test_yourmove.py`, `test_chatpage.py` (a fake stackshot) |
 | 41 | sala-web's On it list (`GET /client/involved`) | sala web → stackshot | retired in version 65 | none (the read went with it) |
 | 42 | The auto spawn door (`sala op spawn --auto …`, `$SALA_STATE_DIR/auto/<name>`, `$SALA_STATE_DIR/autospawn.tsv`) | stackshot → sala (ssh) | unstable (first release; off by default) | `tests/autospawn.sh` (a made-up record, a stub client, the queue off) |
+| 43 | Agent key commands (`tools/agent_keys.py issue` and `revoke`, run on the board host) | sala → stackshot (ssh) | unstable (first release; off by default) | `tests/agentkey.sh` |
 
 ## 1. Heartbeat fleet store
 
@@ -1304,6 +1306,15 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
 - **Absent or changed**: with the switch off (the default) the call exits 10 and nothing happens. With the switch on, two things end an auto engineer: `sala op retire NAME --auto --item <board>#N --from stackshot-auto` (same door checks; exit `16` when NAME is not an auto engineer of that item, `17` when no session of it is live) and sala-watch's idle tick, which retires one idle for `SALA_OP_AUTOSPAWN_IDLE_MIN` minutes (30) whose item the board says is completed. Each queued retire adds a line to the same tsv with `verb` `retire`. The mandate text still says the spawning lead or the owner retires it (the text and the full contract entry for retire are a later change).
 - **Test**: `tests/autospawn.sh`.
 - **Stable**: unstable (first release).
+
+## 43. Agent key commands
+
+- **Direction**: sala → stackshot (ssh to the board host). Listed in version 87.
+- **Mechanism**: `sala agent-key ensure` and `revoke` run the commands set in `SALA_AGENT_KEY_ISSUE_CMD` and `SALA_AGENT_KEY_REVOKE_CMD`, meant to be stackshot's `tools/agent_keys.py issue <agent>` and `revoke <agent>`. `issue` prints the key alone on standard output. When the session has a registry id that is a UUID, the issue command runs as `export STACKSHOT_KEY_SESSION=<id>; <command>` and stackshot notes that id on the key.
+- **Owners**: sala `lib/agent_key.py` (`cmd_ensure`, `remote_cmd`), `docs/agent-keys.md`. stackshot `tools/agent_keys.py`, `service/agent_key_store.py`.
+- **Absent or changed**: a failed issue leaves no key and the pane starts without one. A stackshot that does not read the variable ignores it and notes the session its published registry shows.
+- **Test**: `tests/agentkey.sh` (a stub ssh, made-up keys).
+- **Stable**: unstable (first release; off by default).
 
 ## Not an interface, but a name
 

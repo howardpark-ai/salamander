@@ -6,6 +6,7 @@
 #   header        {"Authorization": "Bearer <key>"} by default, the name and the format from config, extra literal lines beside it; no key = exit 1 and a short text
 #   revoke        the ssh call, the files gone; a missing key is fine; a failed revoke keeps the file
 #   list, path    names only; the config file's path
+#   session id    the issue command carries the registry id of the live session, only when it has a session id's shape
 #   off           the address empty or the session not matched: ensure refuses, the launch line has no flag, no ssh call
 #   launch line   lane_args and resume_cmd carry --mcp-config <pane file> exactly once on every lane but sdk, beside the api lane's shared file, never --strict-mcp-config
 #   no block      a failing ensure costs one lanes.log line (no key in it) and the line has no flag; retire's drop calls revoke and survives a failed one
@@ -224,6 +225,15 @@ hdr $A; rc=$?; [ "$rc" = 1 ] && ok "header refuses the renamed session" || bad "
 hdr $B && hdr "" && hdr $C && ok "header answers the holder, a pane with no id and an id that never had the name" || bad "header refused the holder"
 "$SALA" agent-key revoke agent-one >/dev/null 2>&1
 [ -z "$(ls "$KD" | grep -v '\.lock$')" ] && ok "revoke removes every file of the key" || bad "left: $(ls "$KD")"
+
+echo "== the issue command names the session, so the board host need not wait for the published registry"
+U=00000000-0000-4000-8000-00000000000a
+rm -rf "${KD:?}"; : > "$SSHLOG"; registry "$(row $U agent-one live 6)"
+"$SALA" agent-key ensure agent-one >/dev/null 2>&1
+grep -q "board-host.example.test export STACKSHOT_KEY_SESSION=$U; cd /srv/example .* issue agent-one " "$SSHLOG" && ok "issue carries the session id" || bad "no session id: $(cat "$SSHLOG")"
+rm -rf "${KD:?}"; : > "$SSHLOG"; registry "$(row 'x; false' agent-one live 6)"
+"$SALA" agent-key ensure agent-one >/dev/null 2>&1
+grep -q 'board-host.example.test cd /srv/example .* issue agent-one ' "$SSHLOG" && ok "an id that is no session id is not put in the command" || bad "bad id: $(cat "$SSHLOG")"
 
 [ "$fail" = 0 ] && echo "agentkey: pass" || echo "agentkey: FAIL"
 exit $fail
