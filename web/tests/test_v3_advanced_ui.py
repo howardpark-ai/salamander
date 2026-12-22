@@ -38,8 +38,12 @@ FOUND = "(sels) => sels.filter((s) => document.querySelector(s))"
 OVERVIEW_STUB = """(() => {
   const real = window.fetch.bind(window);
   window.__blocked = %d;
-  window.fetch = (u, o) => String(u) !== 'api/overview' ? real(u, o) : real(u, o).then((r) => r.json()).then((d) => {
-    (d.sessions || []).forEach((s, i) => { s.status = i < window.__blocked ? 'needs input' : (s.status === 'needs input' ? 'idle' : s.status); });
+  // the Overview's rows and the session list are the same sessions, each with its own word for waiting; the daily Overview, whose Agents
+  // panel is out of the page, counts from the list
+  const mark = (rows, word) => rows.forEach((s, i) => { s.status = i < window.__blocked ? word : (s.status === word ? 'idle' : s.status); });
+  window.fetch = (u, o) => !['api/overview', 'api/sessions'].includes(String(u)) ? real(u, o) : real(u, o).then((r) => r.json()).then((d) => {
+    if (String(u) === 'api/overview') mark(d.sessions || [], 'needs input');
+    else mark((d.scopes || []).flatMap((sc) => sc.groups.flatMap((g) => g.sessions)), 'waiting');
     return new Response(JSON.stringify(d), { headers: { 'Content-Type': 'application/json' } });
   });
 })()"""

@@ -81,7 +81,7 @@ class Page:
     """The app's page on the fixture's Chromium, with the clock above and its requests counted."""
 
     def __init__(self, c, served: dict, path: str, push: bool = False):
-        self.c = c
+        self.c, self.origin = c, served["url"] + "/"
         advanced_on(served)
         c.send("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False})
         c.send("Page.enable")
@@ -101,11 +101,11 @@ class Page:
         self.loaded = self.taken()
 
     def taken(self) -> Counter:
-        """The requests sent since the last call."""
+        """The requests sent to the app's origin since the last call (a web font from elsewhere is not the app asking)."""
         self.c.evaluate("0")   # the DevTools events waiting in the pipe are read with the answer
         sent = Counter(template(e["params"]["request"]["url"]) for e in self.c.events
                        if e.get("method") == "Network.requestWillBeSent" and e.get("sessionId") == self.c.session
-                       and e["params"]["request"]["url"].startswith("http"))
+                       and e["params"]["request"]["url"].startswith(self.origin))
         self.c.events.clear()
         return sent
 
