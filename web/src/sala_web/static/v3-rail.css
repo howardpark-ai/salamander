@@ -312,9 +312,12 @@ html[data-ui="v3"] {
   /* the list's card under the top edge, in the thread's own 920 px column */
   html[data-ui="v3"] #v3-bar#v3-bar #v3-bar-strip { top: 8px; }
   html[data-ui="v3"] #v3-bar#v3-bar #chat-strip-wait .wait[role="tabpanel"] { width: min(920px, calc(100% - 16px)); margin-inline: auto; }
-  html[data-ui="v3"]:is([data-v3-advanced], :has([id="v3-board"])) #main > .pane { padding-top: var(--v3-fl-pad); }
-  html[data-ui="v3"]:is([data-v3-advanced], :has([id="v3-board"])) #chat { padding-top: 0; }
-  html[data-ui="v3"]:is([data-v3-advanced], :has([id="v3-board"])) #chat-pane { scroll-padding-top: var(--v3-fl-pad); }
+  html[data-ui="v3"][data-v3-advanced] #main > .pane,
+  html[data-ui="v3"]:has([id="v3-board"]) #main > .pane { padding-top: var(--v3-fl-pad); }
+  html[data-ui="v3"][data-v3-advanced] #chat,
+  html[data-ui="v3"]:has([id="v3-board"]) #chat { padding-top: 0; }
+  html[data-ui="v3"][data-v3-advanced] #chat-pane,
+  html[data-ui="v3"]:has([id="v3-board"]) #chat-pane { scroll-padding-top: var(--v3-fl-pad); }
 }
 
 /* THE CLEARED TOP STRIP (a phone and a wide screen): the Your move and On it tabs, Reload and Shell are not drawn (the ⋯ button only with Advanced on: line 60 hides it otherwise). The two lists stay in the strip
