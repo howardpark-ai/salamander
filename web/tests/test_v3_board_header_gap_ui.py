@@ -1,0 +1,90 @@
+"""The board page inside the shell (static/board.css): no blank band above the board's own header, no sideways scroll, nothing over its top right button, in a headless Chromium (skipped when none is installed; GitHub CI runs it).
+
+The bar's controls float over the page and every pane keeps 52 px at its top for them; on a wide screen's board page that room showed as an empty strip over the board's header.
+The board here is a local stand-in whose home has the header's shape (`header.top > .hbar > .site`, its paddings).
+
+Held, at 1152 and 1440 px (Advanced off and on):
+  - the header's title starts within 20 px of the window's top, and no control of the bar lies over it;
+  - a page the shell shows in its frame starts at the window's top;
+  - with the Android app's call button in the bar, the board starts under it.
+Held at all three widths: the board does not scroll sideways, and nothing lies over the button at its header's right end.
+At 390 px the row holds the drawer's button and the logo, so it stays: no control of the bar lies over the title."""
+
+from __future__ import annotations
+
+import pytest
+
+import helpers_board_stub as stub
+from helpers_board_items_ui import wait_for
+from helpers_v3_rail_ui import rail_at, reap  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
+from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
+
+WIDE = [(1152, 800), (1440, 900)]
+PHONE = (390, 844)
+
+# the shape of a board's home: the page's side padding is on `body`, the sticky header reaches out into it, a button sits at the header's right end
+CSS = ("body{margin:0;padding:0 16px 64px}main{max-width:1600px;margin:0 auto}"
+       "header.top{position:sticky;top:0;background:#fff;margin:0 -16px 32px;padding:14px 16px 8px}header.top .hbar{display:flex;align-items:center;margin:0 0 6px;padding-right:48px}"
+       "header.top .site{margin:0;font-size:18px;line-height:32px}header.top .pbtn{position:absolute;top:12px;right:16px;width:32px;height:32px}"
+       "@media(max-width:760px){header.top{position:relative;padding:16px 16px 0}}"
+       "@media(min-width:900px){header.top .pbtn{position:fixed;z-index:10}}")
+HOME = (f'<div data-ss-fragment="1" data-title="board" data-lang="en" style="display:contents"><style data-ss-style>{CSS}</style><main><header class="top"><div class="hbar">'
+        '<h1 class="site">stand-in board</h1></div><button type="button" class="pbtn">p</button></header><div style="height:2000px"></div></main><script data-ss-boot>window.SSI_init=function(){}</script></div>')
+
+# the title's box, and the drawn controls of the bar that meet it
+MEASURE = r"""(() => {
+  const t = document.querySelector('#board-fragment header.top .site').getBoundingClientRect();
+  const drawn = (e) => e.getClientRects().length > 0 && e.getBoundingClientRect().height > 0 && getComputedStyle(e).visibility !== 'hidden';
+  const over = [...document.querySelectorAll('#v3-bar button, #v3-bar a[href]')].filter((e) => drawn(e)).filter((e) => { const r = e.getBoundingClientRect();
+    return r.left < t.right && t.left < r.right && r.top < t.bottom && t.top < r.bottom; }).map((e) => e.id);
+  return { top: t.top, left: t.left, over }; })()"""
+
+
+def board_at(browser, served, monkeypatch, size, advanced, path="/board") -> None:
+    monkeypatch.setattr(stub, "fragment", lambda _path: HOME)
+    monkeypatch.setenv("SALA_BOARD_URL", served["url"] + stub.BASE)
+    monkeypatch.setenv("SALA_BOARD_ORIGINS", served["url"])
+    rail_at(browser, served, monkeypatch, size, path=path, on=advanced, ready="true")
+    assert wait_for(browser, "document.body.classList.contains('board-open') && !!document.getElementById('v3-board-open')", 20.0)
+
+
+@pytest.mark.parametrize("advanced", [False, True], ids=["plain", "advanced"])
+@pytest.mark.parametrize("size", [*WIDE, PHONE], ids=["1152", "1440", "390"])
+def test_the_board_header_has_no_blank_band_and_no_control_lies_over_it(served, browser, monkeypatch, size, advanced):
+    board_at(browser, served, monkeypatch, size, advanced)
+    assert wait_for(browser, "!!document.querySelector('#board-fragment header.top .site')", 20.0)
+    m = browser.evaluate(MEASURE)
+    if size != PHONE:
+        assert m["top"] <= 20, ("a blank band above the board's header", m)
+    assert not m["over"], ("a control of the bar lies over the title", m)
+
+
+@pytest.mark.parametrize("size", [*WIDE, PHONE], ids=["1152", "1440", "390"])
+def test_the_board_does_not_scroll_sideways(served, browser, monkeypatch, size):
+    board_at(browser, served, monkeypatch, size, False)
+    assert wait_for(browser, "!!document.querySelector('#board-fragment header.top .site')", 20.0)
+    wide, room = browser.evaluate("[document.getElementById('board-fragment').scrollWidth, document.getElementById('board-fragment').clientWidth]")
+    assert wide <= room, (wide, room)
+
+
+@pytest.mark.parametrize("size", [*WIDE, PHONE], ids=["1152", "1440", "390"])
+def test_nothing_lies_over_the_button_at_the_boards_top_right(served, browser, monkeypatch, size):
+    board_at(browser, served, monkeypatch, size, False)
+    assert wait_for(browser, "!!document.querySelector('#board-fragment header.top .pbtn')", 20.0)
+    hit = browser.evaluate("(() => { const b = document.querySelector('#board-fragment .pbtn'), r = b.getBoundingClientRect(), out = [];"
+                           " for (const x of [r.left + 2, r.left + r.width / 2, r.right - 2]) for (const y of [r.top + 2, r.top + r.height / 2, r.bottom - 2]) {"
+                           " const e = document.elementFromPoint(x, y); if (e !== b) out.push(e && (e.id || e.className)); } return out; })()")
+    assert not hit, hit
+
+
+@pytest.mark.parametrize("size", WIDE, ids=["1152", "1440"])
+def test_a_page_in_the_frame_starts_at_the_top_on_a_wide_screen(served, browser, monkeypatch, size):
+    board_at(browser, served, monkeypatch, size, False, path="/board?/closed")
+    assert wait_for(browser, "document.getElementById('board-frame').getBoundingClientRect().height > 0", 20.0)
+    assert browser.evaluate("document.getElementById('board-frame').getBoundingClientRect().top") == 0
+
+
+def test_with_the_call_button_the_board_starts_under_it_on_a_wide_screen(served, browser, monkeypatch):
+    board_at(browser, served, monkeypatch, WIDE[0], True)
+    browser.evaluate("document.getElementById('v3-bar').classList.add('v3-has-call')")
+    assert browser.evaluate("document.getElementById('board-fragment').getBoundingClientRect().top") == 52
