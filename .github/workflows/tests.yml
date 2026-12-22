@@ -25,6 +25,7 @@
 # - `gate` stays hosted for a pull request and a push to main, so the required check reports even when no runner of ours is online. For a merge-queue entry
 #   it runs on QUEUE_RUNNER: that reason no longer holds there, because `gate` needs `changes`, `suites` and `web`, which already run on QUEUE_RUNNER, so with
 #   no queue runner online a hosted `gate` could not report either; and a hosted one can sit queued after every test has passed.
+# - `regen-check` (a bot/regen-* pull request only) runs on LIGHT_RUNNER.
 #
 # A hosted runner is a bare image, so each job that needs tools calls the
 # local action `.github/actions/hosted-tools` (Python 3.14, uv, tmux, lsof, ttyd 1.7.7, a Chrome check). CONTRIBUTING.md, *CI*.
@@ -367,17 +368,33 @@ jobs:
       - name: the shipped docs name no channel or app that config.example does not (tests/destination.sh)
         if: needs.changes.outputs.docs == 'true'
         run: bash tests/run.sh destination
+  regen-check:
+    # A bot/regen-* pull request from this repository (regen-pr.sh) has no author to verify it, and its content follows from its base commit, so this job makes it
+    # again and compares byte for byte (.github/scripts/regen-check.sh; tests/singlewriter.sh). Skipped everywhere else, so it takes no runner there.
+    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'bot/regen-') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ fromJSON(vars.LIGHT_RUNNER || '["ubuntu-latest"]') }}   # light: git, bash and python3 only; the condition above already excludes forks
+    timeout-minutes: 10
+    steps:
+      - name: scratch goes to the runner's temp folder
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"   # the runner context is not available in a job-level env, so this is a step
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the base commit and its generator
+      - name: the head is what the base commit's generator makes, and changes only generated files
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: bash .github/scripts/regen-check.sh origin/main "$PR_HEAD"
   gate:
     # THE ONE REQUIRED CHECK. It always runs, and it passes only when every job of this workflow that was needed passed: `needs` lists them ALL, so a job added to the
     # workflow is added to `needs` and to .github/scripts/gate.sh, and the branch rule never changes. A failed or cancelled job fails it; a skipped job passes only when
-    # the skip is by design (suites-shard and suites when `changes` says sala=false, web-shard and web when it says web=false), and a job skipped while its condition said it
+    # the skip is by design (suites-shard and suites when `changes` says sala=false, web-shard and web when it says web=false, regen-check on anything but a bot/regen-* pull request), and a job skipped while its condition said it
     # should run (an upstream job failed) fails it. The decision is that script, tested in tests/ci.sh. Also the check sala's merge queue reads (.github/mergequeue.toml
     # `required`): that queue judges a check completed without `success` as failed, and `suites` and `web` are skipped when a change does not need them.
     # main's branch rule requires `gate` alone, so `fast-check` and every other job is enforced through it.
     # THE FAST LANE: with fast=true, `changes` says sala=false and web=false, so the four test jobs are skipped by design, and `fast-check` must be success; with
     # anything else in `fast` (empty included) `fast-check` must be skipped and every other job is judged exactly as before: a skipped need never passes the gate
     # on the full path. A failed or cancelled fast-check fails it; so does a failed `changes`. The table is tests/ci.sh.
-    needs: [changes, suites-shard, suites, web-shard, web, fast-check]
+    needs: [changes, suites-shard, suites, web-shard, web, fast-check, regen-check]
     if: always()
     runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_RUNNER || '["ubuntu-latest"]') || fromJSON('["ubuntu-latest"]') }}   # a merge-queue entry (GitHub's queue, or a push to queue/**) runs on QUEUE_RUNNER, every other event hosted; see WHERE THE JOBS RUN above
     timeout-minutes: 5
@@ -396,4 +413,6 @@ jobs:
           GATE_SALA: ${{ needs.changes.outputs.sala }}
           GATE_WEB_NEEDED: ${{ needs.changes.outputs.web }}
           GATE_FAST: ${{ needs.changes.outputs.fast }}
+          GATE_REGEN: ${{ needs.regen-check.result }}
+          GATE_REGEN_NEEDED: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'bot/regen-') && github.event.pull_request.head.repo.full_name == github.repository }}
         run: bash .github/scripts/gate.sh
