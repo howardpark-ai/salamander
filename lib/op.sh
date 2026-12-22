@@ -1881,7 +1881,10 @@ op_judge_set() {  # <id> <set> — done · stuck · waiting (the waiter detached
     op_put "$id" set "$set"   # op_finish names the panes it gave up (THE MANY-SESSION POST)
     left=$(set_count "$set" out); ng=$(set_count "$set" gave)
     if [ "$(set_val "$set" closed)" = 1 ] || [ "$left" = 0 ]; then
-        if [ "$ng" = 0 ]; then op_done "$id" "$(op_set_words "$set")"
+        if [ "$ng" = 0 ]; then
+            if [ "$(set_val "$set" done)" -lt "$(set_val "$set" total)" ] 2>/dev/null; then   # closed with panes neither back nor given up (skipped): not done, the count says how many
+                op_stuck_plain "$id" "$(op_set_words "$set"); not relaunched: $(set_vals "$set" skip | paste -sd';' - | sed 's/;/; /g')"
+            else op_done "$id" "$(op_set_words "$set")"; fi
         elif [ -z "$(op_set_lost "$set")" ]; then op_later "$id" "$set"
         else op_stuck "$id" "$(op_set_words "$set"), $(plural "$ng" pane) given up: $(set_vals "$set" gave | paste -sd';' - | sed 's/;/; /g')"; fi
         return 0
@@ -1936,7 +1939,7 @@ op_retry() {  # <id> <failure text> → rc 0 the operation is queued again (not 
     return 0
 }
 op_run() {  # <id> — the unit's main process
-    local id="$1" verb rc t0 set c w lk rw
+    local id="$1" verb rc t0 set c w lk rw snap
     [ -n "$id" ] && [ -f "$(op_file "$id")" ] || die "no operation '$id'"
     verb=$(op_val "$id" verb); mapfile -t OP_ARGS < <(op_vals "$id" arg); w=$(op_val "$id" words)
     op_put "$id" pid "$$"
@@ -1991,7 +1994,7 @@ op_run() {  # <id> — the unit's main process
         op_say "$id" "stuck — the auto marker of '${OP_ARGS[0]:-}' does not belong to the live session of that name any more (checked again once the recycle lock was held)"
         op_finish "$id" stuck "the auto marker of '${OP_ARGS[0]:-}' does not belong to the live session of that name any more (its identity changed while the operation waited for the recycle lock); nothing was ended"; return 0
     fi
-    t0=$(date +%s)
+    t0=$(date +%s); snap=$(op_pids_of "$OP_TARGETS")   # who runs in each named pane before the verb: a relaunch is a different claude process after it
     op_say "$id" "running: salamander ${OP_RUN[*]}"
     export SALA_OP_ID="$id" SALA_OP_FROM="$(op_val "$id" from)" SALA_OP_WORDS="$w" SALA_OP_REASON="$(op_val "$id" reason)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$(op_val "$id" item)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$w"   # who asked and the owner's words, for a verb that says so (spawn's message to a page's keeper)
     # 9>&-: a worker the verb detaches must not hold the lock the runner holds; the output streams into the log and into its own copy
@@ -2028,12 +2031,57 @@ op_run() {  # <id> — the unit's main process
         # a relaunch runs on as a detached driver holding the lock (the sweep, the self-worker): its end is the lock freed
         op_wait_lock "$SALA_OP_SWEEP_WAIT" || { op_stuck "$id" "the relaunch still held the recycle lock after $(op_dur "$SALA_OP_SWEEP_WAIT") ($(recycle_holder_line))"; return 0; }
         set=$(op_find_set "$t0")
-        [ -n "$set" ] || { op_done "$id" "$(op_out_tail "$id" 1)"; return 0; }
+        [ -n "$set" ] || { op_no_set "$id" "$OP_TARGETS" "$snap"; return 0; }
         op_judge_set "$id" "$set"; return 0
     fi
     op_done "$id" "$(op_out_tail "$id" 1)"
 }
-op_done() { op_finish "$1" done "$2"; }
+op_done() {  # <id> <result> — done; a model change adds a line for each session whose model is not the one asked for (op_model_note)
+    local t="$2" n=""; [ "$(op_val "$1" verb)" = model ] && n=$(op_model_note "$1"); [ -z "$n" ] || t="$t; $n"
+    op_finish "$1" done "$t"
+}
+op_stuck_plain() { op_finish "$1" stuck "$2"; }   # <id> <why> — not done, no claude -p: the count is the whole answer
+# op_claude_pid <session> → the pid of the claude in its pane, empty when there is none
+op_claude_pid() { local pp; pp=$(tmux list-panes -t "$(tmux_win_t "$1")" -F '#{pane_pid}' 2>/dev/null | head -n 1); [ -n "$pp" ] && claude_pid_under "$pp" 2>/dev/null; return 0; }
+# op_pids_of <sessions> → "<session>:<pid> …" (a session with no claude: "<session>:")
+op_pids_of() { local s out=""; for s in $1; do out="$out $s:$(op_claude_pid "$s")"; done; echo "${out# }"; }
+# op_no_set <id> <the sessions the verb names> <op_pids_of before the run> — a relaunching verb that ended well and left no relaunch set (a sweep
+# that brought every pane back leaves none): each session it had to relaunch is checked on its own, by its claude being another process than before.
+# Done when every one is, or none needed it (a model switched in place, one already on it, a lane already run); else NOT done,
+# "relaunched N of M named session(s)". The asking session is left out: its own relaunch comes last, from the self-worker.
+op_no_set() {
+    local id="$1" verb out n=0 r=0 s want="" b; verb=$(op_val "$id" verb); out=$(op_out "$id")
+    case "$verb" in
+        model) if grep -q '^RESULT ' "$out" 2>/dev/null; then want=$(sed -nE 's/^RESULT ([^:]*): relaunch started.*/\1/p' "$out")
+               elif grep -qE 'relaunching( instead)?$' "$out" 2>/dev/null; then want=$2; fi ;;
+        lane) grep -qiE 'already run|left alone|nothing to' "$out" 2>/dev/null || want=$2 ;;
+        revive|restore) want=$2 ;;
+    esac
+    for s in $want; do
+        [ "$s" != "$(op_val "$id" from)" ] || continue
+        n=$((n+1)); b=""; case " $3 " in *" $s:"*) b=${3#*"$s:"}; b=${b%% *};; esac
+        [ "$(op_claude_pid "$s")" = "$b" ] || r=$((r+1))
+    done
+    if [ "$r" -lt "$n" ]; then op_stuck_plain "$id" "relaunched $r of $n named session(s)$(op_out_tail "$id" 1 | sed 's/^/: /')"; return 0; fi
+    op_done "$id" "$(op_out_tail "$id" 1)"
+}
+# op_model_note <id> → for a model operation, one clause per named session whose running model is not the one asked for ("<s> runs <m>, not <asked>"); nothing when they agree or cannot be read.
+# Running = what sala switched it to in place (inplace_get), else the --model of its claude's command line; families match their full ids (opus ~ claude-opus-…).
+op_model_note() (
+    local id="$1" a=() want s pp c m ip out=""
+    mapfile -t a < <(op_vals "$id" arg); op_shape model "${a[@]}" >/dev/null 2>&1 || exit 0
+    if model_batch_shape "${a[@]}"; then want=${a[0]}; else want=${a[1]:-}; fi
+    [ -n "$want" ] && [ "${a[0]:-}" != --clear ] && [ "$want" != --clear ] || exit 0
+    for s in $OP_TARGETS; do
+        pp=$(tmux list-panes -t "$(tmux_win_t "$s")" -F '#{pane_pid}' 2>/dev/null | head -n 1); [ -n "$pp" ] || continue
+        c=$(claude_pid_under "$pp") || continue; [ -n "$c" ] || continue
+        ip=$(inplace_get "$c"); m=${ip%%$'\t'*}
+        [ -n "$m" ] || m=$(proc_args "$c" | tr ' ' '\n' | awk -v w=--model 'p {print $0; exit} $0 == w {p=1; next} index($0, w "=") == 1 {print substr($0, length(w) + 2); exit}')
+        [ -n "$m" ] || continue
+        case "$m" in "$want"|"claude-$want"-*|"$want"-*) ;; *) out+="${out:+, }$s runs $m, not $want" ;; esac
+    done
+    printf '%s' "$out"
+)
 op_stuck_main() {  # <id> — the stuck handler's unit (sala-op-<id>-stuck), for a runner that ended without a result: the why is on the marker
     local id="$1"; [ -n "$id" ] && [ -f "$(op_file "$id")" ] || die "no operation '$id'"
     op_put "$id" waiter "$$"; op_stuck "$id" "$(op_val "$id" why)"
