@@ -1,8 +1,9 @@
-# lib/chat.sh — `sala chat log` and `sala chat delivered` read the delivered log, what sala-web's chat view put on a visible screen; `sala chat settle` and
+# lib/chat.sh — `sala chat send` stores one message for the owner's chat (lib/chatsend.py); `sala chat log` and `sala chat delivered` read the delivered log, what sala-web's chat view put on a visible screen; `sala chat settle` and
 # `sala chat remove` close one promise record. Sourced by bin/salamander; the work is lib/chatlog.py and lib/chatdelivered.py (read-only) and lib/chatsettle.py (standard library).
 chat_usage() {
     cat <<'USAGE'
-usage: sala chat log --session NAME [--since T] [--until T] [--json]
+usage: sala chat send --kind answer|urgent|news [--to q:<id>] [--interim] [--soon] [--reason TEXT]   (message on stdin)
+       sala chat log --session NAME [--since T] [--until T] [--json]
        sala chat log --session NAME --check TEXT_OR_ID [--since T] [--until T]
        sala chat delivered --session NAME [--json] <message-id>...
        sala chat settle <record-id> <message-id>
@@ -11,6 +12,8 @@ usage: sala chat log --session NAME [--since T] [--until T] [--json]
   "The chat" is what was rendered on the owner's screen in sala's chat view, and nothing else. The session's transcript is a record of what the model
   wrote, never proof that a message was shown. The delivered log is the record of what was shown: the page reports each message once it sits in the
   chat view, is laid out and in view, and the document is visible ($SALA_STATE_DIR/chat-rendered.log; 1 MB, then chat-rendered.log.1).
+
+  send          store one message for the owner's chat; only the chat session may (SALA_CHAT_SESSION). `sala chat send --help` explains every option
 
   log           the session's rendered messages, oldest first, one line each: date and time, kind (assistant, user or row), id, the first 80 characters.
                 Times are in SALA_TZ (an IANA name), else this machine's own zone. A session with nothing logged prints nothing and exits 0.
@@ -48,13 +51,14 @@ USAGE
 }
 case "${1:-}" in
     ''|-h|--help|help) chat_usage; [ -n "${1:-}" ] || exit 2; exit 0 ;;
+    send) shift; export SALA_STATE_DIR SALA_TZ SALA_REG_DIR; exec python3 -I -S "$SALA_ROOT/lib/chatsend.py" "$@" ;;
     log|delivered) case "${2:-}" in -h|--help) chat_usage; exit 0 ;; esac ;;
     settle) shift; case "${1:-}" in -h|--help) chat_usage; exit 0 ;; esac
             export SALA_STATE_DIR SALA_SESSIONS_FILE SALA_PROJECTS; exec python3 -I -S "$SALA_ROOT/lib/chatsettle.py" "$@" ;;
     remove) shift; case "${1:-}" in -h|--help) chat_usage; exit 0 ;; esac
             export SALA_STATE_DIR SALA_SESSIONS_FILE; exec python3 -I -S "$SALA_ROOT/lib/chatsettle.py" --remove "$@" ;;
     -*) echo "sala chat: unknown option '$1'" >&2; chat_usage >&2; exit 2 ;;
-    *) echo "sala chat: unknown verb '$1' (log, delivered, settle, remove)" >&2; chat_usage >&2; exit 2 ;;
+    *) echo "sala chat: unknown verb '$1' (send, log, delivered, settle, remove)" >&2; chat_usage >&2; exit 2 ;;
 esac
 export SALA_STATE_DIR SALA_TZ SALA_SESSIONS_FILE SALA_PROJECTS
 exec python3 -I -S "$SALA_ROOT/lib/chatlog.py" "$@"

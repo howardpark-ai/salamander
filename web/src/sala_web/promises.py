@@ -1,4 +1,4 @@
-"""The promise record: one small file per `[pre-answer]` reply to the owner in the chat, opened in the same locked write as the reply's store line.
+"""The promise record: one small file per `[pre-answer]` reply to the owner in the chat (a `sala chat send --interim` too), opened in the same locked write as the reply's store line.
 
 A promise is the reply that says "I am on it". It is one record, opened with that reply and never by a guess from the transcript later. The panel of the chat
 (promiserows.py) is a view of the open records. Only a promise to be answered IN THE CHAT is one: a reply to other sessions, or of a session that has no chat screen,
@@ -136,14 +136,16 @@ def clause_of(text: str) -> str:
 
 def _asked(root: Path, session: str, line: dict, stem: str) -> dict | None:
     """The owner's message that started the turn of the reply `line`: his last one stored before it, when it is what started the turn (chatstore.origin_of). None for a turn
-    something else started: his last message is then another matter, and two promises made in such turns are not one request. Called under the store's append lock."""
+    something else started: his last message is then another matter, and two promises made in such turns are not one request. A sent line (`src` "send") does not ask who
+    started the turn: its request is his last input line before it. Called under the store's append lock."""
     from . import chatstore as CS, promiselink as PL, stripproject as SP
-    before = []
+    before, sent = [], False
     for r in CS._raw(root, session, stem=stem):
         if r.get("id") == line["id"]:
+            sent = r.get("src") == "send"
             break
         before.append(r)
-    if CS.origin_of(before) != "human":
+    if not sent and CS.origin_of(before) != "human":
         return None
     found = [r for r in CS.taken_up(before) if r.get("from") == "user" and isinstance(r.get("body"), str)]
     return {"id": found[-1]["id"], "ts": found[-1].get("ts"), "title": SP.title_of(found[-1]["body"]), "item": PL.item_in(found[-1]["body"])} if found else None

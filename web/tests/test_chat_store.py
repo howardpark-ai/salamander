@@ -873,3 +873,24 @@ def test_a_reply_ending_in_a_kept_marker_stores_the_ids_on_its_line(tmp_path):
     rows = [r for r in CS.lines(root, NAME) if r["kind"] == "text" and r["from"] == NAME]
     assert [r.get("kept") for r in rows] == [["r:demo:3", "r:demo:5"], ["r:demo:7"], None, None]
     assert "kept" not in rows[2] and "kept" not in rows[3]
+
+
+# ── a send, then the turn's final reply ──────────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("kind, interim, lands", [("answer", False, "sessions"), ("urgent", False, "sessions"), ("answer", True, "user"), ("news", False, "user")])
+def test_what_a_send_leaves_for_the_final_reply_of_its_turn(tmp_path, kind, interim, lands):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "where are we?", src="hook-prompt", ts_ms=1000)
+    rid, wrote = CS.write_send(root, NAME, "A first word.", send=kind, owner=OWNER, interim=interim, reason="writes fail now" if kind == "urgent" else "", ts_ms=2000)
+    CS.write_reply(root, NAME, "Done for now.", ts_ms=3000)
+    first, last = [r for r in CS.lines(root, NAME) if r["from"] == NAME]
+    assert wrote and (first["id"], first["src"], first["send"], first["to"]) == (rid, "send", kind, "user")
+    assert last["to"] == lands
+
+
+def test_a_refused_send_adds_no_line(tmp_path):
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "where are we?", src="hook-prompt", ts_ms=1000)
+    before = CS.lines(root, NAME)
+    with pytest.raises(ValueError):
+        CS.write_send(root, NAME, "The disk is full.", send="urgent", owner=OWNER, ts_ms=2000)
+    assert CS.lines(root, NAME) == before

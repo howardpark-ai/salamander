@@ -12,7 +12,7 @@ so two writers never take the same number. A file kept under a name moves to the
   v, id ("r:<session>:<seq>"), seq, from ("user", the session's name, or "other" for a message that was delivered to it), to ("user", a session's name, or
   "sessions": a reply the session marked as for sessions only), kind ("text"; card, file, question, interrupt and command output are reserved for later stages),
   status ("ok" or "refused"), label ("pre-answer", "answer" or null: read off the reply when it is written), bg (the background tasks and crons running at the Stop:
-  stored then, never recomputed), body, ts (epoch ms), day (the owner's day, YYYY-MM-DD, in the zone sala is set to), src ("hook-stop", "hook-prompt", "web" or "reconcile"). A reply the reconcile job filled in (`append_recovered`: the session died before its Stop hook ran, the words come from its transcript) also holds `recovered`: true. A web line with files also holds `uploads`: [{"path", "image"}], read only by the claim match (write_input); a reader that does not know it ignores it.
+  stored then, never recomputed), body, ts (epoch ms), day (the owner's day, YYYY-MM-DD, in the zone sala is set to), src ("hook-stop", "hook-prompt", "web", "reconcile" or "send"). A reply the reconcile job filled in (`append_recovered`: the session died before its Stop hook ran, the words come from its transcript) also holds `recovered`: true. A web line with files also holds `uploads`: [{"path", "image"}], read only by the claim match (write_input); a reader that does not know it ignores it.
 Two kinds of control line sit in the same file and take a number too: {"kind": "void", "ref": id} (the reply `ref` was refused after it was stored) and
 {"kind": "claim", "ref": id} (the terminal's copy of a web message already stored as `ref`). `lines` folds them in: a voided line reads as status "refused", a claim is
 dropped. A line is never rewritten. A third kind, {"kind": "turn_end"}, is the Stop hook's mark that the session's turn is over (`write_turn_end`, bg as at that Stop); it
@@ -25,6 +25,12 @@ chat. A reply that opens with `[sessions only]` is `to` "sessions" whatever star
 `[pre-answer]` is stored as such and `[answer]` as such; only a later stage closes a request, and only on `[answer]`. A hook cannot see another Stop hook's verdict
 (they run side by side), so a refusal is learned the one way the payload shows it: the next Stop of that session arrives with stop_hook_active true, which means the last
 reply was blocked and the session is writing again; that line is voided (`void_last`). The writer takes `status="refused"` when the caller knows.
+
+SENDS (`write_send`, `sala chat send`): a line the chat session stored on purpose, `src` "send". It also holds `send` (answer, urgent or news), and when given `soon`,
+`reason`, `kept` (the open promise ids it answers) or `reply_to` (an id named with `--to` that has no open record). The same words sent twice in one turn are one line.
+An urgent send's body opens with the urgent line readyauto.py reads. The Stop's final reply of a turn that sent an answer or an urgent message (not an interim one), or
+those same words, is stored to "sessions". A turn starts after the last input line (or claim), and, for the final reply, after the last turn_end unless the Stop
+continues a blocked one. A void (`void_last`) never names a sent line.
 
 LIMITS AND NAMES. The live file stays under ROLL_BYTES (8 MiB) and holds no day older than ROLL_DAYS (90): past either, the writer (right after it wrote its line, still
 under the lock) moves the old lines to <session>.<day>.<last seq>.jsonl.gz, gzip, byte for byte, and keeps the newest lines, at most KEEP_BYTES, in the live file. `seq`
@@ -67,6 +73,7 @@ from . import config as CFG
 from . import chatturns as CT
 from . import clientkind as CK
 from . import promises as PM
+from .readyauto import urgent_mark
 from . import transcript as TR
 
 log = logging.getLogger("sala.chatstore")
@@ -80,6 +87,9 @@ SIDE_DAYS = 14                  # a session with no chat screen keeps this many 
 DAY_MS = 86400 * 1000
 NAME_MAX = 256
 SESSIONS_ONLY = re.compile(r"\A\s*\[sessions only\]\s*", re.IGNORECASE)
+SEND_KINDS = ("answer", "urgent", "news")
+# The owner's mark, with the urgent line it may open: not part of a message's words.
+SEND_LEAD = re.compile(r"\A\s*\[for [^\]\n]{1,40}\][ \t]*:?(?:[ \t]*urgent[ \t]*:[^\n]*(?:\n|\Z))?", re.IGNORECASE)
 JOIN_MS = 6 * 3600 * 1000      # a web message and the terminal's copy of it are the same one when they meet within this
 # A prompt a hook sees that nobody typed: the first line says what delivered it. Kept as a list of starts, checked on the unstamped text. The last four are the
 # harness's own: the timer prompt of an autonomous loop, a plugin's check note, and the summary a session starts with after its context was compacted.
@@ -606,11 +616,12 @@ def _next_seq(d: Path, fd: int, left: list[str]) -> int:
 
 
 def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind: str = "text", status: str = "ok", label: str | None = None, bg: int = 0,
-           src: str = "", ts_ms: int | None = None, zone=None, ref: str | None = None, uploads: list | None = None, within=None, kept: list | None = None) -> str:
+           src: str = "", ts_ms: int | None = None, zone=None, ref: str | None = None, uploads: list | None = None, within=None, kept: list | None = None, extra: dict | None = None, once=None, strict: bool = False) -> str:
     """Add one line to `session`'s file and return its id. The number is the file's last plus one, taken under the lock the write happens under. Raises OSError when
     the file cannot be written and ValueError for a bad name, before anything is written.
     `within(line, stem)` runs under that lock after the line is written: a promise record opens or voids in the same transaction scope. The reply comes first and is
-    never undone: when `within` raises, the error is logged once with the line's id and the line stays (a line with no record is the sign of the failed record)."""
+    never undone: when `within` raises, the error is logged once with the line's id and the line stays (a line with no record is the sign of the failed record).
+    `strict` (a send) undoes it instead and raises. `once(stem)` runs under the lock before the write: an id it returns is returned and nothing is written."""
     if status not in ("ok", "refused"):
         _stem(session)
         raise ValueError(f"bad status {status!r}")
@@ -621,6 +632,8 @@ def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind:
     lock = os.open(d / f"{stem}.lock", os.O_WRONLY | os.O_CREAT, 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if once and (had := once(stem)):
+            return had
         fd = os.open(d / f"{stem}.jsonl", os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
         try:
             seq = _next_seq(d, fd, left)
@@ -632,13 +645,20 @@ def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind:
                 line["kept"] = list(kept)      # the promise ids a reply's kept marker names (promises.answered)
             if uploads:
                 line["uploads"] = [{"path": str(p), "image": bool(img)} for p, img in uploads]
+            line.update(extra or {})
             size = os.fstat(fd).st_size
             glue = b"\n" if size and os.pread(fd, 1, size - 1) != b"\n" else b""     # a cut-short last line ends first
-            os.write(fd, glue + (json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
+            data = glue + (json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+            if os.write(fd, data) != len(data):
+                os.ftruncate(fd, size)
+                raise OSError("chat store: short write")
             if within:
                 try:
                     within(line, stem)
                 except Exception as e:      # noqa: BLE001 - the line is stored; a line with no record is the sign the record failed
+                    if strict:
+                        os.ftruncate(fd, size)
+                        raise
                     log.warning("chat store: record for %s failed: %s", line["id"], type(e).__name__)
         finally:
             os.close(fd)
@@ -750,8 +770,77 @@ def safely(fn, *args, **kw):
 
 # ── the writers ─────────────────────────────────────────────────────────────────────────────────────────────
 
-def write_reply(root: Path, session: str, text: str, bg: int = 0, zone=None, ts_ms: int | None = None, status: str = "ok") -> str | None:
-    """The session's final reply (a Stop). An empty reply writes nothing. Label and `bg` are stored as they are now."""
+def _words_of(body) -> str:
+    return _norm(SEND_LEAD.sub("", CT.split_label(CT.strip_markers(body if isinstance(body, str) else ""))[1], count=1))
+
+
+def _turn_sends(raw: list[dict], ends: bool) -> list[dict]:
+    """The sent lines of the turn that is open at the end of `raw`: after the last input line or claim, and, with `ends`, after the last turn_end (see SENDS)."""
+    start = 0
+    for i, r in enumerate(raw):
+        kind = r.get("kind")
+        if kind == "claim" or (ends and kind == "turn_end") or (kind == "text" and r.get("from") in ("user", "other") and r.get("src") != "web"):
+            start = i + 1
+    return [r for r in raw[start:] if r.get("src") == "send" and r.get("status") == "ok"]
+
+
+def _sent_covers(sends: list[dict], text: str) -> bool:
+    """Whether the sends of a turn leave its final reply `text` off the chat: an answer or urgent message that is not interim, or the same words."""
+    words = _words_of(text)
+    return any((r.get("send") in ("answer", "urgent") and r.get("label") != "pre-answer") or _words_of(r.get("body")) == words for r in sends)
+
+
+def write_send(root: Path, session: str, body: str, *, send: str, owner: str, interim: bool = False, soon: bool = False, reason: str = "",
+               to_id: str = "", zone=None, ts_ms: int | None = None) -> tuple[str, bool]:
+    """Store a message the chat session sends (`sala chat send`): (its line id, True when this call wrote it). `to_id`: a promise record id; an open one of this
+    session goes in `kept` (it closes when the chat draws the line), any other in `reply_to`. `interim` opens a promise record with the line. The same words already
+    sent in this turn: that line's id and False. Raises ValueError for a message that is refused and OSError when the line or its record cannot be written; either
+    way nothing is stored."""
+    if any(i != to_id for i in CT.kept_ids(body)):
+        raise ValueError("name the promise with --to q:<id>, not with a kept marker")
+    body = CT.split_label(CT.strip_markers(body))[1].strip()
+    if send not in SEND_KINDS:
+        raise ValueError(f"--kind is one of {', '.join(SEND_KINDS)}")
+    if interim and send != "answer":
+        raise ValueError("--interim goes with --kind answer only")
+    if not body:
+        raise ValueError("the message on stdin is empty")
+    words = _words_of(body)
+    if send == "urgent":
+        reason = " ".join(reason.split())
+        if len(reason.replace(" ", "")) < 3:
+            raise ValueError("--kind urgent needs --reason with at least 3 characters")
+        if urgent_mark(body, owner):
+            raise ValueError("leave the urgent line out of the message: --reason writes it")
+        body = f"[for {owner}] urgent: {reason}\n{body}"
+    elif urgent_mark(body, owner):
+        raise ValueError("the message opens with the urgent line: send it with --kind urgent --reason")
+    if len(body) > CT.TEXT_MAX:
+        raise ValueError(f"the message is over {CT.TEXT_MAX} characters")
+    extra: dict = {"send": send, **({"soon": True} if soon else {}), **({"reason": reason} if reason else {})}
+    kept = None
+    if to_id:
+        if any(rec["id"] == to_id for _, rec in PM.open_of(root, session)):
+            kept = [to_id]
+        else:
+            extra["reply_to"] = to_id
+    had: list[str] = []
+
+    def once(stem: str) -> str | None:
+        had.extend(r["id"] for r in _turn_sends(_raw(root, session, stem=stem), ends=False) if _words_of(r.get("body")) == words)
+        return had[0] if had else None
+
+    def opened(line: dict, stem: str) -> None:
+        PM.open_for(root, session, line, stem)
+    rid = append(root, session, frm=session, to="user", body=body, label="pre-answer" if interim else "answer" if send == "answer" else None, src="send",
+                 ts_ms=ts_ms, zone=zone, kept=kept, extra=extra, once=once, within=opened if interim else None, strict=True)
+    return rid, not had
+
+
+def write_reply(root: Path, session: str, text: str, bg: int = 0, zone=None, ts_ms: int | None = None, status: str = "ok",
+                continued: bool = False) -> str | None:
+    """The session's final reply (a Stop). An empty reply writes nothing. Label and `bg` are stored as they are now. `continued`: the Stop follows a blocked one, so
+    the turn began before that Stop's turn_end."""
     if not isinstance(text, str) or not text.strip():
         return None
     to = "user"
@@ -764,6 +853,8 @@ def write_reply(root: Path, session: str, text: str, bg: int = 0, zone=None, ts_
         return None      # a message another session delivered started this turn and the reply has nothing to read: never queued for the owner
     if to == "user" and not delivers_to_chat(origin, text):
         to = "sessions"  # the sending side decides: a turn his own prompt did not start has no reply in his chat (kept in the record, off the chat)
+    if to == "user" and _sent_covers(_turn_sends(_raw(root, session, stem=write_stem(root, session)), ends=not continued), body):
+        to = "sessions"  # the turn already sent its message (SENDS)
 
     def opened(line: dict, stem: str) -> None:
         if _has_screen(root, session, stem):      # a session that has no chat screen promises the owner nothing in the chat
@@ -953,8 +1044,11 @@ def append_recovered(root: Path, session: str, text: str, ts_ms: int, zone=None)
         fcntl.flock(lock, fcntl.LOCK_EX)
         fd = os.open(d / f"{stem}.jsonl", os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
         try:
-            if _holds(_stored_tail(fd), _own_names(root, session), body, ts_ms):
+            tail = _stored_tail(fd)
+            if _holds(tail, _own_names(root, session), body, ts_ms):
                 return None
+            if to == "user" and _sent_covers(_turn_sends(tail, ends=True), body):
+                to = "sessions"
             seq = _next_seq(d, fd, left)
             line = {"v": 1, "id": f"r:{session}:{seq}", "seq": seq, "from": session, "to": to, "kind": "text", "status": "ok", "label": label, "bg": 0,
                     "body": body[:CT.TEXT_MAX], "ts": int(ts_ms), "day": RC.day_of(int(ts_ms), zone), "src": "reconcile", "recovered": True}
