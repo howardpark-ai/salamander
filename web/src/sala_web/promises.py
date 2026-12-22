@@ -19,6 +19,7 @@ Shape. A record is <state>/chat-record/promises/<session stem>.<seq>.json, one J
   text       the reply's first clause (`clause_of`)
   asked      the owner's message that started the turn the reply came of: {id (its store line), ts, title (his own words)}; absent when his message did not start it
              or none is stored. `mid` is added when the transcript's copy of it is known (the uuid the thread draws it under)
+  item       the board item that tracks the request, when one does (promiselink.py): the panel then draws the record only while its answer is written and not shown
   state      "open", "closed", or "void" (the reply was refused, or `why` "not_in_chat")
   why        shown, settled, purged_on_request; not_in_chat of a void one
   closed_by  the chat message that showed the answer, or "owner" (purged_on_request)
@@ -98,11 +99,12 @@ def open_for(root: Path, session: str, line: dict, stem: str):
         asked = _asked(root, session, line, stem)
     except Exception:      # noqa: BLE001 - the same for the words of the request
         asked = None
+    item = asked.pop("item", "") if asked else ""
     path = _path(root, session, line["seq"])
     had = get(root, session, line["seq"])
     if had is not None and had.get("id") == line["id"] and had.get("sid") == stem:      # another `sid`: the name went to another session, whose lines count from one again
         return
-    rec = {"id": line["id"], "session": session, "sid": stem, "reply_id": line["id"], "opened_at": line["ts"], "text": text, "state": OPEN if line.get("status") == "ok" else VOID, **({"asked": asked} if asked else {})}
+    rec = {"id": line["id"], "session": session, "sid": stem, "reply_id": line["id"], "opened_at": line["ts"], "text": text, "state": OPEN if line.get("status") == "ok" else VOID, **({"asked": asked} if asked else {}), **({"item": item} if item else {})}
     _write(path, rec)
 
 
@@ -135,7 +137,7 @@ def clause_of(text: str) -> str:
 def _asked(root: Path, session: str, line: dict, stem: str) -> dict | None:
     """The owner's message that started the turn of the reply `line`: his last one stored before it, when it is what started the turn (chatstore.origin_of). None for a turn
     something else started: his last message is then another matter, and two promises made in such turns are not one request. Called under the store's append lock."""
-    from . import chatstore as CS, stripproject as SP
+    from . import chatstore as CS, promiselink as PL, stripproject as SP
     before = []
     for r in CS._raw(root, session, stem=stem):
         if r.get("id") == line["id"]:
@@ -144,7 +146,7 @@ def _asked(root: Path, session: str, line: dict, stem: str) -> dict | None:
     if CS.origin_of(before) != "human":
         return None
     found = [r for r in CS.taken_up(before) if r.get("from") == "user" and isinstance(r.get("body"), str)]
-    return {"id": found[-1]["id"], "ts": found[-1].get("ts"), "title": SP.title_of(found[-1]["body"])} if found else None
+    return {"id": found[-1]["id"], "ts": found[-1].get("ts"), "title": SP.title_of(found[-1]["body"]), "item": PL.item_in(found[-1]["body"])} if found else None
 
 
 @contextlib.contextmanager

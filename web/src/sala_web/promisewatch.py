@@ -26,6 +26,7 @@ from . import chatrendered as RN
 from . import chatstore as CS
 from . import chatturns as CT
 from . import chatview as CV
+from . import promiselink as PL
 from . import promises as PM
 from . import sessionref as SR
 from . import transcript as TR
@@ -169,6 +170,10 @@ def tick(st, settings, rows, now_ms: int, send=send_alert) -> None:
         return
     PM.void_outside(settings.sala_state_dir, chat[0], now_ms)
     reconcile(settings.sala_state_dir, *chat, settings.projects_dir, owner_name(), st.promise_cache, now_ms)      # before the alerts: an answer that was drawn is not late
+    try:
+        PL.link(settings, *chat, st.promise_cache.setdefault("link", {}), now_ms)      # after reconcile, which notes the request's transcript uuid
+    except Exception as e:      # noqa: BLE001 - a link that fails leaves a row drawn; the alerts still go
+        log.warning("promise: link failed: %s", type(e).__name__)
     expire(settings.sala_state_dir, chat[0], now_ms, alert_after_ms(), send)
 
 

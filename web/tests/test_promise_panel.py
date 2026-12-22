@@ -17,7 +17,9 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -29,6 +31,7 @@ from sala_web import chatstore as CS
 from sala_web import promiserows
 from sala_web import promises as PM
 from sala_web import promisewatch as PWA
+from test_strip_facts import T0, assistant, made, say, sent as sent_result, use, user, write
 
 LIB = Path(__file__).resolve().parents[2] / "lib"
 sys.path.insert(0, str(LIB))
@@ -537,3 +540,158 @@ def test_a_chat_setting_that_names_no_session_voids_nothing(root):
     registry(root, (OTHER_SID, "demo-worker"))
     assert PM.void_outside(root, NAME, T + HOUR) == 0, "a registry that does not know the chat session"
     assert all(r["state"] == PM.OPEN for r in PM.all_records(root))
+
+
+# ── a request a board item tracks ────────────────────────────────────────────────────────────────
+# The panel lists only what is owed in the chat: a record linked to a board item is drawn only when its answer is written and not shown.
+
+SECOND = 1000
+T0_MS = T0 * SECOND
+ASKED = "please fix the demo export"
+
+
+@contextlib.contextmanager
+def feed(tmp_path, *items):
+    """A local board server that answers GET /client/requests with `items`, and the settings that point the server's round at it."""
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps({"items": list(items)}).encode()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    (tmp_path / "token").write_text("made-up-token\n")
+    (tmp_path / "url").write_text(f"http://127.0.0.1:{server.server_port}\n")
+    try:
+        yield SimpleNamespace(sala_state_dir=tmp_path / "state", projects_dir=tmp_path / "projects", stackshot_token=tmp_path / "token",
+                              stackshot_url=tmp_path / "url", home_board="demo")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def filed(message_id):
+    return {"number": 7, "shown": "demo#7", "title": "Fix the demo export", "from_request": True, "message_id": message_id, "state": "open"}
+
+
+def round_of(tmp_path, monkeypatch, settings, now):
+    """One round of the server's own loop, with the chat session's transcript where it looks for it."""
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    monkeypatch.setenv("SALA_WEB_BOARDS", str(tmp_path / "no-boards"))
+    monkeypatch.delenv("STACKSHOT_URL", raising=False)
+    sess = SimpleNamespace(name=NAME, agent_id="", cwd="/w", session_id=SID, status="idle", sleeping=None, pid=1)
+    PWA.tick(SimpleNamespace(promise_cache={}), settings, lambda: [sess], now, send=lambda *a: 0)
+
+
+def transcript(tmp_path, *lines):
+    (tmp_path / "projects" / "-w").mkdir(parents=True)
+    write(tmp_path / "projects" / "-w" / f"{SID}.jsonl", lines)
+
+
+def drawn_ids(root, tmp_path, now=T + MIN):
+    return [r["id"] for r in panel(root, tmp_path, now)]
+
+
+def test_a_request_that_names_one_item_is_no_row_while_no_answer_is_written(root, tmp_path):
+    ask(root, "where is demo#7 now?", T)
+    rid = promise(root, T + 1000)
+    assert drawn_ids(root, tmp_path) == []
+    assert by_id(root)[rid]["state"] == PM.OPEN
+
+
+@pytest.mark.parametrize("text", ["merge demo#7 into demo#8", "check account q17", "count to 7", "please check the demo build"])
+def test_a_request_that_does_not_name_exactly_one_item_stays_a_row(root, tmp_path, text):
+    ask(root, text, T)
+    rid = promise(root, T + 1000)
+    assert drawn_ids(root, tmp_path) == [rid]
+
+
+def test_a_linked_record_with_its_answer_written_and_not_drawn_is_a_row(root, tmp_path):
+    ask(root, "where is demo#7 now?", T)
+    rid = promise(root, T + 1000)
+    result(root, T + 2000, rid)
+    (row,) = panel(root, tmp_path)
+    assert (row["id"], row["state"]) == (rid, "arrived")
+
+
+def test_a_linked_record_with_its_answer_held_is_a_pressable_row(root, tmp_path, monkeypatch):
+    ask(root, "where is demo#7 now?", T)
+    rid = promise(root, T + 1000)
+    answer = result(root, T + 2000, rid)
+    monkeypatch.setattr(CP.SS, "held", lambda *a: [held(answer)])
+    (row,) = CP.panel(root, NAME, SimpleNamespace(), tmp_path / "projects", "Rowan", T + MIN, {})
+    assert (row["id"], row["state"], row["answer"]) == (rid, "answer-ready", answer)
+
+
+def test_a_linked_promise_that_is_itself_held_is_not_the_answer(root, tmp_path, monkeypatch):
+    """With no answer written the record is no row; the held promise is still a row of its own, or nothing could open it."""
+    ask(root, "where is demo#7 now?", T)
+    rid = promise(root, T + 1000)
+    monkeypatch.setattr(CP.SS, "held", lambda *a: [held(rid)])
+    rows = CP.panel(root, NAME, SimpleNamespace(), tmp_path / "projects", "Rowan", T + MIN, {})
+    assert [(r.get("id"), r["answer"]) for r in rows] == [(None, rid)]
+
+
+def test_a_merged_row_counts_and_lists_only_the_records_that_are_drawn():
+    asked = {"id": f"r:{NAME}:1", "title": "check the demo build"}
+    records = [{"id": f"r:{NAME}:{n}", "opened_at": T + n * 1000, "text": "Looking.", "asked": asked, **({"item": "demo#7"} if n == 3 else {})} for n in (2, 3, 4)]
+    (row,) = promiserows.compute(records)
+    assert (row["n"], [q["id"] for q in row["reqs"]]) == (2, [records[2]["id"], records[0]["id"]])
+    (row,) = promiserows.compute(records[:2])
+    assert (row["id"], "n" in row, "reqs" in row) == (records[0]["id"], False, False)
+
+
+def test_a_linked_record_stays_open_and_the_lead_is_still_told(root):
+    ask(root, "where is demo#7 now?", T)
+    rid = promise(root, T)
+    sent = []
+    PWA.expire(root, NAME, T + HOUR, HOUR, lambda session, text: sent.append(text) or 0)
+    assert len(sent) == 1 and rid in sent[0]
+    assert by_id(root)[rid]["state"] == PM.OPEN
+
+
+def test_a_record_opened_before_this_rule_is_linked_from_its_stored_request(root, tmp_path, monkeypatch):
+    ask(root, "where is demo#7 now?", T)
+    rid = promise(root, T + 1000)
+    ((path, _),) = PM.entries(root)
+    PM.update(root, path, lambda r: r.pop("item", None) and None)
+    with feed(tmp_path) as settings:
+        round_of(tmp_path, monkeypatch, settings, T + MIN)
+    assert drawn_ids(root, tmp_path) == []
+    assert by_id(root)[rid]["state"] == PM.OPEN
+
+
+@pytest.mark.parametrize("on_board, rows", [(True, 0), (False, 1)])
+def test_a_hand_off_filed_as_an_item_links_the_record(root, tmp_path, monkeypatch, on_board, rows):
+    transcript(tmp_path, user("h1", 0, ASKED),
+               assistant("a1", 1, use("toolu_M", "mcp__portal__portal_codemode_execute", code="codemode.stackshot_message({to: 'demo-worker', text: 'go'})"), "tool_use"),
+               sent_result("toolu_M", 2, "m-0a1b2c3d"),
+               assistant("a2", 3, say("[pre-answer] Looking.")))
+    ask(root, ASKED, T0_MS)
+    rid = promise(root, T0_MS + 3000, "[pre-answer] Looking.")
+    items = [filed("m-0a1b2c3d")] if on_board else [filed("m-99999999")]
+    with feed(tmp_path, *items) as settings:
+        round_of(tmp_path, monkeypatch, settings, T0_MS + MIN)
+    assert len(drawn_ids(root, tmp_path, T0_MS + MIN)) == rows
+    assert by_id(root)[rid]["state"] == PM.OPEN
+
+
+def test_an_item_the_session_created_for_the_request_links_the_record(root, tmp_path, monkeypatch):
+    code = "codemode.stackshot_create({subject: 'demo', board: 'demo', mover: 'demo-worker'})"
+    transcript(tmp_path, user("h1", 0, ASKED),
+               assistant("a1", 1, use("toolu_C", "mcp__portal__portal_codemode_execute", code=code), "tool_use"),
+               made("toolu_C", 2, "created [demo#9](x)"),
+               assistant("a2", 3, say("[pre-answer] Looking.")))
+    ask(root, ASKED, T0_MS)
+    rid = promise(root, T0_MS + 3000, "[pre-answer] Looking.")
+    with feed(tmp_path) as settings:
+        round_of(tmp_path, monkeypatch, settings, T0_MS + MIN)
+    assert drawn_ids(root, tmp_path, T0_MS + MIN) == []
+    assert by_id(root)[rid]["state"] == PM.OPEN

@@ -115,10 +115,10 @@ def panel(state_dir: Path, name: str, sess, projects_dir: Path, owner: str, now_
     try:
         # the store is read again only when its file or the set of open records changed: a poll every few seconds does not parse the day's lines each time
         key = (PS.stamp(state_dir, name), tuple(sorted(r["id"] for r in known)))
-        memo = cache.setdefault("promise-answered", {})
-        if known and memo.get(name, (None,))[0] != key:
-            memo[name] = (key, {i: lines[-1]["id"] for i, lines in PM.answered(CST.lines(state_dir, name), known).items()})
-        answered = memo[name][1] if known else {}
+        memo = cache.get("promise-answered")      # one slot: the chat session's; a record id names its session, so another's records make another key
+        if known and (memo is None or memo[0] != key):
+            memo = cache["promise-answered"] = (key, {i: lines[-1]["id"] for i, lines in PM.answered(CST.lines(state_dir, name), known).items()})
+        answered = memo[1] if known else {}
     except Exception as ex:      # noqa: BLE001
         log.warning("promise panel: replies not read: %s", type(ex).__name__)
     if sess is not None:

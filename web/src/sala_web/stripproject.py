@@ -253,6 +253,17 @@ def project(facts: dict, now: float) -> list[Row]:
     return rows
 
 
+def handoffs_of(facts: dict, mid: str, now: float) -> tuple:
+    """The ids of the stackshot messages and created items (`create:board#N`) the work of message `mid`'s turn sent."""
+    messages = _earliest(_known(facts.get("messages"), now), "id")
+    m = messages.get(mid)
+    if m is None:
+        return ()
+    owners, turn = owner_texts(messages.values()), m.get("turn") or m.get("id")
+    return tuple(dict.fromkeys(i for w in _earliest(_known(facts.get("launched"), now), "id").values()
+                               if w.get("turn") == turn and w.get("kind") in HANDOFF_KINDS and counts_as_work(w, owners) for i in w.get("ids") or ()))
+
+
 def reply_status(facts: dict, now: float) -> dict:
     """{message id: {"replied_at", "drawn", "drawn_at"}} for each stackshot message a peer has replied to (the `replied` facts): `replied_at` is when the peer's
     reply landed; `drawn` is whether the session's own reply of that turn (at or after it, with words) was drawn on his screen, and `drawn_at` when (the earliest
