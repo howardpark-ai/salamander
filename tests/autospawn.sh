@@ -486,8 +486,7 @@ call ops#609 projects/quux gamma-quux-engineer
 [ "$RC" = 11 ] && has "$OUT" "4 auto engineers are working already" && ok "a non-numeric total cap is the default (4): the fifth engineer is refused" || bad "cap lots: rc=$RC — $OUT"
 confdef
 # the mandate says what happens today
-[ -f "$HM" ] && ! grep -qi 'sala ends this session' "$HM" && grep -q 'retires it' "$HM" && grep -q 'gamma-foo-engineer' "$HM" && ok "the mandate names who ends the session (the lead or the owner) and promises nothing from sala" || bad "mandate: $(tail -4 "$HM" 2>/dev/null)"
-! grep -qi 'sala ends' "$ROOT/lib/templates/auto-engineer-mandate.md" && ok "the template makes no promise that sala ends the session" || bad "template promises"
+[ -f "$HM" ] && grep -q "sala's watch retires this session on its own once the item is completed" "$HM" && grep -q 'idle for 30 minutes' "$HM" && grep -q 'retires it sooner' "$HM" && grep -q 'gamma-foo-engineer' "$HM" && ok "the mandate names who ends the session: sala's watch after a completed item and 30 idle minutes, or the lead or the owner sooner" || bad "mandate: $(tail -4 "$HM" 2>/dev/null)"
 # the sweep: a finished spawn with no session frees its place at the next call (young or old); a live one never
 resetauto; rm -f "$TSV"
 call ops#701 projects/foo gamma-foo-engineer; OPH=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT"); NH=$(mval "$OPH" arg)
