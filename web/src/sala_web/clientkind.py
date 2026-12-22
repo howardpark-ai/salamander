@@ -29,6 +29,11 @@ def _short_ua(ua: object) -> str:
     return "".join(c if c.isprintable() else " " for c in str(ua or ""))[:UA_MAX].strip()
 
 
+def is_app(ua: object) -> bool:
+    """Whether the User-Agent is the Android app's: the whole text, however long."""
+    return bool(_APP.search(str(ua or "")))
+
+
 def client_from_user_agent(ua: object, web_build: object = None) -> dict:
     """{kind, app_version, label, ua[, web_build]} for a User-Agent. kind: android-app (the `salaapp/<version>` token), mobile-web (an Android, iPhone or iPad browser),
     pc-web (any other browser) or unknown (empty, or no browser's name in it). `label` is short English text ("Android app 0.5.2", "mobile web (Chrome, Android)",
