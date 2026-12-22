@@ -28,11 +28,12 @@ reply was blocked and the session is writing again; that line is voided (`void_l
 
 SENDS (`write_send`, `sala chat send`): a line the chat session stored on purpose, `src` "send". It also holds `send` (answer, urgent or news), and when given `soon`,
 `reason`, `kept` (the open promise ids it answers) or `reply_to` (an id named with `--to` that has no open record). The same words sent twice in one turn with the same
-`--to`, interim and soon are one line, except that an urgent send is only ever a repeat of an urgent one with the same reason. A sent line is never taken for the copy of
+`--to`, interim and soon, and no turn_end between them, are one line (a blocked Stop writes a turn_end too: the send repeated after it is a second line, which shows,
+while the other guess would lose a real send), except that an urgent send is only ever a repeat of an urgent one with the same reason. A sent line is never taken for the copy of
 transcript text: the screen, the panel and the notice read it from the store as sent.
 An urgent send's body opens with the urgent line readyauto.py reads. The Stop's final reply of a turn that sent an answer or an urgent message (not an interim one), or
-those same words, is stored to "sessions". A turn starts after the last input line (or claim), and, for the final reply, after the last turn_end unless the Stop
-continues a blocked one. A void (`void_last`) never names a sent line.
+those same words, is stored to "sessions" and marked `covered`: the send already said it, so it counts and rings as nothing. A turn starts after the last input line
+(or claim) or turn_end; for the final reply of a Stop that continues a blocked one, after the last input line (or claim). A void (`void_last`) never names a sent line.
 
 LIMITS AND NAMES. The live file stays under ROLL_BYTES (8 MiB) and holds no day older than ROLL_DAYS (90): past either, the writer (right after it wrote its line, still
 under the lock) moves the old lines to <session>.<day>.<last seq>.jsonl.gz, gzip, byte for byte, and keeps the newest lines, at most KEEP_BYTES, in the live file. `seq`
@@ -776,6 +777,18 @@ def _words_of(body) -> str:
     return _norm(SEND_LEAD.sub("", CT.split_label(CT.strip_markers(body if isinstance(body, str) else ""))[1], count=1))
 
 
+def turn_ended(raw: list[dict]) -> bool:
+    """Whether a turn_end comes after everything that reached the session in the raw lines `raw`: what runs now started with no input line."""
+    ended = False
+    for r in raw:
+        kind = r.get("kind")
+        if kind == "turn_end":
+            ended = True
+        elif kind == "claim" or (kind == "text" and r.get("from") in ("user", "other") and r.get("src") != "web"):
+            ended = False
+    return ended
+
+
 def _turn_sends(raw: list[dict], ends: bool) -> list[dict]:
     """The sent lines of the turn that is open at the end of `raw`: after the last input line or claim, and, with `ends`, after the last turn_end (see SENDS)."""
     start = 0
@@ -836,7 +849,7 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         return _words_of(r.get("body")) == words
 
     def once(stem: str) -> str | None:
-        had.extend(r["id"] for r in _turn_sends(_raw(root, session, stem=stem), ends=False) if repeats(r))
+        had.extend(r["id"] for r in _turn_sends(_raw(root, session, stem=stem), ends=True) if repeats(r))
         return had[0] if had else None
 
     def opened(line: dict, stem: str) -> None:
@@ -862,14 +875,16 @@ def write_reply(root: Path, session: str, text: str, bg: int = 0, zone=None, ts_
         return None      # a message another session delivered started this turn and the reply has nothing to read: never queued for the owner
     if to == "user" and not delivers_to_chat(origin, text):
         to = "sessions"  # the sending side decides: a turn his own prompt did not start has no reply in his chat (kept in the record, off the chat)
-    if to == "user" and _sent_covers(_turn_sends(_raw(root, session, stem=write_stem(root, session)), ends=not continued), body):
+    covered = _sent_covers(_turn_sends(_raw(root, session, stem=write_stem(root, session)), ends=not continued), body)
+    if covered:
         to = "sessions"  # the turn already sent its message (SENDS)
 
     def opened(line: dict, stem: str) -> None:
         if _has_screen(root, session, stem):      # a session that has no chat screen promises the owner nothing in the chat
             PM.open_for(root, session, line, stem)
     within = opened if label == "pre-answer" and to == "user" else None      # a promise to answer in the chat opens with the reply
-    return append(root, session, frm=session, to=to, body=body.strip(), label=label, bg=bg, status=status, src="hook-stop", ts_ms=ts_ms, zone=zone, within=within, kept=CT.kept_ids(text))
+    return append(root, session, frm=session, to=to, body=body.strip(), label=label, bg=bg, status=status, src="hook-stop", ts_ms=ts_ms, zone=zone, within=within, kept=CT.kept_ids(text),
+                  extra={"covered": True} if covered else None)
 
 
 # A turn's start, read from the LAST PROMPT EVENT before the Stop (the hook-prompt line, or a web line the terminal has claimed). "human": his own prompt. "notice": a
@@ -1057,11 +1072,13 @@ def append_recovered(root: Path, session: str, text: str, ts_ms: int, zone=None)
             tail = _stored_tail(fd)
             if _holds(tail, _own_names(root, session), body, ts_ms):
                 return None
-            if to == "user" and _sent_covers(_turn_sends(tail, ends=True), body):
+            covered = _sent_covers(_turn_sends(tail, ends=True), body)
+            if covered:
                 to = "sessions"
             seq = _next_seq(d, fd, left)
             line = {"v": 1, "id": f"r:{session}:{seq}", "seq": seq, "from": session, "to": to, "kind": "text", "status": "ok", "label": label, "bg": 0,
-                    "body": body[:CT.TEXT_MAX], "ts": int(ts_ms), "day": RC.day_of(int(ts_ms), zone), "src": "reconcile", "recovered": True}
+                    "body": body[:CT.TEXT_MAX], "ts": int(ts_ms), "day": RC.day_of(int(ts_ms), zone), "src": "reconcile", "recovered": True,
+                    **({"covered": True} if covered else {})}
             size = os.fstat(fd).st_size
             glue = b"\n" if size and os.pread(fd, 1, size - 1) != b"\n" else b""
             os.write(fd, glue + (json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))

@@ -25,13 +25,15 @@ USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>] [--inte
   --kind urgent     something that cannot wait; needs --reason
   --kind news       something he did not ask for
   --to q:<id>       the promise this answers: its row closes when the chat shows the message
-  --interim         a first look, not yet the answer (--kind answer only): opens a promise row and prints its id for a later --to
+  --interim         an answer is still owed in this chat: the message promises one, such as a cause to find, a lookup or a text to write (--kind answer only). Opens a
+                    promise row and prints its id for a later --to. Without it an answer says everything owed in the chat is in it, even when work goes on: work on a
+                    board item is followed there and keeps no chat row open
   --soon            he has to decide within the hour
   --reason TEXT     why it is urgent (one line, 3 characters or more)
 
   After a non-interim answer or an urgent message, or when it repeats a sent message word for word, the turn's final reply stays off the chat.
   The same words sent twice in one turn with the same --to, --interim and --soon are stored once; an urgent message is never
-  dropped as a repeat of another kind.
+  dropped as a repeat of another kind. After a turn end, a blocked one too, the same words are stored again.
   A --to that names no open promise still stores the message and warns on stderr.
 
   Exit: 0 stored, 1 refused or not written (nothing is stored), 2 a wrong call."""
