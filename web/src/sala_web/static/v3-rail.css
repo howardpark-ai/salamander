@@ -306,14 +306,17 @@ html[data-ui="v3"] {
   html[data-ui="v3"] #chat { padding-top: 0; }
   html[data-ui="v3"] #chat-pane { scroll-padding-top: var(--v3-fl-pad); }
 }
-/* a wide screen has nothing floating at the top but the ⋯ button (Advanced on): only then do the panes keep that room */
+/* a wide screen has nothing floating at the top but the ⋯ button (Advanced on) and the Board link (the page has a board address; [id=] in :has() keeps the selector as light as the Advanced one, an #id would outrank the keyboard rule below): only then do the panes keep that room */
 @media (min-width: 761px) {
   /* the list's card under the top edge, in the thread's own 920 px column */
   html[data-ui="v3"] #v3-bar#v3-bar #v3-bar-strip { top: 8px; }
   html[data-ui="v3"] #v3-bar#v3-bar #chat-strip-wait .wait[role="tabpanel"] { width: min(920px, calc(100% - 16px)); margin-inline: auto; }
-  html[data-ui="v3"][data-v3-advanced] #main > .pane { padding-top: var(--v3-fl-pad); }
-  html[data-ui="v3"][data-v3-advanced] #chat { padding-top: 0; }
-  html[data-ui="v3"][data-v3-advanced] #chat-pane { scroll-padding-top: var(--v3-fl-pad); }
+  html[data-ui="v3"][data-v3-advanced] #main > .pane,
+  html[data-ui="v3"]:has([id="v3-board"]) #main > .pane { padding-top: var(--v3-fl-pad); }
+  html[data-ui="v3"][data-v3-advanced] #chat,
+  html[data-ui="v3"]:has([id="v3-board"]) #chat { padding-top: 0; }
+  html[data-ui="v3"][data-v3-advanced] #chat-pane,
+  html[data-ui="v3"]:has([id="v3-board"]) #chat-pane { scroll-padding-top: var(--v3-fl-pad); }
 }
 
 /* THE CLEARED TOP STRIP (a phone and a wide screen): the Your move and On it tabs, Reload and Shell are not drawn (the ⋯ button only with Advanced on: line 60 hides it otherwise). The two lists stay in the strip
