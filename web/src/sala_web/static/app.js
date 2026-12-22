@@ -454,6 +454,7 @@ async function loadChatMarks() {
   if (chatView.again) { chatView.again = false; loadChatMarks(); }
 }
 function pollChatMarks() { if (!document.hidden) loadChatMarks(); }
+document.addEventListener("sala:rendered", () => chatStripSoon());   // a reply was reported as seen (chatrendered.js): its row may be gone
 // the stream said something changed in the open session: its strip is read again, at most once in CHAT_STRIP_MS
 function chatStripSoon() {
   if (chatView.soon || document.hidden || !chatSelected()) return;
@@ -697,7 +698,7 @@ function paintChatBand(onIt, onCount, group) {
   u.bandFold.setAttribute("aria-label", tl(folded ? "chat.onit.unfold" : "chat.onit.fold") + " · " + u.bandLine.textContent);
   u.band.classList.toggle("folded", folded);
   u.onit.setAttribute("aria-label", u.bandLine.textContent);
-  const parts = [["chat.onit.note", { group }]], says = JSON.stringify(parts);   // the band's own (?) note, with the first list's name
+  const parts = [["chat.onit.note", { group }], ["chat.onit.arrivedNote"]], says = JSON.stringify(parts);   // the band's own (?) note: with the first list's name, and what "Arrived" means
   if (u.bandPop.getAttribute("data-says") !== says) { u.bandPop.replaceChildren(...parts.map(([key, vars]) => el("span", tx(key, vars)))); u.bandPop.setAttribute("data-says", says); }
   if (!show) u.bandOpen(false);
 }
@@ -785,8 +786,8 @@ function chatBackRow(m, now) {
     row.addEventListener("keydown", (e) => { if (e.target === row && !e.isComposing && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); show(); } });
   } else {
     // the strip is on every page: a press on a line that has no press of its own, off its links and buttons, opens the chat (where the session's thread is) from any other page
-    // a row of a request carries the prompt's uuid (`mid`): the press opens the chat at that prompt and lights it (openAt, focusEntry)
-    // a row of several records opens into them on a press (the badge or the row); each entry then goes to its own prompt
+    // a row of a request carries the prompt's uuid (`mid`), an arrived one its answer's too (`answer_mid`): the press opens the chat there and lights it (openAt, focusEntry)
+    // a row of several records opens into them on a press (the badge or the row); each entry then goes to its own prompt, or its answer once that arrived
     row.addEventListener("click", (e) => { if (!(e.target.closest && e.target.closest("a, button"))) { if (m.n > 1) chatToggleReqs(row); else chatToPrompt(m); } });
   }
   if (m.n > 1) chatPaintReqs(row, now);
@@ -802,7 +803,8 @@ function chatToggleReqs(row) {
 }
 function chatReqButton(q) {
   const writing = !!q.answer && chatView.opening.has(q.answer), pressable = !!q.answer && q.pressable === true && !writing;
-  const word = writing ? el("span", { class: "back-state working", ...tx("chat.onit.writing") }) : pressable ? el("span", { class: "back-state ready", ...tx("chat.onit.ready") }) : null;
+  const word = writing ? el("span", { class: "back-state working", ...tx("chat.onit.writing") }) : pressable ? el("span", { class: "back-state ready", ...tx("chat.onit.ready") })
+    : q.state === "arrived" ? el("span", { class: "back-state arrived", ...tx("chat.onit.arrived") }) : null;
   return el("button", { type: "button", class: "back-req", ...(pressable ? { title: tl("chat.onit.pressHint") } : {}), onclick: () => (pressable ? pressHeld(q) : chatToPrompt(q)) },
     el("span", { class: "back-req-text", text: cleanRowText(q.text) || tl("chat.onit.untitled") }), ...(word ? [word] : []), el("span", { class: "back-req-ago" }));
 }
@@ -818,13 +820,15 @@ function chatPaintReqs(row, now) {
   }
   m.reqs.forEach((q, i) => { const ago = ul.children[i] && ul.children[i].querySelector(".back-req-ago"); if (ago) ago.textContent = q.sent ? relTime(q.sent * 1000, now) : ""; });
 }
-// from a page that is not the chat view: close the open list and open the chat view, where the chat session's thread and its held reply are
+// from a page that is not the chat view: close the open list and open the chat view, where the chat session's thread and its held reply are. A row or entry whose answer
+// arrived goes to that answer (`answer_mid`): seeing it is what takes the row away; any other goes to its own prompt (`mid`)
 function chatToPrompt(m) {
   const name = chatView.data && chatView.data.session;
-  if (!m || !m.mid || !name || !chatEntryOn()) { chatGoChat(); return; }
+  const answer = m && m.state === "arrived" ? m.answer_mid : "", uuid = answer || (m && m.mid);
+  if (!uuid || !name || !chatEntryOn()) { chatGoChat(); return; }
   chatView.waitOpen = false;
   paintChatWait();
-  openAt(name, m.mid, { chat: true, push: true });
+  openAt(name, uuid, { chat: true, push: true, answer: !!answer });
 }
 function chatGoChat() {
   if (chatSelected() || !chatEntryOn()) return;
@@ -3657,7 +3661,7 @@ function openAt(name, uuid, place = null) {
   const at = V3 && place && place.chat === true && name === chatSessionName() ? "#chat" : "#s=" + encodeURIComponent(name);
   if (!uuid) { state.focusAt = null; go(at, { push: !!(place && place.push) }); return; }   // no entry to find: just the chat
   const pos = place && Number.isInteger(place.pos) ? place.pos : null;
-  const f = state.focusAt = { name, uuid, pos, session: place ? place.session || null : null };
+  const f = state.focusAt = { name, uuid, pos, session: place ? place.session || null : null, answer: !!(place && place.answer) };
   const open = state.selected === name && !!state.es;   // its chat is loaded already: no "reset" is coming
   go(at, { push: !!(place && place.push) });
   if (open && state.focusAt === f) {
@@ -3711,7 +3715,12 @@ function focusEntry(chat) {
     return;
   }
   chatScroll.pinned = false;
-  m.scrollIntoView({ block: "center" });
+  // an arrived row's answer too tall to stand in the middle is shown from its start, under the pinned lists where they stand in the pane. A message not yet on screen
+  // stands at a guessed height (style.css content-visibility), so it is drawn before it is measured
+  if (f.answer) m.style.contentVisibility = "visible";
+  const bar = $("#chat-strip-wait"), under = f.answer && bar && pane().contains(bar) ? bar.offsetHeight : 0;
+  if (f.answer && m.offsetHeight > pane().clientHeight - (parseFloat(getComputedStyle(pane()).scrollPaddingTop) || 0) - 2 * under) { m.style.scrollMarginTop = under + "px"; m.scrollIntoView({ block: "start" }); }
+  else m.scrollIntoView({ block: "center" });
   chatScroll.lastTop = pane().scrollTop;
   // the chat session's layer draws a message again as another node when its text changes (the one read on its own, then the thread's own copy): it lights the new node (litAgain)
   const lit = state.lit = { uuid: f.uuid, until: Date.now() + 4000 };

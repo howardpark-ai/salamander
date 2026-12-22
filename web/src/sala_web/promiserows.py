@@ -10,7 +10,7 @@ Every open record is an answer still owed in the chat, so every one is in a row.
 the work is followed, not that the chat is owed nothing.
 
 A row's state says where the answer stands: none written (`working`), written and not drawn (`arrived`), or held back (`answer-ready`: a press opens it, POST
-/api/chat/open, when `pressable`). A held reply that belongs to no row is a row of its own, or nothing could open it; except one of another session's turn that he has
+/api/chat/open, when `pressable`). An arrived one carries `answer_mid`, the uuid the chat draws that reply under: its press goes there. A held reply that belongs to no row is a row of its own, or nothing could open it; except one of another session's turn that he has
 already written past (`past`), which the chat leaves out for good. Only promisewatch closes a record.
 
 The words of a row are the owner's own (`asked.title`, quoted lines left out), else the first clause of the reply that made the promise. Newest first. There is no cap: the
@@ -35,10 +35,12 @@ def _held_for(rec: dict, answer: str | None, held: list[dict]) -> dict | None:
         or next((h for h in held if rec["id"] in h["ids"] and not h["past"]), None)
 
 
-def compute(records: list[dict], answered: dict[str, str] | None = None, held: list[dict] | None = None, removed: list[dict] | None = None) -> list[dict]:
+def compute(records: list[dict], answered: dict[str, str] | None = None, held: list[dict] | None = None, removed: list[dict] | None = None,
+            drawn: dict[str, str] | None = None) -> list[dict]:
     """`records`: the open records of the session. `answered`: {record id: the store line id of the newest reply that keeps it}. `held`: the held replies
-    (stripsource.held). `removed`: the records closed as purged_on_request."""
-    answered, held = answered or {}, held or []
+    (stripsource.held). `removed`: the records closed as purged_on_request. `drawn`: {record id: the uuid its `answered` reply is drawn under}
+    (promisewatch.drawn_ids); without one, the store line id."""
+    answered, held, drawn = answered or {}, held or [], drawn or {}
     rows: dict[str, dict] = {}
     taken: set[str] = set()
     for rec in sorted(records, key=lambda r: (r.get("opened_at") or 0, r["id"])):      # oldest first: the first record of a message makes the row
@@ -50,7 +52,7 @@ def compute(records: list[dict], answered: dict[str, str] | None = None, held: l
         row = rows.setdefault(asked.get("id") or rec["id"], {**own, "reqs": []})
         if h is not None:
             taken.add(h["answer"])
-        now = _ready(h) if h is not None else {"state": "arrived"} if answer else {}
+        now = _ready(h) if h is not None else {"state": "arrived", "answer_mid": drawn.get(rec["id"], answer)} if answer else {}
         row["reqs"].append({**own, **{k: v for k, v in now.items() if k != "reply_head"}})
         if _FAR[now.get("state", SP.WORKING)] > _FAR[row["state"]]:
             row.update(now)

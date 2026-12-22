@@ -1,6 +1,6 @@
 /* The chat view's report of what it put on a visible screen (server side: chatrendered.py, the delivered log `sala chat log` reads).
-   A message counts as rendered only when it sits in the chat view's DOM, is laid out and in view (at least half of it, or half the screen when it is taller,
-   inside every scrolling box it sits in, sideways as well), not faded out (opacity under 0.1, its own or an ancestor's), not covered (the topmost element at a point of it
+   A message counts as rendered only when it sits in the chat view's DOM, is laid out and in view (at least half of it, or, when it is taller, half the screen or half the
+   chat's pane where that is smaller, inside every scrolling box it sits in, sideways as well), not faded out (opacity under 0.1, its own or an ancestor's), not covered (the topmost element at a point of it
    is it), and the document is visible. Each such message is reported once for this page load, in a batch, a moment after it
    came into view (the wait also lets a reply that is still streaming settle). A hidden tab reports nothing and what is drawn while it is hidden is looked at
    when the tab shows; what was seen is sent when the tab hides or closes. The same code runs at 390 px and at 1280 px: it reads the DOM and the boxes the
@@ -60,9 +60,9 @@
       }
     }
     if (!(opacity >= MIN_OPACITY)) return false;
-    const high = bottom - top, wide = right - left;
+    const high = bottom - top, wide = right - left, pane = n.closest("#chat-pane"), room = pane ? Math.min(innerHeight, pane.clientHeight) : innerHeight;   // a tall reply in a low pane is seen too
     if (!(high > 0 && wide > 0)) return false;
-    if (!((high / Math.max(r.height, 1) >= 0.5 || high >= innerHeight * 0.5) && (wide / Math.max(r.width, 1) >= 0.5 || wide >= innerWidth * 0.5))) return false;
+    if (!((high / Math.max(r.height, 1) >= 0.5 || high >= room * 0.5) && (wide / Math.max(r.width, 1) >= 0.5 || wide >= innerWidth * 0.5))) return false;
     const x = Math.min(Math.max(left + wide / 2, 0), innerWidth - 1), edge = Math.min(2, high / 2);
     return [top + edge, top + high / 2, bottom - edge].some((y) => {
       const e = document.elementFromPoint(x, Math.min(Math.max(y, 0), innerHeight - 1));
@@ -118,6 +118,7 @@
       ok = r.ok || (r.status >= 400 && r.status < 500 && r.status !== 429);   // a refusal that repeating cannot change is not repeated
     } catch (e) { ok = false; }
     sending = false;
+    if (ok && items.some((q) => q.kind === "assistant")) document.dispatchEvent(new Event("sala:rendered"));   // a promise may have closed on it: the rows are read again (app.js)
     if (!ok) {
       for (const q of items) {
         if (++q.tries < MAX_TRIES) queue.set(q.key, q); else reported.delete(q.key);   // given up: it may be reported again when it next comes into view
