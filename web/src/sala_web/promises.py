@@ -23,7 +23,7 @@ Shape. A record is <state>/chat-record/promises/<session stem>.<seq>.json, one J
   text       the reply's first clause (`clause_of`)
   asked      the owner's message that started the turn the reply came of: {id (its store line), ts, title (his own words)}; absent when his message did not start it
              or none is stored. `mid` is added when the transcript's copy of it is known (the uuid the thread draws it under)
-  item       the board item that tracks the request, when one does (promiselink.py): the panel then draws the record only while its answer is written and not shown
+  item       the board item that tracks the request, when one does (promiselink.py); it changes no row of the panel
   state      "open", "closed", or "void" (the reply was refused, or `why` "not_in_chat")
   why        shown, settled, purged_on_request; not_in_chat of a void one
   closed_by  the chat message that showed the answer, or "owner" (purged_on_request)
