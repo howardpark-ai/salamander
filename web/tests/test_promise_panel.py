@@ -150,6 +150,53 @@ def test_several_promises_for_one_message_are_one_row_and_the_row_stays_until_ea
     assert reconcile(root, tmp_path) == 1 and panel(root, tmp_path) == []
 
 
+def test_a_merged_row_counts_and_lists_its_records_and_shows_when_one_is_kept(root, tmp_path):
+    mid = ask(root, "> quoted words\ncheck the demo build", T)
+    first, second = promise(root, T + 1000), promise(root, T + 2000, "[pre-answer] Still on it.")
+    (row,) = panel(root, tmp_path)
+    assert row["n"] == 2
+    assert [(q["id"], q["text"], q["mid"], q["sent"], q["state"]) for q in row["reqs"]] == [
+        (second, "check the demo build", mid, (T + 2000) // 1000, "working"), (first, "check the demo build", mid, (T + 1000) // 1000, "working")]
+    done = result(root, T + 3000, first)
+    (row,) = panel(root, tmp_path)
+    assert [(q["id"], q["state"]) for q in row["reqs"]] == [(second, "working"), (first, "arrived")]
+    draw(root, done)
+    assert reconcile(root, tmp_path) == 1
+    (row,) = panel(root, tmp_path)
+    assert row["id"] == second and "n" not in row and "reqs" not in row
+
+
+def test_each_entry_of_a_merged_row_opens_its_own_held_reply():
+    asked = {"id": f"r:{NAME}:1", "title": "check the demo build", "mid": "u1"}
+    records = [{"id": f"r:{NAME}:{n}", "opened_at": T + n * 1000, "text": "Looking.", "asked": asked} for n in (2, 3)]
+    answered = {records[0]["id"]: "m1", records[1]["id"]: "m2"}
+    (row,) = promiserows.compute(records, answered, [held("m1", pressable=True), held("m2", pressable=False)])
+    assert [(q["id"], q["state"], q["answer"], q.get("pressable", False)) for q in row["reqs"]] == [
+        (records[1]["id"], "answer-ready", "m2", False), (records[0]["id"], "answer-ready", "m1", True)]
+
+
+@pytest.mark.parametrize("how", ["the promise itself", "its kept reply", "an unmarked reply to the same message"])
+def test_a_reply_held_for_a_removed_row_is_no_row_again(root, tmp_path, monkeypatch, how):
+    ask(root, "check the demo build", T)
+    rid = promise(root, T + 1000)
+    entry = held(rid)
+    if how == "its kept reply":
+        entry = held(result(root, T + 2000, rid))
+    elif how == "an unmarked reply to the same message":
+        ((path, _),) = PM.entries(root)
+        PM.update(root, path, lambda r: r["asked"].update(mid="u1"))
+        entry = held("a1", mid="u1")
+    other = held("a9", sent=T // 1000 + 5)
+    monkeypatch.setattr(CP.SS, "held", lambda *a: [entry, other])
+
+    def shown():
+        return CP.panel(root, NAME, SimpleNamespace(), tmp_path / "projects", "Rowan", T + MIN, {})
+
+    assert [(r.get("id"), r.get("answer")) for r in shown()] == [(None, "a9"), (rid, entry["answer"])]
+    assert PM.remove(root, rid, T + MIN) == ""
+    assert [(r.get("id"), r.get("answer")) for r in shown()] == [(None, "a9")]
+
+
 def test_a_record_that_names_no_message_has_its_own_row(root, tmp_path):
     """The records on file before `asked` was kept name no message: eight of them are eight rows, each with its own reply's words."""
     made = [promise(root, T + n * 1000, f"[pre-answer] Matter number {n}. Back soon.") for n in range(8)]
@@ -165,7 +212,7 @@ def test_the_count_is_the_number_of_rows(root, tmp_path):
         promise(root, T + n * MIN + 1000)
         promise(root, T + n * MIN + 2000)
     doc = CP.assemble(name=NAME, display="Demo", owner="Rowan", sess=None, projects_dir=tmp_path / "projects", zone=datetime.timezone.utc, now_ms=T + HOUR, board_doc={}, cache={}, rendered_dir=root)
-    assert doc["count"] == len(doc["motion"]) == 3 and not any("n" in r or "reqs" in r for r in doc["motion"])
+    assert doc["count"] == len(doc["motion"]) == 3 and [(r["n"], len(r["reqs"])) for r in doc["motion"]] == [(2, 2)] * 3
 
 
 def test_a_promise_made_in_a_turn_he_did_not_start_is_not_put_on_his_last_message(root, tmp_path):
