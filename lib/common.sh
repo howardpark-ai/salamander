@@ -476,7 +476,7 @@ _defer_add_locked() {
         [ -n "$_ns" ] && awk -F'\t' -v OFS='\t' -v s="$1" -v n="$_ns" '$1 == s && NF >= 6 {$6 = n} {print}' "$SALA_DEFERRED" > "$_t" && mv -f "$_t" "$SALA_DEFERRED"
         rm -f "$_t"; return 0
     fi
-    local pp c; pp=$(tmux list-panes -t "$(tmux_win_t "$1")" -F '#{pane_pid}' 2>/dev/null | head -1); c=$(claude_pid_under "$pp" 2>/dev/null)
+    local pp c; pp=$(tmux list-panes -t "$(tmux_win_t "$1")" -F '#{pane_pid}' 2>/dev/null | head -1); c=$(claude_pid_registered "$pp" 2>/dev/null)
     { cat "$SALA_DEFERRED" 2>/dev/null; printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$(date +%s)" "$2" "${c:-0}" "${3:-0}" "${4:-${SALA_SET:-}}"; } > "$_t" && mv -f "$_t" "$SALA_DEFERRED" || { rm -f "$_t"; return 1; }
 }
 
@@ -4000,7 +4000,7 @@ hold_bullet_fresh() {
 }
 # hold_bullet_sess <session> <raw reason> → hold_bullet for the claude now in that tmux session (the sweep's rows carry no pid)
 hold_bullet_sess() {
-    local pp c; pp=$(tmux list-panes -t "$(tmux_win_t "$1")" -F '#{pane_pid}' 2>/dev/null | head -1); c=$(claude_pid_under "$pp" 2>/dev/null)
+    local pp c; pp=$(tmux list-panes -t "$(tmux_win_t "$1")" -F '#{pane_pid}' 2>/dev/null | head -1); c=$(claude_pid_registered "$pp" 2>/dev/null)
     hold_bullet "$1" "${c:-0}" "$2"
 }
 # holders_block <claude-pid> <lead line> <tail line> → the lead (<n> becomes "N background process(es)"), the holders one a

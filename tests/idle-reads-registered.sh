@@ -15,8 +15,9 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 exec {HOMELK}< "$HOME" && flock -n "$HOMELK"   # held while the suite runs: tmpfiles ageing leaves the folder alone
 NEST="$HOME/nest/claude"
+stop_fakes() { local p; for p in /proc/[0-9]*; do [ "$NEST" -ef "$p/exe" ] && kill -9 "${p#/proc/}" 2>/dev/null; done; }
 cleanup() {
-    local p; for p in /proc/[0-9]*; do [ "$NEST" -ef "$p/exe" ] && kill -9 "" 2>/dev/null; done
+    stop_fakes
     rm -rf "$HOME" 2>/dev/null; true
 }; trap cleanup EXIT
 mkdir -p "$HOME/.claude/sessions" "$HOME/nest"
@@ -55,6 +56,13 @@ echo "== the readers get the inner, so the idle check finds a status"
 case "$w" in *"no registry status"*) bad "idle check on the picked pid: $w" ;; "not run") bad "idle check not run" ;; *) ok "is_idle_reason on the picked pid does not say 'no registry status' (${w:-idle})" ;; esac
 case "$(is_idle_reason "$OUTER")" in *"no registry status"*) ok "the outer alone has no registry status (the bug the pick avoids)" ;; *) bad "outer: $(is_idle_reason "$OUTER")" ;; esac
 
+echo "== what a held pane's bullet and its deferred row take"
+printf '{"pid":%s,"sessionId":"s-inner","status":"busy","statusUpdatedAt":1000000000000}\n' "$INNER" > "$HOME/.claude/sessions/$INNER.json"
+b=$(hold_bullet_sess t "a turn is running")
+case "$b" in "t: busy for "*) ok "hold_bullet_sess reads the inner's status, so the bullet has an age" ;; *) bad "bullet: $b" ;; esac
+mkdir -p "${SALA_DEFERRED%/*}"; defer_add t "still busy"
+[ "$(cut -f4 "$SALA_DEFERRED")" = "$INNER" ] && ok "the deferred row holds the inner's pid" || bad "deferred row pid: $(cut -f4 "$SALA_DEFERRED" 2>&1), inner=$INNER outer=$OUTER"
+
 echo "== no row anywhere: the nearest claude, as before"
 rm -f "$HOME/.claude/sessions/$INNER.json"
 [ "$(model_session_cpid t)" = "$OUTER" ] && [ "$(_rp %1 "$INNER")" = "$OUTER" ] && ok "the outer is picked" || bad "model: $(model_session_cpid t) retry: $(_rp %1 "$INNER")"
@@ -71,6 +79,11 @@ grep -q 'cpid=$(claude_pid_pushable' "$ROOT/lib/op.sh" && ok "op_push goes to th
 for f in retire.sh close-shell.sh forget-row.sh rename.sh reboot.sh; do
     [ "$(uses $f claude_pid_under)" -gt 0 ] && [ "$(uses $f 'claude_pid_registered\|claude_pid_pushable')" = 0 ] && ok "$f (stops or tests the pane) still uses claude_pid_under" || bad "$f changed"
 done
+
+echo "== cleanup stops the fake claudes"
+stop_fakes
+# a killed process (a zombie too) has no exe to resolve; no `wait` here: it would sit out a fake that was never killed
+waitfor '[ ! -e "/proc/$OUTER/exe" ] && [ ! -e "/proc/$INNER/exe" ]' 10 && ok "both are gone" || bad "still running: outer=$OUTER inner=$INNER"
 
 [ "$fail" = 0 ] && echo "PASS" || echo "FAILED"
 exit "$fail"
