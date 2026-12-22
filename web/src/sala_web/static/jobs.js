@@ -18,7 +18,7 @@
    `el`, `apiFetch`, `tl`, `laneLabel`, `explainPlace` and `scheduleWords` come from app.js, shared.js and schedules-words.js (used at call time).
    Everything else stays in this closure. */
 const jobsPage = (() => {
-const jb = { job: null, data: null, error: null, filter: "all", open: new Set(), runs: new Map(), sort: { col: null, dir: 1 }, fil: { onoff: "", job: "", schedule: "", result: "" }, busy: new Set(), swErr: new Map(), named: new Set(), seq: 0, tries: 0, timer: 0, bound: false, active: false };
+const jb = { job: null, jobOn: "", data: null, error: null, filter: "all", open: new Set(), runs: new Map(), sort: { col: null, dir: 1 }, fil: { onoff: "", job: "", schedule: "", result: "" }, busy: new Set(), swErr: new Map(), named: new Set(), seq: 0, tries: 0, timer: 0, bound: false, active: false };
 const $in = (sel) => document.querySelector("#jobs-pane " + sel);
 const COLUMNS = [   // [id, name, why, what it reads]
   ["onoff", "jobs.col.onoff", "jobs.help.onoff", "jobs.reads.onoff"],
@@ -33,8 +33,12 @@ const FOLLOW_MAX = 40;
 const keyOf = (r) => r.machine + "/" + r.name;
 const local = () => (jb.data && jb.data.machines && jb.data.machines[0] ? jb.data.machines[0].machine : "");
 const describe = (r) => scheduleWords.description({ summary: r.use || "", summary_ko: r.use_ko || "", name: r.name + ".timer" });
-const resultKey = (r) => (r.last && r.last.result ? (Object.hasOwn(RESULT_WORD, r.last.result) ? r.last.result : "unknown") : "none");
-const resultWord = (k) => (k === "none" ? tl("jobs.res.none") : tl(RESULT_WORD[k]));
+/* a job that is on but held back by a start condition on this machine (the row's `held`, read from systemd) says so in the result place, whatever its last run was */
+const resultKey = (r) => (r.held && r.state === "on" ? "held" : r.last && r.last.result ? (Object.hasOwn(RESULT_WORD, r.last.result) ? r.last.result : "unknown") : "none");
+const resultWord = (k) => (k === "none" ? tl("jobs.res.none") : k === "held" ? tl("jobs.res.held") : tl(RESULT_WORD[k]));
+/* the other machines that run the same job name right now (their row is on and not held): the only ground for saying a held job runs elsewhere */
+const elsewhere = (r) => (jb.data ? jb.data.jobs.filter((x) => x.name === r.name && x.machine !== r.machine && x.state === "on" && !x.held).map((x) => x.machine) : []);
+const elsewhereKv = (r) => (r.held && r.state === "on" && elsewhere(r).length ? [kv(tl("jobs.f.elsewhere"), el("span", { class: "jb-mach", text: elsewhere(r).join(", ") }))] : []);
 const failed = (r) => resultKey(r) === "failed";
 const timeWords = (when) => (when ? scheduleWords.time(typeof when === "string" ? { when } : when) : "—");
 
@@ -49,7 +53,7 @@ function labels(r) {
   if (korean() && d === r.use) return { title: r.name, sub: d, subLang: "en" };
   return { title: d, sub: r.name, subLang: "" };
 }
-const RANK = { failed: 0, unknown: 1, skipped: 2, none: 3, ok: 4 };
+const RANK = { failed: 0, unknown: 1, skipped: 2, held: 3, none: 4, ok: 5 };
 const SORT_KEY = {   // a column's sort value; null sorts last whichever way the column goes
   onoff: (r) => (r.state === "on" ? 1 : 0),
   job: (r) => labels(r).title.toLowerCase(),
@@ -135,7 +139,7 @@ function filters() {
   box.replaceChildren(
     field("onoff", "jobs.col.onoff", sel("onoff", [any, ["on", tl("jobs.sw.on")], ["off", tl("jobs.sw.off")]])),
     field("job", "ui.sc.job", txt("job")), field("schedule", "ui.sc.schedule", txt("schedule")),
-    field("result", "jobs.col.result", sel("result", [any, ["failed", tl(RESULT_WORD.failed)], ["ok", tl(RESULT_WORD.ok)], ["skipped", tl(RESULT_WORD.skipped)], ["unknown", tl(RESULT_WORD.unknown)], ["none", tl("jobs.res.none")]])),
+    field("result", "jobs.col.result", sel("result", [any, ["failed", tl(RESULT_WORD.failed)], ["ok", tl(RESULT_WORD.ok)], ["skipped", tl(RESULT_WORD.skipped)], ["held", tl("jobs.res.held")], ["unknown", tl(RESULT_WORD.unknown)], ["none", tl("jobs.res.none")]])),
     el("div", { class: "jb-f jb-sortphone" }, el("label", { class: "jb-fl", for: "jb-sortsel", text: tl("jobs.sort.by") }), el("span", { class: "jb-sortrow" }, sortSel, dir)), clear);
   syncControls();
 }
@@ -194,7 +198,7 @@ async function flip(r) {
 /* ---------- an open row ---------- */
 function kv(label, ...kids) { return el("div", {}, el("dt", { text: label }), el("dd", {}, ...kids)); }
 function laneNode(r) {
-  return r.lane ? el("span", { class: "jb-lane", text: laneLabel(r.lane) }) : el("span", { class: "jb-muted", text: tl("ov.row.notSet") });
+  return r.lane ? el("span", { class: "jb-lane", text: r.lane === "none" ? tl("jobs.lane.none") : laneLabel(r.lane) }) : el("span", { class: "jb-muted", text: tl("ov.row.notSet") });
 }
 /* a run's length in everyday words: "36 s", "2 min 5 s", "1 h 4 min"; a run whose end is not known has none */
 function lengthWords(sec) {
@@ -242,7 +246,7 @@ function openRow(r) {
   const l = r.last || {};
   return el("tr", { class: "jb-xr", "data-open": keyOf(r) }, el("td", { colSpan: 5 }, el("div", { class: "jb-xin" },
     el("dl", { class: "jb-kv" }, kv(tl("jobs.f.machine"), el("span", { class: "jb-mach", text: r.machine })), kv(tl("common.lane"), laneNode(r)),
-      kv(tl("jobs.f.last"), l.when ? timeWords(l.when) : "—"), kv(tl("jobs.f.next"), r.state === "off" ? "—" : timeWords(r.next))),
+      kv(tl("jobs.f.last"), l.when ? timeWords(l.when) : "—"), kv(tl("jobs.f.next"), r.state === "off" ? "—" : timeWords(r.next)), ...elsewhereKv(r)),
     runsBox(r), el("div", { class: "jb-all" }, allRunsLink(r)))));
 }
 async function loadRuns(r) {
@@ -271,7 +275,7 @@ function toggle(r) {
 function renderJob() {
   const page = $in("#jb-job"), name = jb.job;
   const rows = jb.data ? jb.data.jobs.filter((x) => x.name === name) : [];
-  const r = rows.find((x) => x.machine === local()) || rows[0];
+  const r = (jb.jobOn && rows.find((x) => x.machine === jb.jobOn)) || rows.find((x) => x.machine === local()) || rows[0];   // the address names a machine, or (the older form) this machine's first
   const back = el("a", { class: "jb-back", href: (window.SalaAddress && SalaAddress.path("#jobs")) || "./", text: "← " + tl("jobs.back") });
   const reload = el("button", { type: "button", class: "jb-reload", text: tl("common.reload") });
   reload.addEventListener("click", () => { jb.error = null; jb.runs.clear(); load(true); });
@@ -286,7 +290,7 @@ function renderJob() {
   page.replaceChildren(head, el("div", { class: "jb-jobhead" }, ...jobCell(r).map((n) => { n.classList.add("jb-jt"); return n; })),
     el("dl", { class: "jb-kv" }, kv(tl("jobs.f.machine"), el("span", { class: "jb-mach", text: r.machine })), kv(tl("common.lane"), laneNode(r)),
       kv(tl("ui.sc.schedule"), scheduleText(r)),
-      kv(tl("jobs.f.last"), l.when ? timeWords(l.when) : "—"), kv(tl("jobs.f.next"), r.state === "off" ? "—" : timeWords(r.next))),
+      kv(tl("jobs.f.last"), l.when ? timeWords(l.when) : "—"), kv(tl("jobs.f.next"), r.state === "off" ? "—" : timeWords(r.next)), ...elsewhereKv(r)),
     el("h3", { class: "jb-sub", text: tl("jobs.job.runs") }),
     state || el("div", { class: "jb-runs" }, el("div", { class: "jb-k", text: tl("jobs.job.count", { n: list.length }) }),
       el("div", { class: "jb-rwide" }, runTable(list)), el("div", { class: "jb-rnarrow" }, runCards(list))));
@@ -315,7 +319,7 @@ function tableRows(rows) {
   });
 }
 function allRunsLink(r) {
-  return el("a", { class: "jb-allrun", href: (window.SalaAddress && SalaAddress.path("#job=" + encodeURIComponent(r.name))) || "./", text: tl("jobs.all") + " →" });
+  return el("a", { class: "jb-allrun", href: (window.SalaAddress && SalaAddress.path("#job=" + encodeURIComponent(r.name) + (r.machine === local() ? "" : "&on=" + encodeURIComponent(r.machine)))) || "./", text: tl("jobs.all") + " →" });
 }
 function listRows(rows) {
   return rows.flatMap((r) => {
@@ -323,7 +327,9 @@ function listRows(rows) {
     const line = el("button", { type: "button", class: "jb-pn", "aria-expanded": String(shown), text: l.title });
     line.addEventListener("click", () => { if (jb.named.has(k)) jb.named.delete(k); else jb.named.add(k); render(); });
     return [el("div", { class: "jb-pr" + (failed(r) ? " jb-fail" : ""), "data-key": k }, switchEl(r), line, el("span", { class: "jb-prs" }, resultNode(r))),
-      shown ? el("div", { class: "jb-pname" }, l.sub ? (l.subLang ? el("div", { lang: l.subLang, text: l.sub }) : el("div", { text: tl("jobs.name", { name: r.name }) })) : null, el("div", {}, allRunsLink(r))) : null].filter(Boolean);
+      shown ? el("div", { class: "jb-pname" }, l.sub ? (l.subLang ? el("div", { lang: l.subLang, text: l.sub }) : el("div", { text: tl("jobs.name", { name: r.name }) })) : null,
+        ...elsewhereKv(r).map((n) => el("dl", { class: "jb-kv" }, n)), el("div", {}, allRunsLink(r)),
+        r.machine === local() ? null : el("div", { class: "jb-k", text: tl("jobs.runs.other") })) : null].filter(Boolean);
   });
 }
 function chips() {
@@ -357,10 +363,11 @@ function render() {
   syncControls();
   const rows = visible();
   line.textContent = tl("jobs.count", { n: rows.length, total: jb.data.jobs.length });
-  const bad = (jb.data.machines || []).filter((m) => m.state === "unreachable" || m.state === "unreadable");
+  const NOTE = { unreachable: "jobs.mach.unreachable", unreadable: "jobs.mach.unreadable", off: "jobs.mach.off" };
+  const bad = (jb.data.machines || []).filter((m) => Object.hasOwn(NOTE, m.state));
   if (bad.length || jb.error) {
     note.hidden = false;
-    note.textContent = [...bad.map((m) => tl(m.state === "unreachable" ? "jobs.mach.unreachable" : "jobs.mach.unreadable", { machine: m.machine })), jb.error ? tl("jobs.err", { error: jb.error }) : ""].filter(Boolean).join(" ");
+    note.textContent = [...bad.map((m) => tl(NOTE[m.state], { machine: m.machine })), jb.error ? tl("jobs.err", { error: jb.error }) : ""].filter(Boolean).join(" ");
   }
   box.replaceChildren(...sections(rows).map(sectionEl));
   if (!rows.length) { empty.hidden = false; empty.textContent = tl("jobs.empty"); }
@@ -415,7 +422,7 @@ function bind() {
   }, true);
   $in("#jb-reload").addEventListener("click", () => { jb.error = null; load(true); });
 }
-function show(job = null) { bind(); jb.active = true; jb.job = job; if (job !== null) jb.runs.clear(); filters(); render(); load(); }   // read again each time the page opens
+function show(job = null, machine = "") { bind(); jb.active = true; jb.job = job; jb.jobOn = machine; if (job !== null) jb.runs.clear(); filters(); render(); load(); }   // read again each time the page opens
 function hide() { jb.active = false; jb.seq++; clearTimeout(jb.timer); for (const b of openTips()) tip(b, false); }
 SalaI18n.onChange(() => { if (jb.bound) { filters(); render(); } });
 return { show, hide };

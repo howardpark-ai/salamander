@@ -81,6 +81,7 @@ class Box:
         self.dropin: dict[str, str] = {}      # unit -> the text of a drop-in file, printed after the unit
         self.types: dict[str, str] = {}       # service name -> its Type=, "oneshot" when not named
         self.watched = True                   # is the user's sala-watch.timer active
+        self.condition: dict[str, str] = {}   # timer name -> "unmet" (a start condition failed), "unchecked" (never tried); else the condition passed
 
     def script(self, name="job.sh") -> str:
         p = self.repo / "bin" / name
@@ -119,7 +120,8 @@ class Box:
             if u.endswith(".timer"):
                 blocks.append(f"Id={u}\nLoadState=loaded\nFragmentPath={self.user / u}\nUnit={t['svc']}\nDescription={t['description']}\n"
                               f"TimersCalendar={{ OnCalendar=*-*-* 09:00:00 ; next_elapse=x }}\n"
-                              + (f"LastTriggerUSec=@{int(self.trigger[u])}\n" if u in self.trigger else "LastTriggerUSec=\n"))
+                              + (f"LastTriggerUSec=@{int(self.trigger[u])}\n" if u in self.trigger else "LastTriggerUSec=\n")
+                              + self.condition_lines(u))
             else:
                 ts = f"@{int(t['last'])}" if t["started"] else ""
                 blocks.append(f"Id={u}\nLoadState=loaded\nType={self.types.get(u, 'oneshot')}\n"
@@ -129,6 +131,16 @@ class Box:
                               f"ExecStart={{ path=/bin/bash ; argv[]=/bin/bash {t['script']} --flag ; ignore_errors=no ; start_time=[n/a] }}\n")
         assert props.startswith("Id,")
         return "\n".join(blocks)
+
+    def condition_lines(self, unit: str) -> str:
+        """What systemd says of a timer's start condition: a unit whose condition failed is inactive with ConditionResult=no and the time it was tried;
+        one never tried also says no, with no time; one that started says yes."""
+        how = self.condition.get(unit)
+        if how == "unmet":
+            return "ActiveState=inactive\nConditionResult=no\nConditionTimestamp=@1790000000\nNextElapseUSecRealtime=\n"
+        if how == "unchecked":
+            return "ActiveState=inactive\nConditionResult=no\nConditionTimestamp=\nNextElapseUSecRealtime=\n"
+        return "ActiveState=active\nConditionResult=yes\nConditionTimestamp=@1790000000\nNextElapseUSecRealtime=@1790003600\n"
 
     def cat(self, unit: str) -> str:
         """One unit as `systemctl cat` prints it: the `# <file>` header (`# <file> -> <target>` for a symlink), the text, then the
@@ -397,6 +409,23 @@ def test_the_api_row_carries_the_plain_words_and_keeps_the_raw_lines(box):
     t = by_name(SCH.collect(box, now=NEXT), "t.timer")
     assert t["schedule"] == ["OnCalendar=*-*-* 09:00:00"] and t["plain"].startswith("every day at ") and t["plain"][-5:-3].isdigit()
     assert "+04" not in t["plain"]   # no zone label: the tab's header names the zone
+
+
+# ---- a job held back by a start condition ---------------------------------------------------------------------------------
+
+def test_a_timer_whose_start_condition_is_unmet_is_held_and_one_that_started_is_not(box):
+    box.add("standby-job")
+    box.add("plain-job")
+    box.condition["standby-job.timer"] = "unmet"
+    data = SCH.collect(box, now=NEXT)
+    assert by_name(data, "standby-job.timer")["held"] is True
+    assert by_name(data, "plain-job.timer")["held"] is False
+
+
+def test_a_timer_never_tried_is_not_held_even_though_systemd_says_no_to_its_condition(box):
+    box.add("fresh-job")
+    box.condition["fresh-job.timer"] = "unchecked"   # ConditionResult=no with no time: the condition was never evaluated
+    assert by_name(SCH.collect(box, now=NEXT), "fresh-job.timer")["held"] is False
 
 
 # ---- the category: the job's own project ---------------------------------------------------------------------------------

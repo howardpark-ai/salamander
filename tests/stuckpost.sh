@@ -163,13 +163,23 @@ cat > "$FC/client.py" <<'PY'
 import os, sys
 # a fake stackshot client.py: `post terminal-prompt open|clear`; appends "verb TAB session TAB question TAB sender" to ./calls; refuses (exit 1) while ./fail exists.
 # STRICT like the real one (stackshot client.py `_opts` and `terminal_prompt`): `--name value` pairs only, in two argv slots; `--question=x` or anything else left over
-# prints the usage and exits 1; the question one line, 200 characters at most (TERMINAL_PROMPT_Q_MAX)
+# prints the usage and exits 1; the question one line, 200 characters at most (TERMINAL_PROMPT_Q_MAX). `--board` is cut out first, as the real client's `_select_board`
+# does: the argument after any `--option` that takes a value is that value, so a question starting with `--` hides a `--board` right after it
 a = sys.argv[1:]; d = os.path.dirname(os.path.abspath(__file__))
 USAGE = "usage: client.py post terminal-prompt open --session <name|id> --question \"<one line, at most 200 characters>\" --sender <label>"
 if a[:2] != ["post", "terminal-prompt"]: sys.exit(2)
 v, r, opt = (a[2] if len(a) > 2 else ""), a[3:], {}
 if v not in ("open", "clear"): print(USAGE, file=sys.stderr); sys.exit(1)
-for k in (("session", "question", "sender", "board") if v == "open" else ("session", "sender", "board")):
+SWITCHES = ("--apply", "--back", "--dry-run", "--failed", "--front", "--fyi", "--json", "--ok", "--question", "--test")
+i, board = 0, ""
+while i < len(r):   # `v` and the words before it hold no option, so the walk over the rest is the real one
+    if i > 0 and r[i - 1].startswith("--") and "=" not in r[i - 1] and r[i - 1] not in SWITCHES and r[i - 1] != "--board": i += 1
+    elif r[i] == "--board":
+        if i + 1 >= len(r) or not r[i + 1].strip() or r[i + 1].startswith("--"): print("stackshot: --board needs a board name", file=sys.stderr); sys.exit(1)
+        board = r[i + 1].strip(); del r[i:i + 2]
+    elif r[i].startswith("--board="): board = r[i].partition("=")[2].strip(); del r[i]
+    else: i += 1
+for k in (("session", "question", "sender") if v == "open" else ("session", "sender")):
     if "--" + k in r:
         i = r.index("--" + k)
         if i + 1 >= len(r): print("--" + k + " needs a value\n" + USAGE, file=sys.stderr); sys.exit(1)
@@ -178,7 +188,7 @@ if r: print(USAGE, file=sys.stderr); sys.exit(1)
 s, q, snd = opt.get("session", "").strip(), opt.get("question", "").strip(), opt.get("sender", "").strip()
 if not s or not snd or (v == "open" and not q): print(USAGE, file=sys.stderr); sys.exit(1)
 if v == "open" and ("\n" in q or "\r" in q or len(q) > 200): print("the question must be one line of at most 200 characters\n" + USAGE, file=sys.stderr); sys.exit(1)
-open(os.path.join(d, "calls"), "a").write("\t".join([v, s, q, snd, opt.get("board", "")]) + "\n")
+open(os.path.join(d, "calls"), "a").write("\t".join([v, s, q, snd, board]) + "\n")
 if os.path.exists(os.path.join(d, "longfail")):   # a library's warnings ahead of the refusal, as the real client's stderr has them
     for i in range(30): print("UserWarning: the registry database is not readable %03d %s" % (i, "w" * 80), file=sys.stderr)
     print("stackshot: terminal prompt not opened [400] " + "r" * 600 + " END-OF-REASON", file=sys.stderr); sys.exit(1)
@@ -549,9 +559,9 @@ boardcol() { fclast | cut -f5; }
 export SALA_STACKSHOT_CLIENT="$FC/client.py"   # (unset again by the real-client section above)
 export SALA_ROSTER_FILE="$HOME/roster.json"
 printf '{"schema":1,"generated":"%s","board":"home","projects":{},"agents":{"sala-test-far":{"board":"other"},"sala-test-near":{"board":"home"}}}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$SALA_ROSTER_FILE"
-row() {  # <session> <open|settle> — sq_row_open / sq_settle as the watch calls them, under the fleet's socket
+row() {  # <session> <open|settle> [summary] — sq_row_open / sq_settle as the watch calls them, under the fleet's socket
     ( . "$ROOT/lib/common.sh"; . "$ROOT/lib/stuck.sh"; on_fleet_server() { return 0; }
-      if [ "$2" = open ]; then sq_row_open "$1" "s.$1" %1 "Bash command · ls · Do you want to proceed?"; else sq_settle "$1" "s.$1"; fi ) > "$HOME/row.out" 2>&1 || echo "row $1 $2: $(<"$HOME/row.out")"
+      if [ "$2" = open ]; then sq_row_open "$1" "s.$1" %1 "${3:-Bash command · ls · Do you want to proceed?}"; else sq_settle "$1" "s.$1"; fi ) > "$HOME/row.out" 2>&1 || echo "row $1 $2: $(<"$HOME/row.out")"
 }
 for s in far:other near: unlisted:; do
     n="sala-test-${s%%:*}"; want=${s#*:}
@@ -560,6 +570,9 @@ for s in far:other near: unlisted:; do
     row "$n" settle
     [ "$(fclast | cut -f1,2)" = "clear"$'\t'"$n" ] && [ "$(boardcol)" = "$want" ] && ok "$n: cleared on board '${want:-default}'" || bad "$n: $(fclast)"
 done
+row sala-test-far open '--force is set · Do you want to proceed?'
+[ "$(fclast | cut -f1,2,3,5)" = $'open\tsala-test-far\t--force is set · Do you want to proceed?\tother' ] && ok "a question starting with '--' on another board: opened there, the question whole" || bad "$(fclast); log: $(grep 'terminal-prompt open failed' "$WLOG" | tail -1 | cut -c1-200)"
+row sala-test-far settle
 row sala-test-far open; rm -f "$HOME/roster.json"; row sala-test-far settle
 [ "$(boardcol)" = other ] && ok "the clear goes to the board the row was opened on, with the roster gone" || bad "$(fclast)"
 unset SALA_ROSTER_FILE
@@ -616,7 +629,37 @@ model_q Opus 5.5 5.6 "$OP-5-6" 1 | show; o0=$(opened); tick2 SALA_LANE_BEDROCK_O
 [ -z "$(keys)" ] && ok "the dialog's words above an input box: no key" || bad "keys: $(keys)"
 model_q Opus 5.5 5.6 "$OP-5-6" 1 | sed 's/1\. Yes/1. Yes, and more/' | show; tick2 SALA_LANE_BEDROCK_OPUS_MODEL=$OP-5-6
 [ -z "$(keys)" ] && ok "a reworded dialog: no key" || bad "keys: $(keys)"
-tmux send-keys -t sala-test-dlg Escape; rm -f "$HOME/q-model.txt"
+# a tall pane with the dialog near its top: the blank rows under it are not part of the screen's tail
+top40_blank() { ! tmux capture-pane -p -t "$(pane "$1")" | tail -n 40 | grep -q '[^[:space:]]'; }   # <suffix> → 0 when the raw last 40 rows are empty
+model_q Opus 5.5 5.6 "$OP-5-6" 1 | show; o0=$(opened)
+$T clear-history -t sala-test-dlg; $T resize-window -t sala-test-dlg -y 98
+waitfor 'top40_blank dlg' 20 || bad "the tall pane has no 40 blank rows under the dialog (fixture): $(screen dlg)"
+tick2 SALA_LANE_BEDROCK_OPUS_MODEL=$OP-5-6
+[ "$(keys)" = "enter " ] && [ "$(opened)" = "$o0" ] && ok "a 98-row pane, the dialog near its top: Enter, no row" || bad "tall pane: keys: $(keys); opens $o0 -> $(opened)"
+rm -f "$HOME/q-model.txt"
+# the same tall pane, each prompt the heal knows quoted in a conversation above an input box with an unsent draft: the first look sees the title near the
+# top now, and the strict readers must still refuse it. Each prompt is first drawn alone, so a fixture no reader knows cannot pass
+down() { rm -f "$HOME/q-model.txt"; tmux send-keys -t sala-test-dlg Escape; }   # take the screen that is up out of the pane
+put() {  # <text the screen ends with> — the screen on stdin, up in the pane at its prompt
+    waitfor 'screen dlg | grep -q "❯ *$"' 20 || bad "the pane did not come back to its prompt: $(screen dlg)"
+    { printf '\033[H\033[2J'; cat; } > "$MF"; : > "$KL"; tmux send-keys -t sala-test-dlg Enter
+    waitfor "screen dlg | grep -q '$1'" 20 || bad "the screen did not show: $(screen dlg)"
+}
+kind() { ( unset SALA_LANE_MODELS_SET; export SALA_LANE_BEDROCK_OPUS_MODEL=$OP-5-6; . "$ROOT/lib/common.sh"; . "$ROOT/lib/stuck.sh"; sq_heal_kind sala-test-dlg "$(pane dlg)" ); }
+quoted() {  # <kind> <footer word> <prompt text>
+    printf '%s\n' "$3" | put "$2"
+    [ "$(kind)" = "$1" ] && ok "a 98-row pane: the $1 prompt alone is read" || bad "the $1 fixture alone is not read: $(screen dlg)"
+    down
+    printf '%s\n' "● The screen said:" "" "$3" "" "────────────────────────────────────────" "❯ an unsent draft" "────────────────────────────────────────" "  ? for shortcuts" | put 'an unsent draft'
+    top40_blank dlg || bad "the tall pane has no 40 blank rows under the input box (fixture): $(screen dlg)"
+    tick2 SALA_LANE_BEDROCK_OPUS_MODEL=$OP-5-6
+    [ -z "$(keys)" ] && [ -z "$(kind)" ] && ok "a 98-row pane: the $1 prompt quoted above an unsent draft: no key" || bad "quoted $1: keys: $(keys); screen: $(screen dlg)"
+    down
+}
+quoted resume 'Esc to cancel' "$(printf '%s\n' '  This session is 6h 47m old and 165.4k tokens.' '' '  ❯ 1. Resume from summary (instant, recommended)' '    2. Resume full session as-is' '' '  Enter to confirm · Esc to cancel')"
+quoted resume 'esc to resume' "$(printf '%s\n' '  Resume this conversation?' '' '  ❯ 1. Resume' '    2. Start a new conversation' '' '  enter to confirm · esc to resume')"
+quoted picker 'Esc to cancel' "$(printf '%s\n' '  Select model' '' '  ❯ 1. Default' '    2. Opus' '' '  Enter to confirm · Esc to cancel')"
+quoted newer 'esc to cancel' "$(model_q Opus 5.5 5.6 "$OP-5-6" 1)"
 
 echo "== nothing sensitive or alarming anywhere"
 ! grep -qF -- "$TOKEN" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$DUMMY" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$HEX" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$HOOK" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" \
