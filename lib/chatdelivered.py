@@ -18,6 +18,9 @@ The pairing is the strip's, read from the web package (web/src/sala_web: stripfa
             row's text, a short label before it allowed).
             `reply` is that reply's uuid, `drawn_at` is null. Nothing can draw it before the owner's next turn: the sender is waiting on the owner, not lost. A row the
             hook has marked shown does not make `held` (the state stays `answered`); a drawn reply is `drawn` whatever the hold file says
+  A digest turn may answer with `sala chat send` (the chat store, web/src/sala_web/chatstore.py): then its messages, interim ones apart, are the reply too. One that was
+  drawn reads `drawn` and one that waits behind an earlier answer (deliveryqueue.send_states) reads `held`; `reply` is the store line's id.
+
   drawn     that reply is in the drawn log (either log file): `reply` and `drawn_at` (the log's time, in the owner's zone) are filled
             or a promise record (<state>/chat-record/promises, web/src/sala_web/promises.py) of the owner's request this message was sent for closed `shown` at or after the
             peer's answer, by the digest turn's own reply: the peer needs no `re` header then. The join is the launch's turn -> the owner's message(s) of that turn -> the record
@@ -61,8 +64,8 @@ def _web():
     src = os.path.join(ROOT, "web", "src")
     if src not in sys.path:
         sys.path.insert(0, src)
-    from sala_web import chatrendered, promises, stripfacts
-    return chatrendered, stripfacts, promises
+    from sala_web import chatrendered, chatstore, chatsuperseded, deliveryqueue, promises, stripfacts
+    return chatrendered, stripfacts, promises, chatstore, chatsuperseded, deliveryqueue
 
 
 def transcript_of(name, registry_file, projects):
@@ -165,10 +168,39 @@ def _record_drawn(facts, launch, end, records, digest):
     return r["closed_by"], r["closed_at"] / 1000
 
 
-def states(ids, transcript, drawn_paths, zone, note=sys.stderr, held_dir=None, root=None):
+def _turn_sent(raw, since):
+    """The sends (interim ones left out) in the store lines `raw` of the turn that was open at `since` (epoch seconds): from then to the Stop that closed it, and on
+    through the Stops that continued a blocked one."""
+    out, pending, closed = [], [], False
+    for r in raw:
+        ts = r.get("ts")
+        if not isinstance(ts, int) or ts < since * 1000:
+            continue
+        if r.get("kind") == "turn_end":
+            if closed and not r.get("continued"):
+                return out
+            out, pending, closed = out + pending, [], True
+        elif r.get("src") == "send" and r.get("status") == "ok" and r.get("label") != "pre-answer":
+            pending.append(r)
+    return out if closed else pending
+
+
+def _stored(CS, SUP, root, session):
+    """(the raw store lines of `session`, {id: queue state} of its sends); nothing when there is no store to ask or it cannot be read."""
+    if not root or not session:
+        return [], {}
+    try:
+        raw = CS._raw(Path(root), session, stem=CS.write_stem(Path(root), session))
+        return raw, CS.send_states(CS._fold(raw), SUP.released_at(Path(root)))
+    except Exception:       # a store that cannot be read leaves the answer to the transcript and the drawn log
+        return [], {}
+
+
+def states(ids, transcript, drawn_paths, zone, note=sys.stderr, held_dir=None, root=None, session=None):
     """{id: {state, reply, drawn_at}} for each of `ids`, from the transcript file (a path or None), the drawn log files `drawn_paths` (the rotated copy first) and the
-    reply-hold hook's rows for that conversation (in `held_dir`, default $XDG_STATE_HOME/cos-held-replies, read at the call)."""
-    CR, SF, PM = _web()
+    reply-hold hook's rows for that conversation (in `held_dir`, default $XDG_STATE_HOME/cos-held-replies, read at the call). `root` and `session`: whose chat store holds
+    the messages the session sent."""
+    CR, SF, PM, CS, SUP, DQ = _web()
     out = {i: {"state": "unknown", "reply": None, "drawn_at": None} for i in ids}
     if transcript is None:
         return out
@@ -188,6 +220,7 @@ def states(ids, transcript, drawn_paths, zone, note=sys.stderr, held_dir=None, r
     for d in sorted(CR.drawn_lines(drawn_paths), key=lambda d: d["ts"]):
         drawn.setdefault(d["uuid"], d["ts"])
     records = _closed_records(PM, root)
+    raw, queued = _stored(CS, SUP, root, session)
     for i in ids:
         w = launch_of.get(i)
         if w is None:
@@ -201,17 +234,21 @@ def states(ids, transcript, drawn_paths, zone, note=sys.stderr, held_dir=None, r
         if end is None or end.get("turn") is None:
             continue
         after = [r for r in replies if r.get("turn") == end["turn"] and r["ts"] >= end["ts"] and not r.get("void")]
-        if after:
-            o["reply"] = after[0]["uuid"]
-        hit = next((r for r in after if r["uuid"] in drawn), None)
+        sends = [r["id"] for r in _turn_sent(raw, end["ts"])] if queued else []
+        if sends or after:
+            o["reply"] = sends[0] if sends else after[0]["uuid"]
+        hit = next((u for u in [*sends, *(r["uuid"] for r in after)] if u in drawn), None)
         if hit is not None:
-            o["state"], o["reply"] = "drawn", hit["uuid"]
-            o["drawn_at"] = datetime.datetime.fromtimestamp(drawn[hit["uuid"]], zone).isoformat(timespec="seconds")
+            o["state"], o["reply"] = "drawn", hit
+            o["drawn_at"] = datetime.datetime.fromtimestamp(drawn[hit], zone).isoformat(timespec="seconds")
         else:
-            seen = _record_drawn(facts, w, end, records, {r["uuid"] for r in after})
+            seen = _record_drawn(facts, w, end, records, {*sends, *(r["uuid"] for r in after)})
+            waits = next((u for u in sends if queued.get(u) == DQ.WAITING), None)
             if seen is not None:
                 o["state"], o["reply"] = "drawn", seen[0]
                 o["drawn_at"] = datetime.datetime.fromtimestamp(seen[1], zone).isoformat(timespec="seconds")
+            elif waits is not None:
+                o["state"], o["reply"] = "held", waits
             elif held:
                 h = next((r for r in after if _is_held(r, held)), None)
                 if h is not None:
@@ -266,7 +303,7 @@ def main(argv, root, out=sys.stdout, err=sys.stderr, zone=None, registry_file=No
         return 2
     if zone is None:
         zone = datetime.datetime.now().astimezone().tzinfo
-    res = states(ids, path, [os.path.join(root, "chat-rendered.log.1"), os.path.join(root, "chat-rendered.log")], zone, err, held_dir, root)
+    res = states(ids, path, [os.path.join(root, "chat-rendered.log.1"), os.path.join(root, "chat-rendered.log")], zone, err, held_dir, root, session)
     if as_json:
         print(json.dumps(res, ensure_ascii=False), file=out)
     else:

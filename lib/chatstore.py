@@ -60,7 +60,7 @@ def run(verb: str) -> None:
             CS.void_last(Path(state), name, zone)
         bg = sum(len(d[k]) for k in ("background_tasks", "session_crons") if isinstance(d.get(k), list))
         CS.write_reply(Path(state), name, d.get("last_assistant_message"), bg, zone, continued=d.get("stop_hook_active") is True)
-        CS.write_turn_end(Path(state), name, bg, zone)      # every Stop: the turn is over (the wheel reads this), whether or not there was a reply
+        CS.write_turn_end(Path(state), name, bg, zone, continued=d.get("stop_hook_active") is True)      # every Stop: the turn is over (the wheel reads this), reply or not
     elif verb == "prompt":
         CS.write_input(Path(state), name, d.get("prompt"), "hook-prompt", zone)
 

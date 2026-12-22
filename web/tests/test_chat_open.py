@@ -190,6 +190,14 @@ def test_the_superseded_log_is_mode_600_capped_and_survives_a_damaged_line(tmp_p
     assert CS.uuids(tmp_path / "none") == frozenset() and CS.stamp(None) is None
 
 
+def test_a_tap_release_outlives_the_trimming_of_the_log(tmp_path):
+    CS.add(tmp_path, ["r:demo-chat:1"], now=10, key="released")
+    for n in range(2500):
+        CS.add(tmp_path, [f"reply-{n:05d}"], now=20)
+    assert CS.released_at(tmp_path) == {"r:demo-chat:1": 10} and "reply-00000" not in CS.uuids(tmp_path)
+    assert (tmp_path / CS.FILE).stat().st_size <= CS.CAP + 100
+
+
 def test_the_owners_bubble_of_a_click_turn_is_one_short_line():
     msgs = [{"role": "user", "blocks": [{"kind": "text", "text": CLICK}]}, {"role": "user", "blocks": [{"kind": "text", "text": "thanks"}]}]
     shown = OB.tap_view(msgs)

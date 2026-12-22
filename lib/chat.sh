@@ -51,7 +51,7 @@ USAGE
 }
 case "${1:-}" in
     ''|-h|--help|help) chat_usage; [ -n "${1:-}" ] || exit 2; exit 0 ;;
-    send) shift; export SALA_STATE_DIR SALA_TZ SALA_REG_DIR; exec python3 -I -S "$SALA_ROOT/lib/chatsend.py" "$@" ;;
+    send) shift; export SALA_STATE_DIR SALA_TZ SALA_REG_DIR SALA_PROJECTS; exec python3 -I -S "$SALA_ROOT/lib/chatsend.py" "$@" ;;
     log|delivered) case "${2:-}" in -h|--help) chat_usage; exit 0 ;; esac ;;
     settle) shift; case "${1:-}" in -h|--help) chat_usage; exit 0 ;; esac
             export SALA_STATE_DIR SALA_SESSIONS_FILE SALA_PROJECTS; exec python3 -I -S "$SALA_ROOT/lib/chatsettle.py" "$@" ;;

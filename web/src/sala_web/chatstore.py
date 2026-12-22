@@ -27,13 +27,16 @@ chat. A reply that opens with `[sessions only]` is `to` "sessions" whatever star
 reply was blocked and the session is writing again; that line is voided (`void_last`). The writer takes `status="refused"` when the caller knows.
 
 SENDS (`write_send`, `sala chat send`): a line the chat session stored on purpose, `src` "send". It also holds `send` (answer, urgent or news), and when given `soon`,
-`reason`, `kept` (the open promise ids it answers) or `reply_to` (an id named with `--to` that has no open record). The same words sent twice in one turn with the same
+`reason`, `at_once` (it showed when it was stored, and nothing takes it off), `kept` (the open promise ids it answers) or `reply_to` (an id named with `--to` that has no open record). The same words sent twice in one turn with the same
 `--to`, interim and soon, and no turn_end between them, are one line (a blocked Stop writes a turn_end too: the send repeated after it is a second line, which shows,
 while the other guess would lose a real send), except that an urgent send is only ever a repeat of an urgent one with the same reason. A sent line is never taken for the copy of
 transcript text: the screen, the panel and the notice read it from the store as sent.
 An urgent send's body opens with the urgent line readyauto.py reads. The Stop's final reply of a turn that sent an answer or an urgent message (not an interim one), or
 those same words, is stored to "sessions" and marked `covered`: the send already said it, so it counts and rings as nothing. A turn starts after the last input line
-(or claim) or turn_end; for the final reply of a Stop that continues a blocked one, after the last input line (or claim). A void (`void_last`) never names a sent line.
+(or claim) or turn_end; for the final reply of a Stop that continues a blocked one, after the turn_end before the blocked Stop's own (its turn_end line is marked
+`continued`, so a chain of blocked Stops is stepped over whole) and after the last input line (or claim). An interim send repeated while the promise it opened is
+still open, with no input line since, is one line whatever turn_end lies between. A void (`void_last`) never names a sent line. Whether a send is drawn now, waits
+or was withdrawn is deliveryqueue.send_states over these lines (`send_states`), whatever started the turn it was sent in.
 
 LIMITS AND NAMES. The live file stays under ROLL_BYTES (8 MiB) and holds no day older than ROLL_DAYS (90): past either, the writer (right after it wrote its line, still
 under the lock) moves the old lines to <session>.<day>.<last seq>.jsonl.gz, gzip, byte for byte, and keeps the newest lines, at most KEEP_BYTES, in the live file. `seq`
@@ -72,9 +75,11 @@ from pathlib import Path
 
 from . import chatkeep as KP
 from . import chatrecord as RC
+from . import chatsuperseded as SUP
 from . import config as CFG
 from . import chatturns as CT
 from . import clientkind as CK
+from . import deliveryqueue as DQ
 from . import promises as PM
 from .readyauto import urgent_mark
 from . import transcript as TR
@@ -791,12 +796,19 @@ def turn_ended(raw: list[dict]) -> bool:
     return ended
 
 
-def _turn_sends(raw: list[dict], ends: bool) -> list[dict]:
-    """The sent lines of the turn that is open at the end of `raw`: after the last input line or claim, and, with `ends`, after the last turn_end (see SENDS)."""
-    start = 0
-    for i, r in enumerate(raw):
+def _turn_sends(raw: list[dict], ends: bool, blocked: bool = False) -> list[dict]:
+    """The sent lines of the turn that is open at the end of `raw`: after the last input line or claim, and, with `ends`, after the last turn_end. `blocked`: the
+    Stop asking continues a blocked one, so the blocked Stop's turn_end (and those of the blocked Stops before it) ends no turn (see SENDS)."""
+    cuts = [i for i, r in enumerate(raw) if r.get("kind") == "turn_end"] if ends else []
+    if blocked:
+        while cuts and raw[cuts[-1]].get("continued"):
+            cuts.pop()
+        del cuts[-1:]
+    start = cuts[-1] + 1 if cuts else 0
+    for i in range(start, len(raw)):
+        r = raw[i]
         kind = r.get("kind")
-        if kind == "claim" or (ends and kind == "turn_end") or (kind == "text" and r.get("from") in ("user", "other") and r.get("src") != "web"):
+        if kind == "claim" or (kind == "text" and r.get("from") in ("user", "other") and r.get("src") != "web"):
             start = i + 1
     return [r for r in raw[start:] if r.get("src") == "send" and r.get("status") == "ok"]
 
@@ -808,11 +820,11 @@ def _sent_covers(sends: list[dict], text: str) -> bool:
 
 
 def write_send(root: Path, session: str, body: str, *, send: str, owner: str, interim: bool = False, soon: bool = False, reason: str = "",
-               to_id: str = "", zone=None, ts_ms: int | None = None) -> tuple[str, bool]:
+               to_id: str = "", zone=None, ts_ms: int | None = None, transcript: Path | None = None) -> tuple[str, bool]:
     """Store a message the chat session sends (`sala chat send`): (its line id, True when this call wrote it). `to_id`: a promise record id; an open one of this
     session goes in `kept` (it closes when the chat draws the line), any other in `reply_to`. `interim` opens a promise record with the line. The same words already
     sent in this turn with the same `to_id`, `interim` and `soon` (for urgent: the same urgent message, reason included): that line's id and False. Raises ValueError for a message that is refused and OSError when the line or its record cannot be written; either
-    way nothing is stored."""
+    way nothing is stored. `transcript`: the calling session's (`_at_once`)."""
     if any(i != to_id for i in CT.kept_ids(body)):
         raise ValueError("name the promise with --to q:<id>, not with a kept marker")
     body = CT.split_label(CT.strip_markers(body))[1].strip()
@@ -842,6 +854,14 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         else:
             extra["reply_to"] = to_id
     had: list[str] = []
+    ts_ms = int(time.time() * 1000) if ts_ms is None else int(ts_ms)
+    code = ("now" if send == "urgent" or soon else "send") + ("-interim" if interim else "")
+    marks = (0, 0)      # read before the store's lock is taken: the hooks of the same session wait on it
+    if transcript is not None:
+        try:
+            marks = _turn_marks(transcript)
+        except Exception as e:      # noqa: BLE001 - a transcript that cannot be read never stops a send: the store alone decides
+            log.warning("chat store: the transcript could not be read: %s", type(e).__name__)
 
     def repeats(r: dict) -> bool:
         if (r.get("reply_to") or (r.get("kept") or [""])[0], r.get("label") == "pre-answer", bool(r.get("soon"))) != (to_id, interim, soon):
@@ -851,14 +871,73 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         return _words_of(r.get("body")) == words
 
     def once(stem: str) -> str | None:
-        had.extend(r["id"] for r in _turn_sends(_raw(root, session, stem=stem), ends=True) if repeats(r))
-        return had[0] if had else None
+        raw = _raw(root, session, stem=stem)
+        had.extend(r["id"] for r in _turn_sends(raw, ends=True) if repeats(r))
+        if interim and not had:      # sent again after a blocked Stop: the promise it opened is still open, and a second line would open a second one
+            open_ids = {rec["id"] for _, rec in PM.open_of(root, session)}
+            had.extend(r["id"] for r in _turn_sends(raw, ends=False) if r["id"] in open_ids and repeats(r))
+        if had:
+            return had[0]
+        if _at_once(root, session, raw, code, ts_ms, marks):
+            extra["at_once"] = True
+        return None
 
     def opened(line: dict, stem: str) -> None:
         PM.open_for(root, session, line, stem)
     rid = append(root, session, frm=session, to="user", body=body, label="pre-answer" if interim else "answer" if send == "answer" else None, src="send",
                  ts_ms=ts_ms, zone=zone, kept=kept, extra=extra, once=once, within=opened if interim else None, strict=True)
     return rid, not had
+
+
+def _at_once(root: Path, session: str, raw: list[dict], code: str, ts_ms: int, marks: tuple[int, int]) -> bool:
+    """Whether a send of queue code `code`, stored now after the lines `raw`, shows at once. It is kept on the send's line (`at_once`), so nothing written later
+    takes it off the screen: a Stop hook's refusal, learned only at the next Stop, voids a reply that may have been what opened the chat. `marks` (`_turn_marks`)
+    are two things the store cannot say yet: when the session read a message of his (one he typed while a turn ran is stored when he sends it), and that a Stop
+    hook has sent back the reply the store holds last."""
+    read, sent_back = marks
+    rows = _fold(raw)
+    queue = [(r["id"], r["ts"] if type(r.get("ts")) is int else 0, chat_code(r)) for r in rows if r.get("kind") == "text"]
+    last = _last_reply(rows, session)
+    if last is not None and chat_code(last) == "reply" and sent_back >= last["ts"]:
+        queue = [q for q in queue if q[0] != last["id"]]
+    if read:      # from then on the chat is open, as after an interim line
+        k = len(queue)
+        while k and queue[k - 1][1] > read:
+            k -= 1
+        queue.insert(k, ("", read, "interim"))
+    return DQ.send_states([*queue, ("new", ts_ms, code)], SUP.released_at(root))["new"] == DQ.SHOWN
+
+
+MARKS_FIRST, MARKS_MAX = 1 << 20, 16 << 20      # how much of a transcript's end `_turn_marks` reads: first, and at most
+_SLASH_COMMAND = re.compile(r"/[A-Za-z][\w:-]*(?:\s|$)")      # `/model x`, `/plugin:name`; a path (`/srv/x`) is not one
+
+
+def _is_command(d: dict, text: str) -> bool:
+    """Whether the transcript line `d`, taken for a message of his, is a command to the CLI, which the store holds no line for: a `!` or slash command typed in
+    the pane (a `user` line with no origin), or a slash command queued while a turn ran."""
+    if d.get("type") == "user":
+        return not d.get("origin")
+    return bool(_SLASH_COMMAND.match(text))
+
+
+def _turn_marks(path: Path) -> tuple[int, int]:
+    """(when the session last read a message of his, when a Stop hook last sent a reply back), epoch ms, from the end of the transcript `path`; 0 for none found
+    in its last MARKS_MAX bytes. A message typed while a turn ran is stamped when it was read (transcript.as_delivered)."""
+    size = path.stat().st_size
+    window = MARKS_FIRST
+    while True:
+        read = sent_back = 0
+        for d in CT._read_window(path, size, window):
+            u = CT.classify_user(d)
+            if u is None:
+                continue
+            if u["text"].startswith(CT._CONTINUATION_TEXT):
+                sent_back = u["ts"] or sent_back
+            elif u["by"] == "human" and not _is_command(d, u["text"]) and chat_code({"from": "user", "status": "ok", "body": u["text"], "uploads": u["images"]}) == "owner":
+                read = u["ts"] or read
+        if read or window >= min(size, MARKS_MAX):
+            return read, sent_back
+        window = MARKS_MAX
 
 
 def write_reply(root: Path, session: str, text: str, bg: int = 0, zone=None, ts_ms: int | None = None, status: str = "ok",
@@ -877,7 +956,7 @@ def write_reply(root: Path, session: str, text: str, bg: int = 0, zone=None, ts_
         return None      # a message another session delivered started this turn and the reply has nothing to read: never queued for the owner
     if to == "user" and not delivers_to_chat(origin, text):
         to = "sessions"  # the sending side decides: a turn his own prompt did not start has no reply in his chat (kept in the record, off the chat)
-    covered = _sent_covers(_turn_sends(_raw(root, session, stem=write_stem(root, session)), ends=not continued), body)
+    covered = _sent_covers(_turn_sends(_raw(root, session, stem=write_stem(root, session)), ends=True, blocked=continued), body)
     if covered:
         to = "sessions"  # the turn already sent its message (SENDS)
 
@@ -936,17 +1015,24 @@ def peer_turn(root: Path, session: str) -> bool:
     return turn_origin(root, session) in ("other", "notice", "scheduled")
 
 
-def write_turn_end(root: Path, session: str, bg: int = 0, zone=None, ts_ms: int | None = None) -> str | None:
-    """The Stop hook's mark that the session's turn is over, written for every Stop (a reply or not, to the owner or not) after the reply's own line."""
-    return append(root, session, frm=session, to="user", kind="turn_end", bg=bg, src="hook-stop", ts_ms=ts_ms, zone=zone)
+def write_turn_end(root: Path, session: str, bg: int = 0, zone=None, ts_ms: int | None = None, continued: bool = False) -> str | None:
+    """The Stop hook's mark that the session's turn is over, written for every Stop (a reply or not, to the owner or not) after the reply's own line. `continued`:
+    the Stop follows a blocked one."""
+    return append(root, session, frm=session, to="user", kind="turn_end", bg=bg, src="hook-stop", ts_ms=ts_ms, zone=zone,
+                  extra={"continued": True} if continued else None)
+
+
+def _last_reply(rows: list[dict], session: str) -> dict | None:
+    """The last reply a Stop of `session` stored, voided or not, of `rows` (`lines`' rows)."""
+    return next((r for r in reversed(rows) if r["from"] == session and r["kind"] == "text" and r["to"] != session and r.get("src") == "hook-stop"), None)
 
 
 def void_last(root: Path, session: str, zone=None) -> str | None:
     """A Stop that arrives with stop_hook_active true: the session's last stored reply was blocked. Appends a void line for it when it is still `ok`."""
-    last = [r for r in lines(root, session) if r["from"] == session and r["kind"] == "text" and r["to"] != session and r.get("src") == "hook-stop"]
-    if not last or last[-1]["status"] != "ok":
+    last = _last_reply(lines(root, session), session)
+    if last is None or last["status"] != "ok":
         return None
-    ref = last[-1]["id"]
+    ref = last["id"]
     return append(root, session, frm=session, to="user", kind="void", ref=ref, src="hook-stop", zone=zone, within=lambda line, stem: PM.void_for(root, session, ref))
 
 
@@ -1074,7 +1160,7 @@ def append_recovered(root: Path, session: str, text: str, ts_ms: int, zone=None)
             tail = _stored_tail(fd)
             if _holds(tail, _own_names(root, session), body, ts_ms):
                 return None
-            covered = _sent_covers(_turn_sends(tail, ends=True), body)
+            covered = _sent_covers(_turn_sends([r for r in tail if (r.get("ts") or 0) <= ts_ms], ends=True), body)      # a newer turn's send covers no older reply
             if covered:
                 to = "sessions"
             seq = _next_seq(d, fd, left)
@@ -1238,6 +1324,30 @@ def _fold(raw: list[dict]) -> list[dict]:
             d["from"] = "other"      # stored as the owner's before the rules knew it; the file is append-only, so only what is read changes
         out.append(d)
     return out
+
+
+def chat_code(r: dict) -> str:
+    """What the stored line `r` (as `lines` gives it) is to the send queue (deliveryqueue.send_states)."""
+    body = r.get("body") if isinstance(r.get("body"), str) else ""
+    if r.get("status") != "ok":
+        return ""      # a voided line: a refused reply, or a web message that never went in
+    if r.get("from") == "user":
+        text = CK.unstamp(body).strip()
+        typed_for_him = r.get("src") != "web" and (text.startswith(CT._CONTINUATION_TEXT) or "<task-notification" in text)
+        return "owner" if (text or r.get("uploads")) and not (typed_for_him or CT._SALA_MARK_AT_START.match(text) or CT.is_click(text)) else ""
+    if r.get("from") == "other" or r.get("to") != "user" or not body.strip():
+        return ""
+    interim = r.get("label") == "pre-answer"
+    if r.get("src") == "send":
+        return ("now" if r.get("send") == "urgent" or r.get("soon") or r.get("at_once") else "send") + ("-interim" if interim else "")
+    return "interim" if interim else "reply"
+
+
+def send_states(rows: list[dict], released: dict) -> dict[str, str]:
+    """{id: deliveryqueue.SHOWN, WAITING or WITHDRAWN} of the sends in `rows` (`lines`' rows); empty, and nothing is read, when there is none."""
+    if not any(r.get("src") == "send" for r in rows):
+        return {}
+    return DQ.send_states(((r["id"], r["ts"] if type(r.get("ts")) is int else 0, chat_code(r)) for r in rows if r.get("kind") == "text"), released)
 
 
 def read(root: Path, session: str, archive: bool = False) -> list[dict]:

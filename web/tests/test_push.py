@@ -31,6 +31,7 @@ from starlette.testclient import TestClient
 
 from sala_web import chatcausal as CC
 from sala_web import chatstore as CS
+from sala_web import chatsuperseded as SUP
 from sala_web import chatthread as TH
 from sala_web import chatturns as CT
 from sala_web import chatunread as CU
@@ -1373,6 +1374,52 @@ def test_a_sent_message_rings_from_the_store_and_never_as_a_transcript_reply(sto
     rid = CS.write_send(stored.settings.sala_state_dir, NAME, "Deploy done.", send="answer", owner="Rowan", ts_ms=int((stored.clock + 0.6) * 1000))[0]
     assert [(m["body"], m["url"]) for m in stored.tick()] == [("Deploy done.", f"chat#m={quote(rid, safe='')}")]      # no transcript line is waited for
     assert stored.tick(later=600) == []
+
+
+def _sends(stored, *messages):
+    """Each (kind, words[, interim]) of `messages` sent by `sala chat send`, with a tick after each: the bodies rung."""
+    rung = []
+    for kind, words, *interim in messages:
+        CS.write_send(stored.settings.sala_state_dir, NAME, words, send=kind, interim=bool(interim), reason="writes fail" if kind == "urgent" else "", owner="Rowan",
+                      ts_ms=int((stored.clock + 0.1) * 1000))
+        rung += [m["body"] for m in stored.tick()]
+    return rung
+
+
+def test_an_answer_and_an_urgent_send_ring_and_a_waiting_one_does_not(stored):
+    stored.put("typed", "status?", later=0)
+    got = _sends(stored, ("answer", "Answer A."), ("answer", "Answer B."), ("urgent", "Urgent C."))
+    assert got == ["Answer A.", "Urgent C."], got
+    waiting = [r["id"] for r in CS.lines(stored.settings.sala_state_dir, NAME) if r["body"] == "Answer B."]
+    SUP.add(stored.settings.sala_state_dir, waiting, stored.clock, key="released")
+    assert stored.tick() == [] and stored.tick(later=600) == []      # the tap shows it; he is looking at it
+
+
+@pytest.mark.parametrize("tapped", [False, True], ids=["shows", "tapped"])
+def test_a_send_that_waits_behind_a_refused_reply_rings_when_it_shows(stored, tapped):
+    stored.put("typed", "status?", later=0)
+    stored.put("reply", "The build is green.", later=0.05)
+    stored.tick()
+    assert _sends(stored, ("answer", "Green, and deployed.")) == []      # it waits: nothing yet says the reply was sent back
+    root = stored.settings.sala_state_dir
+    if tapped:
+        SUP.add(root, [r["id"] for r in CS.lines(root, NAME) if r["body"] == "Green, and deployed."], stored.clock, key="released")
+        assert stored.tick() == []
+    CS.void_last(root, NAME)      # the next Stop says the reply was refused
+    assert [m["body"] for m in stored.tick()] == ([] if tapped else ["Green, and deployed."])
+    assert stored.tick(later=600) == []
+
+
+def test_news_never_rings(stored):
+    stored.put("typed", "status?", later=0)
+    assert _sends(stored, ("news", "A release went out.")) == []
+
+
+@pytest.mark.parametrize("started", ["Another Claude session sent a message:\nfrom: helper\n\nThe build finished.", "<task-notification>done</task-notification>"],
+                         ids=["peer", "notice"])
+def test_a_send_rings_whatever_started_the_turn(stored, started):
+    stored.put("delivered", started, later=0)
+    assert _sends(stored, ("answer", "The build is green.")) == ["The build is green."]
 
 
 def test_two_replies_between_two_ticks_ring_once_and_a_later_one_rings_again(stored):

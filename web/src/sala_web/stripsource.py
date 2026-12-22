@@ -113,13 +113,14 @@ def _with_store(facts: dict, state_dir: Path, name: str | None, now: float, cach
 
 
 def _held(base: dict, rows: list[dict], state_dir: Path, name: str | None, now: float, cache: dict, path: Path, owner: str) -> list[dict]:
-    """The replies the chat holds back, oldest first: a tap on the row of one is the only way to it. Two kinds, one shape:
+    """The replies the chat holds back, oldest first: a tap on the row of one is the only way to it. Three kinds, one shape:
       a digest     the reply to a message of his that he wrote past (a row of the projection, `rows`, that is answer-ready): a tap asks for it to be written fresh, and only
                    the oldest one can be opened (deliveryqueue.head)
       a peer's     the replies of a turn another session started (panelstore.peer_held), less the ones a row of the projection stands for: a tap releases them all
+      a send's     a message `sala chat send` stored that waits behind an answer (deliveryqueue.send_states): a tap releases that one
     Each: {"answer": the id a tap names, "ids": every id its replies go by (the store line's, the transcript copy's), "mid": the uuid of his message ("" for a peer's), "text": his
     words (""), "head": the first words of the reply, "sent": epoch seconds, "pressable": whether a tap opens it now, "past": whether he has written since (a peer's: he
-    went on without it), "release": the store ids a tap releases (a peer's only)}. `base`: the facts as the transcript gave them, which the store's work was paired with."""
+    went on without it), "release": the store ids a tap releases (a peer's and a send's)}. `base`: the facts as the transcript gave them, which the store's work was paired with."""
     from . import chatcausal as CC     # here, not at the top: chatcausal builds on this module
     ready = [r for r in rows if r["state"] == SP.ANSWER_READY and r.get("answer")]
     first = DQ.head(CC.held(path, owner, state_dir, now)) if ready else frozenset()
@@ -144,7 +145,24 @@ def _held(base: dict, rows: list[dict], state_dir: Path, name: str | None, now: 
             continue
         out.append({"answer": g[0]["id"], "ids": [i for m in g for i in (m["id"], m["copy"]) if i], "mid": "", "text": "", "head": SP.head_of(CT.unlabeled(CT.strip_markers(g[0]["text"]))),
                     "sent": int(g[0]["ts"] / 1000), "pressable": True, "past": past, "release": [m["id"] for m in g]})
+    if name and PS.stamp(state_dir, name):
+        try:
+            out += _waiting_sends(state_dir, name, cache, path)
+        except Exception as ex:      # noqa: BLE001 - the other rows are right without it
+            log.warning("strip-source: waiting sends not listed: %s", type(ex).__name__)
     return sorted(out, key=lambda h: h["sent"])
+
+
+def _waiting_sends(state_dir: Path, name: str, cache: dict, path: Path) -> list[dict]:
+    """`_held`'s rows for the sends that wait: from the store's lines in the session's slot (no read of its own past them)."""
+    mine = PS.slot(cache, state_dir, name, str(path))
+    with mine["lock"]:
+        lines = PS.lines_of(state_dir, name, mine)
+    if not any(lines.sent):
+        return []
+    states = DQ.send_states(zip(lines.ids, lines.ts, lines.code), CS.released_at(state_dir))
+    return [{"answer": i, "ids": [i], "mid": "", "text": "", "head": SP.head_of(words), "sent": int(ts / 1000), "pressable": True, "past": False, "release": [i]}
+            for i, ts, words in zip(lines.ids, lines.ts, lines.words) if states.get(i) == DQ.WAITING]
 
 
 def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None, facts_lock, owner: str | None = None) -> tuple[list[dict], frozenset, dict, list] | None:

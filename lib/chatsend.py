@@ -31,9 +31,11 @@ USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>] [--inte
   --soon            he has to decide within the hour
   --reason TEXT     why it is urgent (one line, 3 characters or more)
 
+  An answer or news sent after another answer waits on its "answer ready" row until he taps it; urgent and --soon show at once. His next message withdraws what
+  still waits; a promise row stays open.
   After a non-interim answer or an urgent message, or when it repeats a sent message word for word, the turn's final reply stays off the chat.
   The same words sent twice in one turn with the same --to, --interim and --soon are stored once; an urgent message is never
-  dropped as a repeat of another kind. After a turn end, a blocked one too, the same words are stored again.
+  dropped as a repeat of another kind. After a turn end, a blocked one too, the same words are stored again, except an --interim whose promise is still open.
   A --to that names no open promise still stores the message and warns on stderr.
 
   Exit: 0 stored, 1 refused or not written (nothing is stored), 2 a wrong call."""
@@ -101,12 +103,22 @@ def check(command: str, message: dict) -> None:
         raise Refused(f"the send check refused it (exit {done.returncode}){': ' + said if said else ''}")
 
 
+def transcript() -> Path | None:
+    """The calling session's transcript, None when there is none to find."""
+    from sala_web import transcript as TR
+    projects = os.environ.get("SALA_PROJECTS") or os.path.join(os.path.expanduser("~"), ".claude", "projects")
+    try:
+        return TR.transcript_path(Path(projects), os.getcwd(), os.environ.get("CLAUDE_CODE_SESSION_ID") or "")
+    except OSError:
+        return None
+
+
 def send(opts: dict) -> str:
     state_dir = os.environ.get("SALA_STATE_DIR") or ""
     if not state_dir:
         raise Refused("SALA_STATE_DIR is not set")
     sys.path.insert(0, str(HERE.parent / "web" / "src"))
-    from sala_web import chatstore as CS, config as CFG, tz
+    from sala_web import chatstore as CS, config as CFG, promises as PM, tz
     state = Path(state_dir)
     name = caller(state)
     if not CS.enabled():
@@ -120,12 +132,13 @@ def send(opts: dict) -> str:
     except Exception:      # noqa: BLE001 - as the hooks: no zone is the process's own
         zone = None
     rid, wrote = CS.write_send(state, name, body, send=opts["kind"], owner=CFG.owner_name(), interim=opts["interim"], soon=opts["soon"],
-                               reason=opts["reason"], to_id=(opts["to"] or "")[2:], zone=zone)
+                               reason=opts["reason"], to_id=(opts["to"] or "")[2:], zone=zone, transcript=transcript())
     if opts["to"] is not None and not any(r["id"] == rid and r.get("kept") for r in CS.lines(state, name)):
         print(f"sala chat send: warning: --to '{opts['to']}' names no open promise of this session; the message is stored and closes no row", file=sys.stderr)
+    promise = f"\npromise open: answer it with --to q:{rid}" if opts["interim"] and any(r["id"] == rid for _, r in PM.open_of(state, name)) else ""
     if not wrote:
-        return f"already sent this turn as {rid}; stored once"
-    return f"sent {rid}" + (f"\npromise open: answer it with --to q:{rid}" if opts["interim"] else "")
+        return f"already sent this turn as {rid}; stored once{promise}"
+    return f"sent {rid}{promise}"
 
 
 def main(argv: list[str]) -> int:

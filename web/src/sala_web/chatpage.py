@@ -105,8 +105,9 @@ def waiting(board_doc: dict, your_move: list[dict] | None = None) -> list[dict]:
 
 def panel(state_dir: Path, name: str, sess, projects_dir: Path, owner: str, now_ms: int, cache: dict) -> list[dict]:
     """The panel's rows: the open promise records of session `name`, with what the chat store says of each one's reply, and the replies the chat holds back
-    (promiserows.compute). A failed read of the store or of the held replies drops no record: its row says less."""
-    from . import chatcausal as CC, chatstore as CST     # here, not at the top: both build on chatkeep, which imports this module
+    (promiserows.compute). A failed read of the store or of the held replies drops no record: its row says less. A sent answer his next message withdrew
+    (deliveryqueue.send_states) answers nothing here: its record stays open and its row goes back to working."""
+    from . import chatcausal as CC, chatstore as CST, chatsuperseded as SUP, deliveryqueue as DQ     # here, not at the top: they build on chatkeep, which imports this module
     mine = [r for _, r in PM.of_session(state_dir, name)]
     records = [r for r in mine if r.get("state") == PM.OPEN]
     removed = [r for r in mine if r.get("why") == PM.REMOVED]
@@ -114,10 +115,12 @@ def panel(state_dir: Path, name: str, sess, projects_dir: Path, owner: str, now_
     answered, held = {}, []
     try:
         # the store is read again only when its file or the set of open records changed: a poll every few seconds does not parse the day's lines each time
-        key = (PS.stamp(state_dir, name), tuple(sorted(r["id"] for r in known)))
+        key = (PS.stamp(state_dir, name), SUP.stamp(state_dir), tuple(sorted(r["id"] for r in known)))
         memo = cache.get("promise-answered")      # one slot: the chat session's; a record id names its session, so another's records make another key
         if known and (memo is None or memo[0] != key):
-            memo = cache["promise-answered"] = (key, {i: lines[-1]["id"] for i, lines in PM.answered(CST.lines(state_dir, name), known).items()})
+            got = CST.lines(state_dir, name)
+            gone = {i for i, s in CST.send_states(got, SUP.released_at(state_dir)).items() if s == DQ.WITHDRAWN}
+            memo = cache["promise-answered"] = (key, {i: lines[-1]["id"] for i, lines in PM.answered([r for r in got if r["id"] not in gone], known).items()})
         answered = memo[1] if known else {}
     except Exception as ex:      # noqa: BLE001
         log.warning("promise panel: replies not read: %s", type(ex).__name__)

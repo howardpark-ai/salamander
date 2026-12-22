@@ -25,6 +25,11 @@ strip's own projection, "pre-answer" while some row is open just before the mess
 Times are numbers in one unit chosen by the caller (the chat's turns give milliseconds, the strip's facts seconds): `decide` only compares them. A reply written at the
 same time as the owner's message is not before it (a tie goes to the reply).
 
+THE SENDS (`send_states`): a message the chat session stored with `sala chat send` is queued here over the stored lines, not over the transcript. It is shown at
+once when the last chat line is the owner's or an interim one, or there is none, and an urgent or `--soon` one always; after an answer (or news) it waits on its
+"answer ready" row. One that showed when it was stored stays shown (chatstore._at_once: it queues as an urgent one does). A tap releases a waiting one; the owner's next message withdraws what still waits (its promise record is not touched). A reply the Stop stored
+before any send, or beside one, is a chat line for this rule and is itself decided by `decide`.
+
 This module is pure: it reads no file, no clock and no global, and imports nothing of the app.
 """
 
@@ -99,6 +104,40 @@ def decide(reply: ReplyFacts, ctx: Ctx) -> Decision:
     if not gate_open(ctx):
         return Decision(HOLD, GATE)
     return Decision(DELIVER, OPEN_GATE)
+
+
+SHOWN, WAITING, WITHDRAWN = "shown", "waiting", "withdrawn"
+
+
+def send_states(lines, released) -> dict[str, str]:
+    """{id: SHOWN, WAITING or WITHDRAWN} for every send among `lines`.
+    lines     (id, ts in ms, code) of each stored line, in store order. code: "owner" (his message), "send", "now" (urgent or `--soon`), "send-interim" and
+              "now-interim" (the sends), "reply" and "interim" (a final reply shown in the chat), "" (a line the chat does not hold)
+    released  {id: epoch seconds} of the taps on "answer ready" rows: a waiting send is in the chat from its tap on, so the lines written after it see it there."""
+    state: dict[str, str] = {}
+    waiting: dict[str, bool] = {}      # id -> whether it leaves the chat open (an interim) once shown
+    open_ = True
+    for lid, ts, code in lines:
+        if waiting and released:
+            due = sorted((released[i] * 1000, i) for i in waiting if i in released and released[i] * 1000 <= ts)
+            for _, i in due:
+                state[i], open_ = SHOWN, waiting.pop(i)
+        if code == "owner":
+            state.update(dict.fromkeys(waiting, WITHDRAWN))
+            waiting.clear()
+            open_ = True
+        elif code.startswith(("send", "now")):
+            leaves = code.endswith("interim")
+            if open_ or code.startswith("now"):
+                state[lid], open_ = SHOWN, leaves
+            else:
+                state[lid], waiting[lid] = WAITING, leaves
+        elif code:
+            open_ = code == "interim"
+    for i in released:
+        if i in state:
+            state[i] = SHOWN      # tapped after the last line, or after his message had withdrawn it
+    return state
 
 
 def head(queue: list) -> frozenset:
