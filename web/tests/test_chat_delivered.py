@@ -28,6 +28,7 @@ from pathlib import Path
 
 import pytest
 
+from sala_web import chatstore as CS
 from test_strip_facts import CODE, T0, assistant, peer, say, sent, use, user, write
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -295,6 +296,35 @@ def test_it_writes_nothing_and_loads_with_the_standard_library_alone(box, tmp_pa
     assert (done.returncode, done.stderr) == (0, "")
     assert json.loads(done.stdout) == {A: {"state": "drawn", "reply": "a3", "drawn_at": "2026-12-09T16:50:03+04:00"}, B: {"state": "unknown", "reply": None, "drawn_at": None}}
     assert _tree(*watched) == before
+
+
+# ---------- sends: the digest turn answers with `sala chat send`, so what the owner is shown is the stored line ----------
+
+def send_answer(box, monkeypatch, body, sec, **kw):
+    monkeypatch.setattr(CS, "ROLL_DAYS", 10 ** 6)      # the lines are written at the transcript's own dates, so they must not roll away
+    return CS.write_send(box.root, "chat-a", body, send="answer", owner="Rowan", ts_ms=int((T0 + sec) * 1000), **kw)[0]
+
+
+def test_a_drawn_send_of_the_digest_turn_is_the_drawn_reply(box, monkeypatch):
+    box.transcript(conversation(*answered(text="sent it")))
+    line = send_answer(box, monkeypatch, "They looked.", 7)
+    assert box.states(A)[A]["state"] == "answered"
+    box.drawn((line, STAMP))
+    assert box.states(A) == {A: {"state": "drawn", "reply": line, "drawn_at": "2026-12-09T16:50:03+04:00"}}
+
+
+def test_a_send_that_waits_behind_an_answer_is_held(box, monkeypatch):
+    box.transcript(conversation(*answered(text="sent it")))
+    send_answer(box, monkeypatch, "An earlier answer.", 1)
+    line = send_answer(box, monkeypatch, "They looked.", 7)
+    assert box.states(A) == {A: {"state": "held", "reply": line, "drawn_at": None}}
+
+
+def test_an_interim_send_is_not_the_answer(box, monkeypatch):
+    box.transcript(conversation(*answered(text="sent it")))
+    line = send_answer(box, monkeypatch, "Reading their reply.", 7, interim=True)
+    box.drawn((line, STAMP))
+    assert box.states(A)[A] == {"state": "answered", "reply": "a3", "drawn_at": None}
 
 
 # ---------- held: the owner's reply-hold hook keeps the reply back until the owner's next turn ----------
