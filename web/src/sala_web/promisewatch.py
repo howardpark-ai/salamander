@@ -66,18 +66,18 @@ def _copies(rows: list[dict], need: list[dict], sess, projects_dir: Path, root: 
     return {ln.r["id"]: msgs[i]["uuid"] for i, ln in CV._match(lines, msgs).items()}
 
 
-def drawn_ids(root: Path, name: str, ids: dict[str, str], sess, projects_dir: Path, owner: str, cache: dict) -> dict[str, str]:
-    """{record id: the uuid the chat draws its answer under} for `ids` ({record id: the answer's store line id}): the transcript copy's, as the thread draws it
-    (chatview), else the store id (a reply the store alone holds is drawn under it). Kept in `cache` while the store, the transcript and `ids` are unchanged."""
+def drawn_ids(root: Path, name: str, ids: set[str], sess, projects_dir: Path, owner: str, cache: dict) -> dict[str, str]:
+    """{store line id: the uuid the chat draws that message under} for the `ids` the store has: the transcript copy's, as the thread draws it (chatview), else the
+    store id (a message the session's transcript does not hold is drawn under it). Kept in `cache` while the store, the transcript and `ids` are unchanged."""
     path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id)
     st = None if path is None else path.stat()
-    key = (PS.stamp(root, name), sess.session_id, st and (st.st_size, st.st_mtime_ns), tuple(sorted(ids.items())))
+    key = (PS.stamp(root, name), sess.session_id, st and (st.st_size, st.st_mtime_ns), tuple(sorted(ids)))
     memo = cache.get("promise-drawn")
     if memo is None or memo[0] != key:
         rows = CS.lines(root, name)
-        need = [d for d in rows if d.get("id") in set(ids.values())]
+        need = [d for d in rows if d.get("id") in ids]
         copies = _copies(rows, need, sess, projects_dir, root, owner, cache)
-        memo = cache["promise-drawn"] = (key, {rid: copies.get(i, i) for rid, i in ids.items()})
+        memo = cache["promise-drawn"] = (key, {d["id"]: copies.get(d["id"], d["id"]) for d in need})
     return memo[1]
 
 

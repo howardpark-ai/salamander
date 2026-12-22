@@ -236,9 +236,9 @@ window.SalaThreadLayer = (() => {
     const mine = st, f = state.focusAt;
     if (!f || f.name !== mine.name || !mine.loaded || mine.focusing) return;
     mine.focusing = true;
-    const here = () => mine.items.some((m) => m.uuid === f.uuid);
-    // an arrived row's answer (`f.answer`) has no line to aim at: paged to until it is here
-    for (let i = 0; i < FOCUS_PAGES && !here() && !mine.start && (f.answer || (f.session === mine.sid && Number.isInteger(f.pos) && mine.before > f.pos)); i++) {
+    const here = (uuid = f.uuid) => mine.items.some((m) => m.uuid === uuid);
+    // an arrived row's answer (`f.answer`) has no line to aim at: paged to until it is here, or until its prompt (`f.prompt`) is: an answer stands after its prompt
+    for (let i = 0; i < FOCUS_PAGES && !here() && !(f.prompt && here(f.prompt)) && !mine.start && (f.answer || (f.session === mine.sid && Number.isInteger(f.pos) && mine.before > f.pos)); i++) {
       const added = await loadOlderThread();
       if (mine !== st) return;
       if (!added) break;
@@ -247,6 +247,8 @@ window.SalaThreadLayer = (() => {
     if (!here() && Number.isInteger(f.pos)) await borrowEntry(mine, f);
     if (mine !== st) return;
     mine.focusing = false;
+    // the thread was read back past where the answer would be and does not have it: the row's prompt instead (a page that failed to read leaves the note)
+    if (f.prompt && !here() && (here(f.prompt) || mine.start)) { f.uuid = f.prompt; f.answer = false; }
     state.focusAt = f;
     focusEntry($("#chat"));
   }
