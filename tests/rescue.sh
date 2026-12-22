@@ -34,11 +34,10 @@ mkdir -p "$HOME/.config/anthropic" "$HOME/.claude-team"; (umask 077; printf '%s\
 printf '{"fake":true}\n' > "$HOME/.claude-team/.credentials.json"
 FAKEMOD=""
 cleanup() {
-    local f p; for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
+    local f; for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
     [ -n "$FAKEMOD" ] && kill "$FAKEMOD" 2>/dev/null
     $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
-    for p in $(pgrep -x claude); do [ "$HOME/.local/share/claude/versions/9.9.9" -ef "/proc/$p/exe" ] && kill -9 "$p" 2>/dev/null; done
-    pkill -x fakechild 2>/dev/null   # a fake's child outliving a killed fake (PDEATHSIG covers the usual case)
+    kill_fake_claude "$HOME/.local/share/claude/versions/9.9.9"   # its children too: the same binary and HOME
     rm -rf "$HOME" 2>/dev/null; true
 }; trap cleanup EXIT
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
