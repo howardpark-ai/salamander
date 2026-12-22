@@ -907,6 +907,15 @@ def _at_once(root: Path, session: str, raw: list[dict], code: str, ts_ms: int, m
 
 
 MARKS_FIRST, MARKS_MAX = 1 << 20, 16 << 20      # how much of a transcript's end `_turn_marks` reads: first, and at most
+_SLASH_COMMAND = re.compile(r"/[A-Za-z][\w:-]*(?:\s|$)")      # `/model x`, `/plugin:name`; a path (`/srv/x`) is not one
+
+
+def _is_command(d: dict, text: str) -> bool:
+    """Whether the transcript line `d`, taken for a message of his, is a command to the CLI, which the store holds no line for: a `!` or slash command typed in
+    the pane (a `user` line with no origin), or a slash command queued while a turn ran."""
+    if d.get("type") == "user":
+        return not d.get("origin")
+    return bool(_SLASH_COMMAND.match(text))
 
 
 def _turn_marks(path: Path) -> tuple[int, int]:
@@ -922,7 +931,7 @@ def _turn_marks(path: Path) -> tuple[int, int]:
                 continue
             if u["text"].startswith(CT._CONTINUATION_TEXT):
                 sent_back = u["ts"] or sent_back
-            elif u["by"] == "human" and not u.get("bang") and chat_code({"from": "user", "status": "ok", "body": u["text"], "uploads": u["images"]}) == "owner":
+            elif u["by"] == "human" and not _is_command(d, u["text"]) and chat_code({"from": "user", "status": "ok", "body": u["text"], "uploads": u["images"]}) == "owner":
                 read = u["ts"] or read
         if read or window >= min(size, MARKS_MAX):
             return read, sent_back

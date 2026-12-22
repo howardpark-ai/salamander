@@ -282,6 +282,27 @@ def test_a_message_read_before_the_last_answer_opens_nothing(box, tmp_path):
     assert queue(box) == {"More on it.": DQ.WAITING}
 
 
+def command_typed() -> dict:
+    """A slash command typed in the pane, now: a `user` line with no origin."""
+    return {"type": "user", "uuid": "u-command", "timestamp": _iso(), "message": {"role": "user", "content":
+            "<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>"}}
+
+
+def command_queued() -> dict:
+    """A slash command entered while a turn ran, now."""
+    return {**queued("/model demo"), "timestamp": _iso()}
+
+
+@pytest.mark.parametrize("command", [command_typed, command_queued], ids=["typed", "queued"])
+def test_a_slash_command_is_not_a_message_of_his(box, tmp_path, command):
+    hook(box, "prompt", prompt="What happened?")
+    before = [human("What happened?", timestamp=_iso())]
+    hook(box, "stop", last_assistant_message="The disk filled up.")
+    ok(send(box, "Waiting before it.", "--kind", "answer", **told(tmp_path, *before)))
+    ok(send(box, "Sent after it.", "--kind", "answer", **told(tmp_path, *before, command())))      # the store has no line for a command
+    assert queue(box) == {"Waiting before it.": DQ.WAITING, "Sent after it.": DQ.WAITING}
+
+
 def test_a_shown_send_stays_when_the_reply_that_opened_the_chat_is_refused(box):
     hook(box, "prompt", prompt="What happened?")
     ok(send(box, "News first.", "--kind", "news"))
