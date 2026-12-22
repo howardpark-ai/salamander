@@ -1,15 +1,22 @@
 /* The Board page (index.html's #board-pane; app.js showBoardPage): the board's own page in one frame that fills the main area under the bar. The pane is the main
    column's flex child like every page, so on a wide screen the sidebar stays at the left, and on a phone the frame sits between the floating top controls (the pane pads
-   its top for them, v3-rail.css) and the tab bar at the foot of the column. */
+   its top for them, v3-rail.css) and the tab bar at the foot of the column. On a wide screen it starts at the window's top (below). */
 
 #board-pane { flex-direction: column; overflow: hidden; }
 body.board-open #chat-pane, body.board-open #terminal-pane, body.board-open #composer, body.board-open #overview-pane,
 body.board-open #menu-reload, body.board-open #top-tools, body.board-open #top-menu-btn, body.board-open #title .dot { display: none; }
 body.board-open #board-pane { display: flex; }
+/* the bar's Board link would lead to the page that is open, and it floats over the board's own top right corner */
+html[data-ui="v3"] body.board-open #v3-bar #v3-board { display: none; }
+/* a wide screen: no row is kept over the board's own header (the ⋯ button is not drawn here). The Android app's call button floats at the top right, so with it the room stays */
+@media (min-width: 761px) { html[data-ui="v3"] body.board-open:not(:has(#v3-bar.v3-has-call)) #main > #board-pane { padding-top: 0; } }
 #board-pane .board-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--bg); }
 
 /* the board's fragment (board-fragment.js): in place of the frame while the page is the home or an item page; it scrolls on its own, under the shell's bar */
 #board-pane .board-fragment, #board-pane .board-signin { display: none; }
 body.board-fragment #board-frame { display: none; }
 body.board-fragment #board-pane .board-fragment { display: block; flex: 1; min-height: 0; overflow: auto; background: var(--bg); }
+/* The board's `body` rules name its wrapper (board-fragment.js), and the board marks that wrapper display:contents, which draws no box: the page's side padding was lost, and
+   its header, which reaches out into that padding, made the page scroll sideways. */
+#board-fragment > [data-ss-fragment] { display: block !important; box-sizing: border-box; min-height: 100%; }
 #board-pane .board-signin:not([hidden]) { display: flex; flex-direction: column; align-items: center; gap: 12px; margin: auto; padding: 24px; text-align: center; }
