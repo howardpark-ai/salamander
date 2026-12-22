@@ -155,10 +155,13 @@ exit_wait() {
 # retry_worker [FLAGS…] -- "pane|session|label|claude-pid"…  (detached; see RETRY above). SALA_SET names the set it settles
 # its panes in; a worker started without one (by hand) makes a set of its own.
 retry_worker() {
-    local flags=() e pane sess label oldpid last tries lastwhy panepid npid nv out why still res dl round=0 dforce nap pn pus _cv pw
+    local flags=() e pane sess label oldpid last tries lastwhy panepid npid nv out why still res dl round=0 dforce nap pn pus _cv pw rpid _rp
     while [ $# -gt 0 ] && [ "$1" != "--" ]; do flags+=("$1"); shift; done; shift || true
     local pending=("$@") deadline=$(( $(date +%s) + SALA_RETRY_WINDOW )) SET="${SALA_SET:-}" pidf="$SALA_LOG_DIR/salamander-retry.$$.pid" kind
     rlog() { echo "[$(date -Is)] retry: $*"; }
+    # the claude a pane runs NOW that holds its registry row, looked up on every round (a pid fixed when the worker was queued can be the outer
+    # launcher without a row, or gone): the queued pid when the pane gives none. Reads only; the queued pid still tells whether the pane was relaunched.
+    _rp() { local c; c=$(claude_pid_registered "$(tmux display -p -t "$1" '#{pane_pid}' 2>/dev/null)" 2>/dev/null) && [ -n "$c" ] && echo "$c" || echo "$2"; }
     if ! set_has "$SET"; then
         SET="$(date +%s)-$$"
         set_create "$SET" "$RETRY_WHAT" "worker.$$" ${#pending[@]} 0 "$(claude_ver)" 1 "why=$(relaunch_kind)" "src=$(flag_src)" \
@@ -179,7 +182,7 @@ retry_worker() {
     # hold_ended); a newer recycle taking over does not.
     local rk; rk=$(relaunch_kind "${SALA_RELAUNCH_KIND:-$(set_val "$SET" why)}")
     local -A conv=() ends=()   # pane → its conversation (read now: a relaunched pid's row is gone) · pane → "mode|why" when it leaves with no relaunch
-    for e in "${pending[@]}"; do IFS='|' read -r pane _ _ oldpid _ <<< "$e"; registry_conv_r _cv "$oldpid"; conv[$pane]=$_cv; waiting_raise "$_cv" "$rk" "$SET" $$; done
+    for e in "${pending[@]}"; do IFS='|' read -r pane _ _ oldpid _ <<< "$e"; registry_conv_r _cv "$(_rp "$pane" "$oldpid")"; conv[$pane]=$_cv; waiting_raise "$_cv" "$rk" "$SET" $$; done
     rlog "watching ${#pending[@]} skipped pane(s) of the $kind set $(set_val "$SET" label) ($SET): every $((SALA_RETRY_EVERY/60)) min, or at once when a pane says \`sala ready\` (or its Stop hook sees nothing in flight), for up to $((SALA_RETRY_WINDOW/60)) min (flags: ${flags[*]:-none}; told as: $(relaunch_what "$rk"))"
     local now uuid due woke=0 sp first=1
     dforce=0; [[ " ${flags[*]-} " == *" --force "* ]] && dforce=1   # what a deferred pane's row carries (defer_add)
@@ -188,13 +191,13 @@ retry_worker() {
         # the sleep ends at the next retry, or earlier when a pane's pause clock runs out before it (pause_next_in_r; never under 30 s)
         # The first pass does not wait the 30 s floor: the clocks began in the sweep that started this worker (a lane or model move runs for
         # minutes before it), so a deadline already past is acted on at once (Fri Dec 4th 2026: 5 busy panes were paused 5 to 9 min in, not at 60 s)
-        nap=$SALA_RETRY_EVERY; pus=(); for e in "${pending[@]}"; do IFS='|' read -r _ _ _ oldpid _ <<< "$e"; registry_conv_r _cv "$oldpid"; pus+=("$_cv"); done
+        nap=$SALA_RETRY_EVERY; pus=(); for e in "${pending[@]}"; do IFS='|' read -r pane _ _ oldpid _ <<< "$e"; registry_conv_r _cv "$(_rp "$pane" "$oldpid")"; pus+=("$_cv"); done
         pause_next_in_r pn ${pus[@]+"${pus[@]}"}; if [ "$pn" -ge 0 ] && [ "$pn" -lt "$nap" ]; then nap=$(( pn < 30 && first == 0 ? 30 : pn )); fi; first=0
         woke=0; sleep "$nap" & sp=$!; wait "$sp" 2>/dev/null; sp=""
         still=(); res=(); dl=(); ends=(); now=$(date +%s); [ "$woke" = 1 ] && rlog "woken (a pending pane said \`sala ready\`, or its Stop hook saw nothing in flight)"
         set_superseded "$SET" && { rlog "a newer $kind took over ($(cat "$(_set_scope_file "$(set_val "$SET" scope)")" 2>/dev/null)) — stopping"; waiting_clear_owner $$; exit 0; }
         for e in "${pending[@]}"; do
-            IFS='|' read -r pane sess label oldpid last tries lastwhy <<<"$e"; : "${last:=0}" "${tries:=0}"
+            IFS='|' read -r pane sess label oldpid last tries lastwhy <<<"$e"; : "${last:=0}" "${tries:=0}"; rpid=$(_rp "$pane" "$oldpid")
             pane_exists "$pane" || { res+=(gave "$sess" "$sess: its pane is gone"); continue; }
             # the flag closed one short with this pane as the straggler (common.sh, _set_short_close): it is on the deferred list now, watch relaunches it
             if [ "$(set_val "$SET" closed)" = 1 ] && set_vals "$SET" short | grep -q "^$sess[: ]"; then ends[$pane]="deferred|the recycle closed without it"; rlog "$label: the flag closed one short — on the deferred list, watch relaunches it once it is free"; continue; fi
@@ -204,39 +207,39 @@ retry_worker() {
             no_relaunch "$sess" && { ends[$pane]="dropped|sala is now set never to relaunch it (SALA_NO_RELAUNCH)"; res+=(gave "$sess" "$(no_relaunch_line "$sess")"); rlog "$(no_relaunch_line "$sess")"; continue; }
             # a pane that said `ready`, or whose last turn ended with nothing in flight (the Stop hook's record, busy_hook_idle),
             # is tried now (once its turn has ended and settled); the others every SALA_RETRY_EVERY
-            registry_conv_r uuid "$oldpid"; due=0
-            if [ -n "$uuid" ] && { ready_for "$uuid" || busy_hook_idle "$oldpid" "$uuid"; }; then
+            registry_conv_r uuid "$rpid"; due=0
+            if [ -n "$uuid" ] && { ready_for "$uuid" || busy_hook_idle "$rpid" "$uuid"; }; then
                 # a pane whose pause clock has run out is not waited for here (THE PAUSE): the wait is serial, SALA_READY_WAIT per pane, and
                 # five busy panes that had said ready pushed the 60 s pause back to 5-9 min; revive --only below pauses it
-                due=1; local w=0; while [ -n "$(is_idle_reason "$oldpid")" ] && ! ready_shell_hold "$oldpid" && [ "$w" -lt "$SALA_READY_WAIT" ] && ! pause_due "$uuid"; do sleep 2; w=$((w+2)); done
+                due=1; local w=0; while [ -n "$(is_idle_reason "$rpid")" ] && ! ready_shell_hold "$rpid" && [ "$w" -lt "$SALA_READY_WAIT" ] && ! pause_due "$uuid"; do sleep 2; w=$((w+2)); done
                 # said ready, its turn is over, and background shells alone hold it (registry 'shell'): no retry will
                 # clear that in minutes. DEFERRED, not skipped: watch relaunches it once the shells are done, and it stays
                 # outstanding in the set; nothing is relaunched earlier than before (the shells still hold the pane)
-                if ready_shell_hold "$oldpid"; then
-                    local hl; hl=$(holders_inline "$oldpid")   # the processes holding it, named
+                if ready_shell_hold "$rpid"; then
+                    local hl; hl=$(holders_inline "$rpid")   # the processes holding it, named
                     defer_add "$sess" "said ready, but background shell(s) are still running (registry state 'shell')${hl:+: $hl}" "$dforce" "$SET"
                     # the post says it in the one short form (common.sh, hold_bullet: no pids, uptimes or commands); the log keeps the holders
-                    dl+=("$(hold_bullet "$sess" "$oldpid" "registry says 'shell'")"); ends[$pane]="deferred|background shells are still running in it"
+                    dl+=("$(hold_bullet "$sess" "$rpid" "registry says 'shell'")"); ends[$pane]="deferred|background shells are still running in it"
                     rlog "$label: said ready, held only by background shells (registry 'shell')${hl:+ ($hl)} — on the deferred list, watch relaunches it once they are done"; continue
                 fi
-                [ "$w" -ge "$SALA_READY_WAIT" ] && rlog "$label: ready by its own word but still not idle after ${SALA_READY_WAIT}s — $(is_idle_reason "$oldpid")"
+                [ "$w" -ge "$SALA_READY_WAIT" ] && rlog "$label: ready by its own word but still not idle after ${SALA_READY_WAIT}s — $(is_idle_reason "$rpid")"
             elif [ $((now - last)) -ge "$SALA_RETRY_EVERY" ]; then due=1
             # THE PAUSE (common.sh): a pane whose clock has run out is tried now, not at the next SALA_RETRY_EVERY (at most every 30 s: a pane
             # the pause refused is not tried over and over)
             elif [ -n "$uuid" ] && [ $((now - last)) -ge 30 ] && pause_due "$uuid"; then due=1; rlog "$label: the pause's deadline is reached — tried now"; fi
             [ "$due" = 1 ] || { still+=("$pane|$sess|$label|$oldpid|$last|$tries|$lastwhy"); continue; }
             round=$((round+1)); tries=$((tries+1))
-            panepid=$(tmux display -p -t "$pane" '#{pane_pid}' 2>/dev/null); npid=$(claude_pid_under "$panepid")
+            panepid=$(tmux display -p -t "$pane" '#{pane_pid}' 2>/dev/null); npid=$(claude_pid_registered "$panepid")
             pw=""; [ -z "$uuid" ] || pw=$(pause_words "$uuid"); pw=${pw:+, $pw}   # THE PAUSE: a pane whose turn was paused says so in its closure line
             if relaunched_from "$oldpid" "$npid"; then res+=(ok "$sess" "$sess relaunched meanwhile, on $(proc_version "$npid"), $(set_after "$SET")$pw"); rlog "$label: already relaunched (pid $oldpid → $npid)"; continue; fi
             out=$(SALA_RETRY_WORKER=1 "$SALA_BIN" revive --only "$sess" ${flags[@]+"${flags[@]}"} 2>&1); printf '%s\n' "$out" | grep -F "$label" | sed 's/^ */    /'
-            npid=$(claude_pid_under "$(tmux display -p -t "$pane" '#{pane_pid}' 2>/dev/null)")
+            npid=$(claude_pid_registered "$(tmux display -p -t "$pane" '#{pane_pid}' 2>/dev/null)")
             if relaunched_from "$oldpid" "$npid"; then
                 nv=$(proc_version "$npid"); pw=""; [ -z "$uuid" ] || pw=$(pause_words "$uuid"); pw=${pw:+, $pw}
                 res+=(ok "$sess" "$sess relaunched on $nv, retry $tries, $(set_after "$SET")$pw"); rlog "$label: relaunched on $nv${pw}"; continue
             fi
             why=$(printf '%s\n' "$out" | grep -F "$label: " | tail -1 | sed 's/^ *//')
-            case "$why" in *": already "*|*"own session"*) ends[$pane]="ended|it is already on the current version, so there is nothing to relaunch"; res+=(ok "$sess" "$sess already on $(proc_version "$oldpid"), $(set_after "$SET")"); rlog "$label: already current"; continue;; esac
+            case "$why" in *": already "*|*"own session"*) ends[$pane]="ended|it is already on the current version, so there is nothing to relaunch"; res+=(ok "$sess" "$sess already on $(proc_version "$rpid"), $(set_after "$SET")"); rlog "$label: already current"; continue;; esac
             case "$why" in *"background work is running"*)   # work /exit would stop: watch relaunches it once that work is done; still outstanding in the set
                 defer_add "$sess" "${why#*: }" "$dforce" "$SET"; ends[$pane]="deferred|${why#*: }"; rlog "$label: holds background work (${why#*: }) — on the deferred list, watch relaunches it once that work is done"; continue;; esac
             if [ -n "$why" ] && ! transient_skip "$why"; then ends[$pane]="ended|${why#*: }"; res+=(gave "$sess" "$(set_bullet "$why")"); rlog "not transient, giving up — $why"; continue; fi
@@ -259,11 +262,11 @@ retry_worker() {
     # names each as deferred, with the reason; the set stays open until watch settles them.
     dl=()
     for e in ${pending[@]+"${pending[@]}"}; do
-        IFS='|' read -r pane sess label oldpid _ _ lastwhy <<<"$e"
+        IFS='|' read -r pane sess label oldpid _ _ lastwhy <<<"$e"; rpid=$(_rp "$pane" "$oldpid")
         defer_add "$sess" "${lastwhy:-still busy when the retry window ended}" "$dforce" "$SET"
         hold_ended "${conv[$pane]:-}" deferred "the retry window ended with it still held (${lastwhy:-no verdict})"
         # the same words as the first post and the 🔄 follow-ups (common.sh, hold_bullet); a reason of neither kind (a draft, a prompt) keeps its own text
-        b=$(hold_bullet "$sess" "$oldpid" "${lastwhy:-}") || b="$sess: ${lastwhy:-no verdict}; sala relaunches it once it is free"
+        b=$(hold_bullet "$sess" "$rpid" "${lastwhy:-}") || b="$sess: ${lastwhy:-no verdict}; sala relaunches it once it is free"
         dl+=("$b")
         rlog "$label: window over, still skipped — on the deferred list (${lastwhy:-no verdict}), watch relaunches it once it is free"
     done
@@ -391,7 +394,7 @@ while [ $# -gt 0 ]; do
             no_relaunch "$ss" && die "$(no_relaunch_line "$ss") — --self refused; $(no_relaunch_fix "$ss" "relaunch it the way it was launched")"
             ops_guard revive "$ss" $([ "$DRY" = 1 ] && echo --dry-run)
             # the lane line, before anything is scheduled (the header, THE LANE LINE); the self-worker checks it again when it fires
-            scpid=$(claude_pid_under "$(tmux display -p -t "$TMUX_PANE" '#{pane_pid}' 2>/dev/null)")
+            scpid=$(claude_pid_registered "$(tmux display -p -t "$TMUX_PANE" '#{pane_pid}' 2>/dev/null)")
             lane_plan "$ss" "$scpid" || die "$ss: $([ "$DRY" = 1 ] && echo "[dry-run] --self would be refused" || echo "--self refused") — $LANE_WHY ($LANE_LINE)"
             # --dry-run: what the self-worker would do, and no worker (Wed Oct 14th 2026, a coordinating session: `revive --self
             # --dry-run` scheduled the real self-relaunch — an earlier version read --dry-run before the update, but this branch never looked)
@@ -426,7 +429,7 @@ while [ $# -gt 0 ]; do
             # when it runs an older version than the installed CLI
             selfpane="${TMUX_PANE:-}"
             if [ -n "$selfpane" ] && ! printf '%s\n' "${sweep_args[@]+"${sweep_args[@]}"}" | grep -qxE -- '--force|--update'; then   # with --update the CLI is about to change: compare after, i.e. relaunch
-                sv=$(registry_field "$(claude_pid_under "$(tmux display -p -t "$selfpane" '#{pane_pid}')" 2>/dev/null)" version 2>/dev/null)
+                sv=$(registry_field "$(claude_pid_registered "$(tmux display -p -t "$selfpane" '#{pane_pid}')" 2>/dev/null)" version 2>/dev/null)
                 [ -n "$sv" ] && [ "$sv" = "$(claude_ver)" ] && selfpane=""
             fi
             # an invoker managed outside sala (common.sh, no_relaunch) is never relaunched, nor counted in the set
@@ -732,7 +735,7 @@ if [ "$SELF_WORKER" = 1 ]; then
         exit 1
     }
     pane_exists "$SELF_PANE" || wabort "pane $SELF_PANE not found"
-    cpid=$(claude_pid_under "$(tmux display -p -t "$SELF_PANE" '#{pane_pid}')")
+    cpid=$(claude_pid_registered "$(tmux display -p -t "$SELF_PANE" '#{pane_pid}')")
     # the lane line (the header, THE LANE LINE), before the wait: a refusal here is the pane given up in its set, or alone its own
     # post, never a silent skip. On a dry run (recycle's driver) the plan is said and nothing waited for or typed.
     if [ "$DRY" = 1 ]; then
@@ -973,11 +976,11 @@ check_pane() {
     # pane's: swept as a claude pane — the same idle gates, /exit typed into the wrapper's box, resume_cmd's own line.
     case "$cmd" in
         claude) ;;
-        *) is_shell_cmd "$cmd" || { cpid=$(claude_pid_under "$panepid" 2>/dev/null) && [ "$(proc_lane "$cpid")" = sdk ] && cmd=claude; } ;;
+        *) is_shell_cmd "$cmd" || { cpid=$(claude_pid_registered "$panepid" 2>/dev/null) && [ "$(proc_lane "$cpid")" = sdk ] && cmd=claude; } ;;
     esac
     case "$cmd" in
     claude)
-        cpid=$(claude_pid_under "$panepid")
+        cpid=$(claude_pid_registered "$panepid")
         [ -z "$cpid" ] && { SKIPPED+=("$label: claude pane but pid not found"); return; }
         is_rc_server "$cpid" && { SKIPPED+=("$label: a Remote Control server outside $SALA_RC_SESSION — left alone (use: salamander rc)"); return; }
         ver=$(proc_version "$cpid")
@@ -1159,7 +1162,7 @@ verify_pane() {
         if [ -n "$pw" ]; then pause_resumed "$uuid"; "$SALA_BIN" note --deliver >/dev/null 2>&1 || true; else rm -f "$SALA_PAUSE_DIR/$uuid.resumed" 2>/dev/null; fi
         # a recurring job is carried across the recycle (the resume re-arms it), and the session is told once, in one line, to move it
         local rec np sock; rec=$(scheduled_jobs 0 "$uuid" | awk -F'\t' '$2=="recurring" {printf "%s (%s), ", $1, $4}')
-        if [ -n "$rec" ] && np=$(claude_pid_under "$(tmux display -p -t "$pane" '#{pane_pid}')") && sock=$(session_socket "$np") && [ -n "$sock" ]; then
+        if [ -n "$rec" ] && np=$(claude_pid_registered "$(tmux display -p -t "$pane" '#{pane_pid}')") && sock=$(session_socket "$np") && [ -n "$sock" ]; then
             session_push "$sock" "[sala] This session holds recurring scheduled job(s) ${rec%, }, carried across the recycle. A session's job dies with its conversation: move it to a systemd user timer or a scheduled task, then CronDelete it here. (Automatic salamander message, not ${SALA_OWNER_NAME}'s.)" \
                 && UPDATED+=("$label ⤷ told: holds recurring job(s) ${rec%, } (rule break)")
         fi

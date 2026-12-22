@@ -334,7 +334,7 @@ side_suggest_name() {  # → <prefix>-side-<word><nn>, free, at most SALA_AGENT_
 side_origin() {  # <agent> → "<its current conversation>|<its directory>" of the live claude in that tmux session, or 1 (not live here)
     local pid u c
     tmux has-session -t "=$1" 2>/dev/null || return 1
-    pid=$(claude_pid_under "$(tmux display -p -t "=$1:0" '#{pane_pid}' 2>/dev/null)" 2>/dev/null) || return 1
+    pid=$(claude_pid_registered "$(tmux display -p -t "=$1:0" '#{pane_pid}' 2>/dev/null)" 2>/dev/null) || return 1
     u=$(registry_field "$pid" sessionId); [ -n "$u" ] || u=$(sidecar_uuid_for_session "$1")
     c=$(registry_field "$pid" cwd)
     [ -n "$u" ] || return 1
@@ -725,7 +725,7 @@ registry_for_pane() {  # tmux session → "name|version|bridge|uuid" of the clau
     # (sala rename) still claims the old session name — a fresh spawn once read a renamed
     # session's row and told the operator to /rename it
     local pid f
-    pid=$(claude_pid_under "$(tmux display -p -t "=$1:0" '#{pane_pid}' 2>/dev/null)" 2>/dev/null) || return 0
+    pid=$(claude_pid_registered "$(tmux display -p -t "=$1:0" '#{pane_pid}' 2>/dev/null)" 2>/dev/null) || return 0
     f="$SALA_REG_DIR/$pid.json"; [ -r "$f" ] || return 0
     python3 -c "
 import json

@@ -6,6 +6,6 @@ set -u
 SALA_ROOT=$(cd "$(dirname "$0")/.." && pwd); SALA_BIN="$SALA_ROOT/bin/salamander"; export SALA_BIN SALA_ROOT
 . "$SALA_ROOT/lib/common.sh"
 pane=$(tmux list-panes -t "$(tmux_win_t "$1")" -F '#{pane_id}' 2>/dev/null | head -1)
-pid=""; [ -z "$pane" ] || pid=$(claude_pid_under "$(tmux display -p -t "$pane" '#{pane_pid}')" 2>/dev/null)
+pid=""; [ -z "$pane" ] || pid=$(claude_pid_registered "$(tmux display -p -t "$pane" '#{pane_pid}')" 2>/dev/null)
 [ -z "$pid" ] || ! pause_active "$pid" || exit 3
 _inbox_push "$1" "$(cat)"

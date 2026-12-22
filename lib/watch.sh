@@ -1968,12 +1968,12 @@ deferred_revive() {
         if is_sleeping "$sess"; then sleeping_uuid_r uuid "$sess" || uuid=""; later_clear "it went to sleep"; wlog "deferred: $sess is sleeping — dropped"; dres gone "$sess" "$sess is sleeping, so it no longer counts"; continue; fi
         if no_relaunch "$sess"; then
             uuid=""; pp=$(tmux list-panes -t "$(tmux_win_t "$sess")" -F '#{pane_pid}' 2>/dev/null | head -1)
-            [ -z "$pp" ] || ! c=$(claude_pid_under "$pp") || registry_conv_r uuid "$c"
+            [ -z "$pp" ] || ! c=$(claude_pid_registered "$pp") || registry_conv_r uuid "$c"
             later_clear "sala is now set never to relaunch it (SALA_NO_RELAUNCH)"; wlog "deferred: $(no_relaunch_line "$sess") — dropped"; dres gave "$sess" "$(no_relaunch_line "$sess")"; continue
         fi
         pp=$(tmux list-panes -t "$(tmux_win_t "$sess")" -F '#{pane_pid}' 2>/dev/null | head -1)
         [ -n "$pp" ] || { wlog "deferred: $sess gone — dropped"; dres gave "$sess" "$sess: its tmux session is gone"; continue; }
-        c=$(claude_pid_under "$pp") || { wlog "deferred: $sess runs no claude now — dropped"; dres gave "$sess" "$sess: runs no claude any more"; continue; }
+        c=$(claude_pid_registered "$pp") || { wlog "deferred: $sess runs no claude now — dropped"; dres gave "$sess" "$sess: runs no claude any more"; continue; }
         registry_conv_r uuid "$c"
         [ "${opid:-0}" != 0 ] && relaunched_from "$opid" "$c" && { later_clear "it was relaunched"; wlog "deferred: $sess relaunched meanwhile (pid $opid → $c) — dropped"; dres ok "$sess" "$sess relaunched meanwhile, on $(proc_version "$c"), $(set_after "$dset" 2>/dev/null)"; continue; }
         ver=$(proc_version "$c")
@@ -2004,7 +2004,7 @@ deferred_revive() {
         # SALA_SET: a pane this relaunch leaves to a retry worker stays in its set. SALA_DEFERRED_TRY: this list is the retry, so a try
         # that is skipped again starts no retry worker of its own (each one used to: a worker every tick for the same pane)
         SALA_DEFERRED_TRY=1 SALA_SET="$dset" "$SALA_BIN" revive --only "$sess" $( [ "${force:-0}" = 1 ] && echo --force ) </dev/null >> "$WLOG" 2>&1   # stdin is the list being read
-        nc=$(claude_pid_under "$pp")
+        nc=$(claude_pid_registered "$pp")
         if relaunched_from "$c" "$nc"; then
             later_clear "it was relaunched"; wlog "deferred: $sess relaunched"
             pw=""; [ -z "$uuid" ] || pw=$(pause_words "$uuid"); pw=${pw:+, $pw}   # a pane whose turn was paused says so

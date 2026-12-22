@@ -238,7 +238,7 @@ sleep_one() {
     fi
     pane=$(tmux list-panes -t "$(tmux_win_t "$n")" -F '#{pane_id}' 2>/dev/null | head -1)
     ppid=$(tmux list-panes -t "$(tmux_win_t "$n")" -F '#{pane_pid}' 2>/dev/null | head -1)
-    pid=$(claude_pid_under "$ppid" 2>/dev/null); sleeping_uuid_r uuid "$n" || uuid=""
+    pid=$(claude_pid_registered "$ppid" 2>/dev/null); sleeping_uuid_r uuid "$n" || uuid=""
     if [ "$DRY" = 1 ]; then
         dry "$n: claude pid $pid in pane $pane, conversation $uuid, idle for at least ${SLEEP_SETTLE_SECONDS:-$SALA_SLEEP_AFTER}s with nothing in flight"
         dry "$n: would hold its stackshot inbox, send queued feedback drafts, write its sleeping marker, type /exit into pane $pane and wait up to ${SALA_EXIT_WAIT}s for the shell; the tmux session and the pane-map row stay"
@@ -257,7 +257,7 @@ sleep_one() {
         retire_open_items "$n" "$uuid"; _ar=$?
         if [ "$_ar" != 0 ]; then inbox_release "$uuid" "$n"; echo "✗ $n: not put to sleep — it moves open board item(s) or stackshot could not be asked since the check (${RETIRE_ITEMS:-$RETIRE_ITEMS_WHY})"; return 1; fi
     fi
-    if [ "$(claude_pid_under "$ppid" 2>/dev/null)" != "$pid" ]; then inbox_release "$uuid" "$n"; echo "✗ $n: not put to sleep — the claude in its pane changed since the check"; return 1; fi
+    if [ "$(claude_pid_registered "$ppid" 2>/dev/null)" != "$pid" ]; then inbox_release "$uuid" "$n"; echo "✗ $n: not put to sleep — the claude in its pane changed since the check"; return 1; fi
     sleeping_mark "$uuid" "$n" || { inbox_release "$uuid" "$n"; echo "✗ $n: not put to sleep — its sleeping marker could not be written"; return 1; }
     scr=$(pane_exit "$pane" "$pid" 2>/dev/null); rc=$?
     case "$rc" in

@@ -65,7 +65,7 @@ nos "$I" "demo-a" "demo-a:100" 100
 echo "== the model after the relaunch against the one asked for"
 note() {  # <asked> <what the running claude's command line says> → op_model_note's text for a one-session batch
     local I; I=$(mkop model "$1" demo-a)
-    RUNM="$2" bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_session_ok() { return 0; }; tmux() { echo 100; }; claude_pid_under() { echo 200; }; inplace_get() { :; }
+    RUNM="$2" bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_session_ok() { return 0; }; tmux() { echo 100; }; claude_pid_under() { echo 200; }; claude_pid_registered() { echo 200; }; inplace_get() { :; }
              proc_args() { echo "claude --resume conv-x --model $RUNM"; }; op_model_note "$2"' _ "$ROOT" "$I" 2>/dev/null
 }
 [ "$(note claude-model-b claude-model-a)" = "demo-a runs claude-model-a, not claude-model-b" ] && ok "running another model than asked: named in the note" || bad "differ: '$(note claude-model-b claude-model-a)'"

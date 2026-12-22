@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Which claude a READ of a session's state gets when a pane runs two claudes: an outer launcher claude with no registry row and an inner one
+# (its child) that has the row. Checked with two real processes named claude (a copy of bash), synthetic registry rows and tmux stubbed:
+#   - claude_pid_registered picks the inner (a row, no socket needed); with no row anywhere, the nearest, as claude_pid_under does;
+#   - the readers' own pid lookups (model.sh and lane.sh session_cpid, op.sh op_claude_pid, the retry worker's per-round lookup) get the
+#     inner, so is_idle_reason says "idle" instead of "no registry status for pid <outer>";
+#   - the sweep, the deferred list and the pane-reading callers are wired to it; the stop and exists paths (retire, close-shell, forget-row,
+#     rename, reboot) still use claude_pid_under, which still answers the outer.
+# Isolated HOME, nothing real: no session, no tmux server.
+# Usage: bash tests/idle-reads-registered.sh   (exit 0 = pass)
+set -u
+unset TMUX TMUX_PANE XDG_STATE_HOME
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+. "$ROOT/tests/lib.sh"
+export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
+exec {HOMELK}< "$HOME" && flock -n "$HOMELK"   # held while the suite runs: tmpfiles ageing leaves the folder alone
+NEST="$HOME/nest/claude"
+cleanup() {
+    local p; for p in /proc/[0-9]*; do [ "$NEST" -ef "$p/exe" ] && kill -9 "" 2>/dev/null; done
+    rm -rf "$HOME" 2>/dev/null; true
+}; trap cleanup EXIT
+mkdir -p "$HOME/.claude/sessions" "$HOME/nest"
+cp "$(command -v bash)" "$NEST"
+export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AGENT_CHECK=off
+. "$ROOT/lib/common.sh"
+
+printf '%s\n' '"$1" "$2/nest/inner.sh" "$1" "$2" & wait' > "$HOME/nest/outer.sh"
+printf '%s\n' 'echo $$ > "$2/inner.pid"; read -r -t 600 _ <> "$2/hang"' > "$HOME/nest/inner.sh"
+mkfifo "$HOME/hang"
+"$NEST" "$HOME/nest/outer.sh" "$NEST" "$HOME" &
+OUTER=$!
+waitfor '[ -s "$HOME/inner.pid" ]' 40; INNER=$(<"$HOME/inner.pid")
+claude_alive "$OUTER" && claude_alive "$INNER" && [ "$(proc_ppid "$INNER" | tr -d ' ')" = "$OUTER" ] && ok "two processes named claude, the inner under the outer" || bad "setup: outer=$OUTER inner=$INNER"
+# the inner has a row (idle since long ago, no messaging socket); the outer has none
+printf '{"pid":%s,"sessionId":"s-inner","status":"idle","statusUpdatedAt":1000000000000}\n' "$INNER" > "$HOME/.claude/sessions/$INNER.json"
+
+tmux() { case "$1" in has-session) return 0 ;; list-panes) echo "$$" ;; display) echo "$$" ;; esac; }   # one pane whose shell is this test
+tmux_win_t() { echo "$1"; }
+# the functions under test, taken from the scripts as they are (the scripts run on load, so they are not sourced)
+eval "$(grep -E '^session_cpid\(\)' "$ROOT/lib/model.sh" | sed 's/^session_cpid/model_session_cpid/')"
+eval "$(grep -E '^session_cpid\(\)' "$ROOT/lib/lane.sh" | sed 's/^session_cpid/lane_session_cpid/')"
+eval "$(grep -E '^op_claude_pid\(\)' "$ROOT/lib/op.sh")"
+eval "$(grep -E '^    _rp\(\)' "$ROOT/lib/revive.sh")"
+
+echo "== the helper"
+[ "$(claude_pid_registered $$)" = "$INNER" ] && ok "claude_pid_registered picks the inner, which has the row" || bad "picked $(claude_pid_registered $$ 2>&1)"
+[ "$(claude_pid_under $$)" = "$OUTER" ] && ok "claude_pid_under still answers the outer" || bad "claude_pid_under: $(claude_pid_under $$)"
+
+echo "== the readers get the inner, so the idle check finds a status"
+[ "$(model_session_cpid t)" = "$INNER" ] && ok "model.sh session_cpid" || bad "model.sh session_cpid: $(model_session_cpid t 2>&1)"
+[ "$(lane_session_cpid t)" = "$INNER" ] && ok "lane.sh session_cpid" || bad "lane.sh session_cpid: $(lane_session_cpid t 2>&1)"
+[ "$(op_claude_pid t)" = "$INNER" ] && ok "op.sh op_claude_pid" || bad "op.sh op_claude_pid: $(op_claude_pid t 2>&1)"
+[ "$(_rp %1 "$OUTER")" = "$INNER" ] && ok "the retry worker finds the inner by the pane, not by the pid it was queued with" || bad "retry worker: $(_rp %1 "$OUTER" 2>&1)"
+[ "$(_rp %1 "$OUTER")" = "$INNER" ] && w=$(is_idle_reason "$(model_session_cpid t)") || w="not run"
+case "$w" in *"no registry status"*) bad "idle check on the picked pid: $w" ;; "not run") bad "idle check not run" ;; *) ok "is_idle_reason on the picked pid does not say 'no registry status' (${w:-idle})" ;; esac
+case "$(is_idle_reason "$OUTER")" in *"no registry status"*) ok "the outer alone has no registry status (the bug the pick avoids)" ;; *) bad "outer: $(is_idle_reason "$OUTER")" ;; esac
+
+echo "== no row anywhere: the nearest claude, as before"
+rm -f "$HOME/.claude/sessions/$INNER.json"
+[ "$(model_session_cpid t)" = "$OUTER" ] && [ "$(_rp %1 "$INNER")" = "$OUTER" ] && ok "the outer is picked" || bad "model: $(model_session_cpid t) retry: $(_rp %1 "$INNER")"
+printf '{"pid":%s,"sessionId":"s-inner","status":"idle"}\n' "$INNER" > "$HOME/.claude/sessions/$INNER.json"
+
+echo "== who is wired to which"
+uses() { grep -v '^ *#' "$ROOT/lib/$1" | grep -c "$2"; }
+for f in model.sh lane.sh op.sh watch.sh revive.sh sleep.sh wrapup.sh plugin-reload.sh unpark.sh feedback.sh note.sh box.sh; do
+    [ "$(uses $f claude_pid_registered)" -gt 0 ] && ok "$f reads through claude_pid_registered" || bad "$f does not use claude_pid_registered"
+done
+grep -qE 'cpid=\$\(claude_pid_registered "\$panepid"\)' "$ROOT/lib/revive.sh" && ok "the revive sweep takes the registered claude" || bad "revive sweep"
+grep -qE 'c=\$\(claude_pid_registered "\$pp"\) \|\|' "$ROOT/lib/watch.sh" && ok "watch's deferred list takes the registered claude" || bad "watch deferred list"
+grep -q 'cpid=$(claude_pid_pushable' "$ROOT/lib/op.sh" && ok "op_push goes to the claude with a socket" || bad "op_push"
+for f in retire.sh close-shell.sh forget-row.sh rename.sh reboot.sh; do
+    [ "$(uses $f claude_pid_under)" -gt 0 ] && [ "$(uses $f 'claude_pid_registered\|claude_pid_pushable')" = 0 ] && ok "$f (stops or tests the pane) still uses claude_pid_under" || bad "$f changed"
+done
+
+[ "$fail" = 0 ] && echo "PASS" || echo "FAILED"
+exit "$fail"
