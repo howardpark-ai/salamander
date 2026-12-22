@@ -25,6 +25,10 @@ answer-ready line of the panel (POST /api/chat/open, chatopen.py): the session i
 is superseded. Replies are held one at a time, oldest first (`held`, in file order). The line leaves the panel only when the chat-rendered log says the page
 drew the reply. Facts and logs are read from the transcript, never the session, so a dead or asleep session's held reply is listed too.
 
+DRAWN STAYS DRAWN. A reply the chat-rendered log names by its transcript uuid was drawn by the page from the transcript, so the gate had let it through then:
+`draw` and `drawable` count it, whatever the window at the end of the transcript still holds, unless a click superseded it. The log's line for a store line's id
+(a reply drawn before the transcript had its copy) is no such proof and releases nothing. The log and its one rotated copy are the whole of what is read.
+
 FAILURE. If the facts or the transcript cannot be read, no reply is drawn by this rule, logged at most once a minute. `draw` returns an empty set when the
 rule is switched off, and nothing else in the chat changes.
 
@@ -41,6 +45,7 @@ import threading
 import time
 
 from . import chatkeep as CK
+from . import chatrendered as CR
 from . import chatsuperseded as CS
 from . import chatturns as CT
 from . import deliveryqueue as DQ
@@ -58,6 +63,7 @@ LOG_EVERY = 60.0
 _LOCK = threading.Lock()
 _FACTS: dict = {}            # stripfacts.read_facts's cache, for this module alone
 _MEMO: dict = {}
+_SHOWN: dict = {}            # state dir -> (the drawn logs' stamps, the ids they hold)
 _logged = [float("-inf")]
 
 
@@ -238,10 +244,33 @@ def _state(path, owner: str, state_dir, now: float | None) -> tuple[frozenset, l
         return out
 
 
+def _shown(state_dir) -> frozenset:
+    """The ids the chat-rendered logs in `state_dir` hold, less the superseded ones; read again only when a log changes."""
+    if state_dir is None:
+        return frozenset()
+    paths = [state_dir / (CR.LOG_NAME + ".1"), state_dir / CR.LOG_NAME]
+    stamp = []
+    for p in paths:
+        try:
+            st = p.stat()
+            stamp.append((st.st_size, st.st_mtime_ns))
+        except OSError:
+            stamp.append(None)
+    hit = _SHOWN.get(str(state_dir))
+    if hit is None or hit[0] != stamp:
+        hit = _SHOWN[str(state_dir)] = (stamp, frozenset(x["uuid"] for x in CR.drawn_lines(paths)))
+    return hit[1] - CS.uuids(state_dir)
+
+
 def draw(path, owner: str, now: float | None = None, *, state_dir=None) -> frozenset:
     """The uuids of the replies the causal rule draws in the transcript at `path`; empty with no file and on any error (logged at most once
-    a minute: the chat is then as if the rule were not there). `state_dir`: sala's state directory, where the superseded replies are kept (None: none is read)."""
-    return _state(path, owner, state_dir, now)[0]
+    a minute: the chat is then as if the rule were not there, but for what the page has drawn). `state_dir`: sala's state directory, where the superseded
+    replies and the drawn logs are kept (None: neither is read)."""
+    out, _, known = _state(path, owner, state_dir, now)
+    if path is None:
+        return out
+    past = _shown(state_dir) - known      # drawn once, and the window no longer counts it: a report of a reply it does count changes nothing
+    return CT.Drawn(out | past, getattr(out, "held", frozenset()) - past) if past else out
 
 
 def held(path, owner: str, state_dir=None, now: float | None = None) -> list:
@@ -252,5 +281,6 @@ def held(path, owner: str, state_dir=None, now: float | None = None) -> list:
 
 def drawable(path, owner: str, state_dir=None, now: float | None = None) -> frozenset:
     """The uuids of the replies of the transcript at `path` that the chat draws by some rule of the module text (the owner's turn, a scheduled turn, the owner's
-    mark, a released digest), wherever they stand in the file. Empty on any error."""
-    return _state(path, owner, state_dir, now)[2]
+    mark, a released digest), wherever they stand in the file, and the ones the page has drawn (`_shown`). Empty with no file."""
+    known = _state(path, owner, state_dir, now)[2]
+    return known if path is None else known | _shown(state_dir)
