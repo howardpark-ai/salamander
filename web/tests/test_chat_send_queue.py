@@ -7,6 +7,8 @@ recovered reply and a turn no message of the owner's started. Temporary state fo
 from __future__ import annotations
 
 import threading
+import time
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -20,7 +22,7 @@ from sala_web import deliveryqueue as DQ
 from sala_web import promises as PM
 from sala_web import stripsource as SS
 from test_chat_send import NAME, SESS, _rm_tmp, at, box, final_to, hook, lines, no_age_roll, ok, projects, screen, send, sent      # noqa: F401 - fixtures
-from test_chatturns import human
+from test_chatturns import human, queued
 
 PEER = "Another Claude session sent a message: the build finished"
 URGENT = ("--kind", "urgent", "--reason", "writes fail now")
@@ -226,3 +228,102 @@ def test_a_send_is_drawn_and_counted_whatever_started_the_turn(box, tmp_path, no
     words = body.removeprefix("[answer] ")
     assert words in screen(box, tmp_path, [])
     assert CU.store_count_since(box[0], NAME, 0, owner="Rowan") == 1
+
+
+# ── a shown send stays shown, and what the store alone cannot tell ──
+def _iso(ms: float | None = None) -> str:
+    return datetime.fromtimestamp(time.time() if ms is None else ms / 1000, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def told(tmp_path, *transcript) -> dict:
+    """The env of a send whose session has this transcript."""
+    return {"SALA_PROJECTS": str(projects(tmp_path, list(transcript)))}
+
+
+def read_mid_turn(text: str, typed_ms: float) -> list[dict]:
+    """A message typed while a turn ran, as the transcript holds it once the session has read it (now): the time he sent it on its line, the reading one before it."""
+    line = queued(text)
+    line["timestamp"] = _iso(typed_ms)
+    line["attachment"]["delivery_id"] = "d-1"
+    return [{"type": "queue-operation", "operation": "remove", "reason": "absorbed_mid_turn", "deliveryId": "d-1", "timestamp": _iso()}, line]
+
+
+def refused() -> dict:
+    """The transcript's line of a Stop hook that sent the reply back, now."""
+    return {"type": "user", "uuid": "u-refused", "isMeta": True, "timestamp": _iso(), "message": {"role": "user", "content": "Stop hook feedback:\nsay it again"}}
+
+
+@pytest.mark.parametrize("words,opens", [("And the disk?", True), ("[open-reply r:demo-c] the line he opened", False)], ids=["typed", "tap"])
+def test_the_answer_to_a_message_typed_mid_turn_shows_once_the_session_has_read_it(box, tmp_path, words, opens):
+    hook(box, "prompt", prompt="What happened?")
+    typed = time.time() * 1000
+    before = [human("What happened?", timestamp=_iso(typed))]
+    ok(send(box, "Before he wrote.", "--kind", "answer", **told(tmp_path, *before)))
+    ok(send(box, "Waiting when he wrote.", "--kind", "answer", **told(tmp_path, *before)))
+    CS.write_input(box[0], NAME, words, "web")
+    hook(box, "prompt", prompt=words)      # the hook fires when the message is queued, not when it is read
+    ok(send(box, "On the first question.", "--kind", "answer", **told(tmp_path, *before)))
+    ok(send(box, "Still on the first.", "--kind", "answer", **told(tmp_path, *before)))
+    after = [*before, *read_mid_turn(words, typed)]
+    ok(send(box, "On the second.", "--kind", "answer", **told(tmp_path, *after)))
+    ok(send(box, "One more.", "--kind", "answer", **told(tmp_path, *after)))
+    got = queue(box)
+    assert got["On the second."] == (DQ.SHOWN if opens else DQ.WAITING)
+    assert got["Waiting when he wrote."] == (DQ.WITHDRAWN if opens else DQ.WAITING)
+    assert got["On the first question."] == (DQ.SHOWN if opens else DQ.WAITING)      # sent between his sending and the reading
+    assert (got["Before he wrote."], got["Still on the first."], got["One more."]) == (DQ.SHOWN, DQ.WAITING, DQ.WAITING)
+
+
+def test_a_message_read_before_the_last_answer_opens_nothing(box, tmp_path):
+    hook(box, "prompt", prompt="What happened?")
+    transcript = [human("What happened?", timestamp=_iso())]
+    hook(box, "stop", last_assistant_message="The disk filled up.")
+    ok(send(box, "More on it.", "--kind", "answer", **told(tmp_path, *transcript)))
+    assert queue(box) == {"More on it.": DQ.WAITING}
+
+
+def test_a_shown_send_stays_when_the_reply_that_opened_the_chat_is_refused(box):
+    hook(box, "prompt", prompt="What happened?")
+    ok(send(box, "News first.", "--kind", "news"))
+    hook(box, "stop", last_assistant_message="[pre-answer] I am looking.")
+    ok(send(box, "The cause is the disk.", "--kind", "answer"))
+    assert queue(box)["The cause is the disk."] == DQ.SHOWN
+    hook(box, "stop", last_assistant_message="", stop_hook_active=True)
+    assert queue(box)["The cause is the disk."] == DQ.SHOWN
+    hook(box, "prompt", prompt="And now?")
+    assert queue(box)["The cause is the disk."] == DQ.SHOWN
+
+
+def test_a_send_does_not_wait_behind_a_reply_the_stop_hook_sent_back(box, tmp_path):
+    hook(box, "prompt", prompt="What happened?")
+    hook(box, "stop", last_assistant_message="The disk filled up.")
+    env = told(tmp_path, refused())
+    ok(send(box, "The disk filled up, here is why.", "--kind", "answer", **env))
+    ok(send(box, "One more.", "--kind", "answer", **env))
+    assert queue(box) == {"The disk filled up, here is why.": DQ.SHOWN, "One more.": DQ.WAITING}
+
+
+def test_a_stop_hook_that_sent_back_an_earlier_reply_opens_nothing(box, tmp_path):
+    hook(box, "prompt", prompt="What happened?")
+    env = told(tmp_path, refused())
+    hook(box, "stop", last_assistant_message="The disk filled up.")
+    ok(send(box, "More on it.", "--kind", "answer", **env))
+    assert queue(box) == {"More on it.": DQ.WAITING}
+
+
+def test_a_message_of_a_picture_alone_is_his_message(box):
+    hook(box, "prompt", prompt="What happened?")
+    ok(send(box, "Answer A.", "--kind", "answer"))
+    ok(send(box, "Answer B.", "--kind", "answer"))
+    CS.write_input(box[0], NAME, "", "web", uploads=[("/w/demo/shot.png", True)])
+    ok(send(box, "Answer C.", "--kind", "answer"))
+    assert queue(box) == {"Answer A.": DQ.SHOWN, "Answer B.": DQ.WITHDRAWN, "Answer C.": DQ.SHOWN}
+
+
+def test_a_web_message_that_never_went_in_withdraws_nothing(box):
+    hook(box, "prompt", prompt="What happened?")
+    ok(send(box, "Answer A.", "--kind", "answer"))
+    ok(send(box, "Answer B.", "--kind", "answer"))
+    stored = CS.write_input(box[0], NAME, "And the disk?", "web")
+    CS.append(box[0], NAME, frm="user", to=NAME, kind="void", ref=stored, src="web")      # as the send route does when the message did not go in
+    assert queue(box)["Answer B."] == DQ.WAITING

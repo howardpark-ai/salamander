@@ -103,6 +103,16 @@ def check(command: str, message: dict) -> None:
         raise Refused(f"the send check refused it (exit {done.returncode}){': ' + said if said else ''}")
 
 
+def transcript() -> Path | None:
+    """The calling session's transcript, None when there is none to find."""
+    from sala_web import transcript as TR
+    projects = os.environ.get("SALA_PROJECTS") or os.path.join(os.path.expanduser("~"), ".claude", "projects")
+    try:
+        return TR.transcript_path(Path(projects), os.getcwd(), os.environ.get("CLAUDE_CODE_SESSION_ID") or "")
+    except OSError:
+        return None
+
+
 def send(opts: dict) -> str:
     state_dir = os.environ.get("SALA_STATE_DIR") or ""
     if not state_dir:
@@ -122,7 +132,7 @@ def send(opts: dict) -> str:
     except Exception:      # noqa: BLE001 - as the hooks: no zone is the process's own
         zone = None
     rid, wrote = CS.write_send(state, name, body, send=opts["kind"], owner=CFG.owner_name(), interim=opts["interim"], soon=opts["soon"],
-                               reason=opts["reason"], to_id=(opts["to"] or "")[2:], zone=zone)
+                               reason=opts["reason"], to_id=(opts["to"] or "")[2:], zone=zone, transcript=transcript())
     if opts["to"] is not None and not any(r["id"] == rid and r.get("kept") for r in CS.lines(state, name)):
         print(f"sala chat send: warning: --to '{opts['to']}' names no open promise of this session; the message is stored and closes no row", file=sys.stderr)
     promise = f"\npromise open: answer it with --to q:{rid}" if opts["interim"] and any(r["id"] == rid for _, r in PM.open_of(state, name)) else ""

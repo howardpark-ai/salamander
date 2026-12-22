@@ -27,7 +27,7 @@ same time as the owner's message is not before it (a tie goes to the reply).
 
 THE SENDS (`send_states`): a message the chat session stored with `sala chat send` is queued here over the stored lines, not over the transcript. It is shown at
 once when the last chat line is the owner's or an interim one, or there is none, and an urgent or `--soon` one always; after an answer (or news) it waits on its
-"answer ready" row. A tap releases a waiting one; the owner's next message withdraws what still waits (its promise record is not touched). A reply the Stop stored
+"answer ready" row. One that showed when it was stored stays shown (chatstore._at_once: it queues as an urgent one does). A tap releases a waiting one; the owner's next message withdraws what still waits (its promise record is not touched). A reply the Stop stored
 before any send, or beside one, is a chat line for this rule and is itself decided by `decide`.
 
 This module is pure: it reads no file, no clock and no global, and imports nothing of the app.
