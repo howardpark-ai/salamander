@@ -39,6 +39,10 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
         name = request.path_params["job"]
         if not JB.NAME_RE.match(name):
             return _err(404, "no such job")
+        table = SCH.job_boards()   # the list's own board check: a job the viewer's list would not hold is not read
+        who = await run_in_threadpool(owners.email_of, request) or ""
+        if table.get(name, "") not in JB.boards_of(who, table):
+            return _err(404, "no such job")
         out = await run_in_threadpool(peer_runs.get, name, request.query_params.get("fresh") == "1")
         return JSONResponse(out, headers=HEAD)
 

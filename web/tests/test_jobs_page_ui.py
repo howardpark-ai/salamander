@@ -28,6 +28,7 @@ from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import DESKTOP, PHONE
 from helpers_v3_bar_ui import open_at
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
+from sala_web import jobs as JB
 
 FAKE = {
     "machines": [{"machine": "box-a", "state": "ok"}, {"machine": "box-b", "state": "ok"}],
@@ -424,6 +425,61 @@ def test_a_jobs_own_page_is_the_one_of_the_machine_its_address_names(served, bro
     assert browser.evaluate(NO_SIDEWAYS)
     gaps_at(browser, served, monkeypatch, size, path="/jobs/twin-job", up="document.body.classList.contains('jobs-open') && !!document.querySelector('#jb-job .jb-mach')")
     assert browser.evaluate("document.querySelector('#jb-job .jb-mach').textContent") == "box-a, box-b", "an address with no machine opens the job, with the machines that run it"
+
+
+# one job with a copy on each machine, the other machine's last run failed. The answers are what jobs.py `arrange` makes of the two copies, with this
+# machine's copy on and off; the stub hands out the one the last switch call asked for, and each machine's runs from its own path
+def _two_copies(state):
+    def copy(machine, st, result):
+        return _job("pair-job", machine, state=st, group=None, next=None if st == "off" else {"when": "x", "iso": "2030-01-02T10:00:00+04:00"},
+                    last={"result": result, "summary": "", "when": "today 09:00"})
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(JB.socket, "gethostname", lambda: "box-a")
+        return JB.arrange({"machines": GAPS["machines"], "jobs": [copy("box-a", state, "ok"), copy("box-b", "on", "failed")], "groups": []}, {})
+
+
+PAIR_JS = """(() => {
+  const answers = %s, prev = window.fetch.bind(window), json = (b) => Promise.resolve(new Response(JSON.stringify(b), { headers: { "Content-Type": "application/json" } }));
+  const run = (summary) => ({ start: { when: "today 09:00" }, seconds: 5, result: "ok", summary, reason: "", source: "record" });
+  let state = "on";
+  window.__sw = [];
+  window.fetch = (url, opts) => {
+    const u = String(url);
+    if (/^api\\/jobs\\/pair-job\\/switch/.test(u)) { state = JSON.parse(opts.body).state; window.__sw.push(state); return json({ ok: true }); }
+    if (/^api\\/jobs(\\?|$)/.test(u)) return json(answers[state]);
+    if (/^api\\/schedules\\/pair-job\\/runs/.test(u)) return json({ runs: [run("run of the first")] });
+    if (/^api\\/jobs\\/pair-job\\/runs/.test(u)) return json({ state: "ok", runs: [run("run of the second")] });
+    return prev(url, opts);
+  };
+})();"""
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+def test_a_job_with_two_copies_switches_this_machines_copy_and_shows_the_other_ones_failure(served, browser, monkeypatch, size):
+    script = PAIR_JS % json.dumps({s: _two_copies(s) for s in ("on", "off")})
+    open_at(browser, served, monkeypatch, "/jobs", size, "light", scripts=[script], ready="")
+    row = GROW % "box-a/pair-job"
+    sw = row + ".querySelector('.jb-sw')"
+    result = row + ".querySelector('.jb-res').textContent"
+    machines = "document.querySelector('#jb-sections .jb-row .jb-c-machine').textContent"
+    checked = "(() => { const e = " + sw + "; return !!e && !e.disabled && e.getAttribute('aria-checked') === '%s'; })()"
+    assert wait_for(browser, "!!" + row, 20.0), browser.evaluate("document.body.textContent")
+    assert browser.evaluate(result) == "failed on box-b"
+    assert browser.evaluate(machines) == "box-a, box-b"
+    browser.evaluate(sw + ".click(); ''")
+    assert wait_for(browser, checked % "false", 15.0), browser.evaluate("document.getElementById('jb-sections').textContent")
+    assert wait_for(browser, machines + " === 'box-a: Off, box-b: On'", 15.0), browser.evaluate(machines)
+    assert browser.evaluate(result) == "failed on box-b"
+    browser.evaluate(sw + ".click(); ''")
+    assert wait_for(browser, checked % "true", 15.0), browser.evaluate("document.getElementById('jb-sections').textContent")
+    assert browser.evaluate("window.__sw") == ["off", "on"]
+    if size == DESKTOP:
+        _open(browser, "box-a/pair-job")
+        blocks = "[...document.querySelectorAll('#jb-sections .jb-xr .jb-runs')].map((e) => e.innerText)"
+        assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-xr .jb-rt').length === 2", 15.0), browser.evaluate(blocks)
+        first, second = browser.evaluate(blocks)
+        assert "box-a" in first and "run of the first" in first and "box-b" in second and "run of the second" in second and "failed" in second, (first, second)
+    assert browser.evaluate(NO_SIDEWAYS)
 
 
 HEAD_BTN = "document.querySelector('#jb-sections .jb-c-%s .jb-sort')"

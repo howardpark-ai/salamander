@@ -1,12 +1,12 @@
 "use strict";
-/* The Jobs page (/jobs; #jobs-pane in index.html, jobs.css): every recurring job of the user's boards, whatever machine runs it (the page's scope is the boards, not a machine; a job both machines hold is ONE row, the copy that runs giving its result and runs), one TABLE A CATEGORY SECTION (the groups of the
+/* The Jobs page (/jobs; #jobs-pane in index.html, jobs.css): every recurring job of the user's boards, whatever machine runs it (the page's scope is the boards, not a machine; a job both machines hold is ONE row: the switch is this machine's copy's, the copy that runs gives the next run, a failed result of either copy shows with its machine, and the open row has the runs of each), one TABLE A CATEGORY SECTION (the groups of the
    owner's job-groups.tsv, in its order, each under a heading with its job count; "Other" last; one flat table when the owner set no groups), one job a row. It writes nothing of its
    own but the switch: the list is api/jobs (jobs.py: this machine from the schedules reading, the other over ssh, read only) and the on/off switch is
    POST api/jobs/<job>/switch, the same `sala job on|off` the command line runs (a job switched on another machine's side shows its switch at full weight and a click opens a note
    that it is switched where it runs). Columns: a big arrow that opens the row, Status (the switch), Job (the
    job's own one-line description in bold, its name small under it; the name alone when the unit has no description), Schedule (in words), Machine and Latest
    result. An open row holds the machine, the board, the lane, the last and the next run, the job's last five runs (api/schedules/<job>/runs for this machine's copy,
-   api/jobs/<job>/runs, read over ssh, for a copy that runs elsewhere: time, length, result, and the line of what the run processed when the run record has one) and an "All runs" link to the job's own page
+   api/jobs/<job>/runs, read over ssh, for a copy on another machine; a job with two copies has both lists, each under its machine: time, length, result, and the line of what the run processed when the run record has one) and an "All runs" link to the job's own page
    (/jobs/<name>, #job=<name>): the same pane, the job's facts and every run in the record, a table at a desktop width and a card a run at a phone's. The
    default order is the off jobs first, then by name; the chips above filter by board.
    Sorting: a column's name is a button (aria-sort on its header); a click sorts by it, a second click reverses it; every section is sorted the same way.
@@ -36,15 +36,24 @@ const RUNS_SHOWN = 5;
 const FOLLOW_MS = 1500;
 const FOLLOW_MAX = 40;
 const keyOf = (r) => r.machine + "/" + r.name;
+const copyKey = (r, c) => c.machine + "/" + r.name;
 const local = () => (jb.data && jb.data.machines && jb.data.machines[0] ? jb.data.machines[0].machine : "");
 const describe = (r) => scheduleWords.description({ summary: r.use || "", summary_ko: r.use_ko || "", name: r.name + ".timer" });
 /* a job that is on but that no machine runs (the row's `held`: every copy is held back by a start condition) says so in the result place, whatever its last run was; a row whose copy runs never says it */
-const resultKey = (r) => (r.held && r.state === "on" ? "held" : r.last && r.last.result ? (Object.hasOwn(RESULT_WORD, r.last.result) ? r.last.result : "unknown") : "none");
+/* the row's copies (one a machine that holds the job), and those whose last run failed: any one of them makes the row a failed one */
+const copiesOf = (r) => (Array.isArray(r.copies) && r.copies.length ? r.copies : [r]);
+const failedOn = (r) => copiesOf(r).filter((c) => c.last && c.last.result === "failed").map((c) => c.machine);
+const lastKey = (c) => (c.last && c.last.result ? (Object.hasOwn(RESULT_WORD, c.last.result) ? c.last.result : "unknown") : "none");
+const resultKey = (r) => (failedOn(r).length ? "failed" : r.held && copiesOf(r).some((c) => c.state === "on") ? "held" : lastKey(r));
 const resultWord = (k) => (k === "none" ? tl("jobs.res.none") : k === "held" ? tl("jobs.res.held") : tl(RESULT_WORD[k]));
 const machinesOf = (r) => (Array.isArray(r.machines) && r.machines.length ? r.machines : [r.machine]);
-const machineText = (r) => machinesOf(r).join(", ");
+/* the machines that run it; when the copies differ (one off, one on), every machine with its own state, so the row's switch is not read as theirs */
+const stateWord = (c) => tl(c.state === "off" ? "jobs.sw.off" : c.held ? "jobs.res.held" : "jobs.sw.on");
+const machineText = (r) => (new Set(copiesOf(r).map((c) => c.state)).size > 1 ? copiesOf(r).map((c) => c.machine + ": " + stateWord(c)) : machinesOf(r)).join(", ");
 const boardText = (r) => r.board || tl("jobs.chip.none");
 const failed = (r) => resultKey(r) === "failed";
+/* a row with one copy names no machine beside "failed": the Machine column already does */
+const resultText = (r) => (failed(r) && copiesOf(r).length > 1 ? tl("jobs.res.failedOn", { machine: failedOn(r).join(", ") }) : resultWord(resultKey(r)));
 const timeWords = (when) => (when ? scheduleWords.time(typeof when === "string" ? { when } : when) : "—");
 
 const byDefault = (a, b) => (a.state === "off" ? 0 : 1) - (b.state === "off" ? 0 : 1) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) || (a.machine < b.machine ? -1 : 1);
@@ -62,7 +71,7 @@ const RANK = { failed: 0, unknown: 1, skipped: 2, held: 3, none: 4, ok: 5 };
 const SORT_KEY = {   // a column's sort value; null sorts last whichever way the column goes
   onoff: (r) => (r.state === "on" ? 1 : 0),
   job: (r) => labels(r).title.toLowerCase(),
-  schedule: (r) => { const t = r.state === "off" || !r.next ? NaN : Date.parse(r.next.iso || ""); return Number.isNaN(t) ? null : t; },
+  schedule: (r) => { const t = !r.next ? NaN : Date.parse(r.next.iso || ""); return Number.isNaN(t) ? null : t; },
   machine: (r) => machineText(r).toLowerCase(),
   result: (r) => RANK[resultKey(r)],
 };
@@ -211,7 +220,7 @@ function switchEl(r) {
   b.addEventListener("click", (e) => { e.stopPropagation(); if (r.switchable) flip(r); else tipToggle(r); });
   return b;
 }
-const swTip = (r, cls) => (!r.switchable && jb.swTip.has(keyOf(r)) ? el("div", { class: cls, id: tipId(r), role: "note", text: tl("jobs.sw.runsOn", { machine: machineText(r) }) }) : null);
+const swTip = (r, cls) => (!r.switchable && jb.swTip.has(keyOf(r)) ? el("div", { class: cls, id: tipId(r), role: "note", text: tl("jobs.sw.runsOn", { machine: machinesOf(r).join(", ") }) }) : null);
 function tipToggle(r) {
   const k = keyOf(r), was = jb.swTip.has(k);
   jb.swTip.clear();
@@ -238,7 +247,11 @@ async function flip(r) {
     if (!res.ok || !d || !d.ok) throw new Error((d && d.error) || tl("common.serverAnswered", { status: res.status }));
     // a reload may have replaced jb.data while the POST ran: set the state on the row of the current data (gone: nothing to set)
     const cur = jb.data && jb.data.jobs.find((x) => keyOf(x) === k);
-    if (cur) { cur.state = to; if (to === "off") cur.next = null; }
+    if (cur) {
+      cur.state = to;
+      for (const c of copiesOf(cur)) if (c.machine === cur.machine) { c.state = to; if (to === "off") c.next = null; }
+      if (to === "off" && !copiesOf(cur).some((c) => c.state === "on")) cur.next = null;
+    }
   } catch (e) {
     jb.swErr.set(k, tl("jobs.sw.failed", { error: e && e.message ? e.message : String(e) }));
   }
@@ -281,19 +294,29 @@ function runCards(list) {
     processed(x) ? el("div", { class: "jb-sum", text: processed(x) }) : null, whyFailed(x) ? el("div", { class: "jb-why", text: whyFailed(x) }) : null)));
 }
 /* the state line of a job's runs while they load, or the reason there are none: a node to show in place of the runs, else null */
-function runsState(r) {
+function runsState(r, c = r) {
   if (isCron(r)) return el("div", { class: "jb-k", text: tl("jobs.runs.cron") });
-  const h = jb.runs.get(keyOf(r));
+  const h = jb.runs.get(copyKey(r, c));
   if (!h || h.state === "loading") return el("div", { class: "jb-k", text: tl("sch.hist.loading") });
   if (h.state === "error") return el("div", { class: "jb-k", text: tl("sch.hist.err", { error: h.err }) });
   return h.runs.length ? null : el("div", { class: "jb-k", text: tl("jobs.runs.none") });
 }
-function runsBox(r) {
-  const box = el("div", { class: "jb-runs" }), state = runsState(r);
-  if (state) return box.append(state) || box;
-  box.append(el("div", { class: "jb-k", text: tl("jobs.runs.title", { n: RUNS_SHOWN }) }), runTable(jb.runs.get(keyOf(r)).runs.slice(0, RUNS_SHOWN)));
-  return box;
+/* a copy's runs, loaded when first drawn; a job with two copies says above each list whose it is and how its last run ended */
+function copyHead(r, c) {
+  if (copiesOf(r).length < 2) return null;
+  const k = lastKey(c), when = c.last && c.last.when;
+  return el("div", { class: "jb-copy" }, el("b", { text: c.machine }), " ", el("span", { class: "jb-res jb-res-" + k, text: resultWord(k) }), when ? " " + timeWords(when) : "");
 }
+function ensureRuns(r, c) { if (!isCron(r) && !jb.runs.has(copyKey(r, c))) loadRuns(r, c); }
+/* one list a copy; `draw` turns a copy's runs into its nodes */
+function runBlocks(r, draw) {
+  return copiesOf(r).map((c) => {
+    ensureRuns(r, c);
+    const state = runsState(r, c);
+    return el("div", { class: "jb-runs" }, copyHead(r, c), ...(state ? [state] : draw(jb.runs.get(copyKey(r, c)).runs)));
+  });
+}
+const openRuns = (r) => runBlocks(r, (list) => [el("div", { class: "jb-k", text: tl("jobs.runs.title", { n: RUNS_SHOWN }) }), runTable(list.slice(0, RUNS_SHOWN))]);
 /* the facts a row and a job's page share: the machine, then (a timer) its lane and the last and next run, then what the job has of category, flags, failure flow and lane note */
 function baseKv(r) {
   const l = r.last || {};
@@ -303,15 +326,15 @@ function baseKv(r) {
 function openRow(r) {
   return el("tr", { class: "jb-xr", "data-open": keyOf(r) }, el("td", { colSpan: 6 }, el("div", { class: "jb-xin" },
     el("dl", { class: "jb-kv" }, ...baseKv(r)),
-    runsBox(r), el("div", { class: "jb-all" }, allRunsLink(r)))));
+    ...openRuns(r), el("div", { class: "jb-all" }, allRunsLink(r)))));
 }
-async function loadRuns(r) {
-  const k = keyOf(r);
+async function loadRuns(r, c) {
+  const k = copyKey(r, c);
   if (isCron(r)) return;
   jb.runs.set(k, { state: "loading", runs: [] });
   try {
     // this machine's copy: its own run records; a copy that runs on another machine: the server reads them there over ssh (read only)
-    const mine = r.machine === local();
+    const mine = c.machine === local();
     const res = await apiFetch((mine ? "api/schedules/" : "api/jobs/") + encodeURIComponent(r.name) + "/runs", { cache: "no-store" }, { tries: 2 });
     if (!res.ok) throw new Error(tl("common.serverAnswered", { status: res.status }));
     const d = await res.json();
@@ -324,7 +347,7 @@ async function loadRuns(r) {
 }
 function toggle(r) {
   const k = keyOf(r);
-  if (jb.open.has(k)) jb.open.delete(k); else { jb.open.add(k); loadRuns(r); }
+  if (jb.open.has(k)) jb.open.delete(k); else { jb.open.add(k); for (const c of copiesOf(r)) loadRuns(r, c); }
   render();
   const row = [...document.querySelectorAll("#jb-sections .jb-row")].find((x) => x.dataset.key === k);
   if (row) row.querySelector(".jb-chev").focus({ preventScroll: true });
@@ -352,20 +375,16 @@ function renderJob() {
     page.replaceChildren(head, ...(fnote ? [fnote] : []), el("div", { class: jb.data ? "jb-empty" : "jb-line", role: "status", text: jb.data ? tl("jobs.job.missing") : jb.error ? tl("jobs.err", { error: jb.error }) : tl("ui.sc.reading") }));
     return;
   }
-  const k = keyOf(r);
-  if (!isCron(r) && !jb.runs.has(k)) loadRuns(r);
-  const state = runsState(r), h = jb.runs.get(k), list = h && h.state === "ok" ? h.runs : [];
   page.replaceChildren(head, ...(fnote ? [fnote] : []), el("div", { class: "jb-jobhead" }, ...jobCell(r).map((n) => { n.classList.add("jb-jt"); return n; })),
     el("dl", { class: "jb-kv" }, ...baseKv(r).flatMap((n, i) => (i === (isCron(r) ? 1 : 2) ? [n, kv(tl("ui.sc.schedule"), scheduleText(r))] : [n]))),
     el("h3", { class: "jb-sub", text: tl("jobs.job.runs") }),
-    state || el("div", { class: "jb-runs" }, el("div", { class: "jb-k", text: tl("jobs.job.count", { n: list.length }) }),
-      el("div", { class: "jb-rwide" }, runTable(list)), el("div", { class: "jb-rnarrow" }, runCards(list))));
+    ...runBlocks(r, (list) => [el("div", { class: "jb-k", text: tl("jobs.job.count", { n: list.length }) }),
+      el("div", { class: "jb-rwide" }, runTable(list)), el("div", { class: "jb-rnarrow" }, runCards(list))]));
 }
 
 /* ---------- the table and the phone's list ---------- */
 function resultNode(r) {
-  const k = resultKey(r);
-  return el("span", { class: "jb-res jb-res-" + k, text: resultWord(k) });
+  return el("span", { class: "jb-res jb-res-" + resultKey(r), text: resultText(r) });
 }
 function jobCell(r) {
   const l = labels(r);

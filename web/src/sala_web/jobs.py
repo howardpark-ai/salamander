@@ -15,7 +15,8 @@ The switch itself is lib/unitjob.py's `on` / `off` verb, run as `sala job on|off
 
 The page's scope is the signed-in user's boards, not a machine: `arrange` turns board()'s rows of both machines into one row a job name, each row
 with its `board` (from job-boards.tsv, by name, on this machine) and `machines` (every machine that runs it). A job both machines hold is one row
-whose result, next run and runs are those of the copy that runs (on and not held), this machine's first. `boards_of` says which boards a user may see.
+whose result and next run are those of the copy that runs (on and not held), this machine's first, whose switch is this machine's copy's, and whose
+`copies` carry each copy's state and last result (the page shows a failure of any of them). `boards_of` says which boards a user may see.
 A job's runs on the other machine are read the same way as its rows: `python3 -m sala_web.jobs --runs NAME`, read only, kept a short while.
 """
 
@@ -247,8 +248,9 @@ def boards_of(email: str, table: dict[str, str]) -> set[str]:
 
 def arrange(out: dict, table: dict[str, str], allowed: set[str] | None = None) -> dict:
     """board()'s answer with one row a job name and each row's board. A job on both machines is one row: the copy that runs (on and not held,
-    this machine's first) gives the result, next run and the runs read; `machines` lists every machine that runs it (every machine that holds it
-    when none runs it) and `copies` each copy's own state. The switch stays the row's own only when its copy is this machine's. `allowed` (a set of
+    this machine's first) gives the result and next run; `machines` lists every machine that runs it (every machine that holds it when none runs
+    it) and `copies` each copy's own state, next run and last result. The row's `machine`, `state` and `switchable` are this machine's copy's
+    whenever there is one, running or not, so its switch can always be turned back; `held` says no copy runs although one is on. `allowed` (a set of
     boards, "" for none) drops the rows of other boards; None keeps all. A crontab line's name is made from its program's file name, so
     two machines' lines are one row only when the command and the schedule are the same too."""
     here = machine_name()
@@ -258,14 +260,18 @@ def arrange(out: dict, table: dict[str, str], allowed: set[str] | None = None) -
         by.setdefault((r["name"], r.get("use"), r.get("schedule")) if cron else (r["name"],), []).append(r)
     rows = []
     for (name, *_), copies in by.items():
-        running = [c for c in copies if c["state"] == "on" and not c.get("held")]
-        pool = running or [c for c in copies if c["state"] == "on"] or copies
-        rep = next((c for c in pool if c["machine"] == here), pool[0])
+        local = next((c for c in copies if c["machine"] == here), None)
+        on = [c for c in copies if c["state"] == "on"]
+        running = [c for c in on if not c.get("held")]
+        pool = running or on or copies
+        rep = local if local in pool else pool[0]
+        own = local or rep
         board_name = table.get(name, "")
         if allowed is not None and board_name not in allowed:
             continue
-        rows.append({**rep, "board": board_name, "machines": [c["machine"] for c in (running or pool)], "switchable": bool(rep.get("switchable")) and rep["machine"] == here,
-                     "copies": [{"machine": c["machine"], "state": c["state"], "held": bool(c.get("held"))} for c in copies]})
+        rows.append({**rep, "board": board_name, "machines": [c["machine"] for c in (running or pool)],
+                     "machine": own["machine"], "state": own["state"], "switchable": bool(local and local.get("switchable")), "held": bool(on) and not running,
+                     "copies": [{"machine": c["machine"], "state": c["state"], "held": bool(c.get("held")), "next": c.get("next"), "last": c.get("last")} for c in copies]})
     return {**out, "jobs": rows}
 
 

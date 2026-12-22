@@ -543,9 +543,9 @@ def test_a_standby_copy_and_an_enabled_copy_are_one_row_with_the_result_of_the_c
     standby = row(MINE, held=True, next=None, last={"result": "ok", "summary": "", "when": "old"})
     running = row(PEER, last={"result": "failed", "summary": "disk", "when": "new"})
     [one] = arranged([standby, running])
-    assert (one["machine"], one["machines"], one["state"], one["held"]) == (PEER, [PEER], "on", False)
+    assert (one["machine"], one["machines"], one["state"], one["held"]) == (MINE, [PEER], "on", False)
     assert one["last"]["result"] == "failed" and one["next"] == running["next"], "the result and next run are the running copy's"
-    assert one["switchable"] is False, "the copy that runs is not this machine's: nothing here can switch it"
+    assert one["switchable"] is True, "the switch is this machine's copy's, running or not"
     assert [(c["machine"], c["held"]) for c in one["copies"]] == [(MINE, True), (PEER, False)]
 
 
@@ -554,7 +554,7 @@ def test_the_order_of_the_machines_does_not_decide_which_copy_is_shown(here):
     running = row(PEER, last={"result": "failed", "summary": "", "when": "new"})
     for rows in ([standby, running], [running, standby]):
         [one] = arranged(rows)
-        assert (one["machine"], one["held"], one["last"]["result"]) == (PEER, False, "failed")
+        assert (one["machine"], one["held"], one["last"]["result"]) == (MINE, False, "failed")
 
 
 def test_two_copies_that_both_run_are_one_row_listing_both_machines_with_this_machines_first(here):
@@ -562,9 +562,13 @@ def test_two_copies_that_both_run_are_one_row_listing_both_machines_with_this_ma
     assert (one["machine"], one["machines"], one["switchable"]) == (MINE, [PEER, MINE], True)
 
 
-def test_an_off_copy_here_and_an_on_copy_there_is_an_on_row_and_an_off_job_is_off_on_both(here):
-    [one] = arranged([row(MINE, state="off", next=None), row(PEER)])
-    assert (one["machine"], one["state"], one["machines"]) == (PEER, "on", [PEER])
+def test_an_off_copy_here_keeps_the_switch_beside_an_on_copy_there_and_an_off_job_is_off_on_both(here):
+    there = row(PEER)
+    for rows in ([row(MINE, state="off", next=None), there], [there, row(MINE, state="off", next=None)]):
+        [one] = arranged(rows)
+        assert (one["machine"], one["state"], one["switchable"], one["machines"]) == (MINE, "off", True, [PEER])
+        assert one["next"] == there["next"] and one["held"] is False, "the next run is still the running copy's"
+        assert sorted((c["machine"], c["state"]) for c in one["copies"]) == sorted([(MINE, "off"), (PEER, "on")])
     [off] = arranged([row(MINE, state="off", next=None), row(PEER, state="off", next=None)])
     assert (off["machine"], off["state"], off["machines"], off["next"]) == (MINE, "off", [MINE, PEER], None)
 
@@ -574,6 +578,17 @@ def test_a_job_that_every_copy_holds_back_stays_a_held_row_and_a_job_held_beside
     assert (one["held"], one["state"], one["machines"]) == (True, "on", [MINE, PEER])
     [two] = arranged([row(MINE, held=True), row(PEER)])
     assert two["held"] is False
+
+
+def test_a_job_with_no_copy_here_shows_the_other_machines_switch_state_and_cannot_be_switched(here):
+    [one] = arranged([row(PEER, state="off", next=None)])
+    assert (one["machine"], one["state"], one["switchable"]) == (PEER, "off", False)
+
+
+def test_a_failed_run_on_either_machine_reaches_the_row_with_the_machine_it_failed_on(here):
+    ok, bad = {"result": "ok", "summary": "", "when": "a"}, {"result": "failed", "summary": "disk", "when": "b"}
+    [one] = arranged([row(MINE, last=ok), row(PEER, last=bad)])
+    assert [(c["machine"], c["last"]) for c in one["copies"]] == [(MINE, ok), (PEER, bad)]
 
 
 def test_each_row_has_the_board_of_its_name_whatever_machine_it_came_from(here):
@@ -682,6 +697,18 @@ def test_get_jobs_names_each_job_s_board_and_a_job_on_both_machines_is_one_row(e
     assert sorted((j["name"], j["board"]) for j in out["jobs"]) == [("far-job", "board-b"), ("swj", "board-a")]
     [swj] = [j for j in out["jobs"] if j["name"] == "swj"]
     assert swj["machines"] == [MINE, PEER] and swj["machine"] == MINE
+
+
+def test_the_runs_of_a_job_of_a_board_the_viewer_does_not_have_are_refused(env, tmp_path):
+    conf = tmp_path / "home" / ".config" / "salamander"
+    conf.mkdir(parents=True)
+    env["mp"].setenv("XDG_CONFIG_HOME", str(tmp_path / "home" / ".config"))
+    (conf / "job-boards.tsv").write_text("swj\tboard-a\nfar-job\tboard-b\n", encoding="utf-8")
+    env["mp"].setattr(JB, "boards_of", lambda email, table: {"board-a"})
+    env["mp"].setattr(JB, "run_ssh", lambda argv, timeout: env["ssh"].append(argv) or (0, json.dumps({"runs": RUNS})))
+    assert env["client"].get("/api/jobs/far-job/runs").status_code == 404
+    assert env["ssh"] == [], "the other machine is not asked"
+    assert env["client"].get("/api/jobs/swj/runs").status_code == 200
 
 
 def test_get_jobs_runs_is_the_owners_and_reads_the_second_machine_only(env):

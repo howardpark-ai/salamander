@@ -37,6 +37,8 @@ body.jobs-open #jobs-pane { display: block; }
 #jobs-pane .jb-c-machine { width: 140px; }
 #jobs-pane .jb-c-result { width: 168px; }
 #jobs-pane .jb-c-machine, #jobs-pane .jb-c-schedule { font-size: 13px; }
+#jobs-pane .jb-c-machine, #jobs-pane .jb-c-result { overflow-wrap: anywhere; }   /* a row of two copies names machines in both */
+#jobs-pane .jb-copy { margin-top: 8px; font-size: 13px; }
 #jobs-pane .jb-row { cursor: pointer; }
 #jobs-pane .jb-row:hover { background: var(--hover); }
 #jobs-pane .jb-fail td:first-child { box-shadow: inset 4px 0 0 var(--error); }
