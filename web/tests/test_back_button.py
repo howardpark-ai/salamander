@@ -355,7 +355,7 @@ def test_a_rapid_double_back_closes_the_layer_and_the_second_leaves(served, brow
     open_app(browser, served, f"#s={A}")
     open_drawer(browser)
     assert hist(browser)["state"]["layers"] == ["drawer"]
-    browser.evaluate("history.back(); history.back(); ''")   # the drawer, then sala
+    browser.evaluate_navigating("history.back(); history.back(); ''")   # the drawer, then sala
     assert wait_for(browser, f"location.pathname === {json.dumps(SENTINEL)}", 5.0)
 
 

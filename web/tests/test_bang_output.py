@@ -140,7 +140,8 @@ def test_a_clipped_output_keeps_its_truncation_note(served, browser):
 
 def test_the_live_block_becomes_the_box_in_the_same_place(served, browser):
     opened(served, browser, 390, 844, True, transcript_line("user", [{"type": "text", "text": "hello"}], "u-1"))
-    browser.evaluate("new Promise((res) => { const t0 = Date.now(); (function p() { if (document.querySelector('#chat .msg') || Date.now() - t0 > 10000) res(1); else setTimeout(p, 50); })(); })")
+    browser.wait_ready("document.querySelectorAll('#chat > .msg').length >= 1")   # the page is up and its chat drawn, not only its first row
+    browser.settle("document.querySelector('#chat')")                               # and its layout still: the rects below are compared
     browser.evaluate("applyLive({ running: true, command: 'sleep 5; echo hi', text: 'line a\\nline b' })")
     assert browser.evaluate("!!document.querySelector('#chat > #live-bang')")
     top_live = browser.evaluate("document.querySelector('#live-bang').getBoundingClientRect().top")
