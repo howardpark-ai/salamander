@@ -481,7 +481,8 @@ def shown_text(raw: str, mark: re.Pattern) -> str | None:
     return raw[m.end():].strip() or m.group("reason").strip() or None
 
 
-# THE REPLY-CLASS LABEL. A reply's writer may label it `[pre-answer]` (a first look: what it found, not yet the answer) or `[answer]` (the answer), the same
+# THE REPLY-CLASS LABEL. A reply's writer may label it `[pre-answer]` (an answer is still owed in this chat: the reply promises one, a cause to find, a lookup, a text
+# to write) or `[answer]` (everything owed in the chat is in the reply, even when work goes on: work tracked as a board item is followed there), the same
 # carrier as the owner's mark: on its first line, case-insensitive, with text allowed after it on that line, and an optional `:` after it. With the owner's
 # mark (`[for <owner>]`) the two go together in either order: `[for Rowan] [answer] text`, `[for Rowan]` then `[answer]` on the next line (blank lines between are fine), or the label
 # first and the mark after it. A label anywhere else (in the middle of the text, or on a later line of a reply with no mark) is plain text. The label is

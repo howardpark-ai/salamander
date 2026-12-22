@@ -4,6 +4,10 @@ A promise is the reply that says "I am on it". It is one record, opened with tha
 (promiserows.py) is a view of the open records. Only a promise to be answered IN THE CHAT is one: a reply to other sessions, or of a session that has no chat screen,
 opens none (chatstore.write_reply), and an open record of that kind made before this rule is voided (`void_outside`).
 
+WHAT A ROW MEANS: an answer still owed in the chat, nothing else. `[pre-answer]` says the reply promises one (a cause to find, a lookup, a text to write); `[answer]` says
+everything owed in the chat is in the reply, even when work goes on. Work on a board item is followed there and keeps no row open, and closing an item changes no record.
+Only the written label opens a record: the count of background work at the Stop (`bg`, replyclass.py) never does.
+
 CLOSING. Three things close a record, and time is none of them:
   shown               the chat drew the reply that names the record in its `kept` mark (promisewatch.reconcile)
   settled             someone named the drawn reply that answered it, for an answer with no mark (`settle`: sala chat settle)

@@ -45,6 +45,15 @@ def test_a_reply_with_another_label_or_none_opens_no_record(tmp_path):
     assert PM.all_records(root) == []
 
 
+def test_only_a_written_pre_answer_opens_a_record_whatever_runs_in_the_background(tmp_path):
+    root = state(tmp_path)
+    CS.write_reply(root, NAME, "[answer] Here is the whole comparison. The rest of the work is on the board.", bg=2)
+    CS.write_reply(root, NAME, "Here is the whole comparison. The rest of the work is on the board.", bg=2)
+    assert PM.all_records(root) == []
+    owed = CS.write_reply(root, NAME, "[pre-answer] Filed on the board. I will explain here why the line was missing.", bg=0)
+    assert [r["id"] for r in PM.all_records(root)] == [owed]
+
+
 def test_each_pre_answer_gets_its_own_record_numbered_with_its_line(tmp_path):
     root = state(tmp_path)
     a = CS.write_reply(root, NAME, "[pre-answer] One.")
