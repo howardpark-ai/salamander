@@ -498,7 +498,7 @@ def test_a_marker_in_the_middle_or_a_reply_with_none_is_unchanged(tmp_path):
     mid = "Write " + MARK + " at the end of a reply."
     assert shown_reply(tmp_path, mid) == mid
     assert shown_reply(tmp_path, "The deck is ready.\n") == "The deck is ready."
-    assert shown_reply(tmp_path, "Odd <!-- addressed: u1 -->") == "Odd <!-- addressed: u1 -->"      # malformed: kept
+    assert shown_reply(tmp_path, "Odd <!-- addressed: u1 -->") == "Odd"      # ids that do not read: a hidden note all the same
 
 
 def test_the_plain_read_does_not_draw_the_marker_either(tmp_path):
