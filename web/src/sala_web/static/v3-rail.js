@@ -157,7 +157,7 @@
   };
   // an account that is not the owner's (data-owner="0") never has Jobs, Machines or Usage: its rows are not made, so no state of the switch, and no wait for the gate, can show them
   const notOwner = root.dataset.owner === "0";
-  for (const [name, key, hash, count] of SCREENS) if (!(notOwner && (name === "jobs" || name === "machines" || name === "usage"))) L[name] = rowOf(name, key, addr ? addr.path(hash) || "./" : "./", "v3-go-" + name, count);
+  for (const [name, key, hash, count] of SCREENS) if (!(notOwner && (name === "jobs" || name === "machines" || name === "usage"))) L[name] = rowOf(name, key, (addr && hash && addr.path(hash)) || "./", "v3-go-" + name, count);
   const links = Object.values(L);
   top.append(L.chat);
   screens.append(...links.filter((a) => a !== L.chat));
@@ -326,7 +326,7 @@
   function paintScreens() {
     let chat = false;
     try { chat = !!(chatView.data && chatView.data.session); } catch { /* not read yet */ }
-    const chatHref = addr ? addr.path(chat ? "#chat" : "") || "./" : "./";
+    const chatHref = (chat && addr && addr.path("#chat")) || "./";   // never path(""): with data-pages that is "/", the front server's own
     L.chat.setAttribute("href", chatHref);
     tabChat.setAttribute("href", chatHref);
     mark.setAttribute("href", chatHref);
