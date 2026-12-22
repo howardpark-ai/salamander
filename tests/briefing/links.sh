@@ -9,7 +9,7 @@ T=$(mktemp -d); trap 'kill "${SRV:-}" 2>/dev/null; rm -rf "$T"' EXIT
 export BRIEFING_LOGDIR="$T/logs"   # unset, lib.sh would migrate the real old ~/.cache directory
 printf 'NAME                     VERSION    BRIDGE\n' > "$T/sessions"
 mkdir -p "$T/board-data/s" "$T/board-data/g"; echo '{}' > "$T/board-data/s/6.json"; echo '{}' > "$T/board-data/g/46.json"
-export BRIEFING_SESSIONS_CMD="cat $T/sessions" BRIEFING_BOARD_DIR=$T/board-data BRIEFING_COMMIT_REPOS=
+export BRIEFING_SESSIONS_CMD="cat $T/sessions" BRIEFING_BOARD_DIR=$T/board-data BRIEFING_BOARD_IDS= BRIEFING_COMMIT_REPOS=
 lnk() { bash -c '. "$1"; slack_links "$2"' _ "$LIB" "$1"; }
 export SALA_STACKSHOT_WEB=https://board.example.com/   # the board's web address (sala's setting; a trailing / is dropped)
 SS=https://board.example.com/items
@@ -32,6 +32,15 @@ got=$(lnk 'alpha-main s6 salamander#5'); [ "$got" = "<${SALA}alpha-main|alpha-ma
 # SLACK_LINKS_ONLY=sessions (what `sala dm` asks for): session names only; a board id, repo#N, a slug and a [gmail:] marker are not touched
 got=$(SLACK_LINKS_ONLY=sessions BRIEFING_BRAIN_REPO=demo-pages lnk 'alpha-main s6 g46 salamander#5 projects/demo [gmail:18c0ab]'); [ "$got" = "<${SALA}alpha-main|alpha-main> s6 g46 salamander#5 projects/demo [gmail:18c0ab]" ] && ok "SLACK_LINKS_ONLY=sessions links the session and nothing else" || bad "sessions only: $got"
 got=$(lnk 'see g46 now'); [ "$got" = "see <$SS/46|board#46> now" ] && ok "a store id g46 in the board data links to items/46, shown as board#46" || bad "store id: $got"
+# BRIEFING_BOARD_IDS: a JSON file of ids (a list, or an object whose "items" is one) instead of the folder listing
+printf '{"version":1,"items":["g46","g1700"]}' > "$T/ids.json"; printf '["g1701"]' > "$T/ids-list.json"; printf 'not json' > "$T/ids-bad.json"
+got=$(BRIEFING_BOARD_IDS=$T/ids.json lnk 'g1700 s6'); [[ $got == "<$SS/1700|"*"> s6" ]] && ok "BRIEFING_BOARD_IDS: an id only the file lists links, one only the folder has does not" || bad "ids file: $got"
+got=$(BRIEFING_BOARD_IDS=$T/ids-list.json lnk 'g1701'); [[ $got == "<$SS/1701|"*">" ]] && ok "BRIEFING_BOARD_IDS: a bare list" || bad "ids list: $got"
+printf 'BRIEFING_BOARD_IDS="%s"\n' "$T/ids.json" > "$T/config-ids"
+got=$(env -u BRIEFING_BOARD_IDS SALA_CONFIG=$T/config-ids bash -c '. "$1"; slack_links "$2"' _ "$LIB" 'g1700'); [[ $got == "<$SS/1700|"*">" ]] && ok "BRIEFING_BOARD_IDS from the sala config" || bad "ids config: $got"
+for f in ids-bad.json ids-missing.json; do
+    got=$(BRIEFING_BOARD_IDS=$T/$f lnk 'g46 alpha-main'); [ "$got" = "g46 <${SALA}alpha-main|alpha-main>" ] && ok "BRIEFING_BOARD_IDS $f: ids stay plain, the rest still links" || bad "$f: $got"
+done
 # page slugs and repo#N: a slug links into BRIEFING_BRAIN_REPO (none set: plain), its dirs SALA_PAGE_DIRS plus people and companies;
 # repo#N for the repos of BRIEFING_ISSUE_REPOS (default salamander and stackshot); the config's lines count when the environment has none
 GH=https://github.com/example-org

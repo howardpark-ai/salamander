@@ -559,6 +559,8 @@
                                  #   Unset or empty: no page is named
 #BRIEFING_BOARD_DIR=             # the board's data directory (board-data/<letter>/<n>.json): a board id a digest names links to the board
                                  #   (at SALA_STACKSHOT_WEB). Empty or missing, here or there (the default): no board links
+#BRIEFING_BOARD_IDS=             # a JSON file of the board's ids, ["a1","a2"] or {"items": [...]}, kept current by something of yours;
+                                 #   when set it is used instead of BRIEFING_BOARD_DIR. Unreadable: ids stay plain. Empty (the default): the folder
 #BRIEFING_COMMIT_REPOS=          # space-separated name=path pairs, quoted, e.g. BRIEFING_COMMIT_REPOS="salamander=~/salamander": a commit a
                                  #   digest names links to the first repo that has it. Empty (the default): no commit links
 #BRIEFING_GMAIL_ACCOUNT=         # the Gmail address the mail summaries read (e.g. alex@example.com): a digest's `open` link opens that account
