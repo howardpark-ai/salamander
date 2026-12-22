@@ -76,6 +76,7 @@ class Box:
         self.calls: list[list[str]] = []
         self.trigger: dict[str, float] = {}   # timer name -> LastTriggerUSec (epoch s) the timer reports
         self.journal: dict[str, float] = {}   # service name -> time of its newest journal entry (epoch s)
+        self.entries: dict[str, list[tuple[str, str, str]]] = {}   # service name -> its journal lines: (invocation, identifier, message)
         self.missing: set[str] = set()        # units `systemctl cat` does not find (it skips them and exits 1)
         self.dropin: dict[str, str] = {}      # unit -> the text of a drop-in file, printed after the unit
         self.types: dict[str, str] = {}       # service name -> its Type=, "oneshot" when not named
@@ -124,7 +125,7 @@ class Box:
             else:
                 ts = f"@{int(t['last'])}" if t["started"] else ""
                 blocks.append(f"Id={u}\nLoadState=loaded\nType={self.types.get(u, 'oneshot')}\n"
-                              f"ActiveState={t['active']}\nSubState=dead\nResult={t['result']}\n"
+                              f"ActiveState={t['active']}\nSubState=dead\nResult={t['result']}\nInvocationID={'now' if t['active'] == 'activating' else ''}\n"
                               f"ExecMainStatus={t['status']}\nExecMainStartTimestamp={ts}\nExecMainExitTimestamp={ts}\n"
                               f"FragmentPath={self.user / u}\nDescription={t['description']}\n"
                               f"ExecStart={{ path=/bin/bash ; argv[]=/bin/bash {t['script']} --flag ; ignore_errors=no ; start_time=[n/a] }}\n")
@@ -165,7 +166,11 @@ class Box:
         if argv[0] == "crontab":
             return (0, self.cron) if self.cron else (1, "")
         if argv[0] == "journalctl":
-            when = self.journal.get(argv[argv.index("-u") + 1])
+            unit = argv[argv.index("-u") + 1]
+            if unit in self.entries:
+                return 0, "".join(json.dumps({"USER_INVOCATION_ID": i, "SYSLOG_IDENTIFIER": who, "MESSAGE": m, "__REALTIME_TIMESTAMP": str(int((LAST + n) * 1e6))}) + "\n"
+                                  for n, (i, who, m) in enumerate(self.entries[unit]))
+            when = self.journal.get(unit)
             return 0, (json.dumps({"MESSAGE": "x", "__REALTIME_TIMESTAMP": str(int(when * 1e6))}) + "\n" if when else "")
         assert argv[0] == "systemctl"
         user = "--user" in argv
@@ -688,6 +693,20 @@ def test_a_service_that_never_ran_or_runs_now_is_not_failed(box):
     assert by_name(data, "fresh.timer")["result"]["state"] == "never" and by_name(data, "fresh.timer")["flags"] == []
     assert by_name(data, "fresh.timer")["last"] is None
     assert by_name(data, "busy.timer")["result"]["state"] == "running"
+
+
+@pytest.mark.parametrize("lines,result", [
+    ([("old", "systemd", "Finished a.service."), ("prior", "systemd", "busy.service: Failed with result 'exit-code'."), ("now", "systemd", "Starting busy.service...")], "failed"),
+    ([("prior", "systemd", "Finished a.service."), ("now", "systemd", "Starting busy.service...")], "ok"),
+    ([("now", "systemd", "Starting busy.service...")], None),
+    ([("old", "systemd", "Finished a.service."), ("prior", "sh", "a line with no end")], None),   # an end the journal does not show: no older run stands for it
+])
+def test_a_running_service_carries_its_last_finished_run_from_the_journal(box, lines, result):
+    box.add("busy", active="activating")
+    box.entries["busy.service"] = lines
+    t = by_name(SCH.collect(box), "busy.timer")
+    assert t["result"]["state"] == "running"
+    assert (t["previous"] and t["previous"]["result"]) == result
 
 
 def test_a_timer_with_no_last_run_on_record_is_never_failed_and_says_so(box):
