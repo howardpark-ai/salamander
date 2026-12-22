@@ -39,7 +39,7 @@ from sala_web import chatview as CV
 from test_chat_causal import ASK, NAME, OTHER, OWNER, SID, World, relay_shape, task, two_works_then_another_question
 from test_chat_thread import said
 from test_chat_view import CWD, RELAY, home, sess
-from test_chat_open import live, open_      # noqa: F401 - the route's server fixture
+from test_chat_open import live, no_capture, open_      # noqa: F401 - the route's server fixture
 from helpers_chat_held import shifted, two_rows_held
 from test_strip_facts import T0, assistant, say, user
 
