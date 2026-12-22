@@ -467,6 +467,15 @@ class WakePlans:
         self._at: float | None = None
         self._plans: dict[str, dict] = {}
         self._lock = threading.Lock()   # overview polls run in a threadpool: one sala run at a time
+        self._answered = False
+
+    def latest(self) -> dict[str, dict]:
+        """The last plans at once, however old: an expired read runs in its own thread for the next ask. Only the first ask waits for sala."""
+        if not self._answered:
+            return self.get()
+        if time.monotonic() - self._at >= WAKE_PLAN_TTL and not self._lock.locked():
+            threading.Thread(target=self.get, daemon=True).start()
+        return self._plans
 
     def get(self) -> dict[str, dict]:
         with self._lock:
@@ -479,6 +488,7 @@ class WakePlans:
                 self._plans = parse_wake_plans(done.stdout) if done.returncode == 0 else {}
             except (OSError, subprocess.SubprocessError):
                 self._plans = {}
+            self._answered = True
             return self._plans
 
 
