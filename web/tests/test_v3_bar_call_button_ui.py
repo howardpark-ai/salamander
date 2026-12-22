@@ -1,8 +1,8 @@
 """The /v3 bar's call button: drawn only inside the Android app (where window.salaApp, the app's bridge, exists), first of the right-hand buttons, a
 36 px icon square with a 44 px tap area centred on the menu button's line, one message on a tap. It is the app's only addition: the app's bar is the browser's bar
 (same height, same tabs, same buttons in the same order, Reload with its icon and name on the bar beside the call button, not in the ⋯ menu) with the call button
-added, and on a phone it is still one row. The source checks need no browser: the button's CSS holds no colour literal and its label key is in every language
-file. All names are invented."""
+added, and on a phone it is still one row. On a wide screen it floats over the top right of the window, and the pages keep that room, so it lies over none of
+their controls. The source checks need no browser: the button's CSS holds no colour literal and its label key is in every language file. All names are invented."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ import pytest
 
 from sala_web import app as A
 from helpers_board_items_ui import wait_for
+from helpers_board_stub import BASE
 from helpers_chat_session_view_ui import api_chat
 from helpers_v3_bar_ui import SCHEMES, chat_at, open_at, steady
 from helpers_v3_menu_ui import click, open_menu
@@ -128,8 +129,31 @@ def test_in_the_app_the_bar_with_reload_is_one_row_at_360_px_with_two_digit_coun
         assert a["r"] <= b["l"] + 0.5, ("overlap", a, b, m)
 
 
+# on a wide screen the call button floats over the top right of the pane: the pages whose own controls sit there, and one control of each
+UNDER_PAGES = [("/jobs", "#jb-reload"), ("/v3/overview", "#sp-help"), ("/search", "#se-query"), ("/board?/open", "#board-frame")]
+UNDER = r"""((sel) => {
+  const e = document.querySelector(sel), a = e.getBoundingClientRect(), b = document.querySelector('#call-btn').getBoundingClientRect();
+  // the middle of the control; of the board's frame, which fills the pane, a point near its top right corner
+  const frame = sel === '#board-frame', n = document.elementFromPoint(frame ? a.right - 30 : a.left + a.width / 2, frame ? a.top + 30 : a.top + a.height / 2);
+  return { hit: !!n && e.contains(n), at: n && (n.id || n.className || n.tagName), under: a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom,
+           control: [a.left, a.top, a.right, a.bottom], call: [b.left, b.top, b.right, b.bottom] }; })"""
+
+
+@pytest.mark.parametrize("size", [(800, 1280), (844, 390), (1152, 800)], ids=["800", "844", "1152"])
+@pytest.mark.parametrize("path,control", UNDER_PAGES, ids=["jobs", "overview", "search", "board"])
+def test_in_the_app_on_a_wide_screen_the_call_button_lies_over_no_control_of_a_page(served, browser, monkeypatch, path, control, size):
+    monkeypatch.setenv("SALA_BOARD_URL", served["url"] + BASE)
+    monkeypatch.setenv("SALA_BOARD_ORIGINS", served["url"])
+    open_at(browser, served, monkeypatch, path, size, "light", ready="", scripts=[BRIDGE])
+    drawn = f"!!document.querySelector('#call-btn') && !!document.querySelector('{control}') && document.querySelector('{control}').getClientRects().length > 0"
+    assert wait_for(browser, drawn, 20.0), browser.evaluate("[location.href, document.body.className]")
+    steady(browser, control)
+    m = browser.evaluate(f"{UNDER}({json.dumps(control)})")
+    assert m["hit"] and not m["under"], m
+
+
 # every page that has the bar: the chat, and the pages the body's class names
-PAGES = ("", "overview-open", "new-open", "search-open", "harness-open", "list-open")
+PAGES =("", "overview-open", "new-open", "search-open", "harness-open", "list-open")
 END_BUTTONS = "[...document.querySelectorAll('#v3-bar-end > button')].filter((e) => e.getClientRects().length > 0).length"
 
 
