@@ -1395,6 +1395,21 @@ def test_an_answer_and_an_urgent_send_ring_and_a_waiting_one_does_not(stored):
     assert stored.tick() == [] and stored.tick(later=600) == []      # the tap shows it; he is looking at it
 
 
+@pytest.mark.parametrize("tapped", [False, True], ids=["shows", "tapped"])
+def test_a_send_that_waits_behind_a_refused_reply_rings_when_it_shows(stored, tapped):
+    stored.put("typed", "status?", later=0)
+    stored.put("reply", "The build is green.", later=0.05)
+    stored.tick()
+    assert _sends(stored, ("answer", "Green, and deployed.")) == []      # it waits: nothing yet says the reply was sent back
+    root = stored.settings.sala_state_dir
+    if tapped:
+        SUP.add(root, [r["id"] for r in CS.lines(root, NAME) if r["body"] == "Green, and deployed."], stored.clock, key="released")
+        assert stored.tick() == []
+    CS.void_last(root, NAME)      # the next Stop says the reply was refused
+    assert [m["body"] for m in stored.tick()] == ([] if tapped else ["Green, and deployed."])
+    assert stored.tick(later=600) == []
+
+
 def test_news_never_rings(stored):
     stored.put("typed", "status?", later=0)
     assert _sends(stored, ("news", "A release went out.")) == []

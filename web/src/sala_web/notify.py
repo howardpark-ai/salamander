@@ -58,6 +58,7 @@ from urllib.parse import quote
 
 from starlette.concurrency import run_in_threadpool
 
+from . import chatsuperseded as SUP
 from . import chatturns as CT
 from . import chatunread as CU
 from . import deliveryqueue as DQ
@@ -491,11 +492,12 @@ class Notifier:
         as for the older rule: no ring. A thread message that the transcript path already handled (its uuid is in `done`: a ring made before a deploy, or while this store
         was unreadable) is no news. A session with no transcript to ask rings from the store alone.
         A sent line (`sala chat send`), which no transcript message is the copy of and which the chat draws under its own id, rings on its own rule: an answer or an
-        urgent message the queue shows (deliveryqueue.send_states) rings, whatever started the turn; news never rings; one that waits or was withdrawn is marked done,
-        so the tap that releases it rings nothing.
+        urgent message the queue shows (deliveryqueue.send_states) rings, whatever started the turn; news never rings. One that waits or was withdrawn is left unmarked,
+        so it rings if it shows later (the reply it waited behind was refused); one a tap released is marked and rings nothing, since he is looking at it.
         Nothing is changed in `state` and `out` when the read raises, so the caller can read the transcript for this tick."""
         owner = owner_name()
         replies = CU.store_replies(self.settings.sala_state_dir, s.name)
+        released = SUP.released_at(self.settings.sala_state_dir) if any(r["sent"] for r in replies) else {}
         marks: dict[str, float] = {}
         found: list[dict] = []
         pending = False
@@ -506,8 +508,10 @@ class Notifier:
                 continue
             line = first_line(r["body"], owner, r["by"])
             if r["sent"]:
+                if r["queue"] != DQ.SHOWN:
+                    continue
                 marks[r["id"]] = at
-                if line and r["queue"] == DQ.SHOWN and r["send"] in ("answer", "urgent") and (prefs.scheduled or not r["scheduled"]):
+                if line and r["id"] not in released and r["send"] in ("answer", "urgent") and (prefs.scheduled or not r["scheduled"]):
                     found.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line, r["id"]))
                 continue
             if (r["scheduled"] and not prefs.scheduled) or not line or not self._store_rings(r, owner):
