@@ -549,12 +549,12 @@ Part files are plainly not code, so `tests/suites.map` lists them as `none`: a c
 
 ## CI
 
-CI runs on GitHub's hosted runners unless a maintainer routes it elsewhere. `web-shard` reads the variable `WEB_RUNNER`, the light runners that also carry the `browser` label, set only while 2 or more of them are free (a runner takes one job at a time, and the `browser` label is on light runners only, so a shard never shares a runner with another job). `fast-check`, `pr-title-version` and `gate` have
-`runs-on: ubuntu-latest` and `smoke-macos` has `macos-latest`. The heavy jobs (`tests.yml`'s `suites-shard`, `smoke.yml`'s `smoke-linux`) read the
+CI runs on GitHub's hosted runners unless a maintainer routes it elsewhere. `web-shard` reads the variable `WEB_RUNNER`, the light runners that also carry the `browser` label, set only while 2 or more of them are free (a runner takes one job at a time, and the `browser` label is on light runners only, so a shard never shares a runner with another job). `fast-check` and `pr-title-version` have
+`runs-on: ubuntu-latest` and `smoke-macos` has `macos-latest`. `gate` is hosted too, except on a merge-queue entry (below). The heavy jobs (`tests.yml`'s `suites-shard`, `smoke.yml`'s `smoke-linux`) read the
 repository variable `HEAVY_RUNNER`, the light ones (`tests.yml`'s `changes`, `suites` and `web`, `clean-text.yml`'s `clean-text`) read
 `LIGHT_RUNNER`: each a JSON list of runner labels, set while a self-hosted runner of that kind is online. Unset or empty, the job runs on
 `ubuntu-latest`, and a pull request from a fork always does, so a fork's pull request and an outside contributor's run CI with nothing to configure.
-A merge-queue entry (GitHub's queue, event `merge_group`, or a push to `queue/**`) runs `tests.yml`'s `changes`, `suites-shard`, `suites` and `web` on the variable `QUEUE_RUNNER`:
+A merge-queue entry (GitHub's queue, event `merge_group`, or a push to `queue/**`) runs `tests.yml`'s `changes`, `suites-shard`, `suites`, `web` and `gate` on the variable `QUEUE_RUNNER`:
 our reserved queue runners while 2 or more of them are free, else hosted. (`web-shard` reads `WEB_RUNNER` for a queue entry too; `smoke.yml` and `clean-text.yml` still run a queue entry hosted.) The suites are written against Ubuntu 26.04's tmux 3.6
 (`hosted-setup.sh` warns on another). A `suites-shard` job, hosted or self-hosted, runs two suites per CPU at once and never more than 8 (passed as `tests/run.sh -j`), not all of them.
 Several runners can share one machine, so at most one `suites-shard` job per 10 CPUs (at least one) runs its suites on a machine at a time (`.github/scripts/suite-slot.sh`: a `flock` per slot, under the runners' shared `HOME`). A job with no free slot waits, says so in its log, and after 30 minutes runs anyway. A merge-queue job (event `merge_group`, or a push to `queue/**`) goes first: while one waits, no other job on that machine takes a slot. A hosted runner has one job and never waits. The limit holds between runners of one user; runners under different users do not see each other's slots.

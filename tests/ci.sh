@@ -567,6 +567,12 @@ n=$(grep -cE '^ +.*bash tests/run\.sh "\$\{j\[@\]\}"' "$ROOT/.github/workflows/t
 held=$(grep -cE 'bash \.github/scripts/suite-slot\.sh bash tests/run\.sh "\$\{j\[@\]\}"' "$ROOT/.github/workflows/tests.yml")
 [ "$n" = 2 ] && [ "$held" = 2 ] && ok "tests.yml: both ways a suites-shard job runs its suites go through suite-slot.sh" || bad "tests.yml: $held of $n suite runs go through suite-slot.sh"
 
+echo "== tests.yml: where the gate job runs"
+# a queue entry's gate runs where its other jobs run; a pull request and a push to main stay hosted
+want="    runs-on: \${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_RUNNER || '[\"ubuntu-latest\"]') || fromJSON('[\"ubuntu-latest\"]') }}"
+got=$(sed -n '/^  gate:$/,$p' "$ROOT/.github/workflows/tests.yml" | grep -m1 -E '^    runs-on:' | sed 's/ *#.*//')
+[ "$got" = "$want" ] && ok "gate: a merge-queue entry runs on QUEUE_RUNNER, every other event hosted" || bad "gate: ${got:-<no runs-on>}"
+
 echo "== hosted-tools (a run that installs nothing must not fail at cleanup)"
 # a docs-only fast-check never runs `uv sync`, so setup-uv's post step finds no cache folder and, without this input, fails the job
 uvstep=$(awk '/^    - /{f=0} /uses: astral-sh\/setup-uv@/{f=1} f' "$ROOT/.github/actions/hosted-tools/action.yml")
