@@ -822,7 +822,7 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
     """Store a message the chat session sends (`sala chat send`): (its line id, True when this call wrote it). `to_id`: a promise record id; an open one of this
     session goes in `kept` (it closes when the chat draws the line), any other in `reply_to`. `interim` opens a promise record with the line. The same words already
     sent in this turn with the same `to_id`, `interim` and `soon` (for urgent: the same urgent message, reason included): that line's id and False. Raises ValueError for a message that is refused and OSError when the line or its record cannot be written; either
-    way nothing is stored. `transcript`: the calling session's, read when the store alone would make the message wait (`_at_once`)."""
+    way nothing is stored. `transcript`: the calling session's (`_at_once`)."""
     if any(i != to_id for i in CT.kept_ids(body)):
         raise ValueError("name the promise with --to q:<id>, not with a kept marker")
     body = CT.split_label(CT.strip_markers(body))[1].strip()
@@ -854,6 +854,12 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
     had: list[str] = []
     ts_ms = int(time.time() * 1000) if ts_ms is None else int(ts_ms)
     code = ("now" if send == "urgent" or soon else "send") + ("-interim" if interim else "")
+    marks = (0, 0)      # read before the store's lock is taken: the hooks of the same session wait on it
+    if transcript is not None:
+        try:
+            marks = _turn_marks(transcript)
+        except Exception as e:      # noqa: BLE001 - a transcript that cannot be read never stops a send: the store alone decides
+            log.warning("chat store: the transcript could not be read: %s", type(e).__name__)
 
     def repeats(r: dict) -> bool:
         if (r.get("reply_to") or (r.get("kept") or [""])[0], r.get("label") == "pre-answer", bool(r.get("soon"))) != (to_id, interim, soon):
@@ -870,7 +876,7 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
             had.extend(r["id"] for r in _turn_sends(raw, ends=False) if r["id"] in open_ids and repeats(r))
         if had:
             return had[0]
-        if _at_once(root, session, raw, code, ts_ms, transcript):
+        if _at_once(root, session, raw, code, ts_ms, marks):
             extra["at_once"] = True
         return None
 
@@ -881,35 +887,23 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
     return rid, not had
 
 
-def _at_once(root: Path, session: str, raw: list[dict], code: str, ts_ms: int, transcript: Path | None) -> bool:
+def _at_once(root: Path, session: str, raw: list[dict], code: str, ts_ms: int, marks: tuple[int, int]) -> bool:
     """Whether a send of queue code `code`, stored now after the lines `raw`, shows at once. It is kept on the send's line (`at_once`), so nothing written later
-    takes it off the screen: a Stop hook's refusal, learned only at the next Stop, voids a reply that may have been what opened the chat. The transcript says two
-    things the store cannot yet: the session has read a message of his since the chat last closed (he typed while a turn ran: his line is stored when he sends it),
-    and a Stop hook has sent back the reply the store holds last."""
+    takes it off the screen: a Stop hook's refusal, learned only at the next Stop, voids a reply that may have been what opened the chat. `marks` (`_turn_marks`)
+    are two things the store cannot say yet: when the session read a message of his (one he typed while a turn ran is stored when he sends it), and that a Stop
+    hook has sent back the reply the store holds last."""
+    read, sent_back = marks
     rows = _fold(raw)
     queue = [(r["id"], r["ts"] if type(r.get("ts")) is int else 0, chat_code(r)) for r in rows if r.get("kind") == "text"]
-    released = SUP.released_at(root)
-
-    def shows() -> bool:
-        return DQ.send_states([*queue, ("new", ts_ms, code)], released)["new"] == DQ.SHOWN
-    if shows():
-        return True
-    if transcript is None:
-        return False
-    try:
-        read, sent_back = _turn_marks(transcript)
-    except Exception as e:      # noqa: BLE001 - a transcript that cannot be read never stops a send: the store alone decides
-        log.warning("chat store: the transcript could not be read: %s", type(e).__name__)
-        return False
     last = _last_reply(rows, session)
     if last is not None and chat_code(last) == "reply" and sent_back >= last["ts"]:
         queue = [q for q in queue if q[0] != last["id"]]
-    if read:
+    if read:      # from then on the chat is open, as after an interim line
         k = len(queue)
         while k and queue[k - 1][1] > read:
             k -= 1
-        queue.insert(k, ("", read, "interim"))      # from here the chat is open, as after an interim line
-    return shows()
+        queue.insert(k, ("", read, "interim"))
+    return DQ.send_states([*queue, ("new", ts_ms, code)], SUP.released_at(root))["new"] == DQ.SHOWN
 
 
 MARKS_FIRST, MARKS_MAX = 1 << 20, 16 << 20      # how much of a transcript's end `_turn_marks` reads: first, and at most
