@@ -33,7 +33,10 @@ while the other guess would lose a real send), except that an urgent send is onl
 transcript text: the screen, the panel and the notice read it from the store as sent.
 An urgent send's body opens with the urgent line readyauto.py reads. The Stop's final reply of a turn that sent an answer or an urgent message (not an interim one), or
 those same words, is stored to "sessions" and marked `covered`: the send already said it, so it counts and rings as nothing. A turn starts after the last input line
-(or claim) or turn_end; for the final reply of a Stop that continues a blocked one, after the last input line (or claim). A void (`void_last`) never names a sent line.
+(or claim) or turn_end; for the final reply of a Stop that continues a blocked one, after the turn_end before the blocked Stop's own (its turn_end line is marked
+`continued`, so a chain of blocked Stops is stepped over whole) and after the last input line (or claim). An interim send repeated while the promise it opened is
+still open, with no input line since, is one line whatever turn_end lies between. A void (`void_last`) never names a sent line. Whether a send is drawn now, waits
+or was withdrawn is deliveryqueue.send_states over these lines (`send_states`), whatever started the turn it was sent in.
 
 LIMITS AND NAMES. The live file stays under ROLL_BYTES (8 MiB) and holds no day older than ROLL_DAYS (90): past either, the writer (right after it wrote its line, still
 under the lock) moves the old lines to <session>.<day>.<last seq>.jsonl.gz, gzip, byte for byte, and keeps the newest lines, at most KEEP_BYTES, in the live file. `seq`
@@ -789,12 +792,19 @@ def turn_ended(raw: list[dict]) -> bool:
     return ended
 
 
-def _turn_sends(raw: list[dict], ends: bool) -> list[dict]:
-    """The sent lines of the turn that is open at the end of `raw`: after the last input line or claim, and, with `ends`, after the last turn_end (see SENDS)."""
-    start = 0
-    for i, r in enumerate(raw):
+def _turn_sends(raw: list[dict], ends: bool, blocked: bool = False) -> list[dict]:
+    """The sent lines of the turn that is open at the end of `raw`: after the last input line or claim, and, with `ends`, after the last turn_end. `blocked`: the
+    Stop asking continues a blocked one, so the blocked Stop's turn_end (and those of the blocked Stops before it) ends no turn (see SENDS)."""
+    cuts = [i for i, r in enumerate(raw) if r.get("kind") == "turn_end"] if ends else []
+    if blocked:
+        while cuts and raw[cuts[-1]].get("continued"):
+            cuts.pop()
+        del cuts[-1:]
+    start = cuts[-1] + 1 if cuts else 0
+    for i in range(start, len(raw)):
+        r = raw[i]
         kind = r.get("kind")
-        if kind == "claim" or (ends and kind == "turn_end") or (kind == "text" and r.get("from") in ("user", "other") and r.get("src") != "web"):
+        if kind == "claim" or (kind == "text" and r.get("from") in ("user", "other") and r.get("src") != "web"):
             start = i + 1
     return [r for r in raw[start:] if r.get("src") == "send" and r.get("status") == "ok"]
 
@@ -849,7 +859,11 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
         return _words_of(r.get("body")) == words
 
     def once(stem: str) -> str | None:
-        had.extend(r["id"] for r in _turn_sends(_raw(root, session, stem=stem), ends=True) if repeats(r))
+        raw = _raw(root, session, stem=stem)
+        had.extend(r["id"] for r in _turn_sends(raw, ends=True) if repeats(r))
+        if interim and not had:      # sent again after a blocked Stop: the promise it opened is still open, and a second line would open a second one
+            open_ids = {rec["id"] for _, rec in PM.open_of(root, session)}
+            had.extend(r["id"] for r in _turn_sends(raw, ends=False) if r["id"] in open_ids and repeats(r))
         return had[0] if had else None
 
     def opened(line: dict, stem: str) -> None:
@@ -875,7 +889,7 @@ def write_reply(root: Path, session: str, text: str, bg: int = 0, zone=None, ts_
         return None      # a message another session delivered started this turn and the reply has nothing to read: never queued for the owner
     if to == "user" and not delivers_to_chat(origin, text):
         to = "sessions"  # the sending side decides: a turn his own prompt did not start has no reply in his chat (kept in the record, off the chat)
-    covered = _sent_covers(_turn_sends(_raw(root, session, stem=write_stem(root, session)), ends=not continued), body)
+    covered = _sent_covers(_turn_sends(_raw(root, session, stem=write_stem(root, session)), ends=True, blocked=continued), body)
     if covered:
         to = "sessions"  # the turn already sent its message (SENDS)
 
@@ -934,9 +948,11 @@ def peer_turn(root: Path, session: str) -> bool:
     return turn_origin(root, session) in ("other", "notice", "scheduled")
 
 
-def write_turn_end(root: Path, session: str, bg: int = 0, zone=None, ts_ms: int | None = None) -> str | None:
-    """The Stop hook's mark that the session's turn is over, written for every Stop (a reply or not, to the owner or not) after the reply's own line."""
-    return append(root, session, frm=session, to="user", kind="turn_end", bg=bg, src="hook-stop", ts_ms=ts_ms, zone=zone)
+def write_turn_end(root: Path, session: str, bg: int = 0, zone=None, ts_ms: int | None = None, continued: bool = False) -> str | None:
+    """The Stop hook's mark that the session's turn is over, written for every Stop (a reply or not, to the owner or not) after the reply's own line. `continued`:
+    the Stop follows a blocked one."""
+    return append(root, session, frm=session, to="user", kind="turn_end", bg=bg, src="hook-stop", ts_ms=ts_ms, zone=zone,
+                  extra={"continued": True} if continued else None)
 
 
 def void_last(root: Path, session: str, zone=None) -> str | None:
@@ -1072,7 +1088,7 @@ def append_recovered(root: Path, session: str, text: str, ts_ms: int, zone=None)
             tail = _stored_tail(fd)
             if _holds(tail, _own_names(root, session), body, ts_ms):
                 return None
-            covered = _sent_covers(_turn_sends(tail, ends=True), body)
+            covered = _sent_covers(_turn_sends([r for r in tail if (r.get("ts") or 0) <= ts_ms], ends=True), body)      # a newer turn's send covers no older reply
             if covered:
                 to = "sessions"
             seq = _next_seq(d, fd, left)

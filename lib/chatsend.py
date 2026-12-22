@@ -31,9 +31,11 @@ USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>] [--inte
   --soon            he has to decide within the hour
   --reason TEXT     why it is urgent (one line, 3 characters or more)
 
+  An answer or news sent after another answer waits on its "answer ready" row until he taps it; urgent and --soon show at once. His next message withdraws what
+  still waits; a promise row stays open.
   After a non-interim answer or an urgent message, or when it repeats a sent message word for word, the turn's final reply stays off the chat.
   The same words sent twice in one turn with the same --to, --interim and --soon are stored once; an urgent message is never
-  dropped as a repeat of another kind. After a turn end, a blocked one too, the same words are stored again.
+  dropped as a repeat of another kind. After a turn end, a blocked one too, the same words are stored again, except an --interim whose promise is still open.
   A --to that names no open promise still stores the message and warns on stderr.
 
   Exit: 0 stored, 1 refused or not written (nothing is stored), 2 a wrong call."""
@@ -106,7 +108,7 @@ def send(opts: dict) -> str:
     if not state_dir:
         raise Refused("SALA_STATE_DIR is not set")
     sys.path.insert(0, str(HERE.parent / "web" / "src"))
-    from sala_web import chatstore as CS, config as CFG, tz
+    from sala_web import chatstore as CS, config as CFG, promises as PM, tz
     state = Path(state_dir)
     name = caller(state)
     if not CS.enabled():
@@ -123,9 +125,10 @@ def send(opts: dict) -> str:
                                reason=opts["reason"], to_id=(opts["to"] or "")[2:], zone=zone)
     if opts["to"] is not None and not any(r["id"] == rid and r.get("kept") for r in CS.lines(state, name)):
         print(f"sala chat send: warning: --to '{opts['to']}' names no open promise of this session; the message is stored and closes no row", file=sys.stderr)
+    promise = f"\npromise open: answer it with --to q:{rid}" if opts["interim"] and any(r["id"] == rid for _, r in PM.open_of(state, name)) else ""
     if not wrote:
-        return f"already sent this turn as {rid}; stored once"
-    return f"sent {rid}" + (f"\npromise open: answer it with --to q:{rid}" if opts["interim"] else "")
+        return f"already sent this turn as {rid}; stored once{promise}"
+    return f"sent {rid}{promise}"
 
 
 def main(argv: list[str]) -> int:
