@@ -15,6 +15,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 from starlette.routing import Route
 
+from . import applinks as AL
 from . import sessionref as SR
 from . import sessions as S
 from . import wheresight as WS
@@ -33,7 +34,8 @@ def routes(settings, owners, owned, _page, prefs_path) -> list[Route]:
         # counted on the path as sent, where a %2F inside a name is no step
         sent = request.scope.get("raw_path") or request.url.path.encode()
         owner = await run_in_threadpool(owners.is_owner, request)   # owner.py: a page for any other account has no Advanced switch (data-owner="0")
-        return _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./", ui=ui, owner=owner)
+        attrs = AL.boards_attr(request.headers.get("user-agent", ""), settings.home_board, settings.stackshot_web) if owner else ""
+        return _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./", ui=ui, owner=owner, attrs=attrs)
 
     async def session_page(request: Request, ui: str = "") -> Response:
         # the route takes any rest, since a name may hold "/" (sent as %2F, decoded before routing)

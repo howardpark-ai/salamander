@@ -226,9 +226,11 @@ def client_call(kind, unit, host, when, project="-"):
     if not c or not os.path.isfile(c):
         return 127, "no stackshot client.py on this box (SALA_STACKSHOT_CLIENT, SALA_STACKSHOT_DIR)"
     p = u.run(u.client_argv() + list(CLIENT_VERBS[kind]) + [unit, host, when] + ([project] if kind == "failed" else []), CLIENT_TIMEOUT)
-    # the client prints its notes first and the answer or refusal on its last stderr line: that line leads, so no note can push it past a cut
+    # the client prints its notes first, then the answer or refusal: its last `stackshot: ` line (else the last line) leads with whatever follows it (a proxy's
+    # error page spans many lines), so no note can push it past a cut
     notes = [l for l in str(p.stderr or "").splitlines() if l.strip()]
-    notes = notes[-1:] + notes[:-1]
+    lead = next((i for i in reversed(range(len(notes))) if notes[i].startswith("stackshot: ")), len(notes) - 1)
+    notes = notes[lead:] + notes[:lead]
     # a good call can answer on both streams (the item id on stdout, a note about it on stderr); a failed one says why on stderr
     said = [p.stdout] + notes if p.returncode == 0 else notes or [p.stdout]
     return p.returncode, u.one_line("\n".join(str(l or "") for l in said))[:ANSWER_CUT]
