@@ -641,12 +641,13 @@ def store_ids(lines: "_Lines", memo: dict, replies: list, uuids: frozenset) -> d
     return {replies[j]["uuid"]: lines.ids[k] for k, j in zip(cols[3], took) if j is not None and j < len(replies) and replies[j].get("uuid") in uuids}
 
 
-def peer_held(lines: "_Lines", memo: dict, replies: list, owner: str, now: float, drawable: frozenset, released: frozenset) -> tuple[list[list[dict]], bool]:
+def peer_held(lines: "_Lines", memo: dict, replies: list, owner: str, now: float, drawable: frozenset, released: frozenset,
+              superseded: frozenset = frozenset()) -> tuple[list[list[dict]], bool]:
     """(the replies the chat holds back that came of a turn another session started (chatview.holds, the screen's own rule), by turn, oldest first: each group is the
     replies with no message of the owner's between, [{"id": the store line's id, "ts": ms, "text": its body, "copy": the uuid of its transcript copy or None}];
     whether he has written since the newest of them: the chat still hides them then, and he has gone on without them). Read from the work the last `apply` kept in `memo` (the same `lines`, the pairing of the store's replies to the
     transcript's `replies`, the facts' replies as `apply` was given them): no read of the transcript or the store, and a pass over the day's replies for the few that
-    are candidates. No group when `apply` has not worked on `lines` (no store line in the day). `drawable`: chatcausal.drawable; `released`: chatsuperseded.released."""
+    are candidates. No group when `apply` has not worked on `lines` (no store line in the day). `drawable`: chatcausal.drawable; `released`: chatsuperseded.released; `superseded`: chatsuperseded.uuids."""
     from . import chatturns as CT
     from . import chatview as CV
     cols, pairing = memo.get("cols"), memo.get("pairing")
@@ -663,7 +664,7 @@ def peer_held(lines: "_Lines", memo: dict, replies: list, owner: str, now: float
             continue
         j = took[p] if p < len(took) else None
         copy = replies[j].get("uuid") if j is not None and j < len(replies) else None
-        if not CV.holds(ids[k], body, at[k], copy, drawable, released, mark, owner, now):
+        if not CV.holds(ids[k], body, at[k], copy, drawable, released, mark, owner, now, superseded):
             continue
         if out and "user" not in role[last + 1:k]:      # no message of the owner's between: the same turn
             out[-1].append({"id": ids[k], "ts": at[k], "text": body, "copy": copy})

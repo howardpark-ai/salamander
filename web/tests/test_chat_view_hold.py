@@ -581,6 +581,6 @@ def test_a_drawn_reply_stays_after_its_report_leaves_the_delivered_logs(pw, monk
     for i in range(12):
         CR.record(pw.state, NAME, [{"id": f"later{i}", "kind": "assistant", "text": "x" * 80}], now=T0 + 20 + i)
     logs = [pw.state / CR.LOG_NAME, pw.state / (CR.LOG_NAME + ".1")]
-    assert not any(ident in p.read_text() for p in logs), "the report has rotated out of both logs"
+    assert not any(f"\t{ident}\t" in p.read_text() for p in logs), "the report has rotated out of both logs"
     grown(pw, peer_lines(reply), monkeypatch)
     assert HELD_ANSWER in world_texts(pw, now=T0 + 200)

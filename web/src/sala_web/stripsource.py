@@ -132,7 +132,7 @@ def _held(base: dict, rows: list[dict], state_dir: Path, name: str | None, now: 
             mine = PS.slot(cache, state_dir, name, str(path))
             with mine["lock"]:
                 lines, replies = PS.lines_of(state_dir, name, mine), base.get("replies", [])
-                groups, past = PS.peer_held(lines, mine, replies, owner, now, drawable, released)
+                groups, past = PS.peer_held(lines, mine, replies, owner, now, drawable, released, CS.uuids(state_dir))
                 twin = PS.store_ids(lines, mine, replies, frozenset(r["answer"] for r in ready))
         except Exception as ex:      # noqa: BLE001
             log.warning("strip-source: held replies of a peer's turn not listed: %s", type(ex).__name__)

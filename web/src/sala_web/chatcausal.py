@@ -25,9 +25,10 @@ answer-ready line of the panel (POST /api/chat/open, chatopen.py): the session i
 is superseded. Replies are held one at a time, oldest first (`held`, in file order). The line leaves the panel only when the chat-rendered log says the page
 drew the reply. Facts and logs are read from the transcript, never the session, so a dead or asleep session's held reply is listed too.
 
-DRAWN STAYS DRAWN. A reply the chat-rendered log names by its transcript uuid was drawn by the page from the transcript, so the gate had let it through then:
-`draw` and `drawable` count it, whatever the window at the end of the transcript still holds, unless a click superseded it. The log's line for a store line's id
-(a reply drawn before the transcript had its copy) is no such proof and releases nothing. The log and its one rotated copy are the whole of what is read.
+DRAWN STAYS DRAWN. A reply the chat-rendered logs name was on the screen, so it stays in the thread whatever the window at the end of the transcript still
+holds, unless a click superseded it. The logs name it by its transcript uuid (`draw` and `drawable` count it) or, when the page drew it from the store line (the
+transcript had no copy of it, or left a withdrawn one out), by the store line's id (`drawable` counts it, and chatview.holds releases that line). What is read is
+the log, its one rotated copy and the kept file, which holds what rotated out of them (chatrendered.py).
 
 FAILURE. If the facts or the transcript cannot be read, no reply is drawn by this rule, logged at most once a minute. `draw` returns an empty set when the
 rule is switched off, and nothing else in the chat changes.
@@ -64,6 +65,7 @@ _LOCK = threading.Lock()
 _FACTS: dict = {}            # stripfacts.read_facts's cache, for this module alone
 _MEMO: dict = {}
 _SHOWN: dict = {}            # state dir -> (the drawn logs' stamps, the ids they hold)
+_LOGGED: dict = {}           # drawn log -> (its stamp, the ids it holds): one that did not change is not read again
 _logged = [float("-inf")]
 
 
@@ -248,7 +250,7 @@ def _shown(state_dir) -> frozenset:
     """The ids the chat-rendered logs in `state_dir` hold, less the superseded ones; read again only when a log changes."""
     if state_dir is None:
         return frozenset()
-    paths = [state_dir / (CR.LOG_NAME + ".1"), state_dir / CR.LOG_NAME]
+    paths = [state_dir / CR.KEPT_NAME, state_dir / (CR.LOG_NAME + ".1"), state_dir / CR.LOG_NAME]
     stamp = []
     for p in paths:
         try:
@@ -258,7 +260,13 @@ def _shown(state_dir) -> frozenset:
             stamp.append(None)
     hit = _SHOWN.get(str(state_dir))
     if hit is None or hit[0] != stamp:
-        hit = _SHOWN[str(state_dir)] = (stamp, frozenset(x["uuid"] for x in CR.drawn_lines(paths)))
+        parts = []
+        for p, at in zip(paths, stamp):
+            got = _LOGGED.get(str(p))
+            if got is None or got[0] != at:
+                got = _LOGGED[str(p)] = (at, frozenset(x["uuid"] for x in CR.drawn_lines([p])))
+            parts.append(got[1])
+        hit = _SHOWN[str(state_dir)] = (stamp, frozenset().union(*parts))
     return hit[1] - CS.uuids(state_dir)
 
 
