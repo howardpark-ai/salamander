@@ -78,6 +78,12 @@ echo "== adopt reads the registered claude's row"
 r=$( (set -- sala-test-t; on_fleet_server() { return 0; }; . "$ROOT/lib/adopt.sh") 2>&1 )
 [ "$(sidecar_uuid_for_session sala-test-t)" = s-inner ] && ok "adopt puts the inner's conversation in the pane map" || bad "adopt: $r"
 
+echo "== a draft read with no pid from the caller asks the registered claude's mod"
+# the mod's box holds text the screen does not show (the stubbed tmux captures nothing); only the inner claude's mod answers
+d=$( mod_request() { MOD_REPLY=""; MOD_WHY="no registry row"; [ "$1" = "$INNER" ] || return 3; MOD_REPLY='{"ok":true,"text":"unsent words"}'; }
+     pane_draft %1 )
+[ "$d" = "unsent words" ] && ok "pane_draft returns the text in the inner's box" || bad "pane_draft: '$d' (inner=$INNER outer=$OUTER)"
+
 echo "== reboot, retire and rename read the registered claude"
 printf '{"pid":%s,"sessionId":"s-inner","status":"idle","statusUpdatedAt":1000000000000,"bridgeSessionId":"b-inner"}\n' "$INNER" > "$HOME/.claude/sessions/$INNER.json"
 # one pane, answering in the format each caller asks for; no key is ever sent
