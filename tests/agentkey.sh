@@ -26,8 +26,8 @@ cat > "$HOME/bin/ssh" <<'EOF'
 echo "$*" >> "$SSHLOG"
 [ "${FAKE_SSH_FAIL:-}" = 1 ] && { echo "Permission denied (fake)" >&2; exit 255; }
 case "$*" in
-    *" issue "*) echo "issued a key (fake message)" >&2; echo "ssk_FAKEFAKEFAKE" ;;
-    *" revoke "*) echo "revoked (fake message)" >&2 ;;
+    *" issue "*) echo "issued a key (fake message)" >&2; echo "ssk_FAKEFAKEFAKE${FAKE_SUFFIX:-}" ;;
+    *" revoke "*) [ "${FAKE_REVOKE_FAIL:-}" = 1 ] && exit 1; echo "revoked (fake message)" >&2 ;;
 esac
 EOF
 chmod +x "$HOME/bin/ssh"
@@ -177,6 +177,53 @@ FAKE_SSH_FAIL=1 agent_key_drop agent-one; rc=$?
 grep -q '^agent_key_drop "\$name"' "$ROOT/lib/retire.sh" && ok "lib/retire.sh calls agent_key_drop after the pane is closed" || bad "retire.sh does not call agent_key_drop"
 grep -q 'agent_key_prepare "\$NAME"' "$ROOT/lib/spawn.sh" && grep -q 'lane_args "\$LANE" "\$NAME"' "$ROOT/lib/spawn.sh" && ok "lib/spawn.sh prepares the key and passes the session to lane_args" || bad "spawn.sh wiring"
 leak "$HOME/.claude" "$SALA_LANE_LOG" && bad "the key is in a log" || ok "the key is in no log"
+
+echo "== a reused name: a key issued to an earlier session is replaced, never handed on"
+rm -rf "${KD:?}"; : > "$SSHLOG"; writecfg 'agent-one'; . "$SALA_CONFIG"
+A=row-a; B=row-b; C=row-c
+row() {  # <id> <name> <state> <created day> [alias] → one registry row
+    printf '"%s":{"id":"%s","name":"%s","state":"%s","created":"2026-01-0%sT00:00:00Z","aliases":[%s],"transcripts":[]}' "$1" "$1" "$2" "$3" "$4" "${5:+\"$5\"}"
+}
+registry() { local IFS=,; printf '{"schema":1,"sessions":{%s}}\n' "$*" > "$SALA_STATE_DIR/sessions.json"; }
+verbs() { grep -oE ' (issue|revoke) ' "$SSHLOG" | tr -d ' ' | tr '\n' ' '; }
+keyis() { [ "$(cat "$KD/agent-one.key" 2>/dev/null)" = "ssk_FAKEFAKEFAKE$1" ]; }
+hdr() { SALA_SESSION_ID="$1" "$SALA" agent-key header agent-one >/dev/null 2>&1; }   # the key goes to /dev/null
+
+registry "$(row $A agent-one live 1)"
+FAKE_SUFFIX=A "$SALA" agent-key ensure agent-one >/dev/null 2>&1
+: > "$SSHLOG"; out=$("$SALA" agent-key ensure agent-one 2>&1)
+[ "$out" = "already there" ] && [ -z "$(verbs)" ] && keyis A && ok "the same session again (a relaunch or a resume): its key stays, no call" || bad "same session: '$out' $(verbs)"
+
+registry "$(row $A agent-one retired 1)" "$(row $B agent-one live 2)"
+: > "$SSHLOG"; export FAKE_SUFFIX=B; agent_key_prepare agent-one; unset FAKE_SUFFIX
+[ "$(verbs)" = "revoke issue " ] && keyis B && ok "a new session under the name: the launch revokes the old key, then issues" || bad "new holder: '$(verbs)'"
+: > "$SSHLOG"; agent_key_prepare agent-one; [ -z "$(verbs)" ] && ok "and keeps the new one from then on" || bad "after replace: $(verbs)"
+
+registry "$(row $B agent-one retired 2)" "$(row $C agent-one live 3)"
+: > "$SSHLOG"; FAKE_REVOKE_FAIL=1 FAKE_SUFFIX=C "$SALA" agent-key ensure agent-one >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && keyis C && ok "a failed revoke does not stop the new key" || bad "revoke fails: rc=$rc '$(verbs)'"
+
+registry "$(row $C agent-one retired 3)" "$(row $A agent-one live 4)"
+export FAKE_SSH_FAIL=1; : > "$SALA_LANE_LOG"
+r=$(resume_cmd "$UX" agent-one); rc=$?; unset FAKE_SSH_FAIL
+[ "$rc" = 0 ] && [ "$(grep -c -- '--mcp-config' <<< "$r")" = 0 ] && [ ! -e "$KD/agent-one.key" ] && ok "the server unreachable: the session starts without a key, the old one is gone" || bad "unreachable: rc=$rc $(ls "$KD")"
+: > "$SSHLOG"; FAKE_SUFFIX=A2 "$SALA" agent-key ensure agent-one >/dev/null 2>&1
+keyis A2 && ok "the next launch gets its own key" || bad "after unreachable: $(verbs)"
+
+rm -f "${KD:?}/agent-one.owner"
+: > "$SSHLOG"; FAKE_SUFFIX=A3 "$SALA" agent-key ensure agent-one >/dev/null 2>&1
+[ "$(verbs)" = "revoke issue " ] && keyis A3 && ok "a key with no recorded session is replaced" || bad "no owner: '$(verbs)'"
+
+echo "== rename: the renamed session never reads the key of the next holder of its old name"
+registry "$(row $A agent-two live 4 agent-one)"
+hdr $A && ok "renamed, the old name still free: its running pane still gets its own key" || bad "renamed session refused"
+registry "$(row $A agent-two live 4 agent-one)" "$(row $B agent-one live 5)" "$(row $C agent-other live 3)"
+FAKE_SUFFIX=B2 "$SALA" agent-key ensure agent-one >/dev/null 2>&1
+keyis B2 && ok "the new holder of the old name gets its own key" || bad "rename replace"
+hdr $A; rc=$?; [ "$rc" = 1 ] && ok "header refuses the renamed session" || bad "header gave the renamed session the new key: rc=$rc"
+hdr $B && hdr "" && hdr $C && ok "header answers the holder, a pane with no id and an id that never had the name" || bad "header refused the holder"
+"$SALA" agent-key revoke agent-one >/dev/null 2>&1
+[ -z "$(ls "$KD" | grep -v '\.lock$')" ] && ok "revoke removes every file of the key" || bad "left: $(ls "$KD")"
 
 [ "$fail" = 0 ] && echo "agentkey: pass" || echo "agentkey: FAIL"
 exit $fail
