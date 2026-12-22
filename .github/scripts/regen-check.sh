@@ -2,9 +2,12 @@
 # Check a bot/regen-* pull request (regen-pr.sh) by making its commit again:
 #   .github/scripts/regen-check.sh <main> <head>
 # The base is the merge base of the two. regen-generated.sh as it is in the base runs on the
-# base's tree, so nothing the pull request brings is executed, and the result must be the
+# base's tree, so the generator is never the pull request's own, and the result must be the
 # head's tree byte for byte. The head may change only paths the base lists in
 # .github/single-writer-files. Exit 0 when it holds, 1 when it does not, 2 on a bad call.
+# In CI this script and the workflow that runs it come from the pull request's tree, so a
+# passing run proves nothing about a head that edits .github/: whoever accepts the result
+# also checks that the head changes only the listed paths.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 2
 
