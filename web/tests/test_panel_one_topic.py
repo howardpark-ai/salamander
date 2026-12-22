@@ -99,12 +99,11 @@ def test_an_answered_prompt_leaves_the_count_and_the_last_one_takes_the_row(tmp_
     assert [(r["text"], r.get("n")) for r in one] == [("second ask", None)]      # a single prompt is a plain row, no count
 
 
-def test_a_row_with_a_board_item_keeps_the_item_title_and_stays_its_own_row():
-    item = {"id": "demo#7", "title": "Item seven", "state": "open", "message_id": "m-7", "asked_at": NOW // 1000, "progress_at": None, "mover": "build-agent", "url": "", "progress": ""}
+def test_a_row_with_a_board_item_is_no_row_and_the_loose_ones_stay_one_row():
     linked = {"id": "p:a1", "aliases": [], "pts": NOW, "t": "first ask", "item": "demo#7", "session": SESSION}
     loose = [{"id": f"p:b{i}", "aliases": [], "pts": NOW + i * MIN, "t": f"loose ask {i}", "item": "", "session": SESSION} for i in (1, 2)]
-    got = PR.compute([], [], [item], [linked, *loose], {}, summaries={"p:a1": "OK."})
-    assert sorted((r["text"], r.get("n")) for r in got) == [("Item seven", None), ("loose ask 2", 2)]
+    got = PR.compute([], [], [], [linked, *loose], {}, summaries={"p:a1": "OK."})
+    assert sorted((r["text"], r.get("n")) for r in got) == [("loose ask 2", 2)]
 
 
 def test_a_row_that_waits_on_a_reply_is_not_folded_into_the_one_row():
