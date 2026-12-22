@@ -44,6 +44,7 @@ from . import appgoogle as AG
 from . import appsignin as AS
 from . import routes_appupdate
 from . import routes_callrecord
+from . import routes_apperror
 from . import routes_chat
 from . import routes_debug
 from . import routes_dialog
@@ -780,6 +781,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/md-image/{sid}/{uuid}/{i:int}/{n:int}", md_image),
         *routes_upload.routes(settings, owned),   # the image and file upload (routes_upload.py)
         *routes_callrecord.routes(settings, owned),   # a phone app's record of a voice call (routes_callrecord.py)
+        *routes_apperror.routes(settings, owned),     # the app's page-load errors, kept and read back (routes_apperror.py)
         *routes_appupdate.routes(settings, owned),   # the Android app's update: which version is published, and its package (routes_appupdate.py)
         *routes_shell.routes(st, settings, owned),   # the Shell drawer (routes_shell.py)
         *routes_prefs.routes(st, owners),   # the saved page settings (routes_prefs.py)

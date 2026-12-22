@@ -296,6 +296,15 @@ none itself):
                                   500 MB at most) -> stored 0600 under <sala's state dir>/call-records/ as
                                   call-<time received, UTC>-<digest of its contents>.zip -> {"ok", "name"}; the same record
                                   sent again answers with the name it already has
+  POST /api/app-error             the owner's only. The Android app's page-load error (application/json, 1 KB at most; a
+                                  main-frame network error, an HTTP 5xx, a start timeout): {"kind": load-error | http-error |
+                                  start-timeout | reload-after-send-failed, "code", "path", "app", "sdk", "retry", "t_client"}.
+                                  Rebuilt from checked fields only (no free text; "path" is cut to its route shape: a segment is
+                                  kept only when it is a fixed word of a route this app registers, else it is :id), stamped with the server's time and appended to
+                                  <sala's state dir>/app-errors.jsonl (0600, 1 MB, one rotation to .1) -> 204. At most one stored
+                                  report per 30 s and 20 per day; a refused report is a 204 too, so the app never retries
+  GET  /api/app-error             the owner's only. {"days": 7, "total", "kinds", "codes", "paths", "last"}: counts of the last
+                                  7 days by kind, code and path shape, and the last 20 stored lines as written
   GET  /app-update/latest         the owner's only, as the app's other calls, except on the app-only door (a request the proxy marked
                                   `X-Sala-Door: app`, exactly that value) and on the key door with the right proxy key
                                   (`X-Sala-Door: key`), which need no sign-in. The Android app's update check -> {"versionCode",
