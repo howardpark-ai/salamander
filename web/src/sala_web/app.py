@@ -72,7 +72,7 @@ from . import signin_guard as SG
 from .old_address import OldAddress
 from .drain_refused import DrainRefused
 from .key_door_guard import KeyDoorGuard
-from .prefix_header import PrefixHeader
+from .prefix_header import PrefixHeader, chat_root_prefix
 from . import lanenames as LNM
 from . import lanes as LN
 from . import lanestate as LS
@@ -299,7 +299,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             not_reached=B.not_reached(board_doc, {"boards": st.your_move_cache.statuses(lang)})))
 
 
-    def _page(name: str, base: str = "./", ui: str = "", owner: bool = True, attrs: str = "") -> Response:
+    def _page(name: str, base: str = "./", ui: str = "", owner: bool = True, pages: bool = False, attrs: str = "") -> Response:
         # the title bar's text is in the served page (paintBrand only repaints it), so a reload shows no flash of the bare name.
         suffix = brand_suffix()
         brand = htmllib.escape("salamander : " + suffix if suffix else "salamander")
@@ -307,7 +307,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         html = ((STATIC / name).read_text().replace("{{build}}", page).replace("{{v}}", page).replace("{{sv}}", styles)
                 .replace("{{brand}}", brand).replace("{{owner}}", htmllib.escape(owner_name()))
                 .replace("{{lang}}", _read_prefs(st.prefs_path)["lang"])   # the saved language is in the served page: no flash of the other
-                .replace("{{base}}", base).replace("{{ui}}", (f' data-ui="{ui}"' if ui else "") + ("" if owner else ' data-owner="0"')
+                .replace("{{base}}", base).replace("{{pages}}", " data-pages" if pages else "").replace("{{ui}}", (f' data-ui="{ui}"' if ui else "") + ("" if owner else ' data-owner="0"')
                 + (' data-tap="1"' if owner and TAP.enabled() else "") + attrs))   # data-tap: the chat's decision cards can be tapped (tapanswer.py), the owner's page only
         # the v3 script and style sheet are in the page's v3 blocks, which a page with no ui (the terminal's) is served without
         if ui != "v3":
@@ -326,6 +326,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # there is no chat to go back to, so the link is not in the page (the Overview is what a launch opens then)
         html = (html.replace("{{home}}", "chat").replace("<!--home-->", "").replace("<!--/home-->", "") if chat
                 else re.sub(r"<!--home-->.*?<!--/home-->", "", html, flags=re.S))
+        if pages:   # the pages are at the root of the address (routes_pages.py): the links to them name those addresses
+            html = routes_pages.links_at_root(html)
         # the board's address (index.html #v3-board, a link drawn at no width; the rail and the phone's tab read it) is SALA_BOARD_URL; with none set the link is not in the page
         board = board_url()
         html = (html.replace("{{boardUrl}}", htmllib.escape(board)).replace("{{boardOrigins}}", htmllib.escape(board_origins())).replace("<!--board-->", "").replace("<!--/board-->", "") if board
@@ -335,13 +337,19 @@ def create_app(settings: Settings | None = None) -> Starlette:
     async def sessions_page(request: Request) -> Response:
         # the overview is a view of the main page now; links and bookmarks to /sessions land on it. Relative, so
         # it resolves against whatever host and path prefix the browser used
-        return RedirectResponse("./overview", status_code=302)
+        return routes_pages.moved(request, "overview") or RedirectResponse("./overview", status_code=302)
 
     async def manifest(request: Request) -> Response:
         # The web app manifest, at the root: its start_url and scope ("./") resolve against its own URL, so the app
         # is the whole site. The page links it with crossorigin="use-credentials" (the login in front of the site: without the
         # cookie the fetch gets the login redirect and the browser sees no manifest). Re-checked on every load, like
         # the static files, so a change shows at the next reload.
+        pfx = chat_root_prefix(request)
+        if pfx:
+            # the pages are at the root of the address: the app is the whole address and opens on the chat. "id" keeps the identity an installed app has (its old start_url)
+            made = json.loads((STATIC / "manifest.webmanifest").read_text())
+            made.update(id=pfx + "/", start_url=routes_pages.root_address(""), scope="/")
+            return JSONResponse(made, media_type="application/manifest+json", headers={"Cache-Control": "no-cache"})
         return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json",
                             headers={"Cache-Control": "no-cache"})
 

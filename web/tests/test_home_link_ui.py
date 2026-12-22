@@ -57,6 +57,7 @@ NOT_PAGES = {
     "/mockup": "a redirect to the board's canvas", "/mockup/{n:path}": "a redirect to the board's canvas",
     "/op": "a plain-text log of an operation", "/op/{id:path}": "a plain-text log of an operation",
     "/v3": "a redirect to /", "/v3/{rest:path}": "a redirect to /", "/old": "a redirect to /", "/old/{rest:path}": "a redirect to /",
+    "/find": "the search page's address with the pages at the root (routes_pages.py): the page is /search's, and there is no such route without the front server's header",
 }
 # whole families that are not pages: the app's data (/api/...), its files (/static), the apps' sign-in doors
 NOT_PAGE_PREFIXES = {"/api/": "data", "/static": "files", "/app-signin": "the Android app's sign-in doors", "/app-google": "the native Google sign-in doors", "/app-update": "the Android app's version note and update file"}
