@@ -201,7 +201,17 @@ def test_the_owners_bubble_of_a_click_turn_is_one_short_line():
 # ---------- the route ----------
 
 @pytest.fixture
-def live(served, monkeypatch):
+def no_capture(monkeypatch):
+    """The app without its capture task (chatcapture.py), which would write a delivery for every reply in the transcript the test puts there, whenever it gets
+    to run: the record then knows replies the test says it does not, and a delivery the test appends after it is dropped as a repeat of that id."""
+    async def idle(st, settings):
+        return None
+
+    monkeypatch.setattr(CCAP, "capture_loop", idle)          # before `served`: the app's lifespan looks it up as the server starts
+
+
+@pytest.fixture
+def live(no_capture, served, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     for d in (CC._MEMO, CC._FACTS, CS._CACHE):
         d.clear()
