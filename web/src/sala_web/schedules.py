@@ -22,7 +22,7 @@ the first answer is {"pending": true} and the page asks again until the first re
 
 Times are explicit: this box runs Etc/UTC, so every time in the answer is converted here to the SALA_TZ zone (this machine's local time when unset),
 as an ISO string with the zone's offset (+05:30 for Asia/Kolkata), a human string ending in the zone's label (`text`) and the tab's own label-free form (`when`: "today 08:45", "Sun Nov 8th 05:17"; the day counted in that zone). Nothing is written anywhere. Commands that carry a secret on their line (NAME=value where the name
-says token, key, secret or password) are shown with the value starred.
+says token, key, secret or password, or ends in _PASS or _PWD) are shown with the value starred.
 
 A unit file that is a regular file is not flagged when its first line says it was rendered from a template ("# Rendered by
 install.sh from units/example-job.service.in — …", stackshot's install.sh): the row says "rendered from <template>" and
@@ -93,6 +93,7 @@ _VALUE = r"""("[^"]*"|'[^']*'|\S+)"""
 _SCHEME = r"(?:bearer|basic|token|apikey)"
 _SECRETS = [re.compile(p) for p in (
     r"(?i)(\b[\w.-]*(?:token|secret|passw(?:or)?d|api[_-]?key|apikey|credential)[\w.-]*=)" + _VALUE,        # NAME=value
+    r"(?i)((?<![\w.-])[\w.-]*_(?:pass|pwd)=)" + _VALUE,   # DB_PASS=value, MYSQL_PWD=value; not PWD=; tried once per word: linear
     r"(?i)((?<![\w-])--(?:[\w-]*-)?(?:token|secret|passw(?:or)?d|key|apikey)(?:\s*=\s*|\s+))(?!-)" + _VALUE,   # --token value
     r"(?i)(\bauthorization[\"']?\s*[:=]\s*[\"']?(?:" + _SCHEME + r"\s+)?)(?!" + _SCHEME + r"\b)([^\s\"',;]+)",   # a header
     r"(?i)(\b(?:x-[\w-]*(?:key|token|secret|auth)|api-key)[\"']?\s*:\s*[\"']?)([^\s\"',;]+)",                   # a key header

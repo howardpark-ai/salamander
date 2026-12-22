@@ -823,6 +823,18 @@ def test_a_secret_on_a_cron_line_is_starred():
     assert "GH_TOKEN=***" in jobs[0]["command"] and "/usr/bin/job --user me" in jobs[0]["command"]
 
 
+@pytest.mark.parametrize("text", ["DB_PASS=zz-pass-1", "MYSQL_PWD=zz-pwd-2 mysqldump", "smtp_pass='zz quoted 3'",
+                                  'export APP.DB_PWD="zz quoted 4"', "run --env=DB_PASS=zz-pass-5"])
+def test_a_pass_or_pwd_variable_is_starred(text):
+    out = SCH.redact(text)
+    assert "zz" not in out and "***" in out, out
+
+
+@pytest.mark.parametrize("text", ["PWD=/srv/demo OLDPWD=/srv/old make", "BYPASS_CACHE=1 COMPASS=north run", "BY_PASSES=2 run"])
+def test_a_working_directory_or_a_word_holding_pass_is_left_as_it_is(text):
+    assert SCH.redact(text) == text
+
+
 def test_no_crontab_is_an_empty_list(box):
     box.add("u")
     data = SCH.collect(box)
