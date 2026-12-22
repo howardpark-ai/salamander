@@ -140,8 +140,11 @@ picker() {  # [footer] — the model picker, 2.1.34x
 TRUST=$(printf '%s\n' "$RULE" "  Do you trust the files in this folder?" "" "  ~/work/beta-dev" "" "  ❯ 1. Yes, proceed" "    2. No, exit" "" "  Enter to confirm · Esc to cancel")
 COMPOSER=$(printf '%s\n' "$RULE" "❯ " "$RULE" "  ? for shortcuts")
 shows() {  # <text> → pane "scr" showing that text
+    # scr is the only session otherwise, and killing the last session ends the server: the next new-session then races its exit
+    # ("server exited unexpectedly") and the pane never appears. A keeper session holds the server up; the create is retried anyway.
+    $T has-session -t keep 2>/dev/null || $T new-session -d -s keep -x 100 -y 40 "exec sleep 600" 2>/dev/null
     $T kill-session -t scr 2>/dev/null; printf '%s\n' "$1" > "$HOME/scr.txt"
-    $T new-session -d -s scr -x 100 -y 40 "cat '$HOME/scr.txt'; exec sleep 60"
+    waitfor '$T has-session -t scr 2>/dev/null || $T new-session -d -s scr -x 100 -y 40 "cat \"$HOME/scr.txt\"; exec sleep 60" 2>/dev/null' 20
     waitfor '[ -n "$($T capture-pane -p -t scr 2>/dev/null | tr -d " \n")" ]' 10
 }
 key() { sq_heal_key alpha scr "$1"; }   # <kind> → the key, or nothing
