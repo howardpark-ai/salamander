@@ -511,10 +511,10 @@ def split_label(text: str) -> tuple[str | None, str]:
 # the same rule. `q:none` says that the reply answers no promise: it is a kept marker like any other (it is taken off) and names no record.
 # A reply may end in both markers, in either order: each tail is found through the other, and strip_markers takes both off. strip_addressed and
 # strip_kept each take off their own marker only.
-# TAKING A MARK OFF NEVER DEPENDS ON ITS CONTENTS: a closed `<!-- addressed: ... -->` or `<!-- kept: ... -->` at the end is a hidden note whatever it says. Only the
-# ids are read strictly: a note whose list does not read names nothing.
+# TAKING A MARK OFF DOES NOT DEPEND ON ITS IDS: a `<!-- addressed: ... -->` or `<!-- kept: ... -->` closed on its own line at the end is a hidden note whatever it
+# says. It never spans a line break, so a mention of an opening in prose cannot take the lines after it. The ids are read strictly: a list that does not read names nothing.
 def _mark(word: str) -> "re.Pattern":
-    return re.compile(r"<!--[ \t]*" + word + r":[ \t]*((?:(?!-->)[\s\S])*?)[ \t]*-->\s*\Z")
+    return re.compile(r"<!--[ \t]*" + word + r":[ \t]*((?:(?!-->)[^\n])*?)[ \t]*-->\s*\Z")
 
 
 def _id_list(one: str) -> "re.Pattern":

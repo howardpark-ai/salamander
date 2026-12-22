@@ -505,7 +505,7 @@ def test_both_markers_end_a_reply_in_either_order(order):
 
 # what a hidden mark holds never affects what is drawn: a mark whose ids do not read is taken off all the same, and names no record
 GARBLED = ["<!-- kept: -->", "<!-- kept: r:1 -->", "<!-- kept: q:a, -->", "<!-- kept: q:_x -->", "<!-- kept: q:r:[a](not-a-url):1 -->",
-           "<!-- kept: q:r:[a](https://x/y) -->", "<!-- kept: q:r:[a b](https://x/y):1,\nand more words -->", "<!-- addressed: u1 -->", "<!-- addressed: [i:a](https://x/y) -->"]
+           "<!-- kept: q:r:[a](https://x/y) -->", "<!-- kept: q:r:[a b](https://x/y):1, and more words -->", "<!-- addressed: u1 -->", "<!-- addressed: [i:a](https://x/y) -->"]
 
 
 @pytest.mark.parametrize("bad", GARBLED)
@@ -515,6 +515,12 @@ def test_a_garbled_marker_is_taken_off_and_names_nothing(bad):
     assert CT.strip_markers(text) == "Hello."
     r = CT.reply_of(assistant(text), True)
     assert (r["text"], r["kept"]) == ("Hello.", [])
+
+
+def test_an_opening_mentioned_in_prose_does_not_take_the_lines_after_it():
+    text = "Intro.\n\nType <!-- kept: then ids.\n\nImportant: restart tonight.\n\nFlow: a -->"
+    assert CT.strip_markers(text) == text and CT.kept_ids(text) == []
+    assert CT.reply_of(assistant(text), True)["text"] == text
 
 
 @pytest.mark.parametrize("bad", ["<!-- kept: q:a --> tail", "<!-- kept: q:a", "<!-- kept: q:a --> <!-- note -->", "```\n<!-- kept: q:a -->\n```", "`<!-- kept: q:a -->`"])
