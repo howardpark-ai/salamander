@@ -30,7 +30,7 @@ USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>] [--inte
   --reason TEXT     why it is urgent (one line, 3 characters or more)
 
   After a non-interim answer or an urgent message, or when it repeats a sent message word for word, the turn's final reply stays off the chat.
-  The same words sent twice in one turn are stored once.
+  The same words sent twice in one turn are stored once; an urgent message is never dropped as a repeat of another kind.
 
   Exit: 0 stored, 1 refused or not written (nothing is stored), 2 a wrong call."""
 

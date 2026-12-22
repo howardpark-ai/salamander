@@ -236,3 +236,16 @@ def test_a_recovered_final_reply_follows_the_same_rule(box):
     ok(send(box, "All green.", "--kind", "answer"))
     CS.append_recovered(box[0], NAME, "I answered above.", 2 ** 42)
     assert lines(box)[-1]["src"] == "reconcile" and lines(box)[-1]["to"] == "sessions"
+
+
+@pytest.mark.parametrize("earlier", ["news", "answer"])
+def test_an_urgent_send_is_not_swallowed_by_the_same_words_of_another_kind(box, earlier):
+    ok(send(box, "The disk is full.", "--kind", earlier))
+    urgent = ("--kind", "urgent", "--reason", "writes fail now")
+    r = ok(send(box, "The disk is full.", *urgent))
+    assert "stored once" not in r.stdout and [r["send"] for r in sent(box)] == [earlier, "urgent"]
+    assert "stored once" in ok(send(box, "The  disk is full.", *urgent)).stdout      # the same urgent again
+    assert "stored once" in ok(send(box, "The disk is full.", "--kind", earlier)).stdout
+    assert len(sent(box)) == 2
+    ok(send(box, "The disk is full.", "--kind", "urgent", "--reason", "and now reads fail"))      # a new reason is a new urgent message
+    assert len(sent(box)) == 3
