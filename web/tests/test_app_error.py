@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import stat
+from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -48,7 +49,7 @@ def make(tmp_path):
 
 
 def report(**kw) -> dict:
-    return {"kind": "http-error", "code": 503, "path": "/v3", "app": "1.2.3", "sdk": 34, "retry": False, "t_client": 1200, **kw}
+    return {"kind": "http-error", "code": 503, "path": "/api/app-error", "app": "1.2.3", "sdk": 34, "retry": False, "t_client": 1200, **kw}
 
 
 def lines(file):
@@ -59,7 +60,7 @@ def test_a_report_is_stored_as_checked_fields_with_the_servers_time(tmp_path, cl
     client, file = make(tmp_path)
     r = client.post("/api/app-error", json=report(), headers=JSON)
     assert r.status_code == 204 and r.content == b""
-    assert lines(file) == [{"ts": "2026-03-04T12:00:00+09:00", "kind": "http-error", "code": 503, "path": "/v3", "app": "1.2.3",
+    assert lines(file) == [{"ts": "2026-03-04T12:00:00+09:00", "kind": "http-error", "code": 503, "path": "/api/app-error", "app": "1.2.3",
                             "sdk": 34, "retry": False, "t_client": 1200}]
 
 
@@ -76,17 +77,36 @@ def test_nothing_but_the_checked_fields_reaches_the_file(tmp_path, clock):
         assert gone not in text
 
 
+WORDS = frozenset({"api", "outbox", "s", "send", "jobs"})
+
+
 @pytest.mark.parametrize("raw, shape", [
-    ("/v3?x=1", "/v3"),
-    ("/api/u/ab12cd34ef56ab78", "/api/u/:id"),
+    ("/api/outbox?x=1", "/api/outbox"),                   # known route words are kept
+    ("/api/outbox/zebrafinch", "/api/outbox/:id"),        # a word no route has is :id, the old leak case
+    ("/zebrafinch/send", "/:id/send"),
+    ("/api/u/ab12cd34ef56ab78", "/api/:id/:id"),          # an id-like segment
     ("/api/jobs/job-12", "/api/jobs/:id"),
-    ("/app-update/apk", "/:id/apk"),
+    ("/api/s/outbox/send", "/api/s/:id/send"),            # the name after s is a session's, even when it is a route word
     ("", "/"),
     ("https://example.test", "/"),
-    ("/" + "a/" * 40, "/a/a/a/a/a/a"),
+    ("/" + "api/" * 40, "/api/api/api/api/api/api"),
 ])
 def test_a_path_is_cut_to_its_route_shape(raw, shape):
-    assert RA.path_shape(raw) == shape and len(shape) <= RA.MAX_PATH
+    assert RA.path_shape(raw, WORDS) == shape and len(shape) <= RA.MAX_PATH
+
+
+def test_the_words_come_from_the_apps_registered_routes(tmp_path):
+    client, _ = make(tmp_path)
+    words = RA.route_words(client.app.routes)
+    assert {"api", "app-error", "app-signin", "app-update"} <= words
+    assert "zebrafinch" not in words and not any("{" in w for w in words)
+
+
+def test_a_stored_path_leaks_no_unregistered_word(tmp_path, clock):
+    client, file = make(tmp_path)
+    assert client.post("/api/app-error", json=report(path="/api/outbox/zebrafinch"), headers=JSON).status_code == 204
+    [rec] = lines(file)
+    assert rec["path"] == "/api/outbox/:id" and "zebrafinch" not in file.read_text()
 
 
 @pytest.mark.parametrize("bad", [
@@ -97,7 +117,7 @@ def test_a_field_that_fails_its_check_is_dropped_not_stored(tmp_path, clock, bad
     client, file = make(tmp_path)
     assert client.post("/api/app-error", json=report(**bad), headers=JSON).status_code == 204
     [rec] = lines(file)
-    assert next(iter(bad)) not in rec or (next(iter(bad)) == "path" and rec["path"] == "/v3")
+    assert next(iter(bad)) not in rec or (next(iter(bad)) == "path" and rec["path"] == "/api/app-error")
 
 
 @pytest.mark.parametrize("body", [{"kind": "other"}, {"code": 1}, ["load-error"], "load-error", None])
@@ -205,10 +225,10 @@ def test_the_file_is_capped_with_one_rotation(tmp_path, clock, monkeypatch):
 def test_get_counts_the_last_seven_days_and_gives_the_last_twenty_lines(tmp_path, clock):
     client, file = make(tmp_path)
     file.parent.mkdir(parents=True)
-    old = {"ts": (T0 - timedelta(days=9)).isoformat(timespec="seconds"), "kind": "load-error", "code": -2, "path": "/v3"}
+    old = {"ts": (T0 - timedelta(days=9)).isoformat(timespec="seconds"), "kind": "load-error", "code": -2, "path": "/api/app-error"}
     file.write_text(json.dumps(old) + "\n")
-    for i, (kind, code, path) in enumerate([("http-error", 503, "/v3"), ("http-error", 503, "/v3"), ("load-error", -2, "/api/x"),
-                                           ("start-timeout", None, "/v3")]):
+    for i, (kind, code, path) in enumerate([("http-error", 503, "/api/app-error"), ("http-error", 503, "/api/app-error"), ("load-error", -2, "/api/jobs"),
+                                           ("start-timeout", None, "/api/app-error")]):
         clock[0] = T0 + timedelta(minutes=i)
         client.post("/api/app-error", json=report(kind=kind, code=code, path=path), headers=JSON)
     clock[0] = T0 + timedelta(hours=1)
@@ -218,7 +238,7 @@ def test_get_counts_the_last_seven_days_and_gives_the_last_twenty_lines(tmp_path
     assert got["days"] == 7 and got["total"] == 4
     assert got["kinds"] == {"http-error": 2, "load-error": 1, "start-timeout": 1}
     assert got["codes"] == {"503": 2, "-2": 1}
-    assert got["paths"] == {"/v3": 3, "/api/x": 1}
+    assert got["paths"] == {"/api/app-error": 3, "/api/jobs": 1}
     assert got["last"] == file.read_text().splitlines()[-20:] and len(got["last"]) == 5
     assert all(isinstance(x, str) for x in got["last"])
 
@@ -227,3 +247,19 @@ def test_get_with_no_file_is_empty(tmp_path, clock):
     client, _ = make(tmp_path)
     got = client.get("/api/app-error").json()
     assert got["total"] == 0 and got["kinds"] == {} and got["last"] == []
+
+
+def test_deeply_nested_json_is_a_400_not_a_500(tmp_path, clock):
+    client, file = make(tmp_path)
+    assert client.post("/api/app-error", content=b"[" * RA.MAX_BODY, headers=JSON).status_code == 400
+    assert not file.exists()
+
+
+def test_a_parser_that_overflows_its_stack_is_a_400(tmp_path, clock, monkeypatch):
+    def overflow(_raw):
+        raise RecursionError
+
+    monkeypatch.setattr(RA, "json", SimpleNamespace(loads=overflow))
+    client, file = make(tmp_path)
+    assert client.post("/api/app-error", content=b"[[[[", headers=JSON).status_code == 400
+    assert not file.exists()

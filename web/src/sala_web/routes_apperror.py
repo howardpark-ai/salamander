@@ -3,7 +3,7 @@ kept in one small file under sala's state directory so the owner can read why a 
 
 The route is the owner's (app.py's `owned`; the sign-in guard's ALLOWED list does not name it). A stored line is rebuilt here from
 checked fields only and everything else in the body is dropped: there is no free-text field, and the page address is cut down to
-the shape of its route (no scheme, host, query or fragment; a segment that is not one plain word becomes `:id`). The server
+the shape of its route (no scheme, host, query or fragment; a segment is kept only when it is a fixed word of a route this app registers, else it is `:id`). The server
 stamps the time. A report over the rate limit is answered 204 and not stored, so the app has nothing to retry.
 """
 
@@ -37,7 +37,7 @@ CODE_RANGE = (-100, 599)             # Android's WebView errors are small negati
 SDK_RANGE = (1, 99)
 T_CLIENT_MAX = 10**13                # milliseconds; bounded so no number is unreasonable
 APP_RE = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}")
-SEGMENT_RE = re.compile(r"[a-z]{1,16}|v\d")      # a fixed route word; anything else (a key, a number, a name with a hyphen) is :id
+WORD_RE = re.compile(r"[a-z][a-z0-9-]{0,31}")   # the shape of a route word; a segment is kept only when a registered route has it
 NAMED_BY_NEXT = {"s", "sessions", "chat", "session"}   # the segment after these is a session's name, whatever it looks like
 MAX_PATH = 80
 MAX_SEGMENTS = 6
@@ -49,7 +49,26 @@ def _now() -> datetime:
     return datetime.now(KST)
 
 
-def path_shape(raw: object) -> str | None:
+def route_words(routes) -> frozenset[str]:
+    """The fixed words of the registered route templates (`/api/s/{name}/send` gives api, s, send), parameters left out."""
+    found: set[str] = set()
+    for r in routes:
+        for seg in str(getattr(r, "path", "")).split("/"):
+            if WORD_RE.fullmatch(seg):
+                found.add(seg)
+        found |= route_words(getattr(r, "routes", None) or [])
+    return frozenset(found)
+
+
+def _words_of(app) -> frozenset[str]:
+    """The app's route words, collected on first use (every route is registered by then) and kept."""
+    words = getattr(app.state, "app_error_words", None)
+    if words is None:
+        words = app.state.app_error_words = route_words(app.routes)
+    return words
+
+
+def path_shape(raw: object, words: frozenset[str]) -> str | None:
     """The route shape of a page address, or None when it is no string."""
     if not isinstance(raw, str):
         return None
@@ -58,7 +77,7 @@ def path_shape(raw: object) -> str | None:
     out: list[str] = []
     after_named = False
     for seg in [x for x in s.split("/") if x][:MAX_SEGMENTS]:
-        keep = SEGMENT_RE.fullmatch(seg) is not None and not after_named
+        keep = seg in words and not after_named
         out.append(seg if keep else ":id")
         after_named = seg in NAMED_BY_NEXT
     shape = "/" + "/".join(out)
@@ -69,7 +88,7 @@ def _int_in(v: object, lo: int, hi: int) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi else None
 
 
-def clean(body: object, now: datetime) -> dict | None:
+def clean(body: object, now: datetime, words: frozenset[str]) -> dict | None:
     """The stored record for a report, built from its checked fields only; None when it has no valid kind."""
     if not isinstance(body, dict) or body.get("kind") not in KINDS:
         return None
@@ -77,7 +96,7 @@ def clean(body: object, now: datetime) -> dict | None:
     code = _int_in(body.get("code"), *CODE_RANGE)
     if code is not None:
         rec["code"] = code
-    path = path_shape(body.get("path"))
+    path = path_shape(body.get("path"), words)
     if path is not None:
         rec["path"] = path
     app = body.get("app")
@@ -182,9 +201,9 @@ def routes(settings: Settings, owned) -> list[Route]:
                 return _err(413, f"an app error can be {MAX_BODY} bytes at most")
         try:
             body = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):      # deeply nested brackets can overflow the parser on some builds
             return _err(400, "body must be JSON")
-        rec = clean(body, _now())
+        rec = clean(body, _now(), _words_of(request.app))
         if rec is None:
             return _err(400, "kind must be one of: " + ", ".join(KINDS))
         try:
