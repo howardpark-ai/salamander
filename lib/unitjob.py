@@ -31,7 +31,7 @@ The gap logic mirrors web/src/sala_web/schedules.py (`unit_file_state`, the not-
 a unit file under /usr/ or /lib/ is a package's and never ours), reading files instead of asking systemd, so a pass costs file reads and
 no systemctl call.
 """
-import fcntl, os, re, shlex, subprocess, sys, tempfile, time
+import fcntl, functools, os, re, shlex, shutil, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # run with -I -S: the script's folder is not on the path by itself
 import jobalert   # the failure alert's two unit lines (lib/jobalert.py)
 import jobrun   # the run record's wrapper words in a service's ExecStart= (lib/jobrun.py)
@@ -57,6 +57,7 @@ NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,59}$")
 RENDERED = re.compile(r"^#\s*Rendered by\s+\S+\s+from\s+(\S+\.in)\b")   # stackshot's install.sh header (schedules.py RENDERED)
 SENDER = "sala-unit-gaps"
 GITHUB_DEFAULT = os.environ.get("SALA_JOB_GITHUB", "").strip()   # the owner/name stackshot's job-gap call takes for a script in no known repo (the * row) and for a row with no github column; empty (the default) = none, and such a gap is not posted
+UV_PROBE_TIMEOUT = 60                      # uv_refusal: long enough for a first build of the client's environment
 DETAIL_MAX = 600                           # client.py post job-gap open --detail: at most this many characters
 MAX_POSTS_PER_PASS = 3
 GAP_WORDS = {"no-description": "has no Description= in its [Unit] section", "no-lane": "has no X-Model-Lane= in its [Unit] section",
@@ -514,9 +515,32 @@ def gap_detail(g):
     return cut(fix, DETAIL_MAX)
 
 
+@functools.lru_cache(maxsize=None)
+def uv_refusal(uv, root):
+    """"" when uv runs <root>'s project with the database driver, else why not. Asked before the call, since a failed call cannot be told from a refusal and
+    must not be sent twice. It also builds or updates the environment, on its own timeout rather than the call's."""
+    p = run([uv, "run", "--quiet", "--frozen", "--project", root, "--extra", "server", "python", "-c", "import psycopg"], UV_PROBE_TIMEOUT)
+    return "" if p.returncode == 0 else one_line(p.stderr.strip().split("\n")[-1])[:200] or "exit %d" % p.returncode
+
+
 def client_argv():
+    """The words that start stackshot's client. In a stackshot checkout it runs in that checkout's uv project, which holds the database driver it reads the
+    registry with (the plain python3 has none). uv: SALA_STACKSHOT_UV, else PATH, else ~/.local/bin/uv (a systemd unit's PATH has no ~/.local/bin). A client
+    outside a checkout, a box with no uv, or a project uv cannot run, runs as it is."""
     c = client_path()
-    return ([c] if os.access(c, os.X_OK) else [sys.executable, c]) if c else None
+    if not c:
+        return None
+    root = os.path.dirname(c)
+    if c.endswith("/stackshot/fleet/client.py"):
+        root = os.path.dirname(os.path.dirname(root))
+    local_uv = os.path.join(HOME, ".local", "bin", "uv")
+    uv = os.environ.get("SALA_STACKSHOT_UV") or shutil.which("uv") or (local_uv if os.path.isfile(local_uv) else "")
+    if uv and os.path.isfile(os.path.join(root, "pyproject.toml")):
+        why = uv_refusal(uv, root)
+        if not why:
+            return [uv, "run", "--quiet", "--frozen", "--project", root, "--extra", "server", "python", c]
+        print("sala: uv cannot run the project at %s, so stackshot's client runs under python3: %s" % (root, why), file=sys.stderr)
+    return [c] if os.access(c, os.X_OK) else [sys.executable, c]
 
 
 def client_has_job_gap():
