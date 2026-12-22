@@ -9,6 +9,8 @@ THE MESSAGES, in time order.
      A reply with nothing to read (the stub `No response requested.`, or only the label and the footer: chatkeep.is_void) to a delivered message is not drawn either
      (the store keeps the line); one to the owner's own message is.
      A held reply stays held however old it is, until the owner reads or answers it (a release).
+     A message the chat session sent (`sala chat send`) is drawn whatever started its turn, when the queue shows it (deliveryqueue.send_states): one that waits on
+     its "answer ready" row is not drawn until a tap, and one the owner's next message withdrew is not drawn at all.
   2. A store line that the transcript also holds (same words, same role, within MATCH_MS) is drawn as the transcript's message: its uuid, time, cards, images
      and files. An owner's line is compared and drawn without Claude Code's pasted_content wrapper and any system-reminder block (the transcript drops them
      too), so a line with an image chip or a paste is the transcript's message and never drawn twice, tags and all. A line the transcript does not hold (the relayed answer, a recovered one, a web message not yet delivered) is built from the line alone, its uuid
@@ -302,7 +304,7 @@ def void_ids(rows: list[dict], by: str = "human") -> set[str]:
             by = "other"
         elif r["from"] == "user":
             by = "human"
-        elif r["status"] == "ok" and r["to"] == "user" and by != "human" and isinstance(r["body"], str) and CK.is_void(r["body"], by):
+        elif r["status"] == "ok" and r["to"] == "user" and r.get("src") != "send" and by != "human" and isinstance(r["body"], str) and CK.is_void(r["body"], by):
             out.add(r["id"])
     return out
 
@@ -319,7 +321,7 @@ def _lines(rows: list[dict], mark, by: str = "human") -> list[_Line]:
         if r["from"] == "user":
             by = "human"
         ln = _Line(r, mark)
-        ln.peer = by == "other" and ln.role == "assistant"
+        ln.peer = by == "other" and ln.role == "assistant" and not ln.sent      # a send waits by the queue alone, whatever started the turn
         if r["id"] in hidden:
             ln.shown = False
         out.append(ln)
@@ -513,7 +515,12 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
     path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id) if sess is not None else None
     working = sess is not None and sess.status in ("busy", "waiting")
     mark = CT._mark_re(owner)
-    lines = _lines(CS.lines(Path(state_dir), name), mark) if state_dir is not None else []
+    rows = CS.lines(Path(state_dir), name) if state_dir is not None else []
+    lines = _lines(rows, mark)
+    queued = CS.send_states(rows, SUP.released_at(state_dir))
+    for ln in lines:
+        if queued.get(ln.r["id"], DQ.SHOWN) != DQ.SHOWN:      # a send that waits on its ready row, or that his message withdrew
+            ln.shown = False
     cut = _cursor(before) if before is not None else None
     if not lines:       # no store line: the transcript alone, as the old path draws it
         old = str(cut - TBASE) if cut is not None and cut >= TBASE else before
