@@ -167,16 +167,15 @@
                                  #   aws-platform's status is DERIVED like bedrock's; its launch line starts with `env -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_FOUNDRY -u ANTHROPIC_AWS_API_KEY`
 #SALA_RETRY_EVERY=300           # recycle: retry transiently skipped panes (busy, just idle, draft) this often …
 #SALA_RETRY_WINDOW=7200          # … for this long, then defer (not give up) whoever is still pending
-#SALA_PAUSE_AFTER=60             # the pause (docs/recycle.md): a busy pane a relaunch must take down is sent a stop notice (stop, leave a note, end with sala ready); this many seconds later the turn is interrupted with ONE Escape,
+#SALA_PAUSE_AFTER=60             # the pause (docs/recycle.md): a busy pane a relaunch must take down is sent a stop notice (stop, leave a note, end with sala ready); this many seconds later its claude is stopped by its pid in the middle of the turn (no Escape),
                                  #   and the session relaunches with a note (written by the relaunch) of what it was doing; what the pause stops, and when it applies: docs/recycle.md. 0 or off = wait for idle as before; default 60
 #SALA_PAUSE_SCOPE=all            # whose turn may be paused: all (every session, the front agent included; the default) · background (only the back agents; the front agent is never paused and waits for its turn to end) · off
 #SALA_STOP_NOTICE=on           # a busy pane a relaunch must take down is first sent a one-time stop notice (stop, leave a note, end with sala ready); off = no notice
 #SALA_NO_PAUSE=                  # tmux sessions (space-separated) whose turn is never interrupted: they hold work that cannot be redone and wait for idle as before
-#SALA_PAUSE_IDLE_WAIT=20         # seconds the one Escape gets to bring the pane out of its turn; past that nothing more is sent and the pane is waited for as before
 #SALA_PAUSE_QUIET=120            # a pane with a client attached that was active this recently is somebody's: never interrupted
 #SALA_PAUSE_GAP=1800             # the busy clock restarts when the pane was last seen held longer ago than this (busy continuously, not on and off)
 #SALA_PAUSE_TTL=900              # seconds a paused pane's background work stops holding the relaunch (the relaunch must follow within it)
-#SALA_PAUSE_RETRY=120            # seconds before a pause that did not take (the Escape did not bring the pane out of its turn, or it was not idle once interrupted) is tried again; the clock keeps running meanwhile
+#SALA_PAUSE_RETRY=120            # seconds before a pause that did not take (its turn may not be cut, or it was not idle once its turn was over) is tried again; the clock keeps running meanwhile
 #SALA_PAUSE_TRIES=5              # how many failed tries are retried at SALA_PAUSE_RETRY; later ones are SALA_PAUSE_AFTER apart; the tries stop once the relaunch has waited past SALA_HOLD_MAX
 #SALA_HOLD_MAX=1800              # the longest a session a relaunch waits for is held (refused new background work), in whole seconds (anything else, such as 30m or 1h, reads as the default) from the first time its waiting flag went up; past it the refusal is lifted, the session is told, no pause is tried for that relaunch and the pane is relaunched once free. 0 or off = no limit; a reboot's drain is never limited, and nothing is lifted while a reboot or shutdown is under way (docs/recycle.md, "The cap")
 #SALA_HOLD_SETTLE=3              # revive: seconds between holding the stackshot inbox of every pane of a sweep (or of the invoking pane) and the first /exit; a line handed out just before the hold is a turn by then, which the check before the /exit sees
@@ -325,7 +324,6 @@
 #SALA_SIGNIN_EVERY=300           # seconds between two looks at the login lanes (each is one `claude auth status`, a CLI start)
 #SALA_LANE_REVIVE_EVERY=86400    # a login lane (subscription-1, subscription-2) the watch set dormant is looked at again this often, with the sign-in check above, and
                                  #   comes back by itself when it is right. The api lane never does: `sala lane active api`
-#SALA_CUT_WAIT=40               # the lane fallback of a lane held by a monthly usage cap sends a pane that is mid-turn one Escape, then waits up to this many seconds for it to be idle before it is relaunched
 #SALA_WEB_STATE_DIR=             # sala-web's state directory, where the watch reads its saved usage answers (quota-<lane>.json; a 403 'refused' is the seat-based lane's signal) and the web UI keeps them. Default $XDG_STATE_HOME/sala-web
 #SALA_WEB_SOCKET=                # the web UI's socket path: install.sh --web writes it as sala-web.socket's ListenStream=, so an instance can pin it. Default $XDG_RUNTIME_DIR/sala-web/sala-web.sock
 #SALA_WEB_PATH_PREFIX=          # the path the web UI is served under behind a strip-prefix reverse proxy, e.g. /sessions for https://host/sessions/ (docs/web-proxy.md, *Under a path prefix*). Empty (the default): served at the root
