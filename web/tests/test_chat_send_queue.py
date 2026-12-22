@@ -70,6 +70,19 @@ def test_a_released_send_is_shown_and_counts_from_the_tap():
     assert DQ.send_states(lines_ + [("h2", 20000, "owner")], {"i": 12}) == {"a": DQ.SHOWN, "i": DQ.SHOWN, "b": DQ.WITHDRAWN}
 
 
+def test_the_released_times_are_the_newest_tap_of_each_id_and_a_caller_cannot_change_them(tmp_path):
+    assert SUP.released_at(None) == {} == SUP.released_at(tmp_path)
+    SUP.add(tmp_path, ["a", "b"], now=10, key="released")
+    SUP.add(tmp_path, ["a"], now=20, key="released")
+    SUP.add(tmp_path, ["c"], now=30)      # superseded, not tapped
+    with open(tmp_path / SUP.FILE, "a", encoding="utf-8") as fh:
+        fh.write('{"released": ["d"]}\n')      # a line without a time names none
+    got = SUP.released_at(tmp_path)
+    assert got == {"a": 20, "b": 10}
+    got.clear()
+    assert SUP.released_at(tmp_path) == {"a": 20, "b": 10}      # the file has not changed, so this read is the cached one
+
+
 # ── the lines the queue reads ──────────────────────────────────────────────────
 def queue(box):
     got = CS.send_states(CS.lines(box[0], NAME), SUP.released_at(box[0]))
