@@ -1,0 +1,278 @@
+"""The Jobs page's read-only sources (jobsources.py): Windows scheduled tasks and a second user's status file.
+
+Held, no real ssh and no thread: the parsers, the rows they make, the merge key of `arrange` and what an unreachable machine shows.
+All names are invented.
+"""
+
+from __future__ import annotations
+
+import base64
+import fcntl
+import json
+import os
+import shlex
+import sys
+from datetime import datetime, timezone
+
+import pytest
+
+from sala_web import jobs as JB
+from sala_web import jobsources as JS
+from helpers_schedules import FAKE
+from test_i18n import EN, KO
+
+MINE, PEER, WIN = "this-box", "peer-box", "win-box"
+NOW = datetime(2030, 1, 7, 3, 0, tzinfo=timezone.utc).timestamp()   # Monday 12:00 in Seoul
+NS = "http://schemas.microsoft.com/windows/2004/02/mit/task"
+
+
+@pytest.fixture(autouse=True)
+def locked(tmp_path):
+    fd = os.open(tmp_path, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+@pytest.fixture(autouse=True)
+def own_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("SALA_CONFIG", "/dev/null")
+    monkeypatch.setenv("SALA_TZ", "Asia/Seoul")
+    monkeypatch.setattr(JB.socket, "gethostname", lambda: MINE)
+    for k in ("SALA_JOBS_PEER", "SALA_FLEET_HOSTS", "SALA_JOBS_WINDOWS_HOSTS", "SALA_JOBS_STATUS_FILE"):
+        monkeypatch.delenv(k, raising=False)
+
+
+def xml(triggers: str, description: str = "") -> str:
+    return (f'<?xml version="1.0" encoding="UTF-16"?><Task version="1.2" xmlns="{NS}"><RegistrationInfo><Description>{description}</Description></RegistrationInfo>'
+            f"<Triggers>{triggers}</Triggers></Task>")
+
+
+DAILY = "<CalendarTrigger><StartBoundary>2030-01-01T08:30:00</StartBoundary><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>"
+
+
+def task(name, **kw):
+    t = {"name": name, "path": "\\", "state": "Ready", "next": NOW + 3600, "last": NOW - 3600, "result": 0, "offset": 540, "xml": xml(DAILY, "Copies the notes")}
+    t.update(kw)
+    return t
+
+
+def rows(tasks, table=None):
+    table = table if table is not None else {t["name"]: "board-a" for t in tasks}
+    return {r["name"]: r for r in JS.windows_rows(JS.parse_windows(json.dumps(tasks)), WIN, table, NOW)}
+
+
+# ---- Windows tasks ----------------------------------------------------------------------------------------------------
+
+def test_a_task_is_a_read_only_row_and_only_the_tasks_the_board_table_names_show():
+    got = rows([task("Note Copy"), task("SomeUpdater")], {"Note Copy": "board-a"})
+    assert list(got) == ["Note Copy"]
+    r = got["Note Copy"]
+    assert (r["machine"], r["state"], r["switchable"], r["readonly"], r["use"]) == (WIN, "on", False, True, "Copies the notes")
+    assert r["last"] == {"result": "ok", "summary": "", "when": "today 11:00"}
+    assert r["next"]["when"] == "today 13:00"
+    assert r["schedule"] == "every day at 08:30" and r["plain_parts"] == [{"kind": "days", "days": [0, 1, 2, 3, 4, 5, 6], "times": ["08:30"]}]
+
+
+def test_a_disabled_task_is_off_with_no_next_run():
+    r = rows([task("a", state="Disabled")])["a"]
+    assert (r["state"], r["next"]) == ("off", None)
+
+
+@pytest.mark.parametrize("kw,result", [
+    ({"result": 1}, "failed"), ({"result": 2147946720}, "failed"), ({"result": 267014}, "failed"),
+    ({"state": "Running", "result": 2147946720}, None), ({"state": "Running", "result": 267009}, None),
+    ({"result": 267011, "last": 943920000}, None), ({"result": None, "last": None}, None),
+])
+def test_the_latest_result_of_a_task(kw, result):
+    last = rows([task("a", **kw)])["a"]["last"]
+    assert (last and last["result"]) == result
+
+
+@pytest.mark.parametrize("triggers,words", [
+    ("", "on demand"),
+    ("<LogonTrigger/>", "at sign-in"),
+    ("<BootTrigger/>", "at startup"),
+    ("<EventTrigger/>", "on an event"),
+    ("<TimeTrigger><StartBoundary>2030-01-01T00:00:00</StartBoundary><Repetition><Interval>PT5M</Interval></Repetition></TimeTrigger>", "every 5 min"),
+    ("<CalendarTrigger><StartBoundary>2030-01-01T06:00:00+00:00</StartBoundary><ScheduleByWeek><WeeksInterval>1</WeeksInterval><DaysOfWeek><Sunday/></DaysOfWeek></ScheduleByWeek></CalendarTrigger>", "every Sunday at 15:00"),
+    ("<CalendarTrigger><StartBoundary>2030-01-01T20:00:00+00:00</StartBoundary><ScheduleByWeek><DaysOfWeek><Sunday/></DaysOfWeek></ScheduleByWeek></CalendarTrigger>", "every Monday at 05:00"),
+    ("<CalendarTrigger><StartBoundary>2030-01-01T09:00:00</StartBoundary><ScheduleByDay><DaysInterval>3</DaysInterval></ScheduleByDay></CalendarTrigger>", "every 3 days at 09:00"),
+    ("<CalendarTrigger><StartBoundary>2030-01-01T09:00:00</StartBoundary><ScheduleByMonth><DaysOfMonth><Day>2</Day></DaysOfMonth></ScheduleByMonth></CalendarTrigger>", "on the 2nd of every month at 09:00"),
+    ("<CalendarTrigger><Enabled>false</Enabled><StartBoundary>2030-01-01T09:00:00</StartBoundary><ScheduleByDay/></CalendarTrigger><LogonTrigger/>", "at sign-in"),
+])
+def test_a_task_s_schedule_in_plain_words(triggers, words):
+    assert rows([task("a", xml=xml(triggers))])["a"]["schedule"] == words
+
+
+def test_one_task_name_in_two_folders_of_a_machine_stays_two_named_copies():
+    got = JS.windows_rows(JS.parse_windows(json.dumps([task("a"), task("a", path="\\more\\", result=1)])), WIN, {"a": "board-a"}, NOW)
+    assert sorted(r["machine"] for r in got) == [f"{WIN} (\\)", f"{WIN} (\\more\\)"]
+
+
+@pytest.mark.parametrize("text", ["", "not json", '{"name": "a"}', "[3]"])
+def test_output_that_is_no_task_list_is_refused(text):
+    with pytest.raises(ValueError):
+        JS.parse_windows(text)
+
+
+def test_the_windows_command_only_reads():
+    argv = JS.windows_argv(WIN)
+    assert argv[0] == "ssh" and "BatchMode=yes" in argv and WIN in argv
+    script = base64.b64decode(argv[-1].split()[-1]).decode("utf-16-le")
+    assert "Get-ScheduledTask" in script
+    for word in ("Set-", "Register-", "Unregister-", "Start-", "Stop-", "Enable-", "Disable-", "New-", "Remove-", "Out-File"):
+        assert word not in script
+
+
+# ---- the second user's status file ------------------------------------------------------------------------------------
+
+def doc(written=NOW - 60, **job):
+    j = {"name": "sala-watch", "use": "Run the watchdog", "machine": PEER, "state": "on", "switchable": True, "schedule": "every 2 min",
+         "next": {"epoch": NOW + 120, "when": "stale words", "iso": "x"}, "last": {"result": "failed", "summary": "exit 1", "when": "stale words", "epoch": NOW - 86400}}
+    j.update(job)
+    return {"format": 1, "written": written, "machine": PEER, "user": "second", "jobs": [j]}
+
+
+def test_a_status_file_row_is_read_only_named_by_machine_and_user_and_worded_now():
+    [r] = JS.status_rows(JS.parse_status(json.dumps(doc())), NOW)
+    assert (r["machine"], r["user"], r["switchable"], r["readonly"], r["stale"]) == (f"{PEER} (second)", "second", False, True, False)
+    assert (r["next"]["when"], r["last"]["when"]) == ("today 12:02", "yesterday 12:00")
+
+
+def test_a_status_file_older_than_the_limit_is_marked_not_reached():
+    [r] = JS.status_rows(JS.parse_status(json.dumps(doc(written=NOW - JS.STATUS_MAX_AGE - 1))), NOW)
+    assert r["stale"] is True
+
+
+@pytest.mark.parametrize("text", ["", "nope", "[]", '{"format": 2, "written": 1, "machine": "a", "user": "b", "jobs": []}',
+                                  '{"format": 1, "written": "x", "machine": "a", "user": "b", "jobs": []}',
+                                  '{"format": 1, "written": 1, "machine": "a", "user": "b", "jobs": [{"state": "on"}]}'])
+def test_a_file_of_another_shape_is_refused(text):
+    with pytest.raises(ValueError):
+        JS.parse_status(text)
+
+
+def test_the_collector_writes_the_file_it_reads_user_jobs_only_and_readable_by_all(tmp_path, monkeypatch):
+    system = {**FAKE["timers"][0], "scope": "system", "name": "root-thing.timer"}
+    monkeypatch.setattr(JB.SCH, "collect", lambda **kw: {**FAKE, "timers": [*FAKE["timers"], system]})
+    monkeypatch.setenv("SALA_STATE_DIR", str(tmp_path / "state"))
+    out = tmp_path / "jobs.json"
+    monkeypatch.setattr(sys, "argv", ["jobs", "--status", str(out)])
+    assert JB.main() == 0
+    assert out.stat().st_mode & 0o777 == 0o644
+    got = JS.parse_status(out.read_text())
+    names = [j["name"] for j in got["jobs"]]
+    assert "sala-watch" in names and "root-thing" not in names
+    assert all(isinstance(j["last"]["epoch"], (int, float)) for j in got["jobs"] if j["last"] and j["last"]["when"])   # a run with no time on record has none to word
+    assert [p.name for p in tmp_path.iterdir() if p.name != "state" and p.name != "xdg"] == ["jobs.json"]
+
+
+# ---- the background reading: the page never waits, an unreachable machine keeps its rows ------------------------------
+
+class Machine:
+    """A stand-in for ssh: answers what `say` holds, and counts the asks."""
+
+    def __init__(self, say):
+        self.say, self.asked = say, []
+
+    def __call__(self, argv, timeout):
+        self.asked.append(argv)
+        return self.say
+
+
+def sources(run, monkeypatch, table=None, **settings):
+    for k, v in settings.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(JS.SCH, "job_boards", lambda: table or {"a": "board-a"})
+    return JS.Sources(run=run, spawn=lambda f: f(), clock=lambda: 0.0, now=lambda: NOW)
+
+
+def test_no_setting_is_no_source_and_nothing_is_asked(monkeypatch):
+    run = Machine((0, "[]"))
+    assert sources(run, monkeypatch).get() == ([], [], False)
+    assert run.asked == []
+
+
+def test_an_unreachable_machine_keeps_its_last_rows_marked_not_reached(monkeypatch):
+    run = Machine((0, json.dumps([task("a")])))
+    src = sources(run, monkeypatch, SALA_JOBS_WINDOWS_HOSTS=WIN)
+    machines, got, _ = src.get()
+    assert machines == [{"machine": WIN, "state": "ok"}] and got[0]["stale"] is False
+    run.say = (255, "")
+    machines, got, _ = src.get(fresh=True)
+    assert machines == [{"machine": WIN, "state": "unreachable", "kept": True}]
+    assert [(r["name"], r["stale"]) for r in got] == [("a", True)]
+
+
+def test_a_machine_never_reached_is_said_and_never_success(monkeypatch):
+    machines, got, _ = sources(Machine((255, "")), monkeypatch, SALA_JOBS_WINDOWS_HOSTS=WIN).get()
+    assert machines == [{"machine": WIN, "state": "unreachable"}] and got == []
+
+
+def test_the_first_answer_does_not_wait(monkeypatch):
+    src = sources(Machine((0, json.dumps([task("a")]))), monkeypatch, SALA_JOBS_WINDOWS_HOSTS=WIN)
+    later = []
+    src._spawn = later.append
+    assert src.get() == ([{"machine": WIN, "state": "pending"}], [], True)
+    later[0]()
+    assert [r["name"] for r in src.get()[1]] == ["a"]
+
+
+def test_the_status_file_is_read_over_the_peer_s_ssh_with_cat_only(monkeypatch):
+    run = Machine((0, json.dumps(doc())))
+    src = sources(run, monkeypatch, SALA_JOBS_PEER=PEER, SALA_JOBS_STATUS_FILE="/srv/example/jobs status.json")
+    machines, got, _ = src.get()
+    assert run.asked[0][-2] == PEER and shlex.split(run.asked[0][-1]) == ["cat", "--", "/srv/example/jobs status.json"]
+    assert machines == [{"machine": f"{PEER} (second)", "state": "ok"}] and len(got) == 1
+    run.say = (1, "")
+    machines, got, _ = src.get(fresh=True)
+    assert machines == [{"machine": f"{PEER} (second)", "state": "unreadable", "kept": True}] and got[0]["stale"] is True
+
+
+def test_the_peer_s_own_rows_are_kept_when_it_stops_answering():
+    say = [(0, json.dumps({"machine": PEER, "jobs": [{"name": "a", "state": "on", "next": None, "last": {"result": "ok", "summary": "", "when": "x", "epoch": NOW}}]}))]
+    cache = JB.PeerCache(run=lambda argv, t: say[0], host=lambda: PEER)
+    cache.get()
+    say[0] = (255, "")
+    down = cache.get(fresh=True)
+    assert (down["state"], down["kept"], [(j["name"], j["stale"]) for j in down["jobs"]]) == ("unreachable", True, [("a", True)])
+
+
+# ---- the merge key ----------------------------------------------------------------------------------------------------
+
+def row(machine, name="job-a", last="ok", **kw):
+    r = {"name": name, "use": "", "machine": machine, "state": "on", "switchable": machine == MINE, "held": False, "schedule": "s",
+         "next": None, "last": {"result": last, "summary": "", "when": "w"} if last else None}
+    r.update(kw)
+    return r
+
+
+def arranged(*got):
+    return JB.arrange({"machines": [], "jobs": list(got), "groups": []}, {})["jobs"]
+
+
+def test_a_second_user_s_job_of_the_same_name_is_a_row_of_its_own():
+    mine, theirs = arranged(row(PEER), row(f"{PEER} (second)", last="failed", user="second", readonly=True, switchable=False))
+    assert (mine["machine"], mine["last"]["result"], mine["readonly"]) == (PEER, "ok", False)
+    assert (theirs["machines"], theirs["last"]["result"], theirs["readonly"]) == ([f"{PEER} (second)"], "failed", True)
+
+
+def test_copies_on_two_machines_stay_one_row_that_names_the_failed_and_the_unreached_one():
+    [r] = arranged(row(MINE), row(WIN, last="failed", readonly=True, stale=True, switchable=False))
+    assert [(c["machine"], c["last"]["result"], c["stale"], c["readonly"]) for c in r["copies"]] == [(MINE, "ok", False, False), (WIN, "failed", True, True)]
+    assert r["stale"] is True and r["readonly"] is False and r["switchable"] is True
+
+
+def test_the_copy_that_was_reached_gives_the_result_and_next_run():
+    [r] = arranged(row(PEER, stale=True, last="ok", switchable=False), row(WIN, last=None, switchable=False, readonly=True))
+    assert r["last"] is None and r["stale"] is True
+
+
+@pytest.mark.parametrize("key", ["jobs.res.stale", "jobs.sw.viewOnly", "jobs.runs.viewOnly", "jobs.mach.kept", "jobs.mach.stale", "sch.p.atBoot", "sch.p.atLogon",
+                                 "sch.p.event", "sch.p.demand"])
+def test_the_new_words_are_in_both_languages(key):
+    assert EN[key].strip() and KO[key].strip() and EN[key] != KO[key]

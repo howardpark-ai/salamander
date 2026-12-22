@@ -11,9 +11,12 @@ only, with a short timeout: the command that runs there is `python3 -m sala_web.
 writes nothing. An answer that does not come is a state ("unreachable": ssh did not connect or took too long; "unreadable": it connected and
 the command failed or printed something else; "off": no other machine is set), never an error for the page, and never a write over ssh.
 
+Jobs that neither reading holds (Windows scheduled tasks, a second user's status file) come from jobsources.py, read only. That user writes its
+file with `python3 -m sala_web.jobs --status PATH`: this machine's rows of its own units and crontab, readable by every user of the machine.
+
 The switch itself is lib/unitjob.py's `on` / `off` verb, run as `sala job on|off NAME --by WHO`: the same code as the command line.
 
-The page's scope is the signed-in user's boards, not a machine: `arrange` turns board()'s rows of both machines into one row a job name, each row
+The page's scope is the signed-in user's boards, not a machine: `arrange` turns board()'s rows of both machines into one row a job name, (a second user's job of a name is a row of its own), each row
 with its `board` (from job-boards.tsv, by name, on this machine) and `machines` (every machine that runs it). A job both machines hold is one row
 whose result and next run are those of the copy that runs (on and not held), this machine's first, whose switch is this machine's copy's, and whose
 `copies` carry each copy's state and last result (the page shows a failure of any of them). `boards_of` says which boards a user may see.
@@ -22,11 +25,14 @@ A job's runs on the other machine are read the same way as its rows: `python3 -m
 
 from __future__ import annotations
 
+import getpass
 import json
+import os
 import re
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -86,6 +92,23 @@ def job_rows(reading: dict, state_dir: Path, machine: str) -> list[dict]:
         })
     rows.extend(cron_rows(reading.get("cron") or [], machine, {r["name"] for r in rows}))
     return rows
+
+
+def stamp_epochs(rows: list[dict], timers: list[dict]) -> list[dict]:
+    """Each row's last run with its epoch beside its words, so a reader can word it again later (`reword`)."""
+    ran = {str(t.get("name") or "").removesuffix(".timer"): ((t.get("record") or {}).get("start") or t.get("last") or {}).get("epoch") for t in timers}
+    return [{**r, "last": {**r["last"], "epoch": ran[r["name"]]}} if r["last"] and ran.get(r["name"]) else r for r in rows]
+
+
+def reword(row: dict, now: float | None = None) -> dict:
+    """A row read earlier or elsewhere with its "today 08:45" words counted now, in this page's zone; a time with no epoch is left as it is."""
+    out = dict(row)
+    nxt, last = row.get("next"), row.get("last")
+    if isinstance(nxt, dict) and isinstance(nxt.get("epoch"), (int, float)):
+        out["next"] = SCH.zone_time(nxt["epoch"], now)
+    if isinstance(last, dict) and isinstance(last.get("epoch"), (int, float)):
+        out["last"] = {**last, "when": SCH.when_text(last["epoch"], now)}
+    return out
 
 
 def cron_name(command: str) -> str:
@@ -155,7 +178,7 @@ def peer_host() -> str:
 def run_ssh(argv: list[str], timeout: float) -> tuple[int, str]:
     """(exit status, stdout); 255 when ssh is not there or takes too long."""
     try:
-        p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, check=False)
+        p = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=timeout, stdin=subprocess.DEVNULL, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return 255, ""
     return p.returncode, p.stdout
@@ -195,18 +218,28 @@ class PeerCache:
         self._at = 0.0
         self._key = None
         self._answer: dict | None = None
+        self._good: tuple[str, dict] | None = None   # the last answer that had rows, and whose host it was
 
     def get(self, fresh: bool = False) -> dict:
         host = self._host()
         with self._lock:
             if not fresh and self._answer is not None and self._key == host and self._clock() - self._at < PEER_TTL:
                 return self._answer
-            self._answer = peer_answer(host, self._run)
+            self._answer = self._kept(host, peer_answer(host, self._run))
             self._key, self._at = host, self._clock()
             return self._answer
 
+    def _kept(self, host: str, got: dict) -> dict:
+        """A machine that stops answering keeps its last rows, each marked `stale`: never dropped, never read as success."""
+        if got["state"] == "ok":
+            self._good = (host, got)
+        elif got["state"] in ("unreachable", "unreadable") and self._good and self._good[0] == host:
+            good = self._good[1]
+            return {**good, "state": got["state"], "reason": got.get("reason"), "kept": True, "jobs": [{**reword(j), "stale": True} for j in good["jobs"]]}
+        return got
 
-def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False) -> dict:
+
+def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False, sources=None) -> dict:
     """The page's answer: {"machines": [{machine, state, system_read?, reason?}], "jobs": [rows of both machines], "pending"?, "refreshing"?}.
     `pending`: this machine has no reading yet. `refreshing`: the rows are the old reading and a new one is being read (the Reload button, or a reading
     gone stale); in both the page asks again shortly. `error` (+ `generated`, the kept reading's time): the last reading failed; with `pending` no
@@ -217,6 +250,10 @@ def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False)
         mine = local_answer(reading, state_dir)
     theirs = peers.get(fresh)
     machines = [{k: v for k, v in m.items() if k not in ("jobs", "groups")} for m in (mine, theirs)]
+    more_machines, more, reading_more = sources.get(fresh) if sources else ([], [], False)   # jobsources.Sources: answers at once
+    korean = SCH.ko_descriptions() if more else {}
+    more = [{**j, "use_ko": j.get("use_ko") or korean.get(j["name"], "")} for j in more]
+    machines += more_machines
     groups: list[dict] = []   # this machine's headings first, then the other's new ones: a title is one section on both
     for g in [*(mine.get("groups") or []), *(theirs.get("groups") or [])]:
         if all(g["title"] != x["title"] for x in groups):
@@ -225,11 +262,11 @@ def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False)
     for g in clean_groups(titles):
         if all(g["title"] != x["title"] for x in groups):
             groups.append(g)
-    jobs = [{**j, "group": SCH.group_of(j["name"], rules) or j.get("group")} for j in [*mine["jobs"], *theirs["jobs"]]]
+    jobs = [{**j, "group": SCH.group_of(j["name"], rules) or j.get("group")} for j in [*mine["jobs"], *theirs["jobs"], *more]]
     out = {"machines": machines, "jobs": jobs, "groups": groups}
     if mine["state"] == "pending":
         out["pending"] = True
-    if reading.get("refreshing"):
+    if reading.get("refreshing") or reading_more:
         out["refreshing"] = True
     if reading.get("error"):
         # the last reading failed (schedules.py: it keeps the last rows and says so; swr.py words the text, never an exception's own). The page
@@ -252,18 +289,22 @@ def arrange(out: dict, table: dict[str, str], allowed: set[str] | None = None) -
     it) and `copies` each copy's own state, next run and last result. The row's `machine`, `state` and `switchable` are this machine's copy's
     whenever there is one, running or not, so its switch can always be turned back; `held` says no copy runs although one is on. `allowed` (a set of
     boards, "" for none) drops the rows of other boards; None keeps all. A crontab line's name is made from its program's file name, so
-    two machines' lines are one row only when the command and the schedule are the same too."""
+    two machines' lines are one row only when the command and the schedule are the same too. Another user's job of the same name is another
+    job: it is a row of its own. A copy that was not reached (`stale`) gives the result only when no copy was; the row says `stale` when
+    any copy is, and `readonly` when no copy of it has a switch anywhere."""
     here = machine_name()
     by: dict[tuple, list[dict]] = {}
     for r in out["jobs"]:
         cron = r.get("kind") == "cron"
-        by.setdefault((r["name"], r.get("use"), r.get("schedule")) if cron else (r["name"],), []).append(r)
+        user = r.get("user") or ""
+        by.setdefault((r["name"], user, r.get("use"), r.get("schedule")) if cron else (r["name"], user), []).append(r)
     rows = []
     for (name, *_), copies in by.items():
         local = next((c for c in copies if c["machine"] == here), None)
         on = [c for c in copies if c["state"] == "on"]
         running = [c for c in on if not c.get("held")]
         pool = running or on or copies
+        pool = [c for c in pool if not c.get("stale")] or pool
         rep = local if local in pool else pool[0]
         own = local or rep
         board_name = table.get(name, "")
@@ -271,7 +312,9 @@ def arrange(out: dict, table: dict[str, str], allowed: set[str] | None = None) -
             continue
         rows.append({**rep, "board": board_name, "machines": [c["machine"] for c in (running or pool)],
                      "machine": own["machine"], "state": own["state"], "switchable": bool(local and local.get("switchable")), "held": bool(on) and not running,
-                     "copies": [{"machine": c["machine"], "state": c["state"], "held": bool(c.get("held")), "next": c.get("next"), "last": c.get("last")} for c in copies]})
+                     "stale": any(c.get("stale") for c in copies), "readonly": all(c.get("readonly") for c in copies),
+                     "copies": [{"machine": c["machine"], "state": c["state"], "held": bool(c.get("held")), "next": c.get("next"), "last": c.get("last"),
+                                 "stale": bool(c.get("stale")), "readonly": bool(c.get("readonly"))} for c in copies]})
     return {**out, "jobs": rows}
 
 
@@ -341,8 +384,28 @@ def switch(sala_cmd: list[str], name: str, to: str, who: str) -> tuple[int, str]
     return p.returncode, (p.stdout if p.returncode == 0 else p.stderr).strip()
 
 
+def status_doc(reading: dict, state_dir: Path, now: float) -> dict:
+    """What another user of this machine leaves for the page to read: its own units and crontab (the system's are the login user's to list)."""
+    timers = [t for t in reading.get("timers") or [] if t.get("scope") == "user"]
+    rows = stamp_epochs(job_rows({**reading, "timers": timers}, state_dir, machine_name()), timers)
+    return {"format": 1, "written": int(now), "machine": machine_name(), "user": getpass.getuser(), "jobs": rows}
+
+
+def write_status(path: Path, doc: dict) -> None:
+    """Replace `path` in one step, readable by every user."""
+    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(doc, f)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
 def main() -> int:
-    """`python3 -m sala_web.jobs`: this machine's rows as JSON on stdout, for the other machine's read. Writes nothing."""
+    """`python3 -m sala_web.jobs`: this machine's rows as JSON on stdout, for the other machine's read. Writes nothing.
+    `--status PATH` writes `status_doc` to PATH instead."""
     from .config import Settings
     state_dir = Settings().sala_state_dir
     reading = SCH.collect(runs_dir=state_dir / "job-runs")
@@ -353,7 +416,12 @@ def main() -> int:
             return 1
         print(json.dumps(answer))
         return 0
-    print(json.dumps(local_answer(reading, state_dir)))
+    if len(sys.argv) == 3 and sys.argv[1] == "--status":
+        write_status(Path(sys.argv[2]), status_doc(reading, state_dir, time.time()))
+        return 0
+    answer = local_answer(reading, state_dir)
+    answer["jobs"] = stamp_epochs(answer["jobs"], reading.get("timers") or [])
+    print(json.dumps(answer))
     return 0
 
 
