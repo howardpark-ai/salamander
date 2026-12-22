@@ -60,6 +60,11 @@ def boot(every_key, n, first_min):
     return ko("p.first", words=ko(every_key, n=n), span=minutes(first_min))
 
 
+def korean_date(year: int, month: int, mday: int) -> str:
+    """"2026\uB144 12\uC6D4 22\uC77C", as Intl writes a long date."""
+    return f"{year}{chr(0xB144)} {month}{chr(0xC6D4)} {mday}{chr(0xC77C)}"
+
+
 # (the timer's On... lines, the English the server has always sent, the Korean the page shows)
 SHAPES = [
     (["OnBootSec=5min", "OnUnitActiveSec=3min"], "every 3 min, first 5 min after boot", boot("p.every.min", 3, 5)),
@@ -89,14 +94,18 @@ SHAPES = [
     (["OnCalendar=Mon..Fri *-*-* 09:00:00 Asia/Seoul"], "every weekday at 09:00", ko("p.weekdays", times="09:00")),
     (["OnCalendar=Sat,Sun *-*-* 09:00:00 Asia/Seoul"], "every Saturday and Sunday at 09:00", ko("p.weekend", times="09:00")),
     (["OnCalendar=*-*-01 01:00:00 UTC"], "on the 1st of every month at 10:00", ko("p.monthly", day=1, times="10:00")),
-    # two shapes with no English: the English page keeps the raw line, the Korean one reads them
-    (["OnCalendar=*-*-* 02,08,14,20:10:00 UTC"], "OnCalendar=*-*-* 02,08,14,20:10:00 UTC",
+    (["OnCalendar=*-*-* 02,08,14,20:10:00 UTC"], "every day at 05:10, 11:10, 17:10 and 23:10",
      ko("p.daily", times="05:10, 11:10, 17:10, 23:10")),
-    (["OnCalendar=*-*-03/3 08:40:00 Asia/Seoul"], "OnCalendar=*-*-03/3 08:40:00 Asia/Seoul",
+    (["OnCalendar=*-*-03/3 08:40:00 Asia/Seoul"], "every 3 days of the month from the 3rd at 08:40",
      ko("p.monthStep", day=3, n=3, times="08:40")),
     (["OnCalendar=*-*-* 0/6:15:00"], "every 6 hours at :15", at(ko("p.every.hour", n=6), ":15")),
     (["OnBootSec=5min"], "once, 5 min after boot", ko("p.once", span=minutes(5))),
     (["OnUnitInactiveSec=30s"], "30 sec after each run ends", ko("p.afterRun", span=ko("p.span.sec", n=30))),
+    (["OnCalendar=2026-12-22 12:00:00 UTC"], "once, on Dec 22nd 2026 at 21:00",
+     ko("p.date", date=korean_date(2026, 12, 22), time="21:00")),
+    (["OnStartupSec=5min"], "once, 5 min after start", ko("p.onceStart", span=minutes(5))),
+    (["OnActiveSec=10min", "OnUnitActiveSec=3d"], "every 3 days, first 10 min after start",
+     ko("p.firstStart", words=ko("p.every.day", n=3), span=minutes(10))),
     (["OnCalendar=quarterly"], "OnCalendar=quarterly", "OnCalendar=quarterly"),
 ]
 

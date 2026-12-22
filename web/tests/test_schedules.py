@@ -371,6 +371,15 @@ UTC = ZoneInfo("Etc/UTC")
     (["OnBootSec=1min", "OnUnitActiveSec=5min"], "every 5 min, first 1 min after boot"),
     (["OnBootSec=2h", "OnUnitActiveSec=1d"], "every day, first 2 hours after boot"),
     (["OnBootSec=1min", "OnUnitInactiveSec=30s"], "30 sec after each run ends, first 1 min after boot"),
+    # a one-off date, with the day and year moved by the zone change
+    (["OnCalendar=2026-12-22 12:00:00 UTC"], "once, on Dec 22nd 2026 at 16:00"),
+    (["OnCalendar=2026-12-31 22:00"], "once, on Jan 1st 2027 at 02:00"),
+    (["OnCalendar=*-*-* 09..10:00,30:00"], "every day at 13:00, 13:30, 14:00 and 14:30"),
+    (["OnCalendar=*-*-* 03,20:00:00"], "every day at 00:00 and 07:00"),   # one time crosses midnight, the job runs every day
+    (["OnCalendar=*-*-03/3 08:40:00"], "every 3 days of the month from the 3rd at 12:40"),
+    (["OnStartupSec=1h"], "once, 1 hour after start"),
+    (["OnActiveSec=10min", "OnUnitActiveSec=1h"], "every hour, first 10 min after start"),
+    (["OnStartupSec=1min", "OnUnitInactiveSec=30s"], "30 sec after each run ends, first 1 min after start"),
 ])
 def test_a_schedule_in_plain_words(lines, words):
     assert SCH.plain_schedule(lines, tz=UTC, now=NEXT) == words
@@ -381,11 +390,15 @@ def test_a_schedule_in_plain_words(lines, words):
     ["OnCalendar=*-*-* 09..17:*:07"],         # ... or next to an hour range
     ["OnCalendar=*-*-* 15:30:10,20"],          # a fixed time with more than one second
     ["OnCalendar=quarterly"],
-    ["OnCalendar=2026-12-25 10:00:00"],
+    ["OnCalendar=Mon 2026-12-25 10:00:00"],    # a date with a weekday may never fire
+    ["OnCalendar=2026-12-25 09,10:00"],
+    ["OnCalendar=2026-02-30 10:00"],
+    ["OnCalendar=*-*-* 09..10:00,15,30"],       # more than two minute values
+    ["OnCalendar=*-*-03/3 22:00:00"],           # a month step whose day moves with the zone
+    ["OnBootSec=1min", "OnStartupSec=1min"],
     ["OnCalendar=*-*-31 10:00"],
-    ["OnCalendar=*-*-* 03,20:00:00"],         # one time crosses midnight in Dubai and the other does not
+    ["OnCalendar=Mon *-*-* 03,20:00:00"],     # one time crosses midnight in Dubai and the other does not, on one weekday
     ["OnCalendar=Mon *-*-* 03:00", "OnBootSec=5min"],
-    ["OnStartupSec=1h"],
     ["OnBootSec=soon"],
     ["OnUnitActiveSec=5min", "OnUnitInactiveSec=5min"],
     ["OnCalendar=not a calendar"],

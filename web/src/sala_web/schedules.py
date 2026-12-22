@@ -535,7 +535,10 @@ def _calendar_words(expr: str, src: tzinfo, ref: datetime) -> Reading:
     else:
         return UNREAD
     mday = mstep = None
-    if date_s != "*-*-*":
+    once = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", date_s)   # one date, one time
+    if once and days != list(range(7)):   # a date with a weekday that does not match never fires
+        return UNREAD
+    if date_s != "*-*-*" and not once:
         m = re.fullmatch(r"\*-\*-(\d{1,2})(?:/([1-9]\d?))?", date_s)
         if not m or not 1 <= int(m.group(1)) <= 28 or days != list(range(7)):
             return UNREAD
@@ -552,6 +555,13 @@ def _calendar_words(expr: str, src: tzinfo, ref: datetime) -> Reading:
     (hv, hk), (mv, mk) = hours, minutes
     (sv, sk) = secs
     on_the_minute = sv == [0]
+    if once:
+        if not len(hv) == len(mv) == len(sv) == 1:
+            return UNREAD
+        k = datetime(*map(int, once.groups()), hv[0], mv[0], sv[0], tzinfo=src).astimezone(TZ.zone())
+        clock_s = f"{k:%H:%M}" if on_the_minute else f"{k:%H:%M:%S}"
+        return (f"once, on {k:%b} {ordinal(k.day)} {k.year} at {clock_s}",
+                {"kind": "date", "date": f"{k:%Y-%m-%d}", "time": clock_s})
     shift_min = int((ref.astimezone(TZ.zone()).utcoffset() - ref.astimezone(src).utcoffset()).total_seconds() // 60)
     if hk == "all" and mday is None and days == list(range(7)):   # every hour or more often
         if shift_min % 60:
@@ -573,24 +583,29 @@ def _calendar_words(expr: str, src: tzinfo, ref: datetime) -> Reading:
         if even:
             return f"every {step} min, {at}", _every(step, "min", marks)
         return f"every hour, {at}", _every(1, "hour", marks)
-    if hk == "all" or len(mv) != 1 or (not on_the_minute and len(sv) != 1):
+    if hk == "all" or len(mv) > 2 or (not on_the_minute and len(sv) != 1):
         return UNREAD
-    if on_the_minute and hk == "step" and len(hv) > 1 and 24 % (hv[1] - hv[0]) == 0 and hv == list(range(0, 24, hv[1] - hv[0])) and mday is None and days == list(range(7)):
+    if len(mv) == 1 and on_the_minute and hk == "step" and len(hv) > 1 and 24 % (hv[1] - hv[0]) == 0 and hv == list(range(0, 24, hv[1] - hv[0])) and mday is None and days == list(range(7)):
         marks = [f":{mv[0]:02d}"] if mv[0] else []
         return f"every {hv[1] - hv[0]} hours" + (f" at {marks[0]}" if marks else ""), _every(hv[1] - hv[0], "hour", marks)
     clock, shifts = [], set()
-    for h in hv:
-        d = datetime(ref.year, ref.month, ref.day, h, mv[0], tzinfo=src)
+    for h, m in ((h, m) for h in hv for m in mv):
+        d = datetime(ref.year, ref.month, ref.day, h, m, tzinfo=src)
         k = d.astimezone(TZ.zone())
         clock.append(f"{k.hour:02d}:{k.minute:02d}" + ("" if on_the_minute else f":{sv[0]:02d}"))
         shifts.add((k.date() - d.date()).days)
     if len(shifts) != 1:
-        # some times cross midnight and some do not: no English for it, but a job of every day still runs at these times every day
-        return (None, {"kind": "days", "days": days, "times": sorted(clock)}) if mday is None and days == list(range(7)) else UNREAD
+        # some times cross midnight and some do not: a job of every day still runs at these times every day, any other has no words
+        if mday is not None or days != list(range(7)):
+            return UNREAD
+        return f"every day at {_join(sorted(clock))}", {"kind": "days", "days": days, "times": sorted(clock)}
     shift = shifts.pop()
     times = _join(clock)
-    if mstep is not None:   # "*-*-03/3": no English for it
-        return (None, {"kind": "monthstep", "day": mday, "n": mstep, "times": clock}) if shift == 0 else UNREAD
+    if mstep is not None:   # "*-*-03/3": counted again from that day each month, so only while the zone keeps the day
+        if shift:
+            return UNREAD
+        every = "every day" if mstep == 1 else f"every {mstep} days"
+        return f"{every} of the month from the {ordinal(mday)} at {times}", {"kind": "monthstep", "day": mday, "n": mstep, "times": clock}
     if mday is not None:
         if not 1 <= mday + shift <= 28:
             return UNREAD
@@ -622,21 +637,23 @@ def read_schedule(lines: list[str], tz: tzinfo | None = None, now: float | None 
             got = [_calendar_words(v, src, ref) for v in props["OnCalendar"]]
             words, parts = [w for w, _ in got], [p for _, p in got]
             return "; ".join(words) if all(words) else raw, parts if all(parts) else None
-        if not props or set(props) - {"OnBootSec", "OnUnitActiveSec", "OnUnitInactiveSec"} or any(len(v) != 1 for v in props.values()) \
-                or ("OnUnitActiveSec" in props and "OnUnitInactiveSec" in props):
+        firsts = [k for k in ("OnBootSec", "OnStartupSec", "OnActiveSec") if k in props]
+        if not props or set(props) - {*firsts, "OnUnitActiveSec", "OnUnitInactiveSec"} or any(len(v) != 1 for v in props.values()) \
+                or len(firsts) > 1 or ("OnUnitActiveSec" in props and "OnUnitInactiveSec" in props):
             return raw, None
-        boot = parse_span(props["OnBootSec"][0]) if "OnBootSec" in props else None
+        boot = parse_span(props[firsts[0]][0]) if firsts else None
+        since, origin = ("boot", {}) if firsts in ([], ["OnBootSec"]) else ("start", {"from": "start"})
         key = "OnUnitActiveSec" if "OnUnitActiveSec" in props else "OnUnitInactiveSec"
         every = parse_span(props[key][0]) if key in props else None
-        if ("OnBootSec" in props and boot is None) or (key in props and every is None):
+        if (firsts and boot is None) or (key in props and every is None):
             return raw, None
-        first = f", first {_span_words(boot, False)} after boot" if boot is not None else ""
-        then = {"first": _span(boot)} if boot is not None else {}
+        first = f", first {_span_words(boot, False)} after {since}" if boot is not None else ""
+        then = {"first": _span(boot), **origin} if boot is not None else {}
         if every is not None and key == "OnUnitActiveSec":
             return _span_words(every, True) + first, [{"kind": "every", **_span(every), **then}]
         if every is not None:   # OnUnitInactiveSec: counted from the moment the last run ended
             return f"{_span_words(every, False)} after each run ends" + first, [{"kind": "afterRun", "span": _span(every), **then}]
-        return f"once, {_span_words(boot, False)} after boot", [{"kind": "once", "span": _span(boot)}]
+        return f"once, {_span_words(boot, False)} after {since}", [{"kind": "once", "span": _span(boot), **origin}]
     except (ValueError, OverflowError):
         return raw, None
 
