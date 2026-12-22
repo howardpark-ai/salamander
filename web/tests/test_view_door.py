@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -140,6 +141,17 @@ def ask(door, method="GET", path="/", headers=None, body=None):
 def log_lines(env):
     files = sorted((env["state"] / "view-door").glob("*.jsonl"))
     return [json.loads(x) for f in files for x in f.read_text().splitlines()]
+
+
+def ask_logged(env, door, *args, **kw):
+    """ask(), then wait (up to 10 s) for this request's row: the door writes it after the answer has gone out, so the next request's row could land first."""
+    before = len(log_lines(env))
+    out = ask(door, *args, **kw)
+    deadline = time.monotonic() + 10
+    while len(log_lines(env)) <= before:
+        assert time.monotonic() < deadline, "the request's log row did not appear within 10 s"
+        time.sleep(0.01)
+    return out
 
 
 def test_get_forwarded_with_identity_and_without_the_requests_credentials(env):
@@ -254,10 +266,10 @@ def test_the_door_listens_on_loopback_only(env):
 
 def test_every_request_is_logged_without_values(env):
     door = env["make"]()
-    ask(door, path="/api/config?v=" + QUERY_VALUE + "&b=1", headers={"Cookie": COOKIE, "Authorization": BEARER})
-    ask(door, "POST", "/api/read?z=" + QUERY_VALUE, headers={"Cookie": COOKIE})
-    ask(door, path="/terminal", headers={"Cookie": COOKIE})
-    ask(door, path="/api/config", headers={"X-Forwarded-For": "198.51.100.7", "Authorization": BEARER})
+    ask_logged(env, door, path="/api/config?v=" + QUERY_VALUE + "&b=1", headers={"Cookie": COOKIE, "Authorization": BEARER})
+    ask_logged(env, door, "POST", "/api/read?z=" + QUERY_VALUE, headers={"Cookie": COOKIE})
+    ask_logged(env, door, path="/terminal", headers={"Cookie": COOKIE})
+    ask_logged(env, door, path="/api/config", headers={"X-Forwarded-For": "198.51.100.7", "Authorization": BEARER})
     files = list((env["state"] / "view-door").glob("*.jsonl"))
     assert len(files) == 1 and stat.S_IMODE(files[0].stat().st_mode) == 0o600
     assert stat.S_IMODE((env["state"] / "view-door").stat().st_mode) == 0o700
