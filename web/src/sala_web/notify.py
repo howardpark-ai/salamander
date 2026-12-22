@@ -60,6 +60,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import chatturns as CT
 from . import chatunread as CU
+from . import deliveryqueue as DQ
 from . import itemref as IR
 from . import replyclass as RC
 from . import sessions as S
@@ -488,8 +489,10 @@ class Notifier:
         could ring a draft the Stop hooks sent back. The thread's message for the line is looked for (`_thread_has`): none yet and the reply younger than
         THREAD_WAIT_S, and the reply is asked about again at the next tick (True is returned: the caller reads again); none after that, and it was refused or kept back,
         as for the older rule: no ring. A thread message that the transcript path already handled (its uuid is in `done`: a ring made before a deploy, or while this store
-        was unreadable) is no news. A session with no transcript to ask rings from the store alone, and so does a sent line (`sala chat send`), which no transcript
-        message is the copy of and which the chat draws under its own id.
+        was unreadable) is no news. A session with no transcript to ask rings from the store alone.
+        A sent line (`sala chat send`), which no transcript message is the copy of and which the chat draws under its own id, rings on its own rule: an answer or an
+        urgent message the queue shows (deliveryqueue.send_states) rings, whatever started the turn; news never rings; one that waits or was withdrawn is marked done,
+        so the tap that releases it rings nothing.
         Nothing is changed in `state` and `out` when the read raises, so the caller can read the transcript for this tick."""
         owner = owner_name()
         replies = CU.store_replies(self.settings.sala_state_dir, s.name)
@@ -502,12 +505,13 @@ class Notifier:
             if at < floor or r["id"] in state["done"]:
                 continue
             line = first_line(r["body"], owner, r["by"])
-            if (r["scheduled"] and not prefs.scheduled) or not line or not self._store_rings(r, owner):
-                marks[r["id"]] = at
-                continue
             if r["sent"]:
                 marks[r["id"]] = at
-                found.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line, r["id"]))
+                if line and r["queue"] == DQ.SHOWN and r["send"] in ("answer", "urgent") and (prefs.scheduled or not r["scheduled"]):
+                    found.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line, r["id"]))
+                continue
+            if (r["scheduled"] and not prefs.scheduled) or not line or not self._store_rings(r, owner):
+                marks[r["id"]] = at
                 continue
             if thread is None:
                 thread = self._thread_messages(s, owner)
