@@ -1,6 +1,6 @@
 """Front-only chat, stage 1: the Stop hook picks the chat destination of a reply from the LAST PROMPT EVENT of its turn, at write time (chatstore.write_reply,
 turn_origin, delivers_to_chat). A reply to a turn the owner's prompt started goes to his chat (`to` "user"); a reply to a turn a peer's message or a background task's
-notice started does not (`to` "sessions": kept in the record, never in the chat). Nothing here reads the reply's words to tell whose turn it was, and nothing sends an
+notice started does only when it opens with the owner's mark (else `to` "sessions": kept in the record, never in the chat). Nothing here reads the reply's words to tell whose turn it was, and nothing sends an
 acknowledgement to a session. All names and texts are invented; every temporary folder is removed as the test ends."""
 
 from __future__ import annotations
@@ -15,7 +15,11 @@ from pathlib import Path
 
 import pytest
 
+import test_chatturns as TT
 from sala_web import chatstore as CS
+from sala_web import chatunread as CU
+from sala_web import notify as N
+from test_chat_view import NAME as VIEW_NAME, OWNER, asked, home, ms
 
 NAME = "demo-front"
 SID = "sid-demo-1"
@@ -109,16 +113,42 @@ def test_a_reply_to_a_scheduled_turn_is_delivered_as_before(tmp_path):
     assert len(_in_chat(root)) == 1
 
 
-# ── a background task's notice starts the turn: the reply is not delivered, mark or not ──────────────────────────
+# ── a background task's notice starts the turn: the reply is delivered only with his mark ────────────────────────
 
-def test_a_reply_to_a_background_task_notice_is_not_delivered(tmp_path):
+def test_an_unmarked_reply_to_a_background_task_notice_is_not_delivered(tmp_path):
     root = _root(tmp_path)
     CS.write_input(root, NAME, NOTICE, "hook-prompt", ts_ms=T + 1)
     CS.write_reply(root, NAME, "The demo task finished; the result looks fine.", ts_ms=T + 2)
-    CS.write_input(root, NAME, NOTICE, "hook-prompt", ts_ms=T + 3)
-    CS.write_reply(root, NAME, "[for demo-owner] The demo task finished.", ts_ms=T + 4)
     assert _in_chat(root) == []
-    assert [r["to"] for r in _replies(root)] == ["sessions", "sessions"]
+    assert [r["to"] for r in _replies(root)] == ["sessions"]
+
+
+@pytest.mark.parametrize("reply", ["[for demo-owner] The demo task finished.", "[for demo-owner] [answer] The demo task finished.",
+                                   "[answer]\n[for demo-owner] The demo task finished."])
+def test_a_marked_reply_to_a_background_task_notice_is_delivered(tmp_path, reply):
+    _hook(tmp_path, "prompt", {"prompt": NOTICE})
+    _hook(tmp_path, "stop", {"last_assistant_message": reply, "background_tasks": [], "session_crons": []})
+    assert [r["to"] for r in _replies(_root(tmp_path))] == ["user"]
+
+
+def test_a_marked_notice_reply_is_on_his_screen_and_counted_and_rings_only_when_urgent(tmp_path):
+    """The whole path on the record shape of a background-notice turn: the transcript's lines, the store written by the writer, and the three readers."""
+    def notice(minute):
+        return TT.human(NOTICE, minute, origin={"kind": "task-notification"})
+
+    turns = [(TT.human("check the demo table", 1), "[pre-answer] Started a background check."),
+             (notice(3), "[for Rowan] [answer] The demo table has two rows."),
+             (notice(5), "The demo cleanup finished."),
+             (notice(7), "[for Rowan] urgent: the demo job failed")]
+    lines = [line for i, (opens, reply) in enumerate(turns) for line in (opens, TT.assistant(reply, 2 * i + 2))]
+    root, projects = home(tmp_path, lines)
+    for i, (opens, reply) in enumerate(turns):
+        CS.write_input(root, VIEW_NAME, opens["message"]["content"], "hook-prompt", ts_ms=ms(2 * i + 1))
+        CS.write_reply(root, VIEW_NAME, reply, ts_ms=ms(2 * i + 2))
+    assert asked(root, projects) == [("user", "check the demo table"), ("assistant", "Started a background check."),
+                                     ("assistant", "The demo table has two rows."), ("assistant", "the demo job failed")]
+    assert CU.store_count_since(root, VIEW_NAME, ms(2), owner=OWNER) == 2
+    assert [N.Notifier._store_rings(r, OWNER) for r in CU.store_replies(root, VIEW_NAME)] == [True, False, False, True]
 
 
 def test_his_prompt_after_a_notice_makes_the_next_reply_his(tmp_path):
