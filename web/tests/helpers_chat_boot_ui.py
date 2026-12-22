@@ -55,7 +55,7 @@ SLOW = """(() => {
   const recorded = (is) => new Promise((r) => { const look = () => (NAMED === null || window.__frames.some(is) ? r() : setTimeout(look, 20)); look(); });
   window.fetch = (url, opts) => { const u = String(url), hit = READS.find(([p]) => u.startsWith(p));
     return new Promise((r) => setTimeout(r, hit ? hit[1] : 0)).then(() => u === "api/chat" && recorded((f) => f.raw === NAMED)).then(() => {
-      if (FAIL.some((p) => u.startsWith(p))) throw new TypeError("staged: the read failed");
+      if (FAIL.some((p) => (p.endsWith("$") ? u === p.slice(0, -1) : u.startsWith(p)))) throw new TypeError("staged: the read failed");
       return real(url, opts); }); };
   const Real = window.EventSource;
   window.EventSource = class {
@@ -71,7 +71,8 @@ SLOW = """(() => {
 
 
 def prepare(browser, served, monkeypatch, lang="en", fail=(), extra=(), broken=None, reads=READS, stream_ms=STREAM_MS, in_turn=False, layer=False) -> None:
-    """The recorder and the delays, ahead of every document the page loads from here on. `broken`: a static file served as a script that throws; `reads` and
+    """The recorder and the delays, ahead of every document the page loads from here on. `fail`: the reads that throw, by prefix (ending in "$": that address
+    alone). `broken`: a static file served as a script that throws; `reads` and
     `stream_ms`: how late the reads and the transcript's stream answer. `in_turn`, for check_chat_load: also, api/chat is not asked for before a frame has shown
     the header's bare name, nor the stream before one has shown the loading line. The delays alone do not order these: a slow server or a late frame undoes them."""
     req = urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"lang": lang}).encode(), method="PUT",

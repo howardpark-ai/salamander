@@ -110,7 +110,7 @@ def test_a_sleeping_chat_session_shows_the_page_as_it_is(wake, served, browser, 
 
 
 def test_a_failed_read_of_the_sessions_shows_the_page_as_it_is(served, browser, monkeypatch):
-    prepare(browser, served, monkeypatch, fail=["api/sessions"])
+    prepare(browser, served, monkeypatch, fail=["api/chat/session"])   # the chat view reads its own row, not the list
     load(browser, served, monkeypatch, PHONE, "chat")
     said = EN_T["app.notRunning"].replace("{name}", NAME)
     until(browser, f"!!{NAME_EL} && {NAME_EL}.textContent === {json.dumps(said)} && {LET_GO}", 40.0)
@@ -120,7 +120,7 @@ def test_a_failed_read_of_the_sessions_shows_the_page_as_it_is(served, browser, 
 
 
 def test_a_failed_read_of_the_chat_lets_the_session_s_name_show_after_the_time_limit(served, browser, monkeypatch):
-    prepare(browser, served, monkeypatch, fail=["api/chat"])
+    prepare(browser, served, monkeypatch, fail=["api/chat$"])
     load(browser, served, monkeypatch, PHONE, "chat")
     until(browser, f"!!{NAME_EL} && {NAME_EL}.textContent === '{NAME}' && {LET_GO} && document.querySelectorAll('#chat > .msg').length >= 1", 40.0)
     seen = frames(browser)

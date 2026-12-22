@@ -435,7 +435,7 @@ function chatSessionName() {
    session its permanent id (a name that is not in the list but looks like an id is one), and a session with no id has no address of its own (the root).
    With Advanced on the name stays, as it was. The server's side is routes_pages.py: /s/<name> there is a redirect to the same two.
    The chat view reads no list, so there a name may be unknown only because nothing asked: it stays as the name until route() has the list. */
-const LIST_STALE_MS = 10000;   // one poll of the list
+const LIST_STALE_MS = 15000;   // a poll and a half: while a view that draws sessions is open, its polls keep the list younger than this
 const advancedOn = () => !!window.SalaV3Advanced && !SalaV3Advanced.daily();
 SalaAddress.named((name) => {
   if (advancedOn()) return null;
@@ -3327,7 +3327,7 @@ async function askRef(value) {
   if (state.selected !== value || state.byName.get(value)) return;   // the owner moved on, or the list gained it
   if (d.found && d.state === "live" && d.name && d.name !== value) {
     navWrite(nav.cur, "#s=" + encodeURIComponent(d.name), false);
-    route();
+    selectSession(d.name, { force: true });   // not route(): outside Advanced the address reads back as the id just asked about
     return;
   }
   selectSession(value, { force: true });
