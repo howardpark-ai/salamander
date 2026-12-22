@@ -221,3 +221,14 @@ def test_a_post_on_its_way_hides_no_line_but_its_own(env, monkeypatch):
     r = env.client.post(f"/api/outbox/{NAME}", json={"text": TEXT})
     assert r.status_code == 200, r.text
     assert [[words for words, _kinds in got] for got in seen] == [["Check the demo build.", "Also check the demo header."]]
+
+
+@pytest.mark.parametrize("state", ["held", "queued"])
+def test_the_same_words_typed_at_the_terminal_after_a_cancel_stay_in_the_thread(env, state):
+    earlier(env)
+    mid = waiting(env, state)
+    assert cancel(env, mid).status_code == 200
+    claude_reads(env, TEXT)
+    assert drawn(env) == 1, owners(env)
+    transcript(env).write_text("", encoding="utf-8")      # the session moved to a new transcript: the store is what is left
+    assert drawn(env) == 1, owners(env)
