@@ -87,13 +87,31 @@ def test_a_disabled_task_is_off_with_no_next_run():
 
 
 @pytest.mark.parametrize("kw,result", [
-    ({"result": 1}, "failed"), ({"result": 2147946720}, "failed"), ({"result": 267014}, "failed"),
-    ({"state": "Running", "result": 2147946720}, None), ({"state": "Running", "result": 267009}, None),
+    ({"result": 1}, "failed"), ({"result": 2147946720}, "failed"), ({"result": 267014}, "stopped"), ({"result": 267015}, None), ({"result": 267016}, None),
+    ({"state": "Running", "result": 2147946720}, "running"), ({"state": "Running", "result": 267009}, "running"), ({"state": "Running", "result": None, "last": None}, "running"),
     ({"result": 267011, "last": 943920000}, None), ({"result": None, "last": None}, None),
 ])
 def test_the_latest_result_of_a_task(kw, result):
     last = rows([task("a", **kw)])["a"]["last"]
     assert (last and last["result"]) == result
+
+
+def test_a_running_task_says_when_its_run_began_and_a_stopped_one_is_no_failure():
+    assert rows([task("a", state="Running")])["a"]["last"] == {"result": "running", "summary": "", "when": "today 11:00"}
+    assert rows([task("a", state="Disabled", result=267014)])["a"]["last"] == {"result": "stopped", "summary": "", "when": "today 11:00"}
+
+
+@pytest.mark.parametrize("previous,expected", [
+    ({"result": "failed", "summary": "exit 1", "start": {"when": "yesterday 12:00", "epoch": NOW - 86400}}, ("failed", "yesterday 12:00", NOW - 86400)),
+    (None, ("running", "today 11:59", NOW - 60)),
+])
+def test_a_running_unit_shows_its_last_finished_run_else_says_it_runs(tmp_path, previous, expected):
+    timer = {"name": "a.timer", "scope": "user", "record": None, "previous": previous, "result": {"state": "running", "text": "running now"},
+             "last": {"when": "today 11:59", "epoch": NOW - 60}}
+    [r] = JB.job_rows({"timers": [timer]}, tmp_path, MINE, epochs=True)
+    assert (r["last"]["result"], r["last"]["when"], r["last"]["epoch"]) == expected
+    [r] = JS.status_rows(JS.parse_status(json.dumps(JB.status_doc({"timers": [timer]}, tmp_path, NOW))), NOW)
+    assert (r["last"]["result"], r["last"]["epoch"]) == (expected[0], expected[2])
 
 
 @pytest.mark.parametrize("triggers,words", [
@@ -413,7 +431,7 @@ def test_the_copy_that_was_reached_gives_the_result_and_next_run():
     assert r["last"] is None and r["stale"] is True
 
 
-@pytest.mark.parametrize("key", ["jobs.res.stale", "jobs.sw.viewOnly", "jobs.runs.viewOnly", "jobs.mach.kept", "jobs.mach.stale", "sch.p.atBoot", "sch.p.atLogon",
+@pytest.mark.parametrize("key", ["jobs.res.running", "jobs.res.stopped", "jobs.res.stale", "jobs.sw.viewOnly", "jobs.runs.viewOnly", "jobs.mach.kept", "jobs.mach.stale", "sch.p.atBoot", "sch.p.atLogon",
                                  "sch.p.event", "sch.p.demand"])
 def test_the_new_words_are_in_both_languages(key):
     assert EN[key].strip() and KO[key].strip() and EN[key] != KO[key]

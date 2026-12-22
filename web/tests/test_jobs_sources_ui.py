@@ -67,6 +67,18 @@ def test_the_result_filter_finds_the_jobs_that_were_not_reached(served, browser,
     assert _result(browser, "win-box/lost-task") == "not reached"
 
 
+def test_a_running_job_and_a_stopped_one_say_so(served, browser, monkeypatch):
+    fake = {**ROWS, "jobs": [_job("busy-job", "box-a", last={"result": "running", "summary": "", "when": "today 09:00"}),
+                             _job("halted-task", "win-box", last={"result": "stopped", "summary": "", "when": "today 09:00"}, **VIEW)]}
+    gaps_at(browser, served, monkeypatch, DESKTOP, fake=fake, up=UP.replace("=== 5", "=== 2"))
+    assert (_result(browser, "box-a/busy-job"), _result(browser, "win-box/halted-task")) == ("running now", "stopped")
+    for value, key in (("running", "box-a/busy-job"), ("stopped", "win-box/halted-task")):
+        browser.evaluate(f"(() => {{ const s = document.getElementById('jb-f-result'); s.value = '{value}'; s.dispatchEvent(new Event('change')); }})()")
+        assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-row').length === 1", 5.0)
+        assert browser.evaluate("document.querySelector('#jb-sections .jb-row').dataset.key") == key
+    assert not browser.evaluate("document.querySelector('#jb-sections .jb-fail')")
+
+
 # ---- a status file with values of the wrong shape ---------------------------------------------------------------------
 
 def _from_a_bad_file():
