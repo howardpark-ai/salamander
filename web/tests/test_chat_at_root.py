@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import uuid
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from starlette.testclient import TestClient
@@ -133,6 +134,16 @@ def test_every_page_link_is_an_address_the_server_answers_with_no_redirect(clien
     for href in links(ask(client, "/chat", ROOT).text):
         r = ask(client, "/" + href.lstrip("/"), ROOT)
         assert r.status_code == 200, (href, r.status_code)
+
+
+@pytest.mark.parametrize("path, to", [
+    ("/chat", "/chat"), ("/", "/chat"), ("/s/demo-other?debug=1", "/s/demo-other?debug=1"), ("/search?q=a", "/find?q=a"),
+    ("/board?board=x", "/board?board=x"), ("/terminal?arg=demo", "/sessions/terminal?arg=demo"), ("/?arg=demo", "/sessions/?arg=demo")])
+def test_signing_in_lands_on_the_page_s_address_at_the_root(env, client, path, to):
+    env.setenv("SALA_REQUIRE_SIGNIN", "1")
+    env.setenv("SALA_BOARD_URL", f"https://{HOST}")
+    r = ask(client, path, {**ROOT, "Accept": "text/html"})
+    assert r.status_code == 302 and parse_qs(urlsplit(r.headers["location"]).query)["next"] == [to], r.headers["location"]
 
 
 def test_the_terminal_page_stays_and_its_links_move(client):

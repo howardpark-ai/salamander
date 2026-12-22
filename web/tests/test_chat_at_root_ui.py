@@ -168,3 +168,25 @@ def test_an_item_link_pressed_in_the_app_at_the_root_opens_on_this_origin_s_boar
     assert page.evaluate(f"SalaAddress.own(new URL('{to}'))") is None
     assert page.evaluate(f"SalaAddress.board.src(SalaAddress.board.view(new URL('{to}')))") == to
     assert page.evaluate(f"SalaAnswerFrame.address('{board}/items/7').page") == served["url"] + "/items/7"
+
+
+@pytest.mark.parametrize("address", ["/board?board=x", "/board??board=x"])
+def test_the_board_address_keeps_its_query(page, served, address):
+    page.send("Page.navigate", {"url": served["url"] + address})
+    page.wait_ready("document.body.classList.contains('board-open')")
+    assert wait_for(page, BOARD_HOME), page.evaluate(f"{FRAME}.src")
+    assert page.evaluate(f"{FRAME}.src") == served["url"] + "/?board=x"
+
+
+def test_the_chat_links_lead_to_the_app_before_the_chat_is_read(page, served):
+    # api/chat never answers: the page as it is before the chat session is read
+    hold = "(() => { const real = window.fetch; window.fetch = (u, o) => /api\\/chat(\\?|$)/.test(String(u)) ? new Promise(() => {}) : real(u, o); })()"
+    page.send("Page.addScriptToEvaluateOnNewDocument", {"source": hold})
+    page.send("Page.navigate", {"url": served["url"] + "/overview"})
+    page.wait_ready("document.body.classList.contains('overview-open') && !!document.getElementById('v3-go-chat')")
+    hrefs = "['#v3-go-chat', '#v3-tab-chat', '#v3-wordmark'].map((s) => document.querySelector(s).getAttribute('href'))"
+    assert page.evaluate(hrefs) == ["./", "./", "./"]
+    # a session with no address of its own (address.js `named`)
+    assert page.evaluate("viewHref('#s=nobody-here', 's/nobody-here')") == "./"
+    page.evaluate("document.querySelector('#v3-go-chat').click(); ''")
+    assert wait_for(page, "location.pathname === '/chat'"), page.evaluate(AT)
