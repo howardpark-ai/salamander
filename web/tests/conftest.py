@@ -318,7 +318,9 @@ def chromium_binary() -> str | None:
 # list has come in (init), and a tap before it is done is undone by it.
 PAGE_READY = ("document.readyState === 'complete' && typeof loadSessions === 'function' && !!document.getElementById('sidebar') && "
               "typeof nav !== 'undefined' && nav.reload === 0 && !nav.busy && !window.__stale")
-CHAT_READY = "document.querySelectorAll('#chat > .msg').length >= 1"
+# the chat view draws its thread before a session is selected: ready is the thread, the session and its stream's first answer (the layer lets go of the thread it drew ahead)
+CHAT_READY = ("document.querySelectorAll('#chat > .msg').length >= 1 && !!state.selected && "
+              "!(window.SalaThreadLayer && SalaThreadLayer.holds(state.selected))")
 
 class CDP:
     """A headless Chromium on --remote-debugging-pipe, one page attached; `send` is a DevTools call on that page. Its scrollbars are hidden; `scrollbars`

@@ -95,6 +95,11 @@ def routes(st, settings, _session, _own_pane, _bang_screen, page_versions) -> li
     def _is_chat(s: S.Session) -> bool:
         return SR.is_ref(s, chat_session())
 
+    def _last_model(msgs: list[dict]) -> list[dict]:
+        """All a reset tells a page that asked for no backlog: the model and effort the header shows, those of the last reply that names one (app.js noteModel)."""
+        m = next((m for m in reversed(msgs) if m.get("role") == "assistant" and m.get("model")), None)
+        return [{"role": "assistant", "model": m["model"], "effort": m.get("effort", ""), "blocks": []}] if m else []
+
     def _plain_view(request: Request) -> bool:
         """The page asks for every turn of the chat session (?all=1: the plain session view at /s/<name>): the turns its owner did not start are drawn, less the
         stubs and the replies a Stop hook refused (chatkeep.Keeper, plain)."""
@@ -163,6 +168,7 @@ def routes(st, settings, _session, _own_pane, _bang_screen, page_versions) -> li
             # that find nothing though the record says a command runs, a stale record)
             bang: dict | None = None
             plain = _plain_view(request)
+            bare = request.query_params.get("backlog") == "0"   # the chat view's stream (chatlayer.js): it draws no message of this stream
             keeper: CK.Keeper | None = None   # the chat session's state (chatkeep.py): the turns its owner did not start are kept back (with ?all=1: drawn, less stubs and refused replies)
             pane: str | None = None
             live_sent: dict | None = None
@@ -192,11 +198,13 @@ def routes(st, settings, _session, _own_pane, _bang_screen, page_versions) -> li
                             if _is_chat(s):
                                 msgs, cursor, off, keeper = await run_in_threadpool(
                                     CK.read_tail_page, path, s.session_id, owner_name(), TAIL_N, status in ("busy", "waiting"), plain)
-                                if not plain:
+                                if not plain and not bare:
                                     await run_in_threadpool(CK.with_cards, msgs, host)
                             else:
                                 keeper = None
                                 msgs, cursor, off = await run_in_threadpool(TR.read_tail_page, path, s.session_id, TAIL_N)
+                            if bare:
+                                msgs = _last_model(msgs)
                             # before: the cursor for an older page (GET transcript?before=); start: there is none
                             yield ev("reset", {"session": s.to_json(), "messages": OB.tap_view(msgs), "before": cursor, "start": cursor == 0})
                             announced_empty = False

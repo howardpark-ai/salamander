@@ -3,6 +3,7 @@
    file and chatlayer.css). It copies nothing of the session view. The header, the composer with its pending bubbles and its send,
    the drawing of a message (renderMessage, so replyNodes and linkCard), the scroll behaviour, the pinned "your move" strip and the sidebar entry are
    app.js's, as for every session, and so is the live block of a running "!" command (applyLive). app.js hands over in four places: chatSync (sync here) and the open stream's reset, append and status events.
+ * Ahead of those, at the start of the page: init (early), selectSession (holds) and leaveSession (drop), for the thread drawn before a session is selected.
    Answering a waiting item under a reply is chatanswer.js's: render() asks it what stands under each message.
 
    WHAT IS DRAWN is GET api/chat/thread?replies=1 (chatthread.py states the rule: the owner's messages and the replies to them, with a reply's sent files,
@@ -77,7 +78,7 @@ window.SalaThreadLayer = (() => {
 
   /* ---------- state ---------- */
   // one object per opened thread: a read that comes back for another one (`mine !== st`) is dropped
-  const fresh = () => ({ name: null, gone: false, sid: null, items: [], before: null, start: false, loaded: false, busy: false, ending: null,
+  const fresh = () => ({ name: null, early: false, adopted: false, gone: false, sid: null, items: [], before: null, start: false, loaded: false, busy: false, ending: null,
     reading: false, again: false, soon: 0, retry: 0, later: 0, laterAt: null, delay: RETRY_MS, readAt: 0, failed: false,
     olderBusy: false, olderFailed: false, olderAt: 0, focusing: false, hit: null, nodes: new Map() });
   let st = fresh();
@@ -93,6 +94,7 @@ window.SalaThreadLayer = (() => {
     clearTimeout(st.soon); clearTimeout(st.retry); clearTimeout(st.later);
     if (ui) { ui.olderObs.disconnect(); for (const n of [ui.older, ui.fail, ui.mark]) n.remove(); }
     st = fresh();
+    document.body.classList.remove("chat-early");
     markIn(false);
   }
   // true when the mark changed: the strip's rows came or went
@@ -104,8 +106,11 @@ window.SalaThreadLayer = (() => {
   }
   // called from chatSync: the selection or the list of sessions may have changed
   function sync() {
+    if (st.early && state.selected === null) return;   // drawn ahead of any selection: the first one decides
+    document.body.classList.remove("chat-early");
     const s = state.selected ? state.byName.get(state.selected) : null;
-    if (!s && st.name !== null && st.name === state.selected) {
+    // (a thread drawn ahead counts once its stream is open: it was this session's then; before that the page may be saying it is not running)
+    if (!s && st.name !== null && st.name === state.selected && (!st.early || (state.es && st.loaded))) {
       // the open session left the list: sala keeps its thread on screen then, so it stays here too, under the layer's rules, and nothing more is read for it
       const { name } = st, marked = $("#chat").hasAttribute(IN);
       clear();
@@ -122,10 +127,32 @@ window.SalaThreadLayer = (() => {
     if (flipped && state.es) queueMicrotask(() => selectSession(s.name, { force: true }));
   }
 
+  /* ---------- the thread ahead of the page's own reads ---------- */
+  // app.js's init calls this before anything has answered: the chat view's thread is drawn from the read chatboot.js began at the top of the page (`first`:
+  // { session, answer }), with no session selected yet. selectSession keeps it when it opens that session, and the stream's reset takes it over
+  function early(first) {
+    if (!first || st.name !== null) return;
+    wire();
+    st.name = first.session; st.early = true;
+    document.body.classList.add("chat-layer", "chat-early");
+    chatSync();   // the chat view's layout and strip (body.chat-session)
+    render();     // the loading line, until the read answers
+    refresh(first.answer);
+  }
+  const holds = (name) => st.early && st.name === name;
+  // the thread drawn ahead is given up, and the page goes on as with none
+  function drop() {
+    if (!st.early) return;
+    clear();
+    document.body.classList.remove("chat-layer");
+  }
+
   /* ---------- the stream's events, handed over by app.js ---------- */
   function reset(s, d, resumed) {
     const sid = d.session ? d.session.sessionId : null;
-    if (!resumed || st.gone || st.name !== s.name || st.sid !== sid) {   // a fresh open, or another transcript (/clear); a reconnect keeps what is shown and the place
+    if (holds(s.name)) {   // the thread drawn ahead is this session's: the stream takes it over, what is shown and the reader's place kept
+      st.early = false; st.adopted = true; st.sid = sid;
+    } else if (!resumed || st.gone || st.name !== s.name || st.sid !== sid) {   // a fresh open, or another transcript (/clear); a reconnect keeps what is shown and the place
       clear();
       st.name = s.name; st.sid = sid;
       chatScroll.pinned = true; chatScroll.unseen = false;
@@ -150,9 +177,10 @@ window.SalaThreadLayer = (() => {
     if (st.name === s.name) soon();
   }
   /* ---------- reading the thread ---------- */
-  async function read(name, query) {
+  // `sent`: a request already on its way (chatboot.js's), read in place of a new one
+  async function read(name, query, sent) {
     const url = "api/chat/thread" + query + (query ? "&" : "?") + "replies=1";
-    const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
+    const r = (sent && await sent) || await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
     if (!r.ok) throw new Error("HTTP " + r.status);
     const d = await r.json();
     if (!d || d.session !== name || !Array.isArray(d.messages)) throw new Error("not this session's thread");
@@ -164,14 +192,14 @@ window.SalaThreadLayer = (() => {
     const mine = st;
     mine.soon = setTimeout(() => { mine.soon = 0; if (mine === st) refresh(); }, Math.max(100, mine.readAt + MIN_GAP_MS - Date.now()));
   }
-  async function refresh() {
+  async function refresh(sent) {
     const mine = st;
     if (mine.name === null || mine.gone) return;
     if (mine.reading) { mine.again = true; return; }
     clearTimeout(mine.soon); mine.soon = 0; clearTimeout(mine.retry);
     mine.reading = true; mine.again = false; mine.readAt = Date.now();
     try {
-      const page = await read(mine.name, mine.items.length ? "?n=" + LIVE_N : "");
+      const page = await read(mine.name, mine.items.length ? "?n=" + LIVE_N : "", sent);
       if (mine !== st) return;
       let messages = page.messages, back = page;
       const held = new Set(mine.items.map((m) => m.uuid));
@@ -188,7 +216,13 @@ window.SalaThreadLayer = (() => {
       if (mine.laterAt !== null && !document.hidden) mine.later = setTimeout(() => { mine.later = 0; if (mine === st) soon(); }, Math.max(mine.laterAt, 0.5) * 1000);
       mine.busy = !!page.busy; mine.loaded = true; mine.failed = false; mine.delay = RETRY_MS;
       // the transcript's copy of a message takes its pending bubble's place
-      for (const m of mine.items) if (ownWords(m) && !had.has(m.uuid)) mergePending(m, !first);
+      // a thread drawn ahead merges nothing until the stream has taken it over: then the next read offers every message of the owner's to the bubbles,
+      // those the stream's outbox brought (it follows the reset) with them
+      if (!mine.early) {
+        const all = mine.adopted;
+        mine.adopted = false;
+        for (const m of mine.items) if (ownWords(m) && (all || !had.has(m.uuid))) mergePending(m, !first && !all);
+      }
       const end = mine.items.length ? mine.items[mine.items.length - 1].uuid : null;
       if (!first && end !== last && !chatScroll.pinned) chatScroll.unseen = true;
       render();
@@ -200,6 +234,8 @@ window.SalaThreadLayer = (() => {
       }
     } catch {
       if (mine !== st) return;
+      // the read ahead failed or was refused: nothing is said for it, the page's own open asks again
+      if (mine.early && !mine.loaded) { drop(); chatSync(); return; }
       mine.failed = true;
       render();
       mine.retry = setTimeout(() => { if (mine === st) refresh(); }, mine.delay);
@@ -209,7 +245,7 @@ window.SalaThreadLayer = (() => {
     }
     if (mine !== st || mine.failed) return;
     if (mine.again) soon();
-    settleFocus();
+    if (!mine.early) settleFocus();
   }
   // the page before the oldest message held; false when none was added
   async function loadOlderThread() {
@@ -501,5 +537,5 @@ window.SalaThreadLayer = (() => {
     SalaI18n.onChange(paintOlder);   // every other word of the layer is rewritten by its data-i18n attribute
   }
 
-  return { takes, sync, reset, append, status, refresh, mergePage, withHit, onCard, cardAnswers };
+  return { takes, sync, early, holds, drop, reset, append, status, refresh, mergePage, withHit, onCard, cardAnswers };
 })();

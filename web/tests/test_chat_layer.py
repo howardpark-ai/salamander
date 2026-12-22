@@ -124,10 +124,13 @@ def test_app_js_hands_over_in_the_named_places_and_nowhere_else():
     assert uses == [
         "if (window.SalaThreadLayer) SalaThreadLayer.sync();",
         "if (window.SalaThreadLayer) SalaThreadLayer.refresh();",      # a press of a held reply reads the thread again (pressHeld)
+        "if (window.SalaThreadLayer) SalaThreadLayer.drop();",          # leaveSession: the thread drawn ahead of any selection is given up
+        "const early = !!window.SalaThreadLayer && SalaThreadLayer.holds(name);",
         "const layer = window.SalaThreadLayer && SalaThreadLayer.takes(s) ? SalaThreadLayer : null;",
         "if (layer) { layer.reset(s, d, resumed); chatStripSoon(); return; }",
         "if (layer) { layer.append(s, d); chatStripSoon(); return; }",
         "if (layer) layer.status(s);",
+        "if (window.SalaThreadLayer) SalaThreadLayer.early(window.SalaFirstRead);",   # init
     ]
     for f in sorted(STATIC.glob("*.js")):
         if f.name not in ("app.js", "chatlayer.js"):
