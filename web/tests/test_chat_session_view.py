@@ -145,8 +145,10 @@ def test_the_flag_decides_the_strip_and_the_body_class_and_the_entry_hides_the_s
     sync = body_of(APP_JS, "function chatSync()")
     assert 'document.body.classList.toggle("chat-session", flagged)' in sync and "strip.hidden = !on" in sync
     # opening, leaving and a refreshed list all re-decide it
-    for head in ("function selectSession(", "function leaveSession()", "async function loadSessions()"):
+    for head in ("function selectSession(", "function leaveSession()", "function sessionsRead("):
         assert "chatSync()" in body_of(APP_JS, head), head
+    for head in ("async function loadSessions()", "async function loadSessionRows("):
+        assert "sessionsRead(" in body_of(APP_JS, head), head
     vis = body_of(APP_JS, "const visibleSessions = (g, p = state.prefs) => {").replace("\n};", "")
     assert "!isChatRow(s)" in vis
     assert "const isChatRow = (s) => !!s && s.chat === true && chatEntryOn();" in APP_JS, "the row stays visible while no entry exists"
