@@ -93,6 +93,20 @@ def test_agents_no_sideways_scroll(served, advanced, browser, by):
             assert not m["folded"] and m["header"], f"by {by or 'nothing'} at {width} px: a desktop's list is a table: {m}"
 
 
+def test_agents_table_unfolds_when_a_font_arrives_after_the_fit(served, advanced, browser):
+    """A fit made with the fallback font (wider) folds the rows; the web font then changes the columns and not the box, so the box's ResizeObserver
+    says nothing. The page fits again when a font has loaded. Letter spacing stands in for the wider font."""
+    open_agents(browser, served, ROWS, width=WIDTHS[0])
+    folded = "document.getElementById('sp-table').parentElement.classList.contains('fold')"
+    assert wait_for(browser, f"!{folded}")
+    # one evaluate: the redraw a sort makes fits under the wide text, and nothing can run between that fit and the reading
+    assert browser.evaluate("""(() => { const s = document.createElement('style'); s.textContent = '#sp-table * { letter-spacing: .3em !important; }';
+      document.head.append(s); document.querySelector('#sp-table th[data-key="model"] button').click(); s.remove();
+      return document.getElementById('sp-table').parentElement.classList.contains('fold'); })()""")
+    browser.evaluate("(async () => { const f = new FontFace('late', 'url(static/fonts/D2Coding-Regular.woff2)'); document.fonts.add(f); await f.load(); })()")
+    assert wait_for(browser, f"!{folded}", 2.0), browser.evaluate(MEASURE)   # well inside the time to the page's next redraw
+
+
 @pytest.mark.parametrize("by", BY[1:], ids=["by-status", "by-lane", "by-role"])
 def test_agents_no_sideways_scroll_with_a_group_folded_and_after_sorting(served, advanced, browser, by):
     """Folding a group and sorting a column (the headings stay one row each) change no width."""

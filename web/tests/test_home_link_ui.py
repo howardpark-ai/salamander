@@ -108,6 +108,8 @@ def _open(browser, served, monkeypatch, name, size, scheme="dark"):
         browser.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": scheme}]})
         browser.send("Page.navigate", {"url": served["url"] + path})
         assert wait_for(browser, "document.readyState === 'complete' && !!document.getElementById('v3-home')", 30.0), f"{name}: the page did not load"
+        # terminal.js adds the frame after api/config answers and moves focus into it when it loads: a Tab pressed before that loses the focus it gave
+        assert wait_for(browser, "document.activeElement && document.activeElement.tagName === 'IFRAME'", 30.0), f"{name}: the terminal's frame did not take the focus"
     else:
         open_at(browser, served, monkeypatch, path if name == "board" else "/v3" + path, size, scheme=scheme, ready="")   # /v3/<view> is a 302 to the view; a plain view path would open the old page in these tests (conftest old_url)
         assert wait_for(browser, "document.body.classList.contains('overview-open') || document.body.classList.contains('new-open') || "
