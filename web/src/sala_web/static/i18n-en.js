@@ -1005,6 +1005,8 @@ window.SALA_I18N_EN = {
   "jobs.chip.all": "All ({n})",
   "jobs.count": "Jobs shown: {n} of {total}",
   "jobs.err": "Could not read the jobs: {error}",
+  "jobs.err.stale": "Could not read the schedules just now; showing the reading from {when}.",
+  "jobs.err.staleNoTime": "Could not read the schedules just now; showing the reading from earlier.",
   "jobs.empty": "No job to show.",
   "jobs.mach.unreachable": "{machine} did not answer, so its jobs are not shown.",
   "jobs.mach.unreadable": "{machine} answered, but its job list could not be read.",

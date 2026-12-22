@@ -313,6 +313,14 @@ function toggle(r) {
   if (row) row.querySelector(".jb-chev").focus({ preventScroll: true });
 }
 
+/* The server's answer says when this machine's last reading failed (`error`): with `pending` there are no earlier rows (the jobs.err line, never an empty
+   list as the truth), without it the rows are the earlier reading (`generated`: its time, when the server has one). A later good reading carries none. */
+function readFailed(d) {
+  if (!d || !d.error) return "";
+  if (d.pending) return tl("jobs.err", { error: d.error });
+  return d.generated && d.generated.text ? tl("jobs.err.stale", { when: d.generated.text }) : tl("jobs.err.staleNoTime");
+}
+
 /* ---------- a job's own page (#job=<name>): its facts and every run in the record ---------- */
 function renderJob() {
   const page = $in("#jb-job"), name = jb.job;
@@ -322,14 +330,15 @@ function renderJob() {
   const reload = el("button", { type: "button", class: "jb-reload", text: tl("common.reload") });
   reload.addEventListener("click", () => { jb.error = null; jb.runs.clear(); load(true); });
   const head = el("div", { class: "jb-head" }, back, reload);
+  const failed = readFailed(jb.data), fnote = failed ? el("div", { class: "jb-note", role: "status", text: failed }) : null;
   if (!r) {
-    page.replaceChildren(head, el("div", { class: jb.data ? "jb-empty" : "jb-line", role: "status", text: jb.data ? tl("jobs.job.missing") : jb.error ? tl("jobs.err", { error: jb.error }) : tl("ui.sc.reading") }));
+    page.replaceChildren(head, fnote, el("div", { class: jb.data ? "jb-empty" : "jb-line", role: "status", text: jb.data ? tl("jobs.job.missing") : jb.error ? tl("jobs.err", { error: jb.error }) : tl("ui.sc.reading") }));
     return;
   }
   const k = keyOf(r);
   if (r.machine === local() && !isCron(r) && !jb.runs.has(k)) loadRuns(r);
   const state = runsState(r), h = jb.runs.get(k), list = h && h.state === "ok" ? h.runs : [];
-  page.replaceChildren(head, el("div", { class: "jb-jobhead" }, ...jobCell(r).map((n) => { n.classList.add("jb-jt"); return n; })),
+  page.replaceChildren(head, fnote, el("div", { class: "jb-jobhead" }, ...jobCell(r).map((n) => { n.classList.add("jb-jt"); return n; })),
     el("dl", { class: "jb-kv" }, ...baseKv(r).flatMap((n, i) => (i === (isCron(r) ? 0 : 1) ? [n, kv(tl("ui.sc.schedule"), scheduleText(r))] : [n]))),
     el("h3", { class: "jb-sub", text: tl("jobs.job.runs") }),
     state || el("div", { class: "jb-runs" }, el("div", { class: "jb-k", text: tl("jobs.job.count", { n: list.length }) }),
@@ -404,14 +413,15 @@ function render() {
   const rows = visible();
   line.textContent = tl("jobs.count", { n: rows.length, total: jb.data.jobs.length });
   const NOTE = { unreachable: "jobs.mach.unreachable", unreadable: "jobs.mach.unreadable", off: "jobs.mach.off" };
+  const failed = readFailed(jb.data), noRows = !!jb.data.error && !!jb.data.pending;   // no earlier rows: the failure is said where the list would be
   const bad = (jb.data.machines || []).filter((m) => Object.hasOwn(NOTE, m.state));
   const noSystem = (jb.data.machines || []).filter((m) => m.state === "ok" && m.system_read === false);   // that machine's system timers could not be read, so they are not in the table
-  if (bad.length || noSystem.length || jb.error) {
+  if (bad.length || noSystem.length || jb.error || failed) {
     note.hidden = false;
-    note.textContent = [...bad.map((m) => tl(NOTE[m.state], { machine: m.machine })), ...noSystem.map((m) => tl("jobs.mach.noSystem", { machine: m.machine })), jb.error ? tl("jobs.err", { error: jb.error }) : ""].filter(Boolean).join(" ");
+    note.textContent = [...bad.map((m) => tl(NOTE[m.state], { machine: m.machine })), ...noSystem.map((m) => tl("jobs.mach.noSystem", { machine: m.machine })), jb.error ? tl("jobs.err", { error: jb.error }) : "", failed].filter(Boolean).join(" ");
   }
   box.replaceChildren(...sections(rows).map(sectionEl));
-  if (!rows.length) { empty.hidden = false; empty.textContent = tl("jobs.empty"); }
+  if (!rows.length && !noRows) { empty.hidden = false; empty.textContent = tl("jobs.empty"); }   // not when the reading failed: the note above says so, an empty list would be a false answer
 }
 
 /* one section: its heading with the job count, its table (own header, own rows) and, at a phone's width, its own list */
@@ -440,7 +450,7 @@ async function load(fresh = false, follow = false) {
     const d = await r.json().catch(() => null);
     if (seq !== jb.seq) return;
     if (!r.ok || !d || !Array.isArray(d.jobs)) throw new Error(tl("common.serverAnswered", { status: r.status }));
-    again = !!(d.pending || d.refreshing);
+    again = !!(d.refreshing || (d.pending && !d.error));   // a failed reading with nothing to wait for ends the follow-up (the Reload button asks again)
     const drawn = !d.pending || !jb.data;   // a pending answer lists nothing of this machine: it never replaces one that is on screen
     redraw = !follow || jb.error !== null || (drawn && !(jb.data && sameAnswer(jb.data, d)));
     if (drawn) jb.data = d;

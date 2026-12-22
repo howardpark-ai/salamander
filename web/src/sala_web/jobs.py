@@ -202,7 +202,8 @@ class PeerCache:
 def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False) -> dict:
     """The page's answer: {"machines": [{machine, state, system_read?, reason?}], "jobs": [rows of both machines], "pending"?, "refreshing"?}.
     `pending`: this machine has no reading yet. `refreshing`: the rows are the old reading and a new one is being read (the Reload button, or a reading
-    gone stale); in both the page asks again shortly."""
+    gone stale); in both the page asks again shortly. `error` (+ `generated`, the kept reading's time): the last reading failed; with `pending` no
+    earlier rows exist, without it the rows are the earlier reading."""
     if reading.get("pending"):
         mine = {"machine": machine_name(), "state": "pending", "jobs": []}
     else:
@@ -218,6 +219,12 @@ def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False)
         out["pending"] = True
     if reading.get("refreshing"):
         out["refreshing"] = True
+    if reading.get("error"):
+        # the last reading failed (schedules.py: it keeps the last rows and says so; swr.py words the text, never an exception's own). The page
+        # says so; `generated` (the kept reading's time, as the old Schedules tab showed it) only beside it, so a good reading adds nothing to the answer.
+        out["error"] = str(reading["error"])
+        if reading.get("generated") and not reading.get("pending"):
+            out["generated"] = reading["generated"]
     return out
 
 

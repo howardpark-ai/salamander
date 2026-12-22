@@ -281,6 +281,32 @@ def test_a_reading_that_is_being_read_again_says_so_and_one_that_is_not_does_not
     assert both["pending"] is True and both["refreshing"] is True
 
 
+def test_a_failed_reading_with_earlier_rows_says_so_with_the_time_of_the_reading_shown(tmp_path, monkeypatch):
+    monkeypatch.setattr(JB.socket, "gethostname", lambda: MINE)
+    peers = JB.PeerCache(run=remote_says(THEIRS), host=lambda: PEER)
+    out = JB.board({**FAKE, "error": "could not be read (OSError)", "errorKind": "failed", "nextTry": 1}, tmp_path, peers)
+    assert out["error"] == "could not be read (OSError)" and out["generated"] == FAKE["generated"], "the failure and the kept reading's time"
+    assert "pending" not in out and any(r["machine"] == MINE for r in out["jobs"]), "the earlier rows are still listed"
+    assert "errorKind" not in out and "nextTry" not in out
+    good = JB.board(FAKE, tmp_path, peers)
+    assert "error" not in good and "generated" not in good, "a good reading carries neither"
+
+
+def test_a_failed_reading_with_no_earlier_rows_is_pending_with_the_error_and_no_time(tmp_path):
+    peers = JB.PeerCache(run=remote_says(THEIRS), host=lambda: PEER)
+    out = JB.board({"pending": True, "timers": [], "generated": None, "error": "could not be read (OSError)"}, tmp_path, peers)
+    assert out["pending"] is True and out["error"] == "could not be read (OSError)" and "generated" not in out
+    assert {r["machine"] for r in out["jobs"]} == {PEER}, "nothing of this machine is listed as if it were the whole list"
+
+
+def test_get_jobs_carries_the_error_of_a_failed_reading(env):
+    cache = env["client"].app.state.schedules
+    got = cache._swr.state
+    env["mp"].setattr(cache, "get", lambda fresh=False: {**got, "error": "could not be read (OSError)"})
+    out = env["client"].get("/api/jobs").json()
+    assert out["error"] == "could not be read (OSError)" and out["generated"] == got["generated"] and [j["name"] for j in out["jobs"]] == ["swj", "far-job"]
+
+
 def test_the_command_the_other_machine_runs_prints_its_rows_and_writes_nothing(tmp_path):
     state = tmp_path / "state"
     state.mkdir()
