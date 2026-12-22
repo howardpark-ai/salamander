@@ -171,7 +171,7 @@ function surfaceCell(r) {
   const which = r.surface === "slack" ? "slack" : "sala";
   const icon = document.createElement("img");
   icon.className = "ag-ico-" + which;
-  icon.src = SURFACE_ICON[which];
+  icon.src = document.querySelector?.('meta[name="sala-icon-' + which + '"]')?.content || SURFACE_ICON[which];   // the versioned address (index.html)
   icon.alt = "";
   icon.width = icon.height = 16;
   const cell = span("ag-surf" + (which === "slack" ? " ag-slack" : ""), "");

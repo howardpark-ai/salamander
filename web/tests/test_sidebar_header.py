@@ -12,6 +12,8 @@ Held here:
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from starlette.testclient import TestClient
 
@@ -56,7 +58,7 @@ def client(tmp_path):
 def test_the_markup_has_the_icon_and_the_words_and_the_name_stays_sala(tmp_path):
     c = client(tmp_path)
     html = c.get("/").text
-    assert '<img class="brand-icon" src="static/icons/icon-192.png" width="20" height="20" alt="">' in html
+    assert re.search(r'<img class="brand-icon" src="static/icons/icon-192\.png\?v=\w+" width="20" height="20" alt="">', html)
     assert f'<span class="brand">{TEXT}</span>' in html and "{{brand}}" not in html           # the full text is in the served page (no flash); app.js repaints it from api/config
     assert c.get("/api/config").json()["brand"] == SUFFIX
     assert "<title>sala</title>" in html and '<span data-i18n="ui.banner.updated">sala was updated.</span>' in html          # the page's name and the banner keep "sala"
@@ -65,7 +67,7 @@ def test_the_markup_has_the_icon_and_the_words_and_the_name_stays_sala(tmp_path)
 
 
 def check(got, where):
-    assert got["alt"] == "" and got["src"].endswith("static/icons/icon-192.png") and got["loaded"], (where, got)   # decorative, the app's icon, loaded
+    assert got["alt"] == "" and got["src"].split("?")[0].endswith("static/icons/icon-192.png") and got["loaded"], (where, got)   # decorative, the app's icon, loaded
     assert got["attrW"] == "24" and got["attrH"] == "24" and (got["img"]["w"], got["img"]["h"]) == (24, 24), (where, "the icon's size is not fixed", got)
     assert got["textContent"] == "salamander" and got["markText"].strip() == "salamander" and SUFFIX not in got["markText"], (where, "the wordmark is the name, not the brand suffix", got)
     assert len(got["tops"]) == 1 and got["sameRow"] and got["text"]["h"] < 30 and got["headH"] <= 56, (where, "not one line", got)

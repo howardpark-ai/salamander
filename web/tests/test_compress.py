@@ -1,4 +1,4 @@
-"""Compression: the static files and the JSON answers go out gzipped, and nothing else is changed or held back."""
+"""Compression: the static files, the pages and the JSON answers go out gzipped, and nothing else is changed or held back."""
 
 import asyncio
 import gzip
@@ -74,14 +74,25 @@ def test_the_apps_json_answers_are_compressed(client, monkeypatch):
     assert json.loads(gzip.decompress(body)) == json.loads(plain_body)
 
 
-def sent_by(content_type: str, chunks: list[bytes]):
-    """What JsonGzip passes on, step by step, for an app that answers in `chunks`: each message is logged with how far the app was."""
+@pytest.mark.parametrize("page", ["/", "/terminal"])
+def test_a_page_is_sent_compressed_only_to_a_browser_that_takes_it(client, page):
+    r, body = raw(client, page, PACKED)
+    plain, plain_body = raw(client, page, PLAIN)
+    assert r.headers["content-encoding"] == "gzip" and "Accept-Encoding" in r.headers["vary"]
+    assert "content-encoding" not in plain.headers
+    assert int(r.headers["content-length"]) == len(body) < len(plain_body) / 2
+    assert gzip.decompress(body) == plain_body
+    assert r.headers["cache-control"] == "no-cache"
+
+
+def sent_by(content_type: str, chunks: list[bytes], status: int = 200):
+    """What BodyGzip passes on, step by step, for an app that answers in `chunks`: each message is logged with how far the app was."""
     log: list[tuple[int, dict]] = []
     step = 0
 
     async def app(scope, receive, send):
         nonlocal step
-        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", content_type.encode())]})
+        await send({"type": "http.response.start", "status": status, "headers": [(b"content-type", content_type.encode())]})
         for i, chunk in enumerate(chunks):
             step = i + 1
             await send({"type": "http.response.body", "body": chunk, "more_body": i + 1 < len(chunks)})
@@ -89,7 +100,7 @@ def sent_by(content_type: str, chunks: list[bytes]):
     async def send(message):
         log.append((step, message))
 
-    asyncio.run(compress.JsonGzip(app)({"type": "http", "headers": [(b"accept-encoding", b"gzip")]}, None, send))
+    asyncio.run(compress.BodyGzip(app)({"type": "http", "headers": [(b"accept-encoding", b"gzip")]}, None, send))
     return log
 
 
@@ -99,6 +110,12 @@ def test_a_stream_or_a_download_leaves_as_the_route_sent_it(content_type):
     log = sent_by(content_type, chunks)
     assert [(step, m["type"]) for step, m in log] == [(0, "http.response.start"), (1, "http.response.body"), (2, "http.response.body")]
     assert [m["body"] for _, m in log[1:]] == chunks and log[0][1]["headers"] == [(b"content-type", content_type.encode())]
+
+
+def test_a_part_of_an_html_answer_is_left_as_it_is():
+    log = sent_by("text/html; charset=utf-8", [b"<p>" + b"x" * 2000], status=206)
+    assert log[1][1]["body"] == b"<p>" + b"x" * 2000
+    assert log[0][1]["headers"] == [(b"content-type", b"text/html; charset=utf-8")]
 
 
 def test_a_small_or_a_piecewise_json_answer_is_left_as_it_is():
