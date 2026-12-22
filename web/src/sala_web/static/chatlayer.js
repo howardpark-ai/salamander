@@ -237,7 +237,8 @@ window.SalaThreadLayer = (() => {
     if (!f || f.name !== mine.name || !mine.loaded || mine.focusing) return;
     mine.focusing = true;
     const here = () => mine.items.some((m) => m.uuid === f.uuid);
-    for (let i = 0; i < FOCUS_PAGES && !here() && f.session === mine.sid && Number.isInteger(f.pos) && !mine.start && mine.before > f.pos; i++) {
+    // an arrived row's answer (`f.answer`) has no line to aim at: paged to until it is here
+    for (let i = 0; i < FOCUS_PAGES && !here() && !mine.start && (f.answer || (f.session === mine.sid && Number.isInteger(f.pos) && mine.before > f.pos)); i++) {
       const added = await loadOlderThread();
       if (mine !== st) return;
       if (!added) break;
@@ -492,11 +493,12 @@ window.SalaThreadLayer = (() => {
       if (st.olderFailed && olderInReach() && Date.now() - st.olderAt > RETRY_MS) loadOlderThread();
       else if (st.failed && distFromBottom() < NEAR_BOTTOM && Date.now() - st.readAt > RETRY_MS) refresh();
     }, { passive: true });
-    // the re-ask for a reply that waits for its Stop hooks (chatthread.py) stops while the page is hidden and starts again when it shows
+    // the re-ask for a reply that waits for its Stop hooks (chatthread.py) stops while the page is hidden. A page that shows again reads the newest page: a reply it
+    // drew may have been refused and written again since, which no stream event says
     document.addEventListener("visibilitychange", () => {
       if (st.name === null) return;
       if (document.hidden) { clearTimeout(st.later); st.later = 0; }
-      else if (st.laterAt !== null && !st.later) soon();
+      else soon();
     });
     SalaI18n.onChange(paintOlder);   // every other word of the layer is rewritten by its data-i18n attribute
   }

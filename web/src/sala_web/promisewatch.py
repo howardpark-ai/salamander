@@ -26,6 +26,7 @@ from . import chatrendered as RN
 from . import chatstore as CS
 from . import chatturns as CT
 from . import chatview as CV
+from . import panelstore as PS
 from . import promiselink as PL
 from . import promises as PM
 from . import sessionref as SR
@@ -63,6 +64,21 @@ def _copies(rows: list[dict], need: list[dict], sess, projects_dir: Path, root: 
     shown, held = CV._window(path, sess.session_id, owner, False, CC.draw(path, owner, state_dir=root), lo / 1000, hi / 1000, cache)
     msgs = shown + held
     return {ln.r["id"]: msgs[i]["uuid"] for i, ln in CV._match(lines, msgs).items()}
+
+
+def drawn_ids(root: Path, name: str, ids: dict[str, str], sess, projects_dir: Path, owner: str, cache: dict) -> dict[str, str]:
+    """{record id: the uuid the chat draws its answer under} for `ids` ({record id: the answer's store line id}): the transcript copy's, as the thread draws it
+    (chatview), else the store id (a reply the store alone holds is drawn under it). Kept in `cache` while the store, the transcript and `ids` are unchanged."""
+    path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id)
+    st = None if path is None else path.stat()
+    key = (PS.stamp(root, name), sess.session_id, st and (st.st_size, st.st_mtime_ns), tuple(sorted(ids.items())))
+    memo = cache.get("promise-drawn")
+    if memo is None or memo[0] != key:
+        rows = CS.lines(root, name)
+        need = [d for d in rows if d.get("id") in set(ids.values())]
+        copies = _copies(rows, need, sess, projects_dir, root, owner, cache)
+        memo = cache["promise-drawn"] = (key, {rid: copies.get(i, i) for rid, i in ids.items()})
+    return memo[1]
 
 
 def reconcile(root: Path, name: str, sess, projects_dir: Path, owner: str, cache: dict, now_ms: int) -> int:

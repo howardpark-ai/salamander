@@ -386,6 +386,7 @@ window.SALA_I18N_EN = {
   "chat.onit.line": "Waiting for an answer · {n}",
   "chat.onit.untitled": "Request",
   "chat.onit.note": "What the assistant has said it will report back on in this chat. When it is done, the line leaves this list; what waits for you is in the {group} list. Tap a line marked Reply ready and the session checks where it stands now and answers at the bottom of the chat. The tap shows only a short bubble marked with an arrow on your side. If no session is running, nothing is sent and the original message is shown under this list instead.",
+  "chat.onit.arrivedNote": "Arrived means the answer is here but has not been on your screen yet. Tap the line to go to it; once the answer is on screen, the line goes.",
   "chat.onit.pressFail": "Could not open the reply. The list was read again.",
   "chat.onit.openGone": "That reply is already shown or no longer waiting. The list was read again.",
   "chat.onit.pressHint": "Press to have the session write this reply fresh",
