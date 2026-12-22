@@ -19,8 +19,8 @@ dropped. A line is never rewritten. A third kind, {"kind": "turn_end"}, is the S
 is no message, `lines` drops it, and `turn_mark` reads it for the wheel (turnstate.py).
 
 WHO WRITES. The Stop hook (`write_reply`): the session's final reply. The sending side picks the destination at write time, from the last prompt event of the turn
-(`turn_origin`, `delivers_to_chat`): a turn the owner's prompt started goes to him (`to` "user"); a turn a peer's or a script's message started goes to him only when the reply
-opens with his `[for <name>]` mark; a turn a background task's notice started never does; a scheduled turn does. Anything else is `to` "sessions": kept in the record, off his
+(`turn_origin`, `delivers_to_chat`): a turn the owner's prompt started goes to him (`to` "user"); a turn a peer's message, a script's message or a background task's
+notice started goes to him only when the reply opens with his `[for <name>]` mark; a scheduled turn does. Anything else is `to` "sessions": kept in the record, off his
 chat. A reply that opens with `[sessions only]` is `to` "sessions" whatever started the turn. No reader judges the words to tell whose turn it was. The UserPromptSubmit hook and the web input route (`write_input`): what the owner typed.
 `[pre-answer]` is stored as such and `[answer]` as such; only a later stage closes a request, and only on `[answer]`. A hook cannot see another Stop hook's verdict
 (they run side by side), so a refusal is learned the one way the payload shows it: the next Stop of that session arrives with stop_hook_active true, which means the last
@@ -759,14 +759,12 @@ OWNER_MARK = re.compile(r"\A\s*\[for [^\]\n]{1,40}\]")
 
 
 def delivers_to_chat(origin: str | None, text: str) -> bool:
-    """Whether a reply to a turn of this origin goes to the owner's chat (`to` "user"). His own prompt's turn: yes. A scheduled turn: yes. A peer's or script's message: only
-    a reply that opens with the owner's mark (`[for <name>]`), as chat has always drawn it. A background task's notice: never, mark or not. No prompt on record: yes (nothing
-    says the turn was not his)."""
+    """Whether a reply to a turn of this origin goes to the owner's chat (`to` "user"). His own prompt's turn: yes. A scheduled turn: yes. A peer's or script's message, or
+    a background task's notice: only a reply that opens with the owner's mark (`[for <name>]`), as chat has always drawn it. No prompt on record: yes (nothing says the
+    turn was not his)."""
     if origin in (None, "human", "scheduled"):
         return True
-    if origin == "other":
-        return OWNER_MARK.match(CT.unlabeled(text)) is not None
-    return False
+    return OWNER_MARK.match(CT.unlabeled(text)) is not None
 
 
 def turn_origin(root: Path, session: str) -> str | None:
