@@ -134,6 +134,8 @@ def test_the_layout_is_three_columns_of_cards_on_a_desktop_and_one_on_a_phone_an
 def test_a_phone_shows_the_four_tabs_and_the_reload_in_one_bar_each_tab_a_comfortable_target(served, browser, monkeypatch):
     with fleet(served, monkeypatch):
         open_tab(served, browser, PHONE)
+        # the Agents count arrives with the session list, after the tabs are drawn: measure once it has
+        wait(browser, 'document.querySelector(".ov-tab").textContent.trim() === "Agents 1"', "the Agents tab's count")
         m = browser.evaluate("""(() => ({ tabs: [...document.querySelectorAll(".ov-tab")].map((a) => { const r = a.getBoundingClientRect(); return [a.textContent.trim(), Math.round(r.width), Math.round(r.height)]; }),
           reload: (() => { const r = document.querySelector("#mc-reload").getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width), getComputedStyle(document.querySelector("#sc-reload")).display]; })(),
           lastRight: Math.round(document.querySelector("#ov-tab-machines").getBoundingClientRect().right),
