@@ -36,6 +36,7 @@ from . import chatcapture as CCAP
 from . import chatstore as CS
 from . import chatreconcile as CRC
 from . import chatpage as CP
+from . import compress
 from . import promisewatch as PW
 from . import handoff as HO
 from . import notify as NF
@@ -788,7 +789,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/read", post_read, methods=["POST"]),
         *routes_spawn.routes(st, settings, owners, owned, spawn_lanes, read_json_post),   # the New session form and the wake (routes_spawn.py)
         *routes_debug.routes(st, owned),   # the temporary debug logs (routes_debug.py)
-        Mount("/static", static_app, name="static"),
+        Mount("/static", compress.static(static_app), name="static"),
     ]
 
     handoff_cache: dict = {}
@@ -841,7 +842,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):
             await asyncio.wait_for(sender, GRACEFUL_SHUTDOWN_S - 1)   # a message being typed is finished; else it is left typing and a restart fails it, never sends it twice
 
-    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PrefixHeader), Middleware(OldAddress), Middleware(SG.SigninGuard, email_of=owners.email_of)])   # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN
+    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.JsonGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PrefixHeader), Middleware(OldAddress), Middleware(SG.SigninGuard, email_of=owners.email_of)])   # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN
     app.state.settings = settings
     app.state.shutting_down = st.shutting_down
     app.state.build_version = build_version
