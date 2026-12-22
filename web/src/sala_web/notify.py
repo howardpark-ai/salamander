@@ -60,6 +60,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import chatturns as CT
 from . import chatunread as CU
+from . import itemref as IR
 from . import replyclass as RC
 from . import sessions as S
 from . import transcript as TR
@@ -203,7 +204,7 @@ def rings_for_owner(turn, text: str, owner: str) -> bool:
 
 
 def render(events: list[dict], preview: str, lang: str, combined: bool = False) -> dict:
-    """The message the service worker shows: {"title", "body", "tag", "url", "id"?}; the id of a reply's message is also the url's fragment, `chat#m=<id>`. With preview "kind" the title and body hold no word of any
+    """The message the service worker shows: {"title", "body", "tag", "url", "id"?, "board"?, "item"?}; a Your move notice names its item by board and item; the id of a reply's message is also the url's fragment, `chat#m=<id>`. With preview "kind" the title and body hold no word of any
     reply, item or session."""
     words = WORDS.get(lang, WORDS["en"])
     if not combined:
@@ -216,6 +217,8 @@ def render(events: list[dict], preview: str, lang: str, combined: bool = False) 
         out = {"title": title, "body": body, "tag": e["tag"], "url": e["url"]}
         if e.get("id"):
             out["id"] = e["id"]      # the message the tap opens the chat at (also in the url's fragment)
+        if e.get("board") and e.get("item"):
+            out["board"], out["item"] = e["board"], e["item"]      # the item a Your move tap opens: the board's name and the id on it (the app builds the address from them)
         return out
     if preview == "line":
         lines = [f"{e['who'] or words[e['kind']]}: {e['line']}"[:LINE_MAX] for e in events[:LINES_SHOWN]]
@@ -345,7 +348,15 @@ class Notifier:
         if not prefs.yourmove:
             return []
         return [{"kind": "yourmove", "key": key, "tag": f"sala-item:{key}", "url": i.get("url") or "chat", "who": "",
-                 "line": CT._clip(str(i.get("subject") or key), LINE_MAX)} for key, i in new]
+                 "line": CT._clip(str(i.get("subject") or key), LINE_MAX), **self._item_address(key, i)} for key, i in new]
+
+    @staticmethod
+    def _item_address(key: str, item: dict) -> dict:
+        """{"board", "item"} of a Your move row: the board's name (the id's own, else the row's) and the item's id on it (`s7`, `7`); {} when either is not known, as for a temporary id. The app opens the item from these on
+        its own board address, whatever host the row's url names."""
+        ref = IR.parse(key)
+        board = (ref.board if ref else "") or str(item.get("board") or item.get("source") or "")
+        return {"board": board, "item": f"{ref.letter}{ref.number}"} if ref and IR.NAME_RE.fullmatch(board) else {}
 
     def _ask_of(self, key: str, item: dict, before: list | None) -> list:
         """[the ask of a listed item, the `updated` it was read at]; `before` when this read cannot tell what is asked now."""

@@ -251,9 +251,24 @@ def test_the_key_the_subscriptions_and_the_state_are_mode_600(rig):
 # ── the three events ─────────────────────────────────────────────────────────
 def test_a_new_your_move_item_is_pushed_once_and_each_item_has_its_own_tag(rig):
     got = rig.tick([item(1)])
-    assert got == [{"title": "Your move", "body": "Sign the form", "tag": "sala-item:pier#1", "url": "https://board.example.test/pier/1"}]
+    assert got == [{"title": "Your move", "body": "Sign the form", "tag": "sala-item:pier#1", "url": "https://board.example.test/pier/1", "board": "pier", "item": "1"}]
     assert rig.tick([item(1)]) == []
     assert [m["tag"] for m in rig.tick([item(1), item(2, "Pay the fee")])] == ["sala-item:pier#2"]
+
+
+@pytest.mark.parametrize("row, board, item_id", [
+    ({"id": "board-a#7"}, "board-a", "7"),
+    ({"id": "board-b#s12"}, "board-b", "s12"),
+    ({"id": "9", "board": "board-c"}, "board-c", "9"),
+])
+def test_a_your_move_notice_names_the_board_and_the_item_whatever_host_its_url_has(rig, row, board, item_id):
+    got = rig.tick([{"subject": "Sign the form", "url": "https://other.example.test/", **row}])
+    assert [(m["board"], m["item"], m["url"]) for m in got] == [(board, item_id, "https://other.example.test/")]
+
+
+def test_a_your_move_notice_with_no_known_board_carries_no_item(rig):
+    got = rig.tick([{"id": "board-tmp-box-3", "subject": "Sign the form", "url": ""}, {"id": "5", "subject": "Pay", "url": ""}])
+    assert got and all("board" not in m and "item" not in m for m in got)
 
 
 def test_the_items_already_there_when_a_browser_subscribes_are_not_news(tmp_path, monkeypatch, service):
