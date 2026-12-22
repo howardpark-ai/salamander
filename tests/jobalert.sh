@@ -568,7 +568,8 @@ cat > "$HOME/.local/bin/uv" <<'SH'
 #!/bin/sh
 echo "$*" >> "$JA_T/uv.log"
 while [ $# -gt 0 ] && [ "$1" != python ]; do shift; done
-shift; exec python3 "$@"
+shift; [ "$1" != -c ] || exit 0   # the question whether the project runs: this one does
+exec python3 "$@"
 SH
 chmod +x "$HOME/.local/bin/uv"
 printf '*\t0\tthis part of the suite is about the post\t-\n' > "$FLOW"; rm -f "$T/projects.json"
