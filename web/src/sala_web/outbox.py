@@ -33,6 +33,7 @@ functions, so that it is tested on made-up lines. Everything of the store runs o
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import os
@@ -114,6 +115,7 @@ class Outbox:
         self._scanned = False
         self._adopted: set[str] = set()        # keys whose name-keyed lists were moved in (adopt)
         self._add_lock = threading.Lock()      # `add` reads the list for its cid and appends under it, so a cid never makes two entries
+        self._posting: dict[object, tuple[str, int]] = {}      # a message between its chat-store line and its entry here: (key, since)
 
     # ── disk ──────────────────────────────────────────────────────────────────────────────────────────────
     def _file(self, name: str) -> Path:
@@ -286,12 +288,29 @@ class Outbox:
         return next((e for e in box if e["state"] == HELD), None)
 
     # ── writing ───────────────────────────────────────────────────────────────────────────────────────────
-    def add(self, name: str, text: str, uploads: list[str], cid: str | None = None) -> tuple[dict, bool]:
+    @contextlib.contextmanager
+    def posting(self, name: str):
+        """Around a page's message from before its chat-store line is written until its entry here holds that line (not_read)."""
+        token = object()
+        self._posting[token] = (name, self._clock())
+        try:
+            yield
+        finally:
+            del self._posting[token]
+
+    def not_read(self, name: str) -> tuple[set[str], int | None]:
+        """The chat-store lines of `name`'s messages that Claude has not read, which the page shows as their waiting or failed bubbles and the thread
+        must not draw a second time: the line ids of the entries still held, typing, queued or failed, and the time since which a message has a line
+        and maybe no entry yet (None when none is on its way)."""
+        ids = {e["line"] for e in self._load(name) if e.get("line") and e["state"] in (HELD, TYPING, QUEUED, FAILED)}
+        return ids, min((since for key, since in self._posting.values() if key == name), default=None)
+
+    def add(self, name: str, text: str, uploads: list[str], cid: str | None = None, line: str | None = None) -> tuple[dict, bool]:
         """A new held entry at the end of the list. A `cid` the list already has (the page asked twice) returns that entry, created False."""
         with self._add_lock:
-            return self._add(name, text, uploads, cid)
+            return self._add(name, text, uploads, cid, line)
 
-    def _add(self, name: str, text: str, uploads: list[str], cid: str | None) -> tuple[dict, bool]:
+    def _add(self, name: str, text: str, uploads: list[str], cid: str | None, line: str | None) -> tuple[dict, bool]:
         box = self._load(name)
         if cid:
             for e in box:
@@ -301,6 +320,8 @@ class Outbox:
         e = {"id": secrets.token_hex(5), "cid": cid or "", "text": text[:MAX_TEXT], "uploads": list(uploads), "state": HELD, "reason": None,
              "detail": "", "error": "", "created": now, "updated": now, "sentAt": None, "attempts": 0, "resent": False,
              "pasted": False, "pid": None, "procStart": None, "sessionId": ""}
+        if line:
+            e["line"] = line      # this message's line in the chat store (not_read; a cancel voids it)
         box.append(e)
         self._save(name)
         return e, True

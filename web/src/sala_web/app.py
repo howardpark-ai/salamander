@@ -581,10 +581,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
         st, settings, _live_and_sleeping, _own_pane, upload_path, _send_locked, NOT_SUBMITTED,
         lambda: OUTBOX_TICK, lambda: OUTBOX_GAP, lambda: OUTBOX_GIVE_UP, lambda: PULLED_BACK)   # the outbox core (outboxcore.py)
 
-    async def _enqueue(name: str, s: S.Session, text: str, names: list[str], cid: str | None) -> dict | None:
+    async def _enqueue(name: str, s: S.Session, text: str, names: list[str], cid: str | None, line: str | None = None) -> dict | None:
         rows = await run_in_threadpool(_live_and_sleeping)
         key = await run_in_threadpool(st.outbox.adopt_for, s, rows)     # the list is the session's by its id; `name` is the chat store's key
-        e, created = st.outbox.add(key, text, names, cid)
+        e, created = st.outbox.add(key, text, names, cid, line)
         if created:
             st.outbox_kick.set()
             await _pump_name(key, s)   # try it now: the answer says where the message is

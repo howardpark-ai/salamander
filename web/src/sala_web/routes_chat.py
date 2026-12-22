@@ -24,6 +24,7 @@ from . import chatrendered as RN
 from . import chatthread as CTH
 from . import chatview as CV
 from . import itemref as IR
+from . import outbox as OB
 from . import promisewatch as PWA
 from . import stripsource as SS
 from . import transcript as TR
@@ -38,6 +39,15 @@ from . import sessionref as SR
 
 REPLY_IDS_MAX = 60
 _MESSAGE_ID = re.compile(r"m-[0-9a-f]{8}")
+
+
+def _drop_not_read(doc: dict, ids: set[str], since: int | None) -> None:
+    """Take out of the thread `doc` the owner's messages it built from the chat store's lines `ids`, or built since `since` (ms). A message drawn from the
+    transcript has the transcript's uuid and stays: Claude has read it."""
+    def not_read(m: dict) -> bool:
+        uuid = str(m.get("uuid") or "")
+        return m.get("role") == "user" and (uuid in ids or (since is not None and uuid.startswith("r:") and (OB.ts_ms(m.get("ts")) or 0) >= since))
+    doc["messages"] = [m for m in doc.get("messages", []) if not not_read(m)]
 
 
 def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
@@ -221,6 +231,8 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
                     host=host, cache=st.thread_cache, rest=rest, state_dir=settings.sala_state_dir, webs=webs))
         except TR.BadCursor as e:
             return _err(400, str(e))
+        # after the store's lines were read: a message Claude has not read is its waiting bubble alone (outbox.not_read)
+        _drop_not_read(doc, *st.outbox.not_read(OB.key_of(sess) if sess else name))
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
 
     async def api_chat_replies(request: Request) -> Response:
