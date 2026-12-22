@@ -811,7 +811,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                                                            lambda project: HO.client_post(_stackshot_get_cmd(), project)))   # the move-list handoff (handoff.py)
         capture_task = asyncio.create_task(CCAP.capture_loop(st, settings))   # received information into the chat record as it arrives (chatcapture.py)
         reconcile_task = asyncio.create_task(CRC.reconcile_loop(st, settings, TZ.zone))   # fills in the last reply of a session that died before its Stop hook ran (chatreconcile.py)
-        promise_task = asyncio.create_task(PW.watch_loop(st, settings, _live_and_sleeping))   # closes a promise record drawn in the chat; its fallback and alert (promisewatch.py)
+        promise_task = asyncio.create_task(PW.watch_loop(st, settings, _live_and_sleeping))   # closes a promise record the chat has answered, alerts the lead about a late one (promisewatch.py)
         yield
         st.shutting_down.set()
         st.outbox_kick.set()

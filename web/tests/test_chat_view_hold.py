@@ -19,6 +19,7 @@ Held here, on made-up transcripts and stores under tmp_path (names are invented)
 
 from __future__ import annotations
 
+import datetime
 import shutil
 import time
 
@@ -27,6 +28,9 @@ import pytest
 import test_chatturns as TT
 from sala_web import chatcausal as CC
 from sala_web import chatopen as CO
+from sala_web import chatpage as CP
+from sala_web import promises as PM
+from sala_web import promisewatch as PWA
 from sala_web import stripsource as SSRC
 from sala_web import stripproject as SP
 from sala_web import chatstore as CS
@@ -36,7 +40,7 @@ from test_chat_causal import ASK, NAME, OTHER, OWNER, SID, World, relay_shape, t
 from test_chat_thread import said
 from test_chat_view import CWD, RELAY, home, sess
 from test_chat_open import live, open_      # noqa: F401 - the route's server fixture
-from helpers_chat_held import shifted
+from helpers_chat_held import shifted, two_rows_held
 from test_strip_facts import T0, assistant, say, user
 
 PEER_NAME = "alpha"      # the chat store's session name in the plain cases
@@ -295,10 +299,21 @@ def pw(w, monkeypatch):
     return w
 
 
+def held(w, now_s=60):
+    """The replies the chat holds back, as stripsource.held gives them."""
+    return SSRC.held(w.sess, w.projects, w.state, T0 + now_s, {}, CC._FACTS, CC._LOCK, OWNER)
+
+
+def panel(w, now_s=60):
+    """The rows of the panel, as /api/chat gives them."""
+    return CP.panel(w.state, NAME, w.sess, w.projects, OWNER, int((T0 + now_s) * 1000), {})
+
+
 def strip(w, now_s=60):
-    """The held replies a tap releases, one per group, as stripsource.peers gives them."""
-    got = SSRC.peers(w.sess, w.projects, w.state, T0 + now_s, {}, CC._FACTS, CC._LOCK, OWNER)
-    return [{"answer": g[0]["id"], "reply_head": SP.head_of(g[0]["text"])} for g in got]
+    """The held replies a tap on a row of the panel releases, one per group: each is a row of its own when no promise stands for it."""
+    got = [{"answer": h["answer"], "reply_head": h["head"]} for h in held(w, now_s) if not h["past"]]
+    assert [(r["answer"], r["text"]) for r in panel(w, now_s) if r["state"] == "answer-ready" and r.get("pressable")] == [(g["answer"], g["reply_head"]) for g in got]
+    return got
 
 
 def test_a_reply_to_an_ordinary_peer_turn_is_held_for_a_tap(pw):
@@ -318,7 +333,7 @@ def test_a_held_reply_the_owner_wrote_after_is_no_row(pw):
     """He has written since, so the reply is covered: the chat still hides it, the strip lists no row for it."""
     peer_store(pw)
     CS.write_input(pw.state, NAME, "and what about the other one?", "hook-prompt", ts_ms=at_s(30))
-    assert strip(pw) == []
+    assert strip(pw) == [] and panel(pw) == [] and [h["past"] for h in held(pw)] == [True]
     assert HELD_ANSWER not in world_texts(pw)
 
 
@@ -339,6 +354,15 @@ def test_several_replies_of_one_peer_turn_are_one_row_and_one_tap_releases_them_
     assert HELD_ANSWER in got and "A second note on the same question." in got and strip(pw) == []
 
 
+@pytest.mark.parametrize("tail", ["<!-- kept: q:none -->", "<!-- kept: q:r:demo:3,q:r:demo:5 -->", "<!-- kept: q:none -->\n<!-- addressed: i:a1 -->", "<!-- kept: q:r:demo:3 -->\n<!-- addressed: i:a1 -->"])
+def test_the_markers_at_a_reply_s_end_are_in_no_text_he_sees(pw, tail):
+    peer_store(pw, reply="Option two\n" + tail, copy=False)
+    [row] = strip(pw)
+    assert row["reply_head"] == "Option two"
+    CSUP.add(pw.state, [row["answer"]], key="released")
+    assert world_texts(pw)[-1] == "Option two"
+
+
 def test_the_owners_mark_and_the_urgent_mark_make_no_row(pw):
     peer_store(pw, reply="[for Rowan] urgent: the build is broken, look now", copy=False)
     assert "the build is broken, look now" in " ".join(world_texts(pw)) and strip(pw) == []
@@ -357,15 +381,42 @@ def test_the_row_clears_once_the_reply_is_released(pw):
     assert CSUP.released(pw.state) == frozenset({row["answer"]}) and CSUP.uuids(pw.state) == frozenset()
 
 
+def test_a_promise_whose_kept_answer_is_held_is_opened_from_its_row_even_after_he_wrote_again(pw):
+    """The answer to a promise is never out of reach: its row opens it, also when he has written past it, and the promise stays open until the chat drew it."""
+    rid = CS.write_reply(pw.state, NAME, "[pre-answer] Looking at the options. Back soon.", ts_ms=at_s(0.5))
+    peer_store(pw, reply=HELD_ANSWER + f" <!-- kept: q:{rid} -->", copy=False)
+    CS.write_input(pw.state, NAME, "and what about the other one?", "hook-prompt", ts_ms=at_s(30))
+    [h] = held(pw)
+    [row] = [r for r in panel(pw) if r["state"] == "answer-ready"]
+    assert (row["id"], row["answer"], row["pressable"]) == (rid, h["answer"], True)
+    assert PM.settle(pw.state, rid, h["answer"], at_s(60)) and PWA.reconcile(pw.state, NAME, pw.sess, pw.projects, OWNER, {}, at_s(60)) == 0
+    assert [r["state"] for r in PM.all_records(pw.state)] == [PM.OPEN]
+
+
+def test_a_held_digest_of_his_own_message_is_a_row_and_only_the_oldest_can_be_pressed(pw):
+    pw.lines(*two_rows_held())
+    pw.draw("a3", 22)
+    got = [r for r in panel(pw, 100) if r["state"] == "answer-ready"]
+    assert [(r["answer"], bool(r.get("pressable"))) for r in got] == [("rB2", False), ("rA2", True)]
+    assert [r["text"] for r in got] == ["and also check the weekly report", SP.head_of(ASK)], "each is named by the message it answers"
+
+
 def test_a_digest_reply_keeps_its_one_row_and_gets_no_second_from_the_store(pw):
-    from sala_web import stripsource as SS
     pw.lines(*two_works_then_another_question())
     held_store(pw)
     pw.draw("a3", 22)
     rows = [r for r in pw.rows(100) if r["state"] == "answer-ready"]
     assert [r["answer"] for r in rows] == ["rB"]                                       # the digest case: the transcript's row, as before
-    got = SS.peers(pw.sess, pw.projects, pw.state, T0 + 100, {}, CC._FACTS, CC._LOCK, OWNER)
-    assert [[m["text"] for m in g] for g in got] == [["The first agent is done."]]     # the store adds the reply to the first notice (it digests nothing), never "B finished" again
+    got = [(h["answer"] == "rB", h["head"]) for h in held(pw, 100)]
+    assert sorted(got) == [(False, "The first agent is done."), (True, SP.head_of("B finished, so that is the whole answer."))]     # the store adds the reply to the first notice (it digests nothing), never "B finished" again
+
+
+def test_held_rows_beyond_eight_are_all_listed_and_counted(pw, monkeypatch):
+    many = [{"answer": f"a{i}", "ids": [f"a{i}"], "mid": "", "text": "", "head": f"Held reply number {i}.", "sent": int(T0) + i, "pressable": True, "past": False, "release": [f"a{i}"]} for i in range(21)]
+    monkeypatch.setattr(CP.SS, "held", lambda *a, **k: many)
+    doc = CP.assemble(name=NAME, display="Sala", owner=OWNER, sess=pw.sess, projects_dir=pw.projects, zone=datetime.timezone.utc, now_ms=int((T0 + 200) * 1000), board_doc={}, cache={},
+                      rendered_dir=pw.state)
+    assert [r["answer"] for r in doc["motion"]] == [f"a{i}" for i in range(20, -1, -1)] and doc["count"] == 21
 
 
 def test_the_strip_reads_the_transcript_no_more_than_the_view_did(pw, monkeypatch):
@@ -392,13 +443,17 @@ def test_a_tap_on_the_row_releases_the_reply_into_the_chat_and_the_row_is_gone(l
     uuid = next(x["id"] for x in CS.lines(state, live["name"]) if x["body"] == HELD_ANSWER)
     from helpers_chat_held import call
 
+    def motion():
+        return [r for r in call(live["url"] + "/api/chat", method="GET")[1]["motion"] if r.get("state") == "answer-ready"]
+
     def thread():
         return [m for m in call(live["url"] + "/api/chat/thread", method="GET")[1]["messages"] if m["role"] == "assistant"]
 
+    assert [r["answer"] for r in motion()] == [uuid] and motion()[0]["pressable"] is True
     assert HELD_ANSWER not in repr(thread())
     code, doc = open_(live, uuid)
     assert code == 200 and doc["ok"] is True and doc["again"] is False and doc["released"] == [uuid]
-    assert HELD_ANSWER in repr(thread())
+    assert motion() == [] and HELD_ANSWER in repr(thread())
     code, doc = open_(live, uuid)
     assert code == 200 and doc["again"] is True
     assert open_(live, "not-a-held-reply")[0] == 404

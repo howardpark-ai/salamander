@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # lib/promise-alert.sh [--who] <session> — the message on stdin, into the inbox of the lead of <session> as a turn (lib/common.sh _inbox_push), tried in the order of
-# lib/promise_lead.py. Run by web/src/sala_web/promisewatch.py for a promise record open past its time with no answer. It never posts to the owner.
+# lib/promise_lead.py. Run by web/src/sala_web/promisewatch.py for a promise the chat has shown no answer to in time. It never posts to the owner.
 # Exit 0 delivered (prints who), 5 nobody to tell or none could be reached (the caller tries again). --who only prints the names it would try.
 set -u
 who=""; [ "${1:-}" != --who ] || { who=1; shift; }

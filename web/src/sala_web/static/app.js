@@ -406,8 +406,7 @@ async function saveList(key, compute) {
    On the page all of this (the entry's link, the strip, the label, the kept-back turns, the chat layer) is the CHAT VIEW, the address "#chat" (chat); the session's own address
    "#s=<name>" there is a PLAIN session view: no strip, no label, every turn (the page asks the transcript and the stream for `all=1`). (chatViewShown keeps a `v3` false branch, where the session's own address is the chat view; no page takes it, the node tests do.) */
 const CHAT_MARKS_MS = 25000, CHAT_STRIP_MS = 350;
-const chatView = { data: null, reading: false, again: false, soon: 0, seen: null, fresh: new Set(), ui: null, drawn: "", kept: false, waitOpen: false, confirming: new Set(), opening: new Map(), reqOpen: new Set() };   // data: the last answer of api/chat; drawn: the key of what the strip shows; kept: the switch (show the kept-back lines); waitOpen: the bar's list is opened (closed at every page load); confirming: the ready rows whose tap is on its way; opening: the replies whose open the server took (uuid -> the time it did), shown as "Writing..." until the strip no longer lists them; reqOpen: the merged rows opened into their requests (by the newest prompt's id)
-const V3 = document.documentElement.getAttribute("data-ui") === "v3";
+const chatView = { data: null, reading: false, again: false, soon: 0, seen: null, fresh: new Set(), ui: null, drawn: "", kept: false, waitOpen: false, confirming: new Set(), opening: new Map() };   // data: the last answer of api/chat; drawn: the key of what the strip shows; kept: the switch (show the kept-back lines); waitOpen: the bar's list is opened (closed at every page load); confirming: the ready rows whose tap is on its way; opening: the replies whose open the server took (uuid -> the time it did), shown as "Writing..." until the strip no longer lists themconst V3 = document.documentElement.getAttribute("data-ui") === "v3";
 // the open session is shown as the chat view: its strip and panel, the label, the chat layer, the kept-back turns. On the page only at "#chat"; "#s=<the chat session>" there is a plain session (chatViewShown, shared.js)
 const inChatView = (s) => chatViewShown(s, V3, !!s && s.name === state.selected && state.chatOpen);
 // the query a transcript read or stream of a chat session in its plain view carries: every turn is asked for (the server keeps turns back for the chat view only); "" for every other read
@@ -663,7 +662,7 @@ function chatOpenList(key) {
 }
 // the pinned bar and its list of the owner's moves (shown only while it is opened), and the band above the input with the messages still waiting for an answer (drawn only while one waits, in the chat view)
 function paintChatWait() {
-  const u = chatView.ui, d = chatView.data || {}, n = chatMoveCount(d), onIt = d.motion || [], onCount = chatPromptCount(onIt);   // the header number: the open prompts the rows stand for (a grouped row says how many in `n`), summed from what the server sent
+  const u = chatView.ui, d = chatView.data || {}, n = chatMoveCount(d), onIt = d.motion || [], onCount = onIt.length;   // the header number: the rows of the band, what he sees without a tap
   const open = chatView.waitOpen;
   $("#chat-strip-wait").hidden = !chatEntryOn();   // never by the counts: the bar and its tab are there at 0 too, on every page; only no chat session hides it
   u.wait.hidden = !open;
@@ -676,8 +675,6 @@ function paintChatWait() {
   paintChatBand(onIt, onCount, group);
   if (window.SalaV3Waits) SalaV3Waits.paint({ on: chatEntryOn(), n, onit: onCount, group });   // the sidebar's counts say the same numbers the bar and the band do
 }
-// the number of open prompts a list of rows stands for: the sum of each row's `n` (one for a row of one prompt), not the number of rows
-function chatPromptCount(rows) { return rows.reduce((a, m) => a + (m.n > 1 ? m.n | 0 : 1), 0); }
 // whether the owner folded the band, kept on this device only (one key); a browser that refuses its storage keeps the fold for the page's life
 const CHAT_FOLD_KEY = "sala.chat.wait-folded";
 function chatLoadFold() { try { return localStorage.getItem(CHAT_FOLD_KEY) === "1"; } catch { return false; } }   // a private window has no storage
@@ -688,7 +685,7 @@ function paintChatBand(onIt, onCount, group) {
   if (chatView.waitFolded === undefined) chatView.waitFolded = chatLoadFold();
   const folded = chatView.waitFolded;
   u.band.hidden = !show;
-  u.bandLine.textContent = tl("chat.onit.line", { n: onCount });      // the open PROMPTS, so a folded band still says how many messages wait
+  u.bandLine.textContent = tl("chat.onit.line", { n: onCount });      // so a folded band still says how many wait
   u.onit.hidden = folded;
   u.bandFold.setAttribute("aria-expanded", String(!folded));
   u.bandFold.setAttribute("aria-label", tl(folded ? "chat.onit.unfold" : "chat.onit.fold") + " · " + u.bandLine.textContent);
@@ -751,11 +748,6 @@ function chatBackTitle(m) { return cleanRowText(m.text) || tl("chat.onit.untitle
 function chatBackRow(m, now) {
   const row = chatWaitRow({ subject: chatBackTitle(m) }, false);
   row.classList.add("back-row");
-  if (m.n > 1) {      // one row for several prompts of the session: the count is a small button before the title (language-neutral: the number alone) that opens the row into its requests
-    const t = row.querySelector(".wait-title, .wait-link");
-    row.classList.add("merged");
-    if (t) t.prepend(el("button", { type: "button", class: "back-n", "aria-expanded": "false", title: tl("chat.onit.many", { n: m.n }), "aria-label": tl("chat.onit.many", { n: m.n }), text: String(m.n), onclick: () => chatToggleReqs(row) }));
-  }
   row.line = m;
   row.meta = el("span", { class: "wait-meta" });
   row.wline.append(row.meta);
@@ -783,32 +775,9 @@ function chatBackRow(m, now) {
   } else {
     // the strip is on every page: a press on a line that has no press of its own, off its links and buttons, opens the chat (where the session's thread is) from any other page
     // a row of a request carries the prompt's uuid (`mid`): the press opens the chat at that prompt and lights it (openAt, focusEntry)
-    // a row of several requests opens into them on a press (the badge or the row); each request then goes to its own prompt
-    row.addEventListener("click", (e) => { if (!(e.target.closest && e.target.closest("a, button"))) { if (m.n > 1 && Array.isArray(m.reqs)) chatToggleReqs(row); else chatToPrompt(m); } });
+    row.addEventListener("click", (e) => { if (!(e.target.closest && e.target.closest("a, button"))) chatToPrompt(m); });
   }
-  if (m.n > 1 && Array.isArray(m.reqs)) chatPaintReqs(row, now);
   return row;
-}
-// the requests a merged row stands for (`reqs`, newest first), under the row while it is open: each one is a button with its own words and its own time that goes to its prompt.
-// Which rows are open is kept by the newest prompt's id (chatView.reqOpen), so a redraw of the list keeps them open.
-const chatReqKey = (m) => String(m.mid || m.sent || "");
-function chatToggleReqs(row) {
-  const key = chatReqKey(row.line);
-  if (chatView.reqOpen.has(key)) chatView.reqOpen.delete(key); else chatView.reqOpen.add(key);
-  chatPaintReqs(row, Date.now());
-}
-function chatPaintReqs(row, now) {
-  const m = row.line, open = chatView.reqOpen.has(chatReqKey(m)), badge = row.querySelector(".back-n");
-  if (badge) badge.setAttribute("aria-expanded", String(open));
-  row.classList.toggle("reqs-open", open);
-  let ul = row.querySelector(":scope > .back-reqs");
-  if (!open) { if (ul) ul.remove(); return; }
-  if (!ul) {
-    ul = el("ul", { class: "back-reqs" }, ...m.reqs.map((q) => el("li", {}, el("button", { type: "button", class: "back-req", onclick: () => chatToPrompt(q) },
-      el("span", { class: "back-req-text", text: cleanRowText(q.text) || tl("chat.onit.untitled") }), el("span", { class: "back-req-ago" })))));
-    row.append(ul);
-  }
-  m.reqs.forEach((q, i) => { const ago = ul.children[i] && ul.children[i].querySelector(".back-req-ago"); if (ago) ago.textContent = q.sent ? relTime(q.sent * 1000, now) : ""; });
 }
 // from a page that is not the chat view: close the open list and open the chat view, where the chat session's thread and its held reply are
 function chatToPrompt(m) {
@@ -893,20 +862,17 @@ function pruneOpening(d) {
   for (const [uuid, at] of chatView.opening) if (!listed.has(uuid) || now - at > OPENING_MS) chatView.opening.delete(uuid);
 }
 // a row's since text, painted again in place (the minute refresh, refreshChatOnit): the same row is kept, so the list keeps its scroll and its open state.
-// The time is when the owner asked (`sent`); a row of several requests shows the oldest one's, and says so.
+// The time is when the promise was made or the held reply's message was sent (`sent`).
 const chatRowAt = (m) => m.sent || 0;
 // the short time a row shows at the end of its title line (v3-strip.js); chatRowWords, the same in words, stays in the row's long-press line
 function chatRowAgo(m, now) {
-  if (!m.sent) return "";
-  const ago = relTime(m.sent * 1000, now);
-  return m.n > 1 ? tl("chat.onit.oldest", { time: ago }) : ago;
+  return m.sent ? relTime(m.sent * 1000, now) : "";
 }
 const chatRowWords = chatRowAgo;
 // the exact time of a row, said what it is the time of (the hover text, the long-press line)
 function chatRowTimeLabel(m, now) {
   if (!m.sent) return "";
-  const time = chatExactText(m.sent, now);
-  return tl(m.n > 1 ? "chat.onit.oldest" : "chat.onit.asked", { time });
+  return tl("chat.onit.asked", { time: chatExactText(m.sent, now) });
 }
 function paintBackRow(row, now) {
   const m = row.line, kids = [], at = m.sent;
@@ -915,7 +881,6 @@ function paintBackRow(row, now) {
   if (at) kids.push(el("span", { text: chatRowWords(m, now), title: label }));
   if (at && row.classList.contains("show-exact")) kids.push(el("span", { class: "wait-exact", text: label }));
   row.meta.replaceChildren(...kids);
-  if (m.n > 1 && Array.isArray(m.reqs)) chatPaintReqs(row, now);      // each request's own time moves with the minute
 }
 // a long press on a row on touch shows its exact time under the since text (a second long press hides it); the press does not follow the row's link,
 // and a finger's long-press menu is not opened. A mouse has the time as the since text's title instead.

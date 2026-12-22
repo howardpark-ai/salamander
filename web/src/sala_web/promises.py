@@ -1,7 +1,14 @@
-"""The promise record: one small file per `[pre-answer]` reply, opened in the same locked write as the reply's store line.
+"""The promise record: one small file per `[pre-answer]` reply to the owner in the chat, opened in the same locked write as the reply's store line.
 
 A promise is the reply that says "I am on it". It is one record, opened with that reply and never by a guess from the transcript later. The panel of the chat
-(promiserows.py) is a view of the open records; a record closes only when the answer shows in the chat, or, when no report of the drawing came for the fallback time, when the record holds that answer (promisewatch.py).
+(promiserows.py) is a view of the open records. Only a promise to be answered IN THE CHAT is one: a reply to other sessions, or of a session that has no chat screen,
+opens none (chatstore.write_reply), and an open record of that kind made before this rule is voided (`void_outside`).
+
+CLOSING. Three things close a record, and time is none of them:
+  shown               the chat drew the reply that names the record in its `kept` mark (promisewatch.reconcile)
+  settled             someone named the drawn reply that answered it, for an answer with no mark (`settle`: sala chat settle)
+  purged_on_request   the owner asked for the row to go (`remove`: sala chat remove); it never comes back
+"Drew" is the page's own report, the delivered log (`drawn`). A reply that is stored, held back or unread by the page is not drawn, and closes nothing.
 
 Shape. A record is <state>/chat-record/promises/<session stem>.<seq>.json, one JSON object:
   id         the store line's id (`r:<session>:<seq>`), fixed for life
@@ -10,24 +17,23 @@ Shape. A record is <state>/chat-record/promises/<session stem>.<seq>.json, one J
   reply_id   the store line's id (the same as `id`: the record is the line's promise)
   opened_at  the line's time, in milliseconds
   text       the reply's first clause (`clause_of`)
-  asked      the owner's message the reply answered, when the store holds one before it: {id (its store line), ts, title (his own words)}; `mid` is added when
-             the transcript's copy of it is known (the uuid the thread draws it under)
-  state      "open", "void" when the reply was refused, or "closed"
-  closed_by  the chat message that showed the answer (why "shown"); absent for a timeout
-  why        "shown" or "timeout"
+  asked      the owner's message that started the turn the reply came of: {id (its store line), ts, title (his own words)}; absent when his message did not start it
+             or none is stored. `mid` is added when the transcript's copy of it is known (the uuid the thread draws it under)
+  state      "open", "closed", or "void" (the reply was refused, or `why` "not_in_chat")
+  why        shown, settled, purged_on_request; not_in_chat of a void one
+  closed_by  the chat message that showed the answer, or "owner" (purged_on_request)
   closed_at  milliseconds
-  alert      only of a timeout: {state "due" | "sending" | "sent" | "failed", tries, next}
+  alert      only of an overdue one (promisewatch.py): {state "due" | "sent" | "failed", tries, next, since}
 
 The reply comes first. `chatstore.append` writes the line, then calls `open_for` under the same lock: the record is written whole (a temporary file, then a rename; a
 failed write removes its temporary file). The chat reply is never lost because of the record. When the record cannot be written (folder missing or not writable, disk
 full) the line stays and the failure is logged once with the reply id; a line with no record is the visible sign of it, and a crash between the two writes leaves the
 same state. A record never names a line that was not stored, so a later line never meets a record of another id. The file name carries the number, so a repeated open
-of one id rewrites one file and never makes a second record."""
+of one id is one file, and a record that is closed stays closed."""
 
 from __future__ import annotations
 
 import contextlib
-import datetime
 import fcntl
 import json
 import os
@@ -38,7 +44,9 @@ from . import chatrecord as RC
 
 DIR_NAME = "promises"
 OPEN, VOID, CLOSED = "open", "void", "closed"
-SHOWN, FROM_RECORD, SETTLED = "shown", "record", "settled"
+SHOWN, SETTLED, REMOVED = "shown", "settled", "purged_on_request"      # why a record is closed: these three and no other
+NOT_IN_CHAT = "not_in_chat"      # why an open record was voided (`void_outside`)
+OWNER = "owner"
 _MARK = re.compile(r"^\s*\[for [^\]\n]{1,40}\][ \t]*:?[ \t]*", re.I)
 _CLAUSE_END = re.compile(r"(?<=[.!?\u3002])\s|\n")
 
@@ -81,7 +89,7 @@ def all_records(root: Path) -> list[dict]:
 
 
 def open_for(root: Path, session: str, line: dict, stem: str):
-    """Write the open record of the reply `line` (the dict `append` has just stored). Opening the same id twice is one record. A clause that cannot be made is "" and the record is written all the same: the promise is the reply, not its summary."""
+    """Write the open record of the reply `line` (the dict `append` has just stored). Opening the same id twice is one record, left as it stands: a closed one is not opened again. A clause that cannot be made is "" and the record is written all the same: the promise is the reply, not its summary."""
     try:
         text = clause_of(line.get("body") or "")
     except Exception:      # noqa: BLE001 - the summary is a nicety; the record is not held back by it
@@ -91,6 +99,9 @@ def open_for(root: Path, session: str, line: dict, stem: str):
     except Exception:      # noqa: BLE001 - the same for the words of the request
         asked = None
     path = _path(root, session, line["seq"])
+    had = get(root, session, line["seq"])
+    if had is not None and had.get("id") == line["id"] and had.get("sid") == stem:      # another `sid`: the name went to another session, whose lines count from one again
+        return
     rec = {"id": line["id"], "session": session, "sid": stem, "reply_id": line["id"], "opened_at": line["ts"], "text": text, "state": OPEN if line.get("status") == "ok" else VOID, **({"asked": asked} if asked else {})}
     _write(path, rec)
 
@@ -114,23 +125,26 @@ def _unlink(path: Path) -> None:
 
 
 def clause_of(text: str) -> str:
-    """The first clause of a reply, the row's words when the asking message has none: the label and the owner's mark taken off, up to the first sentence end or line
-    break, cut by stripproject.head_of (never inside a word or a Hangul syllable). "" when nothing is left."""
+    """The first clause of a reply, the row's words when the asking message has none: the label, the owner's mark and the markers at the end taken off, up to the first
+    sentence end or line break, cut by stripproject.head_of (never inside a word or a Hangul syllable). "" when nothing is left."""
     from . import chatturns as CT, stripproject as SP
-    body = _MARK.sub("", CT.split_label(text)[1], count=1).strip()
+    body = _MARK.sub("", CT.split_label(CT.strip_markers(text))[1], count=1).strip()
     return SP.head_of(_CLAUSE_END.split(body, maxsplit=1)[0].strip()) if body else ""
 
 
 def _asked(root: Path, session: str, line: dict, stem: str) -> dict | None:
-    """The owner's last message stored before the reply `line`, or None. Called under the store's append lock."""
+    """The owner's message that started the turn of the reply `line`: his last one stored before it, when it is what started the turn (chatstore.origin_of). None for a turn
+    something else started: his last message is then another matter, and two promises made in such turns are not one request. Called under the store's append lock."""
     from . import chatstore as CS, stripproject as SP
-    found = None
+    before = []
     for r in CS._raw(root, session, stem=stem):
         if r.get("id") == line["id"]:
             break
-        if r.get("kind") == "text" and r.get("from") == "user" and isinstance(r.get("body"), str):
-            found = r
-    return None if found is None else {"id": found["id"], "ts": found.get("ts"), "title": SP.title_of(found["body"])}
+        before.append(r)
+    if CS.origin_of(before) != "human":
+        return None
+    found = [r for r in CS.taken_up(before) if r.get("from") == "user" and isinstance(r.get("body"), str)]
+    return {"id": found[-1]["id"], "ts": found[-1].get("ts"), "title": SP.title_of(found[-1]["body"])} if found else None
 
 
 @contextlib.contextmanager
@@ -159,50 +173,123 @@ def update(root: Path, path: Path, change) -> dict | None:
         return rec
 
 
-def close(root: Path, path: Path, why: str, now_ms: int, closed_by: str = "") -> bool:
-    """Close an open record once; False when it was not open (a second close changes nothing)."""
+def close(root: Path, path: Path, why: str, now_ms: int, closed_by: str) -> bool:
+    """Close an open record once; False when it was not open (a second close changes nothing). Raises ValueError for a `why` that closes nothing."""
+    if why not in (SHOWN, SETTLED, REMOVED):
+        raise ValueError(f"not a reason to close a promise: {why!r}")
+    return _end(root, path, CLOSED, why, now_ms, closed_by=closed_by)
+
+
+def _end(root: Path, path: Path, state: str, why: str, now_ms: int, **more) -> bool:
     def change(rec):
         if rec.get("state") != OPEN:
             return False
-        rec.update(state=CLOSED, why=why, closed_at=int(now_ms))
-        if closed_by:
-            rec["closed_by"] = closed_by
+        rec.update(state=state, why=why, closed_at=int(now_ms), **more)
         return True
     return update(root, path, change) is not None
 
 
-def _drawn_reply(root: Path, rec: dict, mid: str) -> bool:
-    """Whether the delivered log holds `mid` as a reply drawn to the record's session at or after the record opened (the id `sala chat log` prints)."""
+def drawn(root: Path, name: str) -> dict[str, float]:
+    """{message id: when the page reported it, epoch seconds} of the replies the chat has drawn of session `name`, under any name it had (the delivered log's own lines). An id
+    is the store line's or the transcript copy's, whichever the thread drew. What is not here is not in the chat, as far as anyone can tell."""
+    from . import chatrendered as RN, chatstore as CS, sessionref as SR
+    stems = CS.stems_of(root, name)
+    return RN.drawn(root, lambda who: CS._safe_stem(who) in stems or any(SR.names_id(s, who) for s in stems))
+
+
+def is_answer(d: dict) -> bool:
+    """Whether the store line `d` is a reply that can answer a promise in the chat: the session's own words to the owner, not refused, and not itself a promise."""
+    return d.get("kind") == "text" and d.get("from") != "user" and d.get("to") == "user" and d.get("status") == "ok" and d.get("label") != "pre-answer"
+
+
+def _open_record(root: Path, record_id: str) -> tuple[Path, dict] | str:
+    """The open record `record_id` as (path, record), else why there is none."""
+    hits = [(p, r) for p, r in entries(root) if r["id"] == record_id]
+    if not hits:
+        return "no such record"
+    return next(((p, r) for p, r in hits if r.get("state") == OPEN), "the record is not open")
+
+
+def settle(root: Path, record_id: str, mid: str, now_ms: int, transcripts=()) -> str:
+    """Close the open record `record_id` by naming the reply `mid` that answered it (`why: "settled"`), for an answer with no `kept` mark, which no rule can find. `mid` is an
+    id `sala chat log` prints: a store line's, or that of the reply's copy in one of `transcripts` (the session's conversation files, newest first). Refused: a reply
+    the chat has not drawn (held back, or not reached yet), a `[pre-answer]`, one older than the promise, and one that can be found in neither. "" when closed, else why not."""
     from . import chatrendered as RN, chatstore as CS
-    for name in (RN.LOG_NAME + ".1", RN.LOG_NAME):
+    hit = _open_record(root, record_id)
+    if isinstance(hit, str):
+        return hit
+    path, rec = hit
+    name, since = str(rec.get("session") or ""), rec.get("opened_at") or 0
+    if RN.fold(mid) not in drawn(root, name):
+        return "that reply is not shown in the chat: get it into the chat first, then name the id `sala chat log` prints for it"
+    line = next((d for d in CS.lines(root, name, archive=True) if d.get("id") == mid), None)
+    got = None if line is None else (line.get("ts") or 0, "" if is_answer(line) else "that message is no answer to the owner (an interim reply, a refused one or not a reply)")
+    if got is None:
+        got = _in_transcripts(transcripts, mid)
+    if got is None:
+        return "that reply is found in neither the chat record nor the session's conversation"
+    at, no = got
+    if no:
+        return no
+    if at < since:
+        return "that reply is older than the promise"
+    return "" if close(root, path, SETTLED, now_ms, mid) else "the record is not open"
+
+
+def _in_transcripts(paths, uuid: str) -> tuple[int, str] | None:
+    """(when it was written in ms, why it is no answer or "") of the reply `uuid` in the first of `paths` that holds it; None when none does."""
+    from . import chatturns as CT
+    for p in paths:
         try:
-            lines = (Path(root) / name).read_text("utf-8", errors="replace").splitlines()
+            with open(p, encoding="utf-8", errors="replace") as f:
+                for raw in f:
+                    if uuid not in raw:
+                        continue
+                    try:
+                        d = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if not isinstance(d, dict) or d.get("uuid") != uuid:
+                        continue
+                    r = CT.reply_of(d, False)
+                    if r is None or CT.split_label(r["text"])[0] == "pre-answer":
+                        return 0, "that message is no answer to the owner (an interim reply or not a reply)"
+                    return r["ts"] or 0, ""
         except OSError:
             continue
-        for line in lines:
-            cols = line.split("\t")
-            if len(cols) >= 4 and cols[2] == mid and cols[3] == "assistant" and CS.write_stem(Path(root), cols[1]) == rec.get("sid"):
-                if datetime.datetime.fromisoformat(cols[0]).timestamp() >= (rec.get("opened_at") or 0) // 1000:
-                    return True
-    return False
+    return None
 
 
-def settle(root: Path, record_id: str, mid: str, now_ms: int) -> str:
-    """Close the open record `record_id` by naming the chat message `mid` that answered it (`why: "settled"`): for an answer that carried no `kept` mark, which no rule
-    can find. `mid` is a reply to the owner stored after the promise, or the id of one the delivered log holds. "" when closed, else why it was refused."""
-    from . import chatstore as CS
-    hit = next(((p, r) for p, r in entries(root) if r["id"] == record_id), None)
-    if hit is None:
-        return "no such record"
+def remove(root: Path, record_id: str, now_ms: int) -> str:
+    """Take a row off the panel because the owner asked for it (`why: "purged_on_request"`): the open record `record_id` and the other open ones of the same message of his,
+    which are one row. A removed record stays closed. "" when done, else why not."""
+    hit = _open_record(root, record_id)
+    if isinstance(hit, str):
+        return hit
     path, rec = hit
-    if rec.get("state") != OPEN:
-        return "the record is not open"
-    later = mid != rec.get("reply_id") and any(
-        d.get("id") == mid and d.get("kind") == "text" and d.get("from") != "user" and d.get("to") == "user" and d.get("status") == "ok" and d.get("ts", 0) >= (rec.get("opened_at") or 0)
-        for d in CS.lines(root, str(rec.get("session") or "")))
-    if not later and not _drawn_reply(root, rec, mid):
-        return "that message is not an answer in the chat record: no reply to the owner with this id after the promise"
-    return "" if close(root, path, SETTLED, now_ms, mid) else "the record is not open"
+    ask = (rec.get("asked") or {}).get("id")
+    row = [p for p, r in entries(root) if ask and r.get("state") == OPEN and r.get("sid") == rec.get("sid") and (r.get("asked") or {}).get("id") == ask]
+    done = [close(root, p, REMOVED, now_ms, OWNER) for p in dict.fromkeys([path, *row])]
+    return "" if done[0] else "the record is not open"
+
+
+def void_outside(root: Path, name: str, now_ms: int) -> int:
+    """Void (`why: "not_in_chat"`) each open record that promises the owner nothing in the chat of session `name`: one of another session, and one whose store line went to
+    other sessions. They were opened before `chatstore.write_reply` left them out. Nothing is voided when `name` is no session the registry knows (a wrong setting says
+    nothing about the others), nor a record whose line is not found. Returns how many."""
+    from . import chatstore as CS, sessionref as SR
+    if SR.find(CS._registry_rows(root), name) is None:
+        return 0
+    open_ones = [(p, r) for p, r in entries(root) if r.get("state") == OPEN]
+    if not open_ones:
+        return 0
+    stems = CS.stems_of(root, name)
+    mine = [(p, r) for p, r in open_ones if r.get("sid") in stems]
+    out = [p for p, r in open_ones if r.get("sid") not in stems]
+    if mine:
+        to = {d["id"]: d.get("to") for d in CS.lines(root, name)}
+        out += [p for p, r in mine if to.get(r["id"], "user") != "user"]
+    return sum(_end(root, p, VOID, NOT_IN_CHAT, now_ms) for p in out)
 
 
 def entries(root: Path) -> list[tuple[Path, dict]]:
@@ -219,9 +306,9 @@ def entries(root: Path) -> list[tuple[Path, dict]]:
 
 
 def of_session(root: Path, session: str) -> list[tuple[Path, dict]]:
-    """`entries` of one session, by the stem its lines are stored under: its registry id (kept through a rename), else its name's own stem (a record made before it had one)."""
+    """`entries` of one session, whatever it was called when each was opened (chatstore.stems_of)."""
     from . import chatstore as CS
-    stems = {CS.write_stem(Path(root), session), CS._stem(session)}
+    stems = CS.stems_of(root, session)
     return [(p, r) for p, r in entries(root) if r.get("sid") in stems]
 
 
@@ -230,12 +317,12 @@ def open_of(root: Path, name: str) -> list[tuple[Path, dict]]:
 
 
 def answered(rows: list[dict], records: list[dict]) -> dict[str, list[dict]]:
-    """{record id: the store lines (oldest first) of the replies to the owner that carry its `kept` mark}; `rows`: the session's store lines (chatstore.lines)."""
+    """{record id: the store lines (oldest first) of the replies that name it in their `kept` mark (`is_answer`)}; `rows`: the session's store lines (chatstore.lines)."""
     want = {r["id"] for r in records}
     out: dict[str, list[dict]] = {}
     for d in rows:
-        if d.get("kind") == "text" and d.get("from") != "user" and d.get("to") == "user" and d.get("status") == "ok":
-            for i in d.get("kept") or []:
+        if d.get("kept") and is_answer(d):
+            for i in d["kept"]:
                 if i in want:
                     out.setdefault(i, []).append(d)
     return out

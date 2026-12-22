@@ -7,6 +7,8 @@
 #           array; another session's lines never show; --since and --until narrow them; no log at all prints nothing and exits 0
 #   delivered  `chat delivered` through the registry and projects folder the dispatcher passes: a wrong id, no id and an unknown session exit 2; a made-up
 #           transcript gives waiting (sent), answered (the peer's reply landed), then drawn (the digesting reply is in the delivered log), in SALA_TZ
+#   settle, remove  through the dispatcher: a wrong call exits 2; a record that is not there and a reply the chat never showed are refused (exit 1); a shown answer
+#           closes the record, and `remove` closes one the owner asked to have removed (web/tests/test_promise_panel.py holds the rules)
 #   check   exit 0 for a message that was rendered (by its whole text, its whole id or hash), 1 for one that was not, a session with no log, and a message of another
 #           session; --check prints one last line (check found / check not found); a wrong call exits 2
 # Usage: bash tests/chat.sh   (exit 0 = pass; a second)
@@ -38,6 +40,27 @@ out=$($S settle 2>&1); rc=$?
 [ "$rc" = 2 ] && [[ $out == *"usage: sala chat settle"* ]] && ok "settle: no ids: exit 2 and its usage" || bad "settle bare: rc=$rc [$out]"
 out=$($S settle r:chat-a:1 msg-first-one 2>&1); rc=$?
 [ "$rc" = 1 ] && [[ $out == *"refused: no such record"* ]] && ok "settle: a record that is not there: refused, exit 1" || bad "settle unknown record: rc=$rc [$out]"
+
+out=$($S remove 2>&1); rc=$?
+[ "$rc" = 2 ] && [[ $out == *"usage: sala chat remove"* ]] && ok "remove: no id: exit 2 and its usage" || bad "remove bare: rc=$rc [$out]"
+out=$($S remove r:chat-a:1 2>&1); rc=$?
+[ "$rc" = 1 ] && [[ $out == *"refused: no such record"* ]] && ok "remove: a record that is not there: refused, exit 1" || bad "remove unknown record: rc=$rc [$out]"
+P=$SALA_STATE_DIR/chat-record/promises
+mkdir -p "$P" "$SALA_STATE_DIR/chat-record/store"
+for n in 1 2; do
+    printf '{"id": "r:chat-a:%s", "session": "chat-a", "sid": "", "reply_id": "r:chat-a:%s", "opened_at": 100%s, "text": "Looking.", "state": "open"}\n' "$n" "$n" "$n" > "$P/chat-a.$n.json"
+    printf '{"id": "r:chat-a:%s", "seq": %s, "ts": 100%s, "from": "chat-a", "to": "user", "kind": "text", "label": "pre-answer", "body": "Looking.", "status": "ok"}\n' "$n" "$n" "$n"
+done > "$SALA_STATE_DIR/chat-record/store/chat-a.jsonl"
+printf '{"id": "r:chat-a:3", "seq": 3, "ts": 2000, "from": "chat-a", "to": "user", "kind": "text", "label": "answer", "body": "Done.", "status": "ok"}\n' >> "$SALA_STATE_DIR/chat-record/store/chat-a.jsonl"
+state() { python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); print(r["state"], r.get("why"), r.get("closed_by"))' "$P/chat-a.$1.json"; }
+out=$($S settle r:chat-a:1 r:chat-a:3 2>&1); rc=$?
+[ "$rc" = 1 ] && [[ $out == *"not shown in the chat"* ]] && [ "$(state 1)" = "open None None" ] && ok "settle: a reply the chat never showed: refused, the record stays open" || bad "settle not shown: rc=$rc [$out] [$(state 1)]"
+printf '2026-12-04T18:00:00+09:00\tchat-a\tr:chat-a:3\tassistant\t%s\tDone.\n' abc123abc123 > "$L"
+out=$($S settle r:chat-a:1 r:chat-a:3 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(state 1)" = "closed settled r:chat-a:3" ] && ok "settle: a shown answer closes the record" || bad "settle shown: rc=$rc [$out] [$(state 1)]"
+out=$($S remove r:chat-a:2 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(state 2)" = "closed purged_on_request owner" ] && ok "remove: the record is closed as the owner's removal" || bad "remove: rc=$rc [$out] [$(state 2)]"
+rm -rf "$SALA_STATE_DIR/chat-record" "$L"
 
 # -- no log ----------------------------------------------------------------------------------------------------------------------------------
 out=$($S log --session chat-a 2>&1); rc=$?

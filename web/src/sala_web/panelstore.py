@@ -626,17 +626,26 @@ def apply(facts: dict, lines: list, since: float, memo: dict | None = None) -> d
     return {**facts, "messages": messages, "replies": replies}
 
 
-def peer_held(lines: "_Lines", memo: dict, replies: list, owner: str, now: float, drawable: frozenset, released: frozenset) -> list[list[dict]]:
-    """The replies the chat holds back that came of a turn another session started (chatview.holds, the screen's own rule), by turn, oldest first: each group is the
-    replies written since the owner's last message, none once he has written after the newest one (he has answered past it), [{"id": the store line's id, "ts": ms, "text": its body, "copy": the uuid of its transcript copy or None}].
-    The strip lists one answer-ready row for each. Read from the work the last `apply` kept in `memo` (the same `lines`, the pairing of the store's replies to the
+def store_ids(lines: "_Lines", memo: dict, replies: list, uuids: frozenset) -> dict[str, str]:
+    """{the uuid of a transcript reply: the id of the store line it is the copy of}, for the ones of `uuids` the last `apply` paired (`memo`, `replies`: as in peer_held)."""
+    cols, pairing = memo.get("cols"), memo.get("pairing")
+    if not uuids or cols is None or cols[0] is not lines or pairing is None:
+        return {}
+    took = pairing["assistant"].assign
+    return {replies[j]["uuid"]: lines.ids[k] for k, j in zip(cols[3], took) if j is not None and j < len(replies) and replies[j].get("uuid") in uuids}
+
+
+def peer_held(lines: "_Lines", memo: dict, replies: list, owner: str, now: float, drawable: frozenset, released: frozenset) -> tuple[list[list[dict]], bool]:
+    """(the replies the chat holds back that came of a turn another session started (chatview.holds, the screen's own rule), by turn, oldest first: each group is the
+    replies with no message of the owner's between, [{"id": the store line's id, "ts": ms, "text": its body, "copy": the uuid of its transcript copy or None}];
+    whether he has written since the newest of them: the chat still hides them then, and he has gone on without them). Read from the work the last `apply` kept in `memo` (the same `lines`, the pairing of the store's replies to the
     transcript's `replies`, the facts' replies as `apply` was given them): no read of the transcript or the store, and a pass over the day's replies for the few that
-    are candidates. [] when `apply` has not worked on `lines` (no store line in the day). `drawable`: chatcausal.drawable; `released`: chatsuperseded.released."""
+    are candidates. No group when `apply` has not worked on `lines` (no store line in the day). `drawable`: chatcausal.drawable; `released`: chatsuperseded.released."""
     from . import chatturns as CT
     from . import chatview as CV
     cols, pairing = memo.get("cols"), memo.get("pairing")
     if cols is None or cols[0] is not lines or pairing is None:
-        return []
+        return [], False
     asst, peers, ids, at, role = cols[3], lines.peer, lines.ids, lines.ts, lines.role
     took = pairing["assistant"].assign
     mark = CT._mark_re(owner)
@@ -655,6 +664,4 @@ def peer_held(lines: "_Lines", memo: dict, replies: list, owner: str, now: float
         else:
             out.append([{"id": ids[k], "ts": at[k], "text": body, "copy": copy}])
         last = k
-    if out and "user" in role[last + 1:]:      # the owner has written since the newest held reply: every group is covered, and the chat still hides them (chatview.holds)
-        return []
-    return out
+    return out, bool(out) and "user" in role[last + 1:]

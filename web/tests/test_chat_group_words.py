@@ -74,7 +74,6 @@ const chatView = { data: null, waitOpen: false, waitTab: "move", waitRove: "move
   ["wait", "onit", "onitList", "moveNone", "moveTab", "moveLine", "band", "bandLine", "bandFold", "bandPop", "help", "pop"].map((k) => [k, mkEl()])) };
 chatView.ui.bandOpen = () => {};
 const chatLoadFold = () => false;   // the fold is kept in the browser: not under test here (test_chat_wait_fold_ui.py)
-%(prompts)s
 const chatHelp = () => {};   // opening and shutting the (?) box: not under test here (its lines are: chatHelpParts, chatHelpText)
 %(view)s
 %(group_word)s
@@ -113,7 +112,6 @@ def run_cases(cases: list[dict], page_lang: str = "en") -> list:
         "entry": piece(r"function paintChatEntry\(\) \{.*?\n\}\n"),
         "wait": piece(r"function paintChatWait\(\) \{.*?\n\}\n"),
         "help_text": piece(r"function chatHelpParts\(group\) \{.*?function chatHelpText\(parts\) \{.*?\n\}\n"),
-        "prompts": piece(r"function chatPromptCount\(rows\) \{[^\n]*\}\n"),
         "count": piece(r"const chatMoveCount = .*?;\n"),
         "bar": piece(r"function paintChatBar\(n, group, open\) \{.*?\n\}\n"),
         "band": piece(r"function paintChatBand\(onIt, onCount, group\) \{.*?\n\}\n"),
@@ -243,7 +241,6 @@ def test_a_change_of_language_repaints_the_strip_and_the_chip_in_the_other_langu
         "entry": piece(r"function paintChatEntry\(\) \{.*?\n\}\n"),
         "wait": piece(r"function paintChatWait\(\) \{.*?\n\}\n"),
         "help_text": piece(r"function chatHelpParts\(group\) \{.*?function chatHelpText\(parts\) \{.*?\n\}\n"),
-        "prompts": piece(r"function chatPromptCount\(rows\) \{[^\n]*\}\n"),
         "count": piece(r"const chatMoveCount = .*?;\n"),
         "bar": piece(r"function paintChatBar\(n, group, open\) \{.*?\n\}\n"),
         "band": piece(r"function paintChatBand\(onIt, onCount, group\) \{.*?\n\}\n"),
@@ -269,7 +266,6 @@ def test_before_the_first_answer_and_with_no_chat_session_the_entry_is_hidden_wi
         "entry": piece(r"function paintChatEntry\(\) \{.*?\n\}\n"),
         "wait": piece(r"function paintChatWait\(\) \{.*?\n\}\n"),
         "help_text": piece(r"function chatHelpParts\(group\) \{.*?function chatHelpText\(parts\) \{.*?\n\}\n"),
-        "prompts": piece(r"function chatPromptCount\(rows\) \{[^\n]*\}\n"),
         "count": piece(r"const chatMoveCount = .*?;\n"),
         "bar": piece(r"function paintChatBar\(n, group, open\) \{.*?\n\}\n"),
         "band": piece(r"function paintChatBand\(onIt, onCount, group\) \{.*?\n\}\n"),

@@ -1,8 +1,7 @@
 """The time a row of the "In progress" list shows on hover says what it is the time of (a headless Chromium; skipped where none is installed, GitHub CI runs it).
 
-For a row of one request and a row of several (the oldest one's time), in English and Korean, at 320, 360 and 390 px:
-  - the row's hover text and the hover text of the short time at the end of the title line carry the words, then the exact time:
-    "asked T", "oldest T" (the Korean pages the same in Korean);
+In English and Korean, at 320, 360 and 390 px:
+  - the row's hover text and the hover text of the short time at the end of the title line carry the words, then the exact time: "asked T" (the same in Korean);
   - a touch long-press on the row shows the same words and time as its exact line;
   - the short time ("5m") and the row words are not changed;
   - inside the wait (the long-press line open), the row, the title and the short time do not overlap and the page has no sideways scroll.
@@ -32,19 +31,16 @@ def cp(*codes: int) -> str:
 
 
 ASKED_KO = cp(0xC694, 0xCCAD)
-OLDEST_KO = cp(0xAC00, 0xC7A5, 0x20, 0xC624, 0xB798, 0xB41C)
 
 # title -> the pattern its hover text must match, in each language
 EXPECT = {
     "request": {"en": rf"asked {T}", "ko": rf"{ASKED_KO} {T}"},
-    "several": {"en": rf"oldest {T}", "ko": rf"{OLDEST_KO} {T}"},
+    "second": {"en": rf"asked {T}", "ko": rf"{ASKED_KO} {T}"},
 }
 
 
 def motion(now: int) -> list[dict]:
-    asked = now - 19 * HOUR
-    reqs = [{"mid": "u2", "text": "Row several", "sent": now - HOUR}, {"mid": "u1", "text": "an earlier request", "sent": asked}]
-    return [{"text": "Row request", "state": "working", "sent": asked}, {"text": "Row several", "state": "working", "sent": asked, "n": 2, "reqs": reqs}]
+    return [{"text": "Row second", "state": "working", "sent": now - HOUR}, {"text": "Row request", "state": "working", "sent": now - 19 * HOUR}]
 
 
 # per row: the row's hover text, the short time's hover text and text, the exact line after a touch long-press, and the boxes
@@ -53,7 +49,7 @@ READ = r"""(async () => {
   const rows = [...document.querySelectorAll('#chat-strip-onit-panel .back-row')];
   const out = {};
   for (const row of rows) {
-    const title = row.querySelector('.v3-title, .wait-title, .wait-link'), key = title.textContent.includes('several') ? 'several' : 'request';
+    const title = row.querySelector('.v3-title, .wait-title, .wait-link'), key = title.textContent.includes('second') ? 'second' : 'request';
     const ago = row.querySelector('.v3-ago');
     const before = { tip: row.title, agoTip: ago.title, agoText: ago.textContent, aria: ago.getAttribute('aria-label') };
     row.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true }));

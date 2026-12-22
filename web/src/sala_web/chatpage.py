@@ -104,24 +104,22 @@ def waiting(board_doc: dict, your_move: list[dict] | None = None) -> list[dict]:
 
 
 def panel(state_dir: Path, name: str, sess, projects_dir: Path, owner: str, now_ms: int, cache: dict) -> list[dict]:
-    """The panel's rows: the open promise records of session `name`, with what the chat store says of each one's reply (promiserows.compute). A failed read of the
-    store or of the held replies leaves every record a working row: a record is never dropped for it."""
+    """The panel's rows: the open promise records of session `name`, with what the chat store says of each one's reply, and the replies the chat holds back
+    (promiserows.compute). A failed read of the store or of the held replies drops no record: its row says less."""
     from . import chatcausal as CC, chatstore as CST     # here, not at the top: both build on chatkeep, which imports this module
     records = [r for _, r in PM.open_of(state_dir, name)]
-    if not records:
-        return []
     answered, held = {}, []
     try:
         # the store is read again only when its file or the set of open records changed: a poll every few seconds does not parse the day's lines each time
         key = (PS.stamp(state_dir, name), tuple(sorted(r["id"] for r in records)))
         memo = cache.setdefault("promise-answered", {})
-        if memo.get(name, (None,))[0] != key:
+        if records and memo.get(name, (None,))[0] != key:
             memo[name] = (key, {i: lines[-1]["id"] for i, lines in PM.answered(CST.lines(state_dir, name), records).items()})
-        answered = memo[name][1]
-        if answered and sess is not None:
-            held = SS.peers(sess, projects_dir, state_dir, now_ms / 1000, cache.setdefault("strip", {}), CC._FACTS, CC._LOCK, owner)
+        answered = memo[name][1] if records else {}
     except Exception as ex:      # noqa: BLE001
         log.warning("promise panel: replies not read: %s", type(ex).__name__)
+    if sess is not None:
+        held = SS.held(sess, projects_dir, state_dir, now_ms / 1000, cache.setdefault("strip", {}), CC._FACTS, CC._LOCK, owner)
     return PW.compute(records, answered, held)
 
 
@@ -132,8 +130,8 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     session). `cache` (a dict kept by the caller) holds the last read of a transcript, keyed by its size and time, so a poll of an unchanged
     file costs a stat (the strip's counts). `your_move`: the owner's whole Your move list when stackshot's read has one (yourmove.py), else None.
     `group`: stackshot's own name for that group, {"en", "ko"}, when its answer carried one (yourmove.py), else None: the strip's words use it in place of sala's own.
-    `motion` in the answer: the rows of the "Waiting for an answer" panel, one view of the session's open promise records (promiserows.py): nothing else makes a
-    row, and nothing here closes a record (promisewatch.py does). `count` is the length of `motion`. `rendered_dir`: sala's state directory, with the records, the
+    `motion` in the answer: the rows of the "Waiting for an answer" panel, one view of the session's open promise records and held replies (promiserows.py): nothing
+    else makes a row, and nothing here closes a record (promisewatch.py does). `count` is the length of `motion`. `rendered_dir`: sala's state directory, with the records, the
     chat store and the delivered log (chatrendered.py). `not_reached`: the boards the feeds could not read, [{"board", "reason"}] (board.not_reached), passed on as
     `notReached` (only when there is one): the strip says so for each, never leaves a board out unsaid."""
     kept_today, kept_lines, floor = 0, 0, False

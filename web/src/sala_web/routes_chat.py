@@ -84,7 +84,7 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
                 log.warning("promise: close failed: %s", type(ex).__name__)
         return JSONResponse({"ok": True, "written": n})
 
-    peer_cache: dict = {}      # the strip's read of the open route's own (stripsource.peers): a tap is rare, so a cold read of it is no cost to the polls
+    peer_cache: dict = {}      # the strip's read of the open route's own (stripsource.held): a tap is rare, so a cold read of it is no cost to the polls
 
     async def api_chat_open(request: Request) -> Response:
         # a click on the head "Reply ready" row (chatopen.py): the chat session is asked to write the answer fresh from the chat record. With a live session one prompt is
@@ -122,10 +122,11 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
             if uuid in CS.uuids(state_dir) or uuid in CS.released(state_dir):
                 return 200, {"ok": True, "again": True, "opened": uuid}      # opened already: no new turn
             if sess is not None:      # a held reply of a turn another session started (the chat's hold, chatview.holds): the tap releases it, and the chat draws it
-                group = next((g for g in SS.peers(sess, settings.projects_dir, state_dir, time.time(), peer_cache, CC._FACTS, CC._LOCK, owner) if g[0]["id"] == uuid), None)
-                if group is not None:
-                    CS.add(state_dir, [m["id"] for m in group], key="released")
-                    return 200, {"ok": True, "again": False, "opened": uuid, "released": [m["id"] for m in group]}
+                held = SS.held(sess, settings.projects_dir, state_dir, time.time(), peer_cache, CC._FACTS, CC._LOCK, owner)
+                ids = next((h["release"] for h in held if h["answer"] == uuid and h.get("release")), None)
+                if ids is not None:
+                    CS.add(state_dir, ids, key="released")
+                    return 200, {"ok": True, "again": False, "opened": uuid, "released": ids}
             first = frozenset()
             if sess is not None:      # a session that is not listed at all has no transcript to read the queue from: the original is still given back
                 queue = CC.held(path, owner, state_dir)

@@ -27,8 +27,8 @@ none itself):
   GET  /api/chat                  the data of the session's entry and strip, and of nothing else:
                                   {configured, session, name, present: live|sleeping|absent, busy, keptToday, keptTodayFloor, keptLines (how many
                                   kept-back lines the session's own view draws today, which also counts a turn he then spoke into), waiting (his moves:
-                                  stackshot's Your move list, else the board feed), motion (the rows of the "Waiting for an answer" band: the chat session's open promise records,
-                                  [{id, text, state, sent, mid, n?, reqs?, ...}], promiserows.py), count (the length of motion: the header number, the page counts nothing itself); with no
+                                  stackshot's Your move list, else the board feed), motion (the rows of the "Waiting for an answer" band: the open promise records, one row for each of
+                                  his messages, and the held replies: [{id?, text, state, sent, mid?, answer?, pressable?, reply_head?}], promiserows.py), count (the length of motion: the header number, the page counts nothing itself); with no
                                   session set just {configured: false} (read-only; it sends nothing, the composer uses /api/s/<pid>/send)
   POST /api/chat/rendered         the page's report of what the chat view put on a visible screen (chatrendered.py): {"items": [{"id", "kind", "text"}, ...]}
                                   (a row: {"kind": "row", "at", "text"}), at most 100 and 64 KB -> {"ok": true, "written": n}; each message once for the

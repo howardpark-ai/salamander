@@ -91,7 +91,7 @@ class Row:
     reply_head: str = ""        # deliver-now, answer-ready: the first HEAD_CHARS characters of the reply, one line, an ellipsis when cut ("" when the reply has no text fact)
     due_handoff: bool = False   # answer-ready: the reply has been held HANDOFF_AFTER or more (from the reply's time)
     sent: float | None = None   # when he sent the message (the time its bubble shows); unlike `since` it never moves with the state
-    handoffs: tuple = ()        # the ids of the stackshot messages the row's work sent (a board item filed for one of them stands in for the row: panelrows.py)
+    handoffs: tuple = ()        # the ids of the stackshot messages the row's work sent
     only_handoffs: bool = False  # every work of the row is such a message
 
 

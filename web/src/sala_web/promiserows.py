@@ -1,56 +1,52 @@
-"""The rows of the "Waiting for an answer" panel: the open promise records (promises.py) of the chat session, and nothing else. A prompt, a board item or a peer
-message alone is no row. The header number is the sum of the rows' counts (`count`, sent beside it), so the header and the rows can never disagree.
+"""The rows of the "Waiting for an answer" panel: the open promise records (promises.py) of the chat session, and the replies the chat holds back. A prompt, a board
+item or a message of another session is no row by itself.
 
-A row's state says where the answer stands, read from the store lines that carry `kept:<record id>`: none yet (`working`), written and held back
-(`answer-ready`: the row's press releases it, POST /api/chat/open), or written and not yet drawn (`arrived`). Only promisewatch closes a record.
+One row is one message of the owner's: the records that name the same one (`asked.id`) are one row, with the id, the words and the time of the oldest. A record that names
+none has its own. The header number is the number of rows (`count`), so what it says is what he sees without a tap.
 
-The words of a row are the owner's own (the record's `asked.title`, quoted lines left out), else the first clause of the reply that made the promise. The records
-still being worked are ONE row: `n` says how many, `sent` is the OLDEST record's own open time (the row says so in words), and `reqs` lists each request (`mid`, `text`,
-`sent`) newest first, for the page to open the row into, each going to its own prompt. The order is newest first. There is no cap: the panel scrolls."""
+A row's state says where the answer stands: none written (`working`), written and not drawn (`arrived`), or held back (`answer-ready`: a press opens it, POST
+/api/chat/open, when `pressable`). A held reply that belongs to no row is a row of its own, or nothing could open it; except one of another session's turn that he has
+already written past (`past`), which the chat leaves out for good. Only promisewatch closes a record.
+
+The words of a row are the owner's own (`asked.title`, quoted lines left out), else the first clause of the reply that made the promise. Newest first. There is no cap: the
+panel scrolls."""
 
 from __future__ import annotations
 
 from . import stripproject as SP
 
-
-def _row(rec: dict) -> dict:
-    asked = rec.get("asked") or {}
-    mid = asked.get("mid") or asked.get("id")
-    at = int((rec.get("opened_at") or 0) // 1000)
-    return {"id": rec["id"], "text": asked.get("title") or rec.get("text") or "", "state": SP.WORKING, "sent": at, **({"mid": mid} if mid else {})}
+_FAR = {SP.WORKING: 0, "arrived": 1, SP.ANSWER_READY: 2}      # how far an answer has come: a row of several records shows the furthest
 
 
-def _one_row(rows: list[dict]) -> dict:
-    """The rows being worked (newest first) as one: the newest's `id` and `mid`, titled by the newest with words, the oldest's time, `n` and `reqs` (only past one)."""
-    title = next((r["text"] for r in rows if r["text"]), "")
-    out = {**rows[0], "text": title, "sent": min(r["sent"] for r in rows)}
-    if len(rows) > 1:
-        out["n"] = len(rows)
-        out["reqs"] = [{"mid": r.get("mid") or "", "text": r["text"], "sent": r["sent"]} for r in rows]
-    return out
+def _ready(h: dict) -> dict:
+    return {"state": SP.ANSWER_READY, "answer": h["answer"], **({"pressable": True} if h["pressable"] else {}), **({"reply_head": h["head"]} if h["head"] else {})}
 
 
-def compute(records: list[dict], answered: dict[str, str] | None = None, held: list[list[dict]] | None = None) -> list[dict]:
-    """`records`: the open records of the session. `answered`: {record id: the store line id of the newest reply that keeps it}. `held`: the held groups of
-    replies (stripsource.peers), each reply {"id", "text", ...}; a kept reply in one makes its row `answer-ready`, its `answer` the group's first id (what the
-    release names)."""
-    answered = answered or {}
-    groups = {m["id"]: g for g in held or [] for m in g}
-    loose: list[dict] = []
-    out: list[dict] = []
-    for rec in sorted(records, key=lambda r: (-(r.get("opened_at") or 0), r["id"])):
-        row = _row(rec)
-        line = answered.get(rec["id"])
-        if line is None:
-            loose.append(row)
-            continue
-        group = groups.get(line)
-        if group:
-            head = SP.head_of(group[0].get("text") or "")
-            row.update(state=SP.ANSWER_READY, answer=group[0]["id"], pressable=True, **({"reply_head": head} if head else {}))
-        else:
-            row["state"] = "arrived"      # written, not drawn yet
-        out.append(row)
-    if loose:
-        out.append(_one_row(loose))
-    return sorted(out, key=lambda r: -r["sent"])
+def _entry(rec: dict, answer: str | None, held: list[dict]) -> dict | None:
+    """The held reply that is the answer to `rec`: the one that has its kept reply (`answer`, a store line id), else the one to the same message of his, else the one that is the
+    promise itself, still waiting to be seen."""
+    mid = (rec.get("asked") or {}).get("mid")
+    return next((h for h in held if answer and answer in h["ids"]), None) or next((h for h in held if mid and h["mid"] == mid), None) \
+        or next((h for h in held if rec["id"] in h["ids"] and not h["past"]), None)
+
+
+def compute(records: list[dict], answered: dict[str, str] | None = None, held: list[dict] | None = None) -> list[dict]:
+    """`records`: the open records of the session. `answered`: {record id: the store line id of the newest reply that keeps it}. `held`: the held replies
+    (stripsource.held)."""
+    answered, held = answered or {}, held or []
+    rows: dict[str, dict] = {}
+    taken: set[str] = set()
+    for rec in sorted(records, key=lambda r: (r.get("opened_at") or 0, r["id"])):      # oldest first: the first record of a message makes the row
+        asked, answer = rec.get("asked") or {}, answered.get(rec["id"])
+        mid = asked.get("mid") or asked.get("id")
+        row = rows.setdefault(asked.get("id") or rec["id"], {"id": rec["id"], "text": asked.get("title") or rec.get("text") or "", "state": SP.WORKING,
+                                                             "sent": int((rec.get("opened_at") or 0) // 1000), **({"mid": mid} if mid else {})})
+        h = _entry(rec, answer, held)
+        if h is not None:
+            taken.add(h["answer"])
+        now = _ready(h) if h is not None else {"state": "arrived"} if answer else {}
+        if _FAR[now.get("state", SP.WORKING)] > _FAR[row["state"]]:
+            row.update(now)
+    alone = [{"text": h["text"] or h["head"], "sent": h["sent"], **({"mid": h["mid"]} if h["mid"] else {}), **_ready(h if h["text"] else {**h, "head": ""})}
+             for h in held if h["answer"] not in taken and not h["past"]]
+    return sorted([*rows.values(), *alone], key=lambda r: -r["sent"])

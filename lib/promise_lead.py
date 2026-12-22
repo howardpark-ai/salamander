@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""promise_lead.py <session> — who hears that a session's promised answer never showed (lib/promise-alert.sh), one name a line, in the order to try: the session that
-spawned it, its project's lead (lib/roster.py), its project's front or board front. The session's registry row is read from stdin (`sessions resolve NAME --json`).
+"""promise_lead.py <session> — who hears that a session's promised answer never showed (lib/promise-alert.sh), one name a line, in the order to try: its
+project's lead (the background agent, lib/roster.py), its project's front or board front, the session that spawned it. The session's registry row is read from stdin (`sessions resolve NAME --json`).
 Never the session itself; no name is no line."""
 
 from __future__ import annotations
@@ -27,11 +27,12 @@ def page_of(key: str, session: str, record) -> tuple[str, dict]:
 
 
 def candidates(session: str, row: dict, record, seats) -> list[str]:
-    names = [str(row.get("spawned_by") or "")]
+    names: list[str] = []
     key, entry = page_of(str(row.get("project") or ""), session, record)
     if entry:
         seat = seats.of(key, entry)
-        names += [seat.lead, seat.contact()[0]]
+        names = [seat.lead, seat.contact()[0]]
+    names.append(str(row.get("spawned_by") or ""))
     out: list[str] = []
     for n in names:
         if n and n != session and n != row.get("name") and n not in out:

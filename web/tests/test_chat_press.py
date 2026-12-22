@@ -86,7 +86,7 @@ def test_a_dead_or_asleep_session_still_has_its_held_reply_listed(w):
 
 def test_the_reply_head_is_set_as_text_never_as_markup():
     app = (STATIC / "app.js").read_text()
-    row = app[app.index("function chatBackRow("):app.index("// the requests a merged row stands for")]
+    row = app[app.index("function chatBackRow("):app.index("// from a page that is not the chat view")]
     assert 'el("div", { class: "back-head", text: m.reply_head })' in row
     assert "m.pressable === true" in row and "oldestHeld" not in row     # the page does not choose which row is pressable: the server marks it
     assert "innerHTML" not in row and "insertAdjacentHTML" not in row
