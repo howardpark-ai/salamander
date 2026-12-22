@@ -10,7 +10,7 @@ What a wrong answer costs: a page that scrolls sideways on a phone, a column wid
 screen drawn without one, or an app that can no longer be installed. NOT covered (docs/test-coverage.md): a real phone's browser and the
 installed app, and live data (long names, many agents, a real board).
 
-Pages: the Overview's Agents, Schedules and Machines tabs, a chat, Search results, the New session page and the Quick session page.
+Pages: the Overview's Agents and Machines tabs, a chat, Search results, the New session page and the Quick session page.
 Stubs: api/schedules (as test_search_ui.py) and the project list of the New session page (stackshot is not run); the page's CDN stylesheet is blocked, so the run needs no network. The Quick session and lane pages are left out: they call sala's CLI, which tests do not run.
 """
 

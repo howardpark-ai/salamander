@@ -5,7 +5,7 @@ nine others, as test_v3_rail_ui.py builds it):
   - Advanced off: the Chat / Terminal switch, the session's facts, the Shell button and its drawer, the Schedules and Machines rows are not in the page
     (not found by a selector: absent is not hidden), and the Overview has no Agents or Machines tab, no table and no machines panel; its tab
     bar holds the Usage analysis tab alone and the panel is drawn and opens first (390 and 1280 px), for the owner's account; for any other account the bar and the panel are absent too;
-  - Advanced on: each of them is in the page, the Shell button on the bar, and the Overview has its four tabs and its table, opening on Agents;
+  - Advanced on: each of them is in the page, the Shell button on the bar, and the Overview has its three tabs and its table, opening on Agents;
   - a view only Advanced shows (Schedules, Machines, a lane's page) asked for with it off is replaced in place by the chat's or the Overview's address
     with no new history entry; with it on the fleet views open, the New session page and the side page among them (test_v3_new_session_list.py);
   - the menu's switch takes the pieces out and brings them back in place, with no reload, and the Shell button is the same node that went out; with a gated view

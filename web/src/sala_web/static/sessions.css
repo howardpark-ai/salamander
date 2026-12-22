@@ -368,7 +368,7 @@ body.lane-open #overview-pane .sp:not(.ld) { display: none; }
   #overview-pane .ov-tabs { flex: 1 1 auto; }
   #overview-pane .ov-tab { flex: 1 1 0; justify-content: center; min-height: 44px; align-items: center; }
   #overview-pane .ov-reload { margin-bottom: 4px; }
-  /* four tabs and a worded Reload do not fit 390px: each tab's Reload is its icon alone (its aria-label and title say what it does), and the
+  /* three tabs and a worded Reload do not fit 390px: each tab's Reload is its icon alone (its aria-label and title say what it does), and the
      Usage tab's name takes two short lines ("Usage" over "analysis") */
   #overview-pane .ov-reload { min-width: 44px; min-height: 44px; padding: 0; justify-content: center; }
   #overview-pane .ov-rl { display: none; }
@@ -377,5 +377,5 @@ body.lane-open #overview-pane .sp:not(.ld) { display: none; }
   #overview-pane .ov-tabs { gap: 2px; }
   #overview-pane .ov-tab { padding: 8px 4px; gap: 4px; font-size: 15px; }
 }
-/* at 360 px, and with two-digit counts at 390 px, the four tabs at 15px run under Reload; at 320 px they also need 2 px a side to stay in the pane */
+/* at 360 px, and with two-digit counts at 390 px, the three tabs at 15px run under Reload; at 320 px they also need 2 px a side to stay in the pane */
 @media (max-width: 400px) { #overview-pane .ov-tab { padding: 8px 2px; font-size: 13px; } }
