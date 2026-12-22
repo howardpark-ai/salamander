@@ -68,6 +68,15 @@ rm -f "$HOME/.claude/sessions/$INNER.json"
 [ "$(model_session_cpid t)" = "$OUTER" ] && [ "$(_rp %1 "$INNER")" = "$OUTER" ] && ok "the outer is picked" || bad "model: $(model_session_cpid t) retry: $(_rp %1 "$INNER")"
 printf '{"pid":%s,"sessionId":"s-inner","status":"idle"}\n' "$INNER" > "$HOME/.claude/sessions/$INNER.json"
 
+echo "== a resume waits on the claude that registers, and answers its dialog"
+r=$(resume_dialog_answer() { echo "dialog for $2"; }; resume_wait %1 s-inner 3; echo "rc=$? pid=$RESUMED_PID")
+[ "$r" = "dialog for $INNER
+rc=0 pid=$INNER" ] && ok "resume_wait returns the inner and watches it for the resume dialog" || bad "resume_wait: ${r//$'\n'/ / } (inner=$INNER outer=$OUTER)"
+
+echo "== adopt reads the registered claude's row"
+r=$( (set -- sala-test-t; on_fleet_server() { return 0; }; . "$ROOT/lib/adopt.sh") 2>&1 )
+[ "$(sidecar_uuid_for_session sala-test-t)" = s-inner ] && ok "adopt puts the inner's conversation in the pane map" || bad "adopt: $r"
+
 echo "== who is wired to which"
 uses() { grep -v '^ *#' "$ROOT/lib/$1" | grep -c "$2"; }
 for f in model.sh lane.sh op.sh watch.sh revive.sh sleep.sh wrapup.sh plugin-reload.sh unpark.sh feedback.sh note.sh box.sh; do
