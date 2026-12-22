@@ -227,9 +227,10 @@ sq_heal_key() {
     esac
 }
 # sq_heal_kind <session> <pane> → prints the dialog kind (resume, picker or newer) the pane shows and sala answers; 1 for any other screen. The first
-# look is one capture and a word test: a pane that shows none of the titles costs nothing more.
+# look is one capture and a word test: a pane that shows none of the titles costs nothing more. It counts non-blank lines, as sq_heal_tail does: on a tall
+# pane a dialog drawn near the top has more blank rows under it than the window holds.
 sq_heal_kind() {
-    tmux capture-pane -p -t "$2" 2>/dev/null | tail -n 40 | grep -qE 'This session is|Resume this conversation\?|Select model|Newer [A-Za-z]+ model available' || return 1
+    tmux capture-pane -p -t "$2" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 40 | grep -qE 'This session is|Resume this conversation\?|Select model|Newer [A-Za-z]+ model available' || return 1
     sq_heal_key "$1" "$2" resume >/dev/null && { echo resume; return 0; }
     sq_heal_key "$1" "$2" picker >/dev/null && { echo picker; return 0; }
     sq_heal_key "$1" "$2" newer >/dev/null && { echo newer; return 0; }
@@ -320,9 +321,10 @@ sq_row_open() {  # <session> <key prefix> <pane id> <summary> — opens (or upda
     local q; q=$(printf '%s' "$4" | tr -s '[:space:]' ' '); q=${q:0:200}   # one line, 200 characters at most (stackshot's TERMINAL_PROMPT_Q_MAX)
     # `--question` and its text are two arguments: client.py cuts `--name value` pairs out of argv, so `--question=…` is left over and
     # prints the usage (exit 1; seen on the first live run), while a text starting with "-" is fine, taken from the next slot as it is
-    # the row goes to the board the session is on (the roster; no flag for the default board), and its clear to the same one (.board)
+    # the row goes to the board the session is on (the roster; no flag for the default board), and its clear to the same one (.board).
+    # `--board` goes before `--question`: client.py takes `--board` out first and reads the argument after a text starting with "--" as that text's value
     local b; b=$(roster_run python3 -I "$SALA_ROSTER_PY" board-of "$1" 2>/dev/null)
-    sq_row_run open --session "$1" --question "$q" ${b:+--board "$b"} || return 0
+    sq_row_run open --session "$1" ${b:+--board "$b"} --question "$q" || return 0
     sq_set "$2.row" 1; sq_set "$2.pane" "$3"; sq_set "$2.sess" "$1"; sq_set "$2.board" "$b"
 }
 sq_settle() {  # <session> <key prefix> — the pane shows no question any more: close its row and its board item and drop its record (a failed clear or close keeps what the retry needs, four tries at most)

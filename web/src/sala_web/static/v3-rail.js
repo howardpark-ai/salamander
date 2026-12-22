@@ -230,14 +230,16 @@
     chatCount.setAttribute("data-i18n-vars", JSON.stringify({ n }));
     L.chat.setAttribute("aria-describedby", chatCount.id);
   }
-  /* ---- the phone's tab bar: Chat, Overview and, when the page has a Board link (#v3-board, SALA_BOARD_URL), the Board, at the bottom of the main column (v3-rail.css
+  /* ---- the phone's tab bar: Chat, Overview, Jobs (owners) and, when the page has a Board link (#v3-board, SALA_BOARD_URL), the Board, at the bottom of the main column (v3-rail.css
      draws it under 760 px only; the drawer then holds what the bar does not). The first two are the Sessions group's own links, kept in step by paintScreens; the Board tab
      has the bar link's address (the shell's own address for the board's page when the board is on this page's origin, and then the open one while that page is shown) ---- */
   const tabs = el("nav", { id: "v3-tabs", class: "v3-tabs", label: "v3.rail.tabs" });
   const tabOf = (key, name, href) => el("a", { class: "v3-tab", id: "v3-tab-" + name, href }, icon(IC[name]), el("span", { class: "v3-tab-t", text: key }));
   const tabChat = tabOf("ui.hdr.chat", "chat", L.chat.getAttribute("href"));
   const tabOvw = tabOf("common.overview", "overview", L.overview.getAttribute("href"));
+  const tabJobs = L.jobs ? tabOf("jobs.tab", "jobs", L.jobs.getAttribute("href")) : null;   // the recurring jobs' page; owners only, as its row is
   tabs.append(tabChat, tabOvw);
+  if (tabJobs) tabs.append(tabJobs);
   if (boardLink && boardLink.getAttribute("href")) tabs.append(tabOf("v3.bar.board", "board", inShell(boardLink.getAttribute("href"))));
   if (boardLink && boardLink.dataset.at) boardLink.setAttribute("href", inShell(boardLink.dataset.at));
   const tabCount = el("span", { id: "v3-tab-unread", class: "v3-nav-count", hidden: "", "aria-hidden": "true" });
@@ -335,7 +337,7 @@
     for (const a of Object.values(B)) { if (a.dataset.view && a.dataset.view === here) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
     const tabBoard = tabs.querySelector("#v3-tab-board");
     if (tabBoard) { if (here.startsWith("#board=")) tabBoard.setAttribute("aria-current", "page"); else tabBoard.removeAttribute("aria-current"); }
-    for (const a of [tabChat, tabOvw]) { if (a.id === "v3-tab-" + on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
+    for (const a of [tabChat, tabOvw, tabJobs].filter(Boolean)) { if (a.id === "v3-tab-" + on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
   }
   mark.addEventListener("click", () => { if (typeof setDrawer === "function") setDrawer(false); });
   window.addEventListener("popstate", paintScreens);

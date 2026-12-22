@@ -1,6 +1,6 @@
 """The recurring jobs of both machines, with each one's on/off switch (GET /api/jobs, POST /api/jobs/<job>/switch).
 
-One row a job: name, group (its section's title from the job-groups.tsv of the machine that shows the page, looked up by name for the rows of both machines, None for none; the answer's `groups` lists the titles in order), use (one phrase; use_ko the unit file's Korean one, "" when it has none), machine, state (on | off), lane, owner (the job's X-Project=), schedule in plain words (plain_parts: the same as data, which the page words itself in Korean), next run, last result.
+One row a job: name, group (its section's title from the job-groups.tsv of the machine that shows the page, looked up by name for the rows of both machines, None for none; the answer's `groups` lists the titles in order), held (the job is on but a systemd start condition holds it back on this machine), use (one phrase; use_ko the unit file's Korean one, "" when it has none), machine, state (on | off), lane, owner (the job's X-Project=), schedule in plain words (plain_parts: the same as data, which the page words itself in Korean), next run, last result.
 The rows come from what the Schedules tab already reads (schedules.py: systemd, never a write) with two additions read from the state folder:
 
   job-off/<job>         the marker `sala job off` leaves: the job is off while the file exists (lib/unitjob.py). Read at each answer, so a switch shows at once.
@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import schedules as SCH
+from . import tz as TZ
 from .config import sala_setting
 
 PEER_TIMEOUT = 15.0     # seconds for the whole ssh call
@@ -36,6 +37,7 @@ HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,100}$")   # no leading dash
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,59}$")           # lib/unitjob.py NAME_RE
 REMOTE_CMD = 'cd "$HOME/salamander/web/src" && python3 -m sala_web.jobs'
 SWITCH_TIMEOUT = 60.0
+ZONE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*$")   # an IANA zone name: safe to put on a command line
 
 Runner = Callable[[list[str], float], "tuple[int, str]"]
 
@@ -71,10 +73,17 @@ def job_rows(reading: dict, state_dir: Path, machine: str) -> list[dict]:
         nxt = None if is_off else t.get("next")
         rows.append({
             "name": name, "use": t.get("summary") or "", "use_ko": t.get("summary_ko") or "", "machine": machine, "state": "off" if is_off else "on",
-            "switchable": t.get("scope") == "user", "lane": t.get("lane"), "owner": t.get("project"),
+            "switchable": t.get("scope") == "user", "held": bool(t.get("held")), "lane": t.get("lane"), "owner": t.get("project"),
             "group": t.get("group"), "schedule": t.get("plain") or "", "plain_parts": t.get("plain_parts"), "next": nxt, "last": last_result(t),
         })
     return rows
+
+
+def remote_cmd() -> str:
+    """The command that runs on the other machine. It carries this page's display zone (SALA_TZ=<zone>): that machine words its times, its "today"
+    and "tomorrow" and its schedules' clock hours in the zone this page shows, from its own zone, not in its own (UTC) as if they were ours."""
+    key = getattr(TZ.zone(), "key", "") or ""
+    return REMOTE_CMD.replace("&& python3", f"&& SALA_TZ={key} python3") if ZONE_RE.match(key) else REMOTE_CMD
 
 
 def machine_name() -> str:
@@ -123,7 +132,7 @@ def peer_answer(host: str, run: Runner | None = None) -> dict:
     if not HOST_RE.match(host):
         return {"machine": host, "state": "unreadable", "jobs": [], "reason": "the host name is not an ssh alias"}
     rc, out = run(["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={CONNECT_TIMEOUT}", "-o", "StrictHostKeyChecking=accept-new",
-                   host, REMOTE_CMD], PEER_TIMEOUT)
+                   host, remote_cmd()], PEER_TIMEOUT)
     if rc == 255:
         return {"machine": host, "state": "unreachable", "jobs": [], "reason": "ssh did not connect, or took longer than it may"}
     try:

@@ -41,6 +41,7 @@ PAGES = {
     "harness": ("/harness", "/harness"),
     "jobs": ("/jobs", "/jobs"),
     "job": ("/jobs/nightly-sync", "/jobs/{name}"),
+    "job on a machine": ("/jobs/nightly-sync/on/box-b", "/jobs/{name}/on/{machine}"),
     "board": ("/board?/closed", "/board"),
     "new": ("/new", "/new"),
     "side": ("/side", "/side"),

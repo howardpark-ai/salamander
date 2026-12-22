@@ -119,7 +119,7 @@ def test_a_click_on_a_folded_row_follows_its_link_and_hover_alone_opens_nothing(
 def test_at_390_the_menu_button_opens_the_drawer_with_all_the_groups(served, browser, monkeypatch, scheme):
     menu_at(browser, served, monkeypatch, PHONE, scheme)
     assert not browser.evaluate(SHOWN + "(document.getElementById('sidebar'))"), "shut at first"
-    assert browser.evaluate("[...document.querySelectorAll('#v3-tabs .v3-tab')].map((a) => a.id)") == ["v3-tab-chat", "v3-tab-overview", "v3-tab-board"], "the bar keeps its tabs"
+    assert browser.evaluate("[...document.querySelectorAll('#v3-tabs .v3-tab')].map((a) => a.id)") == ["v3-tab-chat", "v3-tab-overview", "v3-tab-jobs", "v3-tab-board"], "the bar keeps its tabs"
     open_drawer(browser)
     got = browser.evaluate(GROUPS)
     assert got["ids"] == ["v3-screens-top", "v3-board-group", "v3-screens"] and got["heads"] == ["Board", "Sessions"], got

@@ -86,6 +86,7 @@ suite holdend lib/barepane.sh lib/continuedin.sh lib/feedback.sh lib/holders.py 
 suite holders lib/holders.py lib/hook.sh lib/ready.sh
 suite holdmatch lib/barepane.sh lib/continuedin.sh lib/feedback.sh lib/holders.py lib/note.sh lib/op.sh lib/plugin-reload.sh lib/ready.sh lib/recycle-request.sh lib/rename.sh lib/revive.sh lib/settings-apply.sh lib/stuck.sh lib/watch.sh lib/where.py lib/where.sh lib/wrapup.sh
 suite hookbeat lib/holders.py lib/hook.sh
+suite inbox-pick
 suite inboxboards lib/inboxhold.py lib/wrapup.sh tests/fake-inbox-client.py
 suite inboxboards2 lib/bgagents.py lib/inboxhold.py lib/pauseinfo.py lib/stackshot_record.py lib/wrapup.sh tests/fake-inbox-client.py
 suite inboxorphans
@@ -122,6 +123,7 @@ suite nomaster lib/adopt.sh lib/barepane.sh lib/continuedin.sh lib/feedback.sh l
 suite notice lib/hook.sh lib/notice.py lib/notice.sh
 suite op lib/adopt.sh lib/barepane.sh lib/continuedin.sh lib/feedback.sh lib/forget-row.sh lib/lane.sh lib/model.sh lib/note.sh lib/op.sh lib/plugin-reload.sh lib/reboot.sh lib/recycle-request.sh lib/rename.sh lib/retire.sh lib/revive.sh lib/roster.py lib/sessions.py lib/settings-apply.sh lib/stackshot_record.py lib/stuck.sh lib/watch.sh lib/where.py lib/where.sh lib/wrapup.sh tests/fake-stackshot-client.py
 suite opparallel lib/barepane.sh lib/continuedin.sh lib/feedback.sh lib/heartbeat.sh lib/lane.sh lib/lanewords.py lib/op.sh lib/plugin-reload.sh lib/rename.sh lib/retire.sh lib/roster.py lib/sessions.py lib/settings-apply.sh lib/snapshot.sh lib/spawn.sh lib/stackshot_form.py lib/stackshot_key.py lib/stackshot_record.py lib/stuck.sh lib/watch.sh lib/wrapup.sh
+suite oprelaunchcount lib/op.sh
 suite opretry lib/adopt.sh lib/agentstate.py lib/alert.sh lib/api_credit.py lib/barepane.sh lib/bgagents.py lib/bgagents.sh lib/box.sh lib/chat.sh lib/chatdelivered.py lib/chatlog.py lib/chatstore.py lib/ci-notify-repos lib/ci-repos lib/cipoll-tell.sh lib/cipoll.py lib/cipoll.sh lib/close-shell.sh lib/codex-review.py lib/codex-review.sh lib/continuedin.sh lib/dm.sh lib/feedback.sh lib/follow.py lib/follow.sh lib/forget-row.sh lib/guard.py lib/heartbeat.sh lib/holders.py lib/hook.sh lib/inboxhold.py lib/job.sh lib/jobalert.py lib/jobrun.py lib/lane.sh lib/lanewords.py lib/logincard.sh lib/machine-follow.py lib/machines.py lib/machines.sh lib/machinespost.py lib/map.sh lib/mergetally.py lib/mergetally.sh lib/model.sh lib/mq.sh lib/mq/main.py lib/mq/mq_cli.py lib/mq/mq_config.py lib/mq/mq_driver.py lib/mq/mq_gh.py lib/mq/mq_git.py lib/mq/mq_replay.py lib/mq/mq_state.py lib/note.sh lib/notice.py lib/notice.sh lib/op.sh lib/pauseinfo.py lib/permission-host.py lib/permissions.py lib/plugin-reload.sh lib/pr_watcher_cleanup.py lib/provision.sh lib/question.py lib/question.sh lib/rc.sh lib/ready.sh lib/reauth.sh lib/reboot.sh lib/recycle-request.sh lib/release-daily.sh lib/rename.sh lib/restore.sh lib/retire-machine.py lib/retire-machine.sh lib/retire.sh lib/revive.sh lib/roster.py lib/sdk-pane.sh lib/sessions.py lib/sessions.sh lib/settings-apply.sh lib/side.sh lib/sleep.sh lib/snapshot.sh lib/spawn.sh lib/stackshot-key.sh lib/stackshot_form.py lib/stackshot_key.py lib/stackshot_record.py lib/step-words.tsv lib/stuck.sh lib/templates/auto-engineer-mandate.md lib/unit-repos.tsv lib/unitjob.py lib/unpark.sh lib/update.sh lib/version.sh lib/wake.sh lib/watch.sh lib/web-identity.py lib/webunits.sh lib/where.py lib/where.sh lib/wrapup.sh
 suite orderpanes lib/revive.sh
 suite parked lib/adopt.sh lib/feedback.sh lib/heartbeat.sh lib/holders.py lib/map.sh lib/revive.sh lib/sessions.py
@@ -157,6 +159,7 @@ suite sdklane contrib/sdk-pane/driver.py lib/adopt.sh lib/alert.sh lib/api_credi
 suite sessions lib/heartbeat.sh lib/hook.sh lib/roster.py lib/sessions.py lib/sessions.sh lib/stackshot_record.py
 suite sessions-spawn lib/revive.sh lib/roster.py lib/sessions.py lib/sessions.sh lib/spawn.sh lib/stackshot_record.py lib/unpark.sh
 suite sessions-projectcol lib/sessions.py lib/sessions.sh
+suite sessions-runmodel lib/sessions.py lib/sessions.sh
 suite sessions-tagrole lib/lanewords.py lib/sessions.py lib/sessions.sh
 suite sets lib/barepane.sh lib/continuedin.sh lib/feedback.sh lib/holders.py lib/note.sh lib/op.sh lib/plugin-reload.sh lib/recycle-request.sh lib/rename.sh lib/revive.sh lib/settings-apply.sh lib/stuck.sh lib/watch.sh lib/where.py lib/where.sh lib/wrapup.sh
 suite sets-self lib/feedback.sh lib/revive.sh

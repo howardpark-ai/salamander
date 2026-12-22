@@ -115,7 +115,7 @@ def test_on_a_phone_the_sidebar_is_the_drawer_the_bars_button_opens_on_the_chat_
     assert got["mark"] and got["fold"] and got["search"] and not got["close"] and got["overflow"] == 0, got
     # the drawer holds the whole menu (the bar's tabs are Chat and Overview too), the search box and the foot
     assert got["label"] is True and got["nav"] == ROWS[on], got
-    assert got["tabs"] == ["v3-tab-chat", "v3-tab-overview"], got
+    assert got["tabs"] == ["v3-tab-chat", "v3-tab-overview", "v3-tab-jobs"], got
 
 
 # ── the wordmark ─────────────────────────────────────────────────────────────

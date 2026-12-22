@@ -2,10 +2,10 @@
 address are invented.
 
 Held, at 390 x 844 in the light and the dark scheme unless said:
-  - the bar is at the bottom of the window with three tabs, Chat, Overview and Board, each at least 44 px high, nothing sideways, and the page's composer sits
-    above it (the bar covers nothing);
+  - the bar is at the bottom of the window with four tabs, Chat, Overview, Jobs and Board, each at least 44 px high, nothing sideways, no tab overlapping the next
+    or clipping its own label, at 390 and at 320 px wide, and the page's composer sits above it (the bar covers nothing);
   - a tap on Overview opens the Overview and moves the mark to it, a tap on Chat brings the chat back and the mark with it; the Board tab is a link to the
-    address the server was given and is never the marked one; there is no tab for the recurring jobs;
+    address the server was given and is never the marked one; the Jobs tab is the Jobs page's own entry (owners only, as the rail's row is);
   - the drawer holds both menu groups (Chat and Overview too: the bar keeps its tabs as well); the bar's drawer button opens it and its search box takes the cursor (the bar has no search icon); the account foot is still in it;
   - the bar is not drawn while the soft keyboard is up (the keyboard's room), and is back when it closes; the composer pads its own inset only then;
   - a desktop window draws no bar and no search icon, and its sidebar keeps its Chat and Overview entries.
@@ -36,16 +36,21 @@ def phone_at(browser, served, monkeypatch, scheme="dark", size=PHONE, board=True
     assert wait_for(browser, "!!document.getElementById('v3-tabs')", 20.0)
 
 
+@pytest.mark.parametrize("size", [PHONE, (320, 640)])
 @pytest.mark.parametrize("scheme", SCHEMES)
-def test_the_bar_is_at_the_bottom_with_three_tabs_and_covers_nothing(served, browser, monkeypatch, scheme):
-    phone_at(browser, served, monkeypatch, scheme)
+def test_the_bar_is_at_the_bottom_with_four_tabs_and_covers_nothing(served, browser, monkeypatch, scheme, size):
+    phone_at(browser, served, monkeypatch, scheme, size=size)
     m = browser.evaluate("""(() => { const r = (e) => { const b = e.getBoundingClientRect(); return { t: b.top, b: b.bottom, l: b.left, r: b.right, h: b.height }; };
       const bar = document.getElementById('v3-tabs');
-      return { bar: r(bar), tabs: [...bar.querySelectorAll('.v3-tab')].map((a) => ({ id: a.id, ...r(a) })), composer: r(document.getElementById('composer')), win: innerHeight,
+      // a label is clipped when a descendant draws outside its tab or the tab's text is wider than the tab
+      const clipped = (a) => a.scrollWidth > a.clientWidth + 1 || [...a.querySelectorAll('*')].some((c) => { const x = c.getBoundingClientRect(), y = a.getBoundingClientRect(); return x.width > 0 && (x.left < y.left - 1 || x.right > y.right + 1); });
+      return { bar: r(bar), tabs: [...bar.querySelectorAll('.v3-tab')].map((a) => ({ id: a.id, clipped: clipped(a), ...r(a) })), composer: r(document.getElementById('composer')), win: innerHeight,
         over: document.documentElement.scrollWidth - innerWidth, shown: getComputedStyle(bar).display }; })()""")
     assert m["shown"] == "flex" and abs(m["bar"]["b"] - m["win"]) <= 1, m
-    assert [t["id"] for t in m["tabs"]] == ["v3-tab-chat", "v3-tab-overview", "v3-tab-board"], m
-    assert all(t["h"] >= 44 and t["l"] >= 0 and t["r"] <= 390 for t in m["tabs"]) and m["over"] <= 0, m
+    assert [t["id"] for t in m["tabs"]] == ["v3-tab-chat", "v3-tab-overview", "v3-tab-jobs", "v3-tab-board"], m
+    assert all(t["h"] >= 44 and t["l"] >= 0 and t["r"] <= size[0] for t in m["tabs"]) and m["over"] <= 0, m
+    assert all(a["r"] <= b["l"] + 1 for a, b in zip(m["tabs"], m["tabs"][1:])), ("a tab overlaps the next", m)
+    assert not any(t["clipped"] for t in m["tabs"]), ("a tab clips its label", m)
     assert m["composer"]["b"] <= m["bar"]["t"] + 1, m
 
 
@@ -69,10 +74,10 @@ def test_the_board_tab_is_a_link_to_the_given_address_and_is_never_marked(served
     assert not browser.evaluate(SHOWN + "(document.getElementById('v3-board'))"), "the bar's own Board link is the tab on a phone"
 
 
-def test_with_no_board_address_there_are_two_tabs_and_no_recurring_jobs_tab(served, browser, monkeypatch):
+def test_with_no_board_address_there_are_three_tabs_the_jobs_tab_among_them(served, browser, monkeypatch):
     monkeypatch.delenv("SALA_BOARD_URL", raising=False)
     phone_at(browser, served, monkeypatch, board=False)
-    assert browser.evaluate(f"{TABS}.map((a) => a.id)") == ["v3-tab-chat", "v3-tab-overview"]
+    assert browser.evaluate(f"{TABS}.map((a) => a.id)") == ["v3-tab-chat", "v3-tab-overview", "v3-tab-jobs"]
 
 
 def test_the_drawer_holds_both_groups_as_well_as_the_tabs_and_the_search_icon_opens_it_on_the_box(served, browser, monkeypatch):

@@ -187,9 +187,9 @@ def test_the_sidebar_holds_the_screens_the_search_box_and_three_sections_with_th
     by = {r["cls"]: r["text"].replace("?", "").strip() for r in m["rows"]}
     SESSIONS = [["v3-go-chat", "Chat"], ["v3-go-overview", "Overview"], ["v3-go-jobs", "Scheduled jobs"], ["v3-go-usage", "Usage"]]   # Schedules and Machines are Advanced's, Usage the owner's (this server has no owner list)
     assert m["screens"] == SESSIONS, m["screens"]   # the drawer holds the whole menu, a phone's too
-    if size == PHONE:   # and the bar keeps Chat and Overview as tabs
+    if size == PHONE:   # and the bar keeps Chat, Overview and Jobs as tabs
         tabs = browser.evaluate("[...document.querySelectorAll('#v3-tabs .v3-tab')].filter((a) => a.getClientRects().length).map((a) => [a.id, a.querySelector('.v3-tab-t').textContent.trim()])")
-        assert tabs == [["v3-tab-chat", "Chat"], ["v3-tab-overview", "Overview"]], tabs
+        assert tabs == [["v3-tab-chat", "Chat"], ["v3-tab-overview", "Overview"], ["v3-tab-jobs", "Jobs"]], tabs
     assert by["v3-color"] == "Theme" and by["v3-lang"].startswith("Language") and by["v3-push"] == "Notifications" and by["v3-adv"] == "Advanced", by
     assert "Thinking" not in browser.evaluate("document.getElementById('sidebar').innerText"), "the thinking and tool-call toggle is not in the sidebar"
     tops = [r["t"] for r in m["rows"]]
@@ -225,7 +225,7 @@ def test_at_390_the_menu_fits_the_window_and_every_row_and_control_is_44_px_high
     screens = browser.evaluate("[...document.querySelectorAll('#v3-screens-top a, #v3-screens a')].filter((a) => a.getClientRects().length).map((a) => [a.id, a.getBoundingClientRect().height])")
     assert [i for i, _ in screens] == ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-usage"] and all(h >= 43.9 for _, h in screens), screens   # the drawer holds the whole menu; the bar's tab is 48 px (57 px with its margin and rule, 81 px with a 24 px inset)
     tabs = browser.evaluate("[...document.querySelectorAll('#v3-tabs .v3-tab')].filter((a) => a.getClientRects().length).map((a) => [a.id, a.getBoundingClientRect().height, a.getBoundingClientRect().width])")
-    assert len(tabs) == 2 and all(h >= 43.9 and w >= 43.9 for _, h, w in tabs), tabs
+    assert len(tabs) == 3 and all(h >= 43.9 and w >= 43.9 for _, h, w in tabs), tabs
     assert all(c["h"] >= 43.9 for c in m["controls"] if c["tag"] == "label"), [c for c in m["controls"] if c["tag"] == "label"]
 
 
