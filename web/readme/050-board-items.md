@@ -2,7 +2,7 @@
 
 The page reads each live session's open stackshot items for one thing: the **New session** form's board item picker, which lists
 the open items of the running sessions (`sdItemRows` in `app.js`, one row per item, newest number first, with the owning session in
-brackets); any other id can be typed. There is no item count, button or sheet in the session header, the Overview or the sidebar
+brackets); any other id can be typed. The page reads them while the New session page is open (when it opens, every 60 seconds and on return to it), not at its start. There is no item count, button or sheet in the session header, the Overview or the sidebar
 rows (the sidebar rows show the unread reply count instead, *The unread reply count*); they were removed.
 `tests/test_board_items_ui.py` holds that the markup, the page's script and the stylesheets carry none of them, and that the
 picker still gets its items.

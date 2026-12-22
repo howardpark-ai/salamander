@@ -230,7 +230,7 @@ def test_the_forwarded_target_is_the_judged_string(env):
 
 @pytest.mark.parametrize("path", ["/", "/chat", "/board", "/overview", "/s/agent-one", "/s/agent%20two", "/static/app.js", "/static/fonts/a.woff2",
                                   "/api/s/42/transcript", "/api/sleeping/agent-one/transcript", "/api/v3/item/proj%3A7", "/api/v3/canvas/9", "/api/resolve/abc",
-                                  "/api/chat/thread?n=5", "/api/lane-names", "/api/board-items", "/api/image/0a1b2c3d-0000-4000-8000-00000000abcd/1f2e3d4c-0000-4000-8000-00000000dcba/0/-1",
+                                  "/api/chat/session?also=agent-one", "/api/chat/thread?n=5", "/api/lane-names", "/api/board-items", "/api/image/0a1b2c3d-0000-4000-8000-00000000abcd/1f2e3d4c-0000-4000-8000-00000000dcba/0/-1",
                                   "/api/image/aaaa1111/bbbb2222/2/3", "/api/quota", "/api/credit", "/api/spend", "/api/sessions",
                                   "/usage", "/schedules", "/jobs", "/api/usage?week=1", "/api/usage/digest?week=0", "/api/schedules?fresh=1", "/api/jobs"])
 def test_the_listed_paths_are_forwarded(env, path):

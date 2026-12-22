@@ -33,7 +33,7 @@ BODY = "signed out: open the board in the browser to sign in again"
 # one route of each group the guard covers: (method, path)
 GROUPS = {
     "pages": [("GET", "/"), ("GET", "/chat"), ("GET", "/s/demo-lane"), ("GET", "/sessions")],
-    "chat": [("GET", "/api/chat"), ("GET", "/api/chat/thread"), ("GET", "/api/chat/replies"), ("POST", "/api/chat/open")],
+    "chat": [("GET", "/api/chat"), ("GET", "/api/chat/session"), ("GET", "/api/chat/thread"), ("GET", "/api/chat/replies"), ("POST", "/api/chat/open")],
     "sessions and overview": [("GET", "/api/sessions"), ("GET", "/api/overview"), ("GET", "/api/lane-names"), ("GET", "/api/search")],
     "board items": [("GET", "/api/board-items"), ("GET", "/api/v3/item/demo"), ("GET", "/api/v3/canvas/1")],
     "prefs": [("GET", "/api/prefs"), ("PUT", "/api/prefs"), ("PUT", "/api/account/name")],

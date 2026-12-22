@@ -46,6 +46,8 @@ none itself):
                                   {uuid, session, items: [{id, text, ts, src, frm}], no_addresses}; `ts` is the received time (epoch ms), `text` is cut to 800 characters with
                                   an ellipsis, `session` says whether the chat session exists now (a sleeping or dead one counts). Read-only, sends nothing. 404 with no chat
                                   session or no such reply, 400 for a bad uuid
+  GET  /api/chat/session?also=    the session rows the chat view reads in place of the list: the chat session's, and those of the names `also` gives (at most 20:
+                                  the sessions a held message waits for) -> {sessions: [a row of /api/sessions]}; a name that is not running is left out
   GET  /api/chat/thread           the chat session's own thread (chatthread.py, whose docstring is the rule): the owner's messages and the replies to them and
                                   nothing else, ?n=200 with at most one of ?before=, ?after= and ?around= as the transcript route takes them (400 on a bad one)
                                   -> {session, messages, offset, before, start, busy, cards} (an older, newer or around page carries that read's own paging
