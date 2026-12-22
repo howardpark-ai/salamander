@@ -101,36 +101,39 @@ def _rows_of(data: bytes) -> list[dict]:
 
 
 class _Row(SimpleNamespace):
-    """One line of _Lines as the screen's reading of it (chatview._Line) looks to a reader: r (the id alone), role, shown, words, ts."""
+    """One line of _Lines as the screen's reading of it (chatview._Line) looks to a reader: r (the id alone), role, shown, words, ts, sent."""
 
 
 class _Lines:
     """The screen's reading of the store's lines (chatview._lines) kept as columns of plain values: one tuple each of id, time, role, drawn or not, and words. What a
-    session keeps between reads is then five tuples and not an object a line, so a poll that goes round many sessions does not fill the process with tens of
+    session keeps between reads is then a few tuples and not an object a line, so a poll that goes round many sessions does not fill the process with tens of
     thousands of objects the collector walks on every pass (that walk, and not the match, was what made a round of 24 sessions slower than the transcript alone).
     Tuples and not lists: the collector stops tracking a tuple of plain values once it has seen it, and walks every item of a list on each full pass.
     Iterating or indexing gives a row for each line looked at; the panel's own match reads the columns."""
-    __slots__ = ("ids", "ts", "words", "role", "shown", "peer")
+    __slots__ = ("ids", "ts", "words", "role", "shown", "peer", "sent")
 
-    def __init__(self, ids=(), ts=(), words=(), role=(), shown=(), peer=()) -> None:
-        """`peer`: per line, the body of a reply a hold may keep out of the chat (chatview.peer_candidate), else "" (all "" when not given)."""
+    def __init__(self, ids=(), ts=(), words=(), role=(), shown=(), peer=(), sent=()) -> None:
+        """`peer`: per line, the body of a reply a hold may keep out of the chat (chatview.peer_candidate), else "" (all "" when not given). `sent`: per line,
+        whether `sala chat send` wrote it (all False when not given)."""
         self.ids, self.ts, self.words, self.role, self.shown = tuple(ids), tuple(ts), tuple(words), tuple(role), tuple(shown)
         self.peer = tuple(peer) if peer else ("",) * len(self.ids)
+        self.sent = tuple(sent) if sent else (False,) * len(self.ids)
 
     @classmethod
     def of(cls, lines) -> "_Lines":
         return cls([ln.r["id"] for ln in lines], [ln.ts for ln in lines], [ln.words for ln in lines], [ln.role for ln in lines], [ln.shown for ln in lines],
-                   [_candidate(ln.r, ln.peer, ln.shown) for ln in lines])
+                   [_candidate(ln.r, ln.peer, ln.shown) for ln in lines], [ln.sent for ln in lines])
 
     def __add__(self, lines) -> "_Lines":
         more = lines if isinstance(lines, _Lines) else _Lines.of(lines)
-        return _Lines(self.ids + more.ids, self.ts + more.ts, self.words + more.words, self.role + more.role, self.shown + more.shown, self.peer + more.peer)
+        return _Lines(self.ids + more.ids, self.ts + more.ts, self.words + more.words, self.role + more.role, self.shown + more.shown, self.peer + more.peer,
+                      self.sent + more.sent)
 
     def __len__(self) -> int:
         return len(self.ids)
 
     def _row(self, k: int) -> _Row:
-        return _Row(r={"id": self.ids[k]}, ts=self.ts[k], words=self.words[k], role=self.role[k], shown=self.shown[k], peer=self.peer[k])
+        return _Row(r={"id": self.ids[k]}, ts=self.ts[k], words=self.words[k], role=self.role[k], shown=self.shown[k], peer=self.peer[k], sent=self.sent[k])
 
     def __getitem__(self, k):
         if isinstance(k, slice):
@@ -164,6 +167,7 @@ def _cols(rows: list[dict], mark, by: str) -> tuple[_Lines, str]:
     role: list[str] = []
     shown: list[bool] = []
     peer: list[str] = []
+    sent: list[bool] = []
     hidden: set[str] = set()      # void_ids: the replies of a turn the owner did not start that have nothing to read
     for d in rows:
         kind = d.get("kind")      # the fold: control lines out, the defaults set, a voided line refused, a delivered message another's
@@ -200,11 +204,12 @@ def _cols(rows: list[dict], mark, by: str) -> tuple[_Lines, str]:
         words.append(words_of(who, body, mark))
         role.append(who)
         shown.append(drawn)
+        sent.append(d["src"] == "send")
         peer.append(body if by == "other" and who == "assistant" and drawn and d["to"] == "user" and not d.get("recovered") and type(body) is str else "")
     if hidden:      # by id, as _lines hides them: every line of a hidden id
         shown = [s and i not in hidden for i, s in zip(ids, shown)]
         peer = [p if s else "" for p, s in zip(peer, shown)]
-    return _Lines(ids, ts, words, role, shown, peer), by
+    return _Lines(ids, ts, words, role, shown, peer, sent), by
 
 
 def _whole(root: Path, session: str, path: Path) -> tuple[_Lines, dict | None]:
@@ -528,18 +533,19 @@ def _unpaired(took: tuple) -> itertools.compress:
 
 def _store_side(lines: _Lines, lo: float, was: tuple | None) -> tuple:
     """apply's side of the match that is the store's alone, for `lines` from `lo` on: (lines, lo, how many lines are from `lo` on, the assistant's lines and the
-    owner's (by index), the words and times of each, then by place in those: whether an assistant's line is one apply adds when it takes no transcript line
-    (drawn, with words), whether an owner's line is (drawn, with words, no click: chatturns.is_click), the lines of any other role that are (by index), and the
-    assistant's lines the screen does not draw (a transcript reply that is the copy of one is void)).
+    owner's (by index), the words and times of each (no words to match by for an assistant's sent line, which takes no transcript line: chatview._match), then by
+    place in those: whether an assistant's line is one apply adds when it takes no transcript line (drawn, with words), whether an owner's line is (drawn, with
+    words, no click: chatturns.is_click), the lines of any other role that are (by index), and the assistant's lines the screen does not draw (a transcript reply that
+    is the copy of one is void)).
     Grown from `was`, the one made for the lines before, when these are those lines with more after them (the store's file only grows, and a busy turn adds a
     line on each request): the new lines alone are looked at, and the answer is the one a start from nothing gives."""
     from . import chatturns as CT
-    at, role, words, shown = lines.ts, lines.role, lines.words, lines.shown
+    at, role, words, shown, sent = lines.ts, lines.role, lines.words, lines.shown, lines.sent
     n = 0
     if was is not None and was[1] == lo:
         old = was[0]
         n = len(old.ts)
-        if not (len(at) >= n and at[:n] == old.ts and role[:n] == old.role and words[:n] == old.words and shown[:n] == old.shown):
+        if not (len(at) >= n and at[:n] == old.ts and role[:n] == old.role and words[:n] == old.words and shown[:n] == old.shown and sent[:n] == old.sent):
             n = 0
     if n:
         _, _, kept, asst, owner, lw_a, lt_a, lw_o, lt_o, ok_r, ok_m, others, hide_r = was
@@ -555,7 +561,7 @@ def _store_side(lines: _Lines, lo: float, was: tuple | None) -> tuple:
         others += tuple(k for k in new if role[k] != "assistant" and role[k] != "user" and shown[k] and words[k] and not CT.is_click(words[k]))
         kept += len(new)
         asst, owner = asst + a, owner + o
-        lw_a, lt_a = lw_a + tuple(words[k] for k in a), lt_a + tuple(at[k] for k in a)
+        lw_a, lt_a = lw_a + tuple("" if sent[k] else words[k] for k in a), lt_a + tuple(at[k] for k in a)
         lw_o, lt_o = lw_o + tuple(words[k] for k in o), lt_o + tuple(at[k] for k in o)
     return (lines, lo, kept, asst, owner, lw_a, lt_a, lw_o, lt_o, ok_r, ok_m, others, hide_r)
 

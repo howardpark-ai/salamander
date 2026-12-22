@@ -18,6 +18,7 @@ import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import jwt
@@ -1363,6 +1364,15 @@ def test_a_reply_to_sessions_only_rings_nothing(stored):
     assert stored.tick() == []
     stored.put("reply", "[sessions only] Still nothing.")
     assert stored.tick() == []
+
+
+def test_a_sent_message_rings_from_the_store_and_never_as_a_transcript_reply(stored):
+    stored.put("typed", "is it done?")
+    stored.typed("is it done?")      # a transcript the thread is drawn from, with no message of the sent words
+    stored.hooks_passed()
+    rid = CS.write_send(stored.settings.sala_state_dir, NAME, "Deploy done.", send="answer", owner="Rowan", ts_ms=int((stored.clock + 0.6) * 1000))[0]
+    assert [(m["body"], m["url"]) for m in stored.tick()] == [("Deploy done.", f"chat#m={quote(rid, safe='')}")]      # no transcript line is waited for
+    assert stored.tick(later=600) == []
 
 
 def test_two_replies_between_two_ticks_ring_once_and_a_later_one_rings_again(stored):

@@ -151,8 +151,8 @@ def _input(r: dict) -> tuple[str, bool, bool]:
 
 def _replies(raw: list[dict], session: str, memo: dict | None = None) -> list[dict]:
     """The replies of `session` that the chat draws, oldest first: a store line from the session (to the owner or to sessions only: the turn decides what it is,
-    as in the transcript), status ok (a voided line is refused), that the screen does not hide as a void reply (chatview.void_ids, chatkeep.is_void). Each is
-    {"id", "ts", "body", "by", "scheduled"}: `by` is who started the turn it answers ("human" or "other"), `scheduled` whether that was a scheduled turn. The turns
+    as in the transcript), status ok (a voided line is refused), not `covered` by a send of its turn, that the screen does not hide as a void reply (chatview.void_ids, chatkeep.is_void). Each is
+    {"id", "ts", "body", "by", "scheduled", "sent"}: `sent` is a line `sala chat send` wrote, `by` is who started the turn it answers ("human" or "other"), `scheduled` whether that was a scheduled turn. The turns
     are told as chatturns._turns_of tells them: an input line of the owner opens a turn (or takes an open one), a delivered line opens one only when none is open,
     a hook's follow-up reopens the turn that closed (and changes nothing else), and a line of the session closes it. A reply with no input line before it (the
     store's window starts after its turn) is taken as the owner's turn; the transcript would know the real one. `memo` keeps the void test of each reply between reads."""
@@ -180,7 +180,7 @@ def _replies(raw: list[dict], session: str, memo: dict | None = None) -> list[di
         elif r["from"] == session:
             live, replied = False, True                     # a reply of the session closes its turn
             ts = r.get("ts")
-            if r["status"] != "ok" or r["id"] in hidden or type(ts) is not int or ts > horizon:
+            if r["status"] != "ok" or r["id"] in hidden or r.get("covered") or type(ts) is not int or ts > horizon:
                 continue
             body = r["body"] if isinstance(r["body"], str) else ""
             if r.get("to") == "sessions":
@@ -189,7 +189,7 @@ def _replies(raw: list[dict], session: str, memo: dict | None = None) -> list[di
             if void is None:
                 void = memo[r["id"]] = by != "human" and CK.is_void(body, by)       # a stub of a turn the owner typed is kept, as chatview.void_ids keeps it
             if not void:
-                out.append({"id": r["id"], "ts": ts, "body": body, "by": by, "scheduled": scheduled})
+                out.append({"id": r["id"], "ts": ts, "body": body, "by": by, "scheduled": scheduled, "sent": r.get("src") == "send"})
     return out
 
 
