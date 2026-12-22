@@ -4,7 +4,8 @@ A click asks the chat session to write the answer fresh from the chat record. Th
 (chatcausal.groups_from), its row closes (stripproject) and it is never drawn, neither before nor after the fresh one. The set is a small log in sala's state
 directory, written when the click is accepted with a live session: <sala state>/chat-superseded.log, one JSON line each, {"t": epoch seconds, "uuids": [...]},
 under an exclusive lock (chat-superseded.lock), written whole to a temp file and renamed (the conventions of the old press log). Mode 600, never past
-CAP bytes: a write that would pass it keeps the newest half. A line may instead carry {"released": [...]}: the held replies of another session's turn that a tap on their ready row released (`released`; the chat draws them,
+CAP bytes of them: a write that would pass it keeps the newest half. Release lines have a cap of their own, RELEASED_CAP, halved the same way, since a
+reply or sent message the chat drew for a tap must stay drawn. A line may instead carry {"released": [...]}: the held replies of another session's turn that a tap on their ready row released (`released`; the chat draws them,
 chatview). Only a click writes it; every reader takes the set (`uuids`) and the file's stamp (`stamp`: it
 changes when a line is written, a key for what depends on the set). A missing or unreadable file is the empty set. Standard library only (stripsource imports it).
 """
@@ -20,6 +21,7 @@ from pathlib import Path
 FILE = "chat-superseded.log"
 LOCK = "chat-superseded.lock"
 CAP = 64 * 1024
+RELEASED_CAP = 256 * 1024
 
 _CACHE: dict = {}          # state dir -> (the file's stamp, the uuids it holds)
 
@@ -101,6 +103,17 @@ def released_at(state_dir) -> dict:
     return dict(_entry(state_dir, f, (st.st_size, st.st_mtime_ns, st.st_ino))[3])
 
 
+def _trimmed(old: bytes, more: int, released: bool) -> bytes:
+    """The log `old` made ready for a line of `more` bytes that is a release or not: each kind past its cap keeps its newest half, the order kept."""
+    rows = old.splitlines(keepends=True)
+    for kind, cap in ((False, CAP), (True, RELEASED_CAP)):
+        mine = [i for i, r in enumerate(rows) if (b'"released": [' in r) is kind]
+        if sum(len(rows[i]) for i in mine) + (more if kind is released else 0) > cap:
+            gone = set(mine[:(len(mine) + 1) // 2])
+            rows = [r for i, r in enumerate(rows) if i not in gone]
+    return b"".join(rows)
+
+
 def add(state_dir, replies, now: float | None = None, key: str = "uuids") -> None:
     """Appends one line: the replies of one held group, superseded together (`key` "released": released together, see `released`). Raises OSError when the file
     cannot be written (the route answers 500)."""
@@ -115,9 +128,7 @@ def add(state_dir, replies, now: float | None = None, key: str = "uuids") -> Non
             old = f.read_bytes()
         except OSError:
             old = b""
-        if len(old) + len(line) > CAP:
-            keep = old[len(old) // 2:]
-            old = keep[keep.find(b"\n") + 1:] if b"\n" in keep else b""
+        old = _trimmed(old, len(line), key == "released")
         tmp = root / (FILE + f".{os.getpid()}.tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o600)
         with os.fdopen(fd, "wb") as fh:
