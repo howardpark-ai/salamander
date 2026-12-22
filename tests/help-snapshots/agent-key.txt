@@ -6,9 +6,9 @@ usage: sala agent-key ensure <session>
        sala agent-key list
        sala agent-key path <session>
 
-  ensure  the pane's own stackshot agent key: when the session has none, asks the board host (over ssh, the issue command of agent_key.issue_cmd) and keeps the
+  ensure  the pane's own stackshot agent key: when the session has none, or the one there was issued to an earlier session of the name, asks the board host (over ssh, the issue command of agent_key.issue_cmd) and keeps the
           answer in $SALA_STATE_DIR/agent-keys/<session>.key (folder 700, file 600); then writes the pane's MCP config file (no secret in it). Prints ok or
-          already there, never the key. A session with a key is never issued another (issue replaces the earlier key). Refused with a short text when the
+          already there, never the key. A session keeps its own key across relaunches (issue replaces the earlier key). Refused with a short text when the
           feature is off for the session or the roster places the agent on no board.
   header  one JSON object of request headers, for Claude Code's `headersHelper` (the MCP config file names this command): {"Authorization": "Bearer <key>"} by
           default (agent_key.header_name, agent_key.header_format), plus the literal lines of agent_key.extra_headers. Exit 1 and a short text when there is no key.
