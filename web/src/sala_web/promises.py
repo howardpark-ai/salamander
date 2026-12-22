@@ -4,6 +4,10 @@ A promise is the reply that says "I am on it". It is one record, opened with tha
 (promiserows.py) is a view of the open records. Only a promise to be answered IN THE CHAT is one: a reply to other sessions, or of a session that has no chat screen,
 opens none (chatstore.write_reply), and an open record of that kind made before this rule is voided (`void_outside`).
 
+WHAT A ROW MEANS: an answer still owed in the chat, nothing else. `[pre-answer]` says the reply promises one, such as a cause to find, a lookup or a text to write; `[answer]` says
+everything owed in the chat is in the reply, even when work goes on. Work on a board item is followed there and keeps no chat row open, and closing an item changes no record.
+Only the written label opens a record: the count of background work at the Stop (`bg`, replyclass.py) never does.
+
 CLOSING. Three things close a record, and time is none of them:
   shown               the chat drew the reply that names the record in its `kept` mark (promisewatch.reconcile)
   settled             someone named the drawn reply that answered it, for an answer with no mark (`settle`: sala chat settle)
@@ -19,7 +23,7 @@ Shape. A record is <state>/chat-record/promises/<session stem>.<seq>.json, one J
   text       the reply's first clause (`clause_of`)
   asked      the owner's message that started the turn the reply came of: {id (its store line), ts, title (his own words)}; absent when his message did not start it
              or none is stored. `mid` is added when the transcript's copy of it is known (the uuid the thread draws it under)
-  item       the board item that tracks the request, when one does (promiselink.py): the panel then draws the record only while its answer is written and not shown
+  item       the board item that tracks the request, when one does (promiselink.py); it changes no row of the panel
   state      "open", "closed", or "void" (the reply was refused, or `why` "not_in_chat")
   why        shown, settled, purged_on_request; not_in_chat of a void one
   closed_by  the chat message that showed the answer, or "owner" (purged_on_request)
