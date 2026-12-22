@@ -53,7 +53,7 @@ SAID_KEPT = 300         # characters of a refusal the marker keeps
 INACTIVE = ("done", "retired", "archived", "moved")   # a project page in one of these states is no place to file under
 EX_CONFIG = 78          # sysexits: a script exits with it to say that another run is no use
 # what the retry's transient unit is handed, when set: it runs under the user manager's environment, not this one's
-RETRY_ENV = ("SALA_CONFIG", "SALA_STACKSHOT_CLIENT", "SALA_STACKSHOT_DIR", "SALA_UNIT_PROJECT_MAP", "SALA_JOB_ALERT_FALLBACK", "XDG_CONFIG_HOME", "XDG_STATE_HOME")
+RETRY_ENV = ("SALA_CONFIG", "SALA_STACKSHOT_CLIENT", "SALA_STACKSHOT_DIR", "SALA_STACKSHOT_UV", "SALA_UNIT_PROJECT_MAP", "SALA_JOB_ALERT_FALLBACK", "XDG_CONFIG_HOME", "XDG_STATE_HOME")
 TEMPLATE = "sala-job-failed@.service"
 ONFAILURE_LINE = "OnFailure=sala-job-failed@%n.service"
 STOPPOST_LINE = "ExecStopPost=-%h/salamander/bin/salamander job alert ok %n"

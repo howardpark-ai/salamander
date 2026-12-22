@@ -31,7 +31,7 @@ The gap logic mirrors web/src/sala_web/schedules.py (`unit_file_state`, the not-
 a unit file under /usr/ or /lib/ is a package's and never ours), reading files instead of asking systemd, so a pass costs file reads and
 no systemctl call.
 """
-import fcntl, os, re, shlex, subprocess, sys, tempfile, time
+import fcntl, os, re, shlex, shutil, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # run with -I -S: the script's folder is not on the path by itself
 import jobalert   # the failure alert's two unit lines (lib/jobalert.py)
 import jobrun   # the run record's wrapper words in a service's ExecStart= (lib/jobrun.py)
@@ -515,8 +515,20 @@ def gap_detail(g):
 
 
 def client_argv():
+    """The words that start stackshot's client. In a stackshot checkout it runs in that checkout's uv project, which holds the database driver it reads the
+    registry with (the plain python3 has none). uv: SALA_STACKSHOT_UV, else PATH, else ~/.local/bin/uv (a systemd unit's PATH has no ~/.local/bin). A client
+    outside a checkout, or a box with no uv, runs as it is."""
     c = client_path()
-    return ([c] if os.access(c, os.X_OK) else [sys.executable, c]) if c else None
+    if not c:
+        return None
+    root = os.path.dirname(c)
+    if c.endswith("/stackshot/fleet/client.py"):
+        root = os.path.dirname(os.path.dirname(root))
+    local_uv = os.path.join(HOME, ".local", "bin", "uv")
+    uv = os.environ.get("SALA_STACKSHOT_UV") or shutil.which("uv") or (local_uv if os.path.isfile(local_uv) else "")
+    if uv and os.path.isfile(os.path.join(root, "pyproject.toml")):
+        return [uv, "run", "--quiet", "--frozen", "--project", root, "--extra", "server", "python", c]
+    return [c] if os.access(c, os.X_OK) else [sys.executable, c]
 
 
 def client_has_job_gap():
