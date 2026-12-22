@@ -330,6 +330,23 @@ def group_of(name: str, rules: list[tuple[str, str]]) -> str | None:
     return next((title for pattern, title in rules if fnmatchcase(name, pattern)), None)
 
 
+def job_boards() -> dict[str, str]:
+    """{job name: board} from `job-boards.tsv` in sala's config folder, beside job-groups.tsv. A line is `name<TAB>board` (the name without .timer,
+    exact, no pattern); `#` starts a comment line; the first line of a name wins. The names live outside this repo, as the jobs do. No file or a file
+    that cannot be read is {}: a job with no entry has no board."""
+    try:
+        with open(config_file("job-boards.tsv"), encoding="utf-8-sig") as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return {}
+    out: dict[str, str] = {}
+    for line in lines:
+        name, board = [*(x.strip() for x in line.split("\t")), "", ""][:2]
+        if name and not name.startswith("#") and board:
+            out.setdefault(name.removesuffix(".timer"), board)
+    return out
+
+
 def job_flows() -> list[tuple[str, bool, str | None, str | None]] | None:
     """The rules of `job-flow.tsv` in sala's config folder, as [(unit name pattern, run a failed job again, why, why in Korean)] in file
     order; None when no job is run again, because the table is there and cannot be read or has one malformed line. A line is

@@ -1,13 +1,13 @@
 /* The Jobs page (index.html's #jobs-pane; jobs.js fills it): every recurring job, one table a category section and one job a row. Colours and fonts come from style.css's
    variables (light and dark); every rule is scoped to #jobs-pane. The layout keys off the page's OWN width (a container query on the pane, never the
-   window): the tables show down to 480 px, under that a one-line list a section takes their place. */
+   window): the tables show down to 760 px (five columns with their names on one line need that), under that a one-line list a section takes their place. */
 
 #jobs-pane { overflow-y: auto; overflow-x: hidden; container-type: inline-size; container-name: jobspanel; }
 body.jobs-open #chat-pane, body.jobs-open #terminal-pane, body.jobs-open #composer, body.jobs-open #overview-pane,
 body.jobs-open #menu-reload, body.jobs-open #top-tools, body.jobs-open #top-menu-btn, body.jobs-open #title .dot { display: none; }
 body.jobs-open #jobs-pane { display: block; }
 #jobs-pane [hidden] { display: none !important; }
-#jobs-pane .jb-page { max-width: 920px; margin: 0 auto; padding: 16px 16px 48px; }
+#jobs-pane .jb-page { max-width: 1040px; margin: 0 auto; padding: 16px 16px 48px; }
 #jobs-pane .jb-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
 #jobs-pane .jb-title { margin: 0; font-size: 17px; font-weight: 600; color: var(--text); }
 #jobs-pane .jb-line { font-size: 13px; color: var(--muted); }
@@ -27,13 +27,18 @@ body.jobs-open #jobs-pane { display: block; }
 /* the table */
 #jobs-pane .jb-tablewrap { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
 #jobs-pane .jb-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 15px; color: var(--text); }
-#jobs-pane .jb-table th { padding: 4px 12px; text-align: left; font-size: 13px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border); }
+#jobs-pane .jb-table th { padding: 4px 12px; white-space: nowrap; text-align: left; font-size: 13px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border); }
 #jobs-pane .jb-table td { padding: 8px 12px; vertical-align: top; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 #jobs-pane .jb-table tbody tr:last-child td { border-bottom: 0; }
-#jobs-pane .jb-c-arrow { width: 60px; }
-#jobs-pane .jb-c-onoff { width: 112px; }
-#jobs-pane .jb-c-job { width: 48%; }
-#jobs-pane .jb-c-result { width: 120px; }
+/* a column's name stays on one line (white-space above): each fixed width holds its longest name with the sort arrow and the "i" button; the Job column takes the rest */
+#jobs-pane .jb-c-arrow { width: 56px; }
+#jobs-pane .jb-c-onoff { width: 116px; }
+#jobs-pane .jb-c-schedule { width: 150px; }
+#jobs-pane .jb-c-machine { width: 140px; }
+#jobs-pane .jb-c-result { width: 168px; }
+#jobs-pane .jb-c-machine, #jobs-pane .jb-c-schedule { font-size: 13px; }
+#jobs-pane .jb-c-machine, #jobs-pane .jb-c-result { overflow-wrap: anywhere; }   /* a row of two copies names machines in both */
+#jobs-pane .jb-copy { margin-top: 8px; font-size: 13px; }
 #jobs-pane .jb-row { cursor: pointer; }
 #jobs-pane .jb-row:hover { background: var(--hover); }
 #jobs-pane .jb-fail td:first-child { box-shadow: inset 4px 0 0 var(--error); }
@@ -52,7 +57,7 @@ body.jobs-open #jobs-pane { display: block; }
 #jobs-pane .jb-sw { position: relative; flex: none; box-sizing: border-box; width: 44px; height: 24px; padding: 0; border: 1px solid var(--faint); border-radius: 999px;
   background: var(--faint); cursor: pointer; }
 #jobs-pane .jb-sw[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
-#jobs-pane .jb-sw:disabled { opacity: 0.5; cursor: default; }
+#jobs-pane .jb-sw:disabled { opacity: 0.5; cursor: default; }   /* only while its own switch call runs */
 #jobs-pane .jb-knob { position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 999px; background: #fff; }
 #jobs-pane .jb-sw[aria-checked="true"] .jb-knob { left: 22px; }
 #jobs-pane .jb-swstate { font-size: 13px; color: var(--muted); }
@@ -62,11 +67,14 @@ body.jobs-open #jobs-pane { display: block; }
 #jobs-pane .jb-flagb[aria-expanded="true"] { border-bottom-color: var(--text); }
 @media (pointer: coarse) { #jobs-pane .jb-flagb { min-height: 44px; } }
 #jobs-pane .jb-swnote { margin-top: 4px; font-size: 12px; color: var(--muted); }
+#jobs-pane .jb-swcol { position: relative; }
+#jobs-pane .jb-swtip { position: absolute; left: 0; top: 100%; z-index: 3; box-sizing: border-box; width: 220px; margin-top: 4px; padding: 8px 12px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--panel); color: var(--text); font-size: 13px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18); }
 #jobs-pane .jb-swerr { color: var(--error); }
 
 /* the column's name sorts (a button, aria-sort on its header); a small button beside it opens the click-only explanation (style.css's .exp-pop) */
 #jobs-pane .jb-exp { position: relative; display: inline-flex; align-items: center; gap: 8px; }
-#jobs-pane .jb-sort { display: inline-flex; align-items: baseline; gap: 4px; font: inherit; font-weight: 600; min-height: 24px; padding: 2px 0; border: 0; background: none; color: var(--muted); cursor: pointer; }
+#jobs-pane .jb-sort { white-space: nowrap; display: inline-flex; align-items: baseline; gap: 4px; font: inherit; font-weight: 600; min-height: 24px; padding: 2px 0; border: 0; background: none; color: var(--muted); cursor: pointer; }
 #jobs-pane .jb-sort:hover, #jobs-pane th[aria-sort="ascending"] .jb-sort, #jobs-pane th[aria-sort="descending"] .jb-sort { color: var(--text); }
 #jobs-pane .jb-arr { font-size: 12px; min-width: 10px; }
 #jobs-pane .jb-th { box-sizing: border-box; width: 20px; height: 20px; padding: 0; border: 1px solid var(--faint); border-radius: 999px; background: none; color: var(--muted);
@@ -135,7 +143,7 @@ body.jobs-open #jobs-pane { display: block; }
 #jobs-pane .jb-rtime { font-weight: 600; }
 #jobs-pane .jb-rlen { font-size: 13px; color: var(--muted); }
 
-@container jobspanel (max-width: 480px) {
+@container jobspanel (max-width: 760px) {
   #jobs-pane .jb-rwide { display: none; }
   #jobs-pane .jb-rnarrow { display: block; }
   #jobs-pane .jb-tablewrap { display: none; }
