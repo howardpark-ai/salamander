@@ -29,6 +29,7 @@ import test_chatturns as TT
 from sala_web import chatcausal as CC
 from sala_web import chatopen as CO
 from sala_web import chatpage as CP
+from sala_web import chatrendered as CR
 from sala_web import promises as PM
 from sala_web import promisewatch as PWA
 from sala_web import stripsource as SSRC
@@ -537,21 +538,49 @@ def test_a_reply_the_page_has_drawn_stays_when_it_is_older_than_the_window(pw, m
     assert strip(pw, 200) == [], "no ready row for a reply that is in the thread"
 
 
-@pytest.mark.parametrize("reported", [False, True], ids=["never-drawn", "drawn-from-the-store-line"])
-def test_a_reply_held_on_purpose_stays_held_when_it_is_older_than_the_window(pw, monkeypatch, reported):
-    """The page reports the store line's id when it drew the line before the transcript had its copy: that is no release of the reply."""
-    reply = SHOWN[0]
-    peer_store(pw, reply)
-    if reported:
-        pw.draw(CS.lines(pw.state, NAME)[-1]["id"], 12)      # the reply is the last line of the store
-    grown(pw, peer_lines(reply), monkeypatch)
+def test_a_reply_held_on_purpose_stays_held_when_it_is_older_than_the_window(pw, monkeypatch):
+    peer_store(pw, SHOWN[0])
+    grown(pw, peer_lines(SHOWN[0]), monkeypatch)
     assert HELD_ANSWER not in world_texts(pw, now=T0 + 200)
 
 
-def test_a_superseded_reply_stays_out_whatever_the_page_drew(pw, monkeypatch):
+def store_id(w) -> str:
+    """The store line's id of the reply of `peer_store`: its last line."""
+    return CS.lines(w.state, NAME)[-1]["id"]
+
+
+def test_a_reply_drawn_from_its_store_line_stays_when_it_is_older_than_the_window(pw, monkeypatch):
+    """Inside the window the transcript leaves the withdrawn copy out, so the marked line is drawn, and reported, under the store line's id."""
     reply = SHOWN[0]
     peer_store(pw, reply)
-    pw.draw("r1", 12)
+    pw.lines(*peer_lines(reply))
+    assert HELD_ANSWER in world_texts(pw), "the thread shows the line under the store's id"
+    pw.draw(store_id(pw), 12)
+    grown(pw, peer_lines(reply), monkeypatch)
+    assert HELD_ANSWER in world_texts(pw, now=T0 + 200)
+    assert strip(pw, 200) == [], "no ready row for a reply that is in the thread"
+
+
+@pytest.mark.parametrize("drawn", ["transcript", "store"])
+def test_a_superseded_reply_stays_out_whatever_the_page_drew(pw, monkeypatch, drawn):
+    reply = SHOWN[0]
+    peer_store(pw, reply)
+    pw.draw("r1" if drawn == "transcript" else store_id(pw), 12)
     CSUP.add(pw.state, ["r1"], T0 + 20)
     grown(pw, peer_lines(reply), monkeypatch)
     assert HELD_ANSWER not in world_texts(pw, now=T0 + 200)
+
+
+@pytest.mark.parametrize("drawn", ["transcript", "store"])
+def test_a_drawn_reply_stays_after_its_report_leaves_the_delivered_logs(pw, monkeypatch, drawn):
+    reply = SHOWN[0]
+    peer_store(pw, reply)
+    monkeypatch.setattr(CR, "LOG_CAP", 200)
+    ident = "r1" if drawn == "transcript" else store_id(pw)
+    CR.record(pw.state, NAME, [{"id": ident, "kind": "assistant", "text": reply}], now=T0 + 12)
+    for i in range(12):
+        CR.record(pw.state, NAME, [{"id": f"later{i}", "kind": "assistant", "text": "x" * 80}], now=T0 + 20 + i)
+    logs = [pw.state / CR.LOG_NAME, pw.state / (CR.LOG_NAME + ".1")]
+    assert not any(ident in p.read_text() for p in logs), "the report has rotated out of both logs"
+    grown(pw, peer_lines(reply), monkeypatch)
+    assert HELD_ANSWER in world_texts(pw, now=T0 + 200)
