@@ -15,7 +15,8 @@ while IFS= read -r f; do
     if out=$(bash -n "$f" 2>&1); then echo "  ok   $f"; else echo "  FAIL $f: $out"; fail=1; fi
 done < <(git ls-files)
 [ "$n" -gt 0 ] || { echo "  FAIL no shell files found (not a git checkout?)"; fail=1; }
-# Lint: a test never kills claude by name. A line of a tests/*.sh that pgreps claude and kills (or pkill/killall claude) must be
+# Lint: a test never kills claude, or a fake's child, by name: suites run side by side, and the name matches every suite's processes.
+# A line of a tests/*.sh that pgreps claude and kills (or pkill/killall claude or fakechild) must be
 # the guarded form (kill_fake_claude from tests/lib.sh, or the exe check `-ef "/proc/$p/exe"` against the test's own fake); the guard.sh
 # `expect` lines only name such commands as text for the hook to refuse. An unguarded one took down every pane on the coordinator machine (Oct 28th 2026).
 lint=0
@@ -26,10 +27,10 @@ while IFS= read -r f; do
         [[ $body =~ ^[[:space:]]*(expect|#) ]] && continue   # a comment, or a guard.sh line that only names the command as text
         [[ $body == *kill_fake_claude* || $body == *'-ef "/proc/'* ]] && continue
         [[ $body == *kill* ]] || continue
-        echo "  FAIL $f:${l%%:*}: unguarded kill of claude by name (use kill_fake_claude from tests/lib.sh)"; fail=1; lint=$((lint+1))
-    done < <(grep -nE '(pgrep[^|;)]*claude|pkill[^|;]*claude|killall[^|;]*claude)' "$f" 2>/dev/null)
+        echo "  FAIL $f:${l%%:*}: unguarded kill of claude or fakechild by name (use kill_fake_claude from tests/lib.sh)"; fail=1; lint=$((lint+1))
+    done < <(grep -nE '(pgrep[^|;)]*claude|pkill[^|;]*(claude|fakechild)|killall[^|;]*(claude|fakechild))' "$f" 2>/dev/null)
 done < <(git ls-files 'tests/*.sh')
-[ "$lint" = 0 ] && echo "  ok   no unguarded kill of claude by name in tests/*.sh"
+[ "$lint" = 0 ] && echo "  ok   no unguarded kill of claude or fakechild by name in tests/*.sh"
 # Exact session targets (lib/common.sh, EXACT TMUX SESSION TARGETS): a tmux call never targets a session variable bare. A plain
 # `-t "$name"` reads a number as the caller's window index and prefix-matches an unmatched name (`sala retire 0` named the
 # caller's own pane). The target is `=NAME` (tmux_sess_t) or `=NAME:` (tmux_win_t) or a pane id; this lists the variable
