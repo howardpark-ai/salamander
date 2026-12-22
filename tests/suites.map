@@ -155,7 +155,7 @@ suite rescue lib/feedback.sh lib/holders.py lib/hook.sh lib/lane.sh lib/revive.s
 suite retire lib/adopt.sh lib/feedback.sh lib/forget-row.sh lib/holders.py lib/retire.sh lib/roster.py lib/sessions.py lib/sessions.sh lib/snapshot.sh lib/stackshot_form.py lib/stackshot_record.py
 suite retire-machine docs/machine-places.tsv lib/machines.py lib/op.sh lib/retire-machine.py lib/retire-machine.sh
 suite retire-own lib/feedback.sh lib/op.sh lib/rc.sh lib/retire.sh lib/revive.sh lib/roster.py lib/sessions.py lib/snapshot.sh lib/spawn.sh lib/stackshot_record.py tests/fixtures/retire-own-harness.sh
-suite retire-own-doors lib/feedback.sh lib/inboxhold.py lib/lanewords.py lib/op.sh lib/rc.sh lib/restore.sh lib/retire.sh lib/revive.sh lib/sessions.py lib/snapshot.sh lib/spawn.sh lib/stackshot_record.py tests/fixtures/retire-own-harness.sh web/src/sala_web/itemref.py
+suite retire-own-doors lib/feedback.sh lib/inboxhold.py lib/lanewords.py lib/op.sh lib/rc.sh lib/restore.sh lib/retire.sh lib/revive.sh lib/roster.py lib/sessions.py lib/snapshot.sh lib/spawn.sh lib/stackshot_record.py tests/fixtures/retire-own-harness.sh web/src/sala_web/itemref.py
 suite retire-verbs lib/adopt.sh lib/close-shell.sh lib/feedback.sh lib/forget-row.sh lib/holders.py lib/op.sh lib/retire.sh lib/roster.py lib/sessions.py lib/snapshot.sh lib/stackshot_record.py
 suite runsh
 suite sdklane contrib/sdk-pane/driver.py lib/adopt.sh lib/alert.sh lib/api_credit.py lib/feedback.sh lib/lane.sh lib/revive.sh lib/roster.py lib/sdk-pane.sh lib/sessions.py lib/spawn.sh lib/stackshot_record.py tests/sdk-stub/claude_agent_sdk/__init__.py
