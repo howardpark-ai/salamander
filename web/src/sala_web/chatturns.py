@@ -512,13 +512,23 @@ def split_label(text: str) -> tuple[str | None, str]:
 # the same rule. `q:none` says that the reply answers no promise: it is a kept marker like any other (it is taken off) and names no record.
 # A reply may end in both markers, in either order: each tail is found through the other, and strip_markers takes both off. strip_addressed and
 # strip_kept each take off their own marker only.
-_ADDRESSED_ID = r"i:[A-Za-z0-9][A-Za-z0-9._-]{0,150}"
-ADDRESSED_TAIL = re.compile(r"<!--[ \t]*addressed:[ \t]*(" + _ADDRESSED_ID + r"(?:[ \t]*,[ \t]*" + _ADDRESSED_ID + r")*)[ \t]*-->\s*\Z")
-# A session name that a link pass turned into a markdown link inside the marker (`q:r:[name](url):<seq>`): read as the plain name.
-_NAME_LINK = re.compile(r"\[([A-Za-z0-9._-]{1,100})\]\(https?://[^()\s,]{1,300}\)")
-_KEPT_ID = r"q:(?:r:" + _NAME_LINK.pattern + r":[0-9]{1,12}|[A-Za-z0-9][A-Za-z0-9._:-]{0,200})"
+# TAKING A MARK OFF DOES NOT DEPEND ON ITS IDS: a `<!-- addressed: ... -->` or `<!-- kept: ... -->` closed on its own line at the end is a hidden note whatever it
+# says. It never spans a line break, so a mention of an opening in prose cannot take the lines after it. The ids are read strictly: a list that does not read names nothing.
+def _mark(word: str) -> "re.Pattern":
+    return re.compile(r"<!--[ \t]*" + word + r":[ \t]*((?:(?!-->)[^\n])*?)[ \t]*-->\s*\Z")
+
+
+def _id_list(one: str) -> "re.Pattern":
+    return re.compile(one + r"(?:[ \t]*,[ \t]*" + one + r")*")
+
+
+ADDRESSED_TAIL = _mark("addressed")
+KEPT_TAIL = _mark("kept")
+_ADDRESSED_IDS = _id_list(r"i:[A-Za-z0-9][A-Za-z0-9._-]{0,150}")
+_KEPT_IDS = _id_list(r"q:[A-Za-z0-9][A-Za-z0-9._:-]{0,200}")
+# A session name that a link pass turned into a markdown link inside a kept id (`q:r:[name](url):<seq>`): read as the plain name.
+_NAME_LINK = re.compile(r"(?<=q:r:)\[([A-Za-z0-9._-]{1,100})\]\(https?://[^()\s,]{1,300}\)(?=:[0-9])")
 KEPT_NONE = "none"
-KEPT_TAIL = re.compile(r"<!--[ \t]*kept:[ \t]*(" + _KEPT_ID + r"(?:[ \t]*,[ \t]*" + _KEPT_ID + r")*)[ \t]*-->\s*\Z")
 
 
 def _tail(rx: "re.Pattern", other: "re.Pattern", text: str) -> "re.Match | None":
@@ -537,19 +547,31 @@ def _tail(rx: "re.Pattern", other: "re.Pattern", text: str) -> "re.Match | None"
 
 
 def addressed_tail(text: str) -> "re.Match | None":
-    """The trailing addressed marker of `text` as a match (group 1: the ids), or None. A marker anywhere but the end (a kept marker may follow it), or a malformed one, is None."""
+    """The trailing addressed marker of `text` as a match (group 1: what it holds), or None. A marker anywhere but the end (a kept marker may follow it), or one not closed, is None."""
     return _tail(ADDRESSED_TAIL, KEPT_TAIL, text)
 
 
 def kept_tail(text: str) -> "re.Match | None":
-    """The trailing kept marker of `text` as a match (group 1: the `q:` ids), or None. Same rule as addressed_tail (an addressed marker may follow it)."""
+    """The trailing kept marker of `text` as a match (group 1: what it holds), or None. Same rule as addressed_tail (an addressed marker may follow it)."""
     return _tail(KEPT_TAIL, ADDRESSED_TAIL, text)
 
 
+def _listed(held: str, ids: "re.Pattern") -> list[str]:
+    """The ids of a marker's contents `held`, in order, each once; none when they are not a list of `ids`."""
+    return list(dict.fromkeys(x.strip() for x in held.split(","))) if ids.fullmatch(held) else []
+
+
+def addressed_ids(text: str) -> list[str]:
+    """The inbox ids of a reply's trailing addressed marker; none when there is no marker or its list does not read."""
+    m = addressed_tail(text or "")
+    return _listed(m.group(1), _ADDRESSED_IDS) if m else []
+
+
 def kept_ids(text: str) -> list[str]:
-    """The promise record ids of a reply's trailing kept marker, `q:` off, in order, each once; none when there is no marker, it is malformed, or it says `q:none`."""
+    """The promise record ids of a reply's trailing kept marker, `q:` off, in order, each once; none when there is no marker, its list does not read, or it says `q:none`."""
     m = kept_tail(text or "")
-    return [i for i in dict.fromkeys(x.strip()[2:] for x in _NAME_LINK.sub(r"\1", m.group(1)).split(",")) if i != KEPT_NONE] if m else []
+    got = _listed(_NAME_LINK.sub(r"\1", m.group(1)), _KEPT_IDS) if m else []
+    return [i[2:] for i in got if i[2:] != KEPT_NONE]
 
 
 def _cut(text: str, m: "re.Match | None") -> str:

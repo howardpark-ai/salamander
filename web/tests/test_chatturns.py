@@ -16,12 +16,16 @@ What is held:
 from __future__ import annotations
 
 import json
+import subprocess
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
 
+from sala_web import chatkeep as CK
+from sala_web import chatview as CV
 from sala_web import chatturns as CT
+from test_reply_footer import NODE, SHARED
 
 OWNER = "Rowan"
 _n = [0]
@@ -499,8 +503,28 @@ def test_both_markers_end_a_reply_in_either_order(order):
     assert CT.reply_of(assistant("\n".join(marks)), True)["text"] == ""
 
 
-@pytest.mark.parametrize("bad", ["<!-- kept: -->", "<!-- kept: r:1 -->", "<!-- kept: q:a, -->", "<!-- kept: q:a --> tail", "<!-- kept: q:a", "<!-- kept: q:_x -->"])
-def test_malformed_kept_marker_is_left_as_text(bad):
+# what a hidden mark holds never affects what is drawn: a mark whose ids do not read is taken off all the same, and names no record
+GARBLED = ["<!-- kept: -->", "<!-- kept: r:1 -->", "<!-- kept: q:a, -->", "<!-- kept: q:_x -->", "<!-- kept: q:r:[a](not-a-url):1 -->",
+           "<!-- kept: q:r:[a](https://x/y) -->", "<!-- kept: q:r:[a b](https://x/y):1, and more words -->", "<!-- addressed: u1 -->", "<!-- addressed: [i:a](https://x/y) -->"]
+
+
+@pytest.mark.parametrize("bad", GARBLED)
+def test_a_garbled_marker_is_taken_off_and_names_nothing(bad):
+    text = "Hello.\n" + bad
+    assert CT.kept_ids(text) == [] and CT.addressed_ids(text) == []
+    assert CT.strip_markers(text) == "Hello."
+    r = CT.reply_of(assistant(text), True)
+    assert (r["text"], r["kept"]) == ("Hello.", [])
+
+
+def test_an_opening_mentioned_in_prose_does_not_take_the_lines_after_it():
+    text = "Intro.\n\nType <!-- kept: then ids.\n\nImportant: restart tonight.\n\nFlow: a -->"
+    assert CT.strip_markers(text) == text and CT.kept_ids(text) == []
+    assert CT.reply_of(assistant(text), True)["text"] == text
+
+
+@pytest.mark.parametrize("bad", ["<!-- kept: q:a --> tail", "<!-- kept: q:a", "<!-- kept: q:a --> <!-- note -->", "```\n<!-- kept: q:a -->\n```", "`<!-- kept: q:a -->`"])
+def test_a_marker_that_is_not_the_end_of_the_reply_is_left_as_text(bad):
     text = "Hello.\n" + bad
     assert CT.kept_ids(text) == []
     assert CT.strip_kept(text) == text
@@ -520,10 +544,30 @@ def test_a_reply_with_no_marker_has_empty_kept():
     assert CT.reply_of(assistant("Plain."), True)["kept"] == []
 
 
+LINKED_NAME = "[front-desk](https://example.test/s/5b0c1d2e-0000-4000-8000-000000000001)"
+LINKED = f"<!-- kept: q:r:{LINKED_NAME}:4055,q:r:a:1 -->"
+NOTES = "Write-up: none, nothing new\nBoard: no change, not touched"
+
+
 def test_a_kept_marker_whose_session_name_became_a_link_still_names_its_record():
-    name = "[front-desk](https://example.test/s/5b0c1d2e-0000-4000-8000-000000000001)"
-    text = f"The answer.\n<!-- kept: q:r:{name}:4055,q:r:a:1 -->"
+    text = f"The answer.\n{LINKED}"
     assert CT.kept_ids(text) == ["r:front-desk:4055", "r:a:1"]
     assert CT.strip_markers(text) == "The answer."
-    for bad in ("<!-- kept: q:r:[a](not-a-url):1 -->", "<!-- kept: q:r:[a](https://x/y) -->"):
-        assert CT.kept_ids(bad) == [], bad
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+@pytest.mark.parametrize("mark", [LINKED, "<!-- kept: q:r:[a b](nowhere):x -->", "<!-- addressed: ??? -->", LINKED + "\n<!-- addressed: ??? -->"])
+def test_a_reply_ending_in_a_mark_hides_its_write_up_line_stored_or_live(mark):
+    reply = f"The answer.\n\n{NOTES}\n{mark}"
+    stored = CV._built({"id": "r:demo:1", "ts": 1, "body": reply}, "assistant", CT._mark_re("Rowan"))
+    shown = [CT.reply_of(assistant(reply), True)["text"], stored["blocks"][0]["text"]]
+    out = subprocess.run([NODE, "-e", SHARED + f"\nconsole.log(JSON.stringify({json.dumps(shown)}.map(splitFooter)));"],
+                         capture_output=True, text=True, check=True, timeout=30).stdout
+    for text, cut in zip(shown, json.loads(out)):
+        assert "<!--" not in text
+        assert cut["footer"] is not None and cut["body"] == "The answer."
+
+
+@pytest.mark.parametrize("mark", [LINKED, "<!-- kept: q:none -->", "<!-- addressed: ??? -->"])
+def test_a_marker_after_the_footer_does_not_give_an_empty_reply_a_body(mark):
+    assert CK.is_void(f"[answer]\n\n{NOTES}\n{mark}", "other") is True

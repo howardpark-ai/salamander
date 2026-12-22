@@ -111,7 +111,9 @@ def is_stub(text: str) -> bool:
 
 def is_void(text: str, by: str | None) -> bool:
     """Whether a reply is drawn nowhere: the stub (is_stub, in any turn), or, in a turn the owner did not start (`by` is not "human"), a reply with an empty body
-    (CT.is_empty_body). A reply of a turn the owner started with an empty body is drawn as it always was. The one place that decides it; every reader of is_stub asks this."""
+    (CT.is_empty_body). A reply of a turn the owner started with an empty body is drawn as it always was. The one place that decides it; every reader of is_stub asks this.
+    The hidden markers come off first: a stored line still ends in them."""
+    text = CT.strip_markers(text)
     return is_stub(CT.unlabeled(text)) or (by != "human" and CT.is_empty_body(text))
 
 
