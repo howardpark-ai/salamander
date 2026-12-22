@@ -45,8 +45,13 @@
   const v3 = ((document.documentElement || {}).dataset || {}).ui === "v3";
   if (!chatBootWanted(session, SalaAddress.here(), media("(max-width: 760px)") || media("(display-mode: standalone)"), last, v3, SalaAddress.fallback(true))) return;
 
-  // the thread, asked for now (chatlayer.js's own read, and its time limit); null when the request itself failed, and chatlayer.js then asks again
-  window.SalaFirstRead = { session, answer: fetch("api/chat/thread?replies=1", { cache: "no-store", signal: AbortSignal.timeout(30000) }).catch(() => null) };
+  // the thread, asked for now (chatlayer.js's own read, and its time limit), and beside it the rows app.js reads in place of the session list: the chat session's,
+  // and those of the sessions a message held by the page waits for (the key is app.js's HELD_KEY; a test holds the files together). Each answer is null when the
+  // request itself failed, and its reader then asks again
+  let held = [];
+  try { held = Object.keys(JSON.parse(localStorage.getItem("salaweb.held") || "{}") || {}).slice(0, 20); } catch { /* nothing held that can be read */ }
+  const ask = (url) => fetch(url, { cache: "no-store", signal: AbortSignal.timeout(30000) }).catch(() => null);
+  window.SalaFirstRead = { session, answer: ask("api/chat/thread?replies=1"), rows: ask("api/chat/session?" + new URLSearchParams(held.map((n) => ["also", n]))) };
 
   const root = document.documentElement, style = document.createElement("style");
   style.textContent = 'html[data-chat-boot] #title .name, html[data-chat-boot] #chat > [data-i18n="ui.chat.pick"] { visibility: hidden; }';

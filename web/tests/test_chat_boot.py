@@ -97,6 +97,8 @@ def test_the_script_reads_the_page_by_the_names_the_page_uses():
     assert 'localStorage.getItem("salaweb.lastView3")' in boot and 'const LAST_VIEW = "salaweb.lastView3";' in APP_JS
     # the key is not the one the phones saved a plain chat view under before the chat view had its own address (`salaweb.lastView`): nothing reads that value
     assert 'getItem("salaweb.lastView")' not in boot and '"salaweb.lastView"' not in APP_JS
+    # the sessions a held message waits for, whose rows are asked for with the chat's
+    assert 'localStorage.getItem("salaweb.held")' in boot and 'const HELD_KEY = "salaweb.held";' in APP_JS
     # the markup's placeholder, the other views' classes, the sleeper's dot and the sidebar's entry
     assert INDEX.count('<div id="chat"><div class="empty" data-i18n="ui.chat.pick">') == 1
     for cls in ("overview-open", "new-open", "search-open"):
