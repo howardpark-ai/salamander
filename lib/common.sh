@@ -8386,7 +8386,7 @@ resume_wait() {
     local pane="$1" uuid="$2" secs="$3" resumed="$2${4:-}" i npid="" seen=0 reg=0 fresh=0 rq=0 cmd
     RESUMED_PID=""
     for ((i=0; ; i++)); do
-        npid=$(claude_pid_under "$(tmux display -p -t "$pane" '#{pane_pid}' 2>/dev/null)" 2>/dev/null)
+        npid=$(claude_pid_registered "$(tmux display -p -t "$pane" '#{pane_pid}' 2>/dev/null)" 2>/dev/null)
         if [ -n "$npid" ]; then
             seen=1
             [ "$reg" = 1 ] && break   # registered a poll ago and still here
