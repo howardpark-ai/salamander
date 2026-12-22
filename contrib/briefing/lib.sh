@@ -315,7 +315,8 @@ briefing_box() {
 # own default names no web UI, so a box that sets no session link gets the claude.ai link or plain names. The units do not
 # set the variable themselves, so they read the config. The encoding is session_url's (tests/briefing/links.sh
 # compares the two on awkward names).
-# The board and the repos come the same way: BRIEFING_BOARD_DIR (the board's data directory, board-data/<letter>/<n>.json)
+# The board and the repos come the same way: BRIEFING_BOARD_DIR (the board's data directory, board-data/<letter>/<n>.json) or
+# BRIEFING_BOARD_IDS (a JSON file of ids, used instead of the folder: a list, or an object whose "items" is one)
 # and BRIEFING_COMMIT_REPOS (space-separated name=path pairs, e.g. "salamander=$HOME/salamander") from the environment
 # when set (empty too), else their lines in the sala config (config.example), else empty. The board's web address, where
 # a board id links to (<address>/items/<id>), is sala's own SALA_STACKSHOT_WEB, read the same way. Empty or missing turns
@@ -339,17 +340,18 @@ slack_links() {
   if [ -n "${BRIEFING_COMMIT_REPOS+x}" ]; then repos=$BRIEFING_COMMIT_REPOS
   elif [ -r "$cfg" ]; then repos=$(briefing_config_value "$cfg" BRIEFING_COMMIT_REPOS)
   else repos=''; fi
-  local issue_repos brain_repo page_dirs github_base
+  local issue_repos brain_repo page_dirs github_base board_ids
+  board_ids=$(briefing_setting BRIEFING_BOARD_IDS)
   issue_repos=$(briefing_setting BRIEFING_ISSUE_REPOS); [ -n "${BRIEFING_ISSUE_REPOS+x}" ] || [ -n "$issue_repos" ] || issue_repos="salamander stackshot"
   brain_repo=$(briefing_setting BRIEFING_BRAIN_REPO)
   github_base=$(briefing_setting BRIEFING_GITHUB_BASE)
   page_dirs=$(briefing_setting SALA_PAGE_DIRS); page_dirs=${page_dirs:-projects}
-  python3 - "$1" "$sessions" "$board" "$repos" "$tpl" "$(briefing_setting BRIEFING_GMAIL_ACCOUNT)" "$web" "$issue_repos" "$brain_repo" "$page_dirs" "$github_base" <<'PY'
+  python3 - "$1" "$sessions" "$board" "$repos" "$tpl" "$(briefing_setting BRIEFING_GMAIL_ACCOUNT)" "$web" "$issue_repos" "$brain_repo" "$page_dirs" "$github_base" "$board_ids" <<'PY'
 import os,re,subprocess,sys
 sys.stdout.reconfigure(encoding='utf-8')
-text, sessions_out, board_dir, repos_spec, tpl, gmail_account, board_web, issue_repos, brain_repo, page_dirs, github_base = sys.argv[1:12]
+text, sessions_out, board_dir, repos_spec, tpl, gmail_account, board_web, issue_repos, brain_repo, page_dirs, github_base, board_ids = sys.argv[1:13]
 only_sessions = os.environ.get('SLACK_LINKS_ONLY') == 'sessions'   # sala dm (lib/dm.sh): link session names alone; its board ids go through sala_board_links
-if only_sessions: board_dir = repos_spec = board_web = github_base = ''   # no board, commit, repo or page link; the [gmail:…] markers are not touched below
+if only_sessions: board_dir = board_ids = repos_spec = board_web = github_base = ''   # no board, commit, repo or page link; the [gmail:…] markers are not touched below
 board_web = board_web.strip().rstrip('/')
 def home_path(p):   # a config line is never expanded: a leading ~ or $HOME is the caller's home
     import os
@@ -385,9 +387,17 @@ def session_url(name, bridge):   # lib/common.sh's SALA_SESSION_URL_PY, the same
         return tpl.replace('{id}', enc(session_id(name) or name) if '{id}' in tpl else '').replace('{name}', enc(name))
     return 'https://claude.ai/code/session_' + bridge.split('_', 1)[1] if '_' in bridge else ''
 # every item has a board-data/<letter>/<n>.json (board.md lists only the recent ones)
-try: board = {l + f[:-5] for l in os.listdir(board_dir) if re.fullmatch(r'[a-z]', l)
-              for f in os.listdir(os.path.join(board_dir, l)) if re.fullmatch(r'[0-9]+\.json', f)}
-except OSError: board = set()   # no board data: ids stay plain
+# BRIEFING_BOARD_IDS, when set, replaces the folder listing: for a box whose copy of the board is not the live one
+try:
+    if board_ids:
+        import json
+        with open(home_path(board_ids), encoding='utf-8') as f: listed = json.load(f)
+        if isinstance(listed, dict): listed = listed.get('items')
+        board = {i for i in listed if isinstance(i, str) and re.fullmatch(r'[a-z][0-9]+', i)}
+    else:
+        board = {l + f[:-5] for l in os.listdir(board_dir) if re.fullmatch(r'[a-z]', l)
+                 for f in os.listdir(os.path.join(board_dir, l)) if re.fullmatch(r'[0-9]+\.json', f)}
+except (OSError, ValueError, TypeError): board = set()   # no board data: ids stay plain
 if not board_web or re.search(r'[<>|\s]', board_web): board = set()   # no usable board web address: ids stay plain
 repos = [(n, home_path(p)) for n, p in (r.split('=', 1) for r in repos_spec.split() if '=' in r) if p]
 commits = {}

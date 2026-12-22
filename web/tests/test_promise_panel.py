@@ -543,7 +543,7 @@ def test_a_chat_setting_that_names_no_session_voids_nothing(root):
 
 
 # ── a request a board item tracks ────────────────────────────────────────────────────────────────
-# The panel lists only what is owed in the chat: a record linked to a board item is drawn only when its answer is written and not shown.
+# The server links a record to the board item that tracks its request. The link hides no row: every open record is an answer still owed in the chat.
 
 SECOND = 1000
 T0_MS = T0 * SECOND
@@ -599,65 +599,36 @@ def drawn_ids(root, tmp_path, now=T + MIN):
     return [r["id"] for r in panel(root, tmp_path, now)]
 
 
-def test_a_request_that_names_one_item_is_no_row_while_no_answer_is_written(root, tmp_path):
+def test_a_request_that_names_one_item_is_a_row_while_no_answer_is_written(root, tmp_path):
     ask(root, "where is demo#7 now?", T)
     rid = promise(root, T + 1000)
-    assert drawn_ids(root, tmp_path) == []
-    assert by_id(root)[rid]["state"] == PM.OPEN
+    (row,) = panel(root, tmp_path)
+    assert (row["id"], row["state"]) == (rid, "working")
+    assert by_id(root)[rid]["item"] == "demo#7"
 
 
 @pytest.mark.parametrize("text", ["merge demo#7 into demo#8", "check account q17", "count to 7", "please check the demo build"])
-def test_a_request_that_does_not_name_exactly_one_item_stays_a_row(root, tmp_path, text):
+def test_a_request_that_does_not_name_exactly_one_item_is_not_linked(root, text):
     ask(root, text, T)
     rid = promise(root, T + 1000)
-    assert drawn_ids(root, tmp_path) == [rid]
+    assert "item" not in by_id(root)[rid]
 
 
-def test_a_linked_record_with_its_answer_written_and_not_drawn_is_a_row(root, tmp_path):
-    ask(root, "where is demo#7 now?", T)
-    rid = promise(root, T + 1000)
-    result(root, T + 2000, rid)
-    (row,) = panel(root, tmp_path)
-    assert (row["id"], row["state"]) == (rid, "arrived")
-
-
-def test_a_linked_record_with_its_answer_held_is_a_pressable_row(root, tmp_path, monkeypatch):
-    ask(root, "where is demo#7 now?", T)
-    rid = promise(root, T + 1000)
-    answer = result(root, T + 2000, rid)
-    monkeypatch.setattr(CP.SS, "held", lambda *a: [held(answer)])
-    (row,) = CP.panel(root, NAME, SimpleNamespace(), tmp_path / "projects", "Rowan", T + MIN, {})
-    assert (row["id"], row["state"], row["answer"]) == (rid, "answer-ready", answer)
-
-
-def test_a_linked_promise_that_is_itself_held_is_not_the_answer(root, tmp_path, monkeypatch):
-    """With no answer written the record is no row; the held promise is still a row of its own, or nothing could open it."""
+def test_a_linked_promise_that_is_itself_held_is_in_its_own_row(root, tmp_path, monkeypatch):
     ask(root, "where is demo#7 now?", T)
     rid = promise(root, T + 1000)
     monkeypatch.setattr(CP.SS, "held", lambda *a: [held(rid)])
     rows = CP.panel(root, NAME, SimpleNamespace(), tmp_path / "projects", "Rowan", T + MIN, {})
-    assert [(r.get("id"), r["answer"]) for r in rows] == [(None, rid)]
+    assert [(r.get("id"), r["answer"]) for r in rows] == [(rid, rid)]
 
 
-def test_a_merged_row_counts_and_lists_only_the_records_that_are_drawn():
-    asked = {"id": f"r:{NAME}:1", "title": "check the demo build"}
-    records = [{"id": f"r:{NAME}:{n}", "opened_at": T + n * 1000, "text": "Looking.", "asked": asked, **({"item": "demo#7"} if n == 3 else {})} for n in (2, 3, 4)]
-    (row,) = promiserows.compute(records)
-    assert (row["n"], [q["id"] for q in row["reqs"]]) == (2, [records[2]["id"], records[0]["id"]])
-    (row,) = promiserows.compute(records[:2])
-    assert (row["id"], "n" in row, "reqs" in row) == (records[0]["id"], False, False)
-
-
-def test_a_held_reply_of_another_record_does_not_draw_a_linked_record_of_the_same_message():
+def test_the_item_link_changes_no_row():
     asked = {"id": f"r:{NAME}:1", "title": "check the demo build", "mid": "u1"}
-    plain, linked = ({"id": f"r:{NAME}:{n}", "opened_at": T + n * 1000, "text": "Looking.", "asked": asked} for n in (2, 3))
-    linked["item"] = "demo#7"
-    answer = f"r:{NAME}:4"
-    for answered, reply in (({plain["id"]: answer}, held(answer, mid="u1")), ({}, held(plain["id"], mid="u1"))):
-        (row,) = promiserows.compute([plain, linked], answered, [reply])
-        assert (row["id"], row.get("n", 1)) == (plain["id"], 1)
-    (row,) = promiserows.compute([plain, linked], {plain["id"]: answer, linked["id"]: answer}, [held(answer, mid="u1")])
-    assert row["n"] == 2      # one reply that keeps both is the answer of both
+    plain = [{"id": f"r:{NAME}:{n}", "opened_at": T + n * 1000, "text": "Looking.", "asked": asked} for n in (2, 3)]
+    linked = [plain[0], {**plain[1], "item": "demo#7"}]
+    first, second, answer = plain[0]["id"], plain[1]["id"], f"r:{NAME}:4"
+    for answered, replies in (({}, []), ({second: answer}, []), ({first: answer}, [held(answer, mid="u1")]), ({}, [held(first, mid="u1")])):
+        assert promiserows.compute(linked, answered, replies) == promiserows.compute(plain, answered, replies)
 
 
 def test_a_linked_record_stays_open_and_the_lead_is_still_told(root):
@@ -697,7 +668,7 @@ def test_an_older_record_whose_request_names_an_item_is_linked_by_the_first_roun
     as_main_wrote_them(root)
     with feed(tmp_path) as settings:
         round_of(tmp_path, monkeypatch, settings, T + MIN)
-    assert drawn_ids(root, tmp_path) == []
+    assert drawn_ids(root, tmp_path) == [rid]
     assert (by_id(root)[rid]["item"], by_id(root)[rid]["state"]) == ("demo#7", PM.OPEN)
 
 
@@ -721,8 +692,8 @@ def test_an_older_record_with_no_request_to_find_stays_as_it_was(root, tmp_path,
     assert (rec["id"], "asked" in rec, "item" in rec, rec["state"]) == (rid, False, False, PM.OPEN)
 
 
-@pytest.mark.parametrize("on_board, rows", [(True, 0), (False, 1)])
-def test_a_hand_off_filed_as_an_item_links_the_record(root, tmp_path, monkeypatch, on_board, rows):
+@pytest.mark.parametrize("on_board, item", [(True, "demo#7"), (False, None)])
+def test_a_hand_off_filed_as_an_item_links_the_record(root, tmp_path, monkeypatch, on_board, item):
     transcript(tmp_path, user("h1", 0, ASKED),
                assistant("a1", 1, use("toolu_M", "mcp__portal__portal_codemode_execute", code="codemode.stackshot_message({to: 'demo-worker', text: 'go'})"), "tool_use"),
                sent_result("toolu_M", 2, "m-0a1b2c3d"),
@@ -732,8 +703,8 @@ def test_a_hand_off_filed_as_an_item_links_the_record(root, tmp_path, monkeypatc
     items = [filed("m-0a1b2c3d")] if on_board else [filed("m-99999999")]
     with feed(tmp_path, *items) as settings:
         round_of(tmp_path, monkeypatch, settings, T0_MS + MIN)
-    assert len(drawn_ids(root, tmp_path, T0_MS + MIN)) == rows
-    assert by_id(root)[rid]["state"] == PM.OPEN
+    assert drawn_ids(root, tmp_path, T0_MS + MIN) == [rid]
+    assert (by_id(root)[rid].get("item"), by_id(root)[rid]["state"]) == (item, PM.OPEN)
 
 
 def test_an_item_the_session_created_for_the_request_links_the_record(root, tmp_path, monkeypatch):
@@ -746,5 +717,5 @@ def test_an_item_the_session_created_for_the_request_links_the_record(root, tmp_
     rid = promise(root, T0_MS + 3000, "[pre-answer] Looking.")
     with feed(tmp_path) as settings:
         round_of(tmp_path, monkeypatch, settings, T0_MS + MIN)
-    assert drawn_ids(root, tmp_path, T0_MS + MIN) == []
-    assert by_id(root)[rid]["state"] == PM.OPEN
+    assert drawn_ids(root, tmp_path, T0_MS + MIN) == [rid]
+    assert (by_id(root)[rid]["item"], by_id(root)[rid]["state"]) == ("demo#9", PM.OPEN)
