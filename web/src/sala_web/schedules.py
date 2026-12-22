@@ -84,7 +84,7 @@ ALERT_UNIT = "sala-job-failed@"   # the template a job's OnFailure= starts (docs
 SWEEP_TIMER = "sala-watch.timer"   # reports a retry that got lost: while it is not active, no job is run again
 CRON_FLAG = "cron: move to a timer"
 SHOW_PROPS = "Id,LoadState,Type,ActiveState,SubState,Result,ExecMainStatus,ExecMainStartTimestamp,ExecMainExitTimestamp,ExecStart,FragmentPath,Description"
-TIMER_PROPS = "Id,LoadState,FragmentPath,Unit,Description,TimersCalendar,TimersMonotonic,LastTriggerUSec"
+TIMER_PROPS = "Id,LoadState,FragmentPath,Unit,Description,TimersCalendar,TimersMonotonic,LastTriggerUSec,ActiveState,ConditionResult,ConditionTimestamp"
 SYSTEM_PACKAGE_DIRS = ("/usr/", "/lib/")   # a unit (system or user scope) shipped by a package: not ours, left out of the list
 KNOWN_REPOS = ("salamander", "stackshot")   # under $HOME: where a unit file's git source is looked for (then the unit-repo table's checkouts)
 NEVER_TEXT = "not yet run since boot"   # a timer with no last run on record: neutral, never a failure
@@ -999,11 +999,14 @@ def collect_scope(scope: str, run: Runner, repos: Repos, roots: list[str], repo_
             flags.append(_flag("bad-lane", f"{LANE_KEY}={lane} is none of {', '.join(LANES)}"))
         if project is None:
             flags.append(_flag("no-project", f"no {PROJECT_KEY}= in the service unit's [Unit] section (sala job set-project {sname.removesuffix('.service') or t['unit'].removesuffix('.timer')} <scope/project>)"))
+        # held back: the timer is switched on but systemd did try its start condition (a ConditionPathExists=, say) and it was not met, so the timer is not
+        # active and has no next run. A timer never tried also reads ConditionResult=no, but with no ConditionTimestamp, so the timestamp is the proof.
+        held = bool(tprops.get("ConditionResult") == "no" and epoch_of_show(tprops.get("ConditionTimestamp", "")) and tprops.get("ActiveState") != "active")
         runs = redact(" ".join(argv)) if argv else ""
         sched = timer_schedule(tcat, tprops)
         plain, plain_parts = read_schedule(sched)
         rows.append({
-            "scope": scope, "name": t["unit"], "service": sname, "description": (desc := svc.get("Description") or tprops.get("Description", "")),
+            "scope": scope, "name": t["unit"], "service": sname, "held": held, "description": (desc := svc.get("Description") or tprops.get("Description", "")),
             "summary": summary_of(desc, t["unit"]), "summary_ko": korean.get(t["unit"].removesuffix(".timer")), "project": project,
             "runs": {"command": os.path.basename(argv[0]) if argv else "", "script": tilde(script) if script else "",
                      "line": tilde(runs) if runs else ""},
