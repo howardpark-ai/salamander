@@ -13,7 +13,9 @@ import time
 
 def bound_socket() -> socket.socket:
     """A listening loopback socket on a free port (`sock.getsockname()[1]`)."""
-    sock = socket.socket()
+    # IPPROTO_TCP by name: asyncio sets TCP_NODELAY only on a socket whose `proto` says TCP (the default is 0), and accepted
+    # connections take the listener's. Without it every response waits about 40 ms on Nagle and the delayed ACK.
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind(("127.0.0.1", 0))
     sock.listen(100)

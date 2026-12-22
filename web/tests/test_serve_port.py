@@ -65,3 +65,31 @@ def test_serve_app_holds_its_port_before_the_server_starts_and_frees_it_after(pr
     with socket.socket() as probe:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)   # (a closed connection may still wait out its time)
         probe.bind(("127.0.0.1", port))   # no listener is left: the socket was closed with the server
+
+
+def test_serve_app_sends_without_nagle(monkeypatch):
+    """Accepted connections have TCP_NODELAY, as when uvicorn binds the port itself: without it each response stalls about 40 ms."""
+    from uvicorn.protocols.http.auto import AutoHTTPProtocol
+    from helpers_serve import serve_app
+
+    nodelay: list[int] = []
+    real = AutoHTTPProtocol.connection_made
+
+    def connection_made(self, transport):
+        nodelay.append(transport.get_extra_info("socket").getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY))
+        real(self, transport)
+
+    monkeypatch.setattr(AutoHTTPProtocol, "connection_made", connection_made)
+
+    async def app(scope, receive, send):
+        if scope["type"] == "http":
+            await send({"type": "http.response.start", "status": 404, "headers": []})
+            await send({"type": "http.response.body", "body": b""})
+
+    server, thread, port = serve_app(app)
+    try:
+        assert status(f"http://127.0.0.1:{port}/") == 404
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+    assert nodelay and all(nodelay)
