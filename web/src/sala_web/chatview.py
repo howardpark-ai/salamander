@@ -263,8 +263,8 @@ def _built(r: dict, role: str, mark) -> dict | None:
 
 
 class _Line:
-    """One store line of the thread: the line, who wrote it, whether the screen draws it, and the words it is matched by."""
-    __slots__ = ("r", "role", "shown", "words", "seq", "ts", "peer")
+    """One store line of the thread: the line, who wrote it, whether the screen draws it, the words it is matched by, and whether `sala chat send` wrote it."""
+    __slots__ = ("r", "role", "shown", "words", "seq", "ts", "peer", "sent")
 
     def __init__(self, r: dict, mark):
         """`mark`: the owner's mark (CT._mark_re)."""
@@ -274,6 +274,7 @@ class _Line:
         self.words = _line_words(self.role, r["body"], mark)
         self.seq, self.ts = int(r.get("seq") or 0), int(r.get("ts") or 0)
         self.peer = False      # a reply of a turn a delivered message started (set by `_lines`)
+        self.sent = r.get("src") == "send"
 
 
 def _line_words(role: str, body, mark) -> str:
@@ -370,7 +371,8 @@ def _match(lines: list[_Line], msgs: list[dict], skip: set[int] | None = None) -
     """{index in msgs: the store line it is the transcript's copy of}: per line in order, the unused message of the same role with the same words that is
     nearest in time and within MATCH_MS. A message's words are normalized once, and only when a line comes near it; the messages of a role are sorted by
     time, so a line looks at those within MATCH_MS only. `skip`, when given, takes the id of each shown user line that is only a second store line of a message
-    (the same words within DUP_MS of a line that claimed the transcript's copy, or of a store-only line, of which the longer is kept): drawn nowhere."""
+    (the same words within DUP_MS of a line that claimed the transcript's copy, or of a store-only line, of which the longer is kept): drawn nowhere.
+    A sent line (`src` "send") is nobody's copy: it takes no message, so the screen draws it as sent, whatever transcript text holds its words."""
     out: dict[int, _Line] = {}
     stamps = [_stamp_ms(m) for m in msgs]
     by_role: dict[str, tuple[list[float], list[int]]] = {}
@@ -381,7 +383,7 @@ def _match(lines: list[_Line], msgs: list[dict], skip: set[int] | None = None) -
     seen: list[tuple[_Line, bool]] = []      # the shown user lines so far, and whether each claimed a transcript message
     gone: set[int] = skip if skip is not None else set()
     for ln in lines:
-        if not ln.words:
+        if ln.sent or not ln.words:
             continue
         best, gap = None, 0.0
         if ln.role in by_role:
