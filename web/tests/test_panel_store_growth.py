@@ -340,7 +340,7 @@ def apply_line_by_line(facts: dict, lines, since: float) -> dict:
     voids: set[int] = set()
     for role, items in (("assistant", replies), ("user", messages)):
         ks = [k for k in keep if lines.role[k] == role]
-        rows = [line(lines.words[k], lines.ts[k]) for k in ks]
+        rows = [line(lines.words[k] if role == "assistant" or lines.shown[k] else "", lines.ts[k]) for k in ks]      # a refused owner's line takes none
         place = {id(r): k for r, k in zip(rows, ks)}
         got = by_the_rule(rows, [x["ts"] * 1000 for x in items], [PS._words(role, x.get("text") or "") for x in items])
         for i, r in got.items():

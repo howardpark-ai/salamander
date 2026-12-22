@@ -139,6 +139,20 @@ def test_old_ends_leave_the_file_but_nothing_that_is_still_work(box):
     assert [e["id"] for e in box.entries("s1")] == [q["id"], b["id"]]          # the withdrawn one is gone, the queued one stays however old
 
 
+def test_the_line_of_a_message_never_read_stays_hidden_after_its_entry_is_dropped(box, tmp_path):
+    for n, state in enumerate((OB.FAILED, OB.WITHDRAWN, OB.DELIVERED)):
+        e, _ = box.add("s1", state, [], line=f"r:s1:{n}")
+        box.update("s1", e["id"], state=state)
+    box.t["now"] += OB.RETAIN_S * 1000 + 1
+    box.add("s1", "new", [])
+    assert [e["text"] for e in box.entries("s1")] == ["new"]
+    assert box.not_read("s1")[0] == {"r:s1:0", "r:s1:1"}                       # the delivered one's line is drawn
+    again = OB.Outbox(tmp_path / "outbox", clock=lambda: box.t["now"])          # a restarted server
+    assert again.not_read("s1")[0] == {"r:s1:0", "r:s1:1"}
+    assert again.adopt("demo-id", ["s1"])                                       # the list moves to the session's id
+    assert again.not_read("demo-id")[0] == {"r:s1:0", "r:s1:1"}
+
+
 def test_an_update_that_changes_nothing_is_not_a_new_version(box):
     a, _ = box.add("s1", "t", [])
     box.update("s1", a["id"], reason="dialog")
