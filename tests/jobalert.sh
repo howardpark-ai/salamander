@@ -574,8 +574,10 @@ chmod +x "$HOME/.local/bin/uv"
 printf '*\t0\tthis part of the suite is about the post\t-\n' > "$FLOW"; rm -f "$T/projects.json"
 in_checkout() { : > "$LOG"; : > "$T/uv.log"; env -u SALA_STACKSHOT_CLIENT -u SALA_STACKSHOT_UV PATH=/usr/bin:/bin SALA_STACKSHOT_DIR="$T/ss" $S job alert failed "$1" > /dev/null 2> "$T/err"; }
 in_checkout env1.service
-case "$(cat "$T/uv.log")" in "run --quiet --frozen --project $T/ss --extra server python $T/ss/stackshot/fleet/client.py job-failed env1.service $HOST "*) ok "a client in a stackshot checkout runs through uv in that checkout's project, with uv found outside PATH" ;; *) bad "uv was run as: '$(cat "$T/uv.log")' / $(cat "$T/err")" ;; esac
+case "$(tail -n 1 "$T/uv.log")" in "run --quiet --frozen --project $T/ss --extra server python $T/ss/stackshot/fleet/client.py job-failed env1.service $HOST "*) ok "a client in a stackshot checkout runs through uv in that checkout's project, with uv found outside PATH" ;; *) bad "uv was run as: '$(cat "$T/uv.log")' / $(cat "$T/err")" ;; esac
 [ "$(calls)" = 1 ] && [ "$(cut -f1,2 "$LOG")" = "$(printf 'job-failed\tenv1.service')" ] && ok "and the client gets the same words as before" || bad "client log: $(cat "$LOG")"
+printf '#!/bin/sh\necho "$*" >> "$JA_T/uv.log"\necho "error: no lockfile (test)" >&2; exit 2\n' > "$HOME/.local/bin/uv"; in_checkout env3.service
+[ "$(calls)" = 1 ] && [ "$(cut -f1,2 "$LOG")" = "$(printf 'job-failed\tenv3.service')" ] && grep -q 'runs under python3: error: no lockfile (test)' "$T/err" && ok "a uv that cannot run the project: the client runs once under python3, and the log says why" || bad "failing uv: calls $(calls), $(cat "$T/err")"
 rm -f "$HOME/.local/bin/uv"; in_checkout env2.service
 [ "$(calls)" = 1 ] && [ ! -s "$T/uv.log" ] && ok "a box with no uv: the client still runs, under python3" || bad "no uv: calls $(calls), $(cat "$T/err")"
 
