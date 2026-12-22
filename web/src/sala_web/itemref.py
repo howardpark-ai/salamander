@@ -168,7 +168,7 @@ def boards(home_web: str = "") -> Boards:
 
 
 def other_board_ref(item: str) -> dict:
-    """{"ref": item} for an id that names another board of the boards file (`pier#7`), else {}: what the Your move list's rows carry (yourmove.py) and the in-progress rows (panelrows.py), so a
+    """{"ref": item} for an id that names another board of the boards file (`pier#7`), else {}: what the Your move list's rows carry (yourmove.py), so a
     card of another board is read on that board by the page and never as the home board's item of the same number. A home id carries none."""
     ref = parse(item)
     route = boards().route(ref) if ref and ref.board else None

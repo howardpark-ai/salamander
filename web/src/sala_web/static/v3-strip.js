@@ -136,7 +136,7 @@
     if (more) { if (more.nextElementSibling !== box) more.after(box); } else if (box.parentNode !== row) row.append(box);
   }
 
-  // the row's time in seconds (app.js chatRowAt: a board item's row its last progress, a request's row when it was sent); 0 when the page has no time for it
+  // the row's time in seconds (app.js chatRowAt: when the owner asked); 0 when the page has no time for it
   function timeOf(row) {
     return row.line ? (chatRowAt(row.line) || 0) : 0;
   }

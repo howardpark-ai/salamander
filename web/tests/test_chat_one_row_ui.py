@@ -79,8 +79,6 @@ def test_a_tap_changes_neither_the_box_nor_the_font_of_a_row_and_a_frame_that_sa
 
 
 LONG = "A title that goes on and on, much longer than a phone's strip can hold in one line, with many more words after them"
-ITEM = {"id": "item#9", "url": ""}      # an item the lists do not carry: its number shows, its title is not a link
-ITEM_URL = {"id": "item#8", "url": "https://example.com/notes/8"}      # an item with a page: its title is a link
 MOVE_PANEL, ONIT_PANEL = "chat-strip-wait-panel", "chat-strip-onit-panel"
 
 # what a line of a panel is on v3: its box, fonts and where its parts stand. Row 1 holds the number label (`.wait-id`), the "new" tag, what the line says and the time (`.v3-facts`); row 2 holds the title alone (the `.v3-title` button, or the plain `.wait-title`).
@@ -118,7 +116,7 @@ def both_tabs(browser, served, monkeypatch, frames, size) -> None:
     frames.first["1"] = None
     moves = [frames.row(1), frames.row(2, LONG), {"id": "board#3", "subject": "Not on the board's pages", "url": "https://example.com/moves/3"}]
     open_v3_answer(browser, served, monkeypatch, moves, size)
-    motion = [{"text": "research on the venues", "at": 3, "item": ITEM}, {"text": LONG, "at": 4, "item": ITEM_URL}]
+    motion = [{"text": "research on the venues", "sent": 3}, {"text": LONG, "sent": 4}]
     change(browser, motion=motion)
     wait(browser, f"document.querySelectorAll('#{MOVE_PANEL} .wait-row').length === 3")
 
@@ -133,12 +131,11 @@ def test_every_row_of_both_tabs_is_the_same_two_row_line_with_its_number_before_
     assert len(moves) == 3 and len(onit) == 2, (moves, onit)
     assert {(r["subj"], r["title"]) for r in rows} == {("13px 600 20px", "13px 600 20px")}, rows
     assert {r["id"] for r in rows if r["id"]} == {"12px 400 20px"}, ("the number label is 12px, weight 400, line 20px (style.css .wait-id)", rows)
-    # v3-strip.css: row 1 is 20px and row 2 is 20px; at a phone's width (line 83, `.wait-subj .v3-title` under #chat-strip-wait) a row whose title is the `.v3-title` button has a 44px second row.
-    # That follows the title, not the kind of row: a move without a url has a plain `.wait-title`, one with a url has the button. On it rows are inside the rule too
-    # (#chat-strip-onit-panel is a child of #chat-strip-wait): the first On it row (item without a url) is plain, the second (item with a url) has the button.
+    # v3-strip.css: row 1 is 20px and row 2 is 20px; at a phone's width a row whose title is the `.v3-title` button has a 44px second row. A move without a url has a plain
+    # `.wait-title`, one with a url has the button. A row of the second list is a promised answer: a plain title, never a button.
     phone = size == PHONE
     assert [r["linked"] for r in moves] == [True, True, True], ("3 moves (linked)", moves)
-    assert [r["linked"] for r in onit] == [False, True], ("On it: row 1 (item without url: plain), row 2 (item with url: linked, and under the same #chat-strip-wait rule)", onit)
+    assert [r["linked"] for r in onit] == [False, False] and not [r for r in onit if r["id"]], ("On it: no number and no button", onit)
     # the second tab's row is a status card now (test_chat_onit_status_card_ui.py: mark, title and time on the first line, state word and number on the second), so the two-row
     # shape below is the first tab's
     rows = moves
@@ -151,7 +148,6 @@ def test_every_row_of_both_tabs_is_the_same_two_row_line_with_its_number_before_
     assert all(r["arrow"] is None or r["arrow"] <= 1.5 for r in rows) and any(r["arrow"] is not None for r in moves), ("the arrow is centred between the two rows", rows)
     labelled = [r for r in rows if r["id"]]
     assert [r["before"] for r in labelled] == [True] * len(labelled) and len(labelled) == 3, ("the number label comes before the title (on the row above it)", rows)
-    assert any(r["text"].startswith(ITEM["id"]) for r in onit), onit
     if size == PHONE:
         assert [r["cut"] for r in rows + onit if LONG in r["text"]] == [True] * 2, ("a long title is cut with an ellipsis, never wrapped", [(r["text"], r["cut"]) for r in rows + onit])
 
@@ -176,10 +172,4 @@ def test_at_390_px_the_number_and_the_new_tag_share_a_height_the_number_is_whole
     assert long_move["titleCut"] and long_move["ellipsis"] == "ellipsis", ("a long title is cut with an ellipsis", theme, long_move)
     wait(browser, f"!document.querySelector('#{ONIT_PANEL}').hidden")
     onit = browser.evaluate(f"({FIRST_ROW})({ONIT_PANEL!r})")
-    for r in onit:
-        if r["id"]:
-            assert not r["idCut"] and r["idRects"] == 1 and r["idInside"] and r["idFull"], ("the number is whole, on one line", theme, r)
-    assert [r["idCut"] for r in onit if r["id"]] == [False, False] and any(LONG in r["text"] and r["titleCut"] and r["ellipsis"] == "ellipsis" for r in onit), (theme, onit)
-    # the time is on the title's line, not the number's (the status card: test_chat_onit_status_card_ui.py)
-    labelled = [r for r in onit if r["idMid"] is not None]
-    assert len(labelled) == 2 and all(r["agoMid"] is not None and r["agoMid"] < r["idMid"] for r in labelled), ("the time (v3's .v3-ago) is above the number", theme, onit)
+    assert not [r for r in onit if r["id"]] and any(LONG in r["text"] and r["titleCut"] and r["ellipsis"] == "ellipsis" for r in onit), (theme, onit)

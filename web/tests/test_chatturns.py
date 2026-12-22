@@ -473,6 +473,14 @@ def test_kept_marker_after_text_is_taken_off_with_trailing_space():
     assert (r["text"], r["kept"]) == ("Done, shipped.", ["r:demo:3", "r:demo:5"])
 
 
+@pytest.mark.parametrize("text, ids", [("<!-- kept: q:none -->", []), ("<!-- kept:q:none-->", []), ("<!-- kept: q:none,q:r:demo:3 -->", ["r:demo:3"])])
+def test_the_word_none_names_no_record_and_its_marker_is_taken_off(text, ids):
+    for body in ("An aside.\n" + text, "An aside.\n" + text + "\n" + ADDR, "An aside.\n" + ADDR + "\n" + text):
+        r = CT.reply_of(assistant(body), True)
+        assert (r["text"], r["kept"]) == ("An aside.", ids), body
+        assert CT.kept_ids(body) == ids and CT.strip_markers(body) == "An aside."
+
+
 def test_kept_ids_are_in_order_and_each_once():
     assert CT.kept_ids("x <!--kept:q:b,q:a ,q:b-->") == ["b", "a"]
 

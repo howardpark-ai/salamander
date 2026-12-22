@@ -19,9 +19,9 @@ The pairing is the strip's, read from the web package (web/src/sala_web: stripfa
             `reply` is that reply's uuid, `drawn_at` is null. Nothing can draw it before the owner's next turn: the sender is waiting on the owner, not lost. A row the
             hook has marked shown does not make `held` (the state stays `answered`); a drawn reply is `drawn` whatever the hold file says
   drawn     that reply is in the drawn log (either log file): `reply` and `drawn_at` (the log's time, in the owner's zone) are filled
-            or the request ledger (<state>/chat-record/ledger, chatledger.py) shows the owner's request this message was sent for closed `rendered` at or after the
-            peer's answer, by the digest turn's own reply: the peer needs no `re` header then. The join is the launch's turn -> the owner's message(s) of that turn -> ledger row `p:<uuid>` (or the
-            `o:` row it took over). A row closed superseded, clicked or by its item, or still open, does not count. `drawn_at` is then the ledger's close time
+            or a promise record (<state>/chat-record/promises, web/src/sala_web/promises.py) of the owner's request this message was sent for closed `shown` at or after the
+            peer's answer, by the digest turn's own reply: the peer needs no `re` header then. The join is the launch's turn -> the owner's message(s) of that turn -> the record
+            whose `asked.mid` is that message. A record closed for another reason, or still open, does not count. `drawn_at` is then the record's close time
 
 The drawn log began at some moment and a rotated copy is only so long: a reply drawn before that reads as `answered`, never as an error.
 Exit: 0 the call worked (the states are the answer), 2 a wrong call (an id of another shape, more than 50, no or an unknown session, an option that is not one).
@@ -35,7 +35,7 @@ import math
 import os
 import re
 import sys
-import time
+from pathlib import Path
 
 HELD_FOLDER = "cos-held-replies"      # the reply-hold hook's folder, under $XDG_STATE_HOME (else ~/.local/state)
 HELD_NEAR = 300       # seconds between a hold row's time and its reply's
@@ -61,8 +61,8 @@ def _web():
     src = os.path.join(ROOT, "web", "src")
     if src not in sys.path:
         sys.path.insert(0, src)
-    from sala_web import chatledger, chatrendered, stripfacts
-    return chatrendered, stripfacts, chatledger
+    from sala_web import chatrendered, promises, stripfacts
+    return chatrendered, stripfacts, promises
 
 
 def transcript_of(name, registry_file, projects):
@@ -141,38 +141,34 @@ def _is_held(reply, rows):
     return False
 
 
-def _ledger_rows(LG, root, zone):
-    """The request ledger's rows of the last days under `root` (sala's state directory), [] when there is none or it cannot be read. Read-only: no lock, no write."""
+def _closed_records(PM, root):
+    """The promise records under `root` (sala's state directory) that closed because their answer was shown, [] when there is none or they cannot be read."""
     if not root:
         return []
     try:
-        return LG.rows(root, int(time.time() * 1000), zone=zone)
-    except Exception:       # a ledger that cannot be read leaves the answer to the drawn log, as before
+        return [r for _, r in PM.entries(Path(root)) if r.get("state") == PM.CLOSED and r.get("why") == PM.SHOWN]
+    except Exception:       # records that cannot be read leave the answer to the drawn log
         return []
 
 
-def _ledger_drawn(facts, launch, end, rows, digest):
-    """(the delivery's reply uuid or None, epoch seconds) when the request ledger shows the owner's request this hand-off was made for as closed `rendered` (a reply
-    addressed to him was drawn in his chat) at or after the peer's answer `end`; else None. The join: the launch's turn is the turn of the owner's message(s) in the
-    transcript, whose ledger row is `p:<message uuid>` (or the `o:` row it took over); a row closed superseded, by a click, by its item, or still open does not
-    count, and neither does a draw before the peer's answer (that reply answered something else). The closing delivery (`by`, `d:<reply uuid>`) must be one of the
-    digest turn's replies `digest` (the open request can outlive the turn: a later reply that closes it says nothing about the digest reply)."""
+def _record_drawn(facts, launch, end, records, digest):
+    """(the delivery's reply uuid, epoch seconds) when a record of the owner's request this hand-off was made for closed `shown` at or after the peer's answer `end`;
+    else None. The join: the launch's turn is the turn of the owner's message(s) in the transcript, one of which is the record's `asked.mid`; a draw before the peer's
+    answer answered something else. The closing reply (`closed_by`) must be one of the digest turn's replies `digest` (the record can outlive the turn: a later reply
+    that closes it says nothing about the digest reply)."""
     turn = launch.get("turn")
-    mine = {"p:" + m["id"] for m in facts.get("messages", []) if not m.get("sala") and m.get("id") and (m.get("turn") or m["id"]) == turn} if turn is not None else set()
-    if not mine:
-        return None
-    hits = [r for r in rows if r["state"] == "closed" and r["why"] == "rendered" and mine & {r["id"], *r["aliases"]} and r["closed_at"] / 1000 >= end["ts"]
-            and (r.get("by") or "").split(":", 1)[-1] in digest]
+    mine = {m["id"] for m in facts.get("messages", []) if not m.get("sala") and m.get("id") and (m.get("turn") or m["id"]) == turn} if turn is not None else set()
+    hits = [r for r in records if (r.get("asked") or {}).get("mid") in mine and (r.get("closed_at") or 0) / 1000 >= end["ts"] and r.get("closed_by") in digest]
     if not hits:
         return None
     r = min(hits, key=lambda r: r["closed_at"])
-    return r["by"].split(":", 1)[-1], r["closed_at"] / 1000
+    return r["closed_by"], r["closed_at"] / 1000
 
 
 def states(ids, transcript, drawn_paths, zone, note=sys.stderr, held_dir=None, root=None):
     """{id: {state, reply, drawn_at}} for each of `ids`, from the transcript file (a path or None), the drawn log files `drawn_paths` (the rotated copy first) and the
     reply-hold hook's rows for that conversation (in `held_dir`, default $XDG_STATE_HOME/cos-held-replies, read at the call)."""
-    CR, SF, LG = _web()
+    CR, SF, PM = _web()
     out = {i: {"state": "unknown", "reply": None, "drawn_at": None} for i in ids}
     if transcript is None:
         return out
@@ -191,7 +187,7 @@ def states(ids, transcript, drawn_paths, zone, note=sys.stderr, held_dir=None, r
     drawn = {}
     for d in sorted(CR.drawn_lines(drawn_paths), key=lambda d: d["ts"]):
         drawn.setdefault(d["uuid"], d["ts"])
-    ledger = _ledger_rows(LG, root, zone)
+    records = _closed_records(PM, root)
     for i in ids:
         w = launch_of.get(i)
         if w is None:
@@ -212,9 +208,9 @@ def states(ids, transcript, drawn_paths, zone, note=sys.stderr, held_dir=None, r
             o["state"], o["reply"] = "drawn", hit["uuid"]
             o["drawn_at"] = datetime.datetime.fromtimestamp(drawn[hit["uuid"]], zone).isoformat(timespec="seconds")
         else:
-            seen = _ledger_drawn(facts, w, end, ledger, {r["uuid"] for r in after})
+            seen = _record_drawn(facts, w, end, records, {r["uuid"] for r in after})
             if seen is not None:
-                o["state"], o["reply"] = "drawn", seen[0] or o["reply"]
+                o["state"], o["reply"] = "drawn", seen[0]
                 o["drawn_at"] = datetime.datetime.fromtimestamp(seen[1], zone).isoformat(timespec="seconds")
             elif held:
                 h = next((r for r in after if _is_held(r, held)), None)

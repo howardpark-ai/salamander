@@ -24,14 +24,11 @@ STUB = """(() => { if (window.top !== window) return; const real = window.fetch.
 
 
 def world(now: int) -> dict:
-    """Two moves (the first can be answered: its address is a board item's page), three lines of the second list (one of them with the longest title and
-    one with no board item)."""
+    """Two moves (the first can be answered: its address is a board item's page), three rows of the second list (one of them with the longest title)."""
     return api_chat(
         waiting=[{"id": "demo#5", "subject": "Approve the demo budget", "url": FRAME_ORIGIN + "/items/5"},
                  {"id": "demo#6", "subject": "Pick a venue", "url": "https://example.com/moves/6"}],
-        motion=[{"text": LONGEST, "at": now - 7200, "item": {"id": "demo#7", "url": "https://example.com/moves/7"}},
-                {"text": "Book the room", "at": now - 300, "item": {"id": "demo#8", "url": "https://example.com/moves/8"}},
-                {"text": "Draw slide 4", "at": now - 20}])
+        motion=[{"text": LONGEST, "sent": now - 7200}, {"text": "Book the room", "sent": now - 300}, {"text": "Draw slide 4", "sent": now - 20}])
 
 
 def open_v3(browser, served, monkeypatch, size, dark=False, path="v3/chat", doc=None) -> None:

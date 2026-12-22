@@ -327,7 +327,7 @@ def test_the_answer_link_is_gone_and_the_title_is_the_one_link_to_the_item():
     assert 'class: "wait-title", text: title' in row and "w.subject || w.id" in row
     assert "innerHTML" not in row, "what the board wrote is set as text"
     # one link a row beside the title, never a second: the only other `a` is the second list's id label (idLink, from a row's own url), which is the id and not a second title
-    assert row.count('el("a"') == 2 and 'w.idLink && w.url' in row, "the title's link and, on the second list only, the id's"
+    assert row.count('el("a"') == 1, "the title's link alone"
     # the look: the title link keeps the visible focus ring, on a touch screen its box is padded to the 44 px target and lifted above the line under it; the id wraps inside the row
     assert "#chat-strip-wait a:focus-visible" in STYLE
     assert re.search(r"@media \(pointer: coarse\) \{[^\n]*#chat-strip-wait \.wait-row \{ padding-block: 4px 0; \} #chat-strip-wait \.wait-line \{ grid-template-rows: 20px 44px; \} #chat-strip-wait \.wait-subj \.wait-link \{ align-self: center; padding-block: 12px; \}", STYLE)

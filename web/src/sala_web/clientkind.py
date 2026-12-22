@@ -3,7 +3,7 @@
 The server reads it from the request's User-Agent (the Android app's WebView user agent ends in ` salaapp/<versionName>`, static/v3.js reads the same token) and,
 when the page sends it (header X-Sala-Build, the `sala-web-version` the page was loaded with), the web build. `client_from_user_agent` is pure.
 
-The result is kept on the request ledger's open row (`client`, chatledger.open_web) and told to the session in one line after the owner's message,
+The result is told to the session in one line after the owner's message,
 `<system-reminder>sent from: Android app 0.5.2</system-reminder>` (`stamp`): the transcript shows a system-reminder to the model and the chat page,
 the chat record and the search cut it from the text (transcript.REMINDER_RE), and `unstamp` takes it off where sala compares texts (outbox.norm_text, outbox.public).
 Only the owner's own typed messages are stamped (outbox_post, outbox_edit): never a slash command or a `!` command, which the line would break, and never
