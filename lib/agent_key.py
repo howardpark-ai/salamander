@@ -27,6 +27,7 @@ HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@:-]{0,127}$")
 PATH_RE = re.compile(r"^[A-Za-z0-9/._~+-]{1,512}$")
 HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 KEY_MAX = 4096
+SESSION_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 class Refused(Exception):
@@ -252,6 +253,8 @@ def cmd_ensure(s):
             have = False
         if not have:
             host, cmd, board = remote_cmd("issue", s)
+            if SESSION_ID_RE.fullmatch(now):   # the published registry the board host reads can trail this one; an older stackshot ignores the variable
+                cmd = "export STACKSHOT_KEY_SESSION=%s; %s" % (now, cmd)
             tmp = "%s.tmp%d" % (kf, os.getpid())
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
             try:
