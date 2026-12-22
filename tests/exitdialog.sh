@@ -122,9 +122,6 @@ screen e | grep -q "Do you want to proceed" && ok "e: the permission dialog was 
 
 echo "== the self-heal (lib/stuck.sh sq_heal): the resume menu and the model picker are answered from the screen, never posted"
 . "$ROOT/lib/stuck.sh"
-# exit-empty off: this loop and each shows() below end the server's only session, and a new-session then raced the server that was still going away
-# ("server exited unexpectedly", and the pane under test was never drawn)
-$T set -s exit-empty off
 for s in $($T list-sessions -F '#{session_name}' 2>/dev/null); do $T kill-session -t "$s" 2>/dev/null; done   # the panes of the cases above
 kill_fake_claude "$FAKE"; rm -f "$STATE" "$HOME"/dlg-*.txt; : > "$POSTS"; : > "$WLOG"
 export SALA_STARTUP_ANSWER_WAIT=1; unset SALA_HEAL_AFTER
