@@ -228,6 +228,27 @@ def test_a_long_list_is_capped_at_200_and_says_how_many_there_are_in_all(served,
     assert errors(browser) == []
 
 
+@pytest.mark.parametrize("view,row", [("explorer", '#ex-tbody tr[data-k="example-gamma-run"]'), ("digest", None)])
+def test_a_view_opened_right_after_reload_shows_the_new_count_even_when_reload_is_slow_to_arrive(served, browser, view, row):
+    now = time.time()
+    open_tab(served, browser, DESKTOP)
+    w = world_of(served)
+    w.registry("example-gamma-run", D)
+    w.transcript(D, prompt(now - 5000, cwd="/work/example-repo"), reply("g1", "claude-sonnet-5-5", now - 4000, out=1_000_000), mtime=now)
+    # the Reload request reaches the server late, so a read the next view sends could be answered before the count has started
+    browser.evaluate("""(() => { const real = window.fetch.bind(window);
+      window.fetch = (url, opts) => String(url).includes("fresh=1") ? new Promise((r) => setTimeout(r, 1500)).then(() => real(url, opts)) : real(url, opts);
+      return ""; })()""")
+    click(browser, "#us-reload")
+    click(browser, f'#us-views [data-v="{view}"]')
+    if row:
+        click(browser, '#ex-by [data-b="agent"]')
+        wait(browser, f"!!document.querySelector('{row}')", "the new agent's row")
+    else:   # $20 before the Reload, $30 with the new agent's reply
+        wait(browser, 'document.querySelector("#us-dg-text").textContent.includes("$30.00")', "the new total in the sentences")
+    assert errors(browser) == []
+
+
 def test_a_failed_read_of_the_replies_says_so_and_a_new_tap_tries_again(served, browser):
     open_explorer(served, browser)
     browser.evaluate("""(() => { const real = window.fetch.bind(window); window.__failReplies = true;
