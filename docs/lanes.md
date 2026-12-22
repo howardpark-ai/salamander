@@ -240,10 +240,11 @@ and stay there until the owner or a session moves them back. Code: `lib/common.s
   that lane) is recorded on the fallback and relaunched at its next idle moment through the ordinary switch
   (`lane <fallback> <sessions…>`: `revive --force --only`, never a pane mid-turn). The one exception is a lane held by a monthly usage cap:
   every request on it is refused until the regain time, so a pane mid-turn there is a retry loop that never goes idle and the idle-aware
-  relaunch would skip it for ever. For that lane only, the fallback first sends such a pane ONE Escape (`pane_cut_turn` in `lib/lane.sh`: what the
-  user would press to interrupt a turn) and waits up to `SALA_CUT_WAIT` seconds (40) for it to be idle, then relaunches it as any other. The
-  Escape goes only to a pane whose registry status is `busy` with no background task under it, no dialog on screen and no unsent text in its
-  box; nothing is typed, and a pane that is left as it is stays on the ordinary rule (relaunched when idle). If the default lane is the dead one,
+  relaunch would skip it for ever. For that lane only, the fallback's relaunch stops such a pane's claude by its pid in the middle of the turn
+  (`lane_cut` and `close_cut` in `lib/revive.sh`), right before it resumes the session, with no Escape: Claude Code records an Escape as the
+  user stopping the work, and the resumed session would then refuse to go on. That is done only to a pane whose registry status is `busy`
+  with no background task under it, no dialog on screen, no unsent text in its box, and whose claude is neither the pane's own process nor
+  the sdk lane's CLI; nothing is typed, and a pane that is left as it is stays on the ordinary rule (relaunched when idle). If the default lane is the dead one,
   it switches too. A session of any other lane is left alone. A pane whose claude is still running after its `/exit` and the wait
   (a client stuck on the dead lane) is ended by its pid and its session resumed on the fallback (*A claude that ignores `/exit`*, above).
 - **The model.** A session on a Fable model moved onto any lane but Ultra (*Fable runs only on the Ultra lane*, below) runs `opus`

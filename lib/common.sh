@@ -69,14 +69,13 @@ esac
 : "${SALA_NO_RELAUNCH:=}"                         # tmux sessions sala never relaunches or restores (space-separated; see no_relaunch)
 : "${SALA_RETRY_EVERY:=300}"                      # recycle: seconds between retries of transiently skipped panes
 : "${SALA_RETRY_WINDOW:=7200}"                     # recycle: how long the retry worker keeps trying
-: "${SALA_PAUSE_AFTER:=60}"                        # relaunch: seconds a pane may hold a relaunch, after the stop notice it is sent, before it is paused (turn interrupted, relaunched, resumed from a note: docs/recycle.md); 0 or off = wait for idle, as before (THE PAUSE, below)
+: "${SALA_PAUSE_AFTER:=60}"                        # relaunch: seconds a pane may hold a relaunch, after the stop notice it is sent, before it is paused (its claude stopped by pid, resumed, left a note: docs/recycle.md); 0 or off = wait for idle, as before (THE PAUSE, below)
 : "${SALA_PAUSE_SCOPE:=all}"                       # pause: whose turn may be paused: all (every session, front agents included; the default) | background (back agents only; a front agent waits for its turn to end) | off
 : "${SALA_STOP_NOTICE:=on}"                        # pause: on = a busy pane a relaunch must take down is first sent a one-time stop notice (stop, leave a note, end with sala ready); off = no notice
-: "${SALA_PAUSE_IDLE_WAIT:=20}"                   # pause: seconds the one Escape gets to bring the pane out of its turn; past that the pane is waited for as before
 : "${SALA_PAUSE_QUIET:=120}"                       # pause: a pane with a client attached that was active this recently is somebody's, never interrupted
 : "${SALA_PAUSE_GAP:=1800}"                        # pause: the busy clock restarts when the pane was last seen busy longer ago than this (busy continuously, not on and off)
 : "${SALA_PAUSE_TTL:=900}"                         # pause: seconds a paused pane's marker holds (the relaunch must follow within it)
-: "${SALA_PAUSE_RETRY:=120}"                       # pause: seconds before a pause that did not take (the Escape did not bring the pane out of its turn, or the pane was not idle once interrupted) is tried again, for the first SALA_PAUSE_TRIES tries
+: "${SALA_PAUSE_RETRY:=120}"                       # pause: seconds before a pause that did not take (its turn may not be cut, or the pane was not idle once its turn was over) is tried again, for the first SALA_PAUSE_TRIES tries
 : "${SALA_PAUSE_TRIES:=5}"                         # pause: how many failed tries are retried at SALA_PAUSE_RETRY; later ones are SALA_PAUSE_AFTER apart (the clock is never cleared by a failure)
 : "${SALA_NO_PAUSE:=}"                             # tmux sessions whose turn is never interrupted (space-separated): they hold work that cannot be redone; they wait for idle as before
 : "${SALA_HOLD_MAX:=1800}"                         # relaunch: the longest a session is held (refused new background work) for one relaunch, in seconds from the first time its waiting flag went up; past it the refusal is lifted, the session is told, no pause is tried, and the relaunch waits for the pane to be free; 0 or off = held as long as the relaunch waits; a reboot's drain is never capped (THE CAP, below)
@@ -3190,8 +3189,8 @@ waiting_prune() {  # watch: a flag whose owner is gone (a killed worker, a reboo
 # ── THE PAUSE ───────────────────────────────────────────────────────
 # A relaunch used to wait for a Claude pane to go idle for as long as it took: a builder whose turn ran for 28 minutes with a subagent
 # waiting on a release held a recycle for three hours, and drain mode (above) cannot help a turn that is already running. Now a pane
-# that has been sent a stop notice and has held a relaunch for SALA_PAUSE_AFTER seconds (default 60; 0 or `off` = wait, as before) is PAUSED: one Escape takes it
-# out of its turn (none when it has no turn of its own), the relaunch goes on through the ordinary path (drafts drained, /exit, resume by its id), and a note written FOR the
+# that has been sent a stop notice and has held a relaunch for SALA_PAUSE_AFTER seconds (default 60; 0 or `off` = wait, as before) is PAUSED: its claude is stopped by
+# its pid in the middle of the turn (a pane with no turn of its own leaves by /exit as any pane), it is resumed by its id, and a note written FOR the
 # session (lib/note.sh, the carrier of "pick this up again") says what it was doing, so it carries on after the relaunch.
 #   · THE CLOCK. pause/<uuid>.wait ("<since> <last check>"): started by the first relaunch pass that finds the pane held for a reason a
 #     turn or its background work explains (pause_reason_ok), refreshed by every pass, cleared by a pass that finds the pane free and by
@@ -3202,14 +3201,16 @@ waiting_prune() {  # watch: a flag whose owner is gone (a killed worker, a reboo
 #     in the last SALA_PAUSE_QUIET seconds (a person is at it), a session in SALA_NO_PAUSE (work that cannot be redone). Each waits for
 #     idle as before and says why it was not paused. Nor is anyone paused for a relaunch that has waited past SALA_HOLD_MAX (30 min,
 #     THE CAP): with the default timings the tries stop there.
-#   · THE INTERRUPT (pane_interrupt): ONE Escape, sent only to a pane whose registry row says busy, that shows no dialog and whose own turn
-#     is seen running (pane_turn_running); a second Escape on an idle box can open the CLI's rewind menu. The pane must be idle in the
-#     registry within SALA_PAUSE_IDLE_WAIT seconds; otherwise nothing more is sent, no /exit is typed into a pane that is still busy, and
-#     the pane is waited for as before (the clock keeps running and the next try is SALA_PAUSE_RETRY s later: pause_failed). A pane the
-#     registry reads idle or 'shell' needs no Escape. A BACKGROUND SUBAGENT keeps the row 'busy' after the turn that started it ended, and
-#     an Escape does not stop it (measured on 2.1.332, private socket): such a pane gets no Escape and is paused all the same
-#     (PAUSE_TASKS=1, marker tasks=1), as is a turn the Escape ended while background work still holds the row. pane_interrupt fails only
-#     for a dialog, a row that is neither busy nor idle, or a turn that stays running through the wait.
+#   · NEVER AN ESCAPE. The CLI records an Escape as the user stopping the work, and from then on every turn that no person typed (a sala note,
+#     a task notification) is told not to go on with it: a session nobody types to then refuses its own work, and a resume does not clear it.
+#     A SIGTERM records no stop: the resumed conversation says the call in flight was interrupted, its outcome unknown, and takes the next
+#     message as usual (measured on 2.1.355, private socket). Nothing is typed to stand in for the user either.
+#   · THE CUT, IN TWO STEPS. pause_pane decides and marks (`cut=<sala pid>` in the marker), and the relaunch's close step stops the claude
+#     (pause_cut) right before its resume, so a pause that fails or is let go on the way leaves a running claude and a pane nobody has to
+#     revive (pause_uncut). Only a row that says busy, with no dialog and whose own turn is seen running (pane_turn_running) is marked; a
+#     claude that is the pane's own process (no shell to come back to) and the sdk lane's CLI are not stopped. A pane the registry reads idle
+#     or 'shell' has nothing to cut. A BACKGROUND SUBAGENT keeps the row 'busy' after the turn that started it ended: such a pane has no turn
+#     to cut and is paused all the same (PAUSE_TASKS=1, marker tasks=1), the exit that follows stops that work.
 #   · WHO MAY BE PAUSED (SALA_PAUSE_SCOPE, default `all`): every session, front agents included; `background`: only the back agents (the
 #     registry's role, back_lane_names), a front agent is never paused and waits for its turn to end as before; `off`: nobody
 #     (SALA_PAUSE_AFTER=0 is the same switch).
@@ -3223,13 +3224,7 @@ waiting_prune() {  # watch: a flag whose owner is gone (a killed worker, a reboo
 #     under, so it is due the moment the conversation is live on another pid (lib/note.sh delivers it, at once after the resume and at
 #     watch's next tick). It carries the time of the pause, the last line the session was working from, the descriptions of the subagents
 #     and tool calls in flight (lib/pauseinfo.py: descriptions only, never a command or a tool result) and the count of background
-#     processes that had run under the pane. The sentence about sala's Escape is in it only when this pause sent one (PAUSE_ESC=1).
-#   · AN ESCAPE THAT DID NOT TAKE (pause_escape_note, pause_escape_drop): a try that sent its Escape and then failed leaves ONE note for the
-#     conversation, text "[escape] …", stored on the live claude pid. lib/note.sh --deliver hands it to that pid at once (not at a relaunch,
-#     and not behind pause_hold: delivery goes through the messaging socket) and archives it when delivered, so it is one-time. Each later
-#     try replaces an undelivered one; a pause that takes with an Escape of its own drops it, since its [paused] note says the same. A pause
-#     that takes with no Escape keeps it (its [paused] note says nothing of one), and it is not delivered into the pane while that is paused.
-#     No Escape sent, nothing written: neither this note nor that sentence.
+#     processes that had run under the pane. The sentence about the ended process is in it only when this pause cut a turn (PAUSE_CUT=1).
 SALA_PAUSE_DIR="$SALA_STATE_DIR/pause"
 # ── THE END OF A HOLD ───────────────────────────────────────────────
 # A session told it is held (the waiting line, or a refused call) starts no background work. A relaunch ends that by itself; every ending
@@ -3394,7 +3389,7 @@ _hold_mark_capped() {  # <uuid> (locked) → 0 marked now, 2 marked before, 1 no
 _hold_mark_run() { echo $$ > "$SALA_CAP_DIR/$1.run"; }
 _hold_pause_mark() { ! hold_over "$1" "$2" && _hold_mark_run "$1"; }
 hold_relaunch_mark() { [ -n "${1:-}" ] && [ -d "$SALA_CAP_DIR" ] || return 0; _hold_locked _hold_mark_run "$1"; return 0; }   # <uuid> — this process goes on to relaunch the pane
-hold_pause_gate() { _hold_locked _hold_pause_mark "$1" "${2:-}"; }   # <uuid> <set id> → 0 an Escape may be sent (the pane is marked as being relaunched), 1 the hold is past its cap
+hold_pause_gate() { _hold_locked _hold_pause_mark "$1" "${2:-}"; }   # <uuid> <set id> → 0 the pane may be paused (it is marked as being relaunched), 1 the hold is past its cap
 hold_cap_drop() { [ -n "${1:-}" ] && rm -f "$SALA_CAP_DIR/$1" "$SALA_CAP_DIR/$1.run" 2>/dev/null; return 0; }   # <uuid> — the relaunch is over: the next one starts its own clock
 _hold_running() { local r=""; { read -r r < "$SALA_CAP_DIR/$1.run"; } 2>/dev/null || :; [ -n "$r" ] && proc_alive "$r"; }   # <uuid> → 0 while the process relaunching the pane runs
 _hold_cap_live() {  # <uuid> → 0 while this boot's clock may still count: a flag is up, the pane is being relaunched, its set still waits, or it is on the deferred list
@@ -3480,7 +3475,7 @@ pause_stand_down() {  # <uuid> <session name> — no pause for this wait (its ho
     local _a; pause_clock_age_r _a "$1"; [ "$_a" -ge 0 ] || return 0
     pause_clock_clear "$1"; inbox_release "$1" "$2" 2>/dev/null; return 0
 }
-# A PAUSE THAT DID NOT TAKE (the Escape did not bring the pane out of its turn, or the pane was not idle once interrupted) KEEPS THE CLOCK RUNNING
+# A PAUSE THAT DID NOT TAKE (its turn may not be cut, or the pane was not idle once its turn was over) KEEPS THE CLOCK RUNNING
 # (the pane has held the relaunch that long, whatever its turn does next, a restart of the turn included) and is tried again: pause/<uuid>.failed
 # ("<when> <tries>") says when the last try failed and how many have; the next one is SALA_PAUSE_RETRY s after it (120 s) for the first
 # SALA_PAUSE_TRIES (5) failed tries, then SALA_PAUSE_AFTER s apart. A failed try gives nothing up: the pane is tried until it is free, paused or relaunched, or its relaunch passes SALA_HOLD_MAX (THE CAP).
@@ -3536,7 +3531,17 @@ pause_active() {  # <claude-pid> → 0 while this claude's session is paused: it
     local sid at="" pid="" n; registry_field_r sid "$1" sessionId; [ -n "$sid" ] && [ "$sid" != null ] || return 1
     _kv_first_r pid "$SALA_PAUSE_DIR/$sid.paused" pid; [ "$pid" = "$1" ] || return 1
     _kv_first_r at "$SALA_PAUSE_DIR/$sid.paused" at; [[ $at =~ ^[0-9]+$ ]] || return 1
+    local c=""; _kv_first_r c "$SALA_PAUSE_DIR/$sid.paused" cut   # a mark to cut, not acted on yet: void once the sala run that made it is gone
+    [ -z "$c" ] || [ "$c" = "$$" ] || proc_alive "$c" || return 1
     _now_r n; [ $(( n - at )) -le "$SALA_PAUSE_TTL" ]
+}
+pause_cut_mine() {  # <claude-pid> → 0 while this sala run has marked that claude's running turn to be cut at its relaunch
+    pause_active "$1" || return 1
+    local sid c=""; registry_field_r sid "$1" sessionId; _kv_first_r c "$SALA_PAUSE_DIR/$sid.paused" cut; [ "$c" = "$$" ]
+}
+pause_uncut() {  # <claude-pid> → a marked pane that is left as it is after all: the mark goes, nothing was stopped
+    pause_cut_mine "$1" || return 0
+    local sid; registry_field_r sid "$1" sessionId; rm -f "$SALA_PAUSE_DIR/$sid.paused" 2>/dev/null; return 0
 }
 pause_reason_ok() {  # <skip reason> → 0 when a turn or its background work explains it (a reason a pause may end), 1 for any other hold (a dialog, a rest, no registry status)
     case "$1" in
@@ -3597,32 +3602,34 @@ pane_turn_running() {
     case "$(mod_reply_field "$MOD_REPLY" holders)" in "the main loop"|"the main loop; "*) return 0;; esac
     return 1
 }
-# pane_interrupt <pane> <claude-pid> → 0 when the pane is out of its turn (idle, or held by background shells and tasks alone) in the
-# registry; 1 when it is not within SALA_PAUSE_IDLE_WAIT seconds. ONE Escape, only into a pane whose row says busy, that shows no dialog
-# (the same care as leave_shell_mode: an Escape is a key like any other) and whose own turn is running; nothing is typed, and nothing more
-# is ever sent to a pane that stays busy.
-PAUSE_ESC=0   # 1 once pane_interrupt has sent its Escape: only then is the Escape note written, or the [paused] note's Escape sentence
-PAUSE_TURN=""   # none = no turn of its own seen, no Escape sent; stopped = the Escape ended the turn
+# THE CUT OF A RUNNING TURN (THE PAUSE; lib/lane.sh, a capped lane): the claude is stopped by its pid, never by a key.
+PAUSE_CUT=0     # 1 when the pause cuts a running turn: only then does the [paused] note say its process was ended
 PAUSE_TASKS=0   # 1 when the pane is out of its turn but background work (subagents, shells) still holds its row busy: the exit that follows stops that work
-pane_interrupt() {
-    local st i
-    PAUSE_ESC=0; PAUSE_TURN=""; PAUSE_TASKS=0
+PAUSE_NO=""
+cut_stoppable_r() {  # <var> <pane> <claude-pid> → why that claude cannot be stopped by a signal and resumed in its pane, in <var>; empty when it can
+    local _r=""
+    if [ "$(proc_lane "$3")" = sdk ]; then _r="it is the sdk lane's CLI, which leaves through its driver's box, not by a signal"
+    elif [ "$(tmux display -p -t "$2" '#{pane_pid}' 2>/dev/null)" = "$3" ]; then _r="the claude is the pane's own process: no shell to come back to"
+    fi
+    printf -v "$1" '%s' "$_r"
+}
+cut_ok() {  # <pane> <claude-pid> → 0 when this claude's running turn may be cut: busy on its own (no work child), no dialog, no unsent text
+    local st why=""
+    registry_field_r st "$2" status; [ "$st" = busy ] || return 1
+    [ -z "$(work_children "$2")" ] || return 1
+    ! pane_prompt "$1" || return 1
+    [ -z "$(pane_draft "$1" "$2")" ] || return 1
+    cut_stoppable_r why "$1" "$2"; [ -z "$why" ]
+}
+pause_check() {  # <pane> <claude-pid> → 0 the pane can be paused (PAUSE_CUT / PAUSE_TASKS say how), 1 it cannot (PAUSE_NO says why)
+    local st
+    PAUSE_CUT=0; PAUSE_TASKS=0; PAUSE_NO=""
     registry_field_r st "$2" status
-    if [ "$st" != busy ]; then [ "$st" = idle ] || [ "$st" = shell ]; return; fi
-    pane_prompt "$1" && return 1
-    unmode "$1"
-    # no turn of its own: only background work holds the row. An Escape would stop nothing, so none is sent; the relaunch's exit stops that
-    # work (the CLI's "Exit and stop tasks", confirmed by exit_wait), as the decided way to take down a busy pane says
-    pane_turn_running "$1" "$2" || { PAUSE_TURN=none; PAUSE_TASKS=1; return 0; }
-    tmux send-keys -t "$1" Escape && PAUSE_ESC=1
-    for ((i = 0; i < SALA_PAUSE_IDLE_WAIT * 2; i++)); do
-        _nap 0.5; registry_field_r st "$2" status
-        if [ "$st" = idle ] || [ "$st" = shell ]; then return 0; fi
-        [ "$st" = busy ] || return 1   # waiting (a dialog the interrupt opened), or the row is gone
-    done
-    # the Escape ended the turn and background work still holds the row: the turn is stopped, and the exit stops the rest
-    if [ "$PAUSE_ESC" = 1 ] && ! pane_turn_running "$1" "$2"; then PAUSE_TURN=stopped; PAUSE_TASKS=1; return 0; fi
-    return 1
+    case "$st" in idle|shell) return 0;; busy) ;; *) PAUSE_NO="registry says '$st'"; return 1;; esac
+    ! pane_prompt "$1" || { PAUSE_NO="a dialog or panel is showing"; return 1; }
+    pane_turn_running "$1" "$2" || { PAUSE_TASKS=1; return 0; }   # no turn of its own: only background work holds the row
+    cut_stoppable_r PAUSE_NO "$1" "$2"; [ -z "$PAUSE_NO" ] || return 1
+    PAUSE_CUT=1
 }
 # pause_context <claude-pid> <uuid> → the lines the note is made of, read before the interrupt: trigger / pending / started (lib/pauseinfo.py),
 # subagent (the running ones, by their .meta.json descriptions: subagent_holders) and procs (how many background processes run under the pane)
@@ -3654,7 +3661,7 @@ pause_inbox_lines() {
     return 0
 }
 # pause_note_text <kind words> <epoch paused> <seconds held> <context lines on stdin> → the note's text (lib/note.sh squeezes tabs and newlines
-# itself); reads PAUSE_ESC for the sentence about sala's Escape
+# itself); reads PAUSE_CUT for the sentence about the ended process
 pause_note_text() {
     local what="$1" at="$2" held="$3" k a b trig="" subs="" calls="" bg="" procs="" msgs="" mkind="" okind=""
     while IFS=$'\t' read -r k a b; do
@@ -3678,7 +3685,7 @@ pause_note_text() {
     [ -z "$msgs" ] || printf ' Messages held for you while the relaunch waited, or sent since (they reach you after the relaunch; sender and first line here): %s.' "$msgs"
     [ -n "$msgs" ] || [ -z "$mkind" ] || printf ' A %s line was waiting in your inbox when you were paused; it reaches you after the relaunch.' "$mkind"
     [ -z "$okind" ] || printf ' A %s line was also waiting for you on another board; it reaches you after the relaunch.' "$okind"
-    [ "$PAUSE_ESC" != 1 ] || printf ' A tool call that was rejected, or shows "interrupted by user", from the pause was sala'"'"'s Escape, not the user'"'"'s: nobody refused it.'
+    [ "$PAUSE_CUT" != 1 ] || printf ' sala ended your process in the middle of that turn to pause it: a tool call that shows as interrupted, its outcome unknown, was cut by that, nobody refused it; check whether it took effect before you run it again.'
     printf ' A release or other job that runs in its own systemd unit goes on without you: look at its result.'
 }
 # note_add_for <session> <uuid> <claude-pid> <text> [log words] → the id of a note left FOR that conversation (lib/note.sh's store and format; it is due
@@ -3694,30 +3701,6 @@ note_add_for() {
     [ -n "$id" ] || return 1
     _iso_now_r _t; echo "[$_t] left: $1 $id (${5:-a relaunch paused its turn}): ${txt:0:200}" >> "$SALA_LOG_DIR/salamander-notes.log"
     printf '%s\n' "$id"
-}
-# pause_escape_note <session> <uuid> <claude-pid> <kind words> → a pause that did not take, with its Escape sent: ONE note for that conversation,
-# the one-time kind (its text starts "[escape] "). lib/note.sh --deliver hands it to the live pid at once (the same pid too, the pause did not
-# relaunch it) and archives it when delivered, so it never comes back at a relaunch. A retry that sends another Escape replaces the undelivered one.
-pause_escape_note() {
-    local notes="$SALA_LOG_DIR/salamander-notes.tsv" id txt _t how="the turn was still running"
-    [ "$PAUSE_TURN" != stopped ] || how="your turn ended, but work in the background (such as a running subagent) still holds the pane, so you were not relaunched"
-    txt="[escape] sala sent one Escape at $(local_human "$PAUSE_AT") to pause your turn for a $4, and the pause did not take: $how, so sala may try again. Any tool call rejected or shown as \"interrupted by user\" from that moment was sala's Escape, not the user's: nobody refused it. If you still need that call, run it again and carry on."
-    txt=$(printf '%s' "$txt" | tr '\t\r\n' '   ' | sed 's/  */ /g; s/^ //; s/ $//')
-    mkdir -p "$SALA_LOG_DIR" 2>/dev/null
-    id=$( ( flock -w 30 8 || exit 1
-        [ -e "$notes" ] || : >> "$notes"
-        awk -F'\t' -v u="$2" '!($3 == u && substr($8, 1, 9) == "[escape] ")' "$notes" > "$notes.tmp.$$" && mv -f "$notes.tmp.$$" "$notes" || exit 1
-        i=$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n'); while grep -q "^$i"$'\t' "$notes"; do i=$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n'); done
-        printf '%s\t%s\t%s\t%s\t%s\t0\t0\t%s\n' "$i" "$1" "$2" "$(date +%s)" "$3" "$txt" >> "$notes" && echo "$i" ) 8>"$notes.lock" ) || return 1
-    [ -n "$id" ] || return 1
-    _iso_now_r _t; echo "[$_t] left: $1 $id (an Escape did not pause the turn; one-time): ${txt:0:200}" >> "$SALA_LOG_DIR/salamander-notes.log"
-    printf '%s\n' "$id"
-}
-# pause_escape_drop <uuid> → removes that conversation's undelivered Escape note (a pause that took writes its own [paused] note instead)
-pause_escape_drop() {
-    local notes="$SALA_LOG_DIR/salamander-notes.tsv"
-    [ -s "$notes" ] || return 0
-    ( flock -w 30 8 || exit 1; awk -F'\t' -v u="$1" '!($3 == u && substr($8, 1, 9) == "[escape] ")' "$notes" > "$notes.tmp.$$" && mv -f "$notes.tmp.$$" "$notes" ) 8>"$notes.lock"
 }
 # pause_stop_notice <session> <uuid> <claude-pid> → the stop notice of a busy pane that is to be taken down (step one of the decided way: notice, wait
 # SALA_PAUSE_AFTER s, pause the pane, hold its queued messages, restart it). ONE one-time note (text starts "[stop] ", lib/note.sh hands it
@@ -3738,40 +3721,71 @@ pause_stop_notice() {
     ( "$SALA_BIN" note --deliver >/dev/null 2>&1 & ) 2>/dev/null   # at once, not at watch's next tick
     return 0
 }
-# pause_pane <pane> <tmux session> <claude-pid> <uuid> → 0 when the pane is paused (out of its turn, its marker and note written), 1 when it is not
-# (PAUSE_WHY says why; nothing typed, no marker, no [paused] note; the [escape] note when an Escape was sent). check_pane calls it for a pane whose clock is due (pause_due) and that
-# pause_refusal_r lets through.
+# pause_pane <pane> <tmux session> <claude-pid> <uuid> → 0 when the pane is to be relaunched as paused, 1 when it is not (PAUSE_WHY says why;
+# nothing typed or stopped, no marker, no note). PAUSE_CUT=1: its turn is running, and the pane is only MARKED here; pause_cut stops the claude
+# and writes the note at the relaunch. PAUSE_CUT=0: it has no turn to cut, and its note is written now. check_pane calls it for a pane whose
+# clock is due (pause_due) and that pause_refusal_r lets through.
 PAUSE_WHY=""; PAUSE_AT=0; PAUSE_HELD=0
 pause_pane() {
-    local pane="$1" sess="$2" cpid="$3" uuid="$4" ctx i f nid kind txt
+    local pane="$1" sess="$2" cpid="$3" uuid="$4" ctx i f txt
     PAUSE_WHY=""; _now_r PAUSE_AT; pause_clock_age_r PAUSE_HELD "$uuid"; [ "$PAUSE_HELD" -ge 0 ] || PAUSE_HELD=0
-    ctx=$(pause_context "$cpid" "$uuid")
+    if ! pause_check "$pane" "$cpid"; then
+        pause_failed "$uuid"   # the clock keeps running (the pane has held the relaunch that long); the next try is SALA_PAUSE_RETRY s away
+        PAUSE_WHY="$PAUSE_NO, so nothing was stopped$(pause_retry_words "$uuid")"; return 1
+    fi
+    [ "$PAUSE_CUT" = 1 ] || ctx=$(pause_context "$cpid" "$uuid")
     mkdir -p "$SALA_PAUSE_DIR" 2>/dev/null; f="$SALA_PAUSE_DIR/$uuid.paused"
     printf 'at=%s\npid=%s\nsession=%s\nheld=%s\n' "$PAUSE_AT" "$cpid" "$sess" "$PAUSE_HELD" > "$f.t.${BASHPID:-$$}" && mv -f "$f.t.${BASHPID:-$$}" "$f"   # first: the state the checks below read
-    kind=$(relaunch_what "$(relaunch_kind)")
-    if ! pane_interrupt "$pane" "$cpid"; then
-        rm -f "$f"; pause_failed "$uuid"   # the clock keeps running (the pane has held the relaunch that long); the next try is SALA_PAUSE_RETRY s away
-        [ "$PAUSE_ESC" = 1 ] && pause_escape_note "$sess" "$uuid" "$cpid" "$kind" >/dev/null   # the Escape went in: the session is told, on its live pid
-        registry_field_r txt "$cpid" status
-        # pane_interrupt returns 1 only for a dialog, a row that is not busy or idle, or a turn that stays running after the Escape (PAUSE_TURN is then empty:
-        # `none` and `stopped` return 0 there)
-        PAUSE_WHY="one Escape did not bring the pane out of its turn within ${SALA_PAUSE_IDLE_WAIT}s (registry says '$txt'), so nothing more was sent"
-        PAUSE_WHY+=" and /exit stays unsent$(pause_retry_words "$uuid")"; return 1
-    fi
+    [ "$PAUSE_CUT" != 1 ] || { printf 'cut=%s\n' "$$" >> "$f"; return 0; }
     [ "$PAUSE_TASKS" != 1 ] || printf 'tasks=1\n' >> "$f"   # out of its turn, background work alone holds the row: is_idle_reason and pane_exit read this
     for ((i = 0; i < SALA_IDLE_SETTLE + 6; i++)); do [ -z "$(is_idle_reason "$cpid")" ] && break; sleep 1; done   # the registry's idle settle
     txt=$(is_idle_reason "$cpid")
     if [ -n "$txt" ]; then
         rm -f "$f"; pause_failed "$uuid"
-        [ "$PAUSE_ESC" = 1 ] && pause_escape_note "$sess" "$uuid" "$cpid" "$kind" >/dev/null   # the Escape went in and the turn is still going
-        PAUSE_WHY="the pane was not idle once its turn was interrupted ($txt)$(pause_retry_words "$uuid")"; return 1
+        PAUSE_WHY="the pane was not idle when it was paused ($txt)$(pause_retry_words "$uuid")"; return 1
     fi
-    [ "$PAUSE_ESC" != 1 ] || pause_escape_drop "$uuid"   # the pause took and its [paused] note says the same, so an earlier failed try's Escape note is dropped
-    ctx+=$'\n'"$(pause_inbox_lines "$sess" "$uuid")"   # read now: what was held through the wait and arrived while the turn was cut
-    txt=$(pause_note_text "$kind" "$PAUSE_AT" "$PAUSE_HELD" <<< "$ctx"; echo x); txt=${txt%x}
-    nid=$(note_add_for "$sess" "$uuid" "$cpid" "$txt") || nid=""
-    printf 'note=%s\n' "$nid" >> "$f"
+    pause_leave_note "$sess" "$uuid" "$cpid" "$ctx"
     return 0
+}
+pause_leave_note() {  # <tmux session> <uuid> <claude-pid> <context lines> → the [paused] note of the pause at PAUSE_AT, its id kept in the marker
+    local ctx="$4" txt nid
+    ctx+=$'\n'"$(pause_inbox_lines "$1" "$2")"   # read now: what was held through the wait and arrived since
+    txt=$(pause_note_text "$(relaunch_what "$(relaunch_kind)")" "$PAUSE_AT" "$PAUSE_HELD" <<< "$ctx"; echo x); txt=${txt%x}
+    nid=$(note_add_for "$1" "$2" "$3" "$txt") || nid=""
+    printf 'note=%s\n' "$nid" >> "$SALA_PAUSE_DIR/$2.paused"
+}
+# pause_cut <pane> <tmux session> <claude-pid> <uuid> — the marked pane at its relaunch. Everything that kept it from being paused is asked
+# again, then its claude is stopped by its pid (end_stuck_claude). → 0 stopped, the pane at its shell, the note left · 2 stopped, but the pane
+# did not come back to a shell (the note is left) · 3 its turn had ended by itself: a paused pane like any other, /exit follows · 1 not paused
+# (PAUSE_WHY; the claude runs on, the mark is gone, one more failed try)
+pause_cut() {
+    local pane="$1" sess="$2" cpid="$3" uuid="$4" f="$SALA_PAUSE_DIR/$4.paused" st why="" ctx i rc=0
+    PAUSE_WHY=""; PAUSE_CUT=0; PAUSE_TASKS=0
+    _kv_first_r PAUSE_AT "$f" at; _kv_first_r PAUSE_HELD "$f" held
+    pause_refusal_r why "$pane" "$sess" "$cpid"
+    registry_field_r st "$cpid" status
+    [ -n "$why" ] || case "$st" in busy|idle|shell) ;; *) why="registry says '$st'";; esac
+    if [ -z "$why" ] && [ "$st" = busy ] && pane_turn_running "$pane" "$cpid"; then
+        ctx=$(pause_context "$cpid" "$uuid")   # read while the process lives: what runs under it
+        end_stuck_claude "$pane" "$sess" "$cpid" cut || rc=$?
+        if [ "$rc" = 0 ] || proc_gone "$cpid"; then
+            sed -i '/^cut=/d' "$f"   # done: an ordinary paused marker from here on
+            PAUSE_CUT=1; pause_leave_note "$sess" "$uuid" "$cpid" "$ctx"
+            [ "$rc" != 0 ] || return 0
+            PAUSE_WHY="$STUCK_WHY"; return 2
+        fi
+        why=$STUCK_WHY
+    elif [ -z "$why" ]; then
+        ctx=$(pause_context "$cpid" "$uuid")
+        sed -i '/^cut=/d' "$f"   # out of its turn: nothing to cut
+        [ "$st" != busy ] || printf 'tasks=1\n' >> "$f"
+        for ((i = 0; i < SALA_IDLE_SETTLE + 6; i++)); do [ -z "$(is_idle_reason "$cpid")" ] && break; sleep 1; done
+        why=$(is_idle_reason "$cpid")
+        [ -n "$why" ] || { pause_leave_note "$sess" "$uuid" "$cpid" "$ctx"; return 3; }
+        why="the pane was not idle once its turn ended ($why)"
+    fi
+    rm -f "$f"; pause_failed "$uuid"
+    PAUSE_WHY="$why$(pause_retry_words "$uuid")"; return 1
 }
 pause_hold() {  # <uuid> <session name> → the pane's stackshot inbox is held while its relaunch waits (the hold a sweep takes right before an /exit; refreshed by every pass, so watch's 10-minute stale drop leaves it)
     inbox_touch "$1" "$2" 2>/dev/null
@@ -3787,6 +3801,7 @@ pause_words() {  # <uuid> [live] → "paused at 13:12, resumes on relaunch" for 
     [ "${2:-}" = live ] || fs+=("$SALA_PAUSE_DIR/$1.resumed")
     for f in "${fs[@]}"; do
         [ -r "$f" ] || continue; _kv_first_r at "$f" at; [[ $at =~ ^[0-9]+$ ]] || continue
+        ! grep -q '^cut=' "$f" 2>/dev/null || continue   # only marked: nothing was paused yet
         [ $(( n - at )) -le 1800 ] || continue   # a pause that old belongs to an earlier relaunch
         printf 'paused at %s, resumes on relaunch\n' "$(local_clock "$at")"; return 0
     done
@@ -4178,9 +4193,11 @@ is_idle_reason() {   # <claude-pid> [idle stamp, as is_idle takes it] → why th
         [ -z "$jwhy" ] || echo "parked in background job ${hl:0:8}: $jwhy"
         return 0
     fi
-    # A PAUSED PANE (THE PAUSE above): its turn was interrupted so that the relaunch can go on, and what it left running is what the relaunch
-    # cuts: out of its turn (idle, or shell for background work alone) for the settle time is idle here, whatever else holds it
-    # (a pane whose turn had ended, with only background work holding the row 'busy', was paused with no Escape: its marker says tasks=1)
+    # A PANE MARKED TO BE CUT (THE PAUSE above): to the run that stops its claude at the relaunch it holds nothing, unless a dialog came up
+    [ "$st" != waiting ] && pause_cut_mine "$1" && return 0
+    # A PAUSED PANE: out of its turn, and what it left running is what the relaunch cuts: idle, or shell for background work alone, for
+    # the settle time is idle here, whatever else holds it
+    # (a pane whose turn had ended, with only background work holding the row 'busy': its marker says tasks=1)
     if { [ "$st" = idle ] || [ "$st" = shell ] || { [ "$st" = busy ] && pause_tasks_only "$1"; }; } && pause_active "$1"; then
         registry_field_r stamp "$1" statusUpdatedAt; _stamp_age_r age "$stamp"
         [ "$age" -ge "$SALA_IDLE_SETTLE" ] || echo "idle for only ${age}s (a just-interrupted turn may not have flipped the registry yet)"
@@ -5564,10 +5581,9 @@ agent_key_drop() {  # <session> → on retire: revokes the session's key and del
     [ "$rc" = 0 ] || lane_log agent-key "$s" "revoke failed (exit $rc), the key file stays (sala agent-key revoke $s): $(printf '%s' "$out" | tail -n 1 | tr -d '\t' | cut -c1-200)"
     return 0
 }
-agent_key_prepare() {  # <session> → makes the pane's key and config file when missing (`sala agent-key ensure`); never fails, never blocks a launch: one line in the lanes log, no key text
-    local s="${1:-}" f out rc=0; agent_key_on "$s" || return 0
+agent_key_prepare() {  # <session> → makes the pane's key and config file when missing, and replaces a key of an earlier session of the name (`sala agent-key ensure` decides); never fails, never blocks a launch: one line in the lanes log, no key text
+    local s="${1:-}" out rc=0; agent_key_on "$s" || return 0
     [ "${SALA_AGENT_KEY_NOENSURE:-}" = 1 ] && return 0
-    f=$(agent_key_file "$s"); [ -r "$f" ] && [ -r "${f%.mcp.json}.key" ] && return 0
     out=$(timeout --kill-after=5 "${SALA_AGENT_KEY_ENSURE_TIMEOUT:-150}" "$SALA_BIN" agent-key ensure "$s" </dev/null 2>&1) || rc=$?
     [ "$rc" = 0 ] || lane_log agent-key "$s" "ensure failed (exit $rc), the pane launches without its key: $(printf '%s' "$out" | tail -n 1 | tr -d '\t' | cut -c1-200)"
     return 0
@@ -7284,19 +7300,17 @@ pane_exit() {
     local out rc reason scr h
     # the screen first: a draft it shows counts even when the mod's prompt box is empty (see pane_draft)
     scr=$(pane_draft_screen "$1"); [ -n "$scr" ] && ! printf '%s' "$scr" | grep -Eq "$SALA_OWN_RESIDUE" && { mod_log "exit $(_mod_who "$1") not sent (the screen shows a draft)"; printf '%s\n' "$scr"; return 3; }
-    # A PAUSED PANE (THE PAUSE): the Escape left the CLI in its interrupted-tool state ("Interrupted · What should Claude do instead?"),
-    # where the mod's /exit is answered ok and then does nothing (measured on a real claude: the process stayed up until exit_wait's
-    # SIGTERM 30 s later), while /exit typed into the box leaves at once. So a paused pane's exit goes by keys straight away and the mod is
-    # not asked: the mod's refusals (background work, a turn) are what the pause overrules anyway, and the draft check above still ran.
+    # A PAUSED PANE (THE PAUSE) that is exited, not stopped (it had no turn to cut): its exit goes by keys straight away and the mod is not
+    # asked: the mod's refusals (background work) are what the pause overrules anyway, and the draft check above still ran.
     if pause_active "$2"; then
         proc_alive "$2" || { mod_log "exit $(_mod_who "$1") not sent (the claude is gone)"; return 0; }
         # a pane paused with no turn (background work alone) whose turn has started again since (a message or a subagent's result woke it):
-        # nothing is typed into a running turn. The pause marker goes, so the next pass pauses it again (one more Escape), the clock keeps running
+        # nothing is typed into a running turn. The pause marker goes, so the next pass pauses it again, the clock keeps running
         if pause_tasks_only "$2" && pane_turn_running "$1" "$2"; then
             registry_field_r scr "$2" sessionId; [ -z "$scr" ] || rm -f "$SALA_PAUSE_DIR/$scr.paused"
             mod_log "exit $(_mod_who "$1") not sent (a turn started again after the pause; it is paused again)"; printf 'the main loop\n'; return 4
         fi
-        mod_log "exit $(_mod_who "$1") via keys (paused: the interrupted turn does not take the mod's /exit)"
+        mod_log "exit $(_mod_who "$1") via keys (paused: the background work the mod would refuse for is what the relaunch cuts)"
         tui_send "$1" "/exit"; return
     fi
     mod_request "$2" exit; rc=$?; out="$MOD_REPLY"
@@ -7365,6 +7379,8 @@ pane_exit() {
 #   · its registry row does not say a turn is running or background work holds the pane (a /exit typed to a claude that began a
 #     turn since is a turn, not a hang) and it is not the sdk lane's CLI (that pane leaves through the driver's box).
 # The pid's start time is read before the TERM and again before the KILL, so a pid reused in between is never signalled.
+# With `cut` as the fourth word the running turn is what is meant to end (THE PAUSE, a capped lane): a busy row is no reason to hold back,
+# and SALA_EXIT_END=0, which is about a claude that ignores /exit, does not apply. Every other gate stands.
 # Returns 0 with STUCK_HOW=TERM|KILL when the process was ended (STUCK_HOW empty: it left on its own meanwhile) and the pane is
 # at its shell; 1 with STUCK_WHY when nothing was ended (a gate, or SALA_EXIT_END=0, which turns the whole step off); 2 with
 # STUCK_WHY when the process was ended but the pane did not come back to a shell.
@@ -7384,10 +7400,10 @@ _stuck_identity() {  # <pid> → 0 when the pid is still a claude of a Claude Co
     claude_exe_trusted "$1" || { STUCK_WHY="pid $1 does not run a Claude Code install's binary"; return 1; }
     return 0
 }
-end_stuck_claude() {  # <pane> <session> <claude-pid>
-    local pane="$1" sess="$2" pid="$3" panepid paneid envpane status st0 st1 i
+end_stuck_claude() {  # <pane> <session> <claude-pid> [cut]
+    local pane="$1" sess="$2" pid="$3" cut="${4:-}" panepid paneid envpane status st0 st1 i
     STUCK_WHY=""; STUCK_HOW=""
-    [ "${SALA_EXIT_END:-1}" = 1 ] || { STUCK_WHY="SALA_EXIT_END=0: a claude that ignores /exit is not ended"; return 1; }
+    [ -n "$cut" ] || [ "${SALA_EXIT_END:-1}" = 1 ] || { STUCK_WHY="SALA_EXIT_END=0: a claude that ignores /exit is not ended"; return 1; }
     [[ $pid =~ ^[0-9]+$ ]] && [ "$pid" -gt 1 ] || { STUCK_WHY="no claude pid to end"; return 1; }
     proc_gone "$pid" && { wait_for "$pane" shell "$SALA_EXIT_KILL_WAIT" && return 0; STUCK_WHY="the claude left but the pane did not come back to a shell"; return 2; }   # it left on its own after the wait
     paneid=$(tmux display -p -t "$pane" '#{pane_id}' 2>/dev/null); panepid=$(tmux display -p -t "$pane" '#{pane_pid}' 2>/dev/null)
@@ -7400,7 +7416,7 @@ end_stuck_claude() {  # <pane> <session> <claude-pid>
     [ -z "$envpane" ] || [ "$envpane" = "$paneid" ] || { STUCK_WHY="pid $pid started in pane $envpane, not $paneid"; return 1; }
     [ "$(proc_lane "$pid")" != sdk ] || { STUCK_WHY="the sdk lane's CLI leaves through its driver's box, not by a signal"; return 1; }
     registry_field_r status "$pid" status || status=""
-    case "$status" in busy|shell) STUCK_WHY="its registry row says '$status': a turn or background work is running, not a hang"; return 1;; esac
+    [ -n "$cut" ] || case "$status" in busy|shell) STUCK_WHY="its registry row says '$status': a turn or background work is running, not a hang"; return 1;; esac
     st0=$(proc_start_ticks "$pid") || { STUCK_WHY="pid $pid cannot be read"; return 1; }
     kill -TERM "$pid" 2>/dev/null || { proc_gone "$pid" || { STUCK_WHY="SIGTERM to pid $pid was refused"; return 1; }; }
     STUCK_HOW=TERM
@@ -8087,12 +8103,12 @@ wait_exit() {
 # The mod is asked too (its prompt.read sees the prompt box itself, no screen involved), and the screen is still
 # read: the composer counts as holding a draft when EITHER says so — a draft typed on claude.ai and not sent has not been
 # seen in prompt.read yet, and losing the owner's words is the worst outcome. The mod's text is printed when it has one.
-# The pane's claude: the caller's pid when it has one, else claude_pid_under the pane. Not found: the screen alone, as before.
+# The pane's claude: the caller's pid when it has one, else claude_pid_registered under the pane. Not found: the screen alone, as before.
 # Logged only when a mod that has a stamp gave no answer: drafts are polled (the self-worker asks every second), and the
 # mod-or-keys rate shows in the exit and rename lines.
 pane_draft() {  # <pane> [claude-pid]
     local mod="" cpid="${2:-}" rc
-    [ -n "$cpid" ] || cpid=$(claude_pid_under "$(tmux display -p -t "$1" '#{pane_pid}' 2>/dev/null)" 2>/dev/null)
+    [ -n "$cpid" ] || cpid=$(claude_pid_registered "$(tmux display -p -t "$1" '#{pane_pid}' 2>/dev/null)" 2>/dev/null)
     if [ -n "$cpid" ]; then
         mod_request "$cpid" draft; rc=$?
         if [ "$rc" = 0 ]; then mod=$(mod_reply_field "$MOD_REPLY" text | tr '\n' ' ' | sed 's/[[:space:]]*$//')

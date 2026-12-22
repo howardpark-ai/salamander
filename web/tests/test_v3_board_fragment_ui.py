@@ -185,7 +185,7 @@ def test_the_boards_content_is_sized_though_its_main_shares_an_id_with_the_shell
     to_home(browser, size)
     shows(browser, "/")
     r = browser.evaluate(SIZED)
-    assert r["wrapper"] == "contents" and r["host"] > 200, r
+    assert r["wrapper"] == "block" and r["host"] > 200, r
     assert r["main"] != "none", ("the shell's header rule hides the board's main", r)
     assert all(w > 0 for tag, w in r["boxes"] if tag != "STYLE"), r
     assert dict(r["boxes"])["MAIN"] > 200 and dict(r["boxes"])["DIV"] > 100, r

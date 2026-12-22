@@ -233,7 +233,7 @@ html[data-ui="v3"] #v3-bar.v3-has-call { --v3-fixed: 156px; }
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab .chev { display: none; }
 }
 
-/* THE FLOATING TOP, ON A PHONE AND ON A WIDE SCREEN. There is no strip: the bar is a box with no height at the top of #main and what it holds floats over the screen, 8 px under the
+/* THE FLOATING TOP, ON A PHONE AND ON A WIDE SCREEN (the pill: on a wide screen over the chat session only). There is no strip: the bar is a box with no height at the top of #main and what it holds floats over the screen, 8 px under the
    safe area's edge (#main pads that inset itself, style.css) and 8 px in from the sides, plus their insets:
      top left    #v3-rail-open   the round menu button (the drawer), 44 x 44
      top centre  #v3-pill         the avatar and the name of the open session (v3-bar.js); a press opens the ⋯ menu where that button is drawn (Advanced)
@@ -267,8 +267,7 @@ html[data-ui="v3"] {
   html[data-ui="v3"] #v3-bar#v3-bar #v3-bar-end #top-tools { top: calc(var(--v3-fl-size) + 4px); right: 0; }
   /* the logo of the pages that are not the chat: a pill after the menu button */
   html[data-ui="v3"] #v3-bar#v3-bar #v3-home { position: absolute; z-index: 1; top: var(--v3-fl-top); left: calc(60px + env(safe-area-inset-left)); padding: 0 12px; }
-@media (max-width: 760px) {
-  /* the pill: avatar and name, centred between the zones (a phone's: a wide screen has the docked sidebar) */
+  /* the pill: avatar and name, centred between the zones. A phone draws it over every session; a wide screen (the docked sidebar) over the chat session only (below) */
   html[data-ui="v3"] #v3-bar#v3-bar #v3-pill {
     position: absolute; z-index: 1; top: var(--v3-fl-top); left: 50%; transform: translateX(-50%);
     display: flex; align-items: center; gap: 8px; max-width: calc(100% - 2 * var(--v3-fl-zone)); padding: 0 16px 0 4px; font: inherit; font-size: 15px; font-weight: 600; line-height: 1; cursor: pointer;
@@ -288,6 +287,7 @@ html[data-ui="v3"] {
   html[data-ui="v3"] body.board-open #v3-bar#v3-bar #v3-pill,
   html[data-ui="v3"] body.jobs-open #v3-bar#v3-bar #v3-pill,
   html[data-ui="v3"] body.harness-open #v3-bar#v3-bar #v3-pill { display: none; }   /* a page that is not a session's has no name to show */
+@media (max-width: 760px) {
   html[data-ui="v3"] #v3-bar#v3-bar #v3-rail-who { display: none; }   /* the pill is the session's name now */
 }
   /* the strip is a card under the controls, drawn only while a list is open (the drawer's rows open it) */
@@ -306,17 +306,22 @@ html[data-ui="v3"] {
   html[data-ui="v3"] #chat { padding-top: 0; }
   html[data-ui="v3"] #chat-pane { scroll-padding-top: var(--v3-fl-pad); }
 }
-/* a wide screen has nothing floating at the top but the ⋯ button (Advanced on) and the Board link (the page has a board address; [id=] in :has() keeps the selector as light as the Advanced one, an #id would outrank the keyboard rule below): only then do the panes keep that room */
+/* a wide screen has nothing floating at the top but the chat session's pill, the ⋯ button (Advanced on) and the call button (the Android app): only then do the panes keep that room */
 @media (min-width: 761px) {
+  html[data-ui="v3"] body:not(.chat-session) #v3-bar#v3-bar #v3-pill { display: none; }
   /* the list's card under the top edge, in the thread's own 920 px column */
-  html[data-ui="v3"] #v3-bar#v3-bar #v3-bar-strip { top: 8px; }
+  html[data-ui="v3"] body:not(.chat-session) #v3-bar#v3-bar #v3-bar-strip { top: 8px; }   /* over the chat session the card stays under the pill */
   html[data-ui="v3"] #v3-bar#v3-bar #chat-strip-wait .wait[role="tabpanel"] { width: min(920px, calc(100% - 16px)); margin-inline: auto; }
   html[data-ui="v3"][data-v3-advanced] #main > .pane,
-  html[data-ui="v3"]:has([id="v3-board"]) #main > .pane { padding-top: var(--v3-fl-pad); }
+  html[data-ui="v3"]:has(.v3-has-call) #main > .pane,
+  html[data-ui="v3"] body.chat-session #chat-pane,
+  html[data-ui="v3"] body.chat-session #terminal-pane { padding-top: var(--v3-fl-pad); }
   html[data-ui="v3"][data-v3-advanced] #chat,
-  html[data-ui="v3"]:has([id="v3-board"]) #chat { padding-top: 0; }
+  html[data-ui="v3"]:has(.v3-has-call) #chat,
+  html[data-ui="v3"] body.chat-session #chat { padding-top: 0; }
   html[data-ui="v3"][data-v3-advanced] #chat-pane,
-  html[data-ui="v3"]:has([id="v3-board"]) #chat-pane { scroll-padding-top: var(--v3-fl-pad); }
+  html[data-ui="v3"]:has(.v3-has-call) #chat-pane,
+  html[data-ui="v3"] body.chat-session #chat-pane { scroll-padding-top: var(--v3-fl-pad); }
 }
 
 /* THE CLEARED TOP STRIP (a phone and a wide screen): the Your move and On it tabs, Reload and Shell are not drawn (the ⋯ button only with Advanced on: line 60 hides it otherwise). The two lists stay in the strip
@@ -328,8 +333,6 @@ html[data-ui="v3"] #v3-bar #shell-btn { display: none; }
 html[data-ui="v3"] #sidebar #v3-waits { display: flex; }
 html[data-ui="v3"] #sidebar #v3-waits[hidden], html[data-ui="v3"] #sidebar #v3-waits .v3-nav[hidden] { display: none; }
 html[data-ui="v3"] #sidebar #v3-waits .v3-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* a long group name (the Your move row) is cut with an ellipsis, the count stays at the end */
-/* the drawer holds both groups, the bar's three tabs too (the menu is one list); on a phone the Board link of the bar is the tab */
-@media (max-width: 760px) { html[data-ui="v3"] #v3-bar #v3-board { display: none; } }   /* a phone has the tab; a wide screen keeps the bar's Board link */
 
 /* THE PHONE'S TAB BAR (#v3-tabs, v3-rail.js): Chat, Overview and the Board, at the foot of the main column; not drawn from 761 px up, where the docked sidebar holds them.
    Icon over a 12 px label, 48 px high (the tap target; Android's least is 48 dp, iOS's 44 pt), a 4 px margin round it and a 1 px rule: 57 px, 81 with the 24 px gesture bar's

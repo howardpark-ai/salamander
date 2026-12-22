@@ -137,7 +137,7 @@ exit_wait() {
             if [ -n "$list" ] && ! grep -qvE '^[[:space:]]*(scheduled|task)\b' <<< "$list" && grep -q '❯ 1\. Exit' <<< "$scr"; then
                 tmux send-keys -t "$1" Enter   # option 1 is selected: exit; the resume brings the jobs back
             elif [ -n "${3:-}" ] && pause_active "$3" && grep -q '❯ 1\. Exit' <<< "$scr"; then
-                # A PAUSED PANE (common.sh, THE PAUSE): its turn was interrupted so the relaunch could go on, and the work this dialog lists is what
+                # A PAUSED PANE (common.sh, THE PAUSE): it was paused so the relaunch could go on, and the work this dialog lists is what
                 # the relaunch cuts (a subagent the resume note tells the session to dispatch again, a shell, a monitor)
                 PAUSE_NOTE="the exit dialog listed background work ($(printf '%s\n' "$list" | sed 's/^[[:space:]]*//' | paste -sd';' - | sed 's/;/; /g')), stopped by the pause"
                 tmux send-keys -t "$1" Enter
@@ -876,12 +876,12 @@ run_job() {  # <result file> <function> [args…] — a background subshell with
     JOBS+=($!)
 }
 wait_jobs() { wait ${JOBS[@]+"${JOBS[@]}"} 2>/dev/null; JOBS=(); }   # this phase's jobs only (a bare `wait` would also wait for a detached hook)
-# pause_try <pane> <sess> <label> <cpid> <why> → 0 when the pane's turn was paused just now (the caller reads the pane again: it is idle, its background
-# work no longer holds it), 1 otherwise. <why> is what holds the pane (is_idle_reason's words, or the mod's), empty for a pane that is free. THE PAUSE (common.sh):
+# pause_try <pane> <sess> <label> <cpid> <why> → 0 when the pane was paused just now, or marked for its running turn to be cut at its relaunch (the
+# caller reads the pane again: to this run nothing holds it), 1 otherwise. <why> is what holds the pane (is_idle_reason's words, or the mod's), empty for a pane that is free. THE PAUSE (common.sh):
 # a pane held for a turn or its background work has a clock; every pass starts or refreshes it, holds the pane's inbox while it runs (pause_hold) and
 # fires it once it is SALA_PAUSE_AFTER old. The recycle's first sweep only starts it; the retry worker's passes and watch's (the deferred list) get there.
-# A dry run reads the clock and writes nothing. A refusal (pause_refusal_r) leaves the pane waiting as before, said once the clock is due. An interrupt that did
-# not take (the Escape did not bring the pane out of its turn, or it was not idle once interrupted) keeps the clock and is tried again after SALA_PAUSE_RETRY s
+# A dry run reads the clock and writes nothing. A refusal (pause_refusal_r) leaves the pane waiting as before, said once the clock is due. A pause that did
+# not take (its turn may not be cut, or the pane was not idle once its turn was over) keeps the clock and is tried again after SALA_PAUSE_RETRY s
 # (pause_failed), said in the line each try prints; the pane is waited for meanwhile.
 pause_try() {
     local pane="$1" sess="$2" label="$3" cpid="$4" why="${5:-}" a uuid hname held ref pm
@@ -915,7 +915,7 @@ pause_try() {
         pause_refusal_r ref "$pane" "$sess" "$cpid"
         [ -n "$ref" ] || pause_within_cap "$a" || ref="SALA_PAUSE_AFTER is not below SALA_HOLD_MAX, where the pause stops, so it waits for the pane to be free"
         if [ -n "$ref" ]; then emit ECHO "[dry-run] $label: held ($why); it would not be paused: $ref"
-        else emit ECHO "[dry-run] $label: held ($why); the relaunch would wait $pm$([ "$held" -gt 0 ] && echo " (it has waited $(( held / 60 )) min already)") for it$(pause_notice_off || echo " after a stop notice (it is told to stop, leave a note and end with sala ready)"), then stop its turn (one Escape) and its subagents, hold its messages, relaunch it and leave it a note saying what it was doing"; fi
+        else emit ECHO "[dry-run] $label: held ($why); the relaunch would wait $pm$([ "$held" -gt 0 ] && echo " (it has waited $(( held / 60 )) min already)") for it$(pause_notice_off || echo " after a stop notice (it is told to stop, leave a note and end with sala ready)"), then stop its turn (claude is stopped by its pid, no Escape) and its subagents, hold its messages, relaunch it and leave it a note saying what it was doing"; fi
         return 1
     fi
     pause_refusal_r ref "$pane" "$sess" "$cpid"
@@ -927,14 +927,23 @@ pause_try() {
     if pause_stop_notice "$sess" "$uuid" "$cpid"; then emit ECHO "$label: held ($why); sent it a stop notice, and its queued messages are held; sala stops its turn and subagents after $(hold_age_words "$a") if it has not ended its turn"; fi
     [ "$held" -ge "$a" ] || return 1
     pause_retry_in_r ref "$uuid"; [ "$ref" -le 0 ] || return 1   # a try that did not take is tried again SALA_PAUSE_RETRY s later (common.sh, pause_failed), not at every pass
-    hold_pause_gate "$uuid" "${SALA_SET:-}" || return 1   # the cap again, right before the Escape; passed, the hold is not lifted under this relaunch
+    hold_pause_gate "$uuid" "${SALA_SET:-}" || return 1   # the cap again, right before the pause; passed, the hold is not lifted under this relaunch
     if pause_pane "$pane" "$sess" "$cpid" "$uuid"; then
-        emit ECHO "$label: paused after $(hold_age_words "$held") of holding the relaunch ($why) — $([ "${PAUSE_ESC:-0}" = 1 ] && echo "its turn was interrupted with one Escape" || echo "it had no turn of its own, so no Escape was sent, and its subagents are stopped by the exit"); it is relaunched next and a note leaves it what it was doing"
-        set_paused "${SALA_SET:-}" "$sess: paused at $(local_clock "$PAUSE_AT") after $(hold_age_words "$PAUSE_HELD") of holding the relaunch"
+        if [ "$PAUSE_CUT" = 1 ]; then   # marked only: close_pane stops the claude right before the resume, and says so there
+            emit ECHO "$label: pause due after $(hold_age_words "$held") of holding the relaunch ($why) — its turn is running: claude is stopped by its pid right before the relaunch"
+        else
+            emit ECHO "$label: paused after $(hold_age_words "$held") of holding the relaunch ($why) — it had no turn of its own, so nothing is cut, and its subagents are stopped by the exit; it is relaunched next and a note leaves it what it was doing"
+            set_paused "${SALA_SET:-}" "$sess: paused at $(local_clock "$PAUSE_AT") after $(hold_age_words "$PAUSE_HELD") of holding the relaunch"
+        fi
         return 0
     fi
     emit ECHO "$label: not paused — $PAUSE_WHY; it is waited for as before"
     return 1
+}
+# lane_cut <pane> <sess> <claude-pid> → 0 when lane fallback named this pane's running turn to be cut (SALA_CUT_SESSIONS, lib/lane.sh: its
+# lane is held by a monthly usage cap, so the turn never ends) and it still may be (cut_ok). No clock, no marker, no note.
+lane_cut() {
+    [[ " ${SALA_CUT_SESSIONS:-} " == *" $2 "* ]] && lane_dormant_capped "$(proc_lane "$3")" && cut_ok "$1" "$3"
 }
 # check_pane <pane> <sess> <win> <title> <cmd> <panepid> <cwd> — phase 1: the per-pane gates (the serial loop's body up to the
 # first keystroke, `continue` → return). A pane that passes them emits CLAUDE pane|sess|label|cpid|ver|uuid|name, or
@@ -1003,25 +1012,26 @@ check_pane() {
         why=$(is_idle_reason "$cpid"); mh=""
         [ -n "$why" ] || { mh=$(mod_hold "$cpid") || mh=""; }
         # THE PAUSE (common.sh): a pane held by its turn or its background work has a clock; one that has held the relaunch SALA_PAUSE_AFTER seconds is paused
-        # here (one Escape, a note for the session), and the checks below then read it again, now out of its turn
+        # here (a note for the session; a running turn is only marked, and cut at the close), and the checks below then read it again
+        [ -z "$why$mh" ] || ! lane_cut "$pane" "$sess" "$cpid" || { why=""; mh=""; }   # a capped lane: its turn is cut at the close
         if pause_try "$pane" "$sess" "$label" "$cpid" "${why:-$mh}"; then
             why=$(is_idle_reason "$cpid"); mh=""
             [ -n "$why" ] || { mh=$(mod_hold "$cpid") || mh=""; }
         fi
-        [ -n "$why" ] && { skip "$label: $why"; return; }
+        [ -n "$why" ] && { pause_uncut "$cpid"; skip "$label: $why"; return; }   # pause_uncut here and below: a pane left after all keeps no mark
         # the in-session mod's own answer, asked before the exit is: a turn it names (a subagent the registry, the children and the transcripts
         # could not show) or the background work it lists (a shell, a monitor, a subagent: "4 subagents, 6 monitors and 1 shell are in flight")
         # holds the pane, said once here with its holder, and the pane's inbox is never held and released for an exit that is refused.
         # Only a turn is counted in the refusal memory (it thins out the tries of a mod whose turn list is stale); work in flight is not
-        if [ -n "$mh" ]; then why=$mh; case "$why" in "a turn is running"*) refusal_note "$(registry_field "$cpid" sessionId)" "$why" >/dev/null;; esac; skip "$label: $why — left on $ver"; return; fi
+        if [ -n "$mh" ]; then pause_uncut "$cpid"; why=$mh; case "$why" in "a turn is running"*) refusal_note "$(registry_field "$cpid" sessionId)" "$why" >/dev/null;; esac; skip "$label: $why — left on $ver"; return; fi
         # the rescue passed over the Stop hook's record (common.sh, is_idle_reason): said here, so the log shows what was read as stale
         if [ "$RESCUE" = 1 ] && why=$(busy_state "$cpid" "$(registry_field "$cpid" sessionId)" 2>/dev/null) && [ -n "$why" ]; then
             emit ECHO "$label: rescue — $why; no child process runs under the claude, so the record is read as stale and passed over (--rescue)"
         fi
         uuid=$(uuid_for_live_pane "$cpid" "$title" "$cwd")
-        [ -z "$uuid" ] && { SKIPPED+=("$label: no registry entry and no transcript matches title \"$(strip_marker "$title")\""); return; }
+        [ -z "$uuid" ] && { pause_uncut "$cpid"; SKIPPED+=("$label: no registry entry and no transcript matches title \"$(strip_marker "$title")\""); return; }
         draft=$(pane_draft "$pane" "$cpid")
-        [ -n "$draft" ] && { skip "$label: unsubmitted text at the prompt (\"$draft\") — typing /exit would append to it and send the lot; submit or clear it, then rerun"; return; }
+        [ -n "$draft" ] && { pause_uncut "$cpid"; skip "$label: unsubmitted text at the prompt (\"$draft\") — typing /exit would append to it and send the lot; submit or clear it, then rerun"; return; }
         if [ "$DRY" = 1 ]; then folder_plan "$sess"; emit ECHO "[dry-run] $label: would /exit ($ver) and resume $uuid on $CURRENT_VER · $LANE_LINE$FPLAN$([ "${SALA_EXIT_END:-1}" = 1 ] && echo " · a claude still running ${SALA_EXIT_WAIT}s after /exit: will end a stuck process (that one pid: TERM, then KILL after ${SALA_EXIT_TERM_WAIT}s) and resume the session")"; emit WOULD ""; return; fi
         hold_relaunch_mark "$uuid"   # THE CAP: the session is not told it is free while this sweep is about to /exit it
         emit CLAUDE "$pane|$sess|$label|$cpid|$ver|$uuid|$LANE_LINE|$(registry_field "$cpid" name)"   # the lane line is said when the /exit is typed (phase 2)
@@ -1052,7 +1062,19 @@ check_pane() {
 # every skip and failure here RELEASES the hold and records the row the serial loop recorded; the hold of a pane that is closed
 # is released after its resume (verify_pane).
 close_pane() {
-    local pane="$1" sess="$2" label="$3" cpid="$4" ver="$5" uuid="$6" hname="$7" rc draft jpid why mark drained=""
+    local pane="$1" sess="$2" label="$3" cpid="$4" ver="$5" uuid="$6" hname="$7" rc draft jpid why mark drained="" how=""
+    local parked="" named=""
+    # An ordinary revive also passes --name <session> when the pane's CURRENT row carries another name that sala did not get from a hand
+    # rename (a builder's conversation had stored the job's title "background-4a", so its next resume would take
+    # that title again). nameSource "user" is left alone: rename-sync follows a hand rename (lib/rename.sh). Read before the pane is closed.
+    local rname rsrc; registry_field_r rname "$cpid" name; registry_field_r rsrc "$cpid" nameSource
+    [ -n "$rname" ] && [ "$rname" != null ] && [ "$rname" != "$sess" ] && [ "$rsrc" != user ] && named=1
+    # A RUNNING TURN THAT IS CUT (THE PAUSE, or lane fallback on a capped lane): claude is stopped by its pid, nothing is typed into the pane
+    if pause_cut_mine "$cpid"; then how=pause; elif lane_cut "$pane" "$sess" "$cpid"; then how=lane; fi
+    if [ -n "$how" ]; then
+        rc=0; close_cut "$how" "$pane" "$sess" "$label" "$cpid" "$ver" "$uuid" "$hname" "$named" || rc=$?
+        [ "$rc" = 3 ] || return 0
+    fi
     # a draft the drain cannot send holds nothing up: it stays queued on disk through the relaunch, and exit_wait passes the gate (lib/feedback.sh)
     drain_mark mark "$cpid" "$uuid"
     unmode "$pane"; send_feedback_drafts "$pane" "$uuid" || emit ECHO "$label: feedback draft(s) not sent (see $SALA_LOG_DIR/salamander-feedback.log) — they stay queued through the relaunch"
@@ -1069,12 +1091,6 @@ close_pane() {
     if [ -n "$mark" ] && ! prompt_clears "$pane" 10; then inbox_release "$uuid" "$hname"; SKIPPED+=("$label: a terminal prompt is showing — dismiss it (attach) and rerun"); return; fi
     why=$(is_idle_reason "$cpid"); why=${why:-$drained}
     if [ -n "$why" ]; then inbox_release "$uuid" "$hname"; skip "$label: $why — it was not idle once its inbox was held, /exit not sent, left on $ver"; return; fi
-    local parked="" named=""
-    # An ordinary revive also passes --name <session> when the pane's CURRENT row carries another name that sala did not get from a hand
-    # rename (a builder's conversation had stored the job's title "background-4a", so its next resume would take
-    # that title again). nameSource "user" is left alone: rename-sync follows a hand rename (lib/rename.sh). Read before the pane is closed.
-    local rname rsrc; registry_field_r rname "$cpid" name; registry_field_r rsrc "$cpid" nameSource
-    [ -n "$rname" ] && [ "$rname" != null ] && [ "$rname" != "$sess" ] && [ "$rsrc" != user ] && named=1
     if parked_job_pid_r jpid "$cpid"; then
         parked=1; named=1
         # A PARKED PANE (common.sh parked_close): the conversation lives in the background job, idle (check phase). The job is
@@ -1131,6 +1147,38 @@ close_pane() {
     # a parked pane resumes with --name <session>: the job's conversation carries the job's own title, which would become the pane's registry name;
     # so does a pane whose row name differs from its session and is not a hand rename (named, above)
     emit CLOSED "$pane|$sess|$label|$cpid|$ver|$uuid|$hname|$(resume_cmd "$uuid" "$sess" ${named:+named})"   # on the session's lane (common.sh, lanes)
+}
+# close_cut <pause|lane> <pane> <sess> <label> <cpid> <ver> <uuid> <name> <named> — close_pane for a pane whose running turn is cut: no key and
+# no /exit, its claude is stopped by its pid → 0 settled here (CLOSED, or left with a skip line and its inbox hold released), 3 the turn had
+# ended by itself since the check: close_pane goes on with the ordinary exit
+close_cut() {
+    local how="$1" pane="$2" sess="$3" label="$4" cpid="$5" ver="$6" uuid="$7" hname="$8" named="$9" rc=0
+    unmode "$pane"
+    if ! prompt_clears "$pane" 10; then pause_uncut "$cpid"; inbox_release "$uuid" "$hname"; SKIPPED+=("$label: a terminal prompt is showing — dismiss it (attach) and rerun"); return 0; fi
+    inbox_touch "$uuid" "$hname"
+    if [ "$how" = pause ]; then
+        pause_cut "$pane" "$sess" "$cpid" "$uuid" || rc=$?
+        case "$rc" in
+            0) emit ECHO "$label: paused — its running turn was cut by stopping claude (pid $cpid${STUCK_HOW:+, SIG$STUCK_HOW}), with no Escape; a note leaves it what it was doing"
+               set_paused "${SALA_SET:-}" "$sess: paused at $(local_clock "$PAUSE_AT") after $(hold_age_words "$PAUSE_HELD") of holding the relaunch";;
+            2) inbox_release "$uuid" "$hname"; SKIPPED+=("$label: paused, but $PAUSE_WHY — check the pane"); RETRY+=("$pane|$sess|$label|$cpid"); return 0;;   # the retry resumes its shell
+            3) return 3;;
+            *) inbox_release "$uuid" "$hname"; skip "$label: a turn is running and it was not paused — $PAUSE_WHY"; return 0;;
+        esac
+    else
+        end_stuck_claude "$pane" "$sess" "$cpid" cut || rc=$?
+        if [ "$rc" != 0 ]; then
+            inbox_release "$uuid" "$hname"
+            if proc_gone "$cpid"; then SKIPPED+=("$label: $STUCK_WHY — check the pane"); RETRY+=("$pane|$sess|$label|$cpid")
+            else skip "$label: a turn is running and could not be cut — $STUCK_WHY"; fi
+            return 0
+        fi
+        emit ECHO "$label: its lane is capped — its running turn was cut by stopping claude (pid $cpid${STUCK_HOW:+, SIG$STUCK_HOW}), with no Escape"
+    fi
+    ready_clear "$uuid"; waiting_clear "$uuid"
+    dedupe_ok "$uuid" "$label" || { inbox_release "$uuid" "$hname"; return 0; }
+    emit CLOSED "$pane|$sess|$label|$cpid|$ver|$uuid|$hname|$(resume_cmd "$uuid" "$sess" ${named:+named})"
+    return 0
 }
 # verify_pane <claude|shell> <pane> <label> <ver> <uuid> <name> [dir] — phase 3, after the resume was typed: claude live in the
 # pane within 30 s (resume_wait: registered and still there, or alive at the window's end; one that came up and died is a
@@ -1209,7 +1257,7 @@ if [ "$nclaude" -gt 0 ]; then
         local pr hu hn hc
         for pr in ${HELD_PAIRS[@]+"${HELD_PAIRS[@]}"}; do
             IFS='|' read -r hu hn hc <<<"$pr"
-            [ -n "$hc" ] && [ -d "/proc/$hc" ] && inbox_release "$hu" "$hn"
+            [ -n "$hc" ] && [ -d "/proc/$hc" ] && { pause_uncut "$hc"; inbox_release "$hu" "$hn"; }
         done
         return 0
     }
@@ -1227,7 +1275,8 @@ if [ "$nclaude" -gt 0 ]; then
     for ((i=1; i<=N; i++)); do
         case "${ELIG[$i]:-}" in "CLAUDE|"*) ;; *) continue;; esac
         IFS='|' read -r pane sess label cpid ver uuid lline hname <<<"${ELIG[$i]#"CLAUDE|"}"
-        echo "$label: /exit ($ver) → resume $uuid · $lline ..."
+        if pause_cut_mine "$cpid" || lane_cut "$pane" "$sess" "$cpid"; then echo "$label: stop claude mid-turn ($ver) → resume $uuid · $lline ..."
+        else echo "$label: /exit ($ver) → resume $uuid · $lline ..."; fi
         lane_ran_seed "$uuid" "$cpid"   # read while the process lives
         run_job "$TMPD/2.$i" close_pane "$pane" "$sess" "$label" "$cpid" "$ver" "$uuid" "$hname"
     done

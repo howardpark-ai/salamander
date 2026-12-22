@@ -488,7 +488,8 @@ class Notifier:
         could ring a draft the Stop hooks sent back. The thread's message for the line is looked for (`_thread_has`): none yet and the reply younger than
         THREAD_WAIT_S, and the reply is asked about again at the next tick (True is returned: the caller reads again); none after that, and it was refused or kept back,
         as for the older rule: no ring. A thread message that the transcript path already handled (its uuid is in `done`: a ring made before a deploy, or while this store
-        was unreadable) is no news. A session with no transcript to ask rings from the store alone.
+        was unreadable) is no news. A session with no transcript to ask rings from the store alone, and so does a sent line (`sala chat send`), which no transcript
+        message is the copy of and which the chat draws under its own id.
         Nothing is changed in `state` and `out` when the read raises, so the caller can read the transcript for this tick."""
         owner = owner_name()
         replies = CU.store_replies(self.settings.sala_state_dir, s.name)
@@ -503,6 +504,10 @@ class Notifier:
             line = first_line(r["body"], owner, r["by"])
             if (r["scheduled"] and not prefs.scheduled) or not line or not self._store_rings(r, owner):
                 marks[r["id"]] = at
+                continue
+            if r["sent"]:
+                marks[r["id"]] = at
+                found.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line, r["id"]))
                 continue
             if thread is None:
                 thread = self._thread_messages(s, owner)

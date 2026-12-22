@@ -263,8 +263,8 @@ def _built(r: dict, role: str, mark) -> dict | None:
 
 
 class _Line:
-    """One store line of the thread: the line, who wrote it, whether the screen draws it, and the words it is matched by."""
-    __slots__ = ("r", "role", "shown", "words", "seq", "ts", "peer")
+    """One store line of the thread: the line, who wrote it, whether the screen draws it, the words it is matched by, and whether `sala chat send` wrote it."""
+    __slots__ = ("r", "role", "shown", "words", "seq", "ts", "peer", "sent")
 
     def __init__(self, r: dict, mark):
         """`mark`: the owner's mark (CT._mark_re)."""
@@ -274,6 +274,7 @@ class _Line:
         self.words = _line_words(self.role, r["body"], mark)
         self.seq, self.ts = int(r.get("seq") or 0), int(r.get("ts") or 0)
         self.peer = False      # a reply of a turn a delivered message started (set by `_lines`)
+        self.sent = r.get("src") == "send"
 
 
 def _line_words(role: str, body, mark) -> str:
@@ -372,7 +373,8 @@ def _match(lines: list[_Line], msgs: list[dict], skip: set[int] | None = None) -
     time, so a line looks at those within MATCH_MS only. `skip`, when given, takes the id of each shown user line that is only a second store line of a message
     (the same words within DUP_MS of a line that claimed the transcript's copy, or of a store-only line, of which the longer is kept): drawn nowhere.
     A refused line of the owner's (a cancelled message's) takes no transcript message: what the transcript has of those words is another message, or one
-    that was read after all."""
+    that was read after all.
+    A sent line (`src` "send") is nobody's copy: it takes no message, so the screen draws it as sent, whatever transcript text holds its words."""
     out: dict[int, _Line] = {}
     stamps = [_stamp_ms(m) for m in msgs]
     by_role: dict[str, tuple[list[float], list[int]]] = {}
@@ -383,7 +385,7 @@ def _match(lines: list[_Line], msgs: list[dict], skip: set[int] | None = None) -
     seen: list[tuple[_Line, bool]] = []      # the shown user lines so far, and whether each claimed a transcript message
     gone: set[int] = skip if skip is not None else set()
     for ln in lines:
-        if not ln.words or (ln.role == "user" and not ln.shown):
+        if ln.sent or not ln.words or (ln.role == "user" and not ln.shown):
             continue
         best, gap = None, 0.0
         if ln.role in by_role:

@@ -223,7 +223,7 @@ else   # a hand rename (--sync) is followed, never refused: a record that cannot
     esac
 fi
 
-have_claude() { cpid=$(claude_pid_under "$(tmux display -p -t "$pane" '#{pane_pid}')" || true); [ -n "$cpid" ]; }
+have_claude() { cpid=$(claude_pid_registered "$(tmux display -p -t "$pane" '#{pane_pid}')" || true); [ -n "$cpid" ]; }
 have_uuid() { have_claude && uuid=$(registry_field "$cpid" sessionId) && [ -n "$uuid" ]; }
 have_row() { [ -n "$(ledger_row "$OLD")" ] || [ -n "$(ledger_uuid_rows "$uuid")" ]; }
 # A SLEEPING session (common.sh, THE SLEEPING SESSIONS) has no claude to ask and none to type /rename into: its conversation id is the pane map's,

@@ -162,7 +162,8 @@ recycles was counted back in only one and the other set stayed open. Now:
 - **The pane's claude, and "relaunched".** The pane's claude is the one nearest the pane's own process (that process itself, or the fewest
   parent steps below it), so a claude it started (a nested `claude -p`, a fork before its exec) is never taken for it, whatever its pid (pids
   wrap, so the younger one can be the lower number). Two at the same depth: the one whose process started first, then the lower pid (the only
-  tie rule on a system with no `/proc`). Every lookup of a pane's claude reads it this way (`claude_pid_under`). The retry worker and the
+  tie rule on a system with no `/proc`). A lookup that stops a claude, or asks whether a pane runs one, takes it this way (`claude_pid_under`); one that reads
+  the session's state takes the nearest claude with a registry row, when one has it (`claude_pid_registered`). The retry worker and the
   deferred list call a pane relaunched only when the pid they recorded no longer runs.
 - **The pause** (a relaunch does not wait for ever for a busy pane;): drain mode cannot help a turn that is already running, and a
   builder whose turn ran 28 minutes with a subagent waiting on a release held a recycle for three hours. A relaunch (a recycle, a revive, a
@@ -171,10 +172,10 @@ recycles was counted back in only one and the other set stayed open. Now:
   handed to its live pid at once by `sala note --deliver`, archived when delivered, retired undelivered once that process is gone), which tells it
   to stop, leave `sala note "<next step>"` and end its turn with `sala ready` as its last call (`SALA_STOP_NOTICE=off` drops the notice only); a session that does so is relaunched once nothing it started is still running, by the
   ready path, as before; (2) **a wait** of `SALA_PAUSE_AFTER` seconds (**default 60**; `0` or `off` keeps the old wait, unbounded) counted from
-  that notice; (3) **the stop**, and **pauses** it: ONE Escape takes the pane out of its turn, and the subagents and background shells that still
-  hold the row are stopped by the exit that follows (the CLI's "Exit and stop tasks", confirmed by `exit_wait`; a claude that ignores the `/exit`
-  is ended by its own pid, never by name); (4) **the hold**: its stackshot inbox is held from the first pass (below), and `sala note --deliver`
-  hands nothing to a paused pid, so a queued message or notice cannot turn the stopped pane busy again (only queued messages are held: a peer that pushes straight to the messaging socket is not stopped by the hold); (5) **the restart**: the relaunch goes on through the ordinary path (drafts drained, `/exit`, resume by the conversation's id; an Escape sent to a busy pane is no longer the only way down: a pane with no turn of its own, a subagent alone keeping the row busy, is paused with no Escape, its marker saying `tasks=1`, and the exit stops the subagent; if a turn has started again by the exit, nothing is typed, the marker goes and the next pass pauses it again), and **a note written for
+  that notice; (3) **the stop**, which **pauses** it: the relaunch stops the pane's claude by its pid (SIGTERM, then SIGKILL; never by name) right before
+  it resumes the conversation, and the subagents and background shells it ran end with it (a pane with no turn of its own leaves by `/exit` as
+  any pane, the CLI's "Exit and stop tasks" confirmed by `exit_wait`); (4) **the hold**: its stackshot inbox is held from the first pass (below), and `sala note --deliver`
+  hands nothing to a paused pid, so a queued message or notice cannot start a turn in the pane meanwhile (only queued messages are held: a peer that pushes straight to the messaging socket is not stopped by the hold); (5) **the restart**: the relaunch goes on through the ordinary path (drafts drained, resume by the conversation's id), and **a note written for
   the session by the relaunch** (`sala note`'s store; delivered at once after the resume, else at watch's next tick) says what it was doing: the
   time, the last line it was working from, the descriptions of the subagents and tool calls in flight (`lib/pauseinfo.py` reads descriptions
   only, never a command or a tool result; a token is masked), how many processes had run under the pane, and the queued messages held for it
@@ -195,41 +196,40 @@ recycles was counted back in only one and the other set stayed open. Now:
     in `SALA_NO_PAUSE`. The callers of the text cannot tell which pane ran the recycle or asked for the relaunch, and the pane's state at that
     moment decides the rest (a person attached within `SALA_PAUSE_QUIET`, unsent text, a dialog open), so it says the pause stops the subagent unless this is the pane the recycle runs from or the pane that asked for the relaunch, a person is at the pane, or the pane holds unsent
     text or a dialog is open, or a `sala op` of its own is running. With `SALA_STOP_NOTICE=off` a pause still comes, counted from the start of the wait and with no notice.
-  - *The interrupt* is one Escape, sent only to a pane whose registry row says busy, that shows no dialog (a second Escape on an idle
-    box can open the CLI's rewind menu) and whose own turn is seen running: the CLI's "esc to interrupt" hint below the input box, or,
-    for a pane too narrow to show it, the in-session mod naming the main loop. **A busy row alone is no running turn**: it stays busy
-    while only a background subagent runs, and an Escape does not stop one. Such a pane gets no Escape; it is paused all the same (marker
-    `tasks=1`), and the exit that follows stops the subagent (it is not waited for: one running subagent used to make the relaunch skip the
-    pane, a `--force` one included). A turn the Escape ended with subagents still running is handled the same way. Otherwise the pane must be idle in the registry within
-    `SALA_PAUSE_IDLE_WAIT` (20 s); if it is not, nothing more is sent, no `/exit` is typed into a pane that is still busy, and the pane
-    is waited for as before. **A pause that did not take is
-    tried again** (the same when the Escape did not end the turn within `SALA_PAUSE_IDLE_WAIT`, or the pane was not idle once interrupted): the clock keeps running, so a turn that ends and starts again
-    (a subagent's result starts the next one) does not put the next try a full `SALA_PAUSE_AFTER` away, and `pause/<id>.failed` records the
-    failed tries. The next try is `SALA_PAUSE_RETRY` (120 s) after a failed one, for the first `SALA_PAUSE_TRIES` (5) failed tries, then
-    `SALA_PAUSE_AFTER` apart; each one is one Escape under the same rule and one log line that says which try it was and when the next
-    comes. The tries stop at the cap (*The cap*, above; with the default timings a relaunch has one pause at 1 min and its retries to
-    30 min); within it nothing is given up: the pane is tried until it is free, paused or relaunched. **A try whose Escape went in and did not take** (the turn
-    still running, or the pane not idle once interrupted: the note says which; a turn the Escape ended with background work still holding the pane is a successful pause, not a failed try) leaves the session ONE note, text `[escape] …`, handed to its live pid at once by watch (not at a
-    relaunch, not behind the inbox hold) and archived when delivered, so it is one-time: it says sala sent the Escape, that a tool call
-    rejected or shown "interrupted by user" from that moment was sala's and nobody refused it, and that the call may be run again. A later
-    try replaces an undelivered one; a pause that takes with an Escape of its own drops it (its `[paused]` note covers the same). **With no
-    Escape sent, nothing about one is written**: a failed try leaves no note, and the `[paused]` note of a pane that was already out of its
-    turn has no sentence about sala's Escape (an earlier try's undelivered `[escape]` note then stays, and is delivered once the pane is no
-    longer paused). Subagents and shells the Escape left in a pane that
-    is then out of its turn are stopped the one way a recycle stops them (below: the exit dialog's "Exit and stop tasks"); sala has no
-    other way to stop a subagent, and sends nothing to a pane that stays busy beyond the one Escape of each try. Background
-    work does not hold a paused pane for `SALA_PAUSE_TTL` (15 min): subagents and background shells end with the relaunch (the CLI's
-    "Exit and stop tasks" is confirmed, and the note says so); a release that runs in its own systemd unit goes on. **A paused pane is exited
-    by keys**: after the Escape the CLI sits in its interrupted-tool state ("Interrupted · What should Claude do instead?"), where the mod's
-    `/exit` is answered ok and then does nothing (the claude stayed up until the 30 s wait ended it by its pid), so the relaunch types `/exit`
-    into the box at once and does not ask the mod (the draft check before it still runs; the mod log says "via keys (paused: …)"). Any other
-    pane still goes through the mod.
+  - *Never an Escape.* Claude Code records an Escape as the user stopping the work: from then on every turn that no person typed (a
+    `sala note`, a task notification) is told not to go on with it, so a session nobody types to refuses its own work, and `--resume` does
+    not clear it. A SIGTERM records no stop: the resumed conversation shows the call in flight as interrupted, its outcome unknown, and
+    takes the next message as usual (measured on Claude Code 2.1.355; text the model was still writing is lost). Nothing is typed to stand
+    in for the user either.
+  - *The cut, in two steps.* The pause check marks the pane (`cut=<pid of the sala run>` in its marker), and the relaunch's close step
+    asks everything again and only then stops the claude. So a pause that fails or is let go on the way leaves a running claude that
+    nobody has to revive, and a mark whose sala run is gone counts for nothing. Only a pane whose registry row says busy, that shows no
+    dialog and whose own turn is seen running is marked: the CLI's "esc to interrupt" hint below the input box, or, for a pane too narrow
+    to show it, the in-session mod naming the main loop. A claude that is the pane's own process (no shell to come back to) and the sdk
+    lane's CLI are not stopped; they are waited for. `SALA_EXIT_END=0`, which is about a claude that ignores `/exit`, does not stop a cut.
+  - *A busy row alone is no running turn*: it stays busy while only a background subagent runs. Such a pane has no turn to cut; it is
+    paused all the same (marker `tasks=1`), and the exit that follows stops the subagent (it is not waited for: one running subagent used
+    to make the relaunch skip the pane, a `--force` one included). If a turn has started again by the exit, nothing is typed, the marker
+    goes and the next pass pauses it again. A marked turn that ended by itself before the close is left by `/exit` the same way.
+  - **A pause that did not take is tried again** (its turn may not be cut, or the pane was not idle once its turn was over): the clock keeps
+    running, so a turn that ends and starts again (a subagent's result starts the next one) does not put the next try a full
+    `SALA_PAUSE_AFTER` away, and `pause/<id>.failed` records the failed tries. The next try is `SALA_PAUSE_RETRY` (120 s) after a failed
+    one, for the first `SALA_PAUSE_TRIES` (5) failed tries, then `SALA_PAUSE_AFTER` apart; each one is one log line that says which try it
+    was and when the next comes. The tries stop at the cap (*The cap*, above; with the default timings a relaunch has one pause at 1 min
+    and its retries to 30 min); within it nothing is given up: the pane is tried until it is free, paused or relaunched.
+  - *What the pause stops besides the turn.* Subagents and shells in a pane that is out of its turn are stopped the one way a recycle
+    stops them (below: the exit dialog's "Exit and stop tasks"); sala has no other way to stop a subagent. Background work does not hold a
+    paused pane for `SALA_PAUSE_TTL` (15 min): subagents and background shells end with the relaunch (the note says so); a release that
+    runs in its own systemd unit goes on.
+  - **A paused pane that is exited** (it had no turn to cut) **is exited by keys**: the background work the mod would refuse for is what
+    the relaunch cuts, so the relaunch types `/exit` into the box at once and does not ask the mod (the draft check before it still runs;
+    the mod log says "via keys (paused: …)"). Any other pane still goes through the mod.
   - *While it waits* (before the deadline) the pane's stackshot inbox is **held** (the hold a sweep takes right before an `/exit`, refreshed by
     every pass), so a new message queues instead of starting a turn; the relaunch releases it, and watch's 10-minute stale drop frees it if
     the relaunch never comes. A pane that is never paused is not held.
   - *Where it shows*: the recycle's row for the pane ends "paused at 13:12, resumes on relaunch"; the closure line of a retried pane says it
     too; `sala op`'s Slack post and the line the asking session hears name each paused session on a line of its own (never counted as a
-    failure); `sala recycle --dry-run` says "would wait N min (after a stop notice, unless `SALA_STOP_NOTICE=off`), then stop its turn (one Escape) and its subagents" or why it would not (a `SALA_PAUSE_AFTER` at or
+    failure); `sala recycle --dry-run` says "would wait N min (after a stop notice, unless `SALA_STOP_NOTICE=off`), then stop its turn (claude is stopped by its pid, no Escape) and its subagents" or why it would not (a `SALA_PAUSE_AFTER` at or
     above `SALA_HOLD_MAX` is one reason: no pause comes before the cap, and no bullet predicts one). **A later relaunch
     never reports an earlier pause**: only the relaunch that paused the pane says so (its row, closure line and posts); a relaunch of the same
     pane within the next 30 minutes that did not pause it (the pane idle and unpaused) says nothing and clears the earlier relaunch's

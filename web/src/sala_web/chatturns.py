@@ -513,7 +513,9 @@ def split_label(text: str) -> tuple[str | None, str]:
 # strip_kept each take off their own marker only.
 _ADDRESSED_ID = r"i:[A-Za-z0-9][A-Za-z0-9._-]{0,150}"
 ADDRESSED_TAIL = re.compile(r"<!--[ \t]*addressed:[ \t]*(" + _ADDRESSED_ID + r"(?:[ \t]*,[ \t]*" + _ADDRESSED_ID + r")*)[ \t]*-->\s*\Z")
-_KEPT_ID = r"q:[A-Za-z0-9][A-Za-z0-9._:-]{0,200}"
+# A session name that a link pass turned into a markdown link inside the marker (`q:r:[name](url):<seq>`): read as the plain name.
+_NAME_LINK = re.compile(r"\[([A-Za-z0-9._-]{1,100})\]\(https?://[^()\s,]{1,300}\)")
+_KEPT_ID = r"q:(?:r:" + _NAME_LINK.pattern + r":[0-9]{1,12}|[A-Za-z0-9][A-Za-z0-9._:-]{0,200})"
 KEPT_NONE = "none"
 KEPT_TAIL = re.compile(r"<!--[ \t]*kept:[ \t]*(" + _KEPT_ID + r"(?:[ \t]*,[ \t]*" + _KEPT_ID + r")*)[ \t]*-->\s*\Z")
 
@@ -546,7 +548,7 @@ def kept_tail(text: str) -> "re.Match | None":
 def kept_ids(text: str) -> list[str]:
     """The promise record ids of a reply's trailing kept marker, `q:` off, in order, each once; none when there is no marker, it is malformed, or it says `q:none`."""
     m = kept_tail(text or "")
-    return [i for i in dict.fromkeys(x.strip()[2:] for x in m.group(1).split(",")) if i != KEPT_NONE] if m else []
+    return [i for i in dict.fromkeys(x.strip()[2:] for x in _NAME_LINK.sub(r"\1", m.group(1)).split(",")) if i != KEPT_NONE] if m else []
 
 
 def _cut(text: str, m: "re.Match | None") -> str:

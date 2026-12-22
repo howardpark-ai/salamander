@@ -216,7 +216,6 @@ def sent_project(project):
     return project, ("" if r["via"] else "no route here: " + r["why"])
 
 
-REGISTRY_NOTE = "registry database: not readable"
 ANSWER_CUT = 600   # characters of the server's answer the journal keeps
 
 
@@ -227,11 +226,14 @@ def client_call(kind, unit, host, when, project="-"):
     if not c or not os.path.isfile(c):
         return 127, "no stackshot client.py on this box (SALA_STACKSHOT_CLIENT, SALA_STACKSHOT_DIR)"
     p = u.run(u.client_argv() + list(CLIENT_VERBS[kind]) + [unit, host, when] + ([project] if kind == "failed" else []), CLIENT_TIMEOUT)
+    # the client prints its notes first, then the answer or refusal: its last `stackshot: ` line (else the last line) leads with whatever follows it (a proxy's
+    # error page spans many lines), so no note can push it past a cut
+    notes = [l for l in str(p.stderr or "").splitlines() if l.strip()]
+    lead = next((i for i in reversed(range(len(notes))) if notes[i].startswith("stackshot: ")), len(notes) - 1)
+    notes = notes[lead:] + notes[:lead]
     # a good call can answer on both streams (the item id on stdout, a note about it on stderr); a failed one says why on stderr
-    said = p.stdout + " " + p.stderr if p.returncode == 0 else p.stderr or p.stdout
-    # the client opens with a harmless note when the registry database is not readable; it would hide the real answer behind the cut
-    said = "\n".join(l for l in str(said or "").splitlines() if not l.lstrip().startswith(REGISTRY_NOTE))
-    return p.returncode, u.one_line(said)[:ANSWER_CUT]
+    said = [p.stdout] + notes if p.returncode == 0 else notes or [p.stdout]
+    return p.returncode, u.one_line("\n".join(str(l or "") for l in said))[:ANSWER_CUT]
 
 
 def read_marker(unit):

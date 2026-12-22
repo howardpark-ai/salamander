@@ -246,6 +246,9 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      what the chat view put on the owner's screen, and nothing else (lib/chat.sh, lib/chatlog.py): the page reports each message it rendered
                                      in view; this prints that record (times in SALA_TZ) or, with --check, exits 0 when a rendered message matches and 1 when none does. The
                                      transcript is what the model wrote, never proof of delivery; only this log says it was shown. Exit 2: a wrong call
+  sala chat settle <record-id> <message-id>
+                                     close one open promise record by naming the reply that answered it, one the chat has shown (lib/chatsettle.py)
+  sala chat remove <record-id>       take one row off the "Waiting for an answer" panel because the owner asked for it; it never comes back
   sala chat delivered --session NAME [--json] <message-id>...
                                      per hand-off message id (m-1a2b3c4d, at most 50 a call): was the reply that carried the peer's answer drawn on the owner's screen, and when
                                      (lib/chatdelivered.py, read-only). unknown | waiting | answered | held | drawn, with the reply's uuid and the draw time in SALA_TZ; exit 0 whenever
@@ -481,7 +484,7 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
           is refused with the reason. Refused too: a missing or invalid --description, --lane or --project, an unknown REPO, a --script that is
           not a file, a taken NAME. LANE: subscription-1 | bedrock | aws-platform | api | subscription-2 | sdk | none (max and team still work) (the model lane the script runs on;
           none = no model call; any lane but none, api and sdk runs it as `salamander lane exec LANE -- SCRIPT`, through the lane's login, and the run clears the credentials and lane variables the unit set; api and sdk read a key in a shell, so they run bare). PROJECT: scope/project, written as an agent's name tooltip on the Agents table shows it (team/demo, team/web-app,
-          alpha/site, team/docs); it is the job's category on the Overview's Schedules tab. SCHEDULE: an OnCalendar expression ("*-*-* 03:00:00 UTC", "daily") or OnBootSec=5min /
+          alpha/site, team/docs); a job with none is flagged `no project` in its open row on the Jobs page. SCHEDULE: an OnCalendar expression ("*-*-* 03:00:00 UTC", "daily") or OnBootSec=5min /
           OnUnitActiveSec=1h (repeat --schedule for several). --note: a few words shown beside the lane (X-Model-Note=).
           PLACEMENT (--runs-with, kept as X-Runs-With= in [Unit]): servers | sessions | home, where the job runs when the fleet moves: servers = it goes with
           the servers to another box, sessions = it stays with the Claude sessions and sala, home = only on the home box. Left out, the job is still added and
@@ -499,7 +502,7 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
   set-runs-with  writes X-Runs-With=PLACEMENT (servers | sessions | home) into a job's service file in git (replaces the line, or adds it after X-Project=) and
           prints what to commit, as set-project does (--checkout, --quiet, system scope, a template-rendered unit refused); any other PLACEMENT is refused.
   set-record  every run of the job leaves one line (start, end, result, exit status, a one-line summary, a failure reason) in
-          <state folder>/job-runs/NAME.jsonl, the last 500 runs, which the Schedules tab shows: puts the wrapper `/usr/bin/python3 -I -S
+          <state folder>/job-runs/NAME.jsonl, the last 500 runs, which the Jobs page shows (the last one in the job's row, every one on its own page): puts the wrapper `/usr/bin/python3 -I -S
           %h/salamander/lib/jobrun.py run %n --` in front of the job's ExecStart= in its service file in git (`add` writes it into every new job) and prints what to
           commit, as set-project does (--checkout for a repo that goes by pull request, --quiet; a template-rendered unit and a system-scope unit are refused: %h is /root in a system unit, so `add --scope system` writes no wrapper either). --all does every
           job `list` shows in one pass: a unit it does not fit (a system-scope unit, not Type=oneshot, no or several ExecStart= lines, an ExecStart= with a -, @, :, + or ! prefix, a
@@ -601,6 +604,8 @@ exit: 0 posted · 1 the notify command failed · 2 usage (a channel name that is
 usage: sala chat log --session NAME [--since T] [--until T] [--json]
        sala chat log --session NAME --check TEXT_OR_ID [--since T] [--until T]
        sala chat delivered --session NAME [--json] <message-id>...
+       sala chat settle <record-id> <message-id>
+       sala chat remove <record-id>
 
   "The chat" is what was rendered on the owner's screen in sala's chat view, and nothing else. The session's transcript is a record of what the model
   wrote, never proof that a message was shown. The delivered log is the record of what was shown: the page reports each message once it sits in the
@@ -612,7 +617,7 @@ usage: sala chat log --session NAME [--since T] [--until T] [--json]
                 only the lines from / up to T: HH:MM (today in that zone), an ISO date (2026-12-04) or an ISO date and time (2026-12-04T18:35,
                 with an offset or without one)
   --json        one JSON array: {time, session, id, kind, hash, text} for each line
-  --check X     prints a line for each open request row of the session: `found ROW item ID state open`, `not found ROW`, or `error ROW reason`; `row ROW relay-unanswered`
+  --check X     prints a line for each open promise record of the session: `not found RECORD` (or `error records REASON`); `row ROW relay-unanswered`
                 for a relay a back session sent this session whose turn then ended with no line to the owner (answered in its own pane only); then exactly one last line:
                 `check found` (exit 0: a rendered message matches X, no unanswered relay, no error line), `check not found` (exit 1: none matches, or a relay is unanswered)
                 or `check error REASON` (exit 2: the check could not run to an answer, any error line). X matches a message's whole id, its hash (the 12 digits,
@@ -629,6 +634,12 @@ usage: sala chat log --session NAME [--since T] [--until T] [--json]
                   held      that reply is not drawn and the owner's reply-hold hook keeps it back until the owner's next turn: the sender waits on the owner, nothing is lost (reply set, drawn_at null; a row the hook marked shown leaves answered)
                   drawn     that reply is in the delivered log (reply and drawn_at set)
                 Read-only: it writes no file and takes no lock. A reply drawn before the log began reads as answered.
+
+  settle        close one open promise record (a row of the "Waiting for an answer" panel) by naming the reply that answered it, for an answer that carried no
+                `kept` mark. The message id is one `sala chat log` prints. Exit 1, nothing changed: the record is not open, the chat has not shown that reply (it
+                is held back, or was never on the screen), or it is no answer to the owner written after the promise (a [pre-answer] is none)
+  remove        take one row off that panel because the owner asked for it: its record closes as purged_on_request, with every other open record of the same
+                message of his, and never comes back. Exit 1, nothing changed: the record is not open
 
   Exit: 0 done (--check: a match; delivered: the states are the answer), 1 --check found no match or an unanswered relay, 2 a call that is wrong (no --session, an unknown option, a time
   that is not one, a message id of another shape, more than 50, a session the registry does not know) or a --check that could not run to an answer (any error line).

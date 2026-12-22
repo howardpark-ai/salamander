@@ -12,9 +12,6 @@
 # as a turn, showing when the note was written so the session can judge whether it still holds. Delivery does not retire
 # a note: the session marks it done itself (`--done <id>`) once handled, and until then it comes back at every relaunch,
 # so a session that crashes before acting on it still gets it — nothing expires and nothing is dropped silently.
-# The one exception is the Escape note of a pause that did not take (text "[escape] ", lib/common.sh pause_escape_note): it is
-# handed to the live pid at once, even on the same pid (the pause did not relaunch it), and archived when delivered: one-time.
-# It waits while that pid is paused (a later pause took it with no Escape): a message then would start a turn before the relaunch.
 # While a clean reboot's boot half is pending, watch holds off and the boot half delivers once the services
 # are resumed (`--reboot`, which also reports notes whose session is not back).
 # A handled note is archived, never deleted: one JSON line per note in salamander-notes-archive.jsonl with
@@ -128,16 +125,6 @@ PYL
             if [ -z "$cpid" ] || [ "$cpid" != "$pid" ]; then archive "$row" "sala (that process is gone; not delivered)" && { lock; awk -F'\t' -v i="$id" '$1!=i' "$NOTES" > "$NOTES.tmp.$$" && mv -f "$NOTES.tmp.$$" "$NOTES"; unlock; }
             elif ! pause_active "$cpid" && sock=$(session_socket "$cpid") && [ -n "$sock" ] \
                && session_push "$sock" "[sala note $id] ${text:7} $tail_"; then
-                archive "$row" "sala (delivered once)" || continue
-                lock; awk -F'\t' -v i="$id" '$1!=i' "$NOTES" > "$NOTES.tmp.$$" && mv -f "$NOTES.tmp.$$" "$NOTES"; unlock
-                nlog "delivered once and retired: $sess $id"; sent+=("$sess")
-            fi
-            continue
-        fi
-        if [ "${text:0:9}" = "[escape] " ]; then   # the one-time note of a pause whose Escape did not take (lib/common.sh pause_escape_note): handed to the live pid, then retired
-            tail_="(Automatic salamander message: sala wrote this when it sent the pause Escape, not ${SALA_OWNER_NAME}. It is delivered once.)"
-            if [ -n "$cpid" ] && ! pause_active "$cpid" && sock=$(session_socket "$cpid") && [ -n "$sock" ] \
-               && session_push "$sock" "[sala note $id] ${text:9} $tail_"; then
                 archive "$row" "sala (delivered once)" || continue
                 lock; awk -F'\t' -v i="$id" '$1!=i' "$NOTES" > "$NOTES.tmp.$$" && mv -f "$NOTES.tmp.$$" "$NOTES"; unlock
                 nlog "delivered once and retired: $sess $id"; sent+=("$sess")

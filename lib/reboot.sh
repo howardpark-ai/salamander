@@ -63,7 +63,7 @@ claude_panes() {
     local pane sess ppid cpid uuid br want="${1:-}"
     tmux list-panes -a -F '#{pane_id}|#{session_name}|#{pane_pid}' 2>/dev/null | while IFS='|' read -r pane sess ppid; do
         [ "$sess" = "$SALA_RC_SESSION" ] && continue
-        cpid=$(claude_pid_under "$ppid" 2>/dev/null) || continue
+        cpid=$(claude_pid_registered "$ppid" 2>/dev/null) || continue
         uuid=""; br=""
         [ -n "$want" ] && registry_conv_r uuid "$cpid"
         if [ "$want" = --bridge ]; then

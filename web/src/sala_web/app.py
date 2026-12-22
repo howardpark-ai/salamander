@@ -299,7 +299,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             not_reached=B.not_reached(board_doc, {"boards": st.your_move_cache.statuses(lang)})))
 
 
-    def _page(name: str, base: str = "./", ui: str = "", owner: bool = True) -> Response:
+    def _page(name: str, base: str = "./", ui: str = "", owner: bool = True, attrs: str = "") -> Response:
         # the title bar's text is in the served page (paintBrand only repaints it), so a reload shows no flash of the bare name.
         suffix = brand_suffix()
         brand = htmllib.escape("salamander : " + suffix if suffix else "salamander")
@@ -308,7 +308,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 .replace("{{brand}}", brand).replace("{{owner}}", htmllib.escape(owner_name()))
                 .replace("{{lang}}", _read_prefs(st.prefs_path)["lang"])   # the saved language is in the served page: no flash of the other
                 .replace("{{base}}", base).replace("{{ui}}", (f' data-ui="{ui}"' if ui else "") + ("" if owner else ' data-owner="0"')
-                + (' data-tap="1"' if owner and TAP.enabled() else "")))   # data-tap: the chat's decision cards can be tapped (tapanswer.py), the owner's page only
+                + (' data-tap="1"' if owner and TAP.enabled() else "") + attrs))   # data-tap: the chat's decision cards can be tapped (tapanswer.py), the owner's page only
         # the v3 script and style sheet are in the page's v3 blocks, which a page with no ui (the terminal's) is served without
         if ui != "v3":
             html = re.sub(r"<!--v3-->.*?<!--/v3-->\n", "", html, flags=re.S)
@@ -326,7 +326,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # there is no chat to go back to, so the link is not in the page (the Overview is what a launch opens then)
         html = (html.replace("{{home}}", "chat").replace("<!--home-->", "").replace("<!--/home-->", "") if chat
                 else re.sub(r"<!--home-->.*?<!--/home-->", "", html, flags=re.S))
-        # the Board link at the right end of the bar (index.html #v3-board) goes to the address SALA_BOARD_URL names; with none set the link is not in the page
+        # the board's address (index.html #v3-board, a link drawn at no width; the rail and the phone's tab read it) is SALA_BOARD_URL; with none set the link is not in the page
         board = board_url()
         html = (html.replace("{{boardUrl}}", htmllib.escape(board)).replace("{{boardOrigins}}", htmllib.escape(board_origins())).replace("<!--board-->", "").replace("<!--/board-->", "") if board
                 else re.sub(r"<!--board-->.*?<!--/board-->", "", html, flags=re.S))

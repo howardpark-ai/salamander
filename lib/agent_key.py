@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """`sala agent-key`: a pane's own stackshot agent key, for a direct MCP connection (docs/agent-keys.md). Standard library only.
 
-  ensure <session>   make the pane's key when there is none (asks the board host over ssh, the answer goes straight into a 0600 file) and write the pane's
-                     MCP config file; prints `ok` or `already there`, never the key
+  ensure <session>   make the pane's key when there is none, or the one there was issued to an earlier session of the name (asks the board host over ssh, the
+                     answer goes straight into a 0600 file) and write the pane's MCP config file; prints `ok` or `already there`, never the key
   header <session>   one JSON object of request headers for Claude Code's `headersHelper`; non-zero and a short text when there is no key
   revoke <session>   revoke the key on the board host, then delete the key file and the config file; a missing key is fine
   list               the sessions that have a key file (names only)
@@ -122,6 +122,36 @@ def board_file(s):
     return os.path.join(keys_dir(), check_name(s) + ".board")
 
 
+def owner_file(s):
+    return os.path.join(keys_dir(), check_name(s) + ".owner")
+
+
+def read_owner(s):
+    """The registry id of the session the key was issued to; "" when none was noted."""
+    try:
+        with open(owner_file(s), encoding="utf-8") as f:
+            return f.read(80).strip()
+    except OSError:
+        return ""
+
+
+def session_rows():
+    """The session registry's rows by id (lib/sessions.py), read only; {} when it cannot be read."""
+    path = os.environ.get("SALA_SESSIONS_FILE") or os.path.join(state_dir(), "sessions.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            rows = json.load(f)["sessions"]
+        return {i: r for i, r in rows.items() if isinstance(r, dict)}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def holder(s):
+    """The registry id of the live session called S now (the newest, as sessions.py picks it); "" when the registry tells none."""
+    live = [(str(r.get("created") or ""), i) for i, r in session_rows().items() if r.get("state") == "live" and r.get("name") == s]
+    return max(live)[1] if live else ""
+
+
 def agent_board(s, remembered=False):
     """The agent's board: the one noted when its key was made (revoke, after the roster has dropped a retired agent), else the roster's."""
     if remembered:
@@ -176,6 +206,35 @@ def note(proc_err, secret=b""):
     return line.decode("utf-8", "replace").replace("\r", "")
 
 
+def drop_files(s):
+    """The key first: with it gone no launch line carries the config file."""
+    for f in (key_file(s), mcp_file(s), board_file(s), owner_file(s)):
+        try:
+            os.unlink(f)
+        except OSError:
+            pass
+
+
+def run_revoke(host, cmd):
+    try:
+        p = subprocess.run(ssh_argv(host, cmd), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout())
+        return p.returncode, p.stderr
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return -1, type(e).__name__.encode()
+
+
+def drop_stale(s):
+    """A key of an earlier session of the name. The files go before the board host is asked, so a slow or unreachable one never leaves the key in use; a
+    revoke that fails is left to the issue that follows, which replaces the earlier key."""
+    try:
+        revoke = remote_cmd("revoke", s)[:2]
+    except Refused:
+        revoke = None
+    drop_files(s)
+    if revoke:
+        run_revoke(*revoke)
+
+
 def cmd_ensure(s):
     check_name(s)
     if not enabled(s):
@@ -187,6 +246,10 @@ def cmd_ensure(s):
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)   # one issue at a time: issue replaces an earlier key, so a second one would break the first
         have = os.path.lexists(kf)
+        now = holder(s)
+        if have and now and read_owner(s) != now:
+            drop_stale(s)
+            have = False
         if not have:
             host, cmd, board = remote_cmd("issue", s)
             tmp = "%s.tmp%d" % (kf, os.getpid())
@@ -207,6 +270,7 @@ def cmd_ensure(s):
                     raise Refused("issue failed (exit %s)%s" % (rc, ": " + why if why else ""))
                 os.chmod(tmp, 0o600)
                 write_private(board_file(s), (board + "\n").encode("utf-8"))
+                write_private(owner_file(s), (now + "\n").encode("utf-8"))
                 os.rename(tmp, kf)
             finally:
                 try:
@@ -232,6 +296,13 @@ def read_key(s):
 
 def cmd_header(s):
     k = read_key(s)
+    # a session renamed away from S keeps asking for S: once another session's key is there, it gets none. SALA_SESSION_ID is the pane's row (spawn); an id
+    # that never had the name proves nothing (a tmux server can hand its own to a pane), so only a row that did is refused.
+    mine, owner = os.environ.get("SALA_SESSION_ID", ""), read_owner(s)
+    if owner and mine != owner:
+        row = session_rows().get(mine) or {}
+        if s == row.get("name") or s in (row.get("aliases") or []):
+            raise Refused("the key for %s belongs to a later session of the name" % s)
     name = env("HEADER_NAME", "Authorization").strip() or "Authorization"
     fmt = env("HEADER_FORMAT", "Bearer {key}") or "Bearer {key}"
     if not HEADER_NAME_RE.match(name):
@@ -249,27 +320,15 @@ def cmd_revoke(s):
     check_name(s)
     kf = key_file(s)
     if not os.path.lexists(kf):
-        for f in (mcp_file(s), board_file(s)):
-            try:
-                os.unlink(f)
-            except OSError:
-                pass
+        drop_files(s)
         print("no key")
         return
     host, cmd, _board = remote_cmd("revoke", s)
-    try:
-        p = subprocess.run(ssh_argv(host, cmd), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout())
-        rc, err = p.returncode, p.stderr
-    except (subprocess.TimeoutExpired, OSError) as e:
-        rc, err = -1, type(e).__name__.encode()
+    rc, err = run_revoke(host, cmd)
     if rc != 0:
         why = note(err)
         raise Refused("revoke failed (exit %s), the key file stays%s" % (rc, ": " + why if why else ""))
-    for f in (kf, mcp_file(s), board_file(s)):
-        try:
-            os.unlink(f)
-        except OSError:
-            pass
+    drop_files(s)
     print("revoked")
 
 
