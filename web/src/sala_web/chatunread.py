@@ -120,11 +120,13 @@ def _read(root: Path, session: str) -> dict | None:
         whole = data[:data.rfind(b"\n") + 1]          # a half line at the end is read when it is finished
         raw = ([] if kept is None else kept["raw"]) + [r for r in map(CS._parse, whole.split(b"\n")) if r is not None and isinstance(r.get("id"), str) and (r.get("kind") not in ("void", "claim") or isinstance(r.get("ref"), str))]
         memo = {} if kept is None else kept["memo"]
-        replies = _replies(raw, session, memo)
+        rows = CS._fold(raw)
+        replies = _replies(raw, session, memo, rows)
     except Exception as e:
         _remember_bad(key, sig, e)
         raise StoreUnreadable(type(e).__name__) from e
-    kept = {"ino": st.st_ino, "size": start + len(whole), "seen": st.st_size, "mtime": st.st_mtime_ns, "raw": raw, "replies": replies, "memo": memo, "shown": {}}
+    kept = {"ino": st.st_ino, "size": start + len(whole), "seen": st.st_size, "mtime": st.st_mtime_ns, "raw": raw, "replies": replies, "memo": memo, "shown": {},
+            "rows": rows if any(r["sent"] for r in replies) else None}      # the queue reads them (_states)
     while len(_KEPT) >= STORE_SLOTS:
         del _KEPT[next(iter(_KEPT))]
     _KEPT[key] = kept
@@ -151,16 +153,17 @@ def _input(r: dict) -> tuple[str, bool, bool]:
     return "human", False, False
 
 
-def _replies(raw: list[dict], session: str, memo: dict | None = None) -> list[dict]:
+def _replies(raw: list[dict], session: str, memo: dict | None = None, rows: list[dict] | None = None) -> list[dict]:
     """The replies of `session` that the chat draws, oldest first: a store line from the session (to the owner or to sessions only: the turn decides what it is,
     as in the transcript), status ok (a voided line is refused), not `covered` by a send of its turn, that the screen does not hide as a void reply (chatview.void_ids, chatkeep.is_void). Each is
     {"id", "ts", "body", "by", "scheduled", "sent"}: `sent` is a line `sala chat send` wrote (it has `send` too, its kind, and is never a void reply), `by` is who started the turn it answers ("human" or "other"), `scheduled` whether that was a scheduled turn. The turns
     are told as chatturns._turns_of tells them: an input line of the owner opens a turn (or takes an open one), a delivered line opens one only when none is open,
     a hook's follow-up reopens the turn that closed (and changes nothing else), and a line of the session closes it. A reply with no input line before it (the
-    store's window starts after its turn) is taken as the owner's turn; the transcript would know the real one. `memo` keeps the void test of each reply between reads."""
+    store's window starts after its turn) is taken as the owner's turn; the transcript would know the real one. `memo` keeps the void test of each reply between reads.
+    `rows`: `raw` already folded (chatstore._fold), when the caller has it."""
     from . import chatview as CV      # here, not at the top: chatview builds on the chat page
     memo = {} if memo is None else memo
-    rows = CS._fold(raw)
+    rows = CS._fold(raw) if rows is None else rows
     hidden = CV.void_ids(rows)
     horizon = int(time.time() * 1000) + FUTURE_MS
     out: list[dict] = []
@@ -203,7 +206,7 @@ def _states(root: Path, kept: dict) -> dict:
     stamp = SUP.stamp(root)
     got = kept.get("states")
     if got is None or got[0] != stamp:
-        got = kept["states"] = (stamp, CS.send_states(CS._fold(kept["raw"]), SUP.released_at(root)))
+        got = kept["states"] = (stamp, CS.send_states(kept["rows"], SUP.released_at(root)))
     return got[1]
 
 
@@ -229,7 +232,7 @@ def _owner(owner: str | None) -> str:
 
 def store_replies(root: Path, session: str) -> list[dict]:
     """Every reply of `session` the chat draws a message for (`_replies`), oldest first; [] when the session has no store file. A sent line has `queue` too, its
-    state (deliveryqueue.send_states): one that waits or was withdrawn is listed, so the notifier marks it done. What rings is decided from these by
+    state (deliveryqueue.send_states): one that waits or was withdrawn is listed with that state. What rings is decided from these by
     notify.Notifier._store_events; what counts is `store_count_since`."""
     with _LOCK:
         kept = _read(root, session)
