@@ -518,3 +518,12 @@ def test_kept_marker_in_the_middle_is_untouched():
 
 def test_a_reply_with_no_marker_has_empty_kept():
     assert CT.reply_of(assistant("Plain."), True)["kept"] == []
+
+
+def test_a_kept_marker_whose_session_name_became_a_link_still_names_its_record():
+    name = "[front-desk](https://example.test/s/5b0c1d2e-0000-4000-8000-000000000001)"
+    text = f"The answer.\n<!-- kept: q:r:{name}:4055,q:r:a:1 -->"
+    assert CT.kept_ids(text) == ["r:front-desk:4055", "r:a:1"]
+    assert CT.strip_markers(text) == "The answer."
+    for bad in ("<!-- kept: q:r:[a](not-a-url):1 -->", "<!-- kept: q:r:[a](https://x/y) -->"):
+        assert CT.kept_ids(bad) == [], bad

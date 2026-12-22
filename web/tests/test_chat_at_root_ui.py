@@ -18,6 +18,7 @@ import conftest
 from conftest import NAME
 from helpers_board_items_ui import wait_for
 from helpers_v3_menu_ui import click, open_menu
+from test_app_links_ui import APP, PRESS
 from test_push_ui import made_up
 
 KEY = "fake-key-for-tests-0004"
@@ -155,3 +156,15 @@ def test_the_notifications_switch_turns_on_on_a_page_the_worker_does_not_cover(p
     click(page, "#v3-push")
     assert wait_for(page, f"{state} === '[false,false]'", 15.0)
     assert page.evaluate("fetch('api/push').then((r) => r.json()).then((s) => s.active)") is False, "off found the registration and the subscription"
+
+
+def test_an_item_link_pressed_in_the_app_at_the_root_opens_on_this_origin_s_board(page, served):
+    board = "https://board.example.test"
+    served["settings"].stackshot_web, served["settings"].home_board = board, "home"
+    page.send("Emulation.setUserAgentOverride", {"userAgent": APP})
+    page.reload(CHAT_VIEW)
+    to = page.evaluate(PRESS)
+    assert to == served["url"] + "/?item=home/7"   # a query at the root: the board's home, not the chat
+    assert page.evaluate(f"SalaAddress.own(new URL('{to}'))") is None
+    assert page.evaluate(f"SalaAddress.board.src(SalaAddress.board.view(new URL('{to}')))") == to
+    assert page.evaluate(f"SalaAnswerFrame.address('{board}/items/7').page") == served["url"] + "/items/7"

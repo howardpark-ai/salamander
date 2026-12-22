@@ -298,3 +298,11 @@ def test_a_tap_finds_the_window_of_a_page_at_the_root(windows, url, focused, ope
     out = subprocess.run([NODE, "-e", WORKER, str(A.STATIC / "sw.js"), json.dumps([base + w for w in windows]), json.dumps({"url": url, "id": "abc-1"})],
                          capture_output=True, text=True, timeout=30, check=True).stdout
     assert json.loads(out) == {"focused": [base + focused] if focused else [], "opened": [base + opened] if opened else [], "posted": [url] if focused else []}
+
+
+@pytest.mark.parametrize("path", ["/chat", "/overview"])
+def test_the_apps_page_names_the_boards_at_the_root_too(client, path):
+    app = {**ROOT, "User-Agent": "Mozilla/5.0 (Linux; Android 16; wv) salaapp/0.5.11"}
+    page = ask(client, path, app).text
+    assert " data-pages" in page and " data-boards=" in page
+    assert " data-boards=" not in ask(client, path, ROOT).text

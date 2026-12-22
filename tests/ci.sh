@@ -262,12 +262,12 @@ git -C "$S" checkout -q -f "$B"; SUITEMAP_ROOT="$S" bash "$TOOL" --bogus >/dev/n
 
 echo "== gate.sh"
 GATE="$ROOT/.github/scripts/gate.sh"
-gate() {  # <label> <want: pass|fail> <changes> <suites-shard> <suites> <web-shard> <web> <sala> <web needed> [<fast-check: default skipped> [<fast: default false>]]; an empty result is passed as unset
+gate() {  # <label> <want: pass|fail> <changes> <suites-shard> <suites> <web-shard> <web> <sala> <web needed> [<fast-check: default skipped> [<fast: default false> [<regen-check: default skipped> [<regen needed: default false>]]]]]; an empty result is passed as unset
     local label=$1 want=$2 rc; shift 2
-    local fc=${8-skipped} fast=${9-false}
-    env -u GATE_CHANGES -u GATE_SUITES_SHARD -u GATE_SUITES -u GATE_WEB_SHARD -u GATE_WEB -u GATE_SALA -u GATE_WEB_NEEDED -u GATE_FAST_CHECK -u GATE_FAST \
+    local fc=${8-skipped} fast=${9-false} regen=${10-skipped} regenneeded=${11-false}
+    env -u GATE_CHANGES -u GATE_SUITES_SHARD -u GATE_SUITES -u GATE_WEB_SHARD -u GATE_WEB -u GATE_SALA -u GATE_WEB_NEEDED -u GATE_FAST_CHECK -u GATE_FAST -u GATE_REGEN -u GATE_REGEN_NEEDED \
         ${1:+GATE_CHANGES=$1} ${2:+GATE_SUITES_SHARD=$2} ${3:+GATE_SUITES=$3} ${4:+GATE_WEB_SHARD=$4} ${5:+GATE_WEB=$5} \
-        ${6:+GATE_SALA=$6} ${7:+GATE_WEB_NEEDED=$7} ${fc:+GATE_FAST_CHECK=$fc} ${fast:+GATE_FAST=$fast} bash "$GATE" >"$HOME/gate.out" 2>&1; rc=$?
+        ${6:+GATE_SALA=$6} ${7:+GATE_WEB_NEEDED=$7} ${fc:+GATE_FAST_CHECK=$fc} ${fast:+GATE_FAST=$fast} ${regen:+GATE_REGEN=$regen} ${regenneeded:+GATE_REGEN_NEEDED=$regenneeded} bash "$GATE" >"$HOME/gate.out" 2>&1; rc=$?
     if { [ "$want" = pass ] && [ "$rc" = 0 ]; } || { [ "$want" = fail ] && [ "$rc" = 1 ]; }; then ok "gate: $label → $want"
     else bad "gate: $label: wanted $want, rc=$rc: $(paste -sd'|' "$HOME/gate.out")"; fi
 }
@@ -314,6 +314,20 @@ gate "full: fast=false, a skipped need still fails (web=true)"  fail  success su
 gate "full: fast=false, everything passed"                      pass  success success success success success true  true  skipped false
 gate "full: fast is garbage, read as false"                     pass  success success success success success true  true  skipped yes
 gate "full: fast garbage and fast-check passed (fails)"         fail  success skipped skipped skipped skipped false false success yes
+
+# the regen pull request: the last two columns are regen-check and whether it was needed (default skipped, false)
+gate "regen: the check passed"                                  pass  success success success skipped skipped true  false skipped false success true
+gate "regen: the check failed"                                  fail  success success success skipped skipped true  false skipped false failure true
+gate "regen: the check skipped although needed"                 fail  success success success skipped skipped true  false skipped false skipped true
+gate "regen: the check result missing"                          fail  success success success skipped skipped true  false skipped false ""      true
+gate "regen: the check missing from an ordinary run"            fail  success success success success success true  true  skipped false ""      false
+gate "regen: the check ran though not needed"                   fail  success success success success success true  true  skipped false success false
+# the job's condition and the gate's "was it needed" are one expression
+cond="github.event_name == 'pull_request' && startsWith(github.head_ref, 'bot/regen-') && github.event.pull_request.head.repo.full_name == github.repository"
+Y="$ROOT/.github/workflows/tests.yml"
+{ grep -qF "    if: $cond" "$Y" && grep -qF "GATE_REGEN_NEEDED: \${{ $cond }}" "$Y" && grep -qE '^    needs: \[.*regen-check.*\]' "$Y" \
+    && grep -qF 'bash .github/scripts/regen-check.sh origin/main "$PR_HEAD"' "$Y"; } \
+    && ok "tests.yml: regen-check runs against main on the bot's branch, and gate needs it on the same condition" || bad "tests.yml: regen-check is not wired to gate"
 
 echo "== fastlane.py (the fast lane's qualifier; every error and every doubt is fast=false)"
 FL="$ROOT/.github/scripts/fastlane.py"

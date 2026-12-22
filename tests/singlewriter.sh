@@ -194,5 +194,53 @@ push edited-tag
 push :edited
 [ "$rc" = 0 ] && ! there edited && ok "a branch deletion passes" || bad "delete: rc=$rc $out"
 
+echo "== 8. the regen check: the regen pull request is what the base commit's generator makes"
+K=$T/regen; git init -q -b main "$K"; mkdir -p "$K/.github/scripts" "$K/parts" "$K/docs" "$K/lib" "$T/tmp"
+[ ! -f "$ROOT/.github/scripts/regen-check.sh" ] || cp "$ROOT/.github/scripts/regen-check.sh" "$K/.github/scripts/"
+k() { git -C "$K" "$@"; }
+printf '%s\n' docs/page.md docs/screens > "$K/.github/single-writer-files"
+# a stand-in generator: the page is its parts, and there is one screen per part
+printf '%s\n' 'cd "$(dirname "$0")/../.." && cat parts/* > docs/page.md && rm -rf docs/screens && mkdir docs/screens && cp parts/* docs/screens/' > "$K/.github/scripts/regen-generated.sh"
+echo one > "$K/parts/010"; echo code > "$K/lib/code.sh"; bash "$K/.github/scripts/regen-generated.sh"
+k add -A; k commit -q -m base
+echo two > "$K/parts/020"; k add -A; k commit -q -m "a part, the generated files left alone"
+KB=$(k rev-parse HEAD)
+made() {  # <branch> [<command run in the fixture after the generator>]: the bot's pull request, one commit on $KB
+    k checkout -q -b "$1" "$KB"; (cd "$K" && bash .github/scripts/regen-generated.sh && eval "${2:-:}"); k add -A; k commit -q -m "$1"; k checkout -q main
+}
+kchk() {  # <branch>: runs the check on main and <branch>; sets rc and out
+    out=$(cd "$K" && TMPDIR="$T/tmp" bash .github/scripts/regen-check.sh main "$1" 2>&1); rc=$?
+}
+kfails() {  # <label> <branch> <text the message must name>
+    kchk "$2"
+    { [ "$rc" = 1 ] && has "$out" "regen-check: FAIL" && has "$out" "$3"; } && ok "$1: fails, names $3" || bad "$1: rc=$rc $out"
+}
+made faithful
+kchk faithful
+{ [ "$rc" = 0 ] && has "$out" "regen-check: ok"; } && ok "a faithful regeneration passes" || bad "faithful: rc=$rc $out"
+made byte 'printf x >> docs/page.md'
+kfails "one tampered byte" byte docs/page.md
+made mode 'chmod +x docs/page.md'
+kfails "a changed file mode" mode docs/page.md
+made missing 'git checkout -q -- docs/page.md'
+kfails "a path the generator changes that the pull request lacks" missing docs/page.md
+made gone 'rm docs/screens/020'
+kfails "a generated file left out" gone docs/screens/020
+made extra 'echo stray > docs/screens/999'
+kfails "a file under a listed folder that the generator does not make" extra docs/screens/999
+made stray 'echo oops >> lib/code.sh'
+kfails "a hand-written file" stray lib/code.sh
+made own-generator 'printf "%s\n" "echo tampered > docs/page.md" > .github/scripts/regen-generated.sh; echo tampered > docs/page.md'
+kfails "a head that brings its own generator (the base commit's runs)" own-generator docs/page.md
+k checkout -q main; echo three > "$K/parts/030"; k add -A; k commit -q -m "main moved on"
+kchk faithful
+[ "$rc" = 0 ] && ok "main moved on after the branch point: still compared against its own base" || bad "moved: rc=$rc $out"
+k checkout -q -b broken-base "$KB"; echo 'exit 3' > "$K/.github/scripts/regen-generated.sh"; k commit -q -am "broken generator"; k checkout -q -b on-broken; echo x > "$K/docs/page.md"; k commit -q -am made; k checkout -q main
+out=$(cd "$K" && TMPDIR="$T/tmp" bash .github/scripts/regen-check.sh broken-base on-broken 2>&1); rc=$?
+{ [ "$rc" = 1 ] && has "$out" "generator failed"; } && ok "a generator that fails: fails" || bad "broken generator: rc=$rc $out"
+kchk no-such-branch
+[ "$rc" = 2 ] && ok "an unknown commit: exit 2" || bad "unknown: rc=$rc $out"
+{ [ -z "$(ls -A "$T/tmp")" ] && [ "$(k worktree list | wc -l)" = 1 ]; } && ok "no worktree and no temporary folder is left, pass or fail" || bad "left behind: $(ls -A "$T/tmp") $(k worktree list)"
+
 [ "$fail" = 0 ] && echo "singlewriter: pass" || echo "singlewriter: FAIL"
 exit "$fail"

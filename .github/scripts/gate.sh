@@ -5,7 +5,9 @@
 #   GATE_CHANGES GATE_SUITES_SHARD GATE_SUITES GATE_WEB_SHARD GATE_WEB   the `result` of each job: success, failure, cancelled or skipped
 #   GATE_FAST_CHECK   the `result` of the fast-lane job `fast-check`
 #   GATE_SALA GATE_WEB_NEEDED GATE_FAST   the `sala`, `web` and `fast` outputs of `changes`
-# Mirrors the `if:` of each job: suites-shard and suites run only when `sala` is 'true', web-shard and web only when `web` is 'true'.
+#   GATE_REGEN GATE_REGEN_NEEDED   the `result` of `regen-check`, and `true` when its condition held (a bot/regen-* pull request from this repository)
+# Mirrors the `if:` of each job: suites-shard and suites run only when `sala` is 'true', web-shard and web only when `web` is 'true',
+# regen-check only when GATE_REGEN_NEEDED is 'true'.
 #   changes                       must be success (it has no condition).
 #   a job whose condition holds   must be success: a failure, a cancel, or a skip (an upstream job failed) all fail the gate.
 #   a job whose condition fails   must be skipped: that is the skip by design.
@@ -36,5 +38,7 @@ judge web-shard "${GATE_WEB_SHARD:-}" "$web"
 judge web "${GATE_WEB:-}" "$web"
 fastwant=skipped; [ "$fast" = true ] && fastwant=success
 judge fast-check "${GATE_FAST_CHECK:-}" "$fastwant"
+regen=skipped; [ "${GATE_REGEN_NEEDED:-}" = true ] && regen=success
+judge regen-check "${GATE_REGEN:-}" "$regen"
 [ "$bad" = 0 ] && echo "gate: every job that was needed passed" || echo "gate: a job did not end as it should"
 exit "$bad"
