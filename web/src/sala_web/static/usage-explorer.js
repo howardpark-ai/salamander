@@ -284,6 +284,7 @@ async function load({ fresh = false } = {}) {
   clearTimeout(ex.timer);
   const weeks = needWeeks();
   try {
+    if (!fresh) await K.afterReload();
     const got = await Promise.all(weeks.map(async (w, i) => {
       const r = await apiFetch(`api/usage?week=${w}${fresh && i === 0 ? "&fresh=1" : ""}`, { cache: "no-store" }, { tries: 2 });
       if (!r.ok) throw K.httpErr(r);

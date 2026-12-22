@@ -5,7 +5,7 @@
    usage.js mounts it: it calls show(ctx) whenever the Digest view is the one on screen (every render, so it must be cheap and must only ask the server when
    the week changed or the view was just opened), hide() when another view or tab takes over, and reload() from the Reload button. `ctx` carries what
    the Report already has so the wording lives in one place: `week`, `onWeek(n)`, `setNote(text, isError)`, `words` (usage.js's WORDS: the week names,
-   the pending note, "resets in"), `fmtDay`, `untilText`, `agoText`. `el` and `apiFetch` come from app.js (used at call time). */
+   the pending note, "resets in"), `fmtDay`, `untilText`, `agoText`, `afterReload()` (a read waits for it). `el` and `apiFetch` come from app.js (used at call time). */
 const usageDigest = (() => {
 const POLL_MS = 3000, POLL_MAX = 40;
 const WORDS = { get title() { return tl("usd.title"); }, get none() { return tl("usd.none"); } };
@@ -51,6 +51,7 @@ async function load({ fresh = false } = {}) {
   const seq = ++ud.seq, week = ud.week;
   clearTimeout(ud.timer);
   try {
+    if (!fresh) await ud.ctx.afterReload();
     const r = await apiFetch(`api/usage/digest?week=${week}${fresh ? "&fresh=1" : ""}`, { cache: "no-store" }, { tries: 2 });
     if (!r.ok) throw ud.ctx.httpErr(r);
     const d = await r.json();

@@ -311,7 +311,7 @@ function showAge() {
 /* what the Digest view (usage-digest.js) shares with the Report: the week, the words, the formatters and the note line */
 function digestContext() {
   return {
-    week: uc.week, words: WORDS, fmtDay, untilText, agoText, errOf, errStr, httpErr,
+    week: uc.week, words: WORDS, fmtDay, untilText, agoText, errOf, errStr, httpErr, afterReload,
     onWeek: (w) => { uc.week = w; uc.f = {}; uc.tries = 0; render(); load(); },   // one week for both views
     setNote: (text, isError) => { const n = $u("#us-note"); n.textContent = text; n.classList.toggle("error", !!isError); },
   };
@@ -349,11 +349,18 @@ function render() {
 }
 
 /* ---------- reading ---------- */
+/* settles when the server has answered the last Reload, so its count is running or done. Every other read waits for it: one sent alongside could be
+   answered first, with the old count and nothing saying a new one is coming, and the view would keep the old figures. */
+let reloadAnswered = Promise.resolve();
+const afterReload = () => reloadAnswered;
 async function load({ fresh = false } = {}) {
   const seq = ++uc.seq, week = uc.week;
   clearTimeout(uc.timer);
   try {
-    const r = await apiFetch(`api/usage?week=${week}${fresh ? "&fresh=1" : ""}`, { cache: "no-store" }, { tries: 2 });
+    if (!fresh) await afterReload();
+    const req = apiFetch(`api/usage?week=${week}${fresh ? "&fresh=1" : ""}`, { cache: "no-store" }, { tries: 2 });
+    if (fresh) reloadAnswered = req.then(() => {}, () => {});
+    const r = await req;
     if (!r.ok) throw httpErr(r);
     const d = await r.json();
     if (seq !== uc.seq) return;
@@ -430,7 +437,7 @@ function stop() {
   for (const v of Object.values(views)) v.hide();
 }
 /* what a view built in its own file shares with this one: the words (one place), the formatters and the lane colour */
-const kit = { WORDS, MON, WD, esc, ord, fmtDay, fmtDayShort, usd, pct, agoText, untilText, laneColor, errOf, errStr, httpErr, DIM_IDS };
+const kit = { WORDS, MON, WD, esc, ord, fmtDay, fmtDayShort, usd, pct, agoText, untilText, laneColor, errOf, errStr, httpErr, DIM_IDS, afterReload };
 SalaI18n.onChange(() => { if (uc.bound) paintGroup(); if (uc.active) render(); });   // the language changed: the static pieces and the whole tab are drawn again from the data held
 return { start, stop, untilText, agoText, fmtDay, usd, kit, registerView: (id, v) => { views[id] = v; } };
 })();
