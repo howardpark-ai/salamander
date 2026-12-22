@@ -71,7 +71,7 @@ def test_the_board_tab_is_a_link_to_the_given_address_and_is_never_marked(served
     press(browser, "#v3-tab-overview")
     assert wait_for(browser, "document.body.classList.contains('overview-open')", 15.0)
     assert browser.evaluate("document.getElementById('v3-tab-board').hasAttribute('aria-current')") is False
-    assert not browser.evaluate(SHOWN + "(document.getElementById('v3-board'))"), "the bar's own Board link is the tab on a phone"
+    assert not browser.evaluate(SHOWN + "(document.getElementById('v3-board'))"), "the bar draws no Board link: on a phone the tab is the way"
 
 
 def test_with_no_board_address_there_are_three_tabs_the_jobs_tab_among_them(served, browser, monkeypatch):
@@ -132,4 +132,4 @@ def test_a_desktop_window_draws_no_bar_and_keeps_its_entries(served, browser, mo
     assert browser.evaluate("getComputedStyle(document.getElementById('v3-tabs')).display") == "none"
     assert not browser.evaluate(SHOWN + "(document.getElementById('v3-bar-search'))")
     assert browser.evaluate(SHOWN + "(document.getElementById('v3-go-chat'))") and browser.evaluate(SHOWN + "(document.getElementById('v3-go-overview'))")
-    assert browser.evaluate(SHOWN + "(document.getElementById('v3-board'))"), "the desktop keeps the bar's Board link"
+    assert not browser.evaluate(SHOWN + "(document.getElementById('v3-board'))"), "the bar draws no Board link: the rail's Board group is the way"
