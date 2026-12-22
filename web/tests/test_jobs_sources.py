@@ -11,10 +11,14 @@ import fcntl
 import json
 import os
 import shlex
+import subprocess
 import sys
+import time
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
+from starlette.responses import JSONResponse
 
 from sala_web import jobs as JB
 from sala_web import jobsources as JS
@@ -156,19 +160,140 @@ def test_a_file_of_another_shape_is_refused(text):
         JS.parse_status(text)
 
 
-def test_the_collector_writes_the_file_it_reads_user_jobs_only_and_readable_by_all(tmp_path, monkeypatch):
+def test_the_collector_writes_the_file_it_reads_user_jobs_only_and_readable_by_its_group(tmp_path, monkeypatch):
     system = {**FAKE["timers"][0], "scope": "system", "name": "root-thing.timer"}
     monkeypatch.setattr(JB.SCH, "collect", lambda **kw: {**FAKE, "timers": [*FAKE["timers"], system]})
     monkeypatch.setenv("SALA_STATE_DIR", str(tmp_path / "state"))
     out = tmp_path / "jobs.json"
     monkeypatch.setattr(sys, "argv", ["jobs", "--status", str(out)])
     assert JB.main() == 0
-    assert out.stat().st_mode & 0o777 == 0o644
+    assert out.stat().st_mode & 0o777 == 0o640
     got = JS.parse_status(out.read_text())
     names = [j["name"] for j in got["jobs"]]
     assert "sala-watch" in names and "root-thing" not in names
     assert all(isinstance(j["last"]["epoch"], (int, float)) for j in got["jobs"] if j["last"] and j["last"]["when"])   # a run with no time on record has none to word
     assert [p.name for p in tmp_path.iterdir() if p.name != "state" and p.name != "xdg"] == ["jobs.json"]
+    # what the collector writes is what the page shows: checking the file's values drops none of the collector's own
+    for before, after in zip(got["jobs"], JS.status_rows(got, got["written"]), strict=True):
+        for k in ("name", "use", "use_ko", "schedule", "plain_parts", "flags", "flow", "lane", "owner", "kind", "held", "lane_note"):
+            assert after[k] == before[k], (before["name"], k)
+
+
+# ---- the file is another user's: a bad value costs that value, never the page -----------------------------------------
+
+LONE = chr(0xD800)   # half a surrogate pair: JSON can spell it, UTF-8 cannot
+
+
+def answered(monkeypatch, tmp_path, status: dict) -> dict:
+    """The body of GET /api/jobs for a status file holding `status`, built and encoded as the route does it."""
+    src = sources(Machine((0, json.dumps(status))), monkeypatch, SALA_JOBS_PEER=PEER, SALA_JOBS_STATUS_FILE="/srv/example/jobs.json")
+    peers = SimpleNamespace(get=lambda fresh: {"machine": PEER, "state": "ok", "jobs": []})
+    out = JB.board({"pending": True}, tmp_path, peers, sources=src)
+    return json.loads(JSONResponse(JB.arrange(out, {}, None)).body)
+
+
+BAD = {
+    "next-epoch": {"next": {"epoch": 1e30}},
+    "last-epoch": {"last": {"result": "ok", "summary": "", "epoch": 1e20}},
+    "next-epoch-negative": {"next": {"epoch": -1e11}},
+    "lane-nan": {"lane": float("nan")},
+    "flag-infinity": {"flags": [float("inf")]},
+    "use-surrogate": {"use": LONE},
+    "name-surrogate": {"name": LONE},
+    "flow-nan": {"flow": {"alert": True, "retry": False, "why": float("nan")}},
+    "part-nan": {"plain_parts": [{"kind": "days", "days": [float("nan")], "times": []}]},
+    "cron-use-list": {"kind": "cron", "use": ["x"]},
+    "cron-schedule-object": {"kind": "cron", "schedule": {"x": 1}},
+}
+
+
+@pytest.mark.parametrize("name", BAD)
+def test_one_bad_value_in_the_file_never_breaks_the_answer(monkeypatch, tmp_path, name):
+    status = doc(**BAD[name])
+    status["jobs"].append({"name": "good-job", "state": "on"})
+    got = {r["name"] for r in answered(monkeypatch, tmp_path, status)["jobs"]}
+    assert got == ({"good-job"} if name == "name-surrogate" else {"good-job", "sala-watch"})
+
+
+@pytest.mark.parametrize("header", [{"written": 10 ** 400}, {"written": float("nan")}, {"machine": LONE}, {"user": LONE}],
+                         ids=["written-400-digits", "written-nan", "machine-surrogate", "user-surrogate"])
+def test_a_bad_header_value_makes_the_file_unreadable(monkeypatch, tmp_path, header):
+    got = answered(monkeypatch, tmp_path, {**doc(), **header})
+    assert got["jobs"] == [] and got["machines"][-1]["state"] == "unreadable"
+
+
+def test_every_shape_the_page_words_is_kept():
+    span = {"n": 5, "unit": "min"}
+    parts = [{"kind": "days", "days": [0, 6], "times": ["08:30"]}, {"kind": "month", "day": 2, "times": ["09:00"]},
+             {"kind": "monthstep", "day": 1, "n": 3, "times": ["09:00"]}, {"kind": "date", "date": "2030-01-09", "time": "09:00"},
+             {"kind": "once", "span": span, "from": "start"}, {"kind": "afterRun", "span": span, "first": span, "from": "start"},
+             {"kind": "every", "n": 2, "unit": "hour", "at": ["00:05"], "first": span}, {"kind": "boot"}, {"kind": "logon"}, {"kind": "event"}, {"kind": "demand"}]
+    flags = [{"code": "cron", "text": "a crontab line"}]
+    flow = {"alert": True, "retry": False, "why": "it posts a message", "why_ko": None, "cause": "type"}
+    [r] = JS.status_rows(JS.parse_status(json.dumps(doc(plain_parts=parts, flags=flags, flow=flow))), NOW)
+    assert (r["plain_parts"], r["flags"], r["flow"]) == (parts, flags, flow)
+
+
+SECRETS = ["--token zz-flag-1", "--password 'zz flag 2'", "--key=zz-flag-3", '--client-secret "zz flag 4"', "-H 'Authorization: Bearer zz-head-5'",
+           "-H 'Authorization: zz-head-6'", '-H "X-Api-Key: zz-head-7"', "sent Bearer zz-bare-890", "https://user:zz-url-9@example.test/hook",
+           "https://zz-url-10@example.test/repo", "PASSWORD='zz quoted 11'"]
+
+
+@pytest.mark.parametrize("text", SECRETS)
+def test_a_secret_in_a_header_flag_or_address_is_starred(text):
+    out = JB.SCH.redact(text)
+    assert "zz" not in out and "***" in out, out
+
+
+@pytest.mark.parametrize("text", ["sync --key-file /etc/example/key --user me", "see https://example.test/a?to=b@c", "--monkey banana"])
+def test_words_that_are_no_secret_are_left_as_they_are(text):
+    assert JB.SCH.redact(text) == text
+
+
+def test_the_status_file_holds_no_secret_from_a_unit_a_run_record_or_the_crontab(tmp_path):
+    record = {"result": "failed", "summary": "curl -H 'Authorization: Bearer zz-record-1' was refused", "start": {"when": "today 09:00", "epoch": NOW}}
+    reading = {"timers": [{"name": "a.timer", "scope": "user", "summary": "Posts to https://user:zz-unit-2@example.test/x", "record": record}],
+               "cron": [{"command": "post.sh --token zz-cron-3", "schedule": "0 * * * *"}]}
+    out = json.dumps(JB.status_doc(reading, tmp_path, NOW))
+    assert "zz-" not in out and out.count("***") == 3, out
+
+
+# ---- a read is bounded, here and on the peer --------------------------------------------------------------------------
+
+def test_output_over_the_limit_stops_the_command_at_once_and_is_not_kept():
+    # the command would sit on for 30 s after the flood: the call ends at the limit, not at its timeout
+    started = time.monotonic()
+    assert JB.run_ssh(["sh", "-c", "head -c 12000000 /dev/zero; exec sleep 30"], 20) == (1, "")
+    assert time.monotonic() - started < 10
+
+
+def test_output_under_the_limit_comes_whole_with_its_exit_status():
+    assert JB.run_ssh(["sh", "-c", "head -c 3000000 /dev/zero | tr '\\0' a; exit 3"], 20) == (3, "a" * 3_000_000)
+
+
+def peer_command(monkeypatch, path) -> str:
+    run = Machine((0, json.dumps(doc())))
+    sources(run, monkeypatch, SALA_JOBS_PEER=PEER, SALA_JOBS_STATUS_FILE=str(path)).get()
+    return run.asked[0][-1]
+
+
+def on_the_peer(command: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["sh", "-c", "exec " + command], capture_output=True, timeout=10, check=False)
+
+
+def test_the_command_on_the_peer_reads_a_plain_file_and_no_more_than_the_limit(tmp_path, monkeypatch):
+    plain = tmp_path / "jobs 'of' $second.json"
+    plain.write_text("{}")
+    command = peer_command(monkeypatch, plain)
+    assert on_the_peer(command).stdout == b"{}"
+    plain.write_bytes(b" " * 6_000_000)
+    assert len(on_the_peer(command).stdout) == 4_000_001
+
+
+def test_a_pipe_at_the_path_is_not_read(tmp_path, monkeypatch):
+    os.mkfifo(tmp_path / "jobs.json")
+    done = on_the_peer(peer_command(monkeypatch, tmp_path / "jobs.json"))
+    assert done.returncode != 0 and done.stdout == b""
 
 
 # ---- the background reading: the page never waits, an unreachable machine keeps its rows ------------------------------
@@ -222,11 +347,13 @@ def test_the_first_answer_does_not_wait(monkeypatch):
     assert [r["name"] for r in src.get()[1]] == ["a"]
 
 
-def test_the_status_file_is_read_over_the_peer_s_ssh_with_cat_only(monkeypatch):
+def test_the_status_file_is_read_over_the_peer_s_ssh_with_one_bounded_command(monkeypatch):
     run = Machine((0, json.dumps(doc())))
     src = sources(run, monkeypatch, SALA_JOBS_PEER=PEER, SALA_JOBS_STATUS_FILE="/srv/example/jobs status.json")
     machines, got, _ = src.get()
-    assert run.asked[0][-2] == PEER and shlex.split(run.asked[0][-1]) == ["cat", "--", "/srv/example/jobs status.json"]
+    words, path = shlex.split(run.asked[0][-1]), "/srv/example/jobs status.json"
+    assert run.asked[0][-2] == PEER and words[:4] == ["timeout", "20", "sh", "-c"] and len(words) == 5
+    assert shlex.split(words[4]) == ["test", "-f", path, "&&", "head", "-c", "4000001", "--", path]
     assert machines == [{"machine": f"{PEER} (second)", "state": "ok"}] and len(got) == 1
     run.say = (1, "")
     machines, got, _ = src.get(fresh=True)
@@ -240,6 +367,20 @@ def test_the_peer_s_own_rows_are_kept_when_it_stops_answering():
     say[0] = (255, "")
     down = cache.get(fresh=True)
     assert (down["state"], down["kept"], [(j["name"], j["stale"]) for j in down["jobs"]]) == ("unreachable", True, [("a", True)])
+
+
+# ---- the machines a viewer gets ---------------------------------------------------------------------------------------
+
+def test_a_viewer_of_some_boards_gets_only_the_machines_of_the_rows_they_see():
+    here, peer, win, other = ({"machine": MINE, "state": "ok", "system_read": True}, {"machine": PEER, "state": "ok"},
+                              {"machine": WIN, "state": "unreachable"}, {"machine": "other-win", "state": "ok"})
+    jobs = [row(PEER), row(f"{WIN} (\\more\\)", readonly=True), row(MINE, "job-b"), row("other-win", "job-b")]
+    out = {"machines": [here, peer, win, other], "jobs": jobs, "groups": []}
+    table = {"job-a": "board-a", "job-b": "board-b"}
+    # this machine's entry holds the first place (the page reads it by place): with no row of theirs on it, it keeps no name
+    assert JB.arrange(out, table, {"board-a"})["machines"] == [{"machine": "", "state": "ok"}, peer, win]
+    assert JB.arrange(out, table, {"board-b"})["machines"] == [here, other]
+    assert JB.arrange(out, table, JB.boards_of("owner@example.test", table))["machines"] == [here, peer, win, other]
 
 
 # ---- the merge key ----------------------------------------------------------------------------------------------------
