@@ -1,7 +1,7 @@
 "use strict";
 /* The Jobs page (/jobs; #jobs-pane in index.html, jobs.css): every recurring job of both machines, one TABLE A CATEGORY SECTION (the groups of the
    owner's job-groups.tsv, in its order, each under a heading with its job count; "Other" last; one flat table when the owner set no groups), one job a row. It writes nothing of its
-   own but the switch: the list is api/jobs (jobs.py: this machine from the Schedules reading, the other over ssh, read only) and the on/off switch is
+   own but the switch: the list is api/jobs (jobs.py: this machine from the schedules reading, the other over ssh, read only) and the on/off switch is
    POST api/jobs/<job>/switch, the same `sala job on|off` the command line runs. Columns: a big arrow that opens the row, the on/off switch, Job (the
    job's own one-line description in bold, its name small under it; the name alone when the unit has no description), Schedule (in words) and Last
    result. An open row holds the machine, the lane, the last and the next run, the job's last five runs (api/schedules/<job>/runs, this machine's jobs
@@ -16,7 +16,7 @@
    (a container query on #jobs-pane, never the window's): the tables down to 480 px, under that a list of one line a job (the description; a tap shows
    the name and the All runs link). Every text is set as a text node, never as HTML.
    A crontab line is a row too (kind "cron"): it has no switch and keeps no run record, so its switch place and its open row say so in words, and the row has no runs.
-   An open row and the job's page also hold, only when the job has them, its category (X-Project=), flags, failure flow and lane note; the reason behind a
+   An open row and the job's page also hold, only when the job has them, its flags, failure flow and lane note; the reason behind a
    flag or a failure flow opens on a click, like a column's explanation.
    `el`, `apiFetch`, `tl`, `laneLabel`, `explainPlace`, `expEl` and `scheduleWords` come from app.js, shared.js, i18n.js and schedules-words.js (used at call time).
    Everything else stays in this closure. */

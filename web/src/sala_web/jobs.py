@@ -1,7 +1,7 @@
 """The recurring jobs of both machines, with each one's on/off switch (GET /api/jobs, POST /api/jobs/<job>/switch).
 
 One row a job: name, group (its section's title from job-groups.tsv, None for none; the answer's `groups` lists the titles in order), held (the job is on but a systemd start condition holds it back on this machine), use (one phrase; use_ko the unit file's Korean one, "" when it has none), machine, state (on | off), lane, owner (the job's X-Project=), schedule in plain words (plain_parts: the same as data, which the page words itself in Korean), next run, last result.
-The rows come from what the Schedules tab already reads (schedules.py: systemd, never a write) with two additions read from the state folder:
+The rows come from what the schedules reading holds (schedules.py: systemd, never a write) with two additions read from the state folder:
 
   job-off/<job>         the marker `sala job off` leaves: the job is off while the file exists (lib/unitjob.py). Read at each answer, so a switch shows at once.
   job-runs/<job>.jsonl  the run records (jobruns.py): the last result is the newest record, else what systemd says of the last run.

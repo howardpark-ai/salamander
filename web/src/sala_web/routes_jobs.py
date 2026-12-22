@@ -22,7 +22,7 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
     peers = JB.PeerCache()
 
     async def get_jobs(request: Request) -> Response:
-        # this machine from the last reading of systemd (the Schedules tab's, served at once) with the switch state read now; the other machine
+        # this machine from the last reading of systemd (schedules.py's, served at once) with the switch state read now; the other machine
         # over ssh, read only, kept 30 s; ?fresh=1 asks both again
         fresh = request.query_params.get("fresh") == "1"
         reading = st.schedules.get(fresh=fresh)

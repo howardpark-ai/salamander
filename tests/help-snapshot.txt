@@ -257,6 +257,10 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      From then on the New session form's calls (spawn's registration, rename, retire, forget-row, bg-agents, sala-web's form) go with a
                                      10-minute pass the key trades for, never blocking: no key, a key still waiting or a server that says no = the machine token, as before.
                                      `init` only makes the key; `status` = key present, its short fingerprint and the server's state for it (approved | pending | unknown)
+  salamander agent-key ensure|header|revoke <session> | list | path <session>
+                                     a pane's own stackshot agent key for a direct MCP connection (lib/agent-key.sh, lib/agent_key.py, docs/agent-keys.md; off until agent_key.mcp_url is set):
+                                     `ensure` asks the board host for the key once (over ssh; the answer goes straight into a 600 file under $SALA_STATE_DIR/agent-keys, never printed) and writes
+                                     the pane's MCP config file; `header` prints the request headers for Claude Code's headersHelper; `revoke` revokes and deletes; `list` names only; `path` the config file
   salamander version | --version   print `sala <version>`: the release tag of this checkout (`v0.1.0`, or `v0.1.0-<n>-g<sha>` n commits after it), `sala unknown` with no tag (lib/version.sh)
   salamander web-identity      print the request headers a local caller of sala-web's socket sends when SALA_REQUIRE_SIGNIN is on (nothing when it is off; lib/web-identity.py)
   salamander view-door exec [--lang ko] -- <command>   run <command> with a read-only, loopback-only door to sala-web's signed-in pages for a headless render, only while it runs (lib/view-door.py)
@@ -725,6 +729,29 @@ usage: sala stackshot-key init
   names the board's public address (`web` in boards.toml), the trade goes to the address the board is reached at (`url`), and the pass reaches the client in STACKSHOT_CLIENT_PASS_<BOARD>. The
   home pass is never sent to another board. A board that does not trust the key yet costs one line on standard error and the call keeps the machine token. Everything else sala asks of stackshot keeps the machine token.
 
+### sala agent-key --help (exit 0)
+usage: sala agent-key ensure <session>
+       sala agent-key header <session>
+       sala agent-key revoke <session>
+       sala agent-key list
+       sala agent-key path <session>
+
+  ensure  the pane's own stackshot agent key: when the session has none, asks the board host (over ssh, the issue command of agent_key.issue_cmd) and keeps the
+          answer in $SALA_STATE_DIR/agent-keys/<session>.key (folder 700, file 600); then writes the pane's MCP config file (no secret in it). Prints ok or
+          already there, never the key. A session with a key is never issued another (issue replaces the earlier key). Refused with a short text when the
+          feature is off for the session or the roster places the agent on no board.
+  header  one JSON object of request headers, for Claude Code's `headersHelper` (the MCP config file names this command): {"Authorization": "Bearer <key>"} by
+          default (agent_key.header_name, agent_key.header_format), plus the literal lines of agent_key.extra_headers. Exit 1 and a short text when there is no key.
+  revoke  asks the board host to revoke the key (agent_key.revoke_cmd), then deletes the key file and the config file. No key file is fine; a failed revoke
+          keeps the file and exits 1. `sala retire` calls this and goes on when it fails.
+  list    the sessions that have a key file: names only.
+  path    the pane's MCP config file, <state>/agent-keys/<session>.mcp.json.
+
+  The feature is off until agent_key.mcp_url (SALA_AGENT_KEY_MCP_URL in the config file) is set, and is on for a session that matches agent_key.panes
+  (SALA_AGENT_KEY_PANES: session names or globs, or *). A pane it is on for launches with --mcp-config <its file> beside the lane's own, on every lane that
+  runs the claude CLI (not the sdk lane); a failed ensure costs one line in the lanes log and the pane launches without the flag. No default address, host or
+  command is built in: config.example shows each one, docs/agent-keys.md the whole contract. Exit 2 for a wrong argument.
+
 ### sala machines --help (exit 0)
 usage: sala machines [--json]
 
@@ -787,14 +814,14 @@ usage: sala view-door exec [--lang en|ko] [--upstream <socket|http://127.0.0.1:p
 Run <command> with a read-only door to sala-web's signed-in pages, for a headless render on this box. The door is a small forwarder on 127.0.0.1 (a free
 port) that lives only while <command> runs: it is started first, its address is put in the environment variable SALA_VIEW_DOOR_URL (--env NAME picks
 another name) for <command>, and it is stopped when <command> ends, on an error or a signal too. The exit code is <command>'s (128+n for a signal n).
-No listener stays, no credential is new and no cookie is made. A render opens $SALA_VIEW_DOOR_URL/chat, /board, /overview or /s/<name>.
+No listener stays, no credential is new and no cookie is made. A render opens $SALA_VIEW_DOOR_URL/chat, /board, /overview, /usage, /schedules, /jobs or /s/<name>.
 
 The door adds the identity headers `sala web-identity` prints, never forwards the request's own Cookie, Authorization or identity headers, and answers 403 to:
   - a request whose Host is not 127.0.0.1, localhost or [::1] with the door's port, or that carries Forwarded, X-Forwarded-*, Cf-Connecting-Ip, Cf-Ray
     or another proxy header (it did not come from the local render), or has a body or an Upgrade (no websocket);
   - any method but GET and HEAD (the two beacons a page posts on load, /api/chat/rendered and /api/read, are refused and never reach sala-web);
-  - any path off the list: the pages /, /chat, /board, /overview and /s/<name>; /static/*; and the read-only /api routes config, account, prefs,
-    overview, sessions, lane-names, board-items, chat, chat/thread, chat/replies, chat/ready, quota, credit, spend, s/<pid>/transcript, s/<pid>/stream,
+  - any path off the list: the pages /, /chat, /board, /overview, /usage, /schedules, /jobs and /s/<name>; /static/*; and the read-only /api routes config, account, prefs,
+    overview, sessions, lane-names, board-items, chat, chat/thread, chat/replies, chat/ready, quota, credit, spend, usage, usage/digest, schedules, jobs, s/<pid>/transcript, s/<pid>/stream,
     sleeping/<name>/transcript, v3/item/<key>, v3/canvas/<n>, resolve/<ref> and image/<id>/<id>/<n>/<n> (a chat image the
     transcript holds). Never /terminal, /api/shell, /api/debug, /api/upload, /api/push,
     /api/spawn or /api/bedrock-key.
