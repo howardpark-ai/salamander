@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import scopes as SC
+from . import swr as SWR
 from . import turnstate as TS
 from .config import SHELL_SESSION, Settings, chat_session
 from .spend import normalize_model
@@ -654,39 +655,47 @@ def running_model(launch: dict, record: dict | None, reply: dict, started_at: in
     return {"model": model, "effort": effort, "modelSource": source, "effortSource": effort_source, "modelAlias": alias}
 
 
-class RolesCache:
-    """`client.py get roles`, cached for settings.roles_ttl seconds. A failure keeps the last good answer."""
+class RolesCache(SWR.Held):
+    """`client.py get roles`, cached for settings.roles_ttl seconds. A failure keeps the last good answer. `get` waits for a read
+    that is due; `listed` is the session list's, which waits only when swr.Held says so."""
 
     def __init__(self, settings: Settings):
         self.settings = settings
         self._roles: dict[str, dict] = {}
         self._fetched: float | None = None   # None: not asked yet (0.0 would look "just asked" within roles_ttl of the machine's boot)
-        self._lock = asyncio.Lock()
         self.last_error: str | None = None
+        super().__init__()
 
     async def get(self) -> dict[str, dict]:
-        async with self._lock:
-            if self._fetched is not None and time.monotonic() - self._fetched < self.settings.roles_ttl:
-                return self._roles
-            self._fetched = time.monotonic()
-            if not self.settings.roles_cmd:   # SALA_STACKSHOT_DIR is empty: no stackshot on this box, nothing to ask
-                self.last_error = "no roles command: SALA_STACKSHOT_DIR is empty (no stackshot on this box)"
-                return self._roles
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    *self.settings.roles_cmd,
-                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-                stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
-                if proc.returncode != 0:
-                    raise RuntimeError(f"roles command exited {proc.returncode}")
-                sessions = json.loads(stdout).get("sessions") or {}
-                if not isinstance(sessions, dict):
-                    raise ValueError("roles: 'sessions' is not an object")
-                self._roles = sessions
-                self.last_error = None
-            except Exception as e:  # tolerate failure: keep the last good roles
-                self.last_error = f"{type(e).__name__}: {e}"
-            return self._roles
+        await self.fresh()
+        return self._roles
+
+    async def listed(self, mark=None) -> dict[str, dict]:
+        await self.held(mark)
+        return self._roles
+
+    def _due(self) -> bool:
+        return self._fetched is None or time.monotonic() - self._fetched >= self.settings.roles_ttl
+
+    async def _load(self) -> None:
+        self._fetched = time.monotonic()
+        if not self.settings.roles_cmd:   # SALA_STACKSHOT_DIR is empty: no stackshot on this box, nothing to ask
+            self.last_error = "no roles command: SALA_STACKSHOT_DIR is empty (no stackshot on this box)"
+            return
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *self.settings.roles_cmd,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
+            if proc.returncode != 0:
+                raise RuntimeError(f"roles command exited {proc.returncode}")
+            sessions = json.loads(stdout).get("sessions") or {}
+            if not isinstance(sessions, dict):
+                raise ValueError("roles: 'sessions' is not an object")
+            self._roles = sessions
+            self.last_error = None
+        except Exception as e:  # tolerate failure: keep the last good roles
+            self.last_error = f"{type(e).__name__}: {e}"
 
 
 class RosterCache:

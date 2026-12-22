@@ -126,9 +126,9 @@ def test_the_config_the_page_and_the_stream_carry_the_same_pair(tmp_path, monkey
     html = c.get("/").text
     assert f'content="{cfg["version"]}"' in html and f'content="{cfg["styles"]}"' in html
     assert cfg["version"] != cfg["styles"]
-    # the terminal page names its sheets by the styles version too
+    # the terminal page names each sheet by the file's own version
     term = c.get("/terminal").text
-    assert re.search(r'href="static/termclip\.css\?v=%s"' % cfg["styles"], term) and "{{" not in term
+    assert f'href="static/termclip.css?v={PV.file_version(STATIC, "termclip.css")}"' in term and "{{" not in term
 
 
 def test_every_local_sheet_link_takes_the_styles_version_and_no_script_does():

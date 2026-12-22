@@ -35,8 +35,10 @@ def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset)
     async def list_sessions(request: Request) -> Response:
         live = await run_in_threadpool(_live_and_sleeping)
         await run_in_threadpool(lambda: S.attach_agent_ids(live, S.load_agent_rows(settings.sala_state_dir / "sessions.json")))
-        r = await st.roles.get()
-        scopes = S.group_sessions(live, r, await run_in_threadpool(S.side_records, settings.sala_state_dir / "side"), await st.pages.types())
+        # the role and project lists as last read, refreshed behind the answer: a queued operation that ended since (or a project the page changed) is waited for
+        ended = await run_in_threadpool(SP.ops_ended, settings.sala_state_dir)
+        r = await st.roles.listed(ended)
+        scopes = S.group_sessions(live, r, await run_in_threadpool(S.side_records, settings.sala_state_dir / "side"), await st.pages.listed_types(ended))
         await run_in_threadpool(st.read_state.annotate, scopes)   # sets each session's "unread_count" and "unread"
         # "groups" is the same projects as a flat list, for clients that predate scopes
         return JSONResponse({"scopes": scopes, "groups": [g for sc in scopes for g in sc["groups"]],

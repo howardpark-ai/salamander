@@ -49,6 +49,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import lanestate as LS
+from . import swr as SWR
 from . import tz
 from .config import owner_name
 
@@ -276,10 +277,11 @@ def _types_of_record(rows: list[dict]) -> dict[str, str]:
     return {r["key"]: ("project" if r.get("listed") is True else "") for r in rows if not _record_gone(r)}
 
 
-class PagesCache:
+class PagesCache(SWR.Held):
     """The project list, read at most every PAGES_TTL seconds from stackshot's project record (`cmd`: `client.py get projects --scope all`),
     else, when the client does not answer or there is no command, from the pages checkout; a missing checkout then is an empty list
-    with its reason. The same read keeps each page's `type` (`types()`), which says which pages are registered projects."""
+    with its reason. The same read keeps each page's `type` (`types()`), which says which pages are registered projects. `get` and
+    `types` wait for a read that is due; `listed_types` is the session list's, which waits only when swr.Held says so."""
 
     def __init__(self, brain: Path | None, dirs: list[str], cmd: list[str] | None = None, timeout: float = RECORD_TIMEOUT):
         self.brain = brain
@@ -289,7 +291,7 @@ class PagesCache:
         self._pages: list[dict] = []
         self._types: dict[str, str] | None = None
         self._at: float | None = None   # None: not read yet. Never 0.0: the monotonic clock counts from the machine's boot, so within PAGES_TTL of it 0.0 looks "just read"
-        self._lock = asyncio.Lock()
+        super().__init__()
         self.error: str | None = None
         self.source = ""                # "record" or "checkout": where the last read came from
         self.record_error: str | None = None   # why the client was not used on the last read (None: it answered, or there is no command)
@@ -308,9 +310,10 @@ class PagesCache:
         rows = _record_rows(stdout)
         return _pages_of_record(rows), _types_of_record(rows)
 
-    async def _refresh(self) -> None:
-        if self._at is not None and time.monotonic() - self._at < PAGES_TTL:
-            return
+    def _due(self) -> bool:
+        return self._at is None or time.monotonic() - self._at >= PAGES_TTL
+
+    async def _load(self) -> None:
         self._at = time.monotonic()
         self.record_error = None
         if self.cmd:
@@ -334,15 +337,17 @@ class PagesCache:
             self.error = f"could not read the pages: {e.strerror or e}"
 
     async def get(self) -> list[dict]:
-        async with self._lock:
-            await self._refresh()
-            return self._pages
+        await self.fresh()
+        return self._pages
 
     async def types(self) -> dict[str, str] | None:
         """{page key: type}, or None when there is no pages checkout to read (the caller then has nothing to filter on)."""
-        async with self._lock:
-            await self._refresh()
-            return self._types
+        await self.fresh()
+        return self._types
+
+    async def listed_types(self, mark=None) -> dict[str, str] | None:
+        await self.held(mark)
+        return self._types
 
 
 # ── the request's shape ──────────────────────────────────────────────────────
@@ -545,6 +550,14 @@ def parse_result(rc: int, stdout: str, stderr: str, r: SpawnRequest) -> tuple[in
 
 
 # ── the operation's marker ───────────────────────────────────────────────────
+def ops_ended(sala_state: Path) -> int | None:
+    """A mark that moves each time a queued operation ends (its marker is moved into ops/done/); None before the first."""
+    try:
+        return (sala_state / "ops" / "done").stat().st_mtime_ns
+    except OSError:
+        return None
+
+
 def op_state(sala_state: Path, op_id: str) -> dict | None:
     """The queue's record of one operation (lib/op.sh THE MARKER): state, result and the stamps; None when there is none."""
     if not OP_ID_RE.match(op_id):

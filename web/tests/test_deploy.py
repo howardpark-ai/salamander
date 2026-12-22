@@ -13,6 +13,7 @@ from starlette.testclient import TestClient
 
 from sala_web import app as A
 from sala_web import appconst, apphelpers
+from sala_web import pageversion as PV
 from sala_web import sessions as S
 from sala_web.app import create_app
 from sala_web.config import Settings
@@ -58,12 +59,9 @@ def test_config_carries_the_build_version(env):
     assert f'<meta name="sala-web-version" content="{v}">' in html
     assert f'<meta name="sala-web-styles" content="{sv}">' in html
     assert "{{" not in html
-    # the style sheets' links carry the styles version, everything else the page's (pageversion.py): a style-only change
-    # moves the one and never the other
-    css = re.findall(r'<link rel="stylesheet" href="(static/[^"]+\.css)\?v=([^"]+)"', html)
-    assert css and {q for _, q in css} == {sv}
-    scripts = re.findall(r'<script src="(static/[^"]+\.js)\?v=([^"]+)"', html)
-    assert scripts and {q for _, q in scripts} == {v}
+    # each sheet's and script's address carries that file's own version (pageversion.py): a release moves only the ones it changed
+    files = re.findall(r'(?:href|src)="(static/[^"]+\.(?:css|js))\?v=([^"]+)"', html)
+    assert files and all(q == PV.file_version(A.STATIC, f.removeprefix("static/")) for f, q in files)
 
 
 def test_version_follows_the_content_of_the_page_not_the_files_times(env, monkeypatch, tmp_path):
