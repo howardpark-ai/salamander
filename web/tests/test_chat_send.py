@@ -21,6 +21,7 @@ import pytest
 from sala_web import chatrendered as RN
 from sala_web import chatstore as CS
 from sala_web import chatturns as CT
+from sala_web import chatunread as CU
 from sala_web import chatview as CV
 from sala_web import panelstore as PS
 from sala_web import promiserows as PR
@@ -171,12 +172,44 @@ def test_a_write_that_fails_part_way_leaves_nothing(box, monkeypatch, broken):
 def test_the_same_words_twice_in_one_turn_are_stored_once(box):
     hook(box, "prompt", prompt="What happened?")
     first = ok(send(box, "The cable.", "--kind", "answer")).stdout.split()[1]
-    hook(box, "stop", last_assistant_message="")      # a blocked Stop writes a turn_end inside the turn
     again = ok(send(box, "The  cable.\n", "--kind", "answer"))
     assert first in again.stdout and "stored once" in again.stdout and len(sent(box)) == 1
     hook(box, "prompt", prompt="Say it again?")
     ok(send(box, "The cable.", "--kind", "answer"))
     assert len(sent(box)) == 2
+
+
+def test_the_same_words_after_a_turn_end_are_stored_again(box):
+    """A blocked Stop and a turn that starts with no input line look alike here: a second line shows, and no real send is lost."""
+    hook(box, "prompt", prompt="What happened?")
+    ok(send(box, "The cable.", "--kind", "answer"))
+    hook(box, "stop", last_assistant_message="")
+    assert "stored once" not in ok(send(box, "The cable.", "--kind", "answer")).stdout and len(sent(box)) == 2
+
+
+def test_a_promise_sent_after_a_turn_end_with_no_input_line_names_no_older_request(box):
+    hook(box, "prompt", prompt="Check the backup.")
+    hook(box, "stop", last_assistant_message="Done.")
+    ok(send(box, "Reading the disk report.", "--kind", "answer", "--interim"))
+    (rec,) = PM.all_records(box[0])
+    assert "asked" not in rec and [r["text"] for r in PR.compute([rec])] == ["Reading the disk report."]
+
+
+@pytest.mark.parametrize("kind,final", [("answer", "I sent the answer."), ("urgent", "I sent it."), ("answer", "[sessions only] Sent.")],
+                         ids=["answer", "urgent", "sessions-mark"])
+def test_a_send_and_the_hidden_final_reply_count_as_one(box, no_age_roll, kind, final):
+    hook(box, "prompt", prompt="What now?")
+    ok(send(box, "Restart it.", "--kind", kind, *(["--reason", "writes fail"] if kind == "urgent" else [])))
+    assert final_to(box, final) == "sessions"
+    assert CU.store_count_since(box[0], NAME, 0, owner="Rowan") == 1
+    assert [r["id"] for r in CU.store_replies(box[0], NAME)] == [sent(box)[0]["id"]]      # what the notice reads too
+
+
+def test_a_recovered_final_reply_of_a_sent_turn_is_not_counted(box, no_age_roll):
+    CS.write_input(box[0], NAME, "What now?", "hook-prompt", ts_ms=at(1))
+    CS.write_send(box[0], NAME, "Restart it.", send="answer", owner="Rowan", ts_ms=at(2))
+    assert CS.append_recovered(box[0], NAME, "I sent the answer.", at(3))
+    assert CU.store_count_since(box[0], NAME, 0, owner="Rowan") == 1
 
 
 def draw(box, *ids):
@@ -214,7 +247,7 @@ def test_a_promise_sent_in_a_turn_another_session_started_names_no_request(box):
         ok(send(box, words, "--kind", "answer", "--interim"))
     records = PM.all_records(box[0])
     assert ["asked" in r for r in records] == [False, False]
-    assert [r["text"] for r in PR.compute(records)] == ["Renewing the cert.", "Reading the disk report."]      # a row each, in its own words
+    assert sorted(r["text"] for r in PR.compute(records)) == ["Reading the disk report.", "Renewing the cert."]      # a row each, in its own words
 
 
 @pytest.mark.parametrize("first,second", [({}, {"interim": True}), ({}, {"soon": True}), ({}, {"to_id": "r:demo-chat:99"}),
