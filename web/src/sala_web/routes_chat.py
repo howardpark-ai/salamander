@@ -16,7 +16,6 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import chatcausal as CC
-from . import chatledger as LG
 from . import chatopen as CO
 from . import chatrecord as CREC
 from . import chatsuperseded as CS
@@ -25,6 +24,7 @@ from . import chatrendered as RN
 from . import chatthread as CTH
 from . import chatview as CV
 from . import itemref as IR
+from . import promisewatch as PWA
 from . import stripsource as SS
 from . import transcript as TR
 from . import tmuxio as T
@@ -78,20 +78,13 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
             return _err(500, "the log could not be written")
         drawn = [i["id"] for i in items if i["kind"] == "assistant"]
         if drawn:
-            try:     # the request ledger: a reply drawn in the chat closes the requests it answered (chatledger.on_rendered)
-                await run_in_threadpool(lambda: LG.on_rendered(settings.sala_state_dir, drawn, int(time.time() * 1000), TZ.zone()))
-            except Exception as ex:
-                log.warning("chat ledger: close failed: %s", type(ex).__name__)
+            try:     # a reply drawn in the chat closes the promise record its `kept` mark names (promisewatch.py; its tick reads the log again, so a miss here is closed later)
+                await run_in_threadpool(lambda: PWA.chat_reconcile(st, settings, live_and_sleeping, int(time.time() * 1000)))
+            except Exception as ex:      # noqa: BLE001
+                log.warning("promise: close failed: %s", type(ex).__name__)
         return JSONResponse({"ok": True, "written": n})
 
-    async def _ledger_click(uuid: str) -> None:
-        # the request ledger: a click on a row closes the requests the clicked reply answered (chatledger.close_for_delivery); it never fails the click
-        try:
-            await run_in_threadpool(lambda: LG.close_for_delivery(settings.sala_state_dir, "d:" + uuid, "click", int(time.time() * 1000), TZ.zone()))
-        except Exception as ex:
-            log.warning("chat ledger: close failed: %s", type(ex).__name__)
-
-    peer_cache: dict = {}      # the strip's read of the open route's own (stripsource.peers): a tap is rare, so a cold read of it is no cost to the polls
+    peer_cache: dict = {}      # the strip's read of the open route's own (stripsource.held): a tap is rare, so a cold read of it is no cost to the polls
 
     async def api_chat_open(request: Request) -> Response:
         # a click on the head "Reply ready" row (chatopen.py): the chat session is asked to write the answer fresh from the chat record. With a live session one prompt is
@@ -129,10 +122,11 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
             if uuid in CS.uuids(state_dir) or uuid in CS.released(state_dir):
                 return 200, {"ok": True, "again": True, "opened": uuid}      # opened already: no new turn
             if sess is not None:      # a held reply of a turn another session started (the chat's hold, chatview.holds): the tap releases it, and the chat draws it
-                group = next((g for g in SS.peers(sess, settings.projects_dir, state_dir, time.time(), peer_cache, CC._FACTS, CC._LOCK, owner) if g[0]["id"] == uuid), None)
-                if group is not None:
-                    CS.add(state_dir, [m["id"] for m in group], key="released")
-                    return 200, {"ok": True, "again": False, "opened": uuid, "released": [m["id"] for m in group]}
+                held = SS.held(sess, settings.projects_dir, state_dir, time.time(), peer_cache, CC._FACTS, CC._LOCK, owner)
+                ids = next((h["release"] for h in held if h["answer"] == uuid and h.get("release")), None)
+                if ids is not None:
+                    CS.add(state_dir, ids, key="released")
+                    return 200, {"ok": True, "again": False, "opened": uuid, "released": ids}
             first = frozenset()
             if sess is not None:      # a session that is not listed at all has no transcript to read the queue from: the original is still given back
                 queue = CC.held(path, owner, state_dir)
@@ -153,8 +147,6 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
         except OSError:
             return _err(500, "the chat record could not be read")
         if isinstance(got, tuple):
-            if got[0] == 200:
-                await _ledger_click(uuid)
             return JSONResponse(got[1], status_code=got[0], headers={"Cache-Control": "no-store"})
         try:
             text = CO.build(uuid, got["items"], int(time.time() * 1000), TZ.zone())
@@ -165,7 +157,6 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
             await run_in_threadpool(lambda: CS.add(state_dir, got["first"]))
         except OSError:
             return _err(500, "the click could not be written")
-        await _ledger_click(uuid)
         message = {"state": view.get("state"), "id": view.get("id")} if isinstance(view, dict) else None
         return JSONResponse({"ok": True, "again": False, "opened": uuid, "message": message}, headers={"Cache-Control": "no-store"})
 

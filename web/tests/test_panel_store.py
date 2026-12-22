@@ -128,7 +128,7 @@ def test_a_reply_the_store_keeps_off_the_screen_is_not_offered_as_the_answer(w, 
     w.lines(*turn_lines())
     store_turn(w, **({"status": "refused"} if how == "refused" else {}), digest=DIGEST if how == "refused" else "[sessions only] " + DIGEST)
     assert ("assistant", words(DIGEST)) not in screen_lines(w)
-    assert states(w, 30) == [(ASK, "working")]                      # the Agent's notice came, and the digest is nobody's answer
+    assert states(w, 30) == []                                      # no line offers the digest as the answer
 
 
 def test_a_reply_the_store_draws_is_still_the_answer(w):
@@ -146,9 +146,9 @@ def test_a_stub_of_a_turn_the_owner_did_not_start_is_no_line_of_the_panel(w):
     assert ("assistant", words(stub)) not in panel_lines(w, 100)
 
 
-# ---------- the rows are the ledger's ----------
+# ---------- a line per request ----------
 
-def test_three_open_requests_are_three_rows_and_the_header_is_the_length_of_the_list(w, monkeypatch):
+def test_three_requests_of_one_turn_are_three_lines_on_both_paths(w, monkeypatch):
     asks = ["first ask", "second ask", "third ask"]      # three messages in one open turn: one row each, sharing the turn's work
     lines = [user(f"h{i}", i, a) for i, a in enumerate(asks)]
     lines += [assistant("w1", 3, use("toolu_A", "Agent", description="d", run_in_background=True), "tool_use"), assistant("r1", 4, say("handed over"))]
@@ -156,13 +156,11 @@ def test_three_open_requests_are_three_rows_and_the_header_is_the_length_of_the_
         CS.write_input(w.state, NAME, a, "hook-prompt", ts_ms=at(i))
     CS.write_reply(w.state, NAME, "handed over", ts_ms=at(4.5))
     w.lines(*lines)
-    doc = w.doc(60)
-    assert sorted(r["text"] for r in doc["motion"]) == sorted(asks)
-    assert doc["count"] == len(doc["motion"]) == 3
+    got = states(w, 60)
+    assert sorted(t for t, _ in got) == sorted(asks)
     monkeypatch.setenv(CV.FLAG, "transcript")
     w.cache = {}
-    old = w.doc(60)
-    assert [(r["text"], r["state"]) for r in doc["motion"]] == [(r["text"], r["state"]) for r in old["motion"]]      # same rows as the old path
+    assert states(w, 60) == got      # same lines as the old path
 
 
 # ---------- the old path ----------
@@ -170,7 +168,7 @@ def test_three_open_requests_are_three_rows_and_the_header_is_the_length_of_the_
 def test_the_old_path_is_behind_the_flag(w, monkeypatch):
     w.lines(*turn_lines())
     store_turn(w, digest="[sessions only] " + DIGEST)
-    assert states(w, 30) == [(ASK, "working")]
+    assert states(w, 30) == []
     monkeypatch.setenv(CV.FLAG, "transcript")
     w.cache = {}
     assert PS.active() is False

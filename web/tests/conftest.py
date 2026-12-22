@@ -18,11 +18,9 @@ import re
 from pathlib import Path
 import select
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import uuid
 
@@ -208,8 +206,6 @@ def served(tmp_path, monkeypatch, request):
     A test may give the fake session another name, a role, a lane and a status
     (`@pytest.mark.parametrize("served", [{"name": ..., "role": "front", "lane": "subscription-2", "status": "busy"}], indirect=True)`):
     the role (and a `surface`, "slack" for a Slack agent) comes through a roles command that prints it, the lane by patching proc_lane (the pid is this process's)."""
-    import uvicorn
-
     want = getattr(request, "param", None) or {}
     name = want.get("name", NAME)
     claude = tmp_path / "claude"
@@ -238,20 +234,11 @@ def served(tmp_path, monkeypatch, request):
                 "created": "2026-01-01T00:00:00Z", "retired_at": None, "transcripts": []}
     settings.sala_state_dir.mkdir(parents=True, exist_ok=True)
     (settings.sala_state_dir / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {help_row["id"]: help_row}}))
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
     app = create_app(settings)
     from helpers_board_stub import add_board_stub
     add_board_stub(app)   # a tiny local page at /board-stub, the board of the tests that set SALA_BOARD_URL to this server's own address
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-    t = threading.Thread(target=server.run, daemon=True)
-    t.start()
-    for _ in range(100):
-        if server.started:
-            break
-        time.sleep(0.05)
-    assert server.started
+    from helpers_serve import serve_app
+    server, t, port = serve_app(app)   # the port is bound once and handed to the server, never picked and closed
     global _SERVED_NOW
     _SERVED_NOW = {"url": f"http://127.0.0.1:{port}", "settings": settings, "name": name}
     yield _SERVED_NOW

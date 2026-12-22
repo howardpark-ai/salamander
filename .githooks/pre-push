@@ -4,9 +4,17 @@
 # its url in $2 and one `<local ref> <local sha> <remote ref> <remote sha>` line per ref on stdin; stdin is read once into a
 # temporary file and replayed to each, and the first one to fail ends the run. Enabled with `git config core.hooksPath .githooks`.
 # CI runs the same check on the PR and catches what `git push --no-verify` skips.
+# It also refuses a branch that edits a generated file (../.github/scripts/single-writer.sh against origin/main, as CI runs it on
+# the PR; only its refusal, exit 1, stops the push: a checkout it cannot judge is left to CI).
 d=$(dirname "$0")
 tmp=$(mktemp "${TMPDIR:-/tmp}/githooks-pre-push.XXXXXX") || exit 1
 trap 'rm -f "$tmp"' EXIT
 cat > "$tmp"
 python3 -I "$d/../.github/scripts/clean_text.py" --push "$1" < "$tmp" || exit $?
+while read -r _ sha ref _; do
+    case $ref in refs/heads/main) continue ;; refs/heads/*) ;; *) continue ;; esac   # branches a PR can be opened from
+    case $sha in *[!0]*) ;; *) continue ;; esac   # all zeros: a deletion
+    SW_HEAD_REF=${ref#refs/heads/} bash "$d/../.github/scripts/single-writer.sh" refs/remotes/origin/main "$sha" >&2
+    [ $? -ne 1 ] || exit 1
+done < "$tmp"
 sh "$d/chain-global" pre-push "$@" < "$tmp"

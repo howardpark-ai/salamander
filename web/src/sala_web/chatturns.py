@@ -508,11 +508,13 @@ def split_label(text: str) -> tuple[str | None, str]:
 # where the text enters a surface: reply_of, on the whole reply before it cuts it to TEXT_MAX (a marker the cut falls in never leaves a partial one), and
 # chatkeep for the blocks it shows.
 # THE KEPT MARKER. A reply that answers an open promise may end with `<!-- kept: q:<id>,q:<id> -->` (kept_ids reads it: the promise record ids, `q:` off), under
-# the same rule. A reply may end in both markers, in either order: each tail is found through the other, and strip_markers takes both off. strip_addressed and
+# the same rule. `q:none` says that the reply answers no promise: it is a kept marker like any other (it is taken off) and names no record.
+# A reply may end in both markers, in either order: each tail is found through the other, and strip_markers takes both off. strip_addressed and
 # strip_kept each take off their own marker only.
 _ADDRESSED_ID = r"i:[A-Za-z0-9][A-Za-z0-9._-]{0,150}"
 ADDRESSED_TAIL = re.compile(r"<!--[ \t]*addressed:[ \t]*(" + _ADDRESSED_ID + r"(?:[ \t]*,[ \t]*" + _ADDRESSED_ID + r")*)[ \t]*-->\s*\Z")
 _KEPT_ID = r"q:[A-Za-z0-9][A-Za-z0-9._:-]{0,200}"
+KEPT_NONE = "none"
 KEPT_TAIL = re.compile(r"<!--[ \t]*kept:[ \t]*(" + _KEPT_ID + r"(?:[ \t]*,[ \t]*" + _KEPT_ID + r")*)[ \t]*-->\s*\Z")
 
 
@@ -542,9 +544,9 @@ def kept_tail(text: str) -> "re.Match | None":
 
 
 def kept_ids(text: str) -> list[str]:
-    """The promise record ids of a reply's trailing kept marker, `q:` off, in order, each once; none when there is no marker or it is malformed."""
+    """The promise record ids of a reply's trailing kept marker, `q:` off, in order, each once; none when there is no marker, it is malformed, or it says `q:none`."""
     m = kept_tail(text or "")
-    return list(dict.fromkeys(x.strip()[2:] for x in m.group(1).split(","))) if m else []
+    return [i for i in dict.fromkeys(x.strip()[2:] for x in m.group(1).split(",")) if i != KEPT_NONE] if m else []
 
 
 def _cut(text: str, m: "re.Match | None") -> str:

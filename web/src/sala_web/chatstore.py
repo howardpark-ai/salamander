@@ -185,6 +185,22 @@ def write_stem(root: Path, who) -> str:
     return (row and row.get("id") and _safe_stem(row["id"])) or own
 
 
+def stems_of(root: Path, ref: str) -> frozenset[str]:
+    """Every stem the records of one session stand under, whatever it was called when each was written: its registry id, its name, and the old names no other session
+    held. `ref`: its name, its id (or the id's prefix) or an old name. The one test of "is this the same session" for what is filed by stem (promises.py). Raises
+    ValueError for a bad name."""
+    from . import sessionref      # here, not at the top: sessionref imports sessions, which imports this module
+    own = _stem(ref)
+    row = _writer_row(root, ref)
+    if row is None:
+        row = sessionref.find(_registry_rows(root), ref)
+        if row is not None and not sessionref.names_id(row.get("id") or "", ref):
+            row = None      # an old name two sessions had is nobody's
+    if row is None or not row.get("id"):
+        return frozenset([own])
+    return frozenset(s for s in (own, _safe_stem(row["id"]), *_sources(root, row)) if s)
+
+
 def _listing(d: Path) -> set[str]:
     try:
         return set(os.listdir(d))
@@ -542,7 +558,7 @@ def _has_screen(root: Path, session: str, stem: str) -> bool:
 
 
 def _check_root(root: Path) -> None:
-    """The refusal `chatledger.rows` makes: a root that is no folder, or the chat-record folder itself, would read as an empty store and hide the mistake."""
+    """A root that is no folder, or the chat-record folder itself, would read as an empty store and hide the mistake."""
     if not Path(root).is_dir():
         raise ValueError(f"store root {str(root)!r} is not a directory; expected sala's state dir (it holds {RC.DIR_NAME}/)")
     if (Path(root) / DIR_NAME).is_dir() and not (Path(root) / RC.DIR_NAME).exists():
@@ -613,7 +629,7 @@ def append(root: Path, session: str, *, frm: str, to: str, body: str = "", kind:
             if ref:
                 line["ref"] = ref
             if kept:
-                line["kept"] = list(kept)      # the promise ids a reply's kept marker names; nothing reads them yet
+                line["kept"] = list(kept)      # the promise ids a reply's kept marker names (promises.answered)
             if uploads:
                 line["uploads"] = [{"path": str(p), "image": bool(img)} for p, img in uploads]
             size = os.fstat(fd).st_size
@@ -748,7 +764,11 @@ def write_reply(root: Path, session: str, text: str, bg: int = 0, zone=None, ts_
         return None      # a message another session delivered started this turn and the reply has nothing to read: never queued for the owner
     if to == "user" and not delivers_to_chat(origin, text):
         to = "sessions"  # the sending side decides: a turn his own prompt did not start has no reply in his chat (kept in the record, off the chat)
-    within = (lambda line, stem: PM.open_for(root, session, line, stem)) if label == "pre-answer" else None      # a promise opens with the reply
+
+    def opened(line: dict, stem: str) -> None:
+        if _has_screen(root, session, stem):      # a session that has no chat screen promises the owner nothing in the chat
+            PM.open_for(root, session, line, stem)
+    within = opened if label == "pre-answer" and to == "user" else None      # a promise to answer in the chat opens with the reply
     return append(root, session, frm=session, to=to, body=body.strip(), label=label, bg=bg, status=status, src="hook-stop", ts_ms=ts_ms, zone=zone, within=within, kept=CT.kept_ids(text))
 
 
@@ -773,16 +793,23 @@ def turn_origin(root: Path, session: str) -> str | None:
     """Who started the turn a Stop closes, from the last prompt event on the session's file (see above). A web line the terminal has not claimed yet is no such event:
     the owner typed it while the turn ran, the session holds it until this turn ends, and its claim (write_input) is written after this Stop, so it does not make the
     turn his. A terminal-typed line is always his."""
-    raw = _raw(root, session, stem=write_stem(root, session))
+    return origin_of(_raw(root, session, stem=write_stem(root, session)))
+
+
+def taken_up(raw: list[dict]) -> list[dict]:
+    """The text lines of `raw` less the web lines the terminal has not claimed yet (they reached no turn)."""
     claimed = {r.get("ref") for r in raw if r.get("kind") == "claim"}
+    return [r for r in raw if r.get("kind") == "text" and not (r.get("from") == "user" and r.get("src") == "web" and r.get("id") not in claimed)]
+
+
+def origin_of(raw: list[dict]) -> str | None:
+    """`turn_origin` of the raw lines `raw`: who started the turn that is open at their end."""
     by = None
-    for r in raw:
-        if r.get("kind") != "text":
-            continue
+    for r in taken_up(raw):
         if r.get("from") == "other":
             body = r.get("body") if isinstance(r.get("body"), str) else ""
             by = "notice" if body.lstrip().startswith("<task-notification") else "scheduled" if CT.is_scheduled(body) else "other"
-        elif r.get("from") == "user" and not (r.get("src") == "web" and r.get("id") not in claimed):
+        elif r.get("from") == "user":
             by = "human"
     return by
 

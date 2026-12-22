@@ -1,10 +1,12 @@
-# lib/chat.sh — `sala chat log` and `sala chat delivered`: read the delivered log, what sala-web's chat view put on a visible screen. Sourced by bin/salamander;
-# the work is lib/chatlog.py and lib/chatdelivered.py (standard library, read-only).
+# lib/chat.sh — `sala chat log` and `sala chat delivered` read the delivered log, what sala-web's chat view put on a visible screen; `sala chat settle` and
+# `sala chat remove` close one promise record. Sourced by bin/salamander; the work is lib/chatlog.py and lib/chatdelivered.py (read-only) and lib/chatsettle.py (standard library).
 chat_usage() {
     cat <<'USAGE'
 usage: sala chat log --session NAME [--since T] [--until T] [--json]
        sala chat log --session NAME --check TEXT_OR_ID [--since T] [--until T]
        sala chat delivered --session NAME [--json] <message-id>...
+       sala chat settle <record-id> <message-id>
+       sala chat remove <record-id>
 
   "The chat" is what was rendered on the owner's screen in sala's chat view, and nothing else. The session's transcript is a record of what the model
   wrote, never proof that a message was shown. The delivered log is the record of what was shown: the page reports each message once it sits in the
@@ -16,7 +18,7 @@ usage: sala chat log --session NAME [--since T] [--until T] [--json]
                 only the lines from / up to T: HH:MM (today in that zone), an ISO date (2026-12-04) or an ISO date and time (2026-12-04T18:35,
                 with an offset or without one)
   --json        one JSON array: {time, session, id, kind, hash, text} for each line
-  --check X     prints a line for each open request row of the session: `found ROW item ID state open`, `not found ROW`, or `error ROW reason`; `row ROW relay-unanswered`
+  --check X     prints a line for each open promise record of the session: `not found RECORD` (or `error records REASON`); `row ROW relay-unanswered`
                 for a relay a back session sent this session whose turn then ended with no line to the owner (answered in its own pane only); then exactly one last line:
                 `check found` (exit 0: a rendered message matches X, no unanswered relay, no error line), `check not found` (exit 1: none matches, or a relay is unanswered)
                 or `check error REASON` (exit 2: the check could not run to an answer, any error line). X matches a message's whole id, its hash (the 12 digits,
@@ -34,6 +36,12 @@ usage: sala chat log --session NAME [--since T] [--until T] [--json]
                   drawn     that reply is in the delivered log (reply and drawn_at set)
                 Read-only: it writes no file and takes no lock. A reply drawn before the log began reads as answered.
 
+  settle        close one open promise record (a row of the "Waiting for an answer" panel) by naming the reply that answered it, for an answer that carried no
+                `kept` mark. The message id is one `sala chat log` prints. Exit 1, nothing changed: the record is not open, the chat has not shown that reply (it
+                is held back, or was never on the screen), or it is no answer to the owner written after the promise (a [pre-answer] is none)
+  remove        take one row off that panel because the owner asked for it: its record closes as purged_on_request, with every other open record of the same
+                message of his, and never comes back. Exit 1, nothing changed: the record is not open
+
   Exit: 0 done (--check: a match; delivered: the states are the answer), 1 --check found no match or an unanswered relay, 2 a call that is wrong (no --session, an unknown option, a time
   that is not one, a message id of another shape, more than 50, a session the registry does not know) or a --check that could not run to an answer (any error line).
 USAGE
@@ -41,8 +49,12 @@ USAGE
 case "${1:-}" in
     ''|-h|--help|help) chat_usage; [ -n "${1:-}" ] || exit 2; exit 0 ;;
     log|delivered) case "${2:-}" in -h|--help) chat_usage; exit 0 ;; esac ;;
+    settle) shift; case "${1:-}" in -h|--help) chat_usage; exit 0 ;; esac
+            export SALA_STATE_DIR SALA_SESSIONS_FILE SALA_PROJECTS; exec python3 -I -S "$SALA_ROOT/lib/chatsettle.py" "$@" ;;
+    remove) shift; case "${1:-}" in -h|--help) chat_usage; exit 0 ;; esac
+            export SALA_STATE_DIR SALA_SESSIONS_FILE; exec python3 -I -S "$SALA_ROOT/lib/chatsettle.py" --remove "$@" ;;
     -*) echo "sala chat: unknown option '$1'" >&2; chat_usage >&2; exit 2 ;;
-    *) echo "sala chat: unknown verb '$1' (log, delivered)" >&2; chat_usage >&2; exit 2 ;;
+    *) echo "sala chat: unknown verb '$1' (log, delivered, settle, remove)" >&2; chat_usage >&2; exit 2 ;;
 esac
 export SALA_STATE_DIR SALA_TZ SALA_SESSIONS_FILE SALA_PROJECTS
 exec python3 -I -S "$SALA_ROOT/lib/chatlog.py" "$@"

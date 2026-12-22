@@ -111,7 +111,7 @@ def board_origins() -> str:
 
 
 def board_url() -> str:
-    """SALA_BOARD_URL: where the bar's Board link goes (the same tab). Empty (the default) = no link in the page."""
+    """SALA_BOARD_URL: the address of the rail's Board group and the phone's Board tab. Empty (the default) = neither is drawn."""
     return _web_address("SALA_BOARD_URL")
 
 

@@ -746,7 +746,7 @@ sq_board_raise() {  # <session> <key prefix> <pane> <hash> <summary> — raises 
     fi
     sq_get_r t "$k.btries"; [ "${t%%:*}" != "$hash" ] || n=${t#*:}
     [ "$n" -lt "${SALA_CHOICE_TRIES:-3}" ] || return 0
-    sq_get_r nonce "$k.bnonce"; [ -n "$nonce" ] || { _now_r nonce; sq_set "$k.bnonce" "$nonce"; }
+    sq_get_r nonce "$k.bnonce"; [ -n "$nonce" ] || { _now_r nonce; nonce+=$RANDOM$RANDOM; sq_set "$k.bnonce" "$nonce"; }   # random: two sessions showing one window in one second must not share a request id
     req="sc-$hash-$nonce"
     out=$({ printf 'session\t%s\nrequest\t%s\nsummary\t%s\n' "$sess" "$req" "$sum"; printf '%s' "$rows"; } | sq_board_run RAISE); rc=$?
     item=${out%%$'\n'*}; item=${item%% *}
@@ -815,7 +815,7 @@ sq_perm_arm() {  # <session> <key prefix> <pane> <item> [late|noarm] — the fir
     esac
     sq_log "choice: permission dialog of $sess touches a protected place ($SQ_PERM_PROT): $item arms it, nothing typed; a second tap within $SALA_PERM_ARM s sends it$(sq_perm_what)"
     sq_board_retire "$sess" "$k" "$why"
-    sq_set "$k.barm" "$now"; sq_set "$k.barmh" "$hash"; sq_set "$k.bnonce" "$now$(( RANDOM % 90 + 10 ))"; sq_set "$k.bhash" ""; sq_set "$k.btries" ""
+    sq_set "$k.barm" "$now"; sq_set "$k.barmh" "$hash"; sq_set "$k.bnonce" "$now$RANDOM$RANDOM"; sq_set "$k.bhash" ""; sq_set "$k.btries" ""
     sq_board_raise "$sess" "$k" "$pane" "$hash" ""
 }
 sq_perm_answer() {  # <session> <key prefix> <pane> <item> <label> — the card was answered; the watched check and the window's hash are done. Types the Yes or No row only on the strict permission reading of the screen right now

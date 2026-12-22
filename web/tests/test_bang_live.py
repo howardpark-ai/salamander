@@ -315,19 +315,9 @@ class Sse:
 
 @pytest.fixture
 def server(panes):
-    import uvicorn
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
+    from helpers_serve import serve_app
     app = create_app(panes.settings)
-    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-    t = threading.Thread(target=srv.run, daemon=True)
-    t.start()
-    for _ in range(100):
-        if srv.started:
-            break
-        time.sleep(0.05)
-    assert srv.started
+    srv, t, port = serve_app(app)
     opened: list[Sse] = []
 
     def open_stream(pid: int) -> Sse:

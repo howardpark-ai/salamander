@@ -1,6 +1,6 @@
 """The strip's rows as a pure calculation: `project(facts, now)` returns the rows of the "in progress" panel from facts alone.
 
-A row is the state of a thing he asked for whose first answer his screen has not drawn yet; which of them the panel lists is the request ledger's say (chatledger.py, panelrows.py), this gives the state each shows. Nothing is stored and nothing is written: the same facts give the same rows, so a
+A row is the state of a thing he asked for whose first answer his screen has not drawn yet. The panel does not list these rows (it lists promise records, promiserows.py); they drive the handoff-due notice (handoff.py). Nothing is stored and nothing is written: the same facts give the same rows, so a
 restart gives the same rows. This module reads no file, no clock and no global, and imports nothing of the app but deliveryqueue (pure as well). Only stripsource.py calls it; stripfacts.py reads the facts from the files.
 
 Facts: one dict of plain data. Times are epoch seconds (float). A fact dated after `now` is not known yet and is ignored, so one fact set can be asked at several
@@ -39,8 +39,8 @@ Row life, per message of his that has work launched in its turn (the state names
   answer-ready the same, but the chat's last message is a drawn answer: the reply is held and draws after his next message (never above it). Nothing is stored or sent. Held for
                HANDOFF_AFTER (24 h) or more, counted from the reply's time (not from the row's last change), the row says `due_handoff`
   delivered    any such reply is drawn (chat-rendered.log says so): the row is gone at once (no row is returned). The board item the request turned into is no row either,
-               open or not (panelrows.py: the panel holds what he asked and has not received; the item's own life stays on the board). A reply labelled pre-answer
-               (such as "this became item N") does not end the request while its item is open: the ledger keeps the row, drawn as working, until the result is drawn
+               open or not (the item's own life stays on the board). A reply labelled pre-answer
+               (such as "this became item N") does not end the request while its item is open
   passed       a deliver-now or answer-ready reply, never drawn, after which he typed a message AND the screen drew a newer reply (deliveryqueue.decide, reason "passed"): the
                conversation has moved on, so no row is returned and nothing delivers it late. It stays in its own place in the history. If work that grew from his
                message still runs, the row stays, as `working`, with no reply to deliver
@@ -80,7 +80,7 @@ BAD_ENDS = ("failed", "stopped")
 
 @dataclass(frozen=True)
 class Row:
-    message: str                # id of his message (the transcript uuid; the request ledger's row is `p:` and this)
+    message: str                # id of his message (the transcript uuid;)
     text: str                   # its first TEXT_CHARS characters
     state: str                  # open, working, deliver-now, answer-ready, stuck
     why: str = ""               # stuck: failed, stopped, dead, asleep
@@ -91,7 +91,7 @@ class Row:
     reply_head: str = ""        # deliver-now, answer-ready: the first HEAD_CHARS characters of the reply, one line, an ellipsis when cut ("" when the reply has no text fact)
     due_handoff: bool = False   # answer-ready: the reply has been held HANDOFF_AFTER or more (from the reply's time)
     sent: float | None = None   # when he sent the message (the time its bubble shows); unlike `since` it never moves with the state
-    handoffs: tuple = ()        # the ids of the stackshot messages the row's work sent (a board item filed for one of them stands in for the row: panelrows.py)
+    handoffs: tuple = ()        # the ids of the stackshot messages the row's work sent
     only_handoffs: bool = False  # every work of the row is such a message
 
 
@@ -251,6 +251,17 @@ def project(facts: dict, now: float) -> list[Row]:
             rows.append(replace(row, text=text, sent=m.get("ts"), handoffs=tuple(dict.fromkeys(i for w in work if w.get("kind") in HANDOFF_KINDS for i in w.get("ids") or ())),
                                 only_handoffs=all(w.get("kind") in HANDOFF_KINDS for w in work)))
     return rows
+
+
+def handoffs_of(facts: dict, mid: str, now: float) -> tuple:
+    """The ids of the stackshot messages and created items (`create:board#N`) the work of message `mid`'s turn sent."""
+    messages = _earliest(_known(facts.get("messages"), now), "id")
+    m = messages.get(mid)
+    if m is None:
+        return ()
+    owners, turn = owner_texts(messages.values()), m.get("turn") or m.get("id")
+    return tuple(dict.fromkeys(i for w in _earliest(_known(facts.get("launched"), now), "id").values()
+                               if w.get("turn") == turn and w.get("kind") in HANDOFF_KINDS and counts_as_work(w, owners) for i in w.get("ids") or ()))
 
 
 def reply_status(facts: dict, now: float) -> dict:

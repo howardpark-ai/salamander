@@ -83,7 +83,6 @@ def test_the_bar_is_drawn_in_the_phone_rule_only():
     assert not re.search(r"#v3-tabs[^{]*\{[^}]*display:\s*flex", outside)
     assert re.search(r'#v3-tabs \{[^}]*display: flex', phone)
     assert "v3-bar-search" not in css and "v3-bar-search" not in RAIL_JS.read_text(), "the bar has no search icon: the drawer's box is the way to Search"
-    assert re.search(r'@media \(max-width: 760px\) \{ html\[data-ui="v3"\] #v3-bar #v3-board \{ display: none; \} \}', css), "the bar's Board button is hidden on a phone only"
     for kept in ("#sidebar #v3-go-chat", "#sidebar #v3-go-overview", "#sidebar #v3-screens"):
         assert kept not in phone, f"the drawer holds both groups whole: {kept} is not taken out"
 

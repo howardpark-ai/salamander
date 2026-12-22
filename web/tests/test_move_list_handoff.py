@@ -7,7 +7,7 @@ Held here, on made-up transcripts and a fake post (the board is never called):
   - a post that fails is not recorded: the next tick inside ten minutes does not try again, the first one after them does, and one that then works is recorded;
   - a filing whose record cannot be written is not counted, and is tried again after the same wait;
   - a reply that is drawn (the row is gone from the strip) files nothing, before the day or after it, and a reply drawn after its item was filed files nothing more;
-  - the words: plain English, a subject of at most 80 characters with the scope in front, no reply text, where to press;
+  - the words: plain English, a subject of at most 80 characters with the scope in front, no reply text, what to do;
   - the board client's call: the arguments it is run with, the item read from stdout, a refusal raised.
 
 All names are invented. Each test writes under its own tmp_path, which pytest removes."""
@@ -143,7 +143,7 @@ def test_the_words_are_plain_and_the_subject_is_short(w):
     [row] = due_rows(w)
     subject, text = HO.words(row, "Ava", "alpha")
     assert subject == "[alpha] A reply from Ava has waited a day unread"
-    assert "waited a day" in text and "In-progress panel" in text
+    assert "waited a day" in text and "Ask about it in the chat" in text
     assert HELD not in text and HELD not in subject and "starts" not in text      # no reply text travels with the item
     long_subject, _ = HO.words(row, "N" * 200, "alpha")
     assert len(long_subject) <= HO.SUBJECT_MAX

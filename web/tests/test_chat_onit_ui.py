@@ -27,7 +27,7 @@ second list is what the chat session has promised to report back and has not yet
   - under the bar a list scrolled to its end is cut 4 px below the selected tab's underline, never on it, and a list scrolls inside its own box (both held on v3, with the 40vh cap of
     cap_lists put on the list, as v3 does not bound it itself);
   - a row says its state after its time: "Working" for a working line and "Reply ready" (the accent pill) for an answer-ready one; only the oldest answer-ready row is a
-    button for the keyboard and a screen reader (accent left border, pointer); a press or Enter on it posts the held reply to api/chat/open, and the board item's link inside it does not press the row (the press itself, its refusal and the other states are test_chat_press_ui.py).
+    button for the keyboard and a screen reader (accent left border, pointer); a press or Enter on it posts the held reply to api/chat/open (the press itself, its refusal and the other states are test_chat_press_ui.py).
 
 What a wrong answer costs: a promise nobody sees, a bar that pushes the thread off a phone, a list the keyboard cannot reach, a page that scrolls sideways, a chat
 change that leaks into every session's view. Runs in a headless Chromium when one is installed (conftest.py: `served`, `browser`), else is skipped; GitHub CI runs
@@ -136,8 +136,8 @@ ROWS ="""(() => { const probe = (v) => { const i = document.createElement('i'); 
 
 def aged(base: int) -> list[dict]:
     """The four lines of promises() as they read at `base` (epoch seconds): 4.5 hours ("5 hours ago"), 2 days, 3 minutes and none."""
-    return [{"text": "Promise 11", "at": base - 9 * 1800}, {"text": "Promise 12", "at": base - (2 * DAY + 3600)},
-            {"text": "Promise 13", "at": base - 180}, {"text": "Promise 14", "at": base}]
+    return [{"text": "Promise 11", "sent": base - 9 * 1800}, {"text": "Promise 12", "sent": base - (2 * DAY + 3600)},
+            {"text": "Promise 13", "sent": base - 180}, {"text": "Promise 14", "sent": base}]
 
 
 def freeze(browser, now: int) -> None:
@@ -162,10 +162,10 @@ def test_a_row_shows_its_time_since_on_its_first_row_above_the_topic_in_no_tone(
     # v3 draws the time once, as `.v3-ago`, at the end of the title's line (the status card: test_chat_onit_status_card_ui.py): inside the row, the same words (`above` reads: level with the title and after it; `atTitleStart`: the title starts after the state mark)
     assert all(r["inline"]["above"] and r["inline"]["left"] and r["inline"]["atTitleStart"] for r in rows), rows
     assert [r["inline"]["text"] for r in rows] == [r["meta"][0]["text"] for r in rows], rows
-    # the exact time, said "since" (these rows have only the time their line was set), in the zone the server names (SALA_TZ; conftest sets Asia/Dubai, so its label is not KST): the clock, the date on an older day, then the label
-    assert all(re.fullmatch(r"since (\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d \S+", m["tip"]) for r in rows for m in r["meta"]), got
+    # the exact time, said "asked", in the zone the server names (SALA_TZ; conftest sets Asia/Dubai, so its label is not KST): the clock, the date on an older day, then the label
+    assert all(re.fullmatch(r"asked (\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d \S+", m["tip"]) for r in rows for m in r["meta"]), got
     # the exact time stays on every row's tooltip, old or new
-    assert all(re.fullmatch(r"since (\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d \S+", r["tip"]) for r in rows), rows
+    assert all(re.fullmatch(r"asked (\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d \S+", r["tip"]) for r in rows), rows
     # the minute's repaint moves the words in place: ten minutes on, "3 min ago" is "13 min ago"
     freeze(browser, base + 600)
     assert [r["meta"][0]["text"] for r in browser.evaluate(ROWS)["rows"]] == ["5 hours ago", "2 days ago", "13 min ago", "10 min ago"]
@@ -193,47 +193,6 @@ def test_a_very_long_title_is_cut_with_an_ellipsis_and_the_row_stays_two_rows_wi
     assert abs(long["height"] - short["height"]) <= 1 and long["height"] <= 66, (short, long)
     # the time is at the end of the title's line (the status card), inside the row, long title or short
     assert short["above"] and short["inside"] and long["above"] and long["inside"], (short, long)
-
-
-LINKED = """(() => { const sel = (id) => [...document.querySelectorAll('#' + id + ' .wait-row')].map((r) => { const a = r.querySelector('button.v3-title'), id = r.querySelector('.wait-id');
-  const cs = a ? getComputedStyle(a) : null;
-  return { id: id ? id.className + '|' + id.textContent : null, link: a ? { cls: a.className, url: a.dataset.url, did: a.dataset.id, tag: a.tagName, text: a.textContent, title: a.title,
-    color: cs.color, deco: cs.textDecorationLine } : null, plain: r.querySelector('.wait-title') ? r.querySelector('.wait-title').textContent : null }; });
-  return { move: sel('chat-strip-wait-panel'), onit: sel('chat-strip-onit-panel') }; })()"""
-
-
-@pytest.mark.parametrize("size", SIZES)
-def test_a_line_that_belongs_to_a_board_item_links_to_it_like_a_row_of_the_first_list_and_a_line_without_one_does_not(served, browser, monkeypatch, size):
-    item = {"id": "demo#1", "url": "https://example.com/moves/1"}
-    motion = [dict(line("Report on the first move", 3600), item=item), line("A line with no item", 60)]
-    open_strip(browser, served, monkeypatch, size, motion=motion)
-    got = browser.evaluate(LINKED)
-    first = got["move"][0]
-    linked, plain = got["onit"]
-    assert first["link"] and first["link"]["tag"] == "BUTTON" and first["link"]["url"].startswith("http") and first["link"]["did"], first   # v3: a button with its address and id (a press raises an event; no window opens)
-    assert linked["id"] == first["id"] == "wait-id|demo#1", got
-    # the same classes, address, target, rel, colour and underline as the first list's link; only the words differ (the line's own text)
-    assert {k: v for k, v in linked["link"].items() if k != "text"} == {k: v for k, v in first["link"].items() if k != "text"}, got
-    assert linked["link"]["text"] == "Report on the first move"
-    assert plain == {"id": None, "link": None, "plain": "A line with no item"}, plain
-    # the row is the same under the second theme as under the first: the link keeps the first list's colour there too
-    for theme in ("light", "dark"):
-        browser.evaluate("document.documentElement.setAttribute('data-theme', %s); ''" % json.dumps(theme))
-        both = browser.evaluate(LINKED)
-        assert both["onit"][0]["link"]["color"] == both["move"][0]["link"]["color"], (theme, both)
-        assert both["onit"][0]["link"]["deco"] == both["move"][0]["link"]["deco"], (theme, both)
-
-
-@pytest.mark.parametrize("size", SIZES)
-def test_a_line_naming_its_own_item_draws_no_number_and_a_line_naming_another_item_keeps_the_number(served, browser, monkeypatch, size):
-    item = {"id": "demo#1", "url": "https://example.com/moves/1"}
-    # the page's server marks a line `named` when its text already holds its item's id (chatpage.names_item, covered in test_chat_onit.py); this
-    # stub hands the strip the rows as that server would
-    motion = [dict(line("Report on the first move (demo#1)", 3600), item={**item, "named": True}), dict(line("Report on demo#2 for the first move", 60), item=item)]
-    open_strip(browser, served, monkeypatch, size, motion=motion)
-    text = browser.evaluate("[...document.querySelectorAll('#chat-strip-onit-panel .wait-row .wait-subj')].map((n) => n.textContent)")
-    # a named line draws no number label and its whole text is the link; a line naming another item keeps its item's number
-    assert text == ["Report on the first move (demo#1)", "demo#1Report on demo#2 for the first move"], text
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -418,9 +377,9 @@ def test_a_working_row_and_a_ready_row_are_worded_and_drawn_apart_and_only_the_o
     got = browser.evaluate(STATE_ROWS)
     rows = {r["title"]: r for r in got["rows"]}
     assert got["sideways"] is False and len(rows) == 4, got
-    assert [rows[t]["label"] for t in ("Working line", "Item line", "Ready line", "Ready, second")] == ["Working", "Reply ready", "Reply ready", "Reply ready"], got
+    assert [rows[t]["label"] for t in ("Working line", "Oldest line", "Ready line", "Ready, second")] == ["Working", "Reply ready", "Reply ready", "Reply ready"], got
     assert all(r["inside"] for r in got["rows"]), got                                                      # the label is on the row at every width
-    work, oldest, newer = rows["Working line"], rows["Item line"], rows["Ready line"]
+    work, oldest, newer = rows["Working line"], rows["Oldest line"], rows["Ready line"]
     assert (work["role"], work["tab"], work["pill"], work["bar"], work["cursor"] == "pointer") == (None, None, False, False, False), work
     assert (oldest["role"], oldest["tab"], oldest["pill"], oldest["bar"], oldest["cursor"]) == ("button", "0", True, False, "pointer"), oldest
     assert (newer["role"], newer["tab"], newer["pill"], newer["cursor"] == "pointer") == (None, None, True, False), newer      # held one at a time
@@ -434,25 +393,6 @@ def test_the_state_words_are_korean_on_a_korean_page(served, browser, monkeypatc
     assert wait_for(browser, "[...document.querySelectorAll('#chat-strip-onit-panel .back-state')].map((n) => n.textContent).join('|') === " + json.dumps("|".join(want)), 10.0)
 
 
-REPLIED_ROWS = """(() => { const now = Math.floor(Date.now() / 1000);
-  const label = (m) => chatBackRow(m, now).querySelector('.back-state').textContent;
-  const row = (m) => { const r = chatBackRow(m, now); return { cls: r.querySelector('.back-state').className, role: r.getAttribute('role'), tab: r.getAttribute('tabindex'), text: r.querySelector('.wait-title, .wait-link').textContent }; };
-  return { replied: label({ text: 'row A', at: now - 50, state: 'working', replied: true }), open: label({ text: 'row B', at: now - 50, state: 'open', replied: true }),
-    plain: label({ text: 'row C', at: now - 50, state: 'working' }), stored: label({ text: 'row D', at: now - 50, replied: true }),
-    arrived: label({ text: 'row E', at: now - 50, state: 'arrived', replied: true }), shape: row({ text: 'row A', at: now - 50, state: 'working', replied: true }) }; })()"""
-
-
-def test_a_working_row_with_a_drawn_reply_says_answered_and_still_working(served, browser, monkeypatch):
-    open_states(browser, served, monkeypatch, DESKTOP)
-    got = browser.evaluate(REPLIED_ROWS)
-    assert got["replied"] == "Answered \u00b7 still working", got
-    assert got["plain"] == "Working" and got["stored"] == "Working" and got["open"] == "Working" and got["arrived"] == "Arrived", got
-    assert got["shape"]["cls"] == "back-state working" and got["shape"]["role"] is None and got["shape"]["tab"] is None and got["shape"]["text"] == "row A", got
-    browser.evaluate("SalaI18n.setLang('ko'); ''")
-    ko = browser.evaluate(REPLIED_ROWS)
-    assert ko["replied"] == "\ub2f5\ubcc0\ub428 \u00b7 \uc791\uc5c5 \uacc4\uc18d" and ko["plain"] == cp(0xC791, 0xC5C5, 0x20, 0xC911), ko
-
-
 PRESS_SPY = """(() => { window.__press = []; const real = window.fetch;
   window.fetch = (u, o) => {
     if (String(u).startsWith("api/chat/open")) { window.__press.push(JSON.parse(o.body)); return Promise.resolve(new Response(JSON.stringify({ uuid: "x", items: [], no_addresses: true, session: false }), { status: 200, headers: { "Content-Type": "application/json" } })); }   // no session: the row stays a button, so each key can press it
@@ -462,11 +402,11 @@ PRESS_SPY = """(() => { window.__press = []; const real = window.fetch;
 
 
 @pytest.mark.parametrize("width", [1280, 390])
-def test_a_press_or_a_key_on_the_oldest_ready_row_posts_its_reply_to_the_open_route_and_the_item_link_inside_does_not_press_the_row(served, browser, monkeypatch, width):
+def test_a_press_or_a_key_on_the_pressable_row_posts_its_reply_to_the_open_route(served, browser, monkeypatch, width):
     open_states(browser, served, monkeypatch, (width, 844))
     browser.evaluate(SPY_POST)
     browser.evaluate(PRESS_SPY)
-    oldest = ROW % json.dumps("Item line")
+    oldest = ROW % json.dumps("Oldest line")
     # a working row and a newer ready row are no button
     browser.evaluate(ROW % json.dumps("Working line") + ".click(); ''")
     browser.evaluate(ROW % json.dumps("Ready line") + ".click(); ''")
@@ -483,12 +423,7 @@ def test_a_press_or_a_key_on_the_oldest_ready_row_posts_its_reply_to_the_open_ro
     browser.evaluate(oldest + ".focus(); ''")
     key(browser, " ", "Space", 32, " ")
     assert wait_for(browser, "window.__press.length === 3", 5.0)
-    # the item's link keeps its own click (it opens the item, so it is the last step: it moves the focus): the row is not pressed
-    link = oldest + ".querySelector('button.v3-title')"
-    assert browser.evaluate(f"[{link}.dataset.url, {link}.tagName]") == ["https://example.com/moves/seven", "BUTTON"]
-    browser.evaluate(link + ".click(); ''")
-    time.sleep(0.3)
-    assert browser.evaluate("window.__press") == [{"uuid": "u-item"}] * 3 and browser.evaluate("window.__posts") == []
+    assert browser.evaluate("window.__press") == [{"uuid": "u-oldest"}] * 3 and browser.evaluate("window.__posts") == []
     assert browser.evaluate("window.__errs") == []
 
 

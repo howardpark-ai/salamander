@@ -51,6 +51,12 @@ def locked(tmp_path):
         os.close(fd)
 
 
+@pytest.fixture(autouse=True)
+def own_config(tmp_path, monkeypatch):
+    """The groups table is read from the config folder: an empty one of its own, never the real one."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "no-xdg"))
+
+
 def mark_off(state: Path, *names: str) -> None:
     (state / "job-off").mkdir(parents=True, exist_ok=True)
     for n in names:

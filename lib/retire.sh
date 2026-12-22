@@ -205,11 +205,11 @@ proj=""
 # the session's own pane, by an exact target (a plain `-t 0` was the CALLER's window 0: common.sh EXACT TMUX SESSION TARGETS); the first pane of the
 # session that runs a claude (any window), the resolved one when --id named it
 pane=""; panepid=""; cpid=""
-if [ -n "$RESOLVED_PANE" ]; then pane=$RESOLVED_PANE; panepid=$(tmux display -p -t "$pane" '#{pane_pid}'); cpid=$(claude_pid_under "$panepid" || true)
+if [ -n "$RESOLVED_PANE" ]; then pane=$RESOLVED_PANE; panepid=$(tmux display -p -t "$pane" '#{pane_pid}'); cpid=$(claude_pid_registered "$panepid" || true)
 else
     while read -r pn pp; do
         [ -n "$pn" ] || continue
-        c=$(claude_pid_under "$pp" || true)
+        c=$(claude_pid_registered "$pp" || true)
         if [ -n "$c" ]; then pane=$pn; panepid=$pp; cpid=$c; break; fi
     done < <(tmux list-panes -s -t "$(tmux_win_t "$name")" -F '#{pane_id} #{pane_pid}')
 fi
@@ -352,7 +352,7 @@ retire_still_same() {  # → 0 the pane is the one the checks above passed; 1 wi
         if [ -n "$nc" ] || ! is_sleeping "$name"; then RV_WHY="'$name' is not the session this retire started on (it woke up: a claude runs in its pane now)"; return 1; fi
         return 0
     fi
-    nc=$(claude_pid_under "$panepid" || true)
+    nc=$(claude_pid_registered "$panepid" || true)
     if [ "$nc" != "$cpid" ]; then RV_WHY="'$name' is not the session this retire started on (the claude in its pane is another process now)"; return 1; fi
     if [ -n "$uuid" ]; then
         registry_conv_r nu "$cpid"

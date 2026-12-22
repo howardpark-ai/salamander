@@ -123,23 +123,11 @@ def test_valid_file_ref(ref, ok):
 def live(tmp_path):
     """The app on a real loopback port (uvicorn), for a body that arrives in pieces: the test client hands the app the
     whole body at once."""
-    import socket
-    import threading
-
-    import uvicorn
 
     def start(**kw):
         _, settings = make(tmp_path, **kw)
-        with socket.socket() as sk:
-            sk.bind(("127.0.0.1", 0))
-            port = sk.getsockname()[1]
-        server = uvicorn.Server(uvicorn.Config(create_app(settings), host="127.0.0.1", port=port, log_level="warning"))
-        threading.Thread(target=server.run, daemon=True).start()
-        for _ in range(100):
-            if server.started:
-                break
-            time.sleep(0.05)
-        assert server.started
+        from helpers_serve import serve_app
+        server, _, port = serve_app(create_app(settings))
         servers.append(server)
         return f"http://127.0.0.1:{port}", settings
 

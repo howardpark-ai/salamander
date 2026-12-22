@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The monthly usage cap (lib/watch.sh "THE MONTHLY CAP", ld_cap_tick, ld_cap_expire; lib/common.sh lane_dormant_capped; lib/lane.sh
-# pane_cut_turn and the lane fallback). A lane can be stopped by a MONTHLY cap: the provider's 429 says the account crossed its monthly
+# lane_cut and the lane fallback). A lane can be stopped by a MONTHLY cap: the provider's 429 says the account crossed its monthly
 # usage threshold and when access returns. The limit watch used to treat it as a passing rate limit: the lane never went dormant, so no
 # fallback ran, every pane was told again and again to handle its last message (which restarts the 429 retry loop) and the same
 # "lane working again" post came over and over.
@@ -14,7 +14,8 @@
 #     handle its last message (the retry loop's restart).
 #   THE MOVE: the fixture sessions move to the fallback lane (the lane map's, not a name in the code); a session already on the
 #     fallback stays (not relaunched); a session of another lane stays; a pane that is MID-TURN (busy for ever, a retry loop) is moved
-#     too, its turn cut by one Escape (pane_cut_turn), a pane that was idle gets no Escape; a PINNED session on the capped lane (also mid-turn)
+#     too, its turn cut by stopping its claude by PID (lane_cut: no Escape, which the CLI records as the user stopping the work), a pane that
+#     was idle is neither signalled nor sent an Escape; a PINNED session on the capped lane (also mid-turn)
 #     is neither cut nor moved and is listed as skipped (pinned), in the plan and in the operation's log.
 #   ONE POST: exactly one post across the whole episode, naming the lane, the regain day and the fallback; more ticks after the move add none.
 #   THE END: the regain time passing brings the lane back by itself (the record alone, no probe); no post of its own.
@@ -70,7 +71,7 @@ export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_SOCK_LOG="$H
 POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"   # one post per record, '%%' between them
 export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off SALA_STUCK_POST=off
 export SALA_LIMIT_PSTART="*=0"   # the records here are dated before the fake claudes started: every pane's process "started" at 0
-export SALA_IDLE_SETTLE=3 SALA_CUT_WAIT=30   # short, so the cut pane is idle for the relaunch after seconds, not ten
+export SALA_IDLE_SETTLE=3
 export SALA_LANE_BEDROCK_CREDENTIALS_FILE="$HOME/.aws/credentials"
 export SALA_OP_CLAUDE="$HOME/fake-helper" SALA_OP_POLL=1 SALA_OP_LOCK_WAIT=5 SALA_OP_SWEEP_WAIT=120 SALA_OP_SETTLE_WAIT=120 \
        SALA_OP_STUCK_TURNS=7 SALA_OP_STUCK_TIME=30 SALA_OP_HELPER_CWD="$HOME" SALA_RETRY_EVERY=2 SALA_RETRY_WINDOW=120 SALA_LANE_FALLBACK_WAIT=240
@@ -107,6 +108,7 @@ cap_rec() {  # <uuid> <epoch> <regain epoch> [variant]: the sanitized monthly-ca
 told() { local n; n=$(grep -c "^$1 .*Your lane" "$FAKE_SOCK_LOG" 2>/dev/null); echo "${n:-0}"; }   # lifter pushes to a pane's messaging socket
 pushed() { local n; n=$(grep -c "^$1 " "$FAKE_SOCK_LOG" 2>/dev/null); echo "${n:-0}"; }          # anything at all pushed to that pane
 escs() { local n; n=$(grep -c "^esc $1 " "$FAKE_LOG" 2>/dev/null); echo "${n:-0}"; }             # the Escapes the fake got
+terms() { local n; n=$(grep -c "^term $1 " "$FAKE_LOG" 2>/dev/null); echo "${n:-0}"; }            # the SIGTERMs it got
 NOW=$(date +%s); R=$(( NOW / 60 * 60 + 2 * 86400 ))   # the regain time: a whole minute, two days ahead
 RISO=$(date -u -d "@$R" +%Y-%m-%dT%H:%M:%SZ)
 UA=$(uuid 1); UB=$(uuid 2); UC=$(uuid 3); UK=$(uuid 4); UP=$(uuid 5)
@@ -118,7 +120,7 @@ lane_write sala-test-a subscription-2; lane_write sala-test-b subscription-2; la
 "$SALA" lane pin sala-test-p subscription-2 >/dev/null 2>&1   # p is pinned to the capped lane: a bulk move (the fallback) must leave it alone
 [ "$(proc_lane "$(cpid a)")|$(proc_lane "$(cpid b)")|$(proc_lane "$(cpid c)")|$(proc_lane "$(cpid k)")" = "subscription-2|subscription-2|bedrock|subscription-1" ] \
     && ok "a and b run on subscription-2, c on bedrock, k on subscription-1" || bad "lanes: $(proc_lane "$(cpid a)") $(proc_lane "$(cpid b)") $(proc_lane "$(cpid c)") $(proc_lane "$(cpid k)")"
-set_reg_status "$(cpid p)" busy; set_reg_status "$(cpid b)" busy   # b is in the retry loop: the registry says busy and nothing ends it but an Escape
+set_reg_status "$(cpid p)" busy; set_reg_status "$(cpid b)" busy   # b is in the retry loop: the registry says busy and nothing ends it but cutting the turn
 [ -n "$(is_idle_reason "$(cpid b)")" ] && [ -z "$(is_idle_reason "$(cpid a)")" ] && ok "b reads as busy, a as idle (the idle-aware relaunch would skip b)" || bad "idle reasons: b '$(is_idle_reason "$(cpid b)")' a '$(is_idle_reason "$(cpid a)")'"
 [ "$(lane_fallback_of subscription-2)" = bedrock ] && ok "the Team lane's fallback (the lane map) is bedrock" || bad "fallback: $(lane_fallback_of subscription-2)"
 
@@ -158,8 +160,8 @@ wait_lock
 [ "$(lane_row sala-test-a)|$(lane_row sala-test-b)|$(lane_row sala-test-c)|$(lane_row sala-test-k)" = "bedrock|bedrock|bedrock|subscription-1" ] \
     && ok "a and b recorded on the fallback lane (bedrock); c was there; k (Ultra) untouched" || bad "rows: $(lane_row sala-test-a) $(lane_row sala-test-b) $(lane_row sala-test-c) $(lane_row sala-test-k)"
 waitfor "[ \"\$(proc_lane \"\$(cpid a)\")\" = bedrock ] && [ \"\$(proc_lane \"\$(cpid b)\")\" = bedrock ]" 240 && ok "a and b run on bedrock (proc_lane)" || bad "running lanes: a $(proc_lane "$(cpid a)") b $(proc_lane "$(cpid b)")"
-[ "$(escs "$UB")" -ge 1 ] && [ "$(starts "$UB")" -gt "$sb" ] && ok "b, mid-turn, was moved: its turn cut by an Escape, then relaunched on bedrock" || bad "b: escapes $(escs "$UB"), starts $(starts "$UB")/$sb"
-[ "$(escs "$UA")" = 0 ] && [ "$(starts "$UA")" -gt "$sa" ] && ok "a, idle, was relaunched with no Escape sent to it" || bad "a: escapes $(escs "$UA"), starts $(starts "$UA")/$sa"
+[ "$(escs "$UB")" = 0 ] && [ "$(terms "$UB")" = 1 ] && [ "$(starts "$UB")" -gt "$sb" ] && ok "b, mid-turn, was moved: its turn cut by stopping claude (no Escape), then relaunched on bedrock" || bad "b: escapes $(escs "$UB"), signals $(terms "$UB"), starts $(starts "$UB")/$sb"
+[ "$(escs "$UA")" = 0 ] && [ "$(terms "$UA")" = 0 ] && [ "$(starts "$UA")" -gt "$sa" ] && ok "a, idle, was relaunched by /exit: no Escape and no signal" || bad "a: escapes $(escs "$UA"), starts $(starts "$UA")/$sa"
 [ "$(starts "$UC")" = "$sc" ] && [ "$(escs "$UC")" = 0 ] && ok "c, already on the fallback lane, was not relaunched or touched" || bad "c: starts $(starts "$UC")/$sc escapes $(escs "$UC")"
 [ "$(lane_row sala-test-p)" = subscription-2 ] && [ "$(starts "$UP")" = "$sp" ] && [ "$(escs "$UP")" = 0 ] && [ -n "$(is_idle_reason "$(cpid p)")" ] && ok "p, pinned and mid-turn on the capped lane, was neither cut nor moved nor relaunched" || bad "p: row $(lane_row sala-test-p), starts $(starts "$UP")/$sp, escapes $(escs "$UP")"
 grep -rqF "skipped (pinned to subscription-2): sala-test-p" "$HOME/.claude/salamander-op-$W1.log" 2>/dev/null && ok "the operation's log lists p as skipped (pinned)" || bad "op log: $(tail -12 "$HOME/.claude/salamander-op-$W1.log" 2>/dev/null)"

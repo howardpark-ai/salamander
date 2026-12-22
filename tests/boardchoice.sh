@@ -258,6 +258,12 @@ out=$(python3 "$HOME/fc/client.py" post question-close --request-id never-filed 
 rq=$(lastq 'o["request-id"]'); python3 "$HOME/fc/client.py" post question-close --request-id "$rq" --sender sala-choice >/dev/null
 out=$(python3 "$HOME/fc/client.py" post question-close --request-id "$rq" --sender sala-choice); [ "$?" = 0 ] && case "$out" in *"already closed") ok "a repeat: already closed, exit 0";; *) bad "repeat: '$out'";; esac
 
+echo "== two sessions showing the same window in the same second"
+nowsave=$(declare -f _now_r); _now_r() { printf -v "$1" '%s' 1800000000; }   # the clock held still: both raises read one second
+mkwin s1 "$S/fruit"; mkwin s2 "$S/fruit"; inst s1; inst s2; eval "$nowsave"
+I1=$(sk s1 bitem); I2=$(sk s2 bitem)
+[ -n "$I1" ] && [ -n "$I2" ] && [ "$I1" != "$I2" ] && ok "each session has its own item" || bad "same second: items '$I1' and '$I2'"
+
 echo "== a moot close the client cannot take: one try per tick, four ticks, then given up"
 export FAKE_CLIENT_NOCLOSE=1
 mkwin mt "$S/fruit"; inst mt; MI=$(sk mt bitem); sendkey mt x; c0=$(cn); wtick mt

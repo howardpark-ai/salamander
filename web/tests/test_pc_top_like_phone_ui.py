@@ -4,8 +4,7 @@ is installed, GitHub CI runs it). All names are invented.
 Held, at 1280 x 800 and 390 x 844, in the light and the dark scheme:
   - the page top has no strip: the Your move tab, Reload and Shell are not drawn in the bar, the bar has no height, the Your move row is in the sidebar (the drawer on a
     phone), Reload and Shell are rows of the account popup, and the count is in the waiting band above the input ("Waiting for an answer . N");
-  - every card of the two lists opens and shows its ask, its options and the link to its page: a row of the Your move list that asks something, a row that is a step,
-    and a card of the waiting band. On a wide screen the title opens the row in place; on a phone it opens the item's sheet, which holds the same words and a link to the
+  - every card of the Your move list opens and shows its ask, its options and the link to its page: a row of the Your move list that asks something and a row that is a step. On a wide screen the title opens the row in place; on a phone it opens the item's sheet, which holds the same words and a link to the
     page. (The words come from the item's own read, api/v3/item/<key>, which the test answers.)"""
 
 from __future__ import annotations
@@ -25,7 +24,6 @@ from helpers_v3_strip_ui import DESKTOP, FRAME_ORIGIN, PHONE, open_v3, tap_node
 SIZES = [pytest.param(DESKTOP, id="1280"), pytest.param(PHONE, id="390")]
 
 ASK5 = "Decide: Ship the demo on Friday? \u00b7 Recommend: Ship it \u00b7 Stakes: The demo day slot \u00b7 By: no date"
-ASK7 = "Decide: Which venue do we book? \u00b7 Recommend: Harbor hall \u00b7 Stakes: The offsite \u00b7 By: no date"
 
 
 def item(key: str, title: str, **over) -> dict:
@@ -37,7 +35,6 @@ def item(key: str, title: str, **over) -> dict:
 ITEMS = {
     "5": item("5", "Approve the demo budget", ask=ASK5, ask_ref="ref-5", options=["Ship it", "Wait a week"]),
     "6": item("6", "Pick a venue", step="Book the room by Friday."),
-    "7": item("7", "Book the offsite", ask=ASK7, ask_ref="ref-7", options=["Harbor hall", "Pier room"]),
 }
 
 # the item route (api/v3/item/<key>) answered from ITEMS; the rest of the page talks to the real server
@@ -51,8 +48,7 @@ def world() -> dict:
     return api_chat(
         waiting=[{"id": "demo#5", "subject": "Approve the demo budget", "url": FRAME_ORIGIN + "/?item=demo/5"},
                  {"id": "demo#6", "subject": "Pick a venue", "url": FRAME_ORIGIN + "/?item=demo/6", "kind": "step"}],
-        motion=[{"text": "Book the offsite", "state": "working", "why": "", "at": now - 300, "sent": now - 400, "item": {"id": "demo#7", "url": FRAME_ORIGIN + "/?item=demo/7", "named": True}},
-                {"text": "Draw slide 4", "state": "working", "why": "", "at": now - 20, "sent": now - 60}])
+        motion=[{"text": "Book the offsite", "state": "working", "sent": now - 400}, {"text": "Draw slide 4", "state": "working", "sent": now - 60}])
 
 
 def show(browser, served, monkeypatch, size, dark) -> None:
@@ -97,8 +93,7 @@ def title_of(key: str) -> str:
 
 
 CARDS = [pytest.param("5", "Ship the demo on Friday?", ["Ship it", "Wait a week"], id="your-move-decision"),
-         pytest.param("6", "Book the room by Friday.", [], id="your-move-step"),
-         pytest.param("7", "Which venue do we book?", ["Harbor hall", "Pier room"], id="band-decision")]
+         pytest.param("6", "Book the room by Friday.", [], id="your-move-step")]
 
 
 @pytest.mark.parametrize("dark", SCHEMES)
@@ -106,9 +101,8 @@ CARDS = [pytest.param("5", "Ship the demo on Friday?", ["Ship it", "Wait a week"
 @pytest.mark.parametrize("key, words, options", CARDS)
 def test_every_card_opens_with_its_words_and_its_page(served, browser, monkeypatch, size, dark, key, words, options):
     show(browser, served, monkeypatch, size, dark)
-    if key != "7":
-        browser.evaluate("chatOpenList('move'); ''")
-        assert wait_for(browser, "!document.getElementById('chat-strip-wait-panel').hidden", 10.0)
+    browser.evaluate("chatOpenList('move'); ''")
+    assert wait_for(browser, "!document.getElementById('chat-strip-wait-panel').hidden", 10.0)
     assert wait_for(browser, f"!!({title_of(key)})", 10.0)
     tap_node(browser, title_of(key))
     if size == PHONE:

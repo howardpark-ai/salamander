@@ -260,7 +260,7 @@ def test_the_shape_carries_the_new_fields_only_when_set():
 def test_the_page_maps_both_new_states_to_their_look():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     line = next(x for x in js.splitlines() if x.startswith("const BACK_COMPUTED"))
-    assert '"deliver-now": "arrived"' in line and '"answer-ready": "held"' in line      # held: the "Reply ready" pill, the reply's words, a press on the oldest
+    assert 'arrived: "arrived"' in line and '"answer-ready": "held"' in line      # held: the "Reply ready" pill, the reply's words, a press
     assert 'BACK_COMPUTED[m.state] || "working"' in js                # an unknown state still draws, as Working
 
 

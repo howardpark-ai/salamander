@@ -5,8 +5,7 @@ Pure functions over what the server already reads, so each can be tested alone:
   cards(text, host)   the link cards under a message: a /mockup/<n> link of this site and a claude.ai artifact link (chatkeep.with_cards)
   waiting(board_doc, your_move)    the owner's moves: stackshot's whole Your move list (yourmove.py) when there is one, else the board feed (board.py's cache)
   assemble(...)                    the whole answer: whether a session is set, its name, whether it is live, sleeping or absent and works, the count of kept-back lines,
-                                   the moves, and the rows of the "in progress" panel (the strip's second list), computed from the conversation record and the
-                                   chat-rendered log on each read (stripsource.py): nothing is stored
+                                   the moves, and the rows of the "Waiting for an answer" panel: the session's open promise records (promiserows.py)
 
 No address is ever fetched from here and no file is read for a card: a /mockup/<n> card has no title (the page says "Canvas <n>"; the address answers a
 redirect to the canvas), and an artifact link's title is the link text or nothing (the page says "Claude artifact").
@@ -18,11 +17,11 @@ import logging
 import re
 from pathlib import Path
 
-from . import chatledger as LG
 from . import chatturns as CT
-from . import deliveryqueue as DQ
 from . import itemref as IR
-from . import panelrows as PR
+from . import panelstore as PS
+from . import promiserows as PW
+from . import promises as PM
 from . import stripsource as SS
 from . import transcript as TR
 
@@ -104,33 +103,50 @@ def waiting(board_doc: dict, your_move: list[dict] | None = None) -> list[dict]:
     return out
 
 
+def panel(state_dir: Path, name: str, sess, projects_dir: Path, owner: str, now_ms: int, cache: dict) -> list[dict]:
+    """The panel's rows: the open promise records of session `name`, with what the chat store says of each one's reply, and the replies the chat holds back
+    (promiserows.compute). A failed read of the store or of the held replies drops no record: its row says less."""
+    from . import chatcausal as CC, chatstore as CST     # here, not at the top: both build on chatkeep, which imports this module
+    mine = [r for _, r in PM.of_session(state_dir, name)]
+    records = [r for r in mine if r.get("state") == PM.OPEN]
+    removed = [r for r in mine if r.get("why") == PM.REMOVED]
+    known = records + removed      # a removed record's kept reply is looked up too: held back, it goes with the row
+    answered, held = {}, []
+    try:
+        # the store is read again only when its file or the set of open records changed: a poll every few seconds does not parse the day's lines each time
+        key = (PS.stamp(state_dir, name), tuple(sorted(r["id"] for r in known)))
+        memo = cache.get("promise-answered")      # one slot: the chat session's; a record id names its session, so another's records make another key
+        if known and (memo is None or memo[0] != key):
+            memo = cache["promise-answered"] = (key, {i: lines[-1]["id"] for i, lines in PM.answered(CST.lines(state_dir, name), known).items()})
+        answered = memo[1] if known else {}
+    except Exception as ex:      # noqa: BLE001
+        log.warning("promise panel: replies not read: %s", type(ex).__name__)
+    if sess is not None:
+        held = SS.held(sess, projects_dir, state_dir, now_ms / 1000, cache.setdefault("strip", {}), CC._FACTS, CC._LOCK, owner)
+    return PW.compute(records, answered, held, removed)
+
+
 def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, zone, now_ms: int, board_doc: dict, cache: dict,
              your_move: list[dict] | None = None, group: dict | None = None, rendered_dir: Path | None = None,
-             not_reached: list[dict] | None = None, requests: list[dict] | None = None, watch=None, home: str = "") -> dict:
+             not_reached: list[dict] | None = None) -> dict:
     """The whole answer of GET /api/chat for the configured session `name` (`sess`: its Session, live or sleeping, or None when sala has no such
     session). `cache` (a dict kept by the caller) holds the last read of a transcript, keyed by its size and time, so a poll of an unchanged
     file costs a stat (the strip's counts). `your_move`: the owner's whole Your move list when stackshot's read has one (yourmove.py), else None.
     `group`: stackshot's own name for that group, {"en", "ko"}, when its answer carried one (yourmove.py), else None: the strip's words use it in place of sala's own.
-    `motion` in the answer: the rows of the "in progress" panel, computed on each read from the transcript and the chat-rendered log
-    (stripsource.py, panelrows.py); nothing is stored, and a read that fails gives no rows. `count` is the length of `motion`: the page's header number. `rendered_dir`: sala's state directory, with the delivered log
-    (chatrendered.py) and the superseded log. `not_reached`: the boards the feeds could not read, [{"board", "reason"}] (board.not_reached), passed on as
-    `notReached` (only when there is one): the strip says so for each, never leaves a board out unsaid. `requests`: the items the stackshot server filed for
-    hand-off messages (requestitems.py), None when none were read (then `motion` is the computed lines alone); with a list, even an empty one, the
-    items tell panelrows which request a board item tracks (such a request is no row: panelrows.py). `watch`: a function the board items of the open
-    launches are given to, so the item reader follows them (requestitems.RequestItemsCache.watch); the items it reads come back in `requests` on a later read."""
+    `motion` in the answer: the rows of the "Waiting for an answer" panel, one view of the session's open promise records and held replies (promiserows.py): nothing
+    else makes a row, and nothing here closes a record (promisewatch.py does). `count` is the length of `motion`. `rendered_dir`: sala's state directory, with the records, the
+    chat store and the delivered log (chatrendered.py). `not_reached`: the boards the feeds could not read, [{"board", "reason"}] (board.not_reached), passed on as
+    `notReached` (only when there is one): the strip says so for each, never leaves a board out unsaid."""
     kept_today, kept_lines, floor = 0, 0, False
     counts = cache.setdefault("counts", {})
     present = "absent"
-    sid = (getattr(sess, "agent_id", None) or "") if sess is not None else ""      # the registry id the ledger rows of this session carry beside its name (chatledger.mine)
     status = ""
-    pressable: frozenset = frozenset()
     from . import chatcausal as CC     # here, not at the top: chatcausal builds on chatkeep, which imports this module
     if sess is not None:
         present = "sleeping" if sess.sleeping is not None else "live"
         status = sess.status
         path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id)
         if path is not None:
-            pressable = DQ.head(CC.held(path, owner, rendered_dir))      # the one held reply a click may open (deliveryqueue.head): the page reads it, it works out no order
             midnight = CT.day_start_ms(now_ms, zone)
             strict = status in ("busy", "waiting")
             try:
@@ -149,41 +165,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                 if len(counts) > 8:
                     counts.clear()
                 counts[str(path)] = (stamp, kept_today, floor, kept_lines)
-    # the panel's rows: ONE list from the lines of the transcript and the request ledger (panelrows.py); a failed transcript read leaves the items alone
-    done = {str(it["id"]).lower(): it.get("done_at") for it in requests or [] if it.get("state") == "done" and "#" in str(it.get("id"))}      # the items the board says are over (stripsource.closed_ends)
-    got = SS.linked(sess, projects_dir, rendered_dir, now_ms / 1000, cache.setdefault("strip", {}), CC._FACTS, CC._LOCK, done, owner)
-    lines, links, follow = got if got is not None else ([], [], [])
-    if watch is not None and follow:
-        watch(follow)
-    if rendered_dir is not None and requests is not None:
-        try:     # the request ledger: the items the requests turned into, and the rows whose item is done (chatledger.sync_items); never changes the answer
-            LG.sync_items(rendered_dir, lines, links, requests, now_ms, zone)
-        except Exception as ex:
-            log.warning("chat ledger: item sync failed: %s", type(ex).__name__)
-        if watch is not None:     # an open row's item the board's request feed does not list: the item reader follows it, so the row closes when the item is over
-            try:
-                watch(LG.unread_items(rendered_dir, requests, now_ms, zone, name, home=home, sid=sid))
-            except Exception as ex:
-                log.warning("chat ledger: item lookup failed: %s", type(ex).__name__)
-    opened: list[dict] | None = None
-    texts: dict = {}
-    summaries: dict = {}
-    if rendered_dir is not None and sess is not None:      # the request ledger says which requests are rows (panelrows.compute); no state dir, no ledger: the lines alone
-        try:
-            opened = [r for r in LG.open_rows(rendered_dir, now_ms, zone) if LG.mine(r, name, sid) or r["session"] == ""]
-            texts = LG.texts(rendered_dir, [i for r in opened for i in (r["id"], *r["aliases"])], now_ms, zone)
-            summaries = LG.summaries(rendered_dir, [i for r in opened for i in (r["id"], *r["aliases"])], now_ms, zone)
-        except Exception as ex:
-            log.warning("chat ledger: read failed: %s", type(ex).__name__)
-            opened = None      # the lines alone, as with no state dir: [] would say "nothing is open" and blank the panel
-    computed = PR.compute(lines, links, requests, opened, texts, summaries)
-    held = SS.peers(sess, projects_dir, rendered_dir, now_ms / 1000, cache["strip"], CC._FACTS, CC._LOCK, owner, done) if sess is not None and rendered_dir is not None else []
-    if held:      # a held reply of a turn another session started has no line of the transcript's work: its row comes of the store (stripsource.peer_row); a tap releases it
-        computed = PR.newest(computed + [SS.peer_row(g) for g in held])
-        pressable = pressable | {g[0]["id"] for g in held}
-    for row in computed:
-        if row.get("state") == "answer-ready" and row.get("answer") in pressable:
-            row["pressable"] = True
+    computed = panel(rendered_dir, name, sess, projects_dir, owner, now_ms, cache) if rendered_dir is not None else []
     return {"configured": True, "session": name, "name": display, "present": present, "busy": status in ("busy", "waiting"),
             "keptToday": kept_today, "keptTodayFloor": floor, "keptLines": kept_lines,
             "waiting": waiting(board_doc, your_move), "group": group,

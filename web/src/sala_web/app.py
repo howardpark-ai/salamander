@@ -36,6 +36,7 @@ from . import chatcapture as CCAP
 from . import chatstore as CS
 from . import chatreconcile as CRC
 from . import chatpage as CP
+from . import promisewatch as PW
 from . import handoff as HO
 from . import notify as NF
 from . import stripsource as SS
@@ -87,7 +88,6 @@ from . import sessionref as SR
 from . import scopes as SC
 from . import spend as SPD
 from . import sentimages as SI
-from . import sessionref as SR
 from . import sessions as S
 from . import spawn as SP
 from . import tz as TZ
@@ -292,12 +292,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
         board_doc = await st.board.get([x.name for x in rows], lang)
         your_move = st.your_move_cache.items(lang)   # the strip's list: stackshot's whole Your move read, None -> the board feed
         group = st.your_move_cache.group()       # stackshot's own name for the group ({"en", "ko"}), None -> the page's own words
-        requests = st.request_items.items(lang)      # the items hand-off messages filed (requestitems.py): the panel's rows from the board, None -> the chat's own lines alone
         return await run_in_threadpool(lambda: CP.assemble(
             name=name, display=chat_name(), owner=owner_name(), sess=sess, projects_dir=settings.projects_dir, zone=TZ.zone(),
             now_ms=int(time.time() * 1000),
-            board_doc=board_doc, cache=st.chat_cache, your_move=your_move, group=group, rendered_dir=settings.sala_state_dir, requests=requests, watch=st.request_items.watch, home=st.request_items.home_name,
-            not_reached=B.not_reached(board_doc, {"boards": st.your_move_cache.statuses(lang)}, {"boards": st.request_items.statuses(lang)})))
+            board_doc=board_doc, cache=st.chat_cache, your_move=your_move, group=group, rendered_dir=settings.sala_state_dir,
+            not_reached=B.not_reached(board_doc, {"boards": st.your_move_cache.statuses(lang)})))
 
 
     def _page(name: str, base: str = "./", ui: str = "", owner: bool = True, pages: bool = False) -> Response:
@@ -329,7 +328,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 else re.sub(r"<!--home-->.*?<!--/home-->", "", html, flags=re.S))
         if pages:   # the pages are at the root of the address (routes_pages.py): the links to them name those addresses
             html = routes_pages.links_at_root(html)
-        # the Board link at the right end of the bar (index.html #v3-board) goes to the address SALA_BOARD_URL names; with none set the link is not in the page
+        # the board's address (index.html #v3-board, a link drawn at no width; the rail and the phone's tab read it) is SALA_BOARD_URL; with none set the link is not in the page
         board = board_url()
         html = (html.replace("{{boardUrl}}", htmllib.escape(board)).replace("{{boardOrigins}}", htmllib.escape(board_origins())).replace("<!--board-->", "").replace("<!--/board-->", "") if board
                 else re.sub(r"<!--board-->.*?<!--/board-->", "", html, flags=re.S))
@@ -822,6 +821,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                                                            lambda project: HO.client_post(_stackshot_get_cmd(), project)))   # the move-list handoff (handoff.py)
         capture_task = asyncio.create_task(CCAP.capture_loop(st, settings))   # received information into the chat record as it arrives (chatcapture.py)
         reconcile_task = asyncio.create_task(CRC.reconcile_loop(st, settings, TZ.zone))   # fills in the last reply of a session that died before its Stop hook ran (chatreconcile.py)
+        promise_task = asyncio.create_task(PW.watch_loop(st, settings, _live_and_sleeping))   # closes a promise record the chat has answered, alerts the lead about a late one (promisewatch.py)
         yield
         st.shutting_down.set()
         st.outbox_kick.set()
@@ -837,6 +837,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         reconcile_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await reconcile_task
+        promise_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await promise_task
         handoff_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await handoff_task
@@ -857,7 +860,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
     app.state.usage = st.usage
     app.state.board = st.board
     app.state.your_move = st.your_move_cache
-    app.state.request_items = st.request_items
     app.state.notifier = notifier
     app.state.item_reader = st.item_reader
     app.state.canvas_reader = st.canvas_reader

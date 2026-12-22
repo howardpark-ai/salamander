@@ -95,7 +95,7 @@ def words(row: dict, name: str, scope: str) -> tuple[str, str]:
     who = trim(name, 30) or "chat"
     subject = trim(f"{'[%s] ' % scope if scope else ''}A reply from {who} has waited a day unread", SUBJECT_MAX)
     lines = [f"A reply from {who} has waited a day in the chat, still unread."]
-    lines.append("Pressing its line in the In-progress panel of the chat shows it.")     # no reply text: the item is mirrored to a public issue
+    lines.append("Ask about it in the chat and the session answers.")     # no reply text: the item is mirrored to a public issue
     return subject, "\n".join(lines)
 
 

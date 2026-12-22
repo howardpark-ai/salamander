@@ -13,6 +13,7 @@
 #   4. a bad call: no list, an unknown commit, no arguments exit 2
 #   5. the generator on the copy: a part added or edited and the command run puts the text in the combined file at the part's place; a hand edit is undone
 #   6. wrong inputs of the generator: a part with no final newline, a file in a parts folder not named NNN-<words>.md
+#   7. .githooks/pre-push: a linked worktree's push is refused for a generated file, the command it names fixes it, the regen branch pushes
 # Usage: bash tests/singlewriter.sh
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -154,6 +155,44 @@ for d in docs/subcommands web/readme; do
     [ "$rc" != 0 ] && has "$out" "$d/README.md" && ok "a stray README.md in $d/ stops the generator and is named" || bad "stray $d/README.md: rc=$rc $out"
     rm -f "$C/$d/README.md"
 done
+
+echo "== 7. the pre-push hook: a builder's linked worktree, the hooks read from another checkout by an absolute core.hooksPath"
+H=$T/hooks-checkout; git init -q -b main "$H"; mkdir -p "$H/.github/scripts"
+cp -R "$ROOT/.githooks" "$H/.githooks"; cp "$ROOT/.github/scripts/single-writer.sh" "$ROOT/.github/scripts/clean_text.py" "$H/.github/scripts/"
+cp -R "$R/.github/single-writer-files" "$H/.github/"; mkdir -p "$H/docs" "$H/web"; echo "page" > "$H/docs/subcommands.md"; echo "readme" > "$H/web/README.md"
+git -C "$H" add -A; git -C "$H" commit -q -m base
+git init -q --bare -b main "$T/remote.git"; git -C "$H" remote add origin "$T/remote.git"; git -C "$H" push -q origin main; git -C "$H" fetch -q origin
+git -C "$H" config core.hooksPath "$H/.githooks"
+W=$T/builder; git -C "$H" worktree add -q -b feature "$W" main
+export CLEAN_TEXT_DENY="quill"; unset XDG_CONFIG_HOME
+push() { out=$(git -C "$W" push origin "$@" 2>&1); rc=$?; }
+there() { git -C "$T/remote.git" rev-parse --verify -q "refs/heads/$1" >/dev/null; }
+
+echo "code" > "$W/code.sh"; git -C "$W" add -A; git -C "$W" commit -q -m "add code"
+push feature
+[ "$rc" = 0 ] && there feature && ok "a push that edits no generated file goes through" || bad "clean push: rc=$rc $out"
+echo "hand" >> "$W/web/README.md"; git -C "$W" commit -q -am "edit the page by hand"
+push feature:edited
+{ [ "$rc" != 0 ] && ! there edited && has "$out" "web/README.md" && has "$out" "git checkout"; } && ok "a hand edit of web/README.md is refused before it leaves, with the file and the fix named" || bad "hand edit: rc=$rc $out"
+push feature:bot/regen-1a2b3c4
+{ [ "$rc" != 0 ] && has "$out" "code.sh" && has "$out" "not generated"; } && ok "a bot/regen-* push that holds hand-written files is refused" || bad "regen stray: rc=$rc $out"
+
+# main's copy moves on after the branch point; the command the refusal names must still put the file back
+echo "bot copy" >> "$H/web/README.md"; git -C "$H" commit -q -am "regen on main"; git -C "$H" push -q origin main
+push feature:edited
+fix=$(sed -n 's/.*To drop one: *\(git checkout [^ ]*\) -- <file>.*/\1/p' <<< "$out")
+[ -n "$fix" ] && (cd "$W" && $fix -- web/README.md) && git -C "$W" commit -q -m "put the page back"
+push feature:edited
+[ "$rc" = 0 ] && there edited && ok "after the named fix the push goes through, although main's copy has moved on" || bad "named fix ($fix): rc=$rc $out"
+
+git -C "$W" checkout -q -b bot/regen-5d6e7f8 origin/main; echo "regenerated" >> "$W/web/README.md"; git -C "$W" commit -q -am regen
+push bot/regen-5d6e7f8
+[ "$rc" = 0 ] && there bot/regen-5d6e7f8 && ok "the regen branch pushes its generated files" || bad "regen push: rc=$rc $out"
+git -C "$W" tag edited-tag feature~1
+push edited-tag
+[ "$rc" = 0 ] && ok "a tag is not judged" || bad "tag: rc=$rc $out"
+push :edited
+[ "$rc" = 0 ] && ! there edited && ok "a branch deletion passes" || bad "delete: rc=$rc $out"
 
 [ "$fail" = 0 ] && echo "singlewriter: pass" || echo "singlewriter: FAIL"
 exit "$fail"

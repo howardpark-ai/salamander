@@ -455,88 +455,40 @@ def test_a_send_older_than_the_window_reads_unknown_and_says_how_far_the_read_we
     assert (out, err) == (f"{A} waiting\n", "")
 
 
-# ── the request ledger: a reply drawn in the owner's chat passes with no `re` header and no line in the drawn log ──────────────────────────────
+# ── a promise record: a reply shown in the owner's chat passes with no `re` header and no line in the drawn log ─────────────────────────────
 
-NOW_MS = int((T0 + 600) * 1000)
-
-
-@pytest.fixture
-def clock(monkeypatch):
-    import time
-    monkeypatch.setattr(time, "time", lambda: NOW_MS / 1000)
-
-
-def ledger(box, *evs):
-    from sala_web import chatledger as LG
-    LG.append(box.root, [LG.event(k, i, int(ts * 1000), **extra) for k, i, ts, extra in evs])
+def record(box, *, state="closed", why="shown", by="a3", at=T0 + 8, mid="h"):
+    """One promise record of the owner's message `mid`, as promisewatch leaves it."""
+    d = box.root / "chat-record" / "promises"
+    d.mkdir(parents=True, exist_ok=True)
+    rec = {"id": "r:chat-a:2", "session": "chat-a", "state": state, "asked": {"mid": mid}}
+    if state == "closed":
+        rec.update(why=why, closed_at=int(at * 1000), **({"closed_by": by} if by else {}))
+    (d / "chat-a.2.json").write_text(json.dumps(rec))
 
 
-def opened(at=T0, ident="p:h"):
-    return ("open", ident, at, {"src": "terminal", "session": "chat-a"})
-
-
-def test_a_native_reply_the_ledger_closed_as_rendered_passes_without_an_re_header(box, clock):
+def test_a_reply_whose_record_closed_shown_passes_without_an_re_header(box):
     box.transcript(conversation(native_answer(), assistant("a3", 6, say("they looked"))))
-    ledger(box, opened(), ("close", "p:h", T0 + 8, {"why": "rendered", "by": "d:a3"}))
+    record(box)
     assert box.states(A) == {A: {"state": "drawn", "reply": "a3", "drawn_at": "2026-12-07T05:00:08+04:00"}}
 
 
-def test_a_request_only_superseded_is_not_delivered(box, clock):
+@pytest.mark.parametrize("kw", [{"state": "open"}, {"why": "timeout", "by": None}, {"at": T0 + 4, "by": "a2"}, {"by": None}, {"mid": "other"}],
+                         ids=["open", "timed-out", "shown-before-the-answer", "no-closing-reply", "another-request"])
+def test_a_record_that_does_not_show_the_digest_reply_is_not_delivered(box, kw):
     box.transcript(conversation(native_answer(), assistant("a3", 6, say("they looked"))))
-    ledger(box, opened(), ("close", "p:h", T0 + 8, {"why": "superseded_by_later_turn", "by": "d:a3"}))
-    assert box.states(A) == {A: {"state": "answered", "reply": "a3", "drawn_at": None}}
-
-
-def test_an_open_row_and_a_row_closed_by_a_click_are_not_delivered(box, clock):
-    box.transcript(conversation(native_answer(), assistant("a3", 6, say("they looked"))))
-    ledger(box, opened())
-    assert box.states(A)[A]["state"] == "answered"
-    ledger(box, ("close", "p:h", T0 + 8, {"why": "click"}))
-    assert box.states(A)[A]["state"] == "answered"
-
-
-def test_a_draw_before_the_peers_answer_is_not_the_answer(box, clock):
-    box.transcript(conversation(native_answer(sec=20), assistant("a3", 21, say("they looked"))))
-    ledger(box, opened(), ("close", "p:h", T0 + 4, {"why": "rendered", "by": "d:a2"}))
-    assert box.states(A)[A]["state"] == "answered"
-
-
-def test_a_reply_with_the_re_header_still_passes(box, clock):
-    box.transcript(conversation(*answered()))
-    box.drawn(("a3", STAMP))
-    assert box.states(A)[A]["state"] == "drawn"
-    ledger(box, opened(), ("close", "p:h", T0 + 8, {"why": "rendered", "by": "d:a3"}))
-    assert box.states(A)[A]["state"] == "drawn"
-
-
-def test_an_unknown_id_and_an_unanswered_one_do_not_pass_whatever_the_ledger_holds(box, clock):
-    box.transcript(conversation())
-    ledger(box, opened(), ("close", "p:h", T0 + 8, {"why": "rendered", "by": "d:a2"}))
-    assert box.states("m-ffffffff", A) == {"m-ffffffff": {"state": "unknown", "reply": None, "drawn_at": None}, A: {"state": "waiting", "reply": None, "drawn_at": None}}
-
-
-def test_the_row_a_web_message_took_over_counts_by_its_alias(box, clock):
-    box.transcript(conversation(native_answer(), assistant("a3", 6, say("they looked"))))
-    ledger(box, ("open", "o:web1", T0 - 5, {"src": "web", "session": "chat-a"}), ("open", "p:h", T0, {"session": "chat-a", "alias": "o:web1"}),
-           ("close", "o:web1", T0 + 8, {"why": "rendered", "by": "d:a3"}))
-    assert box.states(A)[A]["state"] == "drawn"
-
-
-def test_a_later_unrelated_reply_closing_the_request_is_not_the_digest_reply(box, clock):
-    """The owner's request can stay open across turns: a reply of a later turn that closes it `rendered` says nothing about the digest reply."""
-    box.transcript(conversation(native_answer(), assistant("a3", 6, say("they looked"))) + [user("h2", 20, "something else"), assistant("a9", 21, say("unrelated"))])
-    ledger(box, opened(), ("close", "p:h", T0 + 25, {"why": "rendered", "by": "d:a9"}))
-    assert box.states(A) == {A: {"state": "answered", "reply": "a3", "drawn_at": None}}
-
-
-def test_a_rendered_close_with_no_delivery_named_is_not_delivered(box, clock):
-    box.transcript(conversation(native_answer(), assistant("a3", 6, say("they looked"))))
-    ledger(box, opened(), ("close", "p:h", T0 + 8, {"why": "rendered"}))
+    record(box, **kw)
     assert box.states(A)[A] == {"state": "answered", "reply": "a3", "drawn_at": None}
 
 
-def test_a_missing_ledger_leaves_the_old_answer(box, clock):
+def test_a_later_unrelated_reply_closing_the_record_is_not_the_digest_reply(box):
+    """A record can stay open across turns: a reply of a later turn that closes it says nothing about the digest reply."""
+    box.transcript(conversation(native_answer(), assistant("a3", 6, say("they looked"))) + [user("h2", 20, "something else"), assistant("a9", 21, say("unrelated"))])
+    record(box, by="a9", at=T0 + 25)
+    assert box.states(A) == {A: {"state": "answered", "reply": "a3", "drawn_at": None}}
+
+
+def test_no_records_leave_the_drawn_log_answer_and_nothing_is_made(box):
     box.transcript(conversation(native_answer(), assistant("a3", 6, say("they looked"))))
-    assert not (box.root / "chat-record").exists()
     assert box.states(A)[A] == {"state": "answered", "reply": "a3", "drawn_at": None}
     assert not (box.root / "chat-record").exists()
