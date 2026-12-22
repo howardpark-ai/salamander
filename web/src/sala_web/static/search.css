@@ -71,6 +71,7 @@ body.search-open #search-pane { display: block; }
 #search-pane .se-more:hover { background: var(--hover); }
 
 /* the board's group beside the chat's, and the one link where the board is not on this address */
+#search-pane .se-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 #search-pane .se-filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 #search-pane .se-head { display: flex; align-items: center; gap: 8px; margin: 16px 0 0; padding: 0 2px 4px; font-size: 15px; border-bottom: 1px solid var(--border); }
 #search-pane .se-head small { color: var(--faint); font-weight: 400; font-size: 12px; }

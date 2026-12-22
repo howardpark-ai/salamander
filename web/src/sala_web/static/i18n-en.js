@@ -694,7 +694,7 @@ window.SALA_I18N_EN = {
   "srch.board.linkNote": "This address cannot reach the board, so the link opens the same words on the board's own address.",
   "srch.board.missing": "These boards did not answer: {list}.",
   "srch.board.note": "Every board you are on: items, history, projects and sessions. The board's own search answers. Back returns here.",
-  "srch.board.open": "open",
+  "srch.board.open": "Open",
   "srch.board.short": "Board search needs at least 2 characters.",
   "srch.board.unavailable": "Board results are unavailable.",
   "srch.capped": "Showing the newest {shown} of {matches} matches; narrow the range or add a word to see the rest.",
