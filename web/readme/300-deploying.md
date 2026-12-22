@@ -31,8 +31,8 @@ What open browser windows see:
   hash, or `version` or `styles` of its whole set) is answered `private, max-age=31536000, immutable`. Everything else
   under `static/` (an address with no `?v=` or an old one, icons, fonts), the pages, the manifest and the service worker
   are `no-cache`: asked for again at every load.
-- **The page** compares both with the ones it loaded, at the start of every stream, every 60 s, and when the tab
-  comes back into view or gets focus. A different page version shows a strip at the top, "sala was updated. Reload". A
+- **The page** compares both with the ones it loaded, at the start of every stream, every 60 s while it is visible, and
+  when the tab comes back into view or gets focus (a hidden tab's timers ask the server nothing). A different page version shows a strip at the top, "sala was updated. Reload". A
   different styles version never does: the page copies each local sheet's `<link>` with the new `?v=` right after the old
   one and removes the old one when the copy has loaded (`swapStyles` in `app.js`), so the new styles are in force with
   no reload, and the scroll position, the composer's text and the open views stay as they were; a copy that fails to load

@@ -209,7 +209,8 @@
   if (B.open) {
     document.addEventListener("sala-board-open", paintOpen);   // board-open-count.js setFeed
     paintOpen();
-    setInterval(paintOpen, (BO ? BO.KEEP_MS : 30000));   // count() answers from its 30 s keep in between
+    setInterval(() => { if (!document.hidden) paintOpen(); }, (BO ? BO.KEEP_MS : 30000));   // count() answers from its 30 s keep in between
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) paintOpen(); });
   }
   // the front agent's replies not yet read, on the Chat entry (Advanced); the link says it too (aria-describedby: its own name stays "Chat")
   const chatCount = el("span", { id: "v3-chat-unread", class: "v3-nav-count", role: "img", hidden: "" });

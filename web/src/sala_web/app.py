@@ -96,7 +96,7 @@ from . import tmuxio as T
 from . import webpush as WP
 from . import transcript as TR
 from . import usage as USG
-from .config import SHELL_SESSION, Settings, _stackshot_get_cmd, board_origins, board_url, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting
+from .config import SHELL_SESSION, Settings, _stackshot_get_cmd, board_origins, board_url, brand_suffix, card_on, chat_name, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting
 from .appconst import (
     GRACEFUL_SHUTDOWN_S,
     IMAGE_HEADERS,
@@ -408,12 +408,14 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # viewer's own zone), tzLabel and tzOffsetMin say which zone every time shown is in (tz.py); brand is the suffix of the
         # title bar's "salamander" (SALA_BRAND_SUFFIX, "" = none), scopes and defaultScope the project scopes (scopes.py)
         # salaVersion: `sala --version` (one line, at most 40 characters), run once and again every 10 minutes, never per request; no key when there is none
+        # loginCard, usageCard: false = that card is off here and the page never asks for it (logincard.js, usagecard.js)
         # chatName: the name the chat session's entry shows (config.chat_name; one line of at most 40 characters); the page names the sender with it. No key when none is set
         page, styles = page_versions()
         version = await run_in_threadpool(st.sala_version.get)   # the very first read runs the command
         return JSONResponse({"terminalUrl": (prefix_or(settings.path_prefix) + "/tty/?arg=") if settings.terminal_url == settings.path_prefix + "/tty/?arg=" else settings.terminal_url, "version": page, "styles": styles, "commit": st.commit,
                              "shellSession": SHELL_SESSION, "host": socket.gethostname().split(".")[0], "brand": brand_suffix(),
-                             "scopes": SC.names(), "defaultScope": SC.default(), **TZ.info(), **({"salaVersion": version} if version else {}),
+                             "scopes": SC.names(), "defaultScope": SC.default(), **TZ.info(),
+                             "loginCard": card_on("SALA_LOGIN_CARD"), "usageCard": card_on("SALA_USAGE_CARD"), **({"salaVersion": version} if version else {}),
                              **({"chatName": shown} if (shown := chat_name()) else {})},
                             headers={"Cache-Control": "no-store"})
 

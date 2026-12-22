@@ -155,8 +155,8 @@ def test_when_the_account_turns_signed_out_the_hidden_row_keeps_no_address(serve
     account_menu(browser, served, monkeypatch, PHONE, signed("someone@example.invalid"))
     assert browser.evaluate("document.querySelector('.v3-acc-mail').textContent") == "someone@example.invalid"
     browser.evaluate(stub({"email": None, "source": True, "signOut": OUT, "switch": SWITCH}) + "; ''")
-    # refresh() asks again only when the last answer is 30 s old: the page's clock is moved on 40 s
-    browser.evaluate("(() => { const now = Date.now; Date.now = () => now() + 40000; window.SalaV3Menu.refresh(); })(); ''")
+    # the menu asks again when it opens on an answer 30 s old: it is shut, the page's clock is moved on 40 s, and it is opened
+    browser.evaluate("(() => { const row = document.getElementById('v3-acc-row'), now = Date.now; row.click(); Date.now = () => now() + 40000; row.click(); })(); ''")
     assert wait_for(browser, "(() => { const n = document.querySelector('.v3-acc-none'); return !!n && n.getClientRects().length > 0; })()", 5.0)
     got = browser.evaluate("""(() => { const m = document.querySelector('.v3-acc-mail'), d = document.querySelector('.v3-acc-dot');
       return { text: m.textContent, title: m.hasAttribute('title'), dot: d.textContent }; })()""")

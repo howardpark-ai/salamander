@@ -17,7 +17,7 @@ from starlette.routing import Route
 from . import transcript as TR
 from . import usagecard as UC
 from .apphelpers import _err
-from .config import sala_setting
+from .config import card_on
 
 NO_STORE = {"Cache-Control": "no-store"}
 
@@ -27,7 +27,7 @@ def routes(settings, session, owned) -> list[Route]:
         s = session(request)
         if not s:
             return _err(404, "no live session with that pid")
-        if sala_setting("SALA_USAGE_CARD", "off").lower() not in ("1", "on", "yes", "true"):
+        if not card_on("SALA_USAGE_CARD"):
             return JSONResponse({"card": None}, headers=NO_STORE)
         path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)
         body = await run_in_threadpool(UC.card, path, time.time())
