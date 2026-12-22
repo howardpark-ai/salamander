@@ -223,6 +223,9 @@ run_unit flaky.service 0
 echo "stackshot: job-failed not sent [409] demo/flaky is no project page here, and no general project is set, so there is nobody to file under; set [job_alert] fallback_project to a project page" > "$T/client.say"
 run_unit flaky.service 1 2> "$T/err"
 case "$(cat "$(marker flaky.service)")" in *"client exit 1: stackshot: job-failed not sent [409]"*"set [job_alert] fallback_project to a project page"*) ok "the marker keeps the whole refusal, ahead of the client's notes" ;; *) bad "the saved reason is cut: $(cat "$(marker flaky.service)")" ;; esac
+printf 'stackshot: job-failed not sent [502] <html>\n<head><title>502 Bad Gateway</title></head>\n<body>\n<center>nginx</center>\n</body>\n</html>\n' > "$T/client.say"   # a proxy's error page: the status line is not the last line
+run_unit flaky.service 0; run_unit flaky.service 1 2> "$T/err"
+case "$(cat "$(marker flaky.service)")" in *"client exit 1: stackshot: job-failed not sent [502] <html> <head>"*"</html>"*) ok "a many-line answer is led by its stackshot: line" ;; *) bad "the status line does not lead: $(cat "$(marker flaky.service)")" ;; esac
 rm -f "$T/client.say.rc"; echo "short answer" > "$T/client.say"; run_unit flaky.service 1 2> "$T/err"; out=$(cat "$T/err")
 case "$out" in *"stackshot answered: short answer"*) ok "a short answer is logged whole" ;; *) bad "short answer: $out" ;; esac
 python3 -c 'print("x" * 700)' > "$T/client.say"; run_unit flaky.service 1 2> "$T/err"; out=$(cat "$T/err")
