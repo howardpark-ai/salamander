@@ -104,7 +104,7 @@ def _message_text(name: str, inp: dict) -> str | None:
     if isinstance(code, str) and "stackshot_message" in code:
         parts = [m.replace('\\"', '"').replace("\\n", "\n") for m in _TEXT_ARG.findall(code)]
         return ("\n".join(parts) if parts else code)[:MAX_TEXT]
-    if "stackshot_message" in name:
+    if "stackshot_message" in name or name == "mcp__stackshot__message":    # a pane on the board server directly: server `stackshot`, tool `message`
         t = inp.get("text")
         return t[:MAX_TEXT] if isinstance(t, str) else ""
     return None
