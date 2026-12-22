@@ -1072,6 +1072,7 @@ async function loadSessionRows(first) {
     if (!r || !r.ok) r = await apiFetch("api/chat/session?" + new URLSearchParams([...asked].map((n) => ["also", n])), { cache: "no-store" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     rows = (await r.json()).sessions;
+    if (!Array.isArray(rows)) throw new Error("not the rows");
     perfMark("rows:response", { status: r.status });
   } catch (e) {
     perfMark("rows:error", { msg: String(e && e.message || e).slice(0, 120) });
