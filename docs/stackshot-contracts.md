@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 85
+contract-version: 86
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -350,6 +350,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **83** — Sat Dec 12th 2026. Interface 37 (a caller's own key): the pass is no longer the home board's alone. For every other board of `boards.toml` sala trades a pass of its own (the claim's `aud` is the board's public address, `web`; the POST goes to the address the board is reached at, `url`) and `lib/stackshot_form.py` sets it in `STACKSHOT_CLIENT_PASS_<BOARD>` (the board's name upper-cased, every non-alphanumeric character an underscore) for stackshot's client to send with a call routed to that board; the home pass is never sent there. `sala stackshot-key enroll|status` take `--board NAME`. A board whose trade fails costs one stderr line and keeps the machine token. stackshot's client reads the new variable (its change).
 - **84** — Mon Dec 14th 2026. Interface 36 (failed scheduled runs): the marker has a third form, `<ISO-Z time><TAB><project><TAB>unsent<TAB><the refusal>`, left when stackshot refused a `job-failed`; `sala watch` posts it again an hour later, the first refusal is told to every live session with `sala notice`, and a success removes it without a `job-ok`. The `<project>` of `job-failed` can now differ from the unit's label: a label that is no active project page with a front or builder agent is sent as the page `SALA_JOB_ALERT_FALLBACK` names (unset: as before). New offline verb `sala job check-alerts`.
 - **85** — Mon Dec 21st 2026. Interface 24 (terminal-prompt row): `open` and `clear` gain `--board <name>` for a session the roster puts on a board other than the default one (without it the server refuses the row), and the roster's `agents[name].board` has a new reader (`lib/roster.py board-of`). Nothing changes for a session on the default board.
+- **86** — Tue Dec 22nd 2026. Interface 17 (briefing link resolver): the new setting `BRIEFING_BOARD_IDS` names a JSON file of board ids (a list, or an object whose `items` is one) that is used instead of listing `BRIEFING_BOARD_DIR`. Unset, the folder is listed as before. An unreadable or malformed file leaves ids plain.
 
 ## How each entry reads
 
@@ -738,7 +739,8 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
 - **Direction**: sala's `contrib/briefing` → stackshot's items store and web.
 - **Mechanism**: `BRIEFING_BOARD_DIR` (the git store of stackshot's items, e.g. a checkout of the board store; set in the environment or the sala config, empty by default) is
   scanned for an id's existence; a known id links to `<SALA_STACKSHOT_WEB>/items/<id>` (env or the sala config; empty: no board links); the repo regex
-  (`lib.sh:126`) also resolves `stackshot#<n>` to GitHub.
+  (`lib.sh:126`) also resolves `stackshot#<n>` to GitHub. `BRIEFING_BOARD_IDS` (same two places), when set, is used instead of the folder: a JSON file
+  holding a list of ids (`<letter><n>`), or an object whose `items` is that list, written by whatever keeps it current.
 - **Owners**: sala `contrib/briefing/lib.sh:93, 126, 133`; `contrib/briefing/release-watch.sh:41`. stackshot: its store
   layout (`<board-data>/<letter>/<n>.json`, *unverified*).
 - **Absent or changed**: no board data → ids stay plain text. Fail-open.
