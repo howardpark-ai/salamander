@@ -67,6 +67,6 @@ printf '    %s\n' "${edited[@]:0:30}"
 echo "  Drop them from the pull request: they are made by $REGEN (from the part files in docs/subcommands/, web/readme/ and sala's own help),"
 echo "  and the bot pull request that .github/scripts/regen-pr.sh opens after the next release brings main's copy up to date. CI regenerates them"
 echo "  in its own checkout before the tests, so nothing needs them committed. To change what they say, edit or add the part file instead."
-echo "  To drop one:   git checkout origin/main -- <file>   (or  git rm <file>  for one the pull request added), then commit."
+echo "  To drop one:   git checkout ${mb:0:12} -- <file>   (the merge base; or  git rm <file>  for one the pull request added), then commit."
 echo "  (Deleting or renaming a listed file is allowed.) See CONTRIBUTING.md, *Generated files*."
 exit 1
