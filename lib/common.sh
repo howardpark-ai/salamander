@@ -8087,12 +8087,12 @@ wait_exit() {
 # The mod is asked too (its prompt.read sees the prompt box itself, no screen involved), and the screen is still
 # read: the composer counts as holding a draft when EITHER says so — a draft typed on claude.ai and not sent has not been
 # seen in prompt.read yet, and losing the owner's words is the worst outcome. The mod's text is printed when it has one.
-# The pane's claude: the caller's pid when it has one, else claude_pid_under the pane. Not found: the screen alone, as before.
+# The pane's claude: the caller's pid when it has one, else claude_pid_registered under the pane. Not found: the screen alone, as before.
 # Logged only when a mod that has a stamp gave no answer: drafts are polled (the self-worker asks every second), and the
 # mod-or-keys rate shows in the exit and rename lines.
 pane_draft() {  # <pane> [claude-pid]
     local mod="" cpid="${2:-}" rc
-    [ -n "$cpid" ] || cpid=$(claude_pid_under "$(tmux display -p -t "$1" '#{pane_pid}' 2>/dev/null)" 2>/dev/null)
+    [ -n "$cpid" ] || cpid=$(claude_pid_registered "$(tmux display -p -t "$1" '#{pane_pid}' 2>/dev/null)" 2>/dev/null)
     if [ -n "$cpid" ]; then
         mod_request "$cpid" draft; rc=$?
         if [ "$rc" = 0 ]; then mod=$(mod_reply_field "$MOD_REPLY" text | tr '\n' ' ' | sed 's/[[:space:]]*$//')
