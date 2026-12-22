@@ -87,6 +87,8 @@ CASES = [
     ("logincard-415", "POST", "/api/s/1/logincard/open", {"Content-Type": "text/plain"}, SMALL, 415),
     ("callrecord-403", "POST", "/api/call-record", {"Content-Type": "application/zip", "Origin": "https://elsewhere.example"}, SMALL, 403),
     ("callrecord-415", "POST", "/api/call-record", {"Content-Type": "text/plain"}, SMALL, 415),
+    ("apperror-403", "POST", "/api/app-error", {"Content-Type": "application/json", "Origin": "https://elsewhere.example"}, SMALL, 403),
+    ("apperror-415", "POST", "/api/app-error", {"Content-Type": "text/plain"}, SMALL, 415),
     ("prefs-403", "PUT", "/api/prefs", FOREIGN, SMALL, 403),
     ("prefs-415", "PUT", "/api/prefs", {"Content-Type": "text/plain"}, SMALL, 415),
 ]
