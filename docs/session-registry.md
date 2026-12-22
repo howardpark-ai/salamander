@@ -195,7 +195,7 @@ Stage 2 of the sleeping sessions (`docs/subcommands.md`, *Sleeping sessions*) ad
   On any mismatch the operation is recorded stuck with nothing run, and no helper starts for it. A no-words marker's `claude -p` helper (if its run fails after the check)
   may run only `salamander revive [--force] --only` (a restore: `salamander restore`) the names in the marker.
 
-Tests: `tests/retire-own.sh` (sections on the reason door and on restore), `tests/ledger.sh` (`restore --dry-run`).
+Tests: `tests/retire-own-doors.sh` (sections on the reason door and on restore), `tests/ledger.sh` (`restore --dry-run`).
 
 ## The flag and how to revert
 
