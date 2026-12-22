@@ -324,14 +324,19 @@ op_log() { local _t; [ -d "$SALA_LOG_DIR" ] || mkdir -p "$SALA_LOG_DIR"; _iso_no
 op_dur() { if [ "$1" -lt 60 ]; then echo "$1 s"; else dur_words "$1"; fi; }   # <seconds> → words (the suites run the waits in seconds)
 op_say() { local _t; _iso_now_r _t; echo "[$_t] op $1: ${*:2}" >&2; }   # the operation's own log (the unit's stderr and stdout both land there; stderr, so a $(…) never captures it)
 op_oplog() { echo "$SALA_LOG_DIR/salamander-op-$1.log"; }
-op_web_base() {  # → scheme://host of sala's web UI (the origin of SALA_SESSION_URL), or nothing when none is set
+op_web_link() {  # <id> → the address of sala-web's page of that operation's log, or nothing
+    # The address is SALA_OP_URL with {id} replaced; unset, it is /op/{id} on the scheme and host of SALA_SESSION_URL. It is a setting of its own because sala-web's own
+    # pages need not be where the session links are: behind a front server the session links can sit at its root while sala-web's pages stay under a prefix.
     # sala-web reads SALA_LOG_DIR from sala's default config file (web/src/sala_web/config.py, log_dir; its own environment names no sala setting), so the
     # link is given only when that is the folder this operation's log is in: a CLI-only SALA_CONFIG or SALA_LOG_DIR (a test, a one-off) would otherwise link a page that 404s
     # and only for a log that is there as a regular file, not a link (the page opens it without following one, and answers 404 for anything else).
     # The config is read as text, the SALA_LOG_DIR line the way sala_setting does (web/src/sala_web/config.py), never sourced a second time: its commands ran once, in common.sh
-    local id=${1:-} t w="" l=$SALA_LOG_DIR line raw q lp base
-    t=$(session_url_template); [[ $t =~ ^(https?://[^/?#[:space:]\<\>|]+) ]] || return 0   # no web address: nothing to read
-    base=${BASH_REMATCH[1]}
+    local id=${1:-} t w="" l=$SALA_LOG_DIR line raw q lp url=${SALA_OP_URL:-}
+    if [ -z "$url" ]; then
+        t=$(session_url_template); [[ $t =~ ^(https?://[^/?#[:space:]\<\>|]+) ]] || return 0   # no web address: nothing to read
+        url="${BASH_REMATCH[1]}/op/{id}"
+    fi
+    { [[ $url =~ ^https?://[^[:space:]\<\>|]+$ ]] && [[ $url == *'{id}'* ]]; } || return 0   # not an address of one log: the path instead
     lp=$(op_oplog "$id"); { [ -f "$lp" ] && [ ! -L "$lp" ] && [ -r "$lp" ]; } || return 0   # a regular file, not a link, readable (by this user: the page's own user is not known here)
     local cfg=$HOME/.config/salamander/config
     if [ -r "$cfg" ]; then
@@ -346,7 +351,7 @@ op_web_base() {  # → scheme://host of sala's web UI (the origin of SALA_SESSIO
     fi
     w=${w:-$HOME/.claude}; case $w in /*) ;; *) w=$HOME/$w;; esac
     { [ "${w%/}" = "${l%/}" ] || [ "$w" -ef "$l" ]; } || return 0
-    printf '%s\n' "$base"
+    printf '%s\n' "${url//'{id}'/"$id"}"
     return 0
 }
 op_out() { echo "$SALA_LOG_DIR/salamander-op-$1.out"; }   # the verb's own output, a copy (the log has it too, between the runner's lines)
@@ -2331,7 +2336,7 @@ op_event() {  # <id> <done|stuck> <n named> <nf failed or skipped among them> <l
 #             and the default lane's own line ("• default lane: <from> → <to>") right after it: it is no session, so the five-line cap never counts it and never cuts it.
 # The headline is a verb phrase with its target, never the argv. The owner's words stay on the marker, in the operation's log and in the hearing
 # session's own message (op_tell); the post carries none, nor an exit code or a raw command. `log` is where the operation's log can be read: with
-# sala's web address set (op_web_base: the origin of SALA_SESSION_URL) a Slack link, `<BASE/op/<id>|log>`, to sala-web's read-only page of that
+# sala's web address set (op_web_link: SALA_OP_URL, else /op/<id> on the origin of SALA_SESSION_URL) a Slack link, `<URL|log>`, to sala-web's read-only page of that
 # log (web/src/sala_web/oplog.py, behind the site's sign-in); with none set, or when sala-web would not find the log (its folder, the default config's
 # SALA_LOG_DIR, is not the one the log is in, or the log is not a regular file), the path of the log file as text, `log ~/.claude/salamander-op-<id>.log`.
 op_drop_ticks() {  # <text> → the text with every backtick-delimited span dropped whole: a run of N backticks opens, the next run of exactly N closes (an unpaired opener drops the rest of the text)
@@ -2546,10 +2551,10 @@ op_dormant_why() {  # <id> → for a lane fallback, the one plain line that says
     printf '%s\n' "$r"
 }
 op_post() {  # <id> <done|stuck> <sessions counted> <failed or skipped among them> <sessions, one per line> — the one post; OP_PF holds the failed or skipped sessions' lines (the cap counts only these), OP_PL the lines about no session
-    local id="$1" st="$2" tot="$3" nf="$4" ss="$5" verb foot text step="" why x i=0 cap=5 logp rsn base cz
-    verb=$(op_val "$id" verb); logp=$(op_oplog "$id"); logp=${logp/#"$HOME"/\~}; base=$(op_web_base "$id")
+    local id="$1" st="$2" tot="$3" nf="$4" ss="$5" verb foot text step="" why x i=0 cap=5 logp rsn url cz
+    verb=$(op_val "$id" verb); logp=$(op_oplog "$id"); logp=${logp/#"$HOME"/\~}; url=$(op_web_link "$id")
     op_headline "$id" "$st" "$tot" "$nf" "$ss"
-    foot="asked by $(op_val "$id" from) · $([ -n "$base" ] && echo "<$base/op/$id|log>" || echo "log $logp")"
+    foot="asked by $(op_val "$id" from) · $([ -n "$url" ] && echo "<$url|log>" || echo "log $logp")"
     rsn=$(op_dormant_why "$id")
     if [ "$st" = done ] && [ ${#OP_PF[@]} = 0 ] && [ ${#OP_PL[@]} = 0 ] && [ -z "$rsn" ]; then sala_post "$OPE *$OPH* · $foot"; return 0; fi
     [ "$st" = stuck ] && [ "$verb" = provision ] && step=$(op_step_of "$id")

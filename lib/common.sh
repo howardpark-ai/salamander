@@ -146,6 +146,7 @@ cs_print_config() {
     done
     printf '%-20s %s\n' "lane default" "$(lane_default)"   # state, not config (sala lane default <lane>; lanes above)
     printf '%-20s %s\n' SALA_SESSION_URL "$(session_url_template)"   # the template in force (unset → a default; SESSION LINKS below)
+    printf '%-20s %s\n' SALA_OP_URL "${SALA_OP_URL:-}"   # the operation log page's address, when it is not /op/<id> on that template's origin
 }
 
 # cs_date <fmt> [date-args…] — date in SALA_TZ (or local)
