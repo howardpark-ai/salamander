@@ -457,7 +457,8 @@ you have drafted. `tests/cleantext.sh` covers the script.
 **Git hooks refuse it before anything is committed or pushed** (CI stays the backstop). `.githooks/commit-msg` checks the
 message of each commit (the `#` lines git drops are skipped; a merge commit's message is not scanned, as in CI), and
 `.githooks/pre-push` checks, for each pushed ref, the branch name and the non-merge commits the remote does not have yet (a
-new branch: the commits no remote-tracking branch reaches; a deletion passes). Both run `python3 -I` on the same script and
+new branch: the commits no remote-tracking branch reaches; a deletion passes). `pre-push` also runs the single-writer check
+(*Generated files*) on each pushed branch against `origin/main`. Both hooks run `python3 -I` on the same script and
 read nothing from the network. Enable them once per clone, which covers every worktree of it:
 
     git config core.hooksPath .githooks
@@ -528,14 +529,15 @@ request commits its parts and nothing else; the files in `.github/single-writer-
     bash .github/scripts/regen-generated.sh
 
 Run it in your checkout when you want to read the result or run a test against it, then leave the made files out of the commit
-(`git add` the parts by name, or `git checkout origin/main -- <file>` to put one back). The `changes` job of `tests.yml` runs
+(`git add` the parts by name, or `git checkout "$(git merge-base origin/main HEAD)" -- <file>` to put one back). The `changes` job of `tests.yml` runs
 `bash .github/scripts/single-writer.sh <base> <head>` on every pull request and **refuses one whose diff edits a listed path**: the
 failure names the files, says to drop them (the bot regenerates them after the release) and names the generator. A pull request
 that deletes or renames a listed file passes, and so does the one pull request that may edit them, the bot's (below). Every job of
 `tests.yml` that runs a test reading a combined file regenerates it in its own checkout first (`regen-generated.sh` in the suites
 shards, `combine_parts.py` in the web shards and the fast lane), so a pull request's tests run against a fresh copy and none fails
 because the committed one lags main. The committed copy follows main after each release, not in the pull request that changed the
-part. `tests/singlewriter.sh` tests the check.
+part. `.githooks/pre-push` runs the same script before a push leaves (*Clean commit and PR text* says how the hooks are enabled).
+`tests/singlewriter.sh` tests the check and the hook.
 
 After a release whose deploy changed something, `.github/scripts/after-release.sh` runs `.github/scripts/regen-pr.sh` (best effort: its failure changes nothing about the release, and it logs one `regen:` line into `<state>/releases/after-<pr>.log`). The script runs the generator on a temporary worktree of `origin/main` and, when a file in `.github/single-writer-files` differs, pushes the branch `bot/regen-<short sha>` and opens one pull request, `chore: regenerate the generated files`, ending `Release: auto`, so it goes through main's merge queue like any other (a direct push to main is refused, and a pull request opened with the Actions token starts no checks, so it is opened from the machine that holds the bot's credential). It never releases that pull request itself. At most one is open: while one younger than six hours exists the script leaves it alone, an older one is closed and replaced, and a branch whose pull request is closed or merged is deleted. If the generator changes a path outside the list, nothing is committed. The push is tried up to three times (the pre-push scan gate can refuse it after a long wait when its lane is busy), `REGEN_PUSH_PAUSE` seconds apart (default 180), looking again for an open regen pull request and for the branch on the remote before each new try; if all three are refused the gate's last lines go to stderr before the one `skipped: the push of ... was refused` line. A push is never forced. The single-writer check lets that pull request through by its branch name (`bot/regen-*`, a branch of this repository, never a fork's) and requires it to hold listed paths only. `tests/regenpr.sh` tests it, and `tests/afterrelease.sh` and `tests/release.sh` what runs it.
 
