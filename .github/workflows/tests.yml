@@ -6,7 +6,7 @@
 # list of runner labels and is set by a timer (once a minute) only while the runners it names are online; unset or empty, the job runs hosted.
 # - A pull request: HEAVY_RUNNER (`suites-shard`) and LIGHT_RUNNER (`changes`, `suites`, `web`, and clean-text.yml's `clean-text`), WEB_RUNNER (`web-shard`, below).
 # - A merge-queue entry (GitHub's queue, event `merge_group`, or sala's, a push to `queue/**`): QUEUE_RUNNER, for `changes`, `suites-shard`, `suites`,
-#   `web` and `gate`. It names our reserved queue runners while 2 or more of them are free, else it is hosted, so an entry never waits
+#   `web` and `gate`. It names our reserved queue runners while 2 or more of them are online, else it is hosted, so an entry never waits
 #   behind pull-request work for a runner and never waits for a runner that is not there. Its shard jobs do share the machine's suite slots (below),
 #   where they go ahead of pull-request jobs.
 # - A pull request from a fork never runs on a self-hosted runner (the `runs-on` expression checks the head repository).
@@ -18,9 +18,9 @@
 #   two at a time passed. A job with no free slot waits, holding its runner, and after 30 minutes runs anyway (the merge queue drops an entry
 #   whose checks take 60). While a merge-queue job waits, no pull-request job takes a slot, so the next free one is the queue job's. Waiting is
 #   before the first suite, so no suite's time limit counts it. A hosted runner has one job and never waits.
-# - `web-shard`, for a pull request and a merge-queue entry alike: WEB_RUNNER, the light runners that also carry the `browser` label (Chrome and ttyd
-#   installed), set only while 2 or more of them are free, else hosted. A runner takes one job at a time and the `browser` label is on light runners only,
-#   so a shard never shares a runner with a suite shard or another shard: the browser and timing tests do not run on a loaded one.
+# - `web-shard`, on the runners that carry the `browser` label (Chrome and ttyd installed). A pull request: WEB_RUNNER, set only while enough of them are free
+#   to leave some for the queue, else hosted. A merge-queue entry: QUEUE_WEB_RUNNER, our queue runners that carry `browser`, set while 2 or more of them are
+#   online, busy or idle, so its shards wait for one of ours; unset, it takes WEB_RUNNER. A runner takes one job at a time, so two shards never share one.
 # - `fast-check` (web dependencies) and `pr-title-version` stay hosted, so a fast-lane queue entry still waits for a hosted runner.
 # - `gate` stays hosted for a pull request and a push to main, so the required check reports even when no runner of ours is online. For a merge-queue entry
 #   it runs on QUEUE_RUNNER: that reason no longer holds there, because `gate` needs `changes`, `suites` and `web`, which already run on QUEUE_RUNNER, so with
@@ -258,7 +258,7 @@ jobs:
     name: web-shard (${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.web == 'true'
-    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.WEB_RUNNER || '["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.WEB_RUNNER || '["ubuntu-latest"]') }}   # browser: WEB_RUNNER names light runners that carry the `browser` label, set only while 2 or more are free, else hosted; a runner has one job at a time, so two shards never share one; see WHERE THE JOBS RUN above
+    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_WEB_RUNNER || vars.WEB_RUNNER || '["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.WEB_RUNNER || '["ubuntu-latest"]') }}   # browser: a merge-queue entry runs on QUEUE_WEB_RUNNER (WEB_RUNNER when unset), a pull request on WEB_RUNNER; both name runners that carry the `browser` label; see WHERE THE JOBS RUN above
     timeout-minutes: 80
     strategy:
       fail-fast: false   # every shard reports, so one red shard does not hide another's failures
