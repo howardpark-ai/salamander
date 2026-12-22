@@ -1,6 +1,6 @@
 """The recurring jobs of both machines, with each one's on/off switch (GET /api/jobs, POST /api/jobs/<job>/switch).
 
-One row a job: name, group (its section's title from job-groups.tsv, None for none; the answer's `groups` lists the titles in order), held (the job is on but a systemd start condition holds it back on this machine), use (one phrase; use_ko the unit file's Korean one, "" when it has none), machine, state (on | off), lane, owner (the job's X-Project=), schedule in plain words (plain_parts: the same as data, which the page words itself in Korean), next run, last result.
+One row a job: name, group (its section's title from the job-groups.tsv of the machine that shows the page, looked up by name for the rows of both machines, None for none; the answer's `groups` lists the titles in order), held (the job is on but a systemd start condition holds it back on this machine), use (one phrase; use_ko the unit file's Korean one, "" when it has none), machine, state (on | off), lane, owner (the job's X-Project=), schedule in plain words (plain_parts: the same as data, which the page words itself in Korean), next run, last result.
 The rows come from what the schedules reading holds (schedules.py: systemd, never a write) with two additions read from the state folder:
 
   job-off/<job>         the marker `sala job off` leaves: the job is off while the file exists (lib/unitjob.py). Read at each answer, so a switch shows at once.
@@ -173,7 +173,7 @@ def peer_answer(host: str, run: Runner | None = None) -> dict:
         return {"machine": host, "state": "unreadable", "jobs": [], "reason": f"the command there answered no job list (exit {rc})"}
     name = str(got.get("machine") or host)
     seen = {"machine": name, "state": "ok", "jobs": [{**j, "machine": name, "switchable": False} for j in jobs],
-            "groups": clean_groups(got.get("groups"))}   # a machine on an older version sends none: its jobs then fall under "Other"
+            "groups": clean_groups(got.get("groups"))}   # an older machine sends none; board() groups its jobs by this machine's table
     if isinstance(got.get("system_read"), bool):
         seen["system_read"] = got["system_read"]
     return seen
@@ -214,7 +214,12 @@ def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False)
     for g in [*(mine.get("groups") or []), *(theirs.get("groups") or [])]:
         if all(g["title"] != x["title"] for x in groups):
             groups.append(g)
-    out = {"machines": machines, "jobs": [*mine["jobs"], *theirs["jobs"]], "groups": groups}
+    titles, rules = SCH.job_groups()   # this machine's table decides every row by its name: the other machine has none of its own, or an older version
+    for g in clean_groups(titles):
+        if all(g["title"] != x["title"] for x in groups):
+            groups.append(g)
+    jobs = [{**j, "group": SCH.group_of(j["name"], rules) or j.get("group")} for j in [*mine["jobs"], *theirs["jobs"]]]
+    out = {"machines": machines, "jobs": jobs, "groups": groups}
     if mine["state"] == "pending":
         out["pending"] = True
     if reading.get("refreshing"):
