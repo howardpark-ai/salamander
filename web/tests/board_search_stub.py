@@ -1,5 +1,6 @@
 """The board's GET /search.json as a fetch stub in the page (test_search_board_ui.py). MODE, replaced by the test: "ok", "401",
-"404", "bad" (not the shape) or "hang" (no answer until the page gives up)."""
+"404", "bad" (not the shape), "hang" (no answer until the page gives up), "wide" or "short" (the board did not search) or
+"building" (a board still indexing)."""
 
 import json
 
@@ -26,9 +27,11 @@ def results() -> list[dict]:
 
 
 BODY = json.dumps({"query": "zebra", "total": len(results()), "results": results(), "missing": ["gamma"]})
+ANSWERS = {p: json.dumps({"query": "zebra", "total": 0, "results": [], "problem": p}) for p in ("wide", "short")}
+ANSWERS["building"] = json.dumps({"query": "zebra", "total": 0, "results": [], "problem": "", "missing": [], "building": ["delta"]})
 
 BOARD_STUB = """(() => {
-  const mode = MODE, body = %s;
+  const mode = MODE, body = %s, answers = %s;
   window.__boardCalls = [];
   const real = window.fetch.bind(window);
   window.fetch = (url, opts) => {
@@ -37,7 +40,7 @@ BOARD_STUB = """(() => {
     window.__boardCalls.push(u);
     if (mode === "hang") return new Promise((res, rej) => opts.signal.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError"))));
     if (mode === "bad") return Promise.resolve(new Response("<html>sign in</html>", { status: 200 }));
-    if (mode !== "ok") return Promise.resolve(new Response("{}", { status: Number(mode) }));
-    return Promise.resolve(new Response(body, { headers: { "Content-Type": "application/json" } }));
+    if (mode !== "ok" && !answers[mode]) return Promise.resolve(new Response("{}", { status: Number(mode) }));
+    return Promise.resolve(new Response(answers[mode] || body, { headers: { "Content-Type": "application/json" } }));
   };
-})();""" % json.dumps(BODY)
+})();""" % (json.dumps(BODY), json.dumps(ANSWERS))

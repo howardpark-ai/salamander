@@ -38,11 +38,12 @@ const PRESET_WORD = { 1: "ui.se.h1", 6: "ui.se.h6", 24: "ui.se.h24", 72: "ui.se.
 /* error: what failed, as { status, detail } (an HTTP status the page words itself, or a text from the server or the browser, shown as it is);
    msg: the page's own line while there is no answer ({ key, cls }). Both are worded when drawn, so a language change words them again. */
 const se = { in: "all", hours: DEFAULT_HOURS, ran: null, hash: "", data: null, shown: PAGE, seq: 0, ctl: null, error: null, msg: null };
-/* the board's answer for the query q: data { results, total, missing }, or error { status }; while neither, the request is out */
+/* the board's answer for the query q: data { results, total, missing, building, problem }, or error { status }; while neither, the request is out */
 const bd = { q: null, data: null, error: null, ctl: null, shown: PAGE };
 const TOP = 3;                        // results of each group under All
-const BOARD_LIMIT = 200, BOARD_WAIT_MS = 10000, BOARD_MIN_CHARS = 2;
+const BOARD_LIMIT = 100, BOARD_WAIT_MS = 10000, BOARD_MIN_CHARS = 2;
 const BOARD_KIND = { item: "app.pick.item.hk", history: "srch.board.history", project: "ui.col.project", session: "common.session" };
+const BOARD_PROBLEM = { short: "srch.board.short", wide: "srch.board.wide" };   // why the board did not search the query
 const BOARD_STATE = { open: "srch.board.open", closed: "v3.board.done" };
 const $in = (sel) => document.querySelector("#search-pane " + sel);
 const num = (n) => SalaI18n.number(Number(n));
@@ -162,7 +163,8 @@ async function loadBoard(q) {
       if (!d || !Array.isArray(d.results) || !Number.isFinite(d.total)) error = {};
       else {
         const results = d.results.filter((x) => x && typeof x === "object").sort((a, b) => (Number(b.updated) || 0) - (Number(a.updated) || 0));
-        data = { results, total: d.total, missing: Array.isArray(d.missing) ? d.missing.map(String) : [] };
+        const names = (list) => (Array.isArray(list) ? list.map(String) : []);
+        data = { results, total: d.total, missing: names(d.missing), building: names(d.building), problem: String(d.problem || "") };
       }
     }
   } catch { error = {}; }
@@ -205,7 +207,7 @@ function boardRow(h) {
     el("span", { class: "se-role unknown", text: BOARD_KIND[kind] ? tl(BOARD_KIND[kind]) : kind }),
     BOARD_STATE[h.state] ? el("span", { class: "se-gone", text: tl(BOARD_STATE[h.state]) }) : null);
   const title = el("div", { class: "se-title" }, ...markNodes(String(h.title || "")));
-  const line = el("div", { class: "se-x" }, ...markNodes(String(h.line || "")));
+  const line = h.line ? el("div", { class: "se-x" }, ...markNodes(String(h.line))) : "";   // none when only the title matched
   const href = boardHref(h.href);
   const li = el("li", { class: "se-hit" + (href ? " open" : "") });
   if (href) li.append(el("a", { class: "se-link", href }, meta, title, line));
@@ -230,9 +232,11 @@ function renderBoard(scope) {
   if (bd.q.length < BOARD_MIN_CHARS) { say(tl("srch.board.short")); return; }
   if (bd.error) { say(tl("srch.board.unavailable"), bd.error.status === 401 ? tl("v3.board.signin") : ""); return; }
   if (!d) { say(tl("srch.msg.searching")); return; }
+  if (BOARD_PROBLEM[d.problem]) { say(tl(BOARD_PROBLEM[d.problem])); return; }
   const rows = d.results.slice(0, scope === "all" ? TOP : bd.shown).map(boardRow);
   list.replaceChildren(...rows);
   say(d.missing.length ? tl("srch.board.missing", { list: d.missing.join(", ") }) : "",
+    d.building.length ? tl("srch.board.building", { list: d.building.join(", ") }) : "",
     scope !== "all" && d.total > d.results.length ? tl("srch.board.capped", { shown: num(d.results.length), matches: num(d.total) }) : "",
     !d.results.length && !d.missing.length ? tl("srch.none") : "");
   drawMore(more, d.results.length, rows.length, scope);

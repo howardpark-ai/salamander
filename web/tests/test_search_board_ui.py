@@ -7,6 +7,7 @@ board that is down or signed out taking the conversations with it, or a call to 
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -19,6 +20,16 @@ QUERY = "#search?q=zebra"
 ROWS = 'document.querySelectorAll("#se-board-hits > li")'
 CHAT_ROWS = 'document.querySelectorAll("#se-hits > li")'
 SHOWN = 'getComputedStyle(document.querySelector("%s")).display !== "none"'
+
+
+def arrive(browser, expr, what):
+    """`wait`, across a navigation: a poll the leaving document cuts off is asked again of the next one."""
+    for _ in range(3):
+        try:
+            return wait(browser, expr, what)
+        except RuntimeError:
+            time.sleep(0.5)
+    return wait(browser, expr, what)
 
 
 def show(served, browser, monkeypatch, mode="ok", hash_=QUERY, width=1280, board="same"):
@@ -63,7 +74,7 @@ def test_all_shows_the_three_newest_of_each_apart_and_each_scope_the_full_list(s
     assert got["title"] == XSS and got["injected"] == 0 and got["pwned"] == 0 and "zebra" in got["marked"]
     assert got["links"] == [served["url"] + "/board-stub/items/1", served["url"] + "/board-stub/items/2", served["url"] + "/board-stub/projects/3"]
     assert "gamma" in got["missing"] and got["more"] == "Show %d more" % (len(results()) - 3)
-    assert got["calls"] == [served["url"] + "/search.json?q=zebra&limit=200"]
+    assert got["calls"] == [served["url"] + "/search.json?q=zebra&limit=100"]
 
     browser.evaluate('document.querySelector("#se-board-more").click()')
     wait(browser, f"{ROWS}.length === {len(results())}", "the board's full list")
@@ -80,10 +91,16 @@ def test_all_shows_the_three_newest_of_each_apart_and_each_scope_the_full_list(s
 def test_a_result_opens_and_back_returns_to_the_search(served, browser, monkeypatch):
     show(served, browser, monkeypatch, hash_=QUERY + "&in=board")
     wait(browser, f"{ROWS}.length > 0", "the board results")
-    browser.evaluate(f"{ROWS}[0].querySelector('a').click()")
-    wait(browser, "location.pathname === '/board-stub/items/1'", "the item's page")
-    browser.evaluate("history.back()")
-    wait(browser, f"location.href.includes('search?q=zebra') && {ROWS}.length > 0", "the search again")
+    browser.evaluate(f"setTimeout(() => {ROWS}[0].querySelector('a').click(), 0)")
+    arrive(browser, "location.pathname === '/board-stub/items/1'", "the item's page")
+    browser.evaluate("setTimeout(() => history.back(), 0)")
+    arrive(browser, f"location.href.includes('search?q=zebra') && {ROWS}.length > 0", "the search again")
+
+
+@pytest.mark.parametrize("mode,says", [("wide", "at most 8 words"), ("short", "at least 2 characters"), ("building", "still indexing, so some results may be absent: delta.")])
+def test_the_board_says_why_an_answer_is_short(served, browser, monkeypatch, mode, says):
+    show(served, browser, monkeypatch, mode=mode)
+    wait(browser, f"document.querySelector('#se-board-status').textContent.includes({json.dumps(says)})", "the board line")
 
 
 @pytest.mark.parametrize("mode", ["401", "404", "bad", "hang"])

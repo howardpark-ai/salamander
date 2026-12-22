@@ -1826,7 +1826,7 @@ server sends back only the matches, as short snippets, never a transcript.
   Because the query and the filters are in the address, a reload, Back and a shared link open the same search; Back from a
   result's chat shows the results again without asking the server. An old `#search` link opens the page with no query.
 - **The board's items** show beside the transcripts where the board is on the page's own origin (`SALA_BOARD_URL`, `SALA_BOARD_ORIGINS`):
-  the page asks `GET <origin>/search.json?q=…&limit=200` there, and each group is drawn and fails on its own. The chips **All**, **Chat**
+  the page asks `GET <origin>/search.json?q=…&limit=100` there, and each group is drawn and fails on its own. The chips **All**, **Chat**
   and **Board** pick what shows (`in=chat` or `in=board` in the address; none is All, the newest 3 of each with the filters hidden).
   A board title or line is drawn as text, and a result links only to a relative address on that origin. Elsewhere the page searches
   the transcripts alone and, with a board set, ends with one link to `<board origin>/sessions/search?q=…`.
