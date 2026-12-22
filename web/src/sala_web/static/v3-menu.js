@@ -371,6 +371,7 @@
   }
   function openPop() {
     closeTip();
+    if (Date.now() - accAt > 30000) paintAccount();   // an answer 30 s old is read again (the server keeps one for 60 s)
     pop.hidden = false;
     row.setAttribute("aria-expanded", "true");
     placePop();
@@ -452,7 +453,7 @@
   // what the entries show is read when the sidebar is painted (v3-rail.js calls it): the saved switch (the page's copy of the prefs), the pressed colour, the account
   function refresh() {
     adv.checked = known();
-    if (Date.now() - accAt > 30000) paintAccount();   // asked once when the page opens; again only when that answer is 30 s old (the server keeps one for 60 s)
+    if (!accAt) paintAccount();   // once when the page opens; after that only the menu's opening asks (openPop)
     paintMode();
   }
   function sync() {

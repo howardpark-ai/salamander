@@ -1601,8 +1601,8 @@ function placeBubble(node) {
 function updateInflight() {
   const chat = $("#chat");
   if (window.SalaQuestionCard) SalaQuestionCard.sync(ahead.active ? null : state.current);   // the card of a question the session waits on (dialogcard.js)
-  if (window.SalaLoginCard) SalaLoginCard.sync(ahead.active ? null : state.current);   // the login card of a session on the sign-in screen (logincard.js; the server answers none while SALA_LOGIN_CARD is off)
-  if (window.SalaUsageCard) SalaUsageCard.sync(ahead.active ? null : state.current);   // the usage card of a session stopped on its usage limit (usagecard.js; the server answers none while SALA_USAGE_CARD is off)
+  if (window.SalaLoginCard) SalaLoginCard.sync(ahead.active || state.loginCard === false ? null : state.current);   // the login card of a session on the sign-in screen (logincard.js; the server answers none while SALA_LOGIN_CARD is off)
+  if (window.SalaUsageCard) SalaUsageCard.sync(ahead.active || state.usageCard === false ? null : state.current);   // the usage card of a session stopped on its usage limit (usagecard.js; the server answers none while SALA_USAGE_CARD is off)
   let n = chat.querySelector(":scope > .inflight");
   if (!(state.current && state.current.status === "busy") || ahead.active) { if (n) n.remove(); return; }   // far back: it shows at the live end
   if (!n) chat.append(el("div", { class: "inflight", role: "status", title: tl("app.working"), "aria-label": tl("app.working") }, el("span", { class: "spinner" })));
@@ -3222,6 +3222,7 @@ function setOverviewTab(tab) {
     a.tabIndex = t === tab ? 0 : -1;
   }
   if (tab === was) return;
+  if (tab === "sessions" && document.body.classList.contains("overview-open")) overview.load();   // not polled while another tab showed
   if (tab === "machines") machines.start(); else if (was === "machines") machines.stop();
   if (tab === "usage") usage.start(); else if (was === "usage") usage.stop();
 }
@@ -4952,6 +4953,7 @@ function applyConfig(c) {
   if (c.terminalUrl) state.terminalUrl = c.terminalUrl;
   if (c.shellSession) state.shellSession = c.shellSession;
   if (typeof c.host === "string") state.host = c.host;
+  state.loginCard = c.loginCard; state.usageCard = c.usageCard;   // false: the card is off on this server and is never asked for
   if (Array.isArray(c.scopes)) {
     const scopes = c.scopes.filter((x) => typeof x === "string");
     const changed = scopes.join() !== ns.scopes.join();
@@ -5546,7 +5548,7 @@ paintShellTip();
   refreshSendButton();
   shellRestore();
   setInterval(() => { if (!document.hidden) loadSessions(); }, 10000);   // a hidden page asks nothing; it refreshes when it is shown again (below)
-  setInterval(checkVersion, 60000);
+  setInterval(() => { if (!document.hidden) checkVersion(); }, 60000);   // shown again, it checks at once (checkSoon)
   setInterval(() => { if (!document.hidden) loadBoard(); }, BOARD_MS);
   setInterval(pollChatMarks, CHAT_MARKS_MS);   // whether or not the chat session is open; a hidden page asks nothing
   document.addEventListener("visibilitychange", () => {

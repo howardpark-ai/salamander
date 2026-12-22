@@ -324,13 +324,23 @@ function render() {
   if (table) renderTable(table);
   const working = sp.rows.filter((r) => r.status === "working").length;
   document.getElementById("sp-count").textContent = tl("ov.row.count", { total: sp.rows.length, working });
+  paintCounts();
+}
+// The Machines and Usage tabs hide the Agents list, so its api/overview is not polled there. The Agents tab's count and the fleet line
+// still show on them: they are then drawn from the session list app.js reads anyway (the same sessions, with its own status word)
+const agentsShown = () => !["machines", "usage"].includes(document.getElementById("overview-pane").dataset.tab);
+function paintCounts() {
+  const rows = agentsShown() ? sp.rows : liveSessions().map((s) => ({ status: s.status === "waiting" ? "needs input" : s.status }));
   const n = document.getElementById("ov-n-agents");
-  if (n) n.textContent = String(sp.rows.length);   // the Agents tab's count
-  if (window.SalaV3Advanced) SalaV3Advanced.fleet(sp.rows);   // the one line of the fleet, from the rows this load holds
+  if (n) n.textContent = String(rows.length);   // the Agents tab's count
+  if (window.SalaV3Advanced) SalaV3Advanced.fleet(rows);   // the one line of the fleet
 }
 let projectsDrawn = "";   // the projects the table was last grouped by, "" when it is not grouped by project
 // app.js has a new sessions list or a new saved order: the table grouped by project is drawn again if that changed its groups
-function regroup() { if (sp.loaded && groupBy() === "project" && JSON.stringify(projectList()) !== projectsDrawn) render(); }
+function regroup() {
+  if (!agentsShown()) paintCounts();
+  if (sp.loaded && groupBy() === "project" && JSON.stringify(projectList()) !== projectsDrawn) render();
+}
 function renderTable(table) {
   const rows = sorted();
   const by = groupBy();
@@ -1371,7 +1381,7 @@ function schedule() {
   clearInterval(sp.timer);
   clearInterval(sp.qtimer);
   clearInterval(sp.ctimer);
-  sp.timer = setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
+  sp.timer = setInterval(() => { if (!document.hidden && agentsShown()) load(); }, REFRESH_MS);
   sp.qtimer = setInterval(() => { if (!document.hidden) { loadCards({ quota: true, spend: true, bedrock: true }); laneLoad(); } }, QUOTA_MS);
   sp.ctimer = setInterval(() => { if (!document.hidden) loadCards({ credit: true }); }, CREDIT_MS);
 }
@@ -1408,5 +1418,5 @@ function stop() {
 function redraw() { if (sp.loaded) render(); }
 // the cards are drawn again from the answers they hold (v3-advanced.js, when Advanced is switched: a card has its lane page's link only with it on)
 function recards() { if (sp.ccard) { buildCards(); drawCards(); } }
-return { start, stop, showLane, laneId, redraw, regroup, recards };
+return { start, stop, load, showLane, laneId, redraw, regroup, recards };
 })();
