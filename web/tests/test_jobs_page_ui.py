@@ -652,3 +652,20 @@ def test_an_unchanged_answer_does_not_redraw_so_an_open_row_stays_as_it_is(serve
     time.sleep(0.3)
     assert browser.evaluate(ROW % "nightly-backup" + " === window.__row"), "the row's node is the one that was drawn: nothing was redrawn"
     assert browser.evaluate("window.__row.querySelector('.jb-chev').getAttribute('aria-expanded')") == "true"
+
+
+STRAY = "[...document.getElementById('jb-job').childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent)"
+
+
+def test_a_job_page_holds_no_stray_text_when_healthy_missing_or_after_a_failure_clears(served, browser, monkeypatch):
+    seq_at(browser, served, monkeypatch, "/jobs/nightly-backup")
+    assert wait_for(browser, JOB_UP, 20.0)
+    assert browser.evaluate(STRAY) == [] and "null" not in browser.evaluate(JOB_TEXT).split(), browser.evaluate(JOB_TEXT)
+    browser.evaluate(FAILED + " document.querySelector('#jb-job .jb-reload').click(); ''")
+    assert wait_for(browser, f"document.getElementById('jb-job').innerText.includes({json.dumps(SAID)})", 15.0)
+    browser.evaluate("window.__extra = () => ({}); document.querySelector('#jb-job .jb-reload').click(); ''")
+    assert wait_for(browser, f"!document.getElementById('jb-job').innerText.includes({json.dumps(SAID)}) && {JOB_UP}", 15.0)
+    assert browser.evaluate(STRAY) == [], "a cleared failure leaves no text behind"
+    seq_at(browser, served, monkeypatch, "/jobs/no-such-job")
+    assert wait_for(browser, "document.body.classList.contains('jobs-open') && document.querySelectorAll('#jb-job .jb-empty').length === 1", 20.0)
+    assert browser.evaluate(STRAY) == [] and "null" not in browser.evaluate(JOB_TEXT).split(), browser.evaluate(JOB_TEXT)

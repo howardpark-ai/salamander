@@ -332,13 +332,13 @@ function renderJob() {
   const head = el("div", { class: "jb-head" }, back, reload);
   const failed = readFailed(jb.data), fnote = failed ? el("div", { class: "jb-note", role: "status", text: failed }) : null;
   if (!r) {
-    page.replaceChildren(head, fnote, el("div", { class: jb.data ? "jb-empty" : "jb-line", role: "status", text: jb.data ? tl("jobs.job.missing") : jb.error ? tl("jobs.err", { error: jb.error }) : tl("ui.sc.reading") }));
+    page.replaceChildren(head, ...(fnote ? [fnote] : []), el("div", { class: jb.data ? "jb-empty" : "jb-line", role: "status", text: jb.data ? tl("jobs.job.missing") : jb.error ? tl("jobs.err", { error: jb.error }) : tl("ui.sc.reading") }));
     return;
   }
   const k = keyOf(r);
   if (r.machine === local() && !isCron(r) && !jb.runs.has(k)) loadRuns(r);
   const state = runsState(r), h = jb.runs.get(k), list = h && h.state === "ok" ? h.runs : [];
-  page.replaceChildren(head, fnote, el("div", { class: "jb-jobhead" }, ...jobCell(r).map((n) => { n.classList.add("jb-jt"); return n; })),
+  page.replaceChildren(head, ...(fnote ? [fnote] : []), el("div", { class: "jb-jobhead" }, ...jobCell(r).map((n) => { n.classList.add("jb-jt"); return n; })),
     el("dl", { class: "jb-kv" }, ...baseKv(r).flatMap((n, i) => (i === (isCron(r) ? 0 : 1) ? [n, kv(tl("ui.sc.schedule"), scheduleText(r))] : [n]))),
     el("h3", { class: "jb-sub", text: tl("jobs.job.runs") }),
     state || el("div", { class: "jb-runs" }, el("div", { class: "jb-k", text: tl("jobs.job.count", { n: list.length }) }),
