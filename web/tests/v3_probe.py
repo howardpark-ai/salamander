@@ -151,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
         print("no headless Chromium on this machine", file=sys.stderr)
         return 2
     preds = {k: PREDICATES[k] for k in a.builtin} | dict(p.split("=", 1) for p in a.predicate)
-    runs = run_matrix(lambda: CDP(binary, 390, 844), a.url, a.name, out=a.out, predicates=preds, ready=a.wait, loads=a.loads, idle_s=a.idle)
+    runs = run_matrix(lambda: CDP(binary, 390, 844, outside=True), a.url, a.name, out=a.out, predicates=preds, ready=a.wait, loads=a.loads, idle_s=a.idle)
     print(json.dumps(runs, indent=2))
     return 0
 

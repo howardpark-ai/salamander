@@ -36,12 +36,6 @@ MEASURE_S = MEASURE.replace(SELECTOR, ".q-name, .q-reset, .q-pct, .c-k, .c-v, .s
 # must still be one line
 MEASURE_S = MEASURE_S.replace('.q-plan"))', '.q-plan, .s-name"))')
 assert MEASURE_S != MEASURE and ".q-plan, .s-name" in MEASURE_S
-# the estimate line must be one line only in the page's own font, which comes from a CDN and may not have arrived when the card is measured; in the
-# machine's font it may wrap (the never-cut test below), and is still never cut
-ONE_LINE = "if (!oneLine(el)) "
-assert MEASURE_S.count(ONE_LINE + "bad.push(what") == 1
-MEASURE_S = MEASURE_S.replace(ONE_LINE + "bad.push(what", """const pageFont = [...document.fonts].some((f) => f.family.includes("Pretendard") && f.status === "loaded") && document.fonts.check('12px "Pretendard Variable"', el.textContent);
-      if (!oneLine(el) && (pageFont || !el.matches(".s-est"))) bad.push(what""")
 
 KST = timezone(timedelta(hours=9))
 SINCE_WORDS = START.astimezone(KST).strftime("%a %b") + " 1st"   # the card names the KST day, whatever zone the page shows
@@ -314,7 +308,7 @@ def test_the_spend_cards_keep_every_label_on_one_line_at_any_width(world, page, 
     open_overview(browser, page(), width=width)
     viewport(browser, width)
     assert wait_for(browser, "document.querySelectorAll('#q-cards .s-card .lane-chip:not(.lane-chip-pending)').length === 2")
-    wait_for(browser, "document.fonts.status === 'loaded'")   # the page's font, if the CDN gives it: MEASURE_S asks one line of the estimate only then
+    wait_for(browser, "document.fonts.status === 'loaded'")
     got = browser.evaluate(f"({MEASURE_S})('#q-cards > .s-card')")
     assert len(got["cards"]) == 2
     report(got, width)
