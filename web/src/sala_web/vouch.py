@@ -19,7 +19,7 @@ older than MAX_AGE_S. The state file ($XDG_STATE_HOME/salamander/said-vouch.json
 the last uuids vouched: ids and offsets only, so a restart does not replay (a message vouched twice is harmless to the board: same id).
 
 When it fails. A 404 (the board has no such endpoint yet), a 5xx, a network error or no pass: the offset stays before that message and the task waits BACKOFF_FIRST_S, doubling to
-BACKOFF_MAX_S, then tries again; a 403 the same; a 400 skips that one message alone (the board will never take it; no wait, the rest goes on in the same cycle). One log line per cause (the status
+BACKOFF_MAX_S, then tries again; a 401 or 403 is first sent once more with a new pass, and backs off the same way if that is refused too; a 400 skips that one message alone (the board will never take it; no wait, the rest goes on in the same cycle). One log line per cause (the status
 alone) until a call succeeds. Nothing here raises into the web service or runs on its event loop.
 """
 
@@ -81,7 +81,10 @@ def make_poster(url_path: Path) -> Callable[[dict], int]:
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         rep = PP._send(f"{base}/client/said-vouch", "POST", pw, data, TIMEOUT)
         if rep.status in (401, 403):
-            FP.forget(base)                 # a restart of the board ends every pass: trade again next time
+            FP.forget(base)                 # a restart of the board ends every pass: trade a new one and send the same body once more, now
+            pw = FP.form_pass(base)
+            if pw:                          # none traded: the refusal stands
+                rep = PP._send(f"{base}/client/said-vouch", "POST", pw, data, TIMEOUT)
         return rep.status
 
     return post

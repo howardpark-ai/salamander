@@ -252,11 +252,11 @@ def test_a_403_logs_its_status_only_and_waits(world, caplog):
     with caplog.at_level(logging.INFO, logger="sala_web"):
         w.v.cycle([("front-1", w.transcript)])
         w.v.cycle([("front-1", w.transcript)])       # still waiting: no second call
-        assert len(w.board.calls) == 1               # a 403 holds the message: it is tried again after the wait
+        assert len(w.board.calls) == 2               # sent, and once more with a new pass; a 403 holds the message: it is tried again after the wait
         w.mono.t += V.BACKOFF_FIRST_S
         w.board.status = 200
         w.v.cycle([("front-1", w.transcript)])
-    assert [b["text"] for b in bodies(w)] == [WORDS, WORDS]
+    assert [b["text"] for b in bodies(w)] == [WORDS, WORDS, WORDS]
     msgs = [r.getMessage() for r in caplog.records if "said-vouch" in r.getMessage()]
     assert len(msgs) == 1 and "403" in msgs[0] and WORDS not in msgs[0]
 
