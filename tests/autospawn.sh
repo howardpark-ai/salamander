@@ -443,6 +443,24 @@ S7=$(state); peer "yes 198.51.100.7 sshd anc"; call ops#521 projects/numa gamma-
 [ "$RC" = 10 ] && [ "$(state)" = "$S7" ] && ok "a refusal writes no tsv row and queues nothing" || bad "refusal state: rc=$RC"
 resetauto; rm -f "$TSV"; confdef
 
+echo "== a sub-page project whose lead's name stackshot refuses for a new agent: <board>-<page's last part>-N, asked with the hub key"
+# the stand-in for `client.py get agent-name`: refuses every name under another project's stem (demo-docs-), takes the rest; it logs the key it was asked about
+cat > "$HOME/namecheck" <<'NAMES'
+#!/usr/bin/env bash
+key=$1; shift; echo "$key $*" >> "$HOME/namecheck-calls.txt"
+r=""; for n in "$@"; do v=true; code=ok; case "$n" in demo-docs-*) v=false; code=clash ;; esac
+    r="$r${r:+,}{\"name\":\"$n\",\"valid\":$v,\"code\":\"$code\",\"reason\":\"another project's name\"}"; done
+printf '{"results":[%s]}\n' "$r"
+NAMES
+chmod +x "$HOME/namecheck"
+resetauto; rm -f "$TSV" "$HOME/namecheck-calls.txt"
+list projects/quux/docs demo-docs-lead "the lead of the sub-page"; lane_set demo-docs-lead subscription-1
+SALA_AGENT_NAME_CMD="$HOME/namecheck" call ops#601 projects/quux/docs demo-docs-lead
+NS=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT")
+[ "$RC" = 0 ] && [ "$(mval "$NS" arg)" = ops-docs-2 ] && ok "every demo-docs-N is refused: the engineer is ops-docs-2" || bad "sub-page name: rc=$RC name=$(mval "$NS" arg) — $OUT"
+grep -q '^projects/quux demo-docs-lead-2 ' "$HOME/namecheck-calls.txt" 2>/dev/null && ok "stackshot is asked about the hub page's key, <lead>-N first" || bad "asked: $(head -2 "$HOME/namecheck-calls.txt" 2>/dev/null)"
+resetauto; rm -f "$TSV"
+
 echo "== the registry line: the lead's own mandate line + ' (scoped to one item)', the fallback, no # cut"
 firstline() { grep -m1 -v '^[[:space:]]*$' "$1"; }   # a mandate file's first non-blank line: what stackshot lists the engineer with
 resetauto; rm -f "$TSV"; : > "$HOME/client-calls.txt"
