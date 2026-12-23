@@ -151,7 +151,7 @@ def test_the_flag_decides_the_strip_and_the_body_class_and_the_entry_hides_the_s
         assert "sessionsRead(" in body_of(APP_JS, head), head
     vis = body_of(APP_JS, "const visibleSessions = (g, p = state.prefs) => {").replace("\n};", "")
     assert "!isChatRow(s)" in vis
-    assert "const isChatRow = (s) => !!s && s.chat === true && chatEntryOn();" in APP_JS, "the row stays visible while no entry exists"
+    assert "const isChatRow = (s) => !!s && s.chat === true && !!chatLabel();" in APP_JS, "the row stays visible while no entry exists"
 
 
 def test_the_chat_sessions_unread_count_stays_out_of_the_unread_total():

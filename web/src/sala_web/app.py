@@ -337,6 +337,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         board = board_url()
         html = (html.replace("{{boardUrl}}", htmllib.escape(board)).replace("{{boardOrigins}}", htmllib.escape(board_origins())).replace("<!--board-->", "").replace("<!--/board-->", "") if board
                 else re.sub(r"<!--board-->.*?<!--/board-->", "", html, flags=re.S))
+        # the chat session's display name, so the first frame that names it uses it (app.js chatLabel); last, so no placeholder inside a name is filled
+        html = html.replace("{{chatName}}", htmllib.escape(chat_name()))
         return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
     async def sessions_page(request: Request) -> Response:
