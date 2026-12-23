@@ -218,7 +218,12 @@ if [ ${#REPORT[@]} -gt 0 ]; then   # one notice in the shared shape: failures fi
     [ ${#off[@]} -gt 0 ] && bullets+=("$(printf '%s\n' "${off[@]}" | paste -sd, - | sed 's/,/, /g') offline$( [ "$AUTO" = 1 ] && echo ", update when awake" || echo ", skipped")")
     [ -n "${AFTER_LINE:-}" ] && bullets+=("$AFTER_LINE")
     [ ${#fails[@]} -gt 0 ] && bullets+=("Details: ${ULOG/#$HOME/\~}")
-    sala_post "$head" "${bullets[@]}"
+    # posted only when the run needs a person: a failure, a host whose sessions are restarted by hand, panes nothing relaunches,
+    # or a host asked for by hand that did not answer (an --auto run is tried again by watch)
+    if [ ${#fails[@]} = 0 ] && ! printf '%s\n' ${bullets[@]+"${bullets[@]}"} | grep -qE 'by hand|open sessions keep|until a recycle' \
+        && { [ ${#off[@]} = 0 ] || [ "$AUTO" = 1 ]; }; then
+        ulog "no notice: nothing in this update needs a person"
+    else sala_post "$head" "${bullets[@]}"; fi
 fi
 [ "$LOCAL" = 1 ] && [ "$STALE" -gt 0 ] && [ "$NORECYCLE" = 0 ] || exit 0
 echo "  $ME: relaunching the $STALE pane(s) on an older version (this one last, if it is one of them) ..."

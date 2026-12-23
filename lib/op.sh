@@ -270,7 +270,7 @@
 # not back is on the deferred list (still outstanding at the waiter's deadline, or given up only at that list's limit), watch
 # relaunches it once it is free, so the operation ends done (⚠️, those panes named), with no claude -p; stuck is for a pane
 # nothing brings back. The queue goes on meanwhile: a later operation waits only for
-# the lock. Every result is one short post (✅ done: ONE line · 🚨 stuck: the headline, one plain sentence of why, who asked and
+# the lock. A result posts only when it needs a person (op_quiet); a post is short (✅ done: ONE line · 🚨 stuck: the headline, one plain sentence of why, who asked and
 # the log; THE OP POST, above op_finish) and one line into the hearing
 # session's inbox (its messaging socket, as `sala note` delivers; when it is not live, the line goes to <name>-main with
 # `[for <owner>]` first: with SALA_CHAT_SESSION set, only while that one is live with role front (the session the setting names is
@@ -899,7 +899,8 @@ op_auto_prepare() {  # <mode add|plan> <the call's args…> → 0 and args[] reb
     if [ "$rc" = 0 ]; then lane=$(lane_row "$lead"); [ -n "$lane" ] || { op_bad "'$lead' has no lane row: the engineer takes its lead's own lane, so nothing is spawned (sala lane <lane> $lead sets one)"; rc=14; }; fi
     if [ "$rc" = 0 ]; then   # <lead>-N, N the lowest free number from 2 (spawn's registry of live and recorded names); a name another auto marker holds counts as taken
         held=""; for f in "$SALA_AUTO_DIR"/*; do op_auto_valid "$f" && held="$held,$(basename "$f")"; done
-        name=$("$SALA_BIN" spawn --suggest-name --project "$project" --role back --numbered-of "$lead" --except "${held#,}" --board "${aitem%#*}" 2>/dev/null) && agent_name_ok "$name" || { op_bad "no free engineer name for $project (sala spawn --suggest-name --project $project --role back --numbered-of $lead)"; rc=15; }
+        local sug=(spawn --suggest-name --project "$project" --role back --numbered-of "$lead" --except "${held#,}" --board "${aitem%#*}")
+        name=$("$SALA_BIN" "${sug[@]}" 2>/dev/null) && agent_name_ok "$name" || { op_bad "no free engineer name for $project: $(op_one_line "$("$SALA_BIN" "${sug[@]}" 2>&1 | tail -1)") (sala spawn --suggest-name --project $project --role back --numbered-of $lead --board ${aitem%#*})"; rc=15; }
     fi
     if [ "$rc" = 0 ] && [ -e "$SALA_AUTO_DIR/$name" ]; then op_bad "'$name' already has an auto marker"; rc=15; fi
     if [ "$rc" = 0 ] && [ "$mode" = add ]; then
@@ -1878,6 +1879,21 @@ op_set_lines() {  # <set> → op_set_line of every pane not back, the ones nothi
     local s lost; lost=$(op_set_lost "$1")
     while IFS= read -r s; do [ -z "$s" ] || op_set_line "$1" "$s"; done < <(printf '%s\n' "$lost"; op_set_notback "$1" | grep -vxF -f <(printf '%s\n' "$lost"))
 }
+op_gave_up() {  # <id> → the post's line for each pane a relaunch set of this operation gave up and that has not restarted since: the set
+    # left the word to this operation's post (_set_told, common.sh), whether or not the operation finished (a stuck helper, a second set)
+    local f set line s t0 at
+    for f in "$SALA_SET_DIR"/[0-9]*; do
+        set=${f##*/}; [ -f "$f" ] || continue; case "$set" in *.t.*|*.lock) continue;; esac
+        [ "$set" = "$(op_val "$1" set)" ] || grep -qxF -- "op=$1" "$f" || continue
+        t0=$(set_val "$set" t0)
+        while IFS= read -r line; do
+            [ -n "$line" ] || continue; s=${line%%[: ]*}
+            grep -qxF -- "later=$s" "$f" && continue   # it had its own post at the later list's limit
+            at=$(pane_last_relaunch "$s"); [ -n "$at" ] && [ "$at" -ge "${t0:-0}" ] && continue   # back since
+            op_set_line "$set" "$s"
+        done < <(set_vals "$set" gave)
+    done
+}
 op_later() {  # <id> <set> — every pane not back is one sala still relaunches: done, named, no claude -p
     op_put "$1" later 1
     op_done "$1" "$(op_set_words "$2"); sala relaunches the rest once free: $(op_set_notback "$2" | paste -sd, - | sed 's/,/, /g')"
@@ -2618,6 +2634,10 @@ op_finish() {  # <id> done|stuck <result> — the record, one post, the hearing 
         ss=$(op_vals "$id" detail | sed -n 's/^\([^ :][^ :]*\): .*/\1/p')
     fi
     [ -n "$ss" ] && n=$(grep -c . <<< "$ss")
+    if [ -z "$(op_val "$id" set)" ]; then   # a runner that ended before it recorded its set: the set names the operation
+        y=$(grep -lxF -- "op=$id" "$SALA_SET_DIR"/[0-9]* 2>/dev/null | grep -v '\.t\.' | head -1) || y=""
+        [ -z "$y" ] || op_put "$id" set "${y##*/}"
+    fi
     local nl=$'\n' dl=""; OP_PF=(); OP_PL=()   # OP_PF: the failed or skipped sessions' lines for the post (op_post, five at most); OP_PL: the lines about no session (the lane fallback's default lane), never counted and never cut
     if [ "$n" -gt 1 ]; then
         # many sessions: the failed and skipped ones named with their reason, the rest counted (THE MANY-SESSION POST, above)
@@ -2659,6 +2679,12 @@ op_finish() {  # <id> done|stuck <result> — the record, one post, the hearing 
             fi
         fi ;; esac
     fi
+    while IFS= read -r y; do   # a pane given up under this operation is named however it ended
+        [ -n "$y" ] || continue; s=${y%%[: ]*}
+        printf '%s\n' ${OP_PF[@]+"${OP_PF[@]}"} | grep -q "^$s[: ]" && continue
+        OP_PF+=("$y"); dl+="$nl  - $y"; pnf=$((pnf + 1)); nf=$((nf + 1))
+        [ "$n" -le 1 ] || { grep -qxF -- "$s" <<< "$ss" || { n=$((n + 1)); ptot=$n; }; cnt="$((n - nf))/$n succeeded"; }
+    done < <(op_gave_up "$id")
     # THE PAUSE (common.sh): a session whose busy turn the relaunch paused (one Escape; a note tells it what it was doing) is named in the
     # post and in the hearing session's line, a line of its own each, outside the cap and never counted as a failure
     if [ -n "${set:-}" ] && set_has "$set"; then

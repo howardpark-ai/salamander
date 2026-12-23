@@ -693,7 +693,7 @@ post_group_bullets() {
 _set_post() { [ "${_SET_QUIET:-0}" = 1 ] && return 0; sala_post "$@"; }   # the one-time reconcile of old sets closes them without a post (set_sync)
 _set_told() {   # <id> → 0 when the given-up panes of a relaunch set reach the owner another way
     local op s b
-    op=$(set_val "$1" op); [ -z "$op" ] || [ ! -f "$SALA_STATE_DIR/ops/$op.op" ] || return 0
+    op=$(set_val "$1" op); [ -z "$op" ] || [ ! -f "$SALA_STATE_DIR/ops/$op.op" ] || grep -qxE 'state=(done|stuck)' "$SALA_STATE_DIR/ops/$op.op" || return 0
     while IFS= read -r b; do
         s="${b%%[: ]*}"; grep -qxF -- "later=$s" "$SALA_SET_DIR/$1" || return 1
     done < <(set_vals "$1" gave)
@@ -6234,7 +6234,7 @@ back_lane_tick_steps() {
     # the front agents this step took are queued: the home catch-up (same pass) must not queue them again while their busy panes finish moving
     [ "$stp" != 3 ] || [ "$picked" != "$target" ] || [ "${#BL_FMOVE[@]}" -eq 0 ] || back_lane_put hqueued "$target|$key|$(IFS=,; echo "${BL_FMOVE[*]}")"
     lane_log backlane "$target" "step $stp: ${#BL_MOVE[@]} back agent(s)${BL_FMOVE[*]:+ and ${#BL_FMOVE[@]} front agent(s)} queued onto $target (op ${id:-?}): $why"
-    echo "moved: step $stp ($why): ${#BL_MOVE[@]} back agent(s)${BL_FMOVE[*]:+ and ${#BL_FMOVE[@]} front agent(s)} to the $(lane_shown "$target") lane, op ${id:-?} queued (the operation posts once when it is done)$(back_lane_sleep_note "$target" ${BL_MOVE[@]+"${BL_MOVE[@]}"} ${BL_FMOVE[@]+"${BL_FMOVE[@]}"})$(back_lane_pinned_note)"
+    echo "moved: step $stp ($why): ${#BL_MOVE[@]} back agent(s)${BL_FMOVE[*]:+ and ${#BL_FMOVE[@]} front agent(s)} to the $(lane_shown "$target") lane, op ${id:-?} queued (the operation posts only if something needs a person)$(back_lane_sleep_note "$target" ${BL_MOVE[@]+"${BL_MOVE[@]}"} ${BL_FMOVE[@]+"${BL_FMOVE[@]}"})$(back_lane_pinned_note)"
     [ "${#BL_STAY[@]}" -eq 0 ] || echo "notice: ${#BL_STAY[@]} Fable back agent(s) did not move to the $(lane_shown "$target") lane (it cannot run Fable): ${BL_STAY[*]}"
     return 0
 }
@@ -6366,7 +6366,7 @@ back_lane_front_fire() {
     esac
     back_lane_put front_window "$win"; back_lane_put fqueued "$target|$win|$(IFS=,; echo "${BL_FSENT[*]}")"; back_lane_put fblocked ""
     lane_log backlane "$target" "front step: ${#BL_FSENT[@]} front agent(s) queued onto $target (op ${BL_OPID:-?}): $why"
-    echo "moved: front step ($why): ${#BL_FSENT[@]} front agent(s) to the $(lane_shown "$target") lane, op ${BL_OPID:-?} queued (the operation posts once when it is done)$(back_lane_front_swapnote "$target" "${BL_FSENT[@]}")$(back_lane_sleep_note "$target" "${BL_FSENT[@]}")$(back_lane_pinned_note)"
+    echo "moved: front step ($why): ${#BL_FSENT[@]} front agent(s) to the $(lane_shown "$target") lane, op ${BL_OPID:-?} queued (the operation posts only if something needs a person)$(back_lane_front_swapnote "$target" "${BL_FSENT[@]}")$(back_lane_sleep_note "$target" "${BL_FSENT[@]}")$(back_lane_pinned_note)"
     [ "${#BL_FFAIL[@]}" -eq 0 ] || back_lane_front_failnote "$target" "$win"
     return 0
 }
