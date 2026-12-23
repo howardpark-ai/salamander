@@ -1,3 +1,4 @@
+"use strict";
 /* Pull to refresh, for touch: ONE behavior of the page's frame, for every view the main column shows and the sidebar's list (the phone's drawer). The shell's document
    never scrolls, so neither the browser nor the app's web view has a pull of its own here.
 
@@ -80,6 +81,7 @@
     "new-pane": () => readNew,
     "board-pane": () => (document.body.classList.contains("board-fragment") ? refreshFragment : null),   // a framed page: listenFrame
   };
+
   async function refreshPanel() {
     if (window.SalaBoardOpen) SalaBoardOpen.fresh();   // the open count is kept 30 s: asked for again
     await Promise.allSettled([loadSessions(), loadBoard(), loadChatMarks(), checkVersion()]);
