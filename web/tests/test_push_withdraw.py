@@ -222,9 +222,34 @@ Object.defineProperty(globalThis, "navigator", { value: { serviceWorker: { getRe
 globalThis.PushManager = globalThis.Notification = 1;
 globalThis.document = { documentElement: { dataset: {} }, hidden: false, addEventListener: () => {} };
 globalThis.setInterval = () => {};
-globalThis.fetch = async (path) => { asked.push(path); return { ok: true, json: async () => path === "api/push/gone" ? { gone: ["sala-item:x"] } : { active: false } }; };
+globalThis.fetch = async (path) => { asked.push(path); return { ok: true, json: async () => ({ gone: ["sala-item:x"] }) }; };
 require(process.argv[1]);
 setTimeout(() => console.log(JSON.stringify({ closed, asked })), 20);
+"""
+
+# the same page left open: the number of times it has asked what was handled, after each thing that happens to it
+OPEN_PAGE = r"""
+let now = 1e12;
+Date.now = () => now;
+const ticks = [], shown = [], asked = [];
+const reg = { getNotifications: async () => [{ tag: "sala-item:x", close: () => {} }] };
+globalThis.window = { PushManager: 1, Notification: 1, addEventListener: () => {} };
+Object.defineProperty(globalThis, "navigator", { value: { serviceWorker: { getRegistration: async () => reg } }, configurable: true });
+globalThis.PushManager = globalThis.Notification = 1;
+globalThis.document = { documentElement: { dataset: {} }, hidden: false, addEventListener: (name, f) => { if (name === "visibilitychange") shown.push(f); } };
+globalThis.setInterval = (f) => { ticks.push(f); };
+globalThis.fetch = async (path) => { asked.push(path); return { ok: true, json: async () => ({ gone: [] }) }; };
+require(process.argv[1]);
+const seen = [];
+const after = async (seconds, fs) => { now += seconds * 1000; fs.forEach((f) => f()); await new Promise((r) => setTimeout(r, 10)); seen.push(asked.filter((p) => p === "api/push/gone").length); };
+(async () => {
+  await after(0, []);                                        // as it opens
+  await after(10, ticks);                                    // within the minute
+  await after(50, ticks);                                    // a minute on
+  document.hidden = true; await after(120, [...ticks, ...shown]);   // out of view
+  document.hidden = false; await after(1, shown);            // back in view
+  console.log(JSON.stringify(seen));
+})();
 """
 
 
@@ -241,3 +266,8 @@ def test_the_service_worker_closes_what_was_handled_but_not_what_it_just_showed(
 def test_an_open_page_closes_the_handled_notices_of_its_browser():
     got = node(PAGE, "v3-push.js")
     assert got["closed"] == ["sala-item:x"] and "api/push/gone" in got["asked"]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_an_open_page_looks_again_each_minute_and_when_it_comes_back_into_view():
+    assert node(OPEN_PAGE, "v3-push.js") == [1, 1, 2, 2, 3]

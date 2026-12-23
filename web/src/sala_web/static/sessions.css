@@ -287,6 +287,10 @@
 #overview-pane .tmp-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 4px; font-size: 12px; font-weight: 500; line-height: 1;
   color: var(--busy); background: color-mix(in srgb, var(--busy) 12%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--busy) 40%, transparent); }
 #overview-pane .bk-card .q-dormant-line { margin-top: 8px; }
+/* its head holds a tag and a (?) beside two pills: tighter than the other cards', so it stays one row in a phone's width in a fallback face too */
+#overview-pane .bk-card .q-head { gap: 4px; }
+#overview-pane .bk-card .q-head .tmp-tag { padding-inline: 4px; }
+#overview-pane .bk-card .q-head .exp-help { margin-left: 0; }
 /* the AWS counts block (sessions.js awsCounts), in the bedrock lane card and the key card, in the spend card's own rows: this week one row per model (a name
    and its dollars, the tokens in and out on a line under it), then one row each for last week, this month and last month (the label and its dollars, the
    date range and the tokens under it). A name gives way with an ellipsis (its whole name is the tooltip); a number or a date never wraps. */

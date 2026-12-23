@@ -223,7 +223,7 @@ def main() -> None:
     raws = []
     try:
         for run in range(args.runs):
-            c = CDP(binary, 390, 844)
+            c = CDP(binary, 390, 844, outside=True)
             try:
                 c.send("Emulation.setDeviceMetricsOverride", {"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": True})
                 c.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "dark"}]})
@@ -236,7 +236,7 @@ def main() -> None:
                 raws += [{"run": run + 1, "how": "cold", **cold}, {"run": run + 1, "how": "reload", **warm}]
             finally:
                 c.close()
-        c = CDP(binary, 390, 844)
+        c = CDP(binary, 390, 844, outside=True)
         try:
             c.send("Emulation.setDeviceMetricsOverride", {"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": True})
             floor = one_load(c, f"{served.url}/s/{served.name}", "navigate", 1, None, args.timeout, args.top)

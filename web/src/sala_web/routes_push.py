@@ -1,7 +1,7 @@
 """The notification routes (notify.py, webpush.py; static/v3-push.js is their one caller, in a browser and in the Android app). All are
 the owner's.
 
-  GET  /api/push                {"active": bool}: whether any browser or app has notifications on (an open page then says when it is visible)
+  GET  /api/push                {"active": bool}: whether any browser or app has notifications on
   GET  /api/push/key            {"publicKey": str}: the VAPID public key, made on the first call
   POST /api/push/subscribe      {"subscription": PushSubscription.toJSON(), "lang": "en" | "ko", "app": true from the Android app}
                                 -> {"ok": true, "saved": bool}; false: a phone browser's, not saved because the app has notifications
@@ -25,13 +25,13 @@ from . import webpush as WP
 from .owner import proxy_key_matches
 from .apphelpers import _err, log
 from .config import board_origins
+from .notify import mark_viewed
 
 NO_STORE = {"Cache-Control": "no-store"}
 
 
 def routes(notifier, owned, read_json_post) -> list[Route]:
     store, presence = notifier.store, notifier.presence
-    viewed = notifier.settings.socket.parent / "viewed"
 
     async def body_of(request: Request) -> dict | Response:
         body = await read_json_post(request)
@@ -90,10 +90,7 @@ def routes(notifier, owned, read_json_post) -> list[Route]:
             return _err(400, "page and visible are needed")
         presence.beat(page, body["visible"])
         if body["visible"]:
-            try:
-                viewed.touch(mode=0o600)
-            except OSError:
-                pass   # the deploy then restarts without waiting
+            mark_viewed(notifier.settings)
         return JSONResponse({"ok": True})
 
     async def gone(request: Request) -> Response:

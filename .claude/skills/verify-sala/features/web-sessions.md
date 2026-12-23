@@ -12,7 +12,9 @@ list.
 
 ## How to get to it (user POV)
 
-- Open the web app: the page (`GET /`) reads `GET /api/sessions`.
+- Open the web app: a view that draws sessions reads `GET /api/sessions`. The chat view (where `/` opens when a chat session is set and
+  no view is saved) reads `GET /api/chat/session` for its own rows instead; while `GET /api/stream` is up it reads it again when the
+  stream says the rows changed, not every 10 s.
 - Open one session: `GET /api/s/<pid>/transcript`.
 
 ## Driving it with verify.sh

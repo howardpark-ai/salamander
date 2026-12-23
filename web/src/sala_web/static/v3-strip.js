@@ -176,6 +176,9 @@
     }));
   }
 
+  // a row the owner opens reads its item again (chatanswer.js)
+  const readAgain = (title) => window.SalaAnswerFrame?.reopen?.({ id: title.dataset.id, ref: title.dataset.ref || "", home: !!title.dataset.home });
+
   function toggle(row, title) {
     const want = !row.classList.contains("v3-open");
     const framed = row.classList.contains("ans") && !row.classList.contains("ans-plain");
@@ -184,6 +187,7 @@
       : want ? strip.querySelector(".wait-row.ans-open .ans-toggle") : null;
     if (arrow) arrow.click();
     openKey = want ? keyOf(row, title) : null;
+    if (want) readAgain(title);
     pass();
   }
 
@@ -196,6 +200,7 @@
       if (phone.matches) raise(title, title); else toggle(row, title);
     } else if (t.closest(".ans-toggle")) {   // chatanswer.js has opened or shut the frame by now
       openKey = row.classList.contains("ans-open") ? keyOf(row, title) : null;
+      if (openKey) readAgain(title);
       pass();
     } else if (t.closest("a.v3-page")) {
       // a modified click is the browser's; so is a click on an item whose id holds no number, which the sheet cannot read

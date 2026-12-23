@@ -262,6 +262,19 @@ none itself):
                                   {"running": false} when the pane no longer shows it. A reply or a model's own Bash call that
                                   shows "esc to interrupt" is not one. A stream that opens or reconnects during a command sends
                                   it right after its "reset"; a client that does not know the event ignores it
+  GET  /api/stream?watch=<topics>&page=<id>[&pid=<pid>&backlog=0[&all=1]][&name=<session>]
+                                  SSE: the open chat screen's one stream, in place of its timers (static/live.js). With pid it
+                                  carries that session's events as GET /api/s/<pid>/stream does. For each watched topic it says
+                                  "changed" {"topic"}: once at the open, then when the answer of the route the topic stands for
+                                  differs; the page reads that route. Topics: rows (/api/sessions), chat (/api/chat), board
+                                  (/api/board-items), config (/api/config), push (/api/push, owner), dialog, logincard (owner,
+                                  switch) and usagecard (owner, switch) (each of these three needs pid), outbox (needs name, no
+                                  pid). A topic keeps its route's guard, asked at the open and every 2 s; a request that is signed
+                                  in no more ends the stream. Before a notification goes, with no page known to be visible, the
+                                  owner's stream with a `page` id says "changed" {"topic": "here"} and the page answers with POST
+                                  /api/push/presence; a stream that gets no answer in 5 s holds nothing back (a render through the
+                                  view door is not asked). Also "version" at the open and "ping" every 15 s. After 90 s it ends with "bye", whose id: the browser sends back as
+                                  Last-Event-ID, so only what changed since is said again. 404 for a pid that is not live
   POST /api/s/<pid>/stop          {} -> Stop for a running `!` command (the same pane check): Escape into that session's own pane
                                   and, if the command still runs a second later, Ctrl-C -> {"ok", "sent": ["Escape"[, "C-c"]]}.
                                   409 and nothing sent when no `!` command is running (or the pane is not the session's), 403

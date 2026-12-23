@@ -840,9 +840,9 @@ def test_another_sessions_page_has_nothing_of_it_also_after_the_chat(served, bro
 # ── a step's words in the card and in the open row ─────────────────────────────
 # api/v3/item/<key> answered from this table ({} for a key it does not hold: 502); each read is counted in window.__steps
 STEP_STUB = """(() => { if (window.top !== window) return; const real = window.fetch.bind(window); window.__steps = []; window.__words = %s;
-  window.fetch = (u, o) => { const m = /^api\\/v3\\/item\\/(\\d+)$/.exec(String(u)); if (!m) return real(u, o); window.__steps.push(m[1]);
+  window.fetch = (u, o) => { const m = /^api\\/v3\\/item\\/(\\d+)(\\?.*)?$/.exec(String(u)); if (!m) return real(u, o); window.__steps.push(m[1]);
     const w = window.__words[m[1]];
-    return Promise.resolve(w === undefined ? new Response('{}', { status: 502 }) : new Response(JSON.stringify({ step: w }), { headers: { 'Content-Type': 'application/json' } })); }; })()"""
+    return Promise.resolve(w === undefined ? new Response('{}', { status: 502 }) : new Response(JSON.stringify(typeof w === 'string' ? { step: w } : w), { headers: { 'Content-Type': 'application/json' } })); }; })()"""
 
 
 def open_steps(browser, served, monkeypatch, frames, words: dict, size, replies=()) -> None:
@@ -882,6 +882,60 @@ def test_the_open_row_of_a_step_shows_its_words_above_the_link_and_asks_once(ser
     assert browser.evaluate("window.__steps.length") == 1
     click(browser, f"{row(1)}.querySelector('button.v3-title')")
     assert browser.evaluate(f"{SHOWN}({row(1)}.querySelector('.ans-step'))") is False
+
+
+@pytest.mark.parametrize("where", ["card", "row"])
+def test_a_reworded_step_shows_its_new_words_when_the_chat_data_brings_its_new_revision(served, browser, monkeypatch, frames, where):
+    """The same title, new words: the chat data's row for the item carries its revision, and a card or an open row on screen reads the item again, the stream up."""
+    step = {**frames.row(1, "Move the sample file"), "kind": "step", "rev": 1}
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STEP_STUB % json.dumps({"1": "Run the old check"})})
+    replies = ("One is yours.\n[card: item#1]",) if where == "card" else ("Nothing new to report.",)
+    open_answer(browser, served, monkeypatch, [step], replies=replies, size=DESKTOP)
+    if where == "row":
+        click(browser, f"{row(1)}.querySelector('button.v3-title')")
+    words = f"(({card(0) if where == 'card' else row(1)}).querySelector('.ans-step') || {{}}).textContent"
+    wait(browser, f"{words} === 'Run the old check'")
+    wait(browser, "SalaLive.serving()")
+    browser.evaluate("window.__words['1'] = 'Run the new check'; ''")
+    change(browser, waiting=[{**step, "rev": 2}])
+    wait(browser, f"{words} === 'Run the new check'")
+
+
+@pytest.mark.parametrize("where", ["card", "row"])
+def test_a_stale_copy_of_a_new_revision_is_read_again_without_another_revision(served, browser, monkeypatch, frames, where):
+    """The server could not read the item and answered its last good copy, `stale`: those are not the new revision's words, so a later repaint asks again."""
+    step = {**frames.row(1, "Move the sample file"), "kind": "step", "rev": 1}
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STEP_STUB % json.dumps({"1": "Run the old check"})})
+    replies = ("One is yours.\n[card: item#1]",) if where == "card" else ("Nothing new to report.",)
+    open_answer(browser, served, monkeypatch, [step], replies=replies, size=DESKTOP)
+    if where == "row":
+        click(browser, f"{row(1)}.querySelector('button.v3-title')")
+    words = f"(({card(0) if where == 'card' else row(1)}).querySelector('.ans-step') || {{}}).textContent"
+    wait(browser, f"{words} === 'Run the old check'")
+    wait(browser, "SalaLive.serving()")
+    browser.evaluate("window.__words['1'] = { step: 'Run the old check', stale: true }; ''")
+    change(browser, waiting=[{**step, "rev": 2}])
+    wait(browser, "window.__steps.length === 2")
+    # the board answers again, and the server's copy is old enough to be asked for once more: the same revision, another repaint
+    browser.evaluate("window.__words['1'] = 'Run the new check'; const real = Date.now.bind(Date); Date.now = () => real() + 16000; ''")
+    change(browser, waiting=[{**step, "subject": "Move the sample file today", "rev": 2}])
+    wait(browser, f"{words} === 'Run the new check'")
+
+
+def test_opening_a_row_again_reads_its_step_again(served, browser, monkeypatch, frames):
+    """The owner's own tap reads the item, whatever the stream has said."""
+    open_steps(browser, served, monkeypatch, frames, {"1": "Run the old check"}, DESKTOP, replies=("Nothing new to report.",))
+    title = f"{row(1)}.querySelector('button.v3-title')"
+    words = f"(({row(1)}).querySelector('.ans-step') || {{}}).textContent"
+    click(browser, title)
+    wait(browser, f"{words} === 'Run the old check'")
+    wait(browser, "SalaLive.serving()")
+    click(browser, title)
+    browser.evaluate("window.__words['1'] = 'Run the new check'; ''")
+    click(browser, title)
+    wait(browser, f"{words} === 'Run the new check'")
 
 
 # ── a decision card whose frame shows nothing: the question and a link to the board ────────────────────────────

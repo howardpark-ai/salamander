@@ -28,9 +28,21 @@ which the next write of the name's text removes). Every other session, every oth
 is drawn again by the entry's own 25-second read of `api/chat` (`chatMarks`). The span has its own ellipsis rule (`#title .name > span[title]`, `style.css`), so a long label is cut inside the bar and no box of the header ends outside the window. `tests/test_session_label.py` (the function and the script's text) and `tests/test_session_label_ui.py` (a
 headless Chromium) hold it.
 
+**One stream, no timers.** While the chat screen is on view its tab holds one server-sent stream, `GET /api/stream` (`routes_stream.py`,
+`static/live.js`), and asks nothing on a timer. The stream carries the open session's events and says `changed` with a topic when the answer of a
+route differs: the sessions, the chat session, the board items, the config and version, the push state, the question, sign-in and usage
+cards, and the messages held for a sleeping session. The page then reads that route once (for the sessions, the chat view's own rows, below). The server looks only while a stream asks, once for
+all of them (`livehub.py`). A hidden tab closes its stream; a tab shown again opens a new one and is told every topic. A stream that drops, or
+says nothing for 45 s, is opened again with a growing wait. While no stream answers, the page's timers run as on any other screen. The other
+screens still ask on their own timers.
+
+**An item's words.** A card or an open row shows its step or question from the item's own read. The chat data's row for an item on the first list
+carries the item's revision (its `updated` time), and a card or row on screen reads the item again when that changes; opening a row reads it again
+too. Where a row has no revision, a copy older than 15 s is read again when the screen is next drawn, as with no stream.
+
 **The chat view reads no session list.** `GET /api/sessions` is read by the views that draw sessions: the Overview with its Machines and Usage tabs (which count the
 listed agents), a session's view, the New session forms and
-Search. The chat view (and Jobs, Harness and the board page) reads `GET /api/chat/session` instead, at the start, every 10 seconds and on return
+Search. The chat view (and Jobs, Harness and the board page) reads `GET /api/chat/session` instead, at the start, when the stream says the sessions changed (every 10 seconds while no stream answers) and on return
 to the page: the chat session's row, unread count included, and the rows of the sessions a message held by the page waits for, so a held message still goes in
 while the chat is open. `chatboot.js` asks for it beside the thread. A view that draws sessions, opened from there, asks for the list then: a session's page and
 the New session forms wait for the first answer, the Overview is drawn at once and groups when it comes.

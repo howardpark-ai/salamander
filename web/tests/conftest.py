@@ -11,6 +11,7 @@ server: the page is only read, and the fake session points at no pane.
 from __future__ import annotations
 
 import atexit
+import base64
 import glob
 import json
 import os
@@ -331,11 +332,34 @@ PAGE_READY = ("document.readyState === 'complete' && typeof loadSessions === 'fu
 CHAT_READY = ("document.querySelectorAll('#chat > .msg').length >= 1 && !!state.selected && "
               "!(window.SalaThreadLayer && SalaThreadLayer.settling())")
 
+# Chromium's switches for a test browser: it asks nothing of an outside server. Its proxy is a port nothing listens on (Chromium never proxies
+# this machine's own addresses), so a request to anywhere else fails at once. The app's page links its text face's stylesheet on a CDN, and one
+# that did not answer held the load event back until a wait for a ready page ran out. The tests get that face from fonts/ (PAGE_FONT_SCRIPT). A test
+# that needs an outside address answers it itself (Fetch.fulfillRequest), which is asked before the request leaves.
+OFFLINE_ARGS = ["--proxy-server=http://127.0.0.1:9"]
+
+
+def _page_font_script() -> str:
+    """JS for every new document of a test browser: the page's own text face. Its stylesheet is on the CDN, which a test browser does not
+    reach, so the Latin subsets of Pretendard 1.3.9 are kept in fonts/ (SIL Open Font License, fonts/LICENSE-pretendard.txt); pretendard.txt
+    names each file and its unicode-range. Hangul is drawn in the machine's own face."""
+    fonts = Path(__file__).parent / "fonts"
+    faces = [(base64.b64encode((fonts / name).read_bytes()).decode(), rng)
+             for name, rng in (line.split(" ", 1) for line in (fonts / "pretendard.txt").read_text().splitlines())]
+    return ("""for (const [data, range] of %s) document.fonts.add(new FontFace("Pretendard Variable",
+      Uint8Array.from(atob(data), (c) => c.charCodeAt(0)), { weight: "45 920", unicodeRange: range }));""" % json.dumps(faces))
+
+
+PAGE_FONT_SCRIPT = _page_font_script()
+
+
 class CDP:
     """A headless Chromium on --remote-debugging-pipe, one page attached; `send` is a DevTools call on that page. Its scrollbars are hidden; `scrollbars`
-    draws them, taking room as on a desktop (a Chromium of its own only: a page in a parent's has the parent's)."""
+    draws them, taking room as on a desktop (a Chromium of its own only: a page in a parent's has the parent's). `outside` lets a Chromium of its
+    own reach outside servers (OFFLINE_ARGS): for a tool that reads a real address, never for a test."""
 
-    def __init__(self, binary: str, width: int, height: int, parent: "CDP | None" = None, scrollbars: bool = False):
+    def __init__(self, binary: str, width: int, height: int, parent: "CDP | None" = None, scrollbars: bool = False,
+                 outside: bool = False):
         self.parent = parent
         self.context: str | None = None
         self.width, self.height = width, height
@@ -351,11 +375,13 @@ class CDP:
             except BaseException:
                 self.close()
                 raise
+            self._add_page_font()
             return
         r_in, w_in = os.pipe()
         r_out, w_out = os.pipe()
         args = [binary, "--headless=new", "--disable-gpu", "--no-sandbox", "--remote-debugging-pipe",
-                *([] if scrollbars else ["--hide-scrollbars"]), f"--window-size={width},{height}", "about:blank"]
+                *([] if scrollbars else ["--hide-scrollbars"]), f"--window-size={width},{height}",
+                *([] if outside else OFFLINE_ARGS), "about:blank"]
         # A small python puts the pipe ends on 3 and 4 and execs chromium: pass_fds alone leaves them at whatever
         # numbers the parent had free (under pytest, 8 and 11), a sh redirection cannot name a two-digit fd (dash:
         # "Bad fd number"), and os.dup makes non-inheritable fds (PEP 446), so 3 and 4 are made inheritable by hand.
@@ -373,6 +399,16 @@ class CDP:
         self.session = None
         tid = self.call("Target.createTarget", {"url": "about:blank"})["targetId"]
         self.session = self.call("Target.attachToTarget", {"targetId": tid, "flatten": True})["sessionId"]
+        if not outside:
+            self._add_page_font()
+
+    def _add_page_font(self) -> None:
+        self.send("Page.enable")   # without it Chromium keeps the script and never runs it
+        self.font_script = self.send("Page.addScriptToEvaluateOnNewDocument", {"source": PAGE_FONT_SCRIPT})["identifier"]
+
+    def fallback_face(self) -> None:
+        """Draw the documents loaded from now on in the machine's own face, as a user's browser does when the font's server is unreachable."""
+        self.send("Page.removeScriptToEvaluateOnNewDocument", {"identifier": self.font_script})
 
     def __getattr__(self, name: str):
         # only reached for a name this object lacks: a page in a shared Chromium reads the connection's own (buf, r, w, _recv, ...)
@@ -420,8 +456,8 @@ class CDP:
             self.keep_advanced = False
 
     def wait_ready(self, extra: str = "", timeout: float = 90.0) -> None:
-        """Wait until the page is really up, and fail when it is not: the document has loaded (`readyState` complete: index.html's
-        stylesheet and fonts come from a CDN, so on a slow network that takes far longer than on a quiet box) and app.js has run
+        """Wait until the page is really up, and fail when it is not: the document has loaded (`readyState` complete) and app.js
+        has run
         (`loadSessions`, which it defines, and #sidebar are there) and has settled the history entry it was loaded on (a reload with the
         drawer open walks back over it: `nav`). Until then a call into the page throws, "Cannot read properties of
         null". `extra` is one more JS condition for what the page under test has once it is drawn (CHAT_READY for a session page, which
@@ -453,8 +489,8 @@ class CDP:
 
     def settle(self, element: str = "document.documentElement", frame: str | None = None, frames: int = 3, timeout: float = 60.0) -> None:
         """Wait until the layout of what a test is about to measure has stopped moving, and fail when it never does. A page that is "ready"
-        (wait_ready) may still be laying out: a web font that arrives after the first layout (index.html's stylesheet and the Pretendard
-        subsets come from a CDN, a subset is asked for only when text that needs it is first drawn) re-wraps the text, and a size change
+        (wait_ready) may still be laying out: a web font that arrives after the first layout (a subset is asked for only when text that needs
+        it is first drawn) re-wraps the text, and a size change
         queued before a test attaches a `resize` listener is delivered to it at the next frame. So a test that reads a rect, or counts events
         from a listener, calls this first. `element` is a JS expression for the element to watch (asked again on every frame); `frame` is one
         for an iframe whose own document and window are watched too (its fonts, its size, and its frames: a resize event queued for it has

@@ -79,15 +79,22 @@ def run(coro):
 
 def test_parse_keeps_every_item_in_the_order_sent_with_the_strips_fields():
     rows = YM.parse({"items": [move(7), move(3, subject="  two   words "), move(5)]})
-    assert rows == [{"id": "item#7", "subject": "[x] move 7", "url": "https://tracker.example.test/t/7", "kind": "decision"},
-                    {"id": "item#3", "subject": "two words", "url": "https://tracker.example.test/t/3", "kind": "decision"},
-                    {"id": "item#5", "subject": "[x] move 5", "url": "https://tracker.example.test/t/5", "kind": "decision"}]
+    assert rows == [{"id": "item#7", "subject": "[x] move 7", "url": "https://tracker.example.test/t/7", "kind": "decision", "rev": move(7)["updated"]},
+                    {"id": "item#3", "subject": "two words", "url": "https://tracker.example.test/t/3", "kind": "decision", "rev": move(3)["updated"]},
+                    {"id": "item#5", "subject": "[x] move 5", "url": "https://tracker.example.test/t/5", "kind": "decision", "rev": move(5)["updated"]}]
 
 
 def test_parse_says_each_rows_kind_from_its_ask_and_none_when_the_answer_has_no_ask():
     no_ask = {k: v for k, v in move(3).items() if k != "ask"}
     rows = YM.parse({"items": [move(1), move(2, ask=""), no_ask]})
     assert [r.get("kind") for r in rows] == ["decision", "step", None], rows
+
+
+def test_the_page_is_given_each_rows_revision_and_nothing_else_the_notifier_compares():
+    rows = YM.parse({"items": [move(1)]}, watch=True)
+    shown = [{k: v for k, v in r.items() if k not in YM.WATCH_ONLY} for r in rows]
+    assert shown[0]["rev"] == move(1)["updated"] and "askId" not in shown[0] and "askId" in rows[0], shown
+    assert YM.parse({"items": [move(1)]})[0]["rev"] == move(1)["updated"]
 
 
 def test_parse_has_no_cap_at_twenty_or_a_hundred_items():
@@ -279,7 +286,7 @@ def test_the_strip_shows_all_seven_moves_where_the_feed_has_two(chat_app):
     stack.your_move = [move(i) for i in (7, 1, 6, 2, 5, 3, 4)]
     with TestClient(app) as c:
         d = chat(c, expect=[f"item#{i}" for i in (7, 1, 6, 2, 5, 3, 4)])
-    assert len(d["waiting"]) == 7 and d["waiting"][0] == {"id": "item#7", "subject": "[x] move 7", "url": "https://tracker.example.test/t/7", "kind": "decision"}
+    assert len(d["waiting"]) == 7 and d["waiting"][0] == {"id": "item#7", "subject": "[x] move 7", "url": "https://tracker.example.test/t/7", "kind": "decision", "rev": move(7)["updated"]}
 
 
 def test_the_strip_is_not_capped_at_twenty_five_moves(chat_app):

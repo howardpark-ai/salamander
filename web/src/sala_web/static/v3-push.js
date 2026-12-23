@@ -14,7 +14,8 @@
    (webpush.py): that browser drops its own, and a press on its switch says why.
 
    Visibility: the owner's visible page says so every 10 s, and says it is hidden as it goes, with or without notifications on: a release
-   waits for it too (deploy.sh). */
+   waits for it too (deploy.sh). The chat screen does not repeat it while its stream is up (live.js): the open stream stands for the release,
+   and before the server sends a message it asks over the stream (the topic `here`), which the page answers with the same POST. */
 (function () {
   const I = typeof SalaI18n === "undefined" ? null : SalaI18n;
   const able = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
@@ -22,10 +23,10 @@
   const post = (path, body, more) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), ...more });
 
   /* ---- visibility ---- */
-  const PAGE = Math.random().toString(36).slice(2) + Date.now().toString(36);
-  function beat() {
-    post("api/push/presence", { page: PAGE, visible: !document.hidden }, { keepalive: true }).catch(() => {});
-  }
+  // the chat screen's stream is opened under this same id, so the server knows which page it asks (live.js; the terminal page has none)
+  const PAGE = window.SalaLive ? SalaLive.page : Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const say = (visible) => post("api/push/presence", { page: PAGE, visible }, { keepalive: true }).catch(() => {});
+  function beat() { say(!document.hidden); }
   // closes this browser's notices that were handled elsewhere: no push may be silent here, so the page does it when it is open
   let pruned = 0;
   async function prune() {
@@ -39,12 +40,18 @@
     const { gone } = await r.json();
     for (const n of shown) if (gone.includes(n.tag)) n.close();
   }
-  if (document.documentElement.dataset.owner !== "0") {
+  const owner = document.documentElement.dataset.owner !== "0";
+  if (owner) {
     if (!document.hidden) beat();
     prune().catch(() => {});
-    setInterval(() => { if (document.hidden) return; beat(); if (Date.now() - pruned >= 60000) prune().catch(() => {}); }, 10000);
+    setInterval(() => {
+      if (document.hidden) return;
+      if (!window.SalaLive?.serving()) beat();
+      if (Date.now() - pruned >= 60000) prune().catch(() => {});
+    }, 10000);
     document.addEventListener("visibilitychange", () => { beat(); if (!document.hidden) prune().catch(() => {}); });
-    window.addEventListener("pagehide", () => post("api/push/presence", { page: PAGE, visible: false }, { keepalive: true }).catch(() => {}));
+    window.addEventListener("pagehide", () => say(false));
+    window.SalaLive?.on("here", () => { say(!document.hidden); });
   }
 
   /* ---- the switch ---- */

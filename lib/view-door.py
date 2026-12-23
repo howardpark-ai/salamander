@@ -45,6 +45,9 @@ PROXY_HEADERS = ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarde
                  "cf-connecting-ip", "cf-ray", "cf-visitor", "cdn-loop")
 # The only request headers that go on to sala-web (everything else, Cookie and Authorization first, is dropped).
 PASS_HEADERS = ("accept", "accept-language", "user-agent", "if-none-match", "if-modified-since", "range", "cache-control", "pragma", "last-event-id")
+# Said to sala-web on every forwarded request: an open /api/stream through the door is no page the owner looks at (routes_stream.py),
+# so it holds no phone notification. The render cannot send it through (PASS_HEADERS), and the door's own is the only one.
+RENDER_HEADER = "x-sala-view-door"
 # Left off the answer: hop-by-hop headers, the ones send_response writes itself, and a cookie sala-web might set (the door mints none).
 DROP_ANSWER = ("connection", "keep-alive", "transfer-encoding", "set-cookie", "upgrade", "te", "trailer", "proxy-authenticate", "proxy-authorization",
                "server", "date")
@@ -57,7 +60,7 @@ ALLOW_EXACT = frozenset((
     "/", "/chat", "/board", "/overview", "/usage", "/schedules", "/jobs",
     "/api/config", "/api/account", "/api/prefs", "/api/overview", "/api/sessions", "/api/lane-names", "/api/board-items",
     "/api/chat", "/api/chat/session", "/api/chat/thread", "/api/chat/replies", "/api/chat/ready", "/api/quota", "/api/credit", "/api/spend",
-    "/api/usage", "/api/usage/digest", "/api/schedules", "/api/jobs",
+    "/api/usage", "/api/usage/digest", "/api/schedules", "/api/jobs", "/api/stream",   # the chat screen's event stream
 ))
 ALLOW_PATTERNS = tuple(re.compile(p) for p in (
     r"/s/" + NAME,                          # a session's page
@@ -82,7 +85,7 @@ The door adds the identity headers `sala web-identity` prints, never forwards th
     or another proxy header (it did not come from the local render), or has a body or an Upgrade (no websocket);
   - any method but GET and HEAD (the two beacons a page posts on load, /api/chat/rendered and /api/read, are refused and never reach sala-web);
   - any path off the list: the pages /, /chat, /board, /overview, /usage, /schedules, /jobs and /s/<name>; /static/*; and the read-only /api routes config, account, prefs,
-    overview, sessions, lane-names, board-items, chat, chat/session, chat/thread, chat/replies, chat/ready, quota, credit, spend, usage, usage/digest, schedules, jobs, s/<pid>/transcript, s/<pid>/stream,
+    overview, sessions, lane-names, board-items, chat, chat/session, chat/thread, chat/replies, chat/ready, quota, credit, spend, usage, usage/digest, schedules, jobs, stream, s/<pid>/transcript, s/<pid>/stream,
     sleeping/<name>/transcript, v3/item/<key>, v3/canvas/<n>, resolve/<ref> and image/<id>/<id>/<n>/<n> (a chat image the
     transcript holds). Never /terminal, /api/shell, /api/debug, /api/upload, /api/push,
     /api/spawn or /api/bedrock-key.
@@ -356,6 +359,7 @@ class Handler(BaseHTTPRequestHandler):
             out["accept-language"] = LANGS[lang]
         for name, value in WI.headers():   # read at each request, as sala web-identity reads at each call
             out[name] = value
+        out[RENDER_HEADER] = "1"
         return out
 
     def serve(self) -> None:

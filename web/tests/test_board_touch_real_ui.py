@@ -121,7 +121,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from conftest import chromium_binary
+from conftest import OFFLINE_ARGS, chromium_binary
 
 
 def unavailable(why: str) -> None:
@@ -228,7 +228,7 @@ def phone(world):
     except ImportError:
         unavailable("playwright is not installed: run with --with playwright==1.63.0")
     with sync_api.sync_playwright() as p:
-        browser = p.chromium.launch(executable_path=chromium_binary())      # None: playwright's own download
+        browser = p.chromium.launch(executable_path=chromium_binary(), args=OFFLINE_ARGS)      # None: playwright's own download
         try:
             ctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
             ctx.add_cookies([{"name": world["cookie"][0], "value": world["cookie"][1], "url": world["origin"]}])

@@ -617,6 +617,7 @@ def test_a_footer_link_is_marked_again_when_a_web_font_swaps_in(served, advanced
     footer links that fit one line are unmarked; the file then arrives and widens the text, and a link on two lines or more,
     and only that, carries .wrapped."""
     transcript_file(served).write_text(TRANSCRIPT)
+    browser.fallback_face()   # the face arrives late here, from the answers below
     browser.send("Fetch.enable", {"patterns": [{"urlPattern": CDN + "*"}]})
     held: list[str] = []
     seen = 0

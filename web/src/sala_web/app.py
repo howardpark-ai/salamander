@@ -68,6 +68,7 @@ from . import routes_send
 from . import routes_shell
 from . import routes_spawn
 from . import routes_stop
+from . import routes_stream
 from . import routes_transcript
 from . import routes_upload
 from .appstate import AppState
@@ -434,7 +435,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     op_log_app = OpLogApp()
 
-    async def config(request: Request) -> Response:
+    async def config_doc() -> dict:
         # shellSession and host name the Shell drawer (sala's SALA_SHELL_SESSION and this machine); timezone (SALA_TZ, "" = the
         # viewer's own zone), tzLabel and tzOffsetMin say which zone every time shown is in (tz.py); brand is the suffix of the
         # title bar's "salamander" (SALA_BRAND_SUFFIX, "" = none), scopes and defaultScope the project scopes (scopes.py)
@@ -445,12 +446,14 @@ def create_app(settings: Settings | None = None) -> Starlette:
         faces = {n: face_address(n, at) for n, (_, at) in (await run_in_threadpool(PF.faces, settings.sala_state_dir / "sessions.json")).items()}
         page, styles = page_versions()
         version = await run_in_threadpool(st.sala_version.get)   # the very first read runs the command
-        return JSONResponse({"terminalUrl": (prefix_or(settings.path_prefix) + "/tty/?arg=") if settings.terminal_url == settings.path_prefix + "/tty/?arg=" else settings.terminal_url, "version": page, "styles": styles, "commit": st.commit,
-                             "shellSession": SHELL_SESSION, "host": socket.gethostname().split(".")[0], "brand": brand_suffix(),
-                             "scopes": SC.names(), "defaultScope": SC.default(), **TZ.info(),
-                             "loginCard": card_on("SALA_LOGIN_CARD"), "usageCard": card_on("SALA_USAGE_CARD"), **({"salaVersion": version} if version else {}),
-                             **({"chatName": shown} if (shown := PF.chat_name(settings.sala_state_dir / "sessions.json")) else {}), **({"avatars": faces} if faces else {})},
-                            headers={"Cache-Control": "no-store"})
+        return {"terminalUrl": (prefix_or(settings.path_prefix) + "/tty/?arg=") if settings.terminal_url == settings.path_prefix + "/tty/?arg=" else settings.terminal_url, "version": page, "styles": styles, "commit": st.commit,
+                "shellSession": SHELL_SESSION, "host": socket.gethostname().split(".")[0], "brand": brand_suffix(),
+                "scopes": SC.names(), "defaultScope": SC.default(), **TZ.info(),
+                "loginCard": card_on("SALA_LOGIN_CARD"), "usageCard": card_on("SALA_USAGE_CARD"), **({"salaVersion": version} if version else {}),
+                **({"chatName": shown} if (shown := PF.chat_name(settings.sala_state_dir / "sessions.json")) else {}), **({"avatars": faces} if faces else {})}
+
+    async def config(request: Request) -> Response:
+        return JSONResponse(await config_doc(), headers={"Cache-Control": "no-store"})
 
     async def avatar(request: Request) -> Response:
         got = (await run_in_threadpool(PF.faces, settings.sala_state_dir / "sessions.json")).get(request.path_params["name"])   # only a file the folders list: the name is never a path
@@ -563,18 +566,12 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return None
 
     async def _bang_screen(pane: str, bang: dict | None = None) -> dict | None:
-        """{"command", "text"} of the `!` command running in the pane, or None. The pane decides (Claude Code
-        2.1.312 writes nothing to the transcript while the command runs and keeps its input box): T.bang_pane reads the
-        capture. The fallback, only when a transcript record `bang` says a command runs: a pane that shows no input box
-        at all is that command's, as live_text shows it."""
+        """{"command", "text"} of the `!` command running in the pane, or None (tmuxio.bang_of reads the capture)."""
         try:
             captured = await T.capture(settings, pane)
         except T.TmuxError:
             return None
-        got = T.bang_pane(captured)
-        if got is None and bang and T.input_box(captured)[0] == "missing":
-            got = {"command": bang.get("command") or "", "text": T.live_text(captured, bang.get("command") or "")}
-        return got
+        return T.bang_of(captured, bang)
 
     async def image(request: Request) -> Response:
         sid = request.path_params["sid"]
@@ -830,7 +827,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/search", get_search),
         Route("/api/lanes/{lane}", owned(get_lane)),
         *routes_item.routes(st, _live_and_sleeping, read_json_post, owned),   # the board items, v3 item and canvas, color combos (routes_item.py)
-        *routes_transcript.routes(st, settings, _session, _own_pane, _bang_screen, page_versions),   # the transcript and stream routes (routes_transcript.py)
+        *routes_transcript.routes(st, settings, _session, _own_pane, page_versions),   # the transcript and stream routes (routes_transcript.py)
+        *routes_stream.routes(st, settings, owners, notifier, _own_pane, page_versions, live_and_sleeping=_live_and_sleeping, chat_doc=_chat_doc,
+                              config_doc=config_doc, session_named=_session_named),   # the page's one stream (routes_stream.py)
         *routes_send.routes(st, _session, upload_path, _duplicate, _send_locked, lambda: LINE_PATIENCE),   # the page's send to a session (routes_send.py)
         *routes_stop.routes(st, settings, _session, _own_pane, _bang_screen, _readiness, lambda: STOP_WAIT, lambda: SEND_NOW_WINDOW),   # stop a ! command, send the waiting messages now (routes_stop.py)
         *routes_dialog.routes(st, settings, _session, _own_pane),   # the question or dialog card and its answer (routes_dialog.py)
