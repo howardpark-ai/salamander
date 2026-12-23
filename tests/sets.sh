@@ -62,6 +62,31 @@ draft() {  # typed, never submitted: a transient skip (once the fake is up; unti
 undraft() { $T send-keys -t "sala-test-$1" Enter; }                         # submitted: the composer is empty again
 workers() { local f n=0; for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill -0 "$(<"$f")" 2>/dev/null && n=$((n+1)); done; echo $n; }
 
+echo "== one post per relaunch, only for what needs the owner: nothing while panes are out or when all come back, one when a pane is given up"
+NOW=$(date +%s); : > "$POSTS"
+Q1="$((NOW-901))-801"; set_create "$Q1" Recycle recycle 2 0 9.9.9 0 out=pa out=pb "skip=pa: busy for 3 min; sala relaunches it once it is free"
+set_report "$Q1"; set_deferred "$Q1" "pa: busy for 9 min; sala relaunches it once it is free"
+set_resolve "$Q1" ok pb "pb relaunched on 9.9.9"; set_resolve "$Q1" ok pa "pa relaunched on 9.9.9"
+[ ! -s "$POSTS" ] && [ "$(set_val "$Q1" closed)" = 1 ] && ok "left behind, deferred, back, closed: nothing posted" || bad "posts of a clean relaunch: $(show)"
+Q2="$((NOW-902))-802"; : > "$POSTS"; set_create "$Q2" Recycle recycle 4 3 9.9.9 0 out=pa "skip=pa: busy for 3 min; sala relaunches it once it is free" routine=1
+set_report "$Q2"
+[ ! -s "$POSTS" ] && [ "$(set_val "$Q2" closed)" = 1 ] && ok "a routine relaunch closed one pane short: nothing posted" || bad "posts of a close one short: $(show)"
+Q3="$((NOW-903))-803"; : > "$POSTS"; set_create "$Q3" Recycle recycle 3 1 9.9.9 0 out=pa gave="pg: its pane is gone" "skip=pg: its pane is gone"
+set_report "$Q3"
+[ ! -s "$POSTS" ] && ok "a given-up pane beside one still out: no post yet" || bad "early post: $(show)"
+set_resolve "$Q3" ok pa "pa relaunched on 9.9.9"
+[ "$(grep -c '^%%$' "$POSTS")" = 1 ] && grep -q 'closed at 2/3' "$POSTS" && grep -q 'pg: its pane is gone' "$POSTS" && ok "the set closes: ONE post, naming the given-up pane" || bad "posts: $(show)"
+Q4="$((NOW-904))-804"; : > "$POSTS"; set_create "$Q4" Recycle recycle 2 1 9.9.9 1 out=pa later=pa
+set_resolve "$Q4" gave pa "pa: held for 4 h"
+[ ! -s "$POSTS" ] && ok "a pane given up at the later list's limit (its own post told it): no second post" || bad "second post: $(show)"
+Q5="$((NOW-905))-805"; : > "$POSTS"; mkdir -p "$SALA_STATE_DIR/ops"; : > "$SALA_STATE_DIR/ops/1-1.op"
+set_create "$Q5" Recycle recycle 2 1 9.9.9 1 out=pa op=1-1
+set_resolve "$Q5" gave pa "pa: its pane is gone"
+[ ! -s "$POSTS" ] && ok "a set of an operation still running: the operation's post says it, not the set" || bad "double post: $(show)"
+Q6="$((NOW-906))-806"; SALA_OP_ID=1-1 set_create "$Q6" Recycle recycle 1 0 9.9.9 1 out=pa
+[ "$(set_val "$Q6" op)" = 1-1 ] && ok "a set made under an operation names it" || bad "set: $(<"$SALA_SET_DIR/$Q6")"
+rm -f "$SALA_STATE_DIR/ops/1-1.op"; rm -f "$(_set_scope_file recycle)" "$SALA_SET_DIR/$Q6"; : > "$POSTS"; : > "$PR"
+
 echo "== the set state: one file per set, every write under one lock"
 S1="$(date +%s)-111"; set_create "$S1" Recycle recycle 12 2 9.9.9 1 $(for i in $(seq 1 10); do echo "out=p$i"; done)
 for i in $(seq 1 10); do set_resolve "$S1" ok "p$i" "p$i relaunched on 9.9.9" & done; wait
