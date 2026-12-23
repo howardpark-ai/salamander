@@ -1,15 +1,15 @@
 "use strict";
-/* Pull to refresh, for touch: the Board view and the sidebar's list (the phone's drawer). The shell's document never scrolls, so neither the browser nor the app's
-   web view has a pull of its own here.
+/* Pull to refresh, for touch: ONE behavior of the page's frame, for every view the main column shows and the sidebar's list (the phone's drawer). The shell's document
+   never scrolls, so neither the browser nor the app's web view has a pull of its own here.
 
    The platform's way (Android's, and the browser's): a downward drag that starts with the list at its top moves a round indicator at half the finger's distance;
-   let go past 80 px of it and the list is read again, let go before and nothing happens. Only a drag that is downward from its first move is taken (and only then is
-   the browser's own scroll cancelled), so scrolling, a sideways swipe and a tap are the browser's as before.
+   let go past 80 px of it and the data is read again, let go before and nothing happens. Only a drag that is downward from its first move is taken (and only then is
+   the browser's own scroll cancelled), so scrolling, a sideways swipe and a tap are the browser's as before. The app itself is never loaded again.
 
-   What a refresh reads:
-     the sidebar   the counts, the marks, the session list and the version rows; the drawer stays open
-     the Board     the fragment's page (board-fragment.js reload) or the frame's page, again. A page that holds something typed or picked and not sent, or has an
-                   item's sheet open, is left as it is, and the indicator says so: the board's own live update keeps it current meanwhile. */
+   What a refresh reads is PANES below, one row for every pane of the main column (#main > .pane); a pane with no row does not pull, and web/tests/test_pull_refresh_ui.py
+   fails on a pane or an address that it neither walks nor names as an exception. Besides the panes: the sidebar (the counts, the marks, the session list and the version
+   rows; the drawer stays open), the two lists of the chat strip (the chat's marks), and a board page in the frame. A Board page that holds something typed or
+   picked and not sent, or has an item's sheet open, is left as it is, and the indicator says so: the board's own live update keeps it current meanwhile. */
 (function () {
   const THRESHOLD = 80, RESIST = 0.5, MAX = 120, MIN_SPIN_MS = 500, SAY_MS = 1200;
   const $ = (id) => document.getElementById(id);
@@ -61,6 +61,27 @@
     return Array.from(root.querySelectorAll('[contenteditable]:not([contenteditable="false"])')).some((el) => el.textContent.trim() !== "");
   }
 
+  // the Overview reads what its open tab shows
+  function readOverview() {
+    const tab = $("overview-pane").dataset.tab;
+    return tab === "machines" ? machines.reload() : tab === "usage" ? usage.reload() : overview.refresh();
+  }
+  // the New session page: the lanes, models and projects it offers. What was typed and picked stays
+  function readNew() {
+    return Promise.all([nsLoadOptions(true), document.body.classList.contains("side-mode") ? sdFillLists() : nsLoadProjects(), loadSessions(), loadBoard()]);
+  }
+  // Not in PANES, on purpose: #chat-pane (a drag down there scrolls to older messages, which load by themselves) and #terminal-pane (a live terminal in a frame of its
+  // own, where a drag is the terminal's scrollback).
+  // pane id -> what a pull there reads; null: nothing to pull there now
+  const PANES = {
+    "overview-pane": () => readOverview,
+    "jobs-pane": () => jobsPage.reload,
+    "search-pane": () => search.reload,
+    "harness-pane": () => harness.reload,
+    "new-pane": () => readNew,
+    "board-pane": () => (document.body.classList.contains("board-fragment") ? refreshFragment : null),   // a framed page: listenFrame
+  };
+
   async function refreshPanel() {
     if (window.SalaBoardOpen) SalaBoardOpen.fresh();   // the open count is kept 30 s: asked for again
     await Promise.allSettled([loadSessions(), loadBoard(), loadChatMarks(), checkVersion()]);
@@ -73,7 +94,6 @@
   async function refreshFrame() {
     const f = $("board-frame"), w = f.contentWindow;
     if (unsent(w.document.documentElement, w)) return "kept";
-    if (!navigator.onLine) return "failed";
     await new Promise((done) => {
       const end = () => { clearTimeout(timer); f.removeEventListener("load", end); done(); };
       const timer = setTimeout(end, 15000);
@@ -89,7 +109,10 @@
     dot.setAttribute("aria-label", t("v3.pull.refreshing"));
     const began = Date.now();
     let result = "failed";
-    try { result = await at.read(); } catch { /* said below */ }
+    try {
+      const said = navigator.onLine ? await at.read() : "failed";   // a pane's read says nothing: it is read
+      result = said === "kept" || said === "failed" ? said : "done";
+    } catch { /* said below */ }
     if (result === "done") {
       await new Promise((r) => setTimeout(r, Math.max(0, MIN_SPIN_MS - (Date.now() - began))));
     } else {
@@ -113,13 +136,15 @@
     return false;
   }
 
-  // the two surfaces of the shell's own document: the sidebar's list, and the board fragment
+  // what a touch in the shell's own document would pull
   function surface(target) {
     const side = $("v3-side-scroll");
     if (side && side.contains(target)) return { box: side, read: refreshPanel };
-    const h = $("board-fragment");
-    if (h && h.contains(target) && document.body.classList.contains("board-fragment")) return { box: h, read: refreshFragment };
-    return null;
+    const list = target.closest("#chat-strip-wait .wait, #chat-wait-band .wait");
+    if (list) return { box: list, read: loadChatMarks };
+    const pane = target.closest("#main > .pane");
+    const read = pane && PANES[pane.id] && PANES[pane.id]();
+    return read ? { box: pane, read } : null;
   }
 
   function start(e, find) {
@@ -162,9 +187,10 @@
     doc.addEventListener("touchend", end, { passive: true });
     doc.addEventListener("touchcancel", cancel, { passive: true });
   }
-  // a non-passive touchmove only on the two places that can pull: scrolling anywhere else never waits on this script
+  // a non-passive touchmove only on the places that can pull: the chat's thread never waits on this script
   function listenShell() {
-    for (const id of ["sidebar", "board-fragment"]) { const el = $(id); if (el) listen(el, surface); }
+    for (const el of [$("sidebar"), $("chat-strip-wait"), $("chat-wait-band")]) if (el) listen(el, surface);
+    for (const id of Object.keys(PANES)) { const el = $(id); if (el) { el.classList.add("v3-pulls"); listen(el, surface); } }
   }
   // the frame's document has its own touches; the indicator is drawn by the shell, over the frame
   function listenFrame() {

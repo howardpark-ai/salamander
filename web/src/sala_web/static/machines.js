@@ -114,5 +114,6 @@ function stop() {
   clearInterval(mc.timer);
   mc.timer = 0;
 }
-return { start, stop, agoText };
+const reload = () => { mc.error = null; return load(); };
+return { start, stop, reload, agoText };
 })();

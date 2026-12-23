@@ -439,5 +439,7 @@ function stop() {
 /* what a view built in its own file shares with this one: the words (one place), the formatters and the lane colour */
 const kit = { WORDS, MON, WD, esc, ord, fmtDay, fmtDayShort, usd, pct, agoText, untilText, laneColor, errOf, errStr, httpErr, DIM_IDS, afterReload };
 SalaI18n.onChange(() => { if (uc.bound) paintGroup(); if (uc.active) render(); });   // the language changed: the static pieces and the whole tab are drawn again from the data held
-return { start, stop, untilText, agoText, fmtDay, usd, kit, registerView: (id, v) => { views[id] = v; } };
+// the tab's Reload, which every view of it listens to; settles when the server has answered it
+function reload() { document.getElementById("us-reload").click(); return afterReload(); }
+return { start, stop, reload, untilText, agoText, fmtDay, usd, kit, registerView: (id, v) => { views[id] = v; } };
 })();
