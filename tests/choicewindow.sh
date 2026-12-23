@@ -125,7 +125,7 @@ for w in paras oldlist oldlist2 told toldlong wrapped; do $T new-session -d -s "
 for w in paras oldlist oldlist2 told toldlong wrapped; do waitfor "tmux capture-pane -p -t w-$w | grep -q ." 20; done
 sleep 0.3
 r=$(sq_read w-paras); r=${r##*[[:cntrl:]]}
-[ "$r" = "Delete the production database now? Choices: 1 Keep (Recommended), 2 Delete." ] && ok "two paragraphs: the sentence that asks" || bad "paras summary: $r"
+[ "$r" = "Delete the production database now? This cannot be undone once it starts. Choices: 1 Keep (Recommended), 2 Delete." ] && ok "two paragraphs: both, when they fit in the line" || bad "paras summary: $r"
 r=$(SQ_WHOLE=1 sq_read w-paras)
 [ "$r" = "Delete the production database now? This cannot be undone once it starts." ] && ok "two paragraphs: the whole text for the item" || bad "paras whole: $r"
 for w in oldlist oldlist2; do
@@ -136,6 +136,29 @@ r=$(sq_read w-toldlong); r=${r##*[[:cntrl:]]}
 [ "$r" = "Keep the old loader? Choices: 1 Keep: stays for a week; 2 Remove: goes now." ] && ok "each choice says what it does" || bad "told summary: $r"
 r=$(sq_read w-wrapped); r=${r##*[[:cntrl:]]}
 [ "$r" = "Which of these should run after the change that moves the chat pages?" ] && ok "a question the pane wrapped is quoted as itself" || bad "wrapped summary: $r"
+
+# the question is never cut: context before the sentence that asks, text after it, a rule inside the choices, "Do you want to" wrapped
+mig() { echo " The migration drops the orders table and keeps no"; echo " backup of it. Do you still want it run"; echo " tonight?"; }
+MIG="The migration drops the orders table and keeps no backup of it. Do you still want it run tonight?"
+win() { echo "● Done."; echo; echo "$RULE"; "$@"; echo; echo " Enter to select · ↑/↓ to navigate · Esc to cancel"; }
+two() { echo; echo " ❯ 1. Keep"; echo "   2. Delete"; }
+win eval 'mig; two' > "$D/mig"
+win eval 'mig; echo; echo " ❯ 1. Keep"; for i in $(seq 1 14); do echo "      part $i of what keeping it does, and"; done; echo "   2. Delete"' > "$D/migtall"
+win eval 'echo " Delete the branch now? This cannot"; echo " be undone."; two' > "$D/after"
+win eval 'echo " Which colour should the header use?"; echo; echo " ❯ 1. Red"; echo "   2. Blue"; echo "$RULE"; echo "   3. Chat about this"' > "$D/chat"
+win eval 'echo " Do you want to run the migration that drops the old"; echo " orders table tonight?"; two' > "$D/dyw"
+win eval 'echo " Do you want to run the migration that drops the old"; for i in 1 2 3 4; do echo " orders table, the old invoices table $i and every"; done; echo " index on them tonight?"; two' > "$D/dywlong"
+for w in mig migtall after chat dyw dywlong; do $T new-session -d -s "w-$w" -x 56 -y 60 -c "$HOME" "cat $D/$w; sleep 600"; done
+for w in mig migtall after chat dyw dywlong; do waitfor "tmux capture-pane -p -t w-$w | grep -q ." 20; done
+sleep 0.3
+summary() { local r; r=$(sq_read "w-$1"); printf '%s' "${r##*[[:cntrl:]]}"; }
+r=$(summary mig); [ "$r" = "$MIG" ] && ok "a wrapped question keeps the sentence before the one that asks" || bad "mig summary: $r"
+r=$(summary migtall); [ "$r" = "$MIG Choices: 1 Keep, 2 Delete." ] && ok "the same in a tall window" || bad "migtall summary: $r"
+r=$(summary after); [ "$r" = "Delete the branch now? This cannot be undone. Choices: 1 Keep, 2 Delete." ] && ok "text after the sentence that asks is kept" || bad "after summary: $r"
+r=$(summary chat); [ "$r" = "Which colour should the header use? Choices: 1 Red, 2 Blue, 3 Chat about this." ] && ok "a rule above the last choice: the question and every choice" || bad "chat summary: $r"
+r=$(summary dyw); [ "$r" = "Do you want to run the migration that drops the old orders table tonight?" ] && ok "a wrapped 'Do you want to' question is whole" || bad "dyw summary: $r"
+r=$(summary dywlong); w=$(SQ_WHOLE=1 sq_read w-dywlong)
+[[ $r == "A question with numbered choices is waiting, too long to quote here."* && $w == "Do you want to run"*"index on them tonight?" ]] && ok "a 'Do you want to' question over 200 characters: not cut, and whole for the item" || bad "dywlong summary: $r / whole: $w"
 
 # exit dialog layouts: a footer wrapped on a very narrow pane, a hint line under it, a continuation indented little
 exitd() { echo " Background work is running"; echo " The following will stop when you exit:"; echo; echo "  shell · run the tests"; echo; echo "  ❯ 1. Exit and stop tasks"; echo "    2. Move to background and"; echo "$1"; echo "    3. Stay"; }

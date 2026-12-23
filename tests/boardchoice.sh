@@ -226,6 +226,12 @@ mkwin pa "$S/paras"; inst pa
 { echo "● Working on it."; echo; echo "$RULE"; echo " Keep the old"; echo " loader?"; echo; echo " ❯ 1. Keep (Recommended)"; echo "   2. Remove"; echo; echo " Enter to select · Esc to cancel"; } > "$S/wrapq"
 mkwin wq "$S/wrapq"; inst wq
 [[ $(lastq 'o["subject"]') == *"Keep the old loader?" ]] && ok "a wrapped short question is the title" || bad "subject: $(lastq 'o["subject"]')"
+{ echo "● Working on it."; echo; echo "$RULE"; echo " The migration drops the orders table and keeps no"; echo " backup of it. Do you still want it run"; echo " tonight?"; echo; echo " ❯ 1. Wait (Recommended)"; echo "   2. Run it"; echo; echo " Enter to select · Esc to cancel"; } > "$S/mig"
+mkwin mg "$S/mig"; inst mg
+[[ $(lastq 'text') == *"keeps no backup of it. Do you still want it run tonight?"* && $(lastq 'o["subject"]') == *"Do you still want it run tonight?" ]] && ok "a wrapped question of two sentences: both on the card, the asking one as the title" || bad "mig subject: $(lastq 'o["subject"]') text: $(lastq 'text')"
+{ echo "● Working on it."; echo; echo "$RULE"; echo " Which colour should the header use?"; echo; echo " ❯ 1. Red (Recommended)"; echo "   2. Blue"; echo "$RULE"; echo "   3. Chat about this"; echo; echo " Enter to select · ↑/↓ to navigate · Esc to cancel"; } > "$S/chat"
+mkwin ch "$S/chat"; inst ch
+[[ $(lastq 'text') == *"Which colour should the header use?"* && $(lastq 'o["subject"]') == *"Which colour should the header use?" ]] && ok "a rule above the last choice: the card still asks the question" || bad "chat subject: $(lastq 'o["subject"]') text: $(lastq 'text')"
 
 echo "== no press while the item is unanswered, nor while somebody is at the pane, then the right digit"
 mkwin p "$S/fruit" "$S/alt"; inst p; PI=$(sk p bitem); PQ=$(lastq 'o["request-id"]')
