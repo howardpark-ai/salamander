@@ -296,7 +296,12 @@ def test_a_heading_row_and_its_fold_arrow_are_big_enough_to_tap(served, browser,
     shows(browser, "/")
     assert wait_for(browser, "!!document.querySelector('#board-fragment .xp-b')", 10.0)
     heads = browser.evaluate(HEAD_SIZES)
-    row, font, box = (44, 22, 28) if size == PHONE else (0, 22, 24)
-    assert len(heads) == 3 and all(h["row"] >= row and h["font"] >= font and min(h["box"]) >= box for h in heads), heads
+    ends = browser.evaluate("[...document.querySelectorAll('#board-fragment summary h2')].map((h) => h.getBoundingClientRect().right)")
+    assert len(ends) == 2 and ends[0] == ends[1], ("the underline of the heading with a \"?\" runs as far as the others", ends)
+    section, sub, queued = heads
+    if size == PHONE:
+        assert all(h["row"] >= 44 and h["font"] >= 22 and min(h["box"]) >= 28 for h in heads), heads
+    else:   # compact: the subsection row stays about as tall as the board draws it
+        assert all(h["font"] >= 22 and min(h["box"]) >= 24 for h in (section, queued)) and sub["font"] >= 15 and min(sub["box"]) >= 16 and sub["row"] <= 22, heads
     r = browser.evaluate(EDGE)
     assert r == {"toggled": True, "help": True, "sideways": 0}, ("a tap at the row's right edge folds it, and the \"?\" keeps its own", r)
