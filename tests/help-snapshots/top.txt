@@ -192,11 +192,12 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      board ids (ops#N, or the older board#N) and session names in TEXT are posted as links, as in every other sala post;
                                      prints the posted message's ts; exit 0 posted, 1 Slack said no (its error code), 2 usage, 3 setting or token problem, 4 network
   salamander dm --set-token [<app> | --all] | --check <app> | --help   store the app's bot token at a hidden prompt (a terminal only; with no app, or --all, ask for each app in SALA_DM_APPS in turn) · auth.test with it: the bot user and team
-  salamander job add NAME --repo REPO --script PATH --schedule S… --description "…" --lane LANE [--runs-with servers|sessions|home] [--note "…"] [--args "…"] [--scope user|system] [--checkout DIR]
+  salamander job add NAME --repo REPO --script PATH --schedule S… --description "…" --lane LANE [--runs-with servers|sessions|home] [--note "…"] [--args "…"] [--scope user|system] [--checkout DIR] [--class user|operations|server] [--job-board BOARD] [--runs-as AGENT]
                                      a scheduled job as a systemd service + timer kept in git (lib/job.sh, docs/units.md): the two files go into the
                                      repo's unit folder with Description= and X-Model-Lane=, are linked into ~/.config/systemd/user and enabled; prints the git
                                      status and the commit steps (a repo with flow main: straight to main; flow pr: branch + pull request from a worktree, --checkout);
                                      --scope system prints the root command, sala never uses sudo; no model call
+                                     add and remove also write and remove the job's record on the board server (best effort; a new record needs --class)
   salamander job on NAME | off NAME [--by WHO]   switch a job of `job list` on or off: off stops its timer and keeps it stopped across a reboot (never systemctl disable), on starts it; each change is a line before and a line after in the state folder's job-switch.log
   salamander job list [--unplaced] | remove NAME [--checkout DIR] | relink NAME   our timers (repo, schedule, lane, runs with, in git, on or off; --unplaced: the ones with no placement) · disable and delete one · after its PR deployed
   salamander job set-runs-with NAME servers|sessions|home [--checkout DIR] [--quiet]   write the job's placement (X-Runs-With=: with the servers, with the sessions and sala, or home only)

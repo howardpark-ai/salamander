@@ -192,11 +192,12 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      board ids (ops#N, or the older board#N) and session names in TEXT are posted as links, as in every other sala post;
                                      prints the posted message's ts; exit 0 posted, 1 Slack said no (its error code), 2 usage, 3 setting or token problem, 4 network
   salamander dm --set-token [<app> | --all] | --check <app> | --help   store the app's bot token at a hidden prompt (a terminal only; with no app, or --all, ask for each app in SALA_DM_APPS in turn) · auth.test with it: the bot user and team
-  salamander job add NAME --repo REPO --script PATH --schedule S… --description "…" --lane LANE [--runs-with servers|sessions|home] [--note "…"] [--args "…"] [--scope user|system] [--checkout DIR]
+  salamander job add NAME --repo REPO --script PATH --schedule S… --description "…" --lane LANE [--runs-with servers|sessions|home] [--note "…"] [--args "…"] [--scope user|system] [--checkout DIR] [--class user|operations|server] [--job-board BOARD] [--runs-as AGENT]
                                      a scheduled job as a systemd service + timer kept in git (lib/job.sh, docs/units.md): the two files go into the
                                      repo's unit folder with Description= and X-Model-Lane=, are linked into ~/.config/systemd/user and enabled; prints the git
                                      status and the commit steps (a repo with flow main: straight to main; flow pr: branch + pull request from a worktree, --checkout);
                                      --scope system prints the root command, sala never uses sudo; no model call
+                                     add and remove also write and remove the job's record on the board server (best effort; a new record needs --class)
   salamander job on NAME | off NAME [--by WHO]   switch a job of `job list` on or off: off stops its timer and keeps it stopped across a reboot (never systemctl disable), on starts it; each change is a line before and a line after in the state folder's job-switch.log
   salamander job list [--unplaced] | remove NAME [--checkout DIR] | relink NAME   our timers (repo, schedule, lane, runs with, in git, on or off; --unplaced: the ones with no placement) · disable and delete one · after its PR deployed
   salamander job set-runs-with NAME servers|sessions|home [--checkout DIR] [--quiet]   write the job's placement (X-Runs-With=: with the servers, with the sessions and sala, or home only)
@@ -462,6 +463,7 @@ Env pins (emergency only; leave unset so served sessions follow settings.json li
 ### sala job --help (exit 0)
 usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedule SCHEDULE …] --description "…" --lane LANE
                     --project PROJECT [--runs-with PLACEMENT] [--note "…"] [--args "…"] [--scope user|system] [--checkout DIR]
+                    [--class user|operations|server] [--job-board BOARD] [--runs-as AGENT]
        sala job list [--unplaced]
        sala job on NAME [--by WHO]
        sala job off NAME [--by WHO]
@@ -491,6 +493,11 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
           PLACEMENT (--runs-with, kept as X-Runs-With= in [Unit]): servers | sessions | home, where the job runs when the fleet moves: servers = it goes with
           the servers to another box, sessions = it stays with the Claude sessions and sala, home = only on the home box. Left out, the job is still added and
           the output says it is unplaced; an invalid value is refused.
+          RECORD: once the units are made, add writes the job's record on the board server (stackshot client.py post job put): the name, schedule,
+          description, lane, project, repo checkout, script, args, this machine and the scope. --class, --job-board and --runs-as go there and nowhere
+          else: a new record needs a class (user needs a board and an agent of it to run as, operations a board, server neither), and the machine's
+          token decides the member and whether it may write that class. A write that fails leaves the job in place and exits as the add would have:
+          it says why and prints the command that writes the record later. --scope system writes none and prints that command. SALA_JOB_RECORD=off: none.
   list    our timers (not a package's): name, repo, schedule, lane, project, runs with (servers, sessions, home, or unplaced when the job has no valid
           placement), whether the unit files are in git, scope, state (on or off). --unplaced: only the jobs with no placement.
   on|off  switch a job of `list`: off stops its timer and keeps it stopped across a reboot (a marker file in <state folder>/job-off/ and a drop-in
@@ -516,6 +523,8 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
   remove  disable and stop the timer, unlink the files, delete them from the repo checkout; prints what to commit. It also drops the job's rows
           from job-boards.tsv, job-descriptions.ko.tsv, job-groups.tsv and job-flow.tsv in ~/.config/salamander/ (exact name only, a pattern
           stays), with or without --checkout. For a system-scope job they go before the printed sudo command is run.
+          It removes this machine's row of the job's record on the board server (the record itself when this is its only machine); a failed removal
+          is said, with the command, and changes no exit status. A system-scope job's record is kept, and the command is printed.
   --checkout DIR  (set-project, set-runs-with, set-record, unset-record, set-alert, remove) the job's file is changed or deleted in DIR and the
           linked production copy is left as it is, in a flow-main repo too (without it, a flow-main repo's linked file). A DIR that lacks the job's
           files is refused with nothing changed. With --all it applies to the flow-pr repos' jobs and to the jobs of the repo DIR is a checkout of. A DIR
