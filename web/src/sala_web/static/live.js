@@ -1,5 +1,5 @@
 "use strict";
-/* The chat screen's one stream (GET /api/stream, routes_stream.py), in place of the page's timers. While serving() says it is up the timers that
+/* A page's one stream (GET /api/stream, routes_stream.py), in place of the page's timers. While serving() says it is up the timers that
    stand for its topics do nothing; with it down they run as they always did. A `changed {topic}` event calls what on(topic, fn) registered, and
    that reads the topic's own route. A hidden page holds no stream; a shown one opens a new one, which says every watched topic again.
 

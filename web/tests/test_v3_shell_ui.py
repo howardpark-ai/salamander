@@ -4,6 +4,7 @@ in a phone and a desktop width, inside the screen, and /v3 draws the page `/` dr
 from __future__ import annotations
 
 import stat
+import time
 
 import pytest
 
@@ -49,5 +50,6 @@ def test_the_page_asks_for_the_config_no_more_often_at_v3_than_at_the_root(serve
     for path in ("/s/demo", "/v3/s/demo"):
         browser.open(f"{served['url']}{path}")
         browser.wait_ready(CHAT_READY)
+        time.sleep(2.0)   # the stream's opening word for the config is in, and the read it asks for made
         counts.append(browser.evaluate("performance.getEntriesByType('resource').filter((e) => /api\\/config/.test(e.name)).length"))
     assert counts[1] <= counts[0]

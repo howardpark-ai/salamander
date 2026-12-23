@@ -28,13 +28,14 @@ which the next write of the name's text removes). Every other session, every oth
 is drawn again by the entry's own 25-second read of `api/chat` (`chatMarks`). The span has its own ellipsis rule (`#title .name > span[title]`, `style.css`), so a long label is cut inside the bar and no box of the header ends outside the window. `tests/test_session_label.py` (the function and the script's text) and `tests/test_session_label_ui.py` (a
 headless Chromium) hold it.
 
-**One stream, no timers.** While the chat screen is on view its tab holds one server-sent stream, `GET /api/stream` (`routes_stream.py`,
-`static/live.js`), and asks nothing on a timer. The stream carries the open session's events and says `changed` with a topic when the answer of a
+**One stream, no timers.** A visible tab of the app holds one server-sent stream, `GET /api/stream` (`routes_stream.py`,
+`static/live.js`), and reads the sessions, the chat's marks, the board items, the config and the open session's cards on no timer. The stream carries the open session's events and says `changed` with a topic when the answer of a
 route differs: the sessions, the chat session, the board items, the config and version, the push state, the question, sign-in and usage
 cards, and the messages held for a sleeping session. The page then reads that route once (for the sessions, the chat view's own rows, below). The server looks only while a stream asks, once for
-all of them (`livehub.py`). A hidden tab closes its stream; a tab shown again opens a new one and is told every topic. A stream that drops, or
-says nothing for 45 s, is opened again with a growing wait. While no stream answers, the page's timers run as on any other screen. The other
-screens still ask on their own timers.
+all of them (`livehub.py`); a change of the sessions is said within seconds, and at most once in 10 s while a session keeps writing. A hidden tab closes its stream; a tab shown again opens a new one and is told every topic. A stream that drops, or
+says nothing for 45 s, is opened again with a growing wait. A chat drawn from a stream that opens again keeps what it shows and adds what came
+meanwhile; only when the newest message shown is no longer among the last 200 is it drawn again. While no stream answers, the page's timers run.
+The Overview's quota, spend and credit cards, a lane's page and the New session page still ask on their own timers.
 
 **An item's words.** A card or an open row shows its step or question from the item's own read. The chat data's row for an item on the first list
 carries the item's revision (its `updated` time), and a card or row on screen reads the item again when that changes; opening a row reads it again

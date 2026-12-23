@@ -34,8 +34,8 @@ What open browser windows see:
   again at every load.
 - **Compression.** The static files (the font, a woff2, and the PNG icons are compressed already), the pages and the JSON
   answers go out gzipped to a request that takes it (`compress.py`).
-- **The page** compares both with the ones it loaded, at the start of every stream, every 60 s while it is visible (the chat
-  screen: when its stream says the config or the version changed), and when the tab comes back into view or gets focus (a hidden tab's timers ask the server nothing). A different page version shows a strip at the top, "sala was updated. Reload". A
+- **The page** compares both with the ones it loaded, at the start of every stream, every 60 s while it is visible (while its
+  stream is up: when the stream says the config or the version changed), and when the tab comes back into view or gets focus (a hidden tab's timers ask the server nothing). A different page version shows a strip at the top, "sala was updated. Reload". A
   different styles version never does: the page copies each local sheet's `<link>` with the new `?v=` right after the old
   one and removes the old one when the copy has loaded (`swapStyles` in `app.js`), so the new styles are in force with
   no reload, and the scroll position, the composer's text and the open views stay as they were; a copy that fails to load
@@ -62,8 +62,8 @@ What open browser windows see:
 - **During a restart** the SSE stream ends (uvicorn ends streams at once on SIGTERM and gives an in-flight send up to
   8 s), the page shows a quiet "Reconnecting…" in the header if the gap lasts past 800 ms, and EventSource reconnects
   after 1 s (the server sends `retry: 1000`; if the browser gives up, the page reopens the stream, backing off to
-  15 s). The reconnected stream's `reset` replaces the chat with the same tail: a view pinned to the bottom stays
-  there, a view scrolled up keeps the message being read in place. GETs, the prefs PUT and uploads retry briefly on
+  15 s). The reconnected stream's `reset` adds what came meanwhile to the chat shown (it is drawn again only when
+  its newest message is not in the tail sent): a view pinned to the bottom stays there, a view scrolled up keeps the message being read in place. GETs, the prefs PUT and uploads retry briefly on
   a network error or a 502–504 / 52x; a send is never repeated on its own (its bubble offers Retry).
 - **The Terminal tab** (ttyd) does not depend on sala-web and is not reloaded on a version change.
 - **Copy in the Terminal tab**: a selection made with the mouse is tmux's (`mouse on`), and tmux (`set-clipboard on`)

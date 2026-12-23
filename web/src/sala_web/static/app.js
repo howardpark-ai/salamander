@@ -3740,14 +3740,14 @@ function holdForWake(p) {
 // The first "reset" on a reconnected stream replaces the chat with the same tail, so it keeps the scroll state:
 // pinned stays at the bottom, a reader scrolled up keeps the message they were reading in place.
 const reopen = { timer: null, delay: 1000 };
-/* The chat screen reads on its stream's word, not on a timer (live.js, /api/stream): the session's stream carries the topics too, and with no
-   live session to stream (it sleeps, it is gone) they come on a stream of their own. Every other screen keeps its own stream and timers. */
+/* A page reads the sessions, the chat's marks, the board and the config on its stream's word, not on a timer (live.js, /api/stream): an open
+   session's stream carries the topics too, and with none to stream (a list page, a session that sleeps or is gone) they come on a stream of
+   their own. */
 const LIVE_WATCH = "rows,chat,board,config";
-const liveScreen = () => !!window.SalaLive && V3 && here() === "#chat";
 const resting = () => !!window.SalaLive && SalaLive.serving();   // the stream says what changed: a timer asks nothing
 const topicStream = { es: null, url: "" };
 function liveSync() {
-  const url = liveScreen() && !state.es ? `api/stream?watch=${LIVE_WATCH}` + (state.sleepView ? `,outbox&name=${encodeURIComponent(state.sleepView)}` : "") : "";
+  const url = window.SalaLive && !state.es ? `api/stream?watch=${LIVE_WATCH}` + (state.sleepView ? `,outbox&name=${encodeURIComponent(state.sleepView)}` : "") : "";
   if (url === topicStream.url) return;
   topicStream.es?.close();
   topicStream.url = url;
@@ -3764,7 +3764,7 @@ function openStream(s, { resume = false } = {}) {
   perfMark("stream:open", { pid: s.pid, resume });
   const layer = window.SalaThreadLayer && SalaThreadLayer.takes(s) ? SalaThreadLayer : null;   // the chat session's own layer draws this thread
   // that layer draws no message of the stream, so it asks for no backlog of old ones
-  const es = liveScreen()
+  const es = window.SalaLive
     ? SalaLive.source(withPlain(`api/stream?watch=${LIVE_WATCH},dialog,logincard,usagecard&pid=${s.pid}${layer ? "&backlog=0" : ""}`, s))
     : new EventSource(withPlain(`api/s/${s.pid}/stream${layer ? "?backlog=0" : ""}`, s));
   state.es = es;
@@ -3801,6 +3801,7 @@ function openStream(s, { resume = false } = {}) {
       if (sid === ahead.sid) { ahead.buffer = d.messages.slice(); return; }
       aheadStop();   // another transcript (a /clear): the view's cursors mean nothing in it
     }
+    if (resumed && !state.focusAt && joinTail(s, d)) { chatStripSoon(); return; }
     const f = state.focusAt && state.focusAt.name === s.name ? state.focusAt : null;
     if (f && Number.isInteger(f.pos) && f.session === sid && !d.messages.some((m) => m.uuid === f.uuid)) {
       openAround(s, f, d);   // the entry is older than the tail: load the page around it instead
@@ -3813,14 +3814,8 @@ function openStream(s, { resume = false } = {}) {
     const d = JSON.parse(e.data);
     if (layer) { layer.append(s, d); chatStripSoon(); return; }
     if (ahead.active && ahead.pid === s.pid) { ahead.buffer.push(...d.messages); return; }   // shown when the newer pages reach the live end
-    const empty = $("#chat > .empty");
-    if (empty && d.messages.length) empty.remove();
-    let added = 0;
-    for (const m of d.messages) added += renderMessage(m, { live: true }) ? 1 : 0;
+    const added = appendMessages(d.messages);
     perfMark("stream:append", { count: d.messages.length, added, bytes: e.data.length });
-    if (chatScroll.pinned) { if (state.tab === "chat") scrollToBottom(); }
-    else if (added) chatScroll.unseen = true;
-    updateJump();
     chatStripSoon();
   });
   es.addEventListener("live", (e) => {
@@ -3847,6 +3842,28 @@ function openStream(s, { resume = false } = {}) {
     setStatus(() => tl("app.st.ended"), "error");
     refreshSessions();
   });
+}
+// messages that came after the ones drawn, at the live end; how many of them draw something
+function appendMessages(messages) {
+  const empty = $("#chat > .empty");
+  if (empty && messages.length) empty.remove();
+  let added = 0;
+  for (const m of messages) added += renderMessage(m, { live: true }) ? 1 : 0;
+  if (chatScroll.pinned) { if (state.tab === "chat") scrollToBottom(); }
+  else if (added) chatScroll.unseen = true;
+  updateJump();
+  return added;
+}
+/* A reconnect (a tab shown again, a restarted server) whose tail still holds the newest message drawn: only what came after it is added,
+   so the older pages the reader loaded, the folds they opened and their place stay. false: the chat is drawn again (showTail). */
+function joinTail(s, d) {
+  const last = older.pid === s.pid ? lastUuid() : null;
+  const at = last ? d.messages.findIndex((m) => m.uuid === last) : -1;
+  if (at < 0) return false;
+  $("#live-bang")?.remove();   // the stream says it again right after the reset while a command still runs
+  appendMessages(d.messages.slice(at + 1));
+  updateInflight();
+  return true;
 }
 /* the stream's tail shown as the chat (a "reset"): resumed = a reconnect of the same chat, which keeps the reader's place */
 function showTail(s, d, resumed, t0 = performance.now(), bytes = 0) {
@@ -5206,7 +5223,9 @@ function applyConfig(c) {
   if (c.terminalUrl) state.terminalUrl = c.terminalUrl;
   if (c.shellSession) state.shellSession = c.shellSession;
   if (typeof c.host === "string") state.host = c.host;
+  const cardsChanged = state.loginCard !== c.loginCard || state.usageCard !== c.usageCard;
   state.loginCard = c.loginCard; state.usageCard = c.usageCard;   // false: the card is off on this server and is never asked for
+  if (cardsChanged) updateInflight();   // switched on or off under an open session: no list read is due to say it
   if (Array.isArray(c.scopes)) {
     const scopes = c.scopes.filter((x) => typeof x === "string");
     const changed = scopes.join() !== ns.scopes.join();
@@ -5810,7 +5829,7 @@ paintShellTip();
   if (nav.reload) { const n = nav.reload; nav.reload = 0; navBack(n); }  // layers the page had before a reload are left: Back then leaves
   refreshSendButton();
   shellRestore();
-  // a hidden page asks nothing; it refreshes when it is shown again (below). The chat screen's stream stands for the sessions, version and marks timers (resting)
+  // a hidden page asks nothing; it refreshes when it is shown again (below). The stream stands for the sessions, version and marks timers (resting)
   setInterval(() => { if (!document.hidden && !resting()) refreshSessions(); }, 10000);
   setInterval(() => { if (!document.hidden && !resting()) checkVersion(); }, 60000);   // shown again, it checks at once (checkSoon)
   setInterval(() => { if (!document.hidden && document.body.classList.contains("new-open")) loadBoard(); }, BOARD_MS);
