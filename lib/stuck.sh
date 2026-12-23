@@ -19,10 +19,11 @@ sq_panes() {  # "<session>|<pane id>|<claude pid>" for every claude under a tmux
 # the rule or box top above it and at 14 lines; its box characters are dropped. The summary is its lines from the title to
 # the question (the first line that asks something), joined with " · ", scrubbed (scrub_text), cut to 200 characters; the
 # hash is the whole dialog's scrubbed text, so another command in the same kind of dialog is another question. A window cut at
-# the 14 lines, or whose summary is over 200 characters, is quoted whole or not at all: the sentence that asks, read with the
-# scrollback from the window's top rule, else what kind of window it is, then the choices with their descriptions where they fit.
-# SQ_WHOLE=1 prints the window's whole text above its choices when the summary does not hold it, for the card. With a
-# "Do you want to ..." line (the last one) the question is that line, and a window cut mid-script quotes the question alone.
+# the 14 lines, whose summary is over 200 characters, or whose numbered choices have more above them than those lines hold, is
+# composed from the dialog read with the scrollback from its top rule: all the text above the choices where it fits, else the
+# sentence that asks, else what kind of window it is, then the choices with their descriptions where they fit. SQ_WHOLE=1 prints
+# all the text above the choices, for the card, when the window is composed or its summary does not hold it. With a "Do you want to ..." line (the last one) the
+# question starts at that line, and a window cut mid-script quotes the question alone.
 sq_read() {
     # the last 30 lines up to the last non-blank one: a dialog on a fresh pane sits in the screen's upper half, with blank rows under it
     # that a plain `tail -30` would count (seen on 2.1.307 in a 50-row pane: AskUserQuestion's menu read as nothing)
@@ -74,12 +75,15 @@ head = lines[: (q + 1) if q is not None else 1]
 dq = [i for i, l in enumerate(lines) if re.match(r"Do you want to", l)]
 if dq:
     qd = dq[-1]; top = (m - s < 14) and len(dq) == 1
-    full = scrub(" · ".join(lines[: qd + 1]))
-    if top and len(full) <= 200: head = lines[: qd + 1]
+    qe = qd   # a question the pane wrapped runs on to the line that ends it, never into the choices
+    while not lines[qe].endswith("?") and qe + 1 < len(lines) and not re.match(r"(?:❯\s*)?[1-9]\.\s", lines[qe + 1]): qe += 1
+    dl = lines[:qd] + [" ".join(lines[qd : qe + 1])]
+    full = scrub(" · ".join(dl))
+    if top and len(full) <= 200: head = dl
     else:
-        parts = [scrub(lines[qd])]
+        parts = [scrub(dl[qd])]
         if top and qd > 0:
-            title = scrub(lines[0]); mid = scrub(" · ".join(lines[1:qd])); room = 200 - len(title) - len(parts[0]) - 6
+            title = scrub(dl[0]); mid = scrub(" · ".join(dl[1:qd])); room = 200 - len(title) - len(parts[0]) - 6
             if mid and room > 1: parts = [title, mid[:room - 1] + "…" if len(mid) > room else mid] + parts
             else: parts = [title] + parts
         head = parts
@@ -128,16 +132,17 @@ while i > top:
 asked = " ".join(scrub_lines(para)) if i >= 0 and para else ""   # i < 0: the capture ran out, so its start was never read
 q = next((x for x in reversed(re.split(r"(?<=[.?!])\s+", asked)) if x.endswith("?")), "")
 gone = s == 0 and sum(1 for l in full if l) > sum(1 for l in raw if l.strip())   # the reading ran out of screen with more above it
-composed = (cut or gone or len(summary) > 200) and not dq
+flat = summary.replace(" · ", " ")
+# composed from the dialog itself: the window is past the reader, or the lines read do not hold all it asks
+composed = len(summary) > 200 or not dq and (cut or gone or bool(rows) and asked not in flat)
 plan = any(re.search(r"Here is Claude.s plan|Ready to code\?", l) for l in full[top + 1 : top_row or 0])
 lead = "A plan is waiting for approval. " if plan else ""
-flat = summary.replace(" · ", " ")
 if os.environ.get("SQ_WHOLE"):   # the whole text for the card, when the summary does not hold it
-    if composed or (not dq and q != asked and asked not in flat): print(asked.replace("\t", " "))
+    if composed or rows and asked not in flat: print(asked.replace("\t", " "))
     sys.exit(0)
 if composed:
     kind = "A plan is waiting for approval." if plan else "A question with numbered choices is waiting, too long to quote here." if rows else "A window is waiting in the terminal, too long to quote here."
-    asks = [lead + (q or asked)] if asked else []
+    asks = [lead + x for x in (asked, q) if x]   # all of it; the sentence that asks only where all of it cannot fit
     if rows:
         plain = " Choices: " + ", ".join(k + " " + t for k, t, _ in rows) + "."
         told = [" Choices: " + "; ".join(k + " " + t + (": " + d if d else "") for k, t, d in rows) + "."] if any(d for _, _, d in rows) else []
@@ -147,8 +152,8 @@ if composed:
         keys = " Enter picks, Esc cancels." if any("Esc to" in l for l in raw[-4:]) else ""
         tries = [x + " Read it in the pane." for x in asks] + [kind + keys + " Read it in the pane."]
     summary = next((x for x in tries if len(x) <= 200), tries[-1])
-elif rows and not dq and q and q not in summary and q in flat and len(lead + q) <= 200:
-    summary = lead + q   # a question the pane only wrapped is quoted as itself
+elif rows and not dq:
+    summary = re.sub(r" · (?=[a-z])", " ", summary)   # a line that starts in lower case continues the one above
 if len(summary) > 200: summary = summary[:199] + "…"
 print(hashlib.sha1(scrub("\n".join(lines)).encode()).hexdigest()[:16] + "\t" + summary.replace("\t", " "))'
 }

@@ -175,9 +175,11 @@ its "Your move" row is its item, and it is answered in the pane.
 
 **One window, one item** (`sq_item_step`). With this path on, a window that gets a choice item gets no "Your move" row beside it; a window
 that gets none (no numbered choices, no recommendation, a shape listed below, a raise the board refused `SALA_CHOICE_TRIES` times) gets
-the row, once. A window too long to quote is read with the pane's scrollback, from the window's top rule down: the row quotes the sentence
-that asks, else says what kind of window it is, and names the choices, with their descriptions where they fit; never a cut fragment. A
-numbered list or plan above the dialog, or in an older message, is no choice. A card whose question does not fit its Decide line carries it whole in its text. The CLI's own
+the row, once. A choice window too tall to read at once, or with more above its choices than one reading holds, is read with the pane's
+scrollback, from the window's top rule down: the row quotes all the text above the choices where it fits, else the sentence that asks, else
+says what kind of window it is, and names the choices, with their descriptions where they fit; never a cut fragment. A numbered list or
+plan above the dialog, or in an older message, is no choice. A card whose row does not hold all the text carries it in its body, and its
+title is the sentence that asks where one fits. The CLI's own
 exit dialog ("Background work is running") is neither: it is read from the bottom of the whole screen, however tall its task list, and
 sala answers it itself.
 

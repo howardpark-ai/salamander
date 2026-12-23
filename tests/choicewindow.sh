@@ -148,8 +148,9 @@ win eval 'echo " Delete the branch now? This cannot"; echo " be undone."; two' >
 win eval 'echo " Which colour should the header use?"; echo; echo " ❯ 1. Red"; echo "   2. Blue"; echo "$RULE"; echo "   3. Chat about this"' > "$D/chat"
 win eval 'echo " Do you want to run the migration that drops the old"; echo " orders table tonight?"; two' > "$D/dyw"
 win eval 'echo " Do you want to run the migration that drops the old"; for i in 1 2 3 4; do echo " orders table, the old invoices table $i and every"; done; echo " index on them tonight?"; two' > "$D/dywlong"
-for w in mig migtall after chat dyw dywlong; do $T new-session -d -s "w-$w" -x 56 -y 60 -c "$HOME" "cat $D/$w; sleep 600"; done
-for w in mig migtall after chat dyw dywlong; do waitfor "tmux capture-pane -p -t w-$w | grep -q ." 20; done
+win eval 'echo " The migration drops the orders table and keeps no"; for i in 1 2 3; do echo " backup of it, and the restore path number $i of it"; done; echo " was never tried."; echo " Do you want to run it tonight?"; two' > "$D/dyctx"
+for w in mig migtall after chat dyw dywlong dyctx; do $T new-session -d -s "w-$w" -x 56 -y 60 -c "$HOME" "cat $D/$w; sleep 600"; done
+for w in mig migtall after chat dyw dywlong dyctx; do waitfor "tmux capture-pane -p -t w-$w | grep -q ." 20; done
 sleep 0.3
 summary() { local r; r=$(sq_read "w-$1"); printf '%s' "${r##*[[:cntrl:]]}"; }
 r=$(summary mig); [ "$r" = "$MIG" ] && ok "a wrapped question keeps the sentence before the one that asks" || bad "mig summary: $r"
@@ -159,6 +160,8 @@ r=$(summary chat); [ "$r" = "Which colour should the header use? Choices: 1 Red,
 r=$(summary dyw); [ "$r" = "Do you want to run the migration that drops the old orders table tonight?" ] && ok "a wrapped 'Do you want to' question is whole" || bad "dyw summary: $r"
 r=$(summary dywlong); w=$(SQ_WHOLE=1 sq_read w-dywlong)
 [[ $r == "A question with numbered choices is waiting, too long to quote here."* && $w == "Do you want to run"*"index on them tonight?" ]] && ok "a 'Do you want to' question over 200 characters: not cut, and whole for the item" || bad "dywlong summary: $r / whole: $w"
+w=$(SQ_WHOLE=1 sq_read w-dyctx)
+[[ $w == "The migration drops"*"number 2 of it"*"was never tried. Do you want to run it tonight?" ]] && ok "context above a 'Do you want to' line: whole for the item" || bad "dyctx whole: $w"
 
 # exit dialog layouts: a footer wrapped on a very narrow pane, a hint line under it, a continuation indented little
 exitd() { echo " Background work is running"; echo " The following will stop when you exit:"; echo; echo "  shell · run the tests"; echo; echo "  ❯ 1. Exit and stop tasks"; echo "    2. Move to background and"; echo "$1"; echo "    3. Stay"; }
