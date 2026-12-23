@@ -80,6 +80,8 @@ if a[:2] == ["post", "question-close"] and os.environ.get("FAKE_CLIENT_NOCLOSE")
     closed[key] = o.get("reason", "")
     json.dump(items, open(ip, "w"))
     print("%s closed" % shown); sys.exit(0)
+if a[:2] == ["post", "terminal-prompt"]:   # the "Your move" row of a pane waiting in its terminal
+    print("terminal-prompt ok"); sys.exit(0)
 if a[:2] != ["post", "question"]:
     print("fake client: unknown verb", file=sys.stderr); sys.exit(2)
 opt, options, rest = {}, [], a[2:]

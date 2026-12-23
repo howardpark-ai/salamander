@@ -324,7 +324,9 @@ def main():
     if m == "result": return mode_result()
     if m == "settings-json":
         tools = "|".join(defer_tools()) or "AskUserQuestion"
-        print(json.dumps({"hooks": {"PreToolUse": [{"matcher": tools, "hooks": [{"type": "command", "command": "%s hook ask" % shlex.quote(os.environ.get("SALA_BIN") or "salamander")}]}]}}))
+        settings = {"hooks": {"PreToolUse": [{"matcher": tools, "hooks": [{"type": "command", "command": "%s hook ask" % shlex.quote(os.environ.get("SALA_BIN") or "salamander")}]}]}}
+        settings.update(json.loads(os.environ.get("SALA_PIN_SETTINGS") or "{}"))  # a job lane's model pins (common.sh lane_pin_json)
+        print(json.dumps(settings))
         return 0
     if m == "host-json":
         print(json.dumps({"mcpServers": {"salahost": {"command": sys.executable or "python3", "args": ["-I", "-S", os.path.join(os.path.dirname(os.path.abspath(__file__)), "permission-host.py")]}}}))
