@@ -234,7 +234,7 @@ class RevalidatedStatic(StaticFiles):
         return resp
 
 
-FACE_INLINE_MAX = 1024 * 1024   # the served page carries the chat session's picture up to this size (an uploaded one is a 512 px JPEG, far under it)
+FACE_INLINE_MAX = 256 * 1024   # the served page carries the chat session's picture up to this size (an uploaded one is a 512 px JPEG, under 256 KB, so only a large hand-placed file is left to api/config)
 
 
 def create_app(settings: Settings | None = None) -> Starlette:
