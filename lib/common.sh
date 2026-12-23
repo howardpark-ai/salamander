@@ -5516,9 +5516,59 @@ lane_env_names() {
 }
 # lane_unset_names <lane> → the variables a lane's launch line unsets first (`env -u`), the ones that would change its routing or signing.
 # aws-platform: Bedrock and Foundry take precedence over Claude Platform on AWS (the doc), and a workspace API key takes precedence over SigV4.
-lane_unset_names() { local _n; _lane_norm_r _n "${1:-}"; case "$_n" in aws-platform) echo CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_FOUNDRY ANTHROPIC_AWS_API_KEY ;; esac; }
+# The subscription lanes: everything another lane sets that would reroute, re-bill or re-pin the pane, in case its shell exported it. AWS_PROFILE and
+# AWS_REGION stay (inert without a provider switch, and the user's own AWS tools read them), as does subscription-1's CLAUDE_CONFIG_DIR (the user's
+# own place for that login, permission_mode_args; subscription-2's line sets its own).
+SALA_SUBSCRIPTION_UNSET="ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_ANTHROPIC_AWS CLAUDE_CODE_USE_FOUNDRY ANTHROPIC_BEDROCK_REGION_PREFIX ANTHROPIC_AWS_WORKSPACE_ID ANTHROPIC_AWS_API_KEY ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL ENABLE_PROMPT_CACHING_1H ENABLE_PROMPT_CACHING_1H_BEDROCK"
+lane_unset_names() {
+    local _n; _lane_norm_r _n "${1:-}"
+    case "$_n" in
+        subscription-1|subscription-2) echo "$SALA_SUBSCRIPTION_UNSET" ;;
+        aws-platform) echo CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_FOUNDRY ANTHROPIC_AWS_API_KEY ;;
+    esac
+}
+# lane_pin_json <lane> → the lane's model pins as a `--settings` value; nothing for a lane that pins none. The `env` block of the user's own
+# settings.json replaces the launch shell's values, so the pins must also come from --settings, which outranks it (code.claude.com/docs/en/settings);
+# a pin given there is not offered Claude Code's "update the pinned model" prompt either, whose accept writes to user settings (amazon-bedrock,
+# "Startup model checks", CLI 2.1.354). Only the LAST --settings on a command line counts: a caller with one of its own merges this into it.
+lane_pin_json() {
+    local _ln _o _s _h; _lane_norm_r _ln "${1:-}"
+    case "$_ln" in
+        bedrock) _o=$SALA_LANE_BEDROCK_OPUS_MODEL _s=$SALA_LANE_BEDROCK_SONNET_MODEL _h=$SALA_LANE_BEDROCK_HAIKU_MODEL ;;
+        aws-platform) _o=$SALA_LANE_AWSPLATFORM_OPUS_MODEL _s=$SALA_LANE_AWSPLATFORM_SONNET_MODEL _h=$SALA_LANE_AWSPLATFORM_HAIKU_MODEL ;;
+        *) return 0 ;;
+    esac
+    printf '{"env":{"ANTHROPIC_DEFAULT_OPUS_MODEL":"%s","ANTHROPIC_DEFAULT_SONNET_MODEL":"%s","ANTHROPIC_DEFAULT_HAIKU_MODEL":"%s"}}' "$_o" "$_s" "$_h"
+}
+# lane_settings_check → `sala lane check`: each user settings.json whose `env` block sets a lane's variable, by NAME (never a value). Such a value
+# replaces the launch line's in every session that reads the file; only the bedrock and aws-platform model pins are safe from it (--settings).
+# 0 when there is none; 1 when one does, or a file cannot be read as JSON.
+lane_settings_check() {
+    python3 -I -c 'import json, os, sys
+names, seen, bad = sys.argv[1].split(), set(), 0
+for path in sys.argv[2:]:
+    if os.path.realpath(path) in seen or not os.path.exists(path):
+        continue
+    seen.add(os.path.realpath(path))
+    try:
+        with open(path, encoding="utf-8") as f:
+            env = json.load(f).get("env") or {}
+        found = [n for n in names if n in env]
+    except Exception:
+        print("%s: cannot be read as JSON, so its env block is not checked" % path)
+        bad = 1
+        continue
+    if found:
+        print("%s: its env block sets %s" % (path, " ".join(found)))
+        bad = 1
+if bad and seen:
+    print("Claude Code applies these over what a lane puts on the launch line (the bedrock and aws-platform lines also give their model pins by --settings, which wins). Remove a key unless every lane is meant to have it; a running session keeps the value until it is relaunched.")
+elif not bad:
+    print("no lane variable in the user settings env block (%d file(s) read)" % len(seen))
+sys.exit(bad)' "$(lane_job_unset)" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" "$HOME/.claude/settings.json" "$SALA_LANE_TEAM_DIR/settings.json"
+}
 lane_unset_args() { local n o="" names; names=$(lane_unset_names "${1:-}"); for n in $names; do o="$o -u $n"; done; echo "${o# }"; }   # → "-u A -u B"
-# lane_env_prefix <lane> [job] → "VAR=… " for a claude launch line typed into a pane's shell (spawn, resume_cmd); nothing for subscription-1.
+# lane_env_prefix <lane> [job] → "VAR=… " for a claude launch line typed into a pane's shell (spawn, resume_cmd); `env -u …` alone for subscription-1.
 # bedrock, a pane only: ENABLE_PROMPT_CACHING_1H_BEDROCK=1 (the CLI writes the 1-hour prompt cache there, as on the subscription-1 lane; without it a
 # long-lived pane on Bedrock writes the 5-minute one and a wake after five idle minutes rewrites its whole context). The second argument
 # `job` (lane_job_env) leaves it off: a one-shot `claude -p` never reuses a cache entry past five minutes, and the 1-hour write costs more.
@@ -5533,7 +5583,8 @@ lane_env_prefix() {
         api)  printf 'ANTHROPIC_API_KEY="$(cat %s)" ' "$SALA_LANE_API_KEY_FILE"
               [ -r "$SALA_LANE_API_WORKSPACE_FILE" ] && printf 'ANTHROPIC_CUSTOM_HEADERS="anthropic-workspace-id: $(cat %s)" ' "$SALA_LANE_API_WORKSPACE_FILE"
               [ "${2:-}" = job ] || printf 'ENABLE_PROMPT_CACHING_1H=1 ' ;;
-        subscription-2) printf 'CLAUDE_CONFIG_DIR=%s ' "$SALA_LANE_TEAM_DIR" ;;   # lane_dir subscription-2, without the subshell
+        subscription-1) printf 'env %s ' "$(lane_unset_args subscription-1)" ;;
+        subscription-2) printf 'env %s CLAUDE_CONFIG_DIR=%s ' "$(lane_unset_args subscription-2)" "$SALA_LANE_TEAM_DIR" ;;   # lane_dir subscription-2, without the subshell
         bedrock) local _reg; _lane_field_r _reg bedrock region; printf 'AWS_PROFILE=%s CLAUDE_CODE_USE_BEDROCK=1 AWS_REGION=%s ANTHROPIC_BEDROCK_REGION_PREFIX=%s ANTHROPIC_DEFAULT_OPUS_MODEL=%s ANTHROPIC_DEFAULT_SONNET_MODEL=%s ANTHROPIC_DEFAULT_HAIKU_MODEL=%s ' \
                  "$SALA_LANE_BEDROCK_PROFILE" "$_reg" "$SALA_LANE_BEDROCK_PREFIX" "$SALA_LANE_BEDROCK_OPUS_MODEL" "$SALA_LANE_BEDROCK_SONNET_MODEL" "$SALA_LANE_BEDROCK_HAIKU_MODEL"
                  [ "${2:-}" = job ] || printf 'ENABLE_PROMPT_CACHING_1H_BEDROCK=1 ' ;;   # names and ids: lane_check refused any that needs quoting
@@ -5545,9 +5596,11 @@ lane_env_prefix() {
 }
 # lane_args <lane> → the arguments the lane adds after the command (" --mcp-config <file>" on api when the file is there, as
 # the hand-made lane-relaunch.sh did: the claude.ai connectors are gone under a key, that file names their stand-ins)
+# bedrock and aws-platform first give their model pins again by --settings (lane_pin_json, above).
 # A second argument, the session, adds the pane's own agent-key file (agent_key_args, below) on every lane that runs the claude CLI.
 lane_args() {
-    local _ln; _lane_norm_r _ln "${1:-subscription-1}"
+    local _ln _pj; _lane_norm_r _ln "${1:-subscription-1}"
+    _pj=$(lane_pin_json "$_ln"); [ -z "$_pj" ] || printf " --settings '%s'" "$_pj"   # ids only, no quote among their characters (lane_plain_word)
     case "$_ln" in api|bedrock|aws-platform) [ -n "$SALA_LANE_API_MCP_CONFIG" ] && [ -r "$SALA_LANE_API_MCP_CONFIG" ] && printf ' --mcp-config %s' "$SALA_LANE_API_MCP_CONFIG" ;; esac
     [ "$_ln" = sdk ] || agent_key_args "${2:-}"
     return 0

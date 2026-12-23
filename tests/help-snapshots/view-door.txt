@@ -12,7 +12,7 @@ The door adds the identity headers `sala web-identity` prints, never forwards th
     or another proxy header (it did not come from the local render), or has a body or an Upgrade (no websocket);
   - any method but GET and HEAD (the two beacons a page posts on load, /api/chat/rendered and /api/read, are refused and never reach sala-web);
   - any path off the list: the pages /, /chat, /board, /overview, /usage, /schedules, /jobs and /s/<name>; /static/*; and the read-only /api routes config, account, prefs,
-    overview, sessions, lane-names, board-items, chat, chat/thread, chat/replies, chat/ready, quota, credit, spend, usage, usage/digest, schedules, jobs, s/<pid>/transcript, s/<pid>/stream,
+    overview, sessions, lane-names, board-items, chat, chat/session, chat/thread, chat/replies, chat/ready, quota, credit, spend, usage, usage/digest, schedules, jobs, s/<pid>/transcript, s/<pid>/stream,
     sleeping/<name>/transcript, v3/item/<key>, v3/canvas/<n>, resolve/<ref> and image/<id>/<id>/<n>/<n> (a chat image the
     transcript holds). Never /terminal, /api/shell, /api/debug, /api/upload, /api/push,
     /api/spawn or /api/bedrock-key.

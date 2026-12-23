@@ -65,13 +65,12 @@ const timeWords = (when) => (when ? scheduleWords.time(typeof when === "string" 
 const byDefault = (a, b) => (a.state === "off" ? 0 : 1) - (b.state === "off" ? 0 : 1) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) || (a.machine < b.machine ? -1 : 1);
 const korean = () => SalaI18n.lang === "ko";
 const scheduleText = (r) => scheduleWords.schedule({ plain: r.schedule || "", plain_parts: r.plain_parts }) || tl("sch.when.noSchedule");
-/* what a job's cell says: the description in bold with the name under it; a job with no description, the name alone. In the Korean view a job with no
-   Korean line (the English text is all there is) shows its name in bold and the English text, marked as English, small under it. */
+/* what a job's cell says, in either language: its one-line description in bold with the name small under it; a job with no description at all, the name
+   alone. In the Korean view a job with no Korean line leads with its English description, marked as English. */
 function labels(r) {
   const d = describe(r);
-  if (!d) return { title: r.name, sub: "", subLang: "" };
-  if (korean() && d === r.use) return { title: r.name, sub: d, subLang: "en" };
-  return { title: d, sub: r.name, subLang: "" };
+  if (!d) return { title: r.name, sub: "", lang: "" };
+  return { title: d, sub: r.name, lang: korean() && d === r.use ? "en" : "" };
 }
 const RANK = { failed: 0, stale: 1, unknown: 2, stopped: 3, skipped: 4, held: 5, none: 6, running: 7, ok: 8 };
 const SORT_KEY = {   // a column's sort value; null sorts last whichever way the column goes
@@ -407,7 +406,8 @@ function oldFailureNote(r) {
 }
 function jobCell(r) {
   const l = labels(r);
-  return l.sub ? [el("div", { class: "jb-ds", text: l.title }), el("div", { class: "jb-nm", text: l.sub, lang: l.subLang || null })] : [el("div", { class: "jb-ds", text: l.title })];
+  const title = el("div", { class: "jb-ds", text: l.title, lang: l.lang || null });
+  return l.sub ? [title, el("div", { class: "jb-nm", text: l.sub })] : [title];
 }
 function tableRows(rows) {
   return rows.flatMap((r) => {
@@ -428,10 +428,10 @@ function allRunsLink(r) {
 function listRows(rows) {
   return rows.flatMap((r) => {
     const k = keyOf(r), l = labels(r), shown = jb.named.has(k);
-    const line = el("button", { type: "button", class: "jb-pn", "aria-expanded": String(shown), text: l.title });
+    const line = el("button", { type: "button", class: "jb-pn", "aria-expanded": String(shown), text: l.title, lang: l.lang || null });
     line.addEventListener("click", () => { if (jb.named.has(k)) jb.named.delete(k); else jb.named.add(k); render(); });
     return [el("div", { class: "jb-pr" + (failed(r) ? " jb-fail" : ""), "data-key": k }, noSwitch(r) ? el("span", { class: "jb-swgap", "aria-hidden": "true" }) : switchEl(r), line, el("span", { class: "jb-prs" }, ...[resultNode(r), oldFailureNote(r)].filter(Boolean))),
-      shown ? el("div", { class: "jb-pname" }, l.sub ? (l.subLang ? el("div", { lang: l.subLang, text: l.sub }) : el("div", { text: tl("jobs.name", { name: r.name }) })) : null,
+      shown ? el("div", { class: "jb-pname" }, l.sub ? el("div", { text: tl("jobs.name", { name: r.name }) }) : null,
         el("div", {}, el("span", { class: "jb-mach", text: machineText(r) })), ...(noSwitch(r) ? [el("div", { class: "jb-k", text: tl(noSwitch(r)) })] : []),
         el("div", {}, allRunsLink(r))) : null, swTip(r, "jb-pname")].filter(Boolean);
   });

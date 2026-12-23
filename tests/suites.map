@@ -103,6 +103,7 @@ suite lanefields config.example docs/lanes.md lib/lane.sh lib/roster.py lib/sess
 suite lanepins lib/feedback.sh lib/lane.sh lib/revive.sh lib/roster.py lib/sessions.py lib/stackshot_record.py
 suite lanes lib/feedback.sh lib/lane.sh lib/lanewords.py lib/retire.sh lib/revive.sh lib/roster.py lib/sessions.py lib/snapshot.sh lib/spawn.sh lib/stackshot_record.py
 suite lanes-revive lib/feedback.sh lib/revive.sh lib/sessions.py
+suite lanesettings lib/lane.sh lib/lanewords.py lib/question.py lib/question.sh lib/sessions.py lib/stuck.sh
 suite laterlist lib/barepane.sh lib/continuedin.sh lib/feedback.sh lib/holders.py lib/note.sh lib/op.sh lib/plugin-reload.sh lib/recycle-request.sh lib/rename.sh lib/revive.sh lib/settings-apply.sh lib/stuck.sh lib/watch.sh lib/where.py lib/where.sh lib/wrapup.sh
 suite ledger lib/adopt.sh lib/barepane.sh lib/continuedin.sh lib/feedback.sh lib/heartbeat.sh lib/note.sh lib/op.sh lib/plugin-reload.sh lib/reboot.sh lib/recycle-request.sh lib/rename.sh lib/restore.sh lib/retire.sh lib/revive.sh lib/roster.py lib/sessions.py lib/settings-apply.sh lib/snapshot.sh lib/spawn.sh lib/stackshot_record.py lib/stuck.sh lib/watch.sh lib/where.py lib/where.sh lib/wrapup.sh
 suite ledger-recycle lib/adopt.sh lib/feedback.sh lib/forget-row.sh lib/heartbeat.sh lib/lanewords.py lib/note.sh lib/reboot.sh lib/rename.sh lib/retire.sh lib/revive.sh lib/roster.py lib/sessions.py lib/snapshot.sh lib/stackshot_record.py

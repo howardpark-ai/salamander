@@ -54,6 +54,7 @@ cachelog() { grep "^$1 " "$FAKE_CACHE_LOG" 2>/dev/null | tail -1 | cut -d' ' -f2
 awsplog() { grep "^$1 " "$FAKE_AWSP_LOG" 2>/dev/null | tail -1 | cut -d' ' -f2-; }   # <uuid> → "profile=… use=… ws=… …" of its latest start
 U1=$(uuid 1); U2=$(uuid 2); U3=$(uuid 3); U4=$(uuid 4)
 WS=wrkspc_01EXAMPLE; OPUS=claude-opus-5-5; SONNET=claude-sonnet-5-5; HAIKU=claude-haiku-5-5
+PINS=" --settings '{\"env\":{\"ANTHROPIC_DEFAULT_OPUS_MODEL\":\"$OPUS\",\"ANTHROPIC_DEFAULT_SONNET_MODEL\":\"$SONNET\",\"ANTHROPIC_DEFAULT_HAIKU_MODEL\":\"$HAIKU\"}}'"
 WANT="profile=example-bedrock use=1 ws=$WS region=us-east-1 opus=$OPUS sonnet=$SONNET haiku=$HAIKU bedrock=- foundry=- apikey=n awskey=n"
 NONE="profile=- use=- ws=- region=- opus=- sonnet=- haiku=- bedrock=- foundry=- apikey=n awskey=n"
 leaks() { grep -qF -e "$DUMMYID" -e "$DUMMYSECRET"; }   # stdin → 0 when a dummy value is in it
@@ -125,7 +126,7 @@ mv "$CRED" "$CRED.away"; [ "$(lane_field aws-platform status)" = "not set up" ] 
 echo "== the launch line: names and ids, nothing secret; Bedrock, Foundry and a workspace key unset; config settles each one"
 [ "$(lane_env_names aws-platform)" = "AWS_PROFILE CLAUDE_CODE_USE_ANTHROPIC_AWS ANTHROPIC_AWS_WORKSPACE_ID AWS_REGION ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL ANTHROPIC_DEFAULT_HAIKU_MODEL ENABLE_PROMPT_CACHING_1H" ] && ok "lane_env_names aws-platform: the eight names a dry run shows (the seven and the pane's 1-hour cache switch)" || bad "names: $(lane_env_names aws-platform)"
 ! lane_env_names aws-platform | grep -qw CLAUDE_CODE_USE_BEDROCK && ok "and CLAUDE_CODE_USE_BEDROCK is not among them" || bad "bedrock flag among the names"
-[ "$(lane_unset_names aws-platform)" = "CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_FOUNDRY ANTHROPIC_AWS_API_KEY" ] && [ -z "$(lane_unset_names bedrock)$(lane_unset_names api)$(lane_unset_names subscription-1)" ] && ok "lane_unset_names: the three on this lane, none on the others" || bad "unset names: $(lane_unset_names aws-platform)"
+[ "$(lane_unset_names aws-platform)" = "CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_FOUNDRY ANTHROPIC_AWS_API_KEY" ] && [ -z "$(lane_unset_names bedrock)$(lane_unset_names api)" ] && ok "lane_unset_names: the three on this lane, none on bedrock or api (the subscriptions' list: tests/lanesettings.sh)" || bad "unset names: $(lane_unset_names aws-platform)"
 p=$(lane_env_prefix aws-platform)
 [ "$p" = "env -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_FOUNDRY -u ANTHROPIC_AWS_API_KEY AWS_PROFILE=example-bedrock CLAUDE_CODE_USE_ANTHROPIC_AWS=1 ANTHROPIC_AWS_WORKSPACE_ID=$WS AWS_REGION=us-east-1 ANTHROPIC_DEFAULT_OPUS_MODEL=$OPUS ANTHROPIC_DEFAULT_SONNET_MODEL=$SONNET ANTHROPIC_DEFAULT_HAIKU_MODEL=$HAIKU ENABLE_PROMPT_CACHING_1H=1 " ] && ok "the prefix: env -u the three, then profile, use flag, workspace, region, the three pinned plain ids, the 1-hour cache switch" || bad "prefix: '$p'"
 ! grep -q 'CLAUDE_CODE_USE_BEDROCK=' <<< "$p" && ! grep -q 'CLAUDE_CODE_USE_FOUNDRY=' <<< "$p" && ! grep -q 'global\.' <<< "$p" && ! leaks <<< "$p" && ! grep -q 'cat ' <<< "$p" && ok "the line never sets the Bedrock or Foundry flag, carries no Bedrock-style id, no credential value and no \$(cat …)" || bad "the prefix sets a flag it must not: $p"
@@ -141,12 +142,12 @@ n=$( ( export CLAUDE_CODE_USE_BEDROCK=1 CLAUDE_CODE_USE_FOUNDRY=1 ANTHROPIC_AWS_
 [ "$n" = 0 ] && ok "and a shell that held CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_FOUNDRY and ANTHROPIC_AWS_API_KEY passes none of them on (env -u)" || bad "$n of the three poisoned variables reached the process"
 [ -z "${AWS_PROFILE:-}${CLAUDE_CODE_USE_ANTHROPIC_AWS:-}${ANTHROPIC_AWS_WORKSPACE_ID:-}${AWS_REGION:-}" ] && ! env | grep -qE '^(AWS_PROFILE|CLAUDE_CODE_USE_ANTHROPIC_AWS|CLAUDE_CODE_USE_BEDROCK|ANTHROPIC_AWS_WORKSPACE_ID|AWS_REGION|ANTHROPIC_DEFAULT_OPUS_MODEL)=' && ok "this shell exports none of them: the env is on the line only" || bad "the env leaked into the shell"
 [ -z "$(lane_args subscription-1)$(lane_args subscription-2)" ] && ok "subscription-1 and subscription-2 add no argument" || bad "args: $(lane_args subscription-1)$(lane_args subscription-2)"
-[ -z "$(lane_args aws-platform)" ] && ok "aws-platform: no --mcp-config without the file" || bad "mcp without file: $(lane_args aws-platform)"
+[ "$(lane_args aws-platform)" = "$PINS" ] && ok "aws-platform: the pins by --settings, no --mcp-config without the file" || bad "mcp without file: $(lane_args aws-platform)"
 echo '{"mcpServers":{}}' > "$HOME/.config/claude-lanes/api-mcp.json"
-[ "$(lane_args aws-platform)" = " --mcp-config $HOME/.config/claude-lanes/api-mcp.json" ] && [ "$(lane_args aws-platform)" = "$(lane_args api)" ] && [ "$(lane_args aws-platform)" = "$(lane_args bedrock)" ] && ok "with the file: --mcp-config <SALA_LANE_API_MCP_CONFIG>, the api and bedrock lanes' own" || bad "mcp: $(lane_args aws-platform)"
+[ "$(lane_args aws-platform)" = "$PINS --mcp-config $HOME/.config/claude-lanes/api-mcp.json" ] && [ "$(lane_args api)" = " --mcp-config $HOME/.config/claude-lanes/api-mcp.json" ] && ok "with the file: --mcp-config <SALA_LANE_API_MCP_CONFIG>, the api lane's own" || bad "mcp: $(lane_args aws-platform)"
 lane_rc aws-platform && bad "aws-platform claims a Remote Control bridge" || ok "lane_rc aws-platform: no Remote Control (no claude.ai login behind it)"
 lane_write sala-test-x aws-platform; r=$(resume_cmd "$U3" sala-test-x)
-[ "$r" = "$p$(mod_env_prefix)$(resume_env_prefix)claude --resume $U3 --mcp-config $HOME/.config/claude-lanes/api-mcp.json" ] && ok "resume_cmd for a session on aws-platform: env -u …, the env, claude --resume, then --mcp-config" || bad "resume_cmd: $r"
+[ "$r" = "$p$(mod_env_prefix)$(resume_env_prefix)claude --resume $U3$PINS --mcp-config $HOME/.config/claude-lanes/api-mcp.json" ] && ok "resume_cmd for a session on aws-platform: env -u …, the env, claude --resume, then --settings and --mcp-config" || bad "resume_cmd: $r"
 [ "$(grep -o -- '--mcp-config' <<< "$r" | wc -l)" = 1 ] && ! leaks <<< "$r" && ok "--mcp-config once; no credential value on the resume line" || bad "resume line: $r"
 lane_drop sala-test-x
 lane_out aws-platform >/dev/null; [ $? = 1 ] && ok "lane_out aws-platform: nothing wrong (the rescue may move a pane to it)" || bad "lane_out aws-platform: $(lane_out aws-platform)"
