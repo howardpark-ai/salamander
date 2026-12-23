@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A rename and the pane's agent key (lib/watch.sh agent_key_tick, docs/agent-keys.md). A `sala rename` and a hand /rename, then `sala watch` ticks: the pane
-# moves to a key of its new name (issued first, relaunched only when idle, the old one revoked after), and a key whose name no session has any more is revoked.
+# moves to a key of its new name (issued first, relaunched only when idle, the old one revoked after), and a key is revoked only on evidence from this machine that its session was renamed.
 # A fake `ssh` stands for the key service (it logs its arguments and prints a FAKE key; the real issue and revoke are never run). Isolated HOME, a private tmux
 # socket, the compiled fake claude (tests/fake-claude.c).
 # Usage: bash tests/agentkey-rename.sh   (exit 0 = pass; ~40 s)
@@ -49,7 +49,7 @@ SALA_HEARTBEAT_STATE_DIR=$FLEET
 SALA_HEARTBEAT_LETTER=a
 EOF
 printf '{"schema":1,"generated":"%s","board":"alpha","agents":{%s},"projects":{}}\n' "$(date -u +%FT%TZ)" \
-    "$(for n in queued-old queued-new hand-old hand-new gone-agent far-agent; do printf '"%s":{"board":"alpha"},' "$n"; done | sed 's/,$//')" > "$SALA_ROSTER_FILE"
+    "$(for n in queued-old queued-new hand-old hand-new gone-agent far-agent earlier-name; do printf '"%s":{"board":"alpha"},' "$n"; done | sed 's/,$//')" > "$SALA_ROSTER_FILE"
 . "$ROOT/lib/common.sh"
 fail=0
 pane_args() { local p; p=$(claude_pid_under "$(tmux display -p -t "=$1:" '#{pane_pid}')"); [ -n "$p" ] && tr '\0' ' ' < "/proc/$p/cmdline"; }
@@ -88,6 +88,16 @@ echo "== a busy pane: its new key is made, it is not relaunched, the old key sta
 [ -e "$KD/queued-new.key" ] && ok "the new name has a key" || bad "no key for queued-new"
 on_key queued-new queued-old && [ -e "$KD/queued-old.key" ] && [ "$(asked revoke queued-old)" = 0 ] && ok "busy: untouched" || bad "busy pane: $(pane_args queued-new)"
 
+echo "== the freed name is taken again while the renamed pane is busy: its key is neither replaced nor revoked"
+REG="$HOME/.local/state/salamander/sessions.json"; cp "$REG" "$HOME/sessions.bak"
+python3 -I -c 'import json,sys
+d=json.load(open(sys.argv[1])); d["sessions"]["new-holder"]={"id":"new-holder","name":"queued-old","state":"live","created":"9999"}; json.dump(d,open(sys.argv[1],"w"))' "$REG"
+n=$(wc -l < "$SSHLOG")
+"$SALA" agent-key ensure queued-old >/dev/null 2>&1; rc1=$?
+"$SALA" agent-key revoke queued-old >/dev/null 2>&1; rc2=$?
+[ "$rc1" = 3 ] && [ "$rc2" = 3 ] && [ "$(wc -l < "$SSHLOG")" = "$n" ] && [ -e "$KD/queued-old.key" ] && ok "refused, the key stays" || bad "reused name: exit $rc1 $rc2"
+cp "$HOME/sessions.bak" "$REG"
+
 echo "== idle: relaunched on the new key, then the old key is revoked"
 row queued-new status idle
 "$SALA" watch >/dev/null 2>&1; "$SALA" watch >/dev/null 2>&1
@@ -100,12 +110,21 @@ for n in queued hand; do
 done
 [ "$(starts "$(uuid 1)")" = 2 ] && ok "the same conversation, relaunched once" || bad "starts: $(starts "$(uuid 1)")"
 
-echo "== keys left behind: a name no session has is revoked, a name another machine runs is not"
-"$SALA" agent-key ensure gone-agent >/dev/null 2>&1; "$SALA" agent-key ensure far-agent >/dev/null 2>&1
-mkdir -p "$FLEET/b"; printf '{"%s":{"name":"far-agent","machine":"b"}}\n' "$(uuid 9)" > "$FLEET/b/sessions.json"
+echo "== keys left behind: revoked on evidence from this machine only"
+"$SALA" agent-key ensure far-agent >/dev/null 2>&1; "$SALA" agent-key ensure gone-agent >/dev/null 2>&1
+none() { local o; o=$("$SALA" agent-key orphans 2>&1); [ -z "$o" ] && ok "$1: no orphan" || bad "$1: $o"; }   # <case>
+none "the other machine absent"
+mkdir -p "$FLEET/b"; echo '{}' > "$FLEET/b/sessions.json"; none "the other machine {}"
+mv "$FLEET" "$FLEET.away"; none "no fleet state"; mv "$FLEET.away" "$FLEET"
+printf '{"schema":1,"sessions":{"x":{"name":"far-agent","state":"sleeping"}}}\n' > "$FLEET/b/session-registry.json"; none "a stopped session elsewhere"
+"$SALA" agent-key ensure earlier-name >/dev/null 2>&1
+python3 -I -c 'import json,sys
+d=json.load(open(sys.argv[1])); print(next(i for i,r in d["sessions"].items() if r.get("name")=="queued-new"))' "$REG" > "$KD/earlier-name.owner"
+printf '{"%s":{"name":"earlier-name"}}\n' "$(uuid 9)" > "$FLEET/b/sessions.json"; none "an earlier rename, the name carried elsewhere"
+echo '{}' > "$FLEET/b/sessions.json"
 : > "$SSHLOG"; "$SALA" watch >/dev/null 2>&1
-[ ! -e "$KD/gone-agent.key" ] && [ "$(asked revoke gone-agent)" = 1 ] && ok "gone-agent's key is revoked" || bad "gone-agent: $(ls "$KD")"
-[ -e "$KD/far-agent.key" ] && [ -e "$KD/queued-new.key" ] && [ -e "$KD/hand-new.key" ] && [ "$(grep -c ' revoke ' "$SSHLOG")" = 1 ] && ok "no other key is touched" || bad "revokes: $(grep ' revoke ' "$SSHLOG")"
+[ ! -e "$KD/earlier-name.key" ] && [ "$(asked revoke earlier-name)" = 1 ] && ok "an earlier rename's key is revoked" || bad "earlier-name: $(ls "$KD")"
+[ -e "$KD/far-agent.key" ] && [ -e "$KD/gone-agent.key" ] && [ -e "$KD/queued-new.key" ] && [ -e "$KD/hand-new.key" ] && [ "$(grep -c ' revoke ' "$SSHLOG")" = 1 ] && ok "no other key is touched" || bad "revokes: $(grep ' revoke ' "$SSHLOG")"
 
 [ "$fail" = 0 ] && { echo "agentkey-rename: pass"; exit 0; }
 echo "agentkey-rename: FAIL"; exit 1
