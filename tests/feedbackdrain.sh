@@ -47,6 +47,9 @@ eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux   
 . "$ROOT/lib/common.sh"
 as_op_unit
 mkdir -p "$SALA_STATE_DIR"
+# Every case ends its pane, the server's only one. A server that exits there can take the next case's new-session with it
+# ("server exited unexpectedly"), so it stays up, empty, until cleanup.
+$T start-server \; set -s exit-empty off
 FLOG="$HOME/.claude/salamander-feedback.log"
 alive() { kill -0 "$1" 2>/dev/null; }
 # draft <session> <title>…: queued drafts of that conversation, and no others
@@ -177,7 +180,8 @@ hookless() {
     [ "$ready" = no ] || { mkdir -p "$SALA_READY_DIR"; date +%s > "$SALA_READY_DIR/$u"; }
     out=$(relaunch "$n"); echo "$out" | sed 's/^/    /'
     [ "$(count "$n" "^sent real-$n transcript=no\$")" = 1 ] && alive "$pid" && [ "$(starts "$u")" = 1 ] && has "$out" "$why" && has "$out" "/exit not sent" \
-        && ok "$what: the draft sent, the pane held" || bad "$what (starts $(starts "$u")): $out"
+        && ok "$what: the draft sent, the pane held" \
+        || bad "$what (starts $(starts "$u")): $out / fake: $(grep " $u " "$FAKE_LOG") / row: $(slurp "$HOME/.claude/sessions/$pid.json") / screen: $($T capture-pane -p -t "=sala-test-$n:" | grep . | tail -5)"
     grep -qx "flip=$was" "$SALA_BUSY_DIR/$u" && ok "$what: the record not moved" || bad "$what: $(slurp "$SALA_BUSY_DIR/$u")"
     end "$n"
 }
