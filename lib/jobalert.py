@@ -588,14 +588,14 @@ def cmd_set_alert(args):
         if not o.get("checkout"):
             u.die("%s goes by branch and pull request: pass the worktree as --checkout (the copy there is edited, not the production one)" % repo, "set-alert")
         ck = u.checkout_for(rec, repo, o, "set-alert")
-        if os.path.realpath(ck) == rec["checkout"]:
+        if ck == rec["checkout"]:
             u.die("--checkout is the production checkout of %s; use a worktree" % repo, "set-alert")
-        target = os.path.join(ck, os.path.relpath(real, u.git_root(real)))
+        target = u.copy_in(real, ck)
     else:
-        ck = os.path.realpath(os.path.expanduser(o["checkout"])) if o.get("checkout") else rec["checkout"]
-        target = real
+        ck = u.checkout_for(rec, repo, o, "set-alert")
+        target = u.copy_in(real, ck) if o.get("checkout") else real
     if not os.path.isfile(target):
-        u.die("%s is not in %s (the worktree is not on a branch that has the job)" % (u.tilde(target), u.tilde(ck)), "set-alert", 1)
+        u.die("%s is not in %s (the checkout is not on a branch that has the job)" % (u.tilde(target), u.tilde(ck)), "set-alert", 1)
     text = u.read_text(target)
     out = with_alert(text)
     if out is None:
