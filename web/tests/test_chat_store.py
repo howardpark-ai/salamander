@@ -896,7 +896,7 @@ def test_the_chat_sessions_final_reply_is_a_record_only(tmp_path, monkeypatch):
     CS.write_reply(root, NAME, "All green.", ts_ms=3000)
     replies = [r for r in CS.lines(root, NAME) if r["from"] == NAME]
     assert [(r["to"], r.get("unsent")) for r in replies] == [("sessions", True)] * 2
-    assert CS.sends_only_since(root, NAME) == 2000      # the first Stop, and a later one leaves it
+    assert CS.sends_only_since(root, NAME) == 1000      # the start of the first turn under the rule, and a later Stop leaves it
     assert CS.sends_only_since(root, "beta") is None
     assert CS.void_last(root, NAME) is None
 

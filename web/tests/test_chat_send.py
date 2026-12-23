@@ -20,6 +20,7 @@ import pytest
 
 from sala_web import chatrendered as RN
 from sala_web import chatstore as CS
+from sala_web import chatthread as CTH
 from sala_web import chatturns as CT
 from sala_web import chatunread as CU
 from sala_web import chatview as CV
@@ -318,9 +319,9 @@ def projects(tmp_path, transcript):
 SESS = SimpleNamespace(cwd=CWD, session_id=SID, name=NAME, status="idle")
 
 
-def screen(box, tmp_path, transcript):
+def screen(box, tmp_path, transcript, rest=False):
     page = CV.answer(name=NAME, sess=SESS, projects_dir=projects(tmp_path, transcript), owner="Rowan", n=100, before=None, after=None, host="", cache={},
-                     state_dir=box[0])
+                     state_dir=box[0], rest=rest)
     return [text for _, text in said(page["messages"])]
 
 
@@ -473,3 +474,71 @@ def test_the_turn_after_a_scheduled_one_waits_again(box):
     hook(box, "prompt", prompt="Another Claude session sent a message: the report is in")
     ok(send(box, "The report came in.", "--kind", "news"))
     assert state_of_last_send(box) == "waiting"
+
+
+# ── when the send-only rule applies, and when it stops ───────────────────────────────────────────
+def thread_read(box, tmp_path, transcript, rest=False):
+    """The transcript read (SALA_CHAT_FROM=transcript, and a result opened with `?entry=`)."""
+    projects(tmp_path, transcript)
+    page = CTH.answer(name=NAME, sess=SESS, projects_dir=tmp_path / "projects", owner="Rowan", n=100, before=None, around=None, after=None, host="", cache={},
+                      state_dir=box[0], rest=rest)
+    return [text for _, text in said(page["messages"])]
+
+
+def turn(box, ask, final, minute):
+    CS.write_input(box[0], NAME, ask, "hook-prompt", ts_ms=at(minute))
+    CS.write_reply(box[0], NAME, final, ts_ms=at(minute, 30))
+    return [human(ask, minute), assistant(final, minute)]
+
+
+def test_with_the_store_off_the_chat_is_as_before_the_rule(box, tmp_path, no_age_roll, monkeypatch):
+    tr = turn(box, "Is it done?", "It is done.", 1)
+    monkeypatch.setenv("SALA_CHAT_STORE", "off")
+    tr += [human("And now?", 2), assistant("Still done.", 2)]
+    assert CS.sends_only_since(box[0], NAME) is None
+    for read in (screen, thread_read):
+        assert read(box, tmp_path, tr) == ["Is it done?", "It is done.", "And now?", "Still done."], read.__name__
+    facts = {"replies": [{"uuid": "a1", "ts": at(1, 30) / 1000, "turn": "h1", "text": "It is done."}], "messages": []}
+    assert PS.apply(facts, PS.lines_of(box[0], NAME, {}), at(1) / 1000, {})["replies"] == facts["replies"]
+
+
+def test_with_the_setting_off_an_earlier_turn_of_the_chat_session_is_read_as_any_sessions(box, no_age_roll, monkeypatch):
+    turn(box, "Is it done?", "It is done.", 1)
+    monkeypatch.setenv("SALA_CHAT_SESSION", "")
+    assert CS.sends_only_since(box[0], NAME) is None
+    facts = {"replies": [{"uuid": "a1", "ts": at(1, 30) / 1000, "turn": "h1", "text": "It is done."}], "messages": []}
+    got = PS.apply(facts, PS.lines_of(box[0], NAME, {}), at(1) / 1000, {})["replies"]
+    assert [r["text"] for r in got] == ["It is done."]
+
+
+def test_the_first_turn_under_the_rule_draws_none_of_its_words_while_it_runs(box, tmp_path, no_age_roll):
+    """A reload between the prompt and the Stop, after a send: the hook marked the start of the turn, not its end."""
+    hook(box, "prompt", prompt="Is it done?")
+    now = datetime.now(timezone.utc)
+    CS.write_send(box[0], NAME, "Looking.", send="news", owner="Rowan")
+    tr = [human("Is it done?", timestamp=now.isoformat()), assistant("I look at the logs.", stop="tool_use", tool=True) | {"timestamp": now.isoformat()}]
+    assert CS.sends_only_since(box[0], NAME) is not None
+    for read in (screen, thread_read):
+        assert "I look at the logs." not in read(box, tmp_path, tr), read.__name__
+
+
+def test_a_lost_mark_file_is_read_back_from_the_store(box, tmp_path, no_age_roll):
+    tr = turn(box, "Is it done?", "It is done.", 1)
+    (CS._dir(box[0]) / f"{CS.write_stem(box[0], NAME)}{CS.SENDS_ONLY_EXT}").unlink()
+    assert CS.sends_only_since(box[0], NAME) == at(1)
+    tr += turn(box, "And now?", "Still done.", 2)
+    assert CS.sends_only_since(box[0], NAME) == at(1)
+    for read in (screen, thread_read):
+        assert read(box, tmp_path, tr) == ["Is it done?", "And now?"], read.__name__
+
+
+def test_an_api_error_after_a_send_is_drawn_and_the_words_before_it_are_not(box, tmp_path, no_age_roll):
+    turn(box, "Ready?", "Ready.", 1)
+    CS.write_input(box[0], NAME, "Run it.", "hook-prompt", ts_ms=at(2))
+    CS.write_send(box[0], NAME, "Running.", send="news", owner="Rowan", ts_ms=at(2, 10))
+    broke = assistant("API Error: overloaded", 3) | {"isApiErrorMessage": True}
+    broke["message"]["model"] = "<synthetic>"
+    tr = [human("Run it.", 2), assistant("I run the tool now.", 2, stop="tool_use", tool=True), broke]
+    for read in (screen, thread_read):
+        got = read(box, tmp_path, tr, rest=True)      # as the chat page asks (`replies=1`)
+        assert "I run the tool now." not in got and any("overloaded" in t for t in got), read.__name__

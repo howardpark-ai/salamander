@@ -253,7 +253,8 @@ def _whole(root: Path, session: str, path: Path) -> tuple[_Lines, dict | None]:
         data = path.read_bytes()
     except FileNotFoundError:      # as chatstore._raw: no file, no rows
         data = b""
-    out, by = _cols(_rows_of(data), CT._mark_re(""), "human")
+    from . import chatstore as CS
+    out, by = _cols(CS.as_read(_rows_of(data), CS.unsent_stands(root, session)), CT._mark_re(""), "human")
     if before is None or before.st_size == 0:
         return out, None
     try:
@@ -291,7 +292,7 @@ def _read_lines(root: Path, session: str, tail: dict | None) -> tuple[_Lines, di
     rows = _rows_of(data)
     if not data.endswith(b"\n") or any(r.get("kind") == "void" for r in rows):
         return _whole(root, session, path)
-    more, by = _cols(rows, CT._mark_re(""), tail["by"])
+    more, by = _cols(CS.as_read(rows, CS.unsent_stands(root, session)), CT._mark_re(""), tail["by"])
     out = tail["lines"] + more
     return out, {"ino": st.st_ino, "size": tail["size"] + len(data), "lines": out, "by": by}
 
@@ -299,14 +300,15 @@ def _read_lines(root: Path, session: str, tail: dict | None) -> tuple[_Lines, di
 def lines_of(root: Path, session: str, cache: dict) -> _Lines:
     """The screen's reading of the store's lines (chatview._lines), kept in `cache` while the file is unchanged, and grown by the new lines of the file when it
     only grew (a busy turn writes to the store and the transcript at once, and a read must not parse the whole day again for it)."""
-    key = (str(root), session, stamp(root, session))
+    from . import chatstore as CS
+    key = (str(root), session, CS.unsent_stands(root, session), stamp(root, session))
     hit = cache.get("lines")
     if hit is not None and hit[0] == key:
         return hit[1]
     prev = cache.get("lines-tail")
-    out, tail = _read_lines(root, session, prev[1] if prev is not None and prev[0] == key[:2] else None)
+    out, tail = _read_lines(root, session, prev[1] if prev is not None and prev[0] == key[:3] else None)
     cache["lines"] = (key, out)
-    cache["lines-tail"] = ((key[0], key[1]), tail)
+    cache["lines-tail"] = (key[:3], tail)
     return out
 
 

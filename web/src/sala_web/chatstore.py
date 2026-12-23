@@ -596,27 +596,65 @@ def _is_named(root: Path, stem: str, chat: str) -> bool:
 SENDS_ONLY_EXT = ".sends-only"      # beside the store file: epoch ms from which the chat session's replies reach the chat by `sala chat send` alone
 
 
+def _turn_start(rows: list[dict]) -> int | None:
+    """The time of the last input line (or claim) of the turn `rows` end in (after the last turn_end), None when they hold none."""
+    for r in reversed(rows):
+        if r.get("kind") == "turn_end":
+            return None
+        if (r.get("from") in ("user", "other") or r.get("kind") == "claim") and type(r.get("ts")) is int:
+            return r["ts"]
+    return None
+
+
+def _first_unsent_turn(rows: list[dict]) -> int | None:
+    """When the turn of the first `unsent` reply of `rows` began (that reply's own time when its input line is not there), None with no such reply."""
+    for i, r in enumerate(rows):
+        if r.get("unsent") and type(r.get("ts")) is int:
+            start = _turn_start(rows[:i])
+            return r["ts"] if start is None else min(start, r["ts"])
+    return None
+
+
 def _mark_sends_only(root: Path, stem: str, ts_ms: int) -> None:
-    """Keep the time of the chat session's first Stop under the send-only rule; a later Stop leaves it. What was written before it stays as it was drawn."""
+    """Keep the time the send-only rule began for this session; a later call leaves it. That is the start of the turn it is first marked in (`ts_ms` when no
+    input line says so), so the words that turn wrote before its Stop are covered too; a mark file that was lost is put back from the first unsent reply."""
     d = _dir(root)
+    if (d / f"{stem}{SENDS_ONLY_EXT}").exists():
+        return
+    rows = _raw(root, "", stem=stem)
+    began = _first_unsent_turn(rows)
+    if began is None:
+        start = _turn_start(rows)
+        began = ts_ms if start is None else min(start, ts_ms)
     d.mkdir(parents=True, exist_ok=True)
     try:
         fd = os.open(d / f"{stem}{SENDS_ONLY_EXT}", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
         return
     with os.fdopen(fd, "w") as fh:
-        fh.write(str(ts_ms))
+        fh.write(str(began))
+
+
+def mark_if_chat(root: Path, session: str, ts_ms: int | None = None) -> None:
+    """The prompt hook's call, so the chat session's first turn under the rule draws none of its words while it still runs."""
+    stem = write_stem(root, session)
+    if _is_chat(root, session, stem):
+        _mark_sends_only(root, stem, int(time.time() * 1000) if ts_ms is None else int(ts_ms))
 
 
 def sends_only_since(root: Path | None, session: str) -> int | None:
-    """For the chat session, the epoch ms from which no free text of its turns is drawn, counted or rung; None for every other session and before its first Stop."""
-    if root is None:
+    """For the chat session, the epoch ms from which no free text of its turns is drawn, counted or rung; None for every other session, before its first prompt
+    or Stop, and with the store off."""
+    if root is None or not enabled():
         return None
     try:
         stem = write_stem(root, session)
         if not _is_chat(root, session, stem):
             return None
-        return int((_dir(root) / f"{stem}{SENDS_ONLY_EXT}").read_text())
+        try:
+            return int((_dir(root) / f"{stem}{SENDS_ONLY_EXT}").read_text())
+        except FileNotFoundError:
+            return _first_unsent_turn(_raw(root, session, stem=stem))
     except (OSError, ValueError):
         return None
 
@@ -1374,11 +1412,13 @@ def _raw(root: Path, session: str, archive: bool = False, stem: str | None = Non
 def lines(root: Path, session: str, archive: bool = False) -> list[dict]:
     """The lines of `session` in order, control lines folded in (see the module docstring). An absent file, a bad line: skipped, never raised. The live window
     only; `archive` adds the rolled gz files before it."""
-    return _fold(_raw(root, session, archive, stem=write_stem(root, session)))
+    stem = write_stem(root, session)
+    return _fold(_raw(root, session, archive, stem=stem), unsent_stands(root, session, stem))
 
 
-def _fold(raw: list[dict]) -> list[dict]:
+def _fold(raw: list[dict], unsent: bool | None = None) -> list[dict]:
     """`lines`' control-line folding on the rows `_raw` read: a void line refuses the line it names, a claim line is dropped, the defaults are set."""
+    raw = as_read(raw, enabled() if unsent is None else unsent)
     voided = {d.get("ref") for d in raw if d.get("kind") == "void"}
     out = []
     for d in raw:
@@ -1396,6 +1436,17 @@ def _fold(raw: list[dict]) -> list[dict]:
             d["from"] = "other"      # stored as the owner's before the rules knew it; the file is append-only, so only what is read changes
         out.append(d)
     return out
+
+
+def unsent_stands(root: Path, session: str, stem: str | None = None) -> bool:
+    """Whether the send-only rule still holds for the `unsent` replies filed for `session`: the store is on and it is the configured chat session."""
+    return enabled() and _is_chat(root, session, stem or write_stem(root, session))
+
+
+def as_read(raw: list[dict], unsent: bool) -> list[dict]:
+    """`raw` as a reader takes it. With the store off, or for a session that is not the chat session any more, the `unsent` replies are not there, so they are
+    read from the transcript as any session's are (`unsent`: unsent_stands)."""
+    return raw if unsent else [r for r in raw if not r.get("unsent")]
 
 
 def chat_code(r: dict) -> str:

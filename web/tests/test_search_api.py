@@ -151,6 +151,41 @@ def test_a_search_quotes_none_of_the_words_the_chat_screen_leaves_out(api, monke
     assert found() == {"old", "send", "err", "other"}
 
 
+def _result(call: str, ago_s: float, said: str) -> str:
+    """The tool_result line of test_search's tool_call `call`, `ago_s` seconds before now."""
+    return T.line("user", [{"type": "tool_result", "tool_use_id": "t-" + call, "content": said}], ago_s / 3600, "out-" + call)
+
+
+@pytest.mark.parametrize("background", [False, True])
+def test_a_send_that_took_long_to_store_is_listed_once(api, monkeypatch, background):
+    """The line is paired with the call that sent it by the call's own span (its call to its result), so a send check that takes minutes lists nothing twice;
+    a call run in the background returns before it stores and takes the next line."""
+    client, tree = api
+    state = tree.root / "sala-state"
+    monkeypatch.setenv("SALA_CHAT_SESSION", "alpha-main")
+    sent, _ = CS.write_send(state, "alpha-main", "quill at last", send="answer", owner="Owner", ts_ms=int((T.NOW - 1600) * 1000))
+    CS._mark_sends_only(state, CS.write_stem(state, "alpha-main"), int((T.NOW - 3600) * 1000))
+    inp = {"command": "sala chat send 'quill at last'", **({"run_in_background": True} if background else {})}
+    tree.write(T.SID_FRONT, T.tool_call("Bash", inp, 1760 / 3600, "call") + _result("call", 1759 if background else 1599, "done"))
+
+    d = client.get("/api/search", params={"q": "quill"}).json()
+    assert [x["uuid"] for x in d["results"]] == [sent] and d["matches"] == 1
+
+
+def test_with_the_store_off_a_search_reads_the_transcript_alone(api, monkeypatch):
+    """SALA_CHAT_STORE=off after the chat session's switch: its turns' words are matched again and no stored send is a message of its own."""
+    client, tree = api
+    state = tree.root / "sala-state"
+    monkeypatch.setenv("SALA_CHAT_SESSION", "alpha-main")
+    CS.write_send(state, "alpha-main", "quill goes to you", send="answer", owner="Owner", ts_ms=int((T.NOW - 1800) * 1000))
+    CS._mark_sends_only(state, CS.write_stem(state, "alpha-main"), int((T.NOW - 3600) * 1000))
+    tree.write(T.SID_FRONT, T.text("assistant", "quill said in the turn", 0.3, "final"))
+
+    monkeypatch.setenv("SALA_CHAT_STORE", "off")
+    d = client.get("/api/search", params={"q": "quill"}).json()
+    assert [x["uuid"] for x in d["results"]] == ["final"]
+
+
 def test_a_search_reads_the_chat_sessions_sent_lines_as_its_messages(api, monkeypatch):
     """What the chat session sent (`sala chat send`) is what its chat shows: a search of messages finds each line, opens it by the line's own id, and with tool
     calls ticked too the call that sent it is not found a second time; the turn's unsent words stay unfound."""
@@ -160,7 +195,7 @@ def test_a_search_reads_the_chat_sessions_sent_lines_as_its_messages(api, monkey
     at = int((T.NOW - 1800) * 1000)
     sent, _ = CS.write_send(state, "alpha-main", "quill goes to you", send="answer", owner="Owner", ts_ms=at)
     CS._mark_sends_only(state, CS.write_stem(state, "alpha-main"), int((T.NOW - 3600) * 1000))
-    tree.write(T.SID_FRONT, T.tool_call("Bash", {"command": "sala chat send 'quill goes to you'"}, 1801 / 3600, "call")
+    tree.write(T.SID_FRONT, T.tool_call("Bash", {"command": "sala chat send 'quill goes to you'"}, 1801 / 3600, "call") + _result("call", 1799, "sent " + sent)
                + T.tool_call("Bash", {"command": "grep quill notes"}, 0.4, "grep") + T.text("assistant", "quill kept to itself", 0.3, "final"))
 
     d = client.get("/api/search", params={"q": "quill", "tools": "0"}).json()

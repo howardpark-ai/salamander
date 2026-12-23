@@ -508,7 +508,14 @@ def _epoch(ts: str | None) -> float | None:
 
 
 SEND_CALL = re.compile(r"\bsala\s+chat\s+send\b")
-SEND_WAIT_S = 120.0     # the longest a `sala chat send` call takes to store its line
+
+
+def _send_call(d: dict, text: str) -> tuple[str, bool]:
+    """(the tool_use id, whether it runs in the background) of the call of line `d` whose flattened input is `text`; ("", False) when there is none."""
+    for b in (d.get("message") or {}).get("content") or []:
+        if isinstance(b, dict) and b.get("type") == "tool_use" and _flat_input(b.get("input")) == text:
+            return str(b.get("id") or ""), bool(isinstance(b.get("input"), dict) and b["input"].get("run_in_background"))
+    return "", False
 
 
 def _sends(params: Params, directory: Directory, sent) -> tuple[Agent | None, list]:
@@ -559,7 +566,23 @@ def run(params: Params, projects_dir: Path, registry_path: Path, roles: dict[str
         if chat.role in params.agents and "messages" in params.content:
             keep(ts, {"agent": chat.key, "name": chat.name, "role": chat.role, "sub": False, "kind": "messages", "tool": "", "session": "", "uuid": rid,
                       "ts": int(ts * 1000), "snippet": snippet(text, rx), "pos": None, "target": rid, "sent": True})
-    unclaimed = [ts for ts, _rid, _text in said] if "messages" in params.content else []      # sent lines a call has yet to be taken for
+    unclaimed = sorted(ts for ts, _rid, _text in said) if "messages" in params.content else []      # sent lines a call has yet to be taken for
+
+    def add(ts: float, cat: str, kind: str, hit: dict) -> None:
+        agg[(cat, kind)] += 1
+        if cat in params.agents and kind in params.content:
+            keep(ts, hit)
+
+    # a call that sent is known by its result: the lines stored between the two are its own, however long it took
+    calls: dict[str, tuple] = {}      # tool_use id -> (the call's time, category, hit, run in the background)
+
+    def settle(tid: str, until: float) -> None:
+        ts, cat, hit, background = calls.pop(tid)
+        mine = [t for t in unclaimed if t >= ts - 1 and (background or t <= until + 1)]
+        for t in mine[:1] if background else mine:      # a background call returns before it stores: the next line is its own
+            unclaimed.remove(t)
+        if not mine:
+            add(ts, cat, "tools", hit)
 
     for tf in files:
         if clock() > deadline:
@@ -588,6 +611,14 @@ def run(params: Params, projects_dir: Path, registry_path: Path, roles: dict[str
                 if n % CHECK_EVERY == 0 and clock() > deadline:
                     timed_out = True
                     break
+                if calls and b'"tool_result"' in line:
+                    for tid in [t for t in calls if t.encode() in line]:
+                        try:
+                            done = _epoch(json.loads(line).get("timestamp"))
+                        except (ValueError, AttributeError):
+                            done = None
+                        if done is not None:
+                            settle(tid, done)
                 if pre:
                     low = line.lower()
                     if not all(w in low for w in pre):
@@ -608,21 +639,20 @@ def run(params: Params, projects_dir: Path, registry_path: Path, roles: dict[str
                     low_t = text.lower()
                     if not all(w in low_t for w in params.words):
                         continue
-                    if unclaimed and kind == "tools" and agent is chat and not tf.sub and SEND_CALL.search(text):
-                        twin = next((t for t in unclaimed if -1 <= t - ts <= SEND_WAIT_S), None)
-                        if twin is not None:
-                            unclaimed.remove(twin)
-                            continue
-                    agg[(cat, kind)] += 1
-                    if cat not in params.agents or kind not in params.content:
-                        continue
                     parts = snippet(text, rx)
                     hit = {"agent": agent.key, "name": agent.name, "role": agent.role, "sub": tf.sub, "kind": kind, "tool": tool,
                            "session": tf.sid, "uuid": d.get("uuid") or "", "ts": int(ts * 1000), "snippet": parts,
                            "pos": None if tf.sub else at, "target": "" if tf.sub else d.get("uuid") or ""}
                     if tf.sub:
                         hit["_file"], hit["_agentId"] = tf.path, d.get("agentId")
-                    keep(ts, hit)
+                    if unclaimed and kind == "tools" and agent is chat and not tf.sub and SEND_CALL.search(text):
+                        tid, background = _send_call(d, text)
+                        if tid:
+                            calls[tid] = (ts, cat, hit, background)
+                            continue
+                    add(ts, cat, kind, hit)
+        for tid in list(calls):      # no result yet: the call still runs, and is listed
+            add(calls[tid][0], calls[tid][1], "tools", calls.pop(tid)[2])
         if timed_out:
             break
     matches = sum(n for (c, k), n in agg.items() if c in params.agents and k in params.content)
