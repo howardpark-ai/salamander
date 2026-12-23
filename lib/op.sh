@@ -864,8 +864,15 @@ op_auto_cap() {  # <KEY> <default> → the cap from the config file; a value tha
     case $v in ''|*[!0-9]*) ;; *) [ "${#v}" -le 6 ] && [ "$((10#$v))" -gt 0 ] && [ "$((10#$v))" -le 1000000 ] && { echo "$((10#$v))"; return 0; } ;; esac
     op_log "auto spawn door: $1='$(op_one_line "${v:0:40}")' in the config file is not a whole number from 1 to 1000000: using the default $2"; echo "$2"
 }
+op_auto_unread() {  # <name> → 0 and the op id when NAME's last auto spawn, less than a day ago, ended with stackshot's yes to the registration and no record of the name: the same name would be picked and end the same way
+    local o e
+    o=$(awk -F'\t' -v n="$1" '$2 == "spawn" && $5 == n {o = $7} END {print o}' "$SALA_AUTO_TSV" 2>/dev/null); [ -n "$o" ] || return 1
+    [ "$(op_val "$o" state)" = stuck ] && [[ $(op_val "$o" result) == *"stackshot answered the registration of"* ]] || return 1
+    e=$(op_val "$o" ended); [ $(($(date +%s) - ${e:-0})) -lt 86400 ] || return 1
+    printf '%s\n' "$o"
+}
 op_auto_prepare() {  # <mode add|plan> <the call's args…> → 0 and args[] rebuilt as the whole spawn (OP_AUTO_*; in add mode the marker is reserved); else the exit code (2 shape, 10 door, 11 cap, 12 item has one, 13 lead off the map, 14 lead has no lane, 15 no free name), the reason said
-    local mode=$1 project="" lead="" aitem="" name="" lane="" mandate m rc=0 f afd rec capp capt held mrow lmodel leffort; shift
+    local mode=$1 project="" lead="" aitem="" name="" lane="" mandate m rc=0 f afd rec capp capt held prior mrow lmodel leffort; shift
     OP_AUTO_NAME=""; capp=$(op_auto_cap SALA_OP_AUTOSPAWN_CAP_PROJECT 1); capt=$(op_auto_cap SALA_OP_AUTOSPAWN_CAP_TOTAL 4)
     op_auto_door "$from" || { op_bad "$OP_AUTO_WHY"; return 10; }
     [ -z "$words" ] && [ "$stdin" = 0 ] || { op_bad "the auto spawn door takes no words: $OP_AUTO_SHAPE"; return 2; }
@@ -902,6 +909,7 @@ op_auto_prepare() {  # <mode add|plan> <the call's args…> → 0 and args[] reb
         name=$("$SALA_BIN" spawn --suggest-name --project "$project" --role back --numbered-of "$lead" --except "${held#,}" 2>/dev/null) && agent_name_ok "$name" || { op_bad "no free engineer name for $project (sala spawn --suggest-name --project $project --role back --numbered-of $lead)"; rc=15; }
     fi
     if [ "$rc" = 0 ] && [ -e "$SALA_AUTO_DIR/$name" ]; then op_bad "'$name' already has an auto marker"; rc=15; fi
+    if [ "$rc" = 0 ] && prior=$(op_auto_unread "$name"); then op_bad "'$name' is not queued again for a day: its last auto spawn (op $prior) ended with stackshot's yes to the registration and no record of the name"; rc=15; fi
     if [ "$rc" = 0 ] && [ "$mode" = add ]; then
         [ -r "$SALA_AUTO_TEMPLATE" ] || { op_bad "the mandate's template is missing ($SALA_AUTO_TEMPLATE)"; rc=1; }
         if [ "$rc" = 0 ]; then
@@ -2573,7 +2581,7 @@ op_post() {  # <id> <done|stuck> <sessions counted> <failed or skipped among the
         text+=$'\n'"$why"
         # who is fixing it: the session that asked is told (op_finish) and takes it up; an operation nobody asked (the watch's own) needs a person
         x=$(op_val "$id" from)
-        case "$x" in ""|sala-watch|sala-op) text+=$'\n'"Nobody has been asked to fix it: it needs a person." ;; *) text+=$'\n'"$x asked for it and has been told, and will fix it or ask again." ;; esac
+        case "$x" in ""|sala-watch|sala-op|stackshot-auto) text+=$'\n'"Nobody has been asked to fix it: it needs a person." ;; *) text+=$'\n'"$x asked for it and has been told, and will fix it or ask again." ;; esac
     fi
     for x in ${OP_PL[@]+"${OP_PL[@]}"}; do   # a line about no session (the default lane): its own line under the headline, outside the cap
         x=$(op_plain "$x"); text+=$'\n'"• $(op_clip "$x" 160)"
