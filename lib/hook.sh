@@ -404,7 +404,7 @@ case "${1:-}" in
 import json, re, sys
 try: d = json.load(sys.stdin)
 except Exception: sys.exit(0)
-if not isinstance(d, dict): sys.exit(0)
+if not isinstance(d, dict) or d.get("agent_id"): sys.exit(0)   # a subagent's compaction fires this too, under the session's id: nothing here is for it
 s, src = d.get("session_id"), d.get("source")
 if isinstance(s, str) and isinstance(src, str) and re.fullmatch(r"[0-9A-Za-z_-]{8,64}", s): print(s + "\t" + src)
 PY
