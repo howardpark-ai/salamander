@@ -1249,15 +1249,15 @@ sq_locked() {
             else sq_set "$k.hash" "$hash"; sq_set "$k.since" "$now"; sq_set "$k.posted" ""; sq_set "$k.tries" 0; since=$now; posted=""; tries=0
                  wlog "stuck: $sess shows a terminal question${prev:+ (another one)}: $sum"; fi
         else sq_get_r since "$k.since"; sq_get_r posted "$k.posted"; sq_get_r tries "$k.tries"; fi
-        [ -z "$posted" ] || { [ "$SQ_DRY" = 1 ] || sq_board_step "$sess" "$k" "$pane" "$hash" "$sum"; continue; }   # posted already: the board path's turn (lib/stuck.sh sq_board_step; off unless SALA_CHOICE_BOARD)
+        [ -z "$posted" ] || { [ "$SQ_DRY" = 1 ] || sq_item_step "$sess" "$k" "$pane" "$hash" "$sum"; continue; }   # posted already: the window's one item (lib/stuck.sh sq_item_step)
         [ "${tries:-0}" -le "$SALA_STUCK_RETRIES" ] || continue   # given up for this episode
         [ $(( now - ${since:-$now} )) -ge "$SALA_STUCK_CONFIRM" ] || { [ "$SQ_DRY" = 1 ] && echo "$sess: shows a question for $(( now - ${since:-$now} )) s, posted once it has been there for $SALA_STUCK_CONFIRM s: $sum"; continue; }
         sq_compose "$sess" "$pid" "$sum"   # lib/stuck.sh: the headline and bullets, the same words as the instant alert (`hook notify`)
         if [ "$SQ_DRY" = 1 ]; then echo "would post for $sess:"; sala_post_text "$SQ_HL" "${SQ_B[@]}" | sed 's/^/    /'; continue; fi
         sq_send "$SQ_HL" "${SQ_B[@]}"; rc=$?
         case "$rc" in
-            0) sq_set "$k.posted" "$now"; wlog "stuck: posted for $sess: $sum"; sq_row_open "$sess" "$k" "$pane" "$sum"; sq_board_step "$sess" "$k" "$pane" "$hash" "$sum" ;;
-            3) sq_set "$k.posted" "$now"; wlog "stuck: $sess shows a question, but no notify command is configured (SALA_WATCH_NOTIFY_CMD): $sum"; sq_row_open "$sess" "$k" "$pane" "$sum"; sq_board_step "$sess" "$k" "$pane" "$hash" "$sum" ;;
+            0) sq_set "$k.posted" "$now"; wlog "stuck: posted for $sess: $sum"; sq_item_step "$sess" "$k" "$pane" "$hash" "$sum" ;;
+            3) sq_set "$k.posted" "$now"; wlog "stuck: $sess shows a question, but no notify command is configured (SALA_WATCH_NOTIFY_CMD): $sum"; sq_item_step "$sess" "$k" "$pane" "$hash" "$sum" ;;
             *) tries=$(( ${tries:-0} + 1 )); sq_set "$k.tries" "$tries"
                if [ "$tries" -le "$SALA_STUCK_RETRIES" ]; then wlog "stuck: the post for $sess failed (exit $rc), try $tries of $(( SALA_STUCK_RETRIES + 1 )) — again at the next tick"
                else wlog "stuck: the post for $sess failed (exit $rc), try $tries of $(( SALA_STUCK_RETRIES + 1 )) — given up for this question"; fi ;;
