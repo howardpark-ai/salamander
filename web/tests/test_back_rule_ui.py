@@ -7,6 +7,7 @@ the home, nothing fetched), and a row that is a link to the home with `?item=` (
 
 from __future__ import annotations
 
+import json
 import time
 
 import pytest
@@ -253,3 +254,31 @@ def test_a_link_in_an_open_popup_still_goes_where_it_says(phone):
     for t in ("mousePressed", "mouseReleased"):
         phone.send("Input.dispatchMouseEvent", {"type": t, "x": box[0], "y": box[1], "button": "left", "clickCount": 1})
     assert wait_for(phone, "location.pathname === '/manifest.webmanifest' && location.search === '?out'", 10.0), phone.evaluate("location.href")
+
+
+# a link that does not take this document away: the popups' entries go on being kept
+STAYS = {"mail": ({"href": "mailto:someone@example.invalid"}, 0), "phone": ({"href": "tel:+10000000000"}, 0),
+         "another-app": ({"href": "demo-app:open"}, 0), "download": ({"href": "/manifest.webmanifest", "download": "m.json"}, 0),
+         "new-tab": ({"href": "about:blank", "target": "_blank"}, 0), "modified-click": ({"href": "/manifest.webmanifest?ctrl"}, 2),
+         "fragment": ({"href": "/chat#t-here"}, 0)}
+
+
+@pytest.mark.parametrize("kind", STAYS)
+def test_after_a_link_that_stays_on_the_page_back_still_closes_a_menu(phone, kind):
+    attrs, modifiers = STAYS[kind]
+    phone.evaluate("const a = document.createElement('a'); a.id = 't-link'; a.textContent = 'link';"
+                   f"for (const [k, v] of Object.entries({json.dumps(attrs)})) a.setAttribute(k, v);"
+                   "a.style.cssText = 'position:fixed;left:100px;top:300px;line-height:44px;width:120px;z-index:9999;background:#fff'; document.body.append(a); ''")
+    for t in ("mousePressed", "mouseReleased"):
+        phone.send("Input.dispatchMouseEvent", {"type": t, "x": 160, "y": 322, "button": "left", "clickCount": 1, "modifiers": modifiers})
+    time.sleep(0.3)
+    phone.evaluate("document.getElementById('t-link').remove(); ''")
+    settle(phone)
+    popup = "!document.getElementById('v3-acc-pop').hidden"
+    drawer = "document.body.classList.contains('side-open')"
+    tap(phone, "#v3-rail-open")
+    until(phone, drawer)
+    tap(phone, "#v3-acc-row")
+    until(phone, popup)
+    back_to(phone, f"!({popup}) && {drawer}")
+    back_to(phone, f"!({drawer}) && {CHAT_SHOWN}")

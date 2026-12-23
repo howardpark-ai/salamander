@@ -3100,6 +3100,8 @@ function leaving(on) { clearTimeout(nav.left); nav.leaving = on; if (on) nav.lef
 document.addEventListener("click", (e) => {
   const a = e.target.closest && e.target.closest("a[href]");
   if (!a || a.hasAttribute("download") || (a.target && a.target !== "_self") || a.getAttribute("href").startsWith("#")) return;
+  // nor does one opened elsewhere by a modifier key, or one for another app (mailto:, tel:, an app's own scheme, javascript:)
+  if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || (a.protocol !== "http:" && a.protocol !== "https:")) return;
   leaving(true);
   setTimeout(() => { if (e.defaultPrevented) { leaving(false); syncPopups(); } }, 0);   // the page took the click (a view of its own)
 }, true);
