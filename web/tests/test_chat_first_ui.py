@@ -141,7 +141,8 @@ def test_a_chat_session_that_is_not_running_keeps_no_thread_from_the_first_read(
     (served["settings"].claude_dir / "sessions" / f"{os.getpid()}.json").unlink()
     open_held(browser, served, monkeypatch)
     browser.evaluate("window.__release()")
-    assert wait_for(browser, f"!!document.querySelector('#chat > *') && document.querySelector('#title .name').textContent.includes({json.dumps(NAME)})", 20.0)
+    assert wait_for(browser, f"!!document.querySelector('#chat > *') && document.querySelector('#title .name').textContent.includes('Fake')", 20.0)   # the chat's display name, not the session's
+    assert not browser.evaluate(f"document.querySelector('#title .name').textContent.includes({json.dumps(NAME)})")
     settled(browser)
     assert browser.evaluate("[document.querySelectorAll('#chat > .msg').length, document.body.classList.contains('chat-layer'), "
                             "document.body.classList.contains('chat-early'), window.__streams]") == [0, False, False, []]

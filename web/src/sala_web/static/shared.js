@@ -43,10 +43,14 @@ const unreadTotal = (sessions, selected) => sessions.reduce((t, s) => t + unread
 const unreadKept = (sessions, selected) => sessions.filter((s) => s.name === selected || unreadOfSession(s, selected) > 0);
 // </unread-words>
 // <label-words> (the tests run what is between these two markers in node)
-// The name the header and the tab title draw for the open session: ONLY the chat session wears a label, the one api/chat gives it (`chat`, its last answer:
-// SALA_CHAT_NAME, else the last word of its name, capitalized), the same text the sidebar's entry shows. Every other session, and the chat session while
-// api/chat has not answered or has none configured, is drawn under its own name. The real name stays the key of every route and call.
-const sessionLabelFrom = (chat, name) => (chat && chat.configured === true && chat.session === name && typeof chat.name === "string" && chat.name ? chat.name : name);
+// The name the header and the tab title draw for session `name` in its view: ONLY the chat session (`isChat`) wears a label, the one `chat` carries (api/chat's
+// last answer, or ahead of it the name the served page carries: SALA_CHAT_NAME, else the last word of the session's name, capitalized), the same text the
+// sidebar's entry shows. With no label known it is "": the chat session's own name never stands in. With none configured (`configured` not true) and for every
+// other session it is the session's own name. The real name stays the key of every route and call.
+const sessionLabelFrom = (chat, isChat, name) => {
+  if (!isChat || (chat && chat.configured !== true)) return name;
+  return chat && typeof chat.name === "string" ? chat.name : "";
+};
 // </label-words>
 // <follow-words> (the tests run what is between these two markers in node)
 // Which session an open page must be bound to after a rename. The chat view ("#chat", `atChat`) is bound to the name api/chat last gave: when that differs from the name the page

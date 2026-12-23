@@ -21,7 +21,8 @@ is no message, `lines` drops it, and `turn_mark` reads it for the wheel (turnsta
 WHO WRITES. The Stop hook (`write_reply`): the session's final reply. THE CHAT SESSION (SALA_CHAT_SESSION) delivers by `sala chat send` alone: its final reply is stored
 `to` "sessions" with `unsent`: true whatever started the turn, and draws, counts and rings as nothing (one that opens with `[sessions only]` also holds `aside`: true, so no waiting row waits on it); its first Stop also marks the file `<stem>.sends-only` with
 that time (`sends_only_since`), and from then on the screen and the phone leave out the free words of its transcript (`chatthread.without_free_words`). Lines written
-before the mark are read as they were. EVERY OTHER SESSION: the sending side picks the destination at write time, from the last prompt event of the turn
+before the mark are read as they were, and so is what was written since with the store off (`note_off`, the hooks' call then) or by code without this rule
+(a Stop's reply with no `unsent`): the reader saw it, so it stays drawn (`withheld`; `<stem>.sends-only.shown`). EVERY OTHER SESSION: the sending side picks the destination at write time, from the last prompt event of the turn
 (`turn_origin`, `delivers_to_chat`): a turn the owner's prompt started goes to him (`to` "user"); a turn a peer's or a script's message started goes to him only when the reply
 opens with his `[for <name>]` mark; a turn a background task's notice started never does; a scheduled turn does. Anything else is `to` "sessions": kept in the record, off his
 chat. A reply that opens with `[sessions only]` is `to` "sessions" whatever started the turn. No reader judges the words to tell whose turn it was. The UserPromptSubmit hook and the web input route (`write_input`): what the owner typed.
@@ -594,6 +595,7 @@ def _is_named(root: Path, stem: str, chat: str) -> bool:
 
 
 SENDS_ONLY_EXT = ".sends-only"      # beside the store file: epoch ms from which the chat session's replies reach the chat by `sala chat send` alone
+SHOWN_EXT = ".sends-only.shown"      # beside it: "after upto" lines in epoch ms, the spans since then whose words were written the old way
 
 
 def _turn_start(rows: list[dict]) -> int | None:
@@ -642,6 +644,91 @@ def mark_if_chat(root: Path, session: str, ts_ms: int | None = None) -> None:
         _mark_sends_only(root, stem, int(time.time() * 1000) if ts_ms is None else int(ts_ms))
 
 
+class _Cut(int):
+    """`sends_only_since`'s answer: the time the send-only rule began, with `shown`: the spans (after, up to] written the old way since (the store off, or code
+    without the rule), which the reader saw and the rule leaves drawn. Ask `withheld`, not a comparison."""
+    shown: tuple[tuple[int, int], ...] = ()
+
+
+def withheld(cut: int | None, ts_ms: float) -> bool:
+    """Whether the send-only rule (`sends_only_since`'s `cut`) keeps words of the chat session written at `ts_ms` off the chat."""
+    return cut is not None and ts_ms >= cut and not any(a < ts_ms <= b for a, b in getattr(cut, "shown", ()))
+
+
+def _old_way_spans(rows: list[dict]) -> list[tuple[int, int]]:
+    """The turns of `rows` whose final reply was not written under the rule (a Stop's text line with no `unsent`): each from the turn_end before it, or
+    from the first line of `rows` when a roll has taken that turn_end (never from 0: every word withheld before it would be drawn again)."""
+    out, end = [], None
+    for r in rows:
+        if type(r.get("ts")) is not int:
+            continue
+        if end is None:
+            end = r["ts"] - 1
+        if r.get("kind") == "turn_end":
+            end = r["ts"]
+        elif r.get("kind") == "text" and r.get("src") == "hook-stop" and not r.get("unsent"):
+            out.append((end, r["ts"]))
+    return out
+
+
+_SPANS: dict[str, tuple[tuple, list[tuple[int, int]]]] = {}      # live file -> (its (inode, size, mtime_ns), its `_old_way_spans`)
+
+
+def _live_spans(root: Path, stem: str) -> list[tuple[int, int]]:
+    path = os.fspath(_dir(root) / f"{stem}.jsonl")
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return []
+    sig = (st.st_ino, st.st_size, st.st_mtime_ns)
+    hit = _SPANS.get(path)
+    if hit is None or hit[0] != sig:
+        if len(_SPANS) >= 16:
+            _SPANS.clear()
+        hit = _SPANS[path] = (sig, _old_way_spans(_raw(root, "", stem=stem)))
+    return hit[1]
+
+
+def _kept_spans(d: Path, stem: str) -> list[tuple[int, int]]:
+    """The spans on file (`_keep_spans`); a torn line is skipped."""
+    try:
+        got = (d / f"{stem}{SHOWN_EXT}").read_text(encoding="utf-8", errors="replace").split("\n")      # bad bytes spoil their own line alone
+    except FileNotFoundError:
+        return []
+    return [(int(p[0]), int(p[1])) for line in got if len(p := line.split()) == 2 and p[0].isdecimal() and p[1].isdecimal()]
+
+
+def _keep_spans(d: Path, stem: str, spans: list[tuple[int, int]]) -> None:
+    """Add `spans` to the session's file of old-way spans. Only a session under the rule has one."""
+    if not spans or not (d / f"{stem}{SENDS_ONLY_EXT}").exists():
+        return
+    have = set(_kept_spans(d, stem))
+    spans = [s for s in spans if s not in have]      # a roll computes the same spans again
+    if not spans:
+        return
+    fd = os.open(d / f"{stem}{SHOWN_EXT}", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write("".join(f"{a} {b}\n" for a, b in spans))
+
+
+def note_off(root: Path, session: str, prompting: bool = False, ts_ms: int | None = None) -> None:
+    """A hook's call with the store off, which writes no line: keep that what the chat session wrote in the current turn was written the old way. Never
+    further back: an interrupted turn has no turn_end, and its words stay withheld. `prompting` (the prompt hook): the turn starts now, and the kept span's
+    end is the only record of that time, which the Stop's call starts from. A prompt with no line written since the last such call starts from that call."""
+    d, stem = _dir(root), write_stem(root, session)
+    if not (d / f"{stem}{SENDS_ONLY_EXT}").exists():
+        return
+    rows = [r for r in _raw(root, session, stem=stem) if type(r.get("ts")) is int]
+    now = int(time.time() * 1000) if ts_ms is None else int(ts_ms)
+    noted = max((b for _, b in _kept_spans(d, stem)), default=0)
+    if prompting:
+        start = noted if rows and noted > max(r["ts"] for r in rows) else now
+    else:
+        end = next((r["ts"] for r in reversed(rows) if r.get("kind") == "turn_end"), rows[0]["ts"] - 1 if rows else now)
+        start = max(end, _turn_start(rows) or 0, noted)
+    _keep_spans(d, stem, [(start, now)])
+
+
 def sends_only_since(root: Path | None, session: str) -> int | None:
     """For the chat session, the epoch ms from which no free text of its turns is drawn, counted or rung; None for every other session, before its first prompt
     or Stop, and with the store off."""
@@ -652,9 +739,14 @@ def sends_only_since(root: Path | None, session: str) -> int | None:
         if not _is_chat(root, session, stem):
             return None
         try:
-            return int((_dir(root) / f"{stem}{SENDS_ONLY_EXT}").read_text())
+            since = int((_dir(root) / f"{stem}{SENDS_ONLY_EXT}").read_text())
         except FileNotFoundError:
-            return _first_unsent_turn(_raw(root, session, stem=stem))
+            since = _first_unsent_turn(_raw(root, session, stem=stem))
+        if since is None:
+            return None
+        cut = _Cut(since)
+        cut.shown = (*_kept_spans(_dir(root), stem), *_live_spans(root, stem))
+        return cut
     except (OSError, ValueError):
         return None
 
@@ -828,6 +920,7 @@ def _roll_if_due(root: Path, d: Path, stem: str, session: str, now_ms: int) -> b
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, final)
+    _keep_spans(d, stem, _old_way_spans([_parse(raw) or {} for raw, _, _, _ in items]))      # before the live file loses the lines that say so
     tmp = d / f"{stem}.jsonl.tmp"
     with open(tmp, "wb") as f:
         f.write(b"".join(raw + b"\n" for raw, _, _, _ in items[cut:]))
@@ -1257,7 +1350,7 @@ def append_recovered(root: Path, session: str, text: str, ts_ms: int, zone=None)
         return None
     to, label, body = _as_stored(text)
     since = sends_only_since(root, session)
-    unsent = since is not None and ts_ms >= since      # an older one may have been on the screen already
+    unsent = withheld(since, ts_ms)      # an older one, or one of a span written the old way, may have been on the screen already
     d = _dir(root)
     stem, left = _prepare(root, session)
     d.mkdir(parents=True, exist_ok=True)

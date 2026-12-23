@@ -884,3 +884,47 @@ def test_the_chips_are_the_boards_not_the_machines(served, browser, monkeypatch,
     browser.evaluate("document.querySelector('#jb-chips .jb-chip[data-f=\"all\"]').click(); ''")
     assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-row').length === 4", 5.0)
     assert browser.evaluate(NO_SIDEWAYS)
+
+
+# ---- a job on both machines: a switch and a run button a copy; a safety job asks once more --------------------------------------------
+
+def _copy(machine, state):
+    return {"machine": machine, "state": state, "held": False, "next": None, "last": None, "stale": False, "readonly": False, "switchable": True}
+
+
+TWIN = {**FAKE, "jobs": [{**FAKE["jobs"][0], "machines": ["box-a", "box-b"], "safety": "backup", "copies": [_copy("box-a", "on"), _copy("box-b", "on")]}, *FAKE["jobs"][1:]]}
+# every write is kept in window.__posts as [path, body]; window.__reply, when set, is the status and body of the next answer
+POSTS = """(() => {
+  const real = window.fetch;
+  window.__posts = []; window.__reply = null;
+  window.fetch = (url, opts) => {
+    if (!opts || opts.method !== "POST" || !/^api\\/jobs\\//.test(String(url))) return real(url, opts);
+    window.__posts.push([String(url), JSON.parse(opts.body)]);
+    const [status, body] = window.__reply || [200, { ok: true }];
+    return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+  };
+})();"""
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+def test_each_copy_has_its_own_controls_and_a_safety_job_asks_before_it_is_switched_off(served, browser, monkeypatch, size):
+    open_at(browser, served, monkeypatch, "/jobs", size, "light", scripts=[stub_for(TWIN), POSTS], ready="")
+    assert wait_for(browser, UP, 20.0)
+    box = (ROW % "nightly-backup") if size == DESKTOP else "document.querySelector('#jb-sections .jb-list .jb-pcopies')"
+    part = lambda machine, what: f"{box}.querySelector('[data-copy=\"{machine}/nightly-backup\"] {what}')"  # noqa: E731
+    assert browser.evaluate(f"({DRAWN})('#jobs-pane') && {box}.querySelectorAll('.jb-sw').length") == 2
+    browser.evaluate(part("box-b", ".jb-sw") + ".click(); ''")
+    assert wait_for(browser, part("box-b", ".jb-ask") + " !== null", 10.0)
+    assert browser.evaluate("window.__posts.length") == 0, "nothing is sent before the second yes"
+    browser.evaluate(part("box-b", ".jb-ask-no") + ".click(); ''")
+    assert browser.evaluate(part("box-b", ".jb-ask") + " === null") and browser.evaluate("window.__posts.length") == 0
+    browser.evaluate(part("box-b", ".jb-sw") + ".click(); ''")
+    assert wait_for(browser, part("box-b", ".jb-ask-yes") + " !== null", 10.0)
+    browser.evaluate(part("box-b", ".jb-ask-yes") + ".click(); ''")
+    assert wait_for(browser, "window.__posts.length === 1", 10.0)
+    assert browser.evaluate("window.__posts[0]") == ["api/jobs/nightly-backup/switch", {"state": "off", "machine": "box-b", "confirm": True}]
+    assert wait_for(browser, part("box-a", ".jb-run") + " !== null && !" + part("box-a", ".jb-run") + ".disabled", 10.0)
+    browser.evaluate("window.__reply = [502, { ok: false, code: 'unreachable', error: 'x' }]; " + part("box-a", ".jb-run") + ".click(); ''")
+    assert wait_for(browser, part("box-a", ".jb-swerr") + " !== null", 10.0)
+    assert "did not answer" in browser.evaluate(part("box-a", ".jb-swerr") + ".textContent")
+    assert browser.evaluate("window.__posts[1]") == ["api/jobs/nightly-backup/run", {"machine": "box-a"}]

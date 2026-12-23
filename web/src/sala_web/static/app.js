@@ -446,15 +446,25 @@ SalaAddress.named((name) => {
   return Date.now() - state.listAt > LIST_STALE_MS ? null : "";
 });
 const chatEntryOn = () => !!(chatView.data && chatView.data.configured);
+// the chat session's entry as known: api/chat's answer, and until it has answered the display name the served page carries
+const chatKnown = () => chatView.data || { configured: true, name: document.querySelector("script[data-chat-name]")?.getAttribute("data-chat-name") || "" };
+const chatLabel = () => { const d = chatKnown(); return d.configured === true && typeof d.name === "string" ? d.name : ""; };
 // the owner's count in the first list: his moves (stackshot's list)
 const chatMoveCount = (d) => (d.waiting || []).length;
 // the session row the entry stands for: hidden from the list while the entry exists
-const isChatRow = (s) => !!s && s.chat === true && chatEntryOn();
+const isChatRow = (s) => !!s && s.chat === true && !!chatLabel();
 const chatSelected = () => { const s = state.selected && state.byName.get(state.selected); return inChatView(s); };
 // the chat's thread is on screen ahead of any selection (chatlayer.js early)
 const chatAhead = () => state.selected === null && document.body.classList.contains("chat-early");
 // the open session wears the chat's label (the header, the tab's title): the chat session, in its chat view
 const isChatHere = (s) => isChatRow(s) && inChatView(s);
+// what the header, the tab's title, the pill and the notices call session `name`: the chat session's label in its chat view, else its own name. The list may
+// not be read yet, so the chat session is also known by the name the page was served with
+const shownName = (name, s) => {
+  const isChat = s ? s.chat === true : name === chatSessionName();
+  const here = !V3 || (state.chatOpen && name === state.selected);
+  return sessionLabelFrom(chatKnown(), isChat && here, name);
+};
 const unreadSessions = () => liveSessions().filter((s) => !isChatRow(s));
 async function loadChatMarks() {
   if (chatView.reading) { chatView.again = true; return; }
@@ -476,14 +486,14 @@ function chatStripSoon() {
 // what api/chat said last: the entry and, while the chat session is open, the strip
 function chatMarks(d) {
   if (!d || typeof d !== "object") return;
-  const was = chatEntryOn(), label = chatLabelKey(), wasHere = isChatHere(state.current);   // wasHere: the open session wore the label before this answer
+  const was = chatEntryOn(), had = !!chatLabel(), label = chatLabelKey(), wasHere = isChatHere(state.current);   // wasHere: the open session wore the label before this answer
   chatView.data = d;
   if (d.configured) {
     const ids = new Set((d.waiting || []).map((w) => w.id));
     if (chatView.seen === null) chatView.seen = ids;
     else for (const id of ids) if (!chatView.seen.has(id)) { chatView.seen.add(id); chatView.fresh.add(id); }   // a move that came since the last answer is "new"
   }
-  if (was !== chatEntryOn()) renderSidebar(); else paintChatEntry();   // the session's own row comes or goes with the entry
+  if (was !== chatEntryOn() || had !== !!chatLabel()) renderSidebar(); else paintChatEntry();   // the session's own row comes or goes with the entry
   chatSync();
   // the label came, changed or went while the chat session is open (it wore it before this answer, or does now): its header and the tab title are drawn again
   // (updateHeader; no other session has a label). "Went" needs wasHere: once the entry is off, isChatRow is false and the old label would stay
@@ -493,7 +503,7 @@ function chatMarks(d) {
   if (to) { selectSession(to, { force: true }); checkSoon(); }   // checkSoon: api/config again, a rename often comes with the display name (chatName) the thread's author label wears
 }
 // the chat session's label as api/chat last gave it ("" when none): it changes when the label comes, is renamed or goes
-const chatLabelKey = () => (chatEntryOn() ? chatView.data.session + "\n" + chatView.data.name : "");
+const chatLabelKey = () => (chatLabel() ? chatSessionName() + "\n" + chatLabel() : "");
 
 // The group's name in the strip's words (the pinned line, its titles, the panel's label) and on the sidebar's entry (its tooltip, its chip) is the one stackshot serves with the list (api/chat `group`:
 // {en, ko}), so a rename there reaches these words with no change here. sala's own copy ("chat.group") is the fallback only: no served group, a malformed one, or a Korean
@@ -842,13 +852,13 @@ function chatToPrompt(m) {
   if (!uuid || !name || !chatEntryOn()) { chatGoChat(); return; }
   chatView.waitOpen = false;
   paintChatWait();
-  openAt(name, uuid, { chat: true, push: true, answer: !!answer, prompt: answer ? m.mid : "" });
+  openAt(name, uuid, { chat: true, answer: !!answer, prompt: answer ? m.mid : "" });
 }
 function chatGoChat() {
   if (chatSelected() || !chatEntryOn()) return;
   chatView.waitOpen = false;
   paintChatWait();
-  go(V3 ? "#chat" : "#s=" + encodeURIComponent(chatView.data.session), { push: true });
+  go(V3 ? "#chat" : "#s=" + encodeURIComponent(chatView.data.session));
 }
 // A row carries its own `state`: working (no answer written yet), arrived (written, not drawn yet) and answer-ready, which is "held": the words "Reply ready", the
 // reply's first words, and a press asks the session to write it fresh (pressHeld).
@@ -1320,6 +1330,7 @@ function closeRowMenu(refocus) {
   const b = rowButton(name);
   // the focus goes back first: while its menu is open the button is shown, and a hidden button cannot take focus
   if (b) { if (refocus === true) b.focus({ preventScroll: true }); b.setAttribute("aria-expanded", "false"); }
+  queueMicrotask(syncPopups);   // the menu is out of the page: its history entry goes too, whether or not its row is still there
 }
 const rowButton = (name) => [...document.querySelectorAll("#session-list .sess")].find((r) => r.dataset.key === name)?.querySelector(".sess-more") || null;
 const rowMenuOutside = (e) => { if (rowMenu && !rowMenu.node.contains(e.target) && !e.target.closest?.(".sess-more")) closeRowMenu(); };
@@ -1538,7 +1549,7 @@ function mergeOrder(visibleNew, full, saved, maxStale = Infinity) {
 // the tab title is the app's ("sala"): re-assert it if anything (e.g. the framed
 // terminal) changes it
 let wantTitle = "sala";
-function setTitle(t) { wantTitle = t; document.title = t; }
+function setTitle(t) { wantTitle = t || "sala"; document.title = wantTitle; }   // "": a name not known yet
 new MutationObserver(() => { if (document.title !== wantTitle) document.title = wantTitle; })
   .observe(document.querySelector("title"), { childList: true, characterData: true, subtree: true });
 
@@ -1623,11 +1634,12 @@ function updateHeader(s) {
   state.current = s;
   $("#title .dot").className = "dot " + dotClass(s.status);
   $("#title .dot").title = s.status || "";
-  $("#title .name").textContent = s.name;
   // the open session IS the chat session (isChatRow): the header's name and the tab's title say the label the sidebar's entry shows, and the real name is
-  // the name's tooltip (a span inside it, which the next write of the name's text removes). Any other session: the line above, its name, no tooltip
-  const shown = isChatHere(s) ? sessionLabelFrom(chatView.data, s.name) : s.name;
-  if (shown !== s.name) $("#title .name").replaceChildren(el("span", { title: s.name, text: shown }));
+  // the name's tooltip (a span inside it, which the next write of the name's text removes). Any other session: its name, no tooltip. Written once: the real name
+  // is never on the page ahead of the label
+  const shown = shownName(s.name, s);
+  if (shown === s.name) $("#title .name").textContent = s.name;
+  else $("#title .name").replaceChildren(el("span", { title: s.name, text: shown }));
   // the bar keeps the dynamic badge only (working / needs input); the menu's Session section has the static facts: its
   // role, its lane, and the tmux name only when it differs (the session name already says scope and project). The status
   // badge may sit in that section's row list (folded), so the rows are replaced, not the whole list
@@ -2782,41 +2794,41 @@ nsEl.summary.addEventListener("click", () => nsFold(!ns.folded));   // the arrow
 nsEl.form.addEventListener("submit", nsSubmit);
 
 /* ---------- selection, address, history ----------
-   /s/<name> opens a session, /overview the overview; the bare root opens the overview in a wide browser (push mode; the address
+   /s/<name> opens a session, /overview the overview; the bare root opens the overview in a wide browser (the address
    is rewritten to /overview in place), a phone or the installed app opens on the view it was last on (below). Every view's address
    is a path (static/address.js, which also reads the addresses of before, /#s=<name>); the code below names a view by its short
    "#..." form (#s=<name>, #sessions), reads the shown one with here() and writes the address in one place, navWrite.
 
-   What Back does (revised twice). Two
-   modes, read live at every decision (a resize or a rotation changes the next action; entries already made stay):
-   - Replace mode: a phone (the drawer layout, max-width 760px) in any browser, and the installed app (display-mode
-     standalone) at any width. The sessions and the Overview are peer views of ONE history entry: go() replaces it, so
-     Back never walks between views. Back closes the top layer and stays; with no layer open it leaves sala (the app
-     exits). Nothing intercepts that Back (no beforeunload), and nothing is pushed on a launch.
-   - Push mode: a desktop browser, a tablet browser, a phone in landscape wider than 760px. Every view is an entry (the
-     Overview too), so the browser's Back and Forward walk the sessions visited, as claude.ai and chatgpt.com do.
-   A layer is something laid over the view that Back should close first: the sidebar drawer (a phone only; on a wide
-   screen the sidebar is part of the page, so a wide screen has no layer). Each open layer is one pushed entry, with the same URL and the layers named in history.state. Back closes
-   the top one, so one Back closes one layer. A layer closed another way (its button, the scrim, Escape) has its entry
-   popped at once, so the next Back is not spent on an entry that changes nothing. Entries are pushed from taps only: a
-   browser skips entries pushed without a user gesture (Chromium's history manipulation intervention). A navigation
-   while a layer is open first goes back under the layers (nav.pending), then replaces or pushes; the entries popped stay
-   ahead as Forward entries, as after any Back (no API truncates them without a push), and Forward re-opens their layers
-   over the view that is shown (a Forward entry of another view keeps the view).
-   Layers are a registry (defineLayer): the history primitives and the handlers know no kind by name, so another (an image
-   viewer; sala has none, thumbnails open in a new tab) is one more defineLayer.
+   What Back does. One rule, on every screen and width: Back closes the open panel, menu or dialog first; else it goes to
+   the page shown before; it leaves sala only from the first screen (the one the app or the tab opened on).
+   - A page: every view go() opens is an entry (a tab, a session, the Overview's tabs, a board page, a link, a search
+     result), so Back and Forward walk the pages seen. A redirect, a filter and the launch rewrite the entry in place.
+   - A layer is something laid over the view. Each open layer is one pushed entry, with the same URL and the layers named
+     in history.state, so one Back closes one layer. A layer closed another way (its button, the scrim, Escape) has its
+     entry popped at once, so the next Back is not spent on an entry that changes nothing. The drawer (a phone only; on a
+     wide screen the sidebar is part of the page) and the Waiting item sheet push their own.
+   - The menus and popovers (POPUPS, below) are layers too, on a phone or a touch screen. Their code knows nothing of
+     history: syncPopups() sees them open and close on the page and the entries follow. So are the board's item panel,
+     on any screen, and a panel the address itself named (/board?item=…): closed by its own button, the address goes
+     back to the page under it (syncViewPanel).
+   Entries are pushed after taps only: a browser skips entries pushed without a user gesture (Chromium's history
+   manipulation intervention). A navigation while a layer is open first goes back under the layers (nav.pending), then
+   pushes; the entries popped stay ahead as Forward entries, as after any Back (no API truncates them without a push), and
+   Forward re-opens a drawer or a sheet (a popup is not re-opened: its entry is popped again).
+   Layers are a registry (defineLayer): the history primitives and the handlers know no kind by name, so another is one
+   more defineLayer.
    A phone or the installed app opens on the view it was last on (localStorage salaweb.lastView3, written on every view),
    with the sidebar closed: a session still live, else the Overview. The result is written to the launch entry, so a
-   reload keeps it. A wide browser (push mode) has no last view to keep: on the bare root it opens on the Overview, /overview
+   reload keeps it. A wide browser has no last view to keep: on the bare root it opens on the Overview, /overview
    written over the launch entry with replaceState (no entry added, so the nav base is the Overview and Back from it leaves
    sala, as for an /overview deep link). A deep link (/s/<name>, /overview) wins over it. A reload with layers recorded leaves them (the
    entries under the page are walked back over at once): Back then leaves, with no dead entry under it.
    An address change sala did not make (an old "#..." address typed into the open page, a script; every link in the page goes through go) arrives as the
-   browser's own pushed entry with no state. It is taken as it is and recorded. history.state is {sala: {layers, idx}},
+   browser's own pushed entry with no state. It is taken as it is and recorded. history.state is {sala: {layers, idx, under}},
    idx growing with every push so a popstate knows whether it travelled back or forward; layers the open layers, bottom
-   first ("drawer"). An entry of an earlier build may also list an items sheet ({sheet: name}), a layer that is gone: navRecord drops what is not defined. An entry of the first build (depth, base, overlays) reads as no layers. The
-   Chat/Terminal toggle and the ⋯ menu touch no history (the menu is a dropdown a tap outside closes, not a page).
-   Tests: tests/test_back_button.py. */
+   first ("drawer"); under the view of the entry below, where go() pushed this one. An entry of an earlier build may also list an items sheet ({sheet: name}), a layer that is gone: navRecord drops what is not defined. An entry of the first build (depth, base, overlays) reads as no layers. The
+   Chat/Terminal toggle touches no history.
+   Tests: tests/test_back_button.py, tests/test_back_rule_ui.py. */
 // the shown view, as its "#..." form ("" for none)
 function here() { return SalaAddress.here(); }
 function hashName(h = here()) {
@@ -2890,12 +2902,12 @@ function route() {
   } else selectSession(hashName());
   if (overviewHash() || hashName()) rememberView(here());
 }
-// phone portrait in any browser, or the installed app at any width: one entry for the views. Else a browser with its
-// own Back button: an entry per view.
-const replaceMode = () => narrow() || window.matchMedia("(display-mode: standalone)").matches;
+// phone portrait in any browser, or the installed app at any width: it launches on the view it was last on, and its
+// search results open in place
+const phoneOrApp = () => narrow() || window.matchMedia("(display-mode: standalone)").matches;
 
 const NAV_STUCK_MS = 1000;
-const nav = { cur: null, pending: null, busy: null, idx: 0, reload: 0, laneIdx: -1 };  // cur: this entry's record; busy: the timer while a history.go is in flight; reload: layers the entry had when the page loaded; laneIdx: the idx of the entry a lane's page was pushed on from the Overview
+const nav = { cur: null, pending: null, busy: null, idx: 0, reload: 0, laneIdx: -1, leaving: false, left: 0 };  // cur: this entry's record; busy: the timer while a history.go is in flight; reload: layers the entry had when the page loaded; laneIdx: the idx of the entry a lane's page was pushed on from the Overview
 const layers = {};  // kind -> { isOpen(rec?), show(rec), hide(), close() } ; close is the user's (hides and pops the entry)
 const layerKind = (r) => (typeof r === "string" ? r : r && typeof r === "object" ? Object.keys(r)[0] : "");
 function defineLayer(kind, impl) { layers[kind] = impl; }
@@ -2903,9 +2915,10 @@ const layerOpen = (r) => { const l = layers[layerKind(r)]; return !!l && l.isOpe
 const navRecord = (s) => {
   const r = s && s.sala;
   if (!r || typeof r !== "object" || typeof r.idx !== "number") return null;
-  return { layers: Array.isArray(r.layers) ? r.layers.filter((x) => layers[layerKind(x)]) : [], idx: r.idx };
+  return { layers: Array.isArray(r.layers) ? r.layers.filter((x) => layers[layerKind(x)]) : [], idx: r.idx, ...(typeof r.under === "string" ? { under: r.under } : {}) };
 };
 function navWrite(st, hash, push) {
+  if (hash === nav.entry) { nav.entry = null; if (!push) { st = { ...st, idx: ++nav.idx }; push = true; } }   // a board page opened from a link is an entry in either mode, so Back returns to where the link was
   nav.cur = st;
   try { history[push ? "pushState" : "replaceState"]({ sala: st }, "", SalaAddress.url(hash || "")); }
   catch { /* a browser refusing (too many writes in a row): the page still changes */ }
@@ -2926,9 +2939,8 @@ function navStuck() {
   nav.pending = null;
   if (h !== null) go(h); else route();
 }
-// an in-page navigation to a view (#s=<name>, #sessions), by the rules above; push: an entry in either mode (a search result opened
-// from the results page, so Back from its chat returns to the results on a phone too)
-function go(hash, { push = false } = {}) {
+// an in-page navigation to a view (#s=<name>, #sessions): an entry, by the rules above
+function go(hash) {
   const st = nav.cur, down = st.layers.length;  // the layer entries on top of this one
   if (nav.busy || down) {
     nav.pending = hash;
@@ -2937,18 +2949,17 @@ function go(hash, { push = false } = {}) {
   }
   if (hash === here()) { route(); return; }  // where we are already
   const fromOverview = Object.values(TAB_HASH).includes(shownHash());
-  if (replaceMode() && !push && !newPageHash(hash)) navWrite({ layers: [], idx: st.idx }, hash, false);   // the page at /new is an entry in either mode: Back returns from it
-  else navWrite({ layers: [], idx: ++nav.idx }, hash, true);
-  // a lane's page opened from the Overview in push mode: the entry under it is the Overview, so its Back button is the browser's Back
-  nav.laneIdx = fromOverview && !replaceMode() && laneHashId(hash) !== null ? nav.idx : -1;
+  navWrite({ layers: [], idx: ++nav.idx, under: shownHash() }, hash, true);
+  // a lane's page opened from the Overview: the entry under it is the Overview, so its Back button is the browser's Back
+  nav.laneIdx = fromOverview && laneHashId(hash) !== null ? nav.idx : -1;
   route();
 }
 function pushLayer(r) {
   if (nav.busy) return;  // a pop in flight: this entry is about to go; nothing to put on it
-  navWrite({ layers: [...nav.cur.layers, r], idx: ++nav.idx }, here(), true);
+  navWrite({ ...nav.cur, layers: [...nav.cur.layers, r], idx: ++nav.idx }, here(), true);
 }
 function retagLayer(kind, r) {
-  navWrite({ layers: nav.cur.layers.map((x) => (layerKind(x) === kind ? r : x)), idx: nav.cur.idx }, here(), false);
+  navWrite({ ...nav.cur, layers: nav.cur.layers.map((x) => (layerKind(x) === kind ? r : x)) }, here(), false);
 }
 function popLayer(kind) {
   const st = nav.cur, top = st.layers[st.layers.length - 1];
@@ -2956,19 +2967,20 @@ function popLayer(kind) {
   // closed under another layer, or while a pop is in flight: out of this entry's record; its own entry below is
   // then stale, and a Back onto it skips it
   const left = st.layers.filter((x) => layerKind(x) !== kind);
-  if (left.length !== st.layers.length) navWrite({ layers: left, idx: st.idx }, here(), false);
+  if (left.length !== st.layers.length) navWrite({ ...st, layers: left }, here(), false);
 }
 // Escape: the top layer, one per press (the record's order, else whatever is open, the last defined first)
 function closeTopLayer() {
   const kinds = [...(nav.cur ? nav.cur.layers : []).map(layerKind).reverse(), ...Object.keys(layers).reverse()];
-  const k = kinds.find((x) => layers[x] && layers[x].isOpen());
+  const k = kinds.find((x) => layers[x] && layers[x].close && layers[x].isOpen());   // a popup has no close here: it answers Escape itself
   if (k) layers[k].close();
 }
 // the page's layers as the entry lists them: travelling back, what it does not list closes and an entry listing one
-// that is not open is stale and skipped (true); forward, what it lists opens again
-function syncLayers(st, back) {
+// that is not open is stale and skipped (true); forward, what it lists opens again. late: the answer to sala's own step
+// back for a popup already closed, so a popup open now was opened after it and stays (syncPopups() gives it its entry)
+function syncLayers(st, back, late) {
   const wanted = (kind) => st.layers.find((x) => layerKind(x) === kind);
-  for (const [kind, l] of Object.entries(layers)) if (!wanted(kind) && l.isOpen()) l.hide();
+  for (const [kind, l] of Object.entries(layers)) if (!wanted(kind) && l.isOpen() && !(late && Object.hasOwn(POPUPS, kind))) l.hide();
   const missing = st.layers.some((x) => !layerOpen(x));
   if (missing && back) { navBack(1); return true; }
   for (const x of st.layers) if (!layerOpen(x)) layers[layerKind(x)].show(x);
@@ -2985,6 +2997,7 @@ const shownHash = () => (document.body.classList.contains("new-open") ? (sideHas
 window.addEventListener("popstate", (e) => {
   const was = nav.cur;
   if (!was) return;  // before init: init routes from the address and the state it finds
+  const own = !!nav.busy;  // the answer to sala's own history.go
   clearTimeout(nav.busy); nav.busy = null;
   let st = navRecord(e.state);
   if (!st) {
@@ -2997,13 +3010,16 @@ window.addEventListener("popstate", (e) => {
     nav.pending = null;
     st = { layers: [], idx: ++nav.idx };
     navWrite(st, here(), false);
-  } else if (replaceMode() && st.layers.length && here() !== shownHash()) {
-    // a Forward entry of a view since replaced: it keeps the view that is shown and re-opens its layers over it
-    navWrite(st, shownHash(), false);
   } else nav.cur = st;
-  if (syncLayers(st, st.idx < was.idx)) return;
+  // a Back that took only a popup's entry, the popup gone already (its part of the page was redrawn under it), showed
+  // nothing: it goes one further
+  const top = layerKind(was.layers[was.layers.length - 1]);
+  const spent = !own && st.idx === was.idx - 1 && Object.hasOwn(POPUPS, top) && !layers[top].isOpen();
+  if (syncLayers(st, st.idx < was.idx, own && nav.pending === null)) return;
   if (nav.pending !== null) { const h = nav.pending; nav.pending = null; go(h); return; }
+  if (spent) { navBack(1); return; }
   if (here() !== shownHash()) route();  // a layer's entry has the page's own address: nothing to redraw
+  syncPopups();
 });
 // a plain click on a link to one of the page's views is sala's (go); a modified click, another target or
 // another address is the browser's. A link with target=_blank still counts when it points at one of sala's own views
@@ -3014,12 +3030,15 @@ document.addEventListener("click", (e) => {
   if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
   const a = e.target.closest("a[href]");
   if (!a || (a.target && a.target !== "_self" && a.target !== "_blank") || a.origin !== location.origin) return;
-  const view = SalaAddress.read(a);
+  // a board's item, canvas or project page opens in the shell's frame, so the rail and the tab bar stay; a new tab or a document load would draw the board's page alone
+  // except a row title the board's home, drawn in this page, opens in its item sheet: its script listens after this one and leaves a defaultPrevented click alone
+  const view = SalaAddress.read(a) || (a.hasAttribute("download") || window.ssBrief?.takes?.(a) ? null : SalaAddress.board.page(new URL(a.href)));
   if (!view) return;
+  if (!SalaAddress.read(a) && view !== here()) nav.entry = view;
   e.preventDefault();
   // the lane page's Back button, when the Overview is the entry under it: the browser's Back, so the history keeps no
   // second Overview entry; else it is the link it looks like
-  if (a.id === "ld-back" && !replaceMode() && nav.laneIdx === nav.cur.idx && !nav.cur.layers.length && !nav.busy) { navBack(1); return; }
+  if (a.id === "ld-back" && nav.laneIdx === nav.cur.idx && !nav.cur.layers.length && !nav.busy) { navBack(1); return; }
   go(view);
 });
 // the sidebar drawer: a phone's sidebar slides over the page. Open or not is the body's class, whatever the width (the
@@ -3035,6 +3054,72 @@ function openDrawer() { showDrawer(); pushLayer("drawer"); }
 function closeDrawer() { setDrawer(false); popLayer("drawer"); }
 defineLayer("drawer", { isOpen: drawerIsOpen, show: () => { if (narrow()) showDrawer(); }, hide: () => setDrawer(false), close: closeDrawer });
 if (window.SalaV3Item) defineLayer("item", SalaV3Item.layer(pushLayer, popLayer));   // the item sheet (v3-item.js) is a layer, so Back, Escape and Forward are the page's
+
+/* the menus, popovers and the board's item panel: layers with no code of their own for history. Each says whether it is
+   open and how to close it; syncPopups() runs when the page changes and keeps the entries in step. One drawn inside
+   another is listed after it. */
+const expanded = (sel) => [...document.querySelectorAll(sel)].find((b) => b.getAttribute("aria-expanded") === "true" && b.getClientRects().length) || null;
+const pressed = (sel) => ({ isOpen: () => !!expanded(sel), hide: () => { const b = expanded(sel); if (b) b.click(); } });
+const boardPanel = () => (window.SalaBoardFragment ? SalaBoardFragment.panel() : null);
+const POPUPS = {
+  // the panel a tap opened on the board's page; one the address names is the view itself (syncViewPanel)
+  boardItem: {
+    isOpen: () => !!boardPanel() && !SalaBoardFragment.namesItem(),
+    hide: () => { const p = boardPanel(), x = p && p.querySelector('[data-bact="close"]'); if (x) x.click(); },
+  },
+  shell: { isOpen: () => narrow() && !!shell.open, hide: () => setShell(false) },
+  topMenu: { isOpen: () => document.body.classList.contains("top-menu-open"), hide: () => setTopMenu(false) },
+  account: pressed("#v3-acc-row"),
+  colors: pressed("#ct-btn"),
+  attach: pressed("#attach"),
+  rowMenu: { isOpen: () => !!rowMenu, hide: () => closeRowMenu() },
+  picker: pressed(".ns-sum[aria-haspopup]"),
+  help: pressed(".exp-help, .wait-help, .send-now-help, .hx-tip, .jb-th, .jb-flagb, .v3-tip-btn"),
+  waiting: pressed(".wait-tab"),
+};
+for (const [kind, p] of Object.entries(POPUPS)) defineLayer(kind, { isOpen: p.isOpen, show: () => {}, hide: p.hide });
+const touchUI = () => narrow() || window.matchMedia("(pointer: coarse)").matches;
+
+// a board panel that the address named, closed by its own button: the address is the page under it
+let viewPanel = null;
+function syncViewPanel() {
+  const p = boardPanel();
+  if (p && SalaBoardFragment.namesItem()) { viewPanel = p; return; }
+  const closed = !p && !!viewPanel && viewPanel.isConnected && viewPanel.hidden && !nav.cur.layers.length;
+  viewPanel = null;
+  if (!closed) return;
+  const view = SalaBoardFragment.closeItem();
+  boardAt = view;
+  if (nav.cur.under === view) navBack(1); else navWrite(nav.cur, view, false);
+}
+function syncPopups() {
+  if (!nav.cur || nav.busy || nav.leaving) return;
+  if (window.SalaBoardFragment && SalaBoardFragment.loading()) return;   // the board's page is on its way: its panel is not there yet
+  syncViewPanel();
+  if (nav.busy) return;
+  const listed = nav.cur.layers.map(layerKind).filter((k) => Object.hasOwn(POPUPS, k));
+  const open = Object.keys(POPUPS).filter((k) => layers[k].isOpen());
+  const gone = listed.find((k) => !open.includes(k));
+  const tapped = !navigator.userActivation || navigator.userActivation.hasBeenActive;   // one a launch put back was not opened by a tap
+  const fresh = tapped ? open.filter((k) => !listed.includes(k) && (k === "boardItem" || touchUI())) : [];
+  if (gone && fresh.length) retagLayer(gone, fresh[0]);
+  else if (gone) popLayer(gone);
+  else fresh.forEach(pushLayer);
+}
+const popupWatch = new MutationObserver(() => syncPopups());
+popupWatch.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["aria-expanded"] });
+const fragmentHost = document.getElementById("board-fragment");
+if (fragmentHost) popupWatch.observe(fragmentHost, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden"] });
+// a link that leaves this document: the popup it was in closes, and a history.go for its entry would cancel the navigation
+function leaving(on) { clearTimeout(nav.left); nav.leaving = on; if (on) nav.left = setTimeout(() => { leaving(false); syncPopups(); }, 5000); }
+document.addEventListener("click", (e) => {
+  const a = e.target.closest && e.target.closest("a[href]");
+  if (!a || a.hasAttribute("download") || (a.target && a.target !== "_self") || a.getAttribute("href").startsWith("#")) return;
+  // nor does one opened elsewhere by a modifier key, or one for another app (mailto:, tel:, an app's own scheme, javascript:)
+  if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || (a.protocol !== "http:" && a.protocol !== "https:")) return;
+  leaving(true);
+  setTimeout(() => { if (e.defaultPrevented) { leaving(false); syncPopups(); } }, 0);   // the page took the click (a view of its own)
+}, true);
 
 // this entry's record, read before anything else runs: layers an earlier page left on it are not opened again (init
 // walks back over them), the entry is made for a first load
@@ -3191,14 +3276,19 @@ function showBoardPage() {
     updateJump();
   }
   const want = here();
-  if (want !== boardAt) { boardAt = want; if (!(window.SalaBoardFragment && SalaBoardFragment.show(want))) $("#board-frame").src = SalaAddress.board.src(want); }   // the home and an item page are the board's fragment (board-fragment.js), the rest the frame's
+  if (want !== boardAt) { boardAt = want; if (!(window.SalaBoardFragment && SalaBoardFragment.show(want))) boardFrame(SalaAddress.board.src(want)); }   // the home and an item page are the board's fragment (board-fragment.js), the rest the frame's
   renderSidebar();
 }
 // the fragment's own moves are the shell's (go), and one it cannot have falls back to the frame
 if (window.SalaBoardFragment) SalaBoardFragment.init({
   go: (view, replace) => { if (replace) { navWrite(nav.cur, view, false); route(); } else go(view); },
-  frame: (view) => { $("#board-frame").src = SalaAddress.board.src(view); },
+  frame: (view) => boardFrame(SalaAddress.board.src(view)),
 });
+// the shell's own move of the frame adds no entry to the tab's history (go() pushed the view's): once the frame has a page, the next one replaces it
+function boardFrame(url) {
+  const f = $("#board-frame");
+  if (f.getAttribute("src")) f.contentWindow.location.replace(url); else f.src = url;
+}
 function boardSync() {
   const f = $("#board-frame");
   if (!document.body.classList.contains("board-open")) return;
@@ -3258,8 +3348,9 @@ function retitle() {
   else if (on("search-open")) { setTitle(tl("common.search")); $("#title .name").textContent = tl("common.search"); }
   else if (state.current && state.selected) updateHeader(state.current);
   else {
-    setTitle(state.selected || "sala");
-    $("#title .name").textContent = state.selected ? tl("app.notRunning", { name: state.selected }) : tl("ui.hdr.selectSession");
+    const shown = state.selected && shownName(state.selected);
+    setTitle(shown || "sala");
+    $("#title .name").textContent = !state.selected ? tl("ui.hdr.selectSession") : shown ? tl("app.notRunning", { name: shown }) : "";
     layoutHeader();
   }
 }
@@ -3382,8 +3473,9 @@ function selectSession(name, { force = false } = {}) {
   const chat = $("#chat");
   if (!s) {
     state.current = null;
-    setTitle(name || "sala");
-    $("#title .name").textContent = name ? tl("app.notRunning", { name }) : tl("ui.hdr.selectSession");
+    const shown = name && shownName(name);
+    setTitle(shown || "sala");
+    $("#title .name").textContent = !name ? tl("ui.hdr.selectSession") : shown ? tl("app.notRunning", { name: shown }) : "";
     clearHeaderBadges();
       $("#title .dot").className = "dot";
     layoutHeader();
@@ -3423,9 +3515,10 @@ function paintSleeping(s) {
   if (state.selected !== s.name || state.sleepView !== s.name) return;
   const w = waking.get(s.name);
   const when = sleptAt(s.sleeping);
-  const line = !w ? tl(when ? "app.sleeping.band" : "app.sleeping.bandNoTime", { name: s.name, when })
-    : w.state === "failed" ? tl("app.sleeping.failed", { name: s.name, why: w.error || "?" })
-    : w.state === "late" ? tl("app.sleeping.late", { name: s.name }) : w.state === "queued" ? tl("app.sleeping.queued", { name: s.name }) : tl("app.sleeping.waking", { name: s.name });
+  const shown = shownName(s.name, s);
+  const line = !w ? tl(when ? "app.sleeping.band" : "app.sleeping.bandNoTime", { name: shown, when })
+    : w.state === "failed" ? tl("app.sleeping.failed", { name: shown, why: w.error || "?" })
+    : w.state === "late" ? tl("app.sleeping.late", { name: shown }) : w.state === "queued" ? tl("app.sleeping.queued", { name: shown }) : tl("app.sleeping.waking", { name: shown });
   const again = !w || w.state === "failed" || w.state === "late";
   const band = $("#sleep-band");
   band.hidden = false;
@@ -3438,7 +3531,7 @@ function paintSleeping(s) {
 function paintSleepNote(s) {
   const when = sleptAt(s.sleeping);
   const chat = $("#chat");
-  chat.replaceChildren(el("div", { class: "empty sleeping-note" }, el("p", { text: when ? tl("app.sleeping.body", { name: s.name, when }) : tl("app.sleeping.bodyNoTime", { name: s.name }) })));
+  chat.replaceChildren(el("div", { class: "empty sleeping-note" }, el("p", { text: when ? tl("app.sleeping.body", { name: shownName(s.name, s), when }) : tl("app.sleeping.bodyNoTime", { name: shownName(s.name, s) }) })));
   for (const p of state.pending) if (p.session === s.name) chat.append(p.node);
   olderReset(null);
   updateJump();
@@ -3448,10 +3541,10 @@ async function showSleeping(s) {
   state.sleepView = s.name;
   $("#title .dot").className = "dot sleeping";
   $("#title .dot").title = tl("app.sleeping.tag");
-  $("#title .name").textContent = s.name;
+  $("#title .name").textContent = shownName(s.name, s);
   clearHeaderBadges();
   titleBar.status.replaceChildren(el("span", { class: "pill sleeping", text: tl("app.sleeping.tag") }));
-  setTitle(s.name);
+  setTitle(shownName(s.name, s) || "sala");
   layoutHeader();
   $("#chat").replaceChildren(el("div", { class: "empty", text: tl("app.loadingTranscript"), "data-i18n": "app.loadingTranscript" }));
   olderReset(null);
@@ -3734,11 +3827,11 @@ function scheduleReopen(name) {
    not at its plain view, which Search keeps. */
 function openAt(name, uuid, place = null) {
   const at = V3 && place && place.chat === true && name === chatSessionName() ? "#chat" : "#s=" + encodeURIComponent(name);
-  if (!uuid) { state.focusAt = null; go(at, { push: !!(place && place.push) }); return; }   // no entry to find: just the chat
+  if (!uuid) { state.focusAt = null; go(at); return; }   // no entry to find: just the chat
   const pos = place && Number.isInteger(place.pos) ? place.pos : null;
   const f = state.focusAt = { name, uuid, pos, session: place ? place.session || null : null, answer: !!(place && place.answer), prompt: (place && place.prompt) || "" };
   const open = state.selected === name && !!state.es;   // its chat is loaded already: no "reset" is coming
-  go(at, { push: !!(place && place.push) });
+  go(at);
   if (open && state.focusAt === f) {
     const s = state.current;
     const here = $("#chat").querySelector(`:scope > .msg[data-uuid="${CSS.escape(uuid)}"]`);
@@ -4590,7 +4683,7 @@ function pendingNode(p) {
     // waiting for the session it was sent to, which is asleep: the wake's state is the band's and the bubble's too; Edit takes the message back
     const w = waking.get(p.session);
     const failed = !!w && w.state === "failed";
-    box.append(el("div", { class: "note" + (failed ? " err" : ""), text: failed ? tl("app.pend.heldFailed", { name: p.session, why: w.error || "?" }) : tl("app.pend.held", { name: p.session }) }),
+    box.append(el("div", { class: "note" + (failed ? " err" : ""), text: failed ? tl("app.pend.heldFailed", { name: shownName(p.session), why: w.error || "?" }) : tl("app.pend.held", { name: shownName(p.session) }) }),
       el("div", { class: "note-actions" },
         ...(!w || failed ? [el("button", { type: "button", text: tl(failed ? "app.sleeping.retry" : "app.sleeping.wake"), onclick: () => wakeSleeper(p.session) })] : []),
         el("button", { type: "button", text: tl("app.pend.edit"), onclick: () => editPending(p) })));
@@ -5031,7 +5124,7 @@ function maybeAutoReload() {
   reloadPage("auto");
 }
 // cause: who asked (auto, banner, menu, overview), marked for the timing log before the page goes
-function reloadPage(cause) { perfMark("reload", { cause: cause || "unknown" }); saveDraft(); location.reload(); }
+function reloadPage(cause) { perfMark("reload", { cause: cause || "unknown" }); saveDraft(); leaving(true); location.reload(); }
 // What api/config tells: read at start and again by every version check (the 60 s one, a tab coming back, a focus), so a
 // changed title suffix, zone, scope list or Shell name shows without a reload.
 function applyConfig(c) {
@@ -5302,7 +5395,7 @@ for (const id of ["#side-chat", "#side-ovw", "#side-new", "#side-harness"]) $(id
 /* ---------- the sidebar's search box ----------
    At the top of the sidebar on every page (the drawer's top on a phone). Enter opens the Search results page with the box's
    defaults (search.js boxHash) in a NEW TAB, so the page and the chat he was on stay as they are; the box has no filters, the page has them.
-   Where replaceMode() holds (the installed app, a phone's width) the results open in place (search.js fromBox): a new window there lands
+   Where phoneOrApp() holds (the installed app, a phone's width) the results open in place (search.js fromBox): a new window there lands
    in Chrome's in-app view, outside sala (see the link handler above). A browser that blocks the new tab (window.open answers null) gets
    the in-place search too, so Enter never does nothing. The new tab is the same page with the search address, which the page opens as a
    reload or a shared link does. The results page's own box and filters search again in place. Ctrl+K (or Cmd+K), anywhere, and "/" outside a text field
@@ -5318,7 +5411,7 @@ $("#side-search").addEventListener("submit", (e) => {
   e.preventDefault();
   const h = search.boxHash(sideQ.value);
   if (!h) return;
-  if (!replaceMode()) {
+  if (!phoneOrApp()) {
     const w = window.open(SalaAddress.url(h), "_blank");   // not the "noopener" feature: it always answers null, and null is how a block is told
     if (w) { w.opener = null; sideQ.blur(); return; }
   }
@@ -5620,7 +5713,7 @@ paintShellTip();
   // the view the page opens on decides what is read: the address's, or for a launch with none the one it is rewritten to below (one Advanced keeps back is the chat's)
   const bare = hashName() === null && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !jobsHash() && !boardShown();
   // a phone or the installed app launched with no view: the view it was last on (a saved Session list is the Agents tab), else the default. A wide browser: the default
-  const saved = bare && replaceMode() ? rememberedView() : "", last = saved === "#list" ? "#sessions" : saved;
+  const saved = bare && phoneOrApp() ? rememberedView() : "", last = saved === "#list" ? "#sessions" : saved;
   const opening = !bare ? here() : last === "#sessions" || hashName(last) !== null ? last : SalaAddress.fallback(!!chatSessionName());
   const wholeList = listWanted((window.SalaV3Advanced && SalaV3Advanced.route(opening)) || opening);
   if (wholeList) await lanes;

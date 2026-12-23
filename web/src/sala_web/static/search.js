@@ -303,7 +303,7 @@ function hitRow(h) {
     // that started the subagent; an older server sends neither, and a subagent's entry then opens the chat at its end
     const target = h.target !== undefined ? h.target : (h.sub ? "" : h.uuid);
     // a line the chat session sent (`sent`) is in its chat view alone, at no transcript line: opened there, paged back to until it is in the thread
-    openAt(h.name, target, { pos: Number.isInteger(h.pos) ? h.pos : null, session: h.session, push: true, chat: !!h.sent, answer: !!h.sent });
+    openAt(h.name, target, { pos: Number.isInteger(h.pos) ? h.pos : null, session: h.session, chat: !!h.sent, answer: !!h.sent });
   });
   li.append(a);
   return li;

@@ -22,7 +22,7 @@
 
    The sheet is a layer, as the sidebar drawer is: app.js defineLayer("item", SalaV3Item.layer(...)) gives it the page's one history stack, so the
    browser's Back, the OS's and the Back button close it, one entry per open, and the chat stays mounted underneath (made inert, never hidden or
-   taken out), which keeps its scroll and the composer's draft. Escape is the page's (closeTopLayer). The focus stays in the sheet and goes back to
+   taken out; the rail and the tab bar are not, and a press on one of their entries closes the sheet on its way, app.js go()), which keeps its scroll and the composer's draft. Escape is the page's (closeTopLayer). The focus stays in the sheet and goes back to
    the title when it closes. The mover line shows the chat session's display name (chatView.data.name, the api/config chatName value) for
    the chat session's own name on the board (chatView.data.session) and when the item names no mover; any other mover is the board's word as it is. */
 (function () {
@@ -124,7 +124,7 @@
   }
   const board = el("a", { class: "v3-item-board", target: "_blank", rel: "noopener noreferrer", text: "v3.item.board", hidden: "" });
   column.append(el("p", { class: "v3-item-more" }, board));
-  const sheet = el("div", { id: "v3-item", class: "v3-item", role: "dialog", "aria-modal": "true", "aria-labelledby": "v3-item-title", hidden: "" },
+  const sheet = el("div", { id: "v3-item", class: "v3-item", role: "dialog", "aria-labelledby": "v3-item-title", hidden: "" },
     el("div", { class: "v3-item-top" }, back), el("div", { class: "v3-item-scroll" }, column));
   document.body.append(sheet);
   const scroller = $(".v3-item-scroll", sheet);
@@ -287,6 +287,10 @@
     }
   }
 
+  // what the sheet covers, made inert while it is open: all of the page but the rail (#sidebar) and the tab bar (#v3-tabs), which stay in reach
+  let covered = [];
+  const behind = () => [...$("#app").children].flatMap((n) => (n.id === "main" ? [...n.children].filter((c) => c.id !== "v3-tabs") : n.id === "sidebar" ? [] : [n]));
+
   function openSheet(d) {
     const key = String(d.key || "");
     const ref = typeof d.ref === "string" && REF.test(d.ref) ? d.ref : "";   // an item of another board is read, cached and answered by its reference, never by its number alone
@@ -305,7 +309,8 @@
     setHidden(board, !url);
     if (url) board.setAttribute("href", window.SalaV3Rail && SalaV3Rail.rel ? SalaV3Rail.rel(url) : url); else board.removeAttribute("href");
     sheet.hidden = false;
-    $("#app").inert = true;
+    covered = behind().filter((n) => !n.inert);
+    for (const n of covered) n.inert = true;
     scroller.scrollTop = 0;
     // the board's frame for this item, when the page knows it as one on the first list
     const a = window.SalaAnswerFrame && typeof SalaAnswerFrame.attach === "function" ? SalaAnswerFrame.attach(ck, parts.slot, (plain) => { if (cur) { cur.plain = plain; showAsk(); } }) : null;
@@ -321,7 +326,7 @@
     if (s.frame) s.frame.detach();
     parts.slot.replaceChildren();
     sheet.hidden = true;
-    $("#app").inert = false;
+    for (const n of covered) n.inert = false;
     if (s.opener && s.opener.isConnected && typeof s.opener.focus === "function") s.opener.focus({ preventScroll: true });
   }
 

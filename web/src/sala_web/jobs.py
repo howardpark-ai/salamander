@@ -1,4 +1,4 @@
-"""The recurring jobs of both machines, with each one's on/off switch (GET /api/jobs, POST /api/jobs/<job>/switch).
+"""The recurring jobs of both machines, with each copy's on/off switch and run-now (GET /api/jobs, POST /api/jobs/<job>/switch and /run).
 
 One row a job: name, group (its section's title from the job-groups.tsv of the machine that shows the page, looked up by name for the rows of both machines, None for none; the answer's `groups` lists the titles in order), held (the job is on but a systemd start condition holds it back on this machine), use (one phrase; use_ko the unit file's Korean one, "" when it has none), machine, state (on | off), lane, owner (the job's X-Project=), schedule in plain words (plain_parts: the same as data, which the page words itself in Korean), next run, last result.
 The rows come from what the schedules reading holds (schedules.py: systemd, never a write) with two additions read from the state folder:
@@ -6,20 +6,21 @@ The rows come from what the schedules reading holds (schedules.py: systemd, neve
   job-off/<job>         the marker `sala job off` leaves: the job is off while the file exists (lib/unitjob.py). Read at each answer, so a switch shows at once.
   job-runs/<job>.jsonl  the run records (jobruns.py): the last result is the newest record, else what systemd says of the last run.
 
-This machine is read directly. The other machine (SALA_JOBS_PEER: an ssh alias; else the first host of SALA_FLEET_HOSTS) is read over ssh, read
-only, with a short timeout: the command that runs there is `python3 -m sala_web.jobs`, which prints that machine's own rows as JSON and
-writes nothing. An answer that does not come is a state ("unreachable": ssh did not connect or took too long; "unreadable": it connected and
-the command failed or printed something else; "off": no other machine is set), never an error for the page, and never a write over ssh.
+This machine is read directly. The other machine (SALA_JOBS_PEER: an ssh alias; else the first host of SALA_FLEET_HOSTS) is reached over ssh with
+a short connect timeout. The read is `python3 -m sala_web.jobs`, which prints that machine's own rows as JSON and writes nothing. The one write is
+`python3 -m sala_web.jobs --act on|off|run NAME --by WHO` (`act`), which runs `sala job` there, so the name is resolved against that machine's own
+job list and the log line is that machine's. An answer that does not come is a state ("unreachable": ssh did not connect or took too long;
+"unreadable": it connected and the command failed or printed something else; "off": no other machine is set), never an error for the page.
 
 Jobs that neither reading holds (Windows scheduled tasks, a second user's status file) come from jobsources.py, read only. That user writes its
 file with `python3 -m sala_web.jobs --status PATH`: this machine's rows of its own units and crontab, secrets starred, readable by the file's group.
 
-The switch itself is lib/unitjob.py's `on` / `off` verb, run as `sala job on|off NAME --by WHO`: the same code as the command line.
+The switch and run-now are lib/unitjob.py's `on` / `off` / `run` verbs, run as `sala job VERB NAME --by WHO`: the same code as the command line.
 
 The page's scope is the signed-in user's boards, not a machine: `arrange` turns board()'s rows of both machines into one row a job name, (a second user's job of a name is a row of its own), each row
 with its `board` (from job-boards.tsv, by name, on this machine) and `machines` (every machine that runs it). A job both machines hold is one row
-whose result and next run are those of the copy that runs (on and not held), this machine's first, whose switch is this machine's copy's, and whose
-`copies` carry each copy's state and last result (the page shows a failure of any of them). `boards_of` says which boards a user may see.
+whose result and next run are those of the copy that runs (on and not held), this machine's first, and whose
+`copies` carry each copy's state, last result and whether it has a switch (the page shows a failure of any of them). `boards_of` says which boards a user may see.
 A job's runs on the other machine are read the same way as its rows: `python3 -m sala_web.jobs --runs NAME`, read only, kept a short while.
 """
 
@@ -30,6 +31,7 @@ import json
 import os
 import re
 import selectors
+import shlex
 import socket
 import subprocess
 import sys
@@ -52,6 +54,9 @@ HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,100}$")   # no leading dash
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,59}$")           # lib/unitjob.py NAME_RE
 REMOTE_CMD = 'cd "$HOME/salamander/web/src" && python3 -m sala_web.jobs'
 SWITCH_TIMEOUT = 60.0
+WHO_RE = re.compile(r"^[A-Za-z0-9._%+@-]{1,100}$")          # what a signed-in address is made of; it goes on a command line
+ACTIONS = ("on", "off", "run")
+ACK = "sala-job-action"         # the key only an answer to --act carries: a version without it prints its job list, which is no success
 ZONE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*$")   # an IANA zone name: safe to put on a command line
 
 Runner = Callable[[list[str], float], "tuple[int, str]"]
@@ -229,7 +234,8 @@ def peer_answer(host: str, run: Runner | None = None) -> dict:
     except (ValueError, KeyError, TypeError, AssertionError):
         return {"machine": host, "state": "unreadable", "jobs": [], "reason": f"the command there answered no job list (exit {rc})"}
     name = str(got.get("machine") or host)
-    seen = {"machine": name, "state": "ok", "jobs": [{**j, "machine": name, "switchable": False} for j in jobs],
+    rows = [{**j, "machine": name, "switchable": j.get("switchable") is True and j.get("kind") != "cron" and bool(NAME_RE.match(str(j.get("name"))))} for j in jobs]
+    seen = {"machine": name, "state": "ok", "jobs": rows,
             "groups": clean_groups(got.get("groups"))}   # an older machine sends none; board() groups its jobs by this machine's table
     if isinstance(got.get("system_read"), bool):
         seen["system_read"] = got["system_read"]
@@ -255,6 +261,20 @@ class PeerCache:
             self._answer = self._kept(host, peer_answer(host, self._run))
             self._key, self._at = host, self._clock()
             return self._answer
+
+    def host(self) -> str:
+        return self._host()
+
+    def forget(self) -> None:
+        """The next `get` asks again (an action has just changed that machine); the last good rows are still kept for when it does not answer."""
+        with self._lock:
+            self._answer = None
+
+    def act(self, action: str, name: str, who: str) -> tuple[str, int, str]:
+        try:
+            return peer_act(self._host(), action, name, who, self._run)
+        finally:
+            self.forget()
 
     def _kept(self, host: str, got: dict) -> dict:
         """A machine that stops answering keeps its last rows, each marked `stale`: never dropped, never read as success."""
@@ -290,6 +310,8 @@ def board(reading: dict, state_dir: Path, peers: PeerCache, fresh: bool = False,
         if all(g["title"] != x["title"] for x in groups):
             groups.append(g)
     jobs = [{**j, "group": SCH.group_of(j["name"], rules) or j.get("group")} for j in [*mine["jobs"], *theirs["jobs"], *more]]
+    safety = SCH.job_safety()   # this machine's list decides by name for every copy, as the groups table does
+    jobs = [{**j, "safety": kind} if (kind := SCH.safety_of(j["name"], safety)) else j for j in jobs]
     out = {"machines": machines, "jobs": jobs, "groups": groups}
     if mine["state"] == "pending":
         out["pending"] = True
@@ -313,8 +335,8 @@ def boards_of(email: str, table: dict[str, str]) -> set[str]:
 def arrange(out: dict, table: dict[str, str], allowed: set[str] | None = None) -> dict:
     """board()'s answer with one row a job name and each row's board. A job on both machines is one row: the copy that runs (on and not held,
     this machine's first) gives the result and next run; `machines` lists every machine that runs it (every machine that holds it when none runs
-    it) and `copies` each copy's own state, next run and last result. The row's `machine`, `state` and `switchable` are this machine's copy's
-    whenever there is one, running or not, so its switch can always be turned back; `held` says no copy runs although one is on. `allowed` (a set of
+    it) and `copies` each copy's own state, next run, last result and switch. The row's `machine`, `state` and `switchable` are this machine's
+    copy's whenever there is one, running or not; `held` says no copy runs although one is on. `allowed` (a set of
     boards, "" for none) drops the rows of other boards; None keeps all. A crontab line's name is made from its program's file name, so
     two machines' lines are one row only when the command and the schedule are the same too. Another user's job of the same name is another
     job: it is a row of its own. A copy that was not reached (`stale`) gives the result only when no copy was; the row says `stale` when
@@ -339,10 +361,10 @@ def arrange(out: dict, table: dict[str, str], allowed: set[str] | None = None) -
         if allowed is not None and board_name not in allowed:
             continue
         rows.append({**rep, "board": board_name, "machines": [c["machine"] for c in (running or pool)],
-                     "machine": own["machine"], "state": own["state"], "switchable": bool(local and local.get("switchable")), "held": bool(on) and not running,
+                     "machine": own["machine"], "state": own["state"], "switchable": bool(own.get("switchable")), "held": bool(on) and not running,
                      "stale": any(c.get("stale") for c in copies), "readonly": all(c.get("readonly") for c in copies),
                      "copies": [{"machine": c["machine"], "state": c["state"], "held": bool(c.get("held")), "next": c.get("next"), "last": c.get("last"),
-                                 "stale": bool(c.get("stale")), "readonly": bool(c.get("readonly"))} for c in copies]})
+                                 "stale": bool(c.get("stale")), "readonly": bool(c.get("readonly")), "switchable": bool(c.get("switchable"))} for c in copies]})
     every = allowed is None or allowed >= {*table.values(), ""}
     return {**out, "jobs": rows, "machines": out["machines"] if every else seen_machines(out["machines"], rows)}
 
@@ -415,13 +437,45 @@ def runs_answer(name: str, reading: dict, state_dir: Path) -> dict | None:
 
 
 def switch(sala_cmd: list[str], name: str, to: str, who: str) -> tuple[int, str]:
-    """Run `sala job on|off NAME --by WHO` (the verb's own code); (exit status, its words)."""
+    """Run `sala job on|off|run NAME --by WHO` (the verb's own code); (exit status, its words)."""
     argv = [*sala_cmd, "job", to, name, "--by", who]
     try:
         p = subprocess.run(argv, capture_output=True, text=True, timeout=SWITCH_TIMEOUT, stdin=subprocess.DEVNULL, check=False)
     except (OSError, subprocess.TimeoutExpired) as e:
         return 127, type(e).__name__
     return p.returncode, (p.stdout if p.returncode == 0 else p.stderr).strip()
+
+
+def peer_act(host: str, action: str, name: str, who: str, run: Runner | None = None) -> tuple[str, int, str]:
+    """Switch or run one job on the other machine: (state, exit status, words). `state` is "ok" when that machine answered for this very action
+    (the status and words are then its `sala job`'s), else "off" | "unreachable" | "older" (it answered its job list, or something else)."""
+    run = run or run_ssh
+    if action not in ACTIONS or not NAME_RE.match(name) or not HOST_RE.match(host or ""):
+        return "off", 2, ""
+    who = who if WHO_RE.match(who) else "owner"
+    rc, out = run(["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={CONNECT_TIMEOUT}", "-o", "StrictHostKeyChecking=accept-new",
+                   host, f"{remote_cmd()} --act {action} {name} --by {shlex.quote(who)}"], SWITCH_TIMEOUT + PEER_TIMEOUT)
+    if rc == 255:
+        return "unreachable", rc, ""
+    try:
+        got = json.loads(out)
+        assert got[ACK] == [action, name] and isinstance(got["rc"], int)
+    except (ValueError, KeyError, TypeError, AssertionError):
+        return "older", rc, ""
+    return "ok", got["rc"], str(got.get("message") or "")
+
+
+def act(argv: list[str]) -> int:
+    """`--act on|off|run NAME --by WHO`, the one write the other machine's page may ask of this one. Anything else is refused and runs nothing;
+    `sala job` resolves the name against this machine's own list. The answer is JSON that names the action it answers."""
+    if len(argv) != 4 or argv[0] not in ACTIONS or not NAME_RE.match(argv[1]) or argv[2] != "--by" or not WHO_RE.match(argv[3]):
+        print("usage: python3 -m sala_web.jobs --act on|off|run NAME --by WHO", file=sys.stderr)
+        return 2
+    action, name, _, who = argv
+    sala = os.environ.get("SALA_WEB_SALA_CMD", "").split() or [str(Path(__file__).resolve().parents[3] / "bin" / "salamander")]   # this checkout's: an ssh shell's PATH may not have `sala`
+    rc, words = switch(sala, name, action, who)
+    print(json.dumps({ACK: [action, name], "rc": rc, "message": words}))
+    return 0
 
 
 def status_doc(reading: dict, state_dir: Path, now: float) -> dict:
@@ -456,7 +510,13 @@ def write_status(path: Path, doc: dict) -> None:
 
 def main() -> int:
     """`python3 -m sala_web.jobs`: this machine's rows as JSON on stdout, for the other machine's read. Writes nothing.
-    `--status PATH` writes `status_doc` to PATH instead."""
+    `--status PATH` writes `status_doc` to PATH instead; `--act` is `act`. Any other arguments are refused."""
+    args = sys.argv[1:]
+    if args[:1] == ["--act"]:
+        return act(args[1:])
+    if args and not (len(args) == 2 and args[0] in ("--runs", "--status")):
+        print("usage: python3 -m sala_web.jobs [--runs NAME | --status PATH | --act on|off|run NAME --by WHO]", file=sys.stderr)
+        return 2
     from .config import Settings
     state_dir = Settings().sala_state_dir
     reading = SCH.collect(runs_dir=state_dir / "job-runs")

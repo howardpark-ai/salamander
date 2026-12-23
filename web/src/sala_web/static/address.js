@@ -144,6 +144,7 @@
      origin): base() is that address (a URL, no trailing "/"), null otherwise, and the board's links then stay plain links. v3-rail.js keeps the address it settled on in
      #v3-board's data-at (the link itself becomes the shell's address). view(at) names the board page `at` (a link or a location) as a view form, null for another page;
      src(view) is the address the frame loads; at(path) is a path under the board as a full address (null off this origin); link(href) is a board address as the shell's own address when the frame is on, else the address it was. */
+  const BOARD_PAGE = /^\/(?:[A-Za-z][\w-]*\/)?(?:items\/[a-z]?\d+(?:\/brief)?|canvas\/\d+(?:\/versions\/[\w.-]+)?|closed|projects(?:\/.*)?)\/?$/;
   const BOARD = {
     base() {
       const a = V3 ? document.getElementById("v3-board") : null, h = a && (a.dataset.at || a.getAttribute("href"));
@@ -177,6 +178,22 @@
     at(path) {   // a path under the board's address as a full address on the page's own origin (a path or a query of the board, "/..."); null when the board is not on this origin
       const b = BOARD.base();
       return b && /^\/(?![/\\])/.test(path || "") ? new URL(b.pathname.replace(/\/+$/, "") + path, b.origin + "/").href : null;
+    },
+    page(at) {   // the view form of a link to a board's item, canvas or project page, `?item=<board>/<id>` and `?board=&canvas=` written as that page's one path; null for any other link
+      const b = BOARD.base();
+      if (!b || !at || at.origin !== b.origin) return null;
+      const top = b.pathname.replace(/\/+$/, "");
+      if (!at.pathname.startsWith(top + "/")) return null;
+      const rest = at.pathname.slice(top.length);
+      let to = at;
+      if (rest === "/") {
+        const item = /^([A-Za-z][\w-]*)\/([a-z]?\d+)$/.exec(at.searchParams.get("item") || "");
+        const name = at.searchParams.get("board") || "", canvas = at.searchParams.get("canvas") || "", v = at.searchParams.get("v");
+        if (item) to = new URL("/" + item[1] + "/items/" + item[2] + at.hash, b.origin);
+        else if (/^[A-Za-z][\w-]*$/.test(name) && /^\d+$/.test(canvas)) to = new URL("/" + name + "/canvas/" + canvas + (v ? "/versions/" + encodeURIComponent(v) : "") + at.hash, b.origin);
+        else return null;
+      } else if (!BOARD_PAGE.test(rest)) return null;
+      return BOARD.view(to);
     },
     link(href) {
       if (!href) return href;

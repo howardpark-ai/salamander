@@ -99,11 +99,11 @@ def test_the_chat_at_the_root_takes_its_assets_and_data_from_under_the_prefix(pa
     assert page.evaluate("document.querySelector('#shell-full').pathname") == "/sessions/terminal"
     assert fronted["outside"] == [], "every asset and fetch was asked for under /sessions/"
 
-    page.evaluate("go('#sessions', { push: true }); ''")
+    page.evaluate("go('#sessions'); ''")
     assert wait_for(page, "location.pathname === '/overview' && document.body.classList.contains('overview-open')")
     page.reload("document.body.classList.contains('overview-open')")
     assert page.evaluate(AT) == "/overview"
-    page.evaluate("go('#chat', { push: true }); ''")
+    page.evaluate("go('#chat'); ''")
     assert wait_for(page, f"location.pathname === '/chat' && {CHAT_VIEW}")
     assert fronted["outside"] == []
 
@@ -117,14 +117,14 @@ def test_an_old_address_under_the_prefix_takes_the_page_s_own(page, served):
 
 def test_the_board_view_frames_the_board_s_home_and_never_this_app(page, fronted, served):
     assert page.evaluate("document.querySelector('#v3-board').pathname") == "/board"
-    page.evaluate("go('#board=', { push: true }); ''")
+    page.evaluate("go('#board='); ''")
     assert wait_for(page, BOARD_HOME), page.evaluate(f"{FRAME}.src")
     assert page.evaluate(AT) == "/board" and page.evaluate(f"{FRAME}.src") == served["url"] + "/?view=board"
 
     for link in ("to-chat", "to-root"):   # a board page's link to the chat, and to the root that sends there
         page.evaluate(f"{FRAME}.contentDocument.getElementById('{link}').click(); ''")
         assert wait_for(page, f"location.pathname === '/chat' && {CHAT_VIEW} && {EMPTIED}"), (link, page.evaluate(AT))
-        page.evaluate("go('#board=', { push: true }); ''")
+        page.evaluate("go('#board='); ''")
         assert wait_for(page, f"location.pathname === '/board' && {BOARD_HOME}"), (link, page.evaluate(f"{FRAME}.src"))
 
     # loaded at /board, the same frame

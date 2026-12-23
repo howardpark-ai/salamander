@@ -63,7 +63,9 @@ publish-*.service<TAB>0<TAB>A second run would publish twice.
 Each row (the table sits in a card list on a phone, so the page never scrolls sideways; `static/jobs.js`):
 
 - **The arrow** opens the row; a click on the row does the same.
-- **Status**: the switch (`POST /api/jobs/<job>/switch`, which runs `sala job on|off`) with the word *On* or *Off*. The switch is this machine's copy's whenever this machine holds one. For a job with no copy here, and for a system-scope job, a click changes nothing and opens a note that the job is switched on the machine that runs it. A crontab row has no switch and says so.
+- **Status**: the switch (`POST /api/jobs/<job>/switch`, which runs `sala job on|off` on the machine of the copy) with the word *On* or *Off*, and for a copy that is on and not held by a start condition a *Run now* button (`POST /api/jobs/<job>/run`, `sala job run`). A job held by both machines has a switch and a button for each copy, under the machine's name; on a phone they are under the row. The other machine's copy gets the same verb there over ssh (`python3 -m sala_web.jobs --act on|off|run NAME --by WHO`, nothing else), so it resolves the name against its own job list and writes the line in its own `job-switch.log`. A machine that does not answer, or that runs a version without `--act`, gets an error note under the control, never a success. For a system-scope job a click changes nothing and opens a note that the job is switched on the machine that runs it. A crontab row has no switch and says so.
+
+**Safety jobs** are the ones `job-safety.tsv` names, in `~/.config/salamander/` of the machine that serves the page: one `pattern<TAB>fencing|standby|backup` per line (a shell pattern on the job's name without `.timer`; `#` starts a comment line). Switching a copy of one off asks once more, and the API refuses the switch with 409 until the body says `"confirm": true`. Without the file no job is one; a file that cannot be read, or has a malformed line, makes every job ask. The command line does not ask.
 - **Job**: the job's one-line description in bold (`summary` in the API, the leading *name -* of the unit's `Description=` trimmed; `description` stays as written) and its name small under it; a job with no description shows the name alone.
 - **Schedule**: the schedule in plain words, with no zone label, computed from the raw systemd lines (`plain_schedule`, a pure function; `plain` in the API; the
   raw `On...` lines are `schedule` in the API):
@@ -173,7 +175,8 @@ server sends back only the matches, as short snippets, never a transcript.
 - **The chat session's unsent words are not searched.** From its switch to sent lines on (*The chat session*) the screen draws none of its turns' own words, so
   the text of those turns, mid-turn or final, is no match and is in no count. Its other tool calls and an API error's line match as ever, and so does everything
   it wrote before the switch. The switch is the start of the first turn the chat session began or ended under this rule. With the store off
-  (`SALA_CHAT_STORE=off`), or for a session that is no longer the chat session, none of this applies: its turns are read and searched as any session's.
+  (`SALA_CHAT_STORE=off`), or for a session that is no longer the chat session, none of this applies: its turns are read and searched as any session's. What it
+  wrote while the store was off, or under code without this rule, stays drawn and searched after the store is back.
 - **Results are keyed on the agent's permanent id** (the registry `sessions.json`, through each transcript's session id, so a
   `/clear`, a rename or a recycle does not split an agent) and shown by its **current name**, with a role badge. A
   subagent's entry is shown under its agent, marked *subagent*. A transcript the registry does not know shows as *session

@@ -630,7 +630,9 @@ rm -f "$T/s/sysrec.service" "$T/s/sysrec.timer" "$SYSR" "$T/hub/units/systemd-sy
 
 # ---- on / off ----------------------------------------------------------------------------------------------------------------------
 $S job add swj "${ADD[@]}" --runs-with home >/dev/null 2>&1
-SWL=$SALA_STATE_DIR/job-switch.log; MARK=$SALA_STATE_DIR/job-off/swj; DROP=$T/u/swj.timer.d/sala-job-off.conf
+SWL=$SALA_STATE_DIR/job-switch.log
+swl() { python3 -c 'import json,sys; r=json.loads(open(sys.argv[1]).read().splitlines()[int(sys.argv[2])-1]); print("|".join(str(r[k]) for k in sys.argv[3:]))' "$SWL" "$@"; }   # fields of the log's Nth line
+MARK=$SALA_STATE_DIR/job-off/swj; DROP=$T/u/swj.timer.d/sala-job-off.conf
 [ -L "$T/u/swj.timer" ] && ok "switch fixture: a job added with sala job add" || bad "the switch fixture was not added"
 refused_sw() {  # <label> <want exit> <stderr substring> <args…>: a switch refusal's exit code and wording, and that no marker, log line or systemctl call came of it
     local label=$1 want=$2 sub=$3; shift 3
@@ -656,8 +658,8 @@ grep -qx -- '--user stop swj.timer' "$T/ctl.log" && ok "off stops the timer" || 
 ! grep -q -- 'disable' "$T/ctl.log" && ok "off never calls systemctl disable (it would delete a linked unit's link)" || bad "off called disable: $(cat "$T/ctl.log")"
 [ -L "$T/u/swj.timer" ] && [ -L "$T/u/swj.service" ] && ok "off leaves the unit links alone" || bad "the links are gone: $(ls -l "$T/u")"
 grep -qx "ConditionPathExists=!$MARK" "$DROP" && ok "off puts a drop-in beside the timer: not started while the marker is there (a reboot keeps it off)" || bad "drop-in: $(cat "$DROP" 2>&1)"
-[ "$(wc -l < "$SWL")" = 1 ] && [ "$(awk -F'\t' '{print NF "|" $2 "|" $3 "|" $4 "|" $5}' "$SWL")" = "5|someone one|swj|on|off" ] && grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z	' "$SWL" \
-    && ok "off logs one line: time, who, job, from, to" || bad "log: $(cat "$SWL" 2>&1)"
+[ "$(wc -l < "$SWL")" = 1 ] && [ "$(swl 1 switched_by name enabled from to)" = "someone one|swj|False|on|off" ] && [ "$(swl 1 machine account)" = "$(uname -n)|$(id -un)" ] && swl 1 switched_at | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$' \
+    && ok "off logs one line: when, who, job, machine, account, from, to" || bad "log: $(cat "$SWL" 2>&1)"
 out=$($S job list 2>&1); [ "$(printf '%s\n' "$out" | awk '$1 == "swj" {print $NF}')" = off ] && ok "list shows the job as off" || bad "list after off: $out"
 : > "$T/ctl.log"
 out=$($S job off swj 2>&1); rc=$?
@@ -667,13 +669,13 @@ out=$(SALA_SESSION_ID=s1 $S job on swj 2>&1); rc=$?
 [ "$rc" = 0 ] && [ ! -e "$MARK" ] && grep -qx -- '--user start swj.timer' "$T/ctl.log" && ok "on removes the marker and starts the timer" || bad "on (exit $rc): $out; ctl: $(cat "$T/ctl.log")"
 [ ! -e "$DROP" ] && [ ! -e "$T/u/swj.timer.d" ] && ok "on removes the drop-in and its now-empty folder" || bad "on left: $(ls -R "$T/u/swj.timer.d" 2>&1)"
 [ "$(grep -nx -- '--user daemon-reload' "$T/ctl.log" | tail -1 | cut -d: -f1)" -lt "$(grep -nx -- '--user start swj.timer' "$T/ctl.log" | tail -1 | cut -d: -f1)" ] && ok "on reloads systemd, then starts the timer" || bad "on ctl calls: $(cat "$T/ctl.log")"
-[ "$(awk -F'\t' 'NR == 2 {print NF "|" $2 "|" $3 "|" $4 "|" $5}' "$SWL")" = "5|a session|swj|off|on" ] && ok "on logs one line; a session id the registry does not know is not written" || bad "log: $(cat "$SWL")"
+[ "$(swl 2 switched_by name enabled from to)" = "a session|swj|True|off|on" ] && ok "on logs one line; a session id the registry does not know is not written" || bad "log: $(cat "$SWL")"
 mkdir -p "$SALA_STATE_DIR"; printf '{"sessions":{"s2":{"name":"ada"}}}' > "$SALA_STATE_DIR/sessions.json"
 SALA_SESSION_ID=s2 $S job off swj >/dev/null 2>&1
 grep -qx "ConditionPathExists=!$MARK" "$DROP" && ok "off after on writes the drop-in again" || bad "drop-in after on then off: $(cat "$DROP" 2>&1)"
-[ "$(awk -F'\t' 'NR == 3 {print $2}' "$SWL")" = ada ] && ok "who is the calling session's name (SALA_SESSION_ID looked up in the registry)" || bad "log: $(cat "$SWL")"
+[ "$(swl 3 switched_by)" = ada ] && ok "who is the calling session's name (SALA_SESSION_ID looked up in the registry)" || bad "log: $(cat "$SWL")"
 env -u SALA_SESSION_ID $S job on swj >/dev/null 2>&1
-[ -n "$(awk -F'\t' 'NR == 4 {print $2}' "$SWL")" ] && [ "$(wc -l < "$SWL")" = 4 ] && ok "with no session and no --by, who is the shell's user" || bad "log: $(cat "$SWL")"
+[ -n "$(swl 4 switched_by)" ] && [ "$(wc -l < "$SWL")" = 4 ] && ok "with no session and no --by, who is the shell's user" || bad "log: $(cat "$SWL")"
 out=$($S job on swj 2>&1); case "$out" in *"swj is already on"*) ok "on again: said so (idempotent)" ;; *) bad "on twice: $out" ;; esac
 [ "$(wc -l < "$SWL")" = 4 ] && ok "a no-op adds no log line" || bad "log lines: $(wc -l < "$SWL")"
 # a failing systemctl: the change is rolled back and nothing is logged
