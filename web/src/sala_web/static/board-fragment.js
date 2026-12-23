@@ -200,6 +200,7 @@
     if (loaded !== keyOf(u)) return "done";   // still on its first draw: that fetch is the refresh, and it is not cut short
     if (keep()) return "kept";
     const my = ++token;
+    pending = false;   // a draw of this page still in flight is cut short here, and its own end no longer clears it
     if (ctl) ctl.abort();
     ctl = new AbortController();
     const timer = setTimeout(() => ctl && my === token && ctl.abort(), 15000);
