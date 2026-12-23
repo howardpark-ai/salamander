@@ -1697,7 +1697,7 @@ op_main() {
     [ "$_ad" != 0 ] && op_auto_record "$id"
     echo "queued op $id: salamander ${OP_RUN[*]} — from $from${words:+, \"$words\"${item:+ [$item]}${why:+ [reason: $why]}}${nowords:+, $nowords}"
     if [ "$SALA_OP_QUEUE" = on ]; then op_kick "$id"; else echo "   ⚠ SALA_OP_QUEUE is off in $SALA_CONFIG: nothing starts it until it is on"; fi
-    if op_quiet_retire "$id"; then echo "   the result comes as one line into $from's inbox (posted, $(sala_post_destination), only when it does not work); salamander op --status $id shows its record"
+    if op_quiet_retire "$id" || op_relaunch_verb "$verb"; then echo "   the result comes as one line into $from's inbox (posted, $(sala_post_destination), only when something needs a person); salamander op --status $id shows its record"
     else echo "   the result comes as one post ($(sala_post_destination)) and one line into $from's inbox; salamander op --status $id shows its record"; fi
     case "$verb" in recycle|update|provision) [ -n "${TMUX_PANE:-}" ] && echo "   this pane ('$from') will be relaunched once it is idle — finish or hand off anything half-done now" ;;
         rename) [ "$OP_RENAME_SELF" = 1 ] && echo "   this pane ('${OP_RUN[1]}') will have /rename ${OP_RUN[2]} typed into it once it is idle, right after this turn ends — nothing for ${SALA_OWNER_NAME} to type" ;;
@@ -2326,8 +2326,9 @@ op_event() {  # <id> <done|stuck> <n named> <nf failed or skipped among them> <l
     return 0
 }
 # THE OP POST (what Slack gets when an operation ends; the owner reads it on a phone, so it reads at a glance). Built by op_post, sent by sala_post:
-#   finished  ONE line: "✅ *retired <name>* · asked by <session> · log <path>". None for a retire through the throwaway door (no words) that
-#             worked: routine, nothing for the owner to do (op_quiet_retire); one that is stuck, or failed or skipped a session, posts.
+#   finished  ONE line: "✅ *retired <name>* · asked by <session> · log <path>". None when nothing in the end needs the owner (op_quiet):
+#             a throwaway's retire (no words) that worked, and a relaunch (recycle, update, revive, restore, wake, lane) whose panes are
+#             all back or still relaunched by sala itself. One that is stuck, or failed or skipped a session for good, posts.
 #   stuck     "🚨 *provision on <box> is stuck*" (+ " (step <name>)" when the verb's output names the step that failed), ONE plain sentence of why
 #             (the stuck helper's own one-line result, kept to its first sentence with exit codes, paths and backticks taken out; with no such line
 #             a fixed sentence that says nothing retries it and a person finishes it), then "asked by <session> · log <path>"
@@ -2552,15 +2553,29 @@ op_dormant_why() {  # <id> → for a lane fallback, the one plain line that says
     if [ -z "$r" ]; then l=${a[1]:-}; [ -n "$l" ] && r=$(lane_state_field "$l" 3 2>/dev/null); r=$(op_plain "$r"); r=${r%.}; [ -z "$r" ] || r="reason: $r"; fi
     printf '%s\n' "$r"
 }
-op_quiet_retire() { [ "$(op_val "$1" verb)" = retire ] && [[ $(op_val "$1" nowords) == "words: none (throwaway"* ]]; }   # <id> → a throwaway ended through the no-words door: when it worked, nothing is posted
+op_quiet_retire() { [ "$(op_val "$1" verb)" = retire ] && [[ $(op_val "$1" nowords) == "words: none (throwaway"* ]]; }   # <id> → a throwaway ended through the no-words door
+op_relaunch_verb() { case "$1" in recycle|update|revive|restore|wake|lane) return 0;; esac; return 1; }   # <verb>
+# op_quiet <id> <done|stuck> → 0 when the operation's end needs nothing from the owner, so nothing is posted: a throwaway's retire
+# that worked; a relaunch that finished with every pane back or one sala still relaunches itself (a paused turn needs nothing
+# either). A lane fallback always posts: the owner reads it for why the lane is dormant.
+op_quiet() {
+    local x set
+    [ "$2" = done ] && [ -z "$(op_dormant_why "$1")" ] || return 1
+    if op_quiet_retire "$1"; then [ ${#OP_PF[@]} = 0 ] && [ ${#OP_PL[@]} = 0 ]; return; fi
+    x=$(op_val "$1" verb); op_relaunch_verb "$x" || return 1
+    [ "$x" != lane ] || [ "$(op_vals "$1" arg | head -1)" != fallback ] || return 1
+    set=$(op_val "$1" set)
+    for x in ${OP_PF[@]+"${OP_PF[@]}"}; do op_pane_later "$set" "${x%%[: ]*}" || return 1; done
+    for x in ${OP_PL[@]+"${OP_PL[@]}"}; do case "$x" in *": paused at"*) ;; *) return 1;; esac; done
+}
 op_post() {  # <id> <done|stuck> <sessions counted> <failed or skipped among them> <sessions, one per line> — the one post; OP_PF holds the failed or skipped sessions' lines (the cap counts only these), OP_PL the lines about no session
     local id="$1" st="$2" tot="$3" nf="$4" ss="$5" verb foot text step="" why x i=0 cap=5 logp rsn url cz
     verb=$(op_val "$id" verb); logp=$(op_oplog "$id"); logp=${logp/#"$HOME"/\~}; url=$(op_web_link "$id")
     op_headline "$id" "$st" "$tot" "$nf" "$ss"
     foot="asked by $(op_val "$id" from) · $([ -n "$url" ] && echo "<$url|log>" || echo "log $logp")"
     rsn=$(op_dormant_why "$id")
+    if op_quiet "$id" "$st"; then OP_POSTED=0; op_log "no post for $id: nothing in its end needs a person"; return 0; fi
     if [ "$st" = done ] && [ ${#OP_PF[@]} = 0 ] && [ ${#OP_PL[@]} = 0 ] && [ -z "$rsn" ]; then
-        if op_quiet_retire "$id"; then op_log "no post for $id: a throwaway's retire that worked"; return 0; fi   # routine: nothing for the owner to do
         sala_post "$OPE *$OPH* · $foot"; return 0; fi
     [ "$st" = stuck ] && [ "$verb" = provision ] && step=$(op_step_of "$id")
     text="$OPE *$OPH*${step:+ (step $step)}"
@@ -2650,15 +2665,15 @@ op_finish() {  # <id> done|stuck <result> — the record, one post, the hearing 
         while IFS= read -r y; do [ -n "$y" ] || continue; OP_PL+=("$y"); dl+="$nl  - $y"; done < <(set_vals "$set" paused)
     fi
     [ "$ptot" -ge "$pnf" ] || ptot=$pnf
-    op_post "$id" "$st" "$ptot" "$pnf" "$ss"   # the one post (THE OP POST, above)
+    local OP_POSTED=1; op_post "$id" "$st" "$ptot" "$pnf" "$ss"   # the one post (THE OP POST, above)
     op_event "$id" "$st" "$n" "$nf" "$line" "$res"   # stackshot hears the end too (THE OP-END EVENT, above); never changes the outcome
     if [ -n "$nowords" ]; then asked="Queued by $from at $when with no words ($nowords): $(case "$verb" in revive) echo "the session revived the sessions named, for the reason in the note";; restore) echo "the session restored the sessions named, for the reason in the note";; sleep) echo "the session put the sessions named to sleep, for the reason in the note";; wake) echo "the session woke the sessions named, for the reason in the note";; *) echo "the session ended a throwaway (the rule is in the note)";; esac)."
     else asked="Words from ${SALA_OWNER_NAME} (quoted by $from; queued at $when): \"$words\"."; fi
-    if [ "$from" = sala-watch ]; then op_log "no reply sent: $id was queued by the watch itself (no session waits on it); the Slack post stands"; op_archive "$id"; op_kick_end; return 0; fi
+    if [ "$from" = sala-watch ]; then op_log "no reply sent: $id was queued by the watch itself (no session waits on it)"; op_archive "$id"; op_kick_end; return 0; fi
     # an asker that slept (a sleep asked in the owner's words, THE ASKED SLEEP): the line would be handed to a session that is not there, or reach its front agent as a message about a sleep, and a message line wakes a sleeper
-    if [ "$verb" = sleep ] && is_sleeping "$from"; then op_log "no reply sent: $from went to sleep with op $id; the Slack post stands"; op_archive "$id"; op_kick_end; return 0; fi
+    if [ "$verb" = sleep ] && is_sleeping "$from"; then op_log "no reply sent: $from went to sleep with op $id"; op_archive "$id"; op_kick_end; return 0; fi
     local posted; posted="the result is also posted: $(sala_post_destination)"
-    if [ "$st" = done ] && [ ${#OP_PF[@]} = 0 ] && [ ${#OP_PL[@]} = 0 ] && op_quiet_retire "$id"; then posted="nothing is posted for a throwaway's retire that worked"; fi
+    [ "$OP_POSTED" = 1 ] || posted="nothing is posted: nothing in it needs a person"
     op_tell "$from" "[sala op $id] salamander $line — $st${cnt:+ ($cnt)}: $res.${dl:+$dl$nl}$asked (Automatic salamander message from the operation queue; $posted; nothing to reply to.)"
     op_archive "$id"
     op_kick_end   # the marker is archived: the next queued operation need not wait for the timer's tick

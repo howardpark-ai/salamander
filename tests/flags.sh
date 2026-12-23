@@ -1,25 +1,25 @@
 #!/usr/bin/env bash
 # The recycle FLAG, the JOB and their waits (lib/common.sh "recycle sets",
 # set_sync, recycle_job_gate, recycle_rest_left; lib/revive.sh rest_applies; lib/watch.sh sets_tick). What is checked is state and
-# that the posts and hook calls go out, never their wording.
+# that a post goes out only for what needs a person, and the hook calls, never the wording.
 #   1. THE RULE, on a table of fake panes (_set_pane_read redefined: session, state, start time), so a fleet of any size costs nothing:
 #      a flag clears when every live pane it waits for has relaunched since its time; a pane that started in the flag's own second, one
 #      with nothing to read, or one not yet back keeps it open; a retired pane does not count (N drops), one gone but still mapped does;
-#      a pane skipped by two recycles clears BOTH flags when it comes back (two ✅ posts, two hook calls); the invoking pane is a pane
+#      a pane skipped by two recycles clears BOTH flags when it comes back (no post, two hook calls); the invoking pane is a pane
 #      like another; a flag with no live panes at all closes; the open records of the old format are reconciled once (a dry run
-#      first, changing nothing; the old ones close without a post), never closing a flag with a live pane that has not relaunched.
-#   2. THE JOB: a flag raised at 15/20 reads 0/20, the same job relaunches the 15 again, one pointer and one worker; only the job's flag
-#      posts 🔄, the older one posts when it clears. The deferred list keeps one row per pane, repointed at the newest flag.
+#      first, changing nothing; none of them posts), never closing a flag with a live pane that has not relaunched.
+#   2. THE JOB: a flag raised at 15/20 reads 0/20, the same job relaunches the 15 again, one pointer and one worker; neither posts while it
+#      waits or when it clears. The deferred list keeps one row per pane, repointed at the newest flag.
 #   3. SCOPES: a revive / lane / model flag is one pane and clears on that pane alone; an all-panes flag needs every live pane.
 #   4. THE HOOK against tests/fake-recycled-client.py, a strict fake of stackshot's client: ONE call per cleared flag, flag_at = started
 #      = the flag's time, skipped empty for a full clear and the given-up panes for a partial one (a pane held past the later list's
 #      limit), nothing while a flag is open, never twice; the BAD lines the fake writes for a malformed call stay out of its log.
 #   5. THE GATE (fake clock): flags 3 min apart keep gathering, 10 min of silence resets, the 30 min cap resets, an op recycle waits for
-#      nothing, a knob at 0 turns the wait off, one short post per gathering.
+#      nothing, a knob at 0 turns the wait off, a gathering posts nothing.
 #   6b. CLOSING ONE SHORT: a routine flag (src auto, or the watchdog's CLI update) with N >= 3 closes at N-1 of N when one pane is held:
-#      one ✅ post naming it, the pane on the deferred list, one hook call with it as skipped, the later relaunch leaves the closed flag
+#      nothing posted, the pane on the deferred list, one hook call with it as skipped, the later relaunch leaves the closed flag
 #      alone; an owner's recycle, a plain one, an update from the owner's words, revive, N = 2, a flag that gave a pane up, a pane that
-#      is only resting and the invoking pane stay open as before; the first post does the same. 10e runs it end to end: a retry worker
+#      is only resting and the invoking pane stay open as before; the first report does the same. 10e runs it end to end: a retry worker
 #      lets go of the straggler and watch relaunches it from the deferred list.
 #   6. THE REST: the registry's startedAt; a pane started 10 min ago is skipped by a routine recycle and relaunched once its rest is
 #      up, an op recycle skips the rest, a knob at 0 turns it off; the real _set_pane_read on a real pane; two flags and one busy
@@ -78,16 +78,16 @@ S1="$((TT-600))-101"; flag "$S1" 3 0 recycle out=a out=b out=c
 pane a live $((TT-300)); pane b live $((TT-900)); pane c wait
 set_sync >/dev/null
 [ "$(set_val "$S1" done)" = 1 ] && [ "$(set_count "$S1" out)" = 2 ] && ! _set_out "$S1" a && ok "a (relaunched after the flag) is settled; b (before it) and c (nothing to read) stay out" || bad "S1: $(<"$SALA_SET_DIR/$S1")"
-[ "$(nposts '1/3')" = 1 ] && ok "one 🔄 post for it, the flag being the job's newest" || bad "posts: $(<"$POSTS")"
+[ ! -s "$POSTS" ] && ok "no post while the flag waits" || bad "a post with nothing for a person: $(<"$POSTS")"
 sleep 1; [ "$(hooks)" = 0 ] && ok "a flag still waiting fires no hook call" || bad "early hook: $(<"$HOOKLOG")"
 pane b live "$((TT-600))"; set_sync >/dev/null
 _set_out "$S1" b && ok "a pane that started in the flag's own second has not relaunched for it" || bad "b settled by a start inside the flag's second"
 pane b live $((TT-100)); pane c live $((TT-50)); set_sync >/dev/null
-[ "$(set_val "$S1" closed)" = 1 ] && [ "$(set_val "$S1" done)" = 3 ] && [ "$(nposts 'set closed')" = 1 ] && ok "all three back: the flag clears, one ✅ post" || bad "S1: $(<"$SALA_SET_DIR/$S1")"
+[ "$(set_val "$S1" closed)" = 1 ] && [ "$(set_val "$S1" done)" = 3 ] && [ ! -s "$POSTS" ] && ok "all three back: the flag clears, nothing posted" || bad "S1: $(<"$SALA_SET_DIR/$S1")"
 waitfor '[ "$(hooks)" -ge 1 ]' 20; sleep 1
 [ "$(hooks)" = 1 ] && [ "$(hook_with "\"flag_at\": $((TT-600)), \"result\": \"ok\", \"skipped\": \[\]")" = 1 ] && [ "$(hook_with "\"started\": $((TT-600))")" = 1 ] && nobad \
     && ok "ONE hook call for the cleared flag: started = flag_at = its time, result ok, nothing skipped" || bad "hook: $(<"$HOOKLOG")"
-set_sync >/dev/null; sleep 1; [ "$(hooks)" = 1 ] && [ "$(nposts 'set closed')" = 1 ] && ok "a closed flag is not judged again (no second post, no second call)" || bad "again: $(hooks) calls, $(nposts 'set closed') closes"
+set_sync >/dev/null; sleep 1; [ "$(hooks)" = 1 ] && [ ! -s "$POSTS" ] && ok "a closed flag is not judged again (no post, no second call)" || bad "again: $(hooks) calls; $(<"$POSTS")"
 
 echo "== 1b. a pane spawned after the flag counts as relaunched; a start time that is 0 or missing never does, and nothing crashes"
 reset_sets
@@ -109,9 +109,9 @@ flag "$SA" 4 2 recycle out=p out=q; flag "$SB" 4 2 recycle out=p out=q; set_poin
 pane p live $((TA-100)); pane q live $((TA-100))
 pane p live $((TT-60)); set_resolve "$SB" ok p "p relaunched on 9.9.9, 59 min after the recycle"
 ! _set_out "$SA" p && _set_out "$SA" q && [ "$(set_val "$SA" done)" = 3 ] && ok "p back: the OLDER flag drops it too (done 3/4), without its worker" || bad "SA: $(<"$SALA_SET_DIR/$SA")"
-[ "$(nposts "$(set_label "$TB")")" = 1 ] && [ "$(nposts "$(set_label "$TA")")" = 0 ] && ok "one 🔄 post, the job's (newest) flag's; the older flag posts nothing while it waits" || bad "posts: $(<"$POSTS")"
+[ ! -s "$POSTS" ] && ok "neither flag posts while it waits" || bad "posts: $(<"$POSTS")"
 pane q live $((TT-30)); set_resolve "$SB" ok q "q relaunched on 9.9.9, 60 min after the recycle"
-[ "$(set_val "$SB" closed)" = 1 ] && [ "$(set_val "$SA" closed)" = 1 ] && [ "$(nposts '· 4/4 · set closed')" = 2 ] && ok "q back: both flags clear, a ✅ post each" || bad "SA/SB: $(<"$SALA_SET_DIR/$SA") / $(<"$SALA_SET_DIR/$SB"); $(<"$POSTS")"
+[ "$(set_val "$SB" closed)" = 1 ] && [ "$(set_val "$SA" closed)" = 1 ] && [ ! -s "$POSTS" ] && ok "q back: both flags clear, nothing posted" || bad "SA/SB: $(<"$SALA_SET_DIR/$SA") / $(<"$SALA_SET_DIR/$SB"); $(<"$POSTS")"
 waitfor '[ "$(hooks)" -ge 2 ]' 20; sleep 1
 [ "$(hooks)" = 2 ] && [ "$(hook_with "\"flag_at\": $TA,")" = 1 ] && [ "$(hook_with "\"flag_at\": $TB,")" = 1 ] && [ "$(hook_with '"skipped": \[\]')" = 2 ] && nobad \
     && ok "two hook calls, one per flag, each with its own time and nothing skipped" || bad "hooks: $(<"$HOOKLOG")"
@@ -122,15 +122,15 @@ S3="$((TT-500))-301"; flag "$S3" 4 0 recycle out=r1 out=lost1 out=s1 out=s2
 pane r1 gone; pane lost1 gone; pane s1 live $((TT-10)); pane s2 live $((TT-10))
 set_sync >/dev/null
 [ "$(set_val "$S3" total)" = 3 ] && [ "$(set_count "$S3" out)" = 1 ] && _set_out "$S3" lost1 && [ "$(set_val "$S3" closed)" = 0 ] && ok "r1 (gone, not in the pane map: retired) does not count (N 4 → 3); lost1 (gone but still mapped) keeps the flag open" || bad "S3: $(<"$SALA_SET_DIR/$S3")"
-[ -n "$(post 'r1')" ] && ok "the flag's post names r1" || bad "no post names r1: $(<"$POSTS")"
+[ ! -s "$POSTS" ] && ok "a flag still waiting posts nothing" || bad "a post with nothing for a person: $(<"$POSTS")"
 pane lost1 live $((TT-5)); set_sync >/dev/null
-[ "$(set_val "$S3" closed)" = 1 ] && [ "$(set_val "$S3" done)" = 3 ] && [ "$(nposts '3/3 · set closed')" = 1 ] && ok "lost1 back: 3/3, closed" || bad "S3: $(<"$SALA_SET_DIR/$S3")"
+[ "$(set_val "$S3" closed)" = 1 ] && [ "$(set_val "$S3" done)" = 3 ] && [ ! -s "$POSTS" ] && ok "lost1 back: 3/3, closed" || bad "S3: $(<"$SALA_SET_DIR/$S3")"
 
 echo "== 3b. a flag with no live panes at all closes"
 reset_sets; : > "$SALA_SIDECAR"; mapped someoneelse
 S3b="$((TT-400))-311"; flag "$S3b" 2 0 recycle out=g1 out=g2; pane g1 gone; pane g2 gone
 set_sync >/dev/null; waitfor '[ "$(hooks)" -ge 1 ]' 20
-[ "$(set_val "$S3b" closed)" = 1 ] && [ "$(set_val "$S3b" total)" = 0 ] && [ "$(nposts 'set closed')" = 1 ] && [ "$(hooks)" = 1 ] && ok "both retired: the flag closes (0/0), one post, one call" || bad "S3b: $(<"$SALA_SET_DIR/$S3b") $(<"$POSTS")"
+[ "$(set_val "$S3b" closed)" = 1 ] && [ "$(set_val "$S3b" total)" = 0 ] && [ ! -s "$POSTS" ] && [ "$(hooks)" = 1 ] && ok "both retired: the flag closes (0/0), nothing posted, one call" || bad "S3b: $(<"$SALA_SET_DIR/$S3b") $(<"$POSTS")"
 
 echo "== 4. the job: a flag raised at 15/20 reads 0/20, the same job relaunches the 15 again, one pointer, 🔄 only for the newest flag"
 reset_sets; : > "$SALA_SIDECAR"
@@ -145,11 +145,11 @@ set_sync >/dev/null
 set_superseded "$SA" && ! set_superseded "$SB" && [ "$(<"$(_set_scope_file recycle)")" = "$SB" ] && [ "$(ls "$SALA_SET_DIR"/current.* | wc -l)" = 1 ] && ok "one job: the pointer names the newest flag only, the older flag is superseded (its worker stops at its next tick)" || bad "pointer: $(<"$(_set_scope_file recycle)")"
 mapfile -t ARGS < <(for i in $(seq 1 15); do pane "p$i" live $((TB+60)); printf '%s\n%s\n%s\n' ok "p$i" "p$i relaunched again"; done)
 set_resolve "$SB" "${ARGS[@]}"
-[ "$(set_val "$SB" done)" = 15 ] && [ "$(nposts '15/20')" = 1 ] && [ "$(nposts "$(set_label "$TA")")" = 0 ] && ok "the 15 relaunched again: 🔄 15/20 under the newest flag, nothing under the older one" || bad "posts: $(grep -c . "$POSTS") $(post '15/20' | head -3)"
+[ "$(set_val "$SB" done)" = 15 ] && [ ! -s "$POSTS" ] && ok "the 15 relaunched again: 15/20 under the newest flag, nothing posted" || bad "posts: $(<"$POSTS")"
 [ "$(set_val "$SA" closed)" = 0 ] && ok "the older flag still waits for p16..p20" || bad "SA closed early"
 mapfile -t ARGS < <(for i in $(seq 16 20); do pane "p$i" live $((TB+120)); printf '%s\n%s\n%s\n' ok "p$i" "p$i relaunched"; done)
 set_resolve "$SB" "${ARGS[@]}"
-[ "$(set_val "$SB" closed)" = 1 ] && [ "$(set_val "$SA" closed)" = 1 ] && [ "$(set_val "$SA" done)" = 20 ] && [ "$(nposts '20/20 · set closed')" = 2 ] && ok "the last five back: BOTH flags clear at 20/20, a ✅ post each" || bad "SA/SB: $(<"$SALA_SET_DIR/$SA" | head -12 | paste -sd' ' -)"
+[ "$(set_val "$SB" closed)" = 1 ] && [ "$(set_val "$SA" closed)" = 1 ] && [ "$(set_val "$SA" done)" = 20 ] && [ ! -s "$POSTS" ] && ok "the last five back: BOTH flags clear at 20/20, nothing posted" || bad "SA/SB: $(<"$SALA_SET_DIR/$SA" | head -12 | paste -sd' ' -)"
 waitfor '[ "$(hooks)" -ge 2 ]' 20; sleep 1; [ "$(hooks)" = 2 ] && nobad && ok "two hook calls, one per flag" || bad "hooks: $(<"$HOOKLOG")"
 
 echo "== 4b. the deferred list keeps one row per pane, repointed at the newest flag"
@@ -189,7 +189,7 @@ set_giveup_pane u "held for 3 h by background work, so this recycle stopped wait
 sleep 1; [ "$(set_val "$SP" closed)" = 0 ] && [ "$(hooks)" = 0 ] && ok "u given up, v still out: the flag is open, no call" || bad "SP: $(<"$SALA_SET_DIR/$SP"); $(<"$HOOKLOG")"
 set_giveup_pane v "held for 3 h by a busy turn, so this recycle stopped waiting for it"
 waitfor '[ "$(hooks)" -ge 1 ]' 20; sleep 1
-[ "$(set_val "$SP" closed)" = 1 ] && [ "$(nposts 'closed at 1/3')" = 1 ] && ok "v given up too: the flag closes \"at 1/3\" with the given-up wording, once" || bad "SP: $(<"$SALA_SET_DIR/$SP"); $(<"$POSTS")"
+[ "$(set_val "$SP" closed)" = 1 ] && [ ! -s "$POSTS" ] && ok "v given up too: the flag closes at 1/3; sala still relaunches both, so nothing is posted" || bad "SP: $(<"$SALA_SET_DIR/$SP"); $(<"$POSTS")"
 [ "$(hooks)" = 1 ] && [ "$(hook_with "\"flag_at\": $((TT-4000)),")" = 1 ] && [ "$(hook_with '"result": "partial", "skipped": \["u", "v"\]')" = 1 ] && nobad \
     && ok "ONE call: partial, the two given-up panes as skipped, flag_at = started = the flag's time" || bad "hook: $(<"$HOOKLOG")"
 set_giveup_pane u "again"; sleep 1; [ "$(hooks)" = 1 ] && ok "a closed flag takes no second give-up and fires no second call" || bad "hooks: $(<"$HOOKLOG")"
@@ -214,9 +214,9 @@ short_case() {   # <id suffix> <total> <done> <src> [extra kv…] — a flag wit
 short_case 611 5 3 auto
 [ "$(set_val "$SS" closed)" = 1 ] && [ "$(set_val "$SS" done)/$(set_val "$SS" total)" = 4/5 ] && [ "$(set_count "$SS" out)" = 0 ] && [ "$(set_count "$SS" gave)" = 0 ] && set_vals "$SS" short | grep -q '^bb: ' \
     && ok "N=5, a routine flag (src auto), 4 back and bb held: the flag closes at 4/5, bb recorded as left behind (short=), nothing given up" || bad "SS: $(<"$SALA_SET_DIR/$SS")"
-[ "$(nposts '4/5 relaunched · set closed')" = 1 ] && [ "$(nposts 'bb still holds')" = 1 ] && [ "$(nposts 'closed at')" = 0 ] && [ "$(nposts 'claude.ai')" = 0 ] \
-    && ok "ONE ✅ post: 4/5 relaunched, set closed, naming bb as still holding (no \"closed at\", no \"check it on claude.ai\")" || bad "posts: $(<"$POSTS")"
-[[ $(post 'bb still holds') == *"sala relaunches it once it is free"* ]] && ok "the post says sala relaunches it once it is free" || bad "post: $(post 'bb still holds')"
+[ ! -s "$POSTS" ] \
+[ ! -s "$POSTS" ] && ok "the flag closed one short: nothing posted, sala still relaunches bb" || bad "a post with nothing for a person: $(<"$POSTS")"
+set_vals "$SS" skip | grep -q 'sala relaunches it once it is free' && ok "the set records that sala relaunches bb once it is free" || bad "set: $(<"$SALA_SET_DIR/$SS")"
 [ "$(grep -c . "$SALA_DEFERRED")" = 1 ] && [ "$(drow bb 6)" = "$SS" ] && [ "$(drow bb 5)" = 0 ] && ok "bb is on the deferred list, one row, its set the closed flag" || bad "deferred: $(<"$SALA_DEFERRED")"
 waitfor '[ "$(hooks)" -ge 1 ]' 20; sleep 1
 [ "$(hooks)" = 1 ] && [ "$(hook_with '"skipped": \["bb"\]')" = 1 ] && [ "$(hook_with "\"flag_at\": $((TT-3600)),")" = 1 ] && nobad && ok "ONE hook call for the flag, bb as skipped" || bad "hook: $(<"$HOOKLOG")"
@@ -227,13 +227,13 @@ sleep 1; [ "$(hooks)" = 1 ] && ok "and no second hook call" || bad "hooks: $(<"$
 short_case 612 5 3 update routine=1
 [ "$(set_val "$SS" closed)" = 1 ] && set_vals "$SS" short | grep -q '^bb: ' && ok "the watchdog's CLI update (src update, routine=1) closes one short as well" || bad "SS: $(<"$SALA_SET_DIR/$SS")"
 short_case 613 3 1 auto
-[ "$(set_val "$SS" closed)" = 1 ] && [ "$(nposts '2/3 relaunched · set closed')" = 1 ] && ok "N=3 is the smallest scope: 2/3 closes" || bad "SS: $(<"$SALA_SET_DIR/$SS"); $(<"$POSTS")"
+[ "$(set_val "$SS" closed)" = 1 ] && [ ! -s "$POSTS" ] && ok "N=3 is the smallest scope: 2/3 closes" || bad "SS: $(<"$SALA_SET_DIR/$SS"); $(<"$POSTS")"
 
 i=0
 for srcv in op-recycle recycle update revive; do
     i=$((i + 1)); short_case 62$i 5 3 "$srcv"
-    [ "$(set_val "$SS" closed)" = 0 ] && [ "$(set_count "$SS" out)" = 1 ] && _set_out "$SS" bb && [ "$(set_count "$SS" short)" = 0 ] && [ ! -s "$SALA_DEFERRED" ] && [ "$(nposts 'set closed')" = 0 ] && [ "$(nposts '4/5')" = 1 ] \
-        && ok "src $srcv (not routine): 4 of 5 back and bb held: the flag STAYS OPEN, bb outstanding, only the 🔄 post, nothing deferred" || bad "src $srcv: $(<"$SALA_SET_DIR/$SS"); $(<"$POSTS")"
+    [ "$(set_val "$SS" closed)" = 0 ] && [ "$(set_count "$SS" out)" = 1 ] && _set_out "$SS" bb && [ "$(set_count "$SS" short)" = 0 ] && [ ! -s "$SALA_DEFERRED" ] && [ ! -s "$POSTS" ] \
+        && ok "src $srcv (not routine): 4 of 5 back and bb held: the flag STAYS OPEN, bb outstanding, nothing posted, nothing deferred" || bad "src $srcv: $(<"$SALA_SET_DIR/$SS"); $(<"$POSTS")"
 done
 short_case 631 2 0 auto
 [ "$(set_val "$SS" closed)" = 0 ] && [ "$(set_val "$SS" done)/$(set_val "$SS" total)" = 1/2 ] && _set_out "$SS" bb && [ ! -s "$SALA_DEFERRED" ] && ok "N=2 (one back, one held): stays open as before" || bad "SS: $(<"$SALA_SET_DIR/$SS")"
@@ -254,12 +254,12 @@ set_resolve "$SS" ok a "a relaunched"
 reset_sets; : > "$SALA_SIDECAR"; mapped bb
 SS="$((TT-300))-641"; set_create "$SS" Recycle recycle 5 4 9.9.9 0 src=auto fscope=all hook=1 out=bb "skip=bb: registry says 'busy' (a turn is running for 12 min)" force=1
 set_report "$SS"
-[ "$(set_val "$SS" closed)" = 1 ] && [ "$(nposts '4/5 relaunched · set closed')" = 1 ] && [ "$(nposts 'bb still holds')" = 1 ] && [ "$(nposts 'closed at')" = 0 ] && [ "$(drow bb 5)" = 1 ] \
-    && ok "the first post of a routine recycle (4 back, bb busy): one ✅ post, the flag closed, bb deferred with the set's force" || bad "SS: $(<"$SALA_SET_DIR/$SS"); $(<"$POSTS"); $(<"$SALA_DEFERRED")"
+[ "$(set_val "$SS" closed)" = 1 ] && [ ! -s "$POSTS" ] && [ "$(drow bb 5)" = 1 ] \
+    && ok "the first post of a routine recycle (4 back, bb busy): nothing posted, the flag closed, bb deferred with the set's force" || bad "SS: $(<"$SALA_SET_DIR/$SS"); $(<"$POSTS"); $(<"$SALA_DEFERRED")"
 reset_sets; : > "$SALA_SIDECAR"; mapped bb
 SS="$((TT-300))-642"; set_create "$SS" Recycle recycle 5 4 9.9.9 0 src=op-recycle fscope=all hook=1 out=bb "skip=bb: registry says 'busy' (a turn is running for 12 min)"
 set_report "$SS"
-[ "$(set_val "$SS" closed)" = 0 ] && [ "$(nposts '4/5 relaunched')" = 1 ] && [ "$(nposts 'set closed')" = 0 ] && [ ! -s "$SALA_DEFERRED" ] && ok "the first post of an owner's recycle: ⚠️ 4/5, the flag open, nothing deferred (as before)" || bad "SS: $(<"$SALA_SET_DIR/$SS"); $(<"$POSTS")"
+[ "$(set_val "$SS" closed)" = 0 ] && [ ! -s "$POSTS" ] && [ ! -s "$SALA_DEFERRED" ] && ok "the report of an owner's recycle: 4/5, the flag open, nothing deferred (as before)" || bad "SS: $(<"$SALA_SET_DIR/$SS"); $(<"$POSTS")"
 
 echo "== 7. the old-format sets at upgrade: one reconcile, a dry run first"
 reset_sets; : > "$SALA_SIDECAR"; rm -f "$SALA_SET_DIR/.reconciled"
@@ -273,7 +273,7 @@ b=$(snap); d=$(set_sync --dry-run); a=$(snap)
 [[ $d == *"$OLD"* ]] && [[ $d == *"$ANC"* ]] && [[ $d != *"$BUSY"* ]] && ok "and names the two it would close, not the one whose pane has not relaunched" || bad "dry run said: $d"
 set_sync >/dev/null; waitfor '[ "$(hooks)" -ge 1 ]' 20; sleep 1
 [ "$(set_val "$OLD" closed)" = 1 ] && [ "$(set_val "$ANC" closed)" = 1 ] && [ "$(set_val "$BUSY" closed)" = 0 ] && [ -e "$SALA_SET_DIR/.reconciled" ] && ok "reconcile: both old flags closed by the rule, the one with a live pane that has not relaunched stays open" || bad "after: $(set_val "$OLD" closed)$(set_val "$ANC" closed)$(set_val "$BUSY" closed)"
-[ "$(nposts "$(set_label "${OLD%%-*}")")" = 1 ] && [ "$(nposts "$(set_label "${ANC%%-*}")")" = 0 ] && ok "the 25 h old one posts its ✅; the 55 h old one (past SALA_SET_QUIET_AFTER) closes without a post" || bad "posts: $(<"$POSTS")"
+[ ! -s "$POSTS" ] && ok "neither old flag posts when it closes" || bad "posts: $(<"$POSTS")"
 [ "$(hooks)" = 1 ] && [ "$(hook_with "\"flag_at\": ${OLD%%-*},")" = 1 ] && ok "and only the first fires its hook call" || bad "hooks: $(<"$HOOKLOG")"
 grep -q "settled Recycle .* ($OLD)" "$RLOG" && grep -q "settled Recycle .* ($ANC)" "$RLOG" && ok "what it closed is in the log" || bad "log: $(grep 'sets:' "$RLOG")"
 : > "$POSTS"; set_sync >/dev/null; [ ! -s "$POSTS" ] && ok "a second pass changes nothing" || bad "second pass posted: $(<"$POSTS")"
@@ -297,8 +297,8 @@ gate $((TT+1799)) auto $keys >/dev/null; r5=$?; gate $((TT+1800)) auto $keys >/d
 gather_clear
 gate $TT op-recycle k1 >/dev/null && ok "an op recycle (Rowan's words) waits for nothing" || bad "op-recycle gathered"
 SALA_RECYCLE_GATHER=0 gate $TT auto k1 >/dev/null && SALA_RECYCLE_GATHER_MAX=0 gate $TT auto k1 >/dev/null && ok "a knob at 0 turns the wait off" || bad "a knob at 0 still waited"
-gather_clear; : > "$POSTS"; gate $TT auto k1 >/dev/null; gather_note "line one"; gather_note "line one"
-[ "$(nposts "line one")" = 1 ] && ok "one short post per gathering" || bad "posts: $(<"$POSTS")"
+gather_clear; : > "$POSTS"; gate $TT auto k1 >/dev/null
+[ ! -s "$POSTS" ] && ok "a gathering posts nothing" || bad "posts: $(<"$POSTS")"
 _set_put "$SJ" closed 1; gate $((TT+5)) auto k9 >/dev/null && [ -z "$(_job_get gather_first)" ] && ok "no unfinished job: a flag starts it at once, and the gathering is forgotten" || bad "gate with a finished job gathered"
 . "$ROOT/lib/common.sh"   # the real _now_r and _set_pane_read again
 
@@ -338,18 +338,18 @@ export SALA_RETRY_EVERY=2 SALA_RETRY_WINDOW=120
 mk ra "$RA"; mk rb "$RB" -e FAKE_STARTED_AT=$((TT-3600)); fake_up ra rb
 export SALA_RECYCLE_REST=40   # a loaded runner can take many seconds to reach the sweep: ra must still be resting then (it is waited for below, up to 160 s)
 out=$("$SALA" recycle --force 2>&1); echo "$out" | grep -q 'recycle started' || bad "recycle did not start: $out"
-waitfor '[ -n "$(post "resting until")" ]' 120 && ok "the left-behind post names ra as resting until a time" || bad "no rest post: $(<"$POSTS"; tail -20 "$RLOG")"
+waitfor 'grep -q "resting until" "$SALA_SET_DIR/$(newest_set)" 2>/dev/null' 120 && [ ! -s "$POSTS" ] && ok "the set names ra as resting until a time, and nothing is posted" || bad "no rest note: $(<"$POSTS"; tail -20 "$RLOG")"
 [ "$(starts "$RB")" = 2 ] && ok "rb (an hour old) was relaunched at once" || bad "rb starts: $(starts "$RB")"
 [ "$(starts "$RA")" = 1 ] && ok "ra (started seconds ago) was not relaunched by the sweep" || bad "ra starts: $(starts "$RA")"
 S10=$(newest_set); [ "$(set_val "$S10" src)" = recycle ] && [ "$(set_val "$S10" fscope)" = all ] && ok "the flag record: src recycle, scope all" || bad "set: $(<"$SALA_SET_DIR/$S10")"
 waitfor '[ "$(starts "$RA")" = 2 ]' 160 && ok "its rest over, the retry worker relaunched it" || bad "ra never relaunched: $(tail -12 "$RLOG")"
-waitfor '[ "$(set_val "$S10" closed)" = 1 ]' 60 && [ "$(nposts 'set closed')" = 1 ] && ok "the flag cleared: one ✅ post" || bad "set: $(<"$SALA_SET_DIR/$S10")"
+waitfor '[ "$(set_val "$S10" closed)" = 1 ]' 60 && [ ! -s "$POSTS" ] && ok "the flag cleared, nothing posted" || bad "set: $(<"$SALA_SET_DIR/$S10")"
 waitfor '[ "$(hooks)" -ge 1 ]' 30; sleep 1; [ "$(hooks)" = 1 ] && nobad && ok "one hook call for the flag" || bad "hooks: $(<"$HOOKLOG")"
 wait_lock; waitfor '[ "$(workers)" = 0 ]' 40 || bad "the retry worker did not finish"
 : > "$POSTS"; : > "$HOOKLOG"
 export SALA_RECYCLE_REST=0; "$SALA" recycle --force >/dev/null 2>&1; wait_lock
 waitfor '[ "$(hooks)" -ge 1 ]' 40
-waitfor '[ "$(starts "$RA")" = 3 ]' 80 && [ -z "$(post 'resting until')" ] && ok "SALA_RECYCLE_REST=0: a pane that relaunched seconds ago is relaunched again, no wait" || bad "knob 0: ra starts $(starts "$RA"); $(<"$POSTS")"
+waitfor '[ "$(starts "$RA")" = 3 ]' 80 && [ ! -s "$POSTS" ] && ok "SALA_RECYCLE_REST=0: a pane that relaunched seconds ago is relaunched again, no wait" || bad "knob 0: ra starts $(starts "$RA"); $(<"$POSTS")"
 wait_lock; waitfor '[ "$(workers)" = 0 ]' 40
 
 echo "== 10c. two flags, one busy pane: both clear when it is finally relaunched (an op recycle, with no rest, is the second)"
@@ -358,14 +358,14 @@ $T kill-server 2>/dev/null; sleep 1; tmux_socket_rm; kill_fake_claude "$FAKEBIN"
 RC=$(uuid 43); RD=$(uuid 44)
 mk rc "$RC"; mk rd "$RD"; draft rc; draft rd; fake_up rc rd
 export SALA_RECYCLE_REST=600 SALA_RETRY_EVERY=3 SALA_RETRY_WINDOW=300
-"$SALA" recycle --force >/dev/null 2>&1; waitfor '[ -n "$(post "· 0/2 relaunched")" ]' 120 && ok "the first (routine) recycle leaves both panes: they hold unsent text" || bad "no first post: $(<"$POSTS")"
+"$SALA" recycle --force >/dev/null 2>&1; waitfor '[ "$(set_val "$(newest_set)" reported)" = 1 ] && [ "$(set_count "$(newest_set)" out)" = 2 ]' 120 && [ ! -s "$POSTS" ] && ok "the first (routine) recycle leaves both panes: they hold unsent text" || bad "first set: $(slurp "$SALA_SET_DIR/$(newest_set)"); $(<"$POSTS")"
 wait_lock; S1A=$(newest_set); sleep 1
 SALA_FLAG_SRC=op-recycle "$SALA" recycle --force >/dev/null 2>&1; waitfor '[ "$(set_count "$(newest_set)" out)" = 2 ] && [ "$(newest_set)" != "$S1A" ]' 120 && ok "a second recycle (from Rowan's words) opens a second flag" || bad "no second set: $(ls "$SALA_SET_DIR")"
 wait_lock; S1B=$(newest_set)
 [ "$(set_val "$S1B" src)" = op-recycle ] && set_superseded "$S1A" && ok "the second flag has source op-recycle and took the job over: one job, the first flag superseded" || bad "S1B: $(<"$SALA_SET_DIR/$S1B")"
 undraft rc; undraft rd
 waitfor '[ "$(set_val "$S1A" closed)" = 1 ] && [ "$(set_val "$S1B" closed)" = 1 ]' 200 && ok "both panes relaunched: BOTH flags are closed" || bad "A: $(<"$SALA_SET_DIR/$S1A") B: $(<"$SALA_SET_DIR/$S1B"); $(tail -15 "$RLOG")"
-[ "$(nposts 'set closed')" = 2 ] && ok "a ✅ post each" || bad "closed posts: $(nposts 'set closed'): $(<"$POSTS")"
+[ ! -s "$POSTS" ] && ok "neither flag posts" || bad "posts: $(<"$POSTS")"
 waitfor '[ "$(hooks)" -ge 2 ]' 40; sleep 1; [ "$(hooks)" = 2 ] && [ "$(hook_with "\"flag_at\": ${S1A%%-*},")" = 1 ] && [ "$(hook_with "\"flag_at\": ${S1B%%-*},")" = 1 ] && nobad && ok "two hook calls, one per flag" || bad "hooks: $(<"$HOOKLOG")"
 wait_lock; waitfor '[ "$(workers)" = 0 ]' 60 || bad "a retry worker is still running (one job, one worker, finishing)"
 
@@ -391,7 +391,7 @@ SALA_FLAG_ROUTINE=1 "$SALA" recycle --force >/dev/null 2>&1; wait_lock
 S10e=$(newest_set)
 [ "$(set_val "$S10e" routine)" = 1 ] && [ "$(set_val "$S10e" force)" = 1 ] && ok "the flag record carries routine=1 (from the watchdog's SALA_FLAG_ROUTINE) and the run's --force" || bad "set: $(<"$SALA_SET_DIR/$S10e")"
 waitfor '[ "$(set_val "$S10e" closed)" = 1 ]' 60 && [ "$(set_val "$S10e" done)/$(set_val "$S10e" total)" = 2/3 ] && set_vals "$S10e" short | grep -q '^sala-test-rh' && ok "rf and rg back, rh holding unsent text: the flag closed at 2/3 with rh as the straggler" || bad "set: $(<"$SALA_SET_DIR/$S10e"); $(tail -8 "$RLOG")"
-[ "$(nposts '2/3 relaunched · set closed')" = 1 ] && [ "$(nposts 'closed at')" = 0 ] && ok "one ✅ post for the flag" || bad "posts: $(<"$POSTS")"
+[ ! -s "$POSTS" ] && ok "no post for the flag" || bad "posts: $(<"$POSTS")"
 awk -F'\t' '$1 == "sala-test-rh" && $5 == 1 && $6 == "'"$S10e"'" {f=1} END {exit !f}' "$SALA_DEFERRED" && ok "rh is on the deferred list with the run's force, its set the closed flag" || bad "deferred: $(cat "$SALA_DEFERRED" 2>&1)"
 waitfor 'grep -q "closed one short" "$RLOG"' 40 && waitfor '[ "$(workers)" = 0 ]' 40 && ok "the retry worker lets go of rh and ends (it does not try it beside the deferred list)" || bad "worker: $(tail -8 "$RLOG")"
 [ "$(starts "$RH")" = 1 ] && [ "$(starts "$RF")" = 2 ] && [ "$(starts "$RG")" = 2 ] && ok "rf and rg were relaunched, rh was not" || bad "starts: $(starts "$RF") $(starts "$RG") $(starts "$RH")"
@@ -413,11 +413,10 @@ watchrun() { "$SALA" watch >/dev/null 2>&1; }
 launches() { grep -c 'recycle --update --force' "$LAUNCHES" 2>/dev/null; }
 "$SALA" recycle --when-idle --from t "first request" >/dev/null; watchrun
 [ "$(launches)" = 0 ] && grep -q 'auto-recycle: .*waiting for flags to settle' "$WLG" && ok "watch: the job is unfinished, so the request is gathered (not launched), the log says when" || bad "launched $(launches); $(tail -5 "$WLG")"
-[ "$(nposts 'waiting for flags to settle')" = 1 ] && ok "one short 🔄 post for the gathering" || bad "posts: $(<"$POSTS")"
+[ ! -s "$POSTS" ] && ok "a gathering posts nothing" || bad "posts: $(<"$POSTS")"
 G1=$(_job_get gather_last); nap 1.2; "$SALA" recycle --when-idle --from t "second request" >/dev/null; watchrun
 G2=$(_job_get gather_last)
 [ "$(launches)" = 0 ] && [ -n "$G1" ] && [ "$G2" -gt "$G1" ] && ok "a second request: the clock restarted (gather_last moved), nothing launched" || bad "launched $(launches), gather_last $G1 -> $G2: $(<"$LAUNCHES")"
-[ "$(nposts 'waiting for flags to settle')" = 1 ] && ok "and no second post" || bad "posts: $(nposts 'waiting for flags to settle')"
 nap 4.5; watchrun
 [ "$(launches)" = 1 ] && ok "4 s with no new flag: ONE job started for both requests" || bad "launches: $(<"$LAUNCHES")"
 [ -z "$(ls "$SALA_STATE_DIR/recycle-requests" 2>/dev/null)" ] && ok "the two requests are served and cleared" || bad "requests left"

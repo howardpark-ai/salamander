@@ -400,7 +400,7 @@
                                  #   X-Model-Lane= or not in git is opened once as a board item (mover: the builder of the repo that owns its script) and closed when fixed. off stops the tick's pass
                                  #   (sala-unit-gaps.path still runs it when a unit file changes)
 #SALA_OP_QUEUE=on                # watch: the operation queue (`sala op <verb> … --from NAME --words "…"`, lib/op.sh): the oldest queued
-                                 #   operation started as its own sala-op-<id> unit, one at a time, under the recycle lock; one post to sala's alert destination (config BRIEFING_BOT_*) and one
+                                 #   operation started as its own sala-op-<id> unit, one at a time, under the recycle lock; a post to sala's alert destination (config BRIEFING_BOT_*) only when it needs the owner, and one
                                  #   inbox line per result. off: markers are taken and kept, nothing starts them until it is on
 #SALA_OP_REBOOT=on               # `sala op reboot --from NAME --words "…"` queues the clean reboot (= reboot --go) on the owner's words; `sala op poweroff` the same ending in a power-off. off: both refused, the owner's kill switch
 #SALA_OP_AUTOSPAWN=off          # the auto spawn door: `sala op spawn --auto --item BOARD#N --project KEY --lead NAME --from stackshot-auto` (no words) lets stackshot's server start one scoped

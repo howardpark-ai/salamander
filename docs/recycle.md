@@ -40,8 +40,12 @@ recycles was counted back in only one and the other set stayed open. Now:
   (`~/.claude/sessions/<pid>.json`, epoch ms, the process start; a relaunch is a new process). A pane retired or gone does not count
   (N drops); one gone but still in the pane map does; a pane spawned after the flag counts as relaunched; a pane whose start cannot
   be read keeps the flag open and never crashes. The rule runs on every pane relaunch (`set_resolve` → `set_sync`) and on the `watch`
-  tick (`sets_tick`), over every open Recycle and Revive set; Provision sets are untouched. Posts keep their shapes: 🔄 progress
-  (only for the job's newest flag), ✅ the flag cleared, ⚠️ closed at n/N (a partial clear).
+  tick (`sets_tick`), over every open Recycle and Revive set; Provision sets are untouched.
+- **One post per relaunch, only for what needs the owner** (`_set_close_posts`, `_set_report`): a Recycle or Revive set posts
+  nothing while panes are out, when they all come back, or when one is left for `watch` to relaunch. It posts `⚠️ … closed at n/N`
+  once, when it closes with panes given up, unless the owner was told already: each of them had its own post at the later list's
+  limit, or the operation that made the set (`op=` in the set) is still running and its result post names them. A Provision
+  set keeps its 🔄 progress and ✅ closing posts.
   A post names each pane held back on a line of its own, except that panes held for the same reason are one line with a count once more than
   5 share it (`all N sessions were relaunched 4-16 min ago on <version>: each rests 30 min, then sala relaunches it`); 5 or fewer keep their names.
 - **The job is the newest flag's run**: `sets/current.recycle` names it, one retry worker serves it, the deferred list keeps one
@@ -52,10 +56,9 @@ recycles was counted back in only one and the other set stayed open. Now:
   full clear). A pane that never goes idle cannot hold a flag forever: past `SALA_LATER_LIMIT` (3 h) on the deferred list the flag
   is cleared partly and the hook fires with that pane in skipped.
 - **A routine flag closes one pane short** (`set_resolve` and `set_report` → `_set_short_pane`, `_set_short_close`). One pane that
-  never goes idle (a builder that keeps starting background work) used to hold the whole flag open for hours: its result post,
+  never goes idle (a builder that keeps starting background work) used to hold the whole flag open for hours: its closure,
   the next flag and the panes' rest waited on it. A ROUTINE flag with exactly one pane outstanding, N (its scope's live panes) of at
-  least 3 and nothing given up, so N-1 of N relaunched, now closes at once: `✅ *Recycle <label> · 4/5 relaunched · set closed*`,
-  with a line `<session> still holds, <why>; sala relaunches it once it is free`. The straggler moves from `out=` to `short=` in the
+  least 3 and nothing given up, so N-1 of N relaunched, now closes at once, with no post. The straggler moves from `out=` to `short=` in the
   set, goes onto the deferred list (the row the retry window's end writes for a pane that stays busy; a row that names it already
   is left as it is), and the hook fires with it as skipped. The retry worker stops trying it (`the flag closed one short` in the
   log), and `watch` relaunches it once it is free and tells it again as for any deferred pane. ROUTINE is `src auto` (the watchdog's
@@ -103,8 +106,8 @@ recycles was counted back in only one and the other set stayed open. Now:
   not, and `sala ready` reads the row (not only a retry worker) when it says whether a relaunch is waiting.
 - **Gathering and rest**: a flag raised from the board, a `--when-idle` request or the CLI's auto-update
   while the job is unfinished does not reset it at once. Flags gather until `SALA_RECYCLE_GATHER` (10 min) pass with no new one,
-  never more than `SALA_RECYCLE_GATHER_MAX` (30 min) after the first, then the job resets ONCE (one short 🔄 post says it is
-  waiting and when it resets). A pane relaunched less than `SALA_RECYCLE_REST` (30 min) ago is not relaunched again for a routine
+  never more than `SALA_RECYCLE_GATHER_MAX` (30 min) after the first, then the job resets ONCE (the watch log says it is
+  waiting and when it resets; nothing is posted). A pane relaunched less than `SALA_RECYCLE_REST` (30 min) ago is not relaunched again for a routine
   flag until its rest ends. `sala op recycle` (the owner's words) skips both waits; revive, lane and model flags are not gated. A
   knob at `0` turns that wait off.
 - **Drain mode** (a pane a relaunch waits for starts nothing new): a builder that starts a background subagent or a monitor every few minutes
@@ -234,8 +237,8 @@ recycles was counted back in only one and the other set stayed open. Now:
     never reports an earlier pause**: only the relaunch that paused the pane says so (its row, closure line and posts); a relaunch of the same
     pane within the next 30 minutes that did not pause it (the pane idle and unpaused) says nothing and clears the earlier relaunch's
     `pause/<id>.resumed` marker. `tests/pause.sh` covers it.
-  - *The deferred-pane bullet* (a recycle's first post, its "n deferred" post, its 🔄 follow-ups and `sala op`'s result) is made again from the
-    pane every time it is posted, so its age is the one of that post (a 🔄 follow-up used to repeat the first post's "busy for 33 min" while the
+  - *The deferred-pane bullet* (a set's record and `sala op`'s result) is made again from the
+    pane every time it is posted, so its age is the one of that post (a repeat used to say "busy for 33 min" while the
     log read 39, 46, 57). The age of a busy pane is how long it has **held the relaunch**: the longer of the time since its registry row last
     changed and the pause's clock, which a turn that restarts does not reset. A pane that may be paused says when: `busy for 6 min (sala
     pauses it at 1 min held); sala relaunches it once it is free`, and once that time has passed `(past the 1 min pause point, sala is

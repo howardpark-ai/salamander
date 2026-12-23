@@ -1022,15 +1022,15 @@ judge() { SALA_OP_STUCK="${3:-on}" bash -c '. "$1/lib/common.sh"; . "$1/lib/op.s
 : > "$POSTS"; : > "$SALA_DEFERRED"; rm -f "$HOME/helper-runs.txt"; n0=$(evn); C1=$(sid 312); CS="$(date +%s)-9312"; mkfin "$C1" sala-test-h recycle --force
 printf '%s\n' kind=Recycle label=oplater done=2 total=3 closed=0 reported=1 out=sala-test-q2 "skip=sala-test-q2: busy for 2 h; sala relaunches it once it is free" > "$SALA_SET_DIR/$CS"; echo "set=$CS" >> "$OPS/$C1.op"
 later_row sala-test-q2 "$CS"; SALA_OP_SETTLE_WAIT=0 "$SALA" op --settle "$C1" "$CS" >/dev/null 2>&1
-P=$(post "$LG$C1.log"); [ "$(mval "$C1" state)" = done ] && [ "$(runs)" = 0 ] && has "$(sed -n 1p <<< "$P")" "2 of 3" && has "$P" "sala-test-q2" && ! grep -q '🚨' "$POSTS" \
-    && [ "$(evf result)" = partial ] && ok "the deadline with the pane on the deferred list: done, the pane named, no alarm, no claude -p" || bad "later at the deadline: state=$(mval "$C1" state) runs=$(runs) $(<"$POSTS")"
+[ "$(mval "$C1" state)" = done ] && [ "$(runs)" = 0 ] && [ "$(nops)" = 0 ] \
+    && [ "$(evf result)" = partial ] && ok "the deadline with the pane on the deferred list: done, no post, no alarm, no claude -p" || bad "later at the deadline: state=$(mval "$C1" state) runs=$(runs) $(<"$POSTS")"
 rm -f "$SALA_SET_DIR/$CS"
 D1=$(sid 313); DS="$(date +%s)-9313"; : > "$SALA_DEFERRED"; mkfin "$D1" sala-test-h recycle --force
 printf '%s\n' kind=Recycle label=oplimit done=2 total=3 closed=0 reported=1 out=sala-test-q3 > "$SALA_SET_DIR/$DS"; echo "set=$DS" >> "$OPS/$D1.op"; later_row sala-test-q3 "$DS"
 bash -c '. "$1/lib/common.sh"; set_giveup_pane sala-test-q3 "held for 3 h, so this recycle stopped waiting for it; sala still relaunches it once it is free"' _ "$ROOT" >/dev/null 2>&1
 : > "$POSTS"; judge "$D1" "$DS"
-P=$(post "$LG$D1.log"); grep -qx 'later=sala-test-q3' "$SALA_SET_DIR/$DS" && [ "$(mval "$D1" state)" = done ] && [ "$(runs)" = 0 ] && has "$P" "sala-test-q3" && ! grep -q '🚨' "$POSTS" \
-    && ok "a pane given up at the deferred list's limit: done, no alarm, the pane named" || bad "limit give-up: state=$(mval "$D1" state) set: $(slurp "$SALA_SET_DIR/$DS") $(<"$POSTS")"
+grep -qx 'later=sala-test-q3' "$SALA_SET_DIR/$DS" && [ "$(mval "$D1" state)" = done ] && [ "$(runs)" = 0 ] && [ "$(nops)" = 0 ] \
+    && ok "a pane given up at the deferred list's limit: done, no post, no alarm" || bad "limit give-up: state=$(mval "$D1" state) set: $(slurp "$SALA_SET_DIR/$DS") $(<"$POSTS")"
 rm -f "$SALA_SET_DIR/$DS"
 # a pane nothing brings back is still stuck: listed first; a row alone (a give-up that was not the limit's) is not a relaunch to come
 : > "$POSTS"; : > "$SALA_DEFERRED"; M1=$(sid 314); MS="$(date +%s)-9314"; mkfin "$M1" sala-test-h recycle --force

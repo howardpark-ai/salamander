@@ -365,9 +365,6 @@ b=$(hold_bullet_fresh sala-test-h "sala-test-h: relaunched only 15 min ago (on 2
 [ "$b" = "sala-test-h: relaunched only 15 min ago (on 2.1.317); sala relaunches it then" ] && ok "a bullet that is no held-pane bullet passes through as it was" || bad "fresh passthrough: $b"
 b=$(hold_bullet_fresh sala-test-gone "sala-test-gone: busy for 33 min; sala relaunches it once it is free")
 [ "$b" = "sala-test-gone: busy for 33 min; sala relaunches it once it is free" ] && ok "a pane that cannot be read now keeps its stored bullet (never one with no age)" || bad "fresh, no pane: $b"
-set_create 9999-2 Recycle all 2 0 9.9.9 1 "out=sala-test-h" "skip=sala-test-h: busy for 33 min; sala relaunches it once it is free"
-out=$(SALA_PAUSE_AFTER=900 _set_pending_bullets 9999-2 2>&1)
-has "$out" "sala-test-h: busy for 40 min (past the 15 min pause point" && ! has "$out" "33 min" && ok "the follow-up's bullet is the live one, not the first post's" || bad "pending bullets: $out"
 out=$(post_group_bullets "a: busy for 1 min (sala pauses it at 15 min held); sala relaunches it once it is free" "b: busy for 2 min (sala pauses it at 15 min held); sala relaunches it once it is free" "c: busy (sala pauses it at 15 min held); sala relaunches it once it is free" "d: busy; sala relaunches it once it is free" "e: busy for 9 min; sala relaunches it once it is free" "f: busy for 7 min (past the 15 min pause point, sala is retrying the pause); sala relaunches it once it is free" 2>&1)
 has "$out" "6 sessions" && ok "six panes held busy, with or without an age or a pause note: grouped into one line ($out)" || bad "grouped: $out"
 rm -f "$PD/$UH".*
@@ -417,9 +414,10 @@ echo "== r: the retry worker wakes for the pause's deadline, not at its next SAL
 revive_only sala-test-r; age_clock "$UR" 100; wait_lock
 RP=$(tmux display -p -t sala-test-r '#{pane_id}'); : > "$POSTS"
 setsid "$SALA" revive --retry-worker --force -- "$RP|sala-test-r|sala-test-r:0|$(cpid r)" </dev/null >> "$HOME/worker.log" 2>&1 &
+RW=$!
 waitfor '[ "$(starts "$UR")" = 2 ]' 120 && [ "$(terms "$UR")" = 1 ] && [ "$(escs "$UR")" = 0 ] && ok "the worker tried the pane at the clock's deadline (a sleep of 30 s, not 300 s) and the pause relaunched it" || bad "r: starts $(starts "$UR") terms $(terms "$UR") $(tail -5 "$HOME/worker.log")"
 waitfor 'has "$(slurp "$HOME/worker.log")" "sala-test-r:0: relaunched on"' 30 && has "$(slurp "$HOME/worker.log")" 'paused — its running turn was cut' && ok "the worker's log says the pane was paused and relaunched" || bad "worker log: $(tail -5 "$HOME/worker.log")"
-waitfor 'has "$(slurp "$POSTS")" "paused at"' 60 && ok "the closure post says the session was paused" || bad "closure: $(slurp "$POSTS")"
+waitfor "! kill -0 $RW 2>/dev/null" 60 && [ ! -s "$POSTS" ] && ok "the worker is done and posted nothing: a paused session that came back needs no person" || bad "closure: $(slurp "$POSTS")"
 
 echo "== q: a pane that said ready but is still busy, past its clock: the worker pauses it at once (no first-pass floor, no SALA_READY_WAIT of ${SALA_READY_WAIT}s first)"
 revive_only sala-test-q; age_clock "$UQ" 100; wait_lock

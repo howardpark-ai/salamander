@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Recycle sets, the invoking pane (split out of tests/sets.sh so the two halves run side by side). The
-# set's state and that its posts go out, never their wording: the invoking pane counted outstanding at once while
-# the first post goes out, its relaunch by the self-worker settling it; a clean recycle from the invoking pane relaunching
+# set's state and that it posts only for what needs a person, never the wording: the invoking pane counted outstanding at once while
+# the sweep runs, its relaunch by the self-worker settling it; a clean recycle from the invoking pane relaunching
 # that pane too; the invoking pane failing outright → the set closed at 1/2, posted once; the invoking pane handed to a
 # retry worker → the worker relaunches it and closes the set. Slack stubbed to a file (SALA_NOTIFY_CMD), no post-recycle
 # command. Isolated HOME, a private tmux socket, the compiled fake claude (tests/fake-claude.c).
@@ -48,11 +48,11 @@ export SALA_RETRY_EVERY=4 SALA_RETRY_WINDOW=120
 SP=$(tmux display -p -t sala-test-sm '#{pane_id}'); S5="$(date +%s)-$$"; set_point recycle "$S5"
 SALA_RECYCLE=1 SALA_SET="$S5" SALA_SET_SELF="$SP" SALA_SKIP_PANE="$SP" "$SALA" revive --force >/dev/null 2>&1
 [ "$(set_val "$S5" total)" = 3 ] && [ "$(set_val "$S5" done)" = 1 ] && grep -qx 'out=sala-test-sm' "$SALA_SET_DIR/$S5" && ok "the sweep wrote N=3 (the invoking pane counted, outstanding), n=1" || bad "set after the sweep: $(<"$SALA_SET_DIR/$S5")"
-[ -n "$(post 'relaunched*')" ] && ok "the sweep's first post is out at once, before the invoking pane is back" || bad "first post: $(show)"
+[ ! -s "$POSTS" ] && ok "the sweep posts nothing before the invoking pane is back" || bad "a post: $(show)"
 SALA_SET="$S5" "$SALA" revive --self-worker "$SP" >/dev/null 2>&1 && ok "the self-worker relaunched the invoking pane" || bad "self-worker failed: $(tail -5 "$RLOG")"
 [ "$(set_val "$S5" done)" = 2 ] && ! grep -qx 'out=sala-test-sm' "$SALA_SET_DIR/$S5" && [ "$(set_val "$S5" closed)" = 0 ] && ok "its relaunch settled it in the set: 2/3, still open for s2" || bad "invoking-pane closure: $(<"$SALA_SET_DIR/$S5")"
-set_report "$S5"; [ "$(nposts 'relaunched*')" = 1 ] && ok "the first post is made once" || bad "first post made twice"
-undraft s2; waitfor '[ -n "$(post "· 3/3 · set closed*")" ]' 60 && ok "s2's closure closes the set: · 3/3 · set closed" || bad "no s2 closure: $(show)"
+set_report "$S5"; [ ! -s "$POSTS" ] && ok "a second report posts nothing either" || bad "a post: $(show)"
+undraft s2; waitfor '[ "$(set_val "$S5" closed)" = 1 ]' 60 && [ ! -s "$POSTS" ] && ok "s2's closure closes the set: 3/3, and nothing is posted" || bad "no s2 closure: $(cat "$SALA_SET_DIR/$S5"; show)"
 show; waitfor '[ "$(workers)" = 0 ]' 20 || bad "the retry worker did not finish"
 $T kill-session -t sala-test-sm; $T kill-session -t sala-test-s1; $T kill-session -t sala-test-s2; : > "$POSTS"
 echo "== a clean recycle from the invoking pane: the invoking pane relaunched too, its claude slow to register"
@@ -60,9 +60,10 @@ echo "== a clean recycle from the invoking pane: the invoking pane relaunched to
 mk cm "$(uuid 14)" -e FAKE_RESUME_DELAY=6000; mk c1 "$(uuid 15)"; fake_up cm c1
 CP=$(tmux display -p -t sala-test-cm '#{pane_id}')
 out=$(TMUX_PANE="$CP" "$SALA" recycle --force 2>&1); echo "$out" | grep -q 'recycle started' || bad "recycle did not start: $out"
-waitfor '[ "$(nposts Recycle)" -ge 1 ]' 120; wait_lock
 waitfor '[ "$(grep -c "^start $(uuid 14)" "$FAKE_LOG")" = 2 ] && [ "$(grep -c "^start $(uuid 15)" "$FAKE_LOG")" = 2 ]' 40 && ok "both panes relaunched, the invoking pane's own included" || bad "clean recycle: $(cat "$FAKE_LOG"; tail -20 "$RLOG")"
+wait_lock
 CS=$(cat "$(_set_scope_file recycle)" 2>/dev/null); [ "$(set_val "$CS" done)" = 2 ] && ! grep -q '^out=' "$SALA_SET_DIR/$CS" && ok "the set: 2/2, nothing outstanding (the invoking pane counted relaunched although its row landed past the window)" || bad "clean recycle set: $(slurp "$SALA_SET_DIR/$CS")"
+[ ! -s "$POSTS" ] && ok "a clean recycle posts nothing" || bad "a post: $(show)"
 show; $T kill-session -t sala-test-cm; $T kill-session -t sala-test-c1; : > "$POSTS"
 echo "== the invoking pane fails outright, nothing else left behind: the set closed at 1/2, once"
 # the resume comes up and dies 10 s in (the pane's foreground command reads `claude` meanwhile): a 1 s poll once
@@ -83,7 +84,7 @@ export SALA_RETRY_EVERY=3 SALA_RETRY_WINDOW=120
 SP=$(tmux display -p -t sala-test-sh '#{pane_id}'); S7="$(date +%s)-$$"; set_point recycle "$S7"
 SALA_RECYCLE=1 SALA_SET="$S7" SALA_SET_SELF="$SP" SALA_SKIP_PANE="$SP" "$SALA" revive --force >/dev/null 2>&1
 SALA_SELF_WAIT=3 SALA_SET="$S7" "$SALA" revive --self-worker "$SP" >/dev/null 2>&1
-undraft sh; waitfor '[ -n "$(post "· 2/2 · set closed*")" ]' 60 && ok "the retry worker relaunched it and closed the set: · 2/2 · set closed" || bad "no closure: $(show; tail -10 "$RLOG")"
+undraft sh; waitfor '[ "$(set_val "$S7" closed)" = 1 ]' 60 && [ ! -s "$POSTS" ] && ok "the retry worker relaunched it and closed the set: 2/2, nothing posted" || bad "no closure: $(show; tail -10 "$RLOG")"
 show; waitfor '[ "$(workers)" = 0 ]' 20 || bad "the retry worker did not finish"
 $T kill-session -t sala-test-sh; $T kill-session -t sala-test-h1; : > "$POSTS"
 echo "== the self-worker holds the inbox first: a pane busy once its inbox is held is released and handed to the retry worker; an abort releases the hold too, with no registry name (Fri Oct 30th 2026)"

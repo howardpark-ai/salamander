@@ -448,7 +448,7 @@ while [ $# -gt 0 ]; do
             # when the sweep wrote no set. Not on a dry run.
             # THE SET (common.sh, "recycle sets"): the driver names it (SALA_SET, its start and pid)
             # and makes it the current recycle set, which stops an earlier recycle's workers; the sweep writes it, the invoking
-            # pane counting in it (SALA_SET_SELF) when the self-worker will relaunch it. A clean recycle stays one post:
+            # pane counting in it (SALA_SET_SELF) when the self-worker will relaunch it. A clean recycle posts nothing:
             # with the invoking pane the only one outstanding, the self-worker makes the set's first post once that
             # pane is settled. The first-post-at-once rule applies when a pane besides the invoking one is left behind: the
             # sweep posts, the invoking pane in it as "not relaunched yet", and the self-worker settles it like any other.
@@ -721,9 +721,8 @@ if [ "$SELF_WORKER" = 1 ]; then
     # under a recycle driver the invoking pane is one outstanding pane of the set, settled like any other: relaunched, a
     # closure; failed, a give-up (towards "closed at n/N"); handed to a retry worker, nothing more until that worker settles
     # it. When a pane besides it was left behind, the sweep's first post already listed it as "not relaunched yet";
-    # when it is the only one outstanding, a clean recycle stays one post: the self-worker makes the set's
-    # first post here, after settling it — "✅ *Recycle done*", "closed at n/N", or "· n/N relaunched" with its reason and
-    # the retry note. Alone (`revive --self`) it posts for itself.
+    # when it is the only one outstanding, the self-worker makes the set's report here, after settling it
+    # (set_report: a post only when the set closes with a pane left behind). Alone (`revive --self`) it posts for itself.
     DSET=""; set_has "${SALA_SET:-}" && _set_out "$SALA_SET" "$label" && DSET="$SALA_SET"
     wabort() {
         # the hold is the uuid's; a pane with no registry name has an empty hname and its hold is still released (Fri Oct 30th 2026)
@@ -755,9 +754,8 @@ if [ "$SELF_WORKER" = 1 ]; then
         rnote="sala retries $label every $((SALA_RETRY_EVERY/60)) min for up to $(dur_words "$SALA_RETRY_WINDOW") and says when it is back"
         hb=$(hold_bullet "$label" "$cpid" "$why") || hb="$label: $why"   # the one short form for a held pane (common.sh, hold_bullet); $why stays in the log above
         if [ -n "$DSET" ]; then echo "[$(date -Is)] self-worker: $rnote (set $DSET)"; set_left "$DSET" "$hb" "$rnote"; set_report "$DSET"   # still outstanding; the first post, if it is not out yet
-        else   # `revive --self` alone: a Revive set of one, the post now
+        else   # `revive --self` alone: a Revive set of one; it posts only if it gives the pane up
             DSET="$(date +%s)-$$"; set_create "$DSET" Revive "only.$label" 1 0 "$CURRENT_VER" 1 "out=$label" "why=$(relaunch_kind)" "src=revive" "fscope=$label"; set_point "only.$label" "$DSET"
-            sala_post "⏳ *Revive $(set_val "$DSET" label) · 0/1 relaunched*" "$hb" "$rnote"
         fi
         # detached, not exec'd: the driver waits on this pid, and an exec'd worker would keep the recycle lock for its whole 2 h
         # window. Its own pid file, the same set as the driver's worker: the two coexist (this one's start once
@@ -1442,12 +1440,11 @@ if [ "$DRY" = 0 ] && [ -z "$ONLY" ] && [ -z "${SALA_RECYCLE:-}" ] && [ -z "${SAL
       for l in ${REVIVED[@]+"${REVIVED[@]}"} ${UPDATED[@]+"${UPDATED[@]}"}; do case "$l" in *"⤷ served"*) echo "served: $l";; esac; done
     } > "$SALA_BOOT_REC.tmp" && mv -f "$SALA_BOOT_REC.tmp" "$SALA_BOOT_REC"
 fi
-# THE FIRST POST of a recycle's set (common.sh, set_report): CLEAN RECYCLE (reported like a clean provision or a clean
-# CLI update), one phone-width post when nothing was left behind;
-# else the panes left behind, one bullet each (panes held for one reason: one line with a count, post_group_bullets), under the set's label and count. A clean recycle stays one post;
-# the first-post-at-once rule applies when a pane besides the invoking one is left behind: then the invoking
+# THE REPORT of a recycle's set (common.sh, set_report): a post only when the set closes with a pane left behind (one bullet
+# each, panes held for one reason as one line with a count, post_group_bullets); a clean recycle and one with panes still out post nothing.
+# The report-at-once rule applies when a pane besides the invoking one is left behind: then the invoking
 # pane, which the self-worker relaunches next, is in it as "<session>: not relaunched yet", its relaunch a closure like any
-# other. Nothing left behind but the invoking pane → no post here: the self-worker makes the first post once it is settled.
+# other. Nothing left behind but the invoking pane → no report here: the self-worker makes it once that pane is settled.
 [ -n "$SET" ] && [ "$SET_KIND" = Recycle ] && ! { [ -n "$selfsess" ] && [ ${#SKIPPED[@]} -eq 0 ]; } && set_report "$SET"
 # --cwd that did not end with the row written says so last and fails: a queued operation is then stuck, and a wake shows the line
 if [ -n "$RELAUNCH_CWD" ] && [ "$CWD_END" != set ]; then

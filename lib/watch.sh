@@ -1677,7 +1677,7 @@ auto_relaunch() {
     stale=$(stale_panes "$cur"); n=$(_nlines "$stale")
     [ "$n" -gt 0 ] || return 0
     what="$n pane$([ "$n" -gt 1 ] && echo s) on an older CLI than the installed $cur ($(echo $stale | sed 's/ /, /g'))"
-    gl=$(recycle_job_gate update "update:$cur") || { au_say gather "$what — $gl"; gather_note "$gl"; return 0; }   # the job's gate
+    gl=$(recycle_job_gate update "update:$cur") || { au_say gather "$what — $gl"; return 0; }   # the job's gate
     [ "$AUTO_LAUNCHED" = 0 ] || { au_say launched "$what — this run launched another update or relaunch; the next run looks again"; return 0; }
     command -v systemd-run >/dev/null 2>&1 || { au_say nosystemd "$what, but there is no systemd-run on this box to relaunch them"; return 0; }
     shutting_down && { au_say reboot "$what, but a reboot is under way"; return 0; }
@@ -1721,7 +1721,7 @@ auto_relaunch() {
 #    served to the board (the post-recycle command, with the flag's time) and nothing is launched. A token with no epoch is timed
 #    by when watch first saw the board list it (an upper bound of the flag's time, so the guard never skips a flag it cannot prove served).
 # Then the recycle a session's "recycle claude" would run (`recycle --update --force`), once, as its own unit; the
-# request markers it served are cleared and one post says what triggered it. Never while a recycle, revive, restore or
+# request markers it served are cleared. Never while a recycle, revive, restore or
 # rename runs (busy_elsewhere ended this run above), during a reboot or with the pane map frozen; at most once an hour.
 : "${SALA_AUTO_RECYCLE:=on}"; : "${SALA_RECYCLE_WANTED_CMD:=}"
 . "$SALA_ROOT/lib/recycle-request.sh"
@@ -1848,7 +1848,7 @@ auto_recycle() {
     # the job's gate: the flags pending now, by key; an unfinished job gathers them before it resets
     for e in ${reqs[@]+"${reqs[@]}"}; do gkeys+=("req:$(basename "$e" .req)"); done
     if [ -n "$fresh" ]; then for i in $fresh; do gkeys+=("board:${i%%[@~]*}"); done; elif [ -n "$board" ]; then gkeys+=("board:$n"); fi
-    gl=$(recycle_job_gate auto "${gkeys[@]}") || { ar_say gather "$gl"; gather_note "$gl"; return 0; }
+    gl=$(recycle_job_gate auto "${gkeys[@]}") || { ar_say gather "$gl"; return 0; }
     [ "$AUTO_LAUNCHED" = 0 ] || { wlog "auto-recycle: due, but this run launched the CLI update or a relaunch; the next run looks again"; return 0; }
     command -v systemd-run >/dev/null 2>&1 || { ar_say nosystemd "due, but there is no systemd-run on this box to launch it"; return 0; }
     shutting_down && { ar_say reboot "due, but a reboot is under way"; return 0; }
@@ -2008,8 +2008,7 @@ deferred_revive() {
         if relaunched_from "$c" "$nc"; then
             later_clear "it was relaunched"; wlog "deferred: $sess relaunched"
             pw=""; [ -z "$uuid" ] || pw=$(pause_words "$uuid"); pw=${pw:+, $pw}   # a pane whose turn was paused says so
-            dres ok "$sess" "$sess relaunched on $(proc_version "$nc") once it was free, $(set_after "$dset" 2>/dev/null)$pw" \
-                || sala_post "✅ *Recycle: $sess relaunched*" "it is free now; it had been deferred since $(local_human "$since")"
+            dres ok "$sess" "$sess relaunched on $(proc_version "$nc") once it was free, $(set_after "$dset" 2>/dev/null)$pw" || true   # nothing for the owner: no post of its own
         else
             keep+=("$row")
             [ -z "$uuid" ] || [ -e "$SALA_WAITING_DIR/$uuid" ] || hold_ended "$uuid" deferred "a try to relaunch it did not go through"   # the try took the flag down and the pane is still here

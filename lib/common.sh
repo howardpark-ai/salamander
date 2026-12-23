@@ -496,20 +496,16 @@ deferred_settle() { _rename_locked "$SALA_DEFERRED.lock" _deferred_settle_mv "$1
 
 # ── recycle sets ──────────────────────────────────────────────────────────────
 # A SET is one recycle, or one `revive --only` / `revive --self` that left a pane to come back
-# for (kind Revive). Every notice after its first post links back to it by its LABEL — its start, "2030-01-02 09:12 UTC",
-# the same on every post — and carries a running count: n of the N panes it meant to relaunch (the invoking pane and
-# deferred panes included). One bullet per pane, but panes held for the same reason are one line with a count once more than 5
-# share it (post_group_bullets); every retry post the same shape (count in the headline,
-# panes just back as bullets, the CLI version they came back on, and — while the set is open — one bullet per pane still out with
-# its reason); the last one says "· set closed", or, when any pane was given up,
-# "closed at n/N", once. The retry workers, the self-worker and watch's deferred relaunch all settle panes in ONE state file
+# for (kind Revive). Its closing post names it by its LABEL — its start, "2030-01-02 09:12 UTC" — and counts n of the N panes it
+# meant to relaunch (the invoking pane and deferred panes included). A set posts once or not at all, only for what needs the owner
+# (below, ONE POST PER RELAUNCH). The retry workers, the self-worker and watch's deferred relaunch all settle panes in ONE state file
 # per set, under one flock, so two workers on a set count right. State, not log: under SALA_STATE_DIR (the XDG
 # convention). File sets/<id>, id = <start epoch>-<pid>, key=value lines — id kind (Recycle|Revive) scope (recycle |
-# only.<session> | worker.<pid>) t0 label ver total done reported (the first post is out) closed created took timing hook
+# only.<session> | worker.<pid>) t0 label ver total done reported (set_report ran) closed created took timing hook
 # (the recycle driver has reported through this set: from then on its clear fires the post-recycle hook; below, set_recycled)
 # hookfired (the hook has fired, once) src fscope (the flag, below), and
-# repeated: out=<session> (outstanding) · skip=<bullet> (the first post's left-behind bullets) · gave=<bullet> (given up)
-# · note=<text> (the first post's retry note) · back=<session> (settled before the first post; a guard, it is made at once)
+# repeated: out=<session> (outstanding) · skip=<bullet> (the left-behind bullets) · gave=<bullet> (given up)
+# · note=<text> (the sweep's retry note) · back=<session> (settled before the report; a guard, it is made at once)
 # · later=<session> (given up only at the later list's limit: watch still relaunches it, set_giveup_pane).
 # FLAGS AND THE JOB: a Recycle or Revive set is a FLAG, what called for a relaunch, with the
 # time it was raised (t0), its source (src: recycle · op-recycle · update · auto · provision · reboot · revive · lane · model) and its
@@ -517,13 +513,12 @@ deferred_settle() { _rename_locked "$SALA_DEFERRED.lock" _deferred_settle_mv "$1
 # EVERY live pane of its scope has relaunched at least once since t0, judged by the pane's own last relaunch: `startedAt` of its
 # claude process in the CLI's registry (a relaunch is a new process, so revive, lane, model and the self-worker all refresh it; a
 # pane spawned after the flag counts as relaunched). A retired or gone pane does not count (the set's N drops by one); a pane with no
-# readable startedAt has not relaunched. `out=` stays the record of what a flag still waits for (the 🔄 post's bullets read it), but
+# readable startedAt has not relaunched. `out=` stays the record of what a flag still waits for (`sala op`'s result reads it), but
 # no one worker settles it alone any more: set_sync judges every open flag by the rule on any pane's relaunch and on every watch
-# tick, so a pane two recycles skipped clears both flags when it finally comes back, one ✅ post each. The JOB is the relaunching
+# tick, so a pane two recycles skipped clears both flags when it finally comes back. The JOB is the relaunching
 # itself: the driver's sweep, the ONE retry worker and the deferred list of the newest flag of its scope (sets/current.<scope> names
 # it; a newer flag moves it and the older flag's worker stops, set_superseded). The relaunch counter (n/N) belongs to the job, judged
-# against the newest flag: a flag raised at 30/40 reads 0/40 and the same job relaunches the panes again; only the job's flag posts
-# 🔄 progress, an older open flag posts when it clears. The deferred list holds one row per pane, pointing at the newest flag's set
+# against the newest flag: a flag raised at 30/40 reads 0/40 and the same job relaunches the panes again. The deferred list holds one row per pane, pointing at the newest flag's set
 # (defer_add). A pane held past the later list's limit (SALA_LATER_LIMIT, lib/watch.sh) is given up in every flag still waiting for
 # it, which then closes "at n/N" (set_giveup_pane). The post-recycle hook fires once per cleared flag (_set_cleared_hook).
 # TAKEOVER: sets/current.<scope> names the newest set of a scope (the recycle driver writes current.recycle, a direct
@@ -557,6 +552,7 @@ set_create() {
     local id="$1" t0="${1%%-*}" kv f; mkdir -p "$SALA_SET_DIR"; f="$SALA_SET_DIR/$1"
     { printf 'id=%s\nkind=%s\nscope=%s\nt0=%s\nlabel=%s\nver=%s\ntotal=%s\ndone=%s\nreported=%s\nclosed=0\ncreated=%s\n' \
         "$id" "$2" "$3" "$t0" "$(set_label "$t0")" "$6" "$4" "$5" "$7" "$(date +%s)"
+      [ -z "${SALA_OP_ID:-}" ] || printf 'op=%s\n' "$SALA_OP_ID"
       shift 7; for kv in "$@"; do [ -n "$kv" ] && printf '%s\n' "$kv"; done; } > "$f.t.${BASHPID:-$$}" && mv -f "$f.t.${BASHPID:-$$}" "$f"
 }
 # one editor at a time: flock on fd 5 (6 is the map, 8 the inbox, 9 the recycle lock); unserialized where flock is missing
@@ -571,9 +567,7 @@ _set_drop() { local f="$SALA_SET_DIR/$1" t="$SALA_SET_DIR/$1.t.${BASHPID:-$$}"; 
 _set_out() { grep -qxF -- "out=$2" "$SALA_SET_DIR/$1" 2>/dev/null; }
 # set_resolve <id> [ok|rule|gone|gave <session> <bullet>]… — settle panes of a set: ok = back (done+1), rule = back by the flag rule
 # (set_sync: done+1 too), gone = retired or gone (N-1), gave = given up. A pane no longer outstanding is ignored (two workers, or a
-# worker and watch, may see the same relaunch). Then, once the set's first post is out: one post for every settle of this call
-# (🔄 "· n/N"; ✅ "· set closed" when that emptied the set and nothing was given up), and, the moment nothing is outstanding and
-# something was given up, the "closed at n/N" post, once. Every public settle then judges the OTHER open flags by the rule (set_sync):
+# worker and watch, may see the same relaunch). Then, once set_report has run: the moment nothing is outstanding the set closes (_set_close_posts). Every public settle then judges the OTHER open flags by the rule (set_sync):
 # the pane that just came back may be the last one they wait for too.
 set_resolve() { local _rc=0; _set_locked _set_resolve "$@" || _rc=$?; set_sync >/dev/null 2>&1 || true; return $_rc; }
 _set_resolve() {
@@ -590,7 +584,7 @@ _set_resolve() {
         esac
     done
     [ "$(set_val "$id" reported)" = 1 ] || return 0   # before the first post: its count carries these (set_report)
-    local sb; if sb=$(_set_short_pane "$id"); then _set_short_close "$id" "$sb" ${oks[@]+"${oks[@]}"}; return 0; fi   # a routine flag one pane short of clearing
+    local sb; if sb=$(_set_short_pane "$id"); then _set_short_close "$id" "$sb"; return 0; fi   # a routine flag one pane short of clearing
     _set_close_posts "$id" ${oks[@]+"${oks[@]}"}
 }
 # CLOSING ONE SHORT: a ROUTINE flag (src auto, or a CLI update the watchdog raised: routine=1 in the set) with N panes in scope, N at
@@ -615,17 +609,15 @@ _set_short_pane() {
     case "$b" in *"resting until"*) return 1;; esac
     printf '%s\n' "$b"
 }
-# _set_short_close <id> <straggler's bullet> [post line…] — under the lock: the straggler leaves out= for short=, the flag closes with
-# its one post (the lines go under the headline, then the straggler's bullet) and its hook call, and the pane joins the deferred list
+# _set_short_close <id> <straggler's bullet> — under the lock: the straggler leaves out= for short=, the flag closes with no post
+# (nothing needs the owner: watch relaunches it) and its hook call, and the pane joins the deferred list
 # unless a row names it already (that row is left as it is: it keeps its time, its force and its place in the later list's limit).
 _set_short_close() {
-    local id="$1" b="$2" s why; shift 2
+    local id="$1" b="$2" s why
     s="${b%%[: ]*}"; why="${b#"$s"}"; why="${why#:}"; why="${why# }"
     _set_drop "$id" out "$s"; _set_add "$id" short "$b"; _set_put "$id" closed 1
     grep -q "^$s"$'\t' "$SALA_DEFERRED" 2>/dev/null || defer_add "$s" "${why:-still busy}" "$(set_val "$id" force)" "$id"
     _set_cleared_hook "$id"   # once per cleared flag, the straggler as skipped
-    case "$why" in *"sala relaunches it"*) ;; *) why="$why; sala relaunches it once it is free";; esac
-    _set_post "✅ *$(set_val "$id" kind) $(set_val "$id" label) · $(set_val "$id" done)/$(set_val "$id" total) relaunched · set closed*" "$@" "$s still holds, $why"
 }
 # THE BOARD AFTER A LATE RELAUNCH (Mon Oct 12th 2026; reshaped by Wed Oct 28th 2026): the post-recycle hook
 # (below, post_recycle_hook) tells stackshot which panes a recycle left behind, so it keeps their owners' items flagged ("its owner
@@ -691,52 +683,29 @@ post_group_bullets() {
       }
     }'
 }
-# _set_pending_bullets <id> — a 🔄 post's tail (one bullet per pane): the panes the set still waits for,
-# from the set's own record, no new state. Each outstanding pane (out=) carries the reason of the first post's left-behind
-# bullet (skip=, "<session>: <why>") as "<session>: still waiting, <why>" ("not relaunched yet" when the first post named none: the
-# invoking pane), except a held pane's bullet (hold_bullet: "<session>: busy for 2 h; sala relaunches it once it is free"),
-# which is the whole line, as the first post and the deferred post worded it, but made again from the pane for this post
-# (hold_bullet_fresh: its age is what it is now, never the first post's); each given-up
-# pane (gave=) as "<session>: given up, <why>". Nothing outstanding prints nothing (the closing posts carry the given-up
-# panes themselves). Capped at SALA_SET_PENDING_MAX (12) bullets, then "…and N more"; a reason longer than 240 characters is
-# cut, so a post stays well under Slack's size limit.
-: "${SALA_SET_PENDING_MAX:=12}"
-_set_pending_bullets() {
-    local id="$1" s b why all=() n r
-    [ "$(set_count "$id" out)" -gt 0 ] || return 0
-    while IFS= read -r s; do
-        [ -n "$s" ] || continue; why=""
-        while IFS= read -r b; do case "$b" in "$s: "*) why="${b#"$s: "}";; esac; done < <(set_vals "$id" skip)   # the newest bullet of the pane (the deferred post adds a fresher one)
-        case "$why" in   # a held pane's bullet (hold_bullet) is already the whole line, the same words as in the first post and the deferred post
-            *"; sala relaunches it once it is free"|*"; sala relaunches it once they finish") all+=("$(hold_bullet_fresh "$s" "$s: $why")");;   # made again from the pane now: the age is the one of this post, not of the first
-            *) all+=("$s: still waiting, ${why:-not relaunched yet}");;
-        esac
-    done < <(set_vals "$id" out)
-    while IFS= read -r b; do
-        [ -n "$b" ] || continue
-        if [[ $b =~ ^([^:\ ]+):\ (.*)$ ]]; then all+=("${BASH_REMATCH[1]}: given up, ${BASH_REMATCH[2]}"); else all+=("given up: $b"); fi
-    done < <(set_vals "$id" gave)
-    [ ${#all[@]} -eq 0 ] || mapfile -t all < <(post_group_bullets "${all[@]}")   # panes held for one reason: one line with a count (post_group_bullets)
-    n=${#all[@]}
-    for r in "${all[@]:0:SALA_SET_PENDING_MAX}"; do if [ ${#r} -le 240 ]; then printf '%s\n' "$r"; else printf '%s…\n' "${r:0:239}"; fi; done
-    [ "$n" -le "$SALA_SET_PENDING_MAX" ] || printf '…and %s more\n' $(( n - SALA_SET_PENDING_MAX ))
-}
-# _set_close_posts <id> [ok bullet…] [-- other bullet…] — under the lock. A post that leaves the set open is 🔄, in progress;
-# only the one that closes it ("· set closed") is ✅. The bullets after "--" (a Provision set: a box
-# whose leftovers joined the set in this pass) go into the same post. A Provision set counts boxes OK ("n/N OK").
+# ONE POST PER RELAUNCH, only for what needs the owner: a set says nothing while panes are out, when they all come back, or when
+# one is left for watch to relaunch. When it closes with panes given up it posts "closed at n/N", once, unless the owner has been
+# told (_set_told): every one of them had its own post at the later list's limit, or the operation that made the set is still
+# running and its result post names them.
+# _set_close_posts <id> [ok bullet…] [-- other bullet…] — under the lock. A Provision set (a box's rollout, not a relaunch of
+# sessions) posts its progress too: 🔄 while open, ✅ "· set closed" when it closes clean; the bullets after "--" (a box whose
+# leftovers joined the set in this pass) go into the same post. It counts boxes OK ("n/N OK").
 _set_post() { [ "${_SET_QUIET:-0}" = 1 ] && return 0; sala_post "$@"; }   # the one-time reconcile of old sets closes them without a post (set_sync)
+_set_told() {   # <id> → 0 when the given-up panes of a relaunch set reach the owner another way
+    local op s b
+    op=$(set_val "$1" op); [ -z "$op" ] || [ ! -f "$SALA_STATE_DIR/ops/$op.op" ] || return 0
+    while IFS= read -r b; do
+        s="${b%%[: ]*}"; grep -qxF -- "later=$s" "$SALA_SET_DIR/$1" || return 1
+    done < <(set_vals "$1" gave)
+}
 _set_close_posts() {
-    local id="$1"; shift; local hd n N left ng g=() it k ok="" a sep=0 oks=() ex=() pend=()
+    local id="$1"; shift; local hd n N left ng g=() it k a sep=0 oks=() ex=()
     for a in "$@"; do if [ "$sep" = 0 ] && [ "$a" = -- ]; then sep=1; elif [ "$sep" = 0 ]; then oks+=("$a"); else ex+=("$a"); fi; done
     k=$(set_val "$id" kind); hd="$k $(set_val "$id" label)"; n=$(set_val "$id" done); N=$(set_val "$id" total)
-    [ "$k" = Provision ] && ok=" OK"
     left=$(set_count "$id" out); ng=$(set_count "$id" gave)
-    if [ ${#oks[@]} -gt 0 ] || [ ${#ex[@]} -gt 0 ]; then
-        if [ "$left" = 0 ] && [ "$ng" = 0 ]; then _set_post "✅ *$hd · $n/$N$ok · set closed*" ${oks[@]+"${oks[@]}"} ${ex[@]+"${ex[@]}"}
-        elif [ "$k" != Provision ] && set_superseded "$id"; then :   # a newer flag took the job over: its 🔄 posts carry the count; this one posts when it clears
-        else
-            [ "$k" = Provision ] || mapfile -t pend < <(_set_pending_bullets "$id")   # one bullet per pane still out
-            _set_post "🔄 *$hd · $n/$N$ok*" ${oks[@]+"${oks[@]}"} ${ex[@]+"${ex[@]}"} ${pend[@]+"${pend[@]}"}; fi
+    if [ "$k" = Provision ] && { [ ${#oks[@]} -gt 0 ] || [ ${#ex[@]} -gt 0 ]; }; then
+        if [ "$left" = 0 ] && [ "$ng" = 0 ]; then _set_post "✅ *$hd · $n/$N OK · set closed*" ${oks[@]+"${oks[@]}"} ${ex[@]+"${ex[@]}"}
+        else _set_post "🔄 *$hd · $n/$N OK*" ${oks[@]+"${oks[@]}"} ${ex[@]+"${ex[@]}"}; fi
     fi
     [ "$left" = 0 ] || return 0
     _set_put "$id" closed 1
@@ -745,41 +714,36 @@ _set_close_posts() {
     mapfile -t g < <(set_vals "$id" gave); it=$([ "$ng" = 1 ] && echo it || echo them)
     mapfile -t g < <(post_group_bullets ${g[@]+"${g[@]}"})
     if [ "$k" = Provision ]; then _set_post "⚠️ *$hd closed at $n/$N*" "${g[@]}"; return 0; fi
-    _set_post "⚠️ *$hd closed at $n/$N*" "${g[@]}" "open $it on claude.ai and check $it" "Details: ~/.claude/salamander-revive.log"
+    _set_told "$id" || _set_post "⚠️ *$hd closed at $n/$N*" "${g[@]}" "open $it on claude.ai and check $it" "Details: ~/.claude/salamander-revive.log"
 }
 # set_left <id> <bullet> [note] — a pane left behind before the set's first post: its bullet, and its retry note
 set_left() { _set_locked _set_left "$@"; }
 _set_left() { set_has "$1" && [ "$(set_val "$1" reported)" != 1 ] || return 0; _set_add "$1" skip "$2"; [ -n "${3:-}" ] && _set_add "$1" note "$3"; return 0; }
 # set_deferred <id> <bullet>… — panes a retry worker put on the deferred list (revive.sh retry_worker): they stay
-# outstanding in the set and watch settles them when it relaunches them, so nothing is given up. Their bullets say they are
-# deferred and why: in a post of their own once the set's first post is out, else among the first post's left-behind bullets.
+# outstanding in the set and watch settles them when it relaunches them, so nothing is given up and nothing is posted. Their
+# bullets are kept, for the closing post and `sala op`'s result.
 set_deferred() { _set_locked _set_deferred "$@"; }
 _set_deferred() {
     local id="$1" b; shift; set_has "$id" && [ "$(set_val "$id" closed)" != 1 ] || return 0
-    for b in "$@"; do _set_add "$id" skip "$b"; done   # kept as the pane's bullet: the 🔄 follow-ups name it with the same words
-    [ "$(set_val "$id" reported)" != 1 ] && return 0
-    local gb=(); mapfile -t gb < <(post_group_bullets "$@")   # the post groups panes held for one reason; the record above keeps each
-    sala_post "⚠️ *$(set_val "$id" kind) $(set_val "$id" label) · $(set_val "$id" done)/$(set_val "$id" total) relaunched · $# deferred*" ${gb[@]+"${gb[@]}"}
+    for b in "$@"; do _set_add "$id" skip "$b"; done
 }
 # set_paused <id> <line> — a pane whose turn the relaunch paused (THE PAUSE, below): `paused=<session>: paused at 13:12 …`, which `sala op`'s result
 # (lib/op.sh op_finish) and the set's closure say in words; no set, no line
 set_paused() { _set_locked _set_paused "$@"; }
 _set_paused() { set_has "$1" || return 0; _set_add "$1" paused "$2"; return 0; }
-# set_report <id> — the set's first post (the recycle's own: at the end of its sweep, or — the invoking pane the only one
-# outstanding — by the self-worker once that pane is settled), once: nothing left behind →
-# "✅ *Recycle done*" as before; panes left behind → "⚠️ *Recycle <label> · n/N relaunched*": how many came back and on
-# which version, one bullet per pane left behind (one outstanding with no bullet of its own — the invoking pane, which the
-# self-worker relaunches next — says "not relaunched yet"; a pane settled before the post drops out), then the retry and
-# deferred notes; nothing left to wait for → that same post headed "closed at n/N", which closes the set.
+# set_report <id> — the recycle's own report (at the end of its sweep, or — the invoking pane the only one
+# outstanding — by the self-worker once that pane is settled), once. While a pane is still out nothing is posted: from here on
+# the set's close speaks (_set_close_posts). Nothing left to wait for: the set closes, with "⚠️ *Recycle <label> · closed at
+# n/N*" and one bullet per pane left behind when there are any (and _set_told does not say the owner knows), else in silence.
 set_report() { _set_locked _set_report "$1"; }
 _set_report() {
     local id="$1"; set_has "$id" && [ "$(set_val "$id" reported)" != 1 ] || return 0
     _set_put "$id" reported 1
-    local hd n N ver left ng b s bl=() bg=() nt=() it tot
+    local hd n N ver left b s bl=() bg=() it
     hd="$(set_val "$id" kind) $(set_val "$id" label)"; n=$(set_val "$id" done); N=$(set_val "$id" total); ver=$(set_val "$id" ver)
-    left=$(set_count "$id" out); ng=$(set_count "$id" gave)
+    left=$(set_count "$id" out)
     if [ "$left" -gt 0 ] && b=$(_set_short_pane "$id"); then   # routine, one pane short of clearing: closed at once, the straggler on the deferred list
-        _set_short_close "$id" "$b" "$([ "$n" -gt 0 ] && echo "$(plural "$n" pane) relaunched on $ver")"; return 0
+        _set_short_close "$id" "$b"; return 0
     fi
     while IFS= read -r b; do
         [ -n "$b" ] || continue; s="${b%%[: ]*}"
@@ -788,21 +752,13 @@ _set_report() {
     while IFS= read -r s; do
         [ -n "$s" ] || continue; printf '%s\n' ${bl[@]+"${bl[@]}"} | grep -q "^$s[: ]" || bl+=("$s: not relaunched yet")
     done < <(set_vals "$id" out)
-    if [ ${#bl[@]} -eq 0 ] && [ "$left" = 0 ]; then
-        _set_put "$id" closed 1; _set_cleared_hook "$id"
-        if [ "$n" -gt 0 ]; then tot=$(set_val "$id" took); tot=${tot:-0}
-            sala_post "✅ *Recycle done* · $(plural "$n" pane) on $ver" "relaunched in $((tot/60))m $((tot%60))s" "$(set_val "$id" timing)"
-        else sala_post "✅ *Recycle done* · nothing to relaunch" "every pane already on $ver"; fi
-        return 0
-    fi
-    mapfile -t bg < <(post_group_bullets ${bl[@]+"${bl[@]}"})   # panes left behind for one reason: one line with a count (post_group_bullets)
-    if [ "$left" = 0 ]; then
-        _set_put "$id" closed 1; _set_cleared_hook "$id"; it=$([ ${#bl[@]} = 1 ] && echo it || echo them)
-        sala_post "⚠️ *$hd closed at $n/$N*" "$([ "$n" -gt 0 ] && echo "$(plural "$n" pane) relaunched on $ver")" ${bg[@]+"${bg[@]}"} "open $it on claude.ai and check $it" "Details: ~/.claude/salamander-revive.log"
-        return 0
-    fi
-    mapfile -t nt < <(set_vals "$id" note)
-    sala_post "⚠️ *$hd · $n/$N relaunched*" "$([ "$n" -gt 0 ] && echo "$(plural "$n" pane) relaunched on $ver")" ${bg[@]+"${bg[@]}"} ${nt[@]+"${nt[@]}"}
+    [ "$left" = 0 ] || return 0
+    _set_put "$id" closed 1; _set_cleared_hook "$id"
+    [ ${#bl[@]} -gt 0 ] || return 0
+    [ "$(set_count "$id" gave)" -gt 0 ] && _set_told "$id" && return 0
+    mapfile -t bg < <(post_group_bullets "${bl[@]}")   # panes left behind for one reason: one line with a count (post_group_bullets)
+    it=$([ ${#bl[@]} = 1 ] && echo it || echo them)
+    sala_post "⚠️ *$hd closed at $n/$N*" "$([ "$n" -gt 0 ] && echo "$(plural "$n" pane) relaunched on $ver")" "${bg[@]}" "open $it on claude.ai and check $it" "Details: ~/.claude/salamander-revive.log"
 }
 # ── the flag rule: set_sync ────────────────────────────────────────
 # _set_pane_read <session> → one line: `live <startedAt ms> <version>` (the pane's claude, with the start of that PROCESS from the
@@ -846,7 +802,7 @@ _set_sync_log() { local _t; _iso_now_r _t; echo "[$_t] sets: $*" >> "$SALA_LOG_D
 # set_sync [--dry-run] — every open, reported Recycle or Revive flag judged by the rule: each pane it still waits for (out=) that has
 # relaunched since the flag's t0 is settled (`rule`), each that is retired or gone dropped (`gone`); a flag left with nothing out
 # closes, with its post (✅, or ⚠️ when a pane was given up earlier), and its hook call. Called after every set_resolve and on each
-# watch tick, so one pane's relaunch clears every flag it was the last wait of, one post per flag. It prints (and logs) one line per
+# watch tick, so one pane's relaunch clears every flag it was the last wait of, each flag closing as above. It prints (and logs) one line per
 # flag it touched; --dry-run prints what it would do and writes nothing. THE ONE-TIME RECONCILE: the first pass on a box that
 # has no sets/.reconciled yet closes the old-format flags the same way; those older than SALA_SET_QUIET_AFTER close without a post
 # or a hook call (they were reported long ago), the others post as any clear does. A pane it cannot read, and a pane that has
@@ -924,7 +880,7 @@ recycle_job_cur() {   # → the id of the job's newest flag while it is open, el
     if [ -n "$p" ] && set_has "$p" && [ "$(set_val "$p" closed)" != 1 ]; then echo "$p"; fi
     return 0
 }
-gather_clear() { local k; for k in gather_first gather_last gather_keys gather_posted; do _job_del "$k"; done; }
+gather_clear() { local k; for k in gather_first gather_last gather_keys; do _job_del "$k"; done; }
 recycle_job_gate() {   # <source> <flag key…> → 0: start now · 1: later (one line on stdout says why and when)
     local src="$1"; shift
     [ "$src" = op-recycle ] && return 0
@@ -944,12 +900,6 @@ recycle_job_gate() {   # <source> <flag key…> → 0: start now · 1: later (on
     [ "$now" -ge "$due" ] && return 0
     echo "the job of $(set_val "$cur" kind) $(set_val "$cur" label) is unfinished: waiting for flags to settle, it resets at $(local_clock "$due") (later while more come, at the latest $(local_clock "$due2"))"
     return 1
-}
-gather_note() {   # <line> — the one short post of a gathering: the job's own 🔄 headline, the line as its bullet; not repeated until the next gathering
-    local cur first; cur=$(recycle_job_cur); first=$(_job_get gather_first)
-    [ -n "$cur" ] && [ -n "$first" ] && [ "$(_job_get gather_posted)" != "$first" ] || return 0
-    _job_set gather_posted "$first"
-    sala_post "🔄 *$(set_val "$cur" kind) $(set_val "$cur" label) · $(set_val "$cur" done)/$(set_val "$cur" total)*" "$1"
 }
 set_prune() {  # watch: closed sets after 3 days, any set after 9 (a deferred pane may wait 8), pointers after 3
     [ -d "$SALA_SET_DIR" ] || return 0
