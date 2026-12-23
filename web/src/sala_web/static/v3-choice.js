@@ -33,8 +33,7 @@
   function nameNow() {
     const cur = typeof state !== "undefined" && state.current ? state.current : null;
     if (!cur) return "";
-    const d = typeof chatView !== "undefined" ? chatView.data : null;
-    return typeof inChatView === "function" && inChatView(cur) && d && typeof d.name === "string" && d.name ? d.name : (cur.name || "");
+    return typeof shownName === "function" ? shownName(cur.name, cur) : (cur.name || "");
   }
 
   function paint() {

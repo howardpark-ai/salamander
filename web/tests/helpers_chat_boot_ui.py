@@ -51,7 +51,7 @@ RECORDER = """(() => {
 
 SLOW = """(() => {
   const READS = %s, FAIL = %s, NAMED = %s, real = window.fetch.bind(window);
-  // with NAMED (the session's bare name): resolves once the recorder has a frame that `is` accepts; without it, at once
+  // with NAMED (the label the served page carries): resolves once the recorder has a frame that `is` accepts; without it, at once
   const recorded = (is) => new Promise((r) => { const look = () => (NAMED === null || window.__frames.some(is) ? r() : setTimeout(look, 20)); look(); });
   window.fetch = (url, opts) => { const u = String(url), hit = READS.find(([p]) => u.startsWith(p));
     return new Promise((r) => setTimeout(r, hit ? hit[1] : 0)).then(() => u === "api/chat" && recorded((f) => f.raw === NAMED)).then(() => {
@@ -74,7 +74,7 @@ def prepare(browser, served, monkeypatch, lang="en", fail=(), extra=(), broken=N
     """The recorder and the delays, ahead of every document the page loads from here on. `fail`: the reads that throw, by prefix (ending in "$": that address
     alone). `broken`: a static file served as a script that throws; `reads` and
     `stream_ms`: how late the reads and the transcript's stream answer. `in_turn`, for check_chat_load: also, api/chat is not asked for before a frame has shown
-    the header's bare name, nor the stream before one has shown the loading line. The delays alone do not order these: a slow server or a late frame undoes them."""
+    the header's label, nor the stream before one has shown the loading line. The delays alone do not order these: a slow server or a late frame undoes them."""
     req = urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"lang": lang}).encode(), method="PUT",
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=60) as r:
@@ -97,7 +97,7 @@ def prepare(browser, served, monkeypatch, lang="en", fail=(), extra=(), broken=N
     # the chat view's thread is asked for as the page starts (chatboot.js), not after the stream: it is made as late as the stream, and then some for
     # app.js to have started, so that there is a while with the loading line up
     reads = [["api/chat/thread", stream_ms + 1500], *reads]
-    for source in (*(() if layer else (NO_LAYER,)), RECORDER, SLOW % (json.dumps(reads), json.dumps(list(fail)), json.dumps(NAME if in_turn else None), stream_ms), *extra):
+    for source in (*(() if layer else (NO_LAYER,)), RECORDER, SLOW % (json.dumps(reads), json.dumps(list(fail)), json.dumps(LABEL if in_turn else None), stream_ms), *extra):
         browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": source})
 
 
@@ -157,9 +157,9 @@ def check_chat_load(seen: list[dict], lang: str) -> None:
         assert f["head"] in ("", LABEL), f                                      # never the served header, the bare name or "not running"
         assert not any(p in f["chat"] for p in PICKS), f
         assert f["over"] <= 0, f
-    # the recorder was there for the steps that used to show: the served markup, and the chat open ahead of its label
+    # the recorder was there for the steps that used to show: the served markup, and the chat open ahead of api/chat
     assert any(f["blank"] and f["hold"] and f["head"] == "" for f in seen), seen[:5]
-    assert any(f["raw"] == NAME and f["hold"] and f["head"] == "" for f in seen), "the bare name was never held back"
+    assert not any(f["raw"] == NAME for f in seen), "the header was written with the session's own name"
     assert any(f["chat"] == WORDS[lang]["app.loadingTranscript"] for f in seen), "the loading line, in the page's language"
     assert (seen[-1]["head"], seen[-1]["hold"]) == (LABEL, False) and seen[-1]["msgs"] >= 1, seen[-1]
 

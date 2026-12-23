@@ -3,7 +3,7 @@
    The served markup is the page with no session: the header says "Select a session" and #chat is empty, until app.js has opened the session of the address. On the chat
    session's address that header is another view shown first. So on a load of that one address this script hides the header's name until the page has drawn the chat:
    visibility only, so nothing is drawn in its place and no box moves, and app.js's own loading line shows as soon as app.js writes it.
-   The header's name stays hidden until api/chat has answered too, so the session's real name does not show ahead of its label.
+   The header's name is the display name the page is served with (data-chat-name, app.js), never the session's own, ahead of api/chat's answer.
 
    It also asks for the chat's thread here, at the top of the page (window.SalaFirstRead), so that the messages wait for nothing the app reads later: app.js's init
    hands the answer to chatlayer.js, which draws it while no session is selected yet.
