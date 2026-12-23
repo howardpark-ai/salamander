@@ -21,6 +21,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import webpush as WP
+from .owner import proxy_key_matches
 from .apphelpers import _err, log
 from .config import board_origins
 
@@ -55,7 +56,8 @@ def routes(notifier, owned, read_json_post) -> list[Route]:
         if sub is None:
             return _err(400, "not a push subscription")
         origin, boards = request.headers.get("origin", "").lower(), board_origins().split()
-        if origin and boards and origin not in boards:
+        # behind the board's proxy (its key) the Origin is this server's own name, not the page's, and the page is on the board's address
+        if origin and boards and origin not in boards and not proxy_key_matches(request.headers):
             sub["framed"] = False      # this page is on another origin than the board's, so it cannot show a board page in its frame (notify.render)
         try:
             saved = await run_in_threadpool(store.add, sub)

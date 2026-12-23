@@ -44,7 +44,7 @@ open, and with the next push that shows one (`GET /api/push/gone`).
 
 A tap opens the item or the conversation. An item opens inside the page, in the Board view, so the left rail (wide) or the tab bar (phone) is there and the chat's
 thread is not read: the notice's `url` is `board?/<board>/items/<n>` (`notify.shell_address`). A push subscription made from a page on another origin than the board's
-gets the message with `board` and `item` instead, as that page cannot frame the board. Nothing but a withdrawal is sent while a sala page, the full-size terminal included, is visible
+gets the message with `board` and `item` instead, as that page cannot frame the board. A subscription that comes through the board's proxy (it carries the trusted-proxy key, `250-hosts.md`) counts as the board's origin, and replaces what was stored for that browser or app. Nothing but a withdrawal is sent while a sala page, the full-size terminal included, is visible
 on any device (a visible page says so every 10 seconds, and is forgotten 25 seconds after it stops). What was already
 there when notifications were turned on is not sent; a board that could not be read then, or that is added later, is
 treated the same way the first time it is read.

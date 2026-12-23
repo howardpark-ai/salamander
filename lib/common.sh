@@ -1986,6 +1986,15 @@ except KeyError: no("the roles list has no generated stamp")
 except Exception as e: no("the roles list is unreadable (%s)" % e)
 PY
 }
+project_listing_r() {  # <page key> <name> [role] → the rc of project_record_agent for NAME on the page it is listed on, its stdout in LIST_REC and that page in LIST_KEY: KEY when KEY's own map lists NAME, else KEY's hub page (project_hub_key; stackshot's rule: a sub-page's map counts only where it holds the name)
+    local rc hub
+    LIST_KEY=$1
+    LIST_REC=$(project_record_agent "$1" "$2" "${3:-}"); rc=$?
+    case "$rc" in 0|5) return "$rc" ;; esac
+    hub=$(project_hub_key "$1") && [ -n "$hub" ] || return "$rc"
+    LIST_KEY=$hub
+    LIST_REC=$(project_record_agent "$hub" "$2" "${3:-}")
+}
 project_hub_key() {  # <page key> → stdout the hub page the agents map of KEY is kept on, when KEY is not one itself (a sub-page, or a page with a `hub:` line): the record's `hub` of KEY (followed once more when that page has one), else the first two parts of the key (stackshot's rule, hub_refusal); nothing when KEY is a hub page. Reads the record's copy when there is one, else only the key's shape
     local k="${1:-}" rf="" top out
     IFS=/ read -r top out _ <<< "$k"; top="$top/$out"
