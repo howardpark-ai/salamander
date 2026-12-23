@@ -34,17 +34,31 @@ sudo -n -u <second-user> /usr/local/libexec/sala-job-door   # as <login-user>: p
 
 `<login-user>` is the account the page reaches the machine as. The second user needs a `~/salamander` checkout or link and lingering (`loginctl enable-linger`). The door runs the code of that checkout, so update it to the release that holds this door: an older one writes no `caller` and only one line, after the switch.
 
-The door loads code and settings from that checkout, that user's config and units, and `~/.local` (Python's user packages), so `<login-user>` must not be able to write any of them, or a folder above them or above where a link among them finally points. Run as `<login-user>`, this prints no path (a "Permission denied" or "No such file" message is not one):
+The door loads code and settings from that checkout, that user's config and units, and `~/.local` (Python's user packages), so `<login-user>` must not be able to write any of them, or a folder above them or above any link on the way to where a link among them points. Check it with `sudo`: root reads everything, then each path is tested as `<login-user>`. Run as `<login-user>` alone, it could not look inside a closed home. Only `CHECK PASSED` is a pass:
 
 ```
-for f in <second-home>/salamander <second-home>/.config/salamander <second-home>/.config/systemd <second-home>/.local; do
-  find -L "$f" -writable
-  { echo "$f"; find -L "$f" -xtype l; } | while read -r l; do
-    for p in "$l" "$(readlink -m "$l")"; do
-      while [ "$p" != / ]; do p=$(dirname "$p"); find -L "$p" -maxdepth 0 -writable; done
+sudo bash -s <login-user> <second-home> <<'CHECK'
+export LC_ALL=C
+[ "$(id -u)" = 0 ] && [ -d "$2/salamander" ] || { echo "CHECK FAILED: run with sudo; $2/salamander must be a folder"; exit 1; }
+t=$(mktemp) e=$(mktemp); trap 'rm -f "$t" "$e"' EXIT
+up() { p=$1; while :; do readlink -m -- "$p"; [ "$p" = / ] || [ "$p" = . ] && return; p=$(dirname -- "$p"); done; }
+for f in "$2"/{salamander,.config/salamander,.config/systemd,.local}; do
+  up "$f"
+  s=$(stat -- "$f" 2>&1) || { [[ $s = *'No such file or directory' ]] && continue; echo "$s" >&2; }
+  find -L "$f" -exec readlink -m -- {} +
+  find -L "$f" -xtype l -print0 | while IFS= read -r -d '' l; do
+    n=0
+    while [ -L "$l" ] && [ $((n+=1)) -le 40 ]; do
+      h=$(readlink -- "$l"); [[ $h = /* ]] || h=$(dirname -- "$l")/$h
+      l=$h; up "$l"
     done
   done
-done
+done >"$t" 2>"$e"
+w=$(sort -u "$t" | runuser -u "$1" -- bash -c 'while IFS= read -r p; do [ "$p" != /dev/null ] && [ -w "$p" ] && echo "$p"; done; true') || echo "could not test as $1" >>"$e"
+[ -z "$w" ] || printf '%s\nCHECK FAILED: %s can write the paths above\n' "$w" "$1"
+[ ! -s "$e" ] || { cat "$e"; echo 'CHECK FAILED: not everything could be inspected'; }
+[ -z "$w" ] && [ ! -s "$e" ] && echo 'CHECK PASSED'
+CHECK
 ```
 
 The rule limits only what it grants: an account that already holds wider sudo keeps it. A changed `job_door.py` is installed again the same way.
