@@ -442,7 +442,7 @@ def get(url: str) -> dict:
         return json.load(r)
 
 
-def test_the_route_draws_from_the_store_by_default_and_from_the_transcript_with_the_flag(served, monkeypatch):
+def test_the_route_draws_from_the_store_by_default_and_from_the_transcript_with_the_flag(served, monkeypatch, before_the_switch):
     monkeypatch.setenv("SALA_CHAT_SESSION", SERVED_NAME)
     monkeypatch.setenv("SALA_OWNER_NAME", OWNER)
     write(transcript_file(served), relay_lines())

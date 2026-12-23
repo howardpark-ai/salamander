@@ -55,6 +55,14 @@ os.environ["SALA_OWNER_NAME"] = "Rowan"
 os.environ["SALA_CHAT_FROM"] = "transcript"
 
 
+@pytest.fixture
+def before_the_switch(monkeypatch):
+    """The chat as it was before `sala chat send` alone reached it: a Stop's reply is stored by the origin rules and its transcript words are drawn and rung. For the
+    tests of what the screen, the count and the push do with such lines, which stay in the history."""
+    from sala_web import chatstore
+    monkeypatch.setattr(chatstore, "_is_chat", lambda root, session, stem: False)
+
+
 class _Guard:
     """What the checks that the shipped page, manifest and units name nobody look for. The same deny data the clean-text check reads
     (.github/scripts/clean_text.py: the CLEAN_TEXT_DENY variable when it holds a pattern, else $XDG_CONFIG_HOME/salamander/clean-text-deny,

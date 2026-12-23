@@ -92,7 +92,7 @@ def screen_lines(w, now_s: float | None = None) -> set[tuple[str, str]]:
 
 # ---------- the panel's lines are the screen's ----------
 
-def test_the_panel_draws_the_lines_the_screen_draws_for_the_same_store(w):
+def test_the_panel_draws_the_lines_the_screen_draws_for_the_same_store(w, before_the_switch):
     w.lines(*turn_lines(),
             user("p1", 30, RELAY + "which option?", origin="peer"), assistant("a4", 31, say("Option two is ready.")),
             user("h2", 40, "and the other one?"), assistant("a5", 41, say("Second, refused.")),
@@ -131,7 +131,17 @@ def test_a_reply_the_store_keeps_off_the_screen_is_not_offered_as_the_answer(w, 
     assert states(w, 30) == []                                      # no line offers the digest as the answer
 
 
-def test_a_reply_the_store_draws_is_still_the_answer(w):
+def test_a_sent_message_is_a_line_of_the_panel_and_the_final_reply_is_no_answer(w):
+    """The chat session's final reply offers no row; what it sends is a line of the panel, and a send that waits has its own row (test_chat_send_queue.py)."""
+    w.lines(*turn_lines())
+    store_turn(w)
+    CS.write_send(w.state, NAME, "The digest is ready.", send="answer", owner="Rowan", ts_ms=at(22))
+    assert states(w, 30) == []
+    assert ("assistant", words("The digest is ready.")) in panel_lines(w, 30)
+    assert ("assistant", words(DIGEST)) not in panel_lines(w, 30)
+
+
+def test_a_reply_the_store_draws_is_still_the_answer(w, before_the_switch):
     w.lines(*turn_lines())
     store_turn(w)
     assert states(w, 30) == [(ASK, "deliver-now")]

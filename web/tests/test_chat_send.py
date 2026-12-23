@@ -223,7 +223,7 @@ def test_interim_then_final_opens_a_row_and_closes_it_when_the_answer_is_shown(b
     (rec,) = PM.all_records(box[0])
     assert rec["state"] == "open" and rec["asked"]["title"] == "Why did the sync stop?" and f"--to q:{rec['id']}" in r.stdout
     assert sent(box)[0]["label"] == "pre-answer"
-    assert final_to(box, "Still looking, more soon.") == "user"      # an interim alone does not keep the final reply off
+    assert final_to(box, "Still looking, more soon.") == "sessions"      # the final reply is a record only
     hook(box, "prompt", prompt="<task-notification>done</task-notification>")
     ok(send(box, "The token had expired.", "--kind", "answer", "--to", f"q:{rec['id']}"))
     answer = sent(box)[-1]
@@ -309,17 +309,17 @@ def no_age_roll(monkeypatch):
     monkeypatch.setattr(CS, "ROLL_DAYS", 10 ** 6)
 
 
-@pytest.mark.parametrize("words,kw,final,also", [
-    ("Deploy done.", {"send": "answer"}, LONG, []),
-    ("Yes.", {"send": "answer"}, "Yes. It is on.", []),
-    ("Deploy done.", {"send": "news"}, LONG, [LONG]),
-    ("Deploy done.", {"send": "answer", "interim": True}, LONG, [LONG]),
+@pytest.mark.parametrize("words,kw,final", [
+    ("Deploy done.", {"send": "answer"}, LONG),
+    ("Yes.", {"send": "answer"}, "Yes. It is on."),
+    ("Deploy done.", {"send": "news"}, LONG),
+    ("Deploy done.", {"send": "answer", "interim": True}, LONG),
 ], ids=["answer", "short", "news", "interim"])
-def test_the_screen_draws_a_sent_line_as_sent(box, tmp_path, no_age_roll, words, kw, final, also):
+def test_the_screen_draws_a_sent_line_as_sent(box, tmp_path, no_age_roll, words, kw, final):
     CS.write_input(box[0], NAME, "Is it done?", "hook-prompt", ts_ms=at(1))
     CS.write_send(box[0], NAME, words, owner="Rowan", ts_ms=at(2), **kw)
     CS.write_reply(box[0], NAME, final, ts_ms=at(3, 1))
-    assert screen(box, tmp_path, [human("Is it done?", 1), assistant(final, 3)]) == ["Is it done?", words, *also]
+    assert screen(box, tmp_path, [human("Is it done?", 1), assistant(final, 3)]) == ["Is it done?", words]
 
 
 def test_narration_that_holds_the_sent_words_does_not_replace_the_sent_line(box, tmp_path, no_age_roll):
@@ -357,10 +357,10 @@ def test_a_sent_line_is_not_the_stored_copy_of_a_final_reply(box):
 def test_news_then_final(box):
     hook(box, "prompt", prompt="Status?")
     ok(send(box, "A release went out.", "--kind", "news"))
-    assert final_to(box, "All green.") == "user"
+    assert final_to(box, "All green.") == "sessions"
     hook(box, "prompt", prompt="And now?")
     ok(send(box, "The build passed.", "--kind", "news"))
-    assert final_to(box, "[for Rowan] The build passed.") == "sessions"      # the same words
+    assert final_to(box, "[for Rowan] The build passed.") == "sessions"
 
 
 @pytest.mark.parametrize("args", [["--kind", "answer"], ["--kind", "urgent", "--reason", "writes fail"]])
@@ -370,9 +370,9 @@ def test_the_final_reply_stays_off_the_chat_after_an_answer_or_urgent_send(box, 
     assert final_to(box, "Done, I sent it.") == "sessions"
     assert final_to(box, "Done, sent.", stop_hook_active=True) == "sessions"      # the Stop after a blocked one is the same turn
     assert sent(box)[0]["status"] == "ok"      # the void of the blocked reply never names a sent line
-    assert [r["status"] for r in lines(box) if r["src"] == "hook-stop"] == ["refused", "ok"]
+    assert [r["status"] for r in lines(box) if r["src"] == "hook-stop"] == ["ok", "ok"]      # nothing to take back: neither was in the chat
     hook(box, "prompt", prompt="Thanks, anything else?")
-    assert final_to(box, "Nothing else.") == "user"
+    assert final_to(box, "Nothing else.") == "sessions"
 
 
 def test_a_void_with_only_a_sent_line_names_nothing(box):
