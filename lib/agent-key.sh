@@ -6,6 +6,7 @@ usage: sala agent-key ensure <session>
        sala agent-key header <session>
        sala agent-key revoke <session>
        sala agent-key list
+       sala agent-key orphans
        sala agent-key path <session>
 
   ensure  the pane's own stackshot agent key: when the session has none, or the one there was issued to an earlier session of the name, asks the board host (over ssh, the issue command of agent_key.issue_cmd) and keeps the
@@ -17,6 +18,8 @@ usage: sala agent-key ensure <session>
   revoke  asks the board host to revoke the key (agent_key.revoke_cmd), then deletes the key file and the config file. No key file is fine; a failed revoke
           keeps the file and exits 1. `sala retire` calls this and goes on when it fails.
   list    the sessions that have a key file: names only.
+  orphans of those, the names a session of this machine was renamed away from (the registry row of the key's owner, else the rename log) that no session row
+          here (retired rows aside) and no fleet state (SALA_HEARTBEAT_STATE_DIR) carries. `sala watch` revokes one once no tmux session, pane-map row, spawn or running claude has it either.
   path    the pane's MCP config file, <state>/agent-keys/<session>.mcp.json.
 
   The feature is off until agent_key.mcp_url (SALA_AGENT_KEY_MCP_URL in the config file) is set, and is on for a session that matches agent_key.panes
@@ -30,6 +33,6 @@ case "${1:-}" in
 esac
 # the config file's variables are not exported: hand the feature's settings (and the state folder) to the Python, with the roster's own environment (roster_run)
 for _ak in MCP_URL PANES BOARD_HOST ISSUE_CMD REVOKE_CMD BOARD_CONFIGS HEADER_NAME HEADER_FORMAT EXTRA_HEADERS TIMEOUT; do export "SALA_AGENT_KEY_$_ak"; done
-export SALA_BIN SALA_STATE_DIR SALA_SESSIONS_FILE
+export SALA_BIN SALA_LOG_DIR SALA_STATE_DIR SALA_SESSIONS_FILE SALA_HEARTBEAT_STATE_DIR
 roster_run python3 -I "$SALA_ROOT/lib/agent_key.py" "$@"
 exit $?

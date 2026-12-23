@@ -6,18 +6,22 @@
   header <session>   one JSON object of request headers for Claude Code's `headersHelper`; non-zero and a short text when there is no key
   revoke <session>   revoke the key on the board host, then delete the key file and the config file; a missing key is fine
   list               the sessions that have a key file (names only)
+  orphans            of those, the names a session of this machine was renamed away from and no session row or published fleet row carries
   path <session>     the pane's MCP config file
 
 The key is never printed, logged, put in an environment variable, a command line or a settings file: it lives in the key file, and `header` hands it to
 Claude Code on standard output. Configuration is read by the caller (bin/salamander sources the config file) from SALA_AGENT_KEY_* variables."""
+import calendar
 import fcntl
 import fnmatch
+import glob
 import json
 import os
 import re
 import shlex
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -32,6 +36,10 @@ SESSION_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 
 class Refused(Exception):
     """A short text for the caller; never holds a key."""
+
+
+class Held(Refused):
+    """Refused because another session runs on the key (exit 3): a launch under the name goes without the config file."""
 
 
 def env(name, default=""):
@@ -224,6 +232,45 @@ def run_revoke(host, cmd):
         return -1, type(e).__name__.encode()
 
 
+def renamed_away(s):
+    """Positive evidence that the key held here for S belongs to a session of this machine that goes by another name now: the registry row of the key's
+    owner, or, for a key with no owner noted, a rename of S in this machine's rename log made after the key was issued. No evidence: False."""
+    owner = read_owner(s)
+    if owner:
+        name = (session_rows().get(owner) or {}).get("name")
+        return bool(name) and name != s
+    log = os.path.join(os.environ.get("SALA_LOG_DIR") or state_dir(), "salamander-renames.jsonl")
+    try:
+        issued = int(os.path.getmtime(key_file(s)))
+        with open(log, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    r = json.loads(line)
+                    if r["from"] == s and r["to"] != s and calendar.timegm(time.strptime(r["at"], "%Y-%m-%dT%H:%M:%SZ")) >= issued:
+                        return True
+                except (ValueError, KeyError, TypeError):
+                    pass
+    except OSError:
+        pass
+    return False
+
+
+def in_use(s):
+    """A claude of this user runs with S's config file. An answer that cannot be had counts as in use."""
+    try:
+        p = subprocess.run(["ps", "-ww", "-u", str(os.getuid()), "-o", "args="], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
+    except (subprocess.TimeoutExpired, OSError):
+        return True
+    needle = " --mcp-config %s " % mcp_file(s)
+    return p.returncode != 0 or any(needle in line + " " for line in p.stdout.decode("utf-8", "replace").splitlines())
+
+
+def keep_renamed(s):
+    """The name is free again but the session renamed away from it still runs on this key: the server replaces and revokes by name, so neither is asked."""
+    if renamed_away(s) and in_use(s):
+        raise Held("a renamed session still runs on the key of %s, so it is left alone" % s)
+
+
 def drop_stale(s):
     """A key of an earlier session of the name. The files go before the board host is asked, so a slow or unreachable one never leaves the key in use; a
     revoke that fails is left to the issue that follows, which replaces the earlier key."""
@@ -249,6 +296,7 @@ def cmd_ensure(s):
         have = os.path.lexists(kf)
         now = holder(s)
         if have and now and read_owner(s) != now:
+            keep_renamed(s)
             drop_stale(s)
             have = False
         if not have:
@@ -326,6 +374,7 @@ def cmd_revoke(s):
         drop_files(s)
         print("no key")
         return
+    keep_renamed(s)
     host, cmd, _board = remote_cmd("revoke", s)
     rc, err = run_revoke(host, cmd)
     if rc != 0:
@@ -335,17 +384,50 @@ def cmd_revoke(s):
     print("revoked")
 
 
-def cmd_list():
+def key_names():
     try:
-        names = sorted(f[:-4] for f in os.listdir(keys_dir()) if f.endswith(".key") and NAME_RE.match(f[:-4]))
+        return sorted(f[:-4] for f in os.listdir(keys_dir()) if f.endswith(".key") and NAME_RE.match(f[:-4]))
     except OSError:
-        names = []
-    for n in names:
+        return []
+
+
+def cmd_list():
+    for n in key_names():
         print(n)
 
 
+def carried_names():
+    """Every name a session goes by now: this machine's registry rows that are not retired, and each machine's published rows. The board host
+    revokes by name, so a name another machine runs is carried too. A file that is there and cannot be read carries unknown names: refused."""
+    path = os.environ.get("SALA_SESSIONS_FILE") or os.path.join(state_dir(), "sessions.json")
+    files = [path]
+    fleet = os.path.expanduser(os.environ.get("SALA_HEARTBEAT_STATE_DIR", ""))
+    if fleet:
+        for name in ("sessions.json", "session-registry.json"):
+            files += glob.glob(os.path.join(glob.escape(fleet), "*", name))
+    names = set()
+    for f in files:
+        try:
+            with open(f, encoding="utf-8") as fh:
+                d = json.load(fh)
+            rows = d.get("sessions", d)
+            names |= {r.get("name") for r in rows.values() if isinstance(r, dict) and r.get("state") != "retired"}
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, AttributeError, TypeError):
+            raise Refused("cannot read %s, so no key is called an orphan" % f)
+    return names
+
+
+def cmd_orphans():
+    held = carried_names()
+    for n in key_names():
+        if n not in held and renamed_away(n):
+            print(n)
+
+
 def usage():
-    return ("usage: sala agent-key ensure <session> | header <session> | revoke <session> | list | path <session>\n"
+    return ("usage: sala agent-key ensure <session> | header <session> | revoke <session> | list | orphans | path <session>\n"
             "see sala agent-key --help")
 
 
@@ -355,8 +437,8 @@ def main(argv):
         return 0 if argv else 2
     verb, rest = argv[0], argv[1:]
     try:
-        if verb == "list" and not rest:
-            cmd_list()
+        if verb in ("list", "orphans") and not rest:
+            cmd_list() if verb == "list" else cmd_orphans()
         elif verb in ("ensure", "header", "revoke", "path", "enabled") and len(rest) == 1:
             if verb == "path":
                 print(mcp_file(rest[0]))
@@ -365,11 +447,11 @@ def main(argv):
             else:
                 {"ensure": cmd_ensure, "header": cmd_header, "revoke": cmd_revoke}[verb](rest[0])
         else:
-            sys.stderr.write("salamander agent-key: " + ("unknown verb '%s'" % verb if verb not in ("ensure", "header", "revoke", "path", "list") else "wrong arguments") + "\n" + usage() + "\n")
+            sys.stderr.write("salamander agent-key: " + ("unknown verb '%s'" % verb if verb not in ("ensure", "header", "revoke", "path", "list", "orphans") else "wrong arguments") + "\n" + usage() + "\n")
             return 2
     except Refused as e:
         sys.stderr.write("salamander agent-key: %s\n" % e)
-        return 1
+        return 3 if isinstance(e, Held) else 1
     except OSError as e:
         sys.stderr.write("salamander agent-key: %s\n" % type(e).__name__)
         return 1

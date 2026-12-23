@@ -5633,6 +5633,7 @@ agent_key_on() {  # <session> → 0 when the feature is on for the session
 agent_key_file() { printf '%s/agent-keys/%s.mcp.json' "$SALA_STATE_DIR" "$1"; }   # <session> → the pane's MCP config file (the same path as `sala agent-key path`)
 agent_key_args() {  # <session> → " --mcp-config <file>" when the feature is on for it and its key and config file are there; nothing otherwise
     local f; agent_key_on "${1:-}" || return 0
+    [ "${AGENT_KEY_HELD:-}" != "$1" ] || return 0   # a renamed session runs on that file (agent_key_prepare)
     f=$(agent_key_file "$1")
     [ -r "$f" ] && [ -r "${f%.mcp.json}.key" ] && lane_plain_path "$f" && printf ' --mcp-config %s' "$f"
     return 0
@@ -5641,13 +5642,16 @@ agent_key_drop() {  # <session> → on retire: revokes the session's key and del
     local s="${1:-}" kf out rc=0; kf="$SALA_STATE_DIR/agent-keys/$s.key"
     [[ $s =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && [ -e "$kf" ] || return 0
     out=$(timeout --kill-after=5 "${SALA_AGENT_KEY_ENSURE_TIMEOUT:-150}" "$SALA_BIN" agent-key revoke "$s" </dev/null 2>&1) || rc=$?
+    [ "${out##*$'\n'}" != revoked ] || lane_log agent-key "$s" "revoked the key"
     [ "$rc" = 0 ] || lane_log agent-key "$s" "revoke failed (exit $rc), the key file stays (sala agent-key revoke $s): $(printf '%s' "$out" | tail -n 1 | tr -d '\t' | cut -c1-200)"
     return 0
 }
 agent_key_prepare() {  # <session> → makes the pane's key and config file when missing, and replaces a key of an earlier session of the name (`sala agent-key ensure` decides); never fails, never blocks a launch: one line in the lanes log, no key text
-    local s="${1:-}" out rc=0; agent_key_on "$s" || return 0
+    local s="${1:-}" out rc=0; AGENT_KEY_HELD=""; agent_key_on "$s" || return 0
     [ "${SALA_AGENT_KEY_NOENSURE:-}" = 1 ] && return 0
     out=$(timeout --kill-after=5 "${SALA_AGENT_KEY_ENSURE_TIMEOUT:-150}" "$SALA_BIN" agent-key ensure "$s" </dev/null 2>&1) || rc=$?
+    [ "${out##*$'\n'}" != ok ] || lane_log agent-key "$s" "issued a key"
+    [ "$rc" != 3 ] || AGENT_KEY_HELD=$s
     [ "$rc" = 0 ] || lane_log agent-key "$s" "ensure failed (exit $rc), the pane launches without its key: $(printf '%s' "$out" | tail -n 1 | tr -d '\t' | cut -c1-200)"
     return 0
 }
