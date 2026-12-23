@@ -13,7 +13,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      project record not fresh enough to answer: exit 6 and no pane (retry when it is fresh, or SALA_AGENT_CHECK=off); a back agent needs a mandate and starts on it unasked, in the directory SALA_BACK_CWD names (refused when this machine lacks it), else in $HOME when it is unset (--cwd wins);
                                      --surface slack (the front agent only) is the front agent that answers the owner's Slack app messages: it starts in the directory SALA_SLACK_CWD names (refused when that key is unset or the directory is missing; --cwd wins) and its row carries surface: slack; SALA_SPAWN_REGISTER runs after
   salamander spawn  --suggest-name --project <page key> --role back|none [--prefix P] [--new]   a free name, never a taken one: <prefix>-<random word>;
-                                     with --role back --numbered-of LEAD [--except A,B] [--board B]: <lead>-N, N the lowest free number from 2; <B>-<page's last part>-N when stackshot refuses it
+                                     with --role back --numbered-of LEAD [--except A,B]: <lead>-N, N the lowest free number from 2 (the auto spawn door's name)
                                      (--role front is for a front agent only: while SALA_CHAT_SESSION is set, that session or the board's front agent)
                                      the prefix is --prefix, else the project record's, else the page-name convention (<scope>-<slug>, the scopes SALA_SCOPES)
   salamander spawn  NAME --side (--fork-of AGENT | --project <page key> --item NAME#N (or board#N)) [--item NAME#N (or board#N)] [--agents A,B] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--dry-run]
@@ -126,7 +126,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      (a TEXT mandate goes to ~/.local/state/salamander/mandates/<id>-NAME.md; a name not
                                      on the page refuses with exit 3 and the REGISTER: line and command) (reboot, poweroff: the clean reboot protocol, ending in a reboot or a power-off, the owner's words required, one at a time);
                                      the verb's dry run first, refused
-                                     before anything is queued; a post to sala's alert destination (config BRIEFING_BOT_*) only when the result needs the owner, one inbox line and one stackshot event (client.py event --kind fleet_op) per result; --stdin: the words on stdin
+                                     before anything is queued; one post to sala's alert destination (config BRIEFING_BOT_*), one inbox line and one stackshot event (client.py event --kind fleet_op) per result; --stdin: the words on stdin
   salamander op --plan <verb> [args…] | --list | --status <id> | --cancel <id>   the plan alone · the queue · one record · drop a queued one
   salamander watch --ops             only the operation queue (what `op` kicks after a tick already running)
   salamander reboot --dry-run|--go [--poweroff]|--status|--resume   clean reboot: pause inbound, drain, flush + stop services, reboot; --poweroff ends in a power-off instead (docs/reboot-contract.md)
