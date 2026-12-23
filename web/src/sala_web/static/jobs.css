@@ -71,6 +71,13 @@ body.jobs-open #jobs-pane { display: block; }
 #jobs-pane .jb-swtip { position: absolute; left: 0; top: 100%; z-index: 3; box-sizing: border-box; width: 220px; margin-top: 4px; padding: 8px 12px; border: 1px solid var(--border);
   border-radius: 8px; background: var(--panel); color: var(--text); font-size: 13px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18); }
 #jobs-pane .jb-swerr { color: var(--error); }
+#jobs-pane .jb-copies { display: flex; flex-direction: column; gap: 12px; }
+#jobs-pane .jb-swmach { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+#jobs-pane .jb-run { margin-top: 4px; font: inherit; font-size: 12px; min-height: var(--ctl); padding: 2px 8px; border: 1px solid var(--faint); border-radius: 8px; background: none; color: var(--text); cursor: pointer; }
+#jobs-pane .jb-run:hover { background: var(--hover); }
+#jobs-pane .jb-run:disabled { opacity: 0.5; cursor: default; }
+#jobs-pane .jb-ask-no { margin-left: 4px; }
+#jobs-pane .jb-pcopies { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; padding: 0 12px 8px 68px; border-bottom: 1px solid var(--border); }
 
 /* the column's name sorts (a button, aria-sort on its header); a small button beside it opens the click-only explanation (style.css's .exp-pop) */
 #jobs-pane .jb-exp { position: relative; display: inline-flex; align-items: center; gap: 8px; }
