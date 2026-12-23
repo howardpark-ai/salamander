@@ -62,7 +62,7 @@ def open_phone(browser, served, monkeypatch, advanced: bool = False):
     browser.send("Page.navigate", {"url": served["url"] + SENTINEL})
     assert wait_for(browser, f"location.pathname === '{SENTINEL}'")
     browser.send("Page.navigate", {"url": served["url"] + "/chat"})
-    assert wait_for(browser, "!!document.getElementById('v3-board-open') && document.readyState === 'complete' && typeof state !== 'undefined' && state.byName.size === 10", 20.0)
+    assert wait_for(browser, "!!document.getElementById('v3-board-open') && document.readyState === 'complete' && typeof state !== 'undefined' && state.listRead === true", 20.0)
     settle(browser)
     browser.first = position(browser)   # the entry sala was opened at: the first screen
     return browser
