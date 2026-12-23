@@ -460,8 +460,8 @@ const chatAhead = () => state.selected === null && document.body.classList.conta
 const isChatHere = (s) => isChatRow(s) && inChatView(s);
 // what the header, the tab's title, the pill and the notices call session `name`: the chat session's label in its chat view, else its own name. The list may
 // not be read yet, so the chat session is also known by the name the page was served with
-const shownName = (name) => {
-  const s = state.byName.get(name), isChat = s ? s.chat === true : name === chatSessionName();
+const shownName = (name, s) => {
+  const isChat = s ? s.chat === true : name === chatSessionName();
   const here = !V3 || (state.chatOpen && name === state.selected);
   return sessionLabelFrom(chatKnown(), isChat && here, name);
 };
@@ -1636,7 +1636,7 @@ function updateHeader(s) {
   // the open session IS the chat session (isChatRow): the header's name and the tab's title say the label the sidebar's entry shows, and the real name is
   // the name's tooltip (a span inside it, which the next write of the name's text removes). Any other session: its name, no tooltip. Written once: the real name
   // is never on the page ahead of the label
-  const shown = shownName(s.name);
+  const shown = shownName(s.name, s);
   if (shown === s.name) $("#title .name").textContent = s.name;
   else $("#title .name").replaceChildren(el("span", { title: s.name, text: shown }));
   // the bar keeps the dynamic badge only (working / needs input); the menu's Session section has the static facts: its
@@ -3436,7 +3436,7 @@ function paintSleeping(s) {
   if (state.selected !== s.name || state.sleepView !== s.name) return;
   const w = waking.get(s.name);
   const when = sleptAt(s.sleeping);
-  const shown = shownName(s.name);
+  const shown = shownName(s.name, s);
   const line = !w ? tl(when ? "app.sleeping.band" : "app.sleeping.bandNoTime", { name: shown, when })
     : w.state === "failed" ? tl("app.sleeping.failed", { name: shown, why: w.error || "?" })
     : w.state === "late" ? tl("app.sleeping.late", { name: shown }) : w.state === "queued" ? tl("app.sleeping.queued", { name: shown }) : tl("app.sleeping.waking", { name: shown });
@@ -3452,7 +3452,7 @@ function paintSleeping(s) {
 function paintSleepNote(s) {
   const when = sleptAt(s.sleeping);
   const chat = $("#chat");
-  chat.replaceChildren(el("div", { class: "empty sleeping-note" }, el("p", { text: when ? tl("app.sleeping.body", { name: shownName(s.name), when }) : tl("app.sleeping.bodyNoTime", { name: shownName(s.name) }) })));
+  chat.replaceChildren(el("div", { class: "empty sleeping-note" }, el("p", { text: when ? tl("app.sleeping.body", { name: shownName(s.name, s), when }) : tl("app.sleeping.bodyNoTime", { name: shownName(s.name, s) }) })));
   for (const p of state.pending) if (p.session === s.name) chat.append(p.node);
   olderReset(null);
   updateJump();
@@ -3462,10 +3462,10 @@ async function showSleeping(s) {
   state.sleepView = s.name;
   $("#title .dot").className = "dot sleeping";
   $("#title .dot").title = tl("app.sleeping.tag");
-  $("#title .name").textContent = shownName(s.name);
+  $("#title .name").textContent = shownName(s.name, s);
   clearHeaderBadges();
   titleBar.status.replaceChildren(el("span", { class: "pill sleeping", text: tl("app.sleeping.tag") }));
-  setTitle(shownName(s.name) || "sala");
+  setTitle(shownName(s.name, s) || "sala");
   layoutHeader();
   $("#chat").replaceChildren(el("div", { class: "empty", text: tl("app.loadingTranscript"), "data-i18n": "app.loadingTranscript" }));
   olderReset(null);

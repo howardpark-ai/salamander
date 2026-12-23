@@ -33,7 +33,7 @@
   function nameNow() {
     const cur = typeof state !== "undefined" && state.current ? state.current : null;
     if (!cur) return "";
-    return typeof shownName === "function" ? shownName(cur.name) : (cur.name || "");
+    return typeof shownName === "function" ? shownName(cur.name, cur) : (cur.name || "");
   }
 
   function paint() {
