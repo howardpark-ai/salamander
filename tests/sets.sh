@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Recycle sets (common.sh, "recycle sets"): every notice after a recycle's first post names that
-# recycle by its label and counts n/N. What is checked is the set's state and that its posts go out, never their wording
+# Recycle sets (common.sh, "recycle sets"): the record a relaunch keeps under its label, and the one post it makes, only when a pane
+# is left for the owner. What is checked is the set's state and whether a post goes out, never its wording (grouping apart).
 # The set state under concurrent writers; a real recycle leaving two panes behind, both back in one retry pass →
 # the set closed; a give-up (a pane gone) → "closed at n/N" exactly once and never "set closed"; the invoking pane:
 # tests/sets-self.sh (split out, so the two run side by side); two workers on one set (the self-worker case)
@@ -9,8 +9,6 @@
 # deferred list at once, and a pane still pending when the retry window ends is deferred, not given up. The
 # post-recycle command through the set: stubbed to a file of one "<started>|<skipped>|<flag_at>" line per call, it fires ONCE PER CLEARED
 # FLAG, with the flag's time as started and flag_at and the panes not got back as skipped (the flag rule itself, and a strict fake of the client: tests/flags.sh); never while the flag is open, for a set the driver has not reported, or a stopped worker.
-# A 🔄 post names every pane still out, one bullet each with its reason from the first post, and the given-up ones (capped at 12, then
-# "…and N more"); the ✅ and ⚠️ closing posts are unchanged.
 # Slack stubbed to a file (SALA_NOTIFY_CMD). Isolated HOME, a private tmux socket, the compiled fake claude
 # (tests/fake-claude.c). Usage: bash tests/sets.sh   (exit 0 = pass)
 set -u
@@ -54,6 +52,10 @@ eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux   
 . "$ROOT/lib/common.sh"
 show() { sed 's/^/      | /' "$POSTS" 2>/dev/null | grep -v '| %%$'; }
 wait_lock() { lock_wait "$HOME/.claude/salamander-recycle.lock" 60; }
+last_set() { ls -t "$SALA_SET_DIR" 2>/dev/null | grep -v '^current\|\.lock' | head -1; }
+fresh_sets() { rm -f "$SALA_SET_DIR"/[0-9]*; }   # before a real recycle: the next set file is its own
+is() { [ "$(set_val "$1" "$2")" = "$3" ]; }        # <set id> <key> <value>
+held() { set_vals "$1" skip | grep "^$2: " | tail -1; }   # the newest bullet the set keeps for a pane
 # exit-empty off once a session has started the server: a section ending with its last kill-session must not empty it, or the next
 # new-session races the server going away (the same failure as tests/sets-self.sh). cleanup kills it.
 mk() { local n="$1" u="$2"; shift 2; $T new-session -d -s "sala-test-$n" -c "$HOME" -e FAKE_SESSION_ID="$u" -e FAKE_NAME="$n" -e FAKE_LOG="$FAKE_LOG" "$@"; $T set -s exit-empty off; $T send-keys -t "sala-test-$n" 'claude' Enter; }
@@ -91,8 +93,8 @@ echo "== the set state: one file per set, every write under one lock"
 S1="$(date +%s)-111"; set_create "$S1" Recycle recycle 12 2 9.9.9 1 $(for i in $(seq 1 10); do echo "out=p$i"; done)
 for i in $(seq 1 10); do set_resolve "$S1" ok "p$i" "p$i relaunched on 9.9.9" & done; wait
 [ "$(set_val "$S1" done)" = 12 ] && [ "$(set_count "$S1" out)" = 0 ] && ok "10 parallel closures: done 12/12, nothing outstanding (no write lost)" || bad "parallel closures: done=$(set_val "$S1" done) out=$(set_count "$S1" out)"
-[ "$(nposts '· set closed')" = 1 ] && ok "exactly one of them says \"set closed\"" || bad "set closed posted $(nposts '· set closed') times"; show
-set_resolve "$S1" ok p3 "p3 again"; [ "$(nposts 'p3 again')" = 0 ] && ok "a pane already settled is ignored (no second post)" || bad "p3 posted twice"
+is "$S1" closed 1 && [ ! -s "$POSTS" ] && ok "the set closed with every pane back: nothing posted" || bad "closed=$(set_val "$S1" closed): $(show)"
+set_resolve "$S1" ok p3 "p3 again"; is "$S1" done 12 && [ ! -s "$POSTS" ] && ok "a pane already settled is ignored" || bad "p3 counted twice: done=$(set_val "$S1" done)"
 sleep 1; [ "$(reports)" = 0 ] && ok "a set the driver has not reported through (no hook=1) fires no post-recycle command" || bad "post-recycle calls: $(<"$PR")"
 set_point recycle "$S1"; set_superseded "$S1" && bad "superseded by itself" || ok "the current set is not superseded"
 set_point recycle "$(( ${S1%%-*} + 5 ))-222"; set_superseded "$S1" && ok "a newer current set supersedes it" || bad "newer set did not supersede"
@@ -100,117 +102,52 @@ set_point recycle "$(( ${S1%%-*} - 5 ))-333"; set_superseded "$S1" && bad "an ol
 rm -f "$(_set_scope_file recycle)"   # the sets below carry back-dated ids: a pointer left here would read as a newer flag, and a superseded flag posts no 🔄
 : > "$POSTS"
 
-echo "== a 🔄 post names every pane still out, one bullet each, with its reason; ✅ and ⚠️ posts stay as they were"
-# the set's own record, no pane: skip= is the first post's left-behind bullet, out= a pane still outstanding, gave= one given up
-BUSY="registry says 'busy' (a turn or a dialog is running)"; DLG="a terminal prompt is showing — dismiss it (attach) and rerun"
+echo "== the closing post: panes left for one reason are one line with a count; 5 or fewer keep their names"
 posts_plain() { grep -v '^%%$' "$POSTS" 2>/dev/null; }   # the posts as sent, without the record separator
-FB="$(date +%s)"; HEAD() { echo "🔄 *Recycle $(set_label "$1") · $2*"; }
-S5="$((FB-101))-501"; set_create "$S5" Recycle recycle 4 1 9.9.9 1 out=pa out=pb out=pc out=pd "skip=pa: $BUSY" "skip=pb: $DLG" "skip=pd: $BUSY"
-: > "$POSTS"; set_resolve "$S5" ok pd "pd relaunched on 9.9.9, 12 min after the recycle"
-want="$(HEAD "${S5%%-*}" 2/4)
-    • pd relaunched on 9.9.9, 12 min after the recycle
-    • pa: still waiting, $BUSY
-    • pb: still waiting, $DLG
-    • pc: still waiting, not relaunched yet"
-[ "$(posts_plain)" = "$want" ] && ok "pending: a busy pane, a dialog pane, and one the first post named no reason for (the invoking pane's), each its own bullet after the pane just back" || bad "pending post: $(show)"
-S6="$((FB-102))-502"; set_create "$S6" Recycle recycle 3 0 9.9.9 1 out=pa out=pb gave="pg: its pane is gone" "skip=pa: $BUSY" "skip=pg: its pane is gone"
-: > "$POSTS"; set_resolve "$S6" ok pb "pb relaunched on 9.9.9, 3 min after the recycle"
-want="$(HEAD "${S6%%-*}" 1/3)
-    • pb relaunched on 9.9.9, 3 min after the recycle
-    • pa: still waiting, $BUSY
-    • pg: given up, its pane is gone"
-[ "$(posts_plain)" = "$want" ] && ok "given up: a pane given up earlier shows as \"pg: given up, <reason>\" after the pending ones" || bad "given-up post: $(show)"
-S7="$((FB-103))-503"; set_create "$S7" Recycle recycle 2 0 9.9.9 1 out=pa out=pb "skip=pa: $BUSY"
-: > "$POSTS"; set_resolve "$S7" ok pa "pa relaunched on 9.9.9, 4 min after the recycle" ok pb "pb relaunched on 9.9.9, 4 min after the recycle"
-want="✅ *Recycle $(set_label "${S7%%-*}") · 2/2 · set closed*
-    • pa relaunched on 9.9.9, 4 min after the recycle
-    • pb relaunched on 9.9.9, 4 min after the recycle"
-[ "$(posts_plain)" = "$want" ] && ok "✅ set closed: exactly as before, no pane lines" || bad "closed post: $(show)"
-S9="$((FB-105))-505"; set_create "$S9" Recycle recycle 3 0 9.9.9 1 out=pa out=pb gave="pg: its pane is gone" "skip=pa: $BUSY"
-: > "$POSTS"; set_resolve "$S9" ok pa "pa relaunched on 9.9.9, 4 min after the recycle" ok pb "pb relaunched on 9.9.9, 4 min after the recycle"
-want="🔄 *Recycle $(set_label "${S9%%-*}") · 2/3*
-    • pa relaunched on 9.9.9, 4 min after the recycle
-    • pb relaunched on 9.9.9, 4 min after the recycle
-⚠️ *Recycle $(set_label "${S9%%-*}") closed at 2/3*
-    • pg: its pane is gone
-    • open it on claude.ai and check it
-Details: ~/.claude/salamander-revive.log"
-[ "$(posts_plain)" = "$want" ] && ok "none pending: the last pane back with a give-up behind it is a 🔄 with no extra lines, then the ⚠️ closed-at post unchanged" || bad "closed-at posts: $(show)"
-SA="$((FB-106))-506"; mapfile -t many < <(for i in $(seq 1 15); do echo "out=q$i"; echo "skip=q$i: a draft of $i words is waiting"; done)   # 15 different reasons: panes with one reason are one line (below)
-set_create "$SA" Recycle recycle 16 0 9.9.9 1 out=qz "${many[@]}"
-: > "$POSTS"; set_resolve "$SA" ok qz "qz relaunched on 9.9.9, 1 min after the recycle"
-[ "$(posts_plain | grep -c '^    • q[0-9]*: still waiting, ')" = 12 ] && [ "$(posts_plain | tail -1)" = "    • …and 3 more" ] \
-    && ok "the cap: 15 panes out → the first 12 as bullets, then \"• …and 3 more\"" || bad "capped post: $(show)"
-SB="$((FB-107))-507"; long=$(printf 'x%.0s' $(seq 1 400))
-set_create "$SB" Recycle recycle 2 0 9.9.9 1 out=pa out=pb "skip=pa: $long"
-: > "$POSTS"; set_resolve "$SB" ok pb "pb relaunched on 9.9.9, 1 min after the recycle"
-[ "$(posts_plain | awk 'length > 300' | wc -l)" = 0 ] && posts_plain | grep -q "^    • pa: still waiting, x*…$" && ok "a very long reason is cut, so a post stays small" || bad "long reason: $(show | cut -c1-200)"
-
-echo "== panes held for the same reason are one line with a count; 5 or fewer keep their names"
-# the first post: skip= bullets as the sweep wrote them (sets.sh builds the record by hand, no pane; the post goes to the stub poster above)
+FB="$(date +%s)"
 REST() { echo "relaunched only $1 min ago (on 2.1.317) — resting until 10:$2 UTC; sala relaunches it then (SALA_RECYCLE_REST 30 min)"; }
 GAP=0
-first_post() {   # <count of rest rows> [extra skip= rows…] → the first post of a fresh set (reported=0) holding them
+closing_post() {   # <count of rest rows> [extra skip= rows…] → the closing post of a fresh set that keeps them
     local n="$1" i; shift; GAP=$((GAP+1)); local id="$((FB-200-GAP))-6$GAP" kv=()
-    for i in $(seq 1 "$n"); do kv+=("out=r$i" "skip=r$i: $(REST $(( (i * 7) % 13 + 4 )) $(( 10 + i % 40 )))"); done
+    for i in $(seq 1 "$n"); do kv+=("skip=r$i: $(REST $(( (i * 7) % 13 + 4 )) $(( 10 + i % 40 )))"); done
     for i in "$@"; do kv+=("$i"); done
-    set_create "$id" Recycle recycle $(( n + $# )) 0 2.1.317 0 "${kv[@]}" "note=sala retries them every 5 min for up to 2 h"
+    set_create "$id" Recycle recycle $(( n + $# )) 0 2.1.317 0 "${kv[@]}"
     : > "$POSTS"; set_report "$id"; LASTID=$id
 }
-first_post 21
-want="⚠️ *Recycle $(set_label "${LASTID%%-*}") · 0/21 relaunched*
+closing_post 21
+want="⚠️ *Recycle $(set_label "${LASTID%%-*}") closed at 0/21*
     • all 21 sessions were relaunched 4-16 min ago on 2.1.317: each rests 30 min, then sala relaunches it
-    • sala retries them every 5 min for up to 2 h"
-[ "$(posts_plain)" = "$want" ] && ok "21 panes resting for the same reason: the headline, one line with the count and the minutes' range, the retry note" || bad "21 rest post: $(show)"
-[ "$(posts_plain | grep -c 'relaunched only')" = 0 ] && ok "no pane's own rest line is in it" || bad "per-pane lines in the 21 post"
-first_post 5
+    • open them on claude.ai and check them
+Details: ~/.claude/salamander-revive.log"
+[ "$(posts_plain)" = "$want" ] && ok "21 panes resting for the same reason: the headline, one line with the count and the minutes' range" || bad "21 rest post: $(show)"
+closing_post 5
 [ "$(posts_plain | grep -c '^    • r[1-5]: relaunched only [0-9]* min ago (on 2.1.317) — resting until 10:[0-9]* UTC; sala relaunches it then (SALA_RECYCLE_REST 30 min)$')" = 5 ] && ! posts_plain | grep -q 'sessions' \
-    && ok "5 panes with one reason: one bullet each, the session named, as before" || bad "5 rest post: $(show)"
-first_post 6
-want="⚠️ *Recycle $(set_label "${LASTID%%-*}") · 0/6 relaunched*
-    • all 6 sessions were relaunched 5-13 min ago on 2.1.317: each rests 30 min, then sala relaunches it
-    • sala retries them every 5 min for up to 2 h"
-[ "$(posts_plain)" = "$want" ] && ok "6 panes with one reason: one line, names dropped" || bad "6 rest post: $(show)"
-extra=(); for i in 1 2 3 4 5 6 7 8; do extra+=("out=b$i" "skip=b$i: busy for $((i*3)) min; sala relaunches it once it is free"); done
-extra+=("out=d1" "skip=d1: a terminal prompt is showing" "out=d2" "skip=d2: a terminal prompt is showing")
-first_post 7 "${extra[@]}"
-want="⚠️ *Recycle $(set_label "${LASTID%%-*}") · 0/27 relaunched*
+    && ok "5 panes with one reason: one bullet each, the session named" || bad "5 rest post: $(show)"
+extra=(); for i in 1 2 3 4 5 6 7 8; do extra+=("skip=b$i: busy for $((i*3)) min; sala relaunches it once it is free"); done
+extra+=("skip=d1: a terminal prompt is showing" "skip=d2: a terminal prompt is showing")
+closing_post 7 "${extra[@]}"
+want="⚠️ *Recycle $(set_label "${LASTID%%-*}") closed at 0/17*
     • 7 sessions were relaunched 5-14 min ago on 2.1.317: each rests 30 min, then sala relaunches it
     • 8 sessions are busy; sala relaunches each once it is free
     • d1: a terminal prompt is showing
     • d2: a terminal prompt is showing
-    • sala retries them every 5 min for up to 2 h"
-[ "$(posts_plain)" = "$want" ] && ok "two reasons of 7 and 8 and a pair: a line with its count each, the pair by name (not \"all\")" || bad "mixed post: $(show)"
-# a 🔄 follow-up: the panes still out, grouped before the 12-line cap
-SG="$((FB-300))-701"; kv=(); for i in $(seq 1 30); do kv+=("out=g$i" "skip=g$i: $(REST $(( i % 9 + 4 )) 30)"); done; kv+=("out=gz" "skip=gz: $BUSY" "out=gy")
-set_create "$SG" Recycle recycle 33 0 2.1.317 1 "${kv[@]}"
-: > "$POSTS"; set_resolve "$SG" ok gy "gy relaunched on 2.1.317, 40 min after the recycle"
-want="$(HEAD "${SG%%-*}" 1/33)
-    • gy relaunched on 2.1.317, 40 min after the recycle
-    • 30 sessions still waiting: relaunched 4-12 min ago on 2.1.317; each rests 30 min, then sala relaunches it
-    • gz: still waiting, $BUSY"
-[ "$(posts_plain)" = "$want" ] && ok "a 🔄 post: 30 resting panes are one line (\"still waiting\"), the pane with its own reason keeps its name" || bad "pending group post: $(show)"
-# a deferred post (the retry window's end): the same grouping, the record keeps each pane's bullet
-SD="$((FB-301))-702"; set_create "$SD" Recycle recycle 8 0 2.1.317 1 $(for i in $(seq 1 8); do echo "out=h$i"; done)
-b=(); for i in 1 2 3 4 5 6; do b+=("h$i: busy for $((i*2)) h; sala relaunches it once it is free"); done
-: > "$POSTS"; set_deferred "$SD" "${b[@]}" "h7: its 2 background tasks ran for 3 h; sala relaunches it once they finish" "h8: its 1 background task ran for 5 min; sala relaunches it once they finish"
-want="⚠️ *Recycle $(set_label "${SD%%-*}") · 0/8 relaunched · 8 deferred*
-    • 6 sessions are busy; sala relaunches each once it is free
-    • h7: its 2 background tasks ran for 3 h; sala relaunches it once they finish
-    • h8: its 1 background task ran for 5 min; sala relaunches it once they finish"
-[ "$(posts_plain)" = "$want" ] && [ "$(set_count "$SD" skip)" = 8 ] && ok "a deferred post groups 6 busy panes into a line; the set still records all 8 bullets" || bad "deferred post: $(show)"
+    • open them on claude.ai and check them
+Details: ~/.claude/salamander-revive.log"
+[ "$(posts_plain | sed 's|closed at 0/[0-9]*\*|closed at 0/17*|')" = "$want" ] && ok "two reasons of 7 and 8 and a pair: a line with its count each, the pair by name" || bad "mixed post: $(show)"
 : > "$POSTS"
 
-echo "== a recycle: two panes left behind, both back in one retry pass, then \"set closed\""
+echo "== a recycle: two panes left behind, both back in one retry pass, the set closed, nothing posted"
 mk a "$(uuid 1)"; mk d1 "$(uuid 2)"; mk d2 "$(uuid 3)"; draft d1; draft d2; fake_up a
 [ "$(grep -c '^start' "$FAKE_LOG")" = 3 ] || { echo "the fake panes did not start: $(<"$FAKE_LOG")"; exit 1; }
 export SALA_RETRY_EVERY=4 SALA_RETRY_WINDOW=120
-S0=$(date +%s); out=$("$SALA" recycle --force 2>&1); echo "$out" | grep -q 'recycle started' || bad "recycle did not start: $out"
-waitfor '[ -n "$(post "relaunched*")" ]' 120 && ok "the left-behind post is out" || bad "no left-behind post: $(cat "$POSTS"; tail -30 "$RLOG")"
+fresh_sets; S0=$(date +%s); out=$("$SALA" recycle --force 2>&1); echo "$out" | grep -q 'recycle started' || bad "recycle did not start: $out"
+waitfor 'is "$(last_set)" reported 1' 120 && ok "the driver reported its two panes left" || bad "no report: $(tail -30 "$RLOG")"
+SR=$(last_set)
 sleep 2; [ "$(reports)" = 0 ] && ok "the driver's end fires no post-recycle call while the flag still waits for its two panes" || bad "driver's call: '$(report 1)' (from $S0)"
 undraft d1; undraft d2   # before the worker's first look (4 s): both come back in the same pass
-waitfor '[ -n "$(post "· set closed")" ]' 120 && ok "the retry pass closed the set" || bad "no closure: $(show; tail -20 "$RLOG")"
-show; wait_lock; waitfor '[ "$(workers)" = 0 ]' 20 || bad "the retry worker did not finish"
+waitfor 'is "$SR" closed 1' 120 && ok "the retry pass closed the set" || bad "no closure: $(tail -20 "$RLOG")"
+wait_lock; waitfor '[ "$(workers)" = 0 ]' 20 || bad "the retry worker did not finish"
+[ ! -s "$POSTS" ] && ok "every pane back: nothing posted" || bad "posts: $(show)"
 waitfor '[ "$(reports)" -ge 1 ]' 40; sleep 1; n=$(reports)
 [ "$n" = 1 ] && [ "$(started 1)" -ge "$S0" ] 2>/dev/null && [ "$(flagat 1)" = "$(started 1)" ] && [ -z "$(skipped 1)" ] \
     && ok "one call for the cleared flag: the flag's time as started and flag_at, both back, nothing skipped" \
@@ -221,16 +158,18 @@ $T kill-session -t sala-test-a; $T kill-session -t sala-test-d1; $T kill-session
 
 
 echo "== a give-up: one pane back, one gone → \"closed at 1/2\", once"
+fresh_sets; : > "$POSTS"
 mk g1 "$(uuid 4)"; mk g2 "$(uuid 5)"; draft g1; draft g2
 export SALA_RETRY_EVERY=3 SALA_RETRY_WINDOW=120
 out=$("$SALA" recycle --force 2>&1); echo "$out" | grep -q 'recycle started' || bad "recycle did not start: $out"
-waitfor '[ -n "$(post "· 0/2 relaunched*")" ]' 120 && ok "left-behind post: · 0/2 relaunched" || bad "no left-behind post: $(show)"
+waitfor 'is "$(last_set)" reported 1' 120 || bad "no report: $(tail -20 "$RLOG")"
+SG=$(last_set); [ ! -s "$POSTS" ] && ok "two panes left, both retried: nothing posted" || bad "early post: $(show)"
 sleep 2; [ "$(reports)" = 0 ] && ok "no call while the flag waits for g1 and g2" || bad "early call: '$(report 1)'"
-undraft g2; waitfor '[ -n "$(post "· 1/2*")" ]' 120 || bad "g2 did not come back: $(show)"
+undraft g2; waitfor 'is "$SG" done 1' 120 || bad "g2 did not come back: $(tail -20 "$RLOG")"
 $T kill-session -t sala-test-g1   # a pane that is gone is a real give-up (the window's end is a deferral now)
 waitfor '[ -n "$(post "closed at")" ]' 60 && ok "the vanished pane was given up with a give-up post" || bad "no give-up post: $(show; tail -20 "$RLOG")"
 waitfor '[ "$(workers)" = 0 ]' 20; [ "$(nposts 'closed at')" = 1 ] && ok "\"closed at\" posted exactly once" || bad "\"closed at\" posted $(nposts 'closed at') times"
-grep -q '· set closed' "$POSTS" && bad "a set with a give-up said \"set closed\"" || ok "no \"set closed\" in a set with a give-up"
+[ "$(grep -c '^%%$' "$POSTS")" = 1 ] && ok "it is the one post of the relaunch" || bad "posts: $(show)"
 show; wait_lock; waitfor '[ "$(workers)" = 0 ]' 20 || bad "the retry worker did not finish"
 sleep 1; [ "$(reports)" = 1 ] && [ "$(skipped 1)" = sala-test-g1 ] && [ "$(flagat 1)" = "$(started 1)" ] \
     && ok "the flag cleared PARTLY: one call, g1 named as skipped, g2 back" || bad "calls: $(paste -sd';' "$PR")"
@@ -249,12 +188,12 @@ waitfor 'grep -q "sala-test-w1:0: still skipped (retry 2)" "$RLOG" && grep -q "s
 # the resume typed and its registry row waited for, a dozen process starts (a python3 per registry read, pgrep, tmux) — then
 # the set's post: 5 to 8 s on an idle box, past 15 s with 23 suites side by side. Positive waits: a cap of 60 s asserts
 # nothing less (the post either comes or it does not), the same for the 3/3 post below.
-undraft w1; waitfor '[ -n "$(post "· 2/3*")" ]' 120 && ok "w1 back: 🔄 *Recycle … · 2/3*" || bad "no 2/3 post: $(show)"
+undraft w1; waitfor 'is "$S2" done 2' 120 && ok "w1 back: 2/3" || bad "w1 not counted: $(<"$SALA_SET_DIR/$S2")"
 sleep 1; [ "$(reports)" = 0 ] && ok "w1 back, w2 still out: the flag is open, so no call yet" || bad "early call: '$(report 1)'"
-undraft w2; waitfor '[ -n "$(post "· 3/3 · set closed*")" ]' 120 && ok "w2 back, from the other worker: ✅ *Recycle … · 3/3 · set closed*" || bad "no 3/3 post: $(show)"
+undraft w2; waitfor 'is "$S2" done 3 && is "$S2" closed 1' 120 && ok "w2 back, from the other worker: 3/3, closed" || bad "not closed: $(<"$SALA_SET_DIR/$S2")"
 waitfor '[ "$(reports)" -ge 1 ]' 40 && [ "$(started 1)" = "${S2%%-*}" ] && [ -z "$(skipped 1)" ] && [ "$(reports)" = 1 ] \
     && ok "w2 back, the flag clears: ONE call, the set's own start, nothing skipped" || bad "calls: $(paste -sd';' "$PR")"
-[ "$(nposts 'set closed')" = 1 ] && ok "one \"set closed\"" || bad "set closed $(nposts 'set closed') times"
+[ ! -s "$POSTS" ] && ok "both back: nothing posted" || bad "posts: $(show)"
 show; waitfor '[ "$(workers)" = 0 ]' 20 && ok "both workers finished" || bad "a worker is still running"
 : > "$PR"
 echo "== takeover: a newer recycle set stops a worker of the older one"
@@ -275,7 +214,7 @@ set_resolve "$S4" ok sala-test-other "not in the set"   # someone else's pane: i
 sleep 1; [ "$(reports)" = 0 ] && ok "an ignored settle (someone else's pane) makes no post-recycle call" || bad "calls: $(<"$PR")"
 "$SALA" watch >/dev/null 2>&1
 grep -q 'deferred: sala-test-x relaunched' "$HOME/.claude/salamander-watch.log" && ok "watch relaunched x" || bad "watch did not relaunch x: $(grep deferred "$HOME/.claude/salamander-watch.log")"
-[ "$(set_val "$S4" done)" = 2 ] && [ "$(set_val "$S4" closed)" = 1 ] && [ -n "$(post 'set closed')" ] && ok "x closed the set: 2/2, closed, its \"set closed\" post out" || bad "deferred: $(cat "$SALA_SET_DIR/$S4"; show)"
+is "$S4" done 2 && is "$S4" closed 1 && [ ! -s "$POSTS" ] && ok "x closed the set: 2/2, closed, nothing posted" || bad "deferred: $(cat "$SALA_SET_DIR/$S4"; show)"
 [ ! -s "$SALA_DEFERRED" ] && ok "x left the deferred list" || bad "deferred list: $(<"$SALA_DEFERRED")"
 waitfor '[ "$(reports)" -ge 1 ]' 40 && [ "$(started 1)" = "${S4%%-*}" ] && [ -z "$(skipped 1)" ] && [ "$(reports)" = 1 ] \
     && ok "watch's deferred relaunch reports x back: the set's own start, nothing skipped, one call" || bad "calls: $(paste -sd';' "$PR")"
@@ -294,9 +233,10 @@ waitfor 'grep -q "^sala-test-sh1	" "$SALA_DEFERRED" 2>/dev/null' 60 && ok "the p
 grep -q "sala-test-sh1:0: still skipped" "$RLOG" && bad "it was counted as still skipped: $(grep 'sh1:0: still skipped' "$RLOG" | tail -2)" || ok "never counted as \"still skipped\""
 waitfor '[ "$(workers)" = 0 ]' 40 && ok "the worker has nothing left to retry and ended (long before its window)" || bad "worker still running"
 [ "$(set_count "$S5" out)" = 1 ] && [ "$(set_count "$S5" gave)" = 0 ] && [ "$(set_val "$S5" closed)" = 0 ] && ok "the set keeps it outstanding: nothing given up, not closed" || bad "set: $(<"$SALA_SET_DIR/$S5")"
-[ -n "$(post 'deferred')" ] && [ -n "$(post 'sala-test-sh1')" ] && ok "the report names the pane as deferred" || bad "no deferred post: $(show)"
-[[ $(post 'deferred') =~ (^|$'\n')\ +•\ sala-test-sh1:\ busy\ for\ [0-9]+\ min\;\ sala\ relaunches\ it\ once\ it\ is\ free($'\n'|$) ]] && ! has "$(post 'deferred')" "background shell" \
-    && ok "its bullet is the short form (no process to count under the stand-in: \"busy for <age>\"), not \"said ready, but its background shell(s)…\"" || bad "deferred bullet: $(post 'deferred')"
+waitfor 'held "$S5" sala-test-sh1 | grep -q .' 20; D=$(held "$S5" sala-test-sh1)
+[[ $D =~ ^sala-test-sh1:\ busy\ for\ [0-9]+\ min\;\ sala\ relaunches\ it\ once\ it\ is\ free$ ]] \
+    && ok "its bullet is the short form (no process to count under the stand-in: \"busy for <age>\"), not \"said ready, but its background shell(s)…\"" || bad "deferred bullet: $D"
+[ ! -s "$POSTS" ] && ok "a deferred pane is retried by watch: nothing posted" || bad "posts: $(show)"
 [ "$(cpid sh1)" = "$SC" ] && ok "the pane was not relaunched while its shells run (same claude pid)" || bad "pid $SC → $(cpid sh1)"
 "$SALA" watch >/dev/null 2>&1
 [ "$(cpid sh1)" = "$SC" ] && grep -q "^sala-test-sh1	" "$SALA_DEFERRED" && ok "watch leaves it alone while the registry still says 'shell'" || bad "watch moved it: pid $(cpid sh1); $(<"$SALA_DEFERRED")"
@@ -309,14 +249,14 @@ $T kill-session -t sala-test-sh1; $T kill-session -t sala-test-mm; : > "$POSTS";
 echo "== the window's end defers a pane that is still pending, it does not give it up"
 mk we "$(uuid 13)"; draft we
 export SALA_RETRY_EVERY=2 SALA_RETRY_WINDOW=8
-out=$("$SALA" recycle --force 2>&1); echo "$out" | grep -q 'recycle started' || bad "recycle did not start: $out"
-waitfor '[ -n "$(post "· 0/1 relaunched*")" ]' 120 && ok "left-behind post: · 0/1 relaunched" || bad "no left-behind post: $(show)"
+fresh_sets; : > "$POSTS"; out=$("$SALA" recycle --force 2>&1); echo "$out" | grep -q 'recycle started' || bad "recycle did not start: $out"
+waitfor 'is "$(last_set)" reported 1' 120 && ok "the driver reported the pane left" || bad "no report: $(tail -20 "$RLOG")"
 waitfor 'grep -q "^sala-test-we	" "$SALA_DEFERRED" 2>/dev/null' 120 && ok "the window ended with the pane on the deferred list" || bad "not deferred: $(cat "$SALA_DEFERRED" 2>/dev/null; tail -12 "$RLOG")"
 waitfor '[ "$(workers)" = 0 ]' 40 || bad "the retry worker did not finish"; wait_lock
-SE=$(ls -t "$SALA_SET_DIR" | grep -v '^current\|\.lock' | head -1)
+SE=$(last_set)
 [ "$(set_count "$SE" gave)" = 0 ] && [ "$(set_count "$SE" out)" = 1 ] && [ "$(set_val "$SE" closed)" = 0 ] && ok "nothing given up: the pane stays outstanding in its set, which stays open" || bad "set: $(<"$SALA_SET_DIR/$SE")"
-[ -z "$(post 'closed at')" ] && ok "no \"closed at\" post" || bad "gave up: $(show)"
-[ -n "$(post 'deferred')" ] && post deferred | grep -q 'half a thought\|draft\|unsubmitted' && ok "the report names the pane as deferred, with its reason (the unsubmitted draft)" || bad "no deferred post with a reason: $(show)"
+[ ! -s "$POSTS" ] && ok "a deferred pane: nothing posted" || bad "posted: $(show)"
+held "$SE" sala-test-we | grep -q 'half a thought\|draft\|unsubmitted' && ok "the set keeps its reason (the unsubmitted draft)" || bad "no reason kept: $(<"$SALA_SET_DIR/$SE")"
 grep -q 'sala-test-we:0: still skipped after' "$RLOG" && bad "the old give-up line is back" || ok "no give-up line in the log"
 WP=$(cpid we); mk mm "$(uuid 14)"; fake_up mm
 "$SALA" watch >/dev/null 2>&1
@@ -325,44 +265,32 @@ undraft we; "$SALA" watch >/dev/null 2>&1
 grep -q 'deferred: sala-test-we relaunched' "$HOME/.claude/salamander-watch.log" && [ "$(set_val "$SE" closed)" = 1 ] && [ "$(set_val "$SE" done)" = 1 ] \
     && ok "the draft sent: watch relaunched it and the set closed 1/1" || bad "after the draft: $(cat "$SALA_SET_DIR/$SE"; grep deferred "$HOME/.claude/salamander-watch.log")"
 
-# Decision: a held pane is named in a recycle's posts with ONE short reason, the same words in the first
-# post, the "n deferred" post and the 🔄 follow-ups, and never a pid, an uptime, a task id or a command (those stay in the log).
-echo "== two busy panes: the same short bullet in the first post, the deferred post and the 🔄 follow-up, no pid or command"
+# Decision: a held pane is named with ONE short reason, the same words when the recycle leaves it and when its window ends, and
+# never a pid, an uptime, a task id or a command (those stay in the log). A closing post, if one comes, uses these words.
+echo "== two busy panes: the same short bullet when left and when deferred, no pid or command, nothing posted"
 $T kill-session -t sala-test-we; $T kill-session -t sala-test-mm; rm -f "$SALA_DEFERRED"; : > "$POSTS"; : > "$PR"
 mk b1 "$(uuid 21)"; mk b2 "$(uuid 22)"; fake_up b1 b2
 B1=$(cpid b1); B2=$(cpid b2)
 sed -i 's/"status":"[a-z]*"/"status":"busy"/' "$HOME/.claude/sessions/$B1.json" "$HOME/.claude/sessions/$B2.json"   # a turn is running in both
 export SALA_RETRY_EVERY=2 SALA_RETRY_WINDOW=8
-out=$("$SALA" recycle --force 2>&1); echo "$out" | grep -q 'recycle started' || bad "recycle did not start: $out"
-pbl() { local l; while IFS= read -r l; do [[ $l == *"• $2: "* ]] && { printf '%s' "${l#*• }"; return 0; }; done <<< "$1"; return 1; }   # <post> <session> → that pane's bullet text
-norm() { printf '%s' "${1//[0-9]/N}"; }   # the age is the only thing that moves between the posts
+fresh_sets; out=$("$SALA" recycle --force 2>&1); echo "$out" | grep -q 'recycle started' || bad "recycle did not start: $out"
+norm() { printf '%s' "${1//[0-9]/N}"; }   # the age is the only thing that moves between the two
 WANT='^sala-test-b[12]: busy for [0-9]+ min; sala relaunches it once it is free$'
-waitfor '[ -n "$(post "· 0/2 relaunched*")" ]' 120 && ok "the first post is out: · 0/2 relaunched" || bad "no first post: $(show)"
-P1=$(post "· 0/2 relaunched*"); F1=$(pbl "$P1" sala-test-b1); F2=$(pbl "$P1" sala-test-b2)
-[[ $F1 =~ $WANT ]] && [[ $F2 =~ $WANT ]] && ok "first post: \"<session>: busy for <age>; sala relaunches it once it is free\", one per pane" || bad "first post bullets: '$F1' '$F2' in: $P1"
-waitfor '[ -n "$(post " deferred*")" ]' 120 && ok "the window ended: the \"n deferred\" post is out" || bad "no deferred post: $(show; tail -12 "$RLOG")"
-P2=$(post " deferred*"); D1=$(pbl "$P2" sala-test-b1); D2=$(pbl "$P2" sala-test-b2)
-[ "$(norm "$D1")" = "$(norm "$F1")" ] && [ "$(norm "$D2")" = "$(norm "$F2")" ] && ok "deferred post: the same words as the first post, no \"still not relaunchable after\" or \"deferred, not given up\"" || bad "deferred bullets: '$D1' '$D2' vs '$F1' '$F2'"
+waitfor 'is "$(last_set)" reported 1' 120 || bad "no report: $(tail -12 "$RLOG")"
+SB=$(last_set); F1=$(held "$SB" sala-test-b1); F2=$(held "$SB" sala-test-b2)
+[[ $F1 =~ $WANT ]] && [[ $F2 =~ $WANT ]] && ok "left: \"<session>: busy for <age>; sala relaunches it once it is free\", one per pane" || bad "bullets: '$F1' '$F2'"
+waitfor '[ "$(grep -c "^sala-test-b[12]	" "$SALA_DEFERRED" 2>/dev/null)" = 2 ]' 120 && ok "the window ended: both on the deferred list" || bad "not deferred: $(tail -12 "$RLOG")"
 waitfor '[ "$(workers)" = 0 ]' 40 || bad "the retry worker did not finish"; wait_lock
+D1=$(held "$SB" sala-test-b1); D2=$(held "$SB" sala-test-b2)
+[ "$(norm "$D1")" = "$(norm "$F1")" ] && [ "$(norm "$D2")" = "$(norm "$F2")" ] && ok "deferred: the same words, no \"still not relaunchable after\" or \"deferred, not given up\"" || bad "deferred bullets: '$D1' '$D2' vs '$F1' '$F2'"
 sed -i 's/"status":"[a-z]*"/"status":"idle"/' "$HOME/.claude/sessions/$B1.json"     # b1's turn ended
-mk mm2 "$(uuid 23)"; fake_up mm2; : > "$POSTS"
+mk mm2 "$(uuid 23)"; fake_up mm2
 "$SALA" watch >/dev/null 2>&1
-waitfor '[ -n "$(post "· 1/2*")" ]' 120 && ok "b1 relaunched by watch: a 🔄 · 1/2 follow-up" || bad "no follow-up: $(show; grep deferred "$HOME/.claude/salamander-watch.log")"
-P3=$(post "· 1/2*"); W2=$(pbl "$P3" sala-test-b2)
-[ "$(norm "$W2")" = "$(norm "$F2")" ] && ok "the 🔄 follow-up names b2 with the same words (no \"still waiting,\")" || bad "follow-up bullet: '$W2' vs '$F2' in: $P3"
-ALLP=""; for P in "$P1" "$P2" "$P3"; do ALLP+="$P"$'\n'; done
-case "$ALLP" in *[Pp]id*|*"up "[0-9]*|*"task id"*|*"registry"*|*"sleep"*|*"running under"*|*"turn or a dialog"*|*"child pids"*) bad "a post carries a pid, uptime, task id, command or the registry wording: $ALLP";; *) ok "none of the three posts carries a pid, an uptime, a task id, a command or the registry wording";; esac
+waitfor 'is "$SB" done 1' 120 && ok "b1 relaunched by watch: 1/2" || bad "no relaunch: $(grep deferred "$HOME/.claude/salamander-watch.log")"
+[ ! -s "$POSTS" ] && ok "left, deferred and one back: nothing posted" || bad "posts: $(show)"
+case "$F1 $F2 $D1 $D2" in *[Pp]id*|*"up "[0-9]*|*"task id"*|*"registry"*|*"sleep"*|*"running under"*|*"turn or a dialog"*|*"child pids"*) bad "a bullet carries a pid, uptime, task id, command or the registry wording";; *) ok "no bullet carries a pid, an uptime, a task id, a command or the registry wording";; esac
 grep -q "sala-test-b2:0: still skipped (retry" "$RLOG" && grep -q "registry says 'busy'" "$RLOG" && ok "the log keeps the long reason (registry says 'busy' …)" || bad "log lost the reason: $(grep b2 "$RLOG" | tail -3)"
 $T kill-session -t sala-test-b1; $T kill-session -t sala-test-b2; $T kill-session -t sala-test-mm2
-
-echo "== the 🔄 follow-up of a held pane: a background-tasks bullet is printed whole, an old-style reason keeps \"still waiting,\""
-rm -f "$(_set_scope_file recycle)"   # the sets below carry back-dated ids: a newer current pointer would make them superseded, and a superseded flag posts no 🔄
-FC="$(date +%s)"; SD="$((FC-201))-701"; TASKS="sala-test-pa: its 3 background tasks ran for 2 h; sala relaunches it once they finish"
-set_create "$SD" Recycle recycle 4 0 9.9.9 1 out=sala-test-pa out=sala-test-pb out=sala-test-pc out=sala-test-pd "skip=$TASKS" "skip=sala-test-pb: busy for 35 min; sala relaunches it once it is free" "skip=sala-test-pc: $DLG"
-: > "$POSTS"; set_resolve "$SD" ok sala-test-pd "sala-test-pd relaunched on 9.9.9, 4 min after the recycle"
-P=$(post "· 1/4*")
-[ "$(pbl "$P" sala-test-pa)" = "${TASKS}" ] && [ "$(pbl "$P" sala-test-pb)" = "sala-test-pb: busy for 35 min; sala relaunches it once it is free" ] && [ "$(pbl "$P" sala-test-pc)" = "sala-test-pc: still waiting, $DLG" ] \
-    && ok "tasks and busy bullets whole; a dialog pane's reason still \"still waiting, <why>\"" || bad "follow-up: $P"
 
 show
 [ "$fail" = 0 ] && echo "PASS" || { echo "FAIL"; exit 1; }

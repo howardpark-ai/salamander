@@ -214,7 +214,6 @@ short_case() {   # <id suffix> <total> <done> <src> [extra kv…] — a flag wit
 short_case 611 5 3 auto
 [ "$(set_val "$SS" closed)" = 1 ] && [ "$(set_val "$SS" done)/$(set_val "$SS" total)" = 4/5 ] && [ "$(set_count "$SS" out)" = 0 ] && [ "$(set_count "$SS" gave)" = 0 ] && set_vals "$SS" short | grep -q '^bb: ' \
     && ok "N=5, a routine flag (src auto), 4 back and bb held: the flag closes at 4/5, bb recorded as left behind (short=), nothing given up" || bad "SS: $(<"$SALA_SET_DIR/$SS")"
-[ ! -s "$POSTS" ] \
 [ ! -s "$POSTS" ] && ok "the flag closed one short: nothing posted, sala still relaunches bb" || bad "a post with nothing for a person: $(<"$POSTS")"
 set_vals "$SS" skip | grep -q 'sala relaunches it once it is free' && ok "the set records that sala relaunches bb once it is free" || bad "set: $(<"$SALA_SET_DIR/$SS")"
 [ "$(grep -c . "$SALA_DEFERRED")" = 1 ] && [ "$(drow bb 6)" = "$SS" ] && [ "$(drow bb 5)" = 0 ] && ok "bb is on the deferred list, one row, its set the closed flag" || bad "deferred: $(<"$SALA_DEFERRED")"
