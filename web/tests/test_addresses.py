@@ -290,6 +290,16 @@ def test_the_less_usual_addresses():
 
 
 @needs_node
+def test_the_query_of_a_reply_notice_is_no_part_of_the_address():
+    root = ROOTS[1]
+    links = [root + p for p in ("s/main?notice=b#m=b", "s/demo?notice=b#m=b", "overview")]
+    got = run_node(f"""console.log(JSON.stringify({json.dumps([root + "overview", root + "overview?notice=a"])}.map((from) => {{
+      const page = load(from);
+      return {json.dumps(links)}.map((u) => page.A.read(new URL(u))); }})));""")
+    assert got == [["#s=main", "#s=demo", "#sessions"]] * 2
+
+
+@needs_node
 def test_an_address_that_is_no_view_of_this_app_is_not_read_as_one():
     root = ROOTS[1]
     others = [root + p for p in ("api/config", "terminal", "static/app.js", "mockup/1", "s/", "lane/a/b", "overview/x", "overview?x=1")]

@@ -108,6 +108,9 @@
   // the path of an address as ofPath reads it: under the app's root, or one of the pages at the root
   const restOf = (at) => { const top = root().pathname; return at.pathname.startsWith(top) ? at.pathname.slice(top.length) : atRoot(at); };
 
+  // a reply's push link has `?notice=<id>`, there only to make it another document (notify.py render): it is no part of the address
+  const ownQuery = (search) => search.replace(/^\?notice=[^&]*&?/, "?").replace(/^\?$/, "");
+
   /* The view of an address (location, or a link: pathname, search, hash): its form, "" for the root, null for an address that is not one of
      this page's views (another path, or another query than the page's own on a view that has none). A view written after "#" wins. */
   function read(at) {
@@ -116,7 +119,7 @@
     const own = ofPath(rest, at);
     if (own === null) return null;
     const view = at.hash && path(at.hash) !== null ? at.hash : own;
-    return !hasPayload(view) && at.search && at.search !== location.search ? null : view === "#list" ? "#sessions" : view === "#schedules" ? "#jobs" : view;
+    return !hasPayload(view) && ownQuery(at.search) && ownQuery(at.search) !== ownQuery(location.search) ? null : view === "#list" ? "#sessions" : view === "#schedules" ? "#jobs" : view;
   }
 
   const here = () => read(location) || "";

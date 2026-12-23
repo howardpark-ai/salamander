@@ -58,6 +58,19 @@ def test_a_link_with_a_message_id_opens_the_chat_at_that_message_and_lights_it(s
     assert browser.evaluate("location.pathname.endsWith('/chat') && location.hash === ''") is True, "the address is the view's own path"
 
 
+def test_a_notice_link_opens_the_chat_at_its_message_and_the_open_chat_follows_the_next(served, browser, monkeypatch):
+    lines, target = long_thread()
+    write(served, *lines)
+    link = f"chat?notice={target['uuid']}#m={target['uuid']}"
+    open_chat(browser, served, monkeypatch, DESKTOP, hash_=link)
+    assert wait_for(browser, f"!!{LIT}", 30.0), browser.evaluate("document.querySelector('#send-status').textContent")
+    assert lit_uuid(browser) == target["uuid"] and browser.evaluate(IN_VIEW) is True
+    other = lines[-7]
+    browser.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: %s })); 0"
+                     % json.dumps({"source": "sala", "kind": "open-message", "url": f"chat?notice={other['uuid']}#m={other['uuid']}", "id": other["uuid"]}))
+    assert wait_for(browser, f"!!document.querySelector('#chat > .msg.search-hit[data-uuid=\"{other['uuid']}\"]')", 30.0), lit_uuid(browser)
+
+
 def test_the_open_chat_follows_what_the_service_worker_posts(served, browser, monkeypatch):
     lines, target = long_thread()
     write(served, *lines)
