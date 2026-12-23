@@ -91,8 +91,11 @@ def test_what_the_chat_view_shows_is_in_the_log_and_nothing_else(served, browser
     write(served, stamp(scenario()))
     open_real(browser, served, monkeypatch, size)
     assert wait_log(browser, served, 1)
-    place = browser.evaluate(PLACE)
+    # The first report holds what was in view at the page's first look. Until headless Chromium draws a frame an older message keeps its placeholder height
+    # (style.css, content-visibility), so more can come into view after that report. The page looks and the view is read in one task, on one layout.
+    place = browser.evaluate("window.SalaChatRendered.look(); " + PLACE)
     assert place["whole"], "the chat view has messages in view"
+    _until(lambda: set(place["whole"]) <= {r[2] for r in rows(served)}, browser, 15.0)     # that look's report is written
     got = {r[2]: r for r in rows(served)}
     assert set(place["whole"]) <= set(got), "every message wholly in view is in the log"
     assert set(got) <= set(place["touching"]), "nothing that is out of view is"
