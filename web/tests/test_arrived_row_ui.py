@@ -129,7 +129,7 @@ SHOW = "(() => { window.__hidden = false; document.dispatchEvent(new Event('visi
 
 
 @pytest.mark.parametrize("size", [pytest.param(PHONE, id="phone"), pytest.param(DESKTOP, id="desktop")])
-def test_a_reply_refused_while_the_page_was_hidden_leaves_it_when_it_shows(served, browser, monkeypatch, size):
+def test_a_reply_refused_while_the_page_was_hidden_leaves_it_when_it_shows(served, browser, monkeypatch, size, before_the_switch):      # only a final reply is ever refused: what is sent is not
     chat = Chat(served)
     chat.ask(ASKED)
     rid = chat.reply("[pre-answer] Looking into the demo build.", "Looking into the demo build.")

@@ -570,7 +570,7 @@ def _has_screen(root: Path, session: str, stem: str) -> bool:
         chat = CFG.chat_session()
     except Exception:      # noqa: BLE001 - an unreadable setting is no reason to drop lines
         return True
-    return not chat or _is_named(root, session, stem, chat)
+    return not chat or _is_named(root, stem, chat)
 
 
 def _is_chat(root: Path, session: str, stem: str) -> bool:
@@ -579,15 +579,17 @@ def _is_chat(root: Path, session: str, stem: str) -> bool:
         chat = CFG.chat_session()
     except Exception:      # noqa: BLE001
         return False
-    return bool(chat) and _is_named(root, session, stem, chat)
+    return bool(chat) and _is_named(root, stem, chat)
 
 
-def _is_named(root: Path, session: str, stem: str, chat: str) -> bool:
-    if chat == session or chat == stem:
+def _is_named(root: Path, stem: str, chat: str) -> bool:
+    """Whether the lines filed under `stem` (`write_stem` of the writer) are the chat setting's. `chat` is what was typed, resolved here to the registry id
+    (sessionref.find), else to the stem a writer of that name files under: a session is never matched by its name."""
+    if chat == stem:
         return True
     from . import sessionref      # here, not at the top: sessionref imports sessions, which imports this module
     row = sessionref.find(_registry_rows(root), chat)
-    return row is not None and (row.get("id") == stem or row.get("name") == session)
+    return (row.get("id") if row is not None else _safe_stem(chat)) == stem
 
 
 SENDS_ONLY_EXT = ".sends-only"      # beside the store file: epoch ms from which the chat session's replies reach the chat by `sala chat send` alone

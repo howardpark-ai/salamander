@@ -12,7 +12,6 @@ sessionref.py:is_ref:edge: whether a session is the one a ref names, by id first
 outboxcore.py:_session_named:edge: the outbox route's name fallback after the id and the alias
 routes_outbox.py:_renamed:edge: tells a client that asked by an old name the current one (renamedTo)
 chatstore.py:_row_named:edge: the registry row a writer's name files under
-chatstore.py:_has_screen:edge: the row the chat setting names, found by sessionref.find; the name is the fallback
 app.py:post_read:edge: the typed name of POST /api/read
 chatreconcile.py:reconcile:in-memory: the `seen` map of one poll
 notify.py:_reply_events:in-memory: the `_store_bad` cache
