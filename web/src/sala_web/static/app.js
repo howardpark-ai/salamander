@@ -1642,7 +1642,7 @@ function updateHeader(s) {
     s.lane ? sessionRow(tl("common.lane"), el("span", { class: "pill lane-" + laneNorm(s.lane), title: tl("app.hdr.laneTip"), text: laneLabel(s.lane) })) : null,
     s.tmuxSession && s.tmuxSession !== s.name ? sessionRow("tmux", el("span", { class: "pill mono", title: tl("app.hdr.tmuxTip"), text: s.tmuxSession })) : null].filter(Boolean));
   setTitle(shown);
-  if (window.SalaV3Rail && SalaV3Rail.pill) SalaV3Rail.pill(sessKey(s), shown);   // the floating pill on a phone: an avatar (a colour from the session's id) and the name
+  if (window.SalaV3Rail && SalaV3Rail.pill) SalaV3Rail.pill(sessKey(s), shown, s.name);   // the floating pill on a phone: an avatar (the session's picture, else a colour from its id) and the name
   layoutHeader();
   updateInflight();
 }

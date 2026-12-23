@@ -196,6 +196,25 @@ def chat_name() -> str:
     return last[:1].upper() + last[1:]
 
 
+AVATAR_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp", ".jpg": "image/jpeg"}
+
+
+def avatars() -> dict[str, tuple[Path, int]]:
+    """The sessions that have a picture of their own: a file `<session name>.svg` (or .png, .webp, .jpg) in the folder `avatars` beside sala's
+    config file; of two for one session the newer counts. Each with its file's change time. Read on each call, so a picture put there or
+    changed shows at the next page load, with no restart."""
+    found: dict[str, tuple[Path, int]] = {}
+    try:
+        for p in (Path(config_path()).parent / "avatars").iterdir():
+            if p.suffix in AVATAR_TYPES and SESSION_NAME_RE.fullmatch(p.stem) and p.is_file():
+                at = p.stat().st_mtime_ns
+                if p.stem not in found or at > found[p.stem][1]:
+                    found[p.stem] = (p, at)
+    except OSError:
+        pass
+    return found
+
+
 def owner_name() -> str:
     """What the page's own text and the words it queues call the human running this machine: sala's setting SALA_OWNER_NAME
     (default "the owner"; one line of at most 40 characters). Read on each call, like brand_suffix."""

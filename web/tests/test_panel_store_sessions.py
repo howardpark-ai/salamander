@@ -156,7 +156,7 @@ def motion(doc):
     return json.dumps(doc["motion"], sort_keys=True, default=str)
 
 
-def test_a_shared_cache_gives_the_rows_a_cold_cache_gives_void_and_half_lines_included(many):
+def test_a_shared_cache_gives_the_rows_a_cold_cache_gives_void_and_half_lines_included(before_the_switch, many):
     for name in NAMES:
         many.request(name)
     # a void line on one store, a half line at the end of another, a whole new line on the third

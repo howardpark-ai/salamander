@@ -38,5 +38,7 @@
   }
   function setFeed(url) { stub = url || null; kept = null; document.dispatchEvent(new Event("sala-board-open")); }   // the rail repaints on it
 
-  window.SalaBoardOpen = { ADDR, count, setFeed, KEEP_MS };
+  function fresh() { kept = null; document.dispatchEvent(new Event("sala-board-open")); }   // asked for again now (a pull to refresh)
+
+  window.SalaBoardOpen = { ADDR, count, fresh, setFeed, KEEP_MS };
 })();

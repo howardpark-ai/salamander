@@ -1,7 +1,7 @@
 "use strict";
 /* The page's names. The server puts this script in the page (app.py _page; index.html, <!--v3-->).
 
-   The first reply of each run of replies has a line above it with a small avatar (the first letter of the name) and the sender's name; the
+   The first reply of each run of replies has a line above it with a small avatar and the sender's name; the
    owner's own messages have none. The message renderers (renderMessage in app.js, nodeOf in chatlayer.js) are not touched: the thread is drawn as
    ever and this script adds the line afterwards, to the messages of #chat, and again each time #chat gets or loses a message.
 
@@ -12,24 +12,51 @@
 
    The name: in daily mode the chat session's display name (api/config `chatName`, which the page already reads: fetch is wrapped as v3.js wraps
    it, so the line costs no request), and only in the chat session's own thread (body.chat-layer); in advanced mode the open session's name. The
-   advanced mode is the attribute `data-advanced` on <html> (a later stage writes it; until then a test sets it). */
+   advanced mode is the attribute `data-advanced` on <html> (a later stage writes it; until then a test sets it).
+
+   The avatar of a session, here and in v3-rail.js's pill (`SalaAvatar`): the picture api/config `avatars` names for it, else the first letter of
+   the name; a picture that does not load leaves the letter. */
 (function () {
   const WHO = "v3-who";
   let chatName = "";
   let scheduled = 0;
 
+  let avatars = {};
+  const broken = new Set();   // addresses that did not load: not asked again
+  function draw(box) {
+    const url = Object.hasOwn(avatars, box.dataset.session) ? avatars[box.dataset.session] : "";
+    const img = box.firstElementChild;
+    if (url && !broken.has(url)) {
+      if (img && img.getAttribute("src") === url) return;   // the header is drawn again at every list read
+      const next = document.createElement("img");
+      next.alt = "";
+      next.addEventListener("error", () => { broken.add(url); draw(box); });
+      next.src = url;
+      box.replaceChildren(next);
+    } else if (img || box.textContent !== box.dataset.letter) box.textContent = box.dataset.letter;
+  }
+  window.SalaAvatar = (box, session, letter) => {
+    box.dataset.session = session;
+    box.dataset.letter = letter;
+    draw(box);
+  };
+
   const advanced = () => document.documentElement.hasAttribute("data-advanced");
+  // whose thread #chat shows: the open session, else the one whose thread is drawn ahead of any selection (chatlayer.js early). Selecting that
+  // session changes nothing in #chat, so the lines must name it from the start
+  const threadSession = () => String((typeof state !== "undefined" && state.selected)
+    || (document.body.classList.contains("chat-layer") && (document.getElementById("chat") || {}).dataset?.thread) || "");
   function nameNow() {
-    if (advanced()) return typeof state !== "undefined" && state.selected ? String(state.selected) : "";
+    if (advanced()) return threadSession();
     return document.body.classList.contains("chat-layer") ? chatName : "";
   }
 
-  function who(name) {
+  function who(name, session) {
     const initial = Array.from(name)[0];
     const avatar = document.createElement("span");
     avatar.className = "v3-avatar";
     avatar.setAttribute("role", "img");
-    avatar.textContent = initial;
+    SalaAvatar(avatar, session, initial);
     // the words in place, and the attributes that word them again on a language change
     for (const [k, v] of Object.entries(SalaI18n.attrs("v3.names.avatar", { name }, "aria-label"))) avatar.setAttribute(k, v);
     const label = document.createElement("span");
@@ -38,15 +65,16 @@
     const line = document.createElement("div");
     line.className = WHO;
     line.dataset.name = name;
+    line.dataset.session = session;
     line.append(avatar, label);
     return line;
   }
 
-  function settle(msg, name) {
+  function settle(msg, name, session) {
     const have = msg.querySelector(":scope > ." + WHO);
-    if (have && have.dataset.name === name) return;
+    if (have && have.dataset.name === name && have.dataset.session === session) return;
     if (have) have.remove();
-    if (name) msg.prepend(who(name));
+    if (name) msg.prepend(who(name, session));
   }
 
   // the cost of the passes, kept as one mark whose detail holds their number and their milliseconds together (tests/test_v3_names_ui.py reads it)
@@ -64,12 +92,13 @@
   }
   function settleAll(chat) {
     const name = nameNow();
+    const session = threadSession();
     let inRun = false;
     for (const m of chat.children) {
       if (!m.classList.contains("msg")) continue;
       if (m.hidden || m.classList.contains("tools-only") || m.classList.contains("kept")) continue;   // kept lines are never shown on this page
       const reply = m.classList.contains("assistant");
-      settle(m, reply && !inRun ? name : "");
+      settle(m, reply && !inRun ? name : "", session);
       inRun = reply;
     }
   }
@@ -81,8 +110,13 @@
     queueMicrotask(pass);
   }
 
-  // what api/config said: the display name, or none
+  // what api/config said: the display name, or none, and the sessions' pictures
   function note(config) {
+    const next = (config && config.avatars) || {};
+    if (JSON.stringify(next) !== JSON.stringify(avatars)) {
+      avatars = next;
+      document.querySelectorAll("[data-letter]").forEach(draw);   // the lines and the pill already drawn
+    }
     const v = config && typeof config.chatName === "string" ? config.chatName.replace(/\s+/g, " ").trim().slice(0, 40) : "";
     if (v === chatName) return;
     chatName = v;
