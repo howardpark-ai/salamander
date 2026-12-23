@@ -279,6 +279,7 @@ def mode_choice_raise():
     sess, question = meta["session"], one_line(meta.get("summary")) or "a choice window"
     rec_i = next((i for i, l in enumerate(labels) if "(recommended)" in l.lower()), None)
     perm = PERM_NOTES.get(meta.get("mode", ""))
+    head = question
     if meta.get("mode") == "trust":   # the folder-trust dialog: the folder it names (lib/stuck.sh masked it), the buttons' meaning, and not trusting as the safe one
         rec_i = labels.index("Do not trust (exit)") if "Do not trust (exit)" in labels else rec_i
         lines = ["The pane of %s waits on the folder-trust dialog: %s" % (sess, question)] + [trim(d, LINE_CAP) for d in meta["details"]] + [TRUST_NOTE]
@@ -291,10 +292,15 @@ def mode_choice_raise():
             return 2
         lines = ["The pane of %s waits on a choice window: %s" % (sess, question),
                  "Your pick is typed into the window as its number, only when nobody is at the pane and the window is unchanged."]
+        lines[1:1] = ["The question, whole: %s" % trim(d, LINE_CAP - 30) for d in meta["details"]]
+        head = question.split(" Choices: ")[0]
+        room = SUBJECT_MAX - len("%s%s: " % (subject_prefix(), trim(sess, SUBJECT_LABEL_MAX)))
+        if meta["details"] or len(one_line(head)) > room:   # never a clipped question in the title or the Decide line: the body carries it
+            head = "which choice to pick in this window"
     text = "\n".join(fit_text(lines, [], meta["request"]))
     args = ["post", "question", "--project", project,
-            "--subject", trim("%s%s: %s" % (subject_prefix(), trim(sess, SUBJECT_LABEL_MAX), question), SUBJECT_MAX), "--request-id", meta["request"],
-            "--ask", build_ask(question, 0, ask_safe(labels[rec_i])), "--sender", choice_sender()]
+            "--subject", trim("%s%s: %s" % (subject_prefix(), trim(sess, SUBJECT_LABEL_MAX), head), SUBJECT_MAX), "--request-id", meta["request"],
+            "--ask", build_ask(head, 0, ask_safe(labels[rec_i])), "--sender", choice_sender()]
     for l, line in opts:
         args += ["--option", "%s=%s" % (l, trim(line, OPT_LINE_MAX) or "Pick “%s”." % l)]
     args += ["--recommended", labels[rec_i]]
