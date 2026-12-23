@@ -44,6 +44,7 @@ QS_DIR="$SALA_STATE_DIR/questions"
 # output, byte for byte, which tests/boardseam.sh compares), and asks python otherwise (two python starts per run).
 _qs_settings_json() {
     local t w tools="" sb=${SALA_BIN:-}; [ -n "$sb" ] || sb=salamander
+    [ -z "${SALA_PIN_SETTINGS:-}" ] || return 1   # pins to merge in: the python program does it
     [[ $sb =~ ^[A-Za-z0-9_@%+=:,./-]+$ ]] || return 1
     for w in ${SALA_DEFER_TOOLS:-AskUserQuestion}; do [[ $w =~ ^[A-Za-z0-9_]+$ ]] && tools+="${tools:+|}$w"; done
     [ -n "$tools" ] || tools=AskUserQuestion
@@ -85,7 +86,8 @@ qs_seam() {  # <FILE|ANSWER> → the seam's command on stdout, nothing when ther
 # _qs_seam_argv <command> → QS_SEAM, the words to run it with: the default seam is one quoted path (qs_seam), run as it is; any other setting is shell text
 _qs_seam_argv() { if [[ $1 =~ ^\'([^\']+)\'$ ]]; then QS_SEAM=("${BASH_REMATCH[1]}"); else QS_SEAM=(sh -c "$1"); fi; }
 qs_flags() {  # → QS_FLAGS: what a parkable run is started with (a run and its resume alike)
-    QS_FLAGS=(--output-format json --mcp-config "$(qpy host-json)" --permission-prompt-tool mcp__salahost__approve --settings "$(qpy settings-json)")
+    local pins=""; [ -z "${QS_ON_JOB_LANE:-}" ] || pins=$(lane_pin_json "$SALA_JOB_LANE")   # one --settings: the job lane's pins go inside it
+    QS_FLAGS=(--output-format json --mcp-config "$(qpy host-json)" --permission-prompt-tool mcp__salahost__approve --settings "$(SALA_PIN_SETTINGS=$pins qpy settings-json)")
 }
 qs_bin() {  # → the claude binary on stdout, resolved without trusting this process's PATH: $SALA_CLAUDE when executable, else the PATH's, else ~/.local/bin/claude
     # The watch launches the sweep as a transient `systemd-run --user` unit, whose PATH is the system default (no ~/.local/bin): a bare `claude` is not found there.

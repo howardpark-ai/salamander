@@ -50,6 +50,7 @@ cachelog() { grep "^$1 " "$FAKE_CACHE_LOG" 2>/dev/null | tail -1 | cut -d' ' -f2
 U1=$(uuid 1); U2=$(uuid 2); U3=$(uuid 3)
 OPUS=global.anthropic.claude-opus-5-5; SONNET=global.anthropic.claude-sonnet-5-5; HAIKU=global.anthropic.claude-haiku-5-5
 WANT="profile=example-bedrock use=1 region=us-east-1 prefix=global opus=$OPUS sonnet=$SONNET haiku=$HAIKU awskey=n"
+PINS=" --settings '{\"env\":{\"ANTHROPIC_DEFAULT_OPUS_MODEL\":\"$OPUS\",\"ANTHROPIC_DEFAULT_SONNET_MODEL\":\"$SONNET\",\"ANTHROPIC_DEFAULT_HAIKU_MODEL\":\"$HAIKU\"}}'"
 leaks() { grep -qF -e "$DUMMYID" -e "$DUMMYSECRET"; }   # stdin → 0 when a dummy value is in it
 
 echo "== lane_check bedrock: each missing thing is named, in a plain sentence"
@@ -108,17 +109,17 @@ p2=$(SALA_LANE_BEDROCK_PROFILE=p2 SALA_LANE_BEDROCK_REGION=us-east-2 SALA_LANE_B
 [ "$p2" = "AWS_PROFILE=p2 CLAUDE_CODE_USE_BEDROCK=1 AWS_REGION=us-east-2 ANTHROPIC_BEDROCK_REGION_PREFIX=us ANTHROPIC_DEFAULT_OPUS_MODEL=o1 ANTHROPIC_DEFAULT_SONNET_MODEL=s1 ANTHROPIC_DEFAULT_HAIKU_MODEL=h1:0 ENABLE_PROMPT_CACHING_1H_BEDROCK=1 " ] && ok "profile, region, prefix and the three models are each settable in sala config" || bad "overrides: '$p2'"
 pj=$(lane_env_prefix bedrock job)
 [ "$pj" = "${p% ENABLE_PROMPT_CACHING_1H_BEDROCK=1 } " ] && ! grep -q 'ENABLE_PROMPT_CACHING' <<< "$pj" && ok "lane_env_prefix bedrock job: the same seven pairs and no ENABLE_PROMPT_CACHING_1H_BEDROCK (a one-shot job never reuses a 1-hour write)" || bad "job prefix: '$pj'"
-[ -z "$(lane_env_prefix subscription-1)" ] && ! grep -q 'ENABLE_PROMPT_CACHING' <<< "$(lane_env_prefix subscription-2)" && ! grep -q 'ENABLE_PROMPT_CACHING_1H_BEDROCK' <<< "$(lane_env_prefix aws-platform; lane_env_prefix api)" && ok "subscription-1, subscription-2, api and aws-platform carry no ENABLE_PROMPT_CACHING_1H_BEDROCK (api and aws-platform carry the plain ENABLE_PROMPT_CACHING_1H instead, see their suites)" || bad "another lane carries the bedrock cache switch"
+! grep -q = <<< "$(lane_env_prefix subscription-1)" && ! grep -q 'ENABLE_PROMPT_CACHING[A-Z0-9_]*=' <<< "$(lane_env_prefix subscription-2)" && ! grep -q 'ENABLE_PROMPT_CACHING_1H_BEDROCK' <<< "$(lane_env_prefix aws-platform; lane_env_prefix api)" && ok "subscription-1, subscription-2, api and aws-platform carry no ENABLE_PROMPT_CACHING_1H_BEDROCK (api and aws-platform carry the plain ENABLE_PROMPT_CACHING_1H instead, see their suites)" || bad "another lane carries the bedrock cache switch"
 n=$(eval "${p}env" | grep -cE "^(AWS_PROFILE=example-bedrock|CLAUDE_CODE_USE_BEDROCK=1|AWS_REGION=us-east-1|ANTHROPIC_BEDROCK_REGION_PREFIX=global|ANTHROPIC_DEFAULT_(OPUS|SONNET|HAIKU)_MODEL=global\.anthropic\.claude-(opus|sonnet|haiku)-5-5)\$")
 [ "$n" = 7 ] && [ "$(eval "${p}env" | grep -c '^ENABLE_PROMPT_CACHING_1H_BEDROCK=1$')" = 1 ] && ok "run by a shell, the line hands that process all seven and the cache switch (counted)" || bad "evaluated prefix: $n of 7"
 [ -z "${AWS_PROFILE:-}${CLAUDE_CODE_USE_BEDROCK:-}${AWS_REGION:-}" ] && ! env | grep -qE '^(AWS_PROFILE|CLAUDE_CODE_USE_BEDROCK|AWS_REGION|ANTHROPIC_DEFAULT_OPUS_MODEL)=' && ok "and this shell exports none of them: the env is on the line only" || bad "the env leaked into the shell"
 [ -z "$(lane_args subscription-1)$(lane_args subscription-2)" ] && ok "subscription-1 and subscription-2 add no argument" || bad "args: $(lane_args subscription-1)$(lane_args subscription-2)"
-[ -z "$(lane_args bedrock)" ] && ok "bedrock: no --mcp-config without the file" || bad "mcp without file: $(lane_args bedrock)"
+[ "$(lane_args bedrock)" = "$PINS" ] && ok "bedrock: the pins by --settings, no --mcp-config without the file" || bad "mcp without file: $(lane_args bedrock)"
 echo '{"mcpServers":{}}' > "$HOME/.config/claude-lanes/api-mcp.json"
-[ "$(lane_args bedrock)" = " --mcp-config $HOME/.config/claude-lanes/api-mcp.json" ] && [ "$(lane_args bedrock)" = "$(lane_args api)" ] && ok "with the file: --mcp-config <SALA_LANE_API_MCP_CONFIG>, the api lane's own" || bad "mcp: $(lane_args bedrock)"
+[ "$(lane_args bedrock)" = "$PINS --mcp-config $HOME/.config/claude-lanes/api-mcp.json" ] && [ "$(lane_args api)" = " --mcp-config $HOME/.config/claude-lanes/api-mcp.json" ] && ok "with the file: --mcp-config <SALA_LANE_API_MCP_CONFIG>, the api lane's own" || bad "mcp: $(lane_args bedrock)"
 lane_rc bedrock && bad "bedrock claims a Remote Control bridge" || ok "lane_rc bedrock: no Remote Control (no claude.ai login behind it)"
 lane_write sala-test-x bedrock; r=$(resume_cmd "$U3" sala-test-x)
-[ "$r" = "$p$(mod_env_prefix)$(resume_env_prefix)claude --resume $U3 --mcp-config $HOME/.config/claude-lanes/api-mcp.json" ] && ok "resume_cmd for a session on bedrock: the env, claude --resume, then --mcp-config" || bad "resume_cmd: $r"
+[ "$r" = "$p$(mod_env_prefix)$(resume_env_prefix)claude --resume $U3$PINS --mcp-config $HOME/.config/claude-lanes/api-mcp.json" ] && ok "resume_cmd for a session on bedrock: the env, claude --resume, then --settings and --mcp-config" || bad "resume_cmd: $r"
 [ "$(grep -o -- '--mcp-config' <<< "$r" | wc -l)" = 1 ] && ! leaks <<< "$r" && ok "--mcp-config once; no credential value on the resume line" || bad "resume line: $r"
 lane_drop sala-test-x
 lane_out bedrock >/dev/null; [ $? = 1 ] && ok "lane_out bedrock: nothing wrong (the rescue may move a pane to it)" || bad "lane_out bedrock: $(lane_out bedrock)"
@@ -212,6 +213,7 @@ grep -q 'sala-test-a:0: 9.9.9 → 9.9.9 (lane bedrock)' "$RLOG" && ok "the summa
 $T set-environment -g FAKE_SESSION_ID "$U3"; $T set-environment -g FAKE_NAME sala-test-c; $T set-environment -g FAKE_BEDROCK_LOG "$FAKE_BEDROCK_LOG"; $T set-environment -g FAKE_CACHE_LOG "$FAKE_CACHE_LOG"
 out=$("$SALA" spawn sala-test-c --lane bedrock --cwd "$HOME" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(bedlog "$U3")" = "$WANT" ] && [ "$(cachelog "$U3")" = "cache1h=- cache1h_bedrock=1" ] && ok "spawn --lane bedrock: claude started with the lane's environment and ENABLE_PROMPT_CACHING_1H_BEDROCK=1" || bad "spawn ($rc): $(bedlog "$U3") / $out"
+tr '\0' '\n' < "/proc/$(cpid c)/cmdline" | grep -qF "\"ANTHROPIC_DEFAULT_OPUS_MODEL\":\"$OPUS\"" && ok "and the spawned claude got the pins by --settings" || bad "spawn argv: $(tr '\0' ' ' < "/proc/$(cpid c)/cmdline")"
 grep -q 'lane    : bedrock' <<< "$out" && ok "spawn's report names the lane" || bad "spawn report: $out"
 out=$("$SALA" lane default bedrock --dry-run 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q 'would set the default lane: bedrock' <<< "$out" && [ ! -e "$SALA_LANE_DEFAULT_FILE" ] && ok "lane default bedrock --dry-run: accepted now, nothing written" || bad "default dry run ($rc): $out"
