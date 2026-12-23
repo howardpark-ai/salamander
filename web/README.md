@@ -549,7 +549,13 @@ the file): `app.js start`, `init`, `sessions:request`, `sessions:response`, `ses
 `history:rendered` (count, bytes, ms), `history:painted`, `stream:append`, `version` (the server's and the page's),
 `reload` with its cause (`auto`, `banner`, `menu`, `overview`), `sessions:error`, `fetch:retry`, `fetch:error`,
 `stream:error`, `sw:registered`, `sw:statechange`, `sw:updatefound`, `sw:controllerchange`. A mark costs microseconds,
-stays in the page, and nothing reads it unless the flag is on.
+stays in the page.
+
+**The open record** (always on, the owner's pages, no switch): each page load posts one record named `open` to the same log: the
+ms of the first of each load step above (`at`), their counts and bytes, the navigation timing and type, the build, whether the
+worker controls the page, the page's resources as totals (count, fetched, bytes, slowest) and its long tasks. No address, session
+or item name, or page text. Sent when the history has painted, when the page is hidden or left, or after 60 s (`why`). With the
+flag on, the full recorder runs instead.
 
 - **Enable** by opening `https://sala.example.com/?debug=timing` (your sala address) once in the browser (on the phone: in Chrome, then
   the installed app keeps it: the flag is `localStorage` `sala.debug.timing`); `?debug=off` clears it. With the flag the
@@ -1391,6 +1397,8 @@ session's name. The avatar's accessible text is `v3.names.avatar`. The look is `
 (`~/.config/salamander/avatars/`) is that session's avatar, on the sender line and on the phone's pill; a new or changed file shows at the next
 load of the page, with no release and no restart. `GET /api/config` lists them as `avatars` (no key when there is none) and
 `GET /api/avatar/<session>` serves one. With no file, or one that does not load, the avatar is the letter.
+The served page carries the chat session's picture itself (up to 256 KB), so its face is the picture from the first frame,
+before `api/config` answers.
 
 Tests: `tests/test_v3_names.py` (the config key, the page, the sheet's scope, the words) and `tests/test_v3_names_ui.py` (browser).
 
@@ -1754,7 +1762,7 @@ publish-*.service<TAB>0<TAB>A second run would publish twice.
 Each row (the table sits in a card list on a phone, so the page never scrolls sideways; `static/jobs.js`):
 
 - **The arrow** opens the row; a click on the row does the same.
-- **Status**: the switch (`POST /api/jobs/<job>/switch`, which runs `sala job on|off` on the machine of the copy) with the word *On* or *Off*, and for a copy that is on and not held by a start condition a *Run now* button (`POST /api/jobs/<job>/run`, `sala job run`). A job held by both machines has a switch and a button for each copy, under the machine's name; on a phone they are under the row. The other machine's copy gets the same verb there over ssh (`python3 -m sala_web.jobs --act on|off|run NAME --by WHO`, nothing else), so it resolves the name against its own job list and writes the line in its own `job-switch.log`. A machine that does not answer, or that runs a version without `--act`, gets an error note under the control, never a success. For a system-scope job a click changes nothing and opens a note that the job is switched on the machine that runs it. A crontab row has no switch and says so.
+- **Status**: the switch (`POST /api/jobs/<job>/switch`, which runs `sala job on|off` on the machine of the copy) with the word *On* or *Off*, and for a copy that is on and not held by a start condition a *Run now* button (`POST /api/jobs/<job>/run`, `sala job run`). A job held by both machines has a switch and a button for each copy, under the machine's name; on a phone they are under the row. The other machine's copy gets the same verb there over ssh (`python3 -m sala_web.jobs --act on|off|run NAME --by WHO`, nothing else), so it resolves the name against its own job list and writes the lines in its own `job-switch.log`. A machine that does not answer, or that runs a version without `--act`, gets an error note under the control, never a success. For a system-scope job a click changes nothing and opens a note that the job is switched on the machine that runs it. A crontab row has no switch and says so.
 
 **Safety jobs** are the ones `job-safety.tsv` names, in `~/.config/salamander/` of the machine that serves the page: one `pattern<TAB>fencing|standby|backup` per line (a shell pattern on the job's name without `.timer`; `#` starts a comment line). Built in, with or without the file: `stackshot-fence-*` fencing; `stackshot-standby-*` and `*-standin-watch` standby; `*-backup-*` and `*-dump-*` backup. The file adds to these (its lines are matched first). Switching a copy of one off asks once more, and the API refuses the switch with 409 until the body says `"confirm": true`. A file that cannot be read, or has a malformed line, makes every job ask. The command line does not ask.
 - **Job**: the job's one-line description in bold (`summary` in the API, the leading *name -* of the unit's `Description=` trimmed; `description` stays as written) and its name small under it; a job with no description shows the name alone.
@@ -1911,7 +1919,7 @@ The command replaces the file in one step and leaves it mode 0640: the writer, t
 
 **What the rows say.** They are *View only* (a second user's timers get a switch and a *Run now* button only as *Jobs of a second user* sets up): no switch, no run button, no run list, the same Status, Job, Schedule, Machine, Latest result and board. A second user's job is named `machine (user)` and is a row of its own even when the login user has a job of that name. A task name that two machines hold is one row, as a job of two machines is: it lists both, and a failed result on either shows. A disabled task has no next run. A running task's record keeps nothing of the run before, so it reads *running now*; a task whose last run was ended from outside (`0x00041306`) reads *stopped*, not *failed*.
 
-**Jobs of a second user.** The page can switch and run that user's timers through one command, `sala-job-door` (`web/src/sala_web/job_door.py`). It takes exactly `on|off|run NAME --by WHO` and refuses everything else: no shell, no other verb, no path, no setting from the caller's environment, and it does not run as root. It runs `sala job` from that user's `~/salamander`, so NAME must be in that user's own job list and the line of who and when goes to that user's `job-switch.log`, with `caller`, the account that came in through sudo, beside the WHO it claims. It sets its own umask and refuses to act under a file-size limit, so that line is not lost. A switch shows on the page at once, before the status file is next written. That user's run lists are not read.
+**Jobs of a second user.** The page can switch and run that user's timers through one command, `sala-job-door` (`web/src/sala_web/job_door.py`). It takes exactly `on|off|run NAME --by WHO` and refuses everything else: no shell, no other verb, no path, no setting from the caller's environment, and it does not run as root. It runs `sala job` from that user's `~/salamander`, so NAME must be in that user's own job list and the line of who and when goes to that user's `job-switch.log`, with `caller`, the account that came in through sudo, beside the WHO it claims. Each switch or run writes two lines, `"result": "started"` before the job is touched and `"done"` or `"failed"` after, so one cut off by a signal still leaves the first. The door sets its own umask and refuses to act under a file-size limit, so neither stops the log being written. A switch shows on the page at once, before the status file is next written. That user's run lists are not read.
 
 **Install**, on the peer machine, once: a root-owned copy of the command, taken from the merged commit, and one sudo rule. Then on the machine that serves the page set `SALA_JOBS_STATUS_USER=<second-user>` and restart sala-web.
 
@@ -1925,11 +1933,19 @@ rm "$d/door" "$d/rule" && rmdir "$d"
 sudo -n -u <second-user> /usr/local/libexec/sala-job-door   # as <login-user>: prints the usage line
 ```
 
-`<login-user>` is the account the page reaches the machine as. The second user needs a `~/salamander` checkout or link and lingering (`loginctl enable-linger`). The door runs that checkout and reads that user's config, so `<login-user>` must not be able to write either, or the folders above them. Run as `<login-user>`, this prints nothing:
+`<login-user>` is the account the page reaches the machine as. The second user needs a `~/salamander` checkout or link and lingering (`loginctl enable-linger`). The door runs the code of that checkout, so update it to the release that holds this door: an older one writes no `caller` and only one line, after the switch.
+
+The door loads code and settings from that checkout, that user's config and units, and `~/.local` (Python's user packages), so `<login-user>` must not be able to write any of them, or a folder above them or above where a link among them finally points. Run as `<login-user>`, this prints no path (a "Permission denied" or "No such file" message is not one):
 
 ```
-find -L <second-home> <second-home>/.config -maxdepth 0 -writable
-find -L <second-home>/salamander <second-home>/.config/salamander -writable
+for f in <second-home>/salamander <second-home>/.config/salamander <second-home>/.config/systemd <second-home>/.local; do
+  find -L "$f" -writable
+  { echo "$f"; find -L "$f" -xtype l; } | while read -r l; do
+    for p in "$l" "$(readlink -m "$l")"; do
+      while [ "$p" != / ]; do p=$(dirname "$p"); find -L "$p" -maxdepth 0 -writable; done
+    done
+  done
+done
 ```
 
 The rule limits only what it grants: an account that already holds wider sudo keeps it. A changed `job_door.py` is installed again the same way.
@@ -2571,7 +2587,8 @@ What is sent:
 A tap opens the item or the conversation. An item opens inside the page, in the Board view, so the left rail (wide) or the tab bar (phone) is there and the chat's
 thread is not read: the notice's `url` is `board?/<board>/items/<n>` (`notify.shell_address`). A push subscription made from a page on another origin than the board's
 gets the message with `board` and `item` instead, as that page cannot frame the board. A subscription that comes through the board's proxy (it carries the trusted-proxy key, `250-hosts.md`) counts as the board's origin, and replaces what was stored for that browser or app. Nothing is sent while a sala page, the full-size terminal included, is visible
-on any device (a visible page says so every 10 seconds, and is forgotten 25 seconds after it stops). What was already
+on any device (the owner's visible page says so every 10 seconds, and is forgotten 25 seconds after it stops; a deploy waits for it
+too, *The quiet wait* in CONTRIBUTING.md). What was already
 there when notifications were turned on is not sent; a board that could not be read then, or that is added later, is
 treated the same way the first time it is read.
 
@@ -3216,7 +3233,7 @@ part of `web/`.
 | `GET /api/push/key` | `{"publicKey"}`: the server's VAPID public key, made on the first ask |
 | `POST /api/push/subscribe` | `{"subscription", "lang", "app"}`: saves this browser's push subscription, or with `"app": true` the Android app's (https endpoints only) → `{ok, saved}`; `saved` is false for a phone browser while the app has notifications (*Notifications*, *One ring a phone*) |
 | `POST /api/push/unsubscribe` | `{"endpoint"}`: removes it |
-| `POST /api/push/presence` | `{"page", "visible"}`: a page says it is visible; nothing is pushed while one is |
+| `POST /api/push/presence` | `{"page", "visible"}`: a page says it is visible; nothing is pushed while one is, and a deploy waits to restart the app |
 | `PUT /api/prefs` | merge the given keys into them, as `application/json`; returns the result |
 | `POST /api/read` | `{"name": "<session name>"}` as `application/json` (403 cross-origin, 415 other types, 413 over 4 KB, 400 bad body, 404 no live session by that name): the owner opened that session, so its read marker in `state_dir/read-state.json` moves up to its latest reply (the chat session's: its latest reply the owner would see); returns `{ok, name, moved}` (*The unread reply count*) |
 | `GET /api/spawn/options` | (every `/api/spawn` route is the owner's: another account gets `403` `owner only`, *The owner's accounts*) what the New session form offers: `projects` (`[{key, title}]`, the project pages; the form no longer reads them, `GET /api/spawn/projects` is its list), `dirs`, `lanes`, `efforts`, `models` (`opus`, `sonnet`, `haiku`, `fable`), `defaults` (`{lane, model, effort}`: what a spawn with none chosen follows, for "use default (<value>)": sala's default lane from `sala lane --json`, the model and effort from `settings.json`; `""` when unreadable), `nameMax`, `mandateMax`, `error` (why the list is empty, else null); never cached |
