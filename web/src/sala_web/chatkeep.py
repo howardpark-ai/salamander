@@ -109,6 +109,13 @@ def is_stub(text: str) -> bool:
     return True
 
 
+def is_filler(text: str) -> bool:
+    """Whether a reply is the filler line `No response requested.` and nothing to read beside it (the hidden markers, the reply-class label and the Stop-hook
+    footer aside). A turn that already sent a message keeps it off the chat (chatstore._covered)."""
+    said = CT.unlabeled(CT.strip_markers(text)).strip()
+    return said.partition("\n")[0].rstrip() == STUB and is_stub(said)
+
+
 def is_void(text: str, by: str | None) -> bool:
     """Whether a reply is drawn nowhere: the stub (is_stub, in any turn), or, in a turn the owner did not start (`by` is not "human"), a reply with an empty body
     (CT.is_empty_body). A reply of a turn the owner started with an empty body is drawn as it always was. The one place that decides it; every reader of is_stub asks this.

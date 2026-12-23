@@ -32,7 +32,8 @@ SENDS (`write_send`, `sala chat send`): a line the chat session stored on purpos
 while the other guess would lose a real send), except that an urgent send is only ever a repeat of an urgent one with the same reason. A sent line is never taken for the copy of
 transcript text: the screen, the panel and the notice read it from the store as sent.
 An urgent send's body opens with the urgent line readyauto.py reads. The Stop's final reply of a turn that sent an answer or an urgent message (not an interim one), or
-those same words, is stored to "sessions" and marked `covered`: the send already said it, so it counts and rings as nothing. A turn starts after the last input line
+those same words, is stored to "sessions" and marked `covered`: the send already said it, so it counts and rings as nothing. The filler line
+(chatkeep.is_filler) is covered by any send of its turn, an interim or a news one too. A turn starts after the last input line
 (or claim) or turn_end; for the final reply of a Stop that continues a blocked one, after the turn_end before the blocked Stop's own (its turn_end line is marked
 `continued`, so a chain of blocked Stops is stepped over whole) and after the last input line (or claim). An interim send repeated while the promise it opened is
 still open, with no input line since, is one line whatever turn_end lies between. A void (`void_last`) never names a sent line. Whether a send is drawn now, waits
@@ -796,9 +797,10 @@ def turn_ended(raw: list[dict]) -> bool:
     return ended
 
 
-def _turn_sends(raw: list[dict], ends: bool, blocked: bool = False) -> list[dict]:
+def _turn_sends(raw: list[dict], ends: bool, blocked: bool = False, opened_by: tuple[str, ...] = ("user", "other")) -> list[dict]:
     """The sent lines of the turn that is open at the end of `raw`: after the last input line or claim, and, with `ends`, after the last turn_end. `blocked`: the
-    Stop asking continues a blocked one, so the blocked Stop's turn_end (and those of the blocked Stops before it) ends no turn (see SENDS)."""
+    Stop asking continues a blocked one, so the blocked Stop's turn_end (and those of the blocked Stops before it) ends no turn (see SENDS). `opened_by`: whose input
+    lines start the count over."""
     cuts = [i for i, r in enumerate(raw) if r.get("kind") == "turn_end"] if ends else []
     if blocked:
         while cuts and raw[cuts[-1]].get("continued"):
@@ -808,7 +810,7 @@ def _turn_sends(raw: list[dict], ends: bool, blocked: bool = False) -> list[dict
     for i in range(start, len(raw)):
         r = raw[i]
         kind = r.get("kind")
-        if kind == "claim" or (kind == "text" and r.get("from") in ("user", "other") and r.get("src") != "web"):
+        if kind == "claim" or (kind == "text" and r.get("from") in opened_by and r.get("src") != "web"):
             start = i + 1
     return [r for r in raw[start:] if r.get("src") == "send" and r.get("status") == "ok"]
 
@@ -817,6 +819,14 @@ def _sent_covers(sends: list[dict], text: str) -> bool:
     """Whether the sends of a turn leave its final reply `text` off the chat: an answer or urgent message that is not interim, or the same words."""
     words = _words_of(text)
     return any((r.get("send") in ("answer", "urgent") and r.get("label") != "pre-answer") or _words_of(r.get("body")) == words for r in sends)
+
+
+def _covered(raw: list[dict], body: str, blocked: bool = False) -> bool:
+    """Whether the turn's sends leave its final reply `body` off the chat (SENDS). The filler line says nothing, so any send of the turn covers it, and a delivered
+    message that joined the turn after the send does not undo that; a line the owner typed since does (nothing has answered it)."""
+    if KP.is_filler(body):
+        return bool(_turn_sends(raw, ends=True, blocked=blocked, opened_by=("user",)))
+    return _sent_covers(_turn_sends(raw, ends=True, blocked=blocked), body)
 
 
 def write_send(root: Path, session: str, body: str, *, send: str, owner: str, interim: bool = False, soon: bool = False, reason: str = "",
@@ -952,11 +962,12 @@ def write_reply(root: Path, session: str, text: str, bg: int = 0, zone=None, ts_
         to, text = "sessions", text[m.end():]
     label, body = CT.split_label(text)
     origin = turn_origin(root, session)
-    if to == "user" and origin != "human" and KP.is_void(text, "other") and origin is not None:
+    covered = _covered(_raw(root, session, stem=write_stem(root, session)), body, blocked=continued)
+    if to == "user" and origin != "human" and KP.is_void(text, "other") and origin is not None and not (covered and KP.is_filler(body)):
         return None      # a message another session delivered started this turn and the reply has nothing to read: never queued for the owner
+    # a covered filler line is stored all the same: the screen takes its transcript copy for this row and draws neither
     if to == "user" and not delivers_to_chat(origin, text):
         to = "sessions"  # the sending side decides: a turn his own prompt did not start has no reply in his chat (kept in the record, off the chat)
-    covered = _sent_covers(_turn_sends(_raw(root, session, stem=write_stem(root, session)), ends=True, blocked=continued), body)
     if covered:
         to = "sessions"  # the turn already sent its message (SENDS)
 
@@ -1160,7 +1171,7 @@ def append_recovered(root: Path, session: str, text: str, ts_ms: int, zone=None)
             tail = _stored_tail(fd)
             if _holds(tail, _own_names(root, session), body, ts_ms):
                 return None
-            covered = _sent_covers(_turn_sends([r for r in tail if (r.get("ts") or 0) <= ts_ms], ends=True), body)      # a newer turn's send covers no older reply
+            covered = _covered([r for r in tail if (r.get("ts") or 0) <= ts_ms], body)      # a newer turn's send covers no older reply
             if covered:
                 to = "sessions"
             seq = _next_seq(d, fd, left)
