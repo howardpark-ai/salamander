@@ -28,7 +28,7 @@ def client(tmp_path, monkeypatch):
     boards = tmp_path / "boards.toml"
     boards.write_text(f'[boards.pier]\nweb = "{BOARD}/pier"\n[boards.bare]\nurl = "{BOARD}/bare"\n')
     monkeypatch.setenv("SALA_WEB_BOARDS", str(boards))
-    return app_client(tmp_path, stackshot_web=BOARD, home_board="home")
+    return app_client(tmp_path, stackshot_web=BOARD, home_board="quay")
 
 
 def told(client, ua: str, path: str = "/chat"):
@@ -39,7 +39,7 @@ def told(client, ua: str, path: str = "/chat"):
 
 @pytest.mark.parametrize("path", ["/", "/chat", "/overview"])
 def test_the_apps_page_names_the_boards_and_a_browsers_page_does_not(client, path):
-    assert told(client, APP_UA, path) == {"home": "home", "boards": [["home", BOARD], ["pier", BOARD + "/pier"]]}
+    assert told(client, APP_UA, path) == {"home": "quay", "boards": [["quay", BOARD], ["pier", BOARD + "/pier"]]}
     assert told(client, BROWSER_UA, path) is None
 
 
@@ -47,8 +47,8 @@ def test_a_long_user_agent_still_names_the_app(client):
     assert told(client, "Mozilla/5.0 (" + "x" * 300 + ") salaapp/0.5.11") is not None
 
 
-AT = {"here": HERE, "base": HERE + "/sessions/", "origins": [BOARD, HERE], "home": "home",
-      "boards": [["home", BOARD], ["pier", BOARD + "/pier"], ["dock", BOARD + ":8443"]]}
+AT = {"here": HERE, "base": HERE + "/sessions/", "origins": [BOARD, HERE], "home": "quay",
+      "boards": [["quay", BOARD], ["pier", BOARD + "/pier"], ["dock", BOARD + ":8443"]]}
 PROGRAM = r"""
 const fs = require('fs');
 globalThis.window = { addEventListener() {} };
@@ -65,17 +65,17 @@ def rewritten(urls: list[str], form: str) -> list[str]:
 
 
 LINKS = {
-    BOARD + "/items/7": "/?item=home/7",
-    BOARD + "/items/7/brief": "/?item=home/7",
-    BOARD + "/pier/items/7": "/?item=pier/7",
-    BOARD + ":8443/items/s7": "/?item=dock/s7",
-    HERE + "/items/7": "/?item=home/7",                 # the path the rail makes of a board link (v3-rail.js rel)
-    HERE + "/pier/items/7": "/?item=pier/7",
-    BOARD + "/?item=pier/7": "/?item=pier/7",
-    BOARD + "/canvas/4": "/?board=home&canvas=4",
+    BOARD + "/items/7": "/quay/items/7",
+    BOARD + "/items/7/brief": "/quay/items/7",
+    BOARD + "/pier/items/7": "/pier/items/7",
+    BOARD + ":8443/items/s7": "/dock/items/s7",
+    HERE + "/items/7": "/quay/items/7",                 # the path the rail makes of a board link (v3-rail.js rel)
+    HERE + "/pier/items/7": "/pier/items/7",
+    BOARD + "/?item=pier/7": "/pier/items/7",
+    BOARD + "/canvas/4": "/?board=quay&canvas=4",
     BOARD + "/pier/canvas/4/versions/v2": "/?board=pier&canvas=4&v=v2",
     BOARD + "/?board=pier&canvas=4&v=v2": "/?board=pier&canvas=4&v=v2",
-    "mockup/4": "/?board=home&canvas=4",
+    "mockup/4": "/?board=quay&canvas=4",
     "mockup/pier/4": "/?board=pier&canvas=4",
 }
 AS_THEY_WERE = ["https://code.example.test/o/r/pull/7", BOARD + ":9443/items/7", HERE + "/sessions/chat", BOARD, BOARD + "/closed",
@@ -90,6 +90,6 @@ def test_every_form_of_board_link_goes_to_the_apps_board():
 
 @needs_node
 def test_an_items_page_for_its_answer_frame_is_the_same_page_on_the_apps_board():
-    pages = {BOARD + "/items/7": "/items/7", BOARD + "/?item=home/7": "/items/7", BOARD + "/pier/items/7": "/pier/items/7", BOARD + "/?item=pier/7": "/pier/items/7"}
+    pages = {BOARD + "/items/7": "/quay/items/7", BOARD + "/?item=quay/7": "/quay/items/7", BOARD + "/pier/items/7": "/pier/items/7", BOARD + "/?item=pier/7": "/pier/items/7"}
     assert rewritten(list(pages), "page") == [HERE + to for to in pages.values()]
     assert rewritten([BOARD + "/canvas/4"], "page") == [BOARD + "/canvas/4"]
