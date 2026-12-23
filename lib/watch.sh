@@ -1348,7 +1348,7 @@ back_lane_run() {  # [--dry-run]
 }
 # THE KEY FOLLOWS THE NAME (docs/agent-keys.md, Rename). A rename (the queued op, `sala rename`, a hand /rename that rename --sync followed, or one done
 # long ago) leaves the pane's claude started with the old name's --mcp-config. Such a pane gets a key of its new name, is relaunched once it is idle, and
-# only then does the old name's key have no user. A key whose name nothing has any more is revoked. SALA_AGENT_KEY_RETRY: after a failed issue, relaunch
+# only then does the old name's key have no user. A key this machine renamed its session away from, and nothing has any more, is revoked. SALA_AGENT_KEY_RETRY: after a failed issue, relaunch
 # or revoke, or a session sala will not relaunch, the next try or log line is this many seconds away (600).
 _ak_quiet() { local t; t=$(st_get "$1"); [ -n "$t" ] && [ $(($(date +%s) - t)) -lt "${SALA_AGENT_KEY_RETRY:-600}" ]; }   # <state key>
 agent_key_move() {  # <session> <claude-pid> <the name whose key it runs on>
@@ -1358,7 +1358,7 @@ agent_key_move() {  # <session> <claude-pid> <the name whose key it runs on>
     [ -n "$why" ] || ! no_relaunch "$s" || why="sala does not relaunch this session"
     if [ -n "$why" ]; then lane_log agent-key "$s" "stays on the key of $old: $why"; st_set "$k" "$(date +%s)"; return 0; fi
     agent_key_prepare "$s"; kf=$(agent_key_file "$s")
-    if [ ! -r "$kf" ] || [ ! -r "${kf%.mcp.json}.key" ]; then st_set "$k" "$(date +%s)"; return 0; fi   # prepare logged why
+    if [ "$AGENT_KEY_HELD" = "$s" ] || [ ! -r "$kf" ] || [ ! -r "${kf%.mcp.json}.key" ]; then st_set "$k" "$(date +%s)"; return 0; fi   # prepare logged why
     pp=$(tmux display -p -t "$(tmux_win_t "$s")" '#{pane_pid}' 2>/dev/null)
     [ -z "$(is_idle_reason "$c")" ] && [ -z "$(mod_hold "$c" || true)" ] || return 0
     [ -z "$(pane_draft "$(tmux list-panes -t "$(tmux_win_t "$s")" -F '#{pane_id}' 2>/dev/null | head -1)" "$c")" ] || return 0
