@@ -362,8 +362,10 @@ html[data-ui="v3"] #v3-tabs { display: none; }
   html[data-ui="v3"].kbd-shown #v3-tabs { display: none; }
   html[data-ui="v3"] #v3-bar { grid-template-columns: auto minmax(0, 1fr) 0 auto; }
   html[data-ui="v3"] #v3-bar #v3-rail-who { grid-column: 2; }
-  /* the composer sits right over the tab bar, which pads the gesture bar's inset under itself: the composer pads its own 10 px only, while the bar is drawn. With the keyboard up (html.kbd-shown, app.js) the bar is hidden, so the composer pads the inset itself. It is the keyboard that decides, not the focus: after Android's Back the editor keeps the focus, the keyboard is closed and the bar is drawn again. A calc, as style.css writes the same 10 px, so the 4 px grid test leaves it alone */
-  html[data-ui="v3"]:not(.kbd-shown) #main:has(> #v3-tabs) #composer { padding-bottom: calc(10px); }
+  /* v3-rail.js builds the bar after the composer has painted: until then the column keeps its 57 px and the inset, so nothing moves when the bar arrives */
+  html[data-ui="v3"]:not(.kbd-shown) #main:not(:has(> #v3-tabs)) { padding-bottom: calc(57px + env(safe-area-inset-bottom)); }
+  /* the composer sits right over the tab bar (or the room held for it), which pads the gesture bar's inset under itself: the composer pads its own 10 px only. With the keyboard up (html.kbd-shown, app.js) the bar is hidden, so the composer pads the inset itself. It is the keyboard that decides, not the focus: after Android's Back the editor keeps the focus, the keyboard is closed and the bar is drawn again. A calc, as style.css writes the same 10 px, so the 4 px grid test leaves it alone */
+  html[data-ui="v3"]:not(.kbd-shown) #main #composer { padding-bottom: calc(10px); }
 }
 /* A phone held sideways with the soft keyboard up (html.kbd-shown, app.js) leaves the page about 70 px: the 45 px top strip and the composer's 10 px
    paddings, its row and the model line used to take all of it, so the thread had no room and the editor's lower part sat under the keyboard. The strip and the

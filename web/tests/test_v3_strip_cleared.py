@@ -47,7 +47,7 @@ def test_the_tab_is_48_px_so_the_bar_is_57_px_and_81_with_a_24_px_inset():
 def test_the_inset_is_counted_once_the_bar_pads_it_and_the_composer_above_the_bar_does_not_while_the_keyboard_is_down():
     phone = phone_block(code("v3-rail.css"))
     assert "env(safe-area-inset-bottom)" in re.search(r"#v3-tabs \{([^}]*)\}", phone).group(1)
-    rule = re.search(r'html\[data-ui="v3"\]:not\(\.kbd-shown\) #main:has\(> #v3-tabs\) #composer \{([^}]*)\}', phone)
+    rule = re.search(r'html\[data-ui="v3"\]:not\(\.kbd-shown\) #main #composer \{([^}]*)\}', phone)
     assert rule and "focus-within" not in rule.group(0), "the keyboard decides, not the editor's focus: after Back the bar is drawn again with the focus left"
     assert "safe-area-inset-bottom" not in rule.group(1) and "padding-bottom: calc(10px)" in rule.group(1)
 
