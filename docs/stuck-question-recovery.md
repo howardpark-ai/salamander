@@ -63,7 +63,8 @@ does and posts at once.
   non-blank lines of the pane, so a footer quoted higher up the conversation, with the prompt box below it, is no window. `pane_prompt`
   and `sq_read` share both. The Notification hook sends no such type for a picker, so the watch's tick posts it.
 - **A failed post** leaves `posted` empty and `tries` at 1, so the watch's retry sends it at its next tick.
-- **The Your move row**: wherever a notice is posted, the instant alert's or the watch's 90 s post, sala also runs
+- **The Your move row**: wherever a notice is posted, the instant alert's or the watch's 90 s post, sala also runs (unless the window
+  gets a choice item instead: *One window, one item* below)
   stackshot's `client.py post terminal-prompt open --session <name> --question=<the post's summary, one line, 200 characters
   at most> --sender sala-stuck` (`sq_row_open`), which opens a "Your move" row for the owner (a second open for the same session
   updates the question), and records `row=1` (with `pane`, `sess` and `board`) in `stuck.state`. For a session the roster puts on a board
@@ -168,8 +169,19 @@ nobody is at. When a pane that shows a numbered, single-select choice window has
 nobody is watching it (`pane_watched`: no client attached to its tmux session was active within `SALA_PAUSE_QUIET` seconds), and
 `SALA_CHOICE_BOARD` is `on` (off by default: the key it presses is a destructive step), sala raises ONE board item through the
 parked-question seam. Its options are the window's own labels in the window's order (a label is cut to 40 characters, a `=` in it
-turned to `-`; the description under the option is the item's line). The recommended one is the label that says "(Recommended)", else the first,
-which the board insists on; the ask says "Recommend: none, your call" either way.
+turned to `-`; the description under the option is the item's line). The board insists on exactly one recommended option, so a window
+gets an item only when one of its labels says "(Recommended)", and the ask names it. A window that recommends none gets no choice item:
+its "Your move" row is its item, and it is answered in the pane.
+
+**One window, one item** (`sq_item_step`). With this path on, a window that gets a choice item gets no "Your move" row beside it; a window
+that gets none (no numbered choices, no recommendation, a shape listed below, a raise the board refused `SALA_CHOICE_TRIES` times) gets
+the row, once. A choice window too tall to read at once, or with more above its choices than one reading holds, is read with the pane's
+scrollback, from the window's top rule down: the row quotes all the text above the choices where it fits, else the sentence that asks, else
+says what kind of window it is, and names the choices, with their descriptions where they fit; never a cut fragment. A numbered list or
+plan above the dialog, or in an older message, is no choice. A card whose row does not hold all the text carries it in its body, and its
+title is the sentence that asks where one fits. The CLI's own
+exit dialog ("Background work is running") is neither: it is read from the bottom of the whole screen, however tall its task list, and
+sala answers it itself.
 
 Each tick, sala reads the item's answer (`client.py get answer`; a comment is no answer) and presses the key ONLY IF both hold:
 nobody is watching the pane now, and the window's text hash is the one recorded when the item was raised and the answered label is

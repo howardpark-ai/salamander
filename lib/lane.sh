@@ -4,6 +4,8 @@
 #                                                                   has something to say — the lane recorded for it and the one its claude runs on now; a session whose recorded
 #                                                                   lane is empty or the default, that runs on the default, with no note and no home, is counted in one line, not listed
 #                                                                   (--full lists every session). The default is read at print time, so a move of the default folds or unfolds rows.
+#   salamander lane check                                          names each lane variable a user settings.json sets in its env block: it would override the
+#                                                                   launch line's (exit 1 when one does)
 #   salamander lane --list | --json                                 the lane fields alone: per lane its provider, client, org,
 #                                                                   billing, plan, account, credential, region and status — aligned, or as JSON
 #   salamander lane <lane> <session>… [--dry-run]                      record the lane for those sessions, then relaunch them on it (resumed,
@@ -86,13 +88,14 @@ usage_short() {
     echo "       salamander lane <lane> <session>… [--dry-run] [--rescue]   record + relaunch those sessions on the lane"
     echo "       salamander lane <lane> --all      [--dry-run]              every session and the default: one recycle --force"
     echo "       salamander lane default <lane>    [--dry-run]              the default alone"
-    echo "  also: names, env, exec, pin, unpin, pins, dormant, active, fallback, --migrate"
+    echo "  also: names, check, env, exec, pin, unpin, pins, dormant, active, fallback, --migrate"
     usage | awk '/^  lanes: / && !n++ {sub(/  \(.*/, ""); print}'   # the lanes a pick may take, the dormant ones apart, without the explanation
     echo "(sala lane --help --full: every form, the pins, the dormant record, the fallback, Fable, the rescue and the stuck-process end)"
 }
 usage() {
     echo "usage: salamander lane [--full]                                the table (default lane; the lane fields; each session that differs from the default or has something to say: recorded lane, running lane; --full: every session)"
     echo "       salamander lane --list | --json                           the lane fields alone: provider, client, org, billing, plan, account, credential, region, status"
+    echo "       salamander lane check                                     the lane variables a user settings.json env block sets (names only; exit 1 when there is one)"
     echo "       salamander lane names [--json] [--write]                  each lane's code, display name and old words (one line each: code TAB display TAB aliases; --json for stackshot; --write keeps \$SALA_STATE_DIR/lane-names.json current)"
     echo "       salamander lane env <lane>                                the NAME=value lines a session on the lane gets, bar the pane-only cache switch (no secret), for a job; subscription-1 sets none: nothing is printed"
     echo "       salamander lane exec <lane> -- COMMAND [ARG…]             run COMMAND on the lane (a unit's ExecStart): the lane's environment; every other lane's variables are unset, subscription-1 too (never blanked)"
@@ -142,6 +145,8 @@ case "${1:-}" in
            echo "unpinned: $1 — bulk lane moves take it again"; exit 0 ;;
 esac
 case "${1:-}" in
+    check) [ $# -eq 1 ] || die "usage: salamander lane check   (names each lane variable the user settings.json env block sets)"
+           lane_settings_check; exit $? ;;
     names) shift; NJ=0; NW=0
            for a in "$@"; do case "$a" in --json) NJ=1;; --write) NW=1;; *) die "usage: salamander lane names [--json] [--write]   (each lane's code, display name and old words; --write also keeps $SALA_STATE_DIR/lane-names.json current)";; esac; done
            [ "$NW" = 0 ] || lane_names_write >/dev/null || die "lane names: cannot write $SALA_STATE_DIR/lane-names.json"
@@ -498,13 +503,13 @@ for s in ${SESS[@]+"${SESS[@]}"}; do
 done
 echo "lane $LANE: ${#SESS[@]} session(s)$([ "$ALL" = 1 ] && echo ", and the default for new ones")$([ "$RESCUE" = 1 ] && echo " — --rescue: a stale background-task row will not hold a pane with no child process under its claude")$([ "$DRY" = 1 ] && echo " — DRY RUN: nothing recorded, nothing relaunched")"
 case "$LANE" in
-    subscription-1) echo "  on the launch line: nothing — the login in ~/.claude" ;;
+    subscription-1) echo "  on the launch line: nothing set — the login in ~/.claude; the other lanes' variables are unset first" ;;
     api) echo "  on the launch line: $(lane_env_names api) — each read by the pane's own shell from $SALA_LANE_API_KEY_FILE$([ -r "$SALA_LANE_API_WORKSPACE_FILE" ] && echo " and $SALA_LANE_API_WORKSPACE_FILE") when the line runs (the value is in that claude's environment and nowhere else)$(lane_args api | sed 's/^ / · /')"
          echo "  no Remote Control and no claude.ai connectors on this lane (watch's bridge heal and the reboot's bridge check stand down)" ;;
-    subscription-2) echo "  on the launch line: $(lane_env_names "$LANE")=$(lane_dir "$LANE") — that directory's own login" ;;
-    bedrock) echo "  on the launch line (names only): $(lane_env_names bedrock) — the profile $SALA_LANE_BEDROCK_PROFILE's keys are read by the CLI from $SALA_LANE_BEDROCK_CREDENTIALS_FILE, never by sala$(lane_args bedrock | sed 's/^ / · /')"
+    subscription-2) echo "  on the launch line: $(lane_env_names "$LANE")=$(lane_dir "$LANE") — that directory's own login; the other lanes' variables are unset first" ;;
+    bedrock) echo "  on the launch line (names only): $(lane_env_names bedrock) — the profile $SALA_LANE_BEDROCK_PROFILE's keys are read by the CLI from $SALA_LANE_BEDROCK_CREDENTIALS_FILE, never by sala$(lane_args bedrock | sed "s/ --settings '[^']*'/ --settings (the three model pins again)/; s/^ / · /")"
          echo "  no Remote Control and no claude.ai connectors on this lane (watch's bridge heal and the reboot's bridge check stand down)" ;;
-    aws-platform) echo "  on the launch line (names only): $(lane_env_names aws-platform), after unsetting $(lane_unset_names aws-platform) (they would change the routing or the signing) — the profile $SALA_LANE_AWSPLATFORM_PROFILE's keys are read by the CLI from $SALA_LANE_AWSPLATFORM_CREDENTIALS_FILE, never by sala$(lane_args aws-platform | sed 's/^ / · /')"
+    aws-platform) echo "  on the launch line (names only): $(lane_env_names aws-platform), after unsetting $(lane_unset_names aws-platform) (they would change the routing or the signing) — the profile $SALA_LANE_AWSPLATFORM_PROFILE's keys are read by the CLI from $SALA_LANE_AWSPLATFORM_CREDENTIALS_FILE, never by sala$(lane_args aws-platform | sed "s/ --settings '[^']*'/ --settings (the three model pins again)/; s/^ / · /")"
          echo "  no Remote Control and no claude.ai connectors on this lane (watch's bridge heal and the reboot's bridge check stand down)" ;;
     sdk) echo "  on the launch line: salamander sdk-pane <uuid> <session> — the pane program (lib/sdk-pane.sh) runs the Agent SDK ($SALA_LANE_SDK_PIN) and hands $(lane_env_names sdk) to the CLI it spawns, read from $SALA_LANE_API_KEY_FILE$([ -r "$SALA_LANE_API_WORKSPACE_FILE" ] && echo " and $SALA_LANE_API_WORKSPACE_FILE") (the value is in that process's environment and nowhere else) · --mcp-config $SALA_LANE_API_MCP_CONFIG"
          echo "  while the key has credit: a turn the credit refuses writes the shared record ($(api_credit_state_file)) and puts the pane on the sdk lane's fallback at once (one post): the lane fallback table's pick for sdk, $(lane_label "$(sdk_fallback_lane)") now (SALA_LANE_FALLBACK; bedrock by default, subscription-1 only when that pick is not active and ready); a session recorded on sdk is relaunched there for API_CREDIT_RETRY_S seconds (6 hours by default) after a refusal, then the key is tried again"

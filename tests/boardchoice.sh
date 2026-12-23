@@ -57,17 +57,18 @@ win() {  # <file> <question> <option line>… → a choice window as Claude Code
 }
 S="$HOME/scr"
 { echo "● Working on it."; echo; echo "$RULE"; echo " Which fruit do you want?"; echo
-  echo " ❯ 1. Zebra"; echo "      A striped one"; echo "   2. Apple"; echo "      A red one"; echo "   3. Cherry"; echo "      A small one"; echo; echo " Enter to select · Esc to cancel"; } > "$S/fruit"
-win "$S/alt" "Which fruit now?" "Mango" "Apple" "Plum"
+  echo " ❯ 1. Zebra (Recommended)"; echo "      A striped one"; echo "   2. Apple"; echo "      A red one"; echo "   3. Cherry"; echo "      A small one"; echo; echo " Enter to select · Esc to cancel"; } > "$S/fruit"
+win "$S/alt" "Which fruit now?" "Mango (Recommended)" "Apple" "Plum"
+win "$S/norec" "Which fruit do you want?" "Zebra" "Apple" "Cherry"
 win "$S/rec" "Which model?" "Default (Recommended)" "Sonnet" "Haiku"
 win "$S/multi" "Pick fruits?" "[ ] Zebra" "[✔] Apple" "[ ] Cherry"
 win "$S/stray" "Which fruit?" "Zebra" "Apple" "Cherry" > /dev/null; sed -i 's/^   2\. Apple$/   2. Apple\n      7. not an option/' "$S/stray"
 win "$S/seven" "Which day?" Mon Tue Wed Thu Fri Sat Sun
 win "$S/collide" "Which database?" "Use the production database with every extra A" "Use the production database with every extra B" "Skip it"
 win "$S/long" "Which one?" "Use the production database with every extra and a very long label" "Skip it"
-win "$S/digits" "How many workers?" "Use 3 workers" "Use 1 worker" "Use 2 workers"
+win "$S/digits" "How many workers?" "Use 3 workers (Recommended)" "Use 1 worker" "Use 2 workers"
 { echo "● Working on it."; echo; echo "$RULE"; echo " Which layout?"; echo
-  echo " ❯ 1. Compact    ┌───────────┐"; echo "   2. Spacious   │ roomy     │"; echo "   3. Dense      │ tight     │"; echo "                 └───────────┘"
+  echo " ❯ 1. Compact (Recommended)   ┌───────────┐"; echo "   2. Spacious                │ roomy     │"; echo "   3. Dense                   │ tight     │"; echo "                              └───────────┘"
   echo; echo " Notes: press n to add notes"; echo; echo " Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel"; } > "$S/preview"
 sed 's/^ ❯ 1\./   1./; s/^   2\./ ❯ 2./' "$S/preview" > "$S/preview.f2"
 cat > "$HOME/win.sh" <<'EOF'
@@ -96,6 +97,7 @@ use() { SQ_STATE="$SALA_STATE_DIR/stuck.$1.state"; [ -e "$SQ_STATE" ] || : > "$S
 inst() { use "$1"; sq_instant "$1" "$(pane "$1")" 4242 permission_prompt "Claude needs your permission" >/dev/null 2>&1; }   # the instant alert
 wtick() { use "$1"; PANES="$1|$(pane "$1")|4242"; sq_locked; }   # one pass of the watch over that pane
 qn() { local n; n=$(grep -c '"argv": \["post", "question",' "$CALLS" 2>/dev/null); echo "${n:-0}"; }   # items filed so far
+tn() { local n; n=$(grep -c "\"argv\": \[\"post\", \"terminal-prompt\", \"open\", \"--session\", \"$1\"" "$CALLS" 2>/dev/null); echo "${n:-0}"; }   # terminal rows opened for a session
 cn() { local n; n=$(grep -c '"argv": \["post", "question-close",' "$CALLS" 2>/dev/null); echo "${n:-0}"; }   # close calls so far
 sk() { use "$1"; sq_get "$(sq_key "$1").$2"; }
 answer_file() { mkdir -p "$FAKE_CLIENT_DIR/answers"; printf '%b' "$2" > "$FAKE_CLIENT_DIR/answers/${1#board#}"; }
@@ -132,12 +134,12 @@ unset FAKE_CLIENT_ACT
 
 echo "== the window read"
 mkwin rd "$S/fruit"
-sq_opts_load "$(pane rd)" && [ "$SQ_OPT_STATUS" = ok ] && [ "$SQ_OPT_KIND" = choice ] && [ "${SQ_OPT_L[*]}" = "Zebra Apple Cherry" ] && [ "${SQ_OPT_N[*]}" = "1 2 3" ] && [ "$SQ_OPT_FOCUS" = 1 ] && ok "sq_options: choice, 3 options in the window's order, focus 1" || bad "sq_options: '$SQ_OPT_STATUS' '$SQ_OPT_KIND' '${SQ_OPT_L[*]}' focus '$SQ_OPT_FOCUS'"
+sq_opts_load "$(pane rd)" && [ "$SQ_OPT_STATUS" = ok ] && [ "$SQ_OPT_KIND" = choice ] && [ "${SQ_OPT_L[*]}" = "Zebra (Recommended) Apple Cherry" ] && [ "${SQ_OPT_N[*]}" = "1 2 3" ] && [ "$SQ_OPT_FOCUS" = 1 ] && ok "sq_options: choice, 3 options in the window's order, focus 1" || bad "sq_options: '$SQ_OPT_STATUS' '$SQ_OPT_KIND' '${SQ_OPT_L[*]}' focus '$SQ_OPT_FOCUS'"
 case "$SQ_OPT_ROWS" in *$'opt\t2\tApple\tA red one'*) ok "sq_options: an option's description is the line under it";; *) bad "sq_options rows: $SQ_OPT_ROWS";; esac
 mkwin rl "$S/long"; sq_opts_load "$(pane rl)"
 [ "${#SQ_OPT_L[0]}" -le 40 ] && [ "${#SQ_OPT_L[0]}" -ge 36 ] && [ "${SQ_OPT_L[0]: -1}" = "…" ] && ok "sq_options: a long label is cut to 40 characters at most" || bad "sq_options: long label '${SQ_OPT_L[0]}' (${#SQ_OPT_L[0]})"
 mkwin rp "$S/preview"; sq_opts_load "$(pane rp)"
-[ "$SQ_OPT_STATUS" = ok ] && [ "$SQ_OPT_KIND" = preview ] && [ "${SQ_OPT_L[*]}" = "Compact Spacious Dense" ] && ok "sq_options: a preview card is read from its option column" || bad "sq_options preview: '$SQ_OPT_STATUS' '$SQ_OPT_KIND' '${SQ_OPT_L[*]}'"
+[ "$SQ_OPT_STATUS" = ok ] && [ "$SQ_OPT_KIND" = preview ] && [ "${SQ_OPT_L[*]}" = "Compact (Recommended) Spacious Dense" ] && ok "sq_options: a preview card is read from its option column" || bad "sq_options preview: '$SQ_OPT_STATUS' '$SQ_OPT_KIND' '${SQ_OPT_L[*]}'"
 mkwin ri "$S/seven" > /dev/null; sq_opts_load "$(pane ri)"; [ "$SQ_OPT_STATUS" = skip ] && ok "sq_options: 7 options are skipped ($SQ_OPT_WHY)" || bad "sq_options: 7 options read as '$SQ_OPT_STATUS'"
 mkwin rcol "$S/collide" > /dev/null; sq_opts_load "$(pane rcol)"; [ "$SQ_OPT_STATUS" = skip ] && [[ $SQ_OPT_WHY == *collides* ]] && ok "sq_options: labels that collide once cut are skipped ($SQ_OPT_WHY)" || bad "sq_options: collide read as '$SQ_OPT_STATUS' '$SQ_OPT_WHY'"
 
@@ -151,15 +153,25 @@ mkwin a "$S/fruit" "$S/alt"; q0=$(qn)
 inst a
 [ "$(qn)" = $((q0 + 1)) ] && ok "the instant alert raised one item" || bad "instant raised $(( $(qn) - q0 )) items; log: $(tail -3 "$WLOG")"
 ITEM=$(sk a bitem); [ -n "$ITEM" ] && ok "the item id is kept in the stuck state: $ITEM" || bad "no bitem in the state"
-[ "$(lastq 'options')" = "['Zebra=A striped one', 'Apple=A red one', 'Cherry=A small one']" ] && ok "the item's options are the window's own, in its order, with its descriptions" || bad "options: $(lastq 'options')"
-[ "$(lastq 'o["recommended"]')" = Zebra ] && ok "no option marked in the window: the client's one recommended is the first (the ask says none)" || bad "recommended: $(lastq 'o["recommended"]')"
-case "$(lastq 'o["ask"]')" in *"Recommend: none, your call"*) ok "the ask says: Recommend: none, your call";; *) bad "ask: $(lastq 'o["ask"]')";; esac
+[ "$(lastq 'options')" = "['Zebra (Recommended)=A striped one', 'Apple=A red one', 'Cherry=A small one']" ] && ok "the item's options are the window's own, in its order, with its descriptions" || bad "options: $(lastq 'options')"
+[ "$(lastq 'o["recommended"]')" = "Zebra (Recommended)" ] && ok "the window's own recommendation is the item's" || bad "recommended: $(lastq 'o["recommended"]')"
+case "$(lastq 'o["ask"]')" in *"Recommend: Zebra (Recommended)"*) ok "the ask names the recommended label";; *) bad "ask: $(lastq 'o["ask"]')";; esac
 [ "$(lastq 'o["sender"]')" = sala-choice ] && ok "filed under the sender sala-choice" || bad "sender: $(lastq 'o["sender"]')"
 case "$(lastq 'o["subject"]')" in "[gamma] a: Which fruit do you want?"*) ok "subject: scope, pane, the window's question";; *) bad "subject: $(lastq 'o["subject"]')";; esac
 inst a; wtick a; wtick a; inst a
 [ "$(qn)" = $((q0 + 1)) ] && ok "the watch's ticks and a second alert: still one item (one step under the one lock)" || bad "after repeat ticks $(( $(qn) - q0 )) items"
 [ "$(sk a bitem)" = "$ITEM" ] && ok "the item id is unchanged" || bad "item id now $(sk a bitem)"
 [ -z "$(keys a)" ] && ok "nothing was typed into the pane" || bad "keys: $(keys a)"
+
+echo "== one window makes one item, and no option is recommended where the window recommends none"
+[ "$(tn a)" = 0 ] && ok "a window with a choice item opens no terminal row beside it" || bad "card and row: $(tn a) rows for a"
+mkwin nr "$S/norec"; q0=$(qn); inst nr; wtick nr; wtick nr; inst nr
+[ "$(qn)" = "$q0" ] && ok "no recommendation in the window: no choice item (it would mark one recommended)" || bad "norec raised $(( $(qn) - q0 ))"
+[ "$(tn nr)" = 1 ] && ok "one terminal row for it, once over two ticks and two alerts" || bad "norec rows: $(tn nr)"
+mkwin nw "$S/norec"; export FAKE_CLIENT_SESS=nw FAKE_CLIENT_ACT; FAKE_CLIENT_ACT=$(date +%s); wtick nw; unset FAKE_CLIENT_ACT
+[ "$(tn nw)" = 1 ] && ok "a watched window with no recommendation still gets its terminal row" || bad "watched norec rows: $(tn nw)"
+mkwin nd "$S/norec"; SQ_BOARD_DEFER=1 inst nd; wtick nd; wtick nd
+[ "$(tn nd)" = 1 ] && ok "the hook's alert then the watch: one terminal row" || bad "deferred norec rows: $(tn nd)"
 
 echo "== a window that marks one option recommended"
 mkwin rc "$S/rec"; inst rc
@@ -187,6 +199,40 @@ done
 grep -q "no board item for this window (multi-select)" "$WLOG" && ok "a multi-select is logged as skipped once" || bad "no skip line for the multi-select"
 [ "$(grep -c "no board item for this window (multi-select)" "$WLOG")" = 1 ] && ok "and not again at the next tick" || bad "multi-select logged $(grep -c "no board item for this window (multi-select)" "$WLOG") times"
 
+echo "== a window with no numbered choice still gets its terminal row"
+{ echo "● Working on it."; echo; echo "$RULE"; echo " Login successful."; echo; echo " Press Enter to continue"; } > "$S/enter"
+{ echo "● Working on it."; echo; echo "$RULE"; echo " Theme"; echo; echo " ❯ Dark mode"; echo "   Light mode"; echo; echo " Enter to select · Esc to cancel"; } > "$S/picker"
+{ echo "● Working on it."; echo; echo "$RULE"; echo " Settings"; echo; echo "   Auto-compact          true"; echo " ❯ Verbose output        false"; echo; echo " Esc to go back"; } > "$S/settings"
+for w in enter picker settings; do
+    mkwin "n$w" "$S/$w"; q0=$(qn); inst "n$w"; wtick "n$w"; wtick "n$w"; inst "n$w"
+    [ "$(qn)" = "$q0" ] && [ "$(tn "n$w")" = 1 ] && ok "$w: no card, one terminal row" || bad "$w: cards $(( $(qn) - q0 )), rows $(tn "n$w")"
+done
+
+echo "== a long question is never clipped on the card"
+LONGQ="Which of these should run after the change that moves the chat pages onto the new loader, keeps the old one for a week for the people who have not reloaded their page, and removes the second copy of the message list that the phone layout still draws?"
+{ echo "● Working on it."; echo; echo "$RULE"; echo " $LONGQ" | fold -s -w 90 | sed 's/^/ /'; echo; echo " ❯ 1. Run them all (Recommended)"
+  for i in $(seq 1 14); do echo "      part $i of what the first choice does, and"; done; echo "   2. Skip"; echo; echo " Enter to select · Esc to cancel"; } > "$S/longq"
+mkwin lq "$S/longq"; inst lq
+[[ $(lastq 'o["ask"]') == "Decide: which choice to pick in this window · "* && $(lastq 'o["ask"]') != *"…"* ]] && ok "the Decide line says what is asked, unclipped" || bad "ask: $(lastq 'o["ask"]')"
+[[ $(lastq 'text') == *"The question, whole: "*"the phone layout still draws?"* ]] && ok "the item's text holds the whole question" || bad "text: $(lastq 'text')"
+[[ $(lastq 'o["subject"]') != *"…"* ]] && ok "the title is not clipped" || bad "subject: $(lastq 'o["subject"]')"
+
+echo "== the question is in the title: two paragraphs, or one the pane only wrapped"
+{ echo "● Working on it."; echo; echo "$RULE"; echo " Delete the production database now?"; echo; echo " This cannot be undone once it starts."; echo; echo " ❯ 1. Keep (Recommended)"
+  for i in $(seq 1 14); do echo "      part $i of what keeping it does, and"; done; echo "   2. Delete"; echo; echo " Enter to select · Esc to cancel"; } > "$S/paras"
+mkwin pa "$S/paras"; inst pa
+[[ $(lastq 'o["subject"]') == *"Delete the production database now?" && $(lastq 'o["ask"]') == "Decide: Delete the production database now? · "* ]] && ok "two paragraphs: the question is the title and the Decide line" || bad "subject: $(lastq 'o["subject"]') ask: $(lastq 'o["ask"]')"
+[[ $(lastq 'text') == *"This cannot be undone once it starts."* ]] && ok "and the item's text holds all of it" || bad "text: $(lastq 'text')"
+{ echo "● Working on it."; echo; echo "$RULE"; echo " Keep the old"; echo " loader?"; echo; echo " ❯ 1. Keep (Recommended)"; echo "   2. Remove"; echo; echo " Enter to select · Esc to cancel"; } > "$S/wrapq"
+mkwin wq "$S/wrapq"; inst wq
+[[ $(lastq 'o["subject"]') == *"Keep the old loader?" ]] && ok "a wrapped short question is the title" || bad "subject: $(lastq 'o["subject"]')"
+{ echo "● Working on it."; echo; echo "$RULE"; echo " The migration drops the orders table and keeps no"; echo " backup of it. Do you still want it run"; echo " tonight?"; echo; echo " ❯ 1. Wait (Recommended)"; echo "   2. Run it"; echo; echo " Enter to select · Esc to cancel"; } > "$S/mig"
+mkwin mg "$S/mig"; inst mg
+[[ $(lastq 'text') == *"keeps no backup of it. Do you still want it run tonight?"* && $(lastq 'o["subject"]') == *"Do you still want it run tonight?" ]] && ok "a wrapped question of two sentences: both on the card, the asking one as the title" || bad "mig subject: $(lastq 'o["subject"]') text: $(lastq 'text')"
+{ echo "● Working on it."; echo; echo "$RULE"; echo " Which colour should the header use?"; echo; echo " ❯ 1. Red (Recommended)"; echo "   2. Blue"; echo "$RULE"; echo "   3. Chat about this"; echo; echo " Enter to select · ↑/↓ to navigate · Esc to cancel"; } > "$S/chat"
+mkwin ch "$S/chat"; inst ch
+[[ $(lastq 'text') == *"Which colour should the header use?"* && $(lastq 'o["subject"]') == *"Which colour should the header use?" ]] && ok "a rule above the last choice: the card still asks the question" || bad "chat subject: $(lastq 'o["subject"]') text: $(lastq 'text')"
+
 echo "== no press while the item is unanswered, nor while somebody is at the pane, then the right digit"
 mkwin p "$S/fruit" "$S/alt"; inst p; PI=$(sk p bitem); PQ=$(lastq 'o["request-id"]')
 wtick p; inst p
@@ -201,7 +247,7 @@ FAKE_CLIENT_ACT=$(( $(date +%s) - 400 )); c0=$(cn); wtick p
 [ "$(keys p)" = "2," ] && ok "nobody there at a later tick: the label Apple is typed as 2, the number the window shows it at" || bad "later tick, keys: '$(keys p)'"
 [ -z "$(sk p bitem)" ] && [ "$(cn)" = $((c0 + 1)) ] && [ "$(lastclose --reason)" = "pressed: Apple" ] && [ "$(lastclose --request-id)" = "$PQ" ] && [ "$(lastclose --sender)" = sala-choice ] && ok "the item was closed with the pressed option as its reason" || bad "close: bitem '$(sk p bitem)' closes $(( $(cn) - c0 )) reason '$(lastclose --reason)'"
 q0=$(qn); wtick p; wtick p; inst p
-[ "$(keys p)" = "2," ] && [ "$(qn)" = "$q0" ] && ok "the window is still drawn after the press: no second key, no new item" || bad "after the press keys '$(keys p)'"
+[ "$(keys p)" = "2," ] && [ "$(qn)" = "$q0" ] && [ "$(tn p)" = 0 ] && ok "the window is still drawn after the press: no second key, no new item, no terminal row" || bad "after the press keys '$(keys p)'"
 unset FAKE_CLIENT_ACT
 
 echo "== the label is a number of the window as it is now"
@@ -220,7 +266,7 @@ wtick c
 [ "$(keys c)" = "c," ] && ok "the owner's answer for the old window typed nothing into the new one" || bad "changed window, keys: '$(keys c)'"
 [ "$(cn)" = $((c0 + 1)) ] && [ "$(lastclose --reason)" = "moot: the window changed, so this item is closed and nothing was typed; a tap now is too late" ] && ok "the old item was closed as moot" || bad "changed: closes $(( $(cn) - c0 )) reason '$(lastclose --reason)'"
 [ "$(qn)" = $((q0 + 1)) ] && [ "$(sk c bitem)" != "$CI" ] && [ -n "$(sk c bitem)" ] && ok "a new item was raised for the new window" || bad "changed: items $(( $(qn) - q0 )), bitem '$(sk c bitem)'"
-[ "$(lastq 'options')" = "['Mango=Pick “Mango”.', 'Apple=Pick “Apple”.', 'Plum=Pick “Plum”.']" ] && [ "$(lastq 'o["request-id"]')" != "$R1" ] && ok "its options are the new window's, under a request id of its own" || bad "new item: $(lastq 'options') $(lastq 'o["request-id"]')"
+[ "$(lastq 'options')" = "['Mango (Recommended)=Pick “Mango (Recommended)”.', 'Apple=Pick “Apple”.', 'Plum=Pick “Plum”.']" ] && [ "$(lastq 'o["request-id"]')" != "$R1" ] && ok "its options are the new window's, under a request id of its own" || bad "new item: $(lastq 'options') $(lastq 'o["request-id"]')"
 wtick c; inst c
 [ "$(keys c)" = "c," ] && ok "the new item has no answer: still nothing typed" || bad "keys after: '$(keys c)'"
 
@@ -297,6 +343,7 @@ echo "== a failing raise is retried a few times, then left"
 mkwin f "$S/fruit"; export FAKE_CLIENT_FAIL=1; q0=$(qn); inst f; wtick f; wtick f; wtick f; wtick f
 unset FAKE_CLIENT_FAIL
 [ -z "$(sk f bitem)" ] && [ -z "$(keys f)" ] && ok "a refused raise: no item, no key" || bad "refused: bitem '$(sk f bitem)' keys '$(keys f)'"
+[ "$(tn f)" = 1 ] && ok "and one terminal row stands in for the item the board refused" || bad "refused raise rows: $(tn f)"
 [ "$(grep -c "raising for f failed" "$WLOG")" = 3 ] && ok "tried 3 times (SALA_CHOICE_TRIES) and then left alone" || bad "raise attempts logged: $(grep -c "raising for f failed" "$WLOG")"
 
 echo "== a permission dialog: the card (command, file, masked secrets, two buttons)"
@@ -396,7 +443,7 @@ answer_file "$ACB" 'decision\tAllow once\t\t2026-11-30T10:02:00\n'; wtick ac
 [ "$(keys ac)" = "c," ] && ok "its first tap types nothing" || bad "carry first tap: keys '$(keys ac)'"
 
 echo "== not a card: a permission dialog quoted above another dialog, one with no footer, the flag off"
-{ echo "● I asked before:"; echo " Do you want to proceed?"; echo "$RULE"; echo " Pick a fruit"; echo " ❯ 1. Yes"; echo "   2. No"; echo; echo " Enter to select · Esc to cancel"; } > "$S/quote"
+{ echo "● I asked before:"; echo " Do you want to proceed?"; echo "$RULE"; echo " Pick a fruit"; echo " ❯ 1. Yes (Recommended)"; echo "   2. No"; echo; echo " Enter to select · Esc to cancel"; } > "$S/quote"
 mkwin pq "$S/quote"; q0=$(qn); inst pq
 lq '"choice window" in text and "permission dialog" not in text' && ok "the quoted words above another dialog make no permission card (the ordinary choice item, as before)" || bad "quote: items $(( $(qn) - q0 )) $(lastq 'text')"
 sq_perm_load "$(pane pq)" && bad "sq_perm_load read a quote as a dialog" || ok "sq_perm_load refuses it"

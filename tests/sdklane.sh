@@ -124,7 +124,7 @@ lane_dormant_set bedrock "test: no access" hand
 t=""; w=""; _sdk_fallback_r t w
 [ "$(SALA_LANE_SDK_NOW=$UNTIL lane_for_session sala-test-x)" = subscription-1 ] && [ "$t" = subscription-1 ] && grep -q 'fallback, Bedrock, is dormant too' <<< "$w" && ok "bedrock dormant: subscription-1 as the last resort, the reason in plain words" || bad "dormant bedrock: $(SALA_LANE_SDK_NOW=$UNTIL lane_for_session sala-test-x) / $t / $w"
 n0=$(grep -c . "$SALA_LANE_LOG" 2>/dev/null); r=$(SALA_LANE_SDK_NOW=$UNTIL resume_cmd "$UX" sala-test-x)
-[ "$r" = "$(mod_env_prefix)$(resume_env_prefix)claude --resume $UX" ] && grep -q $'\tfallback\tsala-test-x\tsdk → subscription-1 (the API credit refused a call.*last resort, the table pick is not usable: .*Bedrock, is dormant too' "$SALA_LANE_LOG" && [ "$(grep -c . "$SALA_LANE_LOG")" = $((n0 + 1)) ] \
+[ "$r" = "$(lane_env_prefix subscription-1)$(mod_env_prefix)$(resume_env_prefix)claude --resume $UX" ] && grep -q $'\tfallback\tsala-test-x\tsdk → subscription-1 (the API credit refused a call.*last resort, the table pick is not usable: .*Bedrock, is dormant too' "$SALA_LANE_LOG" && [ "$(grep -c . "$SALA_LANE_LOG")" = $((n0 + 1)) ] \
     && ok "resume_cmd then runs the subscription-1 line, and lanes.log says it is the last resort and why" || bad "last resort line '$r' / $(tail -1 "$SALA_LANE_LOG")"
 lane_dormant_clear bedrock "test"
 mv "$CRED" "$CRED.away"; [ "$(SALA_LANE_SDK_NOW=$UNTIL lane_for_session sala-test-x)" = subscription-1 ] && ok "bedrock not set up (no profile header): subscription-1, never a lane that cannot launch" || bad "bedrock unready: $(SALA_LANE_SDK_NOW=$UNTIL lane_for_session sala-test-x)"; mv "$CRED.away" "$CRED"
