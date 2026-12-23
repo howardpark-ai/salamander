@@ -37,6 +37,7 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
           else: a new record needs a class (user needs a board and an agent of it to run as, operations a board, server neither), and the machine's
           token decides the member and whether it may write that class. A write that fails leaves the job in place and exits as the add would have:
           it says why and prints the command that writes the record later. --scope system writes none and prints that command. SALA_JOB_RECORD=off: none.
+          When ~/.config/stackshot/jobs/stackshot.toml exists, add and remove make the record call with it (STACKSHOT_CONFIG), so with that folder's sign-in.
   list    our timers (not a package's): name, repo, schedule, lane, project, runs with (servers, sessions, home, or unplaced when the job has no valid
           placement), whether the unit files are in git, scope, state (on or off). --unplaced: only the jobs with no placement.
   on|off  switch a job of `list`: off stops its timer and keeps it stopped across a reboot (a marker file in <state folder>/job-off/ and a drop-in
