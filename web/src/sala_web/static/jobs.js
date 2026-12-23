@@ -289,7 +289,7 @@ function setState(t, to) {
     cur.next = (run && run.next) || null;
   }
 }
-const ERRORS = { unreachable: "jobs.err.unreachable", older: "jobs.err.older" };
+const ERRORS = { unreachable: "jobs.err.unreachable", older: "jobs.err.older", door: "jobs.err.door" };
 async function send(t, action, confirm = false) {
   const k = t.key;
   if (jb.busy.has(k) || !t.switchable) return;
@@ -350,6 +350,7 @@ function runCards(list) {
 function runsState(r, c = r) {
   if (isCron(r)) return el("div", { class: "jb-k", text: tl("jobs.runs.cron") });
   if (c.readonly) return el("div", { class: "jb-k", text: tl("jobs.runs.viewOnly") });
+  if (c.noruns) return el("div", { class: "jb-k", text: tl("jobs.runs.noList") });
   const h = jb.runs.get(copyKey(r, c));
   if (!h || h.state === "loading") return el("div", { class: "jb-k", text: tl("sch.hist.loading") });
   if (h.state === "error") return el("div", { class: "jb-k", text: tl("sch.hist.err", { error: h.err }) });
@@ -361,7 +362,7 @@ function copyHead(r, c) {
   const k = c.stale && lastKey(c) !== "failed" ? "stale" : lastKey(c), when = c.last && c.last.when;
   return el("div", { class: "jb-copy" }, el("b", { text: c.machine }), " ", el("span", { class: "jb-res jb-res-" + k, text: resultWord(k) }), when ? " " + timeWords(when) : "");
 }
-function ensureRuns(r, c) { if (!isCron(r) && !c.readonly && !jb.runs.has(copyKey(r, c))) loadRuns(r, c); }
+function ensureRuns(r, c) { if (!isCron(r) && !c.readonly && !c.noruns && !jb.runs.has(copyKey(r, c))) loadRuns(r, c); }
 /* one list a copy; `draw` turns a copy's runs into its nodes */
 function runBlocks(r, draw) {
   return copiesOf(r).map((c) => {
@@ -384,7 +385,7 @@ function openRow(r) {
 }
 async function loadRuns(r, c) {
   const k = copyKey(r, c);
-  if (isCron(r) || c.readonly) return;
+  if (isCron(r) || c.readonly || c.noruns) return;
   jb.runs.set(k, { state: "loading", runs: [] });
   try {
     // this machine's copy: its own run records; a copy that runs on another machine: the server reads them there over ssh (read only)
@@ -464,7 +465,7 @@ function tableRows(rows) {
   });
 }
 function allRunsLink(r) {
-  return el("a", { class: "jb-allrun", href: (window.SalaAddress && SalaAddress.path("#job=" + encodeURIComponent(r.name) + (r.machine === local() ? "" : "&on=" + encodeURIComponent(r.machine)))) || "./", text: tl(isCron(r) || r.readonly ? "jobs.details" : "jobs.all") + " →" });
+  return el("a", { class: "jb-allrun", href: (window.SalaAddress && SalaAddress.path("#job=" + encodeURIComponent(r.name) + (r.machine === local() ? "" : "&on=" + encodeURIComponent(r.machine)))) || "./", text: tl(isCron(r) || r.readonly || r.noruns ? "jobs.details" : "jobs.all") + " →" });
 }
 function listRows(rows) {
   return rows.flatMap((r) => {
