@@ -2,7 +2,7 @@
 # API spend limit → state file. Runs aws_limit.py beside it: reads the newest "Monthly Claude API Spend Exceeding Thresholds" email of
 # the owner's mailbox (through gmail_fetch.py's Portal, read only; no model call) and writes the limit, tier and pause-until date to
 # ${XDG_STATE_HOME:-~/.local/state}/salamander/aws-api-limit.json, which sala's Overview card for the aws-platform lane shows
-# (docs/overview.md). Several times a day (sala-briefing-aws-limit.timer). Lives in salamander contrib/briefing/.
+# (docs/overview.md). Once a day (sala-briefing-aws-limit.timer). Lives in salamander contrib/briefing/.
 # Settings (environment, else the sala config; config.example): BRIEFING_GMAIL_CONNECTOR (the mailbox's connector word, as the digests),
 # BRIEFING_LEAN_PORTAL_URL (the portal's address), SALA_AWS_LIMIT_ORG (the organization the emails must name; unset: the job does nothing).
 # No connector or no organization set is the job switched off, not a failure: one line on cron.log, exit 0.
