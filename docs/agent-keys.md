@@ -15,6 +15,7 @@ When it is on for a session, that pane's Claude Code connects to stackshot's MCP
 | `SALA_AGENT_KEY_BOARD_CONFIGS` | `board=path` pairs: the config path of each board on the board host |
 | `SALA_AGENT_KEY_HEADER_NAME`, `SALA_AGENT_KEY_HEADER_FORMAT` | the header and its value: `Authorization` and `Bearer {key}` by default. One line each changes the shape |
 | `SALA_AGENT_KEY_EXTRA_HEADERS` | literal `Name: value` lines sent beside the key. A credential for a front door can be added here later |
+| `SALA_AGENT_KEY_RETRY` | seconds before `sala watch` tries a failed rename step again (600) |
 
 An invented example of the board host's command (the repository holds no real one):
 
@@ -35,6 +36,7 @@ SALA_AGENT_KEY_BOARD_CONFIGS='alpha=/etc/example/alpha.toml'
 | `header <session>` | one JSON object for `headersHelper`, e.g. `{"Authorization": "Bearer <key>"}`. Exit 1 and a short text when there is no key |
 | `revoke <session>` | asks the board host to revoke, then deletes the key file and the config file. No key file: nothing to do. A failed revoke keeps the file and exits 1 |
 | `list` | the sessions that have a key file, names only |
+| `orphans` | of those, the names no session row here and no machine's fleet state carries: what `sala watch` may revoke (Rename, below) |
 | `path <session>` | the pane's MCP config file |
 
 A key belongs to one session, not to its name. `ensure` notes the session's registry id ([session-registry.md](session-registry.md)) in `<session>.owner`. When the live session of the name has another id, or the key has none noted, the key is stale: `ensure` deletes the files, revokes, and issues a new one. A failed revoke does not stop the issue. A failed issue leaves no key, so the pane starts without one and the next launch tries again. A relaunch or resume keeps the id and the key. With no registry row (`SALA_SESSIONS=off`) there is nothing to compare and the key is kept. `header` refuses a pane whose `SALA_SESSION_ID` had the name and is not the key's owner: a renamed session never reads the next holder's key.
@@ -52,5 +54,14 @@ A pane the feature is on for launches with `--mcp-config <that file>` on every l
 `ensure` runs at spawn, and at every revive, recycle and unpark; it asks the board host only when the key is missing or stale. A failed `ensure` never blocks a launch: one line without any key goes to `lanes.log` and the pane starts without the flag. The line is built fresh each time, so the flag never stacks.
 
 `sala retire` revokes the session's key and deletes its files. A failed revoke does not stop the retire: one line in `lanes.log`, and `sala agent-key revoke <session>` repeats it.
+
+## Rename
+
+A renamed session's claude still runs with `--mcp-config` of the old name. Each `sala watch` tick (`agent_key_tick`, lib/watch.sh) does two things, for a rename done by `sala rename`, by hand, or long before:
+
+1. A pane whose claude runs on another name's file gets a key of its own name. Once it is idle (no turn, background work or unsent draft) `sala revive --only <session> --force` relaunches it. Until then it keeps the old key.
+2. A key whose name has no tmux session, pane-map row, spawn in flight, running claude, registry row or published fleet row is revoked and its files deleted. This also removes keys left by earlier renames.
+
+A session in `SALA_NO_RELAUNCH`, or renamed to a name `agent_key.panes` does not match, stays on the old key, which is kept while that claude runs; `lanes.log` says so. A key made by hand (`sala agent-key ensure`) for a name nothing carries is revoked by the next tick. `lanes.log` has a line (`agent-key`) for each issue, relaunch and revoke. A failed step is tried again after `SALA_AGENT_KEY_RETRY` seconds (600).
 
 The server side (the key store, the issue and revoke tool, the header check) and the front door's forwarding are outside this repository.

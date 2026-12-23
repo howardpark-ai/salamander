@@ -5641,6 +5641,7 @@ agent_key_drop() {  # <session> → on retire: revokes the session's key and del
     local s="${1:-}" kf out rc=0; kf="$SALA_STATE_DIR/agent-keys/$s.key"
     [[ $s =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && [ -e "$kf" ] || return 0
     out=$(timeout --kill-after=5 "${SALA_AGENT_KEY_ENSURE_TIMEOUT:-150}" "$SALA_BIN" agent-key revoke "$s" </dev/null 2>&1) || rc=$?
+    [ "${out##*$'\n'}" != revoked ] ||lane_log agent-key "$s" "revoked the key"
     [ "$rc" = 0 ] || lane_log agent-key "$s" "revoke failed (exit $rc), the key file stays (sala agent-key revoke $s): $(printf '%s' "$out" | tail -n 1 | tr -d '\t' | cut -c1-200)"
     return 0
 }
@@ -5648,6 +5649,7 @@ agent_key_prepare() {  # <session> → makes the pane's key and config file when
     local s="${1:-}" out rc=0; agent_key_on "$s" || return 0
     [ "${SALA_AGENT_KEY_NOENSURE:-}" = 1 ] && return 0
     out=$(timeout --kill-after=5 "${SALA_AGENT_KEY_ENSURE_TIMEOUT:-150}" "$SALA_BIN" agent-key ensure "$s" </dev/null 2>&1) || rc=$?
+    [ "${out##*$'\n'}" != ok ] ||lane_log agent-key "$s" "issued a key"
     [ "$rc" = 0 ] || lane_log agent-key "$s" "ensure failed (exit $rc), the pane launches without its key: $(printf '%s' "$out" | tail -n 1 | tr -d '\t' | cut -c1-200)"
     return 0
 }

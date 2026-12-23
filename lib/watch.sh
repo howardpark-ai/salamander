@@ -1346,6 +1346,51 @@ back_lane_run() {  # [--dry-run]
     done <<< "$out"
     return 0
 }
+# THE KEY FOLLOWS THE NAME (docs/agent-keys.md, Rename). A rename (the queued op, `sala rename`, a hand /rename that rename --sync followed, or one done
+# long ago) leaves the pane's claude started with the old name's --mcp-config. Such a pane gets a key of its new name, is relaunched once it is idle, and
+# only then does the old name's key have no user. A key whose name nothing has any more is revoked. SALA_AGENT_KEY_RETRY: after a failed issue, relaunch
+# or revoke, or a session sala will not relaunch, the next try or log line is this many seconds away (600).
+_ak_quiet() { local t; t=$(st_get "$1"); [ -n "$t" ] && [ $(($(date +%s) - t)) -lt "${SALA_AGENT_KEY_RETRY:-600}" ]; }   # <state key>
+agent_key_move() {  # <session> <claude-pid> <the name whose key it runs on>
+    local s=$1 c=$2 old=$3 k="agentkey.$1" why="" pp nc kf
+    _ak_quiet "$k" && return 0
+    agent_key_on "$s" || why="agent keys are off for this name"
+    [ -n "$why" ] || ! no_relaunch "$s" || why="sala does not relaunch this session"
+    if [ -n "$why" ]; then lane_log agent-key "$s" "stays on the key of $old: $why"; st_set "$k" "$(date +%s)"; return 0; fi
+    agent_key_prepare "$s"; kf=$(agent_key_file "$s")
+    if [ ! -r "$kf" ] || [ ! -r "${kf%.mcp.json}.key" ]; then st_set "$k" "$(date +%s)"; return 0; fi   # prepare logged why
+    pp=$(tmux display -p -t "$(tmux_win_t "$s")" '#{pane_pid}' 2>/dev/null)
+    [ -z "$(is_idle_reason "$c")" ] && [ -z "$(mod_hold "$c" || true)" ] || return 0
+    [ -z "$(pane_draft "$(tmux list-panes -t "$(tmux_win_t "$s")" -F '#{pane_id}' 2>/dev/null | head -1)" "$c")" ] || return 0
+    lane_log agent-key "$s" "relaunching to move it off the key of $old"
+    SALA_DEFERRED_TRY=1 "$SALA_BIN" revive --only "$s" --force </dev/null >> "$WLOG" 2>&1   # no retry worker: the next tick is the retry
+    nc=$(claude_pid_registered "$pp")
+    if relaunched_from "$c" "$nc"; then lane_log agent-key "$s" "relaunched on its own key"; st_del "$k"
+    else lane_log agent-key "$s" "the relaunch did not go through, it stays on the key of $old"; st_set "$k" "$(date +%s)"; fi
+}
+agent_key_tick() {
+    local kd="$SALA_STATE_DIR/agent-keys" pt s c args old tm rx
+    [ -n "${SALA_AGENT_KEY_MCP_URL//[[:space:]]/}" ] && [ -d "$kd" ] && [ -r "$SALA_SIDECAR" ] && on_fleet_server || return 0
+    _panes_get_r pt
+    while IFS='|' read -r s c; do
+        [ -n "$s" ] && [ "$s" != "$SALA_RC_SESSION" ] || continue
+        args=$(ps -ww -o args= -p "$c" 2>/dev/null)
+        [[ $args == *" --mcp-config $kd/"*.mcp.json* ]] || continue
+        old=${args#*" --mcp-config $kd/"}; old=${old%%.mcp.json*}
+        [ "$old" != "$s" ] || continue
+        registry_field_r tm "$c" tmux; [ -n "$tm" ] && ! is_rc_child "$c" || continue
+        agent_key_move "$s" "$c" "$old" </dev/null
+    done <<< "$pt"
+    # the names are read before what holds them: a spawn that makes its key meanwhile has its tmux session already
+    while IFS= read -r s; do
+        [ -n "$s" ] && ! _ak_quiet "agentkey-revoke.$s" || continue
+        tmux has-session -t "$(tmux_sess_t "$s")" 2>/dev/null && continue
+        [ -z "$(ledger_row "$s")" ] && ! spawn_in_flight "$s" "$(tmux_win_t "$s")" || continue
+        re_escape_r rx "agent-keys/$s.mcp.json"; pgrep_mine "$rx" >/dev/null && continue   # a claude still runs on it
+        agent_key_drop "$s"
+        [ ! -e "$kd/$s.key" ] || st_set "agentkey-revoke.$s" "$(date +%s)"
+    done < <("$SALA_BIN" agent-key orphans 2>> "$WLOG" </dev/null)
+}
 [ "$BACKLANES_ONLY" = 1 ] && { [ "${2:-}" = --dry-run ] || sessions_fill_roles; back_lane_run "${2:-}"; exit 0; }   # `sala watch --back-lanes [--dry-run]` (a real pass tags the rows with no role first; a dry run writes nothing, the rule reads the record for those rows itself)
 [ "$WRAPUP_ONLY" = 1 ] && { [ "${2:-}" = --dry-run ] && WRAP_DRY=1; wrapup_tick; exit 0; }   # `sala watch --wrapup [--dry-run]`
 [ "$PLUGINS_ONLY" = 1 ] && { [ $# -gt 1 ] || reload_on || echo "idle: SALA_PLUGIN_RELOAD is not on: nothing is asked (--dry-run shows what a pass would do)"; reload_tick "${@:2}"; exit; }   # `sala watch --plugins [--dry-run] [--only <session>]`
@@ -2067,6 +2112,7 @@ unmapped_report() {
 [ "$CHECK_ONLY" = 1 ] || unmapped_report
 # a hand /rename leaves sala's records on the old name; sala-rename-sync.path follows it within seconds, this is the backstop
 [ "$CHECK_ONLY" = 1 ] || "$SALA_BIN" rename --sync
+[ "$CHECK_ONLY" = 1 ] || agent_key_tick   # after the sync: a hand rename's tmux session carries its new name by now
 rc_served_snapshot   # the served Remote Control sessions right now, so the next boot's revive knows which should come back
 
 # 5. post-boot report: once revive's boot sweep is done, one post per boot (the report of the header)

@@ -6,12 +6,14 @@
   header <session>   one JSON object of request headers for Claude Code's `headersHelper`; non-zero and a short text when there is no key
   revoke <session>   revoke the key on the board host, then delete the key file and the config file; a missing key is fine
   list               the sessions that have a key file (names only)
+  orphans            of those, the names no session row (this machine's registry) and no machine's published fleet state carries
   path <session>     the pane's MCP config file
 
 The key is never printed, logged, put in an environment variable, a command line or a settings file: it lives in the key file, and `header` hands it to
 Claude Code on standard output. Configuration is read by the caller (bin/salamander sources the config file) from SALA_AGENT_KEY_* variables."""
 import fcntl
 import fnmatch
+import glob
 import json
 import os
 import re
@@ -335,17 +337,50 @@ def cmd_revoke(s):
     print("revoked")
 
 
-def cmd_list():
+def key_names():
     try:
-        names = sorted(f[:-4] for f in os.listdir(keys_dir()) if f.endswith(".key") and NAME_RE.match(f[:-4]))
+        return sorted(f[:-4] for f in os.listdir(keys_dir()) if f.endswith(".key") and NAME_RE.match(f[:-4]))
     except OSError:
-        names = []
-    for n in names:
+        return []
+
+
+def cmd_list():
+    for n in key_names():
         print(n)
 
 
+def carried_names():
+    """Every name a session goes by now: this machine's registry rows that are not retired, and each machine's published rows. The board host
+    revokes by name, so a name another machine runs is carried too. A file that is there and cannot be read carries unknown names: refused."""
+    path = os.environ.get("SALA_SESSIONS_FILE") or os.path.join(state_dir(), "sessions.json")
+    files = [path]
+    fleet = os.path.expanduser(os.environ.get("SALA_HEARTBEAT_STATE_DIR", ""))
+    if fleet:
+        for name in ("sessions.json", "session-registry.json"):
+            files += glob.glob(os.path.join(glob.escape(fleet), "*", name))
+    names = set()
+    for f in files:
+        try:
+            with open(f, encoding="utf-8") as fh:
+                d = json.load(fh)
+            rows = d.get("sessions", d)
+            names |= {r.get("name") for r in rows.values() if isinstance(r, dict) and r.get("state") != "retired"}
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, AttributeError, TypeError):
+            raise Refused("cannot read %s, so no key is called an orphan" % f)
+    return names
+
+
+def cmd_orphans():
+    held = carried_names()
+    for n in key_names():
+        if n not in held:
+            print(n)
+
+
 def usage():
-    return ("usage: sala agent-key ensure <session> | header <session> | revoke <session> | list | path <session>\n"
+    return ("usage: sala agent-key ensure <session> | header <session> | revoke <session> | list | orphans | path <session>\n"
             "see sala agent-key --help")
 
 
@@ -355,8 +390,8 @@ def main(argv):
         return 0 if argv else 2
     verb, rest = argv[0], argv[1:]
     try:
-        if verb == "list" and not rest:
-            cmd_list()
+        if verb in ("list", "orphans") and not rest:
+            cmd_list() if verb == "list" else cmd_orphans()
         elif verb in ("ensure", "header", "revoke", "path", "enabled") and len(rest) == 1:
             if verb == "path":
                 print(mcp_file(rest[0]))
@@ -365,7 +400,7 @@ def main(argv):
             else:
                 {"ensure": cmd_ensure, "header": cmd_header, "revoke": cmd_revoke}[verb](rest[0])
         else:
-            sys.stderr.write("salamander agent-key: " + ("unknown verb '%s'" % verb if verb not in ("ensure", "header", "revoke", "path", "list") else "wrong arguments") + "\n" + usage() + "\n")
+            sys.stderr.write("salamander agent-key: " + ("unknown verb '%s'" % verb if verb not in ("ensure", "header", "revoke", "path", "list", "orphans") else "wrong arguments") + "\n" + usage() + "\n")
             return 2
     except Refused as e:
         sys.stderr.write("salamander agent-key: %s\n" % e)
