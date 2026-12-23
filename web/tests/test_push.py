@@ -1955,11 +1955,12 @@ def test_a_tap_with_a_message_id_and_no_open_window_opens_the_full_link():
     assert json.loads(out) == {"posted": [], "opened": ["https://sala.example.test/chat#m=abc-1"], "focused": []}
 
 
-def test_each_reply_notice_links_to_another_document(rig, monkeypatch):
+def test_each_reply_notice_links_to_another_document(tmp_path):
     """The Android app loads a tapped link and waits for the page: a link that differs from the open page by its fragment alone loads none."""
     from types import SimpleNamespace
+    notifier = SimpleNamespace(settings=SimpleNamespace(sala_state_dir=tmp_path))
     s = SimpleNamespace(name="solo", agent_id="a1b2c3d4e5f6")
-    links = [NF.render([NF.Notifier._reply_event(s, "reply", uid, "text", uid)], "line", "en")["url"] for uid in ("u1", "u2")]
+    links = [NF.render([NF.Notifier._reply_event(notifier, s, "reply", uid, "text", uid)], "line", "en")["url"] for uid in ("u1", "u2")]
     documents = [link.partition("#")[0] for link in links]
     assert len({*documents, "s/a1b2c3d4e5f6"}) == 3, links
     assert [link.partition("#")[2] for link in links] == ["m=u1", "m=u2"]
