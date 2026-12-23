@@ -51,7 +51,7 @@ from conftest import CDP, NAME, chromium_binary
 from helpers_board_items_ui import wait_for
 from test_chat_layer import OTHER, OTHER_SID, add_session
 from helpers_chat_layer_ui import LIVE_LAST, WAITING, append, live, write
-from helpers_chat_onit_ui import CUT, MOVE_TAB, change, click, open_list, promises
+from helpers_chat_onit_ui import CUT, MOVE_TAB, change, click, open_list, press_at, promises
 from helpers_chat_session_view_ui import DESKTOP, MEASURE, PHONE, api_chat, check, open_page
 from test_chatturns import assistant, human
 from helpers_v3_strip_ui import cap_lists, open_answer_v3 as open_answer
@@ -954,7 +954,7 @@ def test_a_decision_card_whose_frame_says_signed_out_shows_the_question_and_the_
     wait(browser, f"{card(0)}.classList.contains('ans-plain') && {SHOWN}(({ASK})({card(0)}))")
     wait(browser, f"!!({ASK})({card(0)}).querySelector('.ans-ask-text')")
     got = ask_looks(browser)
-    assert got["text"] == QUESTION and got["link"] == "Open the board item to answer" and got["href"] == frames.url(1) + "/brief", got
+    assert got["text"] == QUESTION and got["link"] == "Open the board item to answer" and got["href"] == frames.url(1), got
     assert got["linkShown"] and got["target"] == "_blank" and got["frame"] is False and got["wide"] and got["order"] and got["ink"] and got["inkText"], got
     assert got["height"] < 200, got
     assert browser.evaluate("window.__reads.filter((k) => k === '1').length") == 1, "one read for the decision"
@@ -965,7 +965,7 @@ def test_a_decision_card_whose_frame_stays_silent_shows_the_question_and_the_lin
     open_decision(browser, served, monkeypatch, frames, {"1": QUESTION}, timing={"silent": 700})
     wait(browser, f"{card(0)}.classList.contains('ans-plain') && !!({ASK})({card(0)}).querySelector('.ans-ask-text')")
     got = ask_looks(browser)
-    assert got["text"] == QUESTION and got["href"] == frames.url(1) + "/brief" and got["linkShown"] and got["frame"] is False and got["height"] < 200, got
+    assert got["text"] == QUESTION and got["href"] == frames.url(1) and got["linkShown"] and got["frame"] is False and got["height"] < 200, got
 
 
 RAW_ASK = "Decide: Which venue, per [the plan](https://x.example/plan)? \u00b7 Recommend: Hall A \u00b7 Stakes: the demo slips \u00b7 By: 2030-01-02"
@@ -982,7 +982,12 @@ def test_a_decision_card_draws_the_raw_ask_in_plain_words_with_the_label_as_a_li
     assert got["lines"] == ["Which venue, per the plan?", "Recommended: Hall A", "Stakes: the demo slips", "By 2030-01-02"], got
     for raw in ("Decide:", "Recommend:", "](", "[the plan]", "\u00b7"):
         assert raw not in got["text"], (raw, got)
-    assert browser.evaluate(f"({ASK})({card(0)}).querySelector('a.ans-ask-link').href") == frames.url(1) + "/brief"
+    link = f"({ASK})({card(0)}).querySelector('a.ans-ask-link')"
+    assert browser.evaluate(f"{link}.href") == frames.url(1)
+    x, y = browser.evaluate(f"(() => {{ const n = {link}; n.scrollIntoView({{ block: 'center' }}); const r = n.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()")
+    press_at(browser, x, y)                                 # a real tap, followed: the new window holds the item's one address
+    opened = lambda: [i["url"] for i in browser.call("Target.getTargets")["targetInfos"] if i["type"] == "page" and i["url"].startswith(frames.url(1))]
+    until(lambda: opened() == [frames.url(1)], str(opened()))
 
 
 def test_a_decision_card_with_no_date_draws_no_due_line(served, browser, monkeypatch, frames):
@@ -1029,7 +1034,7 @@ def test_a_decision_with_no_question_text_shows_only_the_link(served, browser, m
     wait(browser, f"{SHOWN}(({ASK})({card(0)}))")
     wait(browser, "window.__reads.length >= 1")
     got = browser.evaluate(f"(() => {{ const a = ({ASK})({card(0)}); return [a.querySelector('.ans-ask-text'), [...a.children].map((n) => n.tagName), a.querySelector('a').href]; }})()")
-    assert got == [None, ["A"], frames.url(1) + "/brief"], got
+    assert got == [None, ["A"], frames.url(1)], got
 
 
 

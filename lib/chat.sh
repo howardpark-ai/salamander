@@ -39,7 +39,7 @@ usage: sala chat send --kind answer|urgent|news [--to q:<id>] [--interim] [--soo
                   drawn     that reply is in the delivered log (reply and drawn_at set)
                 Read-only: it writes no file and takes no lock. A reply drawn before the log began reads as answered.
 
-  settle        close one open promise record (a row of the "Waiting for an answer" panel) by naming the reply that answered it, for an answer that carried no
+  settle        close one open promise record (a row of the "Answer in preparation" panel) by naming the reply that answered it, for an answer that carried no
                 `kept` mark. The message id is one `sala chat log` prints. Exit 1, nothing changed: the record is not open, the chat has not shown that reply (it
                 is held back, or was never on the screen), or it is no answer to the owner written after the promise (a [pre-answer] is none)
   remove        take one row off that panel because the owner asked for it: its record closes as purged_on_request, with every other open record of the same

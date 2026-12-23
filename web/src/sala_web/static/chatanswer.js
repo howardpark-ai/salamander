@@ -58,10 +58,10 @@ window.SalaAnswerFrame = (() => {
     try { item = decodeURIComponent(item); } catch { /* as written */ }
     return { origin: u.origin, item, page: u.origin + m[1] };
   }
-  // the link that opens an item's brief page: <page>/brief for any address address() reads (`?item=<board>/<id>`, `<board>/items/<id>`, the older `/items/<n>`); any other address, an already-brief one included, as it came
-  function briefPage(url) {
+  // the link that opens an item's page: the page address() reads from any of `?item=<board>/<id>`, `<board>/items/<id>`, the older `/items/<n>`; any other address as it came
+  function itemPage(url) {
     const a = address(url);
-    return a ? a.page + "/brief" : url;
+    return a ? a.page : url;
   }
   // a marker written as the older board#N (an old reply's) names the one of `ids` that carries its number under a board's name (ops#N); null when none or several do
   function legacyId(id, ids) {
@@ -349,7 +349,7 @@ window.SalaAnswerFrame = (() => {
   }
   // `tap` (the item's read, with the ask's reference) puts the choices where the link to the board stands; the link stays, last. A card whose answer was taken (`c.tapDone`) shows the question alone
   function paintAsk(node, it, on, c, tap) {
-    const e = it.stepKey ? steps.get(it.stepKey) : null, text = on && e ? e.ask : "", page = on ? briefPage(it.url) : "";
+    const e = it.stepKey ? steps.get(it.stepKey) : null, text = on && e ? e.ask : "", page = on ? itemPage(it.url) : "";
     const t = c && tap ? c.tapView || (c.tapView = { note: "" }) : null;
     const key = on ? [text, page, tap ? tap.ref + "\n" + (tap.options || []).join("\n") + "\n" + t.note + "\n" + !!c.tapBusy : "", c && c.tapDone].join("\n") : "";
     if (node.dataset.key !== key) {
@@ -733,5 +733,5 @@ window.SalaAnswerFrame = (() => {
 
   // the strip's open step row asks for its words (v3-strip.js)
   const show = (id) => { const it = items.get(id); if (it) wantStep(it); };
-  return { strip, thread, show, reopen, words, askLines, stepParts, askParts, tapOptions, tapBody, readOf, attach, timing, address, briefPage, markers, hideMarks, read, itemIdLabel, legacyId };
+  return { strip, thread, show, reopen, words, askLines, stepParts, askParts, tapOptions, tapBody, readOf, attach, timing, address, itemPage, markers, hideMarks, read, itemIdLabel, legacyId };
 })();

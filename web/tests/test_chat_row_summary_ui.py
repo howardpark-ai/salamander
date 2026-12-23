@@ -1,4 +1,4 @@
-"""A row of the "Waiting for an answer" band says a one-line summary and a press on it goes to his prompt in the chat (a headless Chromium; skipped where none is
+"""A row of the "Answer in preparation" band says a one-line summary and a press on it goes to his prompt in the chat (a headless Chromium; skipped where none is
 installed, GitHub CI runs it). All names and texts are invented.
 
 At 1280 and 390 px:
