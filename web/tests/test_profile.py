@@ -6,9 +6,12 @@ from the page, or someone who is not the owner renames the chat. All names are m
 
 from __future__ import annotations
 
+import errno
 import io
+import json
 import logging
 import os
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -17,6 +20,7 @@ from starlette.testclient import TestClient
 from sala_web import app as A
 from sala_web import config as CFG
 from sala_web import owner as OW
+from sala_web import profile as PF
 from sala_web import routes_profile as RP
 from sala_web import wheresight as WS
 from sala_web.config import Settings
@@ -69,7 +73,7 @@ def colour_of(data: bytes) -> str:
 def test_an_upload_is_stored_as_a_512_square_jpeg_and_served(client, tmp_path, caplog):
     with caplog.at_level(logging.INFO, logger="sala_web"):
         r = send(client, picture(fmt="PNG"), "image/png")
-    assert r.status_code == 200 and r.json()["picture"] is True and r.json()["canBack"] is True, r.text
+    assert r.status_code == 200 and r.json()["removable"] is True and r.json()["canBack"] is True, r.text
     got = Image.open(io.BytesIO(shown(client)))
     assert got.format == "JPEG" and got.size == (512, 512)
     assert any("profile: picture saved" in m for m in caplog.messages)
@@ -100,7 +104,7 @@ def test_remove_and_one_step_back(client):
     assert r.status_code == 200 and colour_of(shown(client)) == "red"
     assert client.post("/api/profile/picture/back").status_code == 200 and colour_of(shown(client)) == "blue"
     r = client.delete("/api/profile/picture")
-    assert r.status_code == 200 and r.json()["picture"] is False and shown(client) is None
+    assert r.status_code == 200 and r.json()["removable"] is False and shown(client) is None
     assert client.delete("/api/profile/picture").status_code == 200, "removing nothing changes nothing"
     assert client.post("/api/profile/picture/back").status_code == 200 and colour_of(shown(client)) == "blue"
 
@@ -122,8 +126,12 @@ def test_a_picture_placed_by_hand_is_never_lost_and_the_newer_one_shows(client, 
     assert client.post("/api/profile/picture/back").status_code == 200 and shown(client) == ART.encode()
     send(client, picture(RED))
     send(client, picture(BLUE))
+    r = client.delete("/api/profile/picture")
+    assert shown(client) == ART.encode() and r.json()["removable"] is False, "remove returns to the hand-placed picture"
+    assert client.delete("/api/profile/picture").status_code == 200 and shown(client) == ART.encode()
+    assert client.post("/api/profile/picture/back").status_code == 200 and colour_of(shown(client)) == "blue", "and that is one step back"
     client.delete("/api/profile/picture")
-    assert shown(client) is None and hand.read_text() == ART, "no page action writes or deletes the file"
+    assert shown(client) == ART.encode() and hand.read_text() == ART, "no page action writes or deletes the file"
     os.utime(hand, ns=(2**62, 2**62))
     assert shown(client) == ART.encode(), "a file placed after the last change shows"
     send(client, picture(RED))
@@ -143,7 +151,7 @@ def test_two_chat_sessions_keep_their_own(client, monkeypatch):
     client.post("/api/profile/name", json={"name": "Ada"})
     monkeypatch.setenv("SALA_CHAT_SESSION", "other-desk")
     got = client.get("/api/profile").json()
-    assert got["name"] == "Desk" and got["custom"] == "" and got["picture"] is False
+    assert got["name"] == "Desk" and got["custom"] == "" and got["removable"] is False
 
 
 def test_a_name_set_on_the_page_wins_and_the_default_comes_back(client, monkeypatch, caplog):
@@ -183,7 +191,6 @@ def test_a_file_that_is_no_picture_is_refused_and_changes_nothing(client, tmp_pa
 
 
 def test_a_picture_of_too_many_pixels_is_refused(client, monkeypatch):
-    from sala_web import profile as PF
     monkeypatch.setattr(PF, "MAX_PIXELS", 100)
     assert send(client, picture(size=(20, 20))).status_code == 400
 
@@ -221,3 +228,59 @@ def test_with_no_chat_session_nothing_is_written(client, tmp_path, monkeypatch, 
 
 def test_a_name_that_is_not_json_is_refused(client):
     assert client.post("/api/profile/name", content=b'{"name":"Eve"}', headers={"Content-Type": "text/plain"}).status_code == 415
+
+
+def test_a_hand_picture_older_than_the_removal_is_still_what_remove_returns_to(client, tmp_path):
+    send(client, picture(RED))
+    client.delete("/api/profile/picture")
+    (tmp_path / "avatars").mkdir()
+    hand = tmp_path / "avatars" / "demo-front.svg"
+    hand.write_text(ART)
+    os.utime(hand, ns=(1, 1))   # moved in with an old date
+    assert shown(client) == ART.encode()
+
+
+@pytest.mark.parametrize("odd", [{"a": 1}, ["x"], 7], ids=["object", "list", "number"])
+def test_a_state_file_with_a_picture_entry_that_is_no_text_still_works(client, tmp_path, odd):
+    folder = tmp_path / "profile"
+    folder.mkdir()
+    (folder / "demo-front.json").write_text(json.dumps({"previous": odd, "current": odd, "at": 1}))
+    assert client.get("/api/profile").status_code == 200
+    assert client.post("/api/profile/picture/back").status_code == 409
+    assert send(client, picture(RED)).status_code == 200
+    assert client.delete("/api/profile/picture").status_code == 200
+
+
+@pytest.mark.parametrize("fails", [".jpg", ".part", "replace"])
+def test_a_save_that_fails_leaves_no_file_behind(client, tmp_path, monkeypatch, fails):
+    send(client, picture(RED))
+    folder = tmp_path / "profile"
+    before = {p.name: p.read_bytes() for p in folder.iterdir()}
+
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    if fails == "replace":
+        monkeypatch.setattr(PF.os, "replace", full)
+    else:
+        for method in ("write_bytes", "write_text"):
+            real = getattr(Path, method)
+
+            def write(self, data, *a, _real=real, **k):
+                if self.name.endswith(fails):
+                    _real(self, data[:3], *a, **k)   # part of it lands, then the disk is full
+                    full()
+                return _real(self, data, *a, **k)
+
+            monkeypatch.setattr(Path, method, write)
+    assert send(client, picture(BLUE)).status_code == 500
+    assert {p.name: p.read_bytes() for p in folder.iterdir()} == before
+
+
+@pytest.mark.parametrize("codes", [(0x3164,), (0x115F,), (0x1160,), (0xFFA0,), (0x2800,), (0x0301, 0x0302), (0x034F,), (0x200B, 0x2060), (0x3164, 0x20, 0x2800)],
+                         ids=lambda c: "-".join(f"{x:04x}" for x in c))
+def test_a_name_with_nothing_to_see_is_refused(client, codes):
+    client.post("/api/profile/name", json={"name": "Ada"})
+    r = client.post("/api/profile/name", json={"name": "".join(map(chr, codes))})
+    assert r.status_code == 400 and r.json()["error"] == "the name is empty", r.text
+    assert client.get("/api/profile").json()["custom"] == "Ada"

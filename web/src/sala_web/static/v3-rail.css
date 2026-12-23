@@ -268,9 +268,9 @@ html[data-ui="v3"] {
   /* the logo of the pages that are not the chat: a pill after the menu button */
   html[data-ui="v3"] #v3-bar#v3-bar #v3-home { position: absolute; z-index: 1; top: var(--v3-fl-top); left: calc(60px + env(safe-area-inset-left)); padding: 0 12px; }
   /* the pill: avatar and name, centred between the zones. A phone draws it over every session; a wide screen (the docked sidebar) over the chat session only (below) */
+  html[data-ui="v3"] #v3-bar#v3-bar #v3-pill-box { position: absolute; z-index: 1; top: var(--v3-fl-top); left: 50%; transform: translateX(-50%); display: flex; max-width: calc(100% - 2 * var(--v3-fl-zone)); }
   html[data-ui="v3"] #v3-bar#v3-bar #v3-pill {
-    position: absolute; z-index: 1; top: var(--v3-fl-top); left: 50%; transform: translateX(-50%);
-    display: flex; align-items: center; gap: 8px; max-width: calc(100% - 2 * var(--v3-fl-zone)); padding: 0 16px 0 4px; font: inherit; font-size: 15px; font-weight: 600; line-height: 1; cursor: pointer;
+    display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; padding: 0 16px 0 4px; font: inherit; font-size: 15px; font-weight: 600; line-height: 1; cursor: pointer;
     -webkit-tap-highlight-color: transparent;
   }
   html[data-ui="v3"]:not([data-v3-advanced]) #v3-bar#v3-bar #v3-pill { cursor: default; }   /* a label while the ⋯ button is not drawn */
@@ -283,12 +283,12 @@ html[data-ui="v3"] {
   html[data-ui="v3"] #v3-bar#v3-bar #v3-pill .v3-pill-face img { width: 100%; height: 100%; display: block; object-fit: cover; }
   html[data-ui="v3"] #v3-bar#v3-bar #v3-pill .v3-pill-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   html[data-ui="v3"] #v3-bar#v3-bar #v3-pill:focus-visible, html[data-ui="v3"] #v3-bar#v3-bar #v3-rail-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  html[data-ui="v3"] body.overview-open #v3-bar#v3-bar #v3-pill,
-  html[data-ui="v3"] body.new-open #v3-bar#v3-bar #v3-pill,
-  html[data-ui="v3"] body.search-open #v3-bar#v3-bar #v3-pill,
-  html[data-ui="v3"] body.board-open #v3-bar#v3-bar #v3-pill,
-  html[data-ui="v3"] body.jobs-open #v3-bar#v3-bar #v3-pill,
-  html[data-ui="v3"] body.harness-open #v3-bar#v3-bar #v3-pill { display: none; }   /* a page that is not a session's has no name to show */
+  html[data-ui="v3"] body.overview-open #v3-bar#v3-bar #v3-pill-box,
+  html[data-ui="v3"] body.new-open #v3-bar#v3-bar #v3-pill-box,
+  html[data-ui="v3"] body.search-open #v3-bar#v3-bar #v3-pill-box,
+  html[data-ui="v3"] body.board-open #v3-bar#v3-bar #v3-pill-box,
+  html[data-ui="v3"] body.jobs-open #v3-bar#v3-bar #v3-pill-box,
+  html[data-ui="v3"] body.harness-open #v3-bar#v3-bar #v3-pill-box { display: none; }   /* a page that is not a session's has no name to show */
 @media (max-width: 760px) {
   html[data-ui="v3"] #v3-bar#v3-bar #v3-rail-who { display: none; }   /* the pill is the session's name now */
 }
@@ -310,7 +310,7 @@ html[data-ui="v3"] {
 }
 /* a wide screen has nothing floating at the top but the chat session's pill, the ⋯ button (Advanced on) and the call button (the Android app): only then do the panes keep that room */
 @media (min-width: 761px) {
-  html[data-ui="v3"] body:not(.chat-session) #v3-bar#v3-bar #v3-pill { display: none; }
+  html[data-ui="v3"] body:not(.chat-session) #v3-bar#v3-bar #v3-pill-box { display: none; }
   /* the list's card under the top edge, in the thread's own 920 px column */
   html[data-ui="v3"] body:not(.chat-session) #v3-bar#v3-bar #v3-bar-strip { top: 8px; }   /* over the chat session the card stays under the pill */
   html[data-ui="v3"] #v3-bar#v3-bar #chat-strip-wait .wait[role="tabpanel"] { width: min(920px, calc(100% - 16px)); margin-inline: auto; }

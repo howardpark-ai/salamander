@@ -23,6 +23,7 @@ RED, BLUE = (220, 30, 30), (30, 30, 220)
 WIDE_NAME = chr(0xD55C) * 10   # ten Hangul syllables, the widest name the server takes
 
 FACE, PILL_NAME = "#v3-pill .v3-pill-face", "#v3-pill .v3-pill-name"
+FACE_BTN = "#v3-pill-face-btn"
 SHOWN = "(s) => { const n = document.querySelector(s); return !!n && n.offsetParent !== null; }"
 
 
@@ -41,7 +42,7 @@ def open_chat(browser, served, size) -> None:
     browser.send("Emulation.setDeviceMetricsOverride", {"width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": size[0] < 700})
     browser.send("Page.navigate", {"url": f"{served['url']}/v3/chat"})
     browser.wait_ready("!!state.selected")
-    assert wait_for(browser, f"document.querySelector('{FACE}')?.getAttribute('role') === 'button'", 20.0), "the chat's avatar is a button"
+    assert wait_for(browser, f"document.querySelector('{FACE_BTN}')?.hidden === false", 20.0), "the chat's avatar opens the sheet"
 
 
 def shown(browser, selector: str) -> bool:
@@ -58,7 +59,7 @@ def press(browser, selector: str) -> None:
 
 
 def open_sheet(browser) -> None:
-    press(browser, FACE)
+    press(browser, FACE_BTN)
     assert shown(browser, "#v3-profile-name")
     assert wait_for(browser, "!document.getElementById('v3-profile-name').disabled", 20.0)
 
@@ -75,6 +76,21 @@ def fits(browser) -> None:
         "(() => { const b = document.querySelector('.v3-profile-card').getBoundingClientRect();"
         " return [b.left, b.right, b.top, b.bottom, innerWidth, innerHeight, document.documentElement.scrollWidth]; })()")
     assert left >= 0 and right <= width and top >= 0 and bottom <= height + 1 and scroll <= width, (left, right, top, bottom, width, height, scroll)
+
+
+def box(browser, selector: str) -> list:
+    """left, top, right, bottom."""
+    return browser.evaluate(f"(() => {{ const b = document.querySelector({json.dumps(selector)}).getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; }})()")
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_the_avatar_is_its_own_button_wide_enough_for_a_finger(browser, served, size):
+    open_chat(browser, served, size)
+    assert browser.evaluate(f"(() => {{ const b = document.querySelector('{FACE_BTN}'); return b.tagName === 'BUTTON' && !b.parentElement.closest('button, [role=button]'); }})()")
+    assert browser.evaluate("!document.querySelector('#v3-pill button, #v3-pill [role=button], #v3-pill [tabindex]')"), "no control inside the pill"
+    btn, face, name = box(browser, FACE_BTN), box(browser, FACE), box(browser, PILL_NAME)
+    assert btn[2] - btn[0] >= 44 and btn[3] - btn[1] >= 44 and btn[0] <= face[0] and btn[2] >= face[2], (btn, face)
+    assert btn[2] <= name[0] + 0.5, f"a press on the name is still the pill's: {btn} {name}"
 
 
 def stored(browser) -> Image.Image:
@@ -102,6 +118,10 @@ def test_a_photo_taken_sideways_is_framed_and_saved_upright_and_can_be_undone(br
     fits(browser)
     press(browser, ".v3-profile-crop .v3-profile-main")
     assert wait_for(browser, "document.getElementById('v3-profile').hidden", 30.0)
+    if size == PHONE:
+        toast, composer = box(browser, "#v3-profile-toast"), box(browser, "#composer")
+        assert composer[3] > composer[1], "the message box is drawn"
+        assert toast[3] <= composer[1] or toast[1] >= composer[3], f"the toast covers the message box: {toast} {composer}"
     got = stored(browser)
     assert got.size == (512, 512)
     top, bottom = got.getpixel((256, 40)), got.getpixel((256, 470))
@@ -141,9 +161,9 @@ def test_a_file_the_browser_cannot_open_is_said_in_words(browser, served, tmp_pa
 @pytest.mark.parametrize("size", SIZES)
 def test_the_sheet_is_a_layer_that_back_and_the_keyboard_work(browser, served, size):
     open_chat(browser, served, size)
-    browser.evaluate(f"document.querySelector('{FACE}').focus()")
+    browser.evaluate(f"document.querySelector('{FACE_BTN}').focus()")
     for kind in ("keyDown", "keyUp"):
-        browser.send("Input.dispatchKeyEvent", {"type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
+        browser.send("Input.dispatchKeyEvent", {"type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, **({"text": chr(13)} if kind == "keyDown" else {})})
     assert shown(browser, "#v3-profile-name")
     browser.evaluate("history.back()")
     assert wait_for(browser, "document.getElementById('v3-profile').hidden && !document.getElementById('app').inert", 20.0)

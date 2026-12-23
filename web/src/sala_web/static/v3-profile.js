@@ -2,7 +2,7 @@
 /* The chat session's profile sheet: its picture and its name, set by the owner. The server puts this script in the page (index.html, <!--v3-->);
    the routes are routes_profile.py.
 
-   It opens from the avatar of the chat session in the header's pill (v3-rail.js calls `mark` and `pressed`). A picture chosen on the device is
+   It opens from the avatar of the chat session in the header's pill (v3-rail.js calls `mark`). A picture chosen on the device is
    cut to a round frame with Cropt (static/vendor/cropt, loaded when first needed) and sent as a 512 px square JPEG, so no size or quality is
    asked for. The sheet is a layer, as the item sheet is (app.js defineLayer("profile", ...)): Back, Escape and Forward are the page's. */
 (function () {
@@ -62,7 +62,7 @@
     const d = cur && cur.doc;
     pick.disabled = busy;
     prev.disabled = busy || !d || !d.canBack;
-    drop.disabled = busy || !d || !d.picture;
+    drop.disabled = busy || !d || !d.removable;
     saveName.disabled = name.disabled = busy || !d;
     reset.hidden = !d || !d.custom;
     reset.disabled = busy;
@@ -242,42 +242,23 @@
   });
 
   /* ---- the way in: the chat session's avatar ---- */
-  // the face in the header is a button when it is the chat session's and the page is the owner's (v3-rail.js calls this at each drawing)
-  function mark(node, session) {
+  // v3-rail.js puts `btn`, a button of its own, over the face in the header's pill (a control inside the pill's button would not be valid) and calls
+  // this at each drawing: the button is there when the face is the chat session's and the page is the owner's
+  function mark(btn, session) {
     let chat = null;
     try { chat = chatSessionName(); } catch { /* app.js is not there yet: the next drawing marks it */ }
     const can = !!session && session === chat && document.documentElement.getAttribute("data-owner") !== "0";
-    node.dataset.chat = can ? session : "";
-    if (can) {
-      node.setAttribute("role", "button");
-      node.setAttribute("tabindex", "0");
-      word(node, "v3.profile.title", undefined, "aria-label");
-      node.removeAttribute("aria-hidden");
-    } else {
-      for (const a of ["role", "tabindex", "aria-label", "data-i18n-aria-label"]) node.removeAttribute(a);
-      node.setAttribute("aria-hidden", "true");
+    btn.dataset.chat = can ? session : "";
+    btn.hidden = !can;
+    if (can) word(btn, "v3.profile.title", undefined, "aria-label");
+    if (!btn.dataset.wired) {
+      btn.dataset.wired = "1";
+      btn.addEventListener("click", (e) => { e.stopPropagation(); if (btn.dataset.chat) open(btn.dataset.chat); });
     }
-    if (can && !node.dataset.keys) {
-      node.dataset.keys = "1";
-      node.addEventListener("keydown", (e) => {
-        if (!node.dataset.chat || (e.key !== "Enter" && e.key !== " ")) return;
-        e.preventDefault();
-        e.stopPropagation();
-        open(node.dataset.chat);
-      });
-    }
-  }
-  // a press on the pill: on the face (or the strip of the pill left of it) it opens the sheet, and the pill's own action does not run
-  function pressed(e, node) {
-    if (!node.dataset.chat) return false;
-    if (!node.contains(e.target) && !(e.detail > 0 && e.clientX <= node.getBoundingClientRect().right + 4)) return false;
-    open(node.dataset.chat);
-    return true;
   }
 
   window.SalaV3Profile = {
     mark,
-    pressed,
     layer(pushRec, popKind) {
       push = () => pushRec({ profile: 1 });
       pop = () => popKind("profile");

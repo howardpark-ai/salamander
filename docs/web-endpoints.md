@@ -295,10 +295,10 @@ none itself):
                                   .webm .mov) inline, any other file as a download; <hex> is the 32 lowercase hex characters of
                                   its folder; a bad reference is a 400 and a missing file, or a path leaving uploads/, a 404
   GET  /api/profile               the owner's only, as are the four below (web/src/sala_web/routes_profile.py): {"ok", "name", "custom",
-                                  "defaultName", "nameMax", "picture", "canBack"} of the chat session (SALA_CHAT_SESSION; 404 with none)
+                                  "defaultName", "nameMax", "removable", "canBack"} of the chat session (SALA_CHAT_SESSION; 404 with none)
   POST /api/profile/picture       raw body, image/jpeg|png|webp (415 otherwise, SVG included), 4 MiB at most -> decoded, turned upright,
                                   cropped to a 512 px square and stored as a JPEG with no metadata, beside sala's config.
-                                  DELETE shows the letter instead; POST /api/profile/picture/back shows the one before (409 with none)
+                                  DELETE goes back to the hand-placed picture, else the letter; POST /api/profile/picture/back shows the one before (409 with none)
   POST /api/profile/name          {"name"} -> the name shown for the chat session, 10 characters at most; "" goes back to the setting
                                   (SALA_CHAT_NAME). The session's own name does not change
   POST /api/call-record           the owner's only. A phone app's record of a voice call, a zip (Content-Type application/zip,
