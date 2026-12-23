@@ -16,9 +16,11 @@
     if (!topics.has(topic)) topics.set(topic, { fns: [], busy: false, again: false, tries: 0, timer: 0 });
     topics.get(topic).fns.push(fn);
   }
-  // one read of a topic at a time; a word that comes during it asks for one more
+  // one read of a topic at a time; a word that comes during it asks for one more. A hidden page reads nothing, whether or not its stream has
+  // closed yet: the stream it opens when shown says every watched topic again
   async function run(t) {
     clearTimeout(t.timer);
+    if (document.hidden) return;
     if (t.busy) { t.again = true; return; }
     t.busy = true;
     let ok = true;
@@ -29,7 +31,7 @@
     if (t.again) { t.again = false; run(t); return; }
     if (ok) return;
     const wait = RETRY_MS[Math.min(t.tries++, RETRY_MS.length - 1)];
-    t.timer = setTimeout(() => { if (!document.hidden) run(t); }, wait);
+    t.timer = setTimeout(() => run(t), wait);
   }
   function changed(e) {
     let t;
