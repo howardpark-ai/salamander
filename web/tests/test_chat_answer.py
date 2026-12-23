@@ -57,13 +57,14 @@ def test_the_shared_script_and_the_layer_hand_over_in_one_place_each():
     for f in sorted(STATIC.glob("*.js")):
         if f.name not in ("app.js", "chatlayer.js", "chatanswer.js", "v3-item.js", "v3-strip.js"):
             assert "SalaAnswerFrame" not in f.read_text(encoding="utf-8"), f.name
-    # the /v3 strip's open row asks the module for the link to the item's brief page, and for the step's words, once each
+    # the /v3 strip's open row asks the module for the link to the item's brief page, and for the step's words (again when it is opened), once each
     assert [line.strip() for line in code("v3-strip.js") if "SalaAnswerFrame" in line] == [
         "if (window.SalaAnswerFrame) SalaAnswerFrame.show(title.dataset.id);",
         "const page = window.SalaAnswerFrame ? SalaAnswerFrame.briefPage(title.dataset.url) : title.dataset.url;",
         "const e = window.SalaAnswerFrame && SalaAnswerFrame.words ? SalaAnswerFrame.words({ id: title.dataset.id, ref: title.dataset.ref || \"\", home: !!title.dataset.home }, soon) : null;",
         "const opts = e ? SalaAnswerFrame.tapOptions(e.ask, e.options) : [], stepped = !!row.querySelector(\":scope > .ans-step\");",
-        "const kids = e && e.ask ? SalaAnswerFrame.askLines(e.ask) : [];"]
+        "const kids = e && e.ask ? SalaAnswerFrame.askLines(e.ask) : [];",
+        "const readAgain = (title) => window.SalaAnswerFrame?.reopen?.({ id: title.dataset.id, ref: title.dataset.ref || \"\", home: !!title.dataset.home });"]
     # the /v3 item sheet asks the module for a frame of its own, once (the one new place; the strip's rows and cards are not touched by it)
     assert [line.strip() for line in code("v3-item.js") if "SalaAnswerFrame" in line] == [
         "const a = window.SalaAnswerFrame && typeof SalaAnswerFrame.attach === \"function\" ? SalaAnswerFrame.attach(ck, parts.slot, (plain) => { if (cur) { cur.plain = plain; showAsk(); } }) : null;"]
