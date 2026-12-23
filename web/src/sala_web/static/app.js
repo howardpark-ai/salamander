@@ -455,12 +455,14 @@ const unreadSessions = () => liveSessions().filter((s) => !isChatRow(s));
 async function loadChatMarks() {
   if (chatView.reading) { chatView.again = true; return; }
   chatView.reading = true;
+  let ok = false;
   try {
     const r = await fetch("api/chat", { cache: "no-store" });
-    if (r.ok) chatMarks(await r.json());
+    if (r.ok) { chatMarks(await r.json()); ok = true; }
   } catch { /* the marks stay as they were; the next read asks again */ }
   chatView.reading = false;
   if (chatView.again) { chatView.again = false; loadChatMarks(); }
+  return ok;
 }
 function pollChatMarks() { if (!document.hidden) loadChatMarks(); }
 document.addEventListener("sala:rendered", () => chatStripSoon());   // a reply was reported as seen (chatrendered.js): its row may be gone
@@ -1036,7 +1038,7 @@ async function loadSessions() {
     perfMark("sessions:error", { msg: String(e && e.message || e).slice(0, 120) });
     rolesNote = () => tl("app.roles.loadFail"); showSideNote();
     setConn("api", true);
-    return;
+    return false;
   }
   setConn("api", false);
   state.scopes = data.scopes || [];
@@ -1642,7 +1644,7 @@ async function loadBoard() {
     const r = await fetch("api/board-items", { cache: "no-store" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     d = await r.json();
-  } catch { return; }  // what is kept stays; the next poll asks again
+  } catch { return false; }  // what is kept stays; the next poll asks again
   if (d.sessions && typeof d.sessions === "object") board.sessions = d.sessions;
   board.fetchedAt = d.fetchedAt || null;
   board.error = d.error || null;
@@ -3011,6 +3013,7 @@ function leaveSession() {
   if (window.SalaThreadLayer) SalaThreadLayer.drop();
   $("#chat").replaceChildren(el("div", { class: "empty", text: tl("app.pickSession"), "data-i18n": "app.pickSession" }));
   chatSync();
+  liveSoon();
 }
 function showOverview() {
   perfMark("overview");
@@ -3237,7 +3240,7 @@ function setOverviewTab(tab) {
     a.tabIndex = t === tab ? 0 : -1;
   }
   if (tab === was) return;
-  if (tab === "sessions" && document.body.classList.contains("overview-open")) overview.load();   // not polled while another tab showed
+  if (tab === "sessions" && document.body.classList.contains("overview-open")) overview.back();   // not polled while another tab showed
   if (tab === "machines") machines.start(); else if (was === "machines") machines.stop();
   if (tab === "usage") usage.start(); else if (was === "usage") usage.stop();
 }
@@ -3311,6 +3314,7 @@ function selectSession(name, { force = false } = {}) {
   state.selected = name;
   state.chatOpen = chatOpen;
   state.sleepView = null;   // showSleeping sets it again for a sleeper
+  liveSoon();   // once the stream below is open, or is not
   $("#sleep-band").hidden = true;
   if (!document.hidden) markRead(name, { force: true });  // opening a session reads its latest reply
   if (switching) restoreDraft(name);
@@ -3536,11 +3540,33 @@ function holdForWake(p) {
 // The first "reset" on a reconnected stream replaces the chat with the same tail, so it keeps the scroll state:
 // pinned stays at the bottom, a reader scrolled up keeps the message they were reading in place.
 const reopen = { timer: null, delay: 1000 };
+/* The chat screen reads on its stream's word, not on a timer (live.js, /api/stream): the session's stream carries the topics too, and with no
+   live session to stream (it sleeps, it is gone) they come on a stream of their own. Every other screen keeps its own stream and timers. */
+const LIVE_WATCH = "rows,chat,board,config,push";
+const liveScreen = () => !!window.SalaLive && V3 && here() === "#chat";
+const resting = () => !!window.SalaLive && SalaLive.serving();   // the stream says what changed: a timer asks nothing
+const topicStream = { es: null, url: "" };
+function liveSync() {
+  const url = liveScreen() && !state.es ? `api/stream?watch=${LIVE_WATCH}` + (state.sleepView ? `,outbox&name=${encodeURIComponent(state.sleepView)}` : "") : "";
+  if (url === topicStream.url) return;
+  topicStream.es?.close();
+  topicStream.url = url;
+  topicStream.es = url ? SalaLive.source(url, { reopen: true }) : null;
+  topicStream.es?.addEventListener("version", (e) => { const d = JSON.parse(e.data); noteVersion(d.version, d.styles); });
+}
+const liveSoon = () => queueMicrotask(liveSync);
+for (const [topic, read] of Object.entries({
+  rows: () => loadSessions(), chat: () => loadChatMarks(), board: () => loadBoard(), config: () => checkVersion(),
+  push: () => window.SalaPush?.look?.(), outbox: () => SalaWaiting.tick(), dialog: () => window.SalaQuestionCard?.poll(),
+  logincard: () => window.SalaLoginCard?.poll(), usagecard: () => window.SalaUsageCard?.poll(),
+})) window.SalaLive?.on(topic, read);
 function openStream(s, { resume = false } = {}) {
   perfMark("stream:open", { pid: s.pid, resume });
   const layer = window.SalaThreadLayer && SalaThreadLayer.takes(s) ? SalaThreadLayer : null;   // the chat session's own layer draws this thread
   // that layer draws no message of the stream, so it asks for no backlog of old ones
-  const es = new EventSource(withPlain(`api/s/${s.pid}/stream${layer ? "?backlog=0" : ""}`, s));
+  const es = liveScreen()
+    ? SalaLive.source(withPlain(`api/stream?watch=${LIVE_WATCH},dialog,logincard,usagecard&pid=${s.pid}${layer ? "&backlog=0" : ""}`, s))
+    : new EventSource(withPlain(`api/s/${s.pid}/stream${layer ? "?backlog=0" : ""}`, s));
   state.es = es;
   let opens = 0;
   let resumeReset = false;
@@ -3617,7 +3643,7 @@ function openStream(s, { resume = false } = {}) {
   es.addEventListener("gone", () => {
     perfMark("stream:gone");
     es.close();
-    if (state.es === es) { state.es = null; setConn("sse", false); }
+    if (state.es === es) { state.es = null; setConn("sse", false); liveSoon(); }
     setStatus(() => tl("app.st.ended"), "error");
     loadSessions();
   });
@@ -5004,7 +5030,8 @@ async function checkVersion() {
   try {
     const r = await fetch("api/config", { cache: "no-store" });
     if (r.ok) applyConfig(await r.json());
-  } catch { /* the server is restarting: the next check or the stream will tell */ }
+    return r.ok;
+  } catch { return false; /* the server is restarting: the next check or the stream will tell */ }
 }
 const checkSoon = () => { if (Date.now() - upd.lastCheck > 5000) checkVersion(); };
 
@@ -5584,10 +5611,11 @@ paintShellTip();
   if (nav.reload) { const n = nav.reload; nav.reload = 0; navBack(n); }  // layers the page had before a reload are left: Back then leaves
   refreshSendButton();
   shellRestore();
-  setInterval(() => { if (!document.hidden) loadSessions(); }, 10000);   // a hidden page asks nothing; it refreshes when it is shown again (below)
-  setInterval(() => { if (!document.hidden) checkVersion(); }, 60000);   // shown again, it checks at once (checkSoon)
-  setInterval(() => { if (!document.hidden) loadBoard(); }, BOARD_MS);
-  setInterval(pollChatMarks, CHAT_MARKS_MS);   // whether or not the chat session is open; a hidden page asks nothing
+  // a hidden page asks nothing; it refreshes when it is shown again (below). The chat screen's stream stands for these four (resting)
+  setInterval(() => { if (!document.hidden && !resting()) loadSessions(); }, 10000);
+  setInterval(() => { if (!document.hidden && !resting()) checkVersion(); }, 60000);   // shown again, it checks at once (checkSoon)
+  setInterval(() => { if (!document.hidden && !resting()) loadBoard(); }, BOARD_MS);
+  setInterval(() => { if (!resting()) pollChatMarks(); }, CHAT_MARKS_MS);   // whether or not the chat session is open
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
     pollChatMarks();

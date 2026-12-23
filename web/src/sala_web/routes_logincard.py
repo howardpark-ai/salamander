@@ -65,6 +65,16 @@ async def _run(settings, *args: str, stdin: bytes | None = None) -> tuple[int, s
     return proc.returncode or 0, out.decode(errors="replace").strip()
 
 
+async def card_doc(settings, name: str) -> dict:
+    """GET .../logincard's answer for the session `name`, the card being on."""
+    code, out = await _run(settings, "show", name)
+    try:
+        body = json.loads(out) if code == 0 else {"card": None}
+    except ValueError:
+        body = {"card": None}
+    return body if isinstance(body, dict) else {"card": None}
+
+
 def routes(st, settings, session, own_pane, owned) -> list[Route]:
     async def target(request: Request):
         """(session name, pane) of the session the request names, or an error response."""
@@ -82,12 +92,7 @@ def routes(st, settings, session, own_pane, owned) -> list[Route]:
             return _err(404, "no live session with that pid")
         if not card_on("SALA_LOGIN_CARD"):
             return JSONResponse({"card": None}, headers={"Cache-Control": "no-store"})   # off: no process is started for it
-        code, out = await _run(settings, "show", s.name)
-        try:
-            body = json.loads(out) if code == 0 else {"card": None}
-        except ValueError:
-            body = {"card": None}
-        return JSONResponse(body if isinstance(body, dict) else {"card": None}, headers={"Cache-Control": "no-store"})
+        return JSONResponse(await card_doc(settings, s.name), headers={"Cache-Control": "no-store"})
 
     async def post_verb(request: Request, verb: str) -> Response:
         if _cross_origin(request):

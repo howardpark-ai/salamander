@@ -402,7 +402,8 @@ window.SalaAnswerFrame = (() => {
   }
   const stepBoxOf = (it) => it.stepBox || (it.stepBox = el("div", { class: "ans-step", hidden: true }));
   async function readStep(it, e) {
-    const r = e.r;
+    const r = e.r, asked = changes;
+    e.seen = undefined;   // set again by a read that answers
     try {
       if (typeof apiFetch !== "function") throw new Error("no api");
       const q = (r.ref ? "ref=" + encodeURIComponent(r.ref) + (r.home ? "&home=1" : "") : "") + (e.fresh ? (r.ref ? "&" : "") + "fresh=1" : "");   // fresh: the ask changed under a tap, so the server's copy is not the ask
@@ -410,6 +411,7 @@ window.SalaAnswerFrame = (() => {
       const res = await apiFetch("api/v3/item/" + r.key + (q ? "?" + q : ""), { cache: "no-store" }, { tries: 1 });
       if (res.ok) {
         const d = await res.json();
+        e.seen = asked;
         if (d && typeof d.step === "string") e.text = d.step.trim();
         if (d && typeof d.ask === "string") e.ask = d.ask.trim();
         // only a page with the flag on gets these (the server leaves them out otherwise)
@@ -434,11 +436,16 @@ window.SalaAnswerFrame = (() => {
     if (!r) return;
     const e = entryOf(r);
     it.stepKey = r.ck;
-    if (e.busy || Date.now() - e.at < STEP_FRESH) return;
+    if (!due(e)) return;
     e.busy = true;
     waits.push([it, e]);
     pump();
   }
+  // A copy is read again once it is STEP_FRESH old. While the chat screen's stream is up (live.js) a copy also stays until the stream says the chat
+  // or the board changed, so a repaint on a timer asks for nothing
+  let changes = 0;
+  for (const topic of ["chat", "board"]) window.SalaLive?.on(topic, () => { changes++; });
+  const due = (e) => !e.busy && Date.now() - e.at >= STEP_FRESH && !(e.at && e.seen === changes && window.SalaLive && SalaLive.serving());
   // the item's one copy of its words, made when first asked for
   function entryOf(r) {
     let e = steps.get(r.ck);
@@ -457,7 +464,7 @@ window.SalaAnswerFrame = (() => {
     if (!r) return null;
     const e = entryOf(r);
     if (done) e.on.add(done);
-    if (!e.busy && Date.now() - e.at >= STEP_FRESH) {
+    if (due(e)) {
       e.busy = true;
       waits.push([{ id: r.ck, listed: false }, e]);
       pump();

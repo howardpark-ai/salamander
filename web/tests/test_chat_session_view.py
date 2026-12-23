@@ -162,7 +162,7 @@ def test_the_marks_come_from_api_chat_on_a_timer_that_pauses_while_the_page_is_h
     ms = int(re.search(r"const CHAT_MARKS_MS = (\d+)", APP_JS).group(1))
     assert 20000 <= ms <= 30000
     assert re.search(r"function pollChatMarks\(\) \{ if \(!document\.hidden\) loadChatMarks\(\); \}", APP_JS)
-    assert "setInterval(pollChatMarks, CHAT_MARKS_MS)" in APP_JS, "runs whether or not the chat session is open"
+    assert "setInterval(() => { if (!resting()) pollChatMarks(); }, CHAT_MARKS_MS)" in APP_JS, "runs whether or not the chat session is open"
     assert 'fetch("api/chat"' in body_of(APP_JS, "async function loadChatMarks()")
     # the open strip is read again after stream activity, debounced
     soon = body_of(APP_JS, "function chatStripSoon()")

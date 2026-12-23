@@ -6,7 +6,9 @@ requests are counted as the browser sends them (DevTools), by path template, vis
 - a hidden page sends no request at all, and asks for the config and the open count at once when it is shown again;
 - a card the server's configuration turns off is never asked for; one that is on still appears;
 - the account is read at load and when the account menu opens, not on every sidebar repaint;
-- the Machines and Usage tabs do not poll the Agents list, whose tab count and fleet line stay current.
+- the Machines and Usage tabs do not poll the Agents list, whose tab count and fleet line stay current;
+- the chat screen sends nothing at all while idle: one stream (GET /api/stream) says what changed. A hidden page holds no stream, a
+  shown one brings what changed meanwhile, a stream that is cut or goes silent is opened again, and a reply and a question show within 3 s.
 
 The page's clock is a small one of this file's own (CI has a Chromium but no Playwright): setTimeout, setInterval and Date, which
 run with real time until the test pauses them. Runs in a headless Chromium when one is installed, else skipped (conftest.py).
@@ -21,16 +23,22 @@ import shutil
 import subprocess
 import time
 from collections import Counter
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
 
 from conftest import NAME, advanced_on
+from helpers_chat_layer_ui import write
 from sala_web import app as A
-from sala_web import routes_logincard, usagecard
+from sala_web import routes_logincard, routes_stream, usagecard
 from sala_web import sessions as S
+from sala_web import tmuxio as T
+from test_chatturns import assistant, human
 
 IDLE_S, STEP_S = 600, 5
+ASKED, ANSWERED = "Please check the demo build.", "The demo build passed."
+ASKED_NEXT, ANSWERED_NEXT = "And the tests?", "The demo tests passed too."
 
 CLOCK = """(() => {
   const RealDate = Date, every = setInterval.bind(window), later = setTimeout.bind(window);
@@ -116,15 +124,23 @@ class Page:
         time.sleep(0.2)
         return self.taken()
 
+    def settle(self) -> None:
+        """Runs out what the load itself leaves to a later minute, once: a first board answer still pending is asked again, and the
+        empty board frame, which holds no terminal 3 s after its load, has signin.js ask whether the sign-in ended."""
+        self.idle(60)
+
     def visibility(self, hidden: bool) -> Counter:
         """Hide or show the page; what that change itself sends."""
         self.c.evaluate(f"window.__hidden = {json.dumps(hidden)}; document.dispatchEvent(new Event('visibilitychange'))")
         time.sleep(0.5)
         return self.taken()
 
-    def until(self, condition: str, timeout: float = 20.0):
+    def until(self, condition: str, timeout: float = 20.0, tick: bool = False):
+        """Waits for `condition`; with `tick` the page's clock moves on meanwhile, at about the pace of real time."""
         end = time.time() + timeout
         while True:
+            if tick:
+                self.c.evaluate("__clock.advance(100)")
             try:
                 got = self.c.evaluate(condition)
             except RuntimeError:
@@ -142,6 +158,62 @@ def same_origin_board(served, monkeypatch):
     monkeypatch.delenv("SALA_USAGE_CARD", raising=False)
 
 
+@pytest.fixture
+def fast_stream(monkeypatch):
+    """The stream runs in real time while the page's clock is moved by hand, minutes in seconds: it looks and pings often enough for
+    the page's watch over a silent stream."""
+    monkeypatch.setattr(routes_stream, "TICK", 0.05)
+    monkeypatch.setattr(routes_stream, "PING_S", 0.05)
+
+
+class Streams:
+    """The streams the server is writing now; cut() breaks the next one at the word it is about to say."""
+
+    def __init__(self):
+        self.now, self.cuts = 0, 0
+
+    def count(self, n: int, timeout: float = 10.0) -> None:
+        end = time.time() + timeout
+        while self.now != n:
+            assert time.time() < end, f"{self.now} streams are open, not {n}"
+            time.sleep(0.05)
+
+
+@pytest.fixture
+def streams(monkeypatch):
+    got = Streams()
+
+    class Counted(routes_stream.StreamingResponse):
+        def __init__(self, content, **kw):
+            async def counted():
+                got.now += 1
+                try:
+                    async for piece in content:
+                        if got.cuts:
+                            got.cuts -= 1
+                            raise ConnectionResetError("the test cuts the stream")
+                        yield piece
+                finally:
+                    got.now -= 1
+
+            super().__init__(counted(), **kw)
+
+    monkeypatch.setattr(routes_stream, "StreamingResponse", Counted)
+    return got
+
+
+@pytest.fixture
+def chat_screen(served, same_origin_board, monkeypatch):
+    """The fixture's session is the chat session, with one finished turn."""
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    write(served, human(ASKED, 1), assistant(ANSWERED, 2))
+    return served
+
+
+def says(words: str) -> str:
+    return f"document.getElementById('chat').textContent.includes({json.dumps(words)})"
+
+
 SCREENS = [
     ("root", "/", "idle", ""),
     ("lane", "/lane/subscription-2", "idle", ""),
@@ -154,19 +226,25 @@ SCREENS = [
     ("session-busy", "/s/" + NAME, "busy", ""),
     ("session-waiting", "/s/" + NAME, "waiting", ""),
     ("chat", "/chat", "idle", "chat"),
+    ("chat-waiting", "/chat", "waiting", "chat"),
     ("chat-push-on", "/chat", "idle", "chat push"),
 ]
 
 
 @pytest.mark.parametrize("served,screen", [pytest.param({"status": s[2]}, s, id=s[0]) for s in SCREENS], indirect=["served"])
-def test_idle_screen(served, screen, same_origin_board, monkeypatch, browser):
+def test_idle_screen(served, screen, same_origin_board, streams, fast_stream, monkeypatch, browser):
     label, path, _status, opts = screen
-    if "chat" in opts:
+    chat = "chat" in opts
+    if chat:
         monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     page = Page(browser, served, path, push="push" in opts)
+    if chat:
+        page.settle()
     visible = page.idle()
     page.visibility(hidden=True)
     hidden = page.idle()
+    if chat:
+        streams.count(0)   # a hidden page holds no stream
     shown = page.visibility(hidden=False)
     print("\nIDLE " + json.dumps({"screen": label, "visible": sum(visible.values()), "hidden": sum(hidden.values()),
                                   "visible_by_path": dict(sorted(visible.items())), "hidden_by_path": dict(sorted(hidden.items()))}), flush=True)
@@ -180,8 +258,82 @@ def test_idle_screen(served, screen, same_origin_board, monkeypatch, browser):
         assert visible["/api/quota"], "the lane cards above the tab are still read"
     if label != "terminal":
         assert page.loaded["/api/account"] == 1, page.loaded
-        assert visible["/api/config"], "a visible page still checks for a new version"
         assert shown["/api/config"] and shown["/open-counts.json"], f"a page shown again catches up at once: {dict(shown)}"
+    if chat:
+        assert not visible, f"the chat screen asked while idle: {dict(visible)}"
+        assert shown["/api/stream"] == 1, f"a chat page shown again opens its stream: {dict(shown)}"
+        streams.count(1)
+    else:
+        assert not every["/api/stream"], "only the chat screen opens the stream"
+        if label != "terminal":
+            assert visible["/api/config"], "a visible page still checks for a new version"
+
+
+@pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
+def test_the_chat_screen_shown_again_brings_what_changed_while_hidden(chat_screen, streams, browser):
+    page = Page(browser, chat_screen, "/chat")
+    page.until(says(ANSWERED), tick=True)
+    streams.count(1)
+    page.settle()
+    page.visibility(hidden=True)
+    streams.count(0)
+    write(chat_screen, human(ASKED, 1), assistant(ANSWERED, 2), human(ASKED_NEXT, 3), assistant(ANSWERED_NEXT, 4))
+    assert not page.idle()
+    assert not browser.evaluate(says(ANSWERED_NEXT))
+    page.visibility(hidden=False)
+    page.until(says(ANSWERED_NEXT), tick=True)
+    streams.count(1)
+
+
+@pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
+def test_a_reply_and_a_question_show_within_3s_on_the_chat_screen(chat_screen, streams, monkeypatch, browser):
+    fixtures = Path(__file__).parent / "fixtures"
+    pane = {"screen": (fixtures / "capture-empty.txt").read_text()}
+
+    async def pane_pid(_settings, _pane_id):
+        return os.getpid()
+
+    async def capture(_settings, _pane_id):
+        return pane["screen"]
+
+    monkeypatch.setattr(T, "pane_pid", pane_pid)
+    monkeypatch.setattr(T, "capture", capture)
+    page = Page(browser, chat_screen, "/chat")   # with the stream's own pace: no fast_stream
+    page.until(says(ANSWERED), tick=True)
+    streams.count(1)
+    page.taken()
+    write(chat_screen, human(ASKED, 1), assistant(ANSWERED, 2), human(ASKED_NEXT, 3), assistant(ANSWERED_NEXT, 4))
+    page.until(says(ANSWERED_NEXT), timeout=3.0, tick=True)
+    assert not browser.evaluate("!!document.querySelector('.q-card')")
+    pane["screen"] = (fixtures / "capture-dialog.txt").read_text()
+    page.until("!!document.querySelector('.q-card')", timeout=3.0, tick=True)
+
+
+@pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
+def test_a_cut_stream_is_opened_again_and_brings_what_it_lost(chat_screen, streams, fast_stream, monkeypatch, browser):
+    monkeypatch.setattr(routes_stream, "PING_S", 1000.0)   # the next word is the reply's
+    page = Page(browser, chat_screen, "/chat")
+    page.until(says(ANSWERED), tick=True)
+    streams.count(1)
+    page.taken()
+    streams.cuts = 1
+    write(chat_screen, human(ASKED, 1), assistant(ANSWERED, 2), human(ASKED_NEXT, 3), assistant(ANSWERED_NEXT, 4))
+    page.until(says(ANSWERED_NEXT), tick=True)
+    assert streams.cuts == 0, "the stream was cut before it said the reply"
+    assert page.taken()["/api/stream"] == 1
+    streams.count(1)
+
+
+@pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
+def test_a_silent_stream_is_opened_again(chat_screen, streams, fast_stream, monkeypatch, browser):
+    monkeypatch.setattr(routes_stream, "PING_S", 1000.0)
+    page = Page(browser, chat_screen, "/chat")
+    page.until(says(ANSWERED), tick=True)
+    time.sleep(1.0)   # the open's own words are in
+    page.taken()
+    assert page.idle(30)["/api/stream"] == 0, "a stream silent for less than its limit stays"
+    assert page.idle(30)["/api/stream"] == 1
+    streams.count(1)
 
 
 @pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)

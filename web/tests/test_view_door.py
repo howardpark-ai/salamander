@@ -169,6 +169,10 @@ def test_get_forwarded_with_identity_and_without_the_requests_credentials(env):
     assert status == 200
     status, headers, body = ask(door, path="/api/s/12/stream")
     assert status == 200 and body.startswith(b"retry:") and headers["Content-Type"] == "text/event-stream"
+    env["up"].seen.clear()
+    status, _, _ = ask(door, path="/api/stream?watch=rows&page=p1", headers={"X-Sala-View-Door": "no"})
+    assert status == 200
+    assert env["up"].seen[0]["headers"]["x-sala-view-door"] == "1"      # the door's own word, which holds no phone notification
 
 
 @pytest.mark.parametrize("path", ["/api/chat/rendered", "/api/read", "/api/prefs", "/api/config"])

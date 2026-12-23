@@ -168,10 +168,14 @@ def test_a_stale_card_answers_nothing_and_says_so(served, browser, monkeypatch):
 
 
 @WAITING
-def test_a_waiting_session_is_read_at_most_once_in_two_seconds_and_nothing_else_is_read(served, browser, monkeypatch):
+def test_a_waiting_session_is_not_polled_under_the_stream_and_at_most_once_in_two_seconds_without_it(served, browser, monkeypatch):
     open_v3(browser, served, monkeypatch, PHONE, choice(3))
     card_up(browser)
+    time.sleep(2.0)                                                  # the stream's first word of each topic is in
     browser.evaluate("window.__gets.length = 0; ''")
+    time.sleep(5.0)
+    assert browser.evaluate("window.__gets") == [], "the open stream says when the pane's card differs"
+    browser.evaluate("state.es.close(); window.__gets.length = 0; ''")
     time.sleep(7.0)
     gets = browser.evaluate("window.__gets")
     assert 2 <= len(gets) <= 4, gets                                 # one in 2 s: at most 30 in a minute

@@ -104,7 +104,7 @@ def test_a_label_that_comes_changes_or_goes_redraws_the_header_of_the_open_chat_
     assert "if (chatLabelKey() !== label && (wasHere || isChatHere(state.current))) updateHeader(state.current);" in marks
     assert 'const chatLabelKey = () => (chatEntryOn() ? chatView.data.session + "\\n" + chatView.data.name : "");' in APP_JS
     assert APP_JS.count("chatLabelKey()") == 2                                                           # the one read of api/chat carries the rename
-    assert "function pollChatMarks() { if (!document.hidden) loadChatMarks(); }" in APP_JS and "setInterval(pollChatMarks, CHAT_MARKS_MS);" in APP_JS
+    assert "function pollChatMarks() { if (!document.hidden) loadChatMarks(); }" in APP_JS and "setInterval(() => { if (!resting()) pollChatMarks(); }, CHAT_MARKS_MS);" in APP_JS
 
 
 def test_the_labels_span_is_cut_by_its_own_ellipsis_and_the_rule_matches_only_that_span():

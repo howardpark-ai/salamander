@@ -136,18 +136,30 @@ def in_quiet(quiet: tuple[int, int] | None, at: float) -> bool:
 
 
 class Presence:
-    """Which pages are visible now: each says so again and again, and one that stops is forgotten after PRESENCE_TTL_S."""
+    """Which pages are visible now: each says so again and again (a POST, or the page's open stream in its place), and one that stops
+    is forgotten after PRESENCE_TTL_S."""
 
     def __init__(self, clock=time.monotonic):
         self._clock = clock
         self._pages: dict[str, float] = {}
+        self._hidden: dict[str, float] = {}     # page -> when it last said it is not visible
 
-    def beat(self, page: str, visible: bool) -> None:
+    def now(self) -> float:
+        return self._clock()
+
+    def beat(self, page: str, visible: bool, since: float | None = None) -> None:
+        """`since`: the beat is made for the page by its stream, opened then; it says nothing if the page has said it is hidden since."""
+        if since is not None and self._hidden.get(page, float("-inf")) >= since:
+            return
         self._pages.pop(page, None)
         if visible:
             self._pages[page] = self._clock() + PRESENCE_TTL_S
-            while len(self._pages) > PAGES_MAX:
-                del self._pages[next(iter(self._pages))]
+        else:
+            self._hidden.pop(page, None)
+            self._hidden[page] = self._clock()
+        for kept in (self._pages, self._hidden):
+            while len(kept) > PAGES_MAX:
+                del kept[next(iter(kept))]
 
     def visible(self) -> bool:
         now = self._clock()

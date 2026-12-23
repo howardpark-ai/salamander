@@ -14,14 +14,15 @@
    (webpush.py): that browser drops its own, and a press on its switch says why.
 
    Visibility: while any browser has notifications on (GET api/push, asked again each minute), a visible page says so every 10 s, and says it
-   is hidden as it goes. */
+   is hidden as it goes. On the chat screen the stream does both (live.js): the server counts the page as visible while its stream is open. */
 (function () {
   const I = typeof SalaI18n === "undefined" ? null : SalaI18n;
   const able = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   const post = (path, body, more) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), ...more });
 
   /* ---- visibility ---- */
-  const PAGE = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  // the chat screen's stream says "visible" under this same id (live.js; the terminal page has none)
+  const PAGE = window.SalaLive ? SalaLive.page : Math.random().toString(36).slice(2) + Date.now().toString(36);
   let active = false, asked = 0;
   function beat() {
     if (active) post("api/push/presence", { page: PAGE, visible: !document.hidden }, { keepalive: true }).catch(() => {});
@@ -31,12 +32,16 @@
     try {
       const r = await fetch("api/push", { cache: "no-store" });
       active = r.ok && (await r.json()).active === true;
-    } catch { return; /* asked again later */ }
+    } catch { return false; /* asked again later */ }
     if (!document.hidden) beat();
   }
-  if (document.documentElement.dataset.owner !== "0") {
+  const owner = document.documentElement.dataset.owner !== "0";
+  if (owner) {
     look();
-    setInterval(() => { if (document.hidden) return; if (Date.now() - asked >= 60000) look(); else beat(); }, 10000);
+    setInterval(() => {
+      if (document.hidden || window.SalaLive?.serving()) return;   // an open stream says it for this page, and says when api/push changed
+      if (Date.now() - asked >= 60000) look(); else beat();
+    }, 10000);
     document.addEventListener("visibilitychange", () => { if (document.hidden) beat(); else look(); });
     window.addEventListener("pagehide", () => { if (active) post("api/push/presence", { page: PAGE, visible: false }, { keepalive: true }).catch(() => {}); });
   }
@@ -187,5 +192,5 @@
     I.onChange(() => { if (sw.checked) way.resume().catch(() => {}); });
   }
 
-  window.SalaPush = { mount };
+  window.SalaPush = { mount, look: owner ? look : null };
 })();

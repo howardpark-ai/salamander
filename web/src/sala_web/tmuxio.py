@@ -701,6 +701,17 @@ def _is_timer(line: str) -> bool:
     return bool(FOLD_TIMER_RE.match(line.strip().lstrip("⎿").strip()))
 
 
+def bang_of(captured: str, bang: dict | None = None) -> dict | None:
+    """{"command", "text"} of the `!` command running in the captured pane, or None. The pane decides (Claude Code
+    2.1.312 writes nothing to the transcript while the command runs and keeps its input box): bang_pane reads the
+    capture. The fallback, only when a transcript record `bang` says a command runs: a pane that shows no input box
+    at all is that command's, as live_text shows it."""
+    got = bang_pane(captured)
+    if got is None and bang and input_box(captured)[0] == "missing":
+        got = {"command": bang.get("command") or "", "text": live_text(captured, bang.get("command") or "")}
+    return got
+
+
 def bang_pane(captured: str, max_lines: int = LIVE_LINES) -> dict | None:
     """The running `!` command the pane shows, as {"command", "text"}, or None.
 

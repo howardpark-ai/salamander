@@ -99,7 +99,7 @@ def test_the_one_reader_that_stays_is_still_in_the_script():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     assert 'fetch("api/board-items"' in js and "async function loadBoard()" in js
     assert "function sdItemRows()" in js and "board.sessions" in js and "rows: sdItemRows" in js
-    assert "setInterval(() => { if (!document.hidden) loadBoard(); }, BOARD_MS);" in js and "const BOARD_MS = 60000;" in js
+    assert "setInterval(() => { if (!document.hidden && !resting()) loadBoard(); }, BOARD_MS);" in js and "const BOARD_MS = 60000;" in js
 
 
 # ── the page ──────────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -22,6 +22,11 @@ def card_on(name: str) -> bool:
     return sala_setting(name, "off").lower() in ("1", "on", "yes", "true")
 
 
+def config_path() -> str:
+    """sala's config file: $SALA_CONFIG, else ~/.config/salamander/config."""
+    return os.environ.get("SALA_CONFIG") or str(Path.home() / ".config" / "salamander" / "config")
+
+
 def sala_setting(name: str, default: str = "") -> str:
     """One sala setting, the way sala reads it: the process environment wins, else the line `NAME=value` in sala's config file
     ($SALA_CONFIG, default ~/.config/salamander/config; read as text, never sourced, so a quoted value, a trailing `# note`, an
@@ -30,7 +35,7 @@ def sala_setting(name: str, default: str = "") -> str:
     v = os.environ.get(name)
     if v:
         return v
-    path = os.environ.get("SALA_CONFIG") or str(Path.home() / ".config" / "salamander" / "config")
+    path = config_path()
     found = ""
     try:
         with open(path, encoding="utf-8") as f:

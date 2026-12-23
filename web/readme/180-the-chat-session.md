@@ -28,6 +28,14 @@ which the next write of the name's text removes). Every other session, every oth
 is drawn again by the entry's own 25-second read of `api/chat` (`chatMarks`). The span has its own ellipsis rule (`#title .name > span[title]`, `style.css`), so a long label is cut inside the bar and no box of the header ends outside the window. `tests/test_session_label.py` (the function and the script's text) and `tests/test_session_label_ui.py` (a
 headless Chromium) hold it.
 
+**One stream, no timers.** While the chat screen is on view its tab holds one server-sent stream, `GET /api/stream` (`routes_stream.py`,
+`static/live.js`), and asks nothing on a timer. The stream carries the open session's events and says `changed` with a topic when the answer of a
+route differs: the session list, the chat session, the board items, the config and version, the push state, the question, sign-in and usage
+cards, and the messages held for a sleeping session. The page then reads that route once. The server looks only while a stream asks, once for
+all of them (`livehub.py`). A hidden tab closes its stream; a tab shown again opens a new one and is told every topic. A stream that drops, or
+says nothing for 45 s, is opened again with a growing wait. While no stream answers, the page's timers run as on any other screen. The other
+screens still ask on their own timers.
+
 **The load of its address.** The served markup is the page with no session ("Select a session", "Pick a session on the left."), in English until the script has applied the saved language, and `app.js` opens a session only after its reads. The chat's
 messages do not wait for those: on the same load `chatboot.js` asks for the thread as it runs, and the layer draws it as `app.js` starts (`SalaThreadLayer.early`), ahead of the session list, with no session selected. Opening that session keeps what is
 on screen, and the stream's first `reset` takes it over; the first read asked after that is the one that settles the waiting bubbles. A refused or failed first read, or a switch to another view, drops it. So that the chat

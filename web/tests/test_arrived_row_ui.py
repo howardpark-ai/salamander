@@ -184,12 +184,12 @@ def test_a_reply_refused_while_the_page_was_hidden_leaves_it_when_it_shows(serve
     assert wait_for(browser, f"!!{row(ASKED)}", 30.0)
     has = "document.querySelector('#chat').textContent.includes(%s)"
 
-    browser.evaluate(HIDE)
     chat.reply(f"[answer] {REFUSED} <!-- kept:q:{rid} -->")
-    chat.ask("one more thing")      # the hidden page hears of the transcript's new line and reads the thread: the reply is on it
+    chat.ask("one more thing")      # the page hears of the transcript's new line and reads the thread: the reply is on it
     with transcript_file(served).open("a", encoding="utf-8") as f:
         f.write(json.dumps(chat.said[-1]) + "\n")
     assert wait_for(browser, has % json.dumps(REFUSED), 20.0)
+    browser.evaluate(HIDE)          # a hidden page holds no stream (live.js)
     CS.void_last(chat.root, NAME)      # a Stop hook refuses it and the session writes it again: the store alone changes, no stream event
     again = chat.reply(f"[answer] {RESULT} <!-- kept:q:{rid} -->")
     time.sleep(3.0)

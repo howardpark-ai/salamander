@@ -231,7 +231,7 @@
   sAccount.hidden = sOut.hidden = true;
   // leaving the account (both links are full navigations) drops the kept name, so the next person to open this page does not see it before the answer comes
   for (const a of [accOut, accSwitch]) a.addEventListener("click", () => { try { keepName(localStorage, "", ""); } catch { /* not kept anyway */ } });
-  let accSeq = 0, accAt = 0;
+  let accSeq = 0, accAt = 0, accOk = false;
   async function paintAccount() {
     const seq = ++accSeq;
     accAt = Date.now();
@@ -241,6 +241,7 @@
       if (r.ok) doc = await r.json();
     } catch { /* the section stays as it was */ }
     if (seq !== accSeq || !doc) return;
+    accOk = true;
     const email = typeof doc.email === "string" && doc.email ? doc.email : "";
     accEmail = email;
     sAccount.hidden = !doc.source;
@@ -371,7 +372,7 @@
   }
   function openPop() {
     closeTip();
-    if (Date.now() - accAt > 30000) paintAccount();   // an answer 30 s old is read again (the server keeps one for 60 s)
+    if (!accOk || Date.now() - accAt > 30000) paintAccount();   // no answer yet, or one 30 s old (the server keeps one for 60 s)
     pop.hidden = false;
     row.setAttribute("aria-expanded", "true");
     placePop();
@@ -453,7 +454,7 @@
   // what the entries show is read when the sidebar is painted (v3-rail.js calls it): the saved switch (the page's copy of the prefs), the pressed colour, the account
   function refresh() {
     adv.checked = known();
-    if (!accAt) paintAccount();   // once when the page opens; after that only the menu's opening asks (openPop)
+    if (!accOk && Date.now() - accAt > 30000) paintAccount();   // at page open, and again after a failed read; an answer is read again only when the menu opens (openPop)
     paintMode();
   }
   function sync() {

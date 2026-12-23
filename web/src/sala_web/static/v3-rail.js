@@ -187,9 +187,9 @@
   // the number of open items waiting on the owner's move (the feed's `mine`) at the row's end, with a red dot while it is above zero; with no answer from the feed, or nothing on his move, neither
   const openDot = el("span", { id: "v3-board-open-dot", class: "v3-nav-dot", role: "img", label: "v3.board.openMove", hidden: "" });
   if (B.open) { B.open.querySelector(".v3-lbl").after(openDot); B.open.querySelector(".v3-nav-count").id = "v3-board-open-count"; }
-  function paintOpen() {
+  function paintOpen(changed) {
     if (!B.open || !BO) return;
-    BO.count().then((c) => {
+    BO.count(changed === true).then((c) => {
       const chip = B.open.querySelector(".v3-nav-count");
       const has = !!c && c.mine > 0;
       setCount(B.open, has ? c.mine : NaN);
@@ -209,7 +209,8 @@
   if (B.open) {
     document.addEventListener("sala-board-open", paintOpen);   // board-open-count.js setFeed
     paintOpen();
-    setInterval(() => { if (!document.hidden) paintOpen(); }, (BO ? BO.KEEP_MS : 30000));   // count() answers from its 30 s keep in between
+    setInterval(() => { if (!document.hidden && !window.SalaLive?.serving()) paintOpen(); }, (BO ? BO.KEEP_MS : 30000));   // count() answers from its 30 s keep in between
+    for (const topic of ["chat", "board"]) window.SalaLive?.on(topic, () => paintOpen(true));   // the chat screen: on the stream's word, not the timer
     document.addEventListener("visibilitychange", () => { if (!document.hidden) paintOpen(); });
   }
   // the front agent's replies not yet read, on the Chat entry (Advanced); the link says it too (aria-describedby: its own name stays "Chat")
