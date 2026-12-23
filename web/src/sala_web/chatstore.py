@@ -36,7 +36,8 @@ those same words, is stored to "sessions" and marked `covered`: the send already
 (or claim) or turn_end; for the final reply of a Stop that continues a blocked one, after the turn_end before the blocked Stop's own (its turn_end line is marked
 `continued`, so a chain of blocked Stops is stepped over whole) and after the last input line (or claim). An interim send repeated while the promise it opened is
 still open, with no input line since, is one line whatever turn_end lies between. A void (`void_last`) never names a sent line. Whether a send is drawn now, waits
-or was withdrawn is deliveryqueue.send_states over these lines (`send_states`), whatever started the turn it was sent in.
+or was withdrawn is deliveryqueue.send_states over these lines (`send_states`). A send made in a scheduled turn (`_in_scheduled_turn`) is stored `at_once`: it
+shows without a tap.
 
 LIMITS AND NAMES. The live file stays under ROLL_BYTES (8 MiB) and holds no day older than ROLL_DAYS (90): past either, the writer (right after it wrote its line, still
 under the lock) moves the old lines to <session>.<day>.<last seq>.jsonl.gz, gzip, byte for byte, and keeps the newest lines, at most KEEP_BYTES, in the live file. `seq`
@@ -878,7 +879,7 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
             had.extend(r["id"] for r in _turn_sends(raw, ends=False) if r["id"] in open_ids and repeats(r))
         if had:
             return had[0]
-        if _at_once(root, session, raw, code, ts_ms, marks):
+        if _in_scheduled_turn(raw) or _at_once(root, session, raw, code, ts_ms, marks):
             extra["at_once"] = True
         return None
 
@@ -887,6 +888,17 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
     rid = append(root, session, frm=session, to="user", body=body, label="pre-answer" if interim else "answer" if send == "answer" else None, src="send",
                  ts_ms=ts_ms, zone=zone, kept=kept, extra=extra, once=once, within=opened if interim else None, strict=True)
     return rid, not had
+
+
+def _in_scheduled_turn(raw: list[dict]) -> bool:
+    """Whether a send made after the lines `raw` belongs to a scheduled turn, whose sends all show at once, as its replies do: a scheduled message reached the
+    session since the last turn_end and the owner typed nothing since (another delivered message in the same turn does not change that). With no input since that
+    turn_end (a turn a blocked Stop continued) the message that last started one decides (`origin_of`)."""
+    start = max((i for i, r in enumerate(raw) if r.get("kind") == "turn_end"), default=-1) + 1
+    got = [r for r in taken_up(raw[start:]) if r.get("from") in ("user", "other")]
+    if not got:
+        return origin_of(raw) == "scheduled"
+    return all(r["from"] != "user" for r in got) and any(CT.is_scheduled(str(r.get("body") or "")) for r in got)
 
 
 def _at_once(root: Path, session: str, raw: list[dict], code: str, ts_ms: int, marks: tuple[int, int]) -> bool:
