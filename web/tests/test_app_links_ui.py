@@ -5,9 +5,13 @@ address they were written with. All names and addresses are invented."""
 from __future__ import annotations
 
 import pytest
+from starlette.responses import HTMLResponse
+from starlette.routing import Route
 
+import helpers_board_stub
 from conftest import CHAT_READY
 from helpers_board_items_ui import wait_for
+from helpers_v3_rail_ui import SHOWN
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 
 FRONT = {"name": "demo", "role": "front", "lane": "subscription-1", "status": "idle"}
@@ -24,8 +28,25 @@ PRESS = f"""(() => {{
   document.body.append(a); a.click(); a.remove();
   document.removeEventListener('click', keep, true);
   return got; }})()"""
+# the frame's page once loaded (its path and heading), and the phone's navigation around it
+FRAMED = ("(() => { const d = document.getElementById('board-frame').contentDocument, h = d && d.getElementById('where');"
+          " return h ? [d.location.pathname, h.textContent] : null; })()")
+NAV = f"['v3-rail-open', 'v3-tabs'].every((i) => {SHOWN}(document.getElementById(i)))"
 
 
+@pytest.fixture
+def item_page(monkeypatch):
+    """The board's page of item 7 on the app's own origin, as a host that serves both has it. Asked for before `served`, which builds the app."""
+    stub = helpers_board_stub.add_board_stub
+
+    def add(app):
+        stub(app)
+        app.router.routes.insert(0, Route("/quay/items/7", lambda _request: HTMLResponse('<h1 id="where">item 7</h1>')))
+
+    monkeypatch.setattr(helpers_board_stub, "add_board_stub", add)
+
+
+@pytest.mark.usefixtures("item_page")
 @pytest.mark.parametrize("served", [FRONT], indirect=True)
 @pytest.mark.parametrize("ua, listed, moved", [(APP, True, True), (PLAIN, True, False), (APP, False, False)], ids=["app", "browser", "app-unlisted"])
 def test_a_press_on_an_item_link(served, browser, monkeypatch, ua, listed, moved):
@@ -38,6 +59,9 @@ def test_a_press_on_an_item_link(served, browser, monkeypatch, ua, listed, moved
     assert browser.evaluate(PRESS) == (served["url"] + "/quay/items/7" if moved else BOARD + "/items/7")
     page = browser.evaluate(f"SalaAnswerFrame.address('{BOARD}/items/7').page")
     assert page == (served["url"] + "/quay" if moved else BOARD) + "/items/7"
-    if moved:   # the tap, followed: the page lands on the item's one address, with no home page between
-        browser.evaluate_navigating(f"const a = document.createElement('a'); a.href = '{BOARD}/items/7/brief'; document.body.append(a); a.click()")
-        assert wait_for(browser, f"location.href === '{served['url']}/quay/items/7'", 10.0), browser.evaluate("location.href")
+    if moved:   # the tap, followed: the item's one address in the shell's frame (no list, no home page), the navigation still there
+        browser.evaluate(f"const a = document.createElement('a'); a.href = '{BOARD}/items/7/brief'; document.body.append(a); a.click(); ''")
+        assert wait_for(browser, f"{FRAMED} !== null", 10.0), browser.evaluate("location.href")
+        assert browser.evaluate(FRAMED) == ["/quay/items/7", "item 7"]
+        assert browser.evaluate("location.href") == served["url"] + "/board?/quay/items/7"
+        assert browser.evaluate(NAV)
