@@ -261,7 +261,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      From then on the New session form's calls (spawn's registration, rename, retire, forget-row, bg-agents, sala-web's form) go with a
                                      10-minute pass the key trades for, never blocking: no key, a key still waiting or a server that says no = the machine token, as before.
                                      `init` only makes the key; `status` = key present, its short fingerprint and the server's state for it (approved | pending | unknown)
-  salamander agent-key ensure|header|revoke <session> | list | path <session>
+  salamander agent-key ensure|header|revoke <session> | list | orphans | path <session>
                                      a pane's own stackshot agent key for a direct MCP connection (lib/agent-key.sh, lib/agent_key.py, docs/agent-keys.md; off until agent_key.mcp_url is set):
                                      `ensure` asks the board host for the key once (over ssh; the answer goes straight into a 600 file under $SALA_STATE_DIR/agent-keys, never printed) and writes
                                      the pane's MCP config file; `header` prints the request headers for Claude Code's headersHelper; `revoke` revokes and deletes; `list` names only; `path` the config file
@@ -758,6 +758,7 @@ usage: sala agent-key ensure <session>
        sala agent-key header <session>
        sala agent-key revoke <session>
        sala agent-key list
+       sala agent-key orphans
        sala agent-key path <session>
 
   ensure  the pane's own stackshot agent key: when the session has none, or the one there was issued to an earlier session of the name, asks the board host (over ssh, the issue command of agent_key.issue_cmd) and keeps the
@@ -769,6 +770,8 @@ usage: sala agent-key ensure <session>
   revoke  asks the board host to revoke the key (agent_key.revoke_cmd), then deletes the key file and the config file. No key file is fine; a failed revoke
           keeps the file and exits 1. `sala retire` calls this and goes on when it fails.
   list    the sessions that have a key file: names only.
+  orphans of those, the names a session of this machine was renamed away from (the registry row of the key's owner, else the rename log) that no session row
+          here (retired rows aside) and no fleet state (SALA_HEARTBEAT_STATE_DIR) carries. `sala watch` revokes one once no tmux session, pane-map row, spawn or running claude has it either.
   path    the pane's MCP config file, <state>/agent-keys/<session>.mcp.json.
 
   The feature is off until agent_key.mcp_url (SALA_AGENT_KEY_MCP_URL in the config file) is set, and is on for a session that matches agent_key.panes
@@ -845,7 +848,7 @@ The door adds the identity headers `sala web-identity` prints, never forwards th
     or another proxy header (it did not come from the local render), or has a body or an Upgrade (no websocket);
   - any method but GET and HEAD (the two beacons a page posts on load, /api/chat/rendered and /api/read, are refused and never reach sala-web);
   - any path off the list: the pages /, /chat, /board, /overview, /usage, /schedules, /jobs and /s/<name>; /static/*; and the read-only /api routes config, account, prefs,
-    overview, sessions, lane-names, board-items, chat, chat/session, chat/thread, chat/replies, chat/ready, quota, credit, spend, usage, usage/digest, schedules, jobs, s/<pid>/transcript, s/<pid>/stream,
+    overview, sessions, lane-names, board-items, chat, chat/session, chat/thread, chat/replies, chat/ready, quota, credit, spend, usage, usage/digest, schedules, jobs, stream, s/<pid>/transcript, s/<pid>/stream,
     sleeping/<name>/transcript, v3/item/<key>, v3/canvas/<n>, resolve/<ref> and image/<id>/<id>/<n>/<n> (a chat image the
     transcript holds). Never /terminal, /api/shell, /api/debug, /api/upload, /api/push,
     /api/spawn or /api/bedrock-key.
