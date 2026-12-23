@@ -83,7 +83,9 @@
   const owner = () => root.dataset.owner !== "0";   // the server marks the page of any account that is not the owner's (owner.py)
 
   /* ---- the fleet line on the Overview ---- */
-  const line = el("p", { id: "v3-fleet", class: "sp-note", role: "status", hidden: "" });
+  // the line holds its height from the start (a no-break space until the rows come): filled in later, it moves nothing below it
+  const line = el("p", { id: "v3-fleet", class: "sp-note", role: "status" });
+  line.textContent = "\u00a0";
   const head = $("#overview-pane .sp-head");
   if (head) head.after(line);
 
@@ -94,7 +96,6 @@
     line.textContent = I.t(key, { n });
     line.setAttribute("data-i18n", key);
     line.setAttribute("data-i18n-vars", JSON.stringify({ n }));
-    line.hidden = false;
   }
 
   /* ---- the gate ---- */

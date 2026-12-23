@@ -521,6 +521,11 @@ new MutationObserver(() => {
                        credit: g.querySelectorAll(".c-card:not(.s-card)").length, h: g.getBoundingClientRect().height });
 }).observe(document, { childList: true, subtree: true, characterData: true });
 """
+HOLD_ROWS = """(() => {
+const held = new Promise((release) => { window.__releaseRows = release; });
+const realFetch = window.fetch;
+window.fetch = (u, o) => String(u).includes("api/overview") ? held.then(() => realFetch(u, o)) : realFetch(u, o);
+})();"""
 CARD = """(() => {
   const vw = document.documentElement.clientWidth, c = document.querySelector("#q-cards .c-card"), g = document.getElementById("q-cards");
   const r = c.getBoundingClientRect(), head = c.querySelector(".q-head");
@@ -611,6 +616,9 @@ def test_cold_restart_draws_every_card_at_once_without_a_shift(page_app, browser
     # a restart with hour-old answers on disk, Anthropic held back: the page shows them at once, then the refresh
     stale = spend(1.11, 22.22, est=0.5, hours_ago=1)   # an estimate in both answers: its line (above the "updated" line) is the card's, shift or no shift
     url = page_app["start"](saved_credit=stale, saved_age_h=1)
+    # the rows (api/overview) are held until the cards are measured: what they fill in above the cards must not move them
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": HOLD_ROWS})
     open_overview(browser, url)
     assert wait_for(browser, "!!document.querySelector('#q-cards .c-card:not(.q-pending) .c-today')", timeout=5)
     m = card(browser)
@@ -618,6 +626,8 @@ def test_cold_restart_draws_every_card_at_once_without_a_shift(page_app, browser
     stale = "[...document.querySelectorAll('#q-cards .q-card:not(.c-card) .c-updated')].filter((f) => f.textContent.startsWith('as of '))"
     assert browser.evaluate(f"{stale}.length") == 2   # the two lane cards end with "as of 1 hour ago"
     before = browser.evaluate("JSON.stringify(document.getElementById('q-cards').getBoundingClientRect())")
+    browser.evaluate("window.__releaseRows(); ''")
+    assert wait_for(browser, "(document.getElementById('v3-fleet') || {textContent: ''}).textContent.trim() !== ''")
     page_app["gate"].set()  # Anthropic answers: the background refresh lands and the page's follow-up picks it up
     assert wait_for(browser, "document.querySelector('#q-cards .c-card .c-today .c-v').textContent === '$12.34'"
                              f" && {stale}.length === 0")
