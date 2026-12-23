@@ -108,5 +108,6 @@
   }
   new MutationObserver(soon).observe(document.documentElement, { attributes: true, attributeFilter: ["data-advanced"] });
   // the chat layer on or off for the open session (body.chat-layer) comes before its thread is drawn, which is a change of #chat: no observer of the body
+  chatName = document.querySelector("script[data-chat-name]")?.getAttribute("data-chat-name") || "";   // until api/config answers, the name the page was served with
   soon();
 })();
