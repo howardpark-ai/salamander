@@ -10,8 +10,7 @@ in one column: test_lane_card_amounts_ui.py), the models' and sessions' amounts 
 
 The checks are the computed style of each class, at a desktop's width and a phone's, on the Overview's own cards drawn from stubbed
 answers and on the bedrock lane's details page, in a headless Chromium when one is installed (conftest.py: `browser`), else skipped;
-and, when the page's font has narrower digits than its widest (Pretendard does; a runner without it does not, and then the check
-says nothing), that a card's figure measures narrower for "1111" than for "0000", which is what the reader saw.
+and, in the page's own face (conftest.py: PAGE_FONT_SCRIPT, whose "1" is narrower than its "0"), that a card's figure measures narrower for "1111" than for "0000", which is what the reader saw.
 """
 
 from __future__ import annotations
@@ -86,8 +85,7 @@ def test_the_details_page_figure_has_no_gaps_between_its_digits(world, page, bro
     browser.evaluate("location.hash = '#lane=bedrock'")
     assert wait_for(browser, "document.body.classList.contains('lane-open') && !!document.querySelector('#ld-usage .c-v')")
     w = browser.evaluate(WIDTHS)
-    if w["fontOnes"] >= w["fontZeros"] - 0.5:
-        return   # this font's digits are all one width: a gap cannot show, nothing to say
+    assert w["fontOnes"] < w["fontZeros"] - 0.5, (width, w)   # the page's face, not one that sets every digit in one width
     assert w["ones"] < w["zeros"] - 0.5, (width, "the digits sit in slots of one width", w)
     assert abs(w["ones"] - w["fontOnes"]) < 0.5 and abs(w["zeros"] - w["fontZeros"]) < 0.5, (width, w)
 

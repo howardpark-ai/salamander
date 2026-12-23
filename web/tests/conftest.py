@@ -11,6 +11,7 @@ server: the page is only read, and the fake session points at no pane.
 from __future__ import annotations
 
 import atexit
+import base64
 import glob
 import json
 import os
@@ -333,9 +334,23 @@ CHAT_READY = ("document.querySelectorAll('#chat > .msg').length >= 1 && !!state.
 
 # Chromium's switches for a test browser: it asks nothing of an outside server. Its proxy is a port nothing listens on (Chromium never proxies
 # this machine's own addresses), so a request to anywhere else fails at once. The app's page links its text face's stylesheet on a CDN, and one
-# that did not answer held the load event back until a wait for a ready page ran out. The tests therefore draw in the machine's own face. A test
+# that did not answer held the load event back until a wait for a ready page ran out. The tests get that face from fonts/ (PAGE_FONT_SCRIPT). A test
 # that needs an outside address answers it itself (Fetch.fulfillRequest), which is asked before the request leaves.
 OFFLINE_ARGS = ["--proxy-server=http://127.0.0.1:9"]
+
+
+def _page_font_script() -> str:
+    """JS for every new document of a test browser: the page's own text face. Its stylesheet is on the CDN, which a test browser does not
+    reach, so the Latin subsets of Pretendard 1.3.9 are kept in fonts/ (SIL Open Font License, fonts/LICENSE-pretendard.txt); pretendard.txt
+    names each file and its unicode-range. Hangul is drawn in the machine's own face."""
+    fonts = Path(__file__).parent / "fonts"
+    faces = [(base64.b64encode((fonts / name).read_bytes()).decode(), rng)
+             for name, rng in (line.split(" ", 1) for line in (fonts / "pretendard.txt").read_text().splitlines())]
+    return ("""for (const [data, range] of %s) document.fonts.add(new FontFace("Pretendard Variable",
+      Uint8Array.from(atob(data), (c) => c.charCodeAt(0)), { weight: "45 920", unicodeRange: range }));""" % json.dumps(faces))
+
+
+PAGE_FONT_SCRIPT = _page_font_script()
 
 
 class CDP:
@@ -360,6 +375,7 @@ class CDP:
             except BaseException:
                 self.close()
                 raise
+            self._add_page_font()
             return
         r_in, w_in = os.pipe()
         r_out, w_out = os.pipe()
@@ -383,6 +399,16 @@ class CDP:
         self.session = None
         tid = self.call("Target.createTarget", {"url": "about:blank"})["targetId"]
         self.session = self.call("Target.attachToTarget", {"targetId": tid, "flatten": True})["sessionId"]
+        if not outside:
+            self._add_page_font()
+
+    def _add_page_font(self) -> None:
+        self.send("Page.enable")   # without it Chromium keeps the script and never runs it
+        self.font_script = self.send("Page.addScriptToEvaluateOnNewDocument", {"source": PAGE_FONT_SCRIPT})["identifier"]
+
+    def fallback_face(self) -> None:
+        """Draw the documents loaded from now on in the machine's own face, as a user's browser does when the font's server is unreachable."""
+        self.send("Page.removeScriptToEvaluateOnNewDocument", {"identifier": self.font_script})
 
     def __getattr__(self, name: str):
         # only reached for a name this object lacks: a page in a shared Chromium reads the connection's own (buf, r, w, _recv, ...)

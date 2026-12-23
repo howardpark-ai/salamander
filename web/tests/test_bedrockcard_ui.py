@@ -176,6 +176,7 @@ def test_today_past_the_line_turns_the_bar_amber_and_the_scale_grows(world, page
 @pytest.mark.parametrize("dark", [True, False], ids=["dark", "light"])
 def test_not_connected_says_which_setting_is_empty_and_asks_nobody(world, page, browser, fake, monkeypatch, dark):   # noqa: F811
     monkeypatch.setenv("SALA_BEDROCK_SM_CREDENTIALS_FILE", "")
+    browser.fallback_face()   # the wider face a user gets with the font's server unreachable: the head still fits
     got = drawn(browser, page(), dark)
     clean(got)
     assert got["chips"] == ["not connected"] and "lane-chip-unconfigured" in got["chipCls"]
