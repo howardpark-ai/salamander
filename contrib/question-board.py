@@ -298,6 +298,7 @@ def mode_choice_raise():
         asks = [s for s in re.split(r"(?<=[.?!])\s+", head) if s.endswith("?")]
         if len(one_line(head)) > room and asks:
             head = asks[-1]   # a headline too long for the title is its sentence that asks; the body carries all of it
+        head = re.sub(r"^·\s*", "", head)   # the " · " that joined two screen lines can lead the sentence picked out of them
         if (meta["details"] and not head.endswith("?")) or len(one_line(head)) > room:   # never a clipped question in the title or the Decide line: the body carries it
             head = "which choice to pick in this window"
     text = "\n".join(fit_text(lines, [], meta["request"]))
