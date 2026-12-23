@@ -166,6 +166,14 @@ server sends back only the matches, as short snippets, never a transcript.
   the other group's boxes, so a box says what it hides before it is ticked. Changing a box or a range asks again. Hook and system notices
   (`<system-reminder>`, task notifications and the like) are left out of the messages. Ticking *thinking* adds a note: only some
   of the thinking blocks are saved in a transcript, so a miss there proves nothing.
+- **The chat session's messages are what it sent.** Each line `sala chat send` wrote that its chat shows is a match of *messages* (snippet, the session's name,
+  the send's time), and pressing it opens the chat view at that line. With *messages* on, the tool call that sent a matched line is not found a second time (a line
+  stored between the call and its result is that call's, a background call takes the next line), however long the send took; with
+  *messages* off it is found as a tool call. Lines rolled out of the live store are on no chat screen and are matched only as the calls that sent them.
+- **The chat session's unsent words are not searched.** From its switch to sent lines on (*The chat session*) the screen draws none of its turns' own words, so
+  the text of those turns, mid-turn or final, is no match and is in no count. Its other tool calls and an API error's line match as ever, and so does everything
+  it wrote before the switch. The switch is the start of the first turn the chat session began or ended under this rule. With the store off
+  (`SALA_CHAT_STORE=off`), or for a session that is no longer the chat session, none of this applies: its turns are read and searched as any session's.
 - **Results are keyed on the agent's permanent id** (the registry `sessions.json`, through each transcript's session id, so a
   `/clear`, a rename or a recycle does not split an agent) and shown by its **current name**, with a role badge. A
   subagent's entry is shown under its agent, marked *subagent*. A transcript the registry does not know shows as *session

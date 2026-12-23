@@ -63,6 +63,7 @@ def run(verb: str) -> None:
         CS.write_turn_end(Path(state), name, bg, zone, continued=d.get("stop_hook_active") is True)      # every Stop: the turn is over (the wheel reads this), reply or not
     elif verb == "prompt":
         CS.write_input(Path(state), name, d.get("prompt"), "hook-prompt", zone)
+        CS.mark_if_chat(Path(state), name)
 
 
 def main() -> int:

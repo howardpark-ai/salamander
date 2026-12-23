@@ -12,7 +12,7 @@ import pytest
 
 from conftest import NAME, transcript_file
 from helpers_board_items_ui import wait_for
-from helpers_chat_kept_ui import open_real, stamp, write
+from helpers_chat_kept_ui import OWNER, open_real, stamp, write
 from helpers_chat_session_view_ui import DESKTOP, PHONE
 from sala_web import chatstore as CS
 from sala_web import promises as PM
@@ -26,24 +26,40 @@ RESULT = "The demo build passes."
 
 @pytest.mark.parametrize("size", [pytest.param(PHONE, id="phone"), pytest.param(DESKTOP, id="desktop")])
 def test_a_row_stays_until_its_answer_is_drawn(served, browser, monkeypatch, size):
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    monkeypatch.delenv("SALA_CHAT_FROM", raising=False)      # the thread as it is served: from the chat store, where a sent line is
     root = served["settings"].sala_state_dir
-    lines = stamp([human(ASKED, 1), assistant(PROMISE, 2)])
-    write(served, lines)
+    write(served, stamp([human(ASKED, 1)]))
     now = int(time.time() * 1000)
+    CS.write_reply(root, NAME, "An earlier turn is done.", ts_ms=now - 60000)      # its first Stop: from here on only what it sends is in the chat
     CS.append(root, NAME, frm="user", to=NAME, body=ASKED, ts_ms=now - 11000)
-    rid = CS.write_reply(root, NAME, "[pre-answer] " + PROMISE, ts_ms=now - 6000)
-    open_real(browser, served, monkeypatch, size)
+    rid, _ = CS.write_send(root, NAME, PROMISE, send="answer", owner=OWNER, interim=True, ts_ms=now - 6000)
+    open_real(browser, served, monkeypatch, size, layer=True)      # the chat as served: without the layer the page is the session's own, which draws the transcript whole
     assert wait_for(browser, f"{ROWS}.length === 1 && {ROWS}[0].textContent.includes('{ASKED}')", 20.0)
+    in_chat = f"document.querySelector('#chat').textContent.includes('{RESULT}')"
+
+    # the turn's final reply names the promise: it is not in the chat, so it delivers nothing
     CS.write_reply(root, NAME, f"[answer] {RESULT} <!-- kept:q:{rid} -->")
-    time.sleep(12.0)      # past one watch tick: stored, and not on the page
-    assert browser.evaluate(f"{ROWS}.length") == 1
-    assert [r["state"] for r in PM.all_records(root)] == [PM.OPEN]
     with transcript_file(served).open("a", encoding="utf-8") as f:
         f.write("".join(json.dumps(d) + "\n" for d in stamp([assistant(RESULT, 3)])))
-    assert wait_for(browser, f"document.body.innerText.includes('{RESULT}')", 20.0)
+    time.sleep(12.0)      # past one watch tick
+    assert browser.evaluate(f"{ROWS}.length") == 1 and not browser.evaluate(in_chat)
+    assert [r["state"] for r in PM.all_records(root)] == [PM.OPEN]
+
+    # sent after another message, the answer waits on the row: stored, and not on the page
+    CS.write_send(root, NAME, "An unrelated note.", send="news", owner=OWNER)
+    answer, _ = CS.write_send(root, NAME, RESULT, send="answer", owner=OWNER, to_id=rid)
+    time.sleep(12.0)
+    assert browser.evaluate(f"{ROWS}.length") == 1 and not browser.evaluate(in_chat)
+    assert [r["state"] for r in PM.all_records(root)] == [PM.OPEN]
+
+    assert wait_for(browser, f"{ROWS}.length === 1 && {ROWS}[0].classList.contains('pressable') && {ROWS}[0].textContent.includes('{RESULT}')", 40.0)
+    assert not browser.evaluate(in_chat)
+    browser.evaluate(f"{ROWS}[0].click(); ''")
+    assert wait_for(browser, in_chat, 20.0)
     assert wait_for(browser, f"{ROWS}.length === 0", 40.0)
     (rec,) = PM.all_records(root)
-    assert (rec["state"], rec["why"]) == (PM.CLOSED, PM.SHOWN) and rec["closed_by"]
+    assert (rec["state"], rec["why"], rec["closed_by"]) == (PM.CLOSED, PM.SHOWN, answer)
 
 
 @pytest.mark.parametrize("size", [pytest.param(PHONE, id="phone"), pytest.param(DESKTOP, id="desktop")])

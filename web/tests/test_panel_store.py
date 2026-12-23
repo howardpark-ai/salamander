@@ -92,7 +92,7 @@ def screen_lines(w, now_s: float | None = None) -> set[tuple[str, str]]:
 
 # ---------- the panel's lines are the screen's ----------
 
-def test_the_panel_draws_the_lines_the_screen_draws_for_the_same_store(w):
+def test_the_panel_draws_the_lines_the_screen_draws_for_the_same_store(w, before_the_switch):
     w.lines(*turn_lines(),
             user("p1", 30, RELAY + "which option?", origin="peer"), assistant("a4", 31, say("Option two is ready.")),
             user("h2", 40, "and the other one?"), assistant("a5", 41, say("Second, refused.")),
@@ -131,7 +131,19 @@ def test_a_reply_the_store_keeps_off_the_screen_is_not_offered_as_the_answer(w, 
     assert states(w, 30) == []                                      # no line offers the digest as the answer
 
 
-def test_a_reply_the_store_draws_is_still_the_answer(w):
+def test_a_sent_message_is_a_line_of_the_panel_and_the_final_reply_is_no_answer(w):
+    """The chat session's final reply offers no row; what it sends is a line of the panel, and a send that waits has its own row (test_chat_send_queue.py)."""
+    w.lines(*turn_lines())
+    store_turn(w)
+    rid, _ = CS.write_send(w.state, NAME, "The digest is ready.", send="answer", owner="Rowan", ts_ms=at(22))
+    assert states(w, 24) == [(ASK, "working")]                        # not drawn yet: nothing has answered him, and the final reply is not offered
+    w.draw(rid, 25)
+    assert states(w, 30) == []
+    assert ("assistant", words("The digest is ready.")) in panel_lines(w, 30)
+    assert ("assistant", words(DIGEST)) not in panel_lines(w, 30)
+
+
+def test_a_reply_the_store_draws_is_still_the_answer(w, before_the_switch):
     w.lines(*turn_lines())
     store_turn(w)
     assert states(w, 30) == [(ASK, "deliver-now")]
@@ -182,7 +194,7 @@ def test_three_requests_of_one_turn_are_three_lines_on_both_paths(w, monkeypatch
 
 # ---------- the old path ----------
 
-def test_the_old_path_is_behind_the_flag(w, monkeypatch):
+def test_the_old_path_is_behind_the_flag(w, monkeypatch, before_the_switch):
     w.lines(*turn_lines())
     store_turn(w, digest="[sessions only] " + DIGEST)
     assert states(w, 30) == []
@@ -192,7 +204,7 @@ def test_the_old_path_is_behind_the_flag(w, monkeypatch):
     assert states(w, 30) == [(ASK, "deliver-now")]             # the transcript's lines: the reply is the answer
 
 
-def test_a_store_that_cannot_be_read_leaves_the_transcript_lines(w, monkeypatch):
+def test_a_store_that_cannot_be_read_leaves_the_transcript_lines(w, monkeypatch, before_the_switch):
     w.lines(*turn_lines())
     store_turn(w, digest="[sessions only] " + DIGEST)
 
@@ -202,3 +214,63 @@ def test_a_store_that_cannot_be_read_leaves_the_transcript_lines(w, monkeypatch)
     monkeypatch.setattr(CS, "lines", boom)
     monkeypatch.setattr(PS, "_rows_of", boom)      # the panel's own read of the file's rows
     assert states(w, 30) == [(ASK, "deliver-now")]
+
+
+# ---------- a row leaves only once something that answers it is drawn ----------
+
+def send(w, sec: float, kind: str = "answer", draw: bool = True, **kw) -> None:
+    rid, _ = CS.write_send(w.state, NAME, f"A send at {sec}.", send=kind, owner=OWNER, ts_ms=at(sec), **kw)
+    if draw:
+        w.draw(rid, sec + 1)
+
+
+def test_a_closing_turn_that_sends_nothing_keeps_the_row(w):
+    w.lines(*turn_lines())
+    store_turn(w)
+    assert states(w, 30) == [(ASK, "working")]
+
+
+@pytest.mark.parametrize("kind, kw", [("answer", {"interim": True}), ("news", {})], ids=["interim", "news"])
+def test_a_send_that_is_no_final_answer_keeps_the_row(w, kind, kw):
+    w.lines(*turn_lines())
+    send(w, 21.2, kind, **kw)
+    store_turn(w)
+    assert states(w, 30) == [(ASK, "working")]
+
+
+@pytest.mark.parametrize("sec", [21.2, 60], ids=["in-the-closing-turn", "later"])
+@pytest.mark.parametrize("kind", ["answer", "urgent"])
+def test_a_final_send_closes_the_row_once_it_is_drawn(w, sec, kind):
+    w.lines(*turn_lines())
+    store_turn(w)
+    rid, _ = CS.write_send(w.state, NAME, "The test was slow.", send=kind, owner=OWNER, reason="it broke" if kind == "urgent" else "", ts_ms=at(sec))
+    assert states(w, sec + 5) == [(ASK, "working")]
+    w.draw(rid, sec + 6)
+    assert states(w, sec + 30) == []
+
+
+def test_a_final_send_closes_the_row_of_a_closing_turn_with_no_words(w):
+    w.lines(*turn_lines()[:-1])
+    CS.write_input(w.state, NAME, ASK, "hook-prompt", ts_ms=at(0))
+    assert states(w, 30) == [(ASK, "working")]
+    send(w, 60)
+    assert states(w, 90) == []
+
+
+# ---------- after the switch: a turn's own words head no row ----------
+
+@pytest.mark.parametrize("read", ["store", "stop-not-yet", "transcript"])
+def test_after_the_switch_no_row_is_headed_by_a_turns_own_words(w, monkeypatch, read):
+    """The first Stop is the switch. Then: the digest stored as unsent; in the transcript with its Stop not run yet; and read with SALA_CHAT_FROM=transcript."""
+    CS.write_input(w.state, NAME, "hello", "hook-prompt", ts_ms=at(-20))
+    CS.write_reply(w.state, NAME, "Hi.", ts_ms=at(-18))
+    w.lines(*turn_lines())
+    CS.write_input(w.state, NAME, ASK, "hook-prompt", ts_ms=at(0))
+    CS.write_reply(w.state, NAME, "I handed that to an agent.", ts_ms=at(2.5))
+    if read != "stop-not-yet":
+        CS.write_reply(w.state, NAME, DIGEST, ts_ms=at(21.5))
+    if read == "transcript":
+        monkeypatch.setenv(CV.FLAG, "transcript")
+    rows = w.motion_at(30)
+    assert [(r["text"], r["state"]) for r in rows] == [(ASK, "working")]
+    assert "reply_head" not in rows[0]

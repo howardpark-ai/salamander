@@ -816,7 +816,7 @@ def test_a_void_reply_of_a_turn_the_owner_started_is_drawn_and_flagged_when_the_
     assert rows[1]["why"] == "not drawn by the screen path"
 
 
-# ── a reply of a delivered message's turn with nothing to read is never queued ────────────────────────────────
+# ── a reply of a delivered message's turn with nothing to read is never for the owner ─────────────────────────
 PEER_IN = '<cross-session-message from="demo-peer">\n[result] the demo job is done\n</cross-session-message>'
 
 
@@ -824,12 +824,12 @@ def _texts(root) -> list[str]:
     return [r["body"] for r in CS.lines(root, NAME) if r["kind"] == "text" and r["from"] == NAME]
 
 
-def test_a_stub_reply_to_a_delivered_message_is_not_written(tmp_path):
+def test_a_stub_reply_to_a_delivered_message_is_not_for_the_owner(tmp_path):
     root = state(tmp_path)
     CS.write_input(root, NAME, PEER_IN, "hook-prompt")
-    assert CS.write_reply(root, NAME, "No response requested.") is None
-    assert CS.write_reply(root, NAME, "[pre-answer] No response requested.\n\nWrite-up: none") is None
-    assert _texts(root) == []
+    CS.write_reply(root, NAME, "No response requested.")
+    CS.write_reply(root, NAME, "[pre-answer] No response requested.\n\nWrite-up: none")
+    assert [r["to"] for r in CS.lines(root, NAME) if r["from"] == NAME] == ["sessions", "sessions"]
 
 
 def test_a_reply_to_a_delivered_message_with_words_is_written(tmp_path):
@@ -858,10 +858,10 @@ def test_a_web_message_typed_while_a_delivered_message_ran_does_not_make_its_stu
     root = state(tmp_path)
     CS.write_input(root, NAME, PEER_IN, "hook-prompt")
     CS.write_input(root, NAME, "a question typed meanwhile", "web")
-    assert CS.write_reply(root, NAME, "No response requested.") is None
+    CS.write_reply(root, NAME, "No response requested.")
     CS.write_input(root, NAME, "a question typed meanwhile", "hook-prompt")      # now his turn starts
-    assert CS.write_reply(root, NAME, "No response requested.") is not None
-    assert _texts(root) == ["No response requested."]
+    CS.write_reply(root, NAME, "No response requested.")
+    assert [r["to"] for r in CS.lines(root, NAME) if r["from"] == NAME] == ["sessions", "user"]
 
 
 def test_a_reply_ending_in_a_kept_marker_stores_the_ids_on_its_line(tmp_path):
@@ -885,6 +885,35 @@ def test_what_a_send_leaves_for_the_final_reply_of_its_turn(tmp_path, kind, inte
     first, last = [r for r in CS.lines(root, NAME) if r["from"] == NAME]
     assert wrote and (first["id"], first["src"], first["send"], first["to"]) == (rid, "send", kind, "user")
     assert last["to"] == lands
+
+
+def test_the_chat_sessions_final_reply_is_a_record_only(tmp_path, monkeypatch):
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    root = state(tmp_path)
+    assert CS.sends_only_since(root, NAME) is None
+    CS.write_input(root, NAME, "where are we?", src="hook-prompt", ts_ms=1000)
+    CS.write_reply(root, NAME, "[pre-answer] Looking now.", ts_ms=2000)
+    CS.write_reply(root, NAME, "All green.", ts_ms=3000)
+    replies = [r for r in CS.lines(root, NAME) if r["from"] == NAME]
+    assert [(r["to"], r.get("unsent")) for r in replies] == [("sessions", True)] * 2
+    assert CS.sends_only_since(root, NAME) == 1000      # the start of the first turn under the rule, and a later Stop leaves it
+    assert CS.sends_only_since(root, "beta") is None
+    assert CS.void_last(root, NAME) is None
+
+
+def test_another_sessions_final_reply_is_stored_as_before(tmp_path, monkeypatch):
+    monkeypatch.setenv("SALA_CHAT_SESSION", "some-other-chat")
+    root = state(tmp_path)
+    CS.write_input(root, NAME, "where are we?", src="hook-prompt", ts_ms=1000)
+    CS.write_reply(root, NAME, "All green.", ts_ms=2000)
+    (reply,) = [r for r in CS.lines(root, NAME) if r["from"] == NAME]
+    assert reply["to"] == "user" and "unsent" not in reply and CS.sends_only_since(root, NAME) is None
+
+
+@pytest.mark.parametrize("text, is_command", [("/compact", True), ("/model opus", True), ("/tmp is full", False), ("/compacted the logs", False),
+                                              ("/srv/data is gone", False)])
+def test_only_a_built_in_command_name_is_a_command(text, is_command):
+    assert CS._is_command({"type": "attachment"}, text) is is_command
 
 
 def test_a_refused_send_adds_no_line(tmp_path):
