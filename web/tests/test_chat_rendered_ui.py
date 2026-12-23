@@ -127,7 +127,8 @@ def test_a_reload_logs_nothing_twice(served, browser, monkeypatch, size):
 def test_a_hidden_tab_writes_nothing_and_the_visible_one_does(served, browser, monkeypatch, size):
     write(served, stamp(scenario()))
     browser.send("Page.enable")
-    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": HIDDEN})
+    # visibilityState alone, which chatrendered.js asks: a page whose document.hidden is true holds no stream (live.js), so its thread is never drawn
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": HIDDEN + "; delete document.hidden;"})
     open_real(browser, served, monkeypatch, size)
     assert browser.evaluate("document.visibilityState") == "hidden"
     assert browser.evaluate("document.querySelectorAll('#chat > .msg').length") >= 1

@@ -57,21 +57,25 @@ class LastAnswer:
         return self._last[0]
 
 
+async def rows_doc(st, settings, _live_and_sleeping) -> dict:
+    """GET /api/sessions' answer."""
+    live = await run_in_threadpool(_live_and_sleeping)
+    await run_in_threadpool(lambda: S.attach_agent_ids(live, S.load_agent_rows(settings.sala_state_dir / "sessions.json")))
+    # the role and project lists as last read, refreshed behind the answer: a queued operation that ended since (or a project the page changed) is waited for
+    ended = await run_in_threadpool(SP.ops_ended, settings.sala_state_dir)
+    r = await st.roles.listed(ended)
+    scopes = S.group_sessions(live, r, await run_in_threadpool(S.side_records, settings.sala_state_dir / "side"), await st.pages.listed_types(ended))
+    await run_in_threadpool(st.read_state.annotate, scopes)   # sets each session's "unread_count" and "unread"
+    # "groups" is the same projects as a flat list, for clients that predate scopes
+    return {"scopes": scopes, "groups": [g for sc in scopes for g in sc["groups"]], "rolesError": st.roles.last_error}
+
+
 def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset) -> list[Route]:
     # the Overview's three stackshot reads, each a command that takes hundreds of milliseconds once its cache expires
     last_roles, last_roster, last_types = LastAnswer(st.roles.get), LastAnswer(st.roster.get), LastAnswer(st.pages.types)
 
     async def list_sessions(request: Request) -> Response:
-        live = await run_in_threadpool(_live_and_sleeping)
-        await run_in_threadpool(lambda: S.attach_agent_ids(live, S.load_agent_rows(settings.sala_state_dir / "sessions.json")))
-        # the role and project lists as last read, refreshed behind the answer: a queued operation that ended since (or a project the page changed) is waited for
-        ended = await run_in_threadpool(SP.ops_ended, settings.sala_state_dir)
-        r = await st.roles.listed(ended)
-        scopes = S.group_sessions(live, r, await run_in_threadpool(S.side_records, settings.sala_state_dir / "side"), await st.pages.listed_types(ended))
-        await run_in_threadpool(st.read_state.annotate, scopes)   # sets each session's "unread_count" and "unread"
-        # "groups" is the same projects as a flat list, for clients that predate scopes
-        return JSONResponse({"scopes": scopes, "groups": [g for sc in scopes for g in sc["groups"]],
-                             "rolesError": st.roles.last_error})
+        return JSONResponse(await rows_doc(st, settings, _live_and_sleeping))
 
     def _overview_rows(r: dict[str, dict], roster: dict, types: dict[str, str] | None) -> list[dict]:
         # the Board column is each agent's own board from stackshot's roster, never the home board's by default

@@ -161,7 +161,7 @@ def test_the_version_check_applies_what_the_config_tells_and_there_is_one_timer(
     assert "applyConfig(await r.json())" in check
     # the start and the 60 s check read the config through the same function; no second timer reads it
     assert JS.count("applyConfig(") == 3   # its definition, the start, the check
-    assert JS.count("setInterval(() => { if (!document.hidden) checkVersion(); }, 60000)") == 1   # a hidden page asks nothing
+    assert JS.count("setInterval(() => { if (!document.hidden && !resting()) checkVersion(); }, 60000)") == 1   # a hidden page asks nothing
     assert len(re.findall(r'fetch\("api/config"', JS)) == 1 and len(re.findall(r'apiFetch\("api/config"', JS)) == 1
     # the stream's first event hands both versions to the same function
     assert "noteVersion(d.version, d.styles)" in JS

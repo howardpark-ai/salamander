@@ -3,7 +3,8 @@
 
    count() resolves to { mine } (what waits on the owner; the feed's other numbers are not used) read from the board's signed-in count feed, or null when there is none to show: the board is not on this page's own origin (a
    fetch there would carry no sign-in), the feed does not answer, or its answer has no whole `mine`, or is no JSON. A caller never turns null into a zero. The answer (or the
-   failure) is kept for 30 s, so the rail and the drawer, which ask together, make one request.
+   failure) is kept for 30 s, so the rail and the drawer, which ask together, make one request. count(true) keeps it 1 s only: the chat
+   screen's stream said something changed (live.js).
 
    The feed's address is built by SalaAddress (address.js board.at): never by hand here. setFeed(url) swaps in a full address (a test's stub); setFeed(null) goes back. */
 (function () {
@@ -27,10 +28,10 @@
       return d && whole(d.mine) ? { mine: d.mine } : null;
     } catch { return null; }
   }
-  function count() {
+  function count(changed) {
     const url = feedUrl();
     if (!url) return Promise.resolve(null);
-    if (kept && kept.key === url && Date.now() - kept.at < KEEP_MS) return kept.value;
+    if (kept && kept.key === url && Date.now() - kept.at < (changed ? 1000 : KEEP_MS)) return kept.value;
     const value = read(url);
     kept = { at: Date.now(), value, key: url };
     return value;

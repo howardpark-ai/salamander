@@ -108,7 +108,8 @@ def test_the_thread_is_asked_for_and_drawn_while_the_session_s_row_is_still_on_i
     settled(browser)
     thread_is(browser, SHOWN)   # nothing twice, nothing lost
     assert browser.evaluate("[getText(), document.querySelector('#send').disabled]") == ["hello", False]
-    assert browser.evaluate("window.__streams") == [f"api/s/{os.getpid()}/stream?backlog=0"]
+    watch = "rows,chat,board,config,dialog,logincard,usagecard"
+    assert browser.evaluate("window.__streams.map((u) => u.split('&page=')[0])") == [f"api/stream?watch={watch}&pid={os.getpid()}&backlog=0"]
     # the stream's takeover kept what was on screen: the same nodes, never an empty or a loading chat between
     assert browser.evaluate("[window.__first === document.querySelector('#chat > .msg'), window.__emptied]") == [True, False]
 
@@ -145,7 +146,7 @@ def test_a_chat_session_that_is_not_running_keeps_no_thread_from_the_first_read(
     assert not browser.evaluate(f"document.querySelector('#title .name').textContent.includes({json.dumps(NAME)})")
     settled(browser)
     assert browser.evaluate("[document.querySelectorAll('#chat > .msg').length, document.body.classList.contains('chat-layer'), "
-                            "document.body.classList.contains('chat-early'), window.__streams]") == [0, False, False, []]
+                            "document.body.classList.contains('chat-early'), window.__streams.filter((u) => u.includes('pid='))]") == [0, False, False, []]
 
 
 def test_leaving_the_chat_before_the_row_answers_leaves_no_thread_behind(served, browser, monkeypatch):

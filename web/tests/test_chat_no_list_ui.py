@@ -1,6 +1,6 @@
 """The chat view reads no session list (static/app.js: loadSessionRows, GET api/chat/session), in a headless Chromium.
 
-The rule: the chat view asks for the one row it draws, never `api/sessions`: not at its start, not on the timer, not on coming back to the page.
+The rule: the chat view asks for the one row it draws, never `api/sessions`: not at its start, not on the stream's word or the timer, not on coming back to the page.
 The list carried one more job there: a message the page holds for a sleeping session goes in once that session is back. It still does.
 What a wrong answer costs: the list's wait is back on the chat, or a message the owner sent is never delivered.
 Runs when a Chromium is installed (conftest.py: `served`, `browser`), else is skipped. Names and texts are invented; `sala` is a stand-in."""
@@ -30,13 +30,17 @@ ASKED = """(() => {
   window.fetch = (url, opts) => { window.__asked.push(String(url)); return real(url, opts); };
   if (%s) { const every = window.setInterval.bind(window); window.setInterval = (f, ms, ...rest) => every(f, ms >= 10000 ? 500 : ms, ...rest); }
 })()"""
+# a browser whose stream never answers: the page keeps its timers
+NO_STREAM = "window.EventSource = class { static CLOSED = 2; get readyState() { return 0; } addEventListener() {} close() {} };"
 LIST_READS = "window.__asked.filter((u) => u === 'api/sessions' || u.startsWith('api/sessions?')).length"
 ROW_READS = "window.__asked.filter((u) => u.startsWith('api/chat/session?')).length"
 HELD = "JSON.parse(localStorage.getItem('salaweb.held') || '{}')['%s']" % SLEEPER
 
 
-def watch(browser, fast: bool = False) -> None:
+def watch(browser, fast: bool = False, stream: bool = True) -> None:
     browser.send("Page.enable")
+    if not stream:
+        browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": NO_STREAM})
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": ASKED % json.dumps(fast)})
 
 
@@ -46,18 +50,19 @@ def open_chat(browser, served, monkeypatch, size=PHONE) -> None:
     assert wait_for(browser, "document.querySelectorAll('#chat > .msg').length === 2 && state.byName.has(%s)" % json.dumps(NAME), 20.0)
 
 
+@pytest.mark.parametrize("stream", [True, False], ids=["stream", "timer"])
 @pytest.mark.parametrize("size", [PHONE, DESKTOP])
-def test_the_chat_view_asks_for_no_session_list_at_its_start_on_the_timer_or_on_return(served, browser, monkeypatch, size):
-    watch(browser, fast=True)
+def test_the_chat_view_asks_for_no_session_list_at_its_start_on_a_change_or_on_return(served, browser, monkeypatch, size, stream):
+    watch(browser, fast=True, stream=stream)
     open_chat(browser, served, monkeypatch, size)
     assert browser.evaluate("state.byName.get(%s).status" % json.dumps(NAME)) == "idle"
-    # the row is still followed: the session goes busy and the page learns it from the timer's read
+    # the row is still followed: the session goes busy and the page learns it from the stream's word, or from the timer's read
     record = served["settings"].claude_dir / "sessions" / f"{os.getpid()}.json"
     record.write_text(json.dumps({**json.loads(record.read_text()), "status": "busy"}))
     assert wait_for(browser, "state.byName.get(%s).status === 'busy'" % json.dumps(NAME), 20.0)
     before = browser.evaluate(ROW_READS)
     browser.evaluate("document.dispatchEvent(new Event('visibilitychange')); ''")
-    assert wait_for(browser, f"{ROW_READS} >= {before + 3}", 20.0)
+    assert wait_for(browser, f"{ROW_READS} >= {before + (1 if stream else 3)}", 20.0)
     assert browser.evaluate(LIST_READS) == 0, browser.evaluate("window.__asked")
 
 

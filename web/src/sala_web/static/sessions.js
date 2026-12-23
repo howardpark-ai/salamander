@@ -28,7 +28,7 @@ const statusText = (s) => (s && Object.hasOwn(STATUS_KEY, s) ? tl(STATUS_KEY[s])
 const sp = { laneDrag: false, laneRedraw: false, rows: [], key: null, dir: 1, timer: null, qtimer: null, ctimer: null, follow: null, tries: 0,
   qcards: [], ccard: null, scards: [], bcard: null, active: false,  // key null: the server's order (the sidebar's)
   laneIds: [],   // the lane cards' order as drawn (drawCards): the order of the Agents list's lane groups
-  loaded: false, note: null, qerr: null,    // loaded: sp.rows is an answer; note: the sessions line's key and vars; qerr: the cards' load error, so a language change draws them again
+  loaded: false, loadedAt: 0, note: null, qerr: null,    // loaded: sp.rows is an answer; note: the sessions line's key and vars; qerr: the cards' load error, so a language change draws them again
   quota: null, credit: null, spend: null, bedrock: null,  // the last answers of api/quota (its lanes), api/credit and api/spend, the details page draws its card from them; bedrock: api/bedrock-key's
   lane: null };                            // the lane whose details page is open: {id, record, state, error, loaded}
 // the project with its scope, as the sidebar groups them: "example/wiki"
@@ -377,6 +377,7 @@ async function load() {
     const data = await r.json();
     sp.rows = data.sessions || [];
     sp.loaded = true;
+    sp.loadedAt = Date.now();
     sp.note = data.rolesError ? { key: "ov.err.roles", vars: { error: data.rolesError } } : null;
     renderNote();
     render();
@@ -385,6 +386,13 @@ async function load() {
     sp.note = { key: "ov.err.sessions", vars: { msg: e.message }, bad: true };
     renderNote();
   }
+}
+
+// app.js: the Agents tab shows again. Its list is not polled while another tab shows, so rows older than one poll stay unseen until the new ones are in.
+function back() {
+  const table = document.getElementById("sp-table");
+  if (Date.now() - sp.loadedAt > REFRESH_MS) table.style.visibility = "hidden";
+  return load().finally(() => { table.style.visibility = ""; });
 }
 
 // a header click sorts by that column, a second reverses it, a third goes back to the sidebar's order
@@ -1420,5 +1428,5 @@ function redraw() { if (sp.loaded) render(); }
 function recards() { if (sp.ccard) { buildCards(); drawCards(); } }
 // a pull to refresh (v3-pull.js): the rows, the cards and, on a lane's page, its record
 const refresh = () => Promise.all([load(), loadCards(), laneLoad()]).then(() => {});
-return { start, stop, load, refresh, showLane, laneId, redraw, regroup, recards };
+return { start, stop, back, refresh, showLane, laneId, redraw, regroup, recards };
 })();

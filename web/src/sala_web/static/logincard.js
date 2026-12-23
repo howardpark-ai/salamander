@@ -93,7 +93,14 @@
   }
 
   function show(card) {
-    if (card && card.state === "done") { if (!cur.doneAt) cur.doneAt = Date.now(); if (Date.now() - cur.doneAt > DONE_SHOW_MS) card = null; } else cur.doneAt = 0;
+    if (card && card.state === "done") {
+      if (!cur.doneAt) {
+        cur.doneAt = Date.now();
+        const run = cur.run, shown = card;   // it goes after DONE_SHOW_MS with no further read
+        setTimeout(() => { if (run === cur.run && cur.doneAt) show(shown); }, DONE_SHOW_MS + 100);
+      }
+      if (Date.now() - cur.doneAt > DONE_SHOW_MS) card = null;
+    } else cur.doneAt = 0;
     if (!card) { if (cur.node) { cur.node.remove(); cur.node = null; } cur.sig = ""; return; }
     if (card.state !== cur.sig || !cur.node) {
       cur.sig = card.state;
@@ -106,10 +113,11 @@
 
   async function poll() {
     const run = cur.run, pid = cur.pid;
-    if (pid == null) return;
+    if (pid == null) return true;
     let d = null;
     try { const r = await fetch(`api/s/${pid}/logincard`, { cache: "no-store" }); if (r.ok) d = await r.json(); } catch { /* the next poll tries again */ }
-    if (run !== cur.run || cur.busy || !d) return;
+    if (run !== cur.run || cur.busy) return true;
+    if (!d) return false;
     show(d.card || null);
   }
 
@@ -121,7 +129,7 @@
     if (cur.pid === s.pid) { if (cur.node) place(cur.node); return; }
     stop();
     cur.pid = s.pid;
-    cur.timer = setInterval(() => { if (!document.hidden) poll(); }, POLL_MS);
+    cur.timer = setInterval(() => { if (!document.hidden && !window.SalaLive?.serving()) poll(); }, POLL_MS);   // an open stream says when to read (app.js)
     poll();
   }
 

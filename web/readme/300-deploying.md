@@ -34,8 +34,8 @@ What open browser windows see:
   again at every load.
 - **Compression.** The static files (the font, a woff2, and the PNG icons are compressed already), the pages and the JSON
   answers go out gzipped to a request that takes it (`compress.py`).
-- **The page** compares both with the ones it loaded, at the start of every stream, every 60 s while it is visible, and
-  when the tab comes back into view or gets focus (a hidden tab's timers ask the server nothing). A different page version shows a strip at the top, "sala was updated. Reload". A
+- **The page** compares both with the ones it loaded, at the start of every stream, every 60 s while it is visible (the chat
+  screen: when its stream says the config or the version changed), and when the tab comes back into view or gets focus (a hidden tab's timers ask the server nothing). A different page version shows a strip at the top, "sala was updated. Reload". A
   different styles version never does: the page copies each local sheet's `<link>` with the new `?v=` right after the old
   one and removes the old one when the copy has loaded (`swapStyles` in `app.js`), so the new styles are in force with
   no reload, and the scroll position, the composer's text and the open views stay as they were; a copy that fails to load

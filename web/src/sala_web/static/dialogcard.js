@@ -110,7 +110,7 @@
 
   async function poll() {
     const run = cur.run, pid = cur.pid;
-    if (pid == null) return;
+    if (pid == null) return true;
     let d = null;
     try {
       let r = await fetch(`api/s/${pid}/dialog`, { cache: "no-store" });
@@ -118,8 +118,8 @@
       if (r.status === 404 && cur.name) r = await fetch(`api/s/${pid}/dialog?name=${encodeURIComponent(cur.name)}`, { cache: "no-store" });
       if (r.ok) d = await r.json();
     } catch { /* the next poll tries again */ }
-    if (run !== cur.run || cur.busy) return;   // another session was selected, or an answer is on its way
-    if (!d) return;
+    if (run !== cur.run || cur.busy) return true;   // another session was selected, or an answer is on its way
+    if (!d) return false;
     if (cur.mode === "idle" && !d.card) {   // not waiting and nothing shown: no card, and nothing said to the thread
       show(null); cur.read = false; tell();
       return;
@@ -141,7 +141,8 @@
   // not be checked", can open while the registry still says busy. The server draws a card only for a screen that shows a numbered dialog with no
   // prompt box under it, so a busy session mid-turn answers no card.
   const modeOf = (s) => (!s ? "" : s.status === "waiting" ? "waiting" : (s.status === "idle" || s.status === "busy" || s.status === "unknown" || !s.status) && s.pid > 0 ? "idle" : "");
-  const every = (mode) => setInterval(() => { if (!document.hidden) poll(); }, mode === "waiting" ? POLL_MS : IDLE_POLL_MS);
+  // an open stream says when the pane's card differs (app.js): the timer reads only without one
+  const every = (mode) => setInterval(() => { if (!document.hidden && !window.SalaLive?.serving()) poll(); }, mode === "waiting" ? POLL_MS : IDLE_POLL_MS);
   function sync(s) {
     const mode = modeOf(s);
     if (!mode) { if (cur.pid != null) stop(); return; }

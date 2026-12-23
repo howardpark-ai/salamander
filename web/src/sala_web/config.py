@@ -23,7 +23,8 @@ def card_on(name: str) -> bool:
     return sala_setting(name, "off").lower() in ("1", "on", "yes", "true")
 
 
-def _config_path() -> str:
+def config_path() -> str:
+    """sala's config file: $SALA_CONFIG, else ~/.config/salamander/config."""
     return os.environ.get("SALA_CONFIG") or str(Path.home() / ".config" / "salamander" / "config")
 
 
@@ -35,7 +36,7 @@ def sala_setting(name: str, default: str = "") -> str:
     v = os.environ.get(name)
     if v:
         return v
-    path = _config_path()
+    path = config_path()
     found = ""
     try:
         with open(path, encoding="utf-8") as f:
@@ -192,7 +193,7 @@ PROFILE_NAME_MAX = 10
 
 def profile_dir() -> Path:
     """The folder `profile` beside sala's config file: what the owner set for the chat session on the page (profile.py writes it)."""
-    return Path(_config_path()).parent / "profile"
+    return Path(config_path()).parent / "profile"
 
 
 def profile_state(key: str) -> dict:
@@ -225,7 +226,7 @@ def avatars() -> dict[str, tuple[Path, int]]:
     changed shows at the next page load, with no restart."""
     found: dict[str, tuple[Path, int]] = {}
     try:
-        for p in (Path(_config_path()).parent / "avatars").iterdir():
+        for p in (Path(config_path()).parent / "avatars").iterdir():
             if p.suffix in AVATAR_TYPES and SESSION_NAME_RE.fullmatch(p.stem) and p.is_file():
                 at = p.stat().st_mtime_ns
                 if p.stem not in found or at > found[p.stem][1]:

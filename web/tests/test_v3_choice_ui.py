@@ -35,7 +35,7 @@ IDLE = pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
 
 # api/chat (the strip) answers `chat`, nothing waiting; api/chat/thread stays the server's. api/s/<pid>/dialog answers `window.__card` and a post answers
 # `window.__reply` ({status, body}); a post that is taken (ok) ends the question. Every read is kept with its time in `window.__gets`, every post in
-# `window.__posts`, every address asked in `window.__pids`
+# `window.__posts`, every address asked in `window.__pids`, every stream the page opens in `window.__streams` (WORD says a topic changed on the newest one)
 STUB = """(() => {
   if (window.top !== window) return;
   const real = window.fetch.bind(window), json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json" } });
@@ -56,7 +56,11 @@ STUB = """(() => {
     }
     return real(url, opts);
   };
+  window.__streams = [];
+  window.EventSource = class extends window.EventSource { constructor(...a) { super(...a); window.__streams.push(this); } };
 })()"""
+# the stream's `changed {topic: dialog}`, as the server says it
+WORD = "window.__streams.at(-1).dispatchEvent(new MessageEvent('changed', { data: JSON.stringify({ topic: 'dialog' }) })); "
 
 
 def open_v3(browser, served, monkeypatch, size, card, dark=False, path="v3/chat") -> None:
@@ -156,9 +160,10 @@ def test_a_tap_on_an_option_answers_once_with_the_questions_words_and_the_card_g
 def test_a_stale_card_answers_nothing_and_says_so(served, browser, monkeypatch):
     open_v3(browser, served, monkeypatch, PHONE, choice(3))
     card_up(browser)
-    # the pane's question changed under the card: the server refuses the answer (its words differ) and the card is not taken
-    browser.evaluate("window.__reply = { status: 409, body: { ok: false, changed: true } }; window.__card = " + json.dumps({**choice(2), "text": "Another question\n1. A\n2. B"}) + "; ''")
-    browser.evaluate("document.querySelector('#v3-choice > .q-card button.q-opt').click(); ''")
+    # the pane's question changed under the card: the server refuses the answer (its words differ) and the card is not taken. The change and the
+    # tap are one script: the stream's word of the dialog can come at any time, and between two it would draw the new question before the tap
+    browser.evaluate("window.__reply = { status: 409, body: { ok: false, changed: true } }; window.__card = " + json.dumps({**choice(2), "text": "Another question\n1. A\n2. B"}) +
+                     "; document.querySelector('#v3-choice > .q-card button.q-opt').click(); ''")
     assert wait_for(browser, "window.__posts.length === 1", 10.0)
     assert wait_for(browser, "document.getElementById('send-status').textContent === 'The question changed. Read it again.'", 5.0)
     assert browser.evaluate("window.__posts[0].expect") == choice(3)["text"]
@@ -168,10 +173,14 @@ def test_a_stale_card_answers_nothing_and_says_so(served, browser, monkeypatch):
 
 
 @WAITING
-def test_a_waiting_session_is_read_at_most_once_in_two_seconds_and_nothing_else_is_read(served, browser, monkeypatch):
+def test_a_waiting_session_is_not_polled_under_the_stream_and_at_most_once_in_two_seconds_without_it(served, browser, monkeypatch):
     open_v3(browser, served, monkeypatch, PHONE, choice(3))
     card_up(browser)
+    time.sleep(2.0)                                                  # the stream's first word of each topic is in
     browser.evaluate("window.__gets.length = 0; ''")
+    time.sleep(5.0)
+    assert browser.evaluate("window.__gets") == [], "the open stream says when the pane's card differs"
+    browser.evaluate("state.es.close(); window.__gets.length = 0; ''")
     time.sleep(7.0)
     gets = browser.evaluate("window.__gets")
     assert 2 <= len(gets) <= 4, gets                                 # one in 2 s: at most 30 in a minute
@@ -184,6 +193,8 @@ def test_nothing_is_read_while_the_page_is_hidden(served, browser, monkeypatch):
     open_v3(browser, served, monkeypatch, PHONE, choice(3))
     card_up(browser)
     browser.evaluate("Object.defineProperty(document, 'hidden', { get: () => true, configurable: true }); window.__gets.length = 0; ''")
+    # no visibilitychange, so the stream stays open: a word on it reads nothing either
+    browser.evaluate(WORD + "''")
     time.sleep(5.0)
     assert browser.evaluate("window.__gets.length") == 0
 

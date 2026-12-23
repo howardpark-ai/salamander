@@ -37,7 +37,8 @@ SETTINGS (sala's config file, read at every tick, so a change needs no restart):
   SALA_PUSH_PREVIEW    line (default: who, and the first line) | kind (only the kind of event, no text)
   SALA_PUSH_QUIET      off (default) | quiet hours HH:MM-HH:MM, in sala's time zone (SALA_TZ)
 
-NOTHING IS SENT while a sala page is visible on any device (Presence), and what happens then is dropped: the owner is looking. During quiet
+NOTHING IS SENT while a sala page is visible on any device (Presence), and what happens then is dropped: the owner is looking. A chat screen
+posts nothing while idle, so before a message goes out its page is asked and has CONFIRM_S to answer that it is visible. During quiet
 hours events are kept and sent as one message when the hours end. A conversation has one notification (the same `tag`, so a newer message
 replaces the older one); each Your move item has its own. A Your move item with no address of its own opens the chat, as a chat reply does:
 when both come within PAIR_S the second arrives without sound.
@@ -51,6 +52,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import threading
 import time
 from datetime import datetime
 from typing import NamedTuple
@@ -79,6 +81,7 @@ STATE_FILE = "push-state.json"
 TICK_S = 5.0
 START_GRACE_S = 20.0          # after a start, the open pages need a moment to say they are visible
 PRESENCE_TTL_S = 25.0         # a visible page says so every 10 s (static/v3-push.js)
+CONFIRM_S = 5.0               # how long a message waits for a page with an open stream to answer that it is visible
 PAGES_MAX = 100
 RECORD_WAIT_S = 90.0          # an unlabelled reply waits this long for the Stop hook's record; with none by then it is an answer
 RECORD_WITHIN_S = 300         # a record this long after a reply is still that reply's
@@ -137,23 +140,84 @@ def in_quiet(quiet: tuple[int, int] | None, at: float) -> bool:
     return start <= minute < end if start <= end else minute >= start or minute < end
 
 
+def mark_viewed(settings) -> None:
+    """A sala page of the owner's is in view: touch the file `viewed` beside the app's socket, which a deploy reads before it restarts the
+    app (deploy.sh, the quiet wait)."""
+    try:
+        (settings.socket.parent / "viewed").touch(mode=0o600)
+    except OSError:
+        pass   # the deploy then restarts without waiting
+
+
 class Presence:
-    """Which pages are visible now: each says so again and again, and one that stops is forgotten after PRESENCE_TTL_S."""
+    """Which pages are visible now. A page says so with a POST (static/v3-push.js), and one that stops is forgotten after PRESENCE_TTL_S.
+
+    The chat screen posts nothing while idle. Its open stream (routes_stream.py) only says that the page can be asked, and holds nothing
+    back by itself: a page that lost its network leaves a stream open here. So before a message would go out with no page known to be
+    visible, ask() has the streams say `here` and waits CONFIRM_S for a page to answer with that POST."""
 
     def __init__(self, clock=time.monotonic):
         self._clock = clock
-        self._pages: dict[str, float] = {}
+        self._pages: dict[str, float] = {}      # page -> until when its POST counts
+        self._open: dict[str, float] = {}       # page -> until when its stream makes it worth asking
+        self._hidden: dict[str, float] = {}     # page -> when it last said it is not visible, or did not answer
+        self._asks = 0
+        self._waiting = False
+        self._answered = threading.Event()
+
+    def now(self) -> float:
+        return self._clock()
+
+    def listening(self, page: str, since: float) -> bool:
+        """`page` has a stream open since `since`. Nothing is noted, and False, if it said it is hidden, or did not answer, after that."""
+        if self._hidden.get(page, float("-inf")) >= since:
+            return False
+        self._keep(self._open, page, self._clock() + PRESENCE_TTL_S)
+        return True
 
     def beat(self, page: str, visible: bool) -> None:
         self._pages.pop(page, None)
         if visible:
-            self._pages[page] = self._clock() + PRESENCE_TTL_S
-            while len(self._pages) > PAGES_MAX:
-                del self._pages[next(iter(self._pages))]
+            self._hidden.pop(page, None)
+            self._keep(self._pages, page, self._clock() + PRESENCE_TTL_S)
+            self._answered.set()
+        else:
+            self._open.pop(page, None)
+            self._keep(self._hidden, page, self._clock())
+
+    @staticmethod
+    def _keep(kept: dict[str, float], page: str, value: float) -> None:
+        kept.pop(page, None)
+        kept[page] = value
+        while len(kept) > PAGES_MAX:
+            del kept[next(iter(kept))]
 
     def visible(self) -> bool:
         now = self._clock()
         return any(until > now for until in list(self._pages.values()))
+
+    def asking(self) -> int:
+        """The number of the question that waits for an answer, 0 when none does."""
+        return self._asks if self._waiting else 0
+
+    def ask(self) -> bool:
+        """Whether a page with an open stream answers that it is visible. Blocks up to CONFIRM_S, so never call it on the event loop.
+        A page that does not answer is not asked again until it posts or opens a new stream."""
+        now = self._clock()
+        asked = [page for page, until in list(self._open.items()) if until > now]
+        if not asked:
+            return False
+        self._answered.clear()
+        self._asks += 1
+        self._waiting = True
+        self._answered.wait(CONFIRM_S)
+        self._waiting = False
+        if self.visible():
+            return True
+        for page in asked:
+            self._open.pop(page, None)
+            self._hidden[page] = self._clock()
+        return False
 
 
 def same_ask(before: str, now: str) -> bool:
@@ -298,7 +362,7 @@ class Notifier:
             tags = {e["tag"] for e in events}
             held = [h for h in held if h["tag"] not in tags]
             batches = ([(held + events, True)] if len(held) + len(events) > 1 else [(held, False)]) if held else [([e], False) for e in events]
-        visible = bool(batches) and self.presence.visible()
+        visible = bool(batches) and (self.presence.visible() or self.presence.ask())
         silent = [] if visible else [not combined and self._rang_already(state, batch[0]) for batch, combined in batches]
         # saved before the sends: a restart in the middle loses a message rather than sending it twice
         WP.write_private(self.path, json.dumps(state).encode())

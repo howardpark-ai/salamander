@@ -514,7 +514,7 @@ def test_a_change_on_the_board_reaches_the_phone(rig, tmp_path):
                 return cache.watched(), cache.items()
 
             watched, shown = asyncio.run(read())
-            assert set(shown[0]) == {"id", "subject", "url", "kind"}, "the page's rows are as they were"
+            assert set(shown[0]) == {"id", "subject", "url", "kind", "rev"}, "the page gets the revision and no other watch-only field"
             return rig.tick(watched)
 
         assert len(pushed()) == 1

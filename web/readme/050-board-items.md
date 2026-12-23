@@ -27,10 +27,11 @@ token (HTTP 401)", "stackshot unreachable (…)") and nothing is retried before 
 `overdue` `false`, so `board.py` leaves out the kind and the date. No page reads these fields now (the picker uses the id and the
 subject); the route keeps sending them as stackshot's interface describes (`docs/stackshot-contracts.md`).
 
-The page polls `api/board-items` once a minute while it is visible (and once on coming back after 5 s hidden), with a
-few quick follow-ups while a first answer is still `pending`. Nothing waits for it: the first paint does not, and the picker says
-"No open board items of the running sessions are known yet" until the first answer lands. Sessions' names are taken from the live
-registry, so a retired pane stops being asked on the next round.
+The page polls `api/board-items` once a minute while it is visible (and once on coming back after 5 s hidden; on the chat
+screen it asks when its stream says the answer changed, *The chat session*), with a few quick follow-ups while a first
+answer is still `pending`. Nothing waits for it: the first paint does not, and the picker says
+"No open board items of the running sessions are known yet" until the first answer lands. Sessions' names are taken from
+the live registry, so a retired pane stops being asked on the next round.
 
 
 
