@@ -376,8 +376,11 @@ tmux kill-session -t =sala-test-ghr 2>/dev/null
 
 echo "== the runner passes a no-spawner throwaway and the note stays on the archived marker"
 out=$(spawn sala-test-anyrun "$(uuid 114)")
+: > "$POSTS"
 enq_as "$PO" retire sala-test-anyrun --from sala-test-owner; IDA=$ID
+has "$OUT" "queued op $IDA" && ! has "$OUT" "one post" && ok "the queued line promises the owner no post for a throwaway's retire" || bad "queued line: $OUT"
 rc=$(runop "$IDA")
+[ ! -s "$POSTS" ] && ok "a throwaway's retire that succeeded posts nothing" || bad "posted: $(<"$POSTS")"
 [ "$(dval "$IDA" state)" = done ] && [ "$(dval "$IDA" nowords)" = "$NW_ANY" ] && ! tmux has-session -t =sala-test-anyrun 2>/dev/null && ok "queued by owner, run: done, session gone, the archived marker keeps '$NW_ANY'" || bad "anyrun: rc=$rc marker: $(cat "$OPS/done/$IDA.op" "$OPS/$IDA.op" 2>/dev/null | tail -8) log: $(tail -5 "$HOME/run.out")"
 dropall
 
