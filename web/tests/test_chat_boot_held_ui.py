@@ -91,7 +91,7 @@ def released_at(seen: list[dict]) -> float:
 def test_a_chat_session_that_is_not_running_shows_the_page_as_it_is(served, browser, monkeypatch, size):
     prepare(browser, served, monkeypatch)
     load(browser, served, monkeypatch, size, "chat", chat="demo-absent")
-    said = EN_T["app.notRunning"].replace("{name}", "demo-absent")
+    said = EN_T["app.notRunning"].replace("{name}", LABEL)
     until(browser, f"!!{NAME_EL} && {NAME_EL}.textContent === {json.dumps(said)} && {LET_GO}")
     until(browser, f"document.getElementById('chat').textContent.includes({json.dumps(EN_T['app.ref.none'])})")   # the server's answer replaces the plain not-live line
     seen = frames(browser)
@@ -103,30 +103,30 @@ def test_a_sleeping_chat_session_shows_the_page_as_it_is(wake, served, browser, 
     wake.sleeper(name="demo-asleep")
     prepare(browser, served, monkeypatch)
     load(browser, served, monkeypatch, PHONE, "chat", chat="demo-asleep")
-    until(browser, f"!!{NAME_EL} && {NAME_EL}.textContent === 'demo-asleep' && !!document.querySelector('#title .dot.sleeping') && {LET_GO}")
+    until(browser, f"!!{NAME_EL} && {NAME_EL}.textContent === '{LABEL}' && !!document.querySelector('#title .dot.sleeping') && {LET_GO}")
     seen = frames(browser)
     assert released_at(seen) < 8000
-    assert seen[-1]["head"] == "demo-asleep", seen[-1]
+    assert seen[-1]["head"] == LABEL, seen[-1]
 
 
 def test_a_failed_read_of_the_sessions_shows_the_page_as_it_is(served, browser, monkeypatch):
     prepare(browser, served, monkeypatch, fail=["api/chat/session"])   # the chat view reads its own row, not the list
     load(browser, served, monkeypatch, PHONE, "chat")
-    said = EN_T["app.notRunning"].replace("{name}", NAME)
+    said = EN_T["app.notRunning"].replace("{name}", LABEL)
     until(browser, f"!!{NAME_EL} && {NAME_EL}.textContent === {json.dumps(said)} && {LET_GO}", 40.0)
     seen = frames(browser)
     released_at(seen)
     assert seen[-1]["head"] == said, seen[-1]
 
 
-def test_a_failed_read_of_the_chat_lets_the_session_s_name_show_after_the_time_limit(served, browser, monkeypatch):
+def test_a_failed_read_of_the_chat_leaves_the_label_the_page_was_served_with(served, browser, monkeypatch):
     prepare(browser, served, monkeypatch, fail=["api/chat$"])
     load(browser, served, monkeypatch, PHONE, "chat")
-    until(browser, f"!!{NAME_EL} && {NAME_EL}.textContent === '{NAME}' && {LET_GO} && document.querySelectorAll('#chat > .msg').length >= 1", 40.0)
+    until(browser, f"{CHAT_DRAWN}", 40.0)
     seen = frames(browser)
-    assert released_at(seen) >= 10000
-    assert any(f["hold"] and f["msgs"] and f["head"] == "" for f in seen), "the thread was drawn while the name waited"
-    assert seen[-1]["head"] == NAME, seen[-1]
+    assert released_at(seen) < 8000, "let go by what the page drew, not by the time limit"
+    assert not any(f["raw"] == NAME for f in seen), "the session's own name was written"
+    assert seen[-1]["head"] == LABEL, seen[-1]
 
 
 def test_a_script_error_shows_the_page_as_it_is(served, browser, monkeypatch):

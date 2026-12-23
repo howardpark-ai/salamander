@@ -8,6 +8,7 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
        sala job list [--unplaced]
        sala job on NAME [--by WHO]
        sala job off NAME [--by WHO]
+       sala job run NAME [--by WHO]
        sala job set-project NAME PROJECT [--checkout DIR] [--quiet]
        sala job set-runs-with NAME PLACEMENT [--checkout DIR] [--quiet]
        sala job set-record NAME|--all [--checkout DIR] [--quiet]
@@ -38,9 +39,11 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
   on|off  switch a job of `list`: off stops its timer and keeps it stopped across a reboot (a marker file in <state folder>/job-off/ and a drop-in
           NAME.timer.d/sala-job-off.conf beside the timer: never `systemctl disable`, which deletes the link of a linked unit), on starts it again.
           A job already in the state asked for is left as it is (exit 0, nothing logged). Every change adds one line to <state folder>/job-switch.log:
-          time (UTC), who, job, from, to. WHO: --by WHO (the web gives the signed-in owner), else the calling session's name (SALA_SESSION_ID looked
+          a JSON object with switched_at (UTC), switched_by, name, machine, account, enabled, from, to. switched_by: --by WHO (the web gives the signed-in owner), else the calling session's name (SALA_SESSION_ID looked
           up in the registry), else the shell's user. An unknown NAME, a package's timer and a system-scope job are refused (exit 1); the web page's
           switch (POST /api/jobs/NAME/switch) runs this same verb. `remove` also clears what `off` left.
+  run     start a job's service once, now, without waiting for its timer. Refused for an off job, a job a start condition holds back on this box
+          (a standby copy), a system-scope job and a name `list` does not hold. One line in job-switch.log, the same object with from "-", to "run".
   set-project  writes X-Project=PROJECT into a job's service file in git (replaces the line, or adds it after X-Model-Lane=) and prints what to
           commit (--quiet: not that); a flow-pr repo (salamander) needs the worktree as --checkout. A system-scope job (its unit file in /etc/systemd/system links to the git file) is edited the same way, with no root. A unit rendered from a template (stackshot's) is refused: edit the template.
   set-runs-with  writes X-Runs-With=PLACEMENT (servers | sessions | home) into a job's service file in git (replaces the line, or adds it after X-Project=) and
@@ -92,7 +95,7 @@ USAGE
 }
 case "${1:-}" in
     ''|-h|--help|help) job_usage; [ -n "${1:-}" ] || exit 2; exit 0 ;;
-    add|list|on|off|remove|relink|check|set-project|set-runs-with|set-record|unset-record)   # the stackshot client's place and the state folder go to python only when the config sets them (python defaults the same way)
+    add|list|on|off|run|remove|relink|check|set-project|set-runs-with|set-record|unset-record)   # the stackshot client's place and the state folder go to python only when the config sets them (python defaults the same way)
         [ -n "${SALA_STACKSHOT_DIR+x}" ] && export SALA_STACKSHOT_DIR; [ -n "${SALA_STACKSHOT_CLIENT+x}" ] && export SALA_STACKSHOT_CLIENT; export SALA_STATE_DIR; [ -n "${SALA_JOB_GITHUB+x}" ] && export SALA_JOB_GITHUB; [ -n "${SALA_UNIT_PROJECT_MAP+x}" ] && export SALA_UNIT_PROJECT_MAP
         exec python3 -I -S "$SALA_ROOT/lib/unitjob.py" "$@" ;;
     alert|set-alert|check-alerts)   # lib/jobalert.py. A green run with no failed marker is the common case (every job's ExecStopPost=): it ends here, in no python

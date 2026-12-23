@@ -51,6 +51,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+from . import chatstore as CS
 from . import outbox as OB
 from . import schedules as SCH
 from . import sessionref as SREF
@@ -590,9 +591,9 @@ def run(params: Params, projects_dir: Path, registry_path: Path, roles: dict[str
             break
         agent = directory.agent(tf.sid)
         cat = "sub" if tf.sub else agent.role
-        cut = None                  # epoch s from which this file's assistant text is not quoted
+        cut = None                  # chatstore.sends_only_since (epoch ms): the rule under which this file's assistant text is not quoted
         if quiet and not tf.sub and SREF.is_ref(SimpleNamespace(name=agent.name, agent_id=agent.key), quiet[0]):
-            cut = quiet[1] / 1000
+            cut = quiet[1]
         try:
             f = open(tf.path, "rb")
         except OSError:
@@ -632,7 +633,7 @@ def run(params: Params, projects_dir: Path, registry_path: Path, roles: dict[str
                 ts = _epoch(d.get("timestamp"))
                 if ts is None or ts < params.since or ts > params.until:
                     continue
-                unsent = cut is not None and ts >= cut and d.get("type") == "assistant" and d.get("isApiErrorMessage") is not True
+                unsent = CS.withheld(cut, ts * 1000) and d.get("type") == "assistant" and d.get("isApiErrorMessage") is not True
                 for kind, tool, text in entries(d, bool(tf.sub)):
                     if unsent and kind == "messages":
                         continue

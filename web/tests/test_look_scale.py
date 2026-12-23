@@ -178,4 +178,4 @@ def test_the_script_registers_the_worker_has_no_old_icons_and_checks_at_the_comm
     assert m and 'stroke-width="2"' in m.group(0) and "2.2" not in m.group(0)
     # the title is sala's own, with no mark in front of it
     assert 'let wantTitle = "sala";' in src
-    assert re.search(r"function setTitle\(t\) \{ wantTitle = t; document\.title = t; \}", src)
+    assert re.search(r'function setTitle\(t\) \{ wantTitle = t \|\| "sala"; document\.title = wantTitle; \}', src)

@@ -9,7 +9,9 @@ Standard library only, no model call anywhere; run as `python3 -I -S unitjob.py 
            daemon-reload, enable --now; the system scope only prints the root command. Prints what to commit; commits nothing.
   on NAME [--by WHO] | off NAME [--by WHO]   switch a job on or off: off stops its timer and keeps it stopped across a reboot (a marker file under the state folder's job-off/
                                  and a drop-in beside the timer; never `systemctl disable`, which would delete the link of a linked unit), on starts it again;
-                                 every change appends one line to <state folder>/job-switch.log (time, who, job, from, to)
+                                 every change appends one line to <state folder>/job-switch.log: a JSON object with
+                                 switched_at, switched_by, name, machine, account, enabled, from, to
+                                 `run NAME` starts the service once and appends one with from "-", to "run"
   list [--unplaced]   our timers (not shipped by a package): name, repo, schedule, lane, project, runs with (servers, sessions, home or unplaced), in git yes/no, scope, state (on or off);
                                  --unplaced: only the jobs with no valid placement
   set-project NAME PROJECT [--checkout DIR] [--quiet]   write X-Project=PROJECT into the service's git file (replacing one, or after X-Model-Lane=); prints what to commit
@@ -32,7 +34,7 @@ The gap logic mirrors web/src/sala_web/schedules.py (`unit_file_state`, the not-
 a unit file under /usr/ or /lib/ is a package's and never ours), reading files instead of asking systemd, so a pass costs file reads and
 no systemctl call.
 """
-import fcntl, functools, os, re, shlex, shutil, subprocess, sys, tempfile, time
+import fcntl, functools, getpass, json, os, re, shlex, shutil, socket, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # run with -I -S: the script's folder is not on the path by itself
 import jobalert   # the failure alert's two unit lines (lib/jobalert.py)
 import jobrun   # the run record's wrapper words in a service's ExecStart= (lib/jobrun.py)
@@ -759,7 +761,13 @@ def switch_who(by):
 
 
 def log_switch(who, name, was, now):
-    line = "\t".join((time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), who, name, was, now)) + "\n"
+    """One JSON object a line. `from` / `to` are on | off; a run is `from` "-", `to` "run", on a job that is enabled."""
+    try:
+        account = getpass.getuser()
+    except Exception:
+        account = "unknown"
+    line = json.dumps({"switched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "switched_by": who, "name": name, "machine": socket.gethostname(),
+                       "account": account, "enabled": now != "off", "from": was, "to": now}, ensure_ascii=False) + "\n"
     os.makedirs(state_dir(), exist_ok=True)
     fd = os.open(os.path.join(state_dir(), SWITCH_LOG), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
     try:
@@ -853,6 +861,36 @@ def cmd_switch(args, to):
             die("could not start %s.timer: %s" % (name, one_line(r.stderr)[:200]), verb, 1)
     log_switch(who, name, was, to)
     say("%s switched %s (was %s)" % (name, to, was))
+    return 0
+
+
+def cmd_run(args):
+    """Start the job's service once, now. Refused for an off job and for one a start condition holds back (a standby copy must not run)."""
+    pos, o = parse_flags(args, {"--by": ("by", 0)}, "run")
+    if len(pos) != 1:
+        die("give the job's name", "run")
+    name = pos[0]
+    if not NAME_RE.match(name):
+        die("%r is not a job name" % name, "run")
+    row = next((r for r in scan(load_repos()) if r["timer"] == name + ".timer"), None)
+    if row is None:
+        die("no job %r in `sala job list`: sala job runs only the jobs it lists" % name, "run", 1)
+    if row["scope"] != "user":
+        die("%s is a system-scope job: sala never uses root; run it yourself, as root" % name, "run", 1)
+    if is_off(name):
+        die("%s is off: switch it on first" % name, "run", 1)
+    shown = ctl("show", name + ".timer", "--property=ConditionResult,ConditionTimestamp,ActiveState")
+    if shown.returncode != 0:
+        die("could not read %s.timer: %s" % (name, one_line(shown.stderr)[:200]), "run", 1)
+    state = dict(line.split("=", 1) for line in shown.stdout.splitlines() if "=" in line)
+    if state.get("ConditionResult") == "no" and state.get("ConditionTimestamp") and state.get("ActiveState") != "active":
+        die("%s is on standby here (a start condition holds it back): it is not run" % name, "run", 1)
+    who = switch_who(o.get("by"))
+    r = ctl("start", "--no-block", row["service"])
+    if r.returncode != 0:
+        die("could not start %s: %s" % (row["service"], one_line(r.stderr)[:200]), "run", 1)
+    log_switch(who, name, "-", "run")
+    say("%s asked to run now" % name)
     return 0
 
 
@@ -1089,7 +1127,7 @@ def drop_job_rows(name):
     """Take the job's rows out of this machine's tables in sala's config folder: the lines whose key is exactly the job (a pattern that covers more stays)."""
     base = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "salamander")
     plain = (name, name + ".timer")
-    for table, keys in (("job-boards.tsv", plain), ("job-descriptions.ko.tsv", plain), ("job-groups.tsv", plain), ("job-flow.tsv", plain + (name + ".service",))):
+    for table, keys in (("job-boards.tsv", plain), ("job-descriptions.ko.tsv", plain), ("job-groups.tsv", plain), ("job-flow.tsv", plain + (name + ".service",)), ("job-safety.tsv", plain)):
         path = os.path.realpath(os.path.join(base, table))
         tmp = None
         try:
@@ -1407,9 +1445,9 @@ def cmd_unset_record(args):
 def main(argv):
     verb = argv[0] if argv else ""
     fn = {"add": cmd_add, "list": cmd_list, "remove": cmd_remove, "relink": cmd_relink, "check": cmd_check, "set-project": cmd_set_project,
-          "set-runs-with": cmd_set_runs_with, "set-record": cmd_set_record, "unset-record": cmd_unset_record, "on": cmd_on, "off": cmd_off}.get(verb)
+          "set-runs-with": cmd_set_runs_with, "set-record": cmd_set_record, "unset-record": cmd_unset_record, "on": cmd_on, "off": cmd_off, "run": cmd_run}.get(verb)
     if fn is None:
-        print("usage: sala job add|list|on|off|remove|relink|check|set-project|set-runs-with|set-record|unset-record …  (sala job --help)", file=sys.stderr)
+        print("usage: sala job add|list|on|off|run|remove|relink|check|set-project|set-runs-with|set-record|unset-record …  (sala job --help)", file=sys.stderr)
         return 2
     return fn(argv[1:]) or 0
 

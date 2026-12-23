@@ -1,9 +1,10 @@
 "use strict";
 /* The Jobs page (/jobs; #jobs-pane in index.html, jobs.css): every recurring job of the user's boards, whatever machine runs it (the page's scope is the boards, not a machine; a job both machines hold is ONE row: the switch is this machine's copy's, the copy that runs gives the next run, a failed result of either copy shows with its machine, and the open row has the runs of each), one TABLE A CATEGORY SECTION (the groups of the
    owner's job-groups.tsv, in its order, each under a heading with its job count; "Other" last; one flat table when the owner set no groups), one job a row. It writes nothing of its
-   own but the switch: the list is api/jobs (jobs.py: this machine from the schedules reading, the other over ssh, read only) and the on/off switch is
-   POST api/jobs/<job>/switch, the same `sala job on|off` the command line runs (a job switched on another machine's side shows its switch at full weight and a click opens a note
-   that it is switched where it runs). Columns: a big arrow that opens the row, Status (the switch), Job (the
+   own but the switch and run-now: the list is api/jobs (jobs.py: this machine from the schedules reading, the other over ssh) and the writes are
+   POST api/jobs/<job>/switch and /run with the copy's machine, the same `sala job on|off|run` the command line runs, on that machine. A job on two machines
+   has a switch and a run button a copy. A copy with no switch (a system-scope job) shows its switch at full weight and a click opens a note
+   that it is switched where it runs. Switching off a safety job (the row's `safety`) asks once more first. Columns: a big arrow that opens the row, Status (the switch), Job (the
    job's own one-line description in bold, its name small under it; the name alone when the unit has no description), Schedule (in words), Machine and Latest
    result. An open row holds the machine, the board, the lane, the last and the next run, the job's last five runs (api/schedules/<job>/runs for this machine's copy,
    api/jobs/<job>/runs, read over ssh, for a copy on another machine; a job with two copies has both lists, each under its machine: time, length, result, and the line of what the run processed when the run record has one) and an "All runs" link to the job's own page
@@ -22,7 +23,7 @@
    `el`, `apiFetch`, `tl`, `laneLabel`, `explainPlace`, `expEl` and `scheduleWords` come from app.js, shared.js, i18n.js and schedules-words.js (used at call time).
    Everything else stays in this closure. */
 const jobsPage = (() => {
-const jb = { job: null, jobOn: "", data: null, error: null, filter: "all", open: new Set(), runs: new Map(), sort: { col: null, dir: 1 }, fil: { onoff: "", job: "", schedule: "", result: "" }, busy: new Set(), swErr: new Map(), swTip: new Set(), named: new Set(), seq: 0, tries: 0, timer: 0, bound: false, active: false };
+const jb = { job: null, jobOn: "", data: null, error: null, filter: "all", open: new Set(), runs: new Map(), sort: { col: null, dir: 1 }, fil: { onoff: "", job: "", schedule: "", result: "" }, busy: new Set(), swErr: new Map(), swTip: new Set(), ask: new Map(), ran: new Set(), named: new Set(), seq: 0, tries: 0, timer: 0, bound: false, active: false };
 const $in = (sel) => document.querySelector("#jobs-pane " + sel);
 const COLUMNS = [   // [id, name, why, what it reads]
   ["onoff", "jobs.col.onoff", "jobs.help.onoff", "jobs.reads.onoff"],
@@ -218,58 +219,98 @@ const isCron = (r) => r.kind === "cron";
 const noSwitch = (r) => (isCron(r) ? "jobs.sw.cron" : r.readonly ? "jobs.sw.viewOnly" : null);
 const noLane = (r) => isCron(r) || (!!r.readonly && !r.lane);
 
-/* ---------- the switch ---------- */
-/* a job whose running copy is on the second machine keeps its switch at full weight: a click opens a note (a second click, a press elsewhere or Escape shuts it) that the job is switched where it runs; nothing is written */
-const tipId = (r) => "jb-swtip-" + keyOf(r).replace(/[^A-Za-z0-9_-]/g, "_");
-function switchEl(r) {
-  const on = r.state === "on", k = keyOf(r), open = !r.switchable && jb.swTip.has(k);
-  const b = el("button", { type: "button", class: "jb-sw", role: "switch", "aria-checked": String(on), "aria-label": r.name, "data-sw": k, "data-away": r.switchable ? null : "1",
-    "aria-describedby": open ? tipId(r) : null, disabled: jb.busy.has(k) }, el("span", { class: "jb-knob" }));
-  b.addEventListener("click", (e) => { e.stopPropagation(); if (r.switchable) flip(r); else tipToggle(r); });
+/* ---------- the switch and run-now ---------- */
+/* A target is one copy of a row that the page may act on: the row itself when it has one copy, else each copy, under its own machine. A copy that has no
+   switch (`switchable` false) keeps it at full weight: a click opens a note (a second click, a press elsewhere or Escape shuts it) that the job is
+   switched where it runs; nothing is written. */
+const twin = (r) => copiesOf(r).filter((c) => !c.readonly).length > 1;
+const targetsOf = (r) => (twin(r)
+  ? copiesOf(r).map((c) => ({ r, key: copyKey(r, c), machine: c.machine, state: c.state, held: c.held, switchable: c.switchable, readonly: c.readonly }))
+  : [{ r, key: keyOf(r), machine: r.machine, state: r.state, held: copiesOf(r).some((c) => c.machine === r.machine && c.held), switchable: r.switchable, readonly: r.readonly }]);
+const tipId = (t) => "jb-swtip-" + t.key.replace(/[^A-Za-z0-9_-]/g, "_");
+function switchEl(t) {
+  const open = !t.switchable && jb.swTip.has(t.key);
+  const b = el("button", { type: "button", class: "jb-sw", role: "switch", "aria-checked": String(t.state === "on"), "aria-label": twin(t.r) ? tl("jobs.sw.copy", { name: t.r.name, machine: t.machine }) : t.r.name,
+    "data-sw": t.key, "data-away": t.switchable ? null : "1", "aria-describedby": open ? tipId(t) : null, disabled: jb.busy.has(t.key) }, el("span", { class: "jb-knob" }));
+  b.addEventListener("click", (e) => { e.stopPropagation(); if (t.switchable) flip(t); else tipToggle(t); });
   return b;
 }
-const swTip = (r, cls) => (!r.switchable && jb.swTip.has(keyOf(r)) ? el("div", { class: cls, id: tipId(r), role: "note", text: tl("jobs.sw.runsOn", { machine: machinesOf(r).join(", ") }) }) : null);
-function tipToggle(r) {
-  const k = keyOf(r), was = jb.swTip.has(k);
+const swTip = (t, cls) => (!t.switchable && jb.swTip.has(t.key) ? el("div", { class: cls, id: tipId(t), role: "note", text: tl("jobs.sw.runsOn", { machine: twin(t.r) ? t.machine : machinesOf(t.r).join(", ") }) }) : null);
+function tipToggle(t) {
+  const was = jb.swTip.has(t.key);
   jb.swTip.clear();
-  if (!was) jb.swTip.add(k);
+  if (!was) jb.swTip.add(t.key);
   render();
-  const b = [...document.querySelectorAll("#jb-sections .jb-sw")].find((x) => x.dataset.sw === k);
+  const b = [...document.querySelectorAll("#jb-sections .jb-sw")].find((x) => x.dataset.sw === t.key);
   if (b) b.focus({ preventScroll: true });
+}
+const button = (cls, key, text, onClick) => {
+  const b = el("button", { type: "button", class: cls, "data-for": key, disabled: jb.busy.has(key), text });
+  b.addEventListener("click", (e) => { e.stopPropagation(); onClick(); });
+  return b;
+};
+/* run now: only for a copy that is on and that no start condition holds back (`sala job run` refuses the others) */
+const runButton = (t) => (t.switchable && t.state === "on" && !t.held ? button("jb-run", t.key, tl("jobs.run.now"), () => send(t, "run")) : null);
+/* what the last press on a copy left to say: the question before a safety job is switched off, a run that was asked for, or an error */
+function notes(t) {
+  const kind = jb.ask.get(t.key), err = jb.swErr.get(t.key);
+  return [kind ? el("div", { class: "jb-swnote jb-ask", role: "alertdialog", "aria-label": t.r.name }, el("div", { text: tl(SAFETY[kind] || SAFETY.unknown, { name: t.r.name, machine: t.machine }) }),
+    button("jb-run jb-ask-yes", t.key, tl("jobs.safety.yes"), () => send(t, "off", true)), button("jb-run jb-ask-no", t.key, tl("jobs.safety.no"), () => { jb.ask.delete(t.key); render(); })) : null,
+    jb.ran.has(t.key) ? el("div", { class: "jb-swnote", role: "status", text: tl("jobs.run.asked") }) : null,
+    err ? el("div", { class: "jb-swnote jb-swerr", role: "alert", text: err }) : null].filter(Boolean);
+}
+const SAFETY = { fencing: "jobs.safety.fencing", standby: "jobs.safety.standby", backup: "jobs.safety.backup", unknown: "jobs.safety.unknown" };
+const stateText = (s) => el("span", { class: "jb-swstate", text: tl(s === "on" ? "jobs.sw.on" : "jobs.sw.off") });
+/* one copy's controls; under its machine's name when the job has more than one */
+function copyControls(t) {
+  const name = twin(t.r) ? el("div", { class: "jb-swmach", text: t.machine }) : null;
+  const body = t.readonly ? [stateText(t.state), el("div", { class: "jb-swnote jb-swcron", text: tl("jobs.sw.viewOnly") })]
+    : [el("div", { class: "jb-swrow" }, switchEl(t), stateText(t.state)), runButton(t), swTip(t, "jb-swtip"), ...notes(t)];
+  return el("div", { class: "jb-swcol", "data-copy": t.key }, name, ...body.filter(Boolean));
 }
 function switchCell(r) {
   if (isCron(r)) return el("div", { class: "jb-swcol" }, el("div", { class: "jb-swnote jb-swcron", text: tl("jobs.sw.cron") }));   // no switch that does nothing
-  if (r.readonly) return el("div", { class: "jb-swcol" }, el("div", { class: "jb-swstate", text: tl(r.state === "on" ? "jobs.sw.on" : "jobs.sw.off") }), el("div", { class: "jb-swnote jb-swcron", text: tl("jobs.sw.viewOnly") }));
-  const k = keyOf(r), note = jb.swErr.get(k);
-  return el("div", { class: "jb-swcol" }, el("div", { class: "jb-swrow" }, switchEl(r), el("span", { class: "jb-swstate", text: tl(r.state === "on" ? "jobs.sw.on" : "jobs.sw.off") })),
-    swTip(r, "jb-swtip"), note ? el("div", { class: "jb-swnote jb-swerr", role: "alert", text: note }) : null);
+  if (r.readonly) return el("div", { class: "jb-swcol" }, stateText(r.state), el("div", { class: "jb-swnote jb-swcron", text: tl("jobs.sw.viewOnly") }));
+  return el("div", { class: "jb-copies" }, ...targetsOf(r).map(copyControls));
 }
-async function flip(r) {
-  const k = keyOf(r), to = r.state === "on" ? "off" : "on";
-  if (jb.busy.has(k) || !r.switchable) return;
+function flip(t) {
+  const to = t.state === "on" ? "off" : "on";
+  if (to === "off" && t.r.safety) { jb.ask.set(t.key, t.r.safety); jb.ran.delete(t.key); render(); return; }
+  send(t, to);
+}
+/* the state after a switch, on the row of the current data (a reload may have replaced jb.data while the POST ran; gone: nothing to set) */
+function setState(t, to) {
+  const cur = jb.data && jb.data.jobs.find((x) => x.name === t.r.name && (keyOf(x) === keyOf(t.r)));
+  if (!cur) return;
+  if (cur.machine === t.machine) cur.state = to;
+  for (const c of copiesOf(cur)) if (c.machine === t.machine) { c.state = to; if (to === "off") c.next = null; }
+  if (to === "off") {   // the next run is that of a copy still on, one that runs first (jobs.py `arrange`)
+    const left = copiesOf(cur).filter((c) => c.state === "on"), run = left.find((c) => !c.held) || left[0];
+    cur.next = (run && run.next) || null;
+  }
+}
+const ERRORS = { unreachable: "jobs.err.unreachable", older: "jobs.err.older" };
+async function send(t, action, confirm = false) {
+  const k = t.key;
+  if (jb.busy.has(k) || !t.switchable) return;
   jb.busy.add(k);
-  jb.swErr.delete(k);
+  jb.swErr.delete(k); jb.ask.delete(k); jb.ran.delete(k);
   render();
+  const run = action === "run";
   try {
-    const res = await fetch("api/jobs/" + encodeURIComponent(r.name) + "/switch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state: to }) });
+    const body = { ...(run ? {} : { state: action }), machine: t.machine, ...(confirm ? { confirm: true } : {}) };
+    const res = await fetch("api/jobs/" + encodeURIComponent(t.r.name) + (run ? "/run" : "/switch"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const d = await res.json().catch(() => null);
-    if (!res.ok || !d || !d.ok) throw new Error((d && d.error) || tl("common.serverAnswered", { status: res.status }));
-    // a reload may have replaced jb.data while the POST ran: set the state on the row of the current data (gone: nothing to set)
-    const cur = jb.data && jb.data.jobs.find((x) => keyOf(x) === k);
-    if (cur) {
-      cur.state = to;
-      for (const c of copiesOf(cur)) if (c.machine === cur.machine) { c.state = to; if (to === "off") c.next = null; }
-      if (to === "off") {   // the next run is that of a copy still on, one that runs first (jobs.py `arrange`)
-        const left = copiesOf(cur).filter((c) => c.state === "on"), run = left.find((c) => !c.held) || left[0];
-        cur.next = (run && run.next) || null;
-      }
-    }
+    if (d && d.confirm) jb.ask.set(k, d.confirm);   // the list changed since the page was read: ask now
+    else if (!res.ok || !d || !d.ok) throw new Error(d && ERRORS[d.code] ? tl(ERRORS[d.code]) : (d && d.error) || tl("common.serverAnswered", { status: res.status }));
+    else if (run) jb.ran.add(k);
+    else setState(t, action);
   } catch (e) {
-    jb.swErr.set(k, tl("jobs.sw.failed", { error: e && e.message ? e.message : String(e) }));
+    jb.swErr.set(k, tl(run ? "jobs.run.failed" : "jobs.sw.failed", { error: e && e.message ? e.message : String(e) }));
   }
   jb.busy.delete(k);
   render();
-  if (!jb.swErr.has(k)) load();   // the next run of a job that was switched on is the server's to say
+  if (!jb.swErr.has(k) && !jb.ask.has(k)) load();   // the next run of a job that was switched on is the server's to say
 }
 
 /* ---------- an open row ---------- */
@@ -430,10 +471,14 @@ function listRows(rows) {
     const k = keyOf(r), l = labels(r), shown = jb.named.has(k);
     const line = el("button", { type: "button", class: "jb-pn", "aria-expanded": String(shown), text: l.title, lang: l.lang || null });
     line.addEventListener("click", () => { if (jb.named.has(k)) jb.named.delete(k); else jb.named.add(k); render(); });
-    return [el("div", { class: "jb-pr" + (failed(r) ? " jb-fail" : ""), "data-key": k }, noSwitch(r) ? el("span", { class: "jb-swgap", "aria-hidden": "true" }) : switchEl(r), line, el("span", { class: "jb-prs" }, ...[resultNode(r), oldFailureNote(r)].filter(Boolean))),
+    const one = noSwitch(r) || twin(r) ? null : targetsOf(r)[0];   // two copies: their controls have a block of their own under the line
+    const extra = one ? [runButton(one), ...notes(one)].filter(Boolean) : [];
+    return [el("div", { class: "jb-pr" + (failed(r) ? " jb-fail" : ""), "data-key": k }, one ? switchEl(one) : el("span", { class: "jb-swgap", "aria-hidden": "true" }), line, el("span", { class: "jb-prs" }, ...[resultNode(r), oldFailureNote(r)].filter(Boolean))),
       shown ? el("div", { class: "jb-pname" }, l.sub ? el("div", { text: tl("jobs.name", { name: r.name }) }) : null,
         el("div", {}, el("span", { class: "jb-mach", text: machineText(r) })), ...(noSwitch(r) ? [el("div", { class: "jb-k", text: tl(noSwitch(r)) })] : []),
-        el("div", {}, allRunsLink(r))) : null, swTip(r, "jb-pname")].filter(Boolean);
+        el("div", {}, allRunsLink(r))) : null,
+      !noSwitch(r) && twin(r) ? el("div", { class: "jb-pcopies" }, ...targetsOf(r).map(copyControls)) : null,
+      extra.length ? el("div", { class: "jb-pcopies" }, ...extra) : null, one ? swTip(one, "jb-pname") : null].filter(Boolean);
   });
 }
 /* the chips are the boards: "All", one a board of the rows (by name), and "No board" for the jobs the table has no entry for */
@@ -534,6 +579,7 @@ function bind() {
   });
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || e.isComposing) return;
+    if (jb.ask.size && document.body.classList.contains("jobs-open")) { jb.ask.clear(); render(); e.preventDefault(); e.stopPropagation(); return; }
     if (jb.swTip.size && document.body.classList.contains("jobs-open")) { jb.swTip.clear(); render(); e.preventDefault(); e.stopPropagation(); return; }
     const open = openTips();
     if (!open.length) return;
@@ -543,7 +589,7 @@ function bind() {
   $in("#jb-reload").addEventListener("click", () => { jb.error = null; load(true); });
 }
 function show(job = null, machine = "") { bind(); jb.active = true; jb.job = job; jb.jobOn = machine; if (job !== null) jb.runs.clear(); filters(); render(); load(); }   // read again each time the page opens
-function hide() { jb.active = false; jb.seq++; clearTimeout(jb.timer); for (const b of openTips()) tip(b, false); }
+function hide() { jb.active = false; jb.ask.clear(); jb.ran.clear(); jb.seq++; clearTimeout(jb.timer); for (const b of openTips()) tip(b, false); }
 SalaI18n.onChange(() => { if (jb.bound) { filters(); render(); } });
 return { show, hide };
 })();

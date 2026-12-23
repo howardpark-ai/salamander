@@ -446,15 +446,25 @@ SalaAddress.named((name) => {
   return Date.now() - state.listAt > LIST_STALE_MS ? null : "";
 });
 const chatEntryOn = () => !!(chatView.data && chatView.data.configured);
+// the chat session's entry as known: api/chat's answer, and until it has answered the display name the served page carries
+const chatKnown = () => chatView.data || { configured: true, name: document.querySelector("script[data-chat-name]")?.getAttribute("data-chat-name") || "" };
+const chatLabel = () => { const d = chatKnown(); return d.configured === true && typeof d.name === "string" ? d.name : ""; };
 // the owner's count in the first list: his moves (stackshot's list)
 const chatMoveCount = (d) => (d.waiting || []).length;
 // the session row the entry stands for: hidden from the list while the entry exists
-const isChatRow = (s) => !!s && s.chat === true && chatEntryOn();
+const isChatRow = (s) => !!s && s.chat === true && !!chatLabel();
 const chatSelected = () => { const s = state.selected && state.byName.get(state.selected); return inChatView(s); };
 // the chat's thread is on screen ahead of any selection (chatlayer.js early)
 const chatAhead = () => state.selected === null && document.body.classList.contains("chat-early");
 // the open session wears the chat's label (the header, the tab's title): the chat session, in its chat view
 const isChatHere = (s) => isChatRow(s) && inChatView(s);
+// what the header, the tab's title, the pill and the notices call session `name`: the chat session's label in its chat view, else its own name. The list may
+// not be read yet, so the chat session is also known by the name the page was served with
+const shownName = (name, s) => {
+  const isChat = s ? s.chat === true : name === chatSessionName();
+  const here = !V3 || (state.chatOpen && name === state.selected);
+  return sessionLabelFrom(chatKnown(), isChat && here, name);
+};
 const unreadSessions = () => liveSessions().filter((s) => !isChatRow(s));
 async function loadChatMarks() {
   if (chatView.reading) { chatView.again = true; return; }
@@ -478,14 +488,14 @@ function chatStripSoon() {
 // what api/chat said last: the entry and, while the chat session is open, the strip
 function chatMarks(d) {
   if (!d || typeof d !== "object") return;
-  const was = chatEntryOn(), label = chatLabelKey(), wasHere = isChatHere(state.current);   // wasHere: the open session wore the label before this answer
+  const was = chatEntryOn(), had = !!chatLabel(), label = chatLabelKey(), wasHere = isChatHere(state.current);   // wasHere: the open session wore the label before this answer
   chatView.data = d;
   if (d.configured) {
     const ids = new Set((d.waiting || []).map((w) => w.id));
     if (chatView.seen === null) chatView.seen = ids;
     else for (const id of ids) if (!chatView.seen.has(id)) { chatView.seen.add(id); chatView.fresh.add(id); }   // a move that came since the last answer is "new"
   }
-  if (was !== chatEntryOn()) renderSidebar(); else paintChatEntry();   // the session's own row comes or goes with the entry
+  if (was !== chatEntryOn() || had !== !!chatLabel()) renderSidebar(); else paintChatEntry();   // the session's own row comes or goes with the entry
   chatSync();
   // the label came, changed or went while the chat session is open (it wore it before this answer, or does now): its header and the tab title are drawn again
   // (updateHeader; no other session has a label). "Went" needs wasHere: once the entry is off, isChatRow is false and the old label would stay
@@ -495,7 +505,7 @@ function chatMarks(d) {
   if (to) { selectSession(to, { force: true }); checkSoon(); }   // checkSoon: api/config again, a rename often comes with the display name (chatName) the thread's author label wears
 }
 // the chat session's label as api/chat last gave it ("" when none): it changes when the label comes, is renamed or goes
-const chatLabelKey = () => (chatEntryOn() ? chatView.data.session + "\n" + chatView.data.name : "");
+const chatLabelKey = () => (chatLabel() ? chatSessionName() + "\n" + chatLabel() : "");
 
 // The group's name in the strip's words (the pinned line, its titles, the panel's label) and on the sidebar's entry (its tooltip, its chip) is the one stackshot serves with the list (api/chat `group`:
 // {en, ko}), so a rename there reaches these words with no change here. sala's own copy ("chat.group") is the fallback only: no served group, a malformed one, or a Korean
@@ -1540,7 +1550,7 @@ function mergeOrder(visibleNew, full, saved, maxStale = Infinity) {
 // the tab title is the app's ("sala"): re-assert it if anything (e.g. the framed
 // terminal) changes it
 let wantTitle = "sala";
-function setTitle(t) { wantTitle = t; document.title = t; }
+function setTitle(t) { wantTitle = t || "sala"; document.title = wantTitle; }   // "": a name not known yet
 new MutationObserver(() => { if (document.title !== wantTitle) document.title = wantTitle; })
   .observe(document.querySelector("title"), { childList: true, characterData: true, subtree: true });
 
@@ -1625,11 +1635,12 @@ function updateHeader(s) {
   state.current = s;
   $("#title .dot").className = "dot " + dotClass(s.status);
   $("#title .dot").title = s.status || "";
-  $("#title .name").textContent = s.name;
   // the open session IS the chat session (isChatRow): the header's name and the tab's title say the label the sidebar's entry shows, and the real name is
-  // the name's tooltip (a span inside it, which the next write of the name's text removes). Any other session: the line above, its name, no tooltip
-  const shown = isChatHere(s) ? sessionLabelFrom(chatView.data, s.name) : s.name;
-  if (shown !== s.name) $("#title .name").replaceChildren(el("span", { title: s.name, text: shown }));
+  // the name's tooltip (a span inside it, which the next write of the name's text removes). Any other session: its name, no tooltip. Written once: the real name
+  // is never on the page ahead of the label
+  const shown = shownName(s.name, s);
+  if (shown === s.name) $("#title .name").textContent = s.name;
+  else $("#title .name").replaceChildren(el("span", { title: s.name, text: shown }));
   // the bar keeps the dynamic badge only (working / needs input); the menu's Session section has the static facts: its
   // role, its lane, and the tmux name only when it differs (the session name already says scope and project). The status
   // badge may sit in that section's row list (folded), so the rows are replaced, not the whole list
@@ -3261,8 +3272,9 @@ function retitle() {
   else if (on("search-open")) { setTitle(tl("common.search")); $("#title .name").textContent = tl("common.search"); }
   else if (state.current && state.selected) updateHeader(state.current);
   else {
-    setTitle(state.selected || "sala");
-    $("#title .name").textContent = state.selected ? tl("app.notRunning", { name: state.selected }) : tl("ui.hdr.selectSession");
+    const shown = state.selected && shownName(state.selected);
+    setTitle(shown || "sala");
+    $("#title .name").textContent = !state.selected ? tl("ui.hdr.selectSession") : shown ? tl("app.notRunning", { name: shown }) : "";
     layoutHeader();
   }
 }
@@ -3386,8 +3398,9 @@ function selectSession(name, { force = false } = {}) {
   const chat = $("#chat");
   if (!s) {
     state.current = null;
-    setTitle(name || "sala");
-    $("#title .name").textContent = name ? tl("app.notRunning", { name }) : tl("ui.hdr.selectSession");
+    const shown = name && shownName(name);
+    setTitle(shown || "sala");
+    $("#title .name").textContent = !name ? tl("ui.hdr.selectSession") : shown ? tl("app.notRunning", { name: shown }) : "";
     clearHeaderBadges();
       $("#title .dot").className = "dot";
     layoutHeader();
@@ -3427,9 +3440,10 @@ function paintSleeping(s) {
   if (state.selected !== s.name || state.sleepView !== s.name) return;
   const w = waking.get(s.name);
   const when = sleptAt(s.sleeping);
-  const line = !w ? tl(when ? "app.sleeping.band" : "app.sleeping.bandNoTime", { name: s.name, when })
-    : w.state === "failed" ? tl("app.sleeping.failed", { name: s.name, why: w.error || "?" })
-    : w.state === "late" ? tl("app.sleeping.late", { name: s.name }) : w.state === "queued" ? tl("app.sleeping.queued", { name: s.name }) : tl("app.sleeping.waking", { name: s.name });
+  const shown = shownName(s.name, s);
+  const line = !w ? tl(when ? "app.sleeping.band" : "app.sleeping.bandNoTime", { name: shown, when })
+    : w.state === "failed" ? tl("app.sleeping.failed", { name: shown, why: w.error || "?" })
+    : w.state === "late" ? tl("app.sleeping.late", { name: shown }) : w.state === "queued" ? tl("app.sleeping.queued", { name: shown }) : tl("app.sleeping.waking", { name: shown });
   const again = !w || w.state === "failed" || w.state === "late";
   const band = $("#sleep-band");
   band.hidden = false;
@@ -3442,7 +3456,7 @@ function paintSleeping(s) {
 function paintSleepNote(s) {
   const when = sleptAt(s.sleeping);
   const chat = $("#chat");
-  chat.replaceChildren(el("div", { class: "empty sleeping-note" }, el("p", { text: when ? tl("app.sleeping.body", { name: s.name, when }) : tl("app.sleeping.bodyNoTime", { name: s.name }) })));
+  chat.replaceChildren(el("div", { class: "empty sleeping-note" }, el("p", { text: when ? tl("app.sleeping.body", { name: shownName(s.name, s), when }) : tl("app.sleeping.bodyNoTime", { name: shownName(s.name, s) }) })));
   for (const p of state.pending) if (p.session === s.name) chat.append(p.node);
   olderReset(null);
   updateJump();
@@ -3452,10 +3466,10 @@ async function showSleeping(s) {
   state.sleepView = s.name;
   $("#title .dot").className = "dot sleeping";
   $("#title .dot").title = tl("app.sleeping.tag");
-  $("#title .name").textContent = s.name;
+  $("#title .name").textContent = shownName(s.name, s);
   clearHeaderBadges();
   titleBar.status.replaceChildren(el("span", { class: "pill sleeping", text: tl("app.sleeping.tag") }));
-  setTitle(s.name);
+  setTitle(shownName(s.name, s) || "sala");
   layoutHeader();
   $("#chat").replaceChildren(el("div", { class: "empty", text: tl("app.loadingTranscript"), "data-i18n": "app.loadingTranscript" }));
   olderReset(null);
@@ -4616,7 +4630,7 @@ function pendingNode(p) {
     // waiting for the session it was sent to, which is asleep: the wake's state is the band's and the bubble's too; Edit takes the message back
     const w = waking.get(p.session);
     const failed = !!w && w.state === "failed";
-    box.append(el("div", { class: "note" + (failed ? " err" : ""), text: failed ? tl("app.pend.heldFailed", { name: p.session, why: w.error || "?" }) : tl("app.pend.held", { name: p.session }) }),
+    box.append(el("div", { class: "note" + (failed ? " err" : ""), text: failed ? tl("app.pend.heldFailed", { name: shownName(p.session), why: w.error || "?" }) : tl("app.pend.held", { name: shownName(p.session) }) }),
       el("div", { class: "note-actions" },
         ...(!w || failed ? [el("button", { type: "button", text: tl(failed ? "app.sleeping.retry" : "app.sleeping.wake"), onclick: () => wakeSleeper(p.session) })] : []),
         el("button", { type: "button", text: tl("app.pend.edit"), onclick: () => editPending(p) })));

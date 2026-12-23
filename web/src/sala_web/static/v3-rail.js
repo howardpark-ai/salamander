@@ -389,7 +389,8 @@
       sessions = [...state.byName.values()];
       selected = state.selected || null;
       on = !!state.prefs && state.prefs.v3Advanced === true;
-      chat = chatView.data && chatView.data.configured ? chatView.data : null;
+      // ahead of api/chat's answer the chat session is the one the page was served with, so it is not read as another session
+      chat = chatView.data ? (chatView.data.configured ? chatView.data : null) : { configured: true, session: chatSessionName() };
       const front = chat && sessions.find((s) => s.name === chat.session);
       plain = !!front && front.name === selected && !inChatView(front);   // the chat session is open as a plain session view (#s=<name>)
     } catch { /* the page's state is not there yet: nothing to draw */ }

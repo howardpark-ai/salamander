@@ -1,8 +1,9 @@
-"""GET /api/jobs and POST /api/jobs/<job>/switch: the recurring jobs of both machines and their on/off switch (jobs.py).
+"""GET /api/jobs, POST /api/jobs/<job>/switch and /run: the recurring jobs of both machines, their on/off switch and run-now (jobs.py).
 
-Both are the owner's (app.py's `owned`: the sign-in guard of every route, then the owner list). GET /api/schedules is unchanged beside them.
-The switch runs the verb itself, `sala job on|off NAME --by <the signed-in owner>`, so the page and the command line share one code path, one
-state file and one log. It reaches only this machine's own jobs: the other machine is read over ssh and never written.
+All are the owner's (app.py's `owned`: the sign-in guard of every route, then the owner list). GET /api/schedules is unchanged beside them.
+A switch or a run is the verb itself, `sala job on|off|run NAME --by <the signed-in owner>`, so the page and the command line share one code
+path, one state file and one log. A copy on the other machine gets the same verb there over ssh (jobs.py `peer_act`); a second user's and a
+Windows machine's rows have no write.
 """
 
 from __future__ import annotations
@@ -48,26 +49,67 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
         out = await run_in_threadpool(peer_runs.get, name, request.query_params.get("fresh") == "1")
         return JSONResponse(out, headers=HEAD)
 
-    async def switch_job(request: Request) -> Response:
+    async def do(request: Request, name: str, action: str, machine: str | None) -> Response:
+        """One action on the copy of `name` on `machine` (None: this machine's)."""
+        who = await run_in_threadpool(owners.email_of, request) or "owner"
+        if machine is None or machine == JB.machine_name():
+            machine = JB.machine_name()
+            rc, words = await run_in_threadpool(JB.switch, settings.sala_cmd, name, action, who)
+        else:
+            theirs = await run_in_threadpool(peers.get)
+            if theirs["state"] == "ok" or theirs.get("kept"):
+                if machine != theirs["machine"]:
+                    return _err(404, "no copy of this job on that machine can be switched from this page")
+            elif theirs["state"] == "off":
+                return _err(404, "no other machine is set (SALA_JOBS_PEER)")
+            else:   # never heard from: its name is not known, so nothing is sent to it
+                return _err(502, "the other machine did not answer: nothing was changed", code="unreachable" if theirs["state"] == "unreachable" else "older")
+            state, rc, words = await run_in_threadpool(peers.act, action, name, who)
+            if state == "unreachable":
+                return _err(502, "the other machine did not answer: the change may or may not have been made, reload to see", code="unreachable")
+            if state != "ok":
+                return _err(502, "the other machine did not confirm it (it may run an older version); reload to see", code="older")
+        if rc == 0:
+            return JSONResponse({"ok": True, "job": name, "machine": machine, "state": action, "message": words}, headers=HEAD)
+        if rc == 1:
+            return _err(404 if " no job " in f" {words} " else 409, words)
+        return _err(502, "the switch did not run" if action != "run" else "the job was not started")
+
+    async def posted(request: Request, allowed: set[str]):
+        """(job name, body) of a POST, or the refusal."""
         name = request.path_params["job"]
         if not JB.NAME_RE.match(name):
             return _err(404, "no such job")
         body = await read_json_post(request)
         if isinstance(body, Response):
             return body
-        to = body.get("state") if isinstance(body, dict) and set(body) == {"state"} else None
+        if not isinstance(body, dict) or not set(body) <= allowed or not isinstance(body.get("machine", ""), str):
+            return _err(400, "body may hold only " + ", ".join(sorted(allowed)))
+        return name, body
+
+    async def switch_job(request: Request) -> Response:
+        got = await posted(request, {"state", "machine", "confirm"})
+        if isinstance(got, Response):
+            return got
+        name, body = got
+        to = body.get("state")
         if to not in ("on", "off"):
             return _err(400, 'body must be {"state": "on"} or {"state": "off"}')
-        who = await run_in_threadpool(owners.email_of, request) or "owner"
-        rc, words = await run_in_threadpool(JB.switch, settings.sala_cmd, name, to, who)
-        if rc == 0:
-            return JSONResponse({"ok": True, "job": name, "state": to, "message": words}, headers=HEAD)
-        if rc == 1:
-            return _err(404 if " no job " in f" {words} " else 409, words)
-        return _err(502, "the switch did not run")
+        kind = SCH.safety_of(name, SCH.job_safety()) if to == "off" else None
+        if kind and body.get("confirm") is not True:
+            return _err(409, f"this is a safety job ({kind}): switching it off needs confirm", confirm=kind)
+        return await do(request, name, to, body.get("machine"))
+
+    async def run_job(request: Request) -> Response:
+        got = await posted(request, {"machine"})
+        if isinstance(got, Response):
+            return got
+        name, body = got
+        return await do(request, name, "run", body.get("machine"))
 
     return [
         Route("/api/jobs", owned(get_jobs)),
         Route("/api/jobs/{job}/runs", owned(get_runs)),
         Route("/api/jobs/{job}/switch", owned(switch_job), methods=["POST"]),
+        Route("/api/jobs/{job}/run", owned(run_job), methods=["POST"]),
     ]

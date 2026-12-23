@@ -522,7 +522,7 @@ class Notifier:
                 if record is not None and record["class"] == "pre-answer":
                     label = "pre-answer"
             state["done"][reply["uuid"]] = at
-            wanted = wanted and (since is None or reply["ts"] < since)
+            wanted = wanted and not CS.withheld(since, reply["ts"])
             line = first_line(reply["text"], owner, turn.by) if wanted and label != "pre-answer" else ""
             if line and not rings_for_owner(turn, reply["text"], owner):
                 line = ""
