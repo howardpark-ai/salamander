@@ -2,7 +2,8 @@
 (state(), check(), install(); synchronous, returning strings) lets the foot draw the app's update row (#v3-app-update) above the version rows, which are above the account row (the account row is the very bottom of the panel).
 The tests give the page a fake bridge before its scripts run. No bridge, no row; the row shows the app's text (a Korean default when the app sent
 none) and, when the app names an action, a button that calls install(); the state is read when the drawer opens and about every second while an
-update is under way, and no longer once it settles or the drawer is shut. All names are invented."""
+update is under way or just after a tap or an opening check (the app changes state late), and no longer once it settles or the drawer is shut.
+All names are invented."""
 
 from __future__ import annotations
 
@@ -19,10 +20,10 @@ ROW = "document.getElementById('v3-app-update')"
 
 # the fake bridge: window.__b.st is what state() answers (an object, or a raw string in .raw); .calls counts each method
 FAKE = """(() => {
-  const b = window.__b = { st: %s, raw: null, calls: { state: 0, check: 0, install: 0 }, onInstall: null };
+  const b = window.__b = { st: %s, raw: null, calls: { state: 0, check: 0, install: 0 }, onInstall: null, onCheck: null };
   window.SalaAppBridge = {
     state() { b.calls.state++; return b.raw !== null ? b.raw : JSON.stringify(b.st); },
-    check() { b.calls.check++; return "ok"; },
+    check() { b.calls.check++; if (b.onCheck) b.onCheck(b); return "ok"; },
     install() { b.calls.install++; if (b.onInstall) b.onInstall(b); return "ok"; },
   };
 })();"""
@@ -206,3 +207,40 @@ def test_an_odd_answer_breaks_nothing_and_injects_nothing(served, browser, raw):
         assert got["text"] == "<img src=x onerror=window.pwned=1>"
     else:
         assert got["text"] is None
+
+
+def late(st: dict) -> str:
+    """A fake hook for an app that takes the call on its own thread: the new state is there only a moment after the call returned."""
+    return "(b) => { setTimeout(() => { b.st = %s; }, 400); }" % json.dumps(st)
+
+
+# what the app can report after a tap, in the words it has always had: ready to install and canceled are "available", refused is "failed"
+LATE = {
+    "downloading": state("downloading", percent=3, text="Downloading 3%"),
+    "installing": state("installing", text="Installing", action="Check"),
+    "ready": state("available", text="Ready to install", action="Install"),
+    "canceled": state("available", text="Canceled", action="Update"),
+    "failed": state("failed", text="Download failed", action="Try again"),
+    "refused": state("failed", text="Install refused", action="Try again"),
+}
+
+
+@pytest.mark.parametrize("served", [FRONT], indirect=True)
+@pytest.mark.parametrize("new", list(LATE.values()), ids=list(LATE))
+def test_the_row_shows_a_state_the_app_takes_after_the_tap_returned(served, browser, new):
+    open_page(browser, served, state("available", text="Update available", action="Update"))
+    browser.wait_ready(f"!!{ROW}")
+    wait_ms(browser, 3500)   # past the reading that follows the opening check
+    browser.evaluate("window.__b.onInstall = %s" % late(new))
+    browser.evaluate(f"{ROW}.querySelector('button').click()")
+    wait_ms(browser, 1500)
+    assert row(browser) == {"text": new["text"], "button": new["action"] or None, "kind": new["update"]}
+
+
+@pytest.mark.parametrize("served", [FRONT], indirect=True)
+def test_the_row_appears_when_the_opening_check_answers_after_it_returned(served, browser):
+    open_page(browser, served, state("none"), drawer=False)
+    browser.evaluate("window.__b.onCheck = %s" % late(state("available", text="Update available", action="Update")))
+    browser.evaluate("setDrawer(true)")
+    wait_ms(browser, 1500)
+    assert row(browser) == {"text": "Update available", "button": "Update", "kind": "available"}
