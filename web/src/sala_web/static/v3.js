@@ -69,7 +69,8 @@
   /* The app's own update (Android app 0.5.3 and later). The app gives the page window.SalaAppBridge (state(), check(), install(); all synchronous, all
      strings). With no bridge (a browser, or an app that has none) nothing below runs and no row is drawn. The row (#v3-app-update) is drawn only
      while the sidebar is open and state().update is not "none"; the sidebar's open is read once per opening (state, and one check()), and
-     while an update is under way the state is read again about every second until the sidebar closes or the update settles. */
+     while an update is under way the state is read again about every second until the sidebar closes or the update settles. The app takes
+     check() and install() on its own thread, so for a few seconds after either call the state is read often even while it looks settled. */
   const UPDATE_ID = "v3-app-update";
   const BUSY = ["checking", "downloading", "verifying", "permission", "installing"];
   const KNOWN = BUSY.concat(["none", "available", "failed"]);
@@ -83,7 +84,8 @@
     installing: () => "\uc124\uce58\ud558\ub294 \uc911",
     failed: () => "\uc5c5\ub370\uc774\ud2b8\ud558\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4",
   };
-  let timer = 0, wasOpen = false;
+  const ASKED_MS = 3000, ASKED_EVERY = 250;
+  let timer = 0, wasOpen = false, askedUntil = 0;
 
   const bridge = () => {
     const b = window.SalaAppBridge;
@@ -131,6 +133,7 @@
   function onAction() {
     const b = bridge();
     if (b && typeof b.install === "function") { try { b.install(); } catch { /* the next read shows what the app says */ } }
+    askedUntil = Date.now() + ASKED_MS;
     refresh();
   }
   function refresh() {
@@ -139,7 +142,9 @@
     if (!sideOpen()) { drawUpdate(null); return; }
     const s = readState();
     drawUpdate(s);
-    if (s && BUSY.indexOf(s.update) >= 0) timer = setTimeout(refresh, 1000);
+    if (!s) return;
+    if (Date.now() < askedUntil) timer = setTimeout(refresh, ASKED_EVERY);
+    else if (BUSY.indexOf(s.update) >= 0) timer = setTimeout(refresh, 1000);
   }
   function openChanged() {
     const now = sideOpen();
@@ -148,6 +153,7 @@
     if (!now) { clearTimeout(timer); timer = 0; return; }
     const b = bridge();
     if (b && typeof b.check === "function") { try { b.check(); } catch { /* an app that cannot check still shows its state */ } }
+    askedUntil = Date.now() + ASKED_MS;
     refresh();
   }
   if (bridge()) {

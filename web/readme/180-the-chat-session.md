@@ -39,7 +39,9 @@ The Overview's quota, spend and credit cards, a lane's page and the New session 
 
 **An item's words.** A card or an open row shows its step or question from the item's own read. The chat data's row for an item on the first list
 carries the item's revision (its `updated` time), and a card or row on screen reads the item again when that changes; opening a row reads it again
-too. Where a row has no revision, a copy older than 15 s is read again when the screen is next drawn, as with no stream.
+too. Where a row has no revision, a copy older than 15 s is read again when the screen is next drawn after the stream says the chat data changed.
+With no stream, any copy older than 15 s is read again when drawn. The read that follows a change asks the board, not the server's kept copy.
+A hidden page reads none.
 
 **The chat view reads no session list.** `GET /api/sessions` is read by the views that draw sessions: the Overview with its Machines and Usage tabs (which count the
 listed agents), a session's view, the New session forms and

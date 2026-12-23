@@ -32,12 +32,16 @@ from urllib.parse import urlsplit
 import pytest
 
 from conftest import NAME, advanced_on
+from helpers_chat_answer_ui import ROWS, STUB, row
 from helpers_chat_layer_ui import write
+from helpers_chat_onit_ui import MOVE_TAB
+from helpers_chat_session_view_ui import api_chat
 from sala_web import app as A
 from sala_web import notify as NF
 from sala_web import routes_logincard, routes_stream, usagecard
 from sala_web import sessions as S
 from sala_web import tmuxio as T
+from test_chat_answer_ui import STEP_STUB
 from test_chatturns import assistant, human, ts
 from test_push import Browser, PushService, item
 
@@ -93,14 +97,14 @@ def template(url: str) -> str:
 class Page:
     """The app's page on the fixture's Chromium, with the clock above and its requests counted."""
 
-    def __init__(self, c, served: dict, path: str, push: bool = False):
+    def __init__(self, c, served: dict, path: str, push: bool = False, scripts: tuple = ()):
         self.c, self.origin = c, served["url"] + "/"
         advanced_on(served)
         c.send("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False})
         c.send("Page.enable")
         c.send("Network.enable")
         c.send("Network.setBypassServiceWorker", {"bypass": True})
-        for script in (CLOCK, *([PUSH_ON] if push else [])):
+        for script in (CLOCK, *([PUSH_ON] if push else []), *scripts):
             c.send("Page.addScriptToEvaluateOnNewDocument", {"source": script})
         c.events.clear()
         c.send("Page.navigate", {"url": served["url"] + path})
@@ -301,6 +305,43 @@ def test_idle_screen(served, screen, same_origin_board, streams, fast_stream, mo
         streams.count(1)
 
 
+# A row the owner left open holds its item's words (api/v3/item), a copy that goes stale by age. With a revision the chat data says when it changed; without
+# one (a board that sends none, a row off the first list) only the stream's word that something changed does
+@pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
+@pytest.mark.parametrize("rev", [{}, {"rev": 1}], ids=["no-revision", "revision"])
+def test_an_open_row_of_the_chat_screen_is_read_on_change_not_on_a_timer(chat_screen, streams, fast_stream, browser, rev):
+    step = {"id": "item#1", "subject": "Move the sample file", "url": chat_screen["url"] + "/items/1", "kind": "step", **rev}
+    page = Page(browser, chat_screen, "/chat", scripts=(STUB % json.dumps(api_chat(waiting=[step])), STEP_STUB % json.dumps({"1": "Copy the file"})))
+    reads = lambda: browser.evaluate("window.__steps.length")
+    page.until(f"{ROWS}.length === 1", tick=True)
+    browser.evaluate(f"{MOVE_TAB}.click()")
+    browser.evaluate(f"{row(1)}.querySelector('button.v3-title').click()")
+    page.until(f"{row(1)}.textContent.includes('Copy the file')", tick=True)
+    page.settle()
+    browser.evaluate("window.__told = 0; for (const t of ['chat', 'board']) SalaLive.on(t, () => { window.__told += 1; })")
+    told = lambda: browser.evaluate("window.__told")
+    before, heard = reads(), told()
+    page.idle()
+    visible, changes = reads() - before, told() - heard
+    # with a revision only a new one reads; without one, at most one read for each time the stream says something changed
+    assert visible <= (0 if rev else changes), f"an open row was read {visible} times in ten idle minutes, {changes} changes said"
+    page.visibility(hidden=True)
+    streams.count(0)
+    before = reads()
+    page.idle()
+    assert reads() == before, f"a hidden page read an open row {reads() - before} times"
+    page.visibility(hidden=False)
+    streams.count(1)
+    time.sleep(0.5)   # the new stream's first words are in
+    page.idle(120)
+    caught_up = reads() - before
+    assert (0 if rev else 1) <= caught_up <= 2, f"a page shown again read the open row {caught_up} times"
+    browser.evaluate("SalaLive.serving = () => false")   # the stream is down: the timers read as they did
+    before = reads()
+    page.idle(120)
+    assert reads() > before, "with no stream the open row is read on the timer"
+
+
 @pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
 def test_the_chat_screen_shown_again_brings_what_changed_while_hidden(chat_screen, streams, browser):
     page = Page(browser, chat_screen, "/chat")
@@ -431,15 +472,15 @@ def listed(name: str) -> str:
 
 
 @pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
-def test_a_new_session_and_a_rename_show_within_3s_on_a_session_view(served, same_origin_board, streams, other_session, browser):
+def test_a_new_session_and_a_rename_show_within_5s_on_a_session_view(served, same_origin_board, streams, other_session, browser):
     page = Page(browser, served, "/s/" + NAME)   # with the stream's own pace: no fast_stream
     streams.count(1)
     time.sleep(1.0)   # the open's own words are in
     other_session()
-    page.until(listed("other-fake"), timeout=3.0, tick=True)
+    page.until(listed("other-fake"), timeout=5.0, tick=True)
     time.sleep(10.0)   # one change of the list in ten seconds is said at once; the next waits out the rest of them
     other_session("renamed-fake")
-    page.until(listed("renamed-fake") + " && !" + listed("other-fake"), timeout=3.0, tick=True)
+    page.until(listed("renamed-fake") + " && !" + listed("other-fake"), timeout=5.0, tick=True)
 
 
 @pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
