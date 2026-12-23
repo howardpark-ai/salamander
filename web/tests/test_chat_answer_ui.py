@@ -1162,3 +1162,16 @@ def test_the_read_after_a_change_does_not_take_the_servers_kept_copy(served, bro
     click(browser, title)
     click(browser, title)   # opened again at once, inside the time the server keeps its copy
     wait(browser, f"{ROW_WORDS} === 'Run the new check'")
+
+
+@pytest.mark.parametrize("rev", [{}, {"rev": 2}], ids=["no-revision", "revision"])
+def test_the_first_read_after_a_change_does_not_take_the_servers_kept_copy(served, browser, monkeypatch, frames, rev):
+    """Another reader left a copy on the server just before the change (the item's sheet, another page): a row not yet read must not take it."""
+    step = {**frames.row(1, "Move the sample file"), "kind": "step", **rev}
+    open_unrevised(browser, served, monkeypatch, [step])
+    wait(browser, "SalaLive.serving()")
+    browser.evaluate("fetch('api/v3/item/1'); ''")
+    browser.evaluate("window.__words['1'] = 'Run the new check'; " + SAY_CHANGED)
+    click(browser, f"{row(1)}.querySelector('button.v3-title')")
+    wait(browser, f"{ROW_WORDS} === 'Run the new check'")
+
