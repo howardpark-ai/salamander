@@ -101,7 +101,7 @@ def test_a_result_opens_and_back_returns_to_the_search(served, browser, monkeypa
     show(served, browser, monkeypatch, hash_=QUERY + "&in=board")
     wait(browser, f"{ROWS}.length > 0", "the board results")
     browser.evaluate(f"setTimeout(() => {ROWS}[0].querySelector('a').click(), 0)")
-    arrive(browser, "location.pathname === '/board' && document.getElementById('board-frame').contentWindow.location.pathname === '/board-stub/items/1'", "the item's page in the Board view's frame")
+    arrive(browser, "location.pathname === '/board' && location.search.endsWith('/items/1') && document.body.classList.contains('board-open')", "the item in the Board view")
     browser.evaluate("setTimeout(() => history.back(), 0)")
     arrive(browser, f"location.href.includes('search?q=zebra') && {ROWS}.length > 0", "the search again")
 
