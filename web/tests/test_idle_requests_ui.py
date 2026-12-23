@@ -465,12 +465,15 @@ def test_a_session_view_shown_again_adds_what_it_missed_and_keeps_what_was_loade
 
 
 @pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
-def test_with_a_live_stream_the_list_counts_as_fresh(served, same_origin_board, streams, browser):
+def test_with_a_live_stream_the_list_counts_as_fresh(served, same_origin_board, streams, fast_stream, browser):
     page = Page(browser, served, "/")
     streams.count(1)
     time.sleep(3.0)   # the open's own words are in
     page.idle(60)
-    assert browser.evaluate("SalaAddress.path('#nobody-fake')") == "", "a name the list does not hold is not unknown"
+    # with Advanced off a name is no address: one a current list does not hold is written as the root, one a list too old to say stays
+    named = "(() => { const real = SalaV3Advanced.daily; SalaV3Advanced.daily = () => true; " \
+            "try { return SalaAddress.path('#s=nobody-fake'); } finally { SalaV3Advanced.daily = real; } })()"
+    assert "nobody-fake" not in browser.evaluate(named), "a name the list does not hold is not unknown"
     page.taken()
     browser.evaluate("route()")   # what every move between views runs
     time.sleep(0.5)
