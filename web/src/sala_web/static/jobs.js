@@ -545,5 +545,6 @@ function bind() {
 function show(job = null, machine = "") { bind(); jb.active = true; jb.job = job; jb.jobOn = machine; if (job !== null) jb.runs.clear(); filters(); render(); load(); }   // read again each time the page opens
 function hide() { jb.active = false; jb.seq++; clearTimeout(jb.timer); for (const b of openTips()) tip(b, false); }
 SalaI18n.onChange(() => { if (jb.bound) { filters(); render(); } });
-return { show, hide };
+function reload() { jb.error = null; jb.runs.clear(); return load(true); }   // the page's Reload; an open row's runs are read again too
+return { show, hide, reload };
 })();

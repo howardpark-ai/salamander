@@ -157,5 +157,5 @@ function bind() {
 function show() { bind(); load(); render(); }   // the file is small and read again each time the page opens
 function hide() { hx.seq++; for (const b of openTips()) tip(b, false); }
 SalaI18n.onChange(() => { if (hx.bound) render(); });
-return { show, hide };
+return { show, hide, reload: load };
 })();

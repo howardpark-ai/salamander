@@ -5,11 +5,16 @@ Held:
   - a drag down from the top of the Board view reads the page again (the fragment in place, a framed page by its own reload), without a page load of the shell;
   - with the drawer open, a drag down on its list reads the counts, the marks and the list again, and the drawer stays open;
   - a drag that starts below the top, a sideways drag, a short drag and a tap refresh nothing, and the tap still clicks;
-  - a Board page with typed text in it is left as it is."""
+  - a Board page with typed text in it is left as it is;
+  - every view with the phone's bottom bar reads its own data on a pull, without a page load; a pane, a tab of the Overview or an address that is added and not
+    walked here (nor named in EXEMPT) fails;
+  - the chat's thread and the terminal do not pull."""
 
 from __future__ import annotations
 
+import re
 import time
+from pathlib import Path
 
 from helpers_board_items_ui import wait_for
 from helpers_board_stub import BASE
@@ -23,9 +28,9 @@ COUNT_FETCHES = ("window.__f = []; const real = window.fetch; window.fetch = (u,
 PANEL_READS = "['api/sessions', 'api/board-items', 'api/config'].every((p) => window.__f.some((u) => u.includes(p)))"
 
 
-def at(browser, served, monkeypatch, path: str) -> None:
+def at(browser, served, monkeypatch, path: str, advanced: bool = False) -> None:
     monkeypatch.setenv("SALA_BOARD_URL", served["url"] + BASE)
-    rail_at(browser, served, monkeypatch, PHONE, path=path, on=False, ready="true")
+    rail_at(browser, served, monkeypatch, PHONE, path=path, on=advanced, ready="true")
     browser.touch()
     assert wait_for(browser, "!!document.getElementById('v3-board-open')", 20.0)
 
@@ -45,6 +50,95 @@ def drag(browser, x: float, y: float, dx: float = 0, dy: float = 0, steps: int =
     for i in range(1, steps + 1):
         send("touchMove", [{"x": x + dx * i / steps, "y": y + dy * i / steps}])
     send("touchEnd", [])
+
+
+# view -> the reads a pull there makes (each a part of an address the page asks for). "#board=" views are the Board's two ways of drawing a page, held by their own tests below
+WALK = {
+    "#sessions": ["api/overview", "api/quota"],
+    "#machines": ["api/machines"],
+    "#usage": ["api/usage?"],
+    "#lane=api": ["api/lanes/api", "api/overview"],
+    "#jobs": ["api/jobs"],
+    "#job=nightly": ["api/jobs"],
+    "#search?q=hello": ["api/search?"],
+    "#harness": ["api/harness"],
+    "#new": ["api/spawn/options", "api/spawn/projects"],
+    "#side=": ["api/spawn/options", "api/sessions"],
+}
+BOARD_VIEWS = ["#board=/items/a1", "#board=/closed"]
+# the panes that do not pull: the chat loads older messages on a drag down, the terminal keeps the drag for its scrollback
+EXEMPT = {"chat-pane", "terminal-pane"}
+# addresses with no pane of their own to walk: the chat and a session (chat-pane), older spellings, and search's name at the root
+OTHER_ADDRESSES = {"chat", "s", "list", "schedules", "find", "v3"}
+ADDRESS_JS = Path(__file__).resolve().parents[1] / "src" / "sala_web" / "static" / "address.js"
+FIRST_PANE = "(() => { const p = [...document.querySelectorAll('#main > .pane')].find((e) => e.offsetParent && e.getBoundingClientRect().height > 100); return p && p.id; })()"
+# a point near the top of `el` that is in it and is not a field (a drag that starts on a field is the field's)
+POINT = """((sel) => { const box = document.querySelector(sel), r = box.getBoundingClientRect();
+  for (let y = r.top + 4; y < Math.min(r.bottom, innerHeight) - 4; y += 6) for (const x of [r.left + r.width / 2, r.left + 6, r.right - 6]) {
+    const t = document.elementFromPoint(x, y);
+    if (t && box.contains(t) && !t.closest('input, textarea, select, [contenteditable], [draggable="true"]')) return [x, y];
+  }
+  return null; })"""
+
+
+def pull(browser, selector: str) -> None:
+    point = browser.evaluate(f"{POINT}({selector!r})")
+    assert point, f"nowhere to start a drag in {selector}"
+    drag(browser, *point, dy=240)
+
+
+def test_every_view_with_the_bottom_bar_reads_its_own_data_on_a_pull(served, browser, monkeypatch):
+    at(browser, served, monkeypatch, "/overview", advanced=True)   # the Machines tab, a lane's page and the new-session page are Advanced's
+    browser.evaluate("document.documentElement.setAttribute('data-test', ''); window.__marker = 'same page'; " + COUNT_FETCHES)
+    walked_panes, walked_tabs, missing = set(), set(), []
+    for view, reads in WALK.items():
+        browser.evaluate(f"go({view!r}); ''")
+        pane = browser.evaluate(FIRST_PANE)
+        assert pane and pane not in EXEMPT, (view, pane)
+        assert browser.evaluate("!!document.getElementById('v3-tabs').offsetParent"), f"{view}: no bottom bar"
+        walked_panes.add(pane)
+        walked_tabs.add(browser.evaluate("(document.querySelector('#overview-pane .ov-tab[aria-selected=\"true\"]') || {}).id"))
+        time.sleep(1.0)   # the view's own first reads
+        browser.evaluate(f"document.getElementById({pane!r}).scrollTop = 0; for (const e of document.querySelectorAll('#{pane} .ns-form')) e.scrollTop = 0; window.__f = []; ''")
+        pull(browser, "#" + pane)
+        asked = f"{reads!r}.every((p) => window.__f.some((u) => u.includes(p)))"
+        if not wait_for(browser, asked, 5.0):
+            missing.append((view, browser.evaluate("window.__f")))
+        wait_for(browser, "!document.getElementById('v3-pull') || document.getElementById('v3-pull').hidden", 8.0)
+    assert not missing, f"no refresh, or not of the view's own data: {missing}"
+    assert browser.evaluate("window.__marker") == "same page", "the app itself was loaded again"
+
+    panes = set(browser.evaluate("[...document.querySelectorAll('#main > .pane')].map((e) => e.id)"))
+    assert panes - walked_panes - EXEMPT == {"board-pane"}, "a pane with no walk here (the Board's is held by BOARD_VIEWS)"
+    tabs = set(browser.evaluate("[...document.querySelectorAll('#overview-pane .ov-tab')].map((e) => e.id)"))
+    assert tabs <= walked_tabs, f"an Overview tab with no walk here: {tabs - walked_tabs}"
+    known = {browser.evaluate(f"SalaAddress.path({v!r})").split("/")[0].split("?")[0] for v in [*WALK, *BOARD_VIEWS]}
+    source = ADDRESS_JS.read_text()
+    of_path = source[source.index("function ofPath("):source.index("// with data-pages: the path of one")]
+    plain = re.findall(r'\["#\w+", "(\w+)"\]', source)
+    named = plain + re.findall(r'rest === "(\w+)"', of_path) + re.findall(r"/\^(\w+)\\/", of_path)
+    assert {"overview", "jobs", "lane", "board"} <= set(named), "address.js is not read as expected"
+    assert set(named) - OTHER_ADDRESSES <= known, f"an address with no walk here: {set(named) - OTHER_ADDRESSES - known}"
+
+
+def test_a_pull_on_the_chat_thread_is_the_chats_own(served, browser, monkeypatch):
+    at(browser, served, monkeypatch, "/chat")
+    browser.evaluate(COUNT_FETCHES)
+    browser.evaluate("document.getElementById('chat-pane').scrollTop = 0; window.__f = []; ''")
+    pull(browser, "#chat")
+    time.sleep(1.0)
+    assert browser.evaluate("!document.getElementById('v3-pull') || document.getElementById('v3-pull').hidden")
+
+
+def test_a_pull_on_an_open_list_of_the_chat_reads_its_marks(served, browser, monkeypatch):
+    at(browser, served, monkeypatch, "/chat")
+    assert wait_for(browser, "!document.getElementById('chat-strip-wait').hidden", 10.0)
+    browser.evaluate("chatOpenList('move'); " + COUNT_FETCHES)
+    assert wait_for(browser, "!!document.querySelector('#chat-strip-wait .wait').offsetParent", 5.0)
+    time.sleep(0.5)
+    browser.evaluate("window.__f = []; ''")
+    pull(browser, "#chat-strip-wait .wait")
+    assert wait_for(browser, "window.__f.some((u) => u.includes('api/chat'))", 5.0), browser.evaluate("window.__f")
 
 
 def test_a_pull_from_the_top_of_the_board_view_reads_the_page_again(served, browser, monkeypatch):
