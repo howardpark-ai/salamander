@@ -423,5 +423,7 @@ function fromBox(q) {
   go(h);
   return true;
 }
-return { show, hide, boxHash, fromBox };
+// the search shown, run again; nothing before a first one
+async function reload() { if (!se.ran) return; bd.q = null; await run(se.ran); }
+return { show, hide, reload, boxHash, fromBox };
 })();

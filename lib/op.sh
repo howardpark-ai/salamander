@@ -185,7 +185,7 @@
 #       or the call runs in a session's pane (process ancestry, TMUX_PANE or a claude above it): the door is for the server only, and --auto on a spawn is this door and nothing else
 #   2   the call's shape is wrong (a flag other than --item, --project, --lead; one missing; --words; a bad item id, page key or name): the refusal prints the right shape
 #   12  the item already has an auto engineer (a marker with that item)      11  the project has SALA_OP_AUTOSPAWN_CAP_PROJECT (1) or all projects together SALA_OP_AUTOSPAWN_CAP_TOTAL (4) engineers
-#   13  the lead is not on the project's agents map (or the record cannot say)      14  the lead has no lane row      15  no free engineer name (sala spawn --suggest-name --project KEY --role back)
+#   13  the lead is on the agents map of neither the project nor its hub page (or the record cannot say)      14  the lead has no lane row      15  no free engineer name (sala spawn --suggest-name --project KEY --role back)
 #   sala builds the rest: the name <lead>-N (sala spawn --suggest-name --project KEY --role back --numbered-of LEAD: N the lowest number from 2 that is free; the base is the lead's name, minus a trailing -<digits> only when what is left is itself on the project's agents map), role back, the LEAD'S OWN LANE (--lane), its OWN MODEL AND EFFORT (--model, --effort: read from its row in the models table at queue time; none recorded, no flag), and a mandate TEXT made from lib/templates/auto-engineer-mandate.md that names the one item. Its first line, the one stackshot lists the engineer with, is the lead's own mandate line from the project record + " (scoped to one item)" (none recorded: "<lead> engineer (scoped to one item)"), so the lead's builder words (build, maintain, merge, engineer) carry over.
 #   The spawn then goes through the normal queue and the spawn gate (it registers the name with stackshot). The policy is `auto` in op_words_policy: the marker validates with no words only for exactly
 #   NAME --project K --role back --mandate M --lane L [--model M] [--effort E], from stackshot-auto, with the marker $SALA_STATE_DIR/auto/<name> (item, project, lead, name, lane, ts, op) sala wrote at queue time; the caps count those markers. A cap in the config that is not a whole number above 0 is the default (1, 4) with one op log line, never unlimited.
@@ -893,8 +893,8 @@ op_auto_prepare() {  # <mode add|plan> <the call's args…> → 0 and args[] reb
         elif [ "$(op_auto_count)" -ge "$capt" ]; then op_bad "$capt auto engineers are working already (the most at once): nothing spawned"; rc=11; fi
     fi
     if [ "$rc" = 0 ]; then
-        rec=$(project_record_agent "$project" "$lead" 2>&1); m=$?
-        case "$m" in 0|5) ;; *) op_bad "'$lead' is not on $project's agents map (stackshot's project record: $(op_one_line "$(sed -n 1p <<< "$rec")")): an auto engineer is for a project's lead"; rc=13 ;; esac
+        project_listing_r "$project" "$lead"; m=$?; rec=$LIST_REC   # stackshot may send a sub-page's key with the hub's lead
+        case "$m" in 0|5) ;; *) op_bad "'$lead' is not on $LIST_KEY's agents map (stackshot's project record: $(op_one_line "$(sed -n 1p <<< "$rec")")): an auto engineer is for a project's lead"; rc=13 ;; esac
     fi
     if [ "$rc" = 0 ]; then lane=$(lane_row "$lead"); [ -n "$lane" ] || { op_bad "'$lead' has no lane row: the engineer takes its lead's own lane, so nothing is spawned (sala lane <lane> $lead sets one)"; rc=14; }; fi
     if [ "$rc" = 0 ]; then   # <lead>-N, N the lowest free number from 2 (spawn's registry of live and recorded names); a name another auto marker holds counts as taken

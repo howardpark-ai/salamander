@@ -8,6 +8,11 @@ body.board-open #menu-reload, body.board-open #top-tools, body.board-open #top-m
 body.board-open #board-pane { display: flex; }
 /* the bar's Board link would lead to the page that is open, and it floats over the board's own top right corner */
 html[data-ui="v3"] body.board-open #v3-bar #v3-board { display: none; }
+/* the Android app on a phone: the tab bar at the foot is the way around, so the sala logo and the call button are not drawn over the board. The drawer's button stays, so the
+   pane keeps its top padding (v3-rail.css). With no tab bar (a wide screen, the keyboard up) both are drawn */
+@media (max-width: 760px) {
+  html[data-ui="v3"]:not(.kbd-shown) body.board-open:has(#v3-tabs) #v3-bar.v3-has-call :is(#v3-home, #call-btn) { display: none; }
+}
 /* a wide screen: no row is kept over the board's own header. The Android app's call button floats at the top right, so with it the room stays.
    Without that room the ⋯ button would lie over the board's top right button, so it is not drawn (the rule above loses to the bar's own on specificity). Its menu holds
    only the Chat / Terminal switch here, which changes nothing on this page; a session's page has the same button */

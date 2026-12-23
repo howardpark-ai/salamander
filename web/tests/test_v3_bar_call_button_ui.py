@@ -152,6 +152,25 @@ def test_in_the_app_on_a_wide_screen_the_call_button_lies_over_no_control_of_a_p
     assert m["hit"] and not m["under"], m
 
 
+# the board view's top controls: which of the three are drawn, the tab bar, and where the board's page starts against the drawer button's foot
+BOARD_TOP = r"""((page) => { const shown = (s) => { const e = document.querySelector(s); return !!e && e.getClientRects().length > 0; };
+  const foot = document.querySelector('#v3-rail-open').getBoundingClientRect().bottom;
+  return { sala: shown('#v3-home'), call: shown('#call-btn'), drawer: shown('#v3-rail-open'), tabs: shown('#v3-tabs'),
+           clear: document.querySelector(page).getBoundingClientRect().top >= foot - 0.5 }; })"""
+
+
+@pytest.mark.parametrize("path,page", [("/board?/", "#board-fragment"), ("/board?/open", "#board-frame")], ids=["home", "frame"])
+def test_in_the_app_the_board_view_has_the_drawer_button_and_the_tab_bar_and_no_sala_or_call_button(served, browser, monkeypatch, path, page):
+    monkeypatch.setenv("SALA_BOARD_URL", served["url"] + BASE)
+    monkeypatch.setenv("SALA_BOARD_ORIGINS", served["url"])
+    open_at(browser, served, monkeypatch, path, (390, 844), "light", ready="", scripts=[BRIDGE])
+    drawn = f"document.body.classList.contains('board-open') && !!document.querySelector('#v3-tabs') && !!document.querySelector('#call-btn') && document.querySelector('{page}').getClientRects().length > 0"
+    assert wait_for(browser, drawn, 20.0), browser.evaluate("[location.href, document.body.className]")
+    steady(browser, page)
+    m = browser.evaluate(f"{BOARD_TOP}({json.dumps(page)})")
+    assert m == {"sala": False, "call": False, "drawer": True, "tabs": True, "clear": True}, m
+
+
 # every page that has the bar: the chat, and the pages the body's class names
 PAGES =("", "overview-open", "new-open", "search-open", "harness-open", "list-open")
 END_BUTTONS = "[...document.querySelectorAll('#v3-bar-end > button')].filter((e) => e.getClientRects().length > 0).length"

@@ -248,7 +248,7 @@ numbered_name() {  # <page key> <lead> [except csv] → <base>-N, N the lowest n
     # <base> is the lead with a trailing -<digits> cut off only when what is left is itself on the project's agents map (a lead named x-2 numbers as x-3 when x is a lead too);
     # any other lead name is the base whole. A freed number is used again: free means no tmux session, no live claude, no agents map in stackshot's record lists it.
     local key="$1" lead="$2" skip=",${3:-}," base="$2" n cand rc
-    if [[ $lead =~ ^(.+)-[0-9]+$ ]]; then project_record_agent "$key" "${BASH_REMATCH[1]}" >/dev/null 2>&1; rc=$?; case "$rc" in 0|5) base=${BASH_REMATCH[1]} ;; esac; fi
+    if [[ $lead =~ ^(.+)-[0-9]+$ ]]; then project_listing_r "$key" "${BASH_REMATCH[1]}" >/dev/null 2>&1; rc=$?; case "$rc" in 0|5) base=${BASH_REMATCH[1]} ;; esac; fi
     for ((n=2; n<=99; n++)); do
         cand="$base-$n"; [ "${#cand}" -le "$SALA_AGENT_NAME_MAX" ] || break
         case "$skip" in *",$cand,"*) continue ;; esac
@@ -679,12 +679,11 @@ elif [ -n "$PROJECT" ]; then
             5) spawn_log "refused: $rec"; die "$rec — a spawn takes the role the record gives: --role $([ "$ROLE" = front ] && echo back || echo front) (or change the page's line first); the exemption of a throwaway's name does not skip this" ;;
         esac
     else
-        rec=$(project_record_agent "$PROJECT" "$NAME" "$ROLE"); rrc=$?
-        GKEY=$PROJECT   # the page the agent is listed on: PROJECT, or its hub page when PROJECT is a sub-page (the agents map is kept on a hub page; stackshot refuses any other with a 400, after the fact)
-        if [ "$rrc" != 0 ] && [ "$rrc" != 5 ] && hubk=$(project_hub_key "$PROJECT") && [ -n "$hubk" ]; then
-            GKEY=$hubk; spawn_log "$PROJECT is not a hub page: its agents map is kept on $GKEY, so '$NAME' is looked up and listed there"
+        project_listing_r "$PROJECT" "$NAME" "$ROLE"; rrc=$?; rec=$LIST_REC
+        GKEY=$LIST_KEY   # the page the agent is listed on: PROJECT, or its hub page when PROJECT is a sub-page (the agents map is kept on a hub page; stackshot refuses any other with a 400, after the fact)
+        if [ "$GKEY" != "$PROJECT" ]; then
+            spawn_log "$PROJECT is not a hub page: its agents map is kept on $GKEY, so '$NAME' is looked up and listed there"
             echo "   $PROJECT is not a hub page: its agents map is kept on $GKEY, so '$NAME' is listed there"
-            rec=$(project_record_agent "$GKEY" "$NAME" "$ROLE"); rrc=$?
         fi
         case "$rrc" in
             0) LISTED=$(sed -n 1p <<< "$rec"); spawn_log "project record: '$NAME' is listed on $GKEY ($ROLE)" ;;

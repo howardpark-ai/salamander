@@ -1,4 +1,4 @@
-/* Pull to refresh (v3-pull.js): a round indicator over the top of the list that is pulled. It takes no touch of its own. */
+/* Pull to refresh (v3-pull.js): a round indicator over the top of what is pulled. It takes no touch of its own. */
 #v3-pull {
   position: fixed; z-index: 60; width: 40px; height: 40px; margin-left: -20px; display: flex; align-items: center; justify-content: center;
   box-sizing: border-box; border-radius: 50%; border: 1px solid var(--border); background: var(--panel); color: var(--text); box-shadow: 0 2px 8px rgba(0,0,0,.3);
@@ -14,4 +14,4 @@
 #v3-pull[data-state="run"] svg { animation: v3-pull-spin .8s linear infinite; }
 @keyframes v3-pull-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { #v3-pull[data-state="run"] svg { animation-duration: 3s; } }
-html[data-ui="v3"] #board-fragment { overscroll-behavior-y: contain; }
+html[data-ui="v3"] :is(.v3-pulls, .v3-pulls .ns-form, #board-fragment) { overscroll-behavior-y: contain; }
