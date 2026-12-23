@@ -165,7 +165,7 @@ def test_a_safety_job_is_switched_off_only_when_confirmed(env, peer, tmp_path, t
     assert post(env, "swj", {"state": "on"}).status_code == 200, "switching on asks nothing"
 
 
-def test_with_no_list_no_job_is_a_safety_job(env, peer):
+def test_with_no_list_a_job_no_built_in_pattern_names_is_no_safety_job(env, peer):
     assert "safety" not in jobs(env)[(MINE, "swj")]
 
 
