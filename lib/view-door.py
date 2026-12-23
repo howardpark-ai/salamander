@@ -60,7 +60,7 @@ ALLOW_EXACT = frozenset((
     "/", "/chat", "/board", "/overview", "/usage", "/schedules", "/jobs",
     "/api/config", "/api/account", "/api/prefs", "/api/overview", "/api/sessions", "/api/lane-names", "/api/board-items",
     "/api/chat", "/api/chat/session", "/api/chat/thread", "/api/chat/replies", "/api/chat/ready", "/api/quota", "/api/credit", "/api/spend",
-    "/api/usage", "/api/usage/digest", "/api/schedules", "/api/jobs", "/api/stream",   # the chat screen's event stream
+    "/api/usage", "/api/usage/digest", "/api/schedules", "/api/jobs", "/api/stream",   # the page's event stream
 ))
 ALLOW_PATTERNS = tuple(re.compile(p) for p in (
     r"/s/" + NAME,                          # a session's page

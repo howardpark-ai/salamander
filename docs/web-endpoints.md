@@ -263,10 +263,12 @@ none itself):
                                   shows "esc to interrupt" is not one. A stream that opens or reconnects during a command sends
                                   it right after its "reset"; a client that does not know the event ignores it
   GET  /api/stream?watch=<topics>&page=<id>[&pid=<pid>&backlog=0[&all=1]][&name=<session>]
-                                  SSE: the open chat screen's one stream, in place of its timers (static/live.js). With pid it
+                                  SSE: an open page's one stream, in place of its timers (static/live.js). With pid it
                                   carries that session's events as GET /api/s/<pid>/stream does. For each watched topic it says
                                   "changed" {"topic"}: once at the open, then when the answer of the route the topic stands for
-                                  differs; the page reads that route. Topics: rows (/api/sessions), chat (/api/chat), board
+                                  differs; the page reads that route. A rows change is looked for every 2 s in the
+                                  files the list is made of (and the list read every 10 s for what only tmux knows), and is said
+                                  at most once in 10 s. Topics: rows (/api/sessions), chat (/api/chat), board
                                   (/api/board-items), config (/api/config), push (/api/push, owner), dialog, logincard (owner,
                                   switch) and usagecard (owner, switch) (each of these three needs pid), outbox (needs name, no
                                   pid). A topic keeps its route's guard, asked at the open and every 2 s; a request that is signed

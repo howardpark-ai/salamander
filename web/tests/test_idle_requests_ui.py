@@ -7,9 +7,10 @@ requests are counted as the browser sends them (DevTools), by path template, vis
 - a card the server's configuration turns off is never asked for; one that is on still appears;
 - the account is read at load and when the account menu opens, not on every sidebar repaint;
 - the Machines and Usage tabs do not poll the Agents list, whose tab count and fleet line stay current;
-- the chat screen sends nothing at all while idle: one stream (GET /api/stream) says what changed. A hidden page holds no stream, a
-  shown one brings what changed meanwhile, a stream that is cut or goes silent is opened again, and a reply and a question show within 3 s.
-  When a notification is about to go, the server asks over the stream and the page answers with one presence POST.
+- the chat screen and a session's view send nothing at all while idle: one stream (GET /api/stream) says what changed. No screen of the
+  app asks for the sessions, the config or the chat's marks on a timer. A hidden page holds no stream, a shown one brings what changed
+  meanwhile, a stream that is cut or goes silent is opened again, and a reply, a question and a new session show within 3 s. When a
+  notification is about to go, the server asks over the stream and the page answers with one presence POST.
 
 The page's clock is a small one of this file's own (CI has a Chromium but no Playwright): setTimeout, setInterval and Date, which
 run with real time until the test pauses them. Runs in a headless Chromium when one is installed, else skipped (conftest.py).
@@ -41,7 +42,7 @@ from sala_web import routes_logincard, routes_stream, usagecard
 from sala_web import sessions as S
 from sala_web import tmuxio as T
 from test_chat_answer_ui import STEP_STUB
-from test_chatturns import assistant, human
+from test_chatturns import assistant, human, ts
 from test_push import Browser, PushService, item
 
 IDLE_S, STEP_S = 600, 5
@@ -255,6 +256,7 @@ SCREENS = [
     ("new-session", "/new", "idle", ""),
     ("search", "/search", "idle", ""),
     ("terminal", "/terminal", "idle", ""),
+    ("session-idle", "/s/" + NAME, "idle", ""),
     ("session-busy", "/s/" + NAME, "busy", ""),
     ("session-waiting", "/s/" + NAME, "waiting", ""),
     ("chat", "/chat", "idle", "chat"),
@@ -270,12 +272,15 @@ def test_idle_screen(served, screen, same_origin_board, streams, fast_stream, mo
     if chat:
         monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     page = Page(browser, served, path, push="push" in opts)
-    if chat:
+    streamed = label != "terminal"   # its own page, without the app's script
+    quiet = chat or label.startswith("session-")   # the screens with no timer of their own left
+    if streamed:
+        time.sleep(3.0)   # a board answer still pending is read again 2 s later (real time), and the stream says so then
         page.settle()
     visible = page.idle()
     page.visibility(hidden=True)
     hidden = page.idle()
-    if chat:
+    if streamed:
         streams.count(0)   # a hidden page holds no stream
     shown = page.visibility(hidden=False)
     print("\nIDLE " + json.dumps({"screen": label, "visible": sum(visible.values()), "hidden": sum(hidden.values()),
@@ -291,14 +296,13 @@ def test_idle_screen(served, screen, same_origin_board, streams, fast_stream, mo
     if label != "terminal":
         assert page.loaded["/api/account"] == 1, page.loaded
         assert shown["/api/config"] and shown["/open-counts.json"], f"a page shown again catches up at once: {dict(shown)}"
-    if chat:
-        assert not visible, f"the chat screen asked while idle: {dict(visible)}"
-        assert shown["/api/stream"] == 1, f"a chat page shown again opens its stream: {dict(shown)}"
+    if quiet:
+        assert not visible, f"an idle chat or session view asked: {dict(visible)}"
+    if streamed:
+        timed = {p: visible[p] for p in ("/api/sessions", "/api/config", "/api/chat/session") if visible[p]}
+        assert not timed, f"read on a timer while the stream is up: {timed}"
+        assert shown["/api/stream"] == 1, f"a page shown again opens its stream: {dict(shown)}"
         streams.count(1)
-    else:
-        assert not every["/api/stream"], "only the chat screen opens the stream"
-        if label != "terminal":
-            assert visible["/api/config"], "a visible page still checks for a new version"
 
 
 # A row the owner left open holds its item's words (api/v3/item), a copy that goes stale by age. With a revision the chat data says when it changed; without
@@ -436,13 +440,128 @@ def test_a_card_turned_on_still_appears(served, same_origin_board, monkeypatch, 
     assert not browser.evaluate("!!document.querySelector('.lc-card')"), "no card while both are off"
     monkeypatch.setenv("SALA_LOGIN_CARD", "on")
     monkeypatch.setenv("SALA_USAGE_CARD", "on")
-    sent = page.idle(90)   # the next version check reads the switches, the next list poll syncs the cards
-    assert sent["/api/s/{pid}/logincard"] and sent["/api/s/{pid}/usagecard"], sent
-    page.until("!!document.querySelector('.lc-card:not(.uc-card)') && !!document.querySelector('.uc-card')")
+    reconnect = "window.dispatchEvent(new Event('online'))"   # a switch changes with a restart: the new stream says every topic
+    browser.evaluate(reconnect)
+    page.until("!!document.querySelector('.lc-card:not(.uc-card)') && !!document.querySelector('.uc-card')", tick=True)
     monkeypatch.setenv("SALA_LOGIN_CARD", "off")
     monkeypatch.setenv("SALA_USAGE_CARD", "off")
-    page.idle(90)
-    assert not browser.evaluate("!!document.querySelector('.lc-card')"), "a card turned off goes away"
+    browser.evaluate(reconnect)
+    page.until("!document.querySelector('.lc-card')", tick=True)
+
+
+@pytest.fixture
+def other_session(served):
+    """A second live session, registered when the test calls this; its process and record go with the test."""
+    registry = served["settings"].claude_dir / "sessions"
+    other = subprocess.Popen(["sleep", "600"])
+
+    def register(name: str = "other-fake") -> None:
+        first = json.loads((registry / f"{os.getpid()}.json").read_text())
+        (registry / f"{other.pid}.json").write_text(json.dumps(
+            {**first, "pid": other.pid, "sessionId": "other", "name": name, "status": "waiting", "procStart": S.proc_start(other.pid)}))
+
+    try:
+        yield register
+    finally:
+        other.kill()
+        other.wait()
+
+
+def listed(name: str) -> str:
+    return f"state.byName.has({json.dumps(name)})"
+
+
+@pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
+def test_a_new_session_and_a_rename_show_within_5s_on_a_session_view(served, same_origin_board, streams, other_session, browser):
+    page = Page(browser, served, "/s/" + NAME)   # with the stream's own pace: no fast_stream
+    streams.count(1)
+    time.sleep(1.0)   # the open's own words are in
+    other_session()
+    page.until(listed("other-fake"), timeout=5.0, tick=True)
+    time.sleep(10.0)   # one change of the list in ten seconds is said at once; the next waits out the rest of them
+    other_session("renamed-fake")
+    page.until(listed("renamed-fake") + " && !" + listed("other-fake"), timeout=5.0, tick=True)
+
+
+@pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
+def test_a_session_view_shown_again_adds_what_it_missed_and_keeps_what_was_loaded(served, same_origin_board, streams, browser):
+    def turn(n: int, asked: str, answered: str) -> tuple[dict, dict]:
+        hour = 10 + n // 30
+        return human(asked, n % 30 * 2, timestamp=ts(n % 30 * 2, hour)), assistant(answered, n % 30 * 2 + 1) | {"timestamp": ts(n % 30 * 2 + 1, hour)}
+
+    turns = [r for n in range(150) for r in turn(n, f"demo question {n}.", f"demo answer {n}.")]
+    write(served, *turns)   # 300 messages: the stream's tail holds the last 200
+    page = Page(browser, served, "/s/" + NAME)
+    page.until(says("demo answer 149."), tick=True)
+    browser.evaluate("pane().scrollTop = 0")
+    page.until(says("demo question 0."), tick=True)
+    time.sleep(1.0)
+    page.visibility(hidden=True)
+    streams.count(0)
+    write(served, *turns, *turn(150, ASKED_NEXT, ANSWERED_NEXT))
+    page.visibility(hidden=False)
+    page.until(says(ANSWERED_NEXT), tick=True)
+    assert browser.evaluate(says("demo question 0.")), "the older messages the reader loaded are still there"
+    assert browser.evaluate("[...document.querySelectorAll('#chat > .msg')].filter((m) => m.textContent.includes('demo answer 149.')).length") == 1
+
+
+@pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
+def test_with_a_live_stream_the_list_counts_as_fresh(served, same_origin_board, streams, fast_stream, browser):
+    page = Page(browser, served, "/")
+    streams.count(1)
+    time.sleep(3.0)   # the open's own words are in
+    page.idle(60)
+    # with Advanced off a name is no address: one a current list does not hold is written as the root, one a list too old to say stays
+    named = "(() => { const real = SalaV3Advanced.daily; SalaV3Advanced.daily = () => true; " \
+            "try { return SalaAddress.path('#s=nobody-fake'); } finally { SalaV3Advanced.daily = real; } })()"
+    assert "nobody-fake" not in browser.evaluate(named), "a name the list does not hold is not unknown"
+    page.taken()
+    browser.evaluate("route()")   # what every move between views runs
+    time.sleep(0.5)
+    assert not page.taken()["/api/sessions"]
+
+
+# the board's count feed, answered in the page: __mine is the count, null a read that fails
+COUNT_FEED = """(() => { const real = window.fetch.bind(window);
+  window.fetch = (url, ...rest) => !String(url).includes('open-counts.json') ? real(url, ...rest)
+    : Promise.resolve(window.__mine === null ? new Response('', { status: 503 }) : new Response(JSON.stringify({ mine: window.__mine })));
+})()"""
+
+
+def counted(n: int) -> str:
+    return f"document.getElementById('v3-board-open-count').dataset.n === '{n}'"
+
+
+@pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
+def test_a_failed_read_of_the_open_count_is_tried_again(served, same_origin_board, streams, browser):
+    page = Page(browser, served, "/s/" + NAME)
+    streams.count(1)
+    time.sleep(3.0)
+    browser.evaluate(COUNT_FEED)
+    browser.evaluate("window.__mine = null; SalaBoardOpen.fresh()")
+    time.sleep(0.5)
+    browser.evaluate("window.__mine = 3")
+    page.idle(10)
+    page.until(counted(3), timeout=3.0)
+
+
+@pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
+def test_the_open_count_is_read_on_reconnect_and_when_shown_again(served, same_origin_board, streams, browser):
+    page = Page(browser, served, "/s/" + NAME)
+    streams.count(1)
+    time.sleep(3.0)
+    browser.evaluate(COUNT_FEED)
+    browser.evaluate("window.__mine = 3; SalaBoardOpen.fresh()")
+    page.until(counted(3))
+    page.idle(10)
+    browser.evaluate("window.__mine = 5; window.dispatchEvent(new Event('online'))")
+    page.until(counted(5), tick=True)
+    page.visibility(hidden=True)
+    streams.count(0)
+    page.idle(10)
+    browser.evaluate("window.__mine = 7")
+    page.visibility(hidden=False)
+    page.until(counted(7), tick=True)
 
 
 @pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
@@ -459,15 +578,15 @@ def test_the_account_is_read_when_its_menu_opens(served, same_origin_board, brow
 def test_the_agents_count_and_fleet_line_stay_current_on_the_machines_tab(served, same_origin_board, browser):
     registry = served["settings"].claude_dir / "sessions"
     page = Page(browser, served, "/machines")
-    page.until("document.getElementById('ov-n-agents').textContent === '1'")
+    page.until("document.getElementById('ov-n-agents').textContent === '1'", tick=True)
     other = subprocess.Popen(["sleep", "600"])
     try:
         first = json.loads((registry / f"{os.getpid()}.json").read_text())
         (registry / f"{other.pid}.json").write_text(json.dumps(
             {**first, "pid": other.pid, "sessionId": "other", "name": "other-fake", "status": "waiting", "procStart": S.proc_start(other.pid)}))
-        sent = page.idle(30)
+        page.until("document.getElementById('ov-n-agents').textContent === '2'", tick=True)
+        sent = page.taken()
         assert not sent["/api/overview"] and sent["/api/sessions"], sent
-        page.until("document.getElementById('ov-n-agents').textContent === '2'")
         assert "1" in browser.evaluate("document.getElementById('v3-fleet').textContent")
         browser.evaluate("document.getElementById('ov-tab-sessions').click()")
         time.sleep(1.0)

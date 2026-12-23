@@ -1,4 +1,4 @@
-"""GET /api/stream: the one server-sent event stream of an open chat screen, in place of its timers (static/live.js).
+"""GET /api/stream: the one server-sent event stream of an open page, in place of its timers (static/live.js).
 
   GET /api/stream?watch=rows,chat,...&page=<presence id>[&pid=<pid>&backlog=0[&all=1]][&name=<session>]
 
@@ -98,7 +98,11 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
 
     # `every` is the period of the page's timer that the topic replaces, so the server reads no more often than one tab made it
     shared = {
-        "rows": LH.Topic(lambda: routes_reads.rows_doc(st, settings, live_and_sleeping), every=10.0),
+        # the stamp shows a change of the files the list is made of within seconds; `every` covers what only tmux and /proc know, and
+        # `gap` keeps a session writing turn after turn at the one read in 10 s the page's timer made
+        "rows": LH.Topic(lambda: routes_reads.rows_doc(st, settings, live_and_sleeping), every=10.0, gap=10.0,
+                         stamp=lambda: (LH.dir_stamp(settings.sessions_dir, settings.sleep_dir, state / "side"),
+                                        LH.file_stamp(state / "sessions.json", settings.pane_map, st.read_state.path))),
         "chat": LH.Topic(chat_read, every=25.0, gap=5.0,
                          stamp=lambda: (PS.stamp(state, chat_session()), LH.dir_stamp(PM._dir(state)))),
         "board": LH.Topic(board_doc, every=lambda d: 2.0 if d is not None and (d.get("refreshing") or d.get("pending")) else 60.0),
