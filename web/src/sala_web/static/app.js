@@ -3014,7 +3014,8 @@ document.addEventListener("click", (e) => {
   if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
   const a = e.target.closest("a[href]");
   if (!a || (a.target && a.target !== "_self" && a.target !== "_blank") || a.origin !== location.origin) return;
-  const view = SalaAddress.read(a);
+  // a board's item, canvas or project page opens in the shell's frame, so the rail and the tab bar stay; a new tab or a document load would draw the board's page alone
+  const view = SalaAddress.read(a) || (a.hasAttribute("download") ? null : SalaAddress.board.page(new URL(a.href)));
   if (!view) return;
   e.preventDefault();
   // the lane page's Back button, when the Overview is the entry under it: the browser's Back, so the history keeps no

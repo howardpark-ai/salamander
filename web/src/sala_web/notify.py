@@ -54,7 +54,7 @@ import re
 import time
 from datetime import datetime
 from typing import NamedTuple
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from starlette.concurrency import run_in_threadpool
 
@@ -69,7 +69,7 @@ from . import transcript as TR
 from . import webpush as WP
 from . import yourmove as YM
 from .apphelpers import log
-from .config import chat_name, chat_session, owner_name, sala_setting
+from .config import board_url, chat_name, chat_session, owner_name, sala_setting
 from . import sessionref as SR
 from . import tz as TZ
 
@@ -205,8 +205,19 @@ def rings_for_owner(turn, text: str, owner: str) -> bool:
     return RA.urgent_mark(CT.unlabeled(text), owner)
 
 
-def render(events: list[dict], preview: str, lang: str, combined: bool = False) -> dict:
-    """The message the service worker shows: {"title", "body", "tag", "url", "id"?, "board"?, "item"?}; a Your move notice names its item by board and item; the id of a reply's message is also the url's fragment, `chat#m=<id>`. With preview "kind" the title and body hold no word of any
+def shell_address(board: str, item: str) -> str:
+    """The shell's address of a board item's page (static/address.js `#board=`), relative to the app's scope or the root: the item opens inside the page, with its
+    rail and tab bar, and no chat is read. "" with no board set, or for a board that is not under the board's address."""
+    web = board_url()
+    base = urlsplit(web).path.rstrip("/")
+    path = f"/{board}/items/{item}"
+    if not web or (base and not path.startswith(base + "/")):
+        return ""
+    return "board?" + path[len(base):]
+
+
+def render(events: list[dict], preview: str, lang: str, combined: bool = False, framed: bool = True) -> dict:
+    """The message the service worker shows: {"title", "body", "tag", "url", "id"?, "board"?, "item"?}; a Your move notice's url is the shell's address of its item (shell_address), and where it has none, or the receiver's page does not frame the board (`framed`), the message names the item by board and item instead; the id of a reply's message is also the url's fragment, `chat#m=<id>`. With preview "kind" the title and body hold no word of any
     reply, item or session."""
     words = WORDS.get(lang, WORDS["en"])
     if not combined:
@@ -220,7 +231,11 @@ def render(events: list[dict], preview: str, lang: str, combined: bool = False) 
         if e.get("id"):
             out["id"] = e["id"]      # the message the tap opens the chat at (also in the url's fragment)
         if e.get("board") and e.get("item"):
-            out["board"], out["item"] = e["board"], e["item"]      # the item a Your move tap opens: the board's name and the id on it (the app builds the address from them)
+            shell = shell_address(e["board"], e["item"]) if framed else ""
+            if shell:
+                out["url"] = shell      # no board or item beside it: the app would build the board's own page from them, which has no rail and no tab bar
+            else:
+                out["board"], out["item"] = e["board"], e["item"]
         return out
     if preview == "line":
         lines = [f"{e['who'] or words[e['kind']]}: {e['line']}"[:LINE_MAX] for e in events[:LINES_SHOWN]]
@@ -302,7 +317,7 @@ class Notifier:
     def _send(self, batch: list[dict], preview: str, combined: bool, silent: bool = False) -> None:
         kind = "combined" if combined else batch[0]["kind"]
         for sub in self.store.subscriptions():
-            message = render(batch, preview, sub.get("lang", "en"), combined)
+            message = render(batch, preview, sub.get("lang", "en"), combined, sub.get("framed", True))
             if silent:
                 message["silent"] = True
             WP.send(self.store, sub, json.dumps(message, ensure_ascii=False).encode(), kind)

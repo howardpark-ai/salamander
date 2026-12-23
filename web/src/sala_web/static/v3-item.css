@@ -1,7 +1,7 @@
 /* The page's item sheet (v3-item.js). The server puts this sheet in the page (index.html, <!--v3-->), and every rule here sits under
    html[data-ui="v3"], so none can reach another page (the terminal's).
 
-   The sheet is the whole window (fixed, inset 0) over the chat, which stays mounted under it. Its top row holds the Back button (44 px square at least,
+   The sheet covers the chat (fixed; the rail and the tab bar stay beside and under it), which stays mounted under it. Its top row holds the Back button (44 px square at least,
    at the left); under it the item scrolls inside the sheet, in one column of at most 920 px. The colours are the page's own variables, so light, dark
    and a chosen dark are the page's. A part with nothing to say is `hidden`, its heading with it. */
 
@@ -22,6 +22,15 @@ html[data-ui="v3"] .v3-item {
 }
 @keyframes v3-item-up { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { html[data-ui="v3"] .v3-item { animation: none; } }
+
+/* The rail and the tab bar stay in reach: the sheet ends where they are. 280 and 60 px are the sidebar's widths (style.css, v3-rail.css), 57 px the tab bar's height. */
+@media (min-width: 761px) {
+  html[data-ui="v3"] .v3-item { left: 280px; }
+  html[data-ui="v3"][data-v3-side="folded"] .v3-item { left: 60px; }
+}
+@media (max-width: 760px) {
+  html[data-ui="v3"]:not(.kbd-shown) .v3-item { bottom: calc(57px + env(safe-area-inset-bottom)); }
+}
 
 html[data-ui="v3"] .v3-item-top {
   flex: none;
