@@ -112,7 +112,7 @@ def panel(state_dir: Path, name: str, sess, projects_dir: Path, owner: str, now_
     records = [r for r in mine if r.get("state") == PM.OPEN]
     removed = [r for r in mine if r.get("why") == PM.REMOVED]
     known = records + removed      # a removed record's kept reply is looked up too: held back, it goes with the row
-    answered, held = {}, []
+    answered, earlier, held = {}, {}, []
     try:
         # the store is read again only when its file or the set of open records changed: a poll every few seconds does not parse the day's lines each time
         key = (PS.stamp(state_dir, name), SUP.stamp(state_dir), tuple(sorted(r["id"] for r in known)))
@@ -120,8 +120,10 @@ def panel(state_dir: Path, name: str, sess, projects_dir: Path, owner: str, now_
         if known and (memo is None or memo[0] != key):
             got = CST.lines(state_dir, name)
             gone = {i for i, s in CST.send_states(got, SUP.released_at(state_dir)).items() if s == DQ.WITHDRAWN}
-            memo = cache["promise-answered"] = (key, {i: lines[-1]["id"] for i, lines in PM.answered([r for r in got if r["id"] not in gone], known).items()})
-        answered = memo[1] if known else {}
+            found = PM.answered([r for r in got if r["id"] not in gone], known)
+            memo = cache["promise-answered"] = (key, {i: lines[-1]["id"] for i, lines in found.items()}, {i: [d["id"] for d in lines[:-1]] for i, lines in found.items()})
+        if known:
+            answered, earlier = memo[1], memo[2]
     except Exception as ex:      # noqa: BLE001
         log.warning("promise panel: replies not read: %s", type(ex).__name__)
     if sess is not None:
@@ -134,7 +136,7 @@ def panel(state_dir: Path, name: str, sess, projects_dir: Path, owner: str, now_
             drawn = promisewatch.drawn_ids(state_dir, name, {*answered.values(), *prompts}, sess, projects_dir, owner, cache.setdefault("drawn", {}))
         except Exception as ex:      # noqa: BLE001 - the row then aims at the store line's own id, or the prompt's noted one
             log.warning("promise panel: the arrived rows' places not read: %s", type(ex).__name__)
-    return PW.compute(records, answered, held, removed, drawn)
+    return PW.compute(records, answered, held, removed, drawn, earlier)
 
 
 def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, zone, now_ms: int, board_doc: dict, cache: dict,

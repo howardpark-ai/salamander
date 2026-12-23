@@ -130,7 +130,7 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
                 return 200, {"ok": True, "again": True, "opened": uuid}      # opened already: no new turn
             if sess is not None:      # a held reply of a turn another session started (the chat's hold, chatview.holds): the tap releases it, and the chat draws it
                 held = SS.held(sess, settings.projects_dir, state_dir, time.time(), peer_cache, CC._FACTS, CC._LOCK, owner)
-                ids = next((h["release"] for h in held if h["answer"] == uuid and h.get("release")), None)
+                ids = PWA.release_ids(state_dir, name, held, uuid)
                 if ids is not None:
                     CS.add(state_dir, ids, key="released")
                     return 200, {"ok": True, "again": False, "opened": uuid, "released": ids}
