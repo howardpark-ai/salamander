@@ -124,11 +124,12 @@ def test_a_name_with_no_text_is_still_not_found(app):
 
 
 # ── what the server writes ───────────────────────────────────────────────────
-def test_a_push_for_another_session_opens_its_id_and_one_for_the_chat_session_opens_the_chat_view(monkeypatch):
+def test_a_push_for_another_session_opens_its_id_and_one_for_the_chat_session_opens_the_chat_view(monkeypatch, tmp_path):
     monkeypatch.setenv("SALA_CHAT_SESSION", CHAT)
-    other = N.Notifier._reply_event(SimpleNamespace(name=OTHER, agent_id=IDS[OTHER]), "reply", "u1", "line")
-    chat = N.Notifier._reply_event(SimpleNamespace(name=CHAT, agent_id=IDS[CHAT]), "reply", "u2", "line")
-    bare = N.Notifier._reply_event(SimpleNamespace(name="demo-run", agent_id=None), "reply", "u3", "line")
+    notifier = SimpleNamespace(settings=SimpleNamespace(sala_state_dir=tmp_path))
+    other = N.Notifier._reply_event(notifier, SimpleNamespace(name=OTHER, agent_id=IDS[OTHER]), "reply", "u1", "line")
+    chat = N.Notifier._reply_event(notifier, SimpleNamespace(name=CHAT, agent_id=IDS[CHAT]), "reply", "u2", "line")
+    bare = N.Notifier._reply_event(notifier, SimpleNamespace(name="demo-run", agent_id=None), "reply", "u3", "line")
     assert other["url"] == "s/" + IDS[OTHER] and chat["url"] == "chat" and bare["url"] == "chat"
     assert OTHER not in other["url"]
 

@@ -355,12 +355,15 @@
 
   // the session's pill, floating at the top centre of a phone (v3-rail.css; a wide screen does not draw it): an avatar and the name of the open session. The avatar is the session's
   // picture (v3-names.js SalaAvatar, by its name), else a circle with the name's first letter, on a colour taken from a hash of the key the page holds for the session (app.js sessKey: stable through a rename). A press
-  // opens the ⋯ menu (the session's facts), where that button is drawn (Advanced); with it not drawn the pill is a label and does nothing. app.js updateHeader calls `pill`
+  // opens the ⋯ menu (the session's facts), where that button is drawn (Advanced); with it not drawn the pill is a label and does nothing. Over the chat session's face lies a button of its own that opens its profile sheet (v3-profile.js). app.js updateHeader calls `pill`
   const pillBtn = document.createElement("button"), pillFace = document.createElement("span"), pillName = document.createElement("span");
   pillBtn.id = "v3-pill"; pillBtn.className = "v3-pill"; pillBtn.type = "button"; pillBtn.hidden = true; pillBtn.setAttribute("aria-haspopup", "true");
   pillFace.className = "v3-pill-face"; pillFace.setAttribute("aria-hidden", "true"); pillName.className = "v3-pill-name";
   pillBtn.append(pillFace, pillName);
-  bar.append(pillBtn);
+  const pillBox = document.createElement("div"), faceBtn = document.createElement("button");   // the pill and, beside it in the tree, the face's button
+  pillBox.id = "v3-pill-box"; faceBtn.id = "v3-pill-face-btn"; faceBtn.type = "button"; faceBtn.hidden = true;
+  pillBox.append(faceBtn, pillBtn);
+  bar.append(pillBox);
   const moreBtn = $("#top-menu-btn");
   // read from the attributes, not from getComputedStyle: a style read here, while the page is still starting, held the first frames back in a phone-sized browser
   const moreShown = () => !!moreBtn && !moreBtn.hidden && document.documentElement.hasAttribute("data-v3-advanced");
@@ -373,8 +376,9 @@
   function pill(key, label, session) {
     const text = String(label || "").trim();
     pillBtn.hidden = !text;
-    if (!text) return;
+    if (!text) { faceBtn.hidden = true; return; }
     SalaAvatar(pillFace, session || "", (Array.from(text)[0] || "?").toUpperCase());
+    if (window.SalaV3Profile) SalaV3Profile.mark(faceBtn, session || "");   // the chat session's face opens its profile sheet
     pillFace.style.setProperty("--v3-hue", String(hueOf(key || text)));
     if (pillName.textContent !== text) pillName.textContent = text;
   }

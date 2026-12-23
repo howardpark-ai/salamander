@@ -115,6 +115,10 @@ LINKS = [
     ("canvas", f"/{NAME}/canvas/3", "_blank", ("frame", f"{BASE}/canvas/3")),
     ("canvas-query", f"/?board={NAME}&canvas=3&v=2", "", ("frame", f"{BASE}/canvas/3/versions/2")),
     ("project", "/projects/demo", "", ("frame", f"{BASE}/projects/demo")),
+    *((p, f"/{NAME}/{p}", "_blank", ("frame", f"{BASE}/{p}")) for p in ("search", "open", "runners", "audits", "infra/demo")),
+    ("home", f"/{NAME}/", "_blank", ("fragment", "/")),
+    ("temporary-item", f"/{NAME}/items/board-tmp-box-3", "_blank", ("fragment", "/items/board-tmp-box-3")),
+    ("raw-canvas", f"/{NAME}/canvas/3/raw", "_blank", ("frame", f"{BASE}/canvas/3")),
 ]
 
 
@@ -149,6 +153,24 @@ def test_the_boards_view_has_no_logo_and_has_the_navigation(served, browser, mon
     load(browser, served["url"] + "/board?/closed")
     assert wait_for(browser, f"document.body.classList.contains('board-open') && {NAV[size == PHONE]}", 20.0), "the board's view without the navigation"
     assert not browser.evaluate(SEEN("v3-home"))
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("path", ["/search", "/open", "/runners", "/audits", "/projects/demo", f"/{NAME}/"])
+def test_loading_the_boards_view_of_a_page_has_the_navigation(served, browser, monkeypatch, path, size):
+    start(browser, served, monkeypatch, size)
+    load(browser, served["url"] + "/board?" + path)
+    assert wait_for(browser, f"{NAV[size == PHONE]} && {FRAME} === {BASE + path!r}", 20.0), state(browser)
+
+
+@pytest.mark.parametrize("path, heading", [(BASE, "/"), (BASE + "/", "/"), (BASE + "/items/7", "/items/7")], ids=["home", "home-slash", "item"])
+def test_a_board_at_the_root_draws_its_home_under_its_name_as_a_fragment(served, browser, monkeypatch, path, heading):
+    """The board's address is the origin's root, and "/<board>" is a board's own address there: it must not be framed as a whole page, with its title and icon link."""
+    monkeypatch.setenv("SALA_BOARD_URL", served["url"])
+    rail_at(browser, served, monkeypatch, WIDE, path="/chat", on=False)
+    assert wait_for(browser, "!!document.getElementById('v3-board-done')", 20.0)
+    load(browser, served["url"] + "/board?" + path)
+    assert wait_for(browser, f"{NAV[False]} && {FRAGMENT} === {heading!r}", 20.0), state(browser)
 
 
 @pytest.mark.parametrize("path, shown", [("/items/7", FRAGMENT), ("/canvas/3", FRAME)], ids=["item", "canvas"])
