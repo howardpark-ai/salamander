@@ -69,6 +69,11 @@ def open_item_page(browser, served, monkeypatch, size, dark=False) -> None:
     open_list(browser, MOVE_TAB)
 
 
+def redraw_list(browser) -> None:
+    """The first list is drawn again, as the page's own refresh does at any moment (v3-strip.js watches its nodes, and an open row whose copy is old reads it again)."""
+    browser.evaluate("document.getElementById('chat-strip-wait').append(document.createTextNode('')); ''")
+
+
 def title_of(k: str) -> str:
     return f"[...document.querySelectorAll('#chat-strip-wait .v3-title')].find((b) => b.dataset.key === '{k}')"
 
@@ -278,11 +283,13 @@ def test_a_failed_read_over_a_copy_shows_the_copy_and_the_line(served, browser, 
     wait_open(browser, False)
     # the copy is older than 15 s: the clock the page reads moves on, and the board answers an error
     browser.evaluate("(() => { const d = Date.now; window.__skew = 20000; Date.now = () => d() + window.__skew; window.__items['5'] = { __status: 500 }; return ''; })()")
+    redraw_list(browser)
     press(browser, "5")
     wait_open(browser)
     wait_content(browser)                                                                      # the copy, at once
     assert wait_for(browser, "document.querySelector('#v3-item .v3-item-note').getClientRects().length > 0", 10.0)
     assert browser.evaluate("document.getElementById('v3-item').innerText.includes('Which of the two lantern designs')")
+    redraw_list(browser)
     assert browser.evaluate("window.__reads.length") == 2
 
 
@@ -344,6 +351,7 @@ def test_first_content_is_within_1500_ms_of_the_tap_with_nothing_cached(served, 
         wait_open(browser, False)
         assert wait_for(browser, "history.state.sala.layers.length === 0", 10.0)
         browser.evaluate("(() => { const d = Date.now; Date.now = () => d() + 20000; return ''; })()")   # the copy is old: the next open reads again
+        redraw_list(browser)
     assert browser.evaluate("window.__reads.length") == 3
     assert sorted(times)[1] < 1500, times
 
