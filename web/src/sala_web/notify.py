@@ -9,7 +9,8 @@ WHICH ASKS. Each item's ask is remembered, with the PAST_ASKS it had before, and
 item, a new question or step on a known one. The same question or step does not ring again because something else stood between. A decision's
 ask is its ask line; a step's is its step line, which the list does not carry, so it is read from the item when the item's `updated` time
 moves. The `updated` time alone never rings: a note on an item moves it. An item that leaves the list is still remembered (the newest
-ASKS_MAX), so the same ask coming back is silent, whether the item was away or its board could not be read. An item whose step cannot be read
+ASKS_MAX), so the same ask coming back is silent, but for the one a notice was withdrawn for: an item that left the list with its board read
+rings again. An item whose step cannot be read
 rings if it is new, and the step is read again at the next tick. What is on a board the first time that board is read is not news: each board
 has its own first read, so one that is unreachable when a browser subscribes, or is added to the boards file later, does not ring all it holds.
 
@@ -40,7 +41,8 @@ SETTINGS (sala's config file, read at every tick, so a change needs no restart):
 NOTHING IS SENT while a sala page is visible on any device (Presence), and what happens then is dropped: the owner is looking. A chat screen
 posts nothing while idle, so before a message goes out its page is asked and has CONFIRM_S to answer that it is visible. During quiet
 hours events are kept and sent as one message when the hours end. A conversation has one notification (the same `tag`, so a newer message
-replaces the older one); each Your move item has its own. A Your move item with no address of its own opens the chat, as a chat reply does:
+replaces the older one); each Your move item has its own. A Your move item that leaves the list has its notice withdrawn (pushwithdraw.py) and
+rings again if it comes back; a reply's notice is withdrawn once the owner has opened the conversation up to it on any device. A Your move item with no address of its own opens the chat, as a chat reply does:
 when both come within PAIR_S the second arrives without sound.
 
 WITH NO SUBSCRIPTION the tick reads nothing and forgets what it knew, so the first browser to subscribe hears only of what comes after.
@@ -66,6 +68,7 @@ from . import chatturns as CT
 from . import chatunread as CU
 from . import deliveryqueue as DQ
 from . import itemref as IR
+from . import pushwithdraw as PW
 from . import replyclass as RC
 from . import sessions as S
 from . import transcript as TR
@@ -316,9 +319,10 @@ def render(events: list[dict], preview: str, lang: str, combined: bool = False, 
 
 
 class Notifier:
-    def __init__(self, settings, store: WP.Store, presence: Presence, *, now=time.time, grace: float = START_GRACE_S, step_of=None):
+    def __init__(self, settings, store: WP.Store, presence: Presence, *, now=time.time, grace: float = START_GRACE_S, step_of=None, opened_upto=None):
         self.settings, self.store, self.presence, self.now = settings, store, presence, now
         self.step_of = step_of or (lambda item_id, other_board: None)     # itempanel.ItemReader.owner_step
+        self.opened_upto = opened_upto or (lambda name, agent_id: 0)      # unread.ReadState.opened_upto
         self.path = settings.state_dir / STATE_FILE
         self._ready_at = now() + grace
         self._store_bad: dict[str, tuple | None] = {}     # session name -> its store file's signature at the last failed read (logged once for each)
@@ -349,6 +353,7 @@ class Notifier:
         if self.now() < self._ready_at:
             WP.write_private(self.path, json.dumps(state).encode())
             return
+        withdrawn = self._take_back(state, items, boards)      # before the events: an item that comes back is new to them
         prefs = read_prefs()
         events = self._item_events(state, items, boards, prefs) + self._reply_events(state, prefs)
         if in_quiet(prefs.quiet, self.now()):
@@ -364,13 +369,16 @@ class Notifier:
             batches = ([(held + events, True)] if len(held) + len(events) > 1 else [(held, False)]) if held else [([e], False) for e in events]
         visible = bool(batches) and (self.presence.visible() or self.presence.ask())
         silent = [] if visible else [not combined and self._rang_already(state, batch[0]) for batch, combined in batches]
+        slots = [] if visible else [PW.note_shown(state, "sala-quiet" if combined else batch[0]["tag"], batch, self.now(), WP.TTL_S)
+                                    for batch, combined in batches]
         # saved before the sends: a restart in the middle loses a message rather than sending it twice
         WP.write_private(self.path, json.dumps(state).encode())
+        self._withdraw(state, withdrawn)      # whatever is visible or quiet: it shows nothing
         if visible:
             log.info("push: not sent, a page is visible: events=%d", sum(len(b) for b, _ in batches))
             return
-        for (batch, combined), quietly in zip(batches, silent):
-            self._send(batch, prefs.preview, combined, quietly)
+        for (batch, combined), quietly, slot in zip(batches, silent, slots):
+            self._send(batch, prefs.preview, combined, quietly, state.get("gone", [])[-PW.GONE_SENT:], PW.topic(slot))
 
     def _rang_already(self, state: dict, event: dict) -> bool:
         """Whether this event opens the chat and the other sort (a Your move item, a reply) rang for the chat a moment ago; else it is noted."""
@@ -383,13 +391,54 @@ class Notifier:
         rang[sort] = self.now()
         return False
 
-    def _send(self, batch: list[dict], preview: str, combined: bool, silent: bool = False) -> None:
+    def _take_back(self, state: dict, items: list[dict] | None, boards) -> list[tuple[str, dict]]:
+        """The notices that no longer ask anything. An item is off the owner's move only when its board was read and does not list it; its
+        current ask is then forgotten, so that it rings again if it comes back."""
+        listed = None if items is None else {str(i.get("id")) for i in items}
+
+        def handled(part: list) -> bool:
+            if part[0] == "chat":
+                return self.opened_upto(part[1], part[2]) >= part[3]
+            return part[0] == "item" and listed is not None and part[2] in boards and part[1] not in listed
+
+        done = PW.take_back(state, handled)
+        for _, entry in done:
+            for part in entry["parts"]:
+                if part[0] == "item":
+                    self._unsay(state, part[1])
+        return done
+
+    def _withdraw(self, state: dict, withdrawn: list[tuple[str, dict]]) -> None:
+        """To the receivers that said they can close a notice without showing one (the Android app from the version that does): an older app
+        shows every message, and a browser must show a notification for every push."""
+        for tag, entry in withdrawn:
+            payload = json.dumps(PW.message(state, tag)).encode()
+            for sub in self.store.subscriptions():
+                if sub.get("withdraw"):
+                    WP.send(self.store, sub, payload, "withdraw", topic=PW.topic(entry["slot"]), urgency="normal")
+
+    def gone(self) -> list[str]:
+        """The tags withdrawn lately (pushwithdraw.py), for a device that asks at its start."""
+        return self._load().get("gone", [])
+
+    def _send(self, batch: list[dict], preview: str, combined: bool, silent: bool = False, gone: list[str] | tuple = (), topic: str | None = None) -> None:
         kind = "combined" if combined else batch[0]["kind"]
         for sub in self.store.subscriptions():
             message = render(batch, preview, sub.get("lang", "en"), combined, sub.get("framed", True))
             if silent:
                 message["silent"] = True
-            WP.send(self.store, sub, json.dumps(message, ensure_ascii=False).encode(), kind)
+            if gone:
+                message["gone"] = list(gone)
+            WP.send(self.store, sub, json.dumps(message, ensure_ascii=False).encode(), kind, topic=topic if sub.get("withdraw") else None)
+
+    @staticmethod
+    def _unsay(state: dict, key: str) -> None:
+        """Forgets an item's current ask, so that it rings again; the other asks before it stay remembered."""
+        asks = state.get("asks", {})
+        entry = asks.pop(key, None)
+        past = [p for p in entry[2] if p != entry[0]] if entry and len(entry) > 2 else []     # an ask asked again is also among them
+        if past:
+            asks[key] = ["", None, past]     # "": no current ask
 
     @staticmethod
     def _still_news(state: dict, items: list[dict] | None, prefs: Prefs) -> list[dict]:
@@ -400,10 +449,7 @@ class Notifier:
         news = []
         for h in state["held"]:
             if h["kind"] == "yourmove" and listed is not None and h["key"] not in listed:
-                asks = state.get("asks", {})
-                entry = asks.pop(h["key"], None)
-                if entry and len(entry) > 2 and entry[2]:
-                    asks[h["key"]] = ["", None, entry[2]]     # "": no current ask
+                Notifier._unsay(state, h["key"])
             elif on.get(h["kind"]):
                 news.append(h)
         return news
@@ -433,7 +479,7 @@ class Notifier:
             del asks[key]
         if not prefs.yourmove:
             return []
-        return [{"kind": "yourmove", "key": key, "tag": f"sala-item:{key}", "url": i.get("url") or "chat", "who": "",
+        return [{"kind": "yourmove", "key": key, "source": str(i.get("source", "")), "tag": f"sala-item:{key}", "url": i.get("url") or "chat", "who": "",
                  "line": CT._clip(str(i.get("subject") or key), LINE_MAX), **self._item_address(key, i)} for key, i in new]
 
     @staticmethod
@@ -557,7 +603,7 @@ class Notifier:
             if line and not rings_for_owner(turn, reply["text"], owner):
                 line = ""
             if line:
-                out.append(self._reply_event(s, kind, reply["uuid"], line, reply["uuid"]))
+                out.append(self._reply_event(s, kind, reply["uuid"], line, reply["uuid"], ts=reply["ts"]))
         return waiting
 
     @staticmethod
@@ -598,7 +644,7 @@ class Notifier:
                     continue
                 marks[r["id"]] = at
                 if line and r["id"] not in released and r["send"] in ("answer", "urgent") and (prefs.scheduled or not r["scheduled"]):
-                    found.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line, r["id"]))
+                    found.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line, r["id"], ts=r["ts"]))
                 continue
             if (r["scheduled"] and not prefs.scheduled) or not line or not self._store_rings(r, owner):
                 marks[r["id"]] = at
@@ -621,7 +667,7 @@ class Notifier:
                 marks[got] = at              # and the transcript path must not ring this thread message when the store cannot be read next tick
             else:
                 marks[r["id"]] = at
-            found.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line, message))
+            found.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line, message, ts=r["ts"]))
         state["done"].update(marks)
         out.extend(found)
         return pending
@@ -696,7 +742,7 @@ class Notifier:
             line = message_line(message, owner)
             turn, text = replies.get(uuid, (None, ""))
             if line and rings_for_owner(turn, text, owner):
-                out.append(self._reply_event(s, "scheduled" if uuid in scheduled else "reply", uuid, line, uuid))
+                out.append(self._reply_event(s, "scheduled" if uuid in scheduled else "reply", uuid, line, uuid, ts=round(at * 1000)))
         if cards_only:
             return False
         # a final reply the thread does not draw yet (its Stop hooks still run) is asked about again, for THREAD_WAIT_S at most
@@ -713,12 +759,15 @@ class Notifier:
                 state["done"][reply["uuid"]] = at
         return waiting
 
-    def _reply_event(self, s, kind: str, uuid: str, line: str, message: str | None = None) -> dict:
-        """`message`: the id of the reply in the chat's thread (the transcript's uuid), when it is known; the tap opens the chat at it (`<view>#m=<id>`)."""
+    def _reply_event(self, s, kind: str, uuid: str, line: str, message: str | None = None, ts: int = 0) -> dict:
+        """`message`: the id of the reply in the chat's thread (the transcript's uuid), when it is known; the tap opens the chat at it (`<view>#m=<id>`). `ts`: the reply's time (epoch ms),
+        with which the notice is withdrawn once the owner has opened the conversation that far."""
         chat = SR.is_ref(s, chat_session())
         url = "s/" + quote(s.agent_id, safe="") if s.agent_id and not chat else "chat"   # never the name: it is renamed, and not an address outside Advanced
         event = {"kind": kind, "key": uuid, "tag": f"sala-chat:{getattr(s, 'agent_id', None) or s.name}", "url": url,
                  "who": chat_name(self.settings.sala_state_dir / "sessions.json") if chat else s.name, "line": line}
+        if ts:
+            event["read"] = [s.name, getattr(s, "agent_id", None), ts]
         if message:
             event["id"] = message
             event["url"] = f"{url}#m={quote(message, safe='')}"

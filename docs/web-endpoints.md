@@ -365,6 +365,7 @@ none itself):
   POST /api/push/subscribe        {subscription, lang, app}: this browser's push subscription (app true: the Android app's), kept in
                                   <state dir>/push-subscriptions.json (mode 600) -> {ok, saved}; saved is false for a phone browser while the app has one
   POST /api/push/unsubscribe      {endpoint}: removes it; GET /app-signin/signout by an identified owner removes every app (device=app) subscription too
+  GET  /api/push/gone             {gone}: the tags of the notifications withdrawn lately (pushwithdraw.py); owner only
   POST /api/push/presence         {page, visible}: a page says whether it is visible; nothing is pushed while one is (it expires by itself)
   GET  /api/prefs                 the page's saved preferences (scopeOrder, groupOrder, sessionOrder, collapsed,
                                   laneOrder, agentsGroup, agentsFolded, showAll, showSleeping, unreadOnly, showTools, v3Advanced, shellHeight, lang)

@@ -117,6 +117,7 @@ class ReadState:
         self._lock = threading.Lock()
         self._sessions: dict[str, dict] | None = None   # loaded on first use
         self._folds: dict[str, str] = {}   # a name a row was seen under -> the id its row folds into (applied again at each write)
+        self._opened: dict[str, int] = {}  # the row's key -> the latest reply's time when the owner last opened the session (opened_upto)
 
     def _cut(self) -> int | None:
         """The epoch ms from which the chat screen draws none of the chat session's own words (chatstore.sends_only_since), None before its switch."""
@@ -335,6 +336,12 @@ class ReadState:
             if dirty:
                 self._save(rows, now)
 
+    def opened_upto(self, name: str, agent_id: str | None = None) -> int:
+        """The time (epoch ms) of the latest reply there was when the session was last opened on any device; 0 when it was not since this
+        server started. Unlike the marker, which a session seen for the first time gets without anyone reading it."""
+        with self._lock:
+            return self._opened.get(self._ident(name, agent_id)[0], 0) if self._opened else 0
+
     def mark_read(self, name: str, cwd: str, session_id: str, now_ms: int | None = None, agent_id: str | None = None) -> bool:
         """The session's marker moves up to its latest reply (the chat session's: its latest one the owner would see); True when it moved (or was made)."""
         now = int(time.time() * 1000) if now_ms is None else now_ms
@@ -344,6 +351,7 @@ class ReadState:
             ts = got or 0
             key, names = self._ident(name, agent_id)
             self._fold(rows, key, names)
+            self._opened[key] = max(ts, self._opened.get(key, 0))
             e = rows.get(key)
             if e is not None and ts <= e["read"]:
                 return False

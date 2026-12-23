@@ -792,7 +792,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return await handler(request)
         return view
 
-    notifier = NF.Notifier(settings, WP.Store(settings.state_dir), NF.Presence(), step_of=st.item_reader.owner_step)   # Web Push (notify.py)
+    notifier = NF.Notifier(settings, WP.Store(settings.state_dir), NF.Presence(), step_of=st.item_reader.owner_step,
+                           opened_upto=st.read_state.opened_upto)   # Web Push (notify.py)
 
     def _drop_app_push(request: Request) -> None:
         """A sign-out by an identified owner ends the app's notifications; a request with no identity removes nothing."""

@@ -9,6 +9,9 @@ the owner's.
   POST /api/push/unsubscribe    {"endpoint": str}
   POST /api/push/presence       {"page": str, "visible": bool}; a visible beat also touches the file `viewed` beside the app's
                                 socket, which deploy.sh reads before it restarts the app (no route gives it out)
+  GET  /api/push/gone           {"gone": [str]}: the tags of the notices withdrawn lately (pushwithdraw.py)
+
+A subscribe with "withdraw": true beside "app" is an app that takes withdrawals.
 """
 
 from __future__ import annotations
@@ -51,7 +54,7 @@ def routes(notifier, owned, read_json_post) -> list[Route]:
         if isinstance(body, Response):
             return body
         device = WP.device_of(body.get("app"), request.headers.get("user-agent", ""))
-        sub = WP.parse_subscription(body.get("subscription"), body.get("lang"), device)
+        sub = WP.parse_subscription(body.get("subscription"), body.get("lang"), device, body.get("withdraw"))
         if sub is None:
             return _err(400, "not a push subscription")
         origin, boards = request.headers.get("origin", "").lower(), board_origins().split()
@@ -90,8 +93,12 @@ def routes(notifier, owned, read_json_post) -> list[Route]:
             mark_viewed(notifier.settings)
         return JSONResponse({"ok": True})
 
+    async def gone(request: Request) -> Response:
+        return JSONResponse({"gone": await run_in_threadpool(notifier.gone)}, headers=NO_STORE)
+
     return [
         Route("/api/push", owned(state)),
+        Route("/api/push/gone", owned(gone)),
         Route("/api/push/key", owned(key)),
         Route("/api/push/subscribe", owned(subscribe), methods=["POST"]),
         Route("/api/push/unsubscribe", owned(unsubscribe), methods=["POST"]),

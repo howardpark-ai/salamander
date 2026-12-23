@@ -19,6 +19,7 @@
 (function () {
   const I = typeof SalaI18n === "undefined" ? null : SalaI18n;
   const able = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const app = window.salaApp;
   const post = (path, body, more) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), ...more });
 
   /* ---- visibility ---- */
@@ -26,11 +27,29 @@
   const PAGE = window.SalaLive ? SalaLive.page : Math.random().toString(36).slice(2) + Date.now().toString(36);
   const say = (visible) => post("api/push/presence", { page: PAGE, visible }, { keepalive: true }).catch(() => {});
   function beat() { say(!document.hidden); }
+  // closes this browser's notices that were handled elsewhere: no push may be silent here, so the page does it when it is open
+  let pruned = 0;
+  async function prune() {
+    pruned = Date.now();
+    if (app || !able) return;
+    const reg = await navigator.serviceWorker.getRegistration();
+    const shown = reg ? await reg.getNotifications() : [];
+    if (!shown.length) return;
+    const r = await fetch("api/push/gone", { cache: "no-store" });
+    if (!r.ok) return;
+    const { gone } = await r.json();
+    for (const n of shown) if (gone.includes(n.tag)) n.close();
+  }
   const owner = document.documentElement.dataset.owner !== "0";
   if (owner) {
     if (!document.hidden) beat();
-    setInterval(() => { if (!document.hidden && !window.SalaLive?.serving()) beat(); }, 10000);
-    document.addEventListener("visibilitychange", beat);
+    prune().catch(() => {});
+    setInterval(() => {
+      if (document.hidden) return;
+      if (!window.SalaLive?.serving()) beat();
+      if (Date.now() - pruned >= 60000) prune().catch(() => {});
+    }, 10000);
+    document.addEventListener("visibilitychange", () => { beat(); if (!document.hidden) prune().catch(() => {}); });
     window.addEventListener("pagehide", () => say(false));
     window.SalaLive?.on("here", () => { say(!document.hidden); });
   }
@@ -97,7 +116,6 @@
   }
 
   /* ---- in the Android app ---- */
-  const app = window.salaApp;
   const answers = new Map();
   let asks = 0;
   if (app) app.onmessage = (e) => {
@@ -117,7 +135,7 @@
   async function appRegister(patience) {
     const reply = await ask("on", { key: await serverKey() }, patience);
     if (reply.error || !reply.subscription) throw new Error(reply.error === "blocked" ? "blockedApp" : "failed");
-    await save(reply.subscription, { app: true });
+    await save(reply.subscription, { app: true, ...(reply.withdraw && { withdraw: true }) });
   }
   const inApp = {
     turnOn: () => appRegister(120000),     // long: Android may be asking the owner to allow notifications
