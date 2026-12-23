@@ -631,8 +631,7 @@ class Notifier:
                 state["done"][reply["uuid"]] = at
         return waiting
 
-    @staticmethod
-    def _reply_event(s, kind: str, uuid: str, line: str, message: str | None = None) -> dict:
+    def _reply_event(self, s, kind: str, uuid: str, line: str, message: str | None = None) -> dict:
         """`message`: the id of the reply in the chat's thread (the transcript's uuid), when it is known; the tap opens the chat at it (`<view>#m=<id>`)."""
         chat = SR.is_ref(s, chat_session())
         url = "s/" + quote(s.agent_id, safe="") if s.agent_id and not chat else "chat"   # never the name: it is renamed, and not an address outside Advanced

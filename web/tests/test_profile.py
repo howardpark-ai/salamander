@@ -10,6 +10,7 @@ import errno
 import io
 import json
 import logging
+from types import SimpleNamespace
 import os
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from sala_web import app as A
 from sala_web import config as CFG
 from sala_web import owner as OW
 from sala_web import profile as PF
+from sala_web.notify import Notifier
 from sala_web import routes_profile as RP
 from sala_web import wheresight as WS
 from sala_web.config import Settings
@@ -162,7 +164,9 @@ def test_a_name_set_on_the_page_wins_and_the_default_comes_back(client, monkeypa
         r = client.post("/api/profile/name", json={"name": f"  {KOREAN}   Ada "})
     assert r.status_code == 200 and r.json()["name"] == f"{KOREAN} Ada" and r.json()["defaultName"] == "Setting", r.text
     assert client.get("/api/config").json()["chatName"] == f"{KOREAN} Ada"
-    assert PF.chat_name(client.app_registry) == f"{KOREAN} Ada", "the server's other readers (notifications, the thread) say it too"
+    notifier = SimpleNamespace(settings=SimpleNamespace(sala_state_dir=client.app_registry.parent))
+    pushed = Notifier._reply_event(notifier, SimpleNamespace(name="demo-front", agent_id=None), "reply", "u1", "line")
+    assert pushed["who"] == f"{KOREAN} Ada", "a notification of the chat session says it too"
     assert f'data-chat-name="{KOREAN} Ada"' in client.get("/").text
     assert any("profile: name saved" in m for m in caplog.messages)
     r = client.post("/api/profile/name", json={"name": " "})
