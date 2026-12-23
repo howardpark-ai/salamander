@@ -973,6 +973,15 @@ def test_a_visible_page_suppresses_and_what_it_saw_is_not_sent_later(rig):
     assert rig.tick([item(1)]) == []
 
 
+def test_a_visible_beat_touches_the_file_a_deploy_reads(tmp_path):
+    c = TestClient(create_app(Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=tmp_path / "claude",
+                                       tmux_socket_name="salaweb-pytest-unused", roles_cmd=["false"])))
+    viewed = tmp_path / "viewed"
+    assert c.post("/api/push/presence", json={"page": "p", "visible": False}).status_code == 200 and not viewed.exists()
+    assert c.post("/api/push/presence", json={"page": "p", "visible": True}).status_code == 200
+    assert viewed.exists() and viewed.stat().st_mode & 0o077 == 0 and viewed.read_bytes() == b""
+
+
 def test_presence_expires_by_itself(rig):
     rig.presence.beat("desk", True)
     rig.clock += NF.PRESENCE_TTL_S + 1

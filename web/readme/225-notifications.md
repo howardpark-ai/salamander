@@ -33,7 +33,8 @@ What is sent:
 - the reply to a **scheduled turn** (`[scheduled-turn]`).
 
 A tap opens the item or the conversation. Nothing is sent while a sala page, the full-size terminal included, is visible
-on any device (a visible page says so every 10 seconds, and is forgotten 25 seconds after it stops). What was already
+on any device (the owner's visible page says so every 10 seconds, and is forgotten 25 seconds after it stops; a deploy waits for it
+too, *The quiet wait* in CONTRIBUTING.md). What was already
 there when notifications were turned on is not sent; a board that could not be read then, or that is added later, is
 treated the same way the first time it is read.
 

@@ -7,6 +7,7 @@
 #                            disk, re-run install.sh when the change needs it, one `changed:` line
 #   DEPLOY_TO=<sha> ./deploy.sh   (also with --dry-run) deploy exactly that 40-hex commit, which must be on origin/main: a fast-forward to it, never to a later tip;
 #                            a checkout already at it or past it prints "changed: nothing". release.sh sets it to the PR's merge commit
+#   ./deploy.sh --now        a deploy that restarts sala-web at once, without the wait for a quiet minute (the web step, below)
 #   ./deploy.sh --check      the drift check only: report, change nothing (no fetch; GitHub's main is read with ls-remote)
 #   ./deploy.sh --dry-run    the drift check, fetch, and what a deploy would do (commits, files, install.sh, notes); the
 #                            checkout is not touched (the fetch moves only the remote-tracking ref origin/main and, best effort, adds tags, which `sala version` reads)
@@ -24,6 +25,12 @@
 # the files below). Without a web/pyproject.toml the step is a line and nothing else, so this is inert until web/ exists.
 # A change under web/ that only holds tests or documents (web_file_inert, below: web/tests/, web/docs/, *.md, ...) runs
 # nothing either: a running server reads neither, so sala-web is not restarted for it (an open page is told nothing).
+# THE QUIET WAIT: a deploy that will restart sala-web first waits while the owner has a sala page visible (a restart that changes a
+# static file makes the open page load again): until no page has said so for a minute (SALA_DEPLOY_QUIET_S), at most 10 minutes
+# (SALA_DEPLOY_QUIET_CAP_S), then it goes on and says so. It waits BEFORE the fast-forward, so the old server never serves new files.
+# The deploy locks are held meanwhile (release.toml [wait] lock_s covers it). The server touches $XDG_RUNTIME_DIR/sala-web/viewed on each
+# visible beat; with no such file, or sala-web not running, nothing waits. --now skips it, and so does the file <state>/restart-now
+# (used up by the deploy that sees it, also one already waiting): the way to hurry a release. --web and --rollback never wait.
 #
 # The drift check refuses a checkout with uncommitted changes to tracked files (untracked files are only listed, and
 # .claude/ not even that), one not on main, or one with commits that are not on origin/main.
@@ -49,15 +56,16 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CO="$(cd "${SALA_DEPLOY_CHECKOUT:-$HERE}" && pwd)"
-MODE=deploy
+MODE=deploy; NOW=0
 case "${1:-}" in
     '') ;;
+    --now) NOW=1 ;;
     --check) MODE=check ;;
     --dry-run) MODE=dry ;;
     --web) MODE=web ;;
     --rollback) MODE=rollback ;;
-    -h|--help) sed -n '2,46p' "$0"; exit 0 ;;
-    *) echo "usage: deploy.sh [--check | --dry-run | --web | --rollback]" >&2; exit 2 ;;
+    -h|--help) sed -n '2,54p' "$0"; exit 0 ;;
+    *) echo "usage: deploy.sh [--now | --check | --dry-run | --web | --rollback]" >&2; exit 2 ;;
 esac
 g() { git -C "$CO" "$@"; }
 short() { g rev-parse --short "$1"; }
@@ -176,6 +184,29 @@ rollback() {  # [<commit>]
     echo "rolled back to $good"
 }
 
+# The quiet wait (header). viewed_age: seconds since a sala page last said it was visible; status 1 when none ever did.
+VIEWED="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/sala-web/viewed"
+viewed_age() {
+    local at
+    at="$(stat -c %Y "$VIEWED" 2>/dev/null || stat -f %m "$VIEWED" 2>/dev/null)" || return 1
+    echo $(( $(date +%s) - at ))
+}
+wait_quiet() {
+    local quiet="${SALA_DEPLOY_QUIET_S:-60}" cap="${SALA_DEPLOY_QUIET_CAP_S:-600}" hurry="$STATE/restart-now" age start=$SECONDS said=0
+    while :; do
+        if [ -e "$hurry" ]; then rm -f "$hurry"; echo "web: $hurry: restarting without waiting for a quiet minute"; return 0; fi
+        [ "$NOW" = 0 ] || return 0
+        age="$(viewed_age)" && [ "$age" -lt "$quiet" ] && systemctl --user is-active --quiet sala-web.service 2>/dev/null || break
+        if [ $((SECONDS - start)) -ge "$cap" ]; then echo "web: a sala page was still in view after ${cap} s: restarting sala-web anyway"; return 0; fi
+        if [ $said = 0 ]; then
+            said=1
+            echo "web: a sala page is in view: the deploy waits for ${quiet} s without one before it restarts sala-web, at most ${cap} s, holding the deploy lock (to skip: touch $hurry)"
+        fi
+        sleep 1
+    done
+    [ $said = 0 ] || echo "web: waited $((SECONDS - start)) s for a quiet minute"
+}
+
 # --- the drift check ---------------------------------------------------------------------------------------------------
 drift=()
 branch="$(g symbolic-ref --quiet --short HEAD 2>/dev/null || echo "detached HEAD at $(short HEAD)")"
@@ -221,10 +252,13 @@ fi
 
 [ ${#drift[@]} = 0 ] || refuse_drift
 
-if command -v flock >/dev/null 2>&1 && [ -e "$LOCK" ] && ! flock -w "${SALA_DEPLOY_LOCK_WAIT:-0}" "$LOCK" true 2>/dev/null; then   # release.sh waits; by hand it is a refusal
-    [ "$MODE" = dry ] && echo "note: a recycle or revive holds the recycle lock right now; a deploy would be refused until it ends" \
-        || refuse "a recycle or revive holds the recycle lock ($LOCK); deploy once it has ended (sala's log says when)"
-fi
+recycle_free() {
+    if command -v flock >/dev/null 2>&1 && [ -e "$LOCK" ] && ! flock -w "${SALA_DEPLOY_LOCK_WAIT:-0}" "$LOCK" true 2>/dev/null; then   # release.sh waits; by hand it is a refusal
+        [ "$MODE" = dry ] && echo "note: a recycle or revive holds the recycle lock right now; a deploy would be refused until it ends" \
+            || refuse "a recycle or revive holds the recycle lock ($LOCK); deploy once it has ended (sala's log says when)"
+    fi
+}
+recycle_free
 
 # --- fetch and plan ------------------------------------------------------------------------------------------------------
 if ! g fetch --quiet origin main 2>/dev/null; then
@@ -271,6 +305,7 @@ summary="changed: $(short "$OLD")..$(short "$NEW"), $ncommits commit(s), $nfiles
 if [ "$MODE" = dry ]; then echo "dry run: nothing changed; a deploy would print:"; echo "  $summary"; exit 0; fi
 
 # --- land it -------------------------------------------------------------------------------------------------------------
+[ $web = 0 ] || { wait_quiet; recycle_free; }   # a recycle may have started during the wait
 g merge --ff-only --quiet "$NEW"
 failed_after_ff() {  # <what failed>: back to last-good when there is a record, exit 1
     echo "deploy: $1 after the fast-forward (to $(short "$NEW"))" >&2

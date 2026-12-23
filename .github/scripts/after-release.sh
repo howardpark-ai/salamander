@@ -33,7 +33,7 @@ tell() {  # one message to the project; never fails the run
 mgit() { GIT_TERMINAL_PROMPT=0 timeout 120 git "$@"; }
 
 LG="${SALA_LIVE_GUARD:-on}"; LG_TRIES="${SALA_LIVE_GUARD_TRIES:-10}"; LG_SLEEP="${SALA_LIVE_GUARD_SLEEP:-3}"; LG_DRY=0; LG_TMP=""; LG_TMP_FD=""
-LG_LOCK_WAIT="${SALA_LIVE_GUARD_LOCK_WAIT:-300}"; [[ "$LG_LOCK_WAIT" =~ ^[0-9]+$ ]] || LG_LOCK_WAIT=300
+LG_LOCK_WAIT="${SALA_LIVE_GUARD_LOCK_WAIT:-900}"; [[ "$LG_LOCK_WAIT" =~ ^[0-9]+$ ]] || LG_LOCK_WAIT=900
 # the deploy lock is deploy.sh's own: <state>/deploy.lock, state = SALA_DEPLOY_STATE, else the log dir (SALA_LOG_DIR, the config file's SALA_LOG_DIR, else ~/.claude); same derivation as deploy.sh
 LG_STATE="$( (grep -E '^SALA_LOG_DIR=' "${SALA_CONFIG:-$HOME/.config/salamander/config}" 2>/dev/null || true) | tail -1 | cut -d= -f2- | tr -d '"' )"
 LG_STATE="${SALA_LOG_DIR:-${LG_STATE:-$HOME/.claude}}"; LG_STATE="${LG_STATE/#\~/$HOME}"; LG_STATE="${SALA_DEPLOY_STATE:-$LG_STATE}"

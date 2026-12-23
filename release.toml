@@ -20,7 +20,7 @@ poll_s = 60
 queue_s = 7200
 orphan_queued_s = 1800
 runner_wait_s = 1200
-lock_s = 900
+lock_s = 3300                                    # a deploy may hold the lock 10 minutes waiting for a quiet minute (deploy.sh), and start_max releases may queue for it
 no_checks_grace_s = 120                          # no workflow run on the merge commit after this long: nothing to wait for. Never lower: a run takes a while to appear
 
 [merge]

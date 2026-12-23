@@ -7,7 +7,8 @@ the owner's.
                                 -> {"ok": true, "saved": bool}; false: a phone browser's, not saved because the app has notifications
                                 (webpush.py)
   POST /api/push/unsubscribe    {"endpoint": str}
-  POST /api/push/presence       {"page": str, "visible": bool}
+  POST /api/push/presence       {"page": str, "visible": bool}; a visible beat also touches the file `viewed` beside the app's
+                                socket, which deploy.sh reads before it restarts the app (no route gives it out)
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ NO_STORE = {"Cache-Control": "no-store"}
 
 def routes(notifier, owned, read_json_post) -> list[Route]:
     store, presence = notifier.store, notifier.presence
+    viewed = notifier.settings.socket.parent / "viewed"
 
     async def body_of(request: Request) -> dict | Response:
         body = await read_json_post(request)
@@ -78,6 +80,11 @@ def routes(notifier, owned, read_json_post) -> list[Route]:
         if not isinstance(page, str) or not 0 < len(page) <= 64 or not isinstance(body.get("visible"), bool):
             return _err(400, "page and visible are needed")
         presence.beat(page, body["visible"])
+        if body["visible"]:
+            try:
+                viewed.touch(mode=0o600)
+            except OSError:
+                pass   # the deploy then restarts without waiting
         return JSONResponse({"ok": True})
 
     return [
