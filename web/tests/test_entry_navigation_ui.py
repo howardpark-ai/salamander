@@ -138,6 +138,9 @@ def test_the_item_sheet_leaves_the_navigation_in_reach(served, browser, monkeypa
     ids = ["v3-tabs"] if size == PHONE else ["sidebar"]
     for i in ids:   # the navigation is shown and nothing covers it
         assert browser.evaluate(f"(() => {{ const e = document.getElementById('{i}'), r = e.getBoundingClientRect(); return {SEEN(i)} && e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }})()"), i
+    entry = "#v3-tabs a" if size == PHONE else "#v3-go-chat"
+    browser.evaluate(f"document.querySelector('{entry}').click(); ''")   # an entry of the navigation, pressed with the sheet open
+    wait_open(browser, False)
 
 
 @pytest.mark.parametrize("size", SIZES)
