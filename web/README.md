@@ -2575,8 +2575,8 @@ it counts every Android phone as one, and a phone browser set to ask for desktop
 What is sent:
 
 - a new decision or step on the **Your move** list: a new item, or a new question or step on one already there, one
-  notification an item. A note on an item, or the same question coming back (even after something else was asked in
-  between), sends nothing;
+  notification an item. A note on an item, or the same question coming back while the item stayed on the list, sends
+  nothing;
 - **replies**: in the chat session, one ring a turn, on the final reply of a finished turn (a pre-answer too); the
   progress lines and other messages written on the way stay silent. Question cards (the notification shows the
   question's first line) and sent files ring as they are drawn. The owner's own messages and what the chat view keeps back are never sent. In any other session, only
@@ -2586,9 +2586,19 @@ What is sent:
   waiting row. A reply of a turn the owner typed, and of a scheduled turn, sends as before;
 - the reply to a **scheduled turn** (`[scheduled-turn]`).
 
+**A handled notice leaves.** When an item goes off the Your move list (answered, step ticked, withdrawn, completed,
+parked) on any device, its notification is withdrawn, and the item rings again if it comes back. An item is off the list
+only when its board was read and does not hold it. A reply's notification is withdrawn the same way once the owner has opened that
+conversation on any device (`POST api/read`; a session seen for the first time has its marker without anyone reading it, which withdraws
+nothing). The Android app gets a message that shows nothing and closes the
+notification; it replaces the notification where the push service has not delivered it yet (a `Topic`, four at a time).
+An app that shows every message is sent no such thing, so it takes an app version that says it can. A browser may not
+receive a push and show nothing, so it is sent none either: it closes handled notifications when a sala page in it is
+open, and with the next push that shows one (`GET /api/push/gone`).
+
 A tap opens the item or the conversation. An item opens inside the page, in the Board view, so the left rail (wide) or the tab bar (phone) is there and the chat's
 thread is not read: the notice's `url` is `board?/<board>/items/<n>` (`notify.shell_address`). A push subscription made from a page on another origin than the board's
-gets the message with `board` and `item` instead, as that page cannot frame the board. A subscription that comes through the board's proxy (it carries the trusted-proxy key, `250-hosts.md`) counts as the board's origin, and replaces what was stored for that browser or app. Nothing is sent while a sala page, the full-size terminal included, is visible
+gets the message with `board` and `item` instead, as that page cannot frame the board. A subscription that comes through the board's proxy (it carries the trusted-proxy key, `250-hosts.md`) counts as the board's origin, and replaces what was stored for that browser or app. Nothing but a withdrawal is sent while a sala page, the full-size terminal included, is visible
 on any device (the owner's visible page says so every 10 seconds and is forgotten 25 seconds after it stops; a deploy waits for it too,
 *The quiet wait* in CONTRIBUTING.md). The chat screen does not repeat it while its stream is up: the open stream stands for the deploy, and
 before a notification goes the server asks it over its stream and waits up to 5 seconds for the answer, which a page that lost its network
@@ -3238,6 +3248,7 @@ part of `web/`.
 | `GET /api/push/key` | `{"publicKey"}`: the server's VAPID public key, made on the first ask |
 | `POST /api/push/subscribe` | `{"subscription", "lang", "app"}`: saves this browser's push subscription, or with `"app": true` the Android app's (https endpoints only) → `{ok, saved}`; `saved` is false for a phone browser while the app has notifications (*Notifications*, *One ring a phone*) |
 | `POST /api/push/unsubscribe` | `{"endpoint"}`: removes it |
+| `GET /api/push/gone` | `{"gone": [tag]}`: the tags of the notifications withdrawn lately |
 | `POST /api/push/presence` | `{"page", "visible"}`: a page says it is visible; nothing is pushed while one is, and a deploy waits to restart the app. The chat screen, while its stream is up, sends it when the stream asks, and the open stream stands for the deploy |
 | `PUT /api/prefs` | merge the given keys into them, as `application/json`; returns the result |
 | `POST /api/read` | `{"name": "<session name>"}` as `application/json` (403 cross-origin, 415 other types, 413 over 4 KB, 400 bad body, 404 no live session by that name): the owner opened that session, so its read marker in `state_dir/read-state.json` moves up to its latest reply (the chat session's: its latest reply the owner would see); returns `{ok, name, moved}` (*The unread reply count*) |
