@@ -66,7 +66,7 @@ quiet channel always means the job did not run.
 | `sala-briefing-summary-lean.timer` | 06:00 UTC | `summary-lean.sh --post`, which posts the digest to the briefing destination (config BRIEFING_BOT_APP_REPORTS) |
 | `sala-briefing-defunct.timer` | 06:15 UTC | `defunct.sh` (off until `BRIEFING_FORWARD_LABEL` is set) |
 | `sala-briefing-release.timer` | 06:30 UTC | `release-alert.sh` |
-| `sala-briefing-aws-limit.timer` | 02:10, 08:10, 14:10, 20:10 UTC | `aws-limit.sh` (off until `SALA_AWS_LIMIT_ORG` is set) |
+| `sala-briefing-aws-limit.timer` | 20:10 UTC | `aws-limit.sh` (off until `SALA_AWS_LIMIT_ORG` is set) |
 
 The times are neutral defaults, written in each unit's `OnCalendar` line with the zone after the time
 (`*-*-* 06:00:00 UTC`), so the machine's own clock does not matter. Edit the line to move one, for example to
@@ -92,7 +92,7 @@ other briefing lines), and nothing is sourced. Each is optional.
 
 When an organization's monthly API spend crosses its threshold, Anthropic emails "Monthly Claude API Spend Exceeding Thresholds": the dollar
 threshold, the API tier it was set from, and the instant API use is paused until (midnight UTC on a named day). Nothing else tells us, so
-`aws-limit.sh` (`aws_limit.py`) reads the newest such email four times a day and writes
+`aws-limit.sh` (`aws_limit.py`) reads the newest such email once a day and writes
 
 ```
 ~/.local/state/salamander/aws-api-limit.json
