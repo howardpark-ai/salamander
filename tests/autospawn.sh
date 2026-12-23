@@ -80,6 +80,8 @@ def proj(d, key):
     pid = d["by_key"].get(key); return d["projects"].get(pid) if pid else None
 if a[:2] == ["post", "project-agent"]:
     key, name = a[2], a[3]
+    if os.path.exists(home + "/drop-listing"):   # stackshot says yes and its record never shows the name
+        print(json.dumps({"project": key, "agent": name, "page_owed": False, "note": "registered"})); sys.exit(0)
     d = load(); p = proj(d, key); p["agents"][name] = {"front": "--front" in a, "role": a[a.index("--role") + 1], "mandate_line": a[a.index("--mandate") + 1]}; save(d)
     print(json.dumps({"project": key, "agent": name, "page_owed": False, "note": "registered"})); sys.exit(0)
 if a[:2] == ["get", "project"]:
@@ -738,6 +740,19 @@ rcall "$E5" ops#921
 rm -f "$AUTO/.try-$E5"; : > "$OPLOG"; tick
 [ "$(state)" = "$S0" ] && [ -f "$AUTO/$E5" ] && ! grep -q "auto idle retire of $E5" "$OPLOG" && ok "...and the tick queues nothing and keeps the marker" || bad "probe, tick: state=$(state) log=$(cat "$OPLOG")"
 tmux kill-session -t "=$E5" 2>/dev/null; tmux set-environment -g FAKE_IDLE_AGE 60; rm -f "$HOME"/item.mode
+
+echo "== stackshot says yes to the registration and its record never shows the name: one post, and the name is not queued again"
+resetauto; rm -f "$TSV"; : > "$POSTS"; : > "$HOME/drop-listing"
+call ops#310 projects/baz gamma-baz-engineer
+OP7=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT"); N7=$(mval "$OP7" arg)
+"$SALA" op --run "$OP7" >"$HOME/run7.out" 2>&1
+[ "$(mval "$OP7" state)" = stuck ] && has "$(mval "$OP7" result)" "the record does not show it" && ! tmux has-session -t "=$N7" 2>/dev/null && [ ! -e "$AUTO/$N7" ] && ok "the run is stuck on the read-back: no session, no marker" || bad "unread: state=$(mval "$OP7" state) result=$(mval "$OP7" result)"
+[ "$(grep -c '^%%$' "$POSTS")" = 1 ] && has "$(<"$POSTS")" "Nobody has been asked to fix it: it needs a person." && ok "one post, and it does not claim the server will fix it" || bad "posts: $(<"$POSTS")"
+S0=$(state); call ops#311 projects/baz gamma-baz-engineer
+[ "$RC" = 15 ] && has "$OUT" "'$N7' is not queued again" && [ "$(state)" = "$S0" ] && [ "$(grep -c '^%%$' "$POSTS")" = 1 ] && ok "the next call for that name: exit 15, nothing queued, no second post" || bad "queued again: rc=$RC — $OUT; posts: $(<"$POSTS")"
+sed -i "s/^ended=.*/ended=$(($(date +%s) - 90000))/" "$DONE/$OP7.op"; call ops#312 projects/baz gamma-baz-engineer
+[ "$RC" = 0 ] && ok "a day later the name is tried again" || bad "after a day: rc=$RC — $OUT"
+rm -f "$HOME/drop-listing" "$OPS"/*.op; resetauto; rm -f "$TSV"
 
 [ "$fail" = 0 ] && echo "autospawn: pass" || echo "autospawn: FAIL"
 exit $fail
