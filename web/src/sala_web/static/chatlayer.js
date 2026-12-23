@@ -145,9 +145,13 @@ window.SalaThreadLayer = (() => {
   // the thread drawn ahead is given up, and the page goes on as with none
   function drop() {
     if (!st.early) return;
+    if (ui) for (const n of ui.empty.values()) n.remove();   // the loading line: clear() leaves those lines for the next render to sort out
     clear();
     document.body.classList.remove("chat-layer");
   }
+
+  // every message's node is made again, from what is held
+  function reword() { st.nodes.clear(); render(); }
 
   /* ---------- the stream's events, handed over by app.js ---------- */
   function reset(s, d, resumed) {
@@ -540,5 +544,5 @@ window.SalaThreadLayer = (() => {
     SalaI18n.onChange(paintOlder);   // every other word of the layer is rewritten by its data-i18n attribute
   }
 
-  return { takes, sync, early, holds, settling, drop, reset, append, status, refresh, mergePage, withHit, onCard, cardAnswers };
+  return { takes, sync, early, holds, settling, drop, reword, reset, append, status, refresh, mergePage, withHit, onCard, cardAnswers };
 })();

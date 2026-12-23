@@ -334,11 +334,17 @@ const userNodes = (text) => SalaUserLists.nodes(text, linkNodes);
 
 /* ---------- prefs ---------- */
 async function loadPrefs() {
+  const served = SalaI18n.lang;
   try {
     const r = await apiFetch("api/prefs", { cache: "no-store" });
     if (r.ok) Object.assign(state.prefs, await r.json());
   } catch { /* defaults */ }
   SalaI18n.setLang(state.prefs.lang);   // the server holds the choice: another device may have changed it since this page was served
+  // the chat's thread may be on screen already, drawn on the defaults (SalaThreadLayer.early): its footers follow the saved switch now, and, in another
+  // language, its messages are drawn again for the words no attribute rewrites
+  markAdvanced();
+  markWrappedLinks($("#chat"));
+  if (SalaI18n.lang !== served && window.SalaThreadLayer) SalaThreadLayer.reword();
 }
 async function savePrefs(patch) {
   Object.assign(state.prefs, patch);

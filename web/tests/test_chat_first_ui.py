@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.request
 
 import pytest
 
@@ -31,18 +32,20 @@ VISIBLE = """document.body.classList.contains('chat-layer') && [...document.quer
 # Before any script of the page: the session list's answer is held until window.__release(). __asked: every request; __streams: every stream's
 # address; __emptied: a drawn thread was taken off the screen again. QUEUED: the outbox the stream is made to report right after its first reset.
 # REFUSE: the read of the thread sent at the start of the page is answered 502. GATED: the answers of both thread reads also wait, the first until
-# window.__first_lands() and the later ones until window.__live_lands(); the outbox then waits for window.__outbox().
+# window.__first_lands() and the later ones until window.__live_lands(); the outbox then waits for window.__outbox(). PREFS: the saved settings' answer
+# waits for window.__prefs_lands().
 HOLD = """(() => {
-  const QUEUED = %s, REFUSE = %s, GATED = %s, real = window.fetch.bind(window);
+  const QUEUED = %s, REFUSE = %s, GATED = %s, PREFS = %s, real = window.fetch.bind(window);
   const door = () => { let open; const shut = new Promise((r) => { open = r; }); return [shut, () => { open(); return ''; }]; };
   let release; const gate = new Promise((r) => { release = r; });
   window.__release = () => { release(); return ''; };
-  const first = door(), live = door();
-  window.__first_lands = first[1]; window.__live_lands = live[1];
+  const first = door(), live = door(), prefs = door();
+  window.__first_lands = first[1]; window.__live_lands = live[1]; window.__prefs_lands = prefs[1];
   window.__asked = []; window.__streams = []; window.__emptied = false; window.__bubbled = false; window.__reset = false;
   window.fetch = (url, opts) => {
     const u = String(url); window.__asked.push(u);
     if (REFUSE && u === 'api/chat/thread?replies=1' && window.__asked.filter((x) => x === u).length === 1) return Promise.resolve(new Response('{}', { status: 502 }));
+    if (PREFS && u === 'api/prefs' && !(opts && opts.method)) return prefs[0].then(() => real(url, opts));
     if (u === 'api/sessions') return gate.then(() => real(url, opts));
     if (GATED && u.startsWith('api/chat/thread?')) return (u.startsWith('api/chat/thread?n=') ? live : first)[0].then(() => real(url, opts));
     if (QUEUED && u.startsWith('api/chat/thread?n=')) return new Promise((r) => setTimeout(r, 500)).then(() => real(url, opts));
@@ -67,10 +70,10 @@ HOLD = """(() => {
 })()"""
 
 
-def open_held(browser, served, monkeypatch, size=PHONE, hash_="chat", queued=None, refuse=False, gated=False, thread=()) -> None:
+def open_held(browser, served, monkeypatch, size=PHONE, hash_="chat", queued=None, refuse=False, gated=False, thread=(), prefs_held=False) -> None:
     write(served, *(thread or (human(FIRST, 1), assistant(REPLY, 2))))
     browser.send("Page.enable")
-    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": HOLD % (json.dumps(queued), json.dumps(refuse), json.dumps(gated))})
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": HOLD % (json.dumps(queued), json.dumps(refuse), json.dumps(gated), json.dumps(prefs_held))})
     open_page(browser, served, monkeypatch, size, hash_=hash_, ready=False, layer=True)
 
 
@@ -128,6 +131,7 @@ def test_a_refused_first_read_leaves_the_page_to_open_the_chat_as_before(served,
     open_held(browser, served, monkeypatch, refuse=True)
     assert wait_for(browser, "window.__asked.includes('api/chat/thread?replies=1') && !document.body.classList.contains('chat-early')", 20.0)
     assert browser.evaluate("[document.querySelectorAll('#chat > .msg, #chat > .cl-fail').length, document.body.classList.contains('chat-layer')]") == [0, False]
+    assert browser.evaluate("!document.querySelector('#chat > .empty[data-i18n=\"app.loadingTranscript\"]')")   # nor its loading line
     browser.evaluate("window.__release()")
     thread_is(browser, SHOWN)
 
@@ -202,3 +206,37 @@ def test_a_first_read_that_lands_after_the_takeover_leaves_the_bubbles_to_the_re
     browser.evaluate("window.__live_lands()")
     assert wait_for(browser, f"{PENDING}.length === 0", 10.0), browser.evaluate(PENDING)
     thread_is(browser, SHOWN)
+
+
+# a reply with a footer (shown only with Advanced on) whose one link runs over two lines on a phone
+FOOTED = REPLY + "\n\nWrite-up: [the notes of the demo build, its checks and their results, the release and every follow-up](https://example.test/notes)"
+# each footer: whether it is shown, then for each of its links whether its "wrapped" mark agrees with the lines it takes
+FOOTERS = ("[...document.querySelectorAll('#chat .md.footer')].map((f) => [f.checkVisibility(), ...[...f.querySelectorAll('a')].map("
+           "(a) => a.classList.contains('wrapped') === (a.getClientRects().length > 1))])")
+
+
+@pytest.mark.parametrize("size", [PHONE, DESKTOP])
+def test_reply_footers_of_a_thread_drawn_before_the_saved_settings_answer_show_with_advanced_on(served, browser, monkeypatch, advanced, size):
+    open_held(browser, served, monkeypatch, size, thread=(human(FIRST, 1), assistant(FOOTED, 2)), prefs_held=True)
+    assert wait_for(browser, "!!document.querySelector('#chat .md.footer')", 20.0)
+    assert browser.evaluate(FOOTERS) == [[False, True]]   # drawn on the defaults
+    browser.evaluate("window.__prefs_lands()")
+    assert wait_for(browser, f"JSON.stringify({FOOTERS}) === '[[true,true]]'", 20.0), browser.evaluate(FOOTERS)
+    if size == PHONE:
+        assert browser.evaluate("document.querySelector('#chat .md.footer a').getClientRects().length > 1")
+
+
+def test_a_thread_drawn_before_the_saved_language_answers_is_worded_in_it(served, browser, monkeypatch):
+    # another device changes the language after this page was served: a picture's words are plain text in the message's node, rewritten by no attribute
+    dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+    picture = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": dot}}, {"type": "text", "text": FIRST}]
+    open_held(browser, served, monkeypatch, thread=(human(picture, 1), assistant(REPLY, 2)), prefs_held=True)
+    assert wait_for(browser, "!!document.querySelector('#chat .thumb')", 20.0)
+    english = browser.evaluate("document.querySelector('#chat .thumb').alt")
+    urllib.request.urlopen(urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"lang": "ko"}).encode(), method="PUT",
+                                                  headers={"Content-Type": "application/json"}), timeout=10).read()
+    browser.evaluate("window.__prefs_lands()")
+    worded = "SalaI18n.lang === 'ko' && document.querySelector('#chat .thumb').alt === tl('app.img.alt')"
+    assert wait_for(browser, worded, 20.0), browser.evaluate("[SalaI18n.lang, document.querySelector('#chat .thumb').alt]")
+    assert browser.evaluate("document.querySelector('#chat .thumb').alt") != english
+    assert browser.evaluate("[...document.querySelectorAll('#chat > .msg')].length") == 2   # drawn again in place, not beside the first drawing
