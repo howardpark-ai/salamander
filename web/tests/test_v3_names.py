@@ -1,7 +1,7 @@
 """The sender line of the page at /v3 (static/v3-names.js, v3-names.css), the part that needs no browser (test_v3_names_ui.py holds the rest).
 
 What is held:
-  - /api/config carries `chatName`, the name the chat session's entry shows (config.chat_name: SALA_CHAT_NAME, else the session's last word
+  - /api/config carries `chatName`, the name the chat session's entry shows (profile.chat_name: SALA_CHAT_NAME, else the session's last word
     capitalized), and has no such key when no chat session is set; a Korean name and one of 40 characters reach the page whole;
   - the page at /v3 loads the script and the style sheet, the page at `/` loads neither (its other bytes are test_v3_shell.py's golden), and both
     files are served;

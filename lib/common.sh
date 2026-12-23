@@ -7027,11 +7027,11 @@ mandate_rename() {  # <old> <new>
     t="$d/.side-$2.md.t.${BASHPID:-$$}"; eo=$(printf '%s' "$1" | sed 's/[][\.*^$/+?(){}|]/\\&/g')
     sed -E -e "s/(^|[^A-Za-z0-9_-])$eo([^A-Za-z0-9_-]|\$)/\\1$2\\2/g" -e "s/(^|[^A-Za-z0-9_-])$eo([^A-Za-z0-9_-]|\$)/\\1$2\\2/g" "$d/side-$1.md" > "$t" && mv -f "$t" "$d/side-$2.md" && rm -f "$d/side-$1.md" || { rm -f "$t"; return 1; }
 }
-# the chat session's picture and name as set on the web page (web/src/sala_web/profile.py: profile/<name>.json beside the config, and a picture placed by hand,
-# avatars/<name>.<ext>) follow a rename; a file already under the new name is left as it is (rc 1)
-profile_rename() {  # <old> <new>
+# a picture placed by hand for the chat session (avatars/<name>.<ext> beside the config) follows a rename; a file already under the new name is left as it
+# is (rc 1). What the web page set itself is kept under the registry id (web/src/sala_web/profile.py), which a rename keeps: nothing of it moves
+avatar_rename() {  # <old> <new>
     local d f to rc=0; d=$(dirname "$SALA_CONFIG"); [ "$1" != "$2" ] || return 0
-    for f in "$d/profile/$1.json" "$d/avatars/$1".{svg,png,webp,jpg}; do
+    for f in "$d/avatars/$1".{svg,png,webp,jpg}; do
         [ -f "$f" ] || continue
         to="${f%/*}/$2.${f##*.}"
         if [ -e "$to" ]; then rc=1; else mv "$f" "$to" || rc=1; fi

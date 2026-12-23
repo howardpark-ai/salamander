@@ -1,6 +1,7 @@
 """The chat session's picture and name as the owner set them on the page (routes_profile.py; the sheet is static/v3-profile.js).
 
-Kept in the folder `profile` beside sala's config file (config.profile_dir): `<SALA_CHAT_SESSION>.json` holds the name, the picture shown now,
+Kept in the folder `profile` beside sala's config file (config.profile_dir): `<key>.json`, the key being the chat session's registry id, which a
+rename keeps (chat_of; SALA_CHAT_SESSION itself where the registry has no row), holds the name, the picture shown now,
 the one before it (one step back) and when the picture last changed; uploaded pictures are files of random name beside it. A picture a person
 put in `avatars/` by hand (config.avatars) is never written, moved or deleted here: the state calls it "hand". Of an upload (or its removal) and
 a hand-placed file the newer one shows, and with the upload removed the hand-placed file shows again: the letter is for a session with neither.
@@ -24,7 +25,7 @@ from PIL import Image, ImageOps
 
 from . import sessionref as SR
 from . import sessions as S
-from .config import PROFILE_NAME_MAX, avatars, chat_name, chat_session, default_chat_name, profile_dir, profile_state
+from .config import PROFILE_NAME_MAX, avatars, chat_session, default_chat_name, profile_dir, profile_state
 
 log = logging.getLogger("sala_web")
 
@@ -68,10 +69,20 @@ def clean_name(value: object) -> str:
     return name
 
 
-def session_name(key: str, registry: Path) -> str:
-    """The session's name for SALA_CHAT_SESSION, which may hold its registry id: the pictures on the page go by name."""
-    row = SR.find(S.load_registry_rows(registry), key)
-    return (row or {}).get("name") or key
+def chat_of(registry: Path) -> tuple[str, str]:
+    """SALA_CHAT_SESSION (a name, an id or an old name) resolved to (the key its profile is kept under, the name it has now): the registry id
+    and the row's name, else the setting for both; ("", "") with no chat session. The pictures on the page go by that name."""
+    ref = chat_session()
+    row = SR.find(S.load_registry_rows(registry), ref) if ref else None
+    return (row["id"], row.get("name") or ref) if row else (ref, ref)
+
+
+def chat_name(registry: Path) -> str:
+    """The name the chat session's entry calls it: the one set on the page's profile sheet, else default_chat_name(). Read on each call."""
+    v = profile_state(chat_of(registry)[0]).get("name")
+    if isinstance(v, str) and v.strip():
+        return " ".join(v.split())[:PROFILE_NAME_MAX]
+    return default_chat_name()
 
 
 def _load(key: str) -> dict:
@@ -108,27 +119,30 @@ def _file_of(ref: str | None, hand: tuple[Path, int] | None) -> tuple[Path, int]
 def faces(registry: Path) -> dict[str, tuple[Path, int]]:
     """config.avatars() with the chat session's entry as its profile has it."""
     found = avatars()
-    key = chat_session()
+    key, label = chat_of(registry)
     if not key:
         return found
-    name = session_name(key, registry)
-    hand = found.get(name)
+    hand = found.get(label)
     picture = _file_of(_shown(_load(key), hand), hand)
     if picture:
-        found[name] = picture
+        found[label] = picture
     else:
-        found.pop(name, None)
+        found.pop(label, None)
     return found
+
+
+def _now(registry: Path) -> tuple[str, dict, tuple[Path, int] | None]:
+    """The chat session's key, its stored state and its hand-placed picture."""
+    key, label = chat_of(registry)
+    return key, _load(key), avatars().get(label)
 
 
 def doc(registry: Path) -> dict:
     """What the sheet shows."""
-    key = chat_session()
-    state = _load(key)
-    hand = avatars().get(session_name(key, registry))
+    key, state, hand = _now(registry)
     shown = _shown(state, hand)
     custom = state.get("name")
-    return {"ok": True, "name": chat_name(), "custom": custom if isinstance(custom, str) else "", "defaultName": default_chat_name(),
+    return {"ok": True, "name": chat_name(registry), "custom": custom if isinstance(custom, str) else "", "defaultName": default_chat_name(),
             "nameMax": PROFILE_NAME_MAX, "removable": shown not in (None, "hand"), "canBack": _can_back(state, hand, shown)}
 
 
@@ -154,28 +168,24 @@ def _write_state(key: str, old: dict, new: dict) -> None:
 
 
 def set_picture(jpeg: bytes, registry: Path) -> None:
-    key = chat_session()
     with _lock:
-        state = _load(key)
-        hand = avatars().get(session_name(key, registry))
+        key, state, hand = _now(registry)
         folder = profile_dir()
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        name = f"{secrets.token_hex(16)}.jpg"
+        upload = f"{secrets.token_hex(16)}.jpg"
         at = max(time.time_ns(), hand[1] + 1 if hand else 0)   # an upload shows even beside a file dated in the future
         try:
-            (folder / name).write_bytes(jpeg)
-            _write_state(key, state, {**state, "previous": _shown(state, hand), "current": f"up:{name}", "at": at})
+            (folder / upload).write_bytes(jpeg)
+            _write_state(key, state, {**state, "previous": _shown(state, hand), "current": f"up:{upload}", "at": at})
         except OSError:
-            (folder / name).unlink(missing_ok=True)
+            (folder / upload).unlink(missing_ok=True)
             raise
     log.info("profile: picture saved session=%s bytes=%d", key, len(jpeg))
 
 
 def remove_picture(registry: Path) -> None:
-    key = chat_session()
     with _lock:
-        state = _load(key)
-        hand = avatars().get(session_name(key, registry))
+        key, state, hand = _now(registry)
         shown = _shown(state, hand)
         if shown in (None, "hand"):   # nothing the page put there
             return
@@ -185,10 +195,8 @@ def remove_picture(registry: Path) -> None:
 
 def previous_picture(registry: Path) -> bool:
     """One step back: the previous picture and the shown one change places. False when there is nothing to go back to."""
-    key = chat_session()
     with _lock:
-        state = _load(key)
-        hand = avatars().get(session_name(key, registry))
+        key, state, hand = _now(registry)
         shown = _shown(state, hand)
         if not _can_back(state, hand, shown):
             return False
@@ -197,11 +205,10 @@ def previous_picture(registry: Path) -> bool:
     return True
 
 
-def set_name(name: str) -> None:
+def set_name(name: str, registry: Path) -> None:
     """`name` as clean_name gave it; "" goes back to the default."""
-    key = chat_session()
     with _lock:
-        state = _load(key)
+        key, state, _ = _now(registry)
         new = {k: v for k, v in state.items() if k != "name"}
         if name:
             new["name"] = name

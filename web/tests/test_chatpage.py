@@ -26,7 +26,7 @@ import pytest
 
 from conftest import NAME, transcript_file
 from sala_web import chatpage as CP
-from sala_web.config import chat_name, chat_session
+from sala_web.config import chat_session, default_chat_name as chat_name
 
 HOST = "sala.example.test"
 

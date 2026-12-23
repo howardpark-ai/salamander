@@ -9,5 +9,5 @@ decodes it and writes it again, so no place or other metadata is kept; SVG is re
 **Remove** goes back to it (the letter is for a session with neither).
 
 The name is at most 10 characters and replaces `SALA_CHAT_NAME` everywhere the page and the notifications draw it; the
-session's own name does not change. Both are stored beside sala's config, keyed by the session's name (`profile/`), and
-`sala rename` moves them.
+session's own name does not change. Both are stored beside sala's config, keyed by the chat session's registry id (`profile/`),
+so `sala rename` keeps them; a hand-placed file is addressed by the session's name and the rename moves it.

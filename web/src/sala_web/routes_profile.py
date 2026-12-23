@@ -80,7 +80,7 @@ def routes(settings, owned, read_json_post) -> list[Route]:
             name = PF.clean_name(body.get("name") if isinstance(body, dict) else None)
         except ValueError as e:
             return _err(400, str(e))
-        failed = await store(PF.set_name, name)
+        failed = await store(PF.set_name, name, registry)
         return failed if isinstance(failed, Response) else await answer()
 
     return [

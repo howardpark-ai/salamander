@@ -44,9 +44,11 @@ def client(tmp_path) -> TestClient:
     claude = tmp_path / "claude"
     (claude / "sessions").mkdir(parents=True)
     (claude / "projects").mkdir()
-    return TestClient(A.create_app(Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude,
+    made = TestClient(A.create_app(Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude,
                                             sala_state_dir=tmp_path / "sala-state", tmux_socket_name="salaweb-pytest-unused",
                                             roles_cmd=["false"], sala_cmd=["false"])))
+    made.app_registry = tmp_path / "sala-state" / "sessions.json"
+    return made
 
 
 def picture(colour=RED, size=(600, 400), fmt="JPEG", **save) -> bytes:
@@ -160,7 +162,7 @@ def test_a_name_set_on_the_page_wins_and_the_default_comes_back(client, monkeypa
         r = client.post("/api/profile/name", json={"name": f"  {KOREAN}   Ada "})
     assert r.status_code == 200 and r.json()["name"] == f"{KOREAN} Ada" and r.json()["defaultName"] == "Setting", r.text
     assert client.get("/api/config").json()["chatName"] == f"{KOREAN} Ada"
-    assert CFG.chat_name() == f"{KOREAN} Ada", "the server's other readers (notifications, the thread) say it too"
+    assert PF.chat_name(client.app_registry) == f"{KOREAN} Ada", "the server's other readers (notifications, the thread) say it too"
     assert f'data-chat-name="{KOREAN} Ada"' in client.get("/").text
     assert any("profile: name saved" in m for m in caplog.messages)
     r = client.post("/api/profile/name", json={"name": " "})
@@ -284,3 +286,23 @@ def test_a_name_with_nothing_to_see_is_refused(client, codes):
     r = client.post("/api/profile/name", json={"name": "".join(map(chr, codes))})
     assert r.status_code == 400 and r.json()["error"] == "the name is empty", r.text
     assert client.get("/api/profile").json()["custom"] == "Ada"
+
+
+def test_a_renamed_chat_session_keeps_its_picture_and_name(client, tmp_path, monkeypatch):
+    """The files go by the registry id: after `sala rename` moved the row's name and the setting, nothing was moved and everything is there."""
+    state = tmp_path / "sala-state"
+    state.mkdir(exist_ok=True)
+    one = "3f2a9c1e-0000-4000-8000-000000000001"
+
+    def row(name, aliases=()):
+        (state / "sessions.json").write_text(json.dumps({"sessions": {one: {"id": one, "name": name, "aliases": list(aliases), "state": "live"}}}))
+
+    row("demo-front")
+    assert send(client, picture(BLUE)).status_code == 200
+    assert client.post("/api/profile/name", json={"name": "Ada"}).status_code == 200
+    assert (tmp_path / "profile" / f"{one}.json").is_file()
+    row("demo-desk", ["demo-front"])
+    monkeypatch.setenv("SALA_CHAT_SESSION", "demo-desk")
+    got = client.get("/api/profile").json()
+    assert got["name"] == "Ada" and got["removable"] is True, got
+    assert list(client.get("/api/config").json()["avatars"]) == ["demo-desk"]

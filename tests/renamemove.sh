@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # `sala rename` moves what is keyed by the session's name outside the state tables (lib/common.sh, "A RENAME MOVES THE SETTINGS AND THE HISTORY"): the config values
 # SALA_CHAT_SESSION, SALA_PSET_TARGET and SALA_HELP_SESSION equal to OLD become NEW, and the rows of lanes.log, models.log and sleep.log (and sleep.log.1) whose session
-# column is exactly OLD become NEW; the web page's profile/OLD.json and avatars/OLD.* move to NEW, never over a file there. Checked on the two helpers, in an isolated HOME with no tmux and no claude: a count run writes nothing and names what it would move;
+# column is exactly OLD become NEW; a hand-placed avatars/OLD.* moves to NEW, never over a file there. Checked on the two helpers, in an isolated HOME with no tmux and no claude: a count run writes nothing and names what it would move;
 # the apply moves only exact matches (OLD=a leaves a-b and xa alone, a value that merely contains OLD, a commented line and an unrelated setting); quotes, a trailing comment,
 # the file mode and a symlinked config survive; the settings are named, their values never printed; a second run moves nothing and rewrites nothing; no file at all is no error.
 # The end-to-end rename (a sleeper with no tmux session, and a dry run) is in tests/renamesleeper.sh. Usage: bash tests/renamemove.sh (exit 0 = pass; ~3 s)
@@ -62,14 +62,14 @@ out=$(rename_config_move demo-new demo-b apply)
 rm -f "${SALA_CONFIG:?}" "${SALA_LANE_LOG:?}" "${SALA_SLEEP_LOG:?}.1"
 rename_config_move a b apply >/dev/null && rename_history_move a b apply >/dev/null && ok "no config and missing logs: rc 0" || bad "missing files"
 
-echo "== the web page's picture and name follow the rename, and nothing under the new name is overwritten"
-export SALA_CONFIG="$HOME/cfg/config"; mkdir -p "$HOME/cfg/profile" "$HOME/cfg/avatars"
-echo '{"name":"Ada"}' > "$HOME/cfg/profile/demo-a.json"; echo art > "$HOME/cfg/avatars/demo-a.svg"; echo other > "$HOME/cfg/profile/demo-a-b.json"
-profile_rename demo-a demo-new && [ -f "$HOME/cfg/profile/demo-new.json" ] && [ -f "$HOME/cfg/avatars/demo-new.svg" ] && [ ! -e "$HOME/cfg/profile/demo-a.json" ] \
-    && [ ! -e "$HOME/cfg/avatars/demo-a.svg" ] && [ -f "$HOME/cfg/profile/demo-a-b.json" ] && ok "both moved, a longer name's file stays" || bad "profile move"
-echo mine > "$HOME/cfg/profile/demo-a.json"
-! profile_rename demo-a demo-new && has "$(slurp "$HOME/cfg/profile/demo-new.json")" Ada && [ -f "$HOME/cfg/profile/demo-a.json" ] && ok "a taken name keeps its file" || bad "profile overwrite"
-profile_rename nobody somebody && ok "nothing to move: rc 0" || bad "profile empty"
+echo "== a picture placed by hand follows the rename, and nothing under the new name is overwritten"
+export SALA_CONFIG="$HOME/cfg/config"; mkdir -p "$HOME/cfg/avatars"
+echo art > "$HOME/cfg/avatars/demo-a.svg"; echo other > "$HOME/cfg/avatars/demo-a-b.svg"
+avatar_rename demo-a demo-new && [ -f "$HOME/cfg/avatars/demo-new.svg" ] && [ ! -e "$HOME/cfg/avatars/demo-a.svg" ] && [ -f "$HOME/cfg/avatars/demo-a-b.svg" ] \
+    && ok "it moved, a longer name's file stays" || bad "avatar move"
+echo mine > "$HOME/cfg/avatars/demo-a.svg"
+! avatar_rename demo-a demo-new && has "$(slurp "$HOME/cfg/avatars/demo-new.svg")" art && [ -f "$HOME/cfg/avatars/demo-a.svg" ] && ok "a taken name keeps its file" || bad "avatar overwrite"
+avatar_rename nobody somebody && ok "nothing to move: rc 0" || bad "avatar empty"
 
 [ "$fail" = 0 ] && echo "renamemove: pass" || echo "renamemove: FAIL"
 exit $fail

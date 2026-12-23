@@ -195,9 +195,8 @@ def profile_dir() -> Path:
     return Path(_config_path()).parent / "profile"
 
 
-def profile_state(key: str = "") -> dict:
-    """The stored profile of the chat session (`profile/<SALA_CHAT_SESSION>.json`); {} when there is none or it cannot be read."""
-    key = key or chat_session()
+def profile_state(key: str) -> dict:
+    """The stored profile under `key` (profile.py `chat_of`: `profile/<key>.json`); {} when there is none or it cannot be read."""
     if not key:
         return {}
     try:
@@ -215,14 +214,6 @@ def default_chat_name() -> str:
         return v
     last = chat_session().rsplit("-", 1)[-1]
     return last[:1].upper() + last[1:]
-
-
-def chat_name() -> str:
-    """The name the chat session's entry calls it: the one set on the page's profile sheet, else default_chat_name(). Read on each call."""
-    v = profile_state().get("name")
-    if isinstance(v, str) and v.strip():
-        return " ".join(v.split())[:PROFILE_NAME_MAX]
-    return default_chat_name()
 
 
 AVATAR_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp", ".jpg": "image/jpeg"}
