@@ -104,7 +104,9 @@
   message in view kept where it was on the screen. One fetch at a time, the line reads *Loading older messages…* while it
   runs, and *Start of this conversation* once the file's start is reached, after which nothing more is fetched. The
   cursor is checked on the server (an integer, within the file's complete lines, at a line's start; else 400), and the
-  file is always the session's own: no path comes from the page. A reconnect's reset shows the last 200 again. Not
+  file is always the session's own: no path comes from the page. A reconnect's reset shows the last 200 again. The
+  chat view's stream is asked for with `?backlog=0` (its layer draws the thread from `api/chat/thread`): its reset holds no old message, only the session and the model
+  and effort of the last reply that names one. Not
   loaded: an earlier conversation before a `/clear` (another transcript file). A chat opened at a Search result far back
   (*Search*) also has a line at its bottom: `GET /api/s/<pid>/transcript?around=<cursor>` gave the page around the entry with
   `before` and `after` (`transcript.read_around`), and `?after=<cursor>` brings the next newer page (`transcript.read_after`,

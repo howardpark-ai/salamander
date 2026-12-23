@@ -55,7 +55,7 @@ def test_the_open_chat_follows_a_rename_of_the_chat_session_without_a_reload(ser
     write(served, human(PROMPT, 1), assistant(FIRST, 2))
     open_page(browser, served, monkeypatch, DESKTOP, None, chat=OLD, hash_="chat", layer=True, ready=False)
     assert wait_for(browser, f"{texts()}.includes({FIRST!r})", 20.0), browser.evaluate(texts())
-    assert browser.evaluate("state.selected") == OLD
+    assert wait_for(browser, f"state.selected === {OLD!r} && !!state.es", 20.0)   # the thread is drawn before the session is selected
     browser.evaluate("window.__same_page = 1; ''")
     # the rename, and the reply the chat wrote after it
     rename(served, monkeypatch, NEW, chat=True)

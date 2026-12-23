@@ -238,6 +238,26 @@ def test_interim_then_final_opens_a_row_and_closes_it_when_the_answer_is_shown(b
     assert late["reply_to"] == rec["id"] and "kept" not in late      # no open promise: reply_to
 
 
+def test_a_shown_interim_with_to_closes_the_named_promise_and_leaves_its_own_row(box):
+    hook(box, "prompt", prompt="Why did the sync stop?")
+    first = CS.write_send(box[0], NAME, "Looking at the sync.", send="answer", interim=True, owner="Rowan")[0]
+    ok(send(box, "The token had expired. The fix comes next.", "--kind", "answer", "--to", f"q:{first}", "--interim"))
+    second = sent(box)[-1]["id"]
+    assert [r["state"] for r in PM.all_records(box[0])] == ["open", "open"]      # stored is not shown
+    draw(box, second)
+    old, new = PM.all_records(box[0])
+    assert (old["state"], old["why"], old["closed_by"]) == ("closed", "shown", second)
+    assert [r["id"] for r in PR.compute([new])] == [second]
+
+
+def test_an_interim_with_to_and_no_record_of_its_own_closes_nothing(box):
+    first = CS.write_send(box[0], NAME, "Looking.", send="answer", interim=True, owner="Rowan")[0]
+    second = CS.write_send(box[0], NAME, "Still on it.", send="answer", interim=True, owner="Rowan", to_id=first)[0]
+    PM._path(box[0], NAME, int(second.rsplit(":", 1)[1])).unlink()      # its record could not be written
+    draw(box, second)
+    assert [(r["id"], r["state"]) for r in PM.all_records(box[0])] == [(first, "open")]
+
+
 def test_a_promise_sent_in_a_turn_another_session_started_names_no_request(box):
     hook(box, "prompt", prompt="Check the backup.")
     hook(box, "stop", last_assistant_message="")

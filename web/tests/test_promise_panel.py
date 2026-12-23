@@ -3,7 +3,7 @@
 Held here:
   - rows: a prompt alone is no row; one message of his is one row, however many promises it got; a record that names no message has its own; the count is the rows;
   - closing: only the chat drawing a reply that carries `kept:<id>`, `sala chat settle` naming a reply the chat drew, or the owner's removal. A reply that is stored, held
-    back or an interim closes nothing, and time closes nothing;
+    back or an interim final reply closes nothing, and time closes nothing;
   - alerts: a late promise is told once to a lead, and a send that failed or was cut off is tried again;
   - scope: a promise that is not to be answered in this chat opens no record, and an old one is voided.
 The inputs copy the shape of real records and store lines; all names and texts are invented. Every temporary folder is removed as the test ends."""

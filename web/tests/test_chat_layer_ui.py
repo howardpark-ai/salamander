@@ -116,6 +116,9 @@ MARK = """(() => { const m = document.querySelector('#chat > .cl-mark'); if (!m)
 
 PENDING = "[...document.querySelectorAll('#chat > .msg.local')].map((n) => n.querySelector('.bubble').textContent)"
 LAYERED = "document.body.classList.contains('chat-layer')"
+EARLY = ["api/chat/thread?replies=1"]   # the one read sent as the page starts, before anything has said what the session is
+# the session is selected and its stream has taken over the thread drawn ahead of it: a send or a live event counts from here
+STREAMED = "!!state.es && !SalaThreadLayer.holds(state.selected)"
 LAYER_NODES = "document.querySelectorAll('#chat > .cl-older, #chat > .cl-fail, #chat > .cl-mark').length"
 
 
@@ -427,7 +430,7 @@ def test_a_session_that_is_not_running_shows_what_sala_shows(served, browser, mo
     end_session(served)
     open_chat(browser, served, monkeypatch, ready=False)
     assert wait_for(browser, "!!document.querySelector('#chat > .empty a[href=\"overview\"]')", 20.0)
-    assert not browser.evaluate(LAYERED) and browser.evaluate(LAYER_NODES) == 0 and browser.evaluate("window.__reads") == []
+    assert not browser.evaluate(LAYERED) and browser.evaluate(LAYER_NODES) == 0 and browser.evaluate("window.__reads") == EARLY
 
 
 def test_a_session_that_leaves_the_list_keeps_its_thread_under_the_same_rule_and_is_read_no_more(served, browser, monkeypatch):
@@ -460,7 +463,7 @@ def test_a_sleeping_chat_session_is_shown_as_sala_shows_it_and_the_layer_returns
     # opened asleep, from a fresh load
     browser.reload(CHAT_READY)
     assert wait_for(browser, "!document.querySelector('#sleep-band').hidden", 20.0)
-    assert not browser.evaluate(LAYERED) and browser.evaluate("window.__reads") == []
+    assert not browser.evaluate(LAYERED) and browser.evaluate("window.__reads") == EARLY
     # awake again
     wake.wake_up(SID)
     record.write_text(live)
@@ -564,7 +567,7 @@ def test_a_message_on_its_way_does_not_bring_the_strips_rows_onto_a_loading_thre
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": HOLD})
     # sent while the first read is out: the bubble takes the loading line's place
     open_chat(browser, served, monkeypatch, size, ready=False, doc=strip_doc())
-    assert wait_for(browser, f"window.__held >= 1 && document.querySelectorAll('#chat-strip-onit-panel .back-row').length >= 1 && {ABOVE}[0]", 30.0)
+    assert wait_for(browser, f"window.__held >= 1 && document.querySelectorAll('#chat-strip-onit-panel .back-row').length >= 1 && {ABOVE}[0] && {STREAMED}", 30.0)
     first, second = "Sent while loading.", "And one more."
     send(browser, first)
     under_a_bubble(browser, [first])
@@ -669,7 +672,8 @@ def test_a_sleeping_chat_session_has_its_rows(wake, served, browser, monkeypatch
     boot.prepare(browser, served, monkeypatch, reads=boot.QUICK, stream_ms=boot.LATE_STREAM_MS,
                  extra=[strip_only(api_chat(session="demo-asleep", name=boot.LABEL))], layer=True)
     boot.load(browser, served, monkeypatch, PHONE, "chat", chat="demo-asleep")
-    boot.until(browser, "location.protocol === 'http:' && !!document.querySelector('#chat > .msg') && !document.querySelector('#chat-strip').hidden && "
+    boot.until(browser, "location.protocol === 'http:' && !!document.querySelector('#chat > .msg') && !document.body.classList.contains('chat-early') && "
+                        "!document.querySelector('#chat-strip').hidden && "
                         "!document.querySelector('#chat-strip-wait').hidden")
     seen = boot.frames(browser)
     boot.check_rows(seen)
@@ -928,7 +932,7 @@ def test_a_command_running_while_the_thread_loads_ends_up_under_the_thread_with_
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": HOLD})
     open_chat(browser, served, monkeypatch, ready=False)
-    assert wait_for(browser, "window.__held >= 1 && !!document.querySelector('#chat > .empty')", 30.0)
+    assert wait_for(browser, f"window.__held >= 1 && !!document.querySelector('#chat > .empty') && {STREAMED}", 30.0)
     live(browser, WAITING)
     assert browser.evaluate(LIVE_LAST)
     browser.evaluate("window.__hold = false; ''")

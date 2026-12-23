@@ -184,6 +184,7 @@ function load({ hash = '#s=demo-chat', session = 'demo-chat', body = null, narro
         if (s === '#side-chat') return { hidden: !page.answered };
         if (s === 'body.overview-open, body.new-open, body.search-open, body.harness-open, body.jobs-open, body.board-open') return page.elsewhere ? {} : null;
         if (s === '#title .dot.sleeping') return page.asleep ? {} : null;
+        if (s === 'body.chat-early') return page.early ? {} : null;
         throw new Error('a selector the stand-in does not know: ' + s);
       },
     },

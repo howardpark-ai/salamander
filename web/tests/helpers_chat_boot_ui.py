@@ -93,6 +93,9 @@ def prepare(browser, served, monkeypatch, lang="en", fail=(), extra=(), broken=N
 
     monkeypatch.setattr(APP.RevalidatedStatic, "get_response", get_response)
     browser.send("Page.enable")
+    # the chat view's thread is asked for as the page starts (chatboot.js), not after the stream: it is made as late as the stream, and then some for
+    # app.js to have started, so that there is a while with the loading line up
+    reads = [["api/chat/thread", stream_ms + 1500], *reads]
     for source in (*(() if layer else (NO_LAYER,)), RECORDER, SLOW % (json.dumps(reads), json.dumps(list(fail)), json.dumps(NAME if in_turn else None), stream_ms), *extra):
         browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": source})
 

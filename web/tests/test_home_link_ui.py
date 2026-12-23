@@ -115,6 +115,8 @@ def _open(browser, served, monkeypatch, name, size, scheme="dark"):
         open_at(browser, served, monkeypatch, path if name == "board" else "/v3" + path, size, scheme=scheme, ready="")   # /v3/<view> is a 302 to the view; a plain view path would open the old page in these tests (conftest old_url)
         assert wait_for(browser, "document.body.classList.contains('overview-open') || document.body.classList.contains('new-open') || "
                                  "document.body.classList.contains('search-open') || document.body.classList.contains('harness-open') || document.body.classList.contains('jobs-open') || document.body.classList.contains('board-open')", 30.0), f"{name}: no page opened"
+        # a page that reads nothing of the session list is drawn before api/chat answers, and that answer gives the tab bar's Chat tab and the wordmark their address
+        assert wait_for(browser, "!!chatView.data", 30.0), f"{name}: the chat session was not read"
 
 
 FACTS = r"""(() => {
