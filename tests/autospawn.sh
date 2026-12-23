@@ -554,6 +554,23 @@ case "$N6" in gamma-baz-engineer-2) ok "the engineer is named <lead>-2" ;; *) ba
 [ -z "$(tmux list-sessions -F '#{session_name}' 2>/dev/null | grep -v '^keep-alive$' | grep -v "^$N6$")" ] && ok "no other session was made" || bad "sessions: $(tmux list-sessions -F '#{session_name}' | paste -sd' ' -)"
 tmux kill-session -t "=$N6" 2>/dev/null
 
+# stackshot sends a sub-page's own key with the lead it resolved on the hub page; the sub-page holds no agents map
+echo "== a sub-page whose lead is on the hub page: queued, run, registered on the hub page, started"
+resetauto; : > "$HOME/client-calls.txt"
+list projects/subh gamma-subh-engineer "the lead of subh"; list projects/subh gamma-subh-engineer-2 "its second"; lane_set gamma-subh-engineer-2 subscription-1
+call ops#600 projects/subh/part gamma-subh-engineer-2
+OP7=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT"); N7=$(mval "$OP7" arg)
+[ "$RC" = 0 ] && ok "a sub-page's hub lead is accepted: $OP7" || bad "sub-page lead: rc=$RC — $OUT"
+[ "$N7" = gamma-subh-engineer-3 ] && ok "a hub lead <x>-2 numbers the sub-page's engineer <x>-3" || bad "sub-page name: $N7"
+tmux set-environment -g FAKE_SESSION_ID "$(uuid 62)"; tmux set-environment -g FAKE_NAME "$N7"
+"$SALA" op --run "$OP7" >"$HOME/run7.out" 2>&1
+[ "$(mval "$OP7" state)" = done ] && tmux has-session -t "=$N7" 2>/dev/null && grep -q "^post project-agent projects/subh $N7 " "$HOME/client-calls.txt" \
+    && ok "...listed on the hub page and started" || bad "sub-page run: state=$(mval "$OP7" state) calls=$(cat "$HOME/client-calls.txt") — $(tail -5 "$HOME/run7.out")"
+tmux kill-session -t "=$N7" 2>/dev/null
+resetauto; S8=$(state)
+call ops#601 projects/subh/part gamma-nobody-engineer
+[ "$RC" = 13 ] && has "$OUT" "is not on projects/subh's agents map" && [ "$(state)" = "$S8" ] && ok "a lead on neither page: exit 13, nothing written" || bad "no lead: rc=$RC — $OUT"
+
 echo "== the auto retire door: refusals, the accepted call, the runner asking again, a run for real"
 resetauto; rm -f "$TSV"; confdef
 cat > "$HOME/fake-client-retire.py" <<'PY'
