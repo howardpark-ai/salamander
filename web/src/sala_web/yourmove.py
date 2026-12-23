@@ -24,15 +24,16 @@ of, so this module reads the answer of the home board (the token and address fil
 STALE_MAX; the home board failing is a failed read as before (the strip falls back to the board feed).
 
 An item is passed on as {"id": shown, "subject", "url"} (the strip's entry shape), plus "kind" ("decision" when its `ask` has words, "step"
-when it is empty: a step's row gets no answer frame) when the answer has an `ask`, plus "board" (the board's name) when it is known: the
+when it is empty: a step's row gets no answer frame) when the answer has an `ask`, plus "rev", its `updated` time, when it has one (the page reads an item's words
+again when it changes), plus "board" (the board's name) when it is known: the
 answer's own `board` word, else the name of the other board it was read from (the home board's items carry its name in the id, `demo#7`, which
 the strip draws as the id's label). A bare id read
 from another board is written with that board's name in front (`s7` of `pier` is `pier#s7`), so an id is never taken for the home board's own.
 Items come in the order stackshot sent, the home board's first and then each other board's in the boards file's order, each id once, none
 dropped and none re-sorted. An empty group is an empty list, which is an answer (the strip draws no pinned line).
 
-The notifier (notify.py) reads the same list with `watched()`, whose rows say three things more that the page is not given: "askId", a
-digest of the item's `ask` line, "rev", its `updated` time, and, on a row of another board, "source", that board's name in the boards file.
+The notifier (notify.py) reads the same list with `watched()`, whose rows say two things more that the page is not given: "askId", a
+digest of the item's `ask` line, and, on a row of another board, "source", that board's name in the boards file.
 `boards_read()` says which boards the list holds, so that a board with no items is told from one that could not be read.
 """
 
@@ -59,7 +60,7 @@ STALE_MAX = 600.0    # the last good list stands this long (seconds) while the r
 SUBJECT_MAX = 300
 SHOWN_MAX = 80
 GROUP_MAX = 40       # the longest word of the group's name taken, in characters, once stripped
-WATCH_ONLY = ("askId", "rev", "source")# what a row holds for the notifier and not for the page
+WATCH_ONLY = ("askId", "source")   # what a row holds for the notifier and not for the page
 
 
 def fetch_your_move(url: str, token: str, locale: str = "en") -> object:
@@ -122,7 +123,7 @@ def parse(body: object, board: str = "", watch: bool = False) -> list[dict]:
             row["kind"] = "decision" if it["ask"].strip() else "step"
             if watch and it["ask"].strip():
                 row["askId"] = ask_digest(it["ask"])
-        if watch and isinstance(it.get("updated"), (int, float)):
+        if isinstance(it.get("updated"), (int, float)):   # the page reads an item's words again when this changes (chatanswer.js)
             row["rev"] = it["updated"]
         out.append(row)
     return out

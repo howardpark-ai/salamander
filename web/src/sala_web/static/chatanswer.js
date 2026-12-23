@@ -402,8 +402,8 @@ window.SalaAnswerFrame = (() => {
   }
   const stepBoxOf = (it) => it.stepBox || (it.stepBox = el("div", { class: "ans-step", hidden: true }));
   async function readStep(it, e) {
-    const r = e.r, asked = changes;
-    e.seen = undefined;   // set again by a read that answers
+    const r = e.r;
+    e.ok = false;   // set again by a read that answers
     try {
       if (typeof apiFetch !== "function") throw new Error("no api");
       const q = (r.ref ? "ref=" + encodeURIComponent(r.ref) + (r.home ? "&home=1" : "") : "") + (e.fresh ? (r.ref ? "&" : "") + "fresh=1" : "");   // fresh: the ask changed under a tap, so the server's copy is not the ask
@@ -411,7 +411,7 @@ window.SalaAnswerFrame = (() => {
       const res = await apiFetch("api/v3/item/" + r.key + (q ? "?" + q : ""), { cache: "no-store" }, { tries: 1 });
       if (res.ok) {
         const d = await res.json();
-        e.seen = asked;
+        e.ok = true;
         if (d && typeof d.step === "string") e.text = d.step.trim();
         if (d && typeof d.ask === "string") e.ask = d.ask.trim();
         // only a page with the flag on gets these (the server leaves them out otherwise)
@@ -420,7 +420,10 @@ window.SalaAnswerFrame = (() => {
     } catch { /* the words stay as they were */ }
     e.at = Date.now();
     e.busy = false;
-    if (items.get(it.id) === it) repaint(it);
+    if (items.get(it.id) === it) {
+      repaint(it);
+      if (it.stepKey === e.r.ck && revOf(it.id) !== e.rev) wantStep(it, true);   // the revision moved while this read was under way
+    }
     for (const f of [...e.on]) f(e);
   }
   function pump() {
@@ -436,16 +439,27 @@ window.SalaAnswerFrame = (() => {
     if (!r) return;
     const e = entryOf(r);
     it.stepKey = r.ck;
-    if (!due(e)) return;
+    const rev = revOf(it.id);
+    if (due(e, rev)) askFor(it, e, rev);
+  }
+  // The revision of an item on the first list, as the chat data's row carries it (yourmove.py); undefined for any other item, or where the board sends none
+  const revOf = (id) => { const it = items.get(id); return it && it.listed && it.w ? it.w.rev : undefined; };
+  // A copy is read again when its item's revision is another than the one it was read at, and once it is STEP_FRESH old. While the chat screen's stream
+  // is up (live.js) a copy read at a revision waits for the next revision instead, so a repaint on a timer asks for nothing
+  const due = (e, rev) => !e.busy && ((rev !== undefined && rev !== e.rev) || (Date.now() - e.at >= STEP_FRESH && !(rev !== undefined && e.ok && window.SalaLive && SalaLive.serving())));
+  // a read is asked for: `rev` is the revision it is made at, and past the first read of a copy a new one asks the board, not the server's copy
+  function askFor(it, e, rev) {
+    if (rev !== undefined && rev !== e.rev && e.at) e.fresh = true;
+    e.rev = rev;
     e.busy = true;
     waits.push([it, e]);
     pump();
   }
-  // A copy is read again once it is STEP_FRESH old. While the chat screen's stream is up (live.js) a copy also stays until the stream says the chat
-  // or the board changed, so a repaint on a timer asks for nothing
-  let changes = 0;
-  for (const topic of ["chat", "board"]) window.SalaLive?.on(topic, () => { changes++; });
-  const due = (e) => !e.busy && Date.now() - e.at >= STEP_FRESH && !(e.at && e.seen === changes && window.SalaLive && SalaLive.serving());
+  // the owner opens an item's row: its words are read again, however new the copy is
+  function reopen(w) {
+    const r = w && w.id ? readOf(w.id, w) : null, e = r && steps.get(r.ck);
+    if (e) { e.at = 0; e.ok = false; }
+  }
   // the item's one copy of its words, made when first asked for
   function entryOf(r) {
     let e = steps.get(r.ck);
@@ -464,11 +478,8 @@ window.SalaAnswerFrame = (() => {
     if (!r) return null;
     const e = entryOf(r);
     if (done) e.on.add(done);
-    if (due(e)) {
-      e.busy = true;
-      waits.push([{ id: r.ck, listed: false }, e]);
-      pump();
-    }
+    const rev = revOf(w.id);
+    if (due(e, rev)) askFor({ id: r.ck, listed: false }, e, rev);
     return e;
   }
 
@@ -570,7 +581,7 @@ window.SalaAnswerFrame = (() => {
         Object.assign(it, { subject: w.subject || "", url: w.url, listed: true });
         news = true;
         refresh(it);
-      }
+      } else if (it.w && it.w.rev !== w.rev) news = true;   // the cards under the replies are drawn again, and read their words
       it.w = w;
       it.kind = w.kind || "";
     }
@@ -722,5 +733,5 @@ window.SalaAnswerFrame = (() => {
 
   // the strip's open step row asks for its words (v3-strip.js)
   const show = (id) => { const it = items.get(id); if (it) wantStep(it); };
-  return { strip, thread, show, words, askLines, stepParts, askParts, tapOptions, tapBody, readOf, attach, timing, address, briefPage, markers, hideMarks, read, itemIdLabel, legacyId };
+  return { strip, thread, show, reopen, words, askLines, stepParts, askParts, tapOptions, tapBody, readOf, attach, timing, address, briefPage, markers, hideMarks, read, itemIdLabel, legacyId };
 })();
