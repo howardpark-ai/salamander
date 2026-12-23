@@ -18,7 +18,8 @@ sq_panes() {  # "<session>|<pane id>|<claude pid>" for every claude under a tmux
 # lines), nothing otherwise. The dialog is the run of non-blank lines ending at the last line the pattern matches, cut at
 # the rule or box top above it and at 14 lines; its box characters are dropped. The summary is its lines from the title to
 # the question (the first line that asks something), joined with " · ", scrubbed (scrub_text), cut to 200 characters; the
-# hash is the whole dialog's scrubbed text, so another command in the same kind of dialog is another question. With a
+# hash is the whole dialog's scrubbed text, so another command in the same kind of dialog is another question. A window cut at
+# the 14 lines has no readable start: its summary says so in plain words and lists its numbered choices, never a fragment. With a
 # "Do you want to ..." line (the last one) the question is that line, and a window cut mid-script quotes the question alone.
 sq_read() {
     # the last 30 lines up to the last non-blank one: a dialog on a fresh pane sits in the screen's upper half, with blank rows under it
@@ -35,7 +36,7 @@ sq_read() {
     [[ $tail2 =~ $SALA_CHOICE_FOOTER_RE ]] && hit=1
     screen=${screen%$'\n'}
     [ "$hit" = 1 ] || return 1   # pane_prompt's own test first: python runs only for a pane that shows one
-    exit_dialog_in <<< "$screen" && return 1   # the CLI's "Background work is running" dialog is no question for the owner: sq_exit_dialog answers it
+    printf '%s\n' "${L[@]}" | exit_dialog_in && return 1   # the whole screen, not the 30 lines: the CLI's "Background work is running" dialog is no question for the owner: sq_exit_dialog answers it
     printf '%s\n' "$screen" | RE="$SALA_PROMPT_RE" FRE="$SALA_CHOICE_FOOTER_RE" python3 -c "$SALA_SCRUB_PY"'
 import hashlib, os, re, sys
 pat = re.compile(os.environ["RE"]); ask = re.compile(r"Do you want to|\?\s*$|Press Enter|Any key to continue|Switch model|Send feedback|Draft preview|quality survey|Feedback drafts|unsent feedback draft")
@@ -52,6 +53,8 @@ while s > 0 and m - s < 14:
     if raw[s - 1].strip() and not rule(raw[s - 1]): s -= 1
     elif not raw[s - 1].strip() and s > 1 and raw[s - 2].strip() and not rule(raw[s - 2]): s -= 1   # one blank row inside the dialog (AskUserQuestion puts one between its question and its options)
     else: break
+# cut: the 14 lines ran out while the dialog still went on above them, so the first line read is the tail of something
+cut = s > 0 and m - s >= 14 and any(raw[i].strip() and not rule(raw[i]) for i in ([s - 1] if raw[s - 1].strip() else [s - 2] if s > 1 else []))
 # a line made only of box-drawing characters, dashes, equals, underscores, dots and spaces is a border or a rule ("╌╌╌╌", "- - - -"
 # the prompt box draws), never part of the question; a line with a letter or digit is never dropped, only its box sides are
 side = re.compile(r"^[\s\u2500-\u257f]+|[\s\u2500-\u257f]+$"); border = re.compile(r"[\s\-=_·\u2500-\u257f]*")
@@ -78,6 +81,13 @@ if dq:
             else: parts = [title] + parts
         head = parts
 summary = scrub(" · ".join(head))
+if cut and not dq:
+    rows = [r.groups() for r in (re.match(r"(?:❯\s*)?([1-9])\.\s+(.+)", l) for l in lines) if r]
+    summary = "A question too long to read from the screen."
+    if rows:
+        room = max(8, 120 // len(rows))
+        summary += " Choices: " + ", ".join(n + " " + (t if len(t) <= room else t[:room - 1] + "…") for n, t in rows) + "."
+    summary += " Read it in the pane."
 if len(summary) > 200: summary = summary[:199] + "…"
 print(hashlib.sha1(scrub("\n".join(lines)).encode()).hexdigest()[:16] + "\t" + summary.replace("\t", " "))'
 }
@@ -327,6 +337,31 @@ sq_row_open() {  # <session> <key prefix> <pane id> <summary> — opens (or upda
     sq_row_run open --session "$1" ${b:+--board "$b"} --question "$q" || return 0
     sq_set "$2.row" 1; sq_set "$2.pane" "$3"; sq_set "$2.sess" "$1"; sq_set "$2.board" "$b"
 }
+sq_row_clear() {  # <session> <key prefix> — closes the session's open row, when it has one (a failed clear keeps it for the next try)
+    local row board
+    sq_get_r row "$2.row"; [ -n "$row" ] || return 0; sq_get_r board "$2.board"
+    sq_row_run clear --session "$1" ${board:+--board "$board"} && sq_set "$2.row" ""
+    return 0
+}
+# sq_item_step <session> <key prefix> <pane> <hash> <summary> — the ONE item a posted window gets. With SALA_CHOICE_BOARD on, the
+# choice card is that item where one can be raised (sq_board_step), and no "Your move" row stands beside it; where none can (a window
+# that recommends no option or that the card readers do not take, a raise the board refused every try) the row is the item. With the
+# board path off the row is it. .rowhash is the window a row was opened for, so it opens once. Under SQ_BOARD_DEFER (the hook) the
+# watch's next tick decides.
+sq_item_step() {
+    local sess=$1 k=$2 pane=$3 hash=$4 sum=$5 item bskip t rh
+    if sq_board_on && on_fleet_server && [[ $hash =~ ^[0-9a-f]{16}$ ]]; then
+        [ -z "${SQ_BOARD_DEFER:-}" ] || return 0
+        sq_board_step "$sess" "$k" "$pane" "$hash" "$sum"
+        sq_get_r item "$k.bitem"
+        if [ -n "$item" ]; then sq_row_clear "$sess" "$k"; return 0; fi
+        sq_get_r bskip "$k.bskip"; sq_get_r t "$k.btries"
+        [ "$bskip" = "$hash" ] || { [ "${t%%:*}" = "$hash" ] && [ "${t#*:}" -ge "${SALA_CHOICE_TRIES:-3}" ]; } || return 0
+    fi
+    sq_get_r rh "$k.rowhash"; [ "$rh" != "$hash" ] || return 0
+    sq_set "$k.rowhash" "$hash"
+    sq_row_open "$sess" "$k" "$pane" "$sum"
+}
 sq_settle() {  # <session> <key prefix> — the pane shows no question any more: close its row and its board item and drop its record (a failed clear or close keeps what the retry needs, four tries at most)
     local sess=$1 k=$2 row pane bpend bpendn board
     sq_board_retire "$sess" "$k" "moot: the window was answered in the terminal, so nothing was typed; a tap now is too late"   # one flush of the close per tick, made inside the retire
@@ -374,7 +409,7 @@ sq_instant() {
     prev=$(sq_get "$k.hash"); posted=$(sq_get "$k.posted"); since=$(sq_get "$k.since"); tries=$(sq_get "$k.tries")
     if [ "$prev" = "$hash" ] && [ -n "$posted" ]; then
         [ -n "$dry" ] && echo "$sess: this question is posted already (by the watch or an earlier alert); nothing to send"
-        [ -n "$dry" ] || [ -n "${SQ_BOARD_DEFER:-}" ] || sq_board_step "$sess" "$k" "$pane" "$hash"
+        [ -n "$dry" ] || sq_item_step "$sess" "$k" "$pane" "$hash" "$sum"
         return 0
     fi
     [ "$prev" = "$hash" ] || { since=$now; tries=0; }
@@ -383,8 +418,8 @@ sq_instant() {
     sq_set "$k.hash" "$hash"; sq_set "$k.since" "${since:-$now}"
     sq_send "$SQ_HL" "${SQ_B[@]}"; rc=$?
     case "$rc" in
-        0) sq_set "$k.posted" "$now"; sq_set "$k.tries" 0; sq_set "$k.instant" "$now"; sq_log "stuck: instant alert for $sess ($ntype): $sum"; sq_row_open "$sess" "$k" "$pane" "$sum"; [ -n "${SQ_BOARD_DEFER:-}" ] || sq_board_step "$sess" "$k" "$pane" "$hash" ;;
-        3) sq_set "$k.posted" "$now"; sq_set "$k.tries" 0; sq_log "stuck: $sess shows a question ($ntype), but no notify command is configured (SALA_WATCH_NOTIFY_CMD): $sum"; sq_row_open "$sess" "$k" "$pane" "$sum"; [ -n "${SQ_BOARD_DEFER:-}" ] || sq_board_step "$sess" "$k" "$pane" "$hash" ;;
+        0) sq_set "$k.posted" "$now"; sq_set "$k.tries" 0; sq_set "$k.instant" "$now"; sq_log "stuck: instant alert for $sess ($ntype): $sum"; sq_item_step "$sess" "$k" "$pane" "$hash" "$sum" ;;
+        3) sq_set "$k.posted" "$now"; sq_set "$k.tries" 0; sq_log "stuck: $sess shows a question ($ntype), but no notify command is configured (SALA_WATCH_NOTIFY_CMD): $sum"; sq_item_step "$sess" "$k" "$pane" "$hash" "$sum" ;;
         *) sq_set "$k.posted" ""; sq_set "$k.tries" $(( ${tries:-0} + 1 )); sq_log "stuck: the instant alert for $sess failed (exit $rc) — the watch tries again at its next tick" ;;
     esac
     return 0
@@ -726,7 +761,6 @@ sq_board_retire() {  # <session> <key prefix> <reason> — the open item is answ
 sq_board_raise() {  # <session> <key prefix> <pane> <hash> <summary> — raises the item for the window, once
     local sess=$1 k=$2 pane=$3 hash=$4 sum=$5 skip t n=0 nonce req out rc item r rows kind="" mode armed ahash now
     sq_get_r skip "$k.bskip"; [ "$skip" != "$hash" ] || return 0
-    pane_watched "$sess" && return 0   # somebody is at the pane: raise nothing, ask again at the next tick
     r=$(sq_read "$pane") && [ "${r%%$'\t'*}" = "$hash" ] || return 0   # the screen moved on since this tick read it
     if sq_perm_load "$pane"; then   # a permission dialog: the card with Allow once and Deny only (the second tap of a protected one is asked on its own item)
         kind=perm; sum=$SQ_PERM_SUMMARY; mode=perm; _now_r now; sq_get_r armed "$k.barm"
@@ -742,8 +776,10 @@ sq_board_raise() {  # <session> <key prefix> <pane> <hash> <summary> — raises 
         sq_opts_load "$pane" || return 0
         if [ "$SQ_OPT_STATUS" != ok ]; then sq_set "$k.bskip" "$hash"; sq_log "choice: $sess: no board item for this window (${SQ_OPT_WHY:-no options})"; return 0; fi
         if sq_perm_lookalike "$pane"; then sq_set "$k.bskip" "$hash"; sq_log "choice: $sess: no board item for this window (a permission dialog the card reader does not take: no standing grant is offered)"; return 0; fi
+        if [[ "${SQ_OPT_L[*],,}" != *"(recommended)"* ]]; then sq_set "$k.bskip" "$hash"; sq_log "choice: $sess: no board item for this window (it recommends no option, and a board item has to mark one)"; return 0; fi
         rows=$SQ_OPT_ROWS
     fi
+    pane_watched "$sess" && return 0   # somebody is at the pane: raise nothing, ask again at the next tick
     sq_get_r t "$k.btries"; [ "${t%%:*}" != "$hash" ] || n=${t#*:}
     [ "$n" -lt "${SALA_CHOICE_TRIES:-3}" ] || return 0
     sq_get_r nonce "$k.bnonce"; [ -n "$nonce" ] || { _now_r nonce; nonce+=$RANDOM$RANDOM; sq_set "$k.bnonce" "$nonce"; }   # random: two sessions showing one window in one second must not share a request id

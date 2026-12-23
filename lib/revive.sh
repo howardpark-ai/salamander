@@ -122,7 +122,7 @@ rest_applies() {
 # The dialog's text, read from the 2.1.299 binary (its exit prompt): the title, "The following will stop when you exit:",
 # one row per task (its label, " · " and a detail), then the choices, "Exit and stop tasks" selected first, "Stay" last.
 # 2.1.34x puts "Move to background and exit" between them and ends in a footer that does not say "Esc to cancel": the dialog is read by its
-# title and its numbered Exit/Stay choices (common.sh, THE EXIT DIALOG), never by a footer. A pane that stays on it is also answered
+# numbered Exit/Stay choices at the bottom of the screen (common.sh, THE EXIT DIALOG), never by a footer or a line count. A pane that stays on it is also answered
 # by the stuck-question watch (lib/stuck.sh sq_exit_dialog), which never posts it.
 # THE DRAFTS GATE (lib/feedback.sh): a /exit that stops at the unsent-feedback prompt, drafts the drain could not send, is
 # passed keeping them all (common.sh, drafts_gate_pass), and DRAFTS_NOTE says so.
@@ -131,8 +131,8 @@ exit_wait() {
     while [ "$t" -lt "$2" ]; do
         wait_for "$1" shell 2 && return 0
         if drafts_gate_pass "$1"; then DRAFTS_NOTE="the exit stopped at the unsent feedback drafts prompt: passed, the drafts stay queued"; t=$((t+2)); continue; fi
-        scr=$(tmux capture-pane -p -t "$1" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -24)
-        if exit_dialog_in <<< "$scr"; then   # the title and a numbered Exit/Stay choice (common.sh, THE EXIT DIALOG): no footer is read, 2.1.34x has none that says "Esc to cancel"
+        scr=$(tmux capture-pane -p -t "$1" 2>/dev/null | grep -v '^[[:space:]]*$')
+        if exit_dialog_in <<< "$scr"; then   # the whole screen: the dialog is as tall as its task list (common.sh, THE EXIT DIALOG)
             list=$(sed -nE '/will stop when you exit/,/^[[:space:]]*(❯ )?1\./p' <<< "$scr" | sed '1d;$d')
             if [ -n "$list" ] && ! grep -qvE '^[[:space:]]*(scheduled|task)\b' <<< "$list" && grep -q '❯ 1\. Exit' <<< "$scr"; then
                 tmux send-keys -t "$1" Enter   # option 1 is selected: exit; the resume brings the jobs back

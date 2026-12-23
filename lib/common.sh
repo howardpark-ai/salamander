@@ -7859,19 +7859,38 @@ pane_prompt() {
     grep -v '^[[:space:]]*$' <<< "$scr" | tail -2 | grep -qE "$SALA_CHOICE_FOOTER_RE"
 }
 # THE EXIT DIALOG. /exit in a session that still has a background shell, monitor or subagent opens the CLI's own dialog: the title
-# "Background work is running", "The following will stop when you exit:", one row per task, then the choices — "Exit and stop tasks",
-# "Move to background and exit" (2.1.34x; older builds have two choices) and "Stay" — and a footer that is "Esc to cancel" on some builds
-# and only "Enter to confirm" on others, so the footer is never read: the title on a line of its own, followed by a numbered choice
-# that starts with "Exit" or "Stay", in the last 24 non-blank lines, with no composer line (a "❯" with no number) after the title.
+# "Background work is running", "The following will stop when you exit:", one row per task, then the choices "Exit and stop tasks",
+# "Move to background and exit" (2.1.34x; older builds have two choices) and "Stay", and a footer whose wording differs by build.
+# It is read from the BOTTOM of the whole visible screen, never from a fixed number of lines: a narrow pane wraps each task onto two
+# or more rows, so the title sits far above the choices, and with a long enough list it scrolls off. The screen must END in the
+# dialog: an optional footer, above it numbered rows 1 to n with the cursor "❯" on one, the first starting "Exit" and the last
+# "Stay". Then either the title on a line of its own above them, or (the title scrolled off) the first row is exactly "Exit and stop
+# tasks". Ending there is what keeps conversation text that quotes the dialog out: the composer is drawn below a quote.
 # Esc is "Stay" and loses nothing. This is the one reading of it: exit_wait (lib/revive.sh) answers it for a relaunch, and the
 # stuck-question watch (lib/stuck.sh) leaves it out of its questions and answers it itself when a relaunch did not.
 # exit_dialog_in reads a screen on stdin; pane_exit_dialog <pane> reads a pane. 0 = the dialog is showing.
 exit_dialog_in() {
-    grep -v '^[[:space:]]*$' | tail -24 | sed 's/\xc2\xa0/ /g; s/[│┃]/ /g' | awk '
-        /^[ ]*Background work is running[ ]*$/ { t = 1; o = 0; next }
-        t && /^[ ]*(❯ )?[0-9]+\.[ ]+(Exit|Stay)/ { o = 1 }
-        t && /^[ ]*❯[ ]*([^0-9 ]|$)/ { t = 0; o = 0 }
-        END { exit !(t && o) }'
+    grep -v '^[[:space:]]*$' | sed 's/\xc2\xa0/ /g; s/[│┃]/ /g; s/[[:space:]]*$//' | awk '
+        { L[NR] = $0 }
+        END {
+            i = NR
+            for (f = 0; f < 2 && i && tolower(L[i]) ~ /(enter|esc) to /; f++) i--
+            want = 0; cur = 0; n = 0
+            for (; i; i--) {
+                if (L[i] ~ /^[ ]*(❯[ ]+)?[1-9]\.[ ]/) {
+                    t = L[i]; if (t ~ /❯/) cur++
+                    sub(/^[ ]*(❯[ ]+)?/, "", t); num = t + 0; sub(/^[1-9]\.[ ]+/, "", t)
+                    if (want && num != want) exit 1
+                    if (!want) last = t
+                    first = t; n++; want = num - 1
+                    if (num == 1) break
+                } else if (L[i] !~ /^       /) exit 1   # only a wrapped row may sit between the choices
+            }
+            if (!i || n < 2 || cur != 1 || first !~ /^Exit/ || last !~ /^Stay/) exit 1
+            if (first == "Exit and stop tasks") exit 0
+            for (i--; i; i--) if (L[i] ~ /^[ ]*Background work is running$/) exit 0
+            exit 1
+        }'
 }
 pane_exit_dialog() { tmux capture-pane -p -t "$1" 2>/dev/null | exit_dialog_in; }
 # scrub_text (stdin → stdout) — text bound for a post or a log with anything that looks like a secret masked as "…": a
