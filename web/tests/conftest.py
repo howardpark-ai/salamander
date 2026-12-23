@@ -331,8 +331,11 @@ PAGE_READY = ("document.readyState === 'complete' && typeof loadSessions === 'fu
 CHAT_READY = ("document.querySelectorAll('#chat > .msg').length >= 1 && !!state.selected && "
               "!(window.SalaThreadLayer && SalaThreadLayer.settling())")
 
-# Chromium's switches for a test browser: it asks nothing of an outside server.
-OFFLINE_ARGS: list[str] = []
+# Chromium's switches for a test browser: it asks nothing of an outside server. Its proxy is a port nothing listens on (Chromium never proxies
+# this machine's own addresses), so a request to anywhere else fails at once. The app's page links its text face's stylesheet on a CDN, and one
+# that did not answer held the load event back until a wait for a ready page ran out. The tests therefore draw in the machine's own face. A test
+# that needs an outside address answers it itself (Fetch.fulfillRequest), which is asked before the request leaves.
+OFFLINE_ARGS = ["--proxy-server=http://127.0.0.1:9"]
 
 
 class CDP:
@@ -427,8 +430,8 @@ class CDP:
             self.keep_advanced = False
 
     def wait_ready(self, extra: str = "", timeout: float = 90.0) -> None:
-        """Wait until the page is really up, and fail when it is not: the document has loaded (`readyState` complete: index.html's
-        stylesheet and fonts come from a CDN, so on a slow network that takes far longer than on a quiet box) and app.js has run
+        """Wait until the page is really up, and fail when it is not: the document has loaded (`readyState` complete) and app.js
+        has run
         (`loadSessions`, which it defines, and #sidebar are there) and has settled the history entry it was loaded on (a reload with the
         drawer open walks back over it: `nav`). Until then a call into the page throws, "Cannot read properties of
         null". `extra` is one more JS condition for what the page under test has once it is drawn (CHAT_READY for a session page, which
@@ -460,8 +463,8 @@ class CDP:
 
     def settle(self, element: str = "document.documentElement", frame: str | None = None, frames: int = 3, timeout: float = 60.0) -> None:
         """Wait until the layout of what a test is about to measure has stopped moving, and fail when it never does. A page that is "ready"
-        (wait_ready) may still be laying out: a web font that arrives after the first layout (index.html's stylesheet and the Pretendard
-        subsets come from a CDN, a subset is asked for only when text that needs it is first drawn) re-wraps the text, and a size change
+        (wait_ready) may still be laying out: a web font that arrives after the first layout (a subset is asked for only when text that needs
+        it is first drawn) re-wraps the text, and a size change
         queued before a test attaches a `resize` listener is delivered to it at the next frame. So a test that reads a rect, or counts events
         from a listener, calls this first. `element` is a JS expression for the element to watch (asked again on every frame); `frame` is one
         for an iframe whose own document and window are watched too (its fonts, its size, and its frames: a resize event queued for it has
