@@ -180,11 +180,11 @@ class Rig:
         with (self.replyclass / f"{SID}.jsonl").open("a") as f:
             f.write(json.dumps({"v": 1, "session": SID, "at": int(self.clock) + 1, "background": int(klass == "pre-answer"), "class": klass}) + "\n")
 
-    def tick(self, items=(), later: float = 1.0) -> list[dict]:
+    def tick(self, items=(), later: float = 1.0, boards=("",)) -> list[dict]:
         """One tick `later` seconds on; the messages it pushed, decrypted."""
         self.clock += later
         before = len(self.service.got)
-        self.notifier.tick(None if items is None else list(items))
+        self.notifier.tick(None if items is None else list(items), boards)
         return [self.browser.read(body) for _, _, body in self.service.got[before:]]
 
     def answered(self, text="[answer] Two things are left.", question="what is left to do?") -> list[dict]:
@@ -436,8 +436,8 @@ def test_a_note_on_an_item_is_not_a_new_ask(rig, steps):
 def test_the_same_ask_back_after_its_board_was_unreachable_is_not_pushed_again(rig, steps, kind):
     row = decision("which plan?") if kind == "decision" else step(1)
     assert len(rig.tick([row, item(2)])) == 2
-    assert rig.tick([item(2)], later=60) == []
-    assert rig.tick([item(2)], later=1200) == []
+    assert rig.tick([item(2)], later=60, boards=()) == []
+    assert rig.tick([item(2)], later=1200, boards=()) == []
     assert rig.tick([row, item(2)]) == []
 
 
@@ -473,7 +473,7 @@ def test_an_item_held_by_quiet_hours_and_unlisted_when_they_end_rings_when_it_is
 def test_the_remembered_asks_are_bounded_and_a_listed_one_is_never_dropped(rig, monkeypatch):
     monkeypatch.setattr(NF, "ASKS_MAX", 3)
     for n in range(1, 8):
-        rig.tick([item(n)])
+        rig.tick([item(n)], boards=())      # no board read: nothing counts as having left
     state = json.loads((rig.settings.state_dir / NF.STATE_FILE).read_text())
     assert list(state["asks"]) == ["pier#5", "pier#6", "pier#7"]
     many = [item(n) for n in range(10, 15)]

@@ -4,7 +4,7 @@ subscriptions and one send.
 Under the state dir, each mode 600:
   push-vapid.pem           this server's key pair, made the first time a page asks for the public key. Only the public key ever leaves
                            this module (`Store.public_key`).
-  push-subscriptions.json  [{"endpoint", "p256dh", "auth", "lang", "device"}], one per browser or app that turned notifications on.
+  push-subscriptions.json  [{"endpoint", "p256dh", "auth", "lang", "device", "withdraw"?}], one per browser or app that turned notifications on.
                            "framed" is false for a page on an origin that does not serve the board (else absent). "device" is "app" (the Android app), "phone" (a browser on an Android phone) or "browser" (any other);
                            a record saved before devices were marked has none.
 
@@ -120,7 +120,7 @@ def device_of(in_app: object, user_agent: str) -> str:
     return "phone" if "Android" in user_agent and "Mobile" in user_agent else "browser"
 
 
-def parse_subscription(doc: object, lang: object = "en", device: str = "browser") -> dict | None:
+def parse_subscription(doc: object, lang: object = "en", device: str = "browser", withdraw: object = False) -> dict | None:
     """A browser's PushSubscription.toJSON() as the record kept, or None when it is not one: an https endpoint on a public host and the two
     keys of the right size."""
     if not isinstance(doc, dict) or not isinstance(doc.get("keys"), dict):
@@ -136,7 +136,10 @@ def parse_subscription(doc: object, lang: object = "en", device: str = "browser"
         return None
     if parts.scheme != "https" or not public_host(parts) or len(point) != 65 or len(secret) != 16:
         return None
-    return {"endpoint": endpoint, "p256dh": p256dh, "auth": auth, "lang": "ko" if lang == "ko" else "en", "device": device}
+    record = {"endpoint": endpoint, "p256dh": p256dh, "auth": auth, "lang": "ko" if lang == "ko" else "en", "device": device}
+    if withdraw is True and device == "app":
+        record["withdraw"] = True      # this app closes a notice on a message that shows none (pushwithdraw.py)
+    return record
 
 
 class Store:
@@ -218,7 +221,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
-def send(store: Store, sub: dict, payload: bytes, kind: str) -> int:
+def send(store: Store, sub: dict, payload: bytes, kind: str, *, topic: str | None = None, urgency: str = "high") -> int:
     """One message to one subscription; the push service's status (0 when it was not reached). A subscription the service says is gone is
     removed. Logs the outcome with the kind of event and the service's host, never the message or the endpoint."""
     host = urlsplit(sub["endpoint"]).netloc
@@ -228,7 +231,8 @@ def send(store: Store, sub: dict, payload: bytes, kind: str) -> int:
         token = jwt.encode({"aud": f"{parts.scheme}://{parts.netloc}", "exp": int(time.time()) + JWT_LIFE_S, "sub": CONTACT}, key, algorithm="ES256")
         request = urllib.request.Request(sub["endpoint"], data=encrypt(payload, unb64u(sub["p256dh"]), unb64u(sub["auth"])), method="POST", headers={
             "Authorization": f"vapid t={token}, k={b64u(public_bytes(key.public_key()))}",
-            "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "TTL": str(TTL_S), "Urgency": "high"})
+            "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "TTL": str(TTL_S), "Urgency": urgency,
+            **({"Topic": topic} if topic else {})})
         try:
             with _OPENER.open(request, timeout=TIMEOUT_S) as answer:
                 status = answer.status

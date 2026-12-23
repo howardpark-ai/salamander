@@ -197,7 +197,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      repo's unit folder with Description= and X-Model-Lane=, are linked into ~/.config/systemd/user and enabled; prints the git
                                      status and the commit steps (a repo with flow main: straight to main; flow pr: branch + pull request from a worktree, --checkout);
                                      --scope system prints the root command, sala never uses sudo; no model call
-  salamander job on NAME | off NAME [--by WHO]   switch a job of `job list` on or off: off stops its timer and keeps it stopped across a reboot (never systemctl disable), on starts it; each change is one line in the state folder's job-switch.log
+  salamander job on NAME | off NAME [--by WHO]   switch a job of `job list` on or off: off stops its timer and keeps it stopped across a reboot (never systemctl disable), on starts it; each change is a line before and a line after in the state folder's job-switch.log
   salamander job list [--unplaced] | remove NAME [--checkout DIR] | relink NAME   our timers (repo, schedule, lane, runs with, in git, on or off; --unplaced: the ones with no placement) · disable and delete one · after its PR deployed
   salamander job set-runs-with NAME servers|sessions|home [--checkout DIR] [--quiet]   write the job's placement (X-Runs-With=: with the servers, with the sessions and sala, or home only)
   salamander job set-record NAME|--all [--checkout DIR] [--quiet] | unset-record NAME|--all   run a job's ExecStart= through the run-record wrapper (lib/jobrun.py: one line a run in
@@ -261,7 +261,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      From then on the New session form's calls (spawn's registration, rename, retire, forget-row, bg-agents, sala-web's form) go with a
                                      10-minute pass the key trades for, never blocking: no key, a key still waiting or a server that says no = the machine token, as before.
                                      `init` only makes the key; `status` = key present, its short fingerprint and the server's state for it (approved | pending | unknown)
-  salamander agent-key ensure|header|revoke <session> | list | path <session>
+  salamander agent-key ensure|header|revoke <session> | list | orphans | path <session>
                                      a pane's own stackshot agent key for a direct MCP connection (lib/agent-key.sh, lib/agent_key.py, docs/agent-keys.md; off until agent_key.mcp_url is set):
                                      `ensure` asks the board host for the key once (over ssh; the answer goes straight into a 600 file under $SALA_STATE_DIR/agent-keys, never printed) and writes
                                      the pane's MCP config file; `header` prints the request headers for Claude Code's headersHelper; `revoke` revokes and deletes; `list` names only; `path` the config file

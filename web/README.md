@@ -549,7 +549,13 @@ the file): `app.js start`, `init`, `sessions:request`, `sessions:response`, `ses
 `history:rendered` (count, bytes, ms), `history:painted`, `stream:append`, `version` (the server's and the page's),
 `reload` with its cause (`auto`, `banner`, `menu`, `overview`), `sessions:error`, `fetch:retry`, `fetch:error`,
 `stream:error`, `sw:registered`, `sw:statechange`, `sw:updatefound`, `sw:controllerchange`. A mark costs microseconds,
-stays in the page, and nothing reads it unless the flag is on.
+stays in the page.
+
+**The open record** (always on, the owner's pages, no switch): each page load posts one record named `open` to the same log: the
+ms of the first of each load step above (`at`), their counts and bytes, the navigation timing and type, the build, whether the
+worker controls the page, the page's resources as totals (count, fetched, bytes, slowest) and its long tasks. No address, session
+or item name, or page text. Sent when the history has painted, when the page is hidden or left, or after 60 s (`why`). With the
+flag on, the full recorder runs instead.
 
 - **Enable** by opening `https://sala.example.com/?debug=timing` (your sala address) once in the browser (on the phone: in Chrome, then
   the installed app keeps it: the flag is `localStorage` `sala.debug.timing`); `?debug=off` clears it. With the flag the
@@ -1315,10 +1321,11 @@ token (HTTP 401)", "stackshot unreachable (…)") and nothing is retried before 
 `overdue` `false`, so `board.py` leaves out the kind and the date. No page reads these fields now (the picker uses the id and the
 subject); the route keeps sending them as stackshot's interface describes (`docs/stackshot-contracts.md`).
 
-The page polls `api/board-items` once a minute while it is visible (and once on coming back after 5 s hidden), with a
-few quick follow-ups while a first answer is still `pending`. Nothing waits for it: the first paint does not, and the picker says
-"No open board items of the running sessions are known yet" until the first answer lands. Sessions' names are taken from the live
-registry, so a retired pane stops being asked on the next round.
+The page polls `api/board-items` once a minute while it is visible (and once on coming back after 5 s hidden; on the chat
+screen it asks when its stream says the answer changed, *The chat session*), with a few quick follow-ups while a first
+answer is still `pending`. Nothing waits for it: the first paint does not, and the picker says
+"No open board items of the running sessions are known yet" until the first answer lands. Sessions' names are taken from
+the live registry, so a retired pane stops being asked on the next round.
 
 
 
@@ -1391,6 +1398,8 @@ session's name. The avatar's accessible text is `v3.names.avatar`. The look is `
 (`~/.config/salamander/avatars/`) is that session's avatar, on the sender line and on the phone's pill; a new or changed file shows at the next
 load of the page, with no release and no restart. `GET /api/config` lists them as `avatars` (no key when there is none) and
 `GET /api/avatar/<session>` serves one. With no file, or one that does not load, the avatar is the letter.
+The served page carries the chat session's picture itself (up to 256 KB), so its face is the picture from the first frame,
+before `api/config` answers.
 
 Tests: `tests/test_v3_names.py` (the config key, the page, the sheet's scope, the words) and `tests/test_v3_names_ui.py` (browser).
 
@@ -1754,7 +1763,7 @@ publish-*.service<TAB>0<TAB>A second run would publish twice.
 Each row (the table sits in a card list on a phone, so the page never scrolls sideways; `static/jobs.js`):
 
 - **The arrow** opens the row; a click on the row does the same.
-- **Status**: the switch (`POST /api/jobs/<job>/switch`, which runs `sala job on|off` on the machine of the copy) with the word *On* or *Off*, and for a copy that is on and not held by a start condition a *Run now* button (`POST /api/jobs/<job>/run`, `sala job run`). A job held by both machines has a switch and a button for each copy, under the machine's name; on a phone they are under the row. The other machine's copy gets the same verb there over ssh (`python3 -m sala_web.jobs --act on|off|run NAME --by WHO`, nothing else), so it resolves the name against its own job list and writes the line in its own `job-switch.log`. A machine that does not answer, or that runs a version without `--act`, gets an error note under the control, never a success. For a system-scope job a click changes nothing and opens a note that the job is switched on the machine that runs it. A crontab row has no switch and says so.
+- **Status**: the switch (`POST /api/jobs/<job>/switch`, which runs `sala job on|off` on the machine of the copy) with the word *On* or *Off*, and for a copy that is on and not held by a start condition a *Run now* button (`POST /api/jobs/<job>/run`, `sala job run`). A job held by both machines has a switch and a button for each copy, under the machine's name; on a phone they are under the row. The other machine's copy gets the same verb there over ssh (`python3 -m sala_web.jobs --act on|off|run NAME --by WHO`, nothing else), so it resolves the name against its own job list and writes the lines in its own `job-switch.log`. A machine that does not answer, or that runs a version without `--act`, gets an error note under the control, never a success. For a system-scope job a click changes nothing and opens a note that the job is switched on the machine that runs it. A crontab row has no switch and says so.
 
 **Safety jobs** are the ones `job-safety.tsv` names, in `~/.config/salamander/` of the machine that serves the page: one `pattern<TAB>fencing|standby|backup` per line (a shell pattern on the job's name without `.timer`; `#` starts a comment line). Built in, with or without the file: `stackshot-fence-*` fencing; `stackshot-standby-*` and `*-standin-watch` standby; `*-backup-*` and `*-dump-*` backup. The file adds to these (its lines are matched first). Switching a copy of one off asks once more, and the API refuses the switch with 409 until the body says `"confirm": true`. A file that cannot be read, or has a malformed line, makes every job ask. The command line does not ask.
 - **Job**: the job's one-line description in bold (`summary` in the API, the leading *name -* of the unit's `Description=` trimmed; `description` stays as written) and its name small under it; a job with no description shows the name alone.
@@ -1911,7 +1920,7 @@ The command replaces the file in one step and leaves it mode 0640: the writer, t
 
 **What the rows say.** They are *View only* (a second user's timers get a switch and a *Run now* button only as *Jobs of a second user* sets up): no switch, no run button, no run list, the same Status, Job, Schedule, Machine, Latest result and board. A second user's job is named `machine (user)` and is a row of its own even when the login user has a job of that name. A task name that two machines hold is one row, as a job of two machines is: it lists both, and a failed result on either shows. A disabled task has no next run. A running task's record keeps nothing of the run before, so it reads *running now*; a task whose last run was ended from outside (`0x00041306`) reads *stopped*, not *failed*.
 
-**Jobs of a second user.** The page can switch and run that user's timers through one command, `sala-job-door` (`web/src/sala_web/job_door.py`). It takes exactly `on|off|run NAME --by WHO` and refuses everything else: no shell, no other verb, no path, no setting from the caller's environment, and it does not run as root. It runs `sala job` from that user's `~/salamander`, so NAME must be in that user's own job list and the line of who and when goes to that user's `job-switch.log`, with `caller`, the account that came in through sudo, beside the WHO it claims. It sets its own umask and refuses to act under a file-size limit, so that line is not lost. A switch shows on the page at once, before the status file is next written. That user's run lists are not read.
+**Jobs of a second user.** The page can switch and run that user's timers through one command, `sala-job-door` (`web/src/sala_web/job_door.py`). It takes exactly `on|off|run NAME --by WHO` and refuses everything else: no shell, no other verb, no path, no setting from the caller's environment, and it does not run as root. It runs `sala job` from that user's `~/salamander`, so NAME must be in that user's own job list and the line of who and when goes to that user's `job-switch.log`, with `caller`, the account that came in through sudo, beside the WHO it claims. Each switch or run writes two lines, `"result": "started"` before the job is touched and `"done"` or `"failed"` after, so one cut off by a signal still leaves the first. The door sets its own umask and refuses to act under a file-size limit, so neither stops the log being written. A switch shows on the page at once, before the status file is next written. That user's run lists are not read.
 
 **Install**, on the peer machine, once: a root-owned copy of the command, taken from the merged commit, and one sudo rule. Then on the machine that serves the page set `SALA_JOBS_STATUS_USER=<second-user>` and restart sala-web.
 
@@ -1925,14 +1934,11 @@ rm "$d/door" "$d/rule" && rmdir "$d"
 sudo -n -u <second-user> /usr/local/libexec/sala-job-door   # as <login-user>: prints the usage line
 ```
 
-`<login-user>` is the account the page reaches the machine as. The second user needs a `~/salamander` checkout or link and lingering (`loginctl enable-linger`). The door runs that checkout and reads that user's config, so `<login-user>` must not be able to write either, or the folders above them. Run as `<login-user>`, this prints nothing:
+`<login-user>` is the account the page reaches the machine as. The second user needs a `~/salamander` checkout or link and lingering (`loginctl enable-linger`). The door runs the code of that checkout, so update it to the release that holds this door: an older one writes no `caller` and only one line, after the switch.
 
-```
-find -L <second-home> <second-home>/.config -maxdepth 0 -writable
-find -L <second-home>/salamander <second-home>/.config/salamander -writable
-```
+**What the rule trusts.** Only the door is a root-owned copy. What it loads at run time is the second user's own: the code in their `~/salamander` (`web/src`, `bin/`, `lib/`), their `~/.config/salamander/config`, their user units and the scripts those run, and Python's user packages in `~/.local`. This setup assumes that `<login-user>` may already act as `<second-user>`, as an account with full sudo can; the rule then gives it nothing new. If the rule is meant to be the limit, `<login-user>`'s sudo must be this one command, and it must be able to write none of those files and no folder or link on the way to one.
 
-The rule limits only what it grants: an account that already holds wider sudo keeps it. A changed `job_door.py` is installed again the same way.
+A changed `job_door.py` is installed again the same way.
 
 **When a source does not answer.** The page never waits for one: it reads each behind the page and keeps the answer 60 seconds. A machine that cannot be read, or a file that is old, keeps its last rows, the result column reads *not reached* (a failure stays *failed*, with *not reached* under it on a phone) and a note names the machine. One that has never answered has no rows, only the note. The other machine's own rows, read over ssh, are kept the same way.
 ## Harness
@@ -2314,9 +2320,21 @@ which the next write of the name's text removes). Every other session, every oth
 is drawn again by the entry's own 25-second read of `api/chat` (`chatMarks`). The span has its own ellipsis rule (`#title .name > span[title]`, `style.css`), so a long label is cut inside the bar and no box of the header ends outside the window. `tests/test_session_label.py` (the function and the script's text) and `tests/test_session_label_ui.py` (a
 headless Chromium) hold it.
 
+**One stream, no timers.** While the chat screen is on view its tab holds one server-sent stream, `GET /api/stream` (`routes_stream.py`,
+`static/live.js`), and asks nothing on a timer. The stream carries the open session's events and says `changed` with a topic when the answer of a
+route differs: the sessions, the chat session, the board items, the config and version, the push state, the question, sign-in and usage
+cards, and the messages held for a sleeping session. The page then reads that route once (for the sessions, the chat view's own rows, below). The server looks only while a stream asks, once for
+all of them (`livehub.py`). A hidden tab closes its stream; a tab shown again opens a new one and is told every topic. A stream that drops, or
+says nothing for 45 s, is opened again with a growing wait. While no stream answers, the page's timers run as on any other screen. The other
+screens still ask on their own timers.
+
+**An item's words.** A card or an open row shows its step or question from the item's own read. The chat data's row for an item on the first list
+carries the item's revision (its `updated` time), and a card or row on screen reads the item again when that changes; opening a row reads it again
+too. Where a row has no revision, a copy older than 15 s is read again when the screen is next drawn, as with no stream.
+
 **The chat view reads no session list.** `GET /api/sessions` is read by the views that draw sessions: the Overview with its Machines and Usage tabs (which count the
 listed agents), a session's view, the New session forms and
-Search. The chat view (and Jobs, Harness and the board page) reads `GET /api/chat/session` instead, at the start, every 10 seconds and on return
+Search. The chat view (and Jobs, Harness and the board page) reads `GET /api/chat/session` instead, at the start, when the stream says the sessions changed (every 10 seconds while no stream answers) and on return
 to the page: the chat session's row, unread count included, and the rows of the sessions a message held by the page waits for, so a held message still goes in
 while the chat is open. `chatboot.js` asks for it beside the thread. A view that draws sessions, opened from there, asks for the list then: a session's page and
 the New session forms wait for the first answer, the Overview is drawn at once and groups when it comes.
@@ -2395,7 +2413,7 @@ For each message the owner sends from a page (`POST /api/outbox/<name>`, and an 
 A browser that is the app's WebView of a version older than 0.5.2 sends no token and reads as mobile web. `tests/test_client_record.py` holds it, with real User-Agent strings.
 ## A waiting question
 
-A session that waits for an answer (its status is `waiting`: a question with choices, or a permission dialog) shows the question as a **card** at the end of its conversation, in sala's own view of every session and in the chat session's view alike (`static/dialogcard.js`, `static/dialogcard.css`). The page asks `GET /api/s/<pid>/dialog` every 2 s while the selected session waits (not while the tab is hidden), and the card is gone as soon as the pane shows no question. A card is drawn for a waiting session, and also for an `idle` session or one with no known status when its pane shows a choice window; such a session is asked too, every 5 s, because a numbered choice window (the `/model` picker, a trust or login window) can be open without the status saying `waiting`, and an empty answer says nothing to the thread. A `busy` session is asked too, every 5 s: a permission dialog of a subagent, or a hard-coded check such as "This shell -c script runs rm and could not be checked", can open while the registry still says `busy`; its card shows in the normal chat view, and a busy session whose pane shows no dialog gets none. The route also takes `?name=<tmux session name>`: with no registry row for the pid (a window shown before the CLI wrote its row) the pane is found by that name (letters, digits, `.`, `_`, `-` only, and the session tmux answers with must be that name exactly, so a prefix, a wildcard or `name:window` finds nothing; the shell drawer's session never), and the page asks again with the name after a 404. A numberless picker (`/theme`) is no card; the stuck-question watch alerts for it (`docs/stuck-question-recovery.md`).
+A session that waits for an answer (its status is `waiting`: a question with choices, or a permission dialog) shows the question as a **card** at the end of its conversation, in sala's own view of every session and in the chat session's view alike (`static/dialogcard.js`, `static/dialogcard.css`). The page asks `GET /api/s/<pid>/dialog` every 2 s while the selected session waits (not while the tab is hidden; on the chat screen the page's stream says when the question changes and the page asks then, *The chat session*), and the card is gone as soon as the pane shows no question. A card is drawn for a waiting session, and also for an `idle` session or one with no known status when its pane shows a choice window; such a session is asked too, every 5 s, because a numbered choice window (the `/model` picker, a trust or login window) can be open without the status saying `waiting`, and an empty answer says nothing to the thread. A `busy` session is asked too, every 5 s: a permission dialog of a subagent, or a hard-coded check such as "This shell -c script runs rm and could not be checked", can open while the registry still says `busy`; its card shows in the normal chat view, and a busy session whose pane shows no dialog gets none. The route also takes `?name=<tmux session name>`: with no registry row for the pid (a window shown before the CLI wrote its row) the pane is found by that name (letters, digits, `.`, `_`, `-` only, and the session tmux answers with must be that name exactly, so a prefix, a wildcard or `name:window` finds nothing; the shell drawer's session never), and the page asks again with the name after a 404. A numberless picker (`/theme`) is no card; the stuck-question watch alerts for it (`docs/stuck-question-recovery.md`).
 
 - **One answer.** A numbered dialog (`❯ 1. ...`, `2. ...` below the last rule, with nothing under it) is a button for each option: its words and the description under it, no number. One tap sends that option's number (one keypress, as the composer does); the options are the words the pane draws, so a permission dialog is a card too. A dialog is drawn only when the screen reads as one (`tmuxio.card`: a numbered line in the conversation is never a card).
 - **Several answers.** A multi-select question (rows `1. [ ] Alpha` with `[✔]` once chosen, a last row `Type something`, a row `Submit`, or `Next` on a question that is not the last one) is a checkbox row for each option, a hint and one **Send** (the button, and the hint that names it, say Next, in the page's language, on that question). Send sends the picks, and the server sets the marks (the digit of each option whose mark differs, nothing for one already right), reads the screen to see the marks are exactly the picks, presses Down until the focus is on that row (`Submit` or `Next`; reading the screen after each, at most a row's count and a few more) and presses Enter. Whenever the screen does not read as asked, it stops before Enter and says so (409), so nothing is submitted that was not chosen. The review Claude Code then draws (`1. Submit answers`) is a numbered dialog, so it is the next card. The free-text row has no checkbox (a button cannot type); that answer is typed in the Terminal tab.
@@ -2571,7 +2589,10 @@ What is sent:
 A tap opens the item or the conversation. An item opens inside the page, in the Board view, so the left rail (wide) or the tab bar (phone) is there and the chat's
 thread is not read: the notice's `url` is `board?/<board>/items/<n>` (`notify.shell_address`). A push subscription made from a page on another origin than the board's
 gets the message with `board` and `item` instead, as that page cannot frame the board. A subscription that comes through the board's proxy (it carries the trusted-proxy key, `250-hosts.md`) counts as the board's origin, and replaces what was stored for that browser or app. Nothing is sent while a sala page, the full-size terminal included, is visible
-on any device (a visible page says so every 10 seconds, and is forgotten 25 seconds after it stops). What was already
+on any device (the owner's visible page says so every 10 seconds and is forgotten 25 seconds after it stops; a deploy waits for it too,
+*The quiet wait* in CONTRIBUTING.md). The chat screen does not repeat it while its stream is up: the open stream stands for the deploy, and
+before a notification goes the server asks it over its stream and waits up to 5 seconds for the answer, which a page that lost its network
+cannot give. What was already
 there when notifications were turned on is not sent; a board that could not be read then, or that is added later, is
 treated the same way the first time it is read.
 
@@ -3067,8 +3088,8 @@ What open browser windows see:
   again at every load.
 - **Compression.** The static files (the font, a woff2, and the PNG icons are compressed already), the pages and the JSON
   answers go out gzipped to a request that takes it (`compress.py`).
-- **The page** compares both with the ones it loaded, at the start of every stream, every 60 s while it is visible, and
-  when the tab comes back into view or gets focus (a hidden tab's timers ask the server nothing). A different page version shows a strip at the top, "sala was updated. Reload". A
+- **The page** compares both with the ones it loaded, at the start of every stream, every 60 s while it is visible (the chat
+  screen: when its stream says the config or the version changed), and when the tab comes back into view or gets focus (a hidden tab's timers ask the server nothing). A different page version shows a strip at the top, "sala was updated. Reload". A
   different styles version never does: the page copies each local sheet's `<link>` with the new `?v=` right after the old
   one and removes the old one when the copy has loaded (`swapStyles` in `app.js`), so the new styles are in force with
   no reload, and the scroll position, the composer's text and the open views stay as they were; a copy that fails to load
@@ -3190,6 +3211,7 @@ part of `web/`.
 | `GET /api/s/<pid>/transcript?around=<cursor>` | about n/2 messages before the line at the cursor (a Search result's `pos`) and the rest from it on, with `before`, `start`, `after` (the cursor for the next newer page) and `end` (the end of the file is in); 400 on a bad cursor |
 | `GET /api/s/<pid>/transcript?after=<cursor>` | the n messages from the cursor on, the new `after` and `end`; 400 on a bad cursor |
 | `GET /api/s/<pid>/stream` | SSE: `retry: 1000`, `version`, `reset` (last 200 messages; with `?backlog=0`, the chat view's, only the last reply's model and effort), then `append`, `status`, `live`, `gone`. `live` is the pane of a running `!` command (*A running `!` command*); a client that does not know it ignores it |
+| `GET /api/stream?watch=<topics>&page=<id>` | SSE: the chat screen's one stream (`&pid=<pid>&backlog=0[&all=1]` for the open session, `&name=<session>` for a sleeping one's held messages): `version`, the session's events as `/api/s/<pid>/stream` sends them, `changed {"topic"}` when the answer of the route a topic stands for differs (and once at the open; the topic `here` asks the owner's page to POST `/api/push/presence`, before a notification goes), `ping` every 15 s, `bye` after 90 s with a resume id. Each topic keeps its route's guard (*The chat session*) |
 | `GET /api/s/<pid>/dialog` | what the session's pane shows as a question: `{"card": null}` or `{"card": {kind, text, title, options, focus}}` (*A waiting question*); read from the screen, nothing sent |
 | `POST /api/s/<pid>/dialog` | `{"expect": "<the card's text>", "key": "<option number>" or "esc"}` or `{"expect": ..., "picks": [<option numbers>]}` as `application/json` -> `{ok, sent}`; 409 (`changed: true` when the question is another one by now) sends nothing, or stops before Enter |
 | `POST /api/s/<pid>/stop` | `{}` as `application/json`: Stop for a running `!` command, Escape and then, if it still runs a second later, Ctrl-C, into that session's own pane → `{ok, sent: ["Escape"(, "C-c")]}`; 409 with nothing sent when no `!` command runs there; origin and content-type checked like the other POSTs |
@@ -3216,7 +3238,7 @@ part of `web/`.
 | `GET /api/push/key` | `{"publicKey"}`: the server's VAPID public key, made on the first ask |
 | `POST /api/push/subscribe` | `{"subscription", "lang", "app"}`: saves this browser's push subscription, or with `"app": true` the Android app's (https endpoints only) → `{ok, saved}`; `saved` is false for a phone browser while the app has notifications (*Notifications*, *One ring a phone*) |
 | `POST /api/push/unsubscribe` | `{"endpoint"}`: removes it |
-| `POST /api/push/presence` | `{"page", "visible"}`: a page says it is visible; nothing is pushed while one is |
+| `POST /api/push/presence` | `{"page", "visible"}`: a page says it is visible; nothing is pushed while one is, and a deploy waits to restart the app. The chat screen, while its stream is up, sends it when the stream asks, and the open stream stands for the deploy |
 | `PUT /api/prefs` | merge the given keys into them, as `application/json`; returns the result |
 | `POST /api/read` | `{"name": "<session name>"}` as `application/json` (403 cross-origin, 415 other types, 413 over 4 KB, 400 bad body, 404 no live session by that name): the owner opened that session, so its read marker in `state_dir/read-state.json` moves up to its latest reply (the chat session's: its latest reply the owner would see); returns `{ok, name, moved}` (*The unread reply count*) |
 | `GET /api/spawn/options` | (every `/api/spawn` route is the owner's: another account gets `403` `owner only`, *The owner's accounts*) what the New session form offers: `projects` (`[{key, title}]`, the project pages; the form no longer reads them, `GET /api/spawn/projects` is its list), `dirs`, `lanes`, `efforts`, `models` (`opus`, `sonnet`, `haiku`, `fable`), `defaults` (`{lane, model, effort}`: what a spawn with none chosen follows, for "use default (<value>)": sala's default lane from `sala lane --json`, the model and effort from `settings.json`; `""` when unreadable), `nameMax`, `mandateMax`, `error` (why the list is empty, else null); never cached |
