@@ -20,6 +20,7 @@ from sala_web import chatstore as CS
 from sala_web import chatunread as CU
 from sala_web import notify as NF
 from sala_web import webpush as WP
+from test_chat_thread import queued_peer
 from test_chatturns import assistant, human, peer
 from test_push import Browser, PushService
 
@@ -127,3 +128,57 @@ def test_only_what_was_sent_is_a_new_chat_line(served, browser, monkeypatch, tmp
     drawn = browser.evaluate(DRAWN)
     assert OLD in drawn and ASKED in drawn and drawn.count(SENT) == 1, drawn
     assert [w for w in UNSEEN if w in drawn] == [], drawn
+
+
+CLOSING = "No response requested."      # what a turn says when it has nothing left to say
+NOTE = RELAY + "FYI, the build is green."
+
+
+@pytest.mark.parametrize("path", ["interim", "answer_then_peer"])
+def test_a_turn_that_sent_and_then_closes_shows_only_the_send_live_and_reloaded(served, browser, monkeypatch, path):
+    monkeypatch.delenv("SALA_CHAT_FROM", raising=False)
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    monkeypatch.setenv("SALA_OWNER_NAME", OWNER)
+    root = served["settings"].sala_state_dir
+    clock = [int(time.time()) - 60]
+    transcript = []
+
+    def step() -> int:
+        clock[0] += 2
+        return clock[0]
+
+    def stamped(entry: dict, at: int) -> None:
+        entry["timestamp"] = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(at))
+        transcript.append(entry)
+        transcript_file(served).write_text("".join(json.dumps(e) + "\n" for e in transcript))
+
+    def turn(entry: dict, heard: str) -> None:
+        at = step()
+        stamped(entry, at)
+        CS.write_input(root, NAME, heard, "hook-prompt", ts_ms=at * 1000)
+
+    def stop(body: str) -> None:
+        at = step()
+        stamped(assistant(body), at)
+        CS.write_reply(root, NAME, body, ts_ms=at * 1000)
+
+    turn(human("Hello"), "Hello")
+    stop("Hi.")      # the first Stop: from here on only sent lines are the session's words
+    open_at(browser, served, monkeypatch, "/chat", DESKTOP, chat=NAME, layer=True)
+    assert wait_for(browser, f"{DRAWN}.includes('Hello')", 15.0), browser.evaluate(DRAWN)
+
+    turn(human(ASKED), ASKED)
+    CS.write_send(root, NAME, SENT, send="answer", owner=OWNER, interim=path == "interim", ts_ms=step() * 1000)
+    if path == "answer_then_peer":      # a message of another session arrives while the turn is still open
+        at = step()
+        stamped(queued_peer(NOTE), at)
+        CS.write_input(root, NAME, NOTE, "hook-prompt", ts_ms=at * 1000)
+    stop(CLOSING)
+    turn(human("Next thing?"), "Next thing?")      # once this is drawn, the page has read past the closing line
+
+    for when in ("live", "reloaded"):
+        if when == "reloaded":
+            open_at(browser, served, monkeypatch, "/chat", DESKTOP, chat=NAME, layer=True)
+        assert wait_for(browser, f"{DRAWN}.includes('Next thing?') && {DRAWN}.includes({SENT!r})", 20.0), (when, browser.evaluate(DRAWN))
+        drawn = browser.evaluate(DRAWN)
+        assert drawn.count(SENT) == 1 and CLOSING not in drawn, (when, drawn)

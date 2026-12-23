@@ -194,7 +194,7 @@ def test_three_requests_of_one_turn_are_three_lines_on_both_paths(w, monkeypatch
 
 # ---------- the old path ----------
 
-def test_the_old_path_is_behind_the_flag(w, monkeypatch):
+def test_the_old_path_is_behind_the_flag(w, monkeypatch, before_the_switch):
     w.lines(*turn_lines())
     store_turn(w, digest="[sessions only] " + DIGEST)
     assert states(w, 30) == []
@@ -204,7 +204,7 @@ def test_the_old_path_is_behind_the_flag(w, monkeypatch):
     assert states(w, 30) == [(ASK, "deliver-now")]             # the transcript's lines: the reply is the answer
 
 
-def test_a_store_that_cannot_be_read_leaves_the_transcript_lines(w, monkeypatch):
+def test_a_store_that_cannot_be_read_leaves_the_transcript_lines(w, monkeypatch, before_the_switch):
     w.lines(*turn_lines())
     store_turn(w, digest="[sessions only] " + DIGEST)
 
@@ -255,3 +255,22 @@ def test_a_final_send_closes_the_row_of_a_closing_turn_with_no_words(w):
     assert states(w, 30) == [(ASK, "working")]
     send(w, 60)
     assert states(w, 90) == []
+
+
+# ---------- after the switch: a turn's own words head no row ----------
+
+@pytest.mark.parametrize("read", ["store", "stop-not-yet", "transcript"])
+def test_after_the_switch_no_row_is_headed_by_a_turns_own_words(w, monkeypatch, read):
+    """The first Stop is the switch. Then: the digest stored as unsent; in the transcript with its Stop not run yet; and read with SALA_CHAT_FROM=transcript."""
+    CS.write_input(w.state, NAME, "hello", "hook-prompt", ts_ms=at(-20))
+    CS.write_reply(w.state, NAME, "Hi.", ts_ms=at(-18))
+    w.lines(*turn_lines())
+    CS.write_input(w.state, NAME, ASK, "hook-prompt", ts_ms=at(0))
+    CS.write_reply(w.state, NAME, "I handed that to an agent.", ts_ms=at(2.5))
+    if read != "stop-not-yet":
+        CS.write_reply(w.state, NAME, DIGEST, ts_ms=at(21.5))
+    if read == "transcript":
+        monkeypatch.setenv(CV.FLAG, "transcript")
+    rows = w.motion_at(30)
+    assert [(r["text"], r["state"]) for r in rows] == [(ASK, "working")]
+    assert "reply_head" not in rows[0]

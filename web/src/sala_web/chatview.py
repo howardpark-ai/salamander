@@ -484,6 +484,7 @@ def _older(*, name, sess, path, owner, n, pos, host, cache, rest, state_dir, web
     near = [ln for ln in lines if store_start - SLACK_S * 1000 <= ln.ts < store_start + SLACK_S * 1000]
     held = {msgs[i]["uuid"] for i in _match(near, msgs) if _stamp_ms(msgs[i]) < store_start}
     got, cursor, start = _history(path, sess, owner, store_start, held, n, rest, draw, pos)
+    got = CTH.without_free_words(got, CS.sends_only_since(state_dir, name))      # a store that rolled can start after the switch
     if webs:
         got = [_linked(m, webs) for m in got]
     got = _fold_files(got, _file_lines(lines))

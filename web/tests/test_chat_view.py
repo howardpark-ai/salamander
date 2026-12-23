@@ -23,7 +23,7 @@ from sala_web import chatthread as T
 from sala_web import chatview as CV
 from sala_web import sessions as S
 from sala_web import transcript as TR
-from test_chat_thread import said, write
+from test_chat_thread import queued_peer, said, write
 from test_chatturns import OWNER, assistant, human, peer
 
 SID = "11111111-2222-3333-4444-555555555555"
@@ -66,7 +66,7 @@ def sess(status: str = "idle"):
 def ask(root, projects, old: bool = False, n: int = 100, **page):
     kw = dict(name=NAME, sess=sess(), projects_dir=projects, owner=OWNER, n=n, before=None, after=None, host="", cache={}, state_dir=root)
     if old:
-        return T.answer(around=None, rest=False, **{**kw, **page})
+        return T.answer(rest=False, **{**kw, "around": None, **page})
     return CV.answer(**{**kw, **page})
 
 
@@ -703,3 +703,70 @@ def test_an_image_message_is_unchanged_by_the_fold(tmp_path):
     msgs = ask(root, projects)["messages"]
     assert [b["text"] for b in msgs[0]["blocks"] if b["kind"] == "text"] == ["[Image #1] see"]
     assert not any(b["kind"] == "upload" for b in msgs[0]["blocks"])
+
+
+# ── after the switch: a turn's own words are drawn by no read of the chat ───────────────────────────────────
+CLOSING = "No response requested."
+NOTE = RELAY + "FYI, the build is green."
+
+
+def closing_turn(tmp_path, monkeypatch, path: str):
+    """A first Stop (the switch), then a turn that sends one line and closes with `CLOSING`; `answer_then_peer`: another session's message arrives in between."""
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    monkeypatch.setenv("SALA_OWNER_NAME", OWNER)
+    mid = [queued_peer(NOTE, 5)] if path == "answer_then_peer" else []
+    root, projects = home(tmp_path, [human("hello", 1), assistant("Hi.", 2), human("Anything new?", 5), *mid, assistant(CLOSING, 6)])
+    CS.write_input(root, NAME, "hello", "hook-prompt", ts_ms=ms(1))
+    CS.write_reply(root, NAME, "Hi.", ts_ms=ms(2, 3))
+    CS.write_input(root, NAME, "Anything new?", "hook-prompt", ts_ms=ms(5))
+    CS.write_send(root, NAME, "Looking now.", send="answer", owner=OWNER, interim=path == "interim", ts_ms=ms(5, 2))
+    if mid:
+        CS.write_input(root, NAME, NOTE, "hook-prompt", ts_ms=ms(5, 3))
+    CS.write_reply(root, NAME, CLOSING, ts_ms=ms(6, 3))
+    return root, projects
+
+
+def position(projects, text: str) -> int:
+    """The offset of the transcript line that holds `text`: a Search result's `pos`."""
+    raw = (projects / TR.project_slug(CWD) / f"{SID}.jsonl").read_bytes()
+    return raw.rfind(b"\n", 0, raw.index(json.dumps(text).encode())) + 1
+
+
+def entry(root, projects, text: str) -> list[dict]:
+    return T.entry_answer(name=NAME, sess=sess(), projects_dir=projects, at=position(projects, text), session=None, host="", state_dir=root)["messages"]
+
+
+@pytest.mark.parametrize("path", ["interim", "answer_then_peer"])
+def test_the_closing_line_of_a_turn_that_sent_is_drawn_by_no_read(tmp_path, monkeypatch, path):
+    root, projects = closing_turn(tmp_path, monkeypatch, path)
+    pos = position(projects, CLOSING)
+    for read in ({}, {"old": True}, {"old": True, "around": pos}):
+        texts = [t for _, t in asked(root, projects, **read)]
+        assert "Anything new?" in texts and CLOSING not in texts, (read, texts)
+    assert "Looking now." in [t for _, t in asked(root, projects)]
+    assert entry(root, projects, CLOSING) == [], "one line read on its own (a Search result's) keeps the same rule"
+
+
+def test_history_older_than_the_store_keeps_back_a_turns_own_words(tmp_path, monkeypatch):
+    """After a roll the store starts past the switch, and what is older is read from the transcript."""
+    root, projects = closing_turn(tmp_path, monkeypatch, "interim")
+    CS.write_input(root, NAME, "And now?", "hook-prompt", ts_ms=ms(9))
+    monkeypatch.setattr(CS, "ROLL_BYTES", 1)
+    monkeypatch.setattr(CS, "KEEP_BYTES", 1)
+    assert CS.roll(root, NAME, now_ms=ms(10))
+    assert [r["body"] for r in CS.lines(root, NAME)] == ["And now?"]
+    newest = ask(root, projects)
+    older = ask(root, projects, before=newest["before"])
+    texts = [t for _, t in said(older["messages"])]
+    assert "Anything new?" in texts and CLOSING not in texts, texts
+
+
+def test_an_api_error_line_read_on_its_own_stays(tmp_path, monkeypatch):
+    broke = assistant("API Error: the request failed.", 6)
+    broke["isApiErrorMessage"] = True
+    broke["message"]["model"] = "<synthetic>"
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    root, projects = home(tmp_path, [human("go", 5), broke])
+    CS.write_reply(root, NAME, "Hi.", ts_ms=ms(2))
+    assert CS.sends_only_since(root, NAME) == ms(2)
+    assert said(entry(root, projects, "API Error: the request failed.")) == [("assistant", "API Error: the request failed.")]

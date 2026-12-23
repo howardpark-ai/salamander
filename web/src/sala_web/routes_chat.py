@@ -210,7 +210,8 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
         if entry is not None:   # one message a Search result names, kept back or not (chatthread.entry_answer)
             try:
                 doc = await run_in_threadpool(lambda: CTH.entry_answer(
-                    name=name, sess=sess, projects_dir=settings.projects_dir, at=entry, session=request.query_params.get("session"), host=host))
+                    name=name, sess=sess, projects_dir=settings.projects_dir, at=entry, session=request.query_params.get("session"), host=host,
+                    state_dir=settings.sala_state_dir))
             except TR.BadCursor as e:
                 return _err(400, str(e))
             return JSONResponse(doc, headers={"Cache-Control": "no-store"})
