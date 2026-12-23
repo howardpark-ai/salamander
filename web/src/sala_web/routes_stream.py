@@ -5,13 +5,15 @@
 With `pid` it carries that session's events, the ones GET /api/s/{pid}/stream sends (routes_transcript.SessionFeed). For each watched
 topic it sends `changed {"topic": ...}`, once at the open and again when the answer of the route the topic stands for differs; the page
 then reads that route, so payloads and their guards stay the routes' own. A topic keeps its route's guard, asked at the open and again
-every GUARD_S: the sign-in for all, the owner check for the cards and the push state, the card's switch for a card. `page` is the
-presence id of the page: while its owner's stream is open the server says for it that it is visible (notify.Presence), which the page
-did with a POST every 10 s; the page closes the stream when it is hidden.
+every GUARD_S: the sign-in for all, the owner check for the cards and the push state, the card's switch for a card.
+
+`page` is the presence id of the page. The page posts no presence while idle, so when a notification is about to go and no page is known
+to be visible (notify.Presence.ask), the owner's streams with a page id say `changed {"topic": "here"}` and the page answers with its
+presence POST. An open stream holds no notification back by itself: a page that lost its network cannot answer. The page closes the
+stream when it is hidden. A render through the view door (RENDER_HEADER) is never asked: its page cannot post presence there.
 
 The server ends a stream at AGE_S with a `bye`, whose `id:` says what the page has been told: the browser connects again with it and
-only what changed since is sent. So a connection that died without a word stops counting as a visible page by AGE_S plus the presence
-time at the latest. A render through the view door (RENDER_HEADER) says nothing: its page cannot post presence there either.
+only what changed since is sent.
 """
 
 from __future__ import annotations
@@ -44,7 +46,7 @@ from .routes_transcript import SSE_HEADERS, SessionFeed, sse
 
 AGE_S = 90.0          # a stream this old ends and the page connects again
 PING_S = 15.0         # the page reopens a stream it has heard nothing from for 45 s
-PRESENCE_S = 10.0     # as often as the page's own beat was
+PRESENCE_S = 10.0     # how often an open stream says its page can be asked whether it is visible
 GUARD_S = 2.0         # the guards of the watched topics are asked again this often
 TICK = 0.75
 RESUME_S = 30.0       # a resume token older than this is not read
@@ -107,7 +109,7 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
         if name == "logincard":
             async def read() -> object:
                 return await routes_logincard.card_doc(settings, s.name)
-            return f"logincard:{s.name}", LH.Topic(read, every=lambda d: 3.0 if d and d.get("card") else 10.0, look=1.0,
+            return f"logincard:{s.session_id}", LH.Topic(read, every=lambda d: 3.0 if d and d.get("card") else 10.0, look=1.0,
                                                    stamp=lambda: LH.dir_stamp(state / "logincards"))
         path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)
 
@@ -155,7 +157,8 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
             opened, seen_at = time.monotonic(), presence.now()
             told: dict[str, float] = {}       # topic -> when it was last said to have changed (the open's own word apart)
             owner, topics = False, []
-            guard_at = beat_at = key_at = float("-inf")
+            guard_at = heard_at = key_at = float("-inf")
+            asked = 0
             ping_at = opened
             looks = 0
             box_key = name
@@ -167,9 +170,14 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                     if allowed is None:
                         return
                     owner, topics = allowed
-                if owner and page and now - beat_at >= PRESENCE_S:
-                    beat_at = now
-                    presence.beat(page, True, since=seen_at)
+                if owner and page:
+                    if now - heard_at >= PRESENCE_S:
+                        heard_at = now
+                        presence.listening(page, seen_at)
+                    ask = presence.asking()
+                    if ask and ask != asked:
+                        asked = ask
+                        yield sse("changed", {"topic": "here"})
                 if feed is not None:
                     async for event, data in feed.step(now):
                         yield sse(event, data)

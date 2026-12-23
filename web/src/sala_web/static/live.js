@@ -6,7 +6,7 @@
    source(url) is an EventSource to the rest of the page: addEventListener, close and readyState. It differs in that it connects again by itself,
    after a silence as well as after an error. */
 (() => {
-  const PAGE = Math.random().toString(36).slice(2) + Date.now().toString(36);   // the presence id: v3-push.js says "hidden" under it
+  const PAGE = Math.random().toString(36).slice(2) + Date.now().toString(36);   // the presence id: v3-push.js posts under it
   const EVENTS = ["version", "reset", "append", "live", "status", "outbox", "gone", "changed", "ping", "bye"];
   const SILENT_MS = 45000, FIRST_MS = 1000, MOST_MS = 60000;
   const RETRY_MS = [1000, 2000, 4000, 8000, 16000, 30000];   // a handler whose read failed; the last one repeats

@@ -5,7 +5,8 @@ Held, on the app served on a loopback port with no tmux (the pane, the login car
   - no stream, no read;
   - a stream ends at its age with a `bye` whose id says what it told, and the stream after it sends only what changed;
   - a topic keeps the guard of the route it stands for: the owner's topics, a card's switch, the sign-in;
-  - the owner's open stream counts as a visible page for the notifications, and a page that says it is hidden is heard over its stream."""
+  - before a notification goes, the owner's open stream is asked whether its page is visible: a page that answers gets none, one that does
+    not answer gets it, and a page that said it is hidden is not asked."""
 
 from __future__ import annotations
 
@@ -30,6 +31,7 @@ from sala_web import tmuxio as T
 from sala_web import transcript as TR
 from sala_web.app import create_app
 from sala_web.config import Settings
+from test_push import Browser, PushService, item
 
 FIX = Path(__file__).parent / "fixtures"
 EMPTY_PANE = (FIX / "capture-empty.txt").read_text()
@@ -189,6 +191,44 @@ def live(tmp_path, monkeypatch):
         got.close()
 
 
+@pytest.fixture
+def quiet_notifier(monkeypatch):
+    """The app's own notifier loop ticks once at the start and then sleeps: the test ticks. It must come before `live`."""
+    monkeypatch.setattr(NF, "TICK_S", 3600.0)
+
+
+@pytest.fixture
+def service():
+    got = PushService()
+    try:
+        yield got
+    finally:
+        got.close()
+
+
+def pushing(live: Live, service: PushService) -> NF.Notifier:
+    """A subscription at a stand-in push service, and a notifier that has read what is there now."""
+    notifier = live.app.state.notifier
+    notifier.store.add(Browser(f"http://127.0.0.1:{service.server.server_port}/send/demo").sub)
+    notifier._ready_at = 0.0
+    notifier.tick([])
+    return notifier
+
+
+def say(live: Live, page: str, visible: bool) -> None:
+    """The page's own presence POST (static/v3-push.js)."""
+    conn = http.client.HTTPConnection(urlsplit(live.url).netloc, timeout=10)
+    conn.request("POST", "/api/push/presence", json.dumps({"page": page, "visible": visible}), {"Content-Type": "application/json"})
+    assert conn.getresponse().status == 200
+    conn.close()
+
+
+def timed(call, *args) -> float:
+    t0 = time.monotonic()
+    call(*args)
+    return time.monotonic() - t0
+
+
 def opened(stream: Stream, watch: str = ALL) -> None:
     want = set(watch.split(","))
     assert stream.wait(lambda s: set(s.topics()) >= want), stream.events
@@ -305,11 +345,16 @@ def test_the_owners_topics_are_the_owners_alone(live, monkeypatch):
     live.login_card("open")
     time.sleep(1.5)
     assert not {"push", "logincard", "usagecard"} & set(other.topics()), other.events
-    assert not live.presence.visible()       # as POST api/push/presence, which only the owner's page may make
-    assert live.reads["logincard"] == 0
+    assert not live.presence.ask()           # only the owner's page is asked, as only it may POST api/push/presence
+    assert live.reads["logincard"] == 0 and "here" not in other.topics()
     owner = live.open(headers={HEADER: OWNER}, page="page-owner")
     opened(owner)
-    assert live.presence.visible()
+    asking = threading.Thread(target=live.presence.ask)
+    asking.start()
+    assert owner.wait(lambda s: "here" in s.topics(), timeout=3)
+    assert "here" not in other.topics()
+    live.presence.beat("page-owner", True)
+    asking.join(timeout=10)
 
 
 def test_a_card_that_is_off_is_not_watched(live, monkeypatch):
@@ -329,45 +374,44 @@ def test_a_stream_ends_when_the_request_is_signed_in_no_more(live, monkeypatch):
     assert late.status in (401, 403) or late.status // 100 == 3
 
 
-def test_the_open_stream_is_a_visible_page_and_a_hidden_word_wins(live, monkeypatch):
-    monkeypatch.setattr(NF, "PRESENCE_TTL_S", 1.0)
-    monkeypatch.setattr(RS, "PRESENCE_S", 0.3)
-    assert not live.presence.visible()
+def answers(live: Live, stream: Stream, page: str = "page-one") -> bool:
+    """The server asks; the page behind `stream` answers as static/v3-push.js does, if it hears the question."""
+    got: list[bool] = []
+    at = stream.mark()
+    asking = threading.Thread(target=lambda: got.append(live.presence.ask()))
+    asking.start()
+    end = time.monotonic() + 3
+    while asking.is_alive() and time.monotonic() < end and "here" not in stream.topics(at):
+        time.sleep(0.02)
+    if "here" in stream.topics(at):
+        say(live, page, True)
+    asking.join(timeout=10)
+    return got == [True]
+
+
+def test_only_a_page_that_is_looking_is_asked_and_a_hidden_word_wins(live, monkeypatch):
+    monkeypatch.setattr(NF, "CONFIRM_S", 1.0)
     silent = live.open(page="")
     opened(silent)
-    assert not live.presence.visible()      # no page id: no beat
-    silent.close()
-    render = live.open(headers={"X-Sala-View-Door": "1"})
+    render = live.open(headers={"X-Sala-View-Door": "1"}, page="page-render")
     opened(render)
-    assert not live.presence.visible()      # a headless render through the view door is no page anyone looks at
+    assert timed(live.presence.ask) < 0.5 and not live.presence.visible()      # no page id, or a headless render: nobody to ask
+    silent.close()
     render.close()
 
     stream = live.open()
     opened(stream)
-    time.sleep(2)
-    assert live.presence.visible()          # past the lifetime of one beat: the stream renews it
-    # the page's own visibility beat: hidden. The stream is still open for a moment and says nothing over it
-    conn = http.client.HTTPConnection(urlsplit(live.url).netloc, timeout=10)
-    conn.request("POST", "/api/push/presence", json.dumps({"page": "page-one", "visible": False}), {"Content-Type": "application/json"})
-    assert conn.getresponse().status == 200
-    conn.close()
-    time.sleep(1.5)
-    assert not live.presence.visible()
-    # the page is shown again and opens a new stream: visible from then
+    assert not live.presence.visible()       # an open stream alone says nothing
+    assert answers(live, stream) and live.presence.visible()
+    # the page's own visibility beat: hidden. The stream is still open for a moment, and nothing is asked over it
+    say(live, "page-one", False)
+    time.sleep(0.5)
+    at = stream.mark()
+    assert timed(live.presence.ask) < 0.5 and "here" not in stream.topics(at)
+    # the page is shown again and opens a new stream: asked from then
     again = live.open()
-    assert again.wait(lambda s: live.presence.visible(), timeout=3)
-    stream.close()
-    again.close()
-    assert not_visible_within(live.presence, 4)
-
-
-def not_visible_within(presence, seconds: float) -> bool:
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        if not presence.visible():
-            return True
-        time.sleep(0.1)
-    return False
+    opened(again)
+    assert answers(live, again)
 
 
 def test_a_sleeping_or_named_chat_watches_its_outbox_by_name(live):
@@ -390,3 +434,28 @@ def test_the_stream_pings_as_an_event(live, monkeypatch):
     monkeypatch.setattr(RS, "PING_S", 0.5)
     stream = live.open(watch="rows", pid=False)
     assert stream.wait(lambda s: s.names().count("ping") >= 2, timeout=4), stream.events
+
+
+def test_a_stream_that_does_not_answer_holds_no_push_back(quiet_notifier, live, service):
+    stream = live.open()                  # open on the server's side, and no word ever comes back: a page that lost its network
+    opened(stream)
+    notifier = pushing(live, service)
+    took = timed(notifier.tick, [item(1)])
+    assert len(service.got) == 1, "the page did not answer: the push goes out"
+    assert took < 7, took
+    took = timed(notifier.tick, [item(1), item(2)])
+    assert len(service.got) == 2 and took < 1, "found out once: the next push is not delayed"
+
+
+def test_a_visible_page_that_answers_gets_no_push(quiet_notifier, live, service):
+    stream = live.open()
+    opened(stream)
+    notifier = pushing(live, service)
+    at = stream.mark()
+    tick = threading.Thread(target=notifier.tick, args=([item(1)],))
+    tick.start()
+    if stream.wait(lambda s: "here" in s.topics(at), timeout=3):
+        say(live, "page-one", True)
+    tick.join(timeout=10)
+    assert service.got == []
+    assert timed(notifier.tick, [item(1), item(2)]) < 1 and service.got == []      # its answer counts as any presence POST does

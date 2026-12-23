@@ -33,8 +33,9 @@ What is sent:
 - the reply to a **scheduled turn** (`[scheduled-turn]`).
 
 A tap opens the item or the conversation. Nothing is sent while a sala page, the full-size terminal included, is visible
-on any device (a visible page says so every 10 seconds, on the chat screen through its stream, and is forgotten 25 seconds after it stops; a chat page
-that loses its network without closing is forgotten within 2 minutes). What was already
+on any device (a visible page says so every 10 seconds and is forgotten 25 seconds after it stops; the chat screen says nothing while idle, so before a
+notification goes the server asks it over its stream and waits up to 5 seconds for the answer, which a page that lost its network cannot give).
+What was already
 there when notifications were turned on is not sent; a board that could not be read then, or that is added later, is
 treated the same way the first time it is read.
 

@@ -14,18 +14,20 @@
    (webpush.py): that browser drops its own, and a press on its switch says why.
 
    Visibility: while any browser has notifications on (GET api/push, asked again each minute), a visible page says so every 10 s, and says it
-   is hidden as it goes. On the chat screen the stream does both (live.js): the server counts the page as visible while its stream is open. */
+   is hidden as it goes. The chat screen does not repeat it while its stream is up (live.js): before the server sends a message it asks over
+   the stream (the topic `here`), and the page answers with the same POST. */
 (function () {
   const I = typeof SalaI18n === "undefined" ? null : SalaI18n;
   const able = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   const post = (path, body, more) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), ...more });
 
   /* ---- visibility ---- */
-  // the chat screen's stream says "visible" under this same id (live.js; the terminal page has none)
+  // the chat screen's stream is opened under this same id, so the server knows which page it asks (live.js; the terminal page has none)
   const PAGE = window.SalaLive ? SalaLive.page : Math.random().toString(36).slice(2) + Date.now().toString(36);
   let active = false, asked = 0;
+  const say = (visible) => post("api/push/presence", { page: PAGE, visible }, { keepalive: true }).catch(() => {});
   function beat() {
-    if (active) post("api/push/presence", { page: PAGE, visible: !document.hidden }, { keepalive: true }).catch(() => {});
+    if (active) say(!document.hidden);
   }
   async function look() {
     asked = Date.now();
@@ -39,11 +41,12 @@
   if (owner) {
     look();
     setInterval(() => {
-      if (document.hidden || window.SalaLive?.serving()) return;   // an open stream says it for this page, and says when api/push changed
+      if (document.hidden || window.SalaLive?.serving()) return;   // an open stream asks when it matters, and says when api/push changed
       if (Date.now() - asked >= 60000) look(); else beat();
     }, 10000);
     document.addEventListener("visibilitychange", () => { if (document.hidden) beat(); else look(); });
-    window.addEventListener("pagehide", () => { if (active) post("api/push/presence", { page: PAGE, visible: false }, { keepalive: true }).catch(() => {}); });
+    window.addEventListener("pagehide", () => { if (active) say(false); });
+    window.SalaLive?.on("here", () => { say(!document.hidden); });
   }
 
   /* ---- the switch ---- */

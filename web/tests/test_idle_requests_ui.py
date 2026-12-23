@@ -9,6 +9,7 @@ requests are counted as the browser sends them (DevTools), by path template, vis
 - the Machines and Usage tabs do not poll the Agents list, whose tab count and fleet line stay current;
 - the chat screen sends nothing at all while idle: one stream (GET /api/stream) says what changed. A hidden page holds no stream, a
   shown one brings what changed meanwhile, a stream that is cut or goes silent is opened again, and a reply and a question show within 3 s.
+  When a notification is about to go, the server asks over the stream and the page answers with one presence POST.
 
 The page's clock is a small one of this file's own (CI has a Chromium but no Playwright): setTimeout, setInterval and Date, which
 run with real time until the test pauses them. Runs in a headless Chromium when one is installed, else skipped (conftest.py).
@@ -21,6 +22,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 from collections import Counter
 from pathlib import Path
@@ -31,10 +33,12 @@ import pytest
 from conftest import NAME, advanced_on
 from helpers_chat_layer_ui import write
 from sala_web import app as A
+from sala_web import notify as NF
 from sala_web import routes_logincard, routes_stream, usagecard
 from sala_web import sessions as S
 from sala_web import tmuxio as T
 from test_chatturns import assistant, human
+from test_push import Browser, PushService, item
 
 IDLE_S, STEP_S = 600, 5
 ASKED, ANSWERED = "Please check the demo build.", "The demo build passed."
@@ -203,6 +207,30 @@ def streams(monkeypatch):
 
 
 @pytest.fixture
+def notifiers(monkeypatch):
+    """The app's notifier, with its own loop asleep after its first tick: the test ticks. It must come before `served`."""
+    got = []
+    made = NF.Notifier.__init__
+
+    def init(self, *args, **kw):
+        made(self, *args, **kw)
+        got.append(self)
+
+    monkeypatch.setattr(NF.Notifier, "__init__", init)
+    monkeypatch.setattr(NF, "TICK_S", 3600.0)
+    return got
+
+
+@pytest.fixture
+def push_service():
+    got = PushService()
+    try:
+        yield got
+    finally:
+        got.close()
+
+
+@pytest.fixture
 def chat_screen(served, same_origin_board, monkeypatch):
     """The fixture's session is the chat session, with one finished turn."""
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
@@ -307,6 +335,26 @@ def test_a_reply_and_a_question_show_within_3s_on_the_chat_screen(chat_screen, s
     assert not browser.evaluate("!!document.querySelector('.q-card')")
     pane["screen"] = (fixtures / "capture-dialog.txt").read_text()
     page.until("!!document.querySelector('.q-card')", timeout=3.0, tick=True)
+
+
+@pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
+def test_the_chat_screen_answers_when_a_push_is_about_to_go(notifiers, chat_screen, push_service, streams, fast_stream, browser):
+    notifier = notifiers[0]
+    notifier.store.add(Browser(f"http://127.0.0.1:{push_service.server.server_port}/send/demo").sub)
+    notifier._ready_at = 0.0
+    notifier.tick([])
+    page = Page(browser, chat_screen, "/chat")
+    page.until(says(ANSWERED), tick=True)
+    streams.count(1)
+    page.settle()
+    assert not page.idle()
+    notifier.presence._pages.clear()      # its last POST is over PRESENCE_TTL_S old, as after half a minute of idling
+    tick = threading.Thread(target=notifier.tick, args=([item(1)],))
+    tick.start()
+    tick.join(timeout=10)
+    assert push_service.got == [], "a live visible page holds the push back"
+    time.sleep(0.5)
+    assert page.taken() == Counter({"/api/push/presence": 1})
 
 
 @pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)

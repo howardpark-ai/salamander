@@ -267,9 +267,10 @@ none itself):
                                   (/api/board-items), config (/api/config), push (/api/push, owner), dialog, logincard (owner,
                                   switch) and usagecard (owner, switch) (each of these three needs pid), outbox (needs name, no
                                   pid). A topic keeps its route's guard, asked at the open and every 2 s; a request that is signed
-                                  in no more ends the stream. While its owner's stream is open, the page named by `page` counts as
-                                  visible, as after POST /api/push/presence (not through the view door). Also "version" at the
-                                  open and "ping" every 15 s. After 90 s it ends with "bye", whose id: the browser sends back as
+                                  in no more ends the stream. Before a notification goes, with no page known to be visible, the
+                                  owner's stream with a `page` id says "changed" {"topic": "here"} and the page answers with POST
+                                  /api/push/presence; a stream that gets no answer in 5 s holds nothing back (a render through the
+                                  view door is not asked). Also "version" at the open and "ping" every 15 s. After 90 s it ends with "bye", whose id: the browser sends back as
                                   Last-Event-ID, so only what changed since is said again. 404 for a pid that is not live
   POST /api/s/<pid>/stop          {} -> Stop for a running `!` command (the same pane check): Escape into that session's own pane
                                   and, if the command still runs a second later, Ctrl-C -> {"ok", "sent": ["Escape"[, "C-c"]]}.
