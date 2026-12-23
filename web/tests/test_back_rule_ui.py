@@ -3,7 +3,9 @@ that was shown before; it leaves sala only from the first screen. Driven in a he
 a sentinel page before sala so that leaving it can be asserted.
 
 The board is the stand-in of helpers_board_stub.py, its home given here the two kinds of row a board page has: a row the board's own script opens in place (the panel over
-the home, nothing fetched), and a row that is a link to the home with `?item=` (the shell fetches the page again and the board's script opens the panel on it)."""
+the home, nothing fetched), and a row that is a link to the home with `?item=` (the shell fetches the page again and the board's script opens the panel on it). As the
+board's own script does in the fragment, the stand-in answers any popstate from the address the fragment was drawn for (its data-url): no item there closes the panel, an
+item there opens that one again."""
 
 from __future__ import annotations
 
@@ -21,21 +23,26 @@ from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that kee
 
 PHONE = (390, 844)
 
-BOOT = r"""(function(){var off=null;window.SSI_init=function(root){if(off){document.removeEventListener('click',off);off=null}
+BOOT = r"""(function(){var off=null,pop=null;window.SSI_init=function(root){if(off){document.removeEventListener('click',off);off=null}
+if(pop){window.removeEventListener('popstate',pop);pop=null}
 var w=root.querySelector('[data-ss-fragment]'),p=w&&w.querySelector('#brief');if(!p)return;
 p.querySelector('[data-bact=close]').onclick=function(){p.hidden=true};
+p.querySelector('#brief-next').onclick=function(){p.dataset.k='b9'};
 p.querySelector('#brief-act').onclick=function(){window.__acted=(window.__acted||0)+1};
 off=function(e){if(e.defaultPrevented||e.button!==0)return;var a=e.target.closest&&e.target.closest('a.ir-link');
-if(!a||!w.contains(a)||!/^\/\?item=/.test(a.getAttribute('href')))return;e.preventDefault();p.hidden=false};
+if(!a||!w.contains(a)||!/^\/\?item=/.test(a.getAttribute('href')))return;e.preventDefault();p.dataset.k=a.getAttribute('href').split('=')[1];p.hidden=false};
 document.addEventListener('click',off);
-if(/[?&]item=/.test(w.getAttribute('data-url')||''))p.hidden=false}})()"""
+var named=function(){var m=/[?&]item=([^&]*)/.exec(w.getAttribute('data-url')||'');return m?m[1]:''};
+pop=function(){var k=named();if(!k)p.hidden=true;else if(p.hidden||p.dataset.k!==k){p.dataset.k=k;p.hidden=false}};window.addEventListener('popstate',pop);
+if(named()){p.dataset.k=named();p.hidden=false}}})()"""
 
 HOME = ('<div data-ss-fragment="1" data-title="stub board" data-lang="en" style="display:contents"><main><h1 id="where">/</h1>'
         '<p><a class="ir-link" id="row-own" href="/?item=a1" target="_blank" rel="noopener" style="display:block;line-height:44px">an item of this board</a>'
         f'<a class="ir-link" id="row-other" href="{BASE}?item=a2" style="display:block;line-height:44px">an item of another board</a>'
         f'<a id="to-closed" href="{BASE}/closed" style="display:block;line-height:44px">a page of the board that is no part of the home</a></p></main>'
         '<section id="brief" hidden style="position:fixed;left:0;right:0;top:120px;height:240px;background:#fff;color:#000;z-index:30">'
-        '<button type="button" data-bact="close" style="padding:12px">close</button> <button type="button" id="brief-act" style="padding:12px">act</button></section>'
+        '<button type="button" data-bact="close" style="padding:12px">close</button> <button type="button" id="brief-act" style="padding:12px">act</button> '
+        '<button type="button" id="brief-next" style="padding:12px">next item</button></section>'
         f"<script data-ss-boot>{BOOT}</script></div>")
 
 BOARD_SHOWN = "document.body.classList.contains('board-open') && !!document.querySelector('#board-fragment #where')"
@@ -282,3 +289,50 @@ def test_after_a_link_that_stays_on_the_page_back_still_closes_a_menu(phone, kin
     until(phone, popup)
     back_to(phone, f"!({popup}) && {drawer}")
     back_to(phone, f"!({drawer}) && {CHAT_SHOWN}")
+
+
+@pytest.mark.parametrize("how", ["row", "outside", "escape", "back"])
+@pytest.mark.parametrize("width", [844, 1024])
+def test_closing_the_account_popup_leaves_the_open_item(advanced_phone, width, how):
+    """A wide touch screen: the account popup over an open item gets its own entry, and leaving that entry reaches the board's own popstate too."""
+    b = advanced_phone
+    to_board(b)
+    b.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 800, "deviceScaleFactor": 1, "mobile": False})
+    b.touch(True)
+    until(b, BOARD_SHOWN)
+    tap(b, "#row-own")
+    until(b, PANEL)
+    tap(b, "#v3-acc-row")
+    until(b, "!document.getElementById('v3-acc-pop').hidden && history.state.sala.layers.includes('account')")
+    if how == "row":
+        tap(b, "#v3-acc-row")
+    elif how == "outside":
+        tap(b, "#where")
+    elif how == "escape":
+        for t in ("keyDown", "keyUp"):
+            b.send("Input.dispatchKeyEvent", {"type": t, "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})
+    else:
+        back(b)
+    until(b, "document.getElementById('v3-acc-pop').hidden && !history.state.sala.layers.includes('account')")
+    time.sleep(0.5)   # a second step of history, if one followed, has landed
+    assert b.evaluate(PANEL), "the item closed with the popup"
+    back_to(b, f"{BOARD_SHOWN} && !({PANEL})")
+    back_to(b, CHAT_SHOWN)
+
+
+def test_a_popup_left_over_a_deep_linked_item_does_not_reopen_the_first_one(advanced_phone):
+    """The address names an item, the reader steps to another one inside the panel, and a popup opens and closes: the board must not go back to the first."""
+    b = advanced_phone
+    to_board(b)
+    b.send("Emulation.setDeviceMetricsOverride", {"width": 1024, "height": 800, "deviceScaleFactor": 1, "mobile": False})
+    b.touch(True)
+    until(b, BOARD_SHOWN)
+    tap(b, "#row-other")
+    until(b, PANEL)
+    tap(b, "#brief-next")
+    tap(b, "#v3-acc-row")
+    until(b, "!document.getElementById('v3-acc-pop').hidden && history.state.sala.layers.includes('account')")
+    back(b)
+    until(b, "document.getElementById('v3-acc-pop').hidden")
+    time.sleep(0.5)
+    assert b.evaluate(PANEL) and b.evaluate("document.querySelector('#brief').dataset.k") == "b9"

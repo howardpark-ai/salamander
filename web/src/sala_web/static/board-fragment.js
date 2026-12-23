@@ -19,6 +19,7 @@
   const A = window.SalaAddress;
   if (!A || !A.board) return;
   const $ = (id) => document.getElementById(id);
+  let quiet = false;
   let hooks = null, loaded = "", shownView = "", token = 0, ctl = null, on = false, pending = false;
 
   const host = () => $("board-fragment");
@@ -135,6 +136,9 @@
     h.appendChild(scopeStyles(range.createContextualFragment(text)));   // a script element made by the parser's fragment runs when it is inserted: the board's boot
     const w = h.querySelector("[data-ss-fragment]");
     w.setAttribute("data-url", keyOf(u));
+    // The board's page listens for popstate to follow its own address, which here is the shell's: it would close its panel on any step of the shell's history (a popup's
+    // entry left, over an open item). Added before the board's first init, so after the shell's own listeners and ahead of every one of the board's.
+    if (!quiet) { quiet = true; window.addEventListener("popstate", (e) => { if (on) e.stopImmediatePropagation(); }); }
     window.SSI_init(h);
     $("board-signin").hidden = true;
     h.scrollTop = 0;
