@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # `salamander merge-tally` (lib/mergetally.sh, lib/mergetally.py), run through the real verb against a temporary folder of made-up pr-N.log files and a fake `gh`
 # on PATH that logs every call and answers from files in $FAKE_DIR. No network, no real release log. Kept because the owner reads this table to tell whether merges keep
-# pace with the requirements sent, and the daily timer writes its row to a file for good: a wrong day (KST against UTC), a merge counted twice, or a closed PR left in the
+# pace with the requirements sent, and `--append-yesterday` writes its row to a file for good: a wrong day (KST against UTC), a merge counted twice, or a closed PR left in the
 # pile would all read as a fact. Checks: the table of four days for six PRs (ready by the log's first start line, merged by the log's "merged" line or the merge queue's
 # line, merged by gh for a log without either, a closed unmerged PR leaving the pile, a PR gh cannot answer for staying in it); the one verdict line (merged against ready
 # over the finished days, the pile grown, grown over the last 3 days); gh asked only for the logs without a merged line and with the repo the log names; the release logs
