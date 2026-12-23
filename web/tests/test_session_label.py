@@ -75,9 +75,9 @@ def test_the_label_function_has_one_definition_and_one_call_in_the_header():
         if f.name not in ("shared.js", "app.js"):
             assert "sessionLabelFrom" not in f.read_text(encoding="utf-8"), f.name     # no other script draws a label
     assert APP_JS.count("sessionLabelFrom(") == 1
-    assert "return sessionLabelFrom(chatKnown(), isChat && here, name);" in body_of(APP_JS, "const shownName = (name) =>")   # gated: the chat session's own chat view only
+    assert "return sessionLabelFrom(chatKnown(), isChat && here, name);" in body_of(APP_JS, "const shownName = (name, s) =>")   # gated: the chat session's own chat view only
     header = body_of(APP_JS, "function updateHeader(s)")
-    assert "const shown = shownName(s.name);" in header
+    assert "const shown = shownName(s.name, s);" in header
     assert "setTitle(shown);" in header and 'if (shown === s.name) $("#title .name").textContent = s.name;' in header
     assert APP_JS.count('el("span", { title: s.name, text: shown })') == 1                                # the tooltip is the real name, text only
 
@@ -85,7 +85,7 @@ def test_the_label_function_has_one_definition_and_one_call_in_the_header():
 def test_every_other_view_keeps_its_title_code_and_every_name_of_a_session_goes_through_one_function():
     for old in ('setTitle(tl("common.overview"));', 'setTitle(tl("ui.newSession"));', 'setTitle(tl("common.search"));'):
         assert old in APP_JS, old                                # the Overview, the New session page, the Search page
-    assert 'setTitle(shownName(s.name) || "sala");' in APP_JS    # a sleeping session
+    assert 'setTitle(shownName(s.name, s) || "sala");' in APP_JS    # a sleeping session
     assert 'tl("app.notRunning", { name: shown })' in APP_JS and 'tl(when ? "app.sleeping.band" : "app.sleeping.bandNoTime", { name: shown, when })' in APP_JS
     assert "sessionLabel(" not in APP_JS                         # no second label function: nothing else is drawn from a label
     assert 'a.querySelector(".label").textContent = d.name;' in body_of(APP_JS, "function paintChatEntry()")   # the sidebar entry is as it was
