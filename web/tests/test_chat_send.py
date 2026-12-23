@@ -514,6 +514,7 @@ def live_turn(box, prompt: str, *words: str) -> list[dict]:
     out.append(assistant(words[-1]) | {"timestamp": now()})
     time.sleep(0.01)
     hook(box, "stop", last_assistant_message=words[-1])
+    out.append({"type": "system", "subtype": "stop_hook_summary", "timestamp": now(), "isSidechain": False, "hookErrors": []})      # without it a read holds the reply
     return out
 
 
@@ -548,6 +549,20 @@ def test_a_roll_keeps_what_was_written_the_old_way(box, monkeypatch):
     assert [r for r in CS.lines(box[0], NAME) if r["kind"] == "text"] == []
     cut = CS.sends_only_since(box[0], NAME)
     assert not CS.withheld(cut, at(2)) and CS.withheld(cut, at(2, 30))
+
+
+def test_a_roll_past_the_turn_end_before_an_old_way_reply_draws_nothing_earlier(box, monkeypatch):
+    monkeypatch.setattr(CS, "ROLL_DAYS", 10 ** 6)
+    CS.write_reply(box[0], NAME, "Under the rule.", ts_ms=at(1))
+    CS.write_turn_end(box[0], NAME, ts_ms=at(1, 1))
+    monkeypatch.setenv("SALA_CHAT_SESSION", "")
+    CS.write_reply(box[0], NAME, "The old way.", ts_ms=at(2))
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    monkeypatch.setattr(CS, "ROLL_BYTES", 1)
+    monkeypatch.setattr(CS, "KEEP_BYTES", 1)
+    assert CS.roll(box[0], NAME)                       # the old-way reply is all the live file keeps
+    cut = CS.sends_only_since(box[0], NAME)
+    assert CS.withheld(cut, at(1)) and not CS.withheld(cut, at(2))
 
 
 def test_with_the_setting_off_an_earlier_turn_of_the_chat_session_is_read_as_any_sessions(box, no_age_roll, monkeypatch):

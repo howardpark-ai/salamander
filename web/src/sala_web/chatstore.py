@@ -656,11 +656,14 @@ def withheld(cut: int | None, ts_ms: float) -> bool:
 
 
 def _old_way_spans(rows: list[dict]) -> list[tuple[int, int]]:
-    """The turns of `rows` whose final reply was not written under the rule (a Stop's text line with no `unsent`): each from the turn_end before it."""
-    out, end = [], 0
+    """The turns of `rows` whose final reply was not written under the rule (a Stop's text line with no `unsent`): each from the turn_end before it, or
+    from the first line of `rows` when a roll has taken that turn_end (never from 0: every word withheld before it would be drawn again)."""
+    out, end = [], None
     for r in rows:
         if type(r.get("ts")) is not int:
             continue
+        if end is None:
+            end = r["ts"] - 1
         if r.get("kind") == "turn_end":
             end = r["ts"]
         elif r.get("kind") == "text" and r.get("src") == "hook-stop" and not r.get("unsent"):
@@ -709,8 +712,10 @@ def note_off(root: Path, session: str, ts_ms: int | None = None) -> None:
     d, stem = _dir(root), write_stem(root, session)
     if not (d / f"{stem}{SENDS_ONLY_EXT}").exists():
         return
-    end = next((r["ts"] for r in reversed(_raw(root, session, stem=stem)) if r.get("kind") == "turn_end" and type(r.get("ts")) is int), 0)
-    _keep_spans(d, stem, [(end, int(time.time() * 1000) if ts_ms is None else int(ts_ms))])
+    rows = [r for r in _raw(root, session, stem=stem) if type(r.get("ts")) is int]
+    now = int(time.time() * 1000) if ts_ms is None else int(ts_ms)
+    end = next((r["ts"] for r in reversed(rows) if r.get("kind") == "turn_end"), rows[0]["ts"] - 1 if rows else now)
+    _keep_spans(d, stem, [(end, now)])
 
 
 def sends_only_since(root: Path | None, session: str) -> int | None:
