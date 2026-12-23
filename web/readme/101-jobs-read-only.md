@@ -34,33 +34,8 @@ sudo -n -u <second-user> /usr/local/libexec/sala-job-door   # as <login-user>: p
 
 `<login-user>` is the account the page reaches the machine as. The second user needs a `~/salamander` checkout or link and lingering (`loginctl enable-linger`). The door runs the code of that checkout, so update it to the release that holds this door: an older one writes no `caller` and only one line, after the switch.
 
-The door loads code and settings from that checkout, that user's config and units, and `~/.local` (Python's user packages), so `<login-user>` must not be able to write any of them, or a folder above them or above any link on the way to where a link among them points. Check it with `sudo`: root reads everything, then each path is tested as `<login-user>`. Run as `<login-user>` alone, it could not look inside a closed home. Only `CHECK PASSED` is a pass:
+**What the rule trusts.** Only the door is a root-owned copy. What it loads at run time is the second user's own: the code in their `~/salamander` (`web/src`, `bin/`, `lib/`), their `~/.config/salamander/config`, their user units and the scripts those run, and Python's user packages in `~/.local`. This setup assumes that `<login-user>` may already act as `<second-user>`, as an account with full sudo can; the rule then gives it nothing new. If the rule is meant to be the limit, `<login-user>`'s sudo must be this one command, and it must be able to write none of those files and no folder or link on the way to one.
 
-```
-sudo bash -s <login-user> <second-home> <<'CHECK'
-export LC_ALL=C
-[ "$(id -u)" = 0 ] && [ -d "$2/salamander" ] || { echo "CHECK FAILED: run with sudo; $2/salamander must be a folder"; exit 1; }
-t=$(mktemp) e=$(mktemp); trap 'rm -f "$t" "$e"' EXIT
-up() { p=$1; while :; do readlink -m -- "$p"; [ "$p" = / ] || [ "$p" = . ] && return; p=$(dirname -- "$p"); done; }
-for f in "$2"/{salamander,.config/salamander,.config/systemd,.local}; do
-  up "$f"
-  s=$(stat -- "$f" 2>&1) || { [[ $s = *'No such file or directory' ]] && continue; echo "$s" >&2; }
-  find -L "$f" -exec readlink -m -- {} +
-  find -L "$f" -xtype l -print0 | while IFS= read -r -d '' l; do
-    n=0
-    while [ -L "$l" ] && [ $((n+=1)) -le 40 ]; do
-      h=$(readlink -- "$l"); [[ $h = /* ]] || h=$(dirname -- "$l")/$h
-      l=$h; up "$l"
-    done
-  done
-done >"$t" 2>"$e"
-w=$(sort -u "$t" | runuser -u "$1" -- bash -c 'while IFS= read -r p; do [ "$p" != /dev/null ] && [ -w "$p" ] && echo "$p"; done; true') || echo "could not test as $1" >>"$e"
-[ -z "$w" ] || printf '%s\nCHECK FAILED: %s can write the paths above\n' "$w" "$1"
-[ ! -s "$e" ] || { cat "$e"; echo 'CHECK FAILED: not everything could be inspected'; }
-[ -z "$w" ] && [ ! -s "$e" ] && echo 'CHECK PASSED'
-CHECK
-```
-
-The rule limits only what it grants: an account that already holds wider sudo keeps it. A changed `job_door.py` is installed again the same way.
+A changed `job_door.py` is installed again the same way.
 
 **When a source does not answer.** The page never waits for one: it reads each behind the page and keeps the answer 60 seconds. A machine that cannot be read, or a file that is old, keeps its last rows, the result column reads *not reached* (a failure stays *failed*, with *not reached* under it on a phone) and a note names the machine. One that has never answered has no rows, only the note. The other machine's own rows, read over ssh, are kept the same way.
