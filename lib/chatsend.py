@@ -32,7 +32,7 @@ USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>] [--inte
   --reason TEXT     why it is urgent (one line, 3 characters or more)
 
   An answer or news sent after another answer waits on its "answer ready" row until he taps it; urgent and --soon show at once. His next message withdraws what
-  still waits; a promise row stays open.
+  still waits; a promise row stays open. A send of a scheduled turn shows at once, whatever its kind.
   After a non-interim answer or an urgent message, or when it repeats a sent message word for word, the turn's final reply stays off the chat.
   The same words sent twice in one turn with the same --to, --interim and --soon are stored once; an urgent message is never
   dropped as a repeat of another kind. After a turn end, a blocked one too, the same words are stored again, except an --interim whose promise is still open.

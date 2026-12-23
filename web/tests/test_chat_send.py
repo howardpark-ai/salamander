@@ -398,3 +398,58 @@ def test_an_urgent_send_is_not_swallowed_by_the_same_words_of_another_kind(box, 
     assert len(sent(box)) == 2
     ok(send(box, "The disk is full.", "--kind", "urgent", "--reason", "and now reads fail"))      # a new reason is a new urgent message
     assert len(sent(box)) == 3
+
+
+# ── a scheduled turn's send shows at once ─────────────────────────────────────────────────────────
+def scheduled(label: str) -> str:
+    return f"[stackshot message] from scheduled-turn (to demo-chat):\n[scheduled-turn]\nScheduled turn ({label})."
+
+
+def answered_then(box):
+    """The owner asked and got an answer, so the chat is closed: what is sent from here on waits, unless something opens it."""
+    hook(box, "prompt", prompt="Is the backup done?")
+    ok(send(box, "Yes, it is done.", "--kind", "answer"))
+    hook(box, "stop", last_assistant_message="")
+
+
+def state_of_last_send(box) -> str:
+    rows = CS.lines(box[0], NAME)
+    return CS.send_states(rows, {})[sent(box)[-1]["id"]]
+
+
+def test_a_send_of_another_session_s_turn_after_an_answer_waits(box):
+    answered_then(box)
+    hook(box, "prompt", prompt="Another Claude session sent a message: the report is in")
+    ok(send(box, "The report came in.", "--kind", "news"))
+    assert state_of_last_send(box) == "waiting"
+
+
+@pytest.mark.parametrize("label", ["morning", "evening"])
+@pytest.mark.parametrize("kind", ["news", "answer"])
+def test_a_scheduled_turns_send_shows_at_once(box, label, kind):
+    answered_then(box)
+    hook(box, "prompt", prompt=scheduled(label))
+    ok(send(box, "Two things need a look today.", "--kind", kind))
+    assert state_of_last_send(box) == "shown"
+
+
+@pytest.mark.parametrize("between", ["another-message", "blocked-stop"])
+def test_a_scheduled_turns_send_still_shows_after_a_message_or_a_blocked_stop_in_the_turn(box, between):
+    answered_then(box)
+    hook(box, "prompt", prompt=scheduled("morning"))
+    if between == "another-message":
+        hook(box, "prompt", prompt="Another Claude session sent a message: the report is in")
+    else:
+        hook(box, "stop", last_assistant_message="")
+    ok(send(box, "Two things need a look today.", "--kind", "news"))
+    assert state_of_last_send(box) == "shown"
+
+
+def test_the_turn_after_a_scheduled_one_waits_again(box):
+    answered_then(box)
+    hook(box, "prompt", prompt=scheduled("morning"))
+    ok(send(box, "Two things need a look today.", "--kind", "answer"))
+    hook(box, "stop", last_assistant_message="")
+    hook(box, "prompt", prompt="Another Claude session sent a message: the report is in")
+    ok(send(box, "The report came in.", "--kind", "news"))
+    assert state_of_last_send(box) == "waiting"
