@@ -1768,7 +1768,7 @@ The server sends each schedule as data too (`plain_parts`) and the page words it
 the times, and a line the server cannot read shows as written. A job's Korean description comes from
 `~/.config/salamander/job-descriptions.ko.tsv`, one job a line, the name (without `.timer`), a tab, the text (`#` starts a comment;
 API field `summary_ko`). The jobs this repo ships have Korean in the page's own table, so the file is only needed for your own
-jobs, or to reword a shipped one. A job with no Korean shows its name in bold and its English description, marked as English, under it.
+jobs, or to reword a shipped one. A job with no Korean leads with its English description, marked as English, in bold, with its name small under it, as every other job does.
 
 The Jobs page shows no link to the service or timer unit files, no script path and no *via* line (the API still sends `links`, `rendered` and
 `unit_files`). The user's crontab (`crontab -l`) is the `cron` list of `GET /api/schedules`, every line flagged

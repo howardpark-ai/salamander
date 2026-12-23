@@ -1418,5 +1418,7 @@ function stop() {
 function redraw() { if (sp.loaded) render(); }
 // the cards are drawn again from the answers they hold (v3-advanced.js, when Advanced is switched: a card has its lane page's link only with it on)
 function recards() { if (sp.ccard) { buildCards(); drawCards(); } }
-return { start, stop, load, showLane, laneId, redraw, regroup, recards };
+// a pull to refresh (v3-pull.js): the rows, the cards and, on a lane's page, its record
+const refresh = () => Promise.all([load(), loadCards(), laneLoad()]).then(() => {});
+return { start, stop, load, refresh, showLane, laneId, redraw, regroup, recards };
 })();

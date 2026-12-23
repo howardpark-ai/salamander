@@ -1986,6 +1986,15 @@ except KeyError: no("the roles list has no generated stamp")
 except Exception as e: no("the roles list is unreadable (%s)" % e)
 PY
 }
+project_listing_r() {  # <page key> <name> [role] → the rc of project_record_agent for NAME on the page it is listed on, its stdout in LIST_REC and that page in LIST_KEY: KEY when KEY's own map lists NAME, else KEY's hub page (project_hub_key; stackshot's rule: a sub-page's map counts only where it holds the name)
+    local rc hub
+    LIST_KEY=$1
+    LIST_REC=$(project_record_agent "$1" "$2" "${3:-}"); rc=$?
+    case "$rc" in 0|5) return "$rc" ;; esac
+    hub=$(project_hub_key "$1") && [ -n "$hub" ] || return "$rc"
+    LIST_KEY=$hub
+    LIST_REC=$(project_record_agent "$hub" "$2" "${3:-}")
+}
 project_hub_key() {  # <page key> → stdout the hub page the agents map of KEY is kept on, when KEY is not one itself (a sub-page, or a page with a `hub:` line): the record's `hub` of KEY (followed once more when that page has one), else the first two parts of the key (stackshot's rule, hub_refusal); nothing when KEY is a hub page. Reads the record's copy when there is one, else only the key's shape
     local k="${1:-}" rf="" top out
     IFS=/ read -r top out _ <<< "$k"; top="$top/$out"
@@ -7026,6 +7035,17 @@ mandate_rename() {  # <old> <new>
     local d="${SALA_MANDATE_DIR:-$SALA_STATE_DIR/mandates}" t eo; [ "$1" != "$2" ] && [ -f "$d/side-$1.md" ] || return 0
     t="$d/.side-$2.md.t.${BASHPID:-$$}"; eo=$(printf '%s' "$1" | sed 's/[][\.*^$/+?(){}|]/\\&/g')
     sed -E -e "s/(^|[^A-Za-z0-9_-])$eo([^A-Za-z0-9_-]|\$)/\\1$2\\2/g" -e "s/(^|[^A-Za-z0-9_-])$eo([^A-Za-z0-9_-]|\$)/\\1$2\\2/g" "$d/side-$1.md" > "$t" && mv -f "$t" "$d/side-$2.md" && rm -f "$d/side-$1.md" || { rm -f "$t"; return 1; }
+}
+# a picture placed by hand for the chat session (avatars/<name>.<ext> beside the config) follows a rename; a file already under the new name is left as it
+# is (rc 1). What the web page set itself is kept under the registry id (web/src/sala_web/profile.py), which a rename keeps: nothing of it moves
+avatar_rename() {  # <old> <new>
+    local d f to rc=0; d=$(dirname "$SALA_CONFIG"); [ "$1" != "$2" ] || return 0
+    for f in "$d/avatars/$1".{svg,png,webp,jpg}; do
+        [ -f "$f" ] || continue
+        to="${f%/*}/$2.${f##*.}"
+        if [ -e "$to" ]; then rc=1; else mv "$f" "$to" || rc=1; fi
+    done
+    return $rc
 }
 # stackshot's anchor-hub holds (held-msg.txt, held-hub.txt: one held key per line, the session's name among them, inbox_hold above): the key moves to the new name, under the hold ledger's lock
 _held_mv() {  # <old> <new>
