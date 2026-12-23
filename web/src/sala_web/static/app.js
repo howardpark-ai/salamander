@@ -1046,11 +1046,9 @@ async function loadSessions() {
   setConn("api", false);
   state.scopes = data.scopes || [];
   migrateSessionOrder();
-  state.byName = new Map();
-  for (const sc of state.scopes) for (const g of sc.groups) for (const s of g.sessions) state.byName.set(s.name, s);
   rolesNote = data.rolesError ? () => tl("app.roles.unavailable") : ""; showSideNote();
-  state.listRead = true; state.listAt = Date.now();
-  sessionsRead(null);
+  state.listAt = Date.now();
+  sessionsRead(state.scopes.flatMap((sc) => sc.groups.flatMap((g) => g.sessions)), null);
 }
 /* Which of the two a view reads. A view that draws sessions reads the whole list (api/sessions). The chat view, and the pages that draw none, read only the rows of
    the chat session and of the sessions a held message or a wake waits on (api/chat/session): the chat never asks for the list. */
@@ -1081,15 +1079,17 @@ async function loadSessionRows(first) {
     return new Set();
   }
   setConn("api", false);
-  // the answer replaces what it speaks of: the chat session's row and the asked ones. Another session's row, kept from an earlier list, waits for the next list
-  for (const [name, s] of state.byName) if (s.chat === true || asked.has(name)) state.byName.delete(name);
-  for (const s of rows) state.byName.set(s.name, s);
-  state.listRead = true;
-  sessionsRead(asked);
+  sessionsRead(rows, asked);
   return asked;
 }
-// what follows a read of the sessions. `asked`: the names a rows read asked about, the only ones besides the chat's it says anything of; null: the whole list
-function sessionsRead(asked) {
+// a read of the sessions is taken in. `asked`: the names a rows read asked about, the only ones besides the chat's it says anything of; null: `rows` is the whole list
+function sessionsRead(rows, asked) {
+  // the whole list replaces the map. A rows answer replaces what it speaks of, the chat session's row and the asked ones: another session's row, kept from an
+  // earlier list, waits for the next list
+  if (!asked) state.byName = new Map();
+  else for (const [name, s] of state.byName) if (s.chat === true || asked.has(name)) state.byName.delete(name);
+  for (const s of rows) state.byName.set(s.name, s);
+  state.listRead = true;
   renderSidebar();
   chatSync();   // the open session may have gained or lost the chat flag
   nsOwnSeen(); sdOwnSeen();   // a session one of the two forms just queued may be in the list now
