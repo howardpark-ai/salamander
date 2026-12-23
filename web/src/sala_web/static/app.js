@@ -2906,6 +2906,7 @@ const navRecord = (s) => {
   return { layers: Array.isArray(r.layers) ? r.layers.filter((x) => layers[layerKind(x)]) : [], idx: r.idx };
 };
 function navWrite(st, hash, push) {
+  if (hash === nav.entry) { nav.entry = null; if (!push) { st = { ...st, idx: ++nav.idx }; push = true; } }   // a board page opened from a link is an entry in either mode, so Back returns to where the link was
   nav.cur = st;
   try { history[push ? "pushState" : "replaceState"]({ sala: st }, "", SalaAddress.url(hash || "")); }
   catch { /* a browser refusing (too many writes in a row): the page still changes */ }
@@ -3017,6 +3018,7 @@ document.addEventListener("click", (e) => {
   // a board's item, canvas or project page opens in the shell's frame, so the rail and the tab bar stay; a new tab or a document load would draw the board's page alone
   const view = SalaAddress.read(a) || (a.hasAttribute("download") ? null : SalaAddress.board.page(new URL(a.href)));
   if (!view) return;
+  if (!SalaAddress.read(a) && view !== here()) nav.entry = view;
   e.preventDefault();
   // the lane page's Back button, when the Overview is the entry under it: the browser's Back, so the history keeps no
   // second Overview entry; else it is the link it looks like

@@ -23,9 +23,9 @@ html[data-ui="v3"] .v3-item {
 @keyframes v3-item-up { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { html[data-ui="v3"] .v3-item { animation: none; } }
 
-/* The rail and the tab bar stay in reach: the sheet ends where they are. 280 and 60 px are the sidebar's widths (style.css, v3-rail.css), 57 px the tab bar's height. */
+/* The rail and the tab bar stay in reach: the sheet ends where they are. 260 and 60 px are the docked rail's widths, open and folded (v3-rail.css), 57 px the tab bar's height. */
 @media (min-width: 761px) {
-  html[data-ui="v3"] .v3-item { left: 280px; }
+  html[data-ui="v3"] .v3-item { left: 260px; }
   html[data-ui="v3"][data-v3-side="folded"] .v3-item { left: 60px; }
 }
 @media (max-width: 760px) {
