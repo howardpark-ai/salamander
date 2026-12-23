@@ -415,6 +415,9 @@ told subscription-1 api && ok "closed with no turn (the CLI kept nothing of it):
 o1=$LOUT; sleep 1.1   # the line's time has whole seconds
 lstart "$API" compact "$L1"
 [ "$LRC" = 0 ] && told subscription-1 api && [ "$LOUT" != "$o1" ] && [ "$(ran "$L1")" = subscription-1/api ] && ok "a compact before the next turn (with one earlier turn the CLI keeps the line only in the compaction request): says the waiting line again, in a new text, and it still waits" || bad "compact while waiting: rc=$LRC '$LOUT' '$o1' $(ran "$L1")"
+as "$API" session-start "{\"session_id\":\"$L1\",\"hook_event_name\":\"SessionStart\",\"source\":\"compact\",\"agent_id\":\"a1b2c3d4e5f60718\"}"; o1=$LOUT r1=$LRC r2=$(ran "$L1")
+lstart "$API" compact "$L1"
+[ "$r1" = 0 ] && [ -z "$o1" ] && [ "$r2" = subscription-1/api ] && told subscription-1 api && ok "a subagent's compact (agent_id): told nothing, the note still waits, and the session's own compact gets it" || bad "subagent compact: rc=$r1 '$o1' $r2 then '$LOUT'"
 lturn "$API" prompt "$L2"
 [ "$LRC" = 0 ] && [ -z "$LOUT" ] && [ "$(ran "$L1")" = subscription-1/api ] && ok "another conversation's prompt leaves it waiting" || bad "other prompt: rc=$LRC '$LOUT' $(ran "$L1")"
 lturn "$API" prompt "$L1"; o1=$LOUT r1=$LRC; r2=$(ran "$L1"); lstart "$API" resume "$L1"
