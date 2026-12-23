@@ -1156,5 +1156,8 @@ window.SALA_I18N_EN = {
   "v3.item.canvas.collapse": "Collapse",
   "v3.item.canvas.none": "The preview is not available.",
   "v3.item.canvas.frame": "Canvas preview",
-  "v3.choice.from": "{name} is waiting for your choice"
+  "v3.choice.from": "{name} is waiting for your choice",
+  "v3.pull.refreshing": "Refreshing",
+  "v3.pull.kept": "Not refreshed: unsent input is kept",
+  "v3.pull.failed": "Could not refresh"
 };
