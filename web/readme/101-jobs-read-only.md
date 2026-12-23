@@ -18,7 +18,7 @@ The command replaces the file in one step and leaves it mode 0640: the writer, t
 
 **What the rows say.** They are *View only* (a second user's timers get a switch and a *Run now* button only as *Jobs of a second user* sets up): no switch, no run button, no run list, the same Status, Job, Schedule, Machine, Latest result and board. A second user's job is named `machine (user)` and is a row of its own even when the login user has a job of that name. A task name that two machines hold is one row, as a job of two machines is: it lists both, and a failed result on either shows. A disabled task has no next run. A running task's record keeps nothing of the run before, so it reads *running now*; a task whose last run was ended from outside (`0x00041306`) reads *stopped*, not *failed*.
 
-**Jobs of a second user.** The page can switch and run that user's timers through one command, `sala-job-door` (`web/src/sala_web/job_door.py`). It takes exactly `on|off|run NAME --by WHO` and refuses everything else: no shell, no other verb, no path, no setting from the caller's environment, and it does not run as root. It runs `sala job` from that user's `~/salamander`, so NAME must be in that user's own job list and the line of who and when goes to that user's `job-switch.log`, with `caller`, the account that came in through sudo, beside the WHO it claims. It sets its own umask and refuses to act under a file-size limit, so that line is not lost. A switch shows on the page at once, before the status file is next written. That user's run lists are not read.
+**Jobs of a second user.** The page can switch and run that user's timers through one command, `sala-job-door` (`web/src/sala_web/job_door.py`). It takes exactly `on|off|run NAME --by WHO` and refuses everything else: no shell, no other verb, no path, no setting from the caller's environment, and it does not run as root. It runs `sala job` from that user's `~/salamander`, so NAME must be in that user's own job list and the line of who and when goes to that user's `job-switch.log`, with `caller`, the account that came in through sudo, beside the WHO it claims. Each switch or run writes two lines, `"result": "started"` before the job is touched and `"done"` or `"failed"` after, so one cut off by a signal still leaves the first. The door sets its own umask and refuses to act under a file-size limit, so neither stops the log being written. A switch shows on the page at once, before the status file is next written. That user's run lists are not read.
 
 **Install**, on the peer machine, once: a root-owned copy of the command, taken from the merged commit, and one sudo rule. Then on the machine that serves the page set `SALA_JOBS_STATUS_USER=<second-user>` and restart sala-web.
 
@@ -32,11 +32,17 @@ rm "$d/door" "$d/rule" && rmdir "$d"
 sudo -n -u <second-user> /usr/local/libexec/sala-job-door   # as <login-user>: prints the usage line
 ```
 
-`<login-user>` is the account the page reaches the machine as. The second user needs a `~/salamander` checkout or link and lingering (`loginctl enable-linger`). The door runs that checkout and reads that user's config, so `<login-user>` must not be able to write either, or the folders above them. Run as `<login-user>`, this prints nothing:
+`<login-user>` is the account the page reaches the machine as. The second user needs a `~/salamander` checkout or link and lingering (`loginctl enable-linger`). The door runs the code of that checkout, so update it to the release that holds this door: an older one writes no `caller` and only one line, after the switch.
+
+The door loads code and settings from that checkout, that user's config and units, and `~/.local` (Python's user packages), so `<login-user>` must not be able to write any of them, or a folder above them or above where a link among them points. Run as `<login-user>`, this prints no path (a "Permission denied" or "No such file" message is not one):
 
 ```
-find -L <second-home> <second-home>/.config -maxdepth 0 -writable
-find -L <second-home>/salamander <second-home>/.config/salamander -writable
+for f in <second-home>/salamander <second-home>/.config/salamander <second-home>/.config/systemd <second-home>/.local; do
+  find -L "$f" -writable
+  for p in "$f" "$(readlink -m "$f")"; do
+    while [ "$p" != / ]; do p=$(dirname "$p"); find -L "$p" -maxdepth 0 -writable; done
+  done
+done
 ```
 
 The rule limits only what it grants: an account that already holds wider sudo keeps it. A changed `job_door.py` is installed again the same way.

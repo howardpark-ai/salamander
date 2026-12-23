@@ -9,9 +9,9 @@ Standard library only, no model call anywhere; run as `python3 -I -S unitjob.py 
            daemon-reload, enable --now; the system scope only prints the root command. Prints what to commit; commits nothing.
   on NAME [--by WHO] | off NAME [--by WHO]   switch a job on or off: off stops its timer and keeps it stopped across a reboot (a marker file under the state folder's job-off/
                                  and a drop-in beside the timer; never `systemctl disable`, which would delete the link of a linked unit), on starts it again;
-                                 every change appends one line to <state folder>/job-switch.log: a JSON object with
-                                 switched_at, switched_by, name, machine, account, enabled, from, to (and caller, the account that came in through sudo)
-                                 `run NAME` starts the service once and appends one with from "-", to "run"
+                                 every change appends two lines to <state folder>/job-switch.log, `result` "started" before anything is touched and
+                                 "done" or "failed" after it: a JSON object with switched_at, switched_by, name, machine, account, enabled, from, to,
+                                 result (and caller, the account that came in through sudo). `run NAME` starts the service once, from "-", to "run"
   list [--unplaced]   our timers (not shipped by a package): name, repo, schedule, lane, project, runs with (servers, sessions, home or unplaced), in git yes/no, scope, state (on or off);
                                  --unplaced: only the jobs with no valid placement
   set-project NAME PROJECT [--checkout DIR] [--quiet]   write X-Project=PROJECT into the service's git file (replacing one, or after X-Model-Lane=); prints what to commit
@@ -760,15 +760,18 @@ def switch_who(by):
         return "unknown"
 
 
-def log_switch(who, name, was, now):
-    """One JSON object a line. `from` / `to` are on | off; a run is `from` "-", `to` "run", on a job that is enabled."""
+def log_switch(who, name, was, now, result):
+    """One JSON object a line. `from` / `to` are on | off; a run is `from` "-", `to` "run", on a job that is enabled. `result` is "started",
+    written before the job is touched (so a change cut off by a signal still has its line), then "done" or "failed". `enabled` follows `to` only
+    on "done"."""
     try:
         account = getpass.getuser()
     except Exception:
         account = "unknown"
     sudo = os.environ.get("SUDO_USER")     # who is claimed is `switched_by`; this is the account sudo saw
     line = json.dumps({"switched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "switched_by": who, "name": name, "machine": socket.gethostname(),
-                       "account": account, "enabled": now != "off", "from": was, "to": now, **({"caller": sudo} if sudo else {})}, ensure_ascii=False) + "\n"
+                       "account": account, "enabled": (now if result == "done" else was) != "off", "from": was, "to": now,
+                       "result": result, **({"caller": sudo} if sudo else {})}, ensure_ascii=False) + "\n"
     os.makedirs(state_dir(), exist_ok=True)
     fd = os.open(os.path.join(state_dir(), SWITCH_LOG), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
     try:
@@ -835,6 +838,7 @@ def cmd_switch(args, to):
         say("%s is already %s" % (name, to))
         return 0
     who = switch_who(o.get("by"))
+    log_switch(who, name, was, to, "started")
     if to == "off":
         write_marker(name, who)
         write_dropin(name)
@@ -845,6 +849,7 @@ def cmd_switch(args, to):
                 os.unlink(off_marker(name))   # not stopped: the job is still on
             except OSError:
                 pass
+            log_switch(who, name, was, to, "failed")
             die("could not stop %s.timer: %s" % (name, one_line(r.stderr)[:200]), verb, 1)
     else:
         try:
@@ -859,8 +864,9 @@ def cmd_switch(args, to):
             write_marker(name, who)   # not started: the job is still off
             write_dropin(name)
             ctl("daemon-reload")
+            log_switch(who, name, was, to, "failed")
             die("could not start %s.timer: %s" % (name, one_line(r.stderr)[:200]), verb, 1)
-    log_switch(who, name, was, to)
+    log_switch(who, name, was, to, "done")
     say("%s switched %s (was %s)" % (name, to, was))
     return 0
 
@@ -887,10 +893,12 @@ def cmd_run(args):
     if state.get("ConditionResult") == "no" and state.get("ConditionTimestamp") and state.get("ActiveState") != "active":
         die("%s is on standby here (a start condition holds it back): it is not run" % name, "run", 1)
     who = switch_who(o.get("by"))
+    log_switch(who, name, "-", "run", "started")
     r = ctl("start", "--no-block", row["service"])
     if r.returncode != 0:
+        log_switch(who, name, "-", "run", "failed")
         die("could not start %s: %s" % (row["service"], one_line(r.stderr)[:200]), "run", 1)
-    log_switch(who, name, "-", "run")
+    log_switch(who, name, "-", "run", "done")
     say("%s asked to run now" % name)
     return 0
 
