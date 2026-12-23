@@ -866,3 +866,17 @@ def test_a_store_file_that_appears_later_does_not_count_the_reply_the_transcript
     s = sd()
     from_store.st.annotate(scopes_of(s), AT(20))
     assert s["unread_count"] == 1                                              # the same one reply, not two
+
+
+def test_a_reply_the_screen_leaves_out_after_the_switch_is_not_counted(store, monkeypatch):
+    """SALA_CHAT_FROM=transcript: from the chat session's switch to sent lines on the screen draws none of its turns' words, so none is counted or marks the
+    point he has read to; the ones before the switch count as ever, and the switch is seen with no change to the transcript."""
+    monkeypatch.setenv("SALA_CHAT_SESSION", CHAT)
+    monkeypatch.setenv("SALA_CHAT_FROM", "transcript")
+    root = store.path.parent / "sala-state"
+    root.mkdir(parents=True)
+    st = UR.ReadState(store.path, store.transcript.parent.parent, chat=lambda: CHAT, owner=lambda: OWNER, store_root=root)
+    store.write([human("one", 1), assistant("Reply one.", 2), human("two", 3), assistant("Reply two.", 4)])
+    assert (st.reply_count(CWD, SID, 0, name=CHAT), st.reply_ts(CWD, SID, name=CHAT)) == (2, MS(4))
+    CS._mark_sends_only(root, CS.write_stem(root, CHAT), MS(3))
+    assert (st.reply_count(CWD, SID, 0, name=CHAT), st.reply_ts(CWD, SID, name=CHAT)) == (1, MS(2))

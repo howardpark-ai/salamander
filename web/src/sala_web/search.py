@@ -26,6 +26,9 @@ that is the entry's line; for a subagent's, the Agent/Task tool call in the sess
 through the parent's record of it (the call's tool_result carries `toolUseResult.agentId`; spawn_points). `pos` is None when that
 call is not found.
 
+A search quotes no word the chat screen leaves out: from the chat session's switch to sent lines (`quiet`, chatstore.sends_only_since), the text of its own turns,
+mid-turn or final, is no match. Its tool calls (what it sent is in one), an API error's line and its subagents' words are matched as ever.
+
 Role (front / background / unknown): the registry row's `role` when it has one (`spawn --role`); else what stackshot says of that
 name (the project pages' agents map, the same answer the Overview's Role column shows: `roles`; a keeper is a mark on one front or back agent and counts with that agent's role, while the old `keeper` role counts as background);
 else front for a session with no agent role (a row marked `no_role` that has a project and is no side session: the owner's own, `spawn --role none`);
@@ -43,9 +46,11 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 from . import outbox as OB
 from . import schedules as SCH
+from . import sessionref as SREF
 from . import transcript as TR
 
 CAP = 200                 # matches sent back
@@ -500,7 +505,7 @@ def _epoch(ts: str | None) -> float | None:
 
 
 def run(params: Params, projects_dir: Path, registry_path: Path, roles: dict[str, dict],
-        deadline_s: float = DEADLINE_S, cap: int = CAP, now: float | None = None, clock=time.monotonic) -> dict:
+        deadline_s: float = DEADLINE_S, cap: int = CAP, now: float | None = None, clock=time.monotonic, quiet: tuple[str, int] | None = None) -> dict:
     """The answer to one search (see the module's docstring and GET /api/search for its shape)."""
     t0 = clock()
     deadline = t0 + deadline_s
@@ -521,6 +526,9 @@ def run(params: Params, projects_dir: Path, registry_path: Path, roles: dict[str
             break
         agent = directory.agent(tf.sid)
         cat = "sub" if tf.sub else agent.role
+        cut = None                  # epoch s from which this file's assistant text is not quoted
+        if quiet and not tf.sub and SREF.is_ref(SimpleNamespace(name=agent.name, agent_id=agent.key), quiet[0]):
+            cut = quiet[1] / 1000
         try:
             f = open(tf.path, "rb")
         except OSError:
@@ -552,7 +560,10 @@ def run(params: Params, projects_dir: Path, registry_path: Path, roles: dict[str
                 ts = _epoch(d.get("timestamp"))
                 if ts is None or ts < params.since or ts > params.until:
                     continue
+                unsent = cut is not None and ts >= cut and d.get("type") == "assistant" and d.get("isApiErrorMessage") is not True
                 for kind, tool, text in entries(d, bool(tf.sub)):
+                    if unsent and kind == "messages":
+                        continue
                     low_t = text.lower()
                     if not all(w in low_t for w in params.words):
                         continue

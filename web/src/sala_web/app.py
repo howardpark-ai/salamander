@@ -463,7 +463,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return _err(429, "Two searches are already running; try again in a moment.")
         async with st.search_gate:
             r = await st.roles.get()
-            out = await run_in_threadpool(SRC.run, params, settings.projects_dir, settings.sala_state_dir / "sessions.json", r)
+            chat = chat_session()
+            since_sent = CS.sends_only_since(settings.sala_state_dir, chat) if chat else None
+            out = await run_in_threadpool(SRC.run, params, settings.projects_dir, settings.sala_state_dir / "sessions.json", r,
+                                          quiet=None if since_sent is None else (chat, since_sent))
         out["timezone"], out["tzLabel"] = TZ.setting(), TZ.label()
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 

@@ -22,7 +22,8 @@ nothing is unread on the first list after a deploy, and only a reply after that 
 
 The CHAT SESSION (SALA_CHAT_SESSION) is the one exception. Its count is read from the chat store (chatstore.py), not the transcript: the replies the session wrote
 the owner would see (a store line from the session, status ok, of a turn the owner typed or a scheduled one, or opening with his `[for <owner>]` mark: the Keeper's rule, so a peer's plain reply adds nothing) after the marker (a marker the transcript made is moved up once, over STORE_GRACE_MS, to the store reply that stands for it: `_adopt`);
-counted in chatunread.py: store_count_since; SALA_CHAT_FROM=transcript keeps the rule below, with the transcript's tail and the Keeper).
+counted in chatunread.py: store_count_since; SALA_CHAT_FROM=transcript keeps the rule below, with the transcript's tail and the Keeper, less the replies of turns from the switch to sent lines on,
+which the screen does not draw: chatstore.sends_only_since).
 The rule below is that older one: Its page shows every reply the session writes, whatever started the turn (chatthread.py), so for that
 session alone `unread_count` counts, and "read" moves to, the replies the owner would see (chatunread.py: the same Keeper the page runs, the same owner name), a reply
 of a turn another session, the board, sala, a task notice or a hook started included. Every other session keeps the plain rule above.
@@ -110,20 +111,24 @@ class ReadState:
         # the chat session counts only the replies its owner would see (chatunread.py), so its replies are read through the chat view's rule
         # a widened scan is kept CU.CHAT_TTL seconds (at most that stale) and the owner name is in the key; `now` is the TTL clock (tests replace it)
         self.chat_now = time.monotonic
-        self.chat_replies = TR.ReplyCache(latest=self._chat_latest, count=self._chat_count, salt=lambda: (self._owner(), "causal"), ttl=CU.CHAT_TTL,
+        self.chat_replies = TR.ReplyCache(latest=self._chat_latest, count=self._chat_count, salt=lambda: (self._owner(), "causal", self._cut()), ttl=CU.CHAT_TTL,
                                           now=lambda: self.chat_now())
         self._paths: dict[tuple[str, str], tuple[Path | None, float]] = {}
         self._lock = threading.Lock()
         self._sessions: dict[str, dict] | None = None   # loaded on first use
         self._folds: dict[str, str] = {}   # a name a row was seen under -> the id its row folds into (applied again at each write)
 
+    def _cut(self) -> int | None:
+        """The epoch ms from which the chat screen draws none of the chat session's own words (chatstore.sends_only_since), None before its switch."""
+        return CS.sends_only_since(self.store_root, self._chat())
+
     def _chat_latest(self, path: Path):
         stats: dict = {}
-        return CU.latest(path, self._owner(), stats, CC.draw(path, self._owner())), bool(stats.get("widened"))
+        return CU.latest(path, self._owner(), stats, CC.draw(path, self._owner()), self._cut()), bool(stats.get("widened"))
 
     def _chat_count(self, path: Path, since: int, strict: bool):
         stats: dict = {}
-        return CU.count_since(path, self._owner(), since, strict, stats=stats, draw=CC.draw(path, self._owner())), bool(stats.get("widened"))
+        return CU.count_since(path, self._owner(), since, strict, stats=stats, draw=CC.draw(path, self._owner()), cut=self._cut()), bool(stats.get("widened"))
 
     @staticmethod
     def _parse(path: Path) -> dict[str, dict]:

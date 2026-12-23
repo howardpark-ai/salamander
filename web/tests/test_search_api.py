@@ -20,6 +20,7 @@ from starlette.testclient import TestClient
 import test_search as T
 from test_search import tree  # noqa: F401  (the fixture)
 from sala_web import app as APP
+from sala_web import chatstore as CS
 from sala_web.app import create_app
 from sala_web.config import Settings
 
@@ -126,3 +127,25 @@ def test_the_route_is_a_get_in_the_same_app_as_the_other_api_routes(api):
     routes = {r.path: r for r in client.app.routes}
     assert routes["/api/search"].methods >= {"GET"} and "POST" not in routes["/api/search"].methods
     assert "/api/schedules" in routes            # one app, one door: whatever fronts the others fronts this
+
+
+def test_a_search_quotes_none_of_the_words_the_chat_screen_leaves_out(api, monkeypatch):
+    """The chat session's turns write no words to its chat from its switch to sent lines on (chatstore.sends_only_since), so a search quotes none of them;
+    what it wrote before the switch, its tool calls, an API error and another agent's words are found as ever."""
+    client, tree = api
+    state = tree.root / "sala-state"
+    monkeypatch.setenv("SALA_CHAT_SESSION", "alpha-main")
+    error = json.loads(T.text("assistant", "quill API Error: 529", 0.3, "err"))
+    error["isApiErrorMessage"] = True
+    tree.write(T.SID_FRONT, T.text("assistant", "quill before the switch", 3, "old") + T.text("assistant", "quill kept to itself", 0.5, "final")
+               + T.tool_call("Bash", {"command": "sala chat send 'quill sent'"}, 0.4, "send") + json.dumps(error) + "\n")
+    tree.write(T.SID_BACK, T.text("assistant", "quill from the builder", 0.5, "other"))
+
+    def found() -> set:
+        d = client.get("/api/search", params={"q": "quill"}).json()
+        assert d["matches"] == len(d["results"])
+        return {x["uuid"] for x in d["results"]}
+
+    assert found() == {"old", "final", "send", "err", "other"}
+    CS._mark_sends_only(state, CS.write_stem(state, "alpha-main"), int((T.NOW - 3600) * 1000))
+    assert found() == {"old", "send", "err", "other"}

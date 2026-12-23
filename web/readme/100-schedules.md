@@ -166,6 +166,9 @@ server sends back only the matches, as short snippets, never a transcript.
   the other group's boxes, so a box says what it hides before it is ticked. Changing a box or a range asks again. Hook and system notices
   (`<system-reminder>`, task notifications and the like) are left out of the messages. Ticking *thinking* adds a note: only some
   of the thinking blocks are saved in a transcript, so a miss there proves nothing.
+- **The chat session's unsent words are not searched.** From its switch to sent lines on (*The chat session*) the screen draws none of its turns' own words, so
+  the text of those turns, mid-turn or final, is no match and is in no count. Its tool calls (a `sala chat send` and its words among them) and an API error's line
+  match as ever, and so does everything it wrote before the switch.
 - **Results are keyed on the agent's permanent id** (the registry `sessions.json`, through each transcript's session id, so a
   `/clear`, a rename or a recycle does not split an agent) and shown by its **current name**, with a role badge. A
   subagent's entry is shown under its agent, marked *subagent*. A transcript the registry does not know shows as *session
