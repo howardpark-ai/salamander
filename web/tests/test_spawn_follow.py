@@ -112,7 +112,7 @@ let now = 1000000; Date.now = () => now;
 const state = {{ byName: new Set() }};
 let answer = {{}};
 globalThis.fetch = async () => ({{ ok: true, json: async () => answer }});
-const loadSessions = async () => {{}};
+const refreshSessions = async () => {{}};
 {poll_step_source()}
 (async () => {{
   const res = {{ op: "1-1", name: "misc-slate", since: now, state: "queued", opState: "", opResult: "" }};

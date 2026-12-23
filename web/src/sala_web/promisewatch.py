@@ -1,6 +1,7 @@
 """What the server does with the open promise records of the chat session, every few seconds: close the ones answered in the chat, alert the lead about the late ones.
 
-SHOWN. A record closes when the chat drew a reply whose store line carries `kept:<record id>`: `{closed_by: that message's id, why: "shown"}`, written once. A reply
+SHOWN. A record closes when the chat drew a reply whose store line carries `kept:<record id>`: `{closed_by: that message's id, why: "shown"}`, written once. An
+interim send that carries it closes the record only when its own record was written, so something still stands for what is owed. A reply
 that is stored, or accepted by the hooks, or held back (stripsource.held), but not drawn closes nothing, however long ago it was written. "Drawn" is the page's report
 (chatrendered.py); the id it names is the store line's when the thread built the message from the line, else the transcript copy's uuid, paired the way the thread
 pairs them (chatview). The report can come before the store line is written (a reply is drawn while it streams), so the rule is read again from the log on every tick,
@@ -99,6 +100,7 @@ def reconcile(root: Path, name: str, sess, projects_dir: Path, owner: str, cache
         log.warning("promise: transcript not read: %s", type(e).__name__)
         copies = {}
     closed = 0
+    opened = {r["id"] for _, r in PM.entries(root)}
     for path, rec in records:
         mid = copies.get((rec.get("asked") or {}).get("id"))
         if mid and (rec.get("asked") or {}).get("mid") != mid:
@@ -107,7 +109,7 @@ def reconcile(root: Path, name: str, sess, projects_dir: Path, owner: str, cache
                     return False
                 r["asked"]["mid"] = mid
             PM.update(root, path, note)
-        by = next((u for d in kept.get(rec["id"], []) for u in (d["id"], copies.get(d["id"])) if u and RN.fold(u) in drawn), "")
+        by = next((u for d in kept.get(rec["id"], []) if d.get("label") != "pre-answer" or d["id"] in opened for u in (d["id"], copies.get(d["id"])) if u and RN.fold(u) in drawn), "")
         if by:
             closed += PM.close(root, path, PM.SHOWN, now_ms, by)
     return closed

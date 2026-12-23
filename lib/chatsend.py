@@ -24,7 +24,7 @@ USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>] [--inte
   --kind answer     the answer to what the owner asked
   --kind urgent     something that cannot wait; needs --reason
   --kind news       something he did not ask for
-  --to q:<id>       the promise this answers: its row closes when the chat shows the message
+  --to q:<id>       the promise this answers: its row closes when the chat shows the message, with --interim too (the new row then holds what is still owed)
   --interim         an answer is still owed in this chat: the message promises one, such as a cause to find, a lookup or a text to write (--kind answer only). Opens a
                     promise row and prints its id for a later --to. Without it an answer says everything owed in the chat is in it, even when work goes on: work on a
                     board item is followed there and keeps no chat row open

@@ -1,6 +1,7 @@
 """The chat view's messages at the start of the page (static/chatboot.js asks for the thread, chatlayer.js draws it), in a headless Chromium.
 
-The rule: the thread waits for neither the session list nor the message stream. Every test here holds the list's answer back until it says so.
+The rule: the thread waits for neither what says what the session is (the chat view's row, api/chat/session; the list on any other view) nor the message stream.
+Every test here holds that answer back until it says so.
 What a wrong answer costs: the owner looks at an empty chat for seconds, or sees a message twice, or loses one that is still on its way.
 Runs when a Chromium is installed (conftest.py: `served`, `browser`), else is skipped. Names and texts are invented."""
 
@@ -29,7 +30,7 @@ THREAD_READS = "window.__asked.filter((u) => u.startsWith('api/chat/thread'))"
 VISIBLE = """document.body.classList.contains('chat-layer') && [...document.querySelectorAll('#chat > .msg')].every(
   (n) => n.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true }) && n.getBoundingClientRect().height > 0)"""
 
-# Before any script of the page: the session list's answer is held until window.__release(). __asked: every request; __streams: every stream's
+# Before any script of the page: the answer about the sessions (the row's, the list's) is held until window.__release(). __asked: every request; __streams: every stream's
 # address; __emptied: a drawn thread was taken off the screen again. QUEUED: the outbox the stream is made to report right after its first reset.
 # REFUSE: the read of the thread sent at the start of the page is answered 502. GATED: the answers of both thread reads also wait, the first until
 # window.__first_lands() and the later ones until window.__live_lands(); the outbox then waits for window.__outbox(). PREFS: the saved settings' answer
@@ -46,7 +47,7 @@ HOLD = """(() => {
     const u = String(url); window.__asked.push(u);
     if (REFUSE && u === 'api/chat/thread?replies=1' && window.__asked.filter((x) => x === u).length === 1) return Promise.resolve(new Response('{}', { status: 502 }));
     if (PREFS && u === 'api/prefs' && !(opts && opts.method)) return prefs[0].then(() => real(url, opts));
-    if (u === 'api/sessions') return gate.then(() => real(url, opts));
+    if (u === 'api/sessions' || u.startsWith('api/chat/session')) return gate.then(() => real(url, opts));
     if (GATED && u.startsWith('api/chat/thread?')) return (u.startsWith('api/chat/thread?n=') ? live : first)[0].then(() => real(url, opts));
     if (QUEUED && u.startsWith('api/chat/thread?n=')) return new Promise((r) => setTimeout(r, 500)).then(() => real(url, opts));
     return real(url, opts);
@@ -83,7 +84,7 @@ def thread_is(browser, want: list) -> None:
 
 
 def release_and_take_over(browser) -> None:
-    """The list answers, and the stream's takeover has read the thread once more."""
+    """The session's row answers, and the stream's takeover has read the thread once more."""
     before = len(browser.evaluate(THREAD_READS))
     browser.evaluate("window.__release()")
     assert wait_for(browser, f"window.__streams.length === 1 && {THREAD_READS}.length > {before}", 20.0)
@@ -94,7 +95,7 @@ def settled(browser) -> None:
 
 
 @pytest.mark.parametrize("size", [PHONE, DESKTOP])
-def test_the_thread_is_asked_for_and_drawn_while_the_session_list_is_still_on_its_way(served, browser, monkeypatch, size):
+def test_the_thread_is_asked_for_and_drawn_while_the_session_s_row_is_still_on_its_way(served, browser, monkeypatch, size):
     open_held(browser, served, monkeypatch, size)
     thread_is(browser, SHOWN)
     assert browser.evaluate(VISIBLE)
@@ -147,7 +148,7 @@ def test_a_chat_session_that_is_not_running_keeps_no_thread_from_the_first_read(
                             "document.body.classList.contains('chat-early'), window.__streams.filter((u) => u.includes('pid='))]") == [0, False, False, []]
 
 
-def test_leaving_the_chat_before_the_list_answers_leaves_no_thread_behind(served, browser, monkeypatch):
+def test_leaving_the_chat_before_the_row_answers_leaves_no_thread_behind(served, browser, monkeypatch):
     open_held(browser, served, monkeypatch)
     thread_is(browser, SHOWN)
     browser.evaluate("go('#jobs'); ''")

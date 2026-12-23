@@ -6,7 +6,7 @@ removed, because open items are read on the board, not on this page. What is hel
 carry no trace of them; with a board that answers items for the open session, the title bar has no such button, the page
 has no sheet and no scrim, the Agents table has no count; the sidebar rows still carry no board count (the
 unread reply count is there); and the one reader of the data that stays, the New session page's board item picker, still lists the
-items of the live sessions. The page still asks for the board once a minute (the picker's data). The server side
+items of the live sessions. The page asks for the board only while the New session page is open, once a minute (the picker's data). The server side
 (api/board-items, board.py) is untouched: test_board_items.py.
 
 This module is also the shared harness of the browser tests: `stub` (api/sessions, api/overview and api/board-items as fixed
@@ -99,7 +99,7 @@ def test_the_one_reader_that_stays_is_still_in_the_script():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     assert 'fetch("api/board-items"' in js and "async function loadBoard()" in js
     assert "function sdItemRows()" in js and "board.sessions" in js and "rows: sdItemRows" in js
-    assert "setInterval(() => { if (!document.hidden && !resting()) loadBoard(); }, BOARD_MS);" in js and "const BOARD_MS = 60000;" in js
+    assert 'setInterval(() => { if (!document.hidden && document.body.classList.contains("new-open")) loadBoard(); }, BOARD_MS);' in js and "const BOARD_MS = 60000;" in js
 
 
 # ── the page ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -118,9 +118,10 @@ AGENTS = """(() => ({
 
 
 def test_a_session_with_open_items_has_no_button_in_the_title_bar_and_the_agents_table_has_no_count(served, advanced, browser):
-    # the board answers items for the open session (three, one of them waiting on the owner): the page holds them, and draws none of them
+    # the board answers items for the open session (three, one of them waiting on the owner): a page that holds them draws none of them
     open_page(browser, served, f"#s={FAKE}", width=1280, height=800)
     browser.wait_ready(CHAT_READY)
+    browser.evaluate("loadBoard(); ''")   # a session's view asks for none itself: read here as the New session page does
     assert browser.evaluate(WAIT_BOARD)
     time.sleep(0.5)   # a late repaint would still draw one
     t = browser.evaluate(TITLE_BAR)
@@ -144,6 +145,8 @@ def test_the_session_rows_carry_no_board_count(served, advanced, browser):
     """the board count left the session rows earlier (the unread reply count took the row's right end); it is on no row now. v3's list
     of sessions is the Agents table."""
     open_page(browser, served, "#sessions")
+    browser.wait_ready("typeof loadBoard === 'function' && !!document.querySelector('#sp-table tbody tr')")
+    browser.evaluate("loadBoard(); ''")   # the Agents tab asks for none itself
     assert browser.evaluate(WAIT_BOARD)
     assert wait_for(browser, "document.querySelectorAll('#sp-table tbody tr td:first-child a').length === %d" % len(NAMES))
     assert browser.evaluate("document.querySelectorAll('#sp-table .bmark').length") == 0
@@ -174,14 +177,18 @@ window.__advance = (ms) => { for (const { fn, ms: every } of [...window.__iv.val
 })();"""
 
 
-def test_the_page_asks_for_the_board_once_a_minute(served, browser):
+def test_the_page_asks_for_the_board_once_a_minute_while_the_new_session_page_is_open(served, browser):
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": INTERVALS})
     open_page(browser, served, f"#s={FAKE}")
     browser.wait_ready(CHAT_READY)
+    browser.evaluate("window.__advance(60000); ''")
+    time.sleep(0.5)
+    assert browser.evaluate("window.__boardCalls") == 0   # a session's view asks for none: not with the load, not by the minute
+    browser.evaluate("go('#side='); ''")
     assert browser.evaluate(WAIT_BOARD)
     time.sleep(0.5)
-    assert browser.evaluate("window.__boardCalls") == 1   # once, with the page's load
+    assert browser.evaluate("window.__boardCalls") == 1   # once, as the New session page opens
     browser.evaluate("window.__advance(60000 - 1); ''")
     time.sleep(0.3)
     assert browser.evaluate("window.__boardCalls") == 1

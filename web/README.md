@@ -142,7 +142,9 @@ sala is, *Deploying* below.
   message in view kept where it was on the screen. One fetch at a time, the line reads *Loading older messages…* while it
   runs, and *Start of this conversation* once the file's start is reached, after which nothing more is fetched. The
   cursor is checked on the server (an integer, within the file's complete lines, at a line's start; else 400), and the
-  file is always the session's own: no path comes from the page. A reconnect's reset shows the last 200 again. Not
+  file is always the session's own: no path comes from the page. A reconnect's reset shows the last 200 again. The
+  chat view's stream is asked for with `?backlog=0` (its layer draws the thread from `api/chat/thread`): its reset holds no old message, only the session and the model
+  and effort of the last reply that names one. Not
   loaded: an earlier conversation before a `/clear` (another transcript file). A chat opened at a Search result far back
   (*Search*) also has a line at its bottom: `GET /api/s/<pid>/transcript?around=<cursor>` gave the page around the entry with
   `before` and `after` (`transcript.read_around`), and `?after=<cursor>` brings the next newer page (`transcript.read_after`,
@@ -2262,11 +2264,13 @@ which the next write of the name's text removes). Every other session, every oth
 is drawn again by the entry's own 25-second read of `api/chat` (`chatMarks`). The span has its own ellipsis rule (`#title .name > span[title]`, `style.css`), so a long label is cut inside the bar and no box of the header ends outside the window. `tests/test_session_label.py` (the function and the script's text) and `tests/test_session_label_ui.py` (a
 headless Chromium) hold it.
 
-**The load of its address.** The served markup is the page with no session ("Select a session", "Pick a session on the left."), in English until the script has applied the saved language, and `app.js` opens a session only after its reads. So that the chat
+**The load of its address.** The served markup is the page with no session ("Select a session", "Pick a session on the left."), in English until the script has applied the saved language, and `app.js` opens a session only after its reads. The chat's
+messages do not wait for those: on the same load `chatboot.js` asks for the thread as it runs, and the layer draws it as `app.js` starts (`SalaThreadLayer.early`), ahead of the session list, with no session selected. Opening that session keeps what is
+on screen, and the stream's first `reset` takes it over; the first read asked after that is the one that settles the waiting bubbles. A refused or failed first read, or a switch to another view, drops it. So that the chat
 session's address does not show that first, `static/chatboot.js`, run in the head before the first paint, hides the header's name and the markup's placeholder on a load that is on its way to the chat session: `/chat` (the chat view's own address, and what a reload asks for), or a phone's or the installed app's launch with no address whose remembered view is that. It is visibility only (no box moves and nothing new is drawn), and `app.js`'s own loading line shows as soon as it is written, in the
 saved language. It lets go when the page draws anything else (not running, asleep, the Overview, another session), when the chat is open and `api/chat` has answered (the header then says the label), on an uncaught error or a refused promise, and at the
 latest 10 s after the document was read (30 s from the start). Every other address is left alone. Only the server knows the session: `_page()` (`app.py`) names it in the script tag's `data-chat-session`, and drops the tag when none is set. The script
-reads the page and writes one attribute on `<html>` and one `<style>` of its own; no other script knows of it. What it does not cover: the browser tab's title and the session's row in the side panel can carry the bare name until `api/chat` answers; a
+asks for the thread (`window.SalaFirstRead`, read by `app.js`), reads the page, and writes one attribute on `<html>` and one `<style>` of its own. What it does not cover: the browser tab's title and the session's row in the side panel can carry the bare name until `api/chat` answers; a
 sleeping chat session's header says the bare name, as on any open; if `api/chat` cannot be read, the name shows once the time limit passes. `tests/test_chat_boot.py` (what is served, and the script in node) and `tests/test_chat_boot_ui.py` (a headless
 Chromium, every frame from the first) hold it.
 
@@ -3090,7 +3094,7 @@ part of `web/`.
 | `GET /api/s/<pid>/transcript?before=<cursor>` | the n messages that end before the cursor, the new `before` and `start`; 400 on a bad cursor |
 | `GET /api/s/<pid>/transcript?around=<cursor>` | about n/2 messages before the line at the cursor (a Search result's `pos`) and the rest from it on, with `before`, `start`, `after` (the cursor for the next newer page) and `end` (the end of the file is in); 400 on a bad cursor |
 | `GET /api/s/<pid>/transcript?after=<cursor>` | the n messages from the cursor on, the new `after` and `end`; 400 on a bad cursor |
-| `GET /api/s/<pid>/stream` | SSE: `retry: 1000`, `version`, `reset` (last 200 messages), then `append`, `status`, `live`, `gone`. `live` is the pane of a running `!` command (*A running `!` command*); a client that does not know it ignores it |
+| `GET /api/s/<pid>/stream` | SSE: `retry: 1000`, `version`, `reset` (last 200 messages; with `?backlog=0`, the chat view's, only the last reply's model and effort), then `append`, `status`, `live`, `gone`. `live` is the pane of a running `!` command (*A running `!` command*); a client that does not know it ignores it |
 | `GET /api/s/<pid>/dialog` | what the session's pane shows as a question: `{"card": null}` or `{"card": {kind, text, title, options, focus}}` (*A waiting question*); read from the screen, nothing sent |
 | `POST /api/s/<pid>/dialog` | `{"expect": "<the card's text>", "key": "<option number>" or "esc"}` or `{"expect": ..., "picks": [<option numbers>]}` as `application/json` -> `{ok, sent}`; 409 (`changed: true` when the question is another one by now) sends nothing, or stops before Enter |
 | `POST /api/s/<pid>/stop` | `{}` as `application/json`: Stop for a running `!` command, Escape and then, if it still runs a second later, Ctrl-C, into that session's own pane → `{ok, sent: ["Escape"(, "C-c")]}`; 409 with nothing sent when no `!` command runs there; origin and content-type checked like the other POSTs |
