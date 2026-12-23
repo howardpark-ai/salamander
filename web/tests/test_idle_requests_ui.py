@@ -465,6 +465,62 @@ def test_a_session_view_shown_again_adds_what_it_missed_and_keeps_what_was_loade
 
 
 @pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
+def test_with_a_live_stream_the_list_counts_as_fresh(served, same_origin_board, streams, browser):
+    page = Page(browser, served, "/")
+    streams.count(1)
+    time.sleep(3.0)   # the open's own words are in
+    page.idle(60)
+    assert browser.evaluate("SalaAddress.path('#nobody-fake')") == "", "a name the list does not hold is not unknown"
+    page.taken()
+    browser.evaluate("route()")   # what every move between views runs
+    time.sleep(0.5)
+    assert not page.taken()["/api/sessions"]
+
+
+# the board's count feed, answered in the page: __mine is the count, null a read that fails
+COUNT_FEED = """(() => { const real = window.fetch.bind(window);
+  window.fetch = (url, ...rest) => !String(url).includes('open-counts.json') ? real(url, ...rest)
+    : Promise.resolve(window.__mine === null ? new Response('', { status: 503 }) : new Response(JSON.stringify({ mine: window.__mine })));
+})()"""
+
+
+def counted(n: int) -> str:
+    return f"document.getElementById('v3-board-open-count').dataset.n === '{n}'"
+
+
+@pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
+def test_a_failed_read_of_the_open_count_is_tried_again(served, same_origin_board, streams, browser):
+    page = Page(browser, served, "/s/" + NAME)
+    streams.count(1)
+    time.sleep(3.0)
+    browser.evaluate(COUNT_FEED)
+    browser.evaluate("window.__mine = null; SalaBoardOpen.fresh()")
+    time.sleep(0.5)
+    browser.evaluate("window.__mine = 3")
+    page.idle(10)
+    page.until(counted(3), timeout=3.0)
+
+
+@pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
+def test_the_open_count_is_read_on_reconnect_and_when_shown_again(served, same_origin_board, streams, browser):
+    page = Page(browser, served, "/s/" + NAME)
+    streams.count(1)
+    time.sleep(3.0)
+    browser.evaluate(COUNT_FEED)
+    browser.evaluate("window.__mine = 3; SalaBoardOpen.fresh()")
+    page.until(counted(3))
+    page.idle(10)
+    browser.evaluate("window.__mine = 5; window.dispatchEvent(new Event('online'))")
+    page.until(counted(5), tick=True)
+    page.visibility(hidden=True)
+    streams.count(0)
+    page.idle(10)
+    browser.evaluate("window.__mine = 7")
+    page.visibility(hidden=False)
+    page.until(counted(7), tick=True)
+
+
+@pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
 def test_the_account_is_read_when_its_menu_opens(served, same_origin_board, browser):
     page = Page(browser, served, "/")
     assert page.loaded["/api/account"] == 1

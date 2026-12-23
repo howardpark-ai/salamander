@@ -187,9 +187,18 @@
   // the number of open items waiting on the owner's move (the feed's `mine`) at the row's end, with a red dot while it is above zero; with no answer from the feed, or nothing on his move, neither
   const openDot = el("span", { id: "v3-board-open-dot", class: "v3-nav-dot", role: "img", label: "v3.board.openMove", hidden: "" });
   if (B.open) { B.open.querySelector(".v3-lbl").after(openDot); B.open.querySelector(".v3-nav-count").id = "v3-board-open-count"; }
-  function paintOpen(changed) {
+  // a failed read is tried again a few times and then left to the next word: with a stream up no timer comes back to it
+  const COUNT_RETRY_MS = [2000, 8000, 30000];
+  let countTries = 0, countRetry = 0;
+  function paintOpen(changed, retrying) {
     if (!B.open || !BO) return;
+    clearTimeout(countRetry);
+    if (retrying !== true) countTries = 0;
     BO.count(changed === true).then((c) => {
+      if (!c && countTries < COUNT_RETRY_MS.length && window.SalaLive?.serving()) {
+        clearTimeout(countRetry);
+        countRetry = setTimeout(() => { if (!document.hidden) paintOpen(true, true); }, COUNT_RETRY_MS[countTries++]);
+      }
       const chip = B.open.querySelector(".v3-nav-count");
       const has = !!c && c.mine > 0;
       setCount(B.open, has ? c.mine : NaN);

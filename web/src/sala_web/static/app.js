@@ -102,6 +102,7 @@ const state = {
   byName: new Map(),
   listRead: false,      // a read of the sessions, the list's or the chat view's rows, has answered once (failed included)
   listAt: 0,            // when the whole list last answered (failed included); 0: never
+  listHeld: false,      // the whole list was read and no read of rows alone since: a live stream keeps it current
   selected: null,       // session name (kept in the address, /s/<name>)
   chatOpen: false,      // the open session was opened as the chat view (at #chat: chatViewShown); false for a plain session view
   current: null,        // the selected session object (pid etc.)
@@ -483,7 +484,9 @@ function chatSessionName() {
    session its permanent id (a name that is not in the list but looks like an id is one), and a session with no id has no address of its own (the root).
    With Advanced on the name stays, as it was. The server's side is routes_pages.py: /s/<name> there is a redirect to the same two.
    The chat view reads no list, so there a name may be unknown only because nothing asked: it stays as the name until route() has the list. */
-const LIST_STALE_MS = 15000;   // a poll and a half: while a view that draws sessions is open, its polls keep the list younger than this
+const LIST_STALE_MS = 15000;   // a poll and a half: with no stream, a view that draws sessions keeps the list younger than this by its polls
+// with a stream the list is read only when it changes, so its age says nothing: it is current while each change said since was read with the whole of it
+const listFresh = () => Date.now() - state.listAt <= LIST_STALE_MS || (state.listHeld && !!window.SalaLive && SalaLive.serving());
 const advancedOn = () => !!window.SalaV3Advanced && !SalaV3Advanced.daily();
 SalaAddress.named((name) => {
   if (advancedOn()) return null;
@@ -491,7 +494,7 @@ SalaAddress.named((name) => {
   if (V3 && (s ? s.chat === true : name === chatSessionName())) return "chat";
   if (s) return s.agentId ? "s/" + encodeURIComponent(s.agentId) : "";
   if (/^[0-9a-f-]{8,}$/.test(name)) return "s/" + name;
-  return Date.now() - state.listAt > LIST_STALE_MS ? null : "";
+  return listFresh() ? "" : null;
 });
 const chatEntryOn = () => !!(chatView.data && chatView.data.configured);
 // the chat session's entry as known: api/chat's answer, and until it has answered the display name the served page carries
@@ -1099,7 +1102,7 @@ async function loadSessions() {
   } catch (e) {
     perfMark("sessions:error", { msg: String(e && e.message || e).slice(0, 120) });
     rolesNote = () => tl("app.roles.loadFail"); showSideNote();
-    state.listRead = true; state.listAt = Date.now();
+    state.listRead = true; state.listAt = Date.now(); state.listHeld = false;
     setConn("api", true);
     return false;
   }
@@ -1107,7 +1110,7 @@ async function loadSessions() {
   state.scopes = data.scopes || [];
   migrateSessionOrder();
   rolesNote = data.rolesError ? () => tl("app.roles.unavailable") : ""; showSideNote();
-  state.listAt = Date.now();
+  state.listAt = Date.now(); state.listHeld = true;
   sessionsRead(state.scopes.flatMap((sc) => sc.groups.flatMap((g) => g.sessions)), null);
 }
 /* Which of the two a view reads. A view that draws sessions reads the whole list (api/sessions). The chat view, and the pages that draw none, read only the rows of
@@ -1123,6 +1126,7 @@ function waitedFor() {
 // `first`: the request chatboot.js sent at the top of the page, for init. Answers the names asked about beside the chat's, none when the read failed
 async function loadSessionRows(first) {
   const asked = waitedFor();
+  state.listHeld = false;   // asked because something may have changed, and only these rows are read
   let rows;
   perfMark("rows:request");
   try {
@@ -2932,7 +2936,7 @@ function route() {
   if (away !== null) navWrite(nav.cur, away, false);
   // a view that draws sessions, reached from one that reads no list (the chat): the list is asked for. A session's page and the New session forms wait for the
   // first one, without which they would say "not running"; the Overview is drawn now and groups when it comes (renderSidebar)
-  if (listWanted() && Date.now() - state.listAt > LIST_STALE_MS) {
+  if (listWanted() && !listFresh()) {
     const wait = !overviewFamily() && (!state.listAt || (hashName() !== null && !state.byName.has(hashName())));
     const read = readList();
     // the list is here: a session named in the address gets its own address (its id), then the view is drawn
