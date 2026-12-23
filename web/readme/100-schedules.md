@@ -173,7 +173,8 @@ server sends back only the matches, as short snippets, never a transcript.
 - **The chat session's unsent words are not searched.** From its switch to sent lines on (*The chat session*) the screen draws none of its turns' own words, so
   the text of those turns, mid-turn or final, is no match and is in no count. Its other tool calls and an API error's line match as ever, and so does everything
   it wrote before the switch. The switch is the start of the first turn the chat session began or ended under this rule. With the store off
-  (`SALA_CHAT_STORE=off`), or for a session that is no longer the chat session, none of this applies: its turns are read and searched as any session's.
+  (`SALA_CHAT_STORE=off`), or for a session that is no longer the chat session, none of this applies: its turns are read and searched as any session's. What it
+  wrote while the store was off, or under code without this rule, stays drawn and searched after the store is back.
 - **Results are keyed on the agent's permanent id** (the registry `sessions.json`, through each transcript's session id, so a
   `/clear`, a rename or a recycle does not split an agent) and shown by its **current name**, with a role badge. A
   subagent's entry is shown under its agent, marked *subagent*. A transcript the registry does not know shows as *session

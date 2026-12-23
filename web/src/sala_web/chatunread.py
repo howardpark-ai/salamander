@@ -276,7 +276,7 @@ def _feed(lines: list[dict], owner: str, strict: bool, draw: frozenset = frozens
         if d.get("type") != "assistant" or not any(m.get("role") == "assistant" for m in shown):
             continue
         r = CT.reply_of(d, strict)
-        if r is not None and r["ts"] is not None and (cut is None or r["ts"] < cut):
+        if r is not None and r["ts"] is not None and not CS.withheld(cut, r["ts"]):
             out.append(r)
     return out
 

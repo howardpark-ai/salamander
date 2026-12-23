@@ -121,7 +121,7 @@ def _sends_only(facts: dict, base: dict, since_ms: int | None) -> dict:
     if since_ms is None:
         return facts
     theirs = {r.get("uuid") for r in base.get("replies", [])}
-    late = lambda r: r.get("uuid") in theirs and not r.get("void") and r.get("ts", 0) * 1000 >= since_ms
+    late = lambda r: r.get("uuid") in theirs and not r.get("void") and chatstore.withheld(since_ms, r.get("ts", 0) * 1000)
     if not any(map(late, facts.get("replies", []))):
         return facts
     return {**facts, "replies": [{**{k: v for k, v in r.items() if k != "text"}, "void": True, "unsent": True} if late(r) else r for r in facts["replies"]]}

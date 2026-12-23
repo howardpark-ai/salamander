@@ -9,7 +9,7 @@ printed on stdout. Needs SALA_STATE_DIR (sala's state dir) and SALA_REG_DIR (the
   prompt   the payload's prompt is what reached the session (a typed line, or a message delivered to it: chatstore.write_input tells them apart).
 
 The file is kept under the session's registry id (sala's <state>/sessions.json row of that name) when it has one, else under the name: the hook calls the module's own writers,
-which move a file kept under the name or an old name to the id first (chatstore.py, MOVING TO THE ID), so the hook and the web server pick the same file. SALA_CHAT_STORE=off turns it off. The file's limits (a roll of old lines to a gz after the write, the 14 days of a session with no chat screen) and the file name of a session
+which move a file kept under the name or an old name to the id first (chatstore.py, MOVING TO THE ID), so the hook and the web server pick the same file. SALA_CHAT_STORE=off turns it off: no line is written, and for a session under the send-only rule only the span written that way is kept (chatstore.note_off). The file's limits (a roll of old lines to a gz after the write, the 14 days of a session with no chat screen) and the file name of a session
 name outside the name rule are the module's (chatstore.py, LIMITS AND NAMES); a roll that fails never fails the write. A session with no registry name writes nothing."""
 
 from __future__ import annotations
@@ -38,8 +38,6 @@ def run(verb: str) -> None:
     sys.path.insert(0, os.path.join(ROOT, "web", "src"))
     from sala_web import chatstore as CS
     from sala_web import tz
-    if not CS.enabled():
-        return
     d = json.load(sys.stdin)
     sid = d.get("session_id") if isinstance(d, dict) else None
     if not isinstance(sid, str) or not sid or "/" in sid or sid.startswith("."):
@@ -55,6 +53,9 @@ def run(verb: str) -> None:
     if not state:
         return
     from pathlib import Path
+    if not CS.enabled():
+        CS.note_off(Path(state), name)      # no line is written; only that the chat session wrote the old way
+        return
     if verb == "stop":
         if d.get("stop_hook_active") is True:
             CS.void_last(Path(state), name, zone)
