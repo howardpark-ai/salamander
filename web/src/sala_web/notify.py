@@ -41,7 +41,7 @@ SETTINGS (sala's config file, read at every tick, so a change needs no restart):
 NOTHING IS SENT while a sala page is visible on any device (Presence), and what happens then is dropped: the owner is looking. During quiet
 hours events are kept and sent as one message when the hours end. A conversation has one notification (the same `tag`, so a newer message
 replaces the older one); each Your move item has its own. A Your move item that leaves the list has its notice withdrawn (pushwithdraw.py) and
-rings again if it comes back. A Your move item with no address of its own opens the chat, as a chat reply does:
+rings again if it comes back; a reply's notice is withdrawn once the owner has opened the conversation up to it on any device. A Your move item with no address of its own opens the chat, as a chat reply does:
 when both come within PAIR_S the second arrives without sound.
 
 WITH NO SUBSCRIPTION the tick reads nothing and forgets what it knew, so the first browser to subscribe hears only of what comes after.
@@ -236,9 +236,10 @@ def render(events: list[dict], preview: str, lang: str, combined: bool = False) 
 
 
 class Notifier:
-    def __init__(self, settings, store: WP.Store, presence: Presence, *, now=time.time, grace: float = START_GRACE_S, step_of=None):
+    def __init__(self, settings, store: WP.Store, presence: Presence, *, now=time.time, grace: float = START_GRACE_S, step_of=None, opened_upto=None):
         self.settings, self.store, self.presence, self.now = settings, store, presence, now
         self.step_of = step_of or (lambda item_id, other_board: None)     # itempanel.ItemReader.owner_step
+        self.opened_upto = opened_upto or (lambda name, agent_id: 0)      # unread.ReadState.opened_upto
         self.path = settings.state_dir / STATE_FILE
         self._ready_at = now() + grace
         self._store_bad: dict[str, tuple | None] = {}     # session name -> its store file's signature at the last failed read (logged once for each)
@@ -313,6 +314,8 @@ class Notifier:
         listed = None if items is None else {str(i.get("id")) for i in items}
 
         def handled(part: list) -> bool:
+            if part[0] == "chat":
+                return self.opened_upto(part[1], part[2]) >= part[3]
             return part[0] == "item" and listed is not None and part[2] in boards and part[1] not in listed
 
         done = PW.take_back(state, handled)
@@ -516,7 +519,7 @@ class Notifier:
             if line and not rings_for_owner(turn, reply["text"], owner):
                 line = ""
             if line:
-                out.append(self._reply_event(s, kind, reply["uuid"], line, reply["uuid"]))
+                out.append(self._reply_event(s, kind, reply["uuid"], line, reply["uuid"], ts=reply["ts"]))
         return waiting
 
     @staticmethod
@@ -557,7 +560,7 @@ class Notifier:
                     continue
                 marks[r["id"]] = at
                 if line and r["id"] not in released and r["send"] in ("answer", "urgent") and (prefs.scheduled or not r["scheduled"]):
-                    found.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line, r["id"]))
+                    found.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line, r["id"], ts=r["ts"]))
                 continue
             if (r["scheduled"] and not prefs.scheduled) or not line or not self._store_rings(r, owner):
                 marks[r["id"]] = at
@@ -580,7 +583,7 @@ class Notifier:
                 marks[got] = at              # and the transcript path must not ring this thread message when the store cannot be read next tick
             else:
                 marks[r["id"]] = at
-            found.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line, message))
+            found.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line, message, ts=r["ts"]))
         state["done"].update(marks)
         out.extend(found)
         return pending
@@ -655,7 +658,7 @@ class Notifier:
             line = message_line(message, owner)
             turn, text = replies.get(uuid, (None, ""))
             if line and rings_for_owner(turn, text, owner):
-                out.append(self._reply_event(s, "scheduled" if uuid in scheduled else "reply", uuid, line, uuid))
+                out.append(self._reply_event(s, "scheduled" if uuid in scheduled else "reply", uuid, line, uuid, ts=round(at * 1000)))
         if cards_only:
             return False
         # a final reply the thread does not draw yet (its Stop hooks still run) is asked about again, for THREAD_WAIT_S at most
@@ -673,12 +676,15 @@ class Notifier:
         return waiting
 
     @staticmethod
-    def _reply_event(s, kind: str, uuid: str, line: str, message: str | None = None) -> dict:
-        """`message`: the id of the reply in the chat's thread (the transcript's uuid), when it is known; the tap opens the chat at it (`<view>#m=<id>`)."""
+    def _reply_event(s, kind: str, uuid: str, line: str, message: str | None = None, ts: int = 0) -> dict:
+        """`message`: the id of the reply in the chat's thread (the transcript's uuid), when it is known; the tap opens the chat at it (`<view>#m=<id>`). `ts`: the reply's time (epoch ms),
+        with which the notice is withdrawn once the owner has opened the conversation that far."""
         chat = SR.is_ref(s, chat_session())
         url = "s/" + quote(s.agent_id, safe="") if s.agent_id and not chat else "chat"   # never the name: it is renamed, and not an address outside Advanced
         event = {"kind": kind, "key": uuid, "tag": f"sala-chat:{getattr(s, 'agent_id', None) or s.name}", "url": url,
                  "who": chat_name() if chat else s.name, "line": line}
+        if ts:
+            event["read"] = [s.name, getattr(s, "agent_id", None), ts]
         if message:
             event["id"] = message
             event["url"] = f"{url}#m={quote(message, safe='')}"

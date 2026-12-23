@@ -5,7 +5,8 @@ In the notifier's state (push-state.json):
   "gone"   the tags withdrawn lately, newest last. Every push carries the newest GONE_SENT of them and GET /api/push/gone all of them, so a
            device that missed a withdrawal closes the notice at its next push or start.
 
-A notice is handled when all its parts are (one notice can hold several things: the message sent when quiet hours end).
+A notice is handled when all its parts are (one notice can hold several things: the message sent when quiet hours end): an item when it is
+off the Your move list, a reply when the owner has opened its conversation that far.
 
 A push service keeps a message with a `Topic` header only until a newer one of the same topic comes, so a withdrawal sent under its
 notice's topic replaces a notice not yet delivered. Google's service holds no more than four such topics for a device that is off and says
@@ -23,6 +24,8 @@ GONE_SENT = 20      # a push's plaintext has 4 KB at most
 def part_of(event: dict) -> list:
     if event["kind"] == "yourmove":
         return ["item", event["key"], event.get("source", "")]
+    if event.get("read"):
+        return ["chat", *event["read"]]      # [name, agent_id, the reply's time]
     return ["other"]      # never handled
 
 

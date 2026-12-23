@@ -34,7 +34,9 @@ What is sent:
 
 **A handled notice leaves.** When an item goes off the Your move list (answered, step ticked, withdrawn, completed,
 parked) on any device, its notification is withdrawn, and the item rings again if it comes back. An item is off the list
-only when its board was read and does not hold it. The Android app gets a message that shows nothing and closes the
+only when its board was read and does not hold it. A reply's notification is withdrawn the same way once the owner has opened that
+conversation on any device (`POST api/read`; a session seen for the first time has its marker without anyone reading it, which withdraws
+nothing). The Android app gets a message that shows nothing and closes the
 notification; it replaces the notification where the push service has not delivered it yet (a `Topic`, four at a time).
 An app that shows every message is sent no such thing, so it takes an app version that says it can. A browser may not
 receive a push and show nothing, so it is sent none either: it closes handled notifications when a sala page in it is

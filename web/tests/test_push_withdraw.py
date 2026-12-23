@@ -9,8 +9,9 @@ import subprocess
 import pytest
 
 from sala_web import pushwithdraw as PW
+from sala_web import unread as UR
 from sala_web import webpush as WP
-from test_push import STATIC, _writer_sends_every_reply, at, item, rig, service  # noqa: F401 - the rig and its fixtures
+from test_push import CWD, NAME, SID, STATIC, _writer_sends_every_reply, at, item, rig, service  # noqa: F401 - the rig and its fixtures
 
 
 @pytest.fixture
@@ -135,6 +136,53 @@ def test_only_the_app_that_says_so_is_recorded_as_taking_withdrawals(rig, in_app
     sub = rig.browser.sub
     doc = {"endpoint": "https://push.example.test/x", "keys": {"p256dh": sub["p256dh"], "auth": sub["auth"]}}
     assert ("withdraw" in WP.parse_subscription(doc, "en", in_app, said)) is kept
+
+
+# ── a chat reply ─────────────────────────────────────────────────────────────
+@pytest.fixture
+def reader(app):
+    """The server's read markers, as api/read moves them."""
+    marks = UR.ReadState(app.settings.state_dir / UR.FILE_NAME, app.settings.projects_dir, store_root=app.settings.sala_state_dir)
+    app.notifier.opened_upto = marks.opened_upto
+    return lambda: marks.mark_read(NAME, CWD, SID)
+
+
+def replied(rig, text="[answer] Two things are left.") -> list[tuple[dict, dict]]:
+    rig.typed()
+    rig.reply(text)
+    return pushes(rig)
+
+
+def test_a_reply_read_on_another_device_has_its_notice_withdrawn(app, reader):
+    [(headers, shown)] = replied(app)
+    assert pushes(app) == [], "unread: the notice stays"
+    reader()
+    [(gone_headers, message)] = pushes(app)
+    assert message == {"withdraw": True, "gone": [shown["tag"]]} and gone_headers["topic"] == headers["topic"]
+
+
+def test_a_reply_that_comes_after_the_conversation_was_read_keeps_its_notice(app, reader):
+    reader()
+    assert len(replied(app)) == 1
+    assert pushes(app) == []
+    reader()
+    pushes(app)
+    [(_, message)] = replied(app, "[answer] One more thing is left.")
+    assert "title" in message
+    assert pushes(app) == []
+
+
+def test_the_quiet_hours_notice_waits_for_both_the_item_and_the_reply(app, reader):
+    app.set(quiet="13:00-14:00")
+    app.clock = at(13, 30)
+    app.typed()
+    app.reply("[answer] Two things are left.")
+    assert pushes(app, [item(1)]) == []
+    app.clock = at(14, 1)
+    assert [m["tag"] for _, m in pushes(app, [item(1)])] == ["sala-quiet"]
+    assert pushes(app, []) == [], "the reply is unread"
+    reader()
+    assert [m["gone"] for _, m in pushes(app, [])] == [["sala-quiet"]]
 
 
 # ── in a browser: nothing of its own, only with a push that shows a notice, or while a page is open ──
