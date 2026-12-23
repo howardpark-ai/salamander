@@ -70,6 +70,15 @@ def test_an_item_that_comes_back_rings_as_usual(app, kind):
     assert message["tag"] == "sala-item:pier#1" and "title" in message and "sala-item:pier#1" not in message.get("gone", [])
 
 
+def test_an_item_asked_an_earlier_question_again_rings_when_it_comes_back(app):
+    first, second = ({**item(1), "kind": "decision", "askId": ask, "rev": rev} for rev, ask in enumerate(("which plan?", "which day?"), 1))
+    for row in (first, second, first):
+        pushes(app, [row])
+    pushes(app, [])
+    [(_, message)] = pushes(app, [first], later=600)
+    assert message["tag"] == "sala-item:pier#1" and "title" in message
+
+
 def test_an_item_whose_board_was_not_read_keeps_its_notice(app):
     row = {**item(1), "source": "dock"}
     pushes(app, [], ("", "dock"))

@@ -365,11 +365,12 @@ class Notifier:
 
     @staticmethod
     def _unsay(state: dict, key: str) -> None:
-        """Forgets an item's current ask, so that it rings again; the asks before it stay remembered."""
+        """Forgets an item's current ask, so that it rings again; the other asks before it stay remembered."""
         asks = state.get("asks", {})
         entry = asks.pop(key, None)
-        if entry and len(entry) > 2 and entry[2]:
-            asks[key] = ["", None, entry[2]]     # "": no current ask
+        past = [p for p in entry[2] if p != entry[0]] if entry and len(entry) > 2 else []     # an ask asked again is also among them
+        if past:
+            asks[key] = ["", None, past]     # "": no current ask
 
     @staticmethod
     def _still_news(state: dict, items: list[dict] | None, prefs: Prefs) -> list[dict]:
