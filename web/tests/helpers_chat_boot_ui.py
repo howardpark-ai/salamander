@@ -19,7 +19,7 @@ LABEL = "Demo One"
 
 WORDS = {"en": EN_T, "ko": KO_T}
 
-PICKS = [t[k] for t in WORDS.values() for k in ("ui.chat.pick", "app.pickSession")]
+PICKS = [t["app.pickSession"] for t in WORDS.values()]
 
 # how late each read answers, in ms (the first prefix that matches): the sessions before api/chat, so the chat is open for a while with its label unknown
 READS = [["api/chat", 1600], ["api/sessions", 700], ["api/", 300]]
@@ -38,7 +38,7 @@ RECORDER = """(() => {
     const name = document.querySelector("#title .name"), chat = document.querySelector("#chat"), root = document.documentElement;
     const pane = document.querySelector("#chat-pane"), strip = document.querySelector("#chat-strip"), bar = document.querySelector("#chat-strip-wait");
     if (name) frames.push({ t: performance.now(), head: text(name, named), chat: text(chat).slice(0, 400), raw: name.textContent,
-      pick: !!document.querySelector('#chat > [data-i18n="ui.chat.pick"]'), msgs: document.querySelectorAll("#chat > .msg").length,
+      blank: !!chat && !chat.children.length, msgs: document.querySelectorAll("#chat > .msg").length,
       loading: !!document.querySelector('#chat > .empty[data-i18n="app.loadingTranscript"]'), on: !!strip && !strip.hidden,
       rows: strip ? [...strip.querySelectorAll(".kept-row")].filter(seen).length : 0, bar: !!bar && seen(bar),
       tabs: bar ? [...bar.querySelectorAll("[role=tab]")].filter(seen).length : 0, narrow: root.clientWidth <= 760,
@@ -158,7 +158,7 @@ def check_chat_load(seen: list[dict], lang: str) -> None:
         assert not any(p in f["chat"] for p in PICKS), f
         assert f["over"] <= 0, f
     # the recorder was there for the steps that used to show: the served markup, and the chat open ahead of its label
-    assert any(f["pick"] and f["hold"] and f["head"] == "" and f["chat"] == "" for f in seen), seen[:5]
+    assert any(f["blank"] and f["hold"] and f["head"] == "" for f in seen), seen[:5]
     assert any(f["raw"] == NAME and f["hold"] and f["head"] == "" for f in seen), "the bare name was never held back"
     assert any(f["chat"] == WORDS[lang]["app.loadingTranscript"] for f in seen), "the loading line, in the page's language"
     assert (seen[-1]["head"], seen[-1]["hold"]) == (LABEL, False) and seen[-1]["msgs"] >= 1, seen[-1]

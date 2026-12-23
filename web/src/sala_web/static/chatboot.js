@@ -1,8 +1,8 @@
 /* The first paint of the chat session's address.
 
-   The served markup is the page with no session: the header says "Select a session" and #chat says "Pick a session on the left.", until app.js has read its lists and
-   opened the session of the address. On the chat session's address that is another view shown first. So on a load of that one address this script hides those two until
-   the page has drawn the chat: visibility only, so nothing is drawn in their place and no box moves, and app.js's own loading line shows as soon as app.js writes it.
+   The served markup is the page with no session: the header says "Select a session" and #chat is empty, until app.js has opened the session of the address. On the chat
+   session's address that header is another view shown first. So on a load of that one address this script hides the header's name until the page has drawn the chat:
+   visibility only, so nothing is drawn in its place and no box moves, and app.js's own loading line shows as soon as app.js writes it.
    The header's name stays hidden until api/chat has answered too, so the session's real name does not show ahead of its label.
 
    It also asks for the chat's thread here, at the top of the page (window.SalaFirstRead), so that the messages wait for nothing the app reads later: app.js's init
@@ -54,13 +54,13 @@
   window.SalaFirstRead = { session, answer: ask("api/chat/thread?replies=1"), rows: ask("api/chat/session?" + new URLSearchParams(held.map((n) => ["also", n]))) };
 
   const root = document.documentElement, style = document.createElement("style");
-  style.textContent = 'html[data-chat-boot] #title .name, html[data-chat-boot] #chat > [data-i18n="ui.chat.pick"] { visibility: hidden; }';
+  style.textContent = 'html[data-chat-boot] #title .name { visibility: hidden; }';
   const find = (selector) => document.querySelector(selector);
   const watch = new MutationObserver(() => {
     const first = find("#chat > :first-child"), name = find("#title .name"), entry = find("#side-chat");
     if (!chatBootHolds(session, {
-      // the markup's own placeholder is gone, and not only for a thread drawn ahead of any selection (body.chat-early): the header still says "Select a session" then
-      drawn: !!first && first.getAttribute("data-i18n") !== "ui.chat.pick" && !find("body.chat-early"),
+      // the page has put something in #chat (served empty), and not only a thread drawn ahead of any selection (body.chat-early): the header still says "Select a session" then
+      drawn: !!first && !find("body.chat-early"),
       elsewhere: !!find("body.overview-open, body.new-open, body.search-open, body.harness-open, body.jobs-open, body.board-open"),
       asleep: !!find("#title .dot.sleeping"),
       answered: !!entry && !entry.hidden,
