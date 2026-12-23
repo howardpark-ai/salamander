@@ -18,8 +18,12 @@ sq_panes() {  # "<session>|<pane id>|<claude pid>" for every claude under a tmux
 # lines), nothing otherwise. The dialog is the run of non-blank lines ending at the last line the pattern matches, cut at
 # the rule or box top above it and at 14 lines; its box characters are dropped. The summary is its lines from the title to
 # the question (the first line that asks something), joined with " · ", scrubbed (scrub_text), cut to 200 characters; the
-# hash is the whole dialog's scrubbed text, so another command in the same kind of dialog is another question. With a
-# "Do you want to ..." line (the last one) the question is that line, and a window cut mid-script quotes the question alone.
+# hash is the whole dialog's scrubbed text, so another command in the same kind of dialog is another question. A window cut at
+# the 14 lines, whose summary is over 200 characters, or whose numbered choices have more above them than those lines hold, is
+# composed from the dialog read with the scrollback from its top rule: all the text above the choices where it fits, else the
+# sentence that asks, else what kind of window it is, then the choices with their descriptions where they fit. SQ_WHOLE=1 prints
+# all the text above the choices, for the card, when the window is composed or its summary does not hold it. With a "Do you want to ..." line (the last one) the
+# question starts at that line, and a window cut mid-script quotes the question alone.
 sq_read() {
     # the last 30 lines up to the last non-blank one: a dialog on a fresh pane sits in the screen's upper half, with blank rows under it
     # that a plain `tail -30` would count (seen on 2.1.307 in a 50-row pane: AskUserQuestion's menu read as nothing)
@@ -35,11 +39,12 @@ sq_read() {
     [[ $tail2 =~ $SALA_CHOICE_FOOTER_RE ]] && hit=1
     screen=${screen%$'\n'}
     [ "$hit" = 1 ] || return 1   # pane_prompt's own test first: python runs only for a pane that shows one
-    exit_dialog_in <<< "$screen" && return 1   # the CLI's "Background work is running" dialog is no question for the owner: sq_exit_dialog answers it
-    printf '%s\n' "$screen" | RE="$SALA_PROMPT_RE" FRE="$SALA_CHOICE_FOOTER_RE" python3 -c "$SALA_SCRUB_PY"'
+    printf '%s\n' "${L[@]}" | exit_dialog_in && return 1   # the whole screen, not the 30 lines: the CLI's "Background work is running" dialog is no question for the owner: sq_exit_dialog answers it
+    { printf '%s\n' "$screen"; printf '\036\n'; tmux capture-pane -p -S -300 -t "$1" 2>/dev/null; } | RE="$SALA_PROMPT_RE" FRE="$SALA_CHOICE_FOOTER_RE" python3 -c "$SALA_SCRUB_PY"'
 import hashlib, os, re, sys
 pat = re.compile(os.environ["RE"]); ask = re.compile(r"Do you want to|\?\s*$|Press Enter|Any key to continue|Switch model|Send feedback|Draft preview|quality survey|Feedback drafts|unsent feedback draft")
-raw = [l.replace(" ", " ").rstrip() for l in sys.stdin.read().split("\n")]
+screen, _, history = sys.stdin.read().partition("\n\x1e\n")
+raw = [l.replace(" ", " ").rstrip() for l in screen.split("\n")]
 fpat = re.compile(os.environ["FRE"]); last2 = [i for i, l in enumerate(raw) if l.strip()][-2:]   # a choice window'"'"'s footer counts in the last two non-blank lines only
 hits = sorted({i for i, l in enumerate(raw) if pat.search(l)} | {i for i in last2 if fpat.search(raw[i])})
 if not hits: sys.exit(1)
@@ -52,6 +57,8 @@ while s > 0 and m - s < 14:
     if raw[s - 1].strip() and not rule(raw[s - 1]): s -= 1
     elif not raw[s - 1].strip() and s > 1 and raw[s - 2].strip() and not rule(raw[s - 2]): s -= 1   # one blank row inside the dialog (AskUserQuestion puts one between its question and its options)
     else: break
+# cut: the 14 lines ran out while the dialog still went on above them, so the first line read is the tail of something
+cut = s > 0 and m - s >= 14 and any(raw[i].strip() and not rule(raw[i]) for i in ([s - 1] if raw[s - 1].strip() else [s - 2] if s > 1 else []))
 # a line made only of box-drawing characters, dashes, equals, underscores, dots and spaces is a border or a rule ("╌╌╌╌", "- - - -"
 # the prompt box draws), never part of the question; a line with a letter or digit is never dropped, only its box sides are
 side = re.compile(r"^[\s\u2500-\u257f]+|[\s\u2500-\u257f]+$"); border = re.compile(r"[\s\-=_·\u2500-\u257f]*")
@@ -68,16 +75,85 @@ head = lines[: (q + 1) if q is not None else 1]
 dq = [i for i, l in enumerate(lines) if re.match(r"Do you want to", l)]
 if dq:
     qd = dq[-1]; top = (m - s < 14) and len(dq) == 1
-    full = scrub(" · ".join(lines[: qd + 1]))
-    if top and len(full) <= 200: head = lines[: qd + 1]
+    qe = qd   # a question the pane wrapped runs on to the line that ends it, never into the choices
+    while not lines[qe].endswith("?") and qe + 1 < len(lines) and not re.match(r"(?:❯\s*)?[1-9]\.\s", lines[qe + 1]): qe += 1
+    dl = lines[:qd] + [" ".join(lines[qd : qe + 1])]
+    full = scrub(" · ".join(dl))
+    if top and len(full) <= 200: head = dl
     else:
-        parts = [scrub(lines[qd])]
+        parts = [scrub(dl[qd])]
         if top and qd > 0:
-            title = scrub(lines[0]); mid = scrub(" · ".join(lines[1:qd])); room = 200 - len(title) - len(parts[0]) - 6
+            title = scrub(dl[0]); mid = scrub(" · ".join(dl[1:qd])); room = 200 - len(title) - len(parts[0]) - 6
             if mid and room > 1: parts = [title, mid[:room - 1] + "…" if len(mid) > room else mid] + parts
             else: parts = [title] + parts
         head = parts
 summary = scrub(" · ".join(head))
+# The dialog itself, read with the scrollback so that a question whose start left the screen is still whole. Its choices are the
+# one run 1..n that holds the cursor (a numbered plan or list above it is no choice); what it asks is the paragraph above them.
+rawfull = history.replace("\xa0", " ").split("\n")
+full = [side.sub("", l) for l in rawfull]
+opt = re.compile(r"^\s*(?:❯\s*)?([1-9])\.\s+(.+)")
+# the window top is the last full rule line; one with a numbered row right under it is a divider between the choices
+solid = lambda l: l.strip() and re.fullmatch(r"[\s─━═╭╮┌┐" + BLOCK + "]+", l)
+top = next((i for i in range(len(rawfull) - 1, -1, -1) if solid(rawfull[i]) and not opt.match(next((l for l in full[i + 1:] if l), ""))), -1)
+def dialog_rows(ls):
+    # the last line that starts with the cursor is this window'"'"'s cursor: any other window'"'"'s choices are old text
+    f = next((i for i in range(len(ls) - 1, top, -1) if ls[i].startswith("❯")), None)
+    if f is None or not opt.match(ls[f]): return None, []
+    n = int(opt.match(ls[f]).group(1)); got = {n: f}
+    for i in range(f - 1, top, -1):
+        if n == 1: break
+        r = opt.match(ls[i])
+        if r and int(r.group(1)) == n - 1: n -= 1; got[n] = i
+    if n != 1: return None, []
+    n = max(got)
+    for i in range(f + 1, len(ls)):
+        r = opt.match(ls[i])
+        if r and int(r.group(1)) != n + 1: break
+        if r: n += 1; got[n] = i
+    out = []
+    for k in sorted(got):
+        label, *same = re.split(r"\s{2,}", opt.match(ls[got[k]]).group(2), maxsplit=1)
+        for j in range(got[k] + 1, len(ls)):   # the description lines the window draws under the choice
+            if not re.match(r"\s{3}", rawfull[j]) or not ls[j] or opt.match(ls[j]) or border.fullmatch(rawfull[j]) or fpat.search(ls[j]): break
+            same.append(ls[j])
+        sl = scrub_lines([label] + same)
+        out.append((str(k), sl[0], re.sub(r"\s+", " ", " ".join(sl[1:])).strip().rstrip(".")))
+    return got[1], out
+top_row, rows = dialog_rows(full)
+# what the window asks: everything between its top and the first choice, blank lines included; with no rule above, one paragraph
+para, i = [], (top_row or 0) - 1
+while i >= 0 and not full[i]: i -= 1
+while i > top:
+    if rawfull[i].strip() and border.fullmatch(rawfull[i]): break
+    if not full[i] and top < 0: break
+    if full[i] and not re.match(r"(?:←\s*)?[☐☒✔]", full[i]): para.insert(0, re.sub(r"\s+", " ", full[i]))
+    i -= 1
+asked = " ".join(scrub_lines(para)) if i >= 0 and para else ""   # i < 0: the capture ran out, so its start was never read
+q = next((x for x in reversed(re.split(r"(?<=[.?!])\s+", asked)) if x.endswith("?")), "")
+gone = s == 0 and sum(1 for l in full if l) > sum(1 for l in raw if l.strip())   # the reading ran out of screen with more above it
+flat = summary.replace(" · ", " ")
+# composed from the dialog itself: the window is past the reader, or the lines read do not hold all it asks
+composed = len(summary) > 200 or not dq and (cut or gone or bool(rows) and asked not in flat)
+plan = any(re.search(r"Here is Claude.s plan|Ready to code\?", l) for l in full[top + 1 : top_row or 0])
+lead = "A plan is waiting for approval. " if plan else ""
+if os.environ.get("SQ_WHOLE"):   # the whole text for the card, when the summary does not hold it
+    if composed or rows and asked not in flat: print(asked.replace("\t", " "))
+    sys.exit(0)
+if composed:
+    kind = "A plan is waiting for approval." if plan else "A question with numbered choices is waiting, too long to quote here." if rows else "A window is waiting in the terminal, too long to quote here."
+    asks = [lead + x for x in (asked, q) if x]   # all of it; the sentence that asks only where all of it cannot fit
+    if rows:
+        plain = " Choices: " + ", ".join(k + " " + t for k, t, _ in rows) + "."
+        told = [" Choices: " + "; ".join(k + " " + t + (": " + d if d else "") for k, t, d in rows) + "."] if any(d for _, _, d in rows) else []
+        count = " It has %d numbered choices; read them in the pane." % len(rows)
+        tries = [x + c for x in asks for c in told + [plain, count]] + [kind + c for c in told + [plain, count]]
+    else:
+        keys = " Enter picks, Esc cancels." if any("Esc to" in l for l in raw[-4:]) else ""
+        tries = [x + " Read it in the pane." for x in asks] + [kind + keys + " Read it in the pane."]
+    summary = next((x for x in tries if len(x) <= 200), tries[-1])
+elif rows and not dq:
+    summary = re.sub(r" · (?=[a-z])", " ", summary)   # a line that starts in lower case continues the one above
 if len(summary) > 200: summary = summary[:199] + "…"
 print(hashlib.sha1(scrub("\n".join(lines)).encode()).hexdigest()[:16] + "\t" + summary.replace("\t", " "))'
 }
@@ -327,6 +403,31 @@ sq_row_open() {  # <session> <key prefix> <pane id> <summary> — opens (or upda
     sq_row_run open --session "$1" ${b:+--board "$b"} --question "$q" || return 0
     sq_set "$2.row" 1; sq_set "$2.pane" "$3"; sq_set "$2.sess" "$1"; sq_set "$2.board" "$b"
 }
+sq_row_clear() {  # <session> <key prefix> — closes the session's open row, when it has one (a failed clear keeps it for the next try)
+    local row board
+    sq_get_r row "$2.row"; [ -n "$row" ] || return 0; sq_get_r board "$2.board"
+    sq_row_run clear --session "$1" ${board:+--board "$board"} && sq_set "$2.row" ""
+    return 0
+}
+# sq_item_step <session> <key prefix> <pane> <hash> <summary> — the ONE item a posted window gets. With SALA_CHOICE_BOARD on, the
+# choice card is that item where one can be raised (sq_board_step), and no "Your move" row stands beside it; where none can (a window
+# that recommends no option or that the card readers do not take, a raise the board refused every try) the row is the item. With the
+# board path off the row is it. .rowhash is the window a row was opened for, so it opens once. Under SQ_BOARD_DEFER (the hook) the
+# watch's next tick decides.
+sq_item_step() {
+    local sess=$1 k=$2 pane=$3 hash=$4 sum=$5 item bskip t rh
+    if sq_board_on && on_fleet_server && [[ $hash =~ ^[0-9a-f]{16}$ ]]; then
+        [ -z "${SQ_BOARD_DEFER:-}" ] || return 0
+        sq_board_step "$sess" "$k" "$pane" "$hash" "$sum"
+        sq_get_r item "$k.bitem"
+        if [ -n "$item" ]; then sq_row_clear "$sess" "$k"; return 0; fi
+        sq_get_r bskip "$k.bskip"; sq_get_r t "$k.btries"
+        [ "$bskip" = "$hash" ] || { [ "${t%%:*}" = "$hash" ] && [ "${t#*:}" -ge "${SALA_CHOICE_TRIES:-3}" ]; } || return 0
+    fi
+    sq_get_r rh "$k.rowhash"; [ "$rh" != "$hash" ] || return 0
+    sq_set "$k.rowhash" "$hash"
+    sq_row_open "$sess" "$k" "$pane" "$sum"
+}
 sq_settle() {  # <session> <key prefix> — the pane shows no question any more: close its row and its board item and drop its record (a failed clear or close keeps what the retry needs, four tries at most)
     local sess=$1 k=$2 row pane bpend bpendn board
     sq_board_retire "$sess" "$k" "moot: the window was answered in the terminal, so nothing was typed; a tap now is too late"   # one flush of the close per tick, made inside the retire
@@ -374,7 +475,7 @@ sq_instant() {
     prev=$(sq_get "$k.hash"); posted=$(sq_get "$k.posted"); since=$(sq_get "$k.since"); tries=$(sq_get "$k.tries")
     if [ "$prev" = "$hash" ] && [ -n "$posted" ]; then
         [ -n "$dry" ] && echo "$sess: this question is posted already (by the watch or an earlier alert); nothing to send"
-        [ -n "$dry" ] || [ -n "${SQ_BOARD_DEFER:-}" ] || sq_board_step "$sess" "$k" "$pane" "$hash"
+        [ -n "$dry" ] || sq_item_step "$sess" "$k" "$pane" "$hash" "$sum"
         return 0
     fi
     [ "$prev" = "$hash" ] || { since=$now; tries=0; }
@@ -383,8 +484,8 @@ sq_instant() {
     sq_set "$k.hash" "$hash"; sq_set "$k.since" "${since:-$now}"
     sq_send "$SQ_HL" "${SQ_B[@]}"; rc=$?
     case "$rc" in
-        0) sq_set "$k.posted" "$now"; sq_set "$k.tries" 0; sq_set "$k.instant" "$now"; sq_log "stuck: instant alert for $sess ($ntype): $sum"; sq_row_open "$sess" "$k" "$pane" "$sum"; [ -n "${SQ_BOARD_DEFER:-}" ] || sq_board_step "$sess" "$k" "$pane" "$hash" ;;
-        3) sq_set "$k.posted" "$now"; sq_set "$k.tries" 0; sq_log "stuck: $sess shows a question ($ntype), but no notify command is configured (SALA_WATCH_NOTIFY_CMD): $sum"; sq_row_open "$sess" "$k" "$pane" "$sum"; [ -n "${SQ_BOARD_DEFER:-}" ] || sq_board_step "$sess" "$k" "$pane" "$hash" ;;
+        0) sq_set "$k.posted" "$now"; sq_set "$k.tries" 0; sq_set "$k.instant" "$now"; sq_log "stuck: instant alert for $sess ($ntype): $sum"; sq_item_step "$sess" "$k" "$pane" "$hash" "$sum" ;;
+        3) sq_set "$k.posted" "$now"; sq_set "$k.tries" 0; sq_log "stuck: $sess shows a question ($ntype), but no notify command is configured (SALA_WATCH_NOTIFY_CMD): $sum"; sq_item_step "$sess" "$k" "$pane" "$hash" "$sum" ;;
         *) sq_set "$k.posted" ""; sq_set "$k.tries" $(( ${tries:-0} + 1 )); sq_log "stuck: the instant alert for $sess failed (exit $rc) — the watch tries again at its next tick" ;;
     esac
     return 0
@@ -726,7 +827,6 @@ sq_board_retire() {  # <session> <key prefix> <reason> — the open item is answ
 sq_board_raise() {  # <session> <key prefix> <pane> <hash> <summary> — raises the item for the window, once
     local sess=$1 k=$2 pane=$3 hash=$4 sum=$5 skip t n=0 nonce req out rc item r rows kind="" mode armed ahash now
     sq_get_r skip "$k.bskip"; [ "$skip" != "$hash" ] || return 0
-    pane_watched "$sess" && return 0   # somebody is at the pane: raise nothing, ask again at the next tick
     r=$(sq_read "$pane") && [ "${r%%$'\t'*}" = "$hash" ] || return 0   # the screen moved on since this tick read it
     if sq_perm_load "$pane"; then   # a permission dialog: the card with Allow once and Deny only (the second tap of a protected one is asked on its own item)
         kind=perm; sum=$SQ_PERM_SUMMARY; mode=perm; _now_r now; sq_get_r armed "$k.barm"
@@ -739,11 +839,14 @@ sq_board_raise() {  # <session> <key prefix> <pane> <hash> <summary> — raises 
         kind=trust; sum=$SQ_TRUST_SUMMARY; rows=$(sq_trust_rows)
     else
         if sq_trust_lookalike "$pane"; then sq_set "$k.bskip" "$hash"; sq_log "choice: $sess: no board item for this window (a folder-trust dialog the card reader does not take)"; return 0; fi
-        sq_opts_load "$pane" || return 0
+        sq_opts_load "$pane" || { sq_set "$k.bskip" "$hash"; sq_log "choice: $sess: no board item for this window (it has no numbered choices)"; return 0; }
         if [ "$SQ_OPT_STATUS" != ok ]; then sq_set "$k.bskip" "$hash"; sq_log "choice: $sess: no board item for this window (${SQ_OPT_WHY:-no options})"; return 0; fi
         if sq_perm_lookalike "$pane"; then sq_set "$k.bskip" "$hash"; sq_log "choice: $sess: no board item for this window (a permission dialog the card reader does not take: no standing grant is offered)"; return 0; fi
+        if [[ "${SQ_OPT_L[*],,}" != *"(recommended)"* ]]; then sq_set "$k.bskip" "$hash"; sq_log "choice: $sess: no board item for this window (it recommends no option, and a board item has to mark one)"; return 0; fi
         rows=$SQ_OPT_ROWS
+        t=$(SQ_WHOLE=1 sq_read "$pane") && [ -n "$t" ] && [[ $sum != *"$t"* ]] && rows+="detail"$'\t'"$t"$'\n'
     fi
+    pane_watched "$sess" && return 0   # somebody is at the pane: raise nothing, ask again at the next tick
     sq_get_r t "$k.btries"; [ "${t%%:*}" != "$hash" ] || n=${t#*:}
     [ "$n" -lt "${SALA_CHOICE_TRIES:-3}" ] || return 0
     sq_get_r nonce "$k.bnonce"; [ -n "$nonce" ] || { _now_r nonce; nonce+=$RANDOM$RANDOM; sq_set "$k.bnonce" "$nonce"; }   # random: two sessions showing one window in one second must not share a request id

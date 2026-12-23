@@ -97,7 +97,7 @@ from . import tmuxio as T
 from . import webpush as WP
 from . import transcript as TR
 from . import usage as USG
-from .config import SHELL_SESSION, Settings, _stackshot_get_cmd, board_origins, board_url, brand_suffix, card_on, chat_name, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting
+from .config import AVATAR_TYPES, SHELL_SESSION, Settings, _stackshot_get_cmd, avatars, board_origins, board_url, brand_suffix, card_on, chat_name, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting
 from .appconst import (
     GRACEFUL_SHUTDOWN_S,
     IMAGE_HEADERS,
@@ -411,14 +411,27 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # salaVersion: `sala --version` (one line, at most 40 characters), run once and again every 10 minutes, never per request; no key when there is none
         # loginCard, usageCard: false = that card is off here and the page never asks for it (logincard.js, usagecard.js)
         # chatName: the name the chat session's entry shows (config.chat_name; one line of at most 40 characters); the page names the sender with it. No key when none is set
+        # avatars: the sessions with a picture of their own (config.avatars), each at the address of its file's present state; no key when none has
+        faces = {n: f"api/avatar/{n}?v={at}" for n, (_, at) in (await run_in_threadpool(avatars)).items()}
         page, styles = page_versions()
         version = await run_in_threadpool(st.sala_version.get)   # the very first read runs the command
         return JSONResponse({"terminalUrl": (prefix_or(settings.path_prefix) + "/tty/?arg=") if settings.terminal_url == settings.path_prefix + "/tty/?arg=" else settings.terminal_url, "version": page, "styles": styles, "commit": st.commit,
                              "shellSession": SHELL_SESSION, "host": socket.gethostname().split(".")[0], "brand": brand_suffix(),
                              "scopes": SC.names(), "defaultScope": SC.default(), **TZ.info(),
                              "loginCard": card_on("SALA_LOGIN_CARD"), "usageCard": card_on("SALA_USAGE_CARD"), **({"salaVersion": version} if version else {}),
-                             **({"chatName": shown} if (shown := chat_name()) else {})},
+                             **({"chatName": shown} if (shown := chat_name()) else {}), **({"avatars": faces} if faces else {})},
                             headers={"Cache-Control": "no-store"})
+
+    async def avatar(request: Request) -> Response:
+        got = (await run_in_threadpool(avatars)).get(request.path_params["name"])   # only a file the folder lists: the name is never a path
+        if not got:
+            return _err(404, "no avatar")
+        try:
+            data = await run_in_threadpool(got[0].read_bytes)
+        except OSError:
+            return _err(404, "no avatar")
+        # the address names the file's state (`?v=`), so the browser keeps it
+        return Response(data, media_type=AVATAR_TYPES[got[0].suffix], headers={"Cache-Control": "private, max-age=31536000, immutable", **IMAGE_HEADERS})
 
     def _live_and_sleeping() -> list[S.Session]:
         """The live sessions, then the sleeping ones (sala ended their claude on purpose and kept their pane: pid 0, status "sleeping"): every list a person
@@ -777,6 +790,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/op/{id:path}", op_log_app),
         Route("/op", op_log_app),
         Route("/api/config", config),
+        Route("/api/avatar/{name}", avatar),
         Route("/api/account", api_account),
         Route("/api/account/name", put_account_name, methods=["PUT"]),
         Route("/sessions", sessions_page),

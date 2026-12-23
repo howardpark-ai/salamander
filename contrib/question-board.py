@@ -99,11 +99,11 @@ def ask_safe(s):
     return re.sub(r"\b(Decide|Recommend|Stakes|By):", r"\1 -", s)
 
 
-def build_ask(question, more):
+def build_ask(question, more, rec="none, your call"):
     tail = " (+%d more, see the item, answer one line each as '1: label')" % more if more else ""
-    fixed = "Decide:  · Recommend: none, your call · Stakes: %s · By: %s" % (ASK_STAKES, ASK_BY)
+    fixed = "Decide:  · Recommend: %s · Stakes: %s · By: %s" % (rec, ASK_STAKES, ASK_BY)
     room = ASK_MAX - len(fixed) - len(tail)
-    return "Decide: %s%s · Recommend: none, your call · Stakes: %s · By: %s" % (trim(ask_safe(question), room), tail, ASK_STAKES, ASK_BY)
+    return "Decide: %s%s · Recommend: %s · Stakes: %s · By: %s" % (trim(ask_safe(question), room), tail, rec, ASK_STAKES, ASK_BY)
 
 
 def fit_text(body, extras, qid):
@@ -264,8 +264,9 @@ def read_choice_input():
 
 
 def mode_choice_raise():
-    """Files one item for a choice window: its options are the window's labels, the recommended one is the label that says
-    "(Recommended)", else the first (the server insists on one; the ask says "Recommend: none, your call" either way). Prints the item id."""
+    """Files one item for a choice window: its options are the window's labels. The server insists on exactly one recommended option, so
+    a window is filed only with a real one, which the ask names: the label that says "(Recommended)", or a permission or trust dialog's
+    refusing button. A window with none is refused (lib/stuck.sh never sends one). Prints the item id."""
     meta, opts = read_choice_input()
     project = os.environ.get("SALA_QUESTION_PROJECT", "").strip()
     if not project or not meta.get("request") or not meta.get("session"):
@@ -276,8 +277,9 @@ def mode_choice_raise():
         print("question-board choice-raise: the options are not ones the board takes", file=sys.stderr)
         return 2
     sess, question = meta["session"], one_line(meta.get("summary")) or "a choice window"
-    rec_i = next((i for i, l in enumerate(labels) if "(recommended)" in l.lower()), 0)
+    rec_i = next((i for i, l in enumerate(labels) if "(recommended)" in l.lower()), None)
     perm = PERM_NOTES.get(meta.get("mode", ""))
+    head = question
     if meta.get("mode") == "trust":   # the folder-trust dialog: the folder it names (lib/stuck.sh masked it), the buttons' meaning, and not trusting as the safe one
         rec_i = labels.index("Do not trust (exit)") if "Do not trust (exit)" in labels else rec_i
         lines = ["The pane of %s waits on the folder-trust dialog: %s" % (sess, question)] + [trim(d, LINE_CAP) for d in meta["details"]] + [TRUST_NOTE]
@@ -285,12 +287,23 @@ def mode_choice_raise():
         rec_i = labels.index("Deny") if "Deny" in labels else rec_i
         lines = ["The pane of %s waits on a permission dialog: %s" % (sess, question)] + [trim(d, LINE_CAP) for d in meta["details"]] + [perm]
     else:
+        if rec_i is None:
+            print("question-board choice-raise: the window recommends no option, and the board would mark one", file=sys.stderr)
+            return 2
         lines = ["The pane of %s waits on a choice window: %s" % (sess, question),
                  "Your pick is typed into the window as its number, only when nobody is at the pane and the window is unchanged."]
+        lines[1:1] = ["The question, whole: %s" % trim(d, LINE_CAP - 30) for d in meta["details"]]
+        head = question.split(" Choices: ")[0]
+        room = SUBJECT_MAX - len("%s%s: " % (subject_prefix(), trim(sess, SUBJECT_LABEL_MAX)))
+        asks = [s for s in re.split(r"(?<=[.?!])\s+", head) if s.endswith("?")]
+        if len(one_line(head)) > room and asks:
+            head = asks[-1]   # a headline too long for the title is its sentence that asks; the body carries all of it
+        if (meta["details"] and not head.endswith("?")) or len(one_line(head)) > room:   # never a clipped question in the title or the Decide line: the body carries it
+            head = "which choice to pick in this window"
     text = "\n".join(fit_text(lines, [], meta["request"]))
     args = ["post", "question", "--project", project,
-            "--subject", trim("%s%s: %s" % (subject_prefix(), trim(sess, SUBJECT_LABEL_MAX), question), SUBJECT_MAX), "--request-id", meta["request"],
-            "--ask", build_ask(question, 0), "--sender", choice_sender()]
+            "--subject", trim("%s%s: %s" % (subject_prefix(), trim(sess, SUBJECT_LABEL_MAX), head), SUBJECT_MAX), "--request-id", meta["request"],
+            "--ask", build_ask(head, 0, ask_safe(labels[rec_i])), "--sender", choice_sender()]
     for l, line in opts:
         args += ["--option", "%s=%s" % (l, trim(line, OPT_LINE_MAX) or "Pick “%s”." % l)]
     args += ["--recommended", labels[rec_i]]

@@ -11,6 +11,8 @@ Held here, against the real server with the chat session's thread answered by a 
     does not leave a second line at the join; a redraw (the language) keeps the count and words the avatar again;
   - the avatar's letter is the name's first code point (a Korean name and one that starts beyond the first plane, from the server's setting);
   - the advanced flag (`data-advanced` on <html>, set here) names the open session, and takes the flag away names the display name again;
+  - a session with a picture (a file beside sala's config) wears it on the sender line and on the pill, filling the circle; one whose file
+    does not load shows the letter;
   - a session that is not the chat session's draws no line in daily mode;
   - at 390 and 1280, light and dark: two lines for a run of three replies, an owner's message and a reply; a line above its reply and at its left
     edge; the second and third replies of the run with no line and within 12 px of the one before; the owner's bubble right of the pane's middle; the
@@ -182,6 +184,55 @@ def test_the_advanced_flag_names_the_open_session_and_taking_it_away_names_the_d
     browser.evaluate("document.documentElement.removeAttribute('data-advanced'); ''")
     assert wait_for(browser, f"[...document.querySelectorAll('#chat .v3-name')].every((n) => n.textContent === {json.dumps(DISPLAY)})", 10.0)
     labelled(browser, [0, 3])
+
+
+# an invented picture: one red square
+PICTURE = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2" width="2" height="2"><rect width="2" height="2" fill="#c33"/></svg>'
+DRAWN = """[...document.querySelectorAll('#chat .v3-avatar, #v3-pill .v3-pill-face')].map((box) => { const i = box.querySelector('img'), a = box.getBoundingClientRect(),
+  b = i && i.getBoundingClientRect(); return { letter: box.textContent, src: i && i.getAttribute('src'), ok: !!i && i.complete && i.naturalWidth > 0,
+  fills: !!i && a.width === b.width && a.height === b.height, shown: a.width > 0 }; })"""
+
+
+def picture(tmp_path, monkeypatch, data: str) -> None:
+    monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "sala-config"))
+    (tmp_path / "avatars").mkdir()
+    (tmp_path / "avatars" / f"{NAME}.svg").write_text(data, encoding="utf-8")
+
+
+@pytest.mark.parametrize("dark", SCHEMES)
+def test_a_session_with_a_picture_wears_it_on_the_line_and_the_pill(browser, served, monkeypatch, tmp_path, dark):
+    picture(tmp_path, monkeypatch, PICTURE)
+    open_v3(browser, served, dark=dark, msgs=thread("AUA"))
+    labelled(browser, [0, 2])
+    assert wait_for(browser, f"(() => {{ const d = {DRAWN}; return d.length === 3 && d.every((x) => x.ok); }})()", 10.0), browser.evaluate(DRAWN)
+    for d in browser.evaluate(DRAWN):
+        assert d["letter"] == "" and d["src"].startswith(f"api/avatar/{NAME}?v=") and d["fills"] and d["shown"], d
+
+
+# the answers about the sessions (the chat view's row, the list) are held until window.__release(), so the thread is drawn with no session selected yet (chatlayer.js early)
+HELD_LIST = """(() => { const real = window.fetch.bind(window); let release; const gate = new Promise((r) => { release = r; });
+  window.__release = () => { release(); return ''; };
+  window.fetch = (url, opts) => (String(url) === 'api/sessions' || String(url).startsWith('api/chat/session')) ? gate.then(() => real(url, opts)) : real(url, opts); })()"""
+
+
+def test_a_thread_drawn_before_any_session_is_selected_wears_the_picture(browser, served, monkeypatch, tmp_path):
+    picture(tmp_path, monkeypatch, PICTURE)
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": HELD_LIST})
+    open_v3(browser, served, msgs=thread("AUA"), ready=False)
+    lines = f"(() => {{ const d = {DRAWN}.filter((x) => x.src || x.letter); return d.length === 2 && d.every((x) => x.ok); }})()"
+    assert wait_for(browser, lines, 20.0), browser.evaluate(DRAWN)
+    assert browser.evaluate("state.selected") is None
+    browser.evaluate("window.__release()")
+    assert wait_for(browser, f"(() => {{ const d = {DRAWN}; return state.selected !== null && d.length === 3 && d.every((x) => x.ok); }})()", 20.0), browser.evaluate(DRAWN)
+
+
+def test_a_picture_that_does_not_load_leaves_the_letter(browser, served, monkeypatch, tmp_path):
+    picture(tmp_path, monkeypatch, "not a picture")
+    open_v3(browser, served, msgs=thread("AUA"))
+    labelled(browser, [0, 2])
+    assert wait_for(browser, f"{DRAWN}.every((x) => !x.src && x.letter)", 10.0), browser.evaluate(DRAWN)
+    assert [w["letter"] for w in browser.evaluate(WHO)] == [DISPLAY[0]] * 2
 
 
 def test_a_session_that_is_not_the_chat_session_draws_no_line_in_daily_mode(browser, served, monkeypatch):

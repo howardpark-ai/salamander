@@ -122,6 +122,23 @@ SALA_EXIT_END=0 end_stuck_claude "$IDA" sala-test-a "$PA"; rc=$?
 alive "$PB" && alive "$PD" && ok "every refused call left every claude running" || bad "a claude died in the gate checks"
 $T kill-session -t sala-test-z 2>/dev/null
 
+echo "== the exit dialog with 14 wrapped tasks: a relaunch answers Stay and ends nothing"
+ROWS14="subagent · mend the parser for the long import files now"
+for i in $(seq 2 14); do ROWS14="$ROWS14;shell · Run the remaining browser tests that read the changed files of part $i"; done
+n=7
+for h in 40 24; do   # 24 rows: the title has scrolled off the screen
+    size="56x$h"; n=$((n + 1)); U=$(uuid $n); S=g$n
+    python3 -c 'import sys; open(sys.argv[1], "w").close()' "$HOME/.claude/projects/x/$U.jsonl"
+    mk "$S" "$U" claude -x 56 -y "$h" -e FAKE_EXIT_DIALOG="$ROWS14" -e FAKE_EXIT_DIALOG_3=1
+    fake_up "sala-test-$S" || exit 1
+    P=$(cpid "$S")
+    out=$("$SALA" revive --force --only "sala-test-$S" 2>&1)
+    alive "$P" && [ "$(starts "$U")" = 1 ] && ! grep -q "^exit $U " "$FAKE_LOG" && ok "$size: the session and its background work are still running" || bad "$size: alive=$(alive "$P" && echo y || echo n) starts=$(starts "$U"): $out"
+    waitfor "! tmux capture-pane -p -t =sala-test-$S: | grep -q 'Exit and stop tasks'" 10 && ok "$size: the dialog was answered with Stay" || bad "$size: the dialog is still up: $out"
+    has "$out" "was still running" && bad "$size: the relaunch took it for a stuck process: $out" || ok "$size: not treated as a process that ignored /exit"
+    $T kill-session -t "sala-test-$S" 2>/dev/null
+done
+
 echo "== the dormant lane: lane fallback aws-platform → bedrock, a stuck session ended by its pid"
 export SALA_EXIT_TERM_WAIT=3 SALA_EXIT_KILL_WAIT=3
 UE=$(uuid 5) UF=$(uuid 6)
