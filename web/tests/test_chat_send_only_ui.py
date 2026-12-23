@@ -182,3 +182,25 @@ def test_a_turn_that_sent_and_then_closes_shows_only_the_send_live_and_reloaded(
         assert wait_for(browser, f"{DRAWN}.includes('Next thing?') && {DRAWN}.includes({SENT!r})", 20.0), (when, browser.evaluate(DRAWN))
         drawn = browser.evaluate(DRAWN)
         assert drawn.count(SENT) == 1 and CLOSING not in drawn, (when, drawn)
+
+
+@pytest.mark.parametrize("size", [pytest.param(PHONE, id="phone"), pytest.param(DESKTOP, id="desktop")])
+def test_a_search_result_for_a_sent_line_opens_the_chat_at_that_line(served, browser, monkeypatch, size):
+    """A line the chat session sent is found by a search and, pressed, is paged back to in its chat view and lit."""
+    monkeypatch.delenv("SALA_CHAT_FROM", raising=False)
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    monkeypatch.setenv("SALA_OWNER_NAME", OWNER)
+    root = served["settings"].sala_state_dir
+    at = int(time.time()) - 3600
+    transcript_file(served).write_text("")
+    sent, _ = CS.write_send(root, NAME, SENT, send="answer", owner=OWNER, ts_ms=at * 1000)
+    for n in range(260):     # more newer lines than the page first read, so the sent one has to be paged back to
+        CS.write_input(root, NAME, f"Note {n}.", "hook-prompt", ts_ms=(at + 10 + n) * 1000)
+    hit = f"#chat > .msg.search-hit[data-uuid='{sent}']"
+
+    open_at(browser, served, monkeypatch, "/chat", size, chat=NAME, layer=True, advanced=True)      # with Advanced on, "#s=<chat>" is its plain view
+    browser.evaluate("location.hash = '#search?q=release&front=1&back=1&unknown=1&messages=1'")
+    assert wait_for(browser, "document.querySelectorAll('#se-hits .se-link').length === 1", 15.0)
+    browser.evaluate("document.querySelector('#se-hits .se-link').click()")
+    assert wait_for(browser, f"!!document.querySelector(\"{hit}\")", 15.0), browser.evaluate(DRAWN)
+    assert SENT in browser.evaluate(f"document.querySelector(\"{hit}\").innerText")

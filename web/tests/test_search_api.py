@@ -149,3 +149,25 @@ def test_a_search_quotes_none_of_the_words_the_chat_screen_leaves_out(api, monke
     assert found() == {"old", "final", "send", "err", "other"}
     CS._mark_sends_only(state, CS.write_stem(state, "alpha-main"), int((T.NOW - 3600) * 1000))
     assert found() == {"old", "send", "err", "other"}
+
+
+def test_a_search_reads_the_chat_sessions_sent_lines_as_its_messages(api, monkeypatch):
+    """What the chat session sent (`sala chat send`) is what its chat shows: a search of messages finds each line, opens it by the line's own id, and with tool
+    calls ticked too the call that sent it is not found a second time; the turn's unsent words stay unfound."""
+    client, tree = api
+    state = tree.root / "sala-state"
+    monkeypatch.setenv("SALA_CHAT_SESSION", "alpha-main")
+    at = int((T.NOW - 1800) * 1000)
+    sent, _ = CS.write_send(state, "alpha-main", "quill goes to you", send="answer", owner="Owner", ts_ms=at)
+    CS._mark_sends_only(state, CS.write_stem(state, "alpha-main"), int((T.NOW - 3600) * 1000))
+    tree.write(T.SID_FRONT, T.tool_call("Bash", {"command": "sala chat send 'quill goes to you'"}, 1801 / 3600, "call")
+               + T.tool_call("Bash", {"command": "grep quill notes"}, 0.4, "grep") + T.text("assistant", "quill kept to itself", 0.3, "final"))
+
+    d = client.get("/api/search", params={"q": "quill", "tools": "0"}).json()
+    assert [(x["uuid"], x["target"], x["name"], x["kind"], x["ts"], x["pos"], x["sent"]) for x in d["results"]] == [(sent, sent, "alpha-main", "messages", at, None, True)]
+    assert "quill goes to you" == "".join(p[0] for p in d["results"][0]["snippet"])
+    both = client.get("/api/search", params={"q": "quill"}).json()
+    assert [x["uuid"] for x in both["results"]] == ["grep", sent] and both["matches"] == 2
+    assert both["counts"]["content"]["tools"] == 1 and both["counts"]["content"]["messages"] == 1
+    calls = client.get("/api/search", params={"q": "quill", "messages": "0"}).json()
+    assert [x["uuid"] for x in calls["results"]] == ["grep", "call"]      # messages off: the sending call is found as a tool call

@@ -328,6 +328,21 @@ def _lines(rows: list[dict], mark, by: str = "human") -> list[_Line]:
     return out
 
 
+def sent_lines(state_dir: Path, session: str, owner: str) -> list[tuple[str, int, str]]:
+    """(id, ts in ms, words as drawn) of each line `sala chat send` wrote that the chat session's thread draws, oldest first, from the live window the thread
+    itself reads: what a search matches as that session's messages (search.py)."""
+    rows = CS.lines(Path(state_dir), session)
+    queued = CS.send_states(rows, SUP.released_at(state_dir))
+    mark = CT._mark_re(owner)
+    out = []
+    for ln in _lines(rows, mark):
+        if ln.sent and ln.shown and ln.words and queued.get(ln.r["id"], DQ.SHOWN) == DQ.SHOWN:
+            m = _built(ln.r, ln.role, mark)
+            if m is not None:
+                out.append((ln.r["id"], ln.ts, _words(m)))
+    return out
+
+
 def peer_candidate(r: dict, peer: bool, shown: bool) -> str | None:
     """The body of a store line `r` a hold may keep out of the chat: a reply the screen draws, to the owner, of a turn a delivered message started (`peer`), not
     written by the reconcile job and with a text body; None for any other line."""

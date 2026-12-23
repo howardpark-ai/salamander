@@ -27,7 +27,10 @@ through the parent's record of it (the call's tool_result carries `toolUseResult
 call is not found.
 
 A search quotes no word the chat screen leaves out: from the chat session's switch to sent lines (`quiet`, chatstore.sends_only_since), the text of its own turns,
-mid-turn or final, is no match. Its tool calls (what it sent is in one), an API error's line and its subagents' words are matched as ever.
+mid-turn or final, is no match. Its tool calls, an API error's line and its subagents' words are matched as ever.
+
+What the chat session sent (`sala chat send`) is its message: the lines its chat shows (`sent`, chatview.sent_lines) are matched as "messages", each a result
+that opens at the line's own id (`sent`: true, `pos` null). While messages are asked for, the tool call that sent a matched line is not found a second time.
 
 Role (front / background / unknown): the registry row's `role` when it has one (`spawn --role`); else what stackshot says of that
 name (the project pages' agents map, the same answer the Overview's Role column shows: `roles`; a keeper is a mark on one front or back agent and counts with that agent's role, while the old `keeper` role counts as background);
@@ -504,8 +507,28 @@ def _epoch(ts: str | None) -> float | None:
         return None
 
 
+SEND_CALL = re.compile(r"\bsala\s+chat\s+send\b")
+SEND_WAIT_S = 120.0     # the longest a `sala chat send` call takes to store its line
+
+
+def _sends(params: Params, directory: Directory, sent) -> tuple[Agent | None, list]:
+    """(the chat session's agent, the (ts in s, id, words) of its sent lines in range that hold every word), from `sent` (run's)."""
+    if not sent:
+        return None, []
+    ref, lines = sent
+    found = [a for a in directory.by_sid.values() if SREF.is_ref(SimpleNamespace(name=a.name, agent_id=a.key), ref)]
+    agent = next((a for a in found if a.live), found[0] if found else Agent(key=ref, name=ref, role="unknown", live=False, registered=False))
+    out = []
+    for rid, ts_ms, text in lines:
+        ts, low = ts_ms / 1000, text.lower()
+        if params.since <= ts <= params.until and all(w in low for w in params.words):
+            out.append((ts, rid, text))
+    return agent, out
+
+
 def run(params: Params, projects_dir: Path, registry_path: Path, roles: dict[str, dict],
-        deadline_s: float = DEADLINE_S, cap: int = CAP, now: float | None = None, clock=time.monotonic, quiet: tuple[str, int] | None = None) -> dict:
+        deadline_s: float = DEADLINE_S, cap: int = CAP, now: float | None = None, clock=time.monotonic, quiet: tuple[str, int] | None = None,
+        sent: tuple[str, list] | None = None) -> dict:
     """The answer to one search (see the module's docstring and GET /api/search for its shape)."""
     t0 = clock()
     deadline = t0 + deadline_s
@@ -520,6 +543,24 @@ def run(params: Params, projects_dir: Path, registry_path: Path, roles: dict[str
     seq = 0
     timed_out = False
     scanned = 0
+
+    def keep(ts: float, hit: dict) -> None:
+        nonlocal seq
+        seq += 1
+        item = (ts, seq, hit)
+        if len(heap) < cap:
+            heapq.heappush(heap, item)
+        elif item[:2] > heap[0][:2]:
+            heapq.heapreplace(heap, item)
+
+    chat, said = _sends(params, directory, sent)
+    for ts, rid, text in said:
+        agg[(chat.role, "messages")] += 1
+        if chat.role in params.agents and "messages" in params.content:
+            keep(ts, {"agent": chat.key, "name": chat.name, "role": chat.role, "sub": False, "kind": "messages", "tool": "", "session": "", "uuid": rid,
+                      "ts": int(ts * 1000), "snippet": snippet(text, rx), "pos": None, "target": rid, "sent": True})
+    unclaimed = [ts for ts, _rid, _text in said] if "messages" in params.content else []      # sent lines a call has yet to be taken for
+
     for tf in files:
         if clock() > deadline:
             timed_out = True
@@ -567,21 +608,21 @@ def run(params: Params, projects_dir: Path, registry_path: Path, roles: dict[str
                     low_t = text.lower()
                     if not all(w in low_t for w in params.words):
                         continue
+                    if unclaimed and kind == "tools" and agent is chat and not tf.sub and SEND_CALL.search(text):
+                        twin = next((t for t in unclaimed if -1 <= t - ts <= SEND_WAIT_S), None)
+                        if twin is not None:
+                            unclaimed.remove(twin)
+                            continue
                     agg[(cat, kind)] += 1
                     if cat not in params.agents or kind not in params.content:
                         continue
-                    seq += 1
                     parts = snippet(text, rx)
                     hit = {"agent": agent.key, "name": agent.name, "role": agent.role, "sub": tf.sub, "kind": kind, "tool": tool,
                            "session": tf.sid, "uuid": d.get("uuid") or "", "ts": int(ts * 1000), "snippet": parts,
                            "pos": None if tf.sub else at, "target": "" if tf.sub else d.get("uuid") or ""}
                     if tf.sub:
                         hit["_file"], hit["_agentId"] = tf.path, d.get("agentId")
-                    item = (ts, seq, hit)
-                    if len(heap) < cap:
-                        heapq.heappush(heap, item)
-                    elif item[:2] > heap[0][:2]:
-                        heapq.heapreplace(heap, item)
+                    keep(ts, hit)
         if timed_out:
             break
     matches = sum(n for (c, k), n in agg.items() if c in params.agents and k in params.content)
