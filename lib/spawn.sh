@@ -270,7 +270,7 @@ suggest_name() {  # <page key> <role> [prefix] [new] [real] → see the header (
     # so no record can know it; a record that is missing, stale or does not list the project is no ground for -main), then random words. Each is free by sala's own check (name_taken: a tmux
     # session, a live claude, any project's map); stackshot's name check (agent_name_check, common.sh) then picks the first it calls valid for the project, and when it is unavailable
     # (a 404, no client, a connection error, not JSON, a timeout) the first candidate is the answer, as it was before the check existed.
-    local -a cands=(); local picked crc dup c2
+    local -a cands=(); local picked crc dup c2 page
     if [ "$role" = front ] && [ $((${#p} + 5)) -le "$max" ] && { { [ "$known" = 1 ] && [ "${n:-0}" = 0 ]; } || { [ "$known" = 0 ] && [ "$isnew" = 1 ]; }; } && ! name_taken "$p-main"; then
         cands+=("$p-main")
     fi
@@ -281,7 +281,8 @@ suggest_name() {  # <page key> <role> [prefix] [new] [real] → see the header (
         [ "$dup" = 1 ] || name_taken "$cand" || cands+=("$cand")
     done
     if [ ${#cands[@]} -gt 0 ]; then
-        picked=$(agent_name_check "$key" "${cands[@]}"); crc=$?
+        page=$(project_hub_key "$key")   # asked on the page the agent will be listed on (the spawn's GKEY): a sub-page holds no agents map, so stackshot answers hub for every name there
+        picked=$(agent_name_check "${page:-$key}" "${cands[@]}"); crc=$?
         case "$crc" in
             0) echo "$picked"; return 0 ;;
             2|3) # stackshot ANSWERED and calls none valid (3: one of them is already listed, i.e. ours): a numbered name would be one it was never asked about, possibly unusable
