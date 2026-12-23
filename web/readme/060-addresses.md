@@ -43,8 +43,8 @@ characters). The command (`SALA_WEB_SALA_CMD`, default `sala`, found on PATH or 
 in the background when a read finds the last one older than 10 minutes, never for a request; when it fails, times out (5 s; the command and
 its children are stopped) or prints nothing the key is not there, and that result is kept for the same 10 minutes. The page shows the line as the last row of the ⋯ menu (`v3.js` reads a copy of the page's own `api/config` answers, so it adds no request).
 
-**The sender line.** On the page the first reply of each run of consecutive replies has a line above it with a small avatar (the name's first
-code point) and the sender's name; the owner's own messages have none and stay on the right. `static/v3-names.js` adds the line after the thread
+**The sender line.** On the page the first reply of each run of consecutive replies has a line above it with a small avatar and the sender's name
+(the avatar is the session's picture, else the name's first code point; see *Session pictures* below); the owner's own messages have none and stay on the right. `static/v3-names.js` adds the line after the thread
 is drawn (a `MutationObserver` on `#chat`, one pass per batch of changes, the cost kept in the performance mark `v3-names:pass`); `renderMessage`
 and the chat layer's `nodeOf` are untouched. A message of tool calls and thinking alone (`.tools-only`) and a hidden one neither start nor end
 a run; an owner's bubble, one still on its way too, ends it. In daily mode the name is the chat session's display name, only in the chat
@@ -52,6 +52,11 @@ session's own thread: `GET /api/config` carries it as `chatName` (`config.chat_n
 capitalized, at most 40 characters; the key is not there when no chat session is set, which is the one change to the `api/config`
 answer that the page reads). In advanced mode (the attribute `data-advanced` on `<html>`, which a later stage writes) it is the open
 session's name. The avatar's accessible text is `v3.names.avatar`. The look is `static/v3-names.css`, every rule under `html[data-ui="v3"]`.
+**Session pictures.** A file `<session name>.svg` (or `.png`, `.webp`, `.jpg`) in the folder `avatars` beside sala's config file
+(`~/.config/salamander/avatars/`) is that session's avatar, on the sender line and on the phone's pill; a new or changed file shows at the next
+load of the page, with no release and no restart. `GET /api/config` lists them as `avatars` (no key when there is none) and
+`GET /api/avatar/<session>` serves one. With no file, or one that does not load, the avatar is the letter.
+
 Tests: `tests/test_v3_names.py` (the config key, the page, the sheet's scope, the words) and `tests/test_v3_names_ui.py` (browser).
 
 On the page the open session's work is one small spinner (`#v3-work`, `role="status"`, `aria-live="polite"`, labelled `v3.work.label`) between the

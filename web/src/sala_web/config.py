@@ -22,6 +22,10 @@ def card_on(name: str) -> bool:
     return sala_setting(name, "off").lower() in ("1", "on", "yes", "true")
 
 
+def _config_path() -> str:
+    return os.environ.get("SALA_CONFIG") or str(Path.home() / ".config" / "salamander" / "config")
+
+
 def sala_setting(name: str, default: str = "") -> str:
     """One sala setting, the way sala reads it: the process environment wins, else the line `NAME=value` in sala's config file
     ($SALA_CONFIG, default ~/.config/salamander/config; read as text, never sourced, so a quoted value, a trailing `# note`, an
@@ -30,7 +34,7 @@ def sala_setting(name: str, default: str = "") -> str:
     v = os.environ.get(name)
     if v:
         return v
-    path = os.environ.get("SALA_CONFIG") or str(Path.home() / ".config" / "salamander" / "config")
+    path = _config_path()
     found = ""
     try:
         with open(path, encoding="utf-8") as f:
@@ -189,6 +193,25 @@ def chat_name() -> str:
         return v
     last = chat_session().rsplit("-", 1)[-1]
     return last[:1].upper() + last[1:]
+
+
+AVATAR_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp", ".jpg": "image/jpeg"}
+
+
+def avatars() -> dict[str, tuple[Path, int]]:
+    """The sessions that have a picture of their own: a file `<session name>.svg` (or .png, .webp, .jpg) in the folder `avatars` beside sala's
+    config file; of two for one session the newer counts. Each with its file's change time. Read on each call, so a picture put there or
+    changed shows at the next page load, with no restart."""
+    found: dict[str, tuple[Path, int]] = {}
+    try:
+        for p in (Path(_config_path()).parent / "avatars").iterdir():
+            if p.suffix in AVATAR_TYPES and SESSION_NAME_RE.fullmatch(p.stem) and p.is_file():
+                at = p.stat().st_mtime_ns
+                if p.stem not in found or at > found[p.stem][1]:
+                    found[p.stem] = (p, at)
+    except OSError:
+        pass
+    return found
 
 
 def owner_name() -> str:
