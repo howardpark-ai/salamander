@@ -116,9 +116,6 @@
 <script src="static/colortool-sala.js?v={{v}}"></script>
 <!-- a sign-in proxy in front (signin.js): in the head, so it hears every request and has the address right before another script reads it -->
 <script src="static/signin.js?v={{v}}"></script>
-<script src="static/vendor/marked.min.js?v={{v}}"></script>
-<script src="static/vendor/purify.min.js?v={{v}}"></script>
-<script src="static/vendor/cm6-composer.min.js?v={{v}}"></script>
 <!--chatboot--><!-- on the chat session's address nothing of the page with no session shows while it loads (chatboot.js); the server drops this block when no chat session is set -->
 <script src="static/chatboot.js?v={{v}}" data-chat-session="{{chatSession}}"></script><!--/chatboot-->
 <!-- the look's additions: the code face (D2Coding, served from static/fonts, so code looks the same on every device) and what a plain stylesheet rule does not make
@@ -743,6 +740,10 @@
   <div id="shell-scrim" class="shell-scrim"></div>
 </div>
 <div id="drop-hint" data-i18n="ui.cmp.drop">Drop files to attach</div>
+<!-- the vendor libraries, for the scripts below only: here and not in the head, where they held the first paint back (the composer's bundle is the biggest file but app.js) -->
+<script src="static/vendor/marked.min.js?v={{v}}"></script>
+<script src="static/vendor/purify.min.js?v={{v}}"></script>
+<script src="static/vendor/cm6-composer.min.js?v={{v}}"></script>
 <script src="static/i18n-en.js?v={{v}}"></script>
 <script src="static/i18n-ko.js?v={{v}}"></script>
 <script src="static/i18n.js?v={{v}}"></script>
