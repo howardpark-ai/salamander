@@ -5,7 +5,7 @@ Under the state dir, each mode 600:
   push-vapid.pem           this server's key pair, made the first time a page asks for the public key. Only the public key ever leaves
                            this module (`Store.public_key`).
   push-subscriptions.json  [{"endpoint", "p256dh", "auth", "lang", "device"}], one per browser or app that turned notifications on.
-                           "device" is "app" (the Android app), "phone" (a browser on an Android phone) or "browser" (any other);
+                           "framed" is false for a page on an origin that does not serve the board (else absent). "device" is "app" (the Android app), "phone" (a browser on an Android phone) or "browser" (any other);
                            a record saved before devices were marked has none.
 
 So that a phone does not ring twice, the app's subscription replaces every one that may be a phone browser's (a "phone" one, or an

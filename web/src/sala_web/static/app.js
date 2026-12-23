@@ -2918,6 +2918,7 @@ const navRecord = (s) => {
   return { layers: Array.isArray(r.layers) ? r.layers.filter((x) => layers[layerKind(x)]) : [], idx: r.idx, ...(typeof r.under === "string" ? { under: r.under } : {}) };
 };
 function navWrite(st, hash, push) {
+  if (hash === nav.entry) { nav.entry = null; if (!push) { st = { ...st, idx: ++nav.idx }; push = true; } }   // a board page opened from a link is an entry in either mode, so Back returns to where the link was
   nav.cur = st;
   try { history[push ? "pushState" : "replaceState"]({ sala: st }, "", SalaAddress.url(hash || "")); }
   catch { /* a browser refusing (too many writes in a row): the page still changes */ }
@@ -3029,8 +3030,11 @@ document.addEventListener("click", (e) => {
   if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
   const a = e.target.closest("a[href]");
   if (!a || (a.target && a.target !== "_self" && a.target !== "_blank") || a.origin !== location.origin) return;
-  const view = SalaAddress.read(a);
+  // a board's item, canvas or project page opens in the shell's frame, so the rail and the tab bar stay; a new tab or a document load would draw the board's page alone
+  // except a row title the board's home, drawn in this page, opens in its item sheet: its script listens after this one and leaves a defaultPrevented click alone
+  const view = SalaAddress.read(a) || (a.hasAttribute("download") || window.ssBrief?.takes?.(a) ? null : SalaAddress.board.page(new URL(a.href)));
   if (!view) return;
+  if (!SalaAddress.read(a) && view !== here()) nav.entry = view;
   e.preventDefault();
   // the lane page's Back button, when the Overview is the entry under it: the browser's Back, so the history keeps no
   // second Overview entry; else it is the link it looks like

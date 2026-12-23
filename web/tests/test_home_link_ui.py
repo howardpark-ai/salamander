@@ -41,7 +41,6 @@ PAGES = {
     "jobs": ("/jobs", "/jobs"),
     "job": ("/jobs/nightly-sync", "/jobs/{name}"),
     "job on a machine": ("/jobs/nightly-sync/on/box-b", "/jobs/{name}/on/{machine}"),
-    "board": ("/board?/closed", "/board"),
     "new": ("/new", "/new"),
     "side": ("/side", "/side"),
     "terminal": ("/terminal?arg=demo", "/terminal"),
@@ -49,6 +48,8 @@ PAGES = {
 # the routes that show the chat (or a session's own view of it): no logo there, by the rule
 CHAT_VIEWS = {"/": "the root opens the chat (or the Overview when no chat session is set)", "/chat": "the chat view",
               "/s/{name:path}": "a session's own view: the conversation, like the chat"}
+# pages whose header has no logo, each with the reason; their way to the chat is the rail or the tab bar (test_entry_navigation_ui.py holds that both are drawn there)
+NO_LOGO = {"/board": "the board's view has no icon"}
 # the views the v3 page does not have at all (v3-advanced.js, "never": an address of one opens the chat in its place); none today
 CLOSED_ON_V3: dict[str, str] = {}
 # the routes that are not a page of the app (a person never reads them as one): data, an asset, a redirect, a plain-text log
@@ -81,10 +82,10 @@ def test_every_page_the_app_serves_is_in_the_list(tmp_path):
     listed = {route for _, route in PAGES.values()}
     routes = _routes(tmp_path)
     unknown = [p for p in routes
-               if p not in listed and p not in CHAT_VIEWS and p not in NOT_PAGES and p not in CLOSED_ON_V3 and not any(p.startswith(x) for x in NOT_PAGE_PREFIXES)]
+               if p not in listed and p not in CHAT_VIEWS and p not in NO_LOGO and p not in NOT_PAGES and p not in CLOSED_ON_V3 and not any(p.startswith(x) for x in NOT_PAGE_PREFIXES)]
     assert not unknown, (f"a route of the app is no listed page, chat view or known non-page: {unknown}. A page that is not the chat needs the sala logo link in its header "
                          f"(v3-bar.css #v3-home) and a line in PAGES; a route that is not a page goes in NOT_PAGES with its reason")
-    gone = [p for p in listed | set(CHAT_VIEWS) | set(CLOSED_ON_V3) if p not in routes]
+    gone = [p for p in listed | set(CHAT_VIEWS) | set(NO_LOGO) | set(CLOSED_ON_V3) if p not in routes]
     assert not gone, f"a listed route the app no longer has: {gone}"
 
 
@@ -94,9 +95,6 @@ ADVANCED = {"machines", "usage", "lane", "new", "side", "list"}
 
 def _open(browser, served, monkeypatch, name, size, scheme="dark"):
     path = PAGES[name][0]
-    if name == "board":   # the board's page is in the shell only when the board is on the page's own origin: the stub board the test server serves
-        from helpers_board_stub import BASE
-        monkeypatch.setenv("SALA_BOARD_URL", served["url"] + BASE)
     if name in ADVANCED:
         req = urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"v3Advanced": True}).encode(), method="PUT", headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=10) as r:
@@ -112,7 +110,7 @@ def _open(browser, served, monkeypatch, name, size, scheme="dark"):
         # terminal.js adds the frame after api/config answers and moves focus into it when it loads: a Tab pressed before that loses the focus it gave
         assert wait_for(browser, "document.activeElement && document.activeElement.tagName === 'IFRAME'", 30.0), f"{name}: the terminal's frame did not take the focus"
     else:
-        open_at(browser, served, monkeypatch, path if name == "board" else "/v3" + path, size, scheme=scheme, ready="")   # /v3/<view> is a 302 to the view; a plain view path would open the old page in these tests (conftest old_url)
+        open_at(browser, served, monkeypatch, "/v3" + path, size, scheme=scheme, ready="")   # /v3/<view> is a 302 to the view; a plain view path would open the old page in these tests (conftest old_url)
         assert wait_for(browser, "document.body.classList.contains('overview-open') || document.body.classList.contains('new-open') || "
                                  "document.body.classList.contains('search-open') || document.body.classList.contains('harness-open') || document.body.classList.contains('jobs-open') || document.body.classList.contains('board-open')", 30.0), f"{name}: no page opened"
         # a page that reads nothing of the session list is drawn before api/chat answers, and that answer gives the tab bar's Chat tab and the wordmark their address

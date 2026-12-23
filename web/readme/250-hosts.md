@@ -13,6 +13,10 @@ The sidebar's links to the board (Your move, Working, Awaiting deploy, Waiting, 
 
 The path prefix (`SALA_WEB_PATH_PREFIX`) may also arrive per request: a trusted proxy (one that passes the `SALA_TRUSTED_PROXY_KEY_FILE` key check) can send it in `X-Forwarded-Prefix`, so one door of the app is served under a prefix while the others stay at the root. A value that is not a plain path (a `.` or `..` segment, a space, over 100 characters) or a request without the right key is ignored and the setting stays in force. `tests/test_prefix_header.py` covers each case.
 
+**No view without the navigation.** Where the board is on the page's own origin, a press on a link to a board's item, brief, canvas, project or closed page opens it in the
+Board view (`static/address.js` `board.page`), not in a new tab or as a document load, and the item sheet ends at the rail and the tab bar. A link opened from outside
+the page (mail, another site) reaches the board's server directly, and what it draws is that server's.
+
 An address meant for the Android app alone may be marked by the proxy in front of it with the request header `X-Sala-Door: app` (set on that address, deleted from any incoming request on every other one). sala-web then answers `GET /app-update/latest` and `GET /app-update/apk` with no sign-in, and only those; the value must be exactly `app`. Nothing sends the header unless that proxy does, so without it every request is the normal door.
 
 An address meant for a relay on another box alone may be marked `X-Sala-Door: key` the same way (set there, deleted elsewhere): sala-web then answers a request only when it carries the trusted-proxy key (`SALA_TRUSTED_PROXY_KEY_FILE`), and gives every other request on that address a bare 401 with an empty body, websockets closed. A refusal there leaves a one-line warning in the log (method, path, reason, answer and how long ago the last call was accepted; at most one line per reason and answer per minute; never the key or the query string).

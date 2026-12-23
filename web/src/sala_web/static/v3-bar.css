@@ -90,7 +90,7 @@ html[data-ui="v3"] body.top-menu-open #v3-bar #top-tools { display: flex; }
 
 /* THE LOGO, on every page but the chat. The sala icon and the word, at the left of the bar, a plain link to the chat view (index.html #v3-home: href "chat"; the page's link handler
    opens the view in place, a modified click or a new tab loads /chat, which the server serves as the chat view). The views that are not the chat are the Overview (its tabs and a lane's
-   page), New session (and the quick form), Search and Harness: the body's class names them, so the chat, a session's view and the item sheet keep the bar as it is.
+   page), New session (and the quick form), Search and Harness (not the board's view, whose way to the chat is the rail or the tab bar): the body's class names them, so the chat, a session's view and the item sheet keep the bar as it is.
    44 px high and 44 wide at least (the bar is 45 px high on every page: the buttons keep their 36 px, centred), colours of the page's own tokens (both themes
    define them), the drawer's button's focus ring drawn inside the link. On a phone with Advanced on, the drawer's button (36 px and its 8 px margin) is at the left of the same
    cell and the logo starts after it. */
@@ -110,7 +110,6 @@ html[data-ui="v3"] body.new-open #v3-bar #v3-home { display: inline-flex; }
 html[data-ui="v3"] body.search-open #v3-bar #v3-home { display: inline-flex; }
 html[data-ui="v3"] body.harness-open #v3-bar #v3-home { display: inline-flex; }
 html[data-ui="v3"] body.jobs-open #v3-bar #v3-home { display: inline-flex; }
-html[data-ui="v3"] body.board-open #v3-bar #v3-home { display: inline-flex; }
 html[data-ui="v3"] body.overview-open #v3-bar { min-height: 45px; grid-template-columns: auto minmax(0, 1fr) fit-content(26%) auto; }   /* no tabs on these pages: the tabs' 196 px minimum goes, so the logo, the buttons and a 390 px bar fit */
 html[data-ui="v3"] body.new-open #v3-bar { min-height: 45px; grid-template-columns: auto minmax(0, 1fr) fit-content(26%) auto; }
 html[data-ui="v3"] body.search-open #v3-bar { min-height: 45px; grid-template-columns: auto minmax(0, 1fr) fit-content(26%) auto; }
