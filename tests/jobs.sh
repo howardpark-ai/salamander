@@ -733,6 +733,37 @@ out=$(menv $S job remove mj --checkout "$W" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ ! -e "$WSVC" ] && [ ! -e "$WTMR" ] && [ -f "$MSVC" ] && [ -f "$MTMR" ] && case "$out" in *"git -C $W add -- units/mj/systemd/mj.service units/mj/systemd/mj.timer"*) true;; *) false;; esac \
     && ok "main repo, --checkout: remove deletes from the worktree only" || bad "main repo remove --checkout (exit $rc): $out; production: $(ls "$M/units/mj/systemd" 2>&1)"
 
+# ---- remove drops the job's rows from the machine's own config tables; a removal aimed at another checkout keeps them ---------------
+CF=$T/xdgrm/salamander; mkdir -p "$CF" "$SALA_STATE_DIR/failed"
+printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' cfg "$M" 'units/{name}/systemd' - pr projects/example cfg-agent - example-org/team-config > "$T/pr.tsv"
+mkjob() {  # <name>: a job of the flow-main repo, committed, with a worktree $T/wt-<name> that has it
+    menv $S job add "$1" --repo cfg --script "$M/scripts/job.sh" --schedule daily --description 'row job' --lane none --project projects/example > /dev/null 2>&1
+    $G -C "$M" add -A; $G -C "$M" commit -q -m "$1"; $G -C "$M" worktree add -q "$T/wt-$1" -b "b-$1"
+}
+tables() {  # <name>: rows for the job, and beside them rows that must stay
+    printf '# %s\tnote\n%s\talpha\n%s-two\tbeta\n' "$1" "$1" "$1" > "$CF/job-boards.tsv"
+    printf '\357\273\277%s.timer\tone\r\nother\ttwo\r\n' "$1" > "$CF/job-descriptions.ko.tsv"
+    printf '@group\tG\n%s\tG\n%s*\tG\n' "$1" "$1" > "$CF/job-groups.tsv"
+    printf '%s.service\t0\twhy\nother-*\t0\n' "$1" > "$CF/job-flow.tsv"
+    rm -rf "$T/before"; cp -r "$CF" "$T/before"
+}
+left_only() {  # <name>: the job's own rows are gone and every other byte is as it was
+    printf '# %s\tnote\n%s-two\tbeta\n' "$1" "$1" | cmp -s - "$CF/job-boards.tsv" \
+        && printf '\357\273\277other\ttwo\r\n' | cmp -s - "$CF/job-descriptions.ko.tsv" \
+        && printf '@group\tG\n%s*\tG\n' "$1" | cmp -s - "$CF/job-groups.tsv" && printf 'other-*\t0\n' | cmp -s - "$CF/job-flow.tsv"
+}
+mkjob rj; tables rj
+out=$(XDG_CONFIG_HOME=$T/xdgrm menv $S job remove rj --checkout "$T/wt-rj" 2>&1); rc=$?
+[ "$rc" = 0 ] && diff -r "$T/before" "$CF" > /dev/null && case "$out" in *"rows for rj are kept"*) true;; *) false;; esac \
+    && ok "remove aimed at another checkout of a flow-main repo keeps the config rows" || bad "remove --checkout, config rows (exit $rc): $out"
+mkjob rk; tables rk; : > "$SALA_STATE_DIR/failed/rk.service"
+out=$(XDG_CONFIG_HOME=$T/xdgrm menv $S job remove rk 2>&1); rc=$?
+[ "$rc" = 0 ] && left_only rk && ok "remove drops the job's config rows and no others" || bad "remove, config rows (exit $rc): $out; $(head "$CF"/*)"
+[ ! -e "$SALA_STATE_DIR/failed/rk.service" ] && ok "remove clears the failed-run marker" || bad "remove left failed/rk.service"
+mkjob rp; tables rp
+out=$(XDG_CONFIG_HOME=$T/xdgrm SALA_JOB_USER_DIR=$MU SALA_JOB_SYSTEM_DIR=$T/ms SALA_JOB_REPOS=$T/pr.tsv $S job remove rp --checkout "$T/wt-rp" 2>&1); rc=$?
+[ "$rc" = 0 ] && left_only rp && ok "remove through a worktree of a flow-pr repo drops the config rows" || bad "flow-pr remove, config rows (exit $rc): $out"
+
 # ---- the units ---------------------------------------------------------------------------------------------------------------------
 grep -q '^PathChanged=%h/.config/systemd/user$' "$ROOT/systemd/sala-unit-gaps.path" && grep -q '^PathChanged=/etc/systemd/system$' "$ROOT/systemd/sala-unit-gaps.path" && grep -q '^Unit=sala-unit-gaps.service$' "$ROOT/systemd/sala-unit-gaps.path" \
     && grep -q '^ExecStart=%h/.local/bin/salamander job check --post --quiet$' "$ROOT/systemd/sala-unit-gaps.service" && ok "sala-unit-gaps.path watches both unit folders and starts the check" || bad "the path unit or its service changed shape"
