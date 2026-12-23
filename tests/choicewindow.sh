@@ -40,6 +40,51 @@ EIGHTH=$(python3 -c 'print(chr(0x2594) * 60)')
 { echo "● Esc to cancel"; for i in $(seq 1 4); do echo "● line $i"; done; echo "$RULE"; echo "❯ "; echo "$RULE"; echo "  ? for shortcuts"; } > "$D/idle2"
 { echo "❯ 2. my own numbered message"; echo "● Fine."; echo "$RULE"; echo "❯ "; echo "$RULE"; echo "  ? for shortcuts"; } > "$D/idle3"
 
+# the exit dialog with 14 wrapped tasks in a 56-column pane: its title is more than 24 non-blank lines above the last one
+dialog() {
+    echo "● Done."; echo; echo " Background work is running"; echo " The following will stop when you exit:"; echo
+    echo "  subagent · mend the parser for the long import files"
+    echo "  subagent · check the chat scroll on a narrow phone in"
+    echo "       CI"
+    echo "  subagen · load the chat messages a page at a time from"
+    echo "  t      start"
+    for i in 1 2 3 4 5; do echo "  shell · Run the other tests that read the changed"; echo "       files, …"; done
+    echo "  shell · Run the remaining browser tests that read"; echo "       the cha…"
+    echo "  shell · cd"; echo "       /data/x/project/.claude/worktrees/agent-a2…"
+    echo "  shell · /data/x/.local/bin/run --mem 16G"; echo "       --timeout 4…"
+    echo "  shell · Apply the fix and run the Back tests on"; echo "       the box"
+    echo; echo "  ❯ 1. Exit and stop tasks"; echo "    2. Move to background and exit"; echo "    3. Stay"; echo "  enter to confirm · esc to cancel"
+}
+dialog > "$D/exit14"
+# a reply that quotes the whole dialog, with the prompt box under it
+{ dialog; echo; echo "● That is the dialog the CLI showed."; echo "$RULE"; echo "❯ "; echo "$RULE"; echo "  ? for shortcuts"; } > "$D/exitquote"
+# the quoted choices alone, the prompt box under them
+{ echo "● The dialog's choices read:"; echo "    1. Exit and stop tasks"; echo "    2. Move to background and exit"; echo "    3. Stay"; echo "$RULE"; echo "❯ "; echo "$RULE"; echo "  ? for shortcuts"; } > "$D/exitquote2"
+# a window taller than the reader's 14 lines: its question is above what is read
+{ echo "● Done."; echo; echo "$RULE"; echo " Which of these should run after the change that moves"; echo " the chat pages onto the new loader is in, given that"
+  for i in $(seq 1 14); do echo " part $i of a long explanation that goes on and on, and"; done
+  echo " the cha…"; echo; echo " ❯ 1. Run them all"; echo "   2. Run the browser ones"; echo "   3. Skip"; echo; echo " Enter to select · Esc to cancel"; } > "$D/tall"
+$T new-session -d -s w-exit14 -x 56 -y 40 -c "$HOME" "cat $D/exit14; sleep 600"
+$T new-session -d -s w-exittall -x 56 -y 24 -c "$HOME" "cat $D/exit14; sleep 600"
+$T new-session -d -s w-exitquote -x 56 -y 50 -c "$HOME" "cat $D/exitquote; sleep 600"
+$T new-session -d -s w-exitquote2 -x 56 -y 40 -c "$HOME" "cat $D/exitquote2; sleep 600"
+$T new-session -d -s w-tall -x 56 -y 40 -c "$HOME" "cat $D/tall; sleep 600"
+for w in exit14 exittall exitquote exitquote2 tall; do waitfor "tmux capture-pane -p -t w-$w | grep -q ." 20; done
+sleep 0.3
+n=$(tmux capture-pane -p -t w-exit14 | grep -v '^[[:space:]]*$' | awk '/Background work is running/ { t = NR } END { print t ? NR - t + 1 : 0 }')
+[ "$n" -gt 24 ] && ok "fixture: the title is $n non-blank lines from the end" || bad "fixture: the title is $n lines from the end"
+tmux capture-pane -p -t w-exittall | grep -q "Background work is running" && bad "fixture: the title did not scroll off" || ok "fixture: the title scrolled off the 24-row pane"
+for w in exit14 exittall; do
+    pane_exit_dialog "w-$w" && ok "pane_exit_dialog reads $w" || bad "pane_exit_dialog misses $w"
+    r=$(sq_read "w-$w") && bad "sq_read files $w as a question: ${r##*[[:cntrl:]]}" || ok "sq_read: $w is no question for the owner"
+done
+for w in exitquote exitquote2; do
+    pane_exit_dialog "w-$w" && bad "pane_exit_dialog reads the quoted text of $w as the dialog" || ok "pane_exit_dialog: quoted text ($w) is no dialog"
+done
+r=$(sq_read w-tall); r=${r##*[[:cntrl:]]}
+case $r in "A question too long to read from the screen."*"1 Run them all"*"2 Run the browser ones"*"3 Skip"*) ok "a question that cannot be read whole is described in plain words: $r" ;; *) bad "tall window summary: $r" ;; esac
+[[ $r == *"cha…"* || $r == *"long explanation"* ]] && bad "the summary carries a cut fragment: $r" || ok "no cut fragment in the summary"
+
 for w in model theme fresh resume config idle idle2 idle3; do
     $T new-session -d -s "w-$w" -x 100 -y 30 -c "$HOME" "cat $D/$w; sleep 600" || { echo "no tmux"; exit 1; }
 done
