@@ -30,6 +30,7 @@ from sala_web import chatcausal as CC
 from sala_web import chatopen as CO
 from sala_web import chatrecord as RC
 from sala_web import chatsuperseded as CS
+from sala_web import chatstore as ST
 from sala_web import chatturns as CT
 from sala_web import outbox as OB
 from sala_web import sessions as S
@@ -245,6 +246,17 @@ def outbox(live):
 
 def open_(live, uuid="rA2", **kw):
     return call(live["url"] + "/api/chat/open", {"uuid": uuid}, **kw)
+
+
+def test_the_route_releases_a_held_promise_with_the_answer_that_keeps_it(live, monkeypatch):
+    monkeypatch.delenv("SALA_CHAT_FROM", raising=False)      # the tests' default is the old path (conftest): the held sends are read from the store
+    live["put"](two_rows_held(), notes=False)
+    state, now = live["state"], int(time.time() * 1000)
+    ST.write_send(state, NAME, "Answer A.", send="answer", owner="Rowan", ts_ms=now - 3 * MIN)
+    q = ST.write_send(state, NAME, "Looking.", send="answer", interim=True, owner="Rowan", ts_ms=now - 2 * MIN)[0]
+    a = ST.write_send(state, NAME, "Found it.", send="answer", to_id=q, owner="Rowan", ts_ms=now - MIN)[0]
+    code, doc = open_(live, a)
+    assert code == 200 and doc["released"] == [q, a]
 
 
 def test_the_route_opens_the_head_reply_once_and_types_one_prompt(live):
