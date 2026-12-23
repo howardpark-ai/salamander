@@ -730,9 +730,9 @@ call ops#310 projects/baz gamma-baz-engineer
 OP7=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT"); N7=$(mval "$OP7" arg)
 "$SALA" op --run "$OP7" >"$HOME/run7.out" 2>&1
 [ "$(mval "$OP7" state)" = stuck ] && has "$(mval "$OP7" result)" "the record does not show it" && ! tmux has-session -t "=$N7" 2>/dev/null && [ ! -e "$AUTO/$N7" ] && ok "the run is stuck on the read-back: no session, no marker" || bad "unread: state=$(mval "$OP7" state) result=$(mval "$OP7" result)"
-[ "$(grep -c '^%$' "$POSTS")" = 1 ] && has "$(<"$POSTS")" "Nobody has been asked to fix it: it needs a person." && ok "one post, and it does not claim the server will fix it" || bad "posts: $(<"$POSTS")"
+[ "$(grep -c '^%%$' "$POSTS")" = 1 ] && has "$(<"$POSTS")" "Nobody has been asked to fix it: it needs a person." && ok "one post, and it does not claim the server will fix it" || bad "posts: $(<"$POSTS")"
 S0=$(state); call ops#311 projects/baz gamma-baz-engineer
-[ "$RC" = 15 ] && has "$OUT" "'$N7' is not queued again" && [ "$(state)" = "$S0" ] && [ "$(grep -c '^%$' "$POSTS")" = 1 ] && ok "the next call for that name: exit 15, nothing queued, no second post" || bad "queued again: rc=$RC — $OUT; posts: $(<"$POSTS")"
+[ "$RC" = 15 ] && has "$OUT" "'$N7' is not queued again" && [ "$(state)" = "$S0" ] && [ "$(grep -c '^%%$' "$POSTS")" = 1 ] && ok "the next call for that name: exit 15, nothing queued, no second post" || bad "queued again: rc=$RC — $OUT; posts: $(<"$POSTS")"
 sed -i "s/^ended=.*/ended=$(($(date +%s) - 90000))/" "$DONE/$OP7.op"; call ops#312 projects/baz gamma-baz-engineer
 [ "$RC" = 0 ] && ok "a day later the name is tried again" || bad "after a day: rc=$RC — $OUT"
 rm -f "$HOME/drop-listing" "$OPS"/*.op; resetauto; rm -f "$TSV"
