@@ -209,6 +209,24 @@ def test_a_session_with_a_picture_wears_it_on_the_line_and_the_pill(browser, ser
         assert d["letter"] == "" and d["src"].startswith(f"api/avatar/{NAME}?v=") and d["fills"] and d["shown"], d
 
 
+# the session list's answer is held until window.__release(), so the thread is drawn with no session selected yet (chatlayer.js early)
+HELD_LIST = """(() => { const real = window.fetch.bind(window); let release; const gate = new Promise((r) => { release = r; });
+  window.__release = () => { release(); return ''; };
+  window.fetch = (url, opts) => String(url) === 'api/sessions' ? gate.then(() => real(url, opts)) : real(url, opts); })()"""
+
+
+def test_a_thread_drawn_before_any_session_is_selected_wears_the_picture(browser, served, monkeypatch, tmp_path):
+    picture(tmp_path, monkeypatch, PICTURE)
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": HELD_LIST})
+    open_v3(browser, served, msgs=thread("AUA"), ready=False)
+    lines = f"(() => {{ const d = {DRAWN}.filter((x) => x.src || x.letter); return d.length === 2 && d.every((x) => x.ok); }})()"
+    assert wait_for(browser, lines, 20.0), browser.evaluate(DRAWN)
+    assert browser.evaluate("state.selected") is None
+    browser.evaluate("window.__release()")
+    assert wait_for(browser, f"(() => {{ const d = {DRAWN}; return state.selected !== null && d.length === 3 && d.every((x) => x.ok); }})()", 20.0), browser.evaluate(DRAWN)
+
+
 def test_a_picture_that_does_not_load_leaves_the_letter(browser, served, monkeypatch, tmp_path):
     picture(tmp_path, monkeypatch, "not a picture")
     open_v3(browser, served, msgs=thread("AUA"))

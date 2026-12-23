@@ -42,8 +42,12 @@
   };
 
   const advanced = () => document.documentElement.hasAttribute("data-advanced");
+  // whose thread #chat shows: the open session, else the one whose thread is drawn ahead of any selection (chatlayer.js early). Selecting that
+  // session changes nothing in #chat, so the lines must name it from the start
+  const threadSession = () => String((typeof state !== "undefined" && state.selected)
+    || (document.body.classList.contains("chat-layer") && (document.getElementById("chat") || {}).dataset?.thread) || "");
   function nameNow() {
-    if (advanced()) return typeof state !== "undefined" && state.selected ? String(state.selected) : "";
+    if (advanced()) return threadSession();
     return document.body.classList.contains("chat-layer") ? chatName : "";
   }
 
@@ -88,7 +92,7 @@
   }
   function settleAll(chat) {
     const name = nameNow();
-    const session = typeof state !== "undefined" && state.selected ? String(state.selected) : "";   // the thread is the open session's
+    const session = threadSession();
     let inRun = false;
     for (const m of chat.children) {
       if (!m.classList.contains("msg")) continue;
