@@ -217,8 +217,8 @@ def test_the_log_line_names_the_account_that_called_through_sudo(env, monkeypatc
     monkeypatch.setattr(DOOR.os, "chdir", lambda path: None)
     monkeypatch.setattr(DOOR.os, "execve", ran)
     DOOR.main(["off", "swj", "--by", OWNER])
-    [line] = (env["state"] / "job-switch.log").read_text().splitlines()
-    assert (json.loads(line)["switched_by"], json.loads(line)["caller"]) == (OWNER, "first")
+    lines = [json.loads(l) for l in (env["state"] / "job-switch.log").read_text().splitlines()]
+    assert [(l["result"], l["switched_by"], l["caller"]) for l in lines] == [("started", OWNER, "first"), ("done", OWNER, "first")]
 
 
 def test_the_readme_installs_the_door_the_page_calls():

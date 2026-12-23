@@ -22,6 +22,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -390,6 +391,11 @@ def only_owner(env):
     env["mp"].setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
 
 
+def switch_lines(env, result):
+    lines = [json.loads(l) for l in (env["state"] / "job-switch.log").read_text().splitlines()]
+    return [l for l in lines if l["result"] == result]
+
+
 def refused(r) -> bool:
     return r.status_code == 403 and r.text == "owner only"
 
@@ -451,17 +457,52 @@ def test_switch_off_then_on_runs_the_verb_and_records_the_signed_in_owner(env):
     assert (row["state"], row["next"]) == ("off", None)
     assert post(env, "swj", {"state": "on"}, who=OWNER.upper()).status_code == 200
     assert not (env["state"] / "job-off" / "swj").exists() and "--user start swj.timer" in env["ctl"].read_text()
-    lines = [json.loads(l) for l in (env["state"] / "job-switch.log").read_text().splitlines()]
+    started, lines = switch_lines(env, "started"), switch_lines(env, "done")
+    assert [(l["from"], l["to"], l["enabled"]) for l in started] == [("on", "off", True), ("off", "on", False)]
     assert [(l["switched_by"], l["name"], l["from"], l["to"], l["enabled"]) for l in lines] == [(OWNER, "swj", "on", "off", False), (OWNER, "swj", "off", "on", True)]
     assert all(l["switched_at"] and l["machine"] and l["account"] for l in lines)
+
+
+@pytest.mark.parametrize("sig", ["HUP", "TERM"])
+@pytest.mark.parametrize("verb,call,was,to", [("off", "stop", "on", "off"), ("on", "start", "off", "on"), ("run", "start", "-", "run")])
+def test_a_signal_to_the_process_group_in_the_middle_still_leaves_a_line(env, tmp_path, sig, verb, call, was, to):
+    sala = ["bash", str(ROOT / "bin" / "salamander"), "job"]
+    if verb == "on":
+        subprocess.run([*sala, "off", "swj"], check=True, capture_output=True, timeout=60)
+    stub = tmp_path / "ctl-cut"
+    stub.write_text(f'#!/bin/sh\ncase "$*" in *"--user {call}"*) kill -s {sig} 0;; esac\nexit 0\n')
+    stub.chmod(0o755)
+    number = getattr(signal, f"SIG{sig}")
+    # its own process group: the stand-in's `kill 0` reaches the command and itself, never the test run
+    p = subprocess.run([*sala, verb, "swj", "--by", OWNER], env={**os.environ, "SALA_JOB_SYSTEMCTL": str(stub)}, start_new_session=True,
+                       preexec_fn=lambda: signal.signal(number, signal.SIG_DFL), capture_output=True, timeout=60)
+    assert p.returncode == -number
+    log = env["state"] / "job-switch.log"
+    last = json.loads(log.read_text().splitlines()[-1]) if log.exists() else {}
+    assert [last.get(k) for k in ("switched_by", "name", "from", "to", "result")] == [OWNER, "swj", was, to, "started"]
+
+
+@pytest.mark.parametrize("verb,call,said", [("off", "stop", "could not stop"), ("on", "start", "could not start"), ("run", "start", "could not start")])
+def test_a_log_that_stops_taking_lines_does_not_hide_why_the_switch_failed(env, tmp_path, verb, call, said):
+    sala = ["bash", str(ROOT / "bin" / "salamander"), "job"]
+    if verb == "on":
+        subprocess.run([*sala, "off", "swj"], check=True, capture_output=True, timeout=60)
+    log, stub = env["state"] / "job-switch.log", tmp_path / "ctl-break"
+    # the stand-in puts a folder where the log was, then refuses
+    stub.write_text(f'#!/bin/sh\ncase "$*" in *"--user {call}"*) rm "{log}" && mkdir "{log}"; echo refused >&2; exit 1;; esac\nexit 0\n')
+    stub.chmod(0o755)
+    p = subprocess.run([*sala, verb, "swj"], env={**os.environ, "SALA_JOB_SYSTEMCTL": str(stub)}, capture_output=True, text=True, timeout=60)
+    assert log.is_dir(), "the stand-in ran: the started line was written, the next one cannot be"
+    assert p.returncode == 1 and said in p.stderr and "Traceback" not in p.stderr, p.stderr
 
 
 def test_the_same_state_twice_is_the_same_answer_and_one_log_line(env):
     assert post(env, "swj", {"state": "off"}, who=None).status_code == 200
     again = post(env, "swj", {"state": "off"}, who=None)
     assert again.status_code == 200 and "already off" in again.json()["message"]
-    assert len((env["state"] / "job-switch.log").read_text().splitlines()) == 1
-    assert json.loads((env["state"] / "job-switch.log").read_text())["switched_by"] == "owner"   # no identity at all: the owner of a single-user install
+    [line] = switch_lines(env, "done")
+    assert len((env["state"] / "job-switch.log").read_text().splitlines()) == 2
+    assert line["switched_by"] == "owner"   # no identity at all: the owner of a single-user install
 
 
 def test_a_job_that_is_not_on_this_machine_is_a_404_and_nothing_is_written_or_asked(env):

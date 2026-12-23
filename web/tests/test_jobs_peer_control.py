@@ -123,8 +123,8 @@ def test_the_command_on_the_other_side_resolves_the_name_in_its_own_list_and_log
     assert JB.act(["run", "swj", "--by", OWNER]) == 0
     assert json.loads(capsys.readouterr().out)["rc"] == 0
     assert "--user start --no-block swj.service" in env["ctl"].read_text()
-    [line] = (env["state"] / "job-switch.log").read_text().splitlines()
-    said = json.loads(line)
+    started, said = map(json.loads, (env["state"] / "job-switch.log").read_text().splitlines())
+    assert (started["result"], said["result"]) == ("started", "done")
     assert (said["switched_by"], said["name"], said["from"], said["to"], said["enabled"]) == (OWNER, "swj", "-", "run", True) and said["switched_at"] and said["machine"] and said["account"]
 
 
