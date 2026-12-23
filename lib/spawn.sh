@@ -7,7 +7,7 @@
 #   spawn --suggest-name --project <page key> --role front|back [--prefix P] [--new]
 #   spawn NAME --side (--fork-of AGENT | --project <page key> --item NAME#N (or board#N)) [--item NAME#N (or board#N)] [--agents A,B] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--dry-run]
 #   spawn --suggest-name --side (--fork-of AGENT | --project <page key>)
-#   spawn --suggest-name --project <page key> --role back --numbered-of LEAD [--except A,B]   <lead>-N, N the lowest free number from 2 (the auto spawn door's name)
+#   spawn --suggest-name --project <page key> --role back --numbered-of LEAD [--except A,B] [--board B]   <lead>-N, N the lowest free number from 2 (the auto spawn door's name; <B>-<page's last part>-N when stackshot refuses every <lead>-N)
 #   spawn --list
 #
 # No NAME → throwaway `<prefix>-<YYYYMMDD>-<word>` (date in SALA_TZ); with --project, the suggested agent name (below). Model/
@@ -244,17 +244,31 @@ name_taken() {  # <name> → 0 when a tmux session or a live claude carries it, 
     project_record_agent_any "$1" >/dev/null 2>&1 && return 0
     return 1
 }
-numbered_name() {  # <page key> <lead> [except csv] → <base>-N, N the lowest number from 2 that is free (name_taken, and not in the except list); rc 1 when none fits
+numbered_name() {  # <page key> <lead> [except csv] [board] → <base>-N, N the lowest number from 2 that is free (name_taken, and not in the except list); rc 1 when none fits
     # <base> is the lead with a trailing -<digits> cut off only when what is left is itself on the project's agents map (a lead named x-2 numbers as x-3 when x is a lead too);
     # any other lead name is the base whole. A freed number is used again: free means no tmux session, no live claude, no agents map in stackshot's record lists it.
-    local key="$1" lead="$2" skip=",${3:-}," base="$2" n cand rc
+    # Stackshot also has a say (common.sh, THE NAME CHECK): a sub-page's lead is listed, but a NEW name under the page's own stem can be refused, so it is asked about the hub page
+    # the agents map is kept on. When it refuses every <base>-N and a board is given, <board>-<page's last part>-N is taken instead (the board's name is no project's stem).
+    # No answer from stackshot: the first free <base>-N, as before. It answers and refuses all: rc 1 with its reasons.
+    local key="$1" lead="$2" skip=",${3:-}," board="${4:-}" base="$2" stem n cand rc hub out found free=()
     if [[ $lead =~ ^(.+)-[0-9]+$ ]]; then project_record_agent "$key" "${BASH_REMATCH[1]}" >/dev/null 2>&1; rc=$?; case "$rc" in 0|5) base=${BASH_REMATCH[1]} ;; esac; fi
-    for ((n=2; n<=99; n++)); do
-        cand="$base-$n"; [ "${#cand}" -le "$SALA_AGENT_NAME_MAX" ] || break
-        case "$skip" in *",$cand,"*) continue ;; esac
-        name_taken "$cand" || { echo "$cand"; return 0; }
+    for stem in "$base" ${board:+"$board-${key##*/}"}; do
+        found=0
+        for ((n=2; n<=99; n++)); do
+            cand="$stem-$n"; [ "${#cand}" -le "$SALA_AGENT_NAME_MAX" ] && agent_name_ok "$cand" || break
+            case "$skip" in *",$cand,"*) continue ;; esac
+            name_taken "$cand" && continue
+            free+=("$cand"); found=$((found+1)); [ "$found" -lt 5 ] || break
+        done
     done
-    echo "no free numbered name for $lead on $key" >&2; return 1
+    [ "${#free[@]}" -gt 0 ] || { echo "no free numbered name for $lead on $key" >&2; return 1; }
+    hub=$(project_hub_key "$key") && [ -n "$hub" ] || hub=$key
+    out=$(agent_name_check "$hub" "${free[@]}"); rc=$?
+    case "$rc" in
+        0) echo "$out" ;;
+        1) case "${free[0]}" in "$base"-*) echo "${free[0]}" ;; *) echo "no free numbered name for $lead on $key" >&2; return 1 ;; esac ;;
+        *) printf 'stackshot refuses every numbered name for %s on %s:\n%s\n' "$lead" "$key" "$out" >&2; return 1 ;;
+    esac
 }
 suggest_name() {  # <page key> <role> [prefix] [new] [real] → see the header (A PROJECT AGENT, the name); rc 1 only when no free name was found
     local key="$1" role="$2" p="${3:-}" isnew="${4:-0}" real="${5:-0}" rec known=0 n=0 w i cand tail max="$SALA_AGENT_NAME_MAX"
@@ -352,7 +366,7 @@ esac
 case "$NAME" in *[.:\ ]*) die "invalid session name '$NAME' (no dots, colons, or spaces)";; esac
 is_shell_session "$NAME" && die "'$NAME' is the web UI's shell session (SALA_SHELL_SESSION) — a Claude session cannot take its name; pick another name"
 
-MANDATE=""; MKIND=""; CWD="$HOME"; MODEL=""; EFFORT=""; FORK=""; GO=0; PROJECT=""; ROLE=""; SURFACE_OPT=""; SURFACE_GIVEN=0; LANE_OPT=""; DRY=0; SUGGEST=0; PREFIX_OPT=""; NEW_OPT=0; NUMBERED_OF=""; EXCEPT_OPT=""
+MANDATE=""; MKIND=""; CWD="$HOME"; MODEL=""; EFFORT=""; FORK=""; GO=0; PROJECT=""; ROLE=""; SURFACE_OPT=""; SURFACE_GIVEN=0; LANE_OPT=""; DRY=0; SUGGEST=0; PREFIX_OPT=""; NEW_OPT=0; NUMBERED_OF=""; EXCEPT_OPT=""; BOARD_OPT=""
 SIDE=0; FORK_OF=""; ITEM=""; AGENTS=""; CWD_GIVEN=0; REG_ROLE=""; REG_SIDE=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -368,6 +382,7 @@ while [ $# -gt 0 ]; do
         --agents) AGENTS="${2:-}"; shift 2 || die "--agents needs agent names joined by commas";;
         --prefix) PREFIX_OPT="${2:-}"; shift 2 || die "--prefix needs an agent-name prefix";;   # with --suggest-name: the suggested name's prefix (the web form gives a project's real one)
         --numbered-of) NUMBERED_OF="${2:-}"; shift 2 || die "--numbered-of needs the lead's agent name";;   # with --suggest-name --role back: <lead>-N instead of a random word
+        --board) BOARD_OPT="${2:-}"; shift 2 || die "--board needs a board's name";;   # with --numbered-of: the board whose name a refused <lead>-N falls back to
         --except) EXCEPT_OPT="${2:-}"; shift 2 || die "--except needs agent names joined by commas";;   # with --numbered-of: names that count as taken too (the door's markers)
         --new)    NEW_OPT=1; shift;;               # with --suggest-name: the project has no page yet (a new one), so -main is right though the record cannot know it
         --model)  MODEL="${2:-}";  shift 2 || die "--model needs an alias";;
@@ -446,7 +461,7 @@ fi
 if [ -n "$NUMBERED_OF" ] || [ -n "$EXCEPT_OPT" ]; then
     [ "$SUGGEST" = 1 ] && [ "$SIDE" = 0 ] && [ "$ROLE" = back ] && [ -n "$NUMBERED_OF" ] || die "--numbered-of LEAD [--except A,B] goes with --suggest-name --project … --role back"
     agent_name_ok "$NUMBERED_OF" || die "--numbered-of takes an agent name, not '$NUMBERED_OF'"
-    numbered_name "$PROJECT" "$NUMBERED_OF" "$EXCEPT_OPT" || exit 1; exit 0
+    numbered_name "$PROJECT" "$NUMBERED_OF" "$EXCEPT_OPT" "$BOARD_OPT" || exit 1; exit 0
 fi
 if [ "$SUGGEST" = 1 ]; then if [ "$SIDE" = 1 ]; then side_suggest_name; else suggest_name "$PROJECT" "$ROLE" "$PREFIX_OPT" "$NEW_OPT" || exit 1; fi; exit 0; fi
 if [ -z "$NAME" ]; then
