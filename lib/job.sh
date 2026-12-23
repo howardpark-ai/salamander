@@ -5,6 +5,7 @@ job_usage() {
     cat <<'USAGE'
 usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedule SCHEDULE …] --description "…" --lane LANE
                     --project PROJECT [--runs-with PLACEMENT] [--note "…"] [--args "…"] [--scope user|system] [--checkout DIR]
+                    [--class user|operations|server] [--job-board BOARD] [--runs-as AGENT]
        sala job list [--unplaced]
        sala job on NAME [--by WHO]
        sala job off NAME [--by WHO]
@@ -34,6 +35,11 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
           PLACEMENT (--runs-with, kept as X-Runs-With= in [Unit]): servers | sessions | home, where the job runs when the fleet moves: servers = it goes with
           the servers to another box, sessions = it stays with the Claude sessions and sala, home = only on the home box. Left out, the job is still added and
           the output says it is unplaced; an invalid value is refused.
+          RECORD: once the units are made, add writes the job's record on the board server (stackshot client.py post job put): the name, schedule,
+          description, lane, project, repo checkout, script, args, this machine and the scope. --class, --job-board and --runs-as go there and nowhere
+          else: a new record needs a class (user needs a board and an agent of it to run as, operations a board, server neither), and the machine's
+          token decides the member and whether it may write that class. A write that fails leaves the job in place and exits as the add would have:
+          it says why and prints the command that writes the record later. --scope system writes none and prints that command. SALA_JOB_RECORD=off: none.
   list    our timers (not a package's): name, repo, schedule, lane, project, runs with (servers, sessions, home, or unplaced when the job has no valid
           placement), whether the unit files are in git, scope, state (on or off). --unplaced: only the jobs with no placement.
   on|off  switch a job of `list`: off stops its timer and keeps it stopped across a reboot (a marker file in <state folder>/job-off/ and a drop-in
@@ -59,6 +65,8 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
   remove  disable and stop the timer, unlink the files, delete them from the repo checkout; prints what to commit. It also drops the job's rows
           from job-boards.tsv, job-descriptions.ko.tsv, job-groups.tsv and job-flow.tsv in ~/.config/salamander/ (exact name only, a pattern
           stays), with or without --checkout. For a system-scope job they go before the printed sudo command is run.
+          It removes this machine's row of the job's record on the board server (the record itself when this is its only machine); a failed removal
+          is said, with the command, and changes no exit status. A system-scope job's record is kept, and the command is printed.
   --checkout DIR  (set-project, set-runs-with, set-record, unset-record, set-alert, remove) the job's file is changed or deleted in DIR and the
           linked production copy is left as it is, in a flow-main repo too (without it, a flow-main repo's linked file). A DIR that lacks the job's
           files is refused with nothing changed. With --all it applies to the flow-pr repos' jobs and to the jobs of the repo DIR is a checkout of. A DIR
@@ -96,7 +104,7 @@ USAGE
 case "${1:-}" in
     ''|-h|--help|help) job_usage; [ -n "${1:-}" ] || exit 2; exit 0 ;;
     add|list|on|off|run|remove|relink|check|set-project|set-runs-with|set-record|unset-record)   # the stackshot client's place and the state folder go to python only when the config sets them (python defaults the same way)
-        [ -n "${SALA_STACKSHOT_DIR+x}" ] && export SALA_STACKSHOT_DIR; [ -n "${SALA_STACKSHOT_CLIENT+x}" ] && export SALA_STACKSHOT_CLIENT; export SALA_STATE_DIR; [ -n "${SALA_JOB_GITHUB+x}" ] && export SALA_JOB_GITHUB; [ -n "${SALA_UNIT_PROJECT_MAP+x}" ] && export SALA_UNIT_PROJECT_MAP
+        [ -n "${SALA_STACKSHOT_DIR+x}" ] && export SALA_STACKSHOT_DIR; [ -n "${SALA_STACKSHOT_CLIENT+x}" ] && export SALA_STACKSHOT_CLIENT; export SALA_STATE_DIR; [ -n "${SALA_JOB_RECORD+x}" ] && export SALA_JOB_RECORD; [ -n "${SALA_JOB_GITHUB+x}" ] && export SALA_JOB_GITHUB; [ -n "${SALA_UNIT_PROJECT_MAP+x}" ] && export SALA_UNIT_PROJECT_MAP
         exec python3 -I -S "$SALA_ROOT/lib/unitjob.py" "$@" ;;
     alert|set-alert|check-alerts)   # lib/jobalert.py. A green run with no failed marker is the common case (every job's ExecStopPost=): it ends here, in no python
         [ -n "${SALA_STACKSHOT_DIR+x}" ] && export SALA_STACKSHOT_DIR; [ -n "${SALA_STACKSHOT_CLIENT+x}" ] && export SALA_STACKSHOT_CLIENT; export SALA_STATE_DIR; [ -n "${SALA_UNIT_PROJECT_MAP+x}" ] && export SALA_UNIT_PROJECT_MAP; [ -n "${SALA_JOB_ALERT_FALLBACK+x}" ] && export SALA_JOB_ALERT_FALLBACK

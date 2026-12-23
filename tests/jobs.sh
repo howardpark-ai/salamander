@@ -52,6 +52,30 @@ USAGE = ('usage: client.py post job-gap open <timer> <code> --repo <owner/name> 
 KNOWN = ("example-org/team-config", "example-org/salamander", "example-org/stackshot")
 open(os.path.join(T, "client.log"), "a").write("\t".join(a) + "\n")
 def die(m): print(m, file=sys.stderr); sys.exit(1)
+# `post job put|remove <name> …` (the job's record): flags as strict as client.py job(), one row per machine in $JOBS_T/job.records ("name TAB machine"), and the server's two
+# refusals the tests need (a new job with no --class; a removal of the only machine's row). $JOBS_T/job.fail refuses every call, after logging it and whether a pass came along.
+if a[:2] == ["post", "job"]:
+    open(os.path.join(T, "job.pass"), "a").write("set\n" if os.environ.get("STACKSHOT_CLIENT_PASS") else "none\n")
+    verb, name, rest = a[2], a[3], a[4:]
+    known = {"--class", "--trigger", "--job-board", "--runs-as", "--schedule", "--description", "--lane", "--project", "--repo", "--script", "--args", "--scope"} if verb == "put" else {"--machine"}
+    if verb not in ("put", "remove") or len(rest) % 2 or any(f not in known for f in rest[::2]): die("usage: client.py post job put <name> …")
+    opt = dict(zip(rest[::2], rest[1::2]))
+    if os.path.exists(os.path.join(T, "job.fail")): die("stackshot: job not %s [0] refused (test)" % ("recorded" if verb == "put" else "removed"))
+    rp = os.path.join(T, "job.records")
+    rows = [l.rstrip("\n").split("\t") for l in open(rp)] if os.path.exists(rp) else []
+    mine = [r for r in rows if r[0] == name]
+    if verb == "put":
+        if not mine and "--class" not in opt: die("stackshot: job not recorded [400] a new job needs class")
+        rows += [] if mine else [[name, "here"]]
+        print("%s %s: class %s" % ("updated" if mine else "recorded", name, opt.get("--class", "user")))
+    else:
+        machine = opt.get("--machine")
+        here = [r for r in mine if machine in (None, r[1]) or r[1] == "here"]
+        if machine and mine and len(here) == len(mine): die("stackshot: job not removed [400] %s is the job's only machine: remove the job itself (no machine named)" % machine)
+        rows = [r for r in rows if r not in here]
+        print("removed %s" % name if here else "no record of %s" % name)
+    open(rp, "w").write("".join("%s\t%s\n" % tuple(r) for r in rows))
+    sys.exit(0)
 if a[:2] != ["post", "job-gap"]: die(USAGE)
 a = a[2:]; verb = a[0] if a else ""
 if verb not in ("open", "clear") or len(a) < 3 or a[1].startswith("--") or a[2].startswith("--"): die(USAGE)
@@ -277,6 +301,58 @@ out=$(SALA_JOB_SYSTEMCTL=$T/bin/systemctl-disable-unlinks $S job remove unlinker
     && case "$out" in *"unlinked "*"unlinker.service"*"unlinker.timer was already removed by systemctl disable"*"git -C $T/hub add -- units/unlinker/systemd/unlinker.service"*) true;; *) false;; esac \
     && ok "remove survives a disable that already removed the link, deletes the repo copies, runs reset-failed" || bad "remove after a disable that unlinks (exit $rc): $out; ctl: $(cat "$T/ctl.log")"
 $S job remove pyjob > /dev/null 2>&1; rm -rf "$T/hub/units"; rm -f "$T/u"/* "$T/s"/*
+
+# ---- the job's record on the board server: add writes it, remove takes it away ------------------------------------------------------
+HOSTN=$(python3 -c 'import socket; print(socket.gethostname().split(".")[0].lower())')
+argv_of() { grep -P "^post\tjob\t$1\t$2(\t|$)" "$T/client.log" | tr '\t' '|'; }
+: > "$T/client.log"
+out=$($S job add quiet "${ADD[@]}" --class server 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -z "$(argv_of put quiet)$(argv_of remove quiet)" ] && $S job remove quiet >/dev/null 2>&1 && [ ! -s "$T/client.log" ] \
+    && ok "tests/lib.sh turns the record off: a suite's add and remove call no client" || bad "the record was written with SALA_JOB_RECORD=off (exit $rc): $(cat "$T/client.log")"
+export SALA_JOB_RECORD=on
+
+out=$(STACKSHOT_CLIENT_PASS=test-pass $S job add rec "${ADD[@]}" --schedule OnBootSec=5min --args 'merge --all' --class user --job-board example-board --runs-as example-agent 2>&1); rc=$?
+want="post|job|put|rec|--trigger|repeating|--description|nightly thing|--lane|none|--project|projects/example|--schedule|OnCalendar=*-*-* 03:30:00 UTC|--schedule|OnBootSec=5min|--repo|$T/hub|--script|$T/hub/scripts/job.sh|--args|merge --all|--scope|user|--class|user|--job-board|example-board|--runs-as|example-agent"
+[ "$rc" = 0 ] && [ "$(argv_of put rec)" = "$want" ] && case "$out" in *"enabled and started rec.timer"*"job record: recorded rec: class user"*) true;; *) false;; esac \
+    && ok "add writes the job's record with what it knows, after the unit is made" || bad "add record (exit $rc): got '$(argv_of put rec)' / $out"
+[ "$(tail -n 1 "$T/job.pass")" = none ] && ok "the record is written with the machine's token: a session's pass is not handed on" || bad "the pass reached the client"
+
+: > "$T/client.log"
+out=$($S job remove rec 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(argv_of remove rec)" = "post|job|remove|rec|--machine|$HOSTN
+post|job|remove|rec" ] && [ -z "$(grep -P '^rec\t' "$T/job.records")" ] && case "$out" in *"job record: removed rec"*) true;; *) false;; esac \
+    && ok "remove takes this machine's row, and the record itself where this is its only machine" || bad "remove record (exit $rc): got '$(argv_of remove rec)' / $out"
+
+printf 'two\telsewhere\ntwo\there\n' >> "$T/job.records"; $S job add two "${ADD[@]}" >/dev/null 2>&1; : > "$T/client.log"
+out=$($S job remove two 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(argv_of remove two)" = "post|job|remove|two|--machine|$HOSTN" ] && [ "$(grep -P '^two\t' "$T/job.records")" = "$(printf 'two\telsewhere')" ] \
+    && ok "remove leaves the record of a job that another machine also runs" || bad "remove shared record (exit $rc): '$(argv_of remove two)' / $out"
+
+out=$($S job add bare "${ADD[@]}" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -L "$T/u/bare.timer" ] && case "$out" in *"the job's record was not written: stackshot: job not recorded [400] a new job needs class"*"add --class user|operations|server"*"python3 $T/bin/client post job put bare --trigger repeating"*"to commit"*) true;; *) false;; esac \
+    && ok "a refused write leaves the job in place, exit 0, and says why and how to write it later" || bad "refused record (exit $rc): $out"
+: > "$T/job.fail"
+out=$($S job add down "${ADD[@]}" --class server 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -L "$T/u/down.timer" ] && case "$out" in *"was not written"*"python3 $T/bin/client post job put down "*"--class server"*) true;; *) false;; esac \
+    && ok "a server that does not take the write leaves the unit and prints the command" || bad "failed write (exit $rc): $out"
+out=$($S job remove down 2>&1); rc=$?
+[ "$rc" = 0 ] && [ ! -e "$T/u/down.timer" ] && case "$out" in *"was not removed"*"python3 $T/bin/client post job remove down --machine $HOSTN"*"git -C $T/hub add"*) true;; *) false;; esac \
+    && ok "a failed removal still removes the job, exit 0, and prints the command" || bad "failed removal (exit $rc): $out"
+rm -f "$T/job.fail"
+
+: > "$T/client.log"
+out=$($S job add rsys "${ADD[@]}" --scope system --class server 2>&1); rc=$?
+[ "$rc" = 0 ] && [ ! -s "$T/client.log" ] && case "$out" in *"not written either"*"python3 $T/bin/client post job put rsys "*"--scope system --class server"*) true;; *) false;; esac \
+    && ok "--scope system writes no record and prints the command" || bad "system add (exit $rc): $out"
+cp "$T/hub/units/systemd-system/rsys.service" "$T/hub/units/systemd-system/rsys.timer" "$T/s/"
+out=$($S job remove rsys 2>&1); rc=$?
+[ "$rc" = 0 ] && [ ! -s "$T/client.log" ] && case "$out" in *"record on the board server is kept"*"python3 $T/bin/client post job remove rsys --machine $HOSTN"*) true;; *) false;; esac \
+    && ok "remove of a system job writes nothing and prints the command" || bad "system remove (exit $rc): $out"
+out=$($S job add typo "${ADD[@]}" --class admin 2>&1); rc=$?
+[ "$rc" = 2 ] && [ ! -e "$T/u/typo.timer" ] && case "$out" in *"--class 'admin' is none of: user, operations, server"*) true;; *) false;; esac && ok "a class that is none of the three is refused before anything is written" || bad "bad class (exit $rc): $out"
+export SALA_JOB_RECORD=off
+for j in bare; do $S job remove "$j" >/dev/null 2>&1; done
+rm -rf "$T/hub/units"; rm -f "$T/u"/* "$T/s"/* "$T/client.log" "$T/job.records" "$T/job.pass"
 
 # ---- check: the gaps ---------------------------------------------------------------------------------------------------------------
 unit() {  # <dir> <name> <service [Unit] extra lines…>: a service + timer pair as regular files; the script is $SCRIPT; X-Project=projects/example unless NOPROJ=1
