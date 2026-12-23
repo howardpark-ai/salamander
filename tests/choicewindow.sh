@@ -109,6 +109,41 @@ done
 r=$(sq_read w-plan); r=${r##*[[:cntrl:]]}
 [ "$r" = "A plan is waiting for approval. Would you like to proceed? Choices: 1 Yes, and auto-accept edits, 2 Yes, manually approve edits, 3 No, keep planning." ] && ok "a tall plan approval: its question and its own choices only" || bad "plan summary: $r"
 
+# two paragraphs above the choices, the question first; a long window with no numbers below an old numbered message; described choices
+paras() {
+    echo "● Done."; echo; echo "$RULE"; echo " Delete the production database now?"; echo; echo " This cannot be undone once it starts."; echo
+    echo " ❯ 1. Keep (Recommended)"; for i in $(seq 1 14); do echo "      part $i of what keeping it does, and"; done; echo "   2. Delete"; echo; echo " Enter to select · Esc to cancel"
+}
+paras > "$D/paras"
+{ echo "❯ 1. rewrite the parser"; echo "  2. delete the old branch"; echo "● Done."; echo; echo "$RULE"; echo " Resume Session"; echo
+  for i in $(seq 1 10); do echo "   session $i"; echo "   2 hours ago · main"; done; echo " ❯ fix the login bug"; echo; echo " Esc to close"; } > "$D/oldlist"
+sed "/$RULE/d" "$D/oldlist" > "$D/oldlist2"
+{ echo "● Done."; echo; echo "$RULE"; echo " Keep the old loader?"; echo; echo " ❯ 1. Keep"; echo "      stays for a week"; echo "   2. Remove"; echo "      goes now"; echo; echo " Enter to select · Esc to cancel"; } > "$D/told"
+{ echo "● Done."; echo; echo "$RULE"; for i in $(seq 1 14); do echo " note $i about the loader."; done; echo " Keep the old loader?"; echo; echo " ❯ 1. Keep"; echo "      stays for a week"; echo "   2. Remove"; echo "      goes now"; echo; echo " Enter to select · Esc to cancel"; } > "$D/toldlong"
+{ echo "● Done."; echo; echo "$RULE"; echo " Which of these should run after the change that moves"; echo " the chat pages?"; echo; echo " ❯ 1. Run them all"; echo "   2. Skip"; echo; echo " Enter to select · Esc to cancel"; } > "$D/wrapped"
+for w in paras oldlist oldlist2 told toldlong wrapped; do $T new-session -d -s "w-$w" -x 56 -y 60 -c "$HOME" "cat $D/$w; sleep 600"; done
+for w in paras oldlist oldlist2 told toldlong wrapped; do waitfor "tmux capture-pane -p -t w-$w | grep -q ." 20; done
+sleep 0.3
+r=$(sq_read w-paras); r=${r##*[[:cntrl:]]}
+[ "$r" = "Delete the production database now? Choices: 1 Keep (Recommended), 2 Delete." ] && ok "two paragraphs: the sentence that asks" || bad "paras summary: $r"
+r=$(SQ_WHOLE=1 sq_read w-paras)
+[ "$r" = "Delete the production database now? This cannot be undone once it starts." ] && ok "two paragraphs: the whole text for the item" || bad "paras whole: $r"
+for w in oldlist oldlist2; do
+    r=$(sq_read "w-$w"); r=${r##*[[:cntrl:]]}
+    [[ -n $r && $r != *parser* && $r != *branch* ]] && ok "$w: no choices taken from an old message: $r" || bad "$w summary: $r"
+done
+r=$(sq_read w-toldlong); r=${r##*[[:cntrl:]]}
+[ "$r" = "Keep the old loader? Choices: 1 Keep: stays for a week; 2 Remove: goes now." ] && ok "each choice says what it does" || bad "told summary: $r"
+r=$(sq_read w-wrapped); r=${r##*[[:cntrl:]]}
+[ "$r" = "Which of these should run after the change that moves the chat pages?" ] && ok "a question the pane wrapped is quoted as itself" || bad "wrapped summary: $r"
+
+# exit dialog layouts: a footer wrapped on a very narrow pane, a hint line under it, a continuation indented little
+exitd() { echo " Background work is running"; echo " The following will stop when you exit:"; echo; echo "  shell · run the tests"; echo; echo "  ❯ 1. Exit and stop tasks"; echo "    2. Move to background and"; echo "$1"; echo "    3. Stay"; }
+{ exitd "       exit"; echo "  enter to confirm · esc to"; echo "  cancel"; } | exit_dialog_in && ok "exit dialog: the footer's last word wrapped alone" || bad "exit dialog: wrapped footer"
+{ exitd "       exit"; echo "  enter to confirm · esc to cancel"; echo "  tab to amend"; } | exit_dialog_in && ok "exit dialog: a hint line under the footer" || bad "exit dialog: hint line"
+{ exitd "   exit"; echo "  enter to confirm · esc to cancel"; } | exit_dialog_in && ok "exit dialog: a continuation indented little" || bad "exit dialog: short indent"
+{ exitd "       exit"; echo "● quoted above"; echo "$RULE"; echo "❯ "; } | exit_dialog_in && bad "exit dialog: a quote above a composer read as the dialog" || ok "exit dialog: a quote above a composer is no dialog"
+
 for w in model theme fresh resume config idle idle2 idle3; do
     $T new-session -d -s "w-$w" -x 100 -y 30 -c "$HOME" "cat $D/$w; sleep 600" || { echo "no tmux"; exit 1; }
 done

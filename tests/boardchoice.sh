@@ -217,6 +217,16 @@ mkwin lq "$S/longq"; inst lq
 [[ $(lastq 'text') == *"The question, whole: "*"the phone layout still draws?"* ]] && ok "the item's text holds the whole question" || bad "text: $(lastq 'text')"
 [[ $(lastq 'o["subject"]') != *"…"* ]] && ok "the title is not clipped" || bad "subject: $(lastq 'o["subject"]')"
 
+echo "== the question is in the title: two paragraphs, or one the pane only wrapped"
+{ echo "● Working on it."; echo; echo "$RULE"; echo " Delete the production database now?"; echo; echo " This cannot be undone once it starts."; echo; echo " ❯ 1. Keep (Recommended)"
+  for i in $(seq 1 14); do echo "      part $i of what keeping it does, and"; done; echo "   2. Delete"; echo; echo " Enter to select · Esc to cancel"; } > "$S/paras"
+mkwin pa "$S/paras"; inst pa
+[[ $(lastq 'o["subject"]') == *"Delete the production database now?" && $(lastq 'o["ask"]') == "Decide: Delete the production database now? · "* ]] && ok "two paragraphs: the question is the title and the Decide line" || bad "subject: $(lastq 'o["subject"]') ask: $(lastq 'o["ask"]')"
+[[ $(lastq 'text') == *"This cannot be undone once it starts."* ]] && ok "and the item's text holds all of it" || bad "text: $(lastq 'text')"
+{ echo "● Working on it."; echo; echo "$RULE"; echo " Keep the old"; echo " loader?"; echo; echo " ❯ 1. Keep (Recommended)"; echo "   2. Remove"; echo; echo " Enter to select · Esc to cancel"; } > "$S/wrapq"
+mkwin wq "$S/wrapq"; inst wq
+[[ $(lastq 'o["subject"]') == *"Keep the old loader?" ]] && ok "a wrapped short question is the title" || bad "subject: $(lastq 'o["subject"]')"
+
 echo "== no press while the item is unanswered, nor while somebody is at the pane, then the right digit"
 mkwin p "$S/fruit" "$S/alt"; inst p; PI=$(sk p bitem); PQ=$(lastq 'o["request-id"]')
 wtick p; inst p
