@@ -1107,3 +1107,58 @@ def test_a_card_whose_frame_stays_silent_is_drawn_whole_at_390_px_in_each_palett
     assert got["text"] == QUESTION and got["linkShown"] and got["wide"] and got["order"] and got["ink"] and got["inkText"] and got["frame"] is False, got
     box = browser.evaluate(f"(() => {{ const r = {card(0)}.getBoundingClientRect(); return [r.left >= 0, r.right <= innerWidth]; }})()")
     assert box == [True, True], box
+
+
+# An item read as the server answers it: kept, and the kept copy given back unless the read says fresh=1. `__hold` keeps an answer on its way until
+# __release(); the words are those of the moment it was asked
+KEPT_STUB = """(() => { if (window.top !== window) return; const real = window.fetch.bind(window); window.__steps = []; window.__words = %s;
+  const kept = {}; const held = []; window.__hold = false; window.__release = () => held.splice(0).forEach((f) => f());
+  window.fetch = (u, o) => { const m = /^api\\/v3\\/item\\/(\\d+)(\\?.*)?$/.exec(String(u)); if (!m) return real(u, o); window.__steps.push(m[1]);
+    if (String(u).includes('fresh=1') || kept[m[1]] === undefined) kept[m[1]] = window.__words[m[1]];
+    const res = new Response(JSON.stringify({ step: kept[m[1]] }), { headers: { 'Content-Type': 'application/json' } });
+    return window.__hold ? new Promise((done) => held.push(() => done(res))) : Promise.resolve(res); }; })()"""
+# what the page hangs on the stream's topics, kept so a test can say "changed" itself
+TOPICS = """(() => { if (window.top !== window) return; window.__topics = {};
+  Object.defineProperty(window, 'SalaLive', { configurable: true, get() {}, set(v) { const on = v.on;
+    v.on = (t, f) => { (window.__topics[t] ||= []).push(f); on(t, f); };
+    Object.defineProperty(window, 'SalaLive', { configurable: true, writable: true, value: v }); } }); })()"""
+SAY_CHANGED = "window.__topics.chat.forEach((f) => f()); ''"
+
+
+def open_unrevised(browser, served, monkeypatch, waiting, replies=("Nothing new to report.",)) -> None:
+    """The page over a board that sends no revision: only the stream's word says an item changed."""
+    browser.send("Page.enable")
+    for script in (TOPICS, KEPT_STUB % json.dumps({"1": "Run the old check"})):
+        browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": script})
+    open_answer(browser, served, monkeypatch, waiting, replies=replies, size=DESKTOP)
+
+
+ROW_WORDS = f"(({row(1)}).querySelector('.ans-step') || {{}}).textContent"
+
+
+def test_a_change_said_while_an_items_read_is_under_way_is_not_lost(served, browser, monkeypatch, frames):
+    step = {**frames.row(1, "Move the sample file"), "kind": "step"}
+    open_unrevised(browser, served, monkeypatch, [step])
+    wait(browser, "SalaLive.serving()")
+    browser.evaluate("window.__hold = true; ''")
+    click(browser, f"{row(1)}.querySelector('button.v3-title')")
+    wait(browser, "window.__steps.length === 1")
+    browser.evaluate("window.__words['1'] = 'Run the new check'; " + SAY_CHANGED)
+    browser.evaluate("window.__hold = false; window.__release(); ''")
+    wait(browser, f"{ROW_WORDS} === 'Run the old check'")
+    # a later draw, the server's copy old enough to be asked for once more
+    browser.evaluate("const real = Date.now.bind(Date); Date.now = () => real() + 16000; SalaAnswerFrame.show('item#1'); ''")
+    wait(browser, f"{ROW_WORDS} === 'Run the new check'")
+
+
+def test_the_read_after_a_change_does_not_take_the_servers_kept_copy(served, browser, monkeypatch, frames):
+    step = {**frames.row(1, "Move the sample file"), "kind": "step"}
+    open_unrevised(browser, served, monkeypatch, [step])
+    title = f"{row(1)}.querySelector('button.v3-title')"
+    click(browser, title)
+    wait(browser, f"{ROW_WORDS} === 'Run the old check'")
+    wait(browser, "SalaLive.serving()")
+    browser.evaluate("window.__words['1'] = 'Run the new check'; " + SAY_CHANGED)
+    click(browser, title)
+    click(browser, title)   # opened again at once, inside the time the server keeps its copy
+    wait(browser, f"{ROW_WORDS} === 'Run the new check'")

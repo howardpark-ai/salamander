@@ -403,7 +403,11 @@ window.SalaAnswerFrame = (() => {
   const stepBoxOf = (it) => it.stepBox || (it.stepBox = el("div", { class: "ans-step", hidden: true }));
   async function readStep(it, e) {
     const r = e.r;
-    e.ok = false;   // set again by a read that answers with the item as it is now
+    const changed = e.changed;   // a change the stream said before this read: the server's kept copy may be from before it, so the board is asked
+    e.changed = false;           // set again by one said while this read is under way
+    if (changed) e.fresh = true;
+    let ok = false;              // a read that answers with the item as it is now
+    e.ok = false;
     try {
       if (typeof apiFetch !== "function") throw new Error("no api");
       const q = (r.ref ? "ref=" + encodeURIComponent(r.ref) + (r.home ? "&home=1" : "") : "") + (e.fresh ? (r.ref ? "&" : "") + "fresh=1" : "");   // fresh: the ask changed under a tap, so the server's copy is not the ask
@@ -411,13 +415,15 @@ window.SalaAnswerFrame = (() => {
       const res = await apiFetch("api/v3/item/" + r.key + (q ? "?" + q : ""), { cache: "no-store" }, { tries: 1 });
       if (res.ok) {
         const d = await res.json();
-        e.ok = !(d && d.stale);   // stale: the server's own read failed and this is its last good copy, so the item is read again
+        ok = !(d && d.stale);   // stale: the server's own read failed and this is its last good copy, so the item is read again
         if (d && typeof d.step === "string") e.text = d.step.trim();
         if (d && typeof d.ask === "string") e.ask = d.ask.trim();
         // only a page with the flag on gets these (the server leaves them out otherwise)
         if (d && typeof d.ask_ref === "string") { e.ref = d.ask_ref; e.options = Array.isArray(d.options) ? d.options.filter((x) => typeof x === "string") : []; }
       }
     } catch { /* the words stay as they were */ }
+    if (changed && !ok) e.changed = true;   // still owed: the next read asks the board too
+    e.ok = ok && !e.changed;
     e.at = Date.now();
     e.busy = false;
     if (items.get(it.id) === it) {
@@ -445,8 +451,11 @@ window.SalaAnswerFrame = (() => {
   // The revision of an item on the first list, as the chat data's row carries it (yourmove.py); undefined for any other item, or where the board sends none
   const revOf = (id) => { const it = items.get(id); return it && it.listed && it.w ? it.w.rev : undefined; };
   // A copy is read again when its item's revision is another than the one it was read at, and once it is STEP_FRESH old. While the chat screen's stream
-  // is up (live.js) a copy read at a revision waits for the next revision instead, so a repaint on a timer asks for nothing
-  const due = (e, rev) => !e.busy && ((rev !== undefined && rev !== e.rev) || (Date.now() - e.at >= STEP_FRESH && !(rev !== undefined && e.ok && window.SalaLive && SalaLive.serving())));
+  // is up (live.js) a good copy waits for a change instead, so a repaint on a timer asks for nothing. A hidden page reads nothing
+  const due = (e, rev) => !e.busy && !document.hidden && ((rev !== undefined && rev !== e.rev) || (Date.now() - e.at >= STEP_FRESH && !(e.ok && window.SalaLive && SalaLive.serving())));
+  // a copy with no revision has only the stream's word that something changed: the first draw once it is STEP_FRESH old reads it again. The mark is kept
+  // apart from `ok`, which a read under way sets when it lands
+  for (const topic of ["chat", "board"]) window.SalaLive?.on(topic, () => { for (const e of steps.values()) if (e.rev === undefined) { e.changed = true; e.ok = false; } });
   // a read is asked for: `rev` is the revision it is made at, and past the first read of a copy a new one asks the board, not the server's copy
   function askFor(it, e, rev) {
     if (rev !== undefined && rev !== e.rev && e.at) e.fresh = true;
