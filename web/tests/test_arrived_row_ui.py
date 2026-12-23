@@ -1,6 +1,6 @@
-"""A press on an "Arrived" row of the waiting band goes to the answer, and a refused reply leaves a page that was hidden, in a headless Chromium (skipped when none is
-installed; GitHub CI runs it), at a phone's width and on a desktop. The real server, store, transcript and chat layer; nothing about api/chat replaced. All names and
-words are invented."""
+"""A press on an "Arrived" row of the waiting band goes to the answer, or to its prompt when the thread does not have that answer, and a refused reply leaves a page that
+was hidden, in a headless Chromium (skipped when none is installed; GitHub CI runs it), at a phone's width and on a desktop. The real server, store, transcript and chat
+layer; nothing about api/chat replaced. All names and words are invented."""
 
 from __future__ import annotations
 
@@ -14,8 +14,10 @@ from helpers_board_items_ui import wait_for
 from helpers_chat_kept_ui import OWNER, write
 from helpers_chat_session_view_ui import DESKTOP, PHONE, open_page
 from sala_web import chatstore as CS
+from sala_web import chatsuperseded as CSUP
 from sala_web import promises as PM
 from test_chatkeep import assistant, human
+from test_chatturns import peer
 
 ROWS = "[...document.querySelectorAll('#chat-strip-onit-panel .back-row')]"
 ASKED = "check the demo build"
@@ -24,6 +26,7 @@ RESULT = "The demo build passes."
 LONG = RESULT + "".join(f"\n\nStep {i} of the invented check went through." for i in range(60))      # taller than any screen: its start is what a press shows
 PROGRESS = "Still building the demo."
 REFUSED = "A first draft about the demo build."
+DELIVERED = '<cross-session-message from-name="demo-relay">\nthe demo build finished\n</cross-session-message>'
 
 
 def row(words: str) -> str:
@@ -61,6 +64,16 @@ class Chat:
         if copy is not None:
             self._copy(assistant(copy))
         return rid
+
+    def held_back(self, text: str, rid: str) -> str:
+        """A kept answer to a delivered message with no mark for the owner: the store has it as a reply to him, the thread does not draw it. Its transcript uuid."""
+        self.at += 1000
+        CS.write_input(self.root, NAME, DELIVERED, "hook-prompt", ts_ms=self.at)
+        self._copy(peer(DELIVERED))
+        self.at += 1000
+        CS.append(self.root, NAME, frm=NAME, to="user", body=text, label="answer", kept=[rid], src="hook-stop", ts_ms=self.at)
+        self._copy(assistant(text))
+        return self.said[-1]["uuid"]
 
 
 def open_chat(browser, served, monkeypatch, size) -> None:
@@ -119,6 +132,39 @@ def test_a_press_on_an_arrived_row_goes_to_its_answer(served, browser, monkeypat
     assert wait_for(browser, "!document.querySelector('#chat > .msg.search-hit')", 10.0)      # the answer's light has gone out
     browser.evaluate(f"{row(WORKING_ASK)}.click(); ''")
     assert wait_for(browser, lit(WORKING_ASK), 20.0)
+
+
+@pytest.mark.parametrize("size,replaced,later", [
+    pytest.param(PHONE, True, 8, id="phone-answer-replaced-by-a-tap"),
+    pytest.param(DESKTOP, False, 8, id="desktop-answer-held-back-past-a-day"),
+    pytest.param(PHONE, False, 110, id="phone-older-than-the-newest-page"),      # the prompt is paged to, and no further
+])
+def test_a_press_on_an_arrived_row_whose_answer_the_thread_does_not_have_goes_to_its_prompt(served, browser, monkeypatch, size, replaced, later):
+    monkeypatch.setenv("SALA_PROMISE_ALERT_MINUTES", "1000000")      # the old records alert nobody
+    chat = Chat(served)
+    chat.at -= 3 * 86_400_000
+    for i in range(later):
+        chat.ask(f"earlier question {i}")
+        chat.reply(f"earlier answer {i}", f"earlier answer {i}")
+    chat.ask(ASKED)
+    rid = chat.reply("[pre-answer] Looking into the demo build.", "Looking into the demo build.")
+    answer = chat.held_back(RESULT, rid)
+    if replaced:
+        CSUP.add(chat.root, [answer])
+    for i in range(later):
+        chat.ask(f"filler question {i}")
+        chat.reply(f"filler answer {i}\n\nmore\n\nmore", f"filler answer {i}\n\nmore\n\nmore")
+    write(served, chat.said)
+
+    open_chat(browser, served, monkeypatch, size)
+    assert wait_for(browser, f"!!{row(ASKED)} && {row(ASKED)}.querySelector('.back-state.arrived') !== null", 30.0), browser.evaluate(f"{ROWS}.map((r) => r.textContent)")
+    assert wait_for(browser, f"document.querySelector('#chat').textContent.includes('filler answer {later - 1}')", 20.0)
+    browser.evaluate(f"{row(ASKED)}.click(); ''")
+    assert wait_for(browser, lit(ASKED), 30.0), "the note says the entry is not in this chat: %s" % browser.evaluate("document.body.textContent.includes('That entry is not in this chat')")
+    assert not browser.evaluate(f"document.querySelector('#chat').textContent.includes({json.dumps(RESULT)})"), "the thread has no such answer"
+    assert not browser.evaluate("document.body.textContent.includes('That entry is not in this chat')")
+    if later > 100:
+        assert not browser.evaluate("document.querySelector('#chat').textContent.includes('earlier question 0')"), "paged to the prompt, not to the start"
 
 
 HIDE = """(() => { window.__hidden = true;

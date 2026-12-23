@@ -38,21 +38,22 @@ def _held_for(rec: dict, answer: str | None, held: list[dict]) -> dict | None:
 def compute(records: list[dict], answered: dict[str, str] | None = None, held: list[dict] | None = None, removed: list[dict] | None = None,
             drawn: dict[str, str] | None = None) -> list[dict]:
     """`records`: the open records of the session. `answered`: {record id: the store line id of the newest reply that keeps it}. `held`: the held replies
-    (stripsource.held). `removed`: the records closed as purged_on_request. `drawn`: {record id: the uuid its `answered` reply is drawn under}
-    (promisewatch.drawn_ids); without one, the store line id."""
+    (stripsource.held). `removed`: the records closed as purged_on_request. `drawn`: {store line id: the uuid the chat draws that message under}
+    (promisewatch.drawn_ids), of the arrived records' answers and prompts. An answer without one goes by its store line id; a prompt by the uuid noted on the record
+    (promisewatch.reconcile: some seconds after the record opens, and of the transcript the session had then), else by its store line id."""
     answered, held, drawn = answered or {}, held or [], drawn or {}
     rows: dict[str, dict] = {}
     taken: set[str] = set()
     for rec in sorted(records, key=lambda r: (r.get("opened_at") or 0, r["id"])):      # oldest first: the first record of a message makes the row
         asked, answer = rec.get("asked") or {}, answered.get(rec["id"])
-        mid = asked.get("mid") or asked.get("id")
+        mid = drawn.get(asked.get("id")) or asked.get("mid") or asked.get("id")
         h = _held_for(rec, answer, held)
         own = {"id": rec["id"], "text": asked.get("title") or rec.get("text") or "", "state": SP.WORKING, "sent": int((rec.get("opened_at") or 0) // 1000),
                **({"mid": mid} if mid else {})}
         row = rows.setdefault(asked.get("id") or rec["id"], {**own, "reqs": []})
         if h is not None:
             taken.add(h["answer"])
-        now = _ready(h) if h is not None else {"state": "arrived", "answer_mid": drawn.get(rec["id"], answer)} if answer else {}
+        now = _ready(h) if h is not None else {"state": "arrived", "answer_mid": drawn.get(answer, answer)} if answer else {}
         row["reqs"].append({**own, **{k: v for k, v in now.items() if k != "reply_head"}})
         if _FAR[now.get("state", SP.WORKING)] > _FAR[row["state"]]:
             row.update(now)

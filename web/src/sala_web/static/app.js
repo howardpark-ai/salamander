@@ -821,14 +821,15 @@ function chatPaintReqs(row, now) {
   m.reqs.forEach((q, i) => { const ago = ul.children[i] && ul.children[i].querySelector(".back-req-ago"); if (ago) ago.textContent = q.sent ? relTime(q.sent * 1000, now) : ""; });
 }
 // from a page that is not the chat view: close the open list and open the chat view, where the chat session's thread and its held reply are. A row or entry whose answer
-// arrived goes to that answer (`answer_mid`): seeing it is what takes the row away; any other goes to its own prompt (`mid`)
+// arrived goes to that answer (`answer_mid`): seeing it is what takes the row away; any other goes to its own prompt (`mid`), and so does an arrived one whose answer
+// the thread turns out not to have (replaced or held back since: chatlayer.js settleFocus)
 function chatToPrompt(m) {
   const name = chatView.data && chatView.data.session;
   const answer = m && m.state === "arrived" ? m.answer_mid : "", uuid = answer || (m && m.mid);
   if (!uuid || !name || !chatEntryOn()) { chatGoChat(); return; }
   chatView.waitOpen = false;
   paintChatWait();
-  openAt(name, uuid, { chat: true, push: true, answer: !!answer });
+  openAt(name, uuid, { chat: true, push: true, answer: !!answer, prompt: answer ? m.mid : "" });
 }
 function chatGoChat() {
   if (chatSelected() || !chatEntryOn()) return;
@@ -3662,7 +3663,7 @@ function openAt(name, uuid, place = null) {
   const at = V3 && place && place.chat === true && name === chatSessionName() ? "#chat" : "#s=" + encodeURIComponent(name);
   if (!uuid) { state.focusAt = null; go(at, { push: !!(place && place.push) }); return; }   // no entry to find: just the chat
   const pos = place && Number.isInteger(place.pos) ? place.pos : null;
-  const f = state.focusAt = { name, uuid, pos, session: place ? place.session || null : null, answer: !!(place && place.answer) };
+  const f = state.focusAt = { name, uuid, pos, session: place ? place.session || null : null, answer: !!(place && place.answer), prompt: (place && place.prompt) || "" };
   const open = state.selected === name && !!state.es;   // its chat is loaded already: no "reset" is coming
   go(at, { push: !!(place && place.push) });
   if (open && state.focusAt === f) {
