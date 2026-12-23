@@ -780,6 +780,15 @@ def log_switch(who, name, was, now, result):
         os.close(fd)
 
 
+def log_failed(who, name, was, now):
+    """The "failed" line, just before `die`. A log that can no longer be written must not replace die's words with a traceback; the
+    "started" line stands."""
+    try:
+        log_switch(who, name, was, now, "failed")
+    except OSError:
+        pass
+
+
 def write_marker(name, who):
     os.makedirs(off_dir(), exist_ok=True)
     tmp = off_marker(name) + ".tmp%d" % os.getpid()
@@ -849,7 +858,7 @@ def cmd_switch(args, to):
                 os.unlink(off_marker(name))   # not stopped: the job is still on
             except OSError:
                 pass
-            log_switch(who, name, was, to, "failed")
+            log_failed(who, name, was, to)
             die("could not stop %s.timer: %s" % (name, one_line(r.stderr)[:200]), verb, 1)
     else:
         try:
@@ -864,7 +873,7 @@ def cmd_switch(args, to):
             write_marker(name, who)   # not started: the job is still off
             write_dropin(name)
             ctl("daemon-reload")
-            log_switch(who, name, was, to, "failed")
+            log_failed(who, name, was, to)
             die("could not start %s.timer: %s" % (name, one_line(r.stderr)[:200]), verb, 1)
     log_switch(who, name, was, to, "done")
     say("%s switched %s (was %s)" % (name, to, was))
@@ -896,7 +905,7 @@ def cmd_run(args):
     log_switch(who, name, "-", "run", "started")
     r = ctl("start", "--no-block", row["service"])
     if r.returncode != 0:
-        log_switch(who, name, "-", "run", "failed")
+        log_failed(who, name, "-", "run")
         die("could not start %s: %s" % (row["service"], one_line(r.stderr)[:200]), "run", 1)
     log_switch(who, name, "-", "run", "done")
     say("%s asked to run now" % name)

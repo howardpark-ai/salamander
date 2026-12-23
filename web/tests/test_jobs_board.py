@@ -482,6 +482,20 @@ def test_a_signal_to_the_process_group_in_the_middle_still_leaves_a_line(env, tm
     assert [last.get(k) for k in ("switched_by", "name", "from", "to", "result")] == [OWNER, "swj", was, to, "started"]
 
 
+@pytest.mark.parametrize("verb,call,said", [("off", "stop", "could not stop"), ("on", "start", "could not start"), ("run", "start", "could not start")])
+def test_a_log_that_stops_taking_lines_does_not_hide_why_the_switch_failed(env, tmp_path, verb, call, said):
+    sala = ["bash", str(ROOT / "bin" / "salamander"), "job"]
+    if verb == "on":
+        subprocess.run([*sala, "off", "swj"], check=True, capture_output=True, timeout=60)
+    log, stub = env["state"] / "job-switch.log", tmp_path / "ctl-break"
+    # the stand-in puts a folder where the log was, then refuses
+    stub.write_text(f'#!/bin/sh\ncase "$*" in *"--user {call}"*) rm "{log}" && mkdir "{log}"; echo refused >&2; exit 1;; esac\nexit 0\n')
+    stub.chmod(0o755)
+    p = subprocess.run([*sala, verb, "swj"], env={**os.environ, "SALA_JOB_SYSTEMCTL": str(stub)}, capture_output=True, text=True, timeout=60)
+    assert log.is_dir(), "the stand-in ran: the started line was written, the next one cannot be"
+    assert p.returncode == 1 and said in p.stderr and "Traceback" not in p.stderr, p.stderr
+
+
 def test_the_same_state_twice_is_the_same_answer_and_one_log_line(env):
     assert post(env, "swj", {"state": "off"}, who=None).status_code == 200
     again = post(env, "swj", {"state": "off"}, who=None)

@@ -34,13 +34,15 @@ sudo -n -u <second-user> /usr/local/libexec/sala-job-door   # as <login-user>: p
 
 `<login-user>` is the account the page reaches the machine as. The second user needs a `~/salamander` checkout or link and lingering (`loginctl enable-linger`). The door runs the code of that checkout, so update it to the release that holds this door: an older one writes no `caller` and only one line, after the switch.
 
-The door loads code and settings from that checkout, that user's config and units, and `~/.local` (Python's user packages), so `<login-user>` must not be able to write any of them, or a folder above them or above where a link among them points. Run as `<login-user>`, this prints no path (a "Permission denied" or "No such file" message is not one):
+The door loads code and settings from that checkout, that user's config and units, and `~/.local` (Python's user packages), so `<login-user>` must not be able to write any of them, or a folder above them or above where a link among them finally points. Run as `<login-user>`, this prints no path (a "Permission denied" or "No such file" message is not one):
 
 ```
 for f in <second-home>/salamander <second-home>/.config/salamander <second-home>/.config/systemd <second-home>/.local; do
   find -L "$f" -writable
-  for p in "$f" "$(readlink -m "$f")"; do
-    while [ "$p" != / ]; do p=$(dirname "$p"); find -L "$p" -maxdepth 0 -writable; done
+  { echo "$f"; find -L "$f" -xtype l; } | while read -r l; do
+    for p in "$l" "$(readlink -m "$l")"; do
+      while [ "$p" != / ]; do p=$(dirname "$p"); find -L "$p" -maxdepth 0 -writable; done
+    done
   done
 done
 ```
