@@ -535,6 +535,28 @@ def test_the_store_back_on_keeps_what_the_reader_saw_while_it_was_off(box, tmp_p
         assert read(box, tmp_path, tr) == ["First?", *seen, "Third?"], read.__name__
 
 
+def test_the_store_off_after_an_interrupted_turn_draws_none_of_that_turns_words(box, tmp_path, no_age_roll, monkeypatch):
+    tr = live_turn(box, "First?", "First done.")
+    hook(box, "prompt", prompt="Second?")      # interrupted under the rule: words mid-turn, no Stop
+    time.sleep(0.01)
+    now = lambda: datetime.now(timezone.utc).isoformat()
+    tr += [human("Second?", timestamp=now()), assistant("Withheld words.", stop="tool_use", tool=True) | {"timestamp": now()}]
+    time.sleep(0.01)
+    monkeypatch.setenv("SALA_CHAT_STORE", "off")
+    tr += live_turn(box, "Third?", "Third done.")
+    monkeypatch.delenv("SALA_CHAT_STORE")
+    for read in (screen, thread_read):
+        assert read(box, tmp_path, tr) == ["First?", "Second?", "Third?", "Third done."], read.__name__
+
+
+def test_bad_bytes_in_the_span_file_spoil_their_own_line_alone(box, no_age_roll):
+    CS.write_reply(box[0], NAME, "Under the rule.", ts_ms=at(2))
+    mark = next((box[0] / "chat-record" / "store").glob("*.sends-only"))
+    mark.with_name(mark.name + ".shown").write_bytes(b"\xff\xfe torn\n" + f"{at(3)} {at(4)}\n".encode())
+    cut = CS.sends_only_since(box[0], NAME)
+    assert CS.withheld(cut, at(2, 30)) and not CS.withheld(cut, at(3, 30))
+
+
 def test_a_roll_keeps_what_was_written_the_old_way(box, monkeypatch):
     monkeypatch.setattr(CS, "ROLL_DAYS", 10 ** 6)
     CS.write_reply(box[0], NAME, "Under the rule.", ts_ms=at(1))

@@ -54,7 +54,7 @@ def run(verb: str) -> None:
         return
     from pathlib import Path
     if not CS.enabled():
-        CS.note_off(Path(state), name)      # no line is written; only that the chat session wrote the old way
+        CS.note_off(Path(state), name, prompting=verb == "prompt")      # no line is written; only that the chat session wrote the old way
         return
     if verb == "stop":
         if d.get("stop_hook_active") is True:

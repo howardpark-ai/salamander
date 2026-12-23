@@ -692,30 +692,41 @@ def _live_spans(root: Path, stem: str) -> list[tuple[int, int]]:
 def _kept_spans(d: Path, stem: str) -> list[tuple[int, int]]:
     """The spans on file (`_keep_spans`); a torn line is skipped."""
     try:
-        got = (d / f"{stem}{SHOWN_EXT}").read_text().split("\n")
+        got = (d / f"{stem}{SHOWN_EXT}").read_text(encoding="utf-8", errors="replace").split("\n")      # bad bytes spoil their own line alone
     except FileNotFoundError:
         return []
-    return [(int(p[0]), int(p[1])) for line in got if len(p := line.split()) == 2 and p[0].isdigit() and p[1].isdigit()]
+    return [(int(p[0]), int(p[1])) for line in got if len(p := line.split()) == 2 and p[0].isdecimal() and p[1].isdecimal()]
 
 
 def _keep_spans(d: Path, stem: str, spans: list[tuple[int, int]]) -> None:
     """Add `spans` to the session's file of old-way spans. Only a session under the rule has one."""
     if not spans or not (d / f"{stem}{SENDS_ONLY_EXT}").exists():
         return
+    have = set(_kept_spans(d, stem))
+    spans = [s for s in spans if s not in have]      # a roll computes the same spans again
+    if not spans:
+        return
     fd = os.open(d / f"{stem}{SHOWN_EXT}", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     with os.fdopen(fd, "w") as fh:
         fh.write("".join(f"{a} {b}\n" for a, b in spans))
 
 
-def note_off(root: Path, session: str, ts_ms: int | None = None) -> None:
-    """A hook's call with the store off, which writes no line: keep that what the chat session wrote since its last turn_end was written the old way."""
+def note_off(root: Path, session: str, prompting: bool = False, ts_ms: int | None = None) -> None:
+    """A hook's call with the store off, which writes no line: keep that what the chat session wrote in the current turn was written the old way. Never
+    further back: an interrupted turn has no turn_end, and its words stay withheld. `prompting` (the prompt hook): the turn starts now, and the kept span's
+    end is the only record of that time, which the Stop's call starts from. A prompt with no line written since the last such call starts from that call."""
     d, stem = _dir(root), write_stem(root, session)
     if not (d / f"{stem}{SENDS_ONLY_EXT}").exists():
         return
     rows = [r for r in _raw(root, session, stem=stem) if type(r.get("ts")) is int]
     now = int(time.time() * 1000) if ts_ms is None else int(ts_ms)
-    end = next((r["ts"] for r in reversed(rows) if r.get("kind") == "turn_end"), rows[0]["ts"] - 1 if rows else now)
-    _keep_spans(d, stem, [(end, now)])
+    noted = max((b for _, b in _kept_spans(d, stem)), default=0)
+    if prompting:
+        start = noted if rows and noted > max(r["ts"] for r in rows) else now
+    else:
+        end = next((r["ts"] for r in reversed(rows) if r.get("kind") == "turn_end"), rows[0]["ts"] - 1 if rows else now)
+        start = max(end, _turn_start(rows) or 0, noted)
+    _keep_spans(d, stem, [(start, now)])
 
 
 def sends_only_since(root: Path | None, session: str) -> int | None:
