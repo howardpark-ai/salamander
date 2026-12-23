@@ -370,7 +370,8 @@ def test_the_sheet_is_the_window_has_a_44_px_back_button_scrolls_inside_itself_a
     wait_content(browser)
     browser.evaluate("document.getAnimations().forEach((a) => a.finish()); ''")   # a headless page may hold the slide-up at its start
     got = browser.evaluate(LOOK)
-    left, bottom = (280, 0) if size == DESKTOP else (0, 57)   # the docked rail is at its left, the tab bar under it
+    rail = browser.evaluate("document.getElementById('sidebar').getBoundingClientRect().right")
+    left, bottom = (round(rail), 0) if size == DESKTOP else (0, 57)   # the docked rail is at its left, the tab bar under it
     assert got["pos"] == "fixed" and [round(x) for x in got["box"]] == [left, 0, got["vp"][2] - left, got["vp"][3] - bottom], got
     assert got["back"][2] >= 44 and got["back"][3] >= 44 and got["back"][0] - left <= 16 and got["back"][1] <= 16, got
     assert not got["wide"] and got["frame"] and got["title"] >= 4.5, got

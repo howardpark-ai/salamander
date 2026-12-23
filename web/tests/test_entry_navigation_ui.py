@@ -149,3 +149,32 @@ def test_the_boards_view_has_no_logo_and_has_the_navigation(served, browser, mon
     load(browser, served["url"] + "/board?/closed")
     assert wait_for(browser, f"document.body.classList.contains('board-open') && {NAV[size == PHONE]}", 20.0), "the board's view without the navigation"
     assert not browser.evaluate(SEEN("v3-home"))
+
+
+@pytest.mark.parametrize("path, shown", [("/items/7", FRAGMENT), ("/canvas/3", FRAME)], ids=["item", "canvas"])
+@pytest.mark.parametrize("from_sheet", [False, True], ids=["reply", "sheet"])
+def test_back_after_a_board_link_on_a_phone_returns_to_the_chat(served, browser, monkeypatch, from_sheet, path, shown):
+    start(browser, served, monkeypatch, PHONE)
+    chat = "location.pathname === '/chat' && !document.body.classList.contains('board-open')"
+    if from_sheet:
+        browser.evaluate("document.dispatchEvent(new CustomEvent('v3:open-item', { detail: { key: '5', id: '5', url: '', title: 'a subject' } })); ''")
+        wait_open(browser)
+    url = served["url"] + BASE + path
+    browser.evaluate(f"(() => {{ const a = document.createElement('a'); a.href = {json.dumps(url)}; a.textContent = 'link';"
+                     f" (document.getElementById('v3-item') && {json.dumps(from_sheet)} ? document.getElementById('v3-item') : document.body).append(a); a.click(); }})(); ''")
+    want = "/items/7" if shown == FRAGMENT else BASE + path
+    assert wait_for(browser, f"{shown} === {want!r}", 15.0), state(browser)
+    browser.evaluate("setTimeout(() => history.back(), 0); ''")
+    assert wait_for(browser, chat, 10.0), state(browser)
+
+
+@pytest.mark.parametrize("folded", [False, True], ids=["open", "folded"])
+def test_the_item_sheet_starts_where_the_rail_ends(served, browser, monkeypatch, folded):
+    start(browser, served, monkeypatch, WIDE)
+    if folded:
+        browser.evaluate("document.documentElement.setAttribute('data-v3-side', 'folded'); ''")
+    browser.evaluate("document.dispatchEvent(new CustomEvent('v3:open-item', { detail: { key: '5', id: '5', url: '', title: 'a subject' } })); ''")
+    wait_open(browser)
+    browser.evaluate("document.getAnimations().forEach((a) => a.finish()); ''")
+    rail, sheet = browser.evaluate("[document.getElementById('sidebar').getBoundingClientRect().right, document.getElementById('v3-item').getBoundingClientRect().left]")
+    assert sheet == rail, (rail, sheet)
