@@ -55,7 +55,7 @@ perfMark("app.js start");
   function send(why) {
     if (sent) return;
     sent = true;
-    clearInterval(timer);
+    clearTimeout(late);
     try {
       const at = {}, counts = {};
       for (const m of performance.getEntriesByType("mark")) {
@@ -76,10 +76,10 @@ perfMark("app.js start");
       fetch("api/debug/timing", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true, cache: "no-store" }).catch(() => {});
     } catch { /* best effort */ }
   }
-  const timer = setInterval(() => {
-    if (performance.getEntriesByName("history:painted").length) send("painted");
-    else if (performance.now() >= 60000) send("late");
-  }, 1000);
+  const late = setTimeout(() => send("late"), 60000);
+  try {   // told of the mark, not polling for it
+    new PerformanceObserver((l) => { if (l.getEntries().some((e) => e.name === "history:painted")) send("painted"); }).observe({ type: "mark", buffered: true });
+  } catch { /* no mark observer: sent when hidden, left or late */ }
   document.addEventListener("visibilitychange", () => { if (document.hidden) send("hidden"); });
   window.addEventListener("pagehide", () => send("left"));
 })();
