@@ -277,9 +277,9 @@ SET=$(mval "$E" set); [ -n "$SET" ] && [ "$(set_val "$SET" kind)" = Recycle ] &&
 regstatus sala-test-b idle
 waitfor "[ -f '$DONE/$E.op' ]" 240 && [ "$(mval "$E" state)" = done ] && ok "b relaunched by the worker, the set closed, the waiter judged: done, archived" || bad "state: $(mval "$E" state) — $(tail -5 "$HOME/.claude/salamander-op-$E.log" 2>/dev/null; tail -5 "$RLOG")"
 has "$(mval "$E" result)" "4/4 relaunched" && [ -n "$(mval "$E" waiter)" ] && ok "the result: 4/4 relaunched, judged by the waiter" || bad "marker: $(slurp "$DONE/$E.op")"
-P=$(post " · log ~/.claude/salamander-op-$E.log"); [ "$P" = "✅ *recycled 4 sessions* · asked by sala-test-h · log ~/.claude/salamander-op-$E.log" ] && plain_post "$P" && [ "$(nops)" = 1 ] \
-    && ok "one post, ONE line: done, the set's count of sessions, who asked, the log" || bad "post: $P / $(<"$POSTS")"
 waitfor "grep -q 'sala op $E\] salamander recycle --force .*done: Recycle' '$SOCKLOG'" 20 && ok "h (relaunched meanwhile) got the result in its inbox" || bad "sock log: $(<"$SOCKLOG")"
+[ "$(nops)" = 0 ] && ok "a clean recycle posts nothing: the inbox line and the log carry the result" || bad "a post for a relaunch with nothing for a person: $(<"$POSTS")"
+P=
 L=$(grep "sala op $E\] salamander recycle --force .*done: Recycle" "$SOCKLOG" | head -1); has "$L" "queued at" && ! has "$L" "said at" && ! has "$P" "queued at" && ! has "$P" "said at" && ok "the done message stamps the quote as queued at, never said at (the marker's time is the queue time); the post carries no quote and no stamp" || bad "quote stamp: $L / $P"
 [ "$(runs)" = 0 ] && ok "no claude -p for a clean run" || bad "helper ran: $(<"$HOME/helper-runs.txt")"
 waitfor '[ "$(workers)" = 0 ]' 40; wait_lock
@@ -571,10 +571,9 @@ FK=$(( $(date +%s) + 900 ))
 # many sessions, every one through: a count, no name
 : > "$POSTS"; : > "$SOCKLOG"; F1="$FK-81"; NN=(); for k in $(seq -w 1 17); do NN+=("sala-test-n$k"); done
 mkfin "$F1" sala-test-h lane subscription-1 "${NN[@]}"; fin "$F1" done "Lane subscription-1: 17/17 relaunched"
-P=$(post " · log ~/.claude/salamander-op-$F1.log"); [ "$(nops)" = 1 ] && [ "$P" = "✅ *moved 17 sessions to subscription-1* · asked by sala-test-h · log ~/.claude/salamander-op-$F1.log" ] && ! has "$P" "sala-test-n" && plain_post "$P" \
-    && ok "17 sessions, all through: ONE line, the count in the headline, none named" || bad "17 post: $(<"$POSTS")"
 waitfor "grep -q 'sala op $F1\]' '$SOCKLOG'" 30 && L=$(grep "sala op $F1\]" "$SOCKLOG") && has "$L" "salamander lane subscription-1 " && has "$L" "done (17 sessions): Lane subscription-1: 17/17 relaunched" && ! has "$L" "sala-test-n" \
     && ok "and the inbox line: the count, no session named" || bad "17 inbox: $(<"$SOCKLOG")"
+[ "$(nops)" = 0 ] && ok "17 sessions, all through: no post" || bad "a post for a relaunch with nothing for a person: $(<"$POSTS")"
 # a relaunch set that gave one pane up, deferred another and never got it back (stuck): the count, those two named with their reason
 : > "$POSTS"; : > "$SOCKLOG"; F2="$FK-82"; FS="opposttest-$$"
 mkfin "$F2" sala-test-h revive --only sala-test-q1 --only sala-test-q2 --only sala-test-q3 --only sala-test-q4 --only sala-test-q5 --force
@@ -609,8 +608,8 @@ fin "$F3C" done "the Team lane is dormant: 2 sessions moved to the bedrock lane"
 P=$(post " · log ~/.claude/salamander-op-$F3C.log"); [ "$P" = "✅ *moved 2 sessions off the dormant lane subscription-2* · asked by sala-watch · log ~/.claude/salamander-op-$F3C.log" ] && ok "no cause on record: no reason line, the finished post stays ONE line" || bad "no-cause fallback post: $P"
 # one session: named in the title as before, no count
 : > "$POSTS"; : > "$SOCKLOG"; F4="$FK-84"; mkfin "$F4" sala-test-h lane subscription-1 sala-test-z1; fin "$F4" done "Lane subscription-1: 1/1 relaunched"
-P=$(post " · log ~/.claude/salamander-op-$F4.log"); [ "$P" = "✅ *moved sala-test-z1 to subscription-1* · asked by sala-test-h · log ~/.claude/salamander-op-$F4.log" ] && ok "one session: named in the headline, no count, one line" || bad "single post: $(<"$POSTS")"
 waitfor "grep -q 'sala op $F4\]' '$SOCKLOG'" 30 && L=$(grep "sala op $F4\]" "$SOCKLOG") && has "$L" "salamander lane subscription-1 sala-test-z1 " && has "$L" " done: Lane" && ok "and its inbox line names it, as before" || bad "single inbox: $(<"$SOCKLOG")"
+[ "$(nops)" = 0 ] && ok "one session moved: no post" || bad "a post for a relaunch with nothing for a person: $(<"$POSTS")"
 : > "$POSTS"; F5="$FK-85"; mkfin "$F5" sala-test-h model haiku sala-test-z2; echo "detail=sala-test-z2: switched in place to haiku" >> "$OPS/$F5.op"; fin "$F5" done "model batch: 1 session(s) → haiku: 1 switched in place"
 P=$(post " · log ~/.claude/salamander-op-$F5.log"); [ "$P" = "✅ *set sala-test-z2 to haiku* · asked by sala-test-h · log ~/.claude/salamander-op-$F5.log" ] && ok "a model batch of one: named, one line" || bad "batch of one post: $(<"$POSTS")"
 
@@ -924,7 +923,7 @@ rm -f "$SALA_SET_DIR/$AS"
 # the same move with nothing failed or skipped keeps its own headline
 : > "$POSTS"; A2=$(sid 302); AS="oplaneall2-$$"; mkfin "$A2" sala-test-h lane subscription-1 --all
 printf '%s\n' kind=Recycle label=oplaneall2 done=3 total=3 closed=1 > "$SALA_SET_DIR/$AS"; echo "set=$AS" >> "$OPS/$A2.op"; fin "$A2" done "Recycle oplaneall2: 3/3 relaunched"
-P=$(post "$LG$A2.log"); [ "$P" = "✅ *moved every session to subscription-1* · asked by sala-test-h · log ~/.claude/salamander-op-$A2.log" ] && ok "lane --all with nothing failed: 'every session', one line" || bad "lane --all clean: $P"
+[ "$(nops)" = 0 ] && ok "lane --all with nothing failed: no post" || bad "a post for a relaunch with nothing for a person: $(<"$POSTS")"
 rm -f "$SALA_SET_DIR/$AS"
 # the lane fallback: five real failures and the default lane's line: all five named, no "and 1 more", the default line present
 : > "$POSTS"; A3=$(sid 303); mkfin "$A3" sala-watch lane fallback subscription-1
@@ -1053,9 +1052,9 @@ n0=$(evn); enq --plan retire sala-test-d --from t --words x; [ "$(evn)" = "$n0" 
 # a failing client: the op ends the same (exit 0, state done, the Slack post and the inbox line made), the failure is in the op log
 : > "$POSTS"; : > "$SOCKLOG"; E9="$FK-99"; mkfin "$E9" sala-test-h lane subscription-1 sala-test-z1
 rc=$(FAKE_CLIENT_FAIL=1 finrc "$E9" done "Lane subscription-1: 1/1 relaunched")
-[ "$rc" = 0 ] && [ "$(mval "$E9" state)" = done ] && [ -f "$DONE/$E9.op" ] && has "$(post ' · log ~/.claude/salamander-op-')" "✅ *moved sala-test-z1 to subscription-1*" \
+[ "$rc" = 0 ] && [ "$(mval "$E9" state)" = done ] && [ -f "$DONE/$E9.op" ] && [ "$(nops)" = 0 ] \
     && grep -q "op $E9: ⚠ the fleet_op event was not reported (client exit 1" "$OPLOG" \
-    && ok "a client that exits 1: the op still ends done (exit 0), archived and posted; the failure is logged" || bad "failing client: rc=$rc state=$(mval "$E9" state) log: $(tail -2 "$OPLOG")"
+    && ok "a client that exits 1: the op still ends done (exit 0) and archived; the failure is logged" || bad "failing client: rc=$rc state=$(mval "$E9" state) log: $(tail -2 "$OPLOG")"
 waitfor "grep -q 'sala op $E9\]' '$SOCKLOG'" 30 && ok "and the hearing session still gets its inbox line" || bad "failing client inbox: $(<"$SOCKLOG")"
 # a client that hangs: cut off at SALA_OP_EVENT_TIMEOUT, the op unaffected
 EA="$FK-100"; mkfin "$EA" sala-test-h retire sala-test-z8; t0=$(date +%s)
