@@ -135,7 +135,9 @@ def test_a_sent_message_is_a_line_of_the_panel_and_the_final_reply_is_no_answer(
     """The chat session's final reply offers no row; what it sends is a line of the panel, and a send that waits has its own row (test_chat_send_queue.py)."""
     w.lines(*turn_lines())
     store_turn(w)
-    CS.write_send(w.state, NAME, "The digest is ready.", send="answer", owner="Rowan", ts_ms=at(22))
+    rid, _ = CS.write_send(w.state, NAME, "The digest is ready.", send="answer", owner="Rowan", ts_ms=at(22))
+    assert states(w, 24) == [(ASK, "working")]                        # not drawn yet: nothing has answered him, and the final reply is not offered
+    w.draw(rid, 25)
     assert states(w, 30) == []
     assert ("assistant", words("The digest is ready.")) in panel_lines(w, 30)
     assert ("assistant", words(DIGEST)) not in panel_lines(w, 30)
@@ -195,3 +197,44 @@ def test_a_store_that_cannot_be_read_leaves_the_transcript_lines(w, monkeypatch)
     monkeypatch.setattr(CS, "lines", boom)
     monkeypatch.setattr(PS, "_rows_of", boom)      # the panel's own read of the file's rows
     assert states(w, 30) == [(ASK, "deliver-now")]
+
+
+# ---------- a row leaves only once something that answers it is drawn ----------
+
+def send(w, sec: float, kind: str = "answer", draw: bool = True, **kw) -> None:
+    rid, _ = CS.write_send(w.state, NAME, f"A send at {sec}.", send=kind, owner=OWNER, ts_ms=at(sec), **kw)
+    if draw:
+        w.draw(rid, sec + 1)
+
+
+def test_a_closing_turn_that_sends_nothing_keeps_the_row(w):
+    w.lines(*turn_lines())
+    store_turn(w)
+    assert states(w, 30) == [(ASK, "working")]
+
+
+@pytest.mark.parametrize("kind, kw", [("answer", {"interim": True}), ("news", {})], ids=["interim", "news"])
+def test_a_send_that_is_no_final_answer_keeps_the_row(w, kind, kw):
+    w.lines(*turn_lines())
+    send(w, 21.2, kind, **kw)
+    store_turn(w)
+    assert states(w, 30) == [(ASK, "working")]
+
+
+@pytest.mark.parametrize("sec", [21.2, 60], ids=["in-the-closing-turn", "later"])
+@pytest.mark.parametrize("kind", ["answer", "urgent"])
+def test_a_final_send_closes_the_row_once_it_is_drawn(w, sec, kind):
+    w.lines(*turn_lines())
+    store_turn(w)
+    rid, _ = CS.write_send(w.state, NAME, "The test was slow.", send=kind, owner=OWNER, reason="it broke" if kind == "urgent" else "", ts_ms=at(sec))
+    assert states(w, sec + 5) == [(ASK, "working")]
+    w.draw(rid, sec + 6)
+    assert states(w, sec + 30) == []
+
+
+def test_a_final_send_closes_the_row_of_a_closing_turn_with_no_words(w):
+    w.lines(*turn_lines()[:-1])
+    CS.write_input(w.state, NAME, ASK, "hook-prompt", ts_ms=at(0))
+    assert states(w, 30) == [(ASK, "working")]
+    send(w, 60)
+    assert states(w, 90) == []

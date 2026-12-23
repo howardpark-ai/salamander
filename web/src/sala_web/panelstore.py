@@ -4,7 +4,8 @@ strip's facts (stripfacts.py, read from the transcript) are corrected to say the
 The strip's rows come from the transcript's work (a launch, its end), which the store does not hold. What the store changes is the
 `messages` and `replies` facts, the lines the panel's gate (deliveryqueue.decide, through stripproject) reads as "what the chat shows":
   - a transcript reply the store holds as a line the screen does not draw (a reply to sessions only, a refused or voided one, a stub of a turn the owner did
-    not start: chatview._lines) becomes `void`, so it is nobody's answer and no row waits for it;
+    not start: chatview._lines) becomes `void`, so it is nobody's answer and no row waits for it (but the chat session's unshown final reply keeps its row
+    waiting: _ask);
   - a store line the screen draws and the transcript has no copy of (a relayed answer, a line the reconcile job recovered, a web message not delivered yet)
     is added, under its own id (the id the screen draws it under) and as the turn of its own, so the gate knows the chat's last message is that one.
 The match of a transcript line to a store line is chatview._match, the screen's own. SALA_CHAT_FROM=transcript leaves the facts as they were read. Nothing is
@@ -101,7 +102,7 @@ def _rows_of(data: bytes) -> list[dict]:
 
 
 class _Row(SimpleNamespace):
-    """One line of _Lines as the screen's reading of it (chatview._Line) looks to a reader: r (the id alone), role, shown, words, ts, sent, code."""
+    """One line of _Lines as the screen's reading of it (chatview._Line) looks to a reader: r (the id alone), role, shown, words, ts, sent, code, ask."""
 
 
 class _Lines:
@@ -110,32 +111,34 @@ class _Lines:
     thousands of objects the collector walks on every pass (that walk, and not the match, was what made a round of 24 sessions slower than the transcript alone).
     Tuples and not lists: the collector stops tracking a tuple of plain values once it has seen it, and walks every item of a list on each full pass.
     Iterating or indexing gives a row for each line looked at; the panel's own match reads the columns."""
-    __slots__ = ("ids", "ts", "words", "role", "shown", "peer", "sent", "code")
+    __slots__ = ("ids", "ts", "words", "role", "shown", "peer", "sent", "code", "ask")
 
-    def __init__(self, ids=(), ts=(), words=(), role=(), shown=(), peer=(), sent=(), code=()) -> None:
+    def __init__(self, ids=(), ts=(), words=(), role=(), shown=(), peer=(), sent=(), code=(), ask=()) -> None:
         """`peer`: per line, the body of a reply a hold may keep out of the chat (chatview.peer_candidate), else "" (all "" when not given). `sent`: per line,
-        whether `sala chat send` wrote it (all False when not given). `code`: per line, what it is to the send queue (chatstore.chat_code; all "" when not given)."""
+        whether `sala chat send` wrote it (all False when not given). `code`: per line, what it is to the send queue (chatstore.chat_code; all "" when not given).
+        `ask`: per line, what it is to a waiting row (_ask; all "" when not given)."""
         self.ids, self.ts, self.words, self.role, self.shown = tuple(ids), tuple(ts), tuple(words), tuple(role), tuple(shown)
         self.peer = tuple(peer) if peer else ("",) * len(self.ids)
         self.sent = tuple(sent) if sent else (False,) * len(self.ids)
         self.code = tuple(code) if code else ("",) * len(self.ids)
+        self.ask = tuple(ask) if ask else ("",) * len(self.ids)
 
     @classmethod
     def of(cls, lines) -> "_Lines":
         from . import chatstore as CS
         return cls([ln.r["id"] for ln in lines], [ln.ts for ln in lines], [ln.words for ln in lines], [ln.role for ln in lines], [ln.shown for ln in lines],
-                   [_candidate(ln.r, ln.peer, ln.shown) for ln in lines], [ln.sent for ln in lines], [CS.chat_code(ln.r) for ln in lines])
+                   [_candidate(ln.r, ln.peer, ln.shown) for ln in lines], [ln.sent for ln in lines], [CS.chat_code(ln.r) for ln in lines], [_ask(ln.r) for ln in lines])
 
     def __add__(self, lines) -> "_Lines":
         more = lines if isinstance(lines, _Lines) else _Lines.of(lines)
         return _Lines(self.ids + more.ids, self.ts + more.ts, self.words + more.words, self.role + more.role, self.shown + more.shown, self.peer + more.peer,
-                      self.sent + more.sent, self.code + more.code)
+                      self.sent + more.sent, self.code + more.code, self.ask + more.ask)
 
     def __len__(self) -> int:
         return len(self.ids)
 
     def _row(self, k: int) -> _Row:
-        return _Row(r={"id": self.ids[k]}, ts=self.ts[k], words=self.words[k], role=self.role[k], shown=self.shown[k], peer=self.peer[k], sent=self.sent[k], code=self.code[k])
+        return _Row(r={"id": self.ids[k]}, ts=self.ts[k], words=self.words[k], role=self.role[k], shown=self.shown[k], peer=self.peer[k], sent=self.sent[k], code=self.code[k], ask=self.ask[k])
 
     def __getitem__(self, k):
         if isinstance(k, slice):
@@ -144,6 +147,17 @@ class _Lines:
 
     def __iter__(self):
         return (self._row(k) for k in range(len(self)))
+
+
+def _ask(r: dict) -> str:
+    """What the stored line `r` (folded) is to a waiting row (stripproject): "waits" for the chat session's final reply that the chat never showed (`unsent`, and
+    neither refused nor marked for the sessions only): it answers nothing; "answers" for a sent answer or urgent message that is not interim; else ""."""
+    if r.get("status") != "ok":
+        return ""
+    if r.get("unsent"):
+        return "" if r.get("aside") else "waits"
+    final = r.get("src") == "send" and r.get("send") in ("answer", "urgent") and r.get("label") != "pre-answer" and r.get("to") == "user"
+    return "answers" if final else ""
 
 
 def _candidate(r: dict, peer: bool, shown: bool) -> str:
@@ -171,6 +185,7 @@ def _cols(rows: list[dict], mark, by: str) -> tuple[_Lines, str]:
     peer: list[str] = []
     sent: list[bool] = []
     code: list[str] = []
+    ask: list[str] = []
     hidden: set[str] = set()      # void_ids: the replies of a turn the owner did not start that have nothing to read
     for d in rows:
         kind = d.get("kind")      # the fold: control lines out, the defaults set, a voided line refused, a delivered message another's
@@ -209,12 +224,13 @@ def _cols(rows: list[dict], mark, by: str) -> tuple[_Lines, str]:
         shown.append(drawn)
         sent.append(d["src"] == "send")
         code.append(code_of(d))
+        ask.append(_ask(d))
         peer.append(body if by == "other" and who == "assistant" and drawn and d["to"] == "user" and d["src"] != "send" and not d.get("recovered") and type(body) is str
                     else "")
     if hidden:      # by id, as _lines hides them: every line of a hidden id
         shown = [s and i not in hidden for i, s in zip(ids, shown)]
         peer = [p if s else "" for p, s in zip(peer, shown)]
-    return _Lines(ids, ts, words, role, shown, peer, sent, code), by
+    return _Lines(ids, ts, words, role, shown, peer, sent, code, ask), by
 
 
 def _whole(root: Path, session: str, path: Path) -> tuple[_Lines, dict | None]:
@@ -602,7 +618,7 @@ def apply(facts: dict, lines: list, since: float, memo: dict | None = None) -> d
         # what each store line took is in its pairing's `assign` (None: no transcript line): the lines a call looks at are the few that took none, and the
         # few the screen does not draw, and not every line of the day
         took_r, took_m = by_r.assign, by_m.assign
-        voids = tuple(took_r[j] for j in hide_r if took_r[j] is not None)
+        voids = tuple((took_r[j], lines.ask[asst[j]] == "waits") for j in hide_r if took_r[j] is not None)
         add_r = [asst[j] for j in _unpaired(took_r) if ok_r[j]]
         ks = [owner[j] for j in _unpaired(took_m) if ok_m[j]]
         if others:
@@ -618,15 +634,17 @@ def apply(facts: dict, lines: list, since: float, memo: dict | None = None) -> d
         # the lines added are made once a plan (the store's lines and the match are the same while it is) and handed to every call it answers: no call
         # changes a line of the facts it is given, and a request a second makes a hundred of them on a day with many relayed lines
         plan = memo["plan"] = (cols, by_r, by_r.version, by_m, by_m.version, voids,
-                               tuple({"uuid": ids[k], "ts": at[k] / 1000, "turn": ids[k], "text": words[k]} for k in add_r),
+                               tuple({"uuid": ids[k], "ts": at[k] / 1000, "turn": ids[k], "text": words[k], **({"answers": True} if lines.ask[k] == "answers" else {})} for k in add_r),
                                tuple((None if near is None else ids[near], {"id": ids[k], "ts": at[k] / 1000, "text": words[k], "turn": ids[k]}) for k, near in add_m))
     voids, add_r, add_m = plan[5], plan[6], plan[7]
     if not (voids or add_r or add_m):
         return facts
     replies = list(replies)      # a line that changes is replaced by a copy: the facts' own dicts are the cache's
     messages = list(messages)
-    for i in voids:
+    for i, waits in voids:
         void = {k: v for k, v in replies[i].items() if k != "text"}
+        if waits and not void.get("void"):      # a reply with words the chat did not show: its row waits on (one with no words is still "nothing to say")
+            void["unsent"] = True
         void["void"] = True
         replies[i] = void
     replies.extend(add_r)

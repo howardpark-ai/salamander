@@ -19,7 +19,7 @@ dropped. A line is never rewritten. A third kind, {"kind": "turn_end"}, is the S
 is no message, `lines` drops it, and `turn_mark` reads it for the wheel (turnstate.py).
 
 WHO WRITES. The Stop hook (`write_reply`): the session's final reply. THE CHAT SESSION (SALA_CHAT_SESSION) delivers by `sala chat send` alone: its final reply is stored
-`to` "sessions" with `unsent`: true whatever started the turn, and draws, counts and rings as nothing; its first Stop also marks the file `<stem>.sends-only` with
+`to` "sessions" with `unsent`: true whatever started the turn, and draws, counts and rings as nothing (one that opens with `[sessions only]` also holds `aside`: true, so no waiting row waits on it); its first Stop also marks the file `<stem>.sends-only` with
 that time (`sends_only_since`), and from then on the screen and the phone leave out the free words of its transcript (`chatthread.without_free_words`). Lines written
 before the mark are read as they were. EVERY OTHER SESSION: the sending side picks the destination at write time, from the last prompt event of the turn
 (`turn_origin`, `delivers_to_chat`): a turn the owner's prompt started goes to him (`to` "user"); a turn a peer's or a script's message started goes to him only when the reply
@@ -1005,6 +1005,7 @@ def write_reply(root: Path, session: str, text: str, bg: int = 0, zone=None, ts_
     m = SESSIONS_ONLY.match(text)
     if m:
         to, text = "sessions", text[m.end():]
+    aside = bool(m)
     label, body = CT.split_label(text)
     covered = False
     if chat:
@@ -1021,7 +1022,7 @@ def write_reply(root: Path, session: str, text: str, bg: int = 0, zone=None, ts_
             PM.open_for(root, session, line, stem)
     within = opened if label == "pre-answer" and to == "user" else None      # a promise to answer in the chat opens with the reply
     return append(root, session, frm=session, to=to, body=body.strip(), label=label, bg=bg, status=status, src="hook-stop", ts_ms=ts_ms, zone=zone, within=within, kept=CT.kept_ids(text),
-                  extra={"unsent": True} if chat else {"covered": True} if covered else None)
+                  extra={"unsent": True, **({"aside": True} if aside else {})} if chat else {"covered": True} if covered else None)
 
 
 # A turn's start, read from the LAST PROMPT EVENT before the Stop (the hook-prompt line, or a web line the terminal has claimed). "human": his own prompt. "notice": a
@@ -1225,7 +1226,7 @@ def append_recovered(root: Path, session: str, text: str, ts_ms: int, zone=None)
             line = {"v": 1, "id": f"r:{session}:{seq}", "seq": seq, "from": session, "to": to, "kind": "text", "status": "ok", "label": label, "bg": 0,
                     "body": body[:CT.TEXT_MAX], "ts": int(ts_ms), "day": RC.day_of(int(ts_ms), zone), "src": "reconcile", "recovered": True,
                     **({"covered": True} if covered else {}),
-                    **({"unsent": True} if unsent else {})}
+                    **({"unsent": True, **({"aside": True} if SESSIONS_ONLY.match(text) else {})} if unsent else {})}
             size = os.fstat(fd).st_size
             glue = b"\n" if size and os.pread(fd, 1, size - 1) != b"\n" else b""
             os.write(fd, glue + (json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))

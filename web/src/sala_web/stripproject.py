@@ -19,9 +19,12 @@ moments. Missing keys read as empty.
                                                    anything else); `turn` is the turn the notice landed in. The same notice twice counts once (the earliest).
                                                    An end whose id is no launched work, an end dated before its launch, and an end flagged `waiting` (a notice that
                                                    says the agent waits on its own background work: it is not an end) are ignored.
-  replies   list of {uuid, ts, turn, void?, text?}  assistant lines of a turn (`text`: the first words of the reply, white space folded, for `reply_head`); the digesting turn's replies are the ones at or after the end (by ts, then uuid); the first is the row's answer while none is drawn.
+  replies   list of {uuid, ts, turn, void?, unsent?, answers?, text?}  assistant lines of a turn (`text`: the first words of the reply, white space folded, for `reply_head`); the digesting turn's replies are the ones at or after the end (by ts, then uuid); the first is the row's answer while none is drawn.
                                                    `void: true` marks a reply with no words to draw (empty, or the stub "nothing to say"): it is no answer, so a turn whose
                                                    replies at or after the end are all void leaves no row (nothing would ever draw it).
+                                                   `unsent: true` (beside `void`): words the chat did not show (the chat session's own final reply): they answer
+                                                   nothing, so the row waits on. `answers: true`: a sent message that is a final answer; a drawn one at or after
+                                                   the end closes the row, whichever turn it is filed under.
                                                    A reply the turn wrote before the notice (an answer in place for its own message) does not digest it, and an end
                                                    with no turn pairs with no reply.
   drawn     list of {uuid, ts}                     what chat-rendered.log says his screen drew (assistant and user uuids), and when.
@@ -229,6 +232,7 @@ def project(facts: dict, now: float) -> list[Row]:
             work_of.setdefault(w.get("turn"), []).append(w)
 
     ctx = _ctx(messages, work_of, ends, replies, drawn, state)
+    answered = max((r.get("ts", 0) for rs in replies.values() for r in rs if r.get("answers") and r.get("uuid") in drawn), default=-math.inf)
     gone = frozenset(facts.get("superseded") or ())      # replies a click on their ready row replaced: no row for them (chatsuperseded.py)
     rows = []
     for m in sorted(messages.values(), key=lambda m: (m.get("ts", 0), m.get("id", ""))):
@@ -237,7 +241,7 @@ def project(facts: dict, now: float) -> list[Row]:
         work = work_of.get(m.get("turn") or m.get("id"))
         if not work:
             continue
-        row = _row(m, work, ends, replies, drawn, state, background, now, ctx, gone)
+        row = _row(m, work, ends, replies, drawn, state, background, now, ctx, gone, answered)
         if row is None or (row.state in (OPEN, WORKING, STUCK, DELIVER_NOW) and now - m.get("ts", 0) >= DAY):
             continue            # no row, or a message older than the day the panel covers (a held answer and a passed reply are not cut by his message's age)
         if row.state == PASSED:      # later turns passed the reply: it stays where it is in the history
@@ -392,9 +396,10 @@ def _still_running(turn, work_of, ends) -> bool:
     return False
 
 
-def _row(m, work, ends, replies, drawn, state, background, now, ctx, gone=frozenset()):
+def _row(m, work, ends, replies, drawn, state, background, now, ctx, gone=frozenset(), answered=-math.inf):
     """The row of message `m` without its text (`project` sets it), or None for none. A row whose reply the conversation has passed comes back in the state PASSED
-    (not one the page draws: `project` turns it into a working row or none). `gone`: the uuids of the replies a click superseded (chatsuperseded.py). `ctx`: a function that gives deliveryqueue.Ctx (`_ctx`)."""
+    (not one the page draws: `project` turns it into a working row or none). `gone`: the uuids of the replies a click superseded (chatsuperseded.py). `ctx`: a function that gives deliveryqueue.Ctx (`_ctx`).
+    `answered`: the time of the newest drawn reply marked `answers`."""
     text = ""
     mid = m.get("id", "")
     mine = [ends[w["id"]] for w in work if w["id"] in ends]
@@ -402,9 +407,11 @@ def _row(m, work, ends, replies, drawn, state, background, now, ctx, gone=frozen
     bad = [e for e in mine if e.get("status") in BAD_ENDS]
     digest = None if pending else max(mine, key=lambda e: (e.get("ts", 0), e.get("id", "")))
     after = []
+    if digest is not None and answered >= digest.get("ts", 0):
+        return None             # a sent answer written since the end is drawn
     if digest is not None and digest.get("turn") is not None:
         after = [r for r in replies.get(digest["turn"], ()) if r.get("ts", 0) >= digest.get("ts", 0)]
-        if after and all(r.get("void") for r in after):
+        if after and all(r.get("void") and not r.get("unsent") for r in after):
             return None         # the turn answered with nothing to say: no reply will ever draw, so no row
         after = [r for r in after if not r.get("void")]
         if gone and after and all(r.get("uuid") in gone for r in after):
