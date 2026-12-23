@@ -353,13 +353,14 @@ if [ -n "$IDQ" ]; then
     LIST=$("$SALA" op --list 2>&1); STAT=$("$SALA" op --status "$IDQ" 2>&1)
     has "$LIST" "$NWR" && has "$STAT" "item: team#9007" && ok "op --list shows the note and op --status the item" || bad "list/status: $LIST / $STAT"
     grep -qF -- "$NWR" "$HOME/.claude/salamander-op.log" 2>/dev/null && ok "the op log line says it" || bad "op log: $(tail -3 "$HOME/.claude/salamander-op.log" 2>/dev/null)"
+    NP=$(cat "$POSTS" 2>/dev/null | wc -c)
     rc=$(runop "$IDQ")
     waitfor "[ \"\$(nstart '$UA')\" -gt $NA0 ]" 60
     [ "$(dval "$IDQ" state)" = done ] && tmux has-session -t "=$GA" 2>/dev/null && [ "$(nstart "$UA")" = $((NA0 + 1)) ] && [ "$(( $(allstarts) - S0 ))" = 1 ] && [ "$(dval "$IDQ" nowords)" = "$NWR" ] \
         && ok "the runner restored it: state done, $GA exists again, its conversation resumed once and no other session started" || bad "run: rc=$rc state=$(dval "$IDQ" state) starts +$(( $(allstarts) - S0 )) marker: $(tail -8 "$OPS/done/$IDQ.op" 2>/dev/null) out: $(<"$HOME/run.out")"
     grep -q "running: salamander restore $GA" "$HOME/run.out" && ok "the runner ran the plain verb: salamander restore $GA" || bad "run log: $(<"$HOME/run.out")"
     [ "$(tmux display -p -t "=$GA:" '#{pane_current_path}')" = "$HOME/work" ] && ok "in the row's directory" || bad "cwd: $(tmux display -p -t "=$GA:" '#{pane_current_path}')"
-    has "$(<"$POSTS")" "$GA" && ok "the post names the session restored" || bad "posts: $(tail -5 "$POSTS")"
+    [ "$(cat "$POSTS" 2>/dev/null | wc -c)" = "$NP" ] && ok "a restore that brought the session back posts nothing" || bad "posts: $(tail -5 "$POSTS")"
 fi
 enq_as "$PO" restore --only "$GA" --item team#9007 --from sala-test-owner
 [ "$RC" != 0 ] && has "$OUT" "its tmux session exists" && [ "$(queued)" = 0 ] && ok "queued again after the run: its tmux session exists, so refused (revive's business)" || { bad "again: rc=$RC — $OUT"; dropall; }
