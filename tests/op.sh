@@ -23,7 +23,7 @@
 # Usage: bash tests/op.sh   (exit 0 = pass; ~90 s)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_RECYCLE SALA_RETRY_WORKER SALA_LOCK_WHO SALA_LOCK_WAIT SALA_RELAUNCH_KIND \
-      SALA_SESSION_URL SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_OP_REBOOT SALA_OP_STUCK SALA_REBOOT_HOOKS SALA_NO_RELAUNCH SALA_CHAT_SESSION
+      SALA_SESSION_URL SALA_OP_URL SALA_FLEET_HOSTS SALA_CGROUP_FILE SALA_OP_QUEUE SALA_OP_REBOOT SALA_OP_STUCK SALA_REBOOT_HOOKS SALA_NO_RELAUNCH SALA_CHAT_SESSION
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, fake_up, tmux_socket_rm; the lane variables unset
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
@@ -1111,6 +1111,16 @@ for tpl in 'https://sala.example/s/{name}' 'https://sala.example:8443/x/s/{name}
         *) want="✅ *cleared the model of sala-test-a* · asked by sala-test-h · log ~/.claude/salamander-op-$KI.log" ;;
     esac
     [ "$P" = "$want" ] && [ "$(nposts "asked by sala-test-h")" = 1 ] && ok "SALA_SESSION_URL='${tpl:-<empty>}': one line, the log as expected" || bad "post for '$tpl': [$P] want [$want]"
+done
+echo "== …SALA_OP_URL names the log's page itself (a front server: session links at its root, sala-web's own pages under a prefix); one that is no address of one log gets the path"
+for ou in 'https://board.example/sessions/op/{id}' 'https://board.example/sessions/op/' 'board.example/op/{id}'; do
+    for tpl in 'https://board.example/s/{id}' ''; do
+        KL=$((KL+1)); KI="$KL-$KL"; mkop "$KI" model sala-test-a --clear; : > "$POSTS"; SALA_OP_STUCK=off tick
+        SALA_OP_URL="$ou" SALA_SESSION_URL="$tpl" SALA_OP_STUCK=off runop "$KI"
+        P=$(post "asked by sala-test-h"); want="✅ *cleared the model of sala-test-a* · asked by sala-test-h · "
+        if [ "$ou" = 'https://board.example/sessions/op/{id}' ]; then want+="<https://board.example/sessions/op/$KI|log>"; else want+="log ~/.claude/salamander-op-$KI.log"; fi
+        [ "$P" = "$want" ] && ok "SALA_OP_URL='$ou', SALA_SESSION_URL='${tpl:-<empty>}': the log as expected" || bad "post for SALA_OP_URL '$ou' / '$tpl': [$P] want [$want]"
+    done
 done
 echo "== …the log folder is sala's one setting SALA_LOG_DIR: the link is given only when it is what sala-web reads (the default config file's line, a relative folder under \$HOME); a CLI-only SALA_CONFIG or SALA_LOG_DIR gets the path"
 DEFCFG="$HOME/.config/salamander/config"; mkdir -p "$(dirname "$DEFCFG")"; printf 'SALA_LOG_DIR=~/custom-logs  # moved\n' > "$DEFCFG"; printf 'SALA_LOG_DIR=~/cli-only\n' > "$HOME/cli.conf"
