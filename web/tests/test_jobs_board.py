@@ -6,6 +6,7 @@ Held, no browser, no real unit and no real ssh:
   - the other machine: read over ssh with a command that only reads (BatchMode, a short connect timeout, a fixed command with no write in it); the
     answer is kept a short while; "unreachable" (ssh did not connect), "unreadable" (it answered something else), "off" (no machine set); a bad host
     name is never handed to ssh; whatever the other machine does, this machine's rows are still there;
+  - (the write to the second machine, run-now and safety jobs: test_jobs_peer_control.py);
   - GET /api/jobs and POST /api/jobs/<job>/switch are the owner's: a request that is not the owner's gets 403 and nothing runs;
   - the switch runs the real verb (bin/salamander job on|off, with a stand-in for systemctl and a unit folder in a temporary tree): the state and the
     log line say who changed it, the signed-in owner; the same state twice is the same answer; a job that is not on this machine is a 404 and ssh is not called;
@@ -103,14 +104,14 @@ def test_a_timer_held_back_by_a_start_condition_is_a_row_that_says_so_and_stays_
     assert rows[first]["state"] == "on", "the switch keeps its meaning: held is not off"
 
 
-def test_the_same_job_name_on_both_machines_is_two_rows_and_only_this_machines_can_be_switched(tmp_path, monkeypatch):
+def test_the_same_job_name_on_both_machines_is_two_rows_each_with_its_own_switch(tmp_path, monkeypatch):
     monkeypatch.setattr(JB.socket, "gethostname", lambda: MINE)
     twin = FAKE["timers"][0]["name"].removesuffix(".timer")
     theirs = [{**THEIRS[0], "name": twin, "state": "on", "switchable": True}]
     out = JB.board(FAKE, tmp_path, JB.PeerCache(run=remote_says(theirs), host=lambda: PEER))
     both = [r for r in out["jobs"] if r["name"] == twin]
     assert sorted(r["machine"] for r in both) == sorted([MINE, PEER])
-    assert {r["machine"]: r["switchable"] for r in both} == {MINE: True, PEER: False}, "the other machine's row is read only whatever it says"
+    assert {r["machine"]: r["switchable"] for r in both} == {MINE: True, PEER: True}
 
 
 @pytest.mark.parametrize("key", ["jobs.tab", "jobs.mach.off", "jobs.res.held", "jobs.lane.none", "jobs.sw.runsOn", "jobs.chip.none", "jobs.f.board", "jobs.col.machine",
@@ -205,7 +206,7 @@ def test_the_other_machine_is_read_over_ssh_with_a_command_that_only_reads():
     assert got["state"] == "ok" and got["machine"] == PEER
     [row] = got["jobs"]
     assert (row["name"], row["state"], row["machine"]) == ("far-job", "off", PEER)
-    assert row["switchable"] is False   # never a write over ssh: the other machine's rows are not switchable here
+    assert row["switchable"] is True   # as that machine says; the write is its own command (test_jobs_peer_control.py)
 
 
 @pytest.mark.parametrize("rc,out,state", [(255, "", "unreachable"), (0, "not json", "unreadable"), (1, "", "unreadable"), (0, '{"jobs": "x"}', "unreadable"),
@@ -450,8 +451,9 @@ def test_switch_off_then_on_runs_the_verb_and_records_the_signed_in_owner(env):
     assert (row["state"], row["next"]) == ("off", None)
     assert post(env, "swj", {"state": "on"}, who=OWNER.upper()).status_code == 200
     assert not (env["state"] / "job-off" / "swj").exists() and "--user start swj.timer" in env["ctl"].read_text()
-    lines = [l.split("\t") for l in (env["state"] / "job-switch.log").read_text().splitlines()]
-    assert [(l[1], l[2], l[3], l[4]) for l in lines] == [(OWNER, "swj", "on", "off"), (OWNER, "swj", "off", "on")]
+    lines = [json.loads(l) for l in (env["state"] / "job-switch.log").read_text().splitlines()]
+    assert [(l["switched_by"], l["name"], l["from"], l["to"], l["enabled"]) for l in lines] == [(OWNER, "swj", "on", "off", False), (OWNER, "swj", "off", "on", True)]
+    assert all(l["switched_at"] and l["machine"] and l["account"] for l in lines)
 
 
 def test_the_same_state_twice_is_the_same_answer_and_one_log_line(env):
@@ -459,7 +461,7 @@ def test_the_same_state_twice_is_the_same_answer_and_one_log_line(env):
     again = post(env, "swj", {"state": "off"}, who=None)
     assert again.status_code == 200 and "already off" in again.json()["message"]
     assert len((env["state"] / "job-switch.log").read_text().splitlines()) == 1
-    assert (env["state"] / "job-switch.log").read_text().split("\t")[1] == "owner"   # no identity at all: the owner of a single-user install
+    assert json.loads((env["state"] / "job-switch.log").read_text())["switched_by"] == "owner"   # no identity at all: the owner of a single-user install
 
 
 def test_a_job_that_is_not_on_this_machine_is_a_404_and_nothing_is_written_or_asked(env):
@@ -578,9 +580,10 @@ def test_a_job_that_every_copy_holds_back_stays_a_held_row_and_a_job_held_beside
     assert two["held"] is False
 
 
-def test_a_job_with_no_copy_here_shows_the_other_machines_switch_state_and_cannot_be_switched(here):
+def test_a_job_with_no_copy_here_shows_the_other_machines_switch_state_and_its_switch(here):
     [one] = arranged([row(PEER, state="off", next=None)])
     assert (one["machine"], one["state"], one["switchable"]) == (PEER, "off", False)
+    assert arranged([row(PEER, switchable=True)])[0]["switchable"] is True
 
 
 def test_a_failed_run_on_either_machine_reaches_the_row_with_the_machine_it_failed_on(here):

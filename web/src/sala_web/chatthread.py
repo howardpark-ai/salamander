@@ -657,12 +657,14 @@ def _tail(path: Path, sid: str, owner: str, n: int, cache: dict, rest: bool, dra
 
 def without_free_words(messages: list[dict], since_ms: int | None) -> list[dict]:
     """`messages` less the words the chat session wrote from `since_ms` on (chatstore.sends_only_since; None: all of them): its turns' text, mid-turn or final,
-    reaches the chat only as a sent line, which is the store's and not one of these. Files, question cards, errors, interrupts and command output stay."""
+    reaches the chat only as a sent line, which is the store's and not one of these. Files, question cards, errors, interrupts and command output stay, and so
+    do words written the old way (chatstore.withheld)."""
+    from . import chatstore as CS      # here, not at the top: chatstore's compare reads this module
     if since_ms is None:
         return messages
     out = []
     for m in messages:
-        if m["role"] != "assistant" or m.get("error") or m.get("interrupt") or m.get("output") or _epoch(m.get("ts")) * 1000 < since_ms:
+        if m["role"] != "assistant" or m.get("error") or m.get("interrupt") or m.get("output") or not CS.withheld(since_ms, _epoch(m.get("ts")) * 1000):
             out.append(m)
             continue
         blocks = [b for b in m["blocks"] if b["kind"] != "text"]

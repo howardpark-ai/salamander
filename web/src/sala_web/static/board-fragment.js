@@ -11,12 +11,16 @@
    A bare 401 is the shell's own sign-in (signin.js), never the board's: the host shows the shell's notice (#board-signin) and asks SalaSignin to check.
 
    init({ go(view, replace), frame(view) }) is called once by app.js; show(view) answers true when the view is the fragment's (it starts to draw it), false for any other
-   board page (the frame's); hide() empties the host (the init runs once on the empty host, so the board's timers and listeners end). */
+   board page (the frame's); hide() empties the host (the init runs once on the empty host, so the board's timers and listeners end).
+
+   The board's item panel (#brief) is the shell's to close with Back (app.js POPUPS): panel() is it while open, loading() says a page is being fetched, namesItem() says
+   the shown view's address names the item, and closeItem() takes the item out of that view (the panel was closed: the page under it stays drawn) and answers the view. */
 (function () {
   const A = window.SalaAddress;
   if (!A || !A.board) return;
   const $ = (id) => document.getElementById(id);
-  let hooks = null, loaded = "", shownView = "", token = 0, ctl = null, on = false;
+  let quiet = false;
+  let hooks = null, loaded = "", shownView = "", token = 0, ctl = null, on = false, pending = false;
 
   const host = () => $("board-fragment");
   // the fetch address of a view as a URL, null when it names no board page
@@ -132,6 +136,9 @@
     h.appendChild(scopeStyles(range.createContextualFragment(text)));   // a script element made by the parser's fragment runs when it is inserted: the board's boot
     const w = h.querySelector("[data-ss-fragment]");
     w.setAttribute("data-url", keyOf(u));
+    // The board's page listens for popstate to follow its own address, which here is the shell's: it would close its panel on any step of the shell's history (a popup's
+    // entry left, over an open item). Added before the board's first init, so after the shell's own listeners and ahead of every one of the board's.
+    if (!quiet) { quiet = true; window.addEventListener("popstate", (e) => { if (on) e.stopImmediatePropagation(); }); }
     window.SSI_init(h);
     $("board-signin").hidden = true;
     h.scrollTop = 0;
@@ -151,6 +158,7 @@
 
   async function draw(view, u, hash) {
     const my = ++token;
+    pending = true;
     if (ctl) ctl.abort();
     ctl = new AbortController();
     try {
@@ -165,6 +173,8 @@
       scrollToHash(hash);
     } catch (e) {
       if (my === token && !(e && e.name === "AbortError")) fallback(view);
+    } finally {
+      if (my === token) pending = false;
     }
   }
 
@@ -174,7 +184,7 @@
     const hash = u.hash;
     u.hash = "";
     const frame = $("board-frame");
-    if (frame && frame.getAttribute("src") && frame.getAttribute("src") !== "about:blank") frame.src = "about:blank";
+    if (frame && frame.getAttribute("src")) frame.contentWindow.location.replace("about:blank");   // no entry of its own in the tab's history (app.js boardFrame)
     visible(true);
     shownView = view;
     if (!again && loaded === keyOf(u)) { scrollToHash(hash); return true; }   // the same page, another anchor
@@ -212,6 +222,7 @@
   function hide() {   // true when the fragment was shown
     const was = on;
     token++;
+    pending = false;
     if (ctl) ctl.abort();
     ctl = null;
     loaded = "";
@@ -251,5 +262,20 @@
     location.reload();   // the sign-in in front of the shell takes it from here
   });
 
-  window.SalaBoardFragment = { init(h) { hooks = h; }, show, hide, reload, eligible: (view) => eligible(srcOf(view)) };
+  const panel = () => (on && !pending && host() ? host().querySelector("#brief:not([hidden])") : null);
+  const namesItem = () => { const u = srcOf(shownView); return !!u && u.searchParams.has("item"); };
+  function closeItem() {
+    const u = srcOf(shownView);
+    u.searchParams.delete("item");
+    const view = A.board.view(u), at = srcOf(view);
+    token++;   // a refresh in flight (reload) was asked for the page with the item in it: its answer must not draw the closed panel again
+    if (ctl) ctl.abort();
+    loaded = keyOf(at);
+    shownView = view;
+    const w = host().querySelector("[data-ss-fragment]");
+    if (w) w.setAttribute("data-url", loaded);
+    return view;
+  }
+
+  window.SalaBoardFragment = { init(h) { hooks = h; }, show, hide, reload, eligible: (view) => eligible(srcOf(view)), loading: () => on && pending, panel, namesItem, closeItem };
 })();
