@@ -17,7 +17,7 @@ A line, as `shape` gives it:
   answer  answer-ready: the uuid of the held reply
   mid     the message's transcript uuid
 
-The "Waiting for an answer" panel is not built here: it lists the open promise records and the held replies (promiserows.py).
+The "Answer in preparation" panel is not built here: it lists the open promise records and the held replies (promiserows.py).
 
 The stackshot-message guard. A stackshot message to a peer is work only when its reply can be paired with it by the message's id (the sender's result says
 `message id m-...`, stripfacts puts those ids on the launch as `ids`, and the peer's reply names the id in its header). A message whose result carried no id

@@ -1,4 +1,4 @@
-"""The rows of the "Waiting for an answer" panel: the open promise records (promises.py) of the chat session, and the replies the chat holds back. A prompt, a board
+"""The rows of the "Answer in preparation" panel: the open promise records (promises.py) of the chat session, and the replies the chat holds back. A prompt, a board
 item or a message of another session is no row by itself.
 
 One promise is one row, however many of its messages are held back (the reply that made it and every reply that keeps it): the row shows the furthest state.

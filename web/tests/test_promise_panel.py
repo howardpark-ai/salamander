@@ -1,4 +1,4 @@
-"""The "Waiting for an answer" panel as a view of the open promise records (promises.py, promiserows.py, promisewatch.py, chatpage.panel).
+"""The "Answer in preparation" panel as a view of the open promise records (promises.py, promiserows.py, promisewatch.py, chatpage.panel).
 
 Held here:
   - rows: a prompt alone is no row; one message of his is one row, however many promises it got; a record that names no message has its own; the count is the rows;

@@ -5,7 +5,7 @@ Pure functions over what the server already reads, so each can be tested alone:
   cards(text, host)   the link cards under a message: a /mockup/<n> link of this site and a claude.ai artifact link (chatkeep.with_cards)
   waiting(board_doc, your_move)    the owner's moves: stackshot's whole Your move list (yourmove.py) when there is one, else the board feed (board.py's cache)
   assemble(...)                    the whole answer: whether a session is set, its name, whether it is live, sleeping or absent and works, the count of kept-back lines,
-                                   the moves, and the rows of the "Waiting for an answer" panel: the session's open promise records (promiserows.py)
+                                   the moves, and the rows of the "Answer in preparation" panel: the session's open promise records (promiserows.py)
 
 No address is ever fetched from here and no file is read for a card: a /mockup/<n> card has no title (the page says "Canvas <n>"; the address answers a
 redirect to the canvas), and an artifact link's title is the link text or nothing (the page says "Claude artifact").
@@ -146,7 +146,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     session). `cache` (a dict kept by the caller) holds the last read of a transcript, keyed by its size and time, so a poll of an unchanged
     file costs a stat (the strip's counts). `your_move`: the owner's whole Your move list when stackshot's read has one (yourmove.py), else None.
     `group`: stackshot's own name for that group, {"en", "ko"}, when its answer carried one (yourmove.py), else None: the strip's words use it in place of sala's own.
-    `motion` in the answer: the rows of the "Waiting for an answer" panel, one view of the session's open promise records and held replies (promiserows.py): nothing
+    `motion` in the answer: the rows of the "Answer in preparation" panel, one view of the session's open promise records and held replies (promiserows.py): nothing
     else makes a row, and nothing here closes a record (promisewatch.py does). `count` is the length of `motion`. `rendered_dir`: sala's state directory, with the records, the
     chat store and the delivered log (chatrendered.py). `not_reached`: the boards the feeds could not read, [{"board", "reason"}] (board.not_reached), passed on as
     `notReached` (only when there is one): the strip says so for each, never leaves a board out unsaid."""
