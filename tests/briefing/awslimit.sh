@@ -21,12 +21,12 @@ run BRIEFING_GMAIL_CONNECTOR=demo; rc=$?
 run BRIEFING_GMAIL_CONNECTOR=demo SALA_AWS_LIMIT_ORG="Example Org" BRIEFING_LEAN_CREDENTIALS="$T/no-such-credentials.json"; rc=$?
 [ $rc = 3 ] && grep -q 'aws-limit: failed (exit 3)' "$T/logs/cron.log" && [ ! -e "$T/state/salamander/aws-api-limit.json" ] && ok "no portal login: exit 3, logged, no file" || bad "no portal login: rc=$rc $(cat "$T/logs/cron.log" 2>/dev/null)"
 
-# the unit pair: no model call (lane none), the script it starts is executable, the timer fires four times a day, and systemd accepts both
+# the unit pair: no model call (lane none), the script it starts is executable, the timer fires once a day, and systemd accepts both
 U=$D/systemd; s=$U/sala-briefing-aws-limit.service; t=$U/sala-briefing-aws-limit.timer
 [ -f "$s" ] && [ -f "$t" ] || bad "sala-briefing-aws-limit.{service,timer} missing"
 grep -qxF "X-Model-Lane=none" "$s" && grep -qxF "ExecStart=/usr/bin/python3 -I -S %h/salamander/lib/jobrun.py run %n -- %h/salamander/contrib/briefing/aws-limit.sh" "$s" && [ -x "$D/aws-limit.sh" ] && ok "the service: lane none, ExecStart is the executable aws-limit.sh" || bad "the service: lane or ExecStart"
 grep -qxF "Environment=BRIEFING_CRON_LOG=1" "$s" && ! grep -q '^Standard\(Output\|Error\)=' "$s" && ok "the service: output goes to cron.log through BRIEFING_CRON_LOG" || bad "the service: output path"
-grep -qxF "OnCalendar=*-*-* 02,08,14,20:10:00 UTC" "$t" && grep -qxF "Persistent=true" "$t" && ok "the timer: four times a day, zone named, persistent" || bad "the timer's schedule"
+[ "$(grep -c '^OnCalendar=' "$t")" = 1 ] && grep -qxF "OnCalendar=*-*-* 20:10:00 UTC" "$t" && grep -qxF "Persistent=true" "$t" && ok "the timer: once a day, zone named, persistent" || bad "the timer's schedule"
 if command -v systemd-analyze >/dev/null 2>&1; then
     mkdir -p "$T/u"
     for f in "$s" "$t"; do sed -e "s#%h/salamander#$ROOT#g" "$f" > "$T/u/$(basename "$f")"; done

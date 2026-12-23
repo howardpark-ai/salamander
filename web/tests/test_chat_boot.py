@@ -49,9 +49,9 @@ def test_with_no_chat_session_the_page_does_not_name_the_script(client, monkeypa
     html = client.get("/").text
     for trace in ("chatboot", "chatSession", "data-chat-session"):
         assert trace not in html, trace
-    assert "<script src=\"static/vendor/cm6-composer.min.js?v=" in html
+    assert "<script src=\"static/signin.js?v=" in html
     # the lines around the dropped block meet as they did without it
-    assert re.search(r'<script src="static/vendor/cm6-composer\.min\.js\?v=[0-9a-f]+"></script>\n<!-- the look\'s additions', html)
+    assert re.search(r'<script src="static/signin\.js\?v=[0-9a-f]+"></script>\n<!-- the look\'s additions', html)
 
 
 def test_with_a_chat_session_the_page_adds_one_script_in_the_head_and_nothing_else(client, monkeypatch):

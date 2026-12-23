@@ -690,6 +690,83 @@ out=$($S job remove swj 2>&1); rc=$?
 [ "$rc" = 0 ] && [ ! -e "$MARK" ] && [ ! -e "$T/u/swj.timer.d" ] && ok "remove clears the marker and the drop-in a switch left" || bad "remove (exit $rc) left: $(ls "$SALA_STATE_DIR/job-off" "$T/u" 2>&1) ($out)"
 rm -rf "$T/hub/units"; rm -f "$T/u"/* "$T/s"/*
 
+# ---- --checkout on a flow-main repo: the copy there is changed, the production checkout is not --------------------------------------
+# A repo of its own (main flow, with a worktree) and unit folders of its own.
+M=$T/cfg W=$T/cfg-wt MU=$T/mu
+mkdir -p "$M/scripts" "$MU" "$T/ms"; $G -C "$M" init -q -b main
+printf '#!/bin/sh\necho hi\n' > "$M/scripts/job.sh"; chmod +x "$M/scripts/job.sh"
+printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' cfg "$M" 'units/{name}/systemd' - main projects/example cfg-agent - example-org/team-config > "$T/main.tsv"
+menv() { SALA_JOB_USER_DIR=$MU SALA_JOB_SYSTEM_DIR=$T/ms SALA_JOB_REPOS=$T/main.tsv "$@"; }
+menv $S job add mj --repo cfg --script "$M/scripts/job.sh" --schedule daily --description 'main job' --lane none --project projects/example > /dev/null 2>&1
+MSVC=$M/units/mj/systemd/mj.service MTMR=$M/units/mj/systemd/mj.timer
+WSVC=$W/units/mj/systemd/mj.service WTMR=$W/units/mj/systemd/mj.timer
+$G -C "$M" add -A; $G -C "$M" commit -q -m job
+$G -C "$M" worktree add -q "$W" -b topic
+cp "$MSVC" "$T/mj.prod"
+in_wt() {  # <label> <text the worktree copy must hold, or !text it must not> <args…>: the edit lands in the worktree, production keeps its bytes
+    local label=$1 want=$2 out rc hit; shift 2
+    out=$(menv $S job "$@" --checkout "$W" 2>&1); rc=$?
+    case "$want" in "!"*) ! grep -q -- "${want#!}" "$WSVC"; hit=$? ;; *) grep -q -- "$want" "$WSVC"; hit=$? ;; esac
+    [ "$rc" = 0 ] && [ "$hit" = 0 ] && cmp -s "$MSVC" "$T/mj.prod" && case "$out" in *"git -C $W add -- units/mj/systemd/mj.service"*) true;; *) false;; esac \
+        && ok "main repo, --checkout: $label edits the worktree only" || bad "main repo $label --checkout (exit $rc): $out / production: $(diff "$T/mj.prod" "$MSVC")"
+    cp "$T/mj.prod" "$MSVC"
+}
+in_wt set-project '^X-Project=team/demo$' set-project mj team/demo
+in_wt set-runs-with '^X-Runs-With=home$' set-runs-with mj home
+in_wt unset-record '!jobrun' unset-record mj
+in_wt set-record 'jobrun' set-record mj
+sed -i '/^OnFailure=\|^ExecStopPost=/d' "$MSVC" "$WSVC"; cp "$MSVC" "$T/mj.prod"
+in_wt set-alert '^OnFailure=' set-alert mj
+out=$(menv $S job unset-record --all --checkout "$W" 2>&1); rc=$?
+[ "$rc" = 0 ] && ! grep -q jobrun "$WSVC" && cmp -s "$MSVC" "$T/mj.prod" && ok "main repo, --checkout: --all edits the worktree of that repo, not production" || bad "unset-record --all --checkout (exit $rc): $out"
+git init -q "$T/other"
+for d in "$M/units" "$T/other"; do
+    out=$(menv $S job unset-record --all --checkout "$d" 2>&1); rc=$?
+    [ "$rc" = 2 ] && cmp -s "$MSVC" "$T/mj.prod" && ok "main repo: --all with a --checkout that is no listed repo's checkout is refused (${d##*/})" || bad "unset-record --all --checkout $d (exit $rc): $out"
+    cp "$T/mj.prod" "$MSVC"
+done
+: > "$T/ctl.log"
+out=$(menv $S job remove mj --checkout "$T/other" 2>&1); rc=$?
+[ "$rc" = 1 ] && [ -L "$MU/mj.timer" ] && [ -L "$MU/mj.service" ] && [ -f "$MSVC" ] && [ -f "$MTMR" ] && [ ! -s "$T/ctl.log" ] && case "$out" in *"is not in $T/other"*) true;; *) false;; esac \
+    && ok "main repo: remove with a checkout that lacks the job is refused and touches nothing" || bad "remove from a checkout without the job (exit $rc): $out; ctl: $(cat "$T/ctl.log")"
+out=$(menv $S job remove mj --checkout "$W" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ ! -e "$WSVC" ] && [ ! -e "$WTMR" ] && [ -f "$MSVC" ] && [ -f "$MTMR" ] && case "$out" in *"git -C $W add -- units/mj/systemd/mj.service units/mj/systemd/mj.timer"*) true;; *) false;; esac \
+    && ok "main repo, --checkout: remove deletes from the worktree only" || bad "main repo remove --checkout (exit $rc): $out; production: $(ls "$M/units/mj/systemd" 2>&1)"
+
+# ---- remove drops the job's rows from the machine's own config tables; whatever checkout the files go from -------------------
+CF=$T/xdgrm/salamander; mkdir -p "$CF" "$SALA_STATE_DIR/failed"
+printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' cfg "$M" 'units/{name}/systemd' - pr projects/example cfg-agent - example-org/team-config > "$T/pr.tsv"
+mkjob() {  # <name>: a job of the flow-main repo, committed, with a worktree $T/wt-<name> that has it
+    menv $S job add "$1" --repo cfg --script "$M/scripts/job.sh" --schedule daily --description 'row job' --lane none --project projects/example > /dev/null 2>&1
+    $G -C "$M" add -A; $G -C "$M" commit -q -m "$1"; $G -C "$M" worktree add -q "$T/wt-$1" -b "b-$1"
+}
+tables() {  # <name>: rows for the job, and beside them rows that must stay
+    printf '# %s\tnote\n%s\talpha\n%s-two\tbeta\n' "$1" "$1" "$1" > "$CF/job-boards.tsv"
+    printf '\357\273\277%s.timer\tone\r\nother\ttwo\r\n' "$1" > "$CF/job-descriptions.ko.tsv"
+    printf '@group\tG\n%s\tG\n%s*\tG\n' "$1" "$1" > "$CF/job-groups.tsv"
+    printf '%s.service\t0\twhy\nother-*\t0\n' "$1" > "$CF/job-flow.tsv"
+    rm -rf "$T/before"; cp -r "$CF" "$T/before"
+}
+left_only() {  # <name>: the job's own rows are gone and every other byte is as it was
+    printf '# %s\tnote\n%s-two\tbeta\n' "$1" "$1" | cmp -s - "$CF/job-boards.tsv" \
+        && printf '\357\273\277other\ttwo\r\n' | cmp -s - "$CF/job-descriptions.ko.tsv" \
+        && printf '@group\tG\n%s*\tG\n' "$1" | cmp -s - "$CF/job-groups.tsv" && printf 'other-*\t0\n' | cmp -s - "$CF/job-flow.tsv"
+}
+mkjob rj; tables rj
+out=$(XDG_CONFIG_HOME=$T/xdgrm menv $S job remove rj --checkout "$T/wt-rj" 2>&1); rc=$?
+[ "$rc" = 0 ] && left_only rj && ok "remove through another checkout of a flow-main repo drops the config rows" || bad "remove --checkout, config rows (exit $rc): $out"
+mkjob rk; tables rk; : > "$SALA_STATE_DIR/failed/rk.service"
+out=$(XDG_CONFIG_HOME=$T/xdgrm menv $S job remove rk 2>&1); rc=$?
+[ "$rc" = 0 ] && left_only rk && ok "remove drops the job's config rows and no others" || bad "remove, config rows (exit $rc): $out; $(head "$CF"/*)"
+[ ! -e "$SALA_STATE_DIR/failed/rk.service" ] && ok "remove clears the failed-run marker" || bad "remove left failed/rk.service"
+mkjob rp; tables rp
+out=$(XDG_CONFIG_HOME=$T/xdgrm SALA_JOB_USER_DIR=$MU SALA_JOB_SYSTEM_DIR=$T/ms SALA_JOB_REPOS=$T/pr.tsv $S job remove rp --checkout "$T/wt-rp" 2>&1); rc=$?
+[ "$rc" = 0 ] && left_only rp && ok "remove through a worktree of a flow-pr repo drops the config rows" || bad "flow-pr remove, config rows (exit $rc): $out"
+: > "$T/ms/sy.service"; : > "$T/ms/sy.timer"; tables sy
+out=$(XDG_CONFIG_HOME=$T/xdgrm menv $S job remove sy 2>&1); rc=$?
+[ "$rc" = 0 ] && left_only sy && case "$out" in *"sudo systemctl disable --now sy.timer"*"rows for sy are already gone"*"keeps running until that command is run"*) true;; *) false;; esac \
+    && ok "system scope: remove says the rows are gone and the job runs until the root command" || bad "system remove, config rows (exit $rc): $out"
+
 # ---- the units ---------------------------------------------------------------------------------------------------------------------
 grep -q '^PathChanged=%h/.config/systemd/user$' "$ROOT/systemd/sala-unit-gaps.path" && grep -q '^PathChanged=/etc/systemd/system$' "$ROOT/systemd/sala-unit-gaps.path" && grep -q '^Unit=sala-unit-gaps.service$' "$ROOT/systemd/sala-unit-gaps.path" \
     && grep -q '^ExecStart=%h/.local/bin/salamander job check --post --quiet$' "$ROOT/systemd/sala-unit-gaps.service" && ok "sala-unit-gaps.path watches both unit folders and starts the check" || bad "the path unit or its service changed shape"

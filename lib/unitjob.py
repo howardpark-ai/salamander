@@ -16,7 +16,8 @@ Standard library only, no model call anywhere; run as `python3 -I -S unitjob.py 
   set-runs-with NAME PLACEMENT [--checkout DIR] [--quiet]   write X-Runs-With=PLACEMENT (servers | sessions | home) into the service's git file (replacing one, or after X-Project=); prints what to commit
   set-record NAME|--all [--checkout DIR] [--quiet]   run the job's ExecStart= through the run-record wrapper (lib/jobrun.py), in the service's git file; prints what to commit;
                                  unset-record NAME|--all takes the wrapper out again
-  remove NAME [--checkout DIR]   disable, unlink (skipping a link disable already removed), daemon-reload, reset-failed, delete the files from the repo checkout; prints what to commit
+  remove NAME [--checkout DIR]   disable, unlink (skipping a link disable already removed), daemon-reload, reset-failed, delete the files from the repo checkout; prints what to commit; drops the job's rows from sala's config tables
+  --checkout DIR on set-*, unset-record, set-alert and remove: only DIR's copy is changed or deleted, in a flow-main repo too
   relink NAME                    point a job's links at the production checkout once its pull request is deployed
   check [--post] [--quiet]       the gap watcher: our timers with no Description=, no X-Model-Lane=, no X-Project= or not in git; --post opens each gap as one
                                  board item (client.py post job-gap open; stackshot sets its mover to the builder of the repo that owns the
@@ -941,6 +942,11 @@ def checkout_for(rec, repo, opts, verb):
     return rec["checkout"]
 
 
+def copy_in(real, ck):
+    """The file in checkout ck that stands for the repo file real (a linked unit's target, in whatever checkout of the repo it is in)."""
+    return os.path.join(ck, os.path.relpath(real, git_root(real)))
+
+
 def git_steps(ck, rec, repo, paths, message, name):
     rels = [os.path.relpath(p, ck) for p in paths]
     q = shlex.quote
@@ -1079,6 +1085,36 @@ def cmd_add(args):
     return 0
 
 
+def drop_job_rows(name):
+    """Take the job's rows out of this machine's tables in sala's config folder: the lines whose key is exactly the job (a pattern that covers more stays)."""
+    base = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "salamander")
+    plain = (name, name + ".timer")
+    for table, keys in (("job-boards.tsv", plain), ("job-descriptions.ko.tsv", plain), ("job-groups.tsv", plain), ("job-flow.tsv", plain + (name + ".service",))):
+        path = os.path.realpath(os.path.join(base, table))
+        tmp = None
+        try:
+            with open(path, encoding="utf-8", newline="") as f:
+                lines = f.readlines()
+            kept = [ln for ln in lines if ln.lstrip("\ufeff").split("\t")[0].strip() not in keys]
+            if len(kept) == len(lines):
+                continue
+            if lines[0].startswith("\ufeff") and kept and not kept[0].startswith("\ufeff"):
+                kept[0] = "\ufeff" + kept[0]
+            fd, tmp = tempfile.mkstemp(prefix=table + ".", dir=os.path.dirname(path))
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+                f.writelines(kept)
+            shutil.copymode(path, tmp)
+            os.replace(tmp, path)
+            say("dropped %d row(s) of %s from %s" % (len(lines) - len(kept), name, tilde(path)))
+        except FileNotFoundError:
+            pass
+        except (OSError, UnicodeError) as e:
+            say("note: %s not changed (%s): take the rows of %s out by hand" % (tilde(path), one_line(str(e))[:200], name))
+        finally:
+            if tmp and os.path.exists(tmp):
+                os.unlink(tmp)
+
+
 def cmd_remove(args):
     pos, o = parse_flags(args, {"--checkout": ("checkout", 0)}, "remove")
     if len(pos) != 1:
@@ -1112,16 +1148,14 @@ def cmd_remove(args):
     if repo_files:
         rec = repos[ck_repo]
         prod = rec["checkout"]
-        if rec["flow"] == "pr":
-            if not o.get("checkout"):
-                die("%s goes by branch and pull request: pass the worktree as --checkout (the copy there is deleted, not the production one)" % ck_repo, "remove")
-            ck = checkout_for(rec, ck_repo, o, "remove")
-            if os.path.realpath(ck) == prod:
-                die("--checkout is the production checkout of %s; use a worktree" % ck_repo, "remove")
-            where = [os.path.join(ck, os.path.relpath(p, git_root(p))) for p in repo_files]
-        else:
-            ck = os.path.realpath(os.path.expanduser(o["checkout"])) if o.get("checkout") else prod
-            where = list(repo_files)
+        if rec["flow"] == "pr" and not o.get("checkout"):
+            die("%s goes by branch and pull request: pass the worktree as --checkout (the copy there is deleted, not the production one)" % ck_repo, "remove")
+        ck = checkout_for(rec, ck_repo, o, "remove")
+        if rec["flow"] == "pr" and ck == prod:
+            die("--checkout is the production checkout of %s; use a worktree" % ck_repo, "remove")
+        where = [copy_in(p, ck) for p in repo_files] if o.get("checkout") else list(repo_files)
+        if o.get("checkout") and not any(os.path.lexists(p) for p in where):   # before anything is disabled or unlinked
+            die("%s is not in %s (the checkout is not on a branch that has the job)" % (tilde(where[0]), tilde(ck)), "remove", 1)
     if scope == "user":
         r = ctl("disable", "--now", name + ".timer")
         if r.returncode != 0:
@@ -1136,7 +1170,7 @@ def cmd_remove(args):
                 say("unlinked %s" % tilde(f))
             else:
                 say("%s was already removed by systemctl disable" % tilde(f))
-        for left in (os.path.join(dropin_dir(name), OFF_DROPIN), off_marker(name)):   # what `sala job off` left for this job
+        for left in (os.path.join(dropin_dir(name), OFF_DROPIN), off_marker(name), os.path.join(state_dir(), "failed", name + ".service")):   # per-job state
             if os.path.lexists(left):
                 os.unlink(left)
         try:
@@ -1149,6 +1183,9 @@ def cmd_remove(args):
     else:
         say("system scope: sala never uses root. Run this yourself, as root, in the web UI's Shell:")
         say("  sudo systemctl disable --now %s.timer && sudo rm %s && sudo systemctl daemon-reload" % (name, " ".join(shlex.quote(f) for f in files)))
+    drop_job_rows(name)   # whatever --checkout says: the job is off this machine, and a second `remove` finds no job to drop them for
+    if scope == "system":
+        say("note: this machine's config rows for %s are already gone; a system job keeps running until that command is run" % name)
     if not repo_files:
         say("no copy in a known repo was linked from there: nothing to delete from git")
         return 0
@@ -1235,11 +1272,11 @@ def with_runs_with(text, placement):
 SYSTEM_RECORD_WHY = "a system-scope unit gets no run-record wrapper (its %h is /root, where lib/jobrun.py is not)"
 
 
-def set_unit_key(verb, name, key, value, make, o, quiet, what=None, edits=None, pr_checkout_only=False, user_only=False):
+def set_unit_key(verb, name, key, value, make, o, quiet, what=None, edits=None, every=False, user_only=False):
     """The work of set-project and set-runs-with: write `<key>=<value>` (make(text, value) gives the new text) into the job's service file in its repo and
     print what to commit. A user-scope job's link is followed to its file in the repo; a system-scope job whose unit file links to it is edited the same way.
     what: the words for the change when it is no `key=value` (set-record); make may raise ValueError(why) for a unit it does not fit; edits: a list that gets
-    (ck, rec, repo, target, name) for each file written; pr_checkout_only: --checkout is for the repos that go by pull request, the others use their own checkout;
+    (ck, rec, repo, target, name) for each file written; every: the --all walk, where --checkout applies to the repos that go by pull request and to the repo it is a checkout of;
     user_only: the change is for a user-scope unit (set-record: %h in the wrapper is the user's home), a system-scope one is refused (left and named under --all)."""
     repos = load_repos()
     svc, scope = os.path.join(user_dir(), name + ".service"), "user"
@@ -1263,14 +1300,16 @@ def set_unit_key(verb, name, key, value, make, o, quiet, what=None, edits=None, 
         if not o.get("checkout"):
             die("%s goes by branch and pull request: pass the worktree as --checkout (the copy there is edited, not the production one)" % repo, verb)
         ck = checkout_for(rec, repo, o, verb)
-        if os.path.realpath(ck) == rec["checkout"]:
+        if ck == rec["checkout"]:
             die("--checkout is the production checkout of %s; use a worktree" % repo, verb)
-        target = os.path.join(ck, os.path.relpath(real, git_root(real)))
+        target = copy_in(real, ck)
     else:
-        ck = os.path.realpath(os.path.expanduser(o["checkout"])) if o.get("checkout") and not pr_checkout_only else rec["checkout"]
-        target = real
+        if every and o.get("checkout") and checkout_of_root(os.path.expanduser(o["checkout"]), repos) != repo:
+            o = {}   # --all: this checkout is another repo's
+        ck = checkout_for(rec, repo, o, verb)
+        target = copy_in(real, ck) if o.get("checkout") else real
     if not os.path.isfile(target):
-        die("%s is not in %s (the worktree is not on a branch that has the job)" % (tilde(target), tilde(ck)), verb, 1)
+        die("%s is not in %s (the checkout is not on a branch that has the job)" % (tilde(target), tilde(ck)), verb, 1)
     text = read_text(target)
     try:
         out = make(text, value)
@@ -1332,6 +1371,8 @@ def cmd_set_record(args, undo=False):
         return set_unit_key(verb, pos[0], "ExecStart", "", make, o, quiet, what=what, user_only=not undo)
     if pos:
         die("--all takes no job name", verb)
+    if o.get("checkout") and checkout_of_root(os.path.expanduser(o["checkout"]), load_repos()) is None:   # else the flow-main jobs would change in production
+        die("--checkout %s is not the root of a listed repo's checkout or worktree" % o["checkout"], verb)
     edits, left, same = [], [], 0
     SOFT[0] = True
     try:
@@ -1339,7 +1380,7 @@ def cmd_set_record(args, undo=False):
             name = row["timer"][:-6]
             try:
                 n = len(edits)
-                set_unit_key(verb, name, "ExecStart", "", make, o, True, what=what, edits=edits, pr_checkout_only=True, user_only=not undo)
+                set_unit_key(verb, name, "ExecStart", "", make, o, True, what=what, edits=edits, every=True, user_only=not undo)
                 same += 0 if len(edits) > n else 1
             except Skip as e:
                 left.append((name, str(e)))
