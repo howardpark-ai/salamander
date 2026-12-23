@@ -225,7 +225,13 @@ the file): `app.js start`, `init`, `sessions:request`, `sessions:response`, `ses
 `history:rendered` (count, bytes, ms), `history:painted`, `stream:append`, `version` (the server's and the page's),
 `reload` with its cause (`auto`, `banner`, `menu`, `overview`), `sessions:error`, `fetch:retry`, `fetch:error`,
 `stream:error`, `sw:registered`, `sw:statechange`, `sw:updatefound`, `sw:controllerchange`. A mark costs microseconds,
-stays in the page, and nothing reads it unless the flag is on.
+stays in the page.
+
+**The open record** (always on, the owner's pages, no switch): each page load posts one record named `open` to the same log: the
+ms of the first of each load step above (`at`), their counts and bytes, the navigation timing and type, the build, whether the
+worker controls the page, the page's resources as totals (count, fetched, bytes, slowest) and its long tasks. No address, session
+or item name, or page text. Sent when the history has painted, when the page is hidden or left, or after 60 s (`why`). With the
+flag on, the full recorder runs instead.
 
 - **Enable** by opening `https://sala.example.com/?debug=timing` (your sala address) once in the browser (on the phone: in Chrome, then
   the installed app keeps it: the flag is `localStorage` `sala.debug.timing`); `?debug=off` clears it. With the flag the

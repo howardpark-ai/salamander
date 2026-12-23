@@ -110,6 +110,12 @@ deploy step failed):
   change runs nothing of sala's install. Without a `web/pyproject.toml` it is one line and nothing else. When it fails
   the deploy exits 1 with sala's side landed, and `./deploy.sh --web` in the production checkout runs the step alone
   once the cause is fixed;
+- **The quiet wait:** before the fast-forward of a deploy that will restart sala-web, `deploy.sh` waits until no sala page of the
+  owner's has been visible for a minute, at most 10 minutes, then deploys anyway and prints which it was (in a release, that line
+  reaches the release log when the deploy step ends). The deploy locks are held meanwhile (`release.toml` `[wait] lock_s` covers
+  four releases doing so). To hurry: `./deploy.sh --now`, or `touch ~/.claude/restart-now` (the state directory's; used up by
+  the deploy that sees it, also one already waiting, so it works for a release). Nothing waits when sala-web is not running, no page
+  ever said it was visible, or for `--web` and `--rollback`;
 - **the record and the way back:** a deploy that passed every step above writes `last-good` (one 40-hex commit) in sala's log
   directory (`SALA_DEPLOY_STATE=<dir>` moves it, for a drill), holding `deploy.lock` there from the drift check to its end, so two
   deploys never run at once (the second refuses, or waits `SALA_DEPLOY_LOCK_WAIT` seconds, which the recycle-lock check shares, so the

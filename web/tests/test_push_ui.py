@@ -11,6 +11,7 @@ import base64
 import json
 import os
 import re
+import time
 import urllib.request
 
 import pytest
@@ -172,3 +173,13 @@ def test_the_explanation_is_behind_the_question_mark(served, browser, monkeypatc
     click(browser, ".v3-tip-btn[data-tip='v3.push.tip']")
     s = tip_state(browser)
     assert s["shown"] and s["text"] == words, s
+
+
+def test_a_visible_page_says_so_with_no_notifications_on(served, browser):
+    assert active(served) is False
+    browser.open(served["url"] + "/")
+    viewed = served["settings"].socket.parent / "viewed"   # what deploy.sh reads before it restarts the app
+    end = time.monotonic() + 10
+    while not viewed.exists() and time.monotonic() < end:
+        time.sleep(0.05)
+    assert viewed.exists()
