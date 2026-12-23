@@ -931,10 +931,19 @@ def this_host():
     return socket.gethostname().split(".")[0].lower()   # as client.py names the machine of a new record
 
 
+def job_config():
+    """The client config of the job commands' own sign-in ("" when this box has none). Its folder holds that sign-in's client.token and client.url.
+    Only the record calls of `job add` and `job remove` use it."""
+    path = os.path.join(HOME, ".config", "stackshot", "jobs", "stackshot.toml")
+    return path if os.path.isfile(path) else ""
+
+
 def record_command(call):
-    """The command a person runs to make the call <call> (the words after client.py) later. The record is written with the machine's token, so a session's pass is taken off."""
-    unset = ["env", "-u", "STACKSHOT_CLIENT_PASS"] if os.environ.get("STACKSHOT_CLIENT_PASS") else []
-    return shlex.join(unset + ["python3", client_path()] + call)
+    """The command a person runs to make the call <call> (the words after client.py) later, with the sign-in record_call uses: a session's pass is taken off."""
+    before = ["-u", "STACKSHOT_CLIENT_PASS"] if os.environ.get("STACKSHOT_CLIENT_PASS") else []
+    if job_config():
+        before.append("STACKSHOT_CONFIG=" + job_config())
+    return shlex.join((["env", *before] if before else []) + ["python3", client_path()] + call)
 
 
 def record_client():
@@ -949,6 +958,8 @@ def record_client():
 
 def record_call(argv, call):
     env = {k: v for k, v in os.environ.items() if k != "STACKSHOT_CLIENT_PASS"}
+    if job_config():
+        env["STACKSHOT_CONFIG"] = job_config()
     return run(argv + call, 30, env=env)
 
 

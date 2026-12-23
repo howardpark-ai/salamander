@@ -225,6 +225,9 @@ sala job check [--post] [--quiet]   # the gap watcher's pass
   record needs none of the three. `remove` sends `post job remove NAME --machine <this host>`, and where the server answers that this is the job's
   only machine, removes the record itself. A write that fails leaves the job as it is and keeps the command's exit status: it says why and prints the
   command for later. `--scope system` writes and removes nothing, and prints the command. `SALA_JOB_RECORD=off` turns both off (the test suites set it).
+  The job commands can have a sign-in of their own, for a machine whose own token the server refuses: the folder `~/.config/stackshot/jobs/` (mode 0700)
+  with `client.token`, `client.url` and a `stackshot.toml` that includes `../stackshot.toml` and points the secrets path at that folder. When that
+  `stackshot.toml` exists, `add` and `remove` run the record call with `STACKSHOT_CONFIG` set to it; every other sala command goes on as before.
 - **It commits nothing.** It prints the `git status` and the exact steps. A repo with `flow main` commits straight to main (`pull --rebase
   --autostash`, `push`). A repo with `flow pr` (salamander) goes by branch and pull request, and nobody edits its production checkout:
   `--checkout` is a worktree (`git worktree add`), the files are written there and linked from there, and once the release has deployed

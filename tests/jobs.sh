@@ -51,11 +51,13 @@ USAGE = ('usage: client.py post job-gap open <timer> <code> --repo <owner/name> 
          '       client.py post job-gap clear <timer> <code> [--sender <label>]')
 KNOWN = ("example-org/team-config", "example-org/salamander", "example-org/stackshot")
 open(os.path.join(T, "client.log"), "a").write("\t".join(a) + "\n")
+if a[:2] != ["post", "job"]: open(os.path.join(T, "other.config"), "a").write((os.environ.get("STACKSHOT_CONFIG") or "-") + "\n")
 def die(m): print(m, file=sys.stderr); sys.exit(1)
 # `post job put|remove <name> …` (the job's record): flags as strict as client.py job(), one row per machine in $JOBS_T/job.records ("name TAB machine"), and the server's two
 # refusals the tests need (a new job with no --class; a removal of the only machine's row). $JOBS_T/job.fail refuses every call, after logging it and whether a pass came along.
 if a[:2] == ["post", "job"]:
     open(os.path.join(T, "job.pass"), "a").write("set\n" if os.environ.get("STACKSHOT_CLIENT_PASS") else "none\n")
+    open(os.path.join(T, "job.config"), "a").write((os.environ.get("STACKSHOT_CONFIG") or "-") + "\n")
     verb, name, rest = a[2], a[3], a[4:]
     known = {"--class", "--trigger", "--job-board", "--runs-as", "--schedule", "--description", "--lane", "--project", "--repo", "--script", "--args", "--scope"} if verb == "put" else {"--machine"}
     if verb not in ("put", "remove") or len(rest) % 2 or any(f not in known for f in rest[::2]): die("usage: client.py post job put <name> …")
@@ -350,6 +352,28 @@ out=$($S job remove rsys 2>&1); rc=$?
     && ok "remove of a system job writes nothing and prints the command" || bad "system remove (exit $rc): $out"
 out=$($S job add typo "${ADD[@]}" --class admin 2>&1); rc=$?
 [ "$rc" = 2 ] && [ ! -e "$T/u/typo.timer" ] && case "$out" in *"--class 'admin' is none of: user, operations, server"*) true;; *) false;; esac && ok "a class that is none of the three is refused before anything is written" || bad "bad class (exit $rc): $out"
+# the job commands' own sign-in: a client config under the (temporary) HOME
+JC=$HOME/.config/stackshot/jobs/stackshot.toml
+mkdir -p "$(dirname "$JC")"; : > "$JC"
+: > "$T/job.config"; : > "$T/job.pass"
+out=$(STACKSHOT_CLIENT_PASS=test-pass $S job add signed "${ADD[@]}" --class server 2>&1); rc=$?
+$S job remove signed >/dev/null 2>&1; rc2=$?
+[ "$rc$rc2" = 00 ] && [ "$(sort -u "$T/job.config")" = "$JC" ] && [ "$(wc -l < "$T/job.config")" -ge 2 ] && [ "$(sort -u "$T/job.pass")" = none ] \
+    && ok "with a job sign-in, add and remove call the client with its config, and no session pass" || bad "job sign-in (exit $rc/$rc2): $(tr '\n' ' ' < "$T/job.config")"
+: > "$T/job.fail"
+out=$($S job add late "${ADD[@]}" --class server 2>&1)
+case "$out" in *"env STACKSHOT_CONFIG=$JC python3 $T/bin/client post job put late "*) true;; *) false;; esac \
+    && ok "the command printed after a failed write names the job sign-in's config" || bad "later command with a job sign-in: $out"
+rm -f "$T/job.fail"; $S job remove late >/dev/null 2>&1
+: > "$T/client.items"; : > "$T/other.config"
+printf '[Unit]\nDescription=d\n[Service]\nType=oneshot\nExecStart=%s\n' "$T/hub/scripts/job.sh" > "$T/u/nolane.service"
+printf '[Timer]\nOnCalendar=daily\n' > "$T/u/nolane.timer"
+env -u STACKSHOT_CONFIG $S job check --post >/dev/null 2>&1
+[ "$(sort -u "$T/other.config")" = - ] && ok "another client call (job-gap) does not get the job sign-in's config" || bad "job config outside add and remove: $(cat "$T/other.config")"
+rm -f "$JC" "$T/client.items" "$T/state/salamander/unit-gaps.tsv"; : > "$T/job.config"
+env -u STACKSHOT_CONFIG $S job add plain "${ADD[@]}" --class server >/dev/null 2>&1
+[ "$(cat "$T/job.config")" = - ] && ok "with no job sign-in the client call is as before" || bad "no sign-in: $(cat "$T/job.config")"
+$S job remove plain >/dev/null 2>&1
 export SALA_JOB_RECORD=off
 for j in bare; do $S job remove "$j" >/dev/null 2>&1; done
 rm -rf "$T/hub/units"; rm -f "$T/u"/* "$T/s"/* "$T/client.log" "$T/job.records" "$T/job.pass"
