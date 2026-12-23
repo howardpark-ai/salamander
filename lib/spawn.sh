@@ -589,6 +589,16 @@ spawn_register_do() {  # → stackshot lists NAME (the real yes) and the record 
     spawn_log "registered '$NAME' on $key ($side, role $word, label $SALA_SPAWN_SENDER): ${AR_NOTE:-ok}"
     echo "   registered with stackshot on $key as a $side agent (role $word), read back from the record"
 }
+# THE KEY COMES AFTER THE ROSTER: an agent key is issued for the board stackshot's roster places the agent on, and the pane's claude reads its config file only at launch. A name this run
+# registered reaches the roster a little after the record does, and the gate's own checks read a roster before the registration (kept SALA_RECORD_LIVE_TTL s): ask afresh until the name is there.
+spawn_await_roster() {  # → returns once the roster places NAME, or after 90 s (agent_key_prepare then logs why there is no key); never fails the spawn
+    [ -n "$REGISTERED_KEY" ] && agent_key_on "$NAME" || return 0
+    local end=$((SECONDS + 90))
+    until SALA_RECORD_LIVE_TTL=0 roster_run python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import roster; sys.exit(not roster.Seats("agent-key").agent_board(sys.argv[2])[0])' "$SALA_ROOT/lib" "$NAME"; do
+        [ "$SECONDS" -lt "$end" ] || return 0
+        sleep 3
+    done
+}
 spawn_refuse_plain() {  # <why the record did not list it> → the refusal of a plain spawn of a name that is not on the record: the reason and the register command, exit 3 (REGISTER marker as for a project spawn when the project is known)
     local hub why=$1 line cmd note="" pmain pstem rec; line=$(mandate_line)
     echo "✗ '$NAME' is not on stackshot's project record ($why): a session made for a project's work is registered with stackshot before its pane exists. Either spawn it with the registration (spawn $NAME --project <page key> --role back --mandate <one line>, or spawn $NAME --role <role word> [--front|--back] --mandate <one line>), or give it a throwaway's name (scratch-*, *-check-*, *-test-*, *-probe-*, or no name at all), or make it a side conversation (--side)." >&2
@@ -816,6 +826,7 @@ else
     tmux new-session -d -s "$NAME" -c "$CWD" || die "tmux new-session failed"
 fi
 compact_tokens_r CMP "$NAME"   # the session's compact window, if compact.tsv has a row (common.sh)
+spawn_await_roster
 agent_key_prepare "$NAME"   # the pane's own agent key and MCP config file when the feature is on for it (a failure is one line in the lanes log; the pane launches without the flag)
 # a fork is a resume: it restores the permissionMode its transcript recorded, so it gets the settings' defaultMode as a flag; a new session reads the settings itself
 shell_send "$PANE" "${SPAWN_SID:+SALA_SESSION_ID=$SPAWN_SID }$(lane_env_prefix "$LANE")$(mod_env_prefix)${FORK:+$(resume_env_prefix)}$SALA_CLAUDE${FORK:+ --resume $FORK --fork-session}${MODEL:+ --model $MODEL}${EFFORT:+ --effort $EFFORT}${CMP:+ --autocompact $CMP}$(lane_args "$LANE" "$NAME")${FORK:+$(permission_mode_args "$LANE")}"   # into the pane's shell, not a composer (common.sh)
