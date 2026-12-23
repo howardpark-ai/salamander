@@ -7,6 +7,7 @@ What is held:
     files are served;
   - every rule of v3-names.css sits under html[data-ui="v3"], so none can reach the old page;
   - the avatar's words are in both tables with the same placeholder, the Korean written as escapes;
+  - a session's picture: a file in the folder `avatars` beside sala's config is listed by api/config and served; no other name is;
   - the script leaves the two renderers alone: it names neither renderMessage nor nodeOf in code.
 
 What a wrong answer costs: a label that names no one or the wrong one, a style that changes the page the owner uses every day. All names are
@@ -14,6 +15,7 @@ invented."""
 
 from __future__ import annotations
 
+import os
 import re
 
 import pytest
@@ -71,6 +73,27 @@ def test_the_config_keeps_every_other_key(client, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", "demo-front")
     after = set(client.get("/api/config").json())
     assert after - before == {"chatName"} and before <= after
+
+
+def test_a_sessions_picture_is_listed_and_served_from_the_folder_beside_the_config(client, tmp_path):
+    assert "avatars" not in client.get("/api/config").json()
+    folder = tmp_path / "avatars"
+    folder.mkdir()
+    art = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><rect width="2" height="2" fill="#c33"/></svg>'
+    (folder / "demo-front.svg").write_text(art)
+    (folder / "notes.txt").write_text("not a picture")
+    (tmp_path / "outside.svg").write_text(art)
+    faces = client.get("/api/config").json()["avatars"]
+    assert list(faces) == ["demo-front"] and re.fullmatch(r"api/avatar/demo-front\?v=\d+", faces["demo-front"]), faces
+    r = client.get("/" + faces["demo-front"])
+    assert r.status_code == 200 and r.text == art and r.headers["content-type"].startswith("image/svg+xml")
+    assert r.headers["x-content-type-options"] == "nosniff" and "sandbox" in r.headers["content-security-policy"]
+    for other in ("notes", "outside", "..%2Foutside", "none"):
+        assert client.get(f"/api/avatar/{other}").status_code == 404, other
+    # a newer file of another kind takes over, with no restart
+    (folder / "demo-front.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    os.utime(folder / "demo-front.png", ns=(2**61, 2**61))
+    assert client.get("/api/avatar/demo-front").headers["content-type"] == "image/png"
 
 
 # ── the page ─────────────────────────────────────────────────────────────────
