@@ -140,6 +140,15 @@ def in_quiet(quiet: tuple[int, int] | None, at: float) -> bool:
     return start <= minute < end if start <= end else minute >= start or minute < end
 
 
+def mark_viewed(settings) -> None:
+    """A sala page of the owner's is in view: touch the file `viewed` beside the app's socket, which a deploy reads before it restarts the
+    app (deploy.sh, the quiet wait)."""
+    try:
+        (settings.socket.parent / "viewed").touch(mode=0o600)
+    except OSError:
+        pass   # the deploy then restarts without waiting
+
+
 class Presence:
     """Which pages are visible now. A page says so with a POST (static/v3-push.js), and one that stops is forgotten after PRESENCE_TTL_S.
 
@@ -159,10 +168,12 @@ class Presence:
     def now(self) -> float:
         return self._clock()
 
-    def listening(self, page: str, since: float) -> None:
-        """`page` has a stream open since `since`. Nothing is noted if it said it is hidden, or did not answer, after that."""
-        if self._hidden.get(page, float("-inf")) < since:
-            self._keep(self._open, page, self._clock() + PRESENCE_TTL_S)
+    def listening(self, page: str, since: float) -> bool:
+        """`page` has a stream open since `since`. Nothing is noted, and False, if it said it is hidden, or did not answer, after that."""
+        if self._hidden.get(page, float("-inf")) >= since:
+            return False
+        self._keep(self._open, page, self._clock() + PRESENCE_TTL_S)
+        return True
 
     def beat(self, page: str, visible: bool) -> None:
         self._pages.pop(page, None)

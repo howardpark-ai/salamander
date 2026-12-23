@@ -357,3 +357,18 @@ def test_a_refresh_in_flight_does_not_redraw_an_item_that_was_just_closed(phone)
     assert phone.evaluate("window.__answer(); window.__reload") == "done"
     settle(phone)
     assert not phone.evaluate(PANEL), "the refresh drew the closed item again"
+
+
+def test_back_still_closes_an_item_after_a_refresh_took_over_a_redraw(phone):
+    """The board's page asks to be drawn again, and a pull to refresh comes before that answer: the refresh's page is the one shown."""
+    to_board(phone)
+    phone.evaluate("""const real = window.fetch;
+      window.fetch = (url, o) => { window.fetch = real;   // the redraw's own answer never comes: it ends when it is cut short
+        return new Promise((_, no) => o.signal.addEventListener('abort', () => no(new DOMException('cut short', 'AbortError')))); };
+      document.dispatchEvent(new CustomEvent('ssi:navigate', { cancelable: true, detail: { href: '' } })); ''""")
+    assert phone.evaluate("SalaBoardFragment.reload(() => false)") == "done"
+    tap(phone, "#row-own")
+    until(phone, PANEL)
+    back_to(phone, f"{BOARD_SHOWN} && !({PANEL})")
+    back_to(phone, CHAT_SHOWN)
+    back_leaves(phone)

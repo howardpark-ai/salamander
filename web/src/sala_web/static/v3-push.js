@@ -13,9 +13,9 @@
    An app from before this does not answer, and gets no row. The server saves no subscription of a phone browser while the app has one
    (webpush.py): that browser drops its own, and a press on its switch says why.
 
-   Visibility: while any browser has notifications on (GET api/push, asked again each minute), a visible page says so every 10 s, and says it
-   is hidden as it goes. The chat screen does not repeat it while its stream is up (live.js): before the server sends a message it asks over
-   the stream (the topic `here`), and the page answers with the same POST. */
+   Visibility: the owner's visible page says so every 10 s, and says it is hidden as it goes, with or without notifications on: a release
+   waits for it too (deploy.sh). The chat screen does not repeat it while its stream is up (live.js): the open stream stands for the release,
+   and before the server sends a message it asks over the stream (the topic `here`), which the page answers with the same POST. */
 (function () {
   const I = typeof SalaI18n === "undefined" ? null : SalaI18n;
   const able = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
@@ -24,28 +24,14 @@
   /* ---- visibility ---- */
   // the chat screen's stream is opened under this same id, so the server knows which page it asks (live.js; the terminal page has none)
   const PAGE = window.SalaLive ? SalaLive.page : Math.random().toString(36).slice(2) + Date.now().toString(36);
-  let active = false, asked = 0;
   const say = (visible) => post("api/push/presence", { page: PAGE, visible }, { keepalive: true }).catch(() => {});
-  function beat() {
-    if (active) say(!document.hidden);
-  }
-  async function look() {
-    asked = Date.now();
-    try {
-      const r = await fetch("api/push", { cache: "no-store" });
-      active = r.ok && (await r.json()).active === true;
-    } catch { return false; /* asked again later */ }
-    if (!document.hidden) beat();
-  }
+  function beat() { say(!document.hidden); }
   const owner = document.documentElement.dataset.owner !== "0";
   if (owner) {
-    look();
-    setInterval(() => {
-      if (document.hidden || window.SalaLive?.serving()) return;   // an open stream asks when it matters, and says when api/push changed
-      if (Date.now() - asked >= 60000) look(); else beat();
-    }, 10000);
-    document.addEventListener("visibilitychange", () => { if (document.hidden) beat(); else look(); });
-    window.addEventListener("pagehide", () => { if (active) say(false); });
+    if (!document.hidden) beat();
+    setInterval(() => { if (!document.hidden && !window.SalaLive?.serving()) beat(); }, 10000);
+    document.addEventListener("visibilitychange", beat);
+    window.addEventListener("pagehide", () => say(false));
     window.SalaLive?.on("here", () => { say(!document.hidden); });
   }
 
@@ -62,7 +48,6 @@
     const r = await post("api/push/subscribe", { subscription, lang: I.lang, ...more });
     if (!r.ok) throw new Error(String(r.status));
     if ((await r.json()).saved === false) return false;
-    active = true;
     beat();
     return true;
   }
@@ -99,7 +84,6 @@
     if (!sub) return;
     await forget(sub.endpoint);
     await sub.unsubscribe();
-    look();
   }
   // as the page opens: a browser that has a subscription hands it to the server again (it also carries the language the page is in now)
   async function resume() {
@@ -141,7 +125,6 @@
       const { subscription } = await ask("status");
       if (subscription) await forget(subscription.endpoint);
       await ask("off");
-      look();
     },
     // as the page opens: the app's subscription goes to the server again. If that fails this time, the app is still on
     async resume() {
@@ -195,5 +178,5 @@
     I.onChange(() => { if (sw.checked) way.resume().catch(() => {}); });
   }
 
-  window.SalaPush = { mount, look: owner ? look : null };
+  window.SalaPush = { mount };
 })();

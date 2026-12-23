@@ -10,7 +10,7 @@ Standard library only, no model call anywhere; run as `python3 -I -S unitjob.py 
   on NAME [--by WHO] | off NAME [--by WHO]   switch a job on or off: off stops its timer and keeps it stopped across a reboot (a marker file under the state folder's job-off/
                                  and a drop-in beside the timer; never `systemctl disable`, which would delete the link of a linked unit), on starts it again;
                                  every change appends one line to <state folder>/job-switch.log: a JSON object with
-                                 switched_at, switched_by, name, machine, account, enabled, from, to
+                                 switched_at, switched_by, name, machine, account, enabled, from, to (and caller, the account that came in through sudo)
                                  `run NAME` starts the service once and appends one with from "-", to "run"
   list [--unplaced]   our timers (not shipped by a package): name, repo, schedule, lane, project, runs with (servers, sessions, home or unplaced), in git yes/no, scope, state (on or off);
                                  --unplaced: only the jobs with no valid placement
@@ -766,8 +766,9 @@ def log_switch(who, name, was, now):
         account = getpass.getuser()
     except Exception:
         account = "unknown"
+    sudo = os.environ.get("SUDO_USER")     # who is claimed is `switched_by`; this is the account sudo saw
     line = json.dumps({"switched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "switched_by": who, "name": name, "machine": socket.gethostname(),
-                       "account": account, "enabled": now != "off", "from": was, "to": now}, ensure_ascii=False) + "\n"
+                       "account": account, "enabled": now != "off", "from": was, "to": now, **({"caller": sudo} if sudo else {})}, ensure_ascii=False) + "\n"
     os.makedirs(state_dir(), exist_ok=True)
     fd = os.open(os.path.join(state_dir(), SWITCH_LOG), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
     try:

@@ -18,7 +18,8 @@ set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
 export HOME=$(mktemp -d); mkdir -p "$HOME/bin"; export PATH="$HOME/bin:$PATH"
-unset SALA_CONFIG SALA_LOG_DIR SALA_DEPLOY_LOCK_WAIT SALA_DEPLOY_CHECKOUT XDG_CONFIG_HOME XDG_STATE_HOME
+export XDG_RUNTIME_DIR="$HOME/run"   # never this machine's own: its visible sala page would hold these deploys
+unset SALA_DEPLOY_QUIET_S SALA_DEPLOY_QUIET_CAP_S SALA_CONFIG SALA_LOG_DIR SALA_DEPLOY_LOCK_WAIT SALA_DEPLOY_CHECKOUT XDG_CONFIG_HOME XDG_STATE_HOME
 trap 'rm -rf "$HOME"' EXIT
 export FAKE_LOG="$HOME/calls"
 cat > "$HOME/bin/uv" <<'FAKE'
@@ -345,6 +346,37 @@ git -C "$WORK" checkout -q -b side; echo '# side' > "$WORK/lib/side.sh"; git -C 
 DEPLOY_TO=$SIDE deploy
 [ "$rc" = 1 ] && [[ $out == *"is not on origin/main"* ]] && [ "$(git -C "$PROD" rev-parse HEAD)" = "$before" ] && ok "DEPLOY_TO a commit that is not on origin/main: refused, nothing changed" || bad "pin side: rc=$rc $out"
 deploy; [ "$rc" = 0 ] && landed && ok "no DEPLOY_TO: the tip, as before" || bad "pin none: rc=$rc $out"
+
+echo "== the quiet wait: a restart waits while the owner has a sala page in view"
+VIEWED="$XDG_RUNTIME_DIR/sala-web/viewed"; mkdir -p "$(dirname "$VIEWED")"
+seen() { touch "$VIEWED"; }
+web_change() { commit "$1" "web/src/$1.py"; : > "$FAKE_LOG"; }
+export SALA_DEPLOY_QUIET_S=3 SALA_DEPLOY_QUIET_CAP_S=30
+web_change quiet1; seen; t0=$SECONDS; deploy; took=$((SECONDS - t0))
+[ "$rc" = 0 ] && landed && [ "$took" -ge 2 ] && [ "$took" -lt 20 ] && [[ $out == *"a sala page is in view"*"holding the deploy lock"*"for a quiet minute"*"sala-web.service restarted"* ]] \
+    && ok "in view: it waited for the quiet, said so, then restarted" || bad "quiet wait: rc=$rc took=$took $out"
+web_change quiet2; rm -f "$VIEWED"; deploy
+[ "$rc" = 0 ] && landed && [[ $out != *"in view"* ]] && ok "no page ever in view: no wait" || bad "no file: rc=$rc $out"
+web_change quiet3; touch -d '1 hour ago' "$VIEWED"; deploy
+[ "$rc" = 0 ] && landed && [[ $out != *"in view"* ]] && ok "a page last in view long ago: no wait" || bad "stale: rc=$rc $out"
+export SALA_DEPLOY_QUIET_S=600 SALA_DEPLOY_QUIET_CAP_S=2
+web_change cap; seen; before=$(git -C "$PROD" rev-parse HEAD); deploy
+[ "$rc" = 0 ] && landed && [[ $out == *"still in view after 2 s: restarting sala-web anyway"* ]] && [ "$(calls | grep -c restart)" = 1 ] && ok "the cap: restarted anyway, and it says so" || bad "cap: rc=$rc $out"
+export SALA_DEPLOY_QUIET_CAP_S=600
+web_change now; seen; deploy --now
+[ "$rc" = 0 ] && landed && [[ $out != *"in view"* ]] && ok "--now: no wait" || bad "--now: rc=$rc $out"
+web_change hurry; seen; touch "$HOME/.claude/restart-now"; deploy
+[ "$rc" = 0 ] && landed && [[ $out == *"restarting without waiting"* ]] && [ ! -e "$HOME/.claude/restart-now" ] && ok "the restart-now file: no wait, used up" || bad "hurry file: rc=$rc $out"
+web_change midway; seen; (sleep 3; touch "$HOME/.claude/restart-now") & deploy; wait
+[ "$rc" = 0 ] && landed && [[ $out == *"a sala page is in view"*"restarting without waiting"* ]] && ok "the restart-now file ends a wait already running" || bad "hurry midway: rc=$rc $out"
+commit libonly lib/common.sh; seen; deploy
+[ "$rc" = 0 ] && landed && [[ $out != *"in view"* ]] && ok "no restart to come: no wait" || bad "lib only: rc=$rc $out"
+web_change down; seen
+printf '#!/bin/bash\necho "systemctl $*" >> "$FAKE_LOG"\n[[ "$*" != *is-active* ]]\n' > "$HOME/bin/systemctl"; deploy
+[ "$rc" = 0 ] && landed && [[ $out != *"in view"* ]] && ok "sala-web not running: no wait" || bad "down: rc=$rc $out"
+: > "$FAKE_LOG"; seen; deploy --web
+[ "$rc" = 0 ] && [[ $out != *"in view"* ]] && ok "--web never waits" || bad "--web: rc=$rc $out"
+unset SALA_DEPLOY_QUIET_S SALA_DEPLOY_QUIET_CAP_S
 
 [ "$fail" = 0 ] && echo "deploy: pass" || echo "deploy: FAIL"
 exit $fail

@@ -414,6 +414,18 @@ def test_only_a_page_that_is_looking_is_asked_and_a_hidden_word_wins(live, monke
     assert answers(live, again)
 
 
+def test_an_open_stream_holds_back_a_deploy_as_a_visible_page_does(live):
+    viewed = live.settings.socket.parent / "viewed"   # what deploy.sh reads before it restarts the app
+    render = live.open(headers={"x-sala-view-door": "1"}, page="page-render")
+    opened(render)
+    assert not viewed.exists()
+    opened(live.open())
+    end = time.monotonic() + 10
+    while not viewed.exists() and time.monotonic() < end:
+        time.sleep(0.05)
+    assert viewed.exists()
+
+
 def test_a_sleeping_or_named_chat_watches_its_outbox_by_name(live):
     stream = live.open(watch="rows,outbox,dialog", pid=False, extra="&name=me")
     opened(stream, "rows,outbox")          # no pid: the session's own topics are not watched, and no session events come

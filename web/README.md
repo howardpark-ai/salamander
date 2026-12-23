@@ -1260,7 +1260,7 @@ cookie (the example gate) set `SALA_ACCOUNT_SOURCE` too, or no request has an id
 whose key header matches; a request with a wrong or missing key has it ignored and is not the owner, even with no list set; a request with neither header
 is judged as before; an empty or unreadable file passes no request. Unset, nothing changes. See `docs/web-proxy.md`.
 
-**What a non-owner gets.** `403` with the body `owner only` from `GET /api/schedules`, `GET /api/jobs`, `POST /api/jobs/<job>/switch`, `/api/machines`, `/api/usage`, `/api/usage/digest`, `/api/usage/replies`, `/api/harness`, `/api/lanes/<id>`, `/api/shell/open`, `/api/shell/keys`, `/api/shell/keylog`, `/api/call-record` (a phone app's upload of a voice call's record), `/api/debug/<kind>` (the opt-in timing recorder's post and the maintainer's read), the full-size terminal page `/terminal`, every `/api/spawn` route (the New session form and Quick session's: options, suggested name, the spawn, its state, the project list and its writes; the one exception is `GET /api/spawn/status?op=<id>` for a wake operation, below).
+**What a non-owner gets.** `403` with the body `owner only` from `GET /api/schedules`, `GET /api/jobs`, `POST /api/jobs/<job>/switch`, `POST /api/jobs/<job>/run`, `/api/machines`, `/api/usage`, `/api/usage/digest`, `/api/usage/replies`, `/api/harness`, `/api/lanes/<id>`, `/api/shell/open`, `/api/shell/keys`, `/api/shell/keylog`, `/api/call-record` (a phone app's upload of a voice call's record), `/api/debug/<kind>` (the opt-in timing recorder's post and the maintainer's read), the full-size terminal page `/terminal`, every `/api/spawn` route (the New session form and Quick session's: options, suggested name, the spawn, its state, the project list and its writes; the one exception is `GET /api/spawn/status?op=<id>` for a wake operation, below).
 A `PUT /api/prefs` that
 carries `v3Advanced` is `403` too (the other settings still save), and `GET /api/prefs` reads `v3Advanced` as `false` whatever the file holds. The page is served with
 `<html data-owner="0">`, and then the sidebar builds no Advanced switch and no Jobs or Machines rows. The routes the daily page uses (the chat, the
@@ -1438,37 +1438,37 @@ tooltip's four ways in and out, the language and theme changes and the menu's co
 
 ## Back
 
-What the browser's Back does. Two modes, chosen at every decision from
-the width and the display mode, so a resize or a rotation changes the next action while the entries already made stay
-(`app.js`, "selection, address, history"; `tests/test_back_button.py`):
+What the browser's Back, and Android's, does. One rule, on every screen and width: **Back closes the open panel, menu or
+dialog first; else it goes to the page shown before; it leaves sala only from the first screen** (the one the app or the
+tab opened on). A resize or a rotation changes the next action, not the entries already made (`app.js`, "selection,
+address, history"; `tests/test_back_button.py`, `tests/test_back_rule_ui.py`).
 
-- **A phone, and the installed app at any width, replace.** A phone is the drawer layout (`max-width: 760px`) in any
-  browser; the installed app is `display-mode: standalone`. The sessions and the Overview are peer views of one history
-  entry: opening one replaces it, so there is no history between them and Back never walks from one to another. What
-  Back does is close the top open layer, and with none open it leaves sala (the installed app exits). A layer is the
-  sidebar drawer; one Back closes it. Back on the view with the sidebar open closes the sidebar and does not
-  exit. Nothing intercepts the Back that leaves: no `beforeunload`, no entry pushed on launch.
-- **A desktop or tablet browser, and a phone wider than 760px, push.** Every view is an entry (the Overview too), so
-  Back and Forward walk the sessions visited, as claude.ai and chatgpt.com do in a browser. The sidebar is part of the page
-  there and is no layer, so this mode has none.
-- **A layer is one pushed entry**, with the same URL and the open layers in `history.state` (`{sala: {layers, idx}}`;
-  `"drawer"`; an entry of the items sheet an older page left reads as no layer). Closed another way (the scrim, the close button, Escape), its entry is popped at
-  once, so the next Back is not spent on an entry that changes nothing. Escape closes the top layer, one per press.
-  Entries are pushed from taps only: Chromium skips entries pushed without a user gesture when the browser's own Back
-  button walks the history. A navigation with layers open (a row tapped in the drawer, a link in the page) first goes
-  back under them, then replaces or pushes; the popped entries stay ahead as Forward entries, because no API removes
-  them without a push, and Forward re-opens their layers over the view that is shown. Widening the window past the drawer pops its entry. The layers are a registry
-  (`defineLayer`), so another kind is one more definition; sala has no image viewer (thumbnails open in a new tab).
-- **sala opens on the view it was last on** in replace mode, with the sidebar closed: the session last shown if it is
+- **A page is an entry**, on a phone and in the installed app too: a tab, a session, the Overview, a board page, a link in
+  a reply, a search result. A redirect, a filter and the launch rewrite the entry in place. Nothing intercepts the Back
+  that leaves: no `beforeunload`, no entry pushed on launch.
+- **A layer is one pushed entry**, with the same URL and the open layers in `history.state` (`{sala: {layers, idx, under}}`).
+  Closed another way (its button, the scrim, Escape), its entry is popped at once, so the next Back is not spent on an
+  entry that changes nothing. Entries are pushed after taps only: Chromium skips entries pushed without a user gesture
+  when the browser's own Back button walks the history. A navigation with layers open (a row tapped in the drawer, a link
+  in the page) first goes back under them, then pushes. The layers are a registry (`defineLayer`), so another kind is one
+  more definition; sala has no image viewer (thumbnails open in a new tab).
+- **The layers.** The sidebar drawer (a phone only; on a wide screen the sidebar is part of the page) and the Waiting item
+  sheet push their own entry, and Forward re-opens them. On a phone or a touch screen the Shell drawer, the header's menu,
+  the account and color menus, the attach menu, a row's menu, a picker, a help popover and the Waiting list are layers
+  too (`app.js`, `POPUPS`): their own code knows nothing of history, the page is watched for them opening and closing.
+- **The board's item panel** is a layer on every screen. A panel the address itself named (`/board?...item=...`) is the
+  page itself: its own close button puts the address back to the page under it.
+- **The frame of the other board pages adds no entry of its own**: the shell's moves of it replace the frame's page, so
+  one Back is one page. A link followed inside the frame is still the frame's own entry.
+- **A phone and the installed app open on the view they were last on**, with the sidebar closed: the session last shown if it is
   still live, else the Overview (a `localStorage` key, written on every view; a saved `#list` opens the Agents tab). A deep link (`/s/<name>`,
-  `/overview`) wins over it. The view is written to the launch entry, so a reload keeps it. A wide browser (push mode) has no
+  `/overview`) wins over it. The view is written to the launch entry, so a reload keeps it. A wide browser has no
   last view: on the bare root it opens on the Overview, `/overview` written over the launch entry (`replaceState`, no entry
   added), so Back from it leaves sala as for an `/overview` deep link.
 - **A reload leaves the layers.** The record is kept over a reload, but the page walks back over the entries of the
   layers it had open (a same-document traversal in Chromium) and shows none, so Back then leaves with no dead entry under
   it. An entry of the first build (`depth`, `base`, `overlays`) is read as no layers.
-- **The Chat/Terminal toggle touches no history**, and neither does the ⋯ menu, a dropdown a tap outside closes. The
-  keyboard going up or down closes no layer.
+- **The Chat/Terminal toggle leaves no entry behind.** The keyboard going up or down closes no layer.
 - **An older `#...` address typed or set in an open page** (the address bar, a script) is the browser's own push: that entry is
   taken as it is and recorded. It is not walked back over: an entry without a record is also what an older sala left in
   a tab still open, and a Back onto one of those must show that page. Every in-page link to a view (`s/<name>`, `overview`)
@@ -1479,16 +1479,13 @@ the width and the display mode, so a resize or a rotation changes the next actio
   outside sala. A
   session link whose session is gone says so and carries a link to the Overview.
 - **The New session page (`/new`) is a view of its own** (a full page, not a
-  pop-up), not a layer: it has a link, so a reload and a shared link open it. Opening it is an entry in either mode (a
-  phone too, where the other views replace), so **Back returns to the view it was opened from**, and from the drawer on a
-  phone the drawer's own entry is walked back over first, as for any view. Leaving it for another view (a session row, the
-  Open button after a create) replaces its entry in replace mode and pushes in push mode. It is not remembered as the last
-  view. An entry of an older build that recorded the popover layer (`"new"`) reads as no layers.
-- **A lane's details page (`/lane/<id>`) is a view of the Overview**: it follows the same rules, a peer view
-  in replace mode (one entry, replaced), an entry of its own in push mode. Its **Back** button returns to the Overview: in
-  push mode, when the page was opened from the Overview, it is the browser's Back (the entry under it is the Overview), else
-  it is a link that goes to `/overview` by the rules above. It is not remembered as the last view (a phone reopens on the
-  Overview or a session). `tests/test_lane_details.py`.
+  pop-up), not a layer: it has a link, so a reload and a shared link open it, and **Back returns to the view it was opened
+  from**; from the drawer on a phone the drawer's own entry is walked back over first, as for any view. It is not
+  remembered as the last view. An entry of an older build that recorded the popover layer (`"new"`) reads as no layers.
+- **A lane's details page (`/lane/<id>`) is a view of the Overview.** Its **Back** button returns to the Overview: when the
+  page was opened from the Overview it is the browser's Back (the entry under it is the Overview), else it is a link that
+  goes to `/overview` by the rules above. It is not remembered as the last view (a phone reopens on the Overview or a
+  session). `tests/test_lane_details.py`.
 - **Unsent text is kept per session.** What the owner typed is saved in `localStorage` (one key per session, text only,
   20,000 characters at most) 400 ms after the last keystroke, when the owner leaves the session, and when the page goes; it
   comes back when they return to that session (also after the Overview, a reload or the installed app being closed).
@@ -1499,8 +1496,8 @@ the width and the display mode, so a resize or a rotation changes the next actio
 Checked in a headless Chromium against the browser's own history (taps over DevTools `Input` events,
 `history.back()` and `forward()`, `Page.getNavigationHistory`, a reload, a sentinel page before sala so that leaving it
 can be asserted) at 390 and 1280 px, with the installed app emulated in the page (DevTools has no `display-mode`
-feature); not on a phone or in the installed app, where Android's system Back is the same `history.back()` for a
-standalone web app.
+feature); not on a phone, in the installed app or in the Android app, where Android's system Back is the same
+`history.back()`.
 
 ## New session
 
@@ -1744,7 +1741,9 @@ publish-*.service<TAB>0<TAB>A second run would publish twice.
 Each row (the table sits in a card list on a phone, so the page never scrolls sideways; `static/jobs.js`):
 
 - **The arrow** opens the row; a click on the row does the same.
-- **Status**: the switch (`POST /api/jobs/<job>/switch`, which runs `sala job on|off`) with the word *On* or *Off*. The switch is this machine's copy's whenever this machine holds one. For a job with no copy here, and for a system-scope job, a click changes nothing and opens a note that the job is switched on the machine that runs it. A crontab row has no switch and says so.
+- **Status**: the switch (`POST /api/jobs/<job>/switch`, which runs `sala job on|off` on the machine of the copy) with the word *On* or *Off*, and for a copy that is on and not held by a start condition a *Run now* button (`POST /api/jobs/<job>/run`, `sala job run`). A job held by both machines has a switch and a button for each copy, under the machine's name; on a phone they are under the row. The other machine's copy gets the same verb there over ssh (`python3 -m sala_web.jobs --act on|off|run NAME --by WHO`, nothing else), so it resolves the name against its own job list and writes the line in its own `job-switch.log`. A machine that does not answer, or that runs a version without `--act`, gets an error note under the control, never a success. For a system-scope job a click changes nothing and opens a note that the job is switched on the machine that runs it. A crontab row has no switch and says so.
+
+**Safety jobs** are the ones `job-safety.tsv` names, in `~/.config/salamander/` of the machine that serves the page: one `pattern<TAB>fencing|standby|backup` per line (a shell pattern on the job's name without `.timer`; `#` starts a comment line). Switching a copy of one off asks once more, and the API refuses the switch with 409 until the body says `"confirm": true`. Without the file no job is one; a file that cannot be read, or has a malformed line, makes every job ask. The command line does not ask.
 - **Job**: the job's one-line description in bold (`summary` in the API, the leading *name -* of the unit's `Description=` trimmed; `description` stays as written) and its name small under it; a job with no description shows the name alone.
 - **Schedule**: the schedule in plain words, with no zone label, computed from the raw systemd lines (`plain_schedule`, a pure function; `plain` in the API; the
   raw `On...` lines are `schedule` in the API):
@@ -1854,7 +1853,8 @@ server sends back only the matches, as short snippets, never a transcript.
 - **The chat session's unsent words are not searched.** From its switch to sent lines on (*The chat session*) the screen draws none of its turns' own words, so
   the text of those turns, mid-turn or final, is no match and is in no count. Its other tool calls and an API error's line match as ever, and so does everything
   it wrote before the switch. The switch is the start of the first turn the chat session began or ended under this rule. With the store off
-  (`SALA_CHAT_STORE=off`), or for a session that is no longer the chat session, none of this applies: its turns are read and searched as any session's.
+  (`SALA_CHAT_STORE=off`), or for a session that is no longer the chat session, none of this applies: its turns are read and searched as any session's. What it
+  wrote while the store was off, or under code without this rule, stays drawn and searched after the store is back.
 - **Results are keyed on the agent's permanent id** (the registry `sessions.json`, through each transcript's session id, so a
   `/clear`, a rename or a recycle does not split an agent) and shown by its **current name**, with a role badge. A
   subagent's entry is shown under its agent, marked *subagent*. A transcript the registry does not know shows as *session
@@ -1895,7 +1895,7 @@ cd <checkout>/web/src && SALA_TZ=<the page's zone> python3 -m sala_web.jobs --st
 
 The command replaces the file in one step and leaves it mode 0640: the writer, the file's group and no one else. Make its folder one that the writer owns, whose group the login user is in, with the set-group-ID bit (mode 2750), so the file takes that group and only the writer can change what is in the folder. What looks like a secret is starred first: a `NAME=value` whose name says token, secret, password, API key or credential, an `Authorization`, `Bearer` or key header, the value of a `--token`, `--password`, `--secret` or `--key` flag, and the user and password inside an address. Other forms (`-u user:password`, a bare value as an argument) are not recognized, so keep secrets out of commands. It holds `{"format": 1, "written": <epoch>, "machine", "user", "jobs": [...]}`, the jobs in the shape `python3 -m sala_web.jobs` prints (the writer's user units and crontab; a job needs `name` and `state`, `on` or `off`). The page takes nothing in the file as it stands: a value of the wrong type or size is left out, a job whose name cannot be shown is dropped, and a file over 4 MB, or one that is not a plain file, cannot be read. A file written more than 15 minutes ago is shown as not current, so write it every 5 minutes or so.
 
-**What the rows say.** They are *View only*: no switch, no run list, the same Status, Job, Schedule, Machine, Latest result and board. A second user's job is named `machine (user)` and is a row of its own even when the login user has a job of that name. A task name that two machines hold is one row, as a job of two machines is: it lists both, and a failed result on either shows. A disabled task has no next run. A running task's record keeps nothing of the run before, so it reads *running now*; a task whose last run was ended from outside (`0x00041306`) reads *stopped*, not *failed*.
+**What the rows say.** They are *View only*: no switch, no run button (the page reads the status file and has no way to act as that user), no run list, the same Status, Job, Schedule, Machine, Latest result and board. A second user's job is named `machine (user)` and is a row of its own even when the login user has a job of that name. A task name that two machines hold is one row, as a job of two machines is: it lists both, and a failed result on either shows. A disabled task has no next run. A running task's record keeps nothing of the run before, so it reads *running now*; a task whose last run was ended from outside (`0x00041306`) reads *stopped*, not *failed*.
 
 **When a source does not answer.** The page never waits for one: it reads each behind the page and keeps the answer 60 seconds. A machine that cannot be read, or a file that is old, keeps its last rows, the result column reads *not reached* (a failure stays *failed*, with *not reached* under it on a phone) and a note names the machine. One that has never answered has no rows, only the note. The other machine's own rows, read over ssh, are kept the same way.
 ## Harness
@@ -2531,7 +2531,9 @@ What is sent:
   waiting row. A reply of a turn the owner typed, and of a scheduled turn, sends as before;
 - the reply to a **scheduled turn** (`[scheduled-turn]`).
 
-A tap opens the item or the conversation. Nothing is sent while a sala page, the full-size terminal included, is visible
+A tap opens the item or the conversation. An item opens inside the page, in the Board view, so the left rail (wide) or the tab bar (phone) is there and the chat's
+thread is not read: the notice's `url` is `board?/<board>/items/<n>` (`notify.shell_address`). A push subscription made from a page on another origin than the board's
+gets the message with `board` and `item` instead, as that page cannot frame the board. Nothing is sent while a sala page, the full-size terminal included, is visible
 on any device (a visible page says so every 10 seconds, and is forgotten 25 seconds after it stops). What was already
 there when notifications were turned on is not sent; a board that could not be read then, or that is added later, is
 treated the same way the first time it is read.
@@ -2678,16 +2680,34 @@ and `tests/test_shell_open_on_terminal_page.py` (the full-size page opens the Sh
 
 ## Pull to refresh
 
-On a touch screen, a drag down from the top of a list reads it again (`static/v3-pull.js`). It works on the **Board** view and on the sidebar's list
-(the phone's drawer), in a browser and in the installed app alike: the shell's document never scrolls, so neither has a pull of its own there.
+On a touch screen, a drag down from the top of a view reads its data again (`static/v3-pull.js`). It is one behavior of the page's frame: every view with
+the phone's bottom bar has it, except the chat's thread and the terminal, and so has the sidebar's list (the phone's drawer), in a browser and in the installed
+app alike: the shell's document never scrolls, so neither has a pull of its own there. The app itself is never loaded again.
 
 It follows the platform's way: a round indicator comes down at half the finger's distance, a release past 80 px of it refreshes, a release before that does
 nothing. Only a drag that is downward from its first move, with every box under the finger at its top, is taken. A drag that starts lower, a sideways drag, a
 tap and a drag that starts in a field stay the browser's.
 
+| Where | A pull reads again |
+| --- | --- |
+| Overview, Agents tab and a lane's page | the sessions table, the lane, quota and spend cards, the lane's record |
+| Overview, Machines tab | the machines |
+| Overview, Usage analysis tab | as its Reload: a fresh count, for the view on screen |
+| Jobs and a job's page | the jobs and the runs shown |
+| Search results | the search shown, run again |
+| Harness | the rules |
+| New session and Quick session | the lanes, models and projects offered; what was typed and picked stays |
+| Board | see below |
+| Sidebar | the session list, the open and unread counts, the marks and the version rows; the drawer stays open |
+| The chat's two lists | what waits on the owner and what is on it |
+
 - **Board**: the home and an item page (the fragment) are fetched again in place; a framed board page is reloaded. A page that holds something typed or picked
-  and not sent, or has an item's sheet open, is left as it is, and the indicator shows a lock. A failed fetch leaves the page on screen.
-- **Sidebar**: the session list, the open and unread counts, the marks and the version rows are read again. The drawer stays open.
+  and not sent, or has an item's sheet open, is left as it is, and the indicator shows a lock. A failed fetch leaves the page on screen. The board is framed only
+  when it is served from the app's own origin; otherwise its links leave the app and the browser's own pull applies.
+- **Chat and a session's thread**: a drag down there scrolls to older messages, which load by themselves.
+- **Terminal tab**: the terminal is a frame of its own and keeps the drag for its scrollback.
+
+A new pane of the main column needs a row in `PANES` (`v3-pull.js`); `web/tests/test_pull_refresh_ui.py` fails without one.
 ## The screen's height
 
 The shell, `#app`, is as tall as the part of the page on the screen: `app.js` ("the shell's height" section) sets
@@ -2770,6 +2790,10 @@ The sidebar's links to the board (Your move, Working, Awaiting deploy, Waiting, 
 **Item and canvas links in the Android app.** A reply, the strip and the item sheet link an item or a canvas on the board's browser address, which the app holds no session for. For the app alone (its User-Agent holds `salaapp/`) the page also carries the boards' names and web addresses (`data-boards` on `<html>`, `applinks.py`: the home board's and each board of the boards file). With that, on an origin of the same list, a press on such a link goes to `/<board>/items/<n>`, or `/?board=<board>&canvas=<n>`, on the page's own origin, and an item's answer frame is loaded from its page there (`static/applinks.js`). A browser's page is served and behaves as before (`tests/test_app_links.py`, `tests/test_app_links_ui.py`).
 
 The path prefix (`SALA_WEB_PATH_PREFIX`) may also arrive per request: a trusted proxy (one that passes the `SALA_TRUSTED_PROXY_KEY_FILE` key check) can send it in `X-Forwarded-Prefix`, so one door of the app is served under a prefix while the others stay at the root. A value that is not a plain path (a `.` or `..` segment, a space, over 100 characters) or a request without the right key is ignored and the setting stays in force. `tests/test_prefix_header.py` covers each case.
+
+**No view without the navigation.** Where the board is on the page's own origin, a press on a link to a board's item, brief, canvas, project or closed page opens it in the
+Board view (`static/address.js` `board.page`), not in a new tab or as a document load, and the item sheet ends at the rail and the tab bar. A link opened from outside
+the page (mail, another site) reaches the board's server directly, and what it draws is that server's.
 
 An address meant for the Android app alone may be marked by the proxy in front of it with the request header `X-Sala-Door: app` (set on that address, deleted from any incoming request on every other one). sala-web then answers `GET /app-update/latest` and `GET /app-update/apk` with no sign-in, and only those; the value must be exactly `app`. Nothing sends the header unless that proxy does, so without it every request is the normal door.
 
@@ -3108,9 +3132,10 @@ part of `web/`.
 | `GET /api/lanes/<id>` | a lane's details page: `{lane, record, state, error}`. `record` is the lane's row of sala's lane table, from `sala lane --json` run at each request (read-only; 15 s at most): `id`, `label`, `provider`, `client`, `org`, `project`, `billing`, `payment`, `plan`, `account`, `credential` (how it signs in), `region`, `status`, each plain text, `""` for an empty field, with every file path taken out. `state` is `{state: active}`, `{state: dormant, reason, since}` (lane-state.tsv, read at each request; the sdk word reads as api), for the api lane with no row there and a refusal in the shared API-credit record `{state: dormant, reason: "credit used up", since, source: "refusal"}` (the same record, reason and time as `/api/credit`), `{state: "not set up"}` (the table's status) or `{state: unknown}` (no record and not dormant). A table sala cannot print (not found, a non-zero exit, no JSON) is 200 with `record: null` and `error` in plain words, so the state still comes; 404 when the table has no such lane, 400 for a malformed id. Never cached by the browser; no credential or token is read |
 | `GET /api/spend` | the aws-platform and bedrock lanes' month-to-date spend as an estimate at list prices, counted from this machine's transcripts (`spend.py`; nothing is asked of AWS or Anthropic): `month` (`2026-01`, KST), `since`, `lanes`: `[{lane, configured, monthUsd, calls, models: [{model, usd, calls}], sessions: [{sessionId, name, usd, calls, share, live}], unpriced: [{model, calls, tokens}], unmatched: [name], unmatchedWhy: {name: reason}}]`, `configured` from the lane table's status (null when sala cannot print it), `scannedBytes`, `sessionsRead`; a lane the dormant record lists keeps its entry and gains `dormant: {reason, since}` (before the first count it is just `{lane, dormant}`). Served at once from the last good answer (`refreshing`, `pending`, `fetchedAt`), counted in a thread at most every 5 minutes, kept in `state_dir/spend-aws.json` (figures, session names and times); a failed count (a plain `error`: sala's records or the transcripts folder unreadable) keeps the last answer and is tried again after a minute. The read cache is `spend-scan.sqlite3` (totals per transcript and the ids counted, no message list), the live-lane sightings `spend-lanes.json` |
 | `GET /api/bedrock-key` | the temporary Bedrock key card (*The temporary Bedrock key card*): `{"on": false}` unless `SALA_BEDROCK_SM_CARD` is on; else `{label, line, region, pricesAsOf, today, since, state, ...}` with `state` one of `ok` (`models`, `total`: `today`, `week`, `lastWeek`, `month` and `lastMonth` each `{in, out, cacheRead, cacheWrite, usd, partial}`, and the period starts `weekStart`, `lastWeekStart`, `monthStart`, `lastMonthStart`, `weekStartKnown`), `pending`, `not_connected` or `cant_read` (`reason`: `denied`, `refused`, `timeout`, `nocli`, `failed`); the last read at once, refreshed in the background (5 minutes; a failure 60 seconds) |
-| `GET /api/jobs` | the jobs of `sala job list` on this machine and the other fleet machine, one row a job name with its board and the machines that run it (name, use, on or off, lane, owner, schedule, next run, last result; flags, failure flow and lane note; a crontab line is a row too, with no switch); the other machine is read over ssh, read-only, and says `unreachable` when it does not answer, its last rows kept and marked `stale`; with `SALA_JOBS_WINDOWS_HOSTS` or `SALA_JOBS_STATUS_FILE` set, rows marked `readonly` come from there too (*Jobs the page only reads*); owner only |
+| `GET /api/jobs` | the jobs of `sala job list` on this machine and the other fleet machine, one row a job name with its board and the machines that run it (name, use, on or off, lane, owner, schedule, next run, last result; flags, failure flow and lane note; a crontab line is a row too, with no switch); the other machine is read over ssh and says `unreachable` when it does not answer, its last rows kept and marked `stale`; with `SALA_JOBS_WINDOWS_HOSTS` or `SALA_JOBS_STATUS_FILE` set, rows marked `readonly` come from there too (*Jobs the page only reads*); owner only |
 | `GET /api/jobs/<job>/runs` | one job's runs as the other machine reads them (over ssh, read-only, kept 30 s): `{state, runs}`; this machine's own are `GET /api/schedules/<job>/runs`; 404 for a job of a board the viewer does not have; owner only |
-| `POST /api/jobs/<job>/switch` | body `{"state": "on" or "off"}`: runs `sala job on` or `sala job off` for a job of this machine with the signed-in owner as the one who changed it; owner only |
+| `POST /api/jobs/<job>/switch` | body `{"state": "on" or "off", "machine"?, "confirm"?}`: runs `sala job on` or `sala job off` for the job's copy on `machine` (left out: this machine; the other fleet machine over ssh) with the signed-in owner as the one who changed it; switching off a safety job needs `"confirm": true` (else 409 with `confirm`: its kind); 502 with `code` `unreachable` or `older` when the other machine does not confirm; owner only |
+| `POST /api/jobs/<job>/run` | body `{"machine"?}`: `sala job run` on that copy, the same way; 409 for an off or standby job; owner only |
 | `GET /api/schedules` | every scheduled job, from the server's last reading (*Schedules*; the Jobs page reads it through `/api/jobs`; the same access as the other `/api` routes, held in memory only; a reading older than 30 s is read again in the background and the answer comes at once; `?fresh=1` makes it due now): `fetchedAt` (epoch ms the reading was taken), `refreshing` (true while a newer one is read), `pending` (true until the first reading exists; `timers` is then empty), `error`/`errorKind` (a read that failed; the last reading stays),  `generated`, `timezone` (the `SALA_TZ` setting, `""` = local time), `tzLabel` (the zone's abbreviation now), `timers` as `[{scope, name, service, description, summary (the description without a leading `name -`), project (the service unit's `X-Project=`, `null` when absent), runs: {command, script, line}, schedule: [the timer's On… lines as written], plain (the schedule in plain words, times in the `SALA_TZ` zone), next, last (each `{epoch, iso, text}` in that zone with its offset, e.g. `+04:00`, or `null`), result: {state: ok/failed/running/never/unknown, text}, lane (the service unit's `X-Model-Lane=`, `null` when absent), lane_note (its optional `X-Model-Note=`, `null` when absent), links: {script, service, timer} (GitHub, `null` when not in a GitHub-backed repo), rendered: {service?, timer?: {template, link}} (a unit whose first line is `# Rendered by <tool> from <template>.in`), unit_files, flags: [{code, text}]}]`, `cron` as `[{schedule, command, flags}]`, `counts` (`timers`, `cron`, `flagged`, `byReason`, `packaged`: the package-shipped timers left out of the list), and `scopes` (`user`, `system`: whether each could be listed without sudo). Flag codes: `failed`, `no-service`, `not-git`, `git-differs`, `no-lane`, `bad-lane`, `no-project`, `cron`. Never cached by the browser |
 | `GET /api/machines` | the Machines tab, read from files at each request (*Machines*; read-only, nothing stored, `Cache-Control: no-store`, always 200): `generated` (epoch), `tzLabel`, `updated` (epoch of `site/versions.json`, the reading the footer dates, or `null`), `machines` as `{ok, reason, ts, cards: [{name, alert, rows: [{package, version, state (latest/update/offline/unknown), text}], alerts: [{kind (setup/update), detail, tip}], follow: {kind (publisher/follows/self/unknown), text, tip}}]}`. There is no `runners` key. Missing or unreadable files answer `machines.ok: false` with a one-line `reason`. No token or session name is ever in the answer. |
 | `GET /api/usage/digest` | the Usage analysis tab's Digest view (*Usage analysis*, Digest; from the saved count of `GET /api/usage`, so no second scan and never a count of its own; `?week=0` (default), `1` or `2` and `?fresh=1` as there, anything else is a 400 `{error}`, `Cache-Control: no-store`): `week`, `now`, `generated`, `tz`, `tzLabel`, `resetKnown`, `scope` (the words that only this machine's sessions are counted), `range` (`startKst`, `endKst`, `end`, `current`; null before the first count) and `sentences` (1 to 7 plain sentences written by code). `noCount: true` with no sentences before the first count, `pending: true` (and `refreshing` with an older count on screen) while a Reload's count runs, `error` in words when a count failed (the last sentences stay). |

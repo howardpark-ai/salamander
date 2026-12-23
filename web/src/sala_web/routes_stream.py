@@ -42,6 +42,7 @@ from . import usagecard as UC
 from .appconst import SSE_RETRY_MS
 from .apphelpers import _err, ui_lang
 from .config import card_on, chat_session, config_path, path_prefix
+from .notify import mark_viewed
 from .routes_transcript import SSE_HEADERS, SessionFeed, sse
 
 AGE_S = 90.0          # a stream this old ends and the page connects again
@@ -173,7 +174,8 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                 if owner and page:
                     if now - heard_at >= PRESENCE_S:
                         heard_at = now
-                        presence.listening(page, seen_at)
+                        if presence.listening(page, seen_at):
+                            mark_viewed(settings)   # a hidden page holds no stream (live.js), so an open one stands for the page's own beats
                     ask = presence.asking()
                     if ask and ask != asked:
                         asked = ask
