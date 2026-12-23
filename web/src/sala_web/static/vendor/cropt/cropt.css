@@ -1,0 +1,188 @@
+.cropt-container .cr-image-wrap {
+    z-index: -1;
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+    will-change: transform;
+}
+
+.cropt-container .cr-image {
+    position: absolute;
+    transform-origin: center;
+    max-height: none;
+    max-width: none;
+    pointer-events: none; /* prevent image context menu on Android */
+    will-change: transform;
+}
+
+.cropt-container .cr-image,
+.cropt-container .cr-overlay {
+    -webkit-user-select: none; /* still necessary for Safari */
+    user-select: none;
+}
+
+.cropt-container .cr-boundary {
+    position: relative;
+    overflow: hidden;
+    margin: 0 auto;
+    z-index: 1;
+    height: 320px;
+}
+
+.cropt-container .cr-boundary,
+.cropt-container .cr-slider-wrap {
+    width: 320px;
+}
+
+.cropt-container .cr-resize-handles,
+.cropt-container .cr-viewport {
+    position: absolute;
+    box-sizing: border-box;
+    margin: auto;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    left: 0;
+}
+
+.cropt-container .cr-viewport {
+    border: 2px solid #fff;
+    box-shadow: 0 0 2000px 2000px rgba(0, 0, 0, 0.5);
+    z-index: 0;
+}
+
+.cropt-container .cr-overlay {
+    z-index: 1;
+    position: absolute;
+    inset: 0;
+    cursor: move;
+    touch-action: none;
+}
+
+.cropt-container .cr-slider-wrap {
+    margin: 15px auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.cropt-container .cr-slider {
+    width: 100%;
+}
+
+.cropt-container .cr-rotate-btn {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    background: transparent;
+    border: 1px solid rgba(0, 0, 0, 0.2);
+    border-radius: 4px;
+    cursor: pointer;
+    color: inherit;
+}
+
+.cropt-container .cr-rotate-btn:hover {
+    background: rgba(0, 0, 0, 0.05);
+}
+
+@media (prefers-color-scheme: dark) {
+    .cropt-container .cr-rotate-btn {
+        border-color: rgba(255, 255, 255, 0.25);
+    }
+
+    .cropt-container .cr-rotate-btn:hover {
+        background: rgba(255, 255, 255, 0.08);
+    }
+}
+
+.cropt-container .cr-resize-handles {
+    z-index: 2;
+    pointer-events: none;
+}
+
+.cropt-container .cr-handle {
+    position: absolute;
+    width: 12px;
+    height: 12px;
+    background: #fff;
+    border: 1px solid rgba(0, 0, 0, 0.2);
+    border-radius: 50%;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+    pointer-events: auto;
+    touch-action: none;
+    box-sizing: border-box;
+}
+
+.cropt-container .cr-handle::before {
+    content: "";
+    position: absolute;
+    inset: -17px;
+}
+
+.cropt-container .cr-handle-n,
+.cropt-container .cr-handle-s {
+    left: 50%;
+    transform: translateX(-50%);
+}
+
+.cropt-container .cr-handle-e,
+.cropt-container .cr-handle-w {
+    top: 50%;
+    transform: translateY(-50%);
+}
+
+.cropt-container .cr-handle-n {
+    top: -6px;
+    cursor: n-resize;
+}
+.cropt-container .cr-handle-s {
+    bottom: -6px;
+    cursor: s-resize;
+}
+.cropt-container .cr-handle-e {
+    right: -6px;
+    cursor: e-resize;
+}
+.cropt-container .cr-handle-w {
+    left: -6px;
+    cursor: w-resize;
+}
+
+/* avoid broken image icon before image is bound */
+.cropt-container .cr-image:not([src]) {
+    display: none;
+}
+
+/* show progress spinner while bound image loads */
+.cropt-container .cr-boundary.cr-loading::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 32px;
+    height: 32px;
+    border: 3px solid rgba(0, 0, 0, 0.15);
+    border-top-color: rgba(0, 0, 0, 0.6);
+    border-radius: 50%;
+    animation: cr-spin 0.7s linear infinite;
+    z-index: 2;
+    pointer-events: none;
+}
+
+@media (prefers-color-scheme: dark) {
+    .cropt-container .cr-boundary.cr-loading::after {
+        border-color: rgba(255, 255, 255, 0.15);
+        border-top-color: rgba(255, 255, 255, 0.8);
+    }
+}
+
+@keyframes cr-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}

@@ -355,7 +355,7 @@
 
   // the session's pill, floating at the top centre of a phone (v3-rail.css; a wide screen does not draw it): an avatar and the name of the open session. The avatar is the session's
   // picture (v3-names.js SalaAvatar, by its name), else a circle with the name's first letter, on a colour taken from a hash of the key the page holds for the session (app.js sessKey: stable through a rename). A press
-  // opens the ⋯ menu (the session's facts), where that button is drawn (Advanced); with it not drawn the pill is a label and does nothing. app.js updateHeader calls `pill`
+  // opens the ⋯ menu (the session's facts), where that button is drawn (Advanced); with it not drawn the pill is a label and does nothing. A press on the chat session's face opens its profile sheet instead (v3-profile.js). app.js updateHeader calls `pill`
   const pillBtn = document.createElement("button"), pillFace = document.createElement("span"), pillName = document.createElement("span");
   pillBtn.id = "v3-pill"; pillBtn.className = "v3-pill"; pillBtn.type = "button"; pillBtn.hidden = true; pillBtn.setAttribute("aria-haspopup", "true");
   pillFace.className = "v3-pill-face"; pillFace.setAttribute("aria-hidden", "true"); pillName.className = "v3-pill-name";
@@ -366,6 +366,7 @@
   const moreShown = () => !!moreBtn && !moreBtn.hidden && document.documentElement.hasAttribute("data-v3-advanced");
   pillBtn.addEventListener("click", (e) => {
     e.stopPropagation();   // the page closes the menu on a press outside it; this one opens it through the ⋯ button's own handler
+    if (window.SalaV3Profile && SalaV3Profile.pressed(e, pillFace)) return;
     if (moreShown()) moreBtn.click();
   });
   // FNV-1a over the key's UTF-16 units: the same key is the same number in every browser
@@ -375,6 +376,7 @@
     pillBtn.hidden = !text;
     if (!text) return;
     SalaAvatar(pillFace, session || "", (Array.from(text)[0] || "?").toUpperCase());
+    if (window.SalaV3Profile) SalaV3Profile.mark(pillFace, session || "");   // the chat session's face opens its profile sheet
     pillFace.style.setProperty("--v3-hue", String(hueOf(key || text)));
     if (pillName.textContent !== text) pillName.textContent = text;
   }

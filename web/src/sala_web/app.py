@@ -58,6 +58,8 @@ from . import tapanswer as TAP
 from . import routes_outbox
 from . import routes_pages
 from . import routes_prefs
+from . import routes_profile
+from . import profile as PF
 from . import routes_push
 from . import routes_jobs
 from . import routes_reads
@@ -97,7 +99,7 @@ from . import tmuxio as T
 from . import webpush as WP
 from . import transcript as TR
 from . import usage as USG
-from .config import AVATAR_TYPES, SHELL_SESSION, Settings, _stackshot_get_cmd, avatars, board_origins, board_url, brand_suffix, card_on, chat_name, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting
+from .config import AVATAR_TYPES, SHELL_SESSION, Settings, _stackshot_get_cmd, board_origins, board_url, brand_suffix, card_on, chat_name, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting
 from .appconst import (
     GRACEFUL_SHUTDOWN_S,
     IMAGE_HEADERS,
@@ -413,8 +415,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # salaVersion: `sala --version` (one line, at most 40 characters), run once and again every 10 minutes, never per request; no key when there is none
         # loginCard, usageCard: false = that card is off here and the page never asks for it (logincard.js, usagecard.js)
         # chatName: the name the chat session's entry shows (config.chat_name; one line of at most 40 characters); the page names the sender with it. No key when none is set
-        # avatars: the sessions with a picture of their own (config.avatars), each at the address of its file's present state; no key when none has
-        faces = {n: f"api/avatar/{n}?v={at}" for n, (_, at) in (await run_in_threadpool(avatars)).items()}
+        # avatars: the sessions with a picture of their own (config.avatars, and the profile sheet's, profile.faces), each at the address of its file's present state; no key when none has
+        faces = {n: f"api/avatar/{n}?v={at}" for n, (_, at) in (await run_in_threadpool(PF.faces, settings.sala_state_dir / "sessions.json")).items()}
         page, styles = page_versions()
         version = await run_in_threadpool(st.sala_version.get)   # the very first read runs the command
         return JSONResponse({"terminalUrl": (prefix_or(settings.path_prefix) + "/tty/?arg=") if settings.terminal_url == settings.path_prefix + "/tty/?arg=" else settings.terminal_url, "version": page, "styles": styles, "commit": st.commit,
@@ -425,7 +427,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                             headers={"Cache-Control": "no-store"})
 
     async def avatar(request: Request) -> Response:
-        got = (await run_in_threadpool(avatars)).get(request.path_params["name"])   # only a file the folder lists: the name is never a path
+        got = (await run_in_threadpool(PF.faces, settings.sala_state_dir / "sessions.json")).get(request.path_params["name"])   # only a file the folders list: the name is never a path
         if not got:
             return _err(404, "no avatar")
         try:
@@ -814,6 +816,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/file-image/{sid}/{uuid}/{i:int}/{k:int}", file_image),
         Route("/api/md-image/{sid}/{uuid}/{i:int}/{n:int}", md_image),
         *routes_upload.routes(settings, owned),   # the image and file upload (routes_upload.py)
+        *routes_profile.routes(settings, owned, read_json_post),   # the chat session's picture and name, set on the page (routes_profile.py)
         *routes_callrecord.routes(settings, owned),   # a phone app's record of a voice call (routes_callrecord.py)
         *routes_apperror.routes(settings, owned),     # the app's page-load errors, kept and read back (routes_apperror.py)
         *routes_appupdate.routes(settings, owned),   # the Android app's update: which version is published, and its package (routes_appupdate.py)

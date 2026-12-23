@@ -5,7 +5,7 @@ Moved out of the docstring of `web/src/sala_web/app.py`; the text is unchanged.
 sala-web: a web UI for the Claude Code sessions in tmux on this machine.
 
 ```text
-Endpoints (all read-only except /api/upload, PUT /api/prefs and POST /api/read, which write to the state dir, /api/s/<pid>/send, whose
+Endpoints (all read-only except /api/upload, PUT /api/prefs and POST /api/read, which write to the state dir, /api/profile/*, which write beside sala's config, /api/s/<pid>/send, whose
 only write to tmux is a paste plus Enter into that session's own pane, or one digit or Escape answering a numbered dialog
 open there, or, when the request carries the text it saw in the pane's input box, Ctrl+U (End, Delete) emptying that box first (the outbox does the
 same for text it finds in the box, and keeps that text in <state dir>/outbox-cleared.jsonl), POST /api/s/<pid>/stop, whose only write to tmux is Escape (and Ctrl-C) into that session's pane while a `!`
@@ -294,6 +294,13 @@ none itself):
   GET  /api/upload/<hex>/<name>   the owner's only. A stored file read back, with byte ranges (200, 206, 416): a video (.mp4 .m4v
                                   .webm .mov) inline, any other file as a download; <hex> is the 32 lowercase hex characters of
                                   its folder; a bad reference is a 400 and a missing file, or a path leaving uploads/, a 404
+  GET  /api/profile               the owner's only, as are the four below (web/src/sala_web/routes_profile.py): {"ok", "name", "custom",
+                                  "defaultName", "nameMax", "picture", "canBack"} of the chat session (SALA_CHAT_SESSION; 404 with none)
+  POST /api/profile/picture       raw body, image/jpeg|png|webp (415 otherwise, SVG included), 4 MiB at most -> decoded, turned upright,
+                                  cropped to a 512 px square and stored as a JPEG with no metadata, beside sala's config.
+                                  DELETE shows the letter instead; POST /api/profile/picture/back shows the one before (409 with none)
+  POST /api/profile/name          {"name"} -> the name shown for the chat session, 10 characters at most; "" goes back to the setting
+                                  (SALA_CHAT_NAME). The session's own name does not change
   POST /api/call-record           the owner's only. A phone app's record of a voice call, a zip (Content-Type application/zip,
                                   500 MB at most) -> stored 0600 under <sala's state dir>/call-records/ as
                                   call-<time received, UTC>-<digest of its contents>.zip -> {"ok", "name"}; the same record

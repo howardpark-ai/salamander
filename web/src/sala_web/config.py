@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import json
 import os
 import re
 from dataclasses import dataclass, field
@@ -185,14 +186,43 @@ def chat_session() -> str:
     return v if SESSION_NAME_RE.fullmatch(v) else ""
 
 
-def chat_name() -> str:
-    """The name the chat session's entry calls it: sala's setting SALA_CHAT_NAME (one line of at most 40 characters). Default: the part of the
-    session's name after its last hyphen, capitalized ("" when no session is configured). Read on each call."""
+# the longest name the page's profile sheet takes (routes_profile.py): what the phone header's pill shows whole beside the avatar
+PROFILE_NAME_MAX = 10
+
+
+def profile_dir() -> Path:
+    """The folder `profile` beside sala's config file: what the owner set for the chat session on the page (profile.py writes it)."""
+    return Path(_config_path()).parent / "profile"
+
+
+def profile_state(key: str = "") -> dict:
+    """The stored profile of the chat session (`profile/<SALA_CHAT_SESSION>.json`); {} when there is none or it cannot be read."""
+    key = key or chat_session()
+    if not key:
+        return {}
+    try:
+        doc = json.loads((profile_dir() / f"{key}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def default_chat_name() -> str:
+    """The chat session's name when the page set none: sala's setting SALA_CHAT_NAME (one line of at most 40 characters), else the part of the
+    session's name after its last hyphen, capitalized ("" when no session is configured)."""
     v = " ".join(sala_setting("SALA_CHAT_NAME").split())[:40]
     if v:
         return v
     last = chat_session().rsplit("-", 1)[-1]
     return last[:1].upper() + last[1:]
+
+
+def chat_name() -> str:
+    """The name the chat session's entry calls it: the one set on the page's profile sheet, else default_chat_name(). Read on each call."""
+    v = profile_state().get("name")
+    if isinstance(v, str) and v.strip():
+        return " ".join(v.split())[:PROFILE_NAME_MAX]
+    return default_chat_name()
 
 
 AVATAR_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp", ".jpg": "image/jpeg"}
