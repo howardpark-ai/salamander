@@ -89,6 +89,20 @@ def test_a_pull_keeps_a_page_that_holds_typed_text(served, browser, monkeypatch)
     assert browser.evaluate(INITS) == was
 
 
+def test_a_pull_left_for_the_chat_says_nothing_there(served, browser, monkeypatch):
+    at(browser, served, monkeypatch, "/board?/items/a1")
+    shows(browser, "/items/a1")
+    # the page read again is never answered: it ends only when the shell cuts it short
+    browser.evaluate("window.fetch = (u, o) => new Promise((_, no) => o.signal.addEventListener('abort', () => { window.__cut = true; no(new DOMException('', 'AbortError')); })); ''")
+    drag(browser, *middle(browser, "#board-fragment"), dy=300)
+    assert wait_for(browser, "document.getElementById('v3-pull').dataset.state === 'run'", 5.0)
+    browser.evaluate("SalaBoardFragment.hide(); ''")   # what leaving the Board does
+    assert wait_for(browser, "window.__cut === true", 5.0)
+    said = browser.evaluate("new Promise((r) => setTimeout(() => r(document.getElementById('v3-pull').dataset.state), 100))")
+    assert said == "run", f"the abandoned pull said {said!r}"
+    assert wait_for(browser, "document.getElementById('v3-pull').hidden", 5.0)
+
+
 def test_a_pull_on_a_framed_board_page_reloads_the_frame(served, browser, monkeypatch):
     at(browser, served, monkeypatch, "/board?/closed")
     frame = "document.getElementById('board-frame')"

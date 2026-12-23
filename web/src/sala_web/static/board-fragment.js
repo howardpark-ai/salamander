@@ -204,7 +204,7 @@
       loaded = keyOf(u);
       return "done";
     } catch {
-      return "failed";
+      return my !== token ? "done" : "failed";   // cut short by a move elsewhere: nothing to say there
     } finally {
       clearTimeout(timer);
     }
