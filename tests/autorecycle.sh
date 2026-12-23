@@ -352,6 +352,16 @@ touch "$HOME/ssh-err-box-d"; uau box-d --auto; rm -f "$HOME/ssh-err-box-d"
 [ "$(tried box-d)" = 9.9.10 ] && ok "(h) a failed attempt still keeps the marker" || bad "(h) failed attempt cleared: '$(tried box-d)'"
 rm -f "$HOME/ssh-step-box-d"
 
+echo "== a clean update posts nothing: it posts for a failure or a session to restart by hand"
+uhb() { SALA_FLEET_HOSTS="box-d box-x" SALA_HEARTBEAT_STATE_DIR="$HOME/fleet0" timeout 120 "$SALA" update "$@" >/dev/null 2>&1; }
+echo '{}' > "$HOME/fleet0/d/sessions.json"; : > "$POSTS"; uhb box-d
+[ ! -s "$POSTS" ] && grep -q 'no notice: nothing in this update needs a person' "$ULOGF" && ok "a box updated with nothing to restart → no post, the log says why" || bad "clean update posted: $(<"$POSTS")"
+echo '{"1": {"name": "kept"}}' > "$HOME/fleet0/d/sessions.json"; : > "$POSTS"; uhb box-d
+grep -q 'restart 1 by hand' "$POSTS" && ok "a session left to restart by hand is posted" || bad "by-hand post: $(<"$POSTS")"
+touch "$HOME/ssh-err-box-d"; : > "$POSTS"; uhb box-d; rm -f "$HOME/ssh-err-box-d"
+grep -q 'CLI update failed' "$POSTS" && ok "a failed update is posted" || bad "failure post: $(<"$POSTS")"
+rm -f "$HOME/fleet0/d/sessions.json"
+
 echo "== the unit's own npm lookup gets no answer (timeout, a body that is not JSON): the version watch launched it for stands in"
 echo 9.9.8 > "$HOME/ssh-cur-box-d"; echo 'upstream connect error' > "$NPM"; : > "$POSTS"
 st_put auto_update_tried_box-d 9.9.10; uau box-d --auto
