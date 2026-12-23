@@ -28,8 +28,13 @@ self.addEventListener("push", (event) => {
   event.waitUntil(self.registration.showNotification(m.title || "sala", {
     body: m.body || "", tag: m.tag || "sala", renotify: !m.silent, silent: !!m.silent, data,
     icon: "static/icons/icon-192.png",
-  }));
+  }).then(() => close(m.gone, m.tag)));
 });
+// The notices handled since they were shown (m.gone) close with the next push that shows one, never on a push of their own.
+const close = async (gone, keep) => {
+  if (!Array.isArray(gone) || !gone.length) return;
+  for (const n of await self.registration.getNotifications()) if (n.tag !== keep && gone.includes(n.tag)) n.close();
+};
 // A tap: the window already at that address (its fragment aside) comes forward, else one opens there. An open window is never navigated away from what it
 // shows; one that is sent a message id is told {source: "sala", kind: "open-message", url, id} and scrolls to that message itself (app.js).
 self.addEventListener("notificationclick", (event) => {

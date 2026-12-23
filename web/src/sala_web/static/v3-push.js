@@ -18,6 +18,7 @@
 (function () {
   const I = typeof SalaI18n === "undefined" ? null : SalaI18n;
   const able = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const app = window.salaApp;
   const post = (path, body, more) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), ...more });
 
   /* ---- visibility ---- */
@@ -33,6 +34,18 @@
       active = r.ok && (await r.json()).active === true;
     } catch { return; /* asked again later */ }
     if (!document.hidden) beat();
+    prune().catch(() => {});
+  }
+  // closes this browser's notices that were handled elsewhere: no push may be silent here, so the page does it when it is open
+  async function prune() {
+    if (app || !able) return;
+    const reg = await navigator.serviceWorker.getRegistration();
+    const shown = reg ? await reg.getNotifications() : [];
+    if (!shown.length) return;
+    const r = await fetch("api/push/gone", { cache: "no-store" });
+    if (!r.ok) return;
+    const { gone } = await r.json();
+    for (const n of shown) if (gone.includes(n.tag)) n.close();
   }
   if (document.documentElement.dataset.owner !== "0") {
     look();
@@ -105,7 +118,6 @@
   }
 
   /* ---- in the Android app ---- */
-  const app = window.salaApp;
   const answers = new Map();
   let asks = 0;
   if (app) app.onmessage = (e) => {
@@ -125,7 +137,7 @@
   async function appRegister(patience) {
     const reply = await ask("on", { key: await serverKey() }, patience);
     if (reply.error || !reply.subscription) throw new Error(reply.error === "blocked" ? "blockedApp" : "failed");
-    await save(reply.subscription, { app: true });
+    await save(reply.subscription, { app: true, ...(reply.withdraw && { withdraw: true }) });
   }
   const inApp = {
     turnOn: () => appRegister(120000),     // long: Android may be asking the owner to allow notifications
