@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import json
 import os
 import re
 from dataclasses import dataclass, field
@@ -185,9 +186,29 @@ def chat_session() -> str:
     return v if SESSION_NAME_RE.fullmatch(v) else ""
 
 
-def chat_name() -> str:
-    """The name the chat session's entry calls it: sala's setting SALA_CHAT_NAME (one line of at most 40 characters). Default: the part of the
-    session's name after its last hyphen, capitalized ("" when no session is configured). Read on each call."""
+# the longest name the page's profile sheet takes (routes_profile.py): what the phone header's pill shows whole beside the avatar
+PROFILE_NAME_MAX = 10
+
+
+def profile_dir() -> Path:
+    """The folder `profile` beside sala's config file: what the owner set for the chat session on the page (profile.py writes it)."""
+    return Path(_config_path()).parent / "profile"
+
+
+def profile_state(key: str) -> dict:
+    """The stored profile under `key` (profile.py `chat_of`: `profile/<key>.json`); {} when there is none or it cannot be read."""
+    if not key:
+        return {}
+    try:
+        doc = json.loads((profile_dir() / f"{key}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def default_chat_name() -> str:
+    """The chat session's name when the page set none: sala's setting SALA_CHAT_NAME (one line of at most 40 characters), else the part of the
+    session's name after its last hyphen, capitalized ("" when no session is configured)."""
     v = " ".join(sala_setting("SALA_CHAT_NAME").split())[:40]
     if v:
         return v

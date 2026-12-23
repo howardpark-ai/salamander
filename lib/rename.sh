@@ -401,6 +401,7 @@ inbox_ledger_rename "$OLD" "$NEW" "$uuid" || echo "⚠ the inbox-hold ledger cou
 sets_rename "$OLD" "$NEW" || echo "⚠ a recycle set could not follow the rename: it waits for '$OLD' (common.sh, sets_rename)"
 auto_rename "$OLD" "$NEW" || echo "⚠ the auto spawn marker could not follow the rename: it stays under '$OLD' (common.sh, auto_rename)"
 mandate_rename "$OLD" "$NEW" || echo "⚠ the side mandate file could not follow the rename: it stays under '$OLD' (common.sh, mandate_rename)"
+avatar_rename "$OLD" "$NEW" || echo "⚠ a picture placed by hand could not follow the rename: it stays under '$OLD' in avatars/ beside the config (common.sh, avatar_rename)"
 held_rename "$OLD" "$NEW" || echo "⚠ the inbox hold lists could not follow the rename: a held key of '$OLD' is freed under the old name (common.sh, held_rename)"
 NOTES="$SALA_LOG_DIR/salamander-notes.tsv"
 if [ -s "$NOTES" ]; then

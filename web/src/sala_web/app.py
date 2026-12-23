@@ -58,6 +58,8 @@ from . import tapanswer as TAP
 from . import routes_outbox
 from . import routes_pages
 from . import routes_prefs
+from . import routes_profile
+from . import profile as PF
 from . import routes_push
 from . import routes_jobs
 from . import routes_reads
@@ -97,7 +99,7 @@ from . import tmuxio as T
 from . import webpush as WP
 from . import transcript as TR
 from . import usage as USG
-from .config import AVATAR_TYPES, SHELL_SESSION, Settings, _stackshot_get_cmd, avatars, board_origins, board_url, brand_suffix, card_on, chat_name, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting
+from .config import AVATAR_TYPES, SHELL_SESSION, Settings, _stackshot_get_cmd, board_origins, board_url, brand_suffix, card_on, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting
 from .appconst import (
     GRACEFUL_SHUTDOWN_S,
     IMAGE_HEADERS,
@@ -298,7 +300,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         your_move = st.your_move_cache.items(lang)   # the strip's list: stackshot's whole Your move read, None -> the board feed
         group = st.your_move_cache.group()       # stackshot's own name for the group ({"en", "ko"}), None -> the page's own words
         return await run_in_threadpool(lambda: CP.assemble(
-            name=name, display=chat_name(), owner=owner_name(), sess=sess, projects_dir=settings.projects_dir, zone=TZ.zone(),
+            name=name, display=PF.chat_name(settings.sala_state_dir / "sessions.json"), owner=owner_name(), sess=sess, projects_dir=settings.projects_dir, zone=TZ.zone(),
             now_ms=int(time.time() * 1000),
             board_doc=board_doc, cache=st.chat_cache, your_move=your_move, group=group, rendered_dir=settings.sala_state_dir,
             not_reached=B.not_reached(board_doc, {"boards": st.your_move_cache.statuses(lang)})))
@@ -338,7 +340,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         html = (html.replace("{{boardUrl}}", htmllib.escape(board)).replace("{{boardOrigins}}", htmllib.escape(board_origins())).replace("<!--board-->", "").replace("<!--/board-->", "") if board
                 else re.sub(r"<!--board-->.*?<!--/board-->", "", html, flags=re.S))
         # the chat session's display name, so the first frame that names it uses it (app.js chatLabel); last, so no placeholder inside a name is filled
-        html = html.replace("{{chatName}}", htmllib.escape(chat_name()))
+        html = html.replace("{{chatName}}", htmllib.escape(PF.chat_name(settings.sala_state_dir / "sessions.json")))
         return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
     async def sessions_page(request: Request) -> Response:
@@ -412,20 +414,20 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # title bar's "salamander" (SALA_BRAND_SUFFIX, "" = none), scopes and defaultScope the project scopes (scopes.py)
         # salaVersion: `sala --version` (one line, at most 40 characters), run once and again every 10 minutes, never per request; no key when there is none
         # loginCard, usageCard: false = that card is off here and the page never asks for it (logincard.js, usagecard.js)
-        # chatName: the name the chat session's entry shows (config.chat_name; one line of at most 40 characters); the page names the sender with it. No key when none is set
-        # avatars: the sessions with a picture of their own (config.avatars), each at the address of its file's present state; no key when none has
-        faces = {n: f"api/avatar/{n}?v={at}" for n, (_, at) in (await run_in_threadpool(avatars)).items()}
+        # chatName: the name the chat session's entry shows (profile.chat_name; one line of at most 40 characters); the page names the sender with it. No key when none is set
+        # avatars: the sessions with a picture of their own (config.avatars, and the profile sheet's, profile.faces), each at the address of its file's present state; no key when none has
+        faces = {n: f"api/avatar/{n}?v={at}" for n, (_, at) in (await run_in_threadpool(PF.faces, settings.sala_state_dir / "sessions.json")).items()}
         page, styles = page_versions()
         version = await run_in_threadpool(st.sala_version.get)   # the very first read runs the command
         return JSONResponse({"terminalUrl": (prefix_or(settings.path_prefix) + "/tty/?arg=") if settings.terminal_url == settings.path_prefix + "/tty/?arg=" else settings.terminal_url, "version": page, "styles": styles, "commit": st.commit,
                              "shellSession": SHELL_SESSION, "host": socket.gethostname().split(".")[0], "brand": brand_suffix(),
                              "scopes": SC.names(), "defaultScope": SC.default(), **TZ.info(),
                              "loginCard": card_on("SALA_LOGIN_CARD"), "usageCard": card_on("SALA_USAGE_CARD"), **({"salaVersion": version} if version else {}),
-                             **({"chatName": shown} if (shown := chat_name()) else {}), **({"avatars": faces} if faces else {})},
+                             **({"chatName": shown} if (shown := PF.chat_name(settings.sala_state_dir / "sessions.json")) else {}), **({"avatars": faces} if faces else {})},
                             headers={"Cache-Control": "no-store"})
 
     async def avatar(request: Request) -> Response:
-        got = (await run_in_threadpool(avatars)).get(request.path_params["name"])   # only a file the folder lists: the name is never a path
+        got = (await run_in_threadpool(PF.faces, settings.sala_state_dir / "sessions.json")).get(request.path_params["name"])   # only a file the folders list: the name is never a path
         if not got:
             return _err(404, "no avatar")
         try:
@@ -814,6 +816,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/file-image/{sid}/{uuid}/{i:int}/{k:int}", file_image),
         Route("/api/md-image/{sid}/{uuid}/{i:int}/{n:int}", md_image),
         *routes_upload.routes(settings, owned),   # the image and file upload (routes_upload.py)
+        *routes_profile.routes(settings, owned, read_json_post),   # the chat session's picture and name, set on the page (routes_profile.py)
         *routes_callrecord.routes(settings, owned),   # a phone app's record of a voice call (routes_callrecord.py)
         *routes_apperror.routes(settings, owned),     # the app's page-load errors, kept and read back (routes_apperror.py)
         *routes_appupdate.routes(settings, owned),   # the Android app's update: which version is published, and its package (routes_appupdate.py)
@@ -844,7 +847,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         sender = asyncio.create_task(outbox_loop())   # the outbox's sender: releases what the pages sent, in order, when a pane can take it
         vouch_task = asyncio.create_task(vouch_loop(st, settings))   # the said-vouch loop (vouchloop.py)
         notify_task = asyncio.create_task(NF.notify_loop(st, notifier))   # sends the notifications (notify.py); with no subscription it does nothing
-        handoff_task = asyncio.create_task(HO.handoff_loop(st, settings, _handoff_rows, sala_setting, chat_name,
+        handoff_task = asyncio.create_task(HO.handoff_loop(st, settings, _handoff_rows, sala_setting, lambda: PF.chat_name(settings.sala_state_dir / "sessions.json"),
                                                            lambda project: HO.client_post(_stackshot_get_cmd(), project)))   # the move-list handoff (handoff.py)
         capture_task = asyncio.create_task(CCAP.capture_loop(st, settings))   # received information into the chat record as it arrives (chatcapture.py)
         reconcile_task = asyncio.create_task(CRC.reconcile_loop(st, settings, TZ.zone))   # fills in the last reply of a session that died before its Stop hook ran (chatreconcile.py)
