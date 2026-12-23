@@ -1959,3 +1959,43 @@ def test_the_page_reads_a_pushed_link_against_its_base_not_the_address_it_is_on(
     page = (STATIC / "app.js").read_text(encoding="utf-8")
     line = next(ln for ln in page.splitlines() if "SalaAddress.read(new URL(String(d.url" in ln)
     assert "document.baseURI" in line and "location.href" not in line
+
+
+# ── the board's proxy ────────────────────────────────────────────────────────
+PROXY_KEY = "fake-key-for-tests-0003"
+
+
+def through_the_proxy(chat_at_root: bool) -> dict:
+    """The headers of a write as the board's proxy passes it on: the browser's Host and Origin are replaced by this server's own name, the proxy
+    adds the owner, its key and the prefix (and the chat-root mark while its pages are at the root)."""
+    return {"Host": "sala.example.test", "Origin": "https://sala.example.test", "X-Forwarded-User": "owner@example.test",
+            "X-Stackshot-Proxy-Key": PROXY_KEY, "X-Forwarded-Prefix": "/sessions", **({"X-Forwarded-Chat-Root": "1"} if chat_at_root else {})}
+
+
+@pytest.fixture
+def behind_a_board(client, tmp_path, monkeypatch):
+    keyfile = tmp_path / "proxy-key"
+    keyfile.write_text(PROXY_KEY + "\n")
+    monkeypatch.setenv("SALA_TRUSTED_PROXY_KEY_FILE", str(keyfile))
+    monkeypatch.setenv("SALA_BOARD_URL", "https://board.example.test")
+    return client[0]
+
+
+def subscribe_with(c, headers: dict, app: bool):
+    r = c.post("/api/push/subscribe", json={"subscription": browser_json(), **({"app": True} if app else {})}, headers=headers)
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize("chat_at_root", [False, True])
+@pytest.mark.parametrize("app", [False, True])
+def test_a_page_behind_the_boards_proxy_gets_the_framed_address(behind_a_board, rig, app, chat_at_root):
+    subscribe_with(behind_a_board, through_the_proxy(chat_at_root), app)
+    assert [s.get("framed", True) for s in rig.store.subscriptions()] == [True]
+
+
+def test_another_origin_is_unframed_until_it_subscribes_through_the_proxy(behind_a_board, rig):
+    direct = {k: v for k, v in through_the_proxy(True).items() if k not in ("X-Stackshot-Proxy-Key", "X-Forwarded-User")}
+    subscribe_with(behind_a_board, direct, app=True)
+    assert [s.get("framed", True) for s in rig.store.subscriptions()] == [False], "no key: the forwarded headers alone prove nothing"
+    subscribe_with(behind_a_board, through_the_proxy(True), app=True)
+    assert [s.get("framed", True) for s in rig.store.subscriptions()] == [True], "the record marked before is replaced"

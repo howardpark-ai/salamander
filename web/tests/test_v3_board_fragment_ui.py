@@ -9,12 +9,20 @@ Held, at 1280 and at 390 px:
   - Chat to Board and back and to Board again keeps ONE shell page (a marker on window survives) and draws the board again;
   - the board's page CSS (html, body, :root, bare tags) stays inside the fragment: the shell's tab bar, body padding and variables are unchanged, the board's own
     variable and its dark rule still reach the fragment's content;
-  - a bare 401 shows the shell's own sign-in notice, never the board's page."""
+  - the shell's own rules for its folds, code blocks and notices do not restyle the board's elements of the same names (its sections are `details.fold` too);
+  - a bare 401 shows the shell's own sign-in notice, never the board's page.
+
+Set SALA_BOARD_SHOTS to a folder to leave a screenshot of the board's folds at each width there."""
 
 from __future__ import annotations
 
+import base64
+import os
+import pathlib
+
 import pytest
 
+import helpers_board_stub
 from helpers_board_items_ui import wait_for
 from helpers_board_stub import BASE, LEAKY, LOCKED
 from helpers_v3_rail_ui import SHOWN, press, rail_at, reap  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
@@ -215,3 +223,48 @@ def test_the_boards_content_is_sized_though_its_main_shares_an_id_with_the_shell
     assert dict(r["boxes"])["MAIN"] > 200 and dict(r["boxes"])["DIV"] > 100, r
     assert browser.evaluate("document.querySelectorAll('header#top').length") == 1, "the shell still has its one header"
     assert browser.evaluate("getComputedStyle(document.querySelector('header#top')).display") == "none", "and the page still hides it"
+
+
+# the board's folding sections and groups, and the other elements whose class names the shell also uses
+FOLDS = """<style data-ss-style>details.fold>summary{list-style:none}details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary h2::before{content:'\\25B8  '}details.fold[open]>summary h2::before{content:'\\25BE  '}details.fold>summary h3::before{content:'\\25B8  '}details.fold[open]>summary h3::before{content:'\\25BE  '}
+code{font:13px monospace}pre{white-space:pre-wrap;font-size:14px}.empty{color:gray}</style>
+<div class="conn"><span>cannot reach the board</span></div>
+<details class="fold" open><summary><h2>Your move <span class="count">2</span></h2></summary>
+<details class="fold sfold" open><summary><h3>home <span class="count">2</span></h3></summary><p class="empty">nothing here</p></details>
+<div class="body md"><p>a <code>word</code></p><pre><code>a block</code></pre></div><pre class="log">a log</pre></details>"""
+OWN = """(() => { const at = (s) => document.querySelector('#board-fragment ' + s), of = (e, props, pseudo) => { const c = getComputedStyle(e, pseudo || null); return props.map((p) => c.getPropertyValue(p)); };
+  const BOX = ['border-top-width', 'border-left-width', 'margin-top', 'background-color'];
+  return { section: of(at('details.fold'), BOX), group: of(at('details.sfold'), BOX),
+    arrows: ['details.fold > summary', 'details.sfold > summary'].map((s) => of(at(s), ['content'], '::before')[0]),
+    heading: ['details.fold > summary h2', 'details.sfold > summary h3'].map((s) => of(at(s), ['content'], '::before')[0] !== 'none'),
+    summary: of(at('details.fold > summary'), ['display', 'padding-top', 'padding-left']),
+    row: [at('details.fold > summary').getBoundingClientRect().width, at('details.fold').getBoundingClientRect().width],
+    body: of(at('.body'), ['padding-top', 'border-top-width']), pre: of(at('pre.log'), ['max-height']),
+    code: [of(at('.md p code'), ['font-size'])[0], of(at('.md pre'), ['font-size', 'padding-right'])],
+    empty: of(at('.empty'), ['padding-top', 'text-align']), conn: of(at('.conn'), ['white-space']) }; })()"""
+SHELL_FOLD = """(() => { const d = document.body.appendChild(document.createElement('details')); d.className = 'fold'; d.appendChild(document.createElement('summary'));
+  const r = [getComputedStyle(d).borderTopWidth, getComputedStyle(d.firstChild).display, getComputedStyle(d.firstChild, '::before').content]; d.remove(); return r; })()"""
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_the_shells_rules_leave_the_boards_folds_alone(served, browser, monkeypatch, size):
+    plain = helpers_board_stub.fragment
+    monkeypatch.setattr(helpers_board_stub, "fragment", lambda path: plain(path).replace("</main>", FOLDS + "</main>"))
+    at(browser, served, monkeypatch, size)
+    to_home(browser, size)
+    shows(browser, "/")
+    assert wait_for(browser, "!!document.querySelector('#board-fragment details.sfold')", 10.0)
+    if shots := os.environ.get("SALA_BOARD_SHOTS"):
+        png = browser.send("Page.captureScreenshot", {"format": "png"})["data"]
+        (pathlib.Path(shots) / f"board-folds-{size[0]}.png").write_bytes(base64.b64decode(png))
+    r = browser.evaluate(OWN)
+    bare = ["0px", "0px", "0px", "rgba(0, 0, 0, 0)"]
+    assert r["section"] == bare and r["group"] == bare, ("the shell's box is round a board fold", r)
+    assert r["arrows"] == ["none", "none"] and r["heading"] == [True, True], ("one arrow per heading, the board's", r)
+    assert r["summary"] == ["list-item", "0px", "0px"] and r["row"][0] == r["row"][1], ("the whole heading row is the summary", r)
+    assert r["body"] == ["0px", "0px"] and r["pre"] == ["none"], r
+    assert r["code"] == ["13px", ["14px", "0px"]], r
+    assert r["empty"] == ["0px", "start"] and r["conn"] == ["normal"], r
+    border, display, arrow = browser.evaluate(SHELL_FOLD)
+    assert (border, display) == ("1px", "flex") and arrow != "none", "the shell's own folds keep their look"
