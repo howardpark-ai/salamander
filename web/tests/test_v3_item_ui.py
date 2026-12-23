@@ -99,6 +99,8 @@ def hist(browser) -> dict:
 # the chat pane: a thread long enough to scroll (a spacer after the messages), scrolled 600 px down; the draft in the composer
 # the thread is drawn: messages, or (this world has no transcript) the empty line that is not the loading line
 DRAWN = f"{CHAT_READY} || !!document.querySelector('#chat > .empty:not([data-i18n=\"app.loadingTranscript\"])')"
+# the chat view draws its thread from a read sent at the top of the page (window.SalaFirstRead) and draws it again once the stream has taken it over: both reads are back
+READ_TWICE = "!window.SalaFirstRead || performance.getEntriesByType('resource').filter((e) => e.name.includes('api/chat/thread')).length >= 2"
 PANE = "document.getElementById('chat-pane').scrollTop"
 
 
@@ -107,6 +109,8 @@ def tall(browser) -> None:
     pinned. This page gets no animation frames here, so its scroll handler (which unpins) never runs: the test unpins by hand, as the page does when a reader
     scrolls up. So: wait for the thread to be drawn, add the spacer, scroll to 600 and unpin, and see the scroll and the spacer hold."""
     assert wait_for(browser, DRAWN, 20.0), browser.evaluate("document.getElementById('chat').innerHTML.slice(0, 300)")
+    assert wait_for(browser, READ_TWICE, 20.0)
+    time.sleep(0.3)   # the second answer is drawn
     assert browser.evaluate("""(() => { const s = document.createElement('div'); s.id = 'spacer'; s.style.height = '3000px'; document.getElementById('chat').append(s);
       const p = document.getElementById('chat-pane'); p.scrollTop = 600; chatScroll.pinned = false; setText('half a thought'); return p.scrollTop; })()""") == 600
     time.sleep(0.5)

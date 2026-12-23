@@ -52,6 +52,7 @@ const el = (tag, attrs = {}, ...kids) => {
 
 const state = {
   byName: new Map(),
+  listRead: false,      // the session list has answered once (init)
   selected: null,       // session name (kept in the address, /s/<name>)
   chatOpen: false,      // the open session was opened as the chat view (at #chat: chatViewShown); false for a plain session view
   current: null,        // the selected session object (pid etc.)
@@ -333,11 +334,17 @@ const userNodes = (text) => SalaUserLists.nodes(text, linkNodes);
 
 /* ---------- prefs ---------- */
 async function loadPrefs() {
+  const served = SalaI18n.lang;
   try {
     const r = await apiFetch("api/prefs", { cache: "no-store" });
     if (r.ok) Object.assign(state.prefs, await r.json());
   } catch { /* defaults */ }
   SalaI18n.setLang(state.prefs.lang);   // the server holds the choice: another device may have changed it since this page was served
+  // the chat's thread may be on screen already, drawn on the defaults (SalaThreadLayer.early): its footers follow the saved switch now, and, in another
+  // language, its messages are drawn again for the words no attribute rewrites
+  markAdvanced();
+  markWrappedLinks($("#chat"));
+  if (SalaI18n.lang !== served && window.SalaThreadLayer) SalaThreadLayer.reword();
 }
 async function savePrefs(patch) {
   Object.assign(state.prefs, patch);
@@ -440,6 +447,8 @@ const chatMoveCount = (d) => (d.waiting || []).length;
 // the session row the entry stands for: hidden from the list while the entry exists
 const isChatRow = (s) => !!s && s.chat === true && chatEntryOn();
 const chatSelected = () => { const s = state.selected && state.byName.get(state.selected); return inChatView(s); };
+// the chat's thread is on screen ahead of any selection (chatlayer.js early)
+const chatAhead = () => state.selected === null && document.body.classList.contains("chat-early");
 // the open session wears the chat's label (the header, the tab's title): the chat session, in its chat view
 const isChatHere = (s) => isChatRow(s) && inChatView(s);
 const unreadSessions = () => liveSessions().filter((s) => !isChatRow(s));
@@ -552,7 +561,7 @@ $("#sidebar").addEventListener("scroll", chipTipHide, true);
 // the strip and the body's class follow the open session: on for a session with the flag. The class (left cap, the pane's column) needs only the
 // flag; the strip also needs what api/chat said. It is read at once when the strip comes on.
 function chatSync() {
-  const flagged = chatSelected();
+  const flagged = chatSelected() || chatAhead();
   document.body.classList.toggle("chat-session", flagged);
   document.body.classList.toggle("chat-kept-on", flagged && chatView.kept);
   const strip = $("#chat-strip"), was = !strip.hidden, on = flagged && chatEntryOn();
@@ -2999,6 +3008,7 @@ function leaveSession() {
   state.modelInfo = null; updateModelLine();
   state.termLoadedFor = null;
   $("#terminal-pane").replaceChildren();
+  if (window.SalaThreadLayer) SalaThreadLayer.drop();
   $("#chat").replaceChildren(el("div", { class: "empty", text: tl("app.pickSession"), "data-i18n": "app.pickSession" }));
   chatSync();
 }
@@ -3279,6 +3289,9 @@ function refPage(d) {
 }
 
 function selectSession(name, { force = false } = {}) {
+  // the chat's thread drawn ahead of the session list (chatlayer.js) is this one's: until the list has answered, opening it changes nothing
+  const early = !!window.SalaThreadLayer && SalaThreadLayer.holds(name);
+  if (early && !state.listRead) return;
   setOverview(false);
   setNewPage(false);
   setSearchPage(false);
@@ -3291,7 +3304,8 @@ function selectSession(name, { force = false } = {}) {
   aheadStop();   // a chat opened far back (a Search result) ends with its stream
   const switching = name !== state.selected;
   if (switching) {
-    chatScroll.pinned = true; leaveComposer();  // opening a session lands at the bottom; the old one's draft is kept
+    if (!early) chatScroll.pinned = true;   // opening a session lands at the bottom; a thread already on screen keeps the reader's place
+    leaveComposer();  // the old one's draft is kept
     if (state.selected && !document.hidden) markRead(state.selected, { force: true });  // a reply that came in while it was open is read too
   }
   state.selected = name;
@@ -3327,7 +3341,7 @@ function selectSession(name, { force = false } = {}) {
   }
   if (isSleeping(s)) { showSleeping(s); return; }
   updateHeader(s);
-  chat.replaceChildren(el("div", { class: "empty", text: tl("app.loadingTranscript"), "data-i18n": "app.loadingTranscript" }));
+  if (!(early && chat.hasAttribute("data-cl-in"))) chat.replaceChildren(el("div", { class: "empty", text: tl("app.loadingTranscript"), "data-i18n": "app.loadingTranscript" }));
   updateJump();
   if (state.tab === "terminal") loadTerminal(); // otherwise the iframe loads on first open of the tab
   openStream(s);
@@ -3524,12 +3538,13 @@ function holdForWake(p) {
 const reopen = { timer: null, delay: 1000 };
 function openStream(s, { resume = false } = {}) {
   perfMark("stream:open", { pid: s.pid, resume });
-  const es = new EventSource(withPlain(`api/s/${s.pid}/stream`, s));
+  const layer = window.SalaThreadLayer && SalaThreadLayer.takes(s) ? SalaThreadLayer : null;   // the chat session's own layer draws this thread
+  // that layer draws no message of the stream, so it asks for no backlog of old ones
+  const es = new EventSource(withPlain(`api/s/${s.pid}/stream${layer ? "?backlog=0" : ""}`, s));
   state.es = es;
   let opens = 0;
   let resumeReset = false;
   let events = 0;
-  const layer = window.SalaThreadLayer && SalaThreadLayer.takes(s) ? SalaThreadLayer : null;   // the chat session's own layer draws this thread
   es.addEventListener("open", () => {
     opens++;
     perfMark("stream:opened", { opens });
@@ -4137,10 +4152,11 @@ function tickStamps() {
   document.querySelectorAll(".c-updated[data-t]").forEach((e) => { e.textContent = agoLine(+e.dataset.t, +e.dataset.stale); });
 }
 setInterval(tickStamps, 30000);
-SalaI18n.onChange(() => {
+function retimeStamps() {
   document.querySelectorAll(".stamp[data-t]").forEach((e) => { e.title = zoneWhen(+e.dataset.t); });
   tickStamps();
-});
+}
+SalaI18n.onChange(retimeStamps);
 function copyBar(text, ts) { return el("div", { class: "actions" }, stamp(ts), copyButton(text, "copy-btn", "app.copyMsg")); }
 // the icon parsed once and cloned: an innerHTML parse per button was a visible slice of a long history's render
 const svgNode = (svg) => { const t = document.createElement("template"); t.innerHTML = svg; return t.content.firstElementChild; };
@@ -4796,11 +4812,12 @@ let statusFn = null;
 function setStatus(msg, kind) { const n = $("#send-status"); statusFn = typeof msg === "function" ? msg : null; n.textContent = statusFn ? statusFn() : msg; n.className = kind || ""; }
 function clearStatus() { setStatus("", ""); }
 function refreshSendButton() {
-  $("#send").disabled = state.sending || attach.isUploading() || (!getText().trim() && !attach.getUploads().some((u) => u.name));
+  $("#send").disabled = state.sending || attach.isUploading() || chatAhead() || (!getText().trim() && !attach.getUploads().some((u) => u.name));
   attach.refresh();   // the attach button: disabled while sending, busy-marked while a file goes up
 }
 
 function send() {
+  if (chatAhead()) return;   // no session is selected yet to send to: the text stays in the box
   const asleep = state.current ? null : sleeperHere();   // a sleeping session's chat: its first message is held for the wake
   const s = state.current || asleep;
   if (!s) { setStatus(() => tl("app.pickFirst"), "error"); return; }
@@ -4974,7 +4991,10 @@ function applyConfig(c) {
   paintBrand(typeof c.brand === "string" ? c.brand : "");
   const zoneWas = zone.name + "|" + zone.label + "|" + zone.offsetMin;
   applyZone(c);
-  if (upd.configSeen && zoneWas !== zone.name + "|" + zone.label + "|" + zone.offsetMin) { overview.redraw(); tickStamps(); }   // a zone changed under the open page: the times drawn are drawn again
+  if (zoneWas !== zone.name + "|" + zone.label + "|" + zone.offsetMin) {   // a zone changed under the open page, or came after a thread drawn ahead: the times drawn are drawn again
+    if (upd.configSeen) overview.redraw();
+    retimeStamps();
+  }
   upd.configSeen = true;
   paintShellNames();
   noteVersion(c.version, c.styles);
@@ -5510,6 +5530,8 @@ paintShellTip();
 
 (async function init() {
   perfMark("init", { controlled: !!(navigator.serviceWorker && navigator.serviceWorker.controller), hash: here().slice(0, 40) });
+  // the chat view's thread is drawn from the request chatboot.js sent at the top of the page, waiting for nothing below
+  if (window.SalaThreadLayer) SalaThreadLayer.early(window.SalaFirstRead);
   await Promise.all([
     (async () => {
       try {
@@ -5536,7 +5558,12 @@ paintShellTip();
   // item picker alone; nothing of the first paint waits for them
   loadBoard();
   loadChatMarks();   // the sidebar's chat entry: its name and marks, whichever view opens first
+  // a page that reads nothing of the session list is drawn now, not after it; one Advanced keeps back is left for below, where its redirect knows the chat
+  const listless = (jobsHash() || harnessHash() || machinesHash() || usageHash() || boardShown()) && !(window.SalaV3Advanced && SalaV3Advanced.route(here()) !== null);
+  const drawnAt = listless ? here() : null;
+  if (listless) route();
   await loadSessions();
+  state.listRead = true;
   restoreHeld();   // what a reload left held for a sleeping session comes back before the chat is drawn
   const name = hashName();
   if (name) perfMark("restore", { session: name });
@@ -5552,7 +5579,7 @@ paintShellTip();
   const pushedTo = SalaAddress.takeMessage();   // a push's link `chat#m=<id>`: the chat opens at that message (below, as a Search result does)
   if (pushedTo && hashName()) state.focusAt = pendingFocus(hashName(), pushedTo);
   if (location.hash && SalaAddress.read(location)) navWrite(nav.cur, here(), false);   // a link of before (/#s=<name>) leaves the address as the view's own path (address.js leaves a session's to this, which knows its id)
-  route();  // the overview or the session; the session's draft goes back into the composer (selectSession)
+  if (here() !== drawnAt) route();  // the overview or the session (not drawn above, or the reader has moved since); the session's draft goes back into the composer (selectSession)
   window.SalaSignin?.keeps({ save: keptForSignIn, restore: restoreFromSignIn });
   if (nav.reload) { const n = nav.reload; nav.reload = 0; navBack(n); }  // layers the page had before a reload are left: Back then leaves
   refreshSendButton();
