@@ -138,3 +138,11 @@ def test_the_item_sheet_leaves_the_navigation_in_reach(served, browser, monkeypa
     ids = ["v3-tabs"] if size == PHONE else ["sidebar"]
     for i in ids:   # the navigation is shown and nothing covers it
         assert browser.evaluate(f"(() => {{ const e = document.getElementById('{i}'), r = e.getBoundingClientRect(); return {SEEN(i)} && e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }})()"), i
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_the_boards_view_has_no_logo_and_has_the_navigation(served, browser, monkeypatch, size):
+    start(browser, served, monkeypatch, size)
+    load(browser, served["url"] + "/board?/closed")
+    assert wait_for(browser, f"document.body.classList.contains('board-open') && {NAV[size == PHONE]}", 20.0), "the board's view without the navigation"
+    assert not browser.evaluate(SEEN("v3-home"))
