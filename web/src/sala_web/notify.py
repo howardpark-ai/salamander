@@ -219,7 +219,7 @@ def shell_address(board: str, item: str) -> str:
 
 
 def render(events: list[dict], preview: str, lang: str, combined: bool = False, framed: bool = True) -> dict:
-    """The message the service worker shows: {"title", "body", "tag", "url", "id"?, "board"?, "item"?}; a Your move notice's url is the shell's address of its item (shell_address), and where it has none, or the receiver's page does not frame the board (`framed`), the message names the item by board and item instead; the id of a reply's message is also the url's fragment, `chat#m=<id>`. With preview "kind" the title and body hold no word of any
+    """The message the service worker shows: {"title", "body", "tag", "url", "id"?, "board"?, "item"?}; a Your move notice's url is the shell's address of its item (shell_address), and where it has none, or the receiver's page does not frame the board (`framed`), the message names the item by board and item instead; the id of a reply's message is also in the url, `chat?notice=<id>#m=<id>`. With preview "kind" the title and body hold no word of any
     reply, item or session."""
     words = WORDS.get(lang, WORDS["en"])
     if not combined:
@@ -232,6 +232,9 @@ def render(events: list[dict], preview: str, lang: str, combined: bool = False, 
         out = {"title": title, "body": body, "tag": e["tag"], "url": e["url"]}
         if e.get("id"):
             out["id"] = e["id"]      # the message the tap opens the chat at (also in the url's fragment)
+            # a query no other page has: a link that differs from the open page by its fragment alone loads nothing, and the Android app waits for a load
+            path, _, fragment = e["url"].partition("#")
+            out["url"] = f"{path}?notice={quote(e['id'], safe='')}#{fragment}"
         if e.get("board") and e.get("item"):
             shell = shell_address(e["board"], e["item"]) if framed else ""
             if shell:

@@ -533,7 +533,7 @@ def test_the_final_answer_to_a_typed_turn_is_pushed_once(rig):
     (rig.settings.sala_state_dir / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {"demo-id-1": {
         "id": "demo-id-1", "name": NAME, "aliases": [], "project": None, "role": None, "state": "live", "created": "2026-01-01T00:00:00Z", "retired_at": None}}}))
     got = rig.answered("[answer] **Two** things are left.\n\nThe first is the form.")
-    assert got == [{"title": NAME, "body": "Two things are left.", "tag": "sala-chat:demo-id-1", "url": f"s/demo-id-1#m={got[0]['id']}", "id": got[0]["id"]}]   # the id both in the tag and the url, not the name
+    assert got == [{"title": NAME, "body": "Two things are left.", "tag": "sala-chat:demo-id-1", "url": f"s/demo-id-1?notice={got[0]['id']}#m={got[0]['id']}", "id": got[0]["id"]}]   # the id both in the tag and the url, not the name
     assert rig.tick() == []
 
 
@@ -543,7 +543,7 @@ def test_the_chat_session_is_called_by_its_name_and_opens_the_chat(rig, monkeypa
     rig.typed()
     uid = rig.reply("[answer] Two things are left.")
     rig.hooks_passed()
-    assert [(m["title"], m["url"]) for m in rig.tick()] == [("Pier", f"chat#m={uid}")]
+    assert [(m["title"], m["url"]) for m in rig.tick()] == [("Pier", f"chat?notice={uid}#m={uid}")]
 
 
 # ── the chat session: what its thread shows ──────────────────────────────────
@@ -567,7 +567,7 @@ def test_a_reply_marked_for_the_owner_in_the_chat(chat, value, sent):
     got = said(chat, "[for Rowan] urgent: The build is ready for you.") + chat.tick(later=NF.RECORD_WAIT_S)    # "all" waits for the hook's record
     assert len(got) == sent, got
     if sent:
-        assert got[0]["body"] == "The build is ready for you." and got[0]["url"] == "chat#m=" + got[0]["id"]
+        assert got[0]["body"] == "The build is ready for you." and got[0]["url"] == f"chat?notice={got[0]['id']}#m={got[0]['id']}"
 
 
 def test_the_chat_sends_the_answer_to_a_typed_turn_once(chat):
@@ -1381,7 +1381,7 @@ def test_a_sent_message_rings_from_the_store_and_never_as_a_transcript_reply(sto
     stored.typed("is it done?")      # a transcript the thread is drawn from, with no message of the sent words
     stored.hooks_passed()
     rid = CS.write_send(stored.settings.sala_state_dir, NAME, "Deploy done.", send="answer", owner="Rowan", ts_ms=int((stored.clock + 0.6) * 1000))[0]
-    assert [(m["body"], m["url"]) for m in stored.tick()] == [("Deploy done.", f"chat#m={quote(rid, safe='')}")]      # no transcript line is waited for
+    assert [(m["body"], m["url"]) for m in stored.tick()] == [("Deploy done.", f"chat?notice={quote(rid, safe='')}#m={quote(rid, safe='')}")]      # no transcript line is waited for
     assert stored.tick(later=600) == []
 
 
@@ -1538,7 +1538,7 @@ def test_a_reply_push_names_its_message_in_its_payload_and_its_link(stored):
     uid = stored.reply("All done.")
     stored.hooks_passed()
     got = stored.tick()
-    assert [(m["id"], m["url"]) for m in got] == [(uid, f"chat#m={uid}")]
+    assert [(m["id"], m["url"]) for m in got] == [(uid, f"chat?notice={uid}#m={uid}")]
 
 
 def test_a_reply_the_store_rings_names_the_threads_message(stored):
@@ -1548,7 +1548,7 @@ def test_a_reply_the_store_rings_names_the_threads_message(stored):
     stored.put("reply", "The build is green.", later=0.2)
     stored.hooks_passed()
     got = stored.tick()
-    assert [(m["body"], m["id"], m["url"]) for m in got] == [("The build is green.", uid, f"chat#m={uid}")]
+    assert [(m["body"], m["id"], m["url"]) for m in got] == [("The build is green.", uid, f"chat?notice={uid}#m={uid}")]
 
 
 # ── the ring rule of a store reply is main's table (notify.Notifier._store_rings) ──
@@ -1962,6 +1962,26 @@ def test_a_tap_with_a_message_id_posts_the_open_window_and_brings_it_forward():
 def test_a_tap_with_a_message_id_and_no_open_window_opens_the_full_link():
     out = subprocess.run(["node", "-e", WORKER_TAP, str(STATIC / "sw.js"), "none"], capture_output=True, text=True, timeout=30, check=True).stdout
     assert json.loads(out) == {"posted": [], "opened": ["https://sala.example.test/chat#m=abc-1"], "focused": []}
+
+
+def test_each_reply_notice_links_to_another_document(tmp_path):
+    """The Android app loads a tapped link and waits for the page: a link that differs from the open page by its fragment alone loads none."""
+    from types import SimpleNamespace
+    notifier = SimpleNamespace(settings=SimpleNamespace(sala_state_dir=tmp_path))
+    s = SimpleNamespace(name="solo", agent_id="a1b2c3d4e5f6")
+    links = [NF.render([NF.Notifier._reply_event(notifier, s, "reply", uid, "text", uid)], "line", "en")["url"] for uid in ("u1", "u2")]
+    documents = [link.partition("#")[0] for link in links]
+    assert len({*documents, "s/a1b2c3d4e5f6"}) == 3, links
+    assert [link.partition("#")[2] for link in links] == ["m=u1", "m=u2"]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+@pytest.mark.parametrize("at", ["chat", "chat?notice=old"])
+def test_a_tap_on_a_reply_notice_focuses_the_chat_window_whatever_notice_opened_it(at):
+    script = WORKER_TAP.replace("https://sala.example.test/chat\"", f"https://sala.example.test/{at}\"").replace('"chat#m=abc-1"', '"chat?notice=abc-1#m=abc-1"')
+    out = subprocess.run(["node", "-e", script, str(STATIC / "sw.js"), "open"], capture_output=True, text=True, timeout=30, check=True).stdout
+    got = json.loads(out)
+    assert got["opened"] == [] and got["focused"] == ["chat"] and got["posted"][0]["url"] == "chat?notice=abc-1#m=abc-1"
 
 
 def test_the_page_reads_a_pushed_link_against_its_base_not_the_address_it_is_on():

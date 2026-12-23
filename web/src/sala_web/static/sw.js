@@ -19,7 +19,7 @@ self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim(
 
 // A push from sala (notify.py): {title, body, tag, url, id?, silent?}. A notification with the tag of an earlier one replaces it, and renotify makes
 // the replacement sound too, unless the message says silent. Every push shows one: a browser takes the subscription away from a site that
-// receives a push and shows nothing. A reply's url is `chat#m=<id>`, the id of its message in the chat's thread (id has the same).
+// receives a push and shows nothing. A reply's url is `chat?notice=<id>#m=<id>`, the id of its message in the chat's thread (id has the same).
 self.addEventListener("push", (event) => {
   let m = {};
   try { m = event.data.json() || {}; } catch (e) { /* an empty or unreadable push still shows */ }
@@ -30,13 +30,13 @@ self.addEventListener("push", (event) => {
     icon: "static/icons/icon-192.png",
   }));
 });
-// A tap: the window already at that address (its fragment aside) comes forward, else one opens there. An open window is never navigated away from what it
+// A tap: the window already at that address (its fragment and `notice` query aside) comes forward, else one opens there. An open window is never navigated away from what it
 // shows; one that is sent a message id is told {source: "sala", kind: "open-message", url, id} and scrolls to that message itself (app.js).
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const data = event.notification.data || {};
   const url = new URL(data.url || "./", self.registration.scope).href;
-  const at = (href) => href.split("#")[0];
+  const at = (href) => href.split("#")[0].replace(/\?notice=[^&]*$/, "");
   // with the pages at the root of the address (web/readme/250-hosts.md) the chat's window is at /chat and a session's at /s/<name>, outside the scope
   const top = new URL(self.registration.scope).pathname, to = new URL(at(url));
   const rest = to.pathname.startsWith(top) ? to.pathname.slice(top.length) : "";
