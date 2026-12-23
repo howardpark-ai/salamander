@@ -7,6 +7,7 @@ Standard library only, no model call anywhere; run as `python3 -I -S unitjob.py 
            [--runs-with servers|sessions|home] [--note TEXT] [--args TEXT] [--scope user|system] [--checkout DIR]
            writes NAME.service and NAME.timer into the repo's unit folder (the repo table, ~/.config/salamander/unit-repos.tsv), links them into the user unit folder,
            daemon-reload, enable --now; the system scope only prints the root command. Prints what to commit; commits nothing.
+           Then writes the job's record on the board server (client.py post job put; --class, --job-board and --runs-as go there): see write_record.
   on NAME [--by WHO] | off NAME [--by WHO]   switch a job on or off: off stops its timer and keeps it stopped across a reboot (a marker file under the state folder's job-off/
                                  and a drop-in beside the timer; never `systemctl disable`, which would delete the link of a linked unit), on starts it again;
                                  every change appends two lines to <state folder>/job-switch.log, `result` "started" before anything is touched and
@@ -18,7 +19,7 @@ Standard library only, no model call anywhere; run as `python3 -I -S unitjob.py 
   set-runs-with NAME PLACEMENT [--checkout DIR] [--quiet]   write X-Runs-With=PLACEMENT (servers | sessions | home) into the service's git file (replacing one, or after X-Project=); prints what to commit
   set-record NAME|--all [--checkout DIR] [--quiet]   run the job's ExecStart= through the run-record wrapper (lib/jobrun.py), in the service's git file; prints what to commit;
                                  unset-record NAME|--all takes the wrapper out again
-  remove NAME [--checkout DIR]   disable, unlink (skipping a link disable already removed), daemon-reload, reset-failed, delete the files from the repo checkout; prints what to commit; drops the job's rows from sala's config tables
+  remove NAME [--checkout DIR]   disable, unlink (skipping a link disable already removed), daemon-reload, reset-failed, delete the files from the repo checkout; prints what to commit; drops the job's rows from sala's config tables and removes its record (post job remove)
   --checkout DIR on set-*, unset-record, set-alert and remove: only DIR's copy is changed or deleted, in a flow-main repo too
   relink NAME                    point a job's links at the production checkout once its pull request is deployed
   check [--post] [--quiet]       the gap watcher: our timers with no Description=, no X-Model-Lane=, no X-Project= or not in git; --post opens each gap as one
@@ -28,7 +29,7 @@ Standard library only, no model call anywhere; run as `python3 -I -S unitjob.py 
 
 Environment (the tests point these at a temporary tree): SALA_JOB_USER_DIR (~/.config/systemd/user), SALA_JOB_SYSTEM_DIR
 (/etc/systemd/system, read only), SALA_JOB_SYSTEMCTL (systemctl), SALA_JOB_ANALYZE (systemd-analyze), SALA_JOB_REPOS
-(the repo table: ~/.config/salamander/unit-repos.tsv when the box has one, else the tracked lib/unit-repos.tsv, which lists no repo), SALA_JOB_GITHUB (the GitHub owner/name for a gap whose repo has none; empty = such a gap is not posted), SALA_UNIT_PROJECT_MAP (`from=to` pairs: a unit's X-Project= shown as another project; unset = as written), SALA_STATE_DIR, SALA_STACKSHOT_CLIENT / SALA_STACKSHOT_DIR (the client the board call goes through).
+(the repo table: ~/.config/salamander/unit-repos.tsv when the box has one, else the tracked lib/unit-repos.tsv, which lists no repo), SALA_JOB_GITHUB (the GitHub owner/name for a gap whose repo has none; empty = such a gap is not posted), SALA_UNIT_PROJECT_MAP (`from=to` pairs: a unit's X-Project= shown as another project; unset = as written), SALA_JOB_RECORD (`off` = add and remove neither write nor print the job's record), SALA_STATE_DIR, SALA_STACKSHOT_CLIENT / SALA_STACKSHOT_DIR (the client the board call goes through).
 
 The gap logic mirrors web/src/sala_web/schedules.py (`unit_file_state`, the not-git / no-lane / bad-lane / no-project flags; the same packaged rule:
 a unit file under /usr/ or /lib/ is a package's and never ours), reading files instead of asking systemd, so a pass costs file reads and
@@ -43,6 +44,7 @@ import lanewords   # the lane words (lib/lanewords.py): an X-Model-Lane= still s
 # where a job runs when the fleet moves: with the servers (they go to another box), with the sessions and sala (they stay), or only on the home box;
 # kept as X-Runs-With= in the service's [Unit]. A job with no valid value is "unplaced" (a flag in add and list, never an error).
 RUNS_WITH = ("servers", "sessions", "home")
+CLASSES = ("user", "operations", "server")   # the classes of a job's record (stackshot's registry/jobs.py)
 UNPLACED = "unplaced"
 LANES = ("subscription-1", "bedrock", "aws-platform", "api", "subscription-2", "sdk", "none")
 # `add --lane L` runs the script as `salamander lane exec L -- …`; none (no model call) and api and sdk (a key read in a shell: lane exec has no environment to hand a job) stay bare
@@ -69,12 +71,15 @@ GAP_WORDS = {"no-description": "has no Description= in its [Unit] section", "no-
 USAGE = {
     "add": "usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedule SCHEDULE …] --description \"…\" --lane LANE\n"
            "                    --project PROJECT [--runs-with PLACEMENT] [--note \"…\"] [--args \"…\"] [--scope user|system] [--checkout DIR]\n"
+           "                    [--class user|operations|server] [--job-board BOARD] [--runs-as AGENT]\n"
            "  REPO      %s\n  SCHEDULE  an OnCalendar expression (\"*-*-* 03:00:00 UTC\", \"daily\") or OnXxx=value (\"OnBootSec=5min\", \"OnUnitActiveSec=1h\")\n"
            "  LANE      " + " | ".join(LANES) + "   (the model lane the script runs on; none = no model call; any lane but none, api and sdk runs it as `salamander lane exec LANE -- SCRIPT`, and the run clears the credentials and lane variables the unit set)\n"
            "  PROJECT   scope/project, as an agent's name tooltip on the Agents table shows it (for example team/demo, team/web-app)\n"
            "            (a job with none is flagged `no project` on the Jobs page; kept as X-Project= in the service's [Unit])\n"
            "  --runs-with " + " | ".join(RUNS_WITH) + "   where the job runs when the fleet moves (kept as X-Runs-With=): servers = with the servers, sessions = with the\n"
-           "            Claude sessions and sala, home = only on the home box; left out, the job is added and reported unplaced",
+           "            Claude sessions and sala, home = only on the home box; left out, the job is added and reported unplaced\n"
+           "  --class, --job-board, --runs-as   for the job's record on the board server: a new record needs a class; class user needs a board and an agent of it\n"
+           "            to run as, operations a board, server neither",
     "remove": "usage: sala job remove NAME [--checkout DIR]",
     "relink": "usage: sala job relink NAME",
     "list": "usage: sala job list [--unplaced]",
@@ -158,10 +163,10 @@ def read_text(p):
         return ""
 
 
-def run(argv, timeout=20, stdin=None):
+def run(argv, timeout=20, stdin=None, env=None):
     try:
         return subprocess.run(argv, input=stdin, stdin=None if stdin is not None else subprocess.DEVNULL, capture_output=True, text=True,
-                              timeout=timeout, env=dict(os.environ, LC_ALL="C", GIT_TERMINAL_PROMPT="0"))
+                              timeout=timeout, env=dict(os.environ if env is None else env, LC_ALL="C", GIT_TERMINAL_PROMPT="0"))
     except (OSError, subprocess.TimeoutExpired) as e:
         return subprocess.CompletedProcess(argv, 127, "", type(e).__name__)
 
@@ -920,6 +925,74 @@ def cmd_off(args):
     return cmd_switch(args, "off")
 
 
+# ---- the job's record on the board server ------------------------------------------------------------------------------------------
+
+def this_host():
+    return socket.gethostname().split(".")[0].lower()   # as client.py names the machine of a new record
+
+
+def record_command(call):
+    """The command a person runs to make the call <call> (the words after client.py) later. The record is written with the machine's token, so a session's pass is taken off."""
+    unset = ["env", "-u", "STACKSHOT_CLIENT_PASS"] if os.environ.get("STACKSHOT_CLIENT_PASS") else []
+    return shlex.join(unset + ["python3", client_path()] + call)
+
+
+def record_client():
+    """The words that start the client for a record call, or None: records are off (SALA_JOB_RECORD=off), or this box has no client (said when one is configured)."""
+    if os.environ.get("SALA_JOB_RECORD") == "off" or not client_path():
+        return None
+    if not os.path.isfile(client_path()):
+        say("note: no stackshot client.py on this box (%s): the job's record was left as it is" % tilde(client_path()))
+        return None
+    return client_argv()
+
+
+def record_call(argv, call):
+    env = {k: v for k, v in os.environ.items() if k != "STACKSHOT_CLIENT_PASS"}
+    return run(argv + call, 30, env=env)
+
+
+def record_failed(p, verb, call, hint=""):
+    why = one_line(p.stderr or p.stdout)[:400] or "exit %s" % p.returncode
+    say("note: the job's record was not %s: %s" % ("written" if verb == "put" else "removed", why))
+    say("  the unit is not affected. %s it later with%s:" % ("Write" if verb == "put" else "Remove", hint))
+    say("  " + record_command(call))
+
+
+def write_record(call):
+    """`post job put NAME …` after the units are made. Best effort: a failure is said, with the command, and changes no exit status."""
+    argv = record_client()
+    if argv is None:
+        return
+    p = record_call(argv, call)
+    if p.returncode == 0:
+        for line in p.stdout.splitlines():
+            say("job record: " + line)
+        return
+    hint = "" if "--class" in call else " (add --class user|operations|server; user needs --job-board and --runs-as, operations --job-board)"
+    record_failed(p, "put", call, hint)
+
+
+def remove_record(name):
+    """This machine's row of the job's record goes; where it is the only one, the server refuses that and the record itself is removed."""
+    argv = record_client()
+    if argv is None:
+        return
+    call = ["post", "job", "remove", name, "--machine", this_host()]
+    p = record_call(argv, call)
+    hint = ""
+    if p.returncode != 0 and "only machine" in p.stderr:
+        call = call[:4]
+        p = record_call(argv, call)
+    elif p.returncode != 0:
+        hint = " (if the answer is that this is the job's only machine, leave --machine out)"
+    if p.returncode != 0:
+        record_failed(p, "remove", call, hint)
+        return
+    for line in p.stdout.splitlines():
+        say("job record: " + line)
+
+
 # ---- add / remove / relink --------------------------------------------------------------------------------------------------------
 
 def parse_flags(args, spec, verb):
@@ -1034,7 +1107,8 @@ def ctl(*args):
 
 def cmd_add(args):
     spec = {"--repo": ("repo", 0), "--script": ("script", 0), "--schedule": ("schedule", 1), "--description": ("description", 0), "--lane": ("lane", 0),
-            "--project": ("project", 0), "--runs-with": ("runs_with", 0), "--note": ("note", 0), "--args": ("args", 0), "--scope": ("scope", 0), "--checkout": ("checkout", 0)}
+            "--project": ("project", 0), "--runs-with": ("runs_with", 0), "--note": ("note", 0), "--args": ("args", 0), "--scope": ("scope", 0), "--checkout": ("checkout", 0),
+            "--class": ("class", 0), "--job-board": ("job_board", 0), "--runs-as": ("runs_as", 0)}
     pos, o = parse_flags(args, spec, "add")
     if len(pos) != 1:
         die("give the job a name (one word, lowercase)", "add")
@@ -1063,6 +1137,8 @@ def cmd_add(args):
     runs_with = o["runs_with"].strip().lower() if "runs_with" in o else None
     if runs_with is not None and runs_with not in RUNS_WITH:
         die("--runs-with %r is none of: %s" % (o["runs_with"], ", ".join(RUNS_WITH)), "add")
+    if "class" in o and o["class"] not in CLASSES:
+        die("--class %r is none of: %s" % (o["class"], ", ".join(CLASSES)), "add")
     note = o.get("note", "").strip()
     if "--note" in args and (not note or "\n" in note or len(note) > 300):
         die("--note is one line of at most 300 characters (leave the flag out for none)", "add")
@@ -1116,11 +1192,21 @@ def cmd_add(args):
         say(note_tpl)
     if not any(re.search(r"\b\d{1,2}:\d{2}\b.*\b[A-Za-z]+/[A-Za-z_]+\b", s) for s in sched if s.startswith("OnCalendar=")) and any(s.startswith("OnCalendar=") for s in sched):
         say("note: an OnCalendar time with no zone runs on the box clock; add a zone name after the time (for example UTC) to pin it to that zone")
+    call = ["post", "job", "put", name, "--trigger", "repeating", "--description", desc, "--lane", o["lane"], "--project", o["project"]]
+    for line in sched:
+        call += ["--schedule", line]
+    call += ["--repo", rec["checkout"] or ck, "--script", script] + (["--args", args_text] if args_text else []) + ["--scope", scope]
+    for flag, key in (("--class", "class"), ("--job-board", "job_board"), ("--runs-as", "runs_as")):
+        if o.get(key):
+            call += [flag, o[key]]
     if scope == "system":
         say("no run record: " + SYSTEM_RECORD_WHY)
         say("system scope: sala never uses root. Run this yourself, as root, in the web UI's Shell, to install it:")
         say("  sudo install -m 0644 %s /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now %s.timer" %
             (" ".join(shlex.quote(p) for p in written), name))
+        if os.environ.get("SALA_JOB_RECORD") != "off" and client_path():
+            say("its record on the board server is not written either. Once it is installed, write it with:")
+            say("  " + record_command(call))
     else:
         os.makedirs(user_dir(), exist_ok=True)
         links = []
@@ -1134,9 +1220,11 @@ def cmd_add(args):
             if r.returncode != 0:
                 print("sala job add: `systemctl --user %s` failed (exit %s): %s" % (" ".join(step), r.returncode, one_line(r.stderr)[:300]), file=sys.stderr)
                 say("the files and links stay; fix the cause and run the failed step, or undo with `sala job remove %s`" % name)
+                write_record(call)
                 git_steps(ck, rec, repo, written, "%s: %s (sala job add)" % (name, desc), name)
                 return 1
         say("enabled and started %s.timer (user scope)" % name)
+        write_record(call)
     git_steps(ck, rec, repo, written, "%s: %s (sala job add)" % (name, desc), name)
     return 0
 
@@ -1242,6 +1330,11 @@ def cmd_remove(args):
     drop_job_rows(name)   # whatever --checkout says: the job is off this machine, and a second `remove` finds no job to drop them for
     if scope == "system":
         say("note: this machine's config rows for %s are already gone; a system job keeps running until that command is run" % name)
+        if os.environ.get("SALA_JOB_RECORD") != "off" and client_path():
+            say("its record on the board server is kept. Once the job is gone, remove it with (leave --machine out if this is its only machine):")
+            say("  " + record_command(["post", "job", "remove", name, "--machine", this_host()]))
+    else:
+        remove_record(name)
     if not repo_files:
         say("no copy in a known repo was linked from there: nothing to delete from git")
         return 0

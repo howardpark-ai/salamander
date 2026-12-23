@@ -200,7 +200,7 @@ Every scheduled job is a systemd service + timer kept in git in the repo that ow
 (`lib/job.sh`, `lib/unitjob.py`), and a watcher finds the jobs that are not.
 
 ```
-sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedule …] --description "…" --lane LANE --project SCOPE/PROJECT [--runs-with servers|sessions|home] [--note "…"] [--args "…"] [--scope user|system] [--checkout DIR]
+sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedule …] --description "…" --lane LANE --project SCOPE/PROJECT [--runs-with servers|sessions|home] [--note "…"] [--args "…"] [--scope user|system] [--checkout DIR] [--class user|operations|server] [--job-board BOARD] [--runs-as AGENT]
 sala job list [--unplaced]          # our timers: name, repo, schedule, lane, project, runs with (or unplaced), in git yes/no, scope, state (on/off)
 sala job on NAME | off NAME [--by WHO]   # off stops the timer and keeps it stopped across a reboot (a marker file + a drop-in, never `systemctl disable`); on starts it; one JSON line before and one after a change in <state>/job-switch.log (switched_at, switched_by, name, machine, account, enabled, from, to, result)
 sala job run NAME [--by WHO]        # start the service once, now; refused for an off or standby job; two lines in job-switch.log
@@ -217,6 +217,14 @@ sala job check [--post] [--quiet]   # the gap watcher's pass
 - **User scope** (the default): the two files are written into the repo's folder, linked into `~/.config/systemd/user`,
   `daemon-reload`, `enable --now <name>.timer`. **System scope** only writes the files and prints the `sudo install … && sudo systemctl
   enable --now` line for the owner: sala never uses sudo.
+- **The job's record on the board server.** A scheduled job is also a record on the board server, and a timer with no record counts as drift. Once the
+  units are made, `add` writes it with stackshot's `client.py post job put`: the name, trigger `repeating`, each schedule line, description, lane,
+  project, repo checkout, script, args, scope, and this machine and account (the client adds them). `--class`, `--job-board` and `--runs-as` go to the
+  record only, and the server has no default for them: a new record needs `--class` (`user` also needs a board and an agent of it to run as,
+  `operations` a board, `server` neither); the machine's token decides the member and whether it may write that class. A job that already has a
+  record needs none of the three. `remove` sends `post job remove NAME --machine <this host>`, and where the server answers that this is the job's
+  only machine, removes the record itself. A write that fails leaves the job as it is and keeps the command's exit status: it says why and prints the
+  command for later. `--scope system` writes and removes nothing, and prints the command. `SALA_JOB_RECORD=off` turns both off (the test suites set it).
 - **It commits nothing.** It prints the `git status` and the exact steps. A repo with `flow main` commits straight to main (`pull --rebase
   --autostash`, `push`). A repo with `flow pr` (salamander) goes by branch and pull request, and nobody edits its production checkout:
   `--checkout` is a worktree (`git worktree add`), the files are written there and linked from there, and once the release has deployed

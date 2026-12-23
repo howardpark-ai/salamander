@@ -84,6 +84,7 @@ export SALA_RECYCLE_GATHER=0 SALA_RECYCLE_GATHER_MAX=0 SALA_RECYCLE_REST=0   # t
 export SALA_PAUSE_AFTER=0      # the pause of a busy turn (production: 60 s) holds a busy pane's inbox while its relaunch waits and would interrupt one past the deadline; the
                                # other suites check the old wait. tests/pause.sh turns it on, with its own short deadline
 export SALA_UNIT_GAPS=off      # watch's unit-gap pass reads the real /etc/systemd/system and may message the board; tests/jobs.sh turns it on with temporary folders
+export SALA_JOB_RECORD=off     # `sala job add` and `remove` write the job's record on the board server: no suite may (tests/jobs.sh turns it on against its stub client)
 export SALA_JOB_SYSTEMCTL=true   # install.sh links the failure alert's template unit and reloads the user manager; a suite that runs it must never reload the real one (tests/jobs.sh and jobalert.sh set their own stub)
 export SALA_JOB_LANE=max       # sala's own scheduled model calls (the stuck-operation helper, the parked-question sweep) run on bedrock in production;
                                # the suites stub the command, and CI's runner has no bedrock profile. tests/bedrocklane.sh checks the lane

@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 89
+contract-version: 90
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -354,6 +354,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **87** — Tue Dec 22nd 2026. Interface 43 (agent key commands), listed for the first time: the configured `issue` command now runs with `STACKSHOT_KEY_SESSION` set to the session's registry id, which stackshot's `tools/agent_keys.py issue` notes on the key.
 - **88** — Wed Dec 23rd 2026. Interface 34 (the spawn gate): `spawn --suggest-name` asks `agent-name` about the page the agent will be listed on (a sub-page's, or a `hub:` line page's, hub page), no longer the sub-page itself, which stackshot answers `hub` for every name. The route, its fields and the codes are unchanged.
 - **89** — Wed Dec 23rd 2026. Interface 42 (the auto spawn door): the lead is looked up on the page `--project` names and, when that page does not list it, on its hub page, as the spawn gate looks up a new name; so a sub-page's key with the hub's lead is accepted. Nothing changes in the call.
+- **90** — Wed Dec 23rd 2026. New interface 44, the job record: `sala job add` now calls `client.py post job put <name> …` after it makes the units, and `sala job remove` calls `post job remove <name>`. Both are best effort.
 
 ## How each entry reads
 
@@ -416,6 +417,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 | 41 | sala-web's On it list (`GET /client/involved`) | sala web → stackshot | retired in version 65 | none (the read went with it) |
 | 42 | The auto spawn door (`sala op spawn --auto …`, `$SALA_STATE_DIR/auto/<name>`, `$SALA_STATE_DIR/autospawn.tsv`) | stackshot → sala (ssh) | unstable (first release; off by default) | `tests/autospawn.sh` (a made-up record, a stub client, the queue off) |
 | 43 | Agent key commands (`tools/agent_keys.py issue` and `revoke`, run on the board host) | sala → stackshot (ssh) | unstable (first release; off by default) | `tests/agentkey.sh` |
+| 44 | Job record (`client.py post job put` / `remove`, from `sala job add` and `remove`) | sala → stackshot | stable from version 90 | `tests/jobs.sh` (a stub client.py) |
 
 ## 1. Heartbeat fleet store
 
@@ -1318,6 +1320,15 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
 - **Absent or changed**: a failed issue leaves no key and the pane starts without one. A stackshot that does not read the variable ignores it and notes the session its published registry shows.
 - **Test**: `tests/agentkey.sh` (a stub ssh, made-up keys).
 - **Stable**: unstable (first release; off by default).
+
+## 44. Job record
+
+- **Direction**: sala → stackshot (CLI, on the machine the job runs on, `client.py post job`; `client.py` is found as for interface 18). Added in version 90.
+- **Mechanism**: `sala job add` calls `client.py post job put <name> --trigger repeating --description <text> --lane <lane> --project <page> --schedule <OnXxx=value> [--schedule …] --repo <checkout> --script <path> [--args <text>] --scope user [--class <class>] [--job-board <board>] [--runs-as <agent>]`; the client adds this machine and account. `sala job remove` calls `post job remove <name> --machine <short host name>`, and where the refusal says the machine is the job's `only machine`, `post job remove <name>`. Both take the machine's token: `STACKSHOT_CLIENT_PASS` is taken out of the client's environment. Exit 0 is success and its output is shown; anything else is shown as a note with the command to run later.
+- **Owners**: sala `lib/unitjob.py` (`write_record`, `remove_record`). stackshot: `client.py` `job`, the job record's rules.
+- **Absent or changed**: no `client.py` on the box, a refusal or a server not reached: the job is added or removed all the same, with the same exit status. A new record needs `--class`, which the server does not default.
+- **Test**: `tests/jobs.sh` (a stub client.py).
+- **Stable**: from version 90.
 
 ## Not an interface, but a name
 
