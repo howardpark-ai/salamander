@@ -1273,6 +1273,19 @@ The `?` in the Group by bar opens a key to every dot (working, idle, waiting for
 `/new` and `/side` are views the Advanced gate holds (`static/v3-advanced.js`): with Advanced off, and so for every account that is not the owner, they
 are replaced in place by the chat's or the Overview's address. The sidebar's Chat and Overview entries are not
 gated.
+## The chat session's picture and name
+
+The avatar in the header's pill, on the chat session, is a button for the owner. It opens a sheet (a bottom sheet on a
+phone, a card on a wide screen) with the picture, the name and a way back to each: **Choose a picture**, **Previous**,
+**Remove**, and **Use the default name**. A chosen photo is framed in a round crop (Cropt, vendored under
+`static/vendor/cropt/` with its licence; drag, pinch, wheel or the slider) and sent as a 512 px square JPEG. The server
+decodes it and writes it again, so no place or other metadata is kept; SVG is refused. A picture placed by hand in
+`avatars/` beside sala's config is never written or deleted: the newer of it and the page's last change shows, and
+**Remove** goes back to it (the letter is for a session with neither).
+
+The name is at most 10 characters and replaces `SALA_CHAT_NAME` everywhere the page and the notifications draw it; the
+session's own name does not change. Both are stored beside sala's config, keyed by the chat session's registry id (`profile/`),
+so `sala rename` keeps them; a hand-placed file is addressed by the session's name and the rename moves it.
 ## Board items
 
 The page reads each live session's open stackshot items for one thing: the **New session** form's board item picker, which lists
@@ -1743,7 +1756,7 @@ Each row (the table sits in a card list on a phone, so the page never scrolls si
 - **The arrow** opens the row; a click on the row does the same.
 - **Status**: the switch (`POST /api/jobs/<job>/switch`, which runs `sala job on|off` on the machine of the copy) with the word *On* or *Off*, and for a copy that is on and not held by a start condition a *Run now* button (`POST /api/jobs/<job>/run`, `sala job run`). A job held by both machines has a switch and a button for each copy, under the machine's name; on a phone they are under the row. The other machine's copy gets the same verb there over ssh (`python3 -m sala_web.jobs --act on|off|run NAME --by WHO`, nothing else), so it resolves the name against its own job list and writes the line in its own `job-switch.log`. A machine that does not answer, or that runs a version without `--act`, gets an error note under the control, never a success. For a system-scope job a click changes nothing and opens a note that the job is switched on the machine that runs it. A crontab row has no switch and says so.
 
-**Safety jobs** are the ones `job-safety.tsv` names, in `~/.config/salamander/` of the machine that serves the page: one `pattern<TAB>fencing|standby|backup` per line (a shell pattern on the job's name without `.timer`; `#` starts a comment line). Switching a copy of one off asks once more, and the API refuses the switch with 409 until the body says `"confirm": true`. Without the file no job is one; a file that cannot be read, or has a malformed line, makes every job ask. The command line does not ask.
+**Safety jobs** are the ones `job-safety.tsv` names, in `~/.config/salamander/` of the machine that serves the page: one `pattern<TAB>fencing|standby|backup` per line (a shell pattern on the job's name without `.timer`; `#` starts a comment line). Built in, with or without the file: `stackshot-fence-*` fencing; `stackshot-standby-*` and `*-standin-watch` standby; `*-backup-*` and `*-dump-*` backup. The file adds to these (its lines are matched first). Switching a copy of one off asks once more, and the API refuses the switch with 409 until the body says `"confirm": true`. A file that cannot be read, or has a malformed line, makes every job ask. The command line does not ask.
 - **Job**: the job's one-line description in bold (`summary` in the API, the leading *name -* of the unit's `Description=` trimmed; `description` stays as written) and its name small under it; a job with no description shows the name alone.
 - **Schedule**: the schedule in plain words, with no zone label, computed from the raw systemd lines (`plain_schedule`, a pure function; `plain` in the API; the
   raw `On...` lines are `schedule` in the API):
@@ -1886,6 +1899,7 @@ The Jobs page also lists jobs that no `sala job` command holds: Windows schedule
 |---|---|---|
 | `SALA_JOBS_WINDOWS_HOSTS` | ssh aliases, separated by spaces | the scheduled tasks outside `\Microsoft\` whose name `job-boards.tsv` holds, read with `ssh <host> powershell` (the command only reads). The name in the table is the task's name, spaces and capitals included |
 | `SALA_JOBS_STATUS_FILE` | an absolute path on the `SALA_JOBS_PEER` machine | the jobs in that file |
+| `SALA_JOBS_STATUS_USER` | the user who writes that file | nothing more; that user's timers get a switch and *Run now* (below) |
 
 **The status file** is what a second user of the other machine leaves to be read, since the login user cannot ask for that user's units. The second user writes it from a checkout of their own, on a timer:
 
@@ -1895,7 +1909,30 @@ cd <checkout>/web/src && SALA_TZ=<the page's zone> python3 -m sala_web.jobs --st
 
 The command replaces the file in one step and leaves it mode 0640: the writer, the file's group and no one else. Make its folder one that the writer owns, whose group the login user is in, with the set-group-ID bit (mode 2750), so the file takes that group and only the writer can change what is in the folder. What looks like a secret is starred first: a `NAME=value` whose name says token, secret, password, API key or credential, an `Authorization`, `Bearer` or key header, the value of a `--token`, `--password`, `--secret` or `--key` flag, and the user and password inside an address. Other forms (`-u user:password`, a bare value as an argument) are not recognized, so keep secrets out of commands. It holds `{"format": 1, "written": <epoch>, "machine", "user", "jobs": [...]}`, the jobs in the shape `python3 -m sala_web.jobs` prints (the writer's user units and crontab; a job needs `name` and `state`, `on` or `off`). The page takes nothing in the file as it stands: a value of the wrong type or size is left out, a job whose name cannot be shown is dropped, and a file over 4 MB, or one that is not a plain file, cannot be read. A file written more than 15 minutes ago is shown as not current, so write it every 5 minutes or so.
 
-**What the rows say.** They are *View only*: no switch, no run button (the page reads the status file and has no way to act as that user), no run list, the same Status, Job, Schedule, Machine, Latest result and board. A second user's job is named `machine (user)` and is a row of its own even when the login user has a job of that name. A task name that two machines hold is one row, as a job of two machines is: it lists both, and a failed result on either shows. A disabled task has no next run. A running task's record keeps nothing of the run before, so it reads *running now*; a task whose last run was ended from outside (`0x00041306`) reads *stopped*, not *failed*.
+**What the rows say.** They are *View only* (a second user's timers get a switch and a *Run now* button only as *Jobs of a second user* sets up): no switch, no run button, no run list, the same Status, Job, Schedule, Machine, Latest result and board. A second user's job is named `machine (user)` and is a row of its own even when the login user has a job of that name. A task name that two machines hold is one row, as a job of two machines is: it lists both, and a failed result on either shows. A disabled task has no next run. A running task's record keeps nothing of the run before, so it reads *running now*; a task whose last run was ended from outside (`0x00041306`) reads *stopped*, not *failed*.
+
+**Jobs of a second user.** The page can switch and run that user's timers through one command, `sala-job-door` (`web/src/sala_web/job_door.py`). It takes exactly `on|off|run NAME --by WHO` and refuses everything else: no shell, no other verb, no path, no setting from the caller's environment, and it does not run as root. It runs `sala job` from that user's `~/salamander`, so NAME must be in that user's own job list and the line of who and when goes to that user's `job-switch.log`, with `caller`, the account that came in through sudo, beside the WHO it claims. It sets its own umask and refuses to act under a file-size limit, so that line is not lost. A switch shows on the page at once, before the status file is next written. That user's run lists are not read.
+
+**Install**, on the peer machine, once: a root-owned copy of the command, taken from the merged commit, and one sudo rule. Then on the machine that serves the page set `SALA_JOBS_STATUS_USER=<second-user>` and restart sala-web.
+
+```
+d=$(mktemp -d)
+git -C <checkout> show <merged-commit>:web/src/sala_web/job_door.py > "$d/door"
+sudo install -D -o root -g root -m 0755 "$d/door" /usr/local/libexec/sala-job-door
+echo '<login-user> ALL=(<second-user>) NOPASSWD: /usr/local/libexec/sala-job-door' > "$d/rule"
+sudo visudo -cf "$d/rule" && sudo install -o root -g root -m 0440 "$d/rule" /etc/sudoers.d/sala-job-door
+rm "$d/door" "$d/rule" && rmdir "$d"
+sudo -n -u <second-user> /usr/local/libexec/sala-job-door   # as <login-user>: prints the usage line
+```
+
+`<login-user>` is the account the page reaches the machine as. The second user needs a `~/salamander` checkout or link and lingering (`loginctl enable-linger`). The door runs that checkout and reads that user's config, so `<login-user>` must not be able to write either, or the folders above them. Run as `<login-user>`, this prints nothing:
+
+```
+find -L <second-home> <second-home>/.config -maxdepth 0 -writable
+find -L <second-home>/salamander <second-home>/.config/salamander -writable
+```
+
+The rule limits only what it grants: an account that already holds wider sudo keeps it. A changed `job_door.py` is installed again the same way.
 
 **When a source does not answer.** The page never waits for one: it reads each behind the page and keeps the answer 60 seconds. A machine that cannot be read, or a file that is old, keeps its last rows, the result column reads *not reached* (a failure stays *failed*, with *not reached* under it on a phone) and a note names the machine. One that has never answered has no rows, only the note. The other machine's own rows, read over ssh, are kept the same way.
 ## Harness
@@ -2533,7 +2570,7 @@ What is sent:
 
 A tap opens the item or the conversation. An item opens inside the page, in the Board view, so the left rail (wide) or the tab bar (phone) is there and the chat's
 thread is not read: the notice's `url` is `board?/<board>/items/<n>` (`notify.shell_address`). A push subscription made from a page on another origin than the board's
-gets the message with `board` and `item` instead, as that page cannot frame the board. Nothing is sent while a sala page, the full-size terminal included, is visible
+gets the message with `board` and `item` instead, as that page cannot frame the board. A subscription that comes through the board's proxy (it carries the trusted-proxy key, `250-hosts.md`) counts as the board's origin, and replaces what was stored for that browser or app. Nothing is sent while a sala page, the full-size terminal included, is visible
 on any device (a visible page says so every 10 seconds, and is forgotten 25 seconds after it stops). What was already
 there when notifications were turned on is not sent; a board that could not be read then, or that is added later, is
 treated the same way the first time it is read.
@@ -3134,7 +3171,7 @@ part of `web/`.
 | `GET /api/bedrock-key` | the temporary Bedrock key card (*The temporary Bedrock key card*): `{"on": false}` unless `SALA_BEDROCK_SM_CARD` is on; else `{label, line, region, pricesAsOf, today, since, state, ...}` with `state` one of `ok` (`models`, `total`: `today`, `week`, `lastWeek`, `month` and `lastMonth` each `{in, out, cacheRead, cacheWrite, usd, partial}`, and the period starts `weekStart`, `lastWeekStart`, `monthStart`, `lastMonthStart`, `weekStartKnown`), `pending`, `not_connected` or `cant_read` (`reason`: `denied`, `refused`, `timeout`, `nocli`, `failed`); the last read at once, refreshed in the background (5 minutes; a failure 60 seconds) |
 | `GET /api/jobs` | the jobs of `sala job list` on this machine and the other fleet machine, one row a job name with its board and the machines that run it (name, use, on or off, lane, owner, schedule, next run, last result; flags, failure flow and lane note; a crontab line is a row too, with no switch); the other machine is read over ssh and says `unreachable` when it does not answer, its last rows kept and marked `stale`; with `SALA_JOBS_WINDOWS_HOSTS` or `SALA_JOBS_STATUS_FILE` set, rows marked `readonly` come from there too (*Jobs the page only reads*); owner only |
 | `GET /api/jobs/<job>/runs` | one job's runs as the other machine reads them (over ssh, read-only, kept 30 s): `{state, runs}`; this machine's own are `GET /api/schedules/<job>/runs`; 404 for a job of a board the viewer does not have; owner only |
-| `POST /api/jobs/<job>/switch` | body `{"state": "on" or "off", "machine"?, "confirm"?}`: runs `sala job on` or `sala job off` for the job's copy on `machine` (left out: this machine; the other fleet machine over ssh) with the signed-in owner as the one who changed it; switching off a safety job needs `"confirm": true` (else 409 with `confirm`: its kind); 502 with `code` `unreachable` or `older` when the other machine does not confirm; owner only |
+| `POST /api/jobs/<job>/switch` | body `{"state": "on" or "off", "machine"?, "confirm"?}`: runs `sala job on` or `sala job off` for the job's copy on `machine` (left out: this machine; the other fleet machine over ssh) with the signed-in owner as the one who changed it; switching off a safety job needs `"confirm": true` (else 409 with `confirm`: its kind); 502 with `code` `unreachable`, `older` or `door` when the other machine, or a second user's job command, does not confirm; owner only |
 | `POST /api/jobs/<job>/run` | body `{"machine"?}`: `sala job run` on that copy, the same way; 409 for an off or standby job; owner only |
 | `GET /api/schedules` | every scheduled job, from the server's last reading (*Schedules*; the Jobs page reads it through `/api/jobs`; the same access as the other `/api` routes, held in memory only; a reading older than 30 s is read again in the background and the answer comes at once; `?fresh=1` makes it due now): `fetchedAt` (epoch ms the reading was taken), `refreshing` (true while a newer one is read), `pending` (true until the first reading exists; `timers` is then empty), `error`/`errorKind` (a read that failed; the last reading stays),  `generated`, `timezone` (the `SALA_TZ` setting, `""` = local time), `tzLabel` (the zone's abbreviation now), `timers` as `[{scope, name, service, description, summary (the description without a leading `name -`), project (the service unit's `X-Project=`, `null` when absent), runs: {command, script, line}, schedule: [the timer's On… lines as written], plain (the schedule in plain words, times in the `SALA_TZ` zone), next, last (each `{epoch, iso, text}` in that zone with its offset, e.g. `+04:00`, or `null`), result: {state: ok/failed/running/never/unknown, text}, lane (the service unit's `X-Model-Lane=`, `null` when absent), lane_note (its optional `X-Model-Note=`, `null` when absent), links: {script, service, timer} (GitHub, `null` when not in a GitHub-backed repo), rendered: {service?, timer?: {template, link}} (a unit whose first line is `# Rendered by <tool> from <template>.in`), unit_files, flags: [{code, text}]}]`, `cron` as `[{schedule, command, flags}]`, `counts` (`timers`, `cron`, `flagged`, `byReason`, `packaged`: the package-shipped timers left out of the list), and `scopes` (`user`, `system`: whether each could be listed without sudo). Flag codes: `failed`, `no-service`, `not-git`, `git-differs`, `no-lane`, `bad-lane`, `no-project`, `cron`. Never cached by the browser |
 | `GET /api/machines` | the Machines tab, read from files at each request (*Machines*; read-only, nothing stored, `Cache-Control: no-store`, always 200): `generated` (epoch), `tzLabel`, `updated` (epoch of `site/versions.json`, the reading the footer dates, or `null`), `machines` as `{ok, reason, ts, cards: [{name, alert, rows: [{package, version, state (latest/update/offline/unknown), text}], alerts: [{kind (setup/update), detail, tip}], follow: {kind (publisher/follows/self/unknown), text, tip}}]}`. There is no `runners` key. Missing or unreadable files answer `machines.ok: false` with a one-line `reason`. No token or session name is ever in the answer. |
