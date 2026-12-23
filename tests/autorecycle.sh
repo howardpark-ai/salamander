@@ -353,7 +353,8 @@ touch "$HOME/ssh-err-box-d"; uau box-d --auto; rm -f "$HOME/ssh-err-box-d"
 rm -f "$HOME/ssh-step-box-d"
 
 echo "== a clean update posts nothing: it posts for a failure or a session to restart by hand"
-uhb() { SALA_FLEET_HOSTS="box-d box-x" SALA_HEARTBEAT_STATE_DIR="$HOME/fleet0" timeout 120 "$SALA" update "$@" >/dev/null 2>&1; }
+printf 'box-d-os\tbox-d\td\n' > "$HOME/uhb-names.tsv"   # gives box-d its board letter, so its session list can be read
+uhb() { SALA_FLEET_NAMES="$HOME/uhb-names.tsv" SALA_FLEET_HOSTS="box-d box-x" SALA_HEARTBEAT_STATE_DIR="$HOME/fleet0" timeout 120 "$SALA" update "$@" >/dev/null 2>&1; }
 echo '{}' > "$HOME/fleet0/d/sessions.json"; : > "$POSTS"; uhb box-d
 [ ! -s "$POSTS" ] && grep -q 'no notice: nothing in this update needs a person' "$ULOGF" && ok "a box updated with nothing to restart → no post, the log says why" || bad "clean update posted: $(<"$POSTS")"
 echo '{"1": {"name": "kept"}}' > "$HOME/fleet0/d/sessions.json"; : > "$POSTS"; uhb box-d
