@@ -301,12 +301,6 @@ jobs:
         if: steps.plan.outputs.run == 'true'
         working-directory: web
         run: uv sync --frozen
-      - name: the board inside the chat answers a finger's tap (the board is stackshot's main; only the shard dealt the file)
-        if: steps.plan.outputs.board == 'true'
-        working-directory: web
-        run: |
-          git clone -q --depth 1 https://github.com/howardpark-ai/stackshot "$RUNNER_TEMP/stackshot"
-          BOARD_TOUCH_STACKSHOT="$RUNNER_TEMP/stackshot" uv run --frozen --with playwright==1.63.0 pytest "$BOARD_TEST"
       - name: pytest over this shard's test files
         if: steps.plan.outputs.run == 'true'
         working-directory: web
@@ -316,13 +310,19 @@ jobs:
           SHARDS: ${{ strategy.job-total }}   # the length of the matrix above
         run: |
           files=$(../.github/scripts/web-shard.sh "$SHARD" "$SHARDS")
-          files=$(echo "$files" | grep -vx "$BOARD_TEST" || true)   # that one has its own step, above
+          files=$(echo "$files" | grep -vx "$BOARD_TEST" || true)   # that one has its own step, below
           echo "shard $SHARD of $SHARDS: $(echo "$files" | grep -c .) test files"
           if [ -n "$files" ]; then uv run --frozen pytest $files; fi
       - name: node --check over the app's scripts under src/ (vendored files left out; shard 1 only, the check is the same in every shard)
         if: matrix.shard == 1 && steps.plan.outputs.run == 'true'
         working-directory: web
         run: find src -name '*.js' -not -path '*/vendor/*' -not -path '*/node_modules/*' -print0 | xargs -0 -r -n1 node --check
+      - name: the board inside the chat answers a finger's tap (the board is stackshot's main; only the shard dealt the file)
+        if: ${{ !cancelled() && steps.plan.outputs.board == 'true' }}   # last, so it skips no other step; an earlier failure does not skip it
+        working-directory: web
+        run: |
+          git clone -q --depth 1 https://github.com/howardpark-ai/stackshot "$RUNNER_TEMP/stackshot"
+          BOARD_TOUCH_STACKSHOT="$RUNNER_TEMP/stackshot" uv run --frozen --with playwright==1.63.0 pytest "$BOARD_TEST"
   web:
     # The gate over web-shard: the check named `web` that release.sh, the merge queue and any required-check rule read. It passes
     # only when every shard passed. When `changes` says the web tests are not needed (a PR that left web/ alone, a push to main),
