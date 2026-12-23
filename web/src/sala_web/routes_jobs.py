@@ -2,8 +2,8 @@
 
 All are the owner's (app.py's `owned`: the sign-in guard of every route, then the owner list). GET /api/schedules is unchanged beside them.
 A switch or a run is the verb itself, `sala job on|off|run NAME --by <the signed-in owner>`, so the page and the command line share one code
-path, one state file and one log. A copy on the other machine gets the same verb there over ssh (jobs.py `peer_act`); a second user's and a
-Windows machine's rows have no write.
+path, one state file and one log. A copy on the other machine gets the same verb there over ssh (jobs.py `peer_act`); a second user's copy
+gets it through that user's own job command (job_door.py) when SALA_JOBS_STATUS_USER names them; a Windows machine's rows have no write.
 """
 
 from __future__ import annotations
@@ -55,6 +55,14 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
         if machine is None or machine == JB.machine_name():
             machine = JB.machine_name()
             rc, words = await run_in_threadpool(JB.switch, settings.sala_cmd, name, action, who)
+        elif door := await run_in_threadpool(sources.door, machine, name):
+            state, rc, words = await run_in_threadpool(JB.peer_act, door[0], action, name, who, None, door[1])
+            if state == "unreachable":
+                return _err(502, "the other machine did not answer: the change may or may not have been made, reload to see", code="unreachable")
+            if state != "ok":
+                return _err(502, "the second user's job command did not answer (it may not be installed): nothing is confirmed", code="door")
+            if rc == 0 and action != "run":
+                sources.acted(machine, name, action)
         else:
             theirs = await run_in_threadpool(peers.get)
             if theirs["state"] == "ok" or theirs.get("kept"):

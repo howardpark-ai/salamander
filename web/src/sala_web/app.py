@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import contextlib
 import html as htmllib
 import json
@@ -233,6 +234,9 @@ class RevalidatedStatic(StaticFiles):
         return resp
 
 
+FACE_INLINE_MAX = 256 * 1024   # the served page carries the chat session's picture up to this size (an uploaded one is a 512 px JPEG, under 256 KB, so only a large hand-placed file is left to api/config)
+
+
 def create_app(settings: Settings | None = None) -> Starlette:
     settings = settings or Settings()
 
@@ -306,6 +310,26 @@ def create_app(settings: Settings | None = None) -> Starlette:
             not_reached=B.not_reached(board_doc, {"boards": st.your_move_cache.statuses(lang)})))
 
 
+    def face_address(name: str, at: int) -> str:
+        return f"api/avatar/{name}?v={at}"
+
+    def _chat_face() -> str:
+        """The chat session's picture, where it has one, carried whole in the served page: the first frame that draws its face has the pixels, with no
+        request to wait for (v3-names.js). `data-at` is the address api/config names for the same state. Over FACE_INLINE_MAX bytes it is left to api/config."""
+        registry = settings.sala_state_dir / "sessions.json"
+        label = PF.chat_of(registry)[1]
+        got = PF.faces(registry).get(label) if label else None
+        if not got:
+            return ""
+        try:
+            if got[0].stat().st_size > FACE_INLINE_MAX:
+                return ""
+            data = base64.b64encode(got[0].read_bytes()).decode("ascii")
+        except OSError:
+            return ""
+        return (f'<meta name="chat-face" data-session="{htmllib.escape(label)}" data-at="{htmllib.escape(face_address(label, got[1]))}" '
+                f'content="data:{AVATAR_TYPES[got[0].suffix]};base64,{data}">')
+
     def _page(name: str, base: str = "./", ui: str = "", owner: bool = True, pages: bool = False, attrs: str = "") -> Response:
         # the title bar's text is in the served page (paintBrand only repaints it), so a reload shows no flash of the bare name.
         suffix = brand_suffix()
@@ -341,6 +365,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 else re.sub(r"<!--board-->.*?<!--/board-->", "", html, flags=re.S))
         # the chat session's display name, so the first frame that names it uses it (app.js chatLabel); last, so no placeholder inside a name is filled
         html = html.replace("{{chatName}}", htmllib.escape(PF.chat_name(settings.sala_state_dir / "sessions.json")))
+        if "<!--chatface-->" in html:
+            html = html.replace("<!--chatface-->", _chat_face())
         return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
     async def sessions_page(request: Request) -> Response:
@@ -416,7 +442,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # loginCard, usageCard: false = that card is off here and the page never asks for it (logincard.js, usagecard.js)
         # chatName: the name the chat session's entry shows (profile.chat_name; one line of at most 40 characters); the page names the sender with it. No key when none is set
         # avatars: the sessions with a picture of their own (config.avatars, and the profile sheet's, profile.faces), each at the address of its file's present state; no key when none has
-        faces = {n: f"api/avatar/{n}?v={at}" for n, (_, at) in (await run_in_threadpool(PF.faces, settings.sala_state_dir / "sessions.json")).items()}
+        faces = {n: face_address(n, at) for n, (_, at) in (await run_in_threadpool(PF.faces, settings.sala_state_dir / "sessions.json")).items()}
         page, styles = page_versions()
         version = await run_in_threadpool(st.sala_version.get)   # the very first read runs the command
         return JSONResponse({"terminalUrl": (prefix_or(settings.path_prefix) + "/tty/?arg=") if settings.terminal_url == settings.path_prefix + "/tty/?arg=" else settings.terminal_url, "version": page, "styles": styles, "commit": st.commit,

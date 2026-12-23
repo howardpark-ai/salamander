@@ -765,6 +765,22 @@ details.fold:where(:not([data-ss-fragment] *)) .result.err pre { color: var(--er
 details.tool.err:where(:not([data-ss-fragment] *)) > summary b { color: var(--error); }
 details.thinking:where(:not([data-ss-fragment] *)) > summary { font-style: italic; }
 details.notice:where(:not([data-ss-fragment] *)) { background: transparent; }
+/* The board's fold headings inside the shell: the board draws the arrow as text before the title. Here it gets its own box, and on a touch or narrow screen
+   the heading is a 44px row. A "?" laid over a heading's right end keeps that end: the row stops before it, so the whole row folds, and the heading
+   reaches back under the "?" so its underline runs as far as the others. */
+#board-fragment details.fold > summary :is(h2, h3)::before { display: inline-block; width: 24px; height: 24px; margin-right: 8px; font-size: 22px; line-height: 24px;
+  text-align: center; vertical-align: middle; }
+#board-fragment details.fold > summary h3::before { width: 16px; height: 16px; font-size: 15px; line-height: 16px; }
+#board-fragment #queued-release > details.fold > summary { margin-right: 32px; }
+#board-fragment #queued-release > details.fold > summary h2 { margin-right: -32px; padding-right: 32px; }
+@media (pointer: coarse), (max-width: 600px) {
+  #board-fragment details.fold > summary :is(h2, h3) { box-sizing: border-box; min-height: 44px; align-content: center; }
+  #board-fragment details.fold > summary :is(h2, h3)::before { width: 28px; height: 28px; font-size: 22px; line-height: 28px; }
+  #board-fragment details.sfold > summary h3 { margin-top: 4px; }
+  #board-fragment #queued-release > details.fold > summary { margin-right: 48px; }
+  #board-fragment #queued-release > details.fold > summary h2 { margin-right: -48px; padding-right: 48px; }
+  #board-fragment #queued-release > .xp { top: 0; }
+}
 /* the output of a finished ! command: open under its "! cmd" line, a small header "Output · N lines" with a Fold
    button, the first 12 lines and a "Show all N lines" button. Same border, radius and code surface as the live block it
    replaces (.live-bang); it is a column child, so .msg > * keeps it inside the chat width at phone width. */

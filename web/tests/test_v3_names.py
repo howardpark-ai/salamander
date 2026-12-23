@@ -7,7 +7,8 @@ What is held:
     files are served;
   - every rule of v3-names.css sits under html[data-ui="v3"], so none can reach the old page;
   - the avatar's words are in both tables with the same placeholder, the Korean written as escapes;
-  - a session's picture: a file in the folder `avatars` beside sala's config is listed by api/config and served; no other name is;
+  - a session's picture: a file in the folder `avatars` beside sala's config is listed by api/config and served; no other name is; the
+    chat session's picture is embedded in the page at /v3 up to 256 KB and not past it;
   - the script leaves the two renderers alone: it names neither renderMessage nor nodeOf in code.
 
 What a wrong answer costs: a label that names no one or the wrong one, a style that changes the page the owner uses every day. All names are
@@ -108,6 +109,18 @@ def test_the_page_at_v3_loads_the_script_and_the_sheet(client):
 def test_the_script_comes_before_app_js_so_the_first_config_read_is_seen(client):
     html = client.get("/v3").text
     assert html.index("static/v3-names.js") < html.index("static/app.js")
+
+
+@pytest.mark.parametrize("size, embedded", [(256 * 1024, True), (256 * 1024 + 1, False)], ids=["at-the-limit", "one-byte-over"])
+def test_the_page_embeds_the_chat_picture_up_to_256_kb_and_no_more(client, monkeypatch, tmp_path, size, embedded):
+    monkeypatch.setenv("SALA_CHAT_SESSION", "demo-front")
+    (tmp_path / "avatars").mkdir()
+    head = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><rect width="2" height="2" fill="#c33"/><!--'
+    tail = '--></svg>'
+    art = head + "x" * (size - len(head) - len(tail)) + tail
+    (tmp_path / "avatars" / "demo-front.svg").write_text(art, encoding="ascii")
+    assert len(art.encode("ascii")) == size
+    assert ('name="chat-face"' in client.get("/v3").text) is embedded, size
 
 
 def test_every_rule_of_the_sheet_is_under_the_v3_attribute():

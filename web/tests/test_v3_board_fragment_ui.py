@@ -268,3 +268,40 @@ def test_the_shells_rules_leave_the_boards_folds_alone(served, browser, monkeypa
     assert r["empty"] == ["0px", "start"] and r["conn"] == ["normal"], r
     border, display, arrow = browser.evaluate(SHELL_FOLD)
     assert (border, display) == ("1px", "flex") and arrow != "none", "the shell's own folds keep their look"
+
+
+# the home's headings as the board draws them: a section (h2), a subsection (h3), and the section that has a "?" laid over its top right corner (28px, 44px on a touch screen: the width stands in for the pointer here)
+HEADS = """<style data-ss-style>details.fold>summary{list-style:none;cursor:pointer}details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary h2::before{content:'\\25B8  '}details.fold[open]>summary h2::before{content:'\\25BE  '}details.fold>summary h3::before{content:'\\25B8  '}details.fold[open]>summary h3::before{content:'\\25BE  '}
+h2{font-size:18px;margin:32px 0 12px;border-bottom:1px solid #888;padding-bottom:6px}h3.iscope{font-size:12px;margin:14px 0 0;padding:0 4px 3px;border-bottom:1px solid #888;line-height:1.4}
+#queued-release{position:relative}#queued-release>.xp{position:absolute;top:0;right:0}.xp-b{width:28px;height:28px;margin:0;padding:0;border:0}@media(max-width:600px){.xp-b{width:44px;height:44px}}</style>
+<section id="your-move"><details class="fold" open><summary><h2>Your move <span class="count">2</span></h2></summary>
+<details class="fold sfold hscope" open><summary><h3 class="iscope">home <span class="count">2</span></h3></summary><p>a row</p></details></details></section>
+<section id="queued-release"><details class="fold" open><summary><h2>Queued for release <span class="count">1</span></h2></summary><p>a row</p></details>
+<span class="xp"><button type="button" class="xp-b">?</button></span></section>"""
+HEAD_SIZES = """[...document.querySelectorAll('#board-fragment details.fold > summary')].map((s) => { const a = getComputedStyle(s.firstElementChild, '::before');
+  return { row: s.getBoundingClientRect().height, font: parseFloat(a.fontSize), box: [parseFloat(a.width) || 0, parseFloat(a.height) || 0] }; })"""
+EDGE = """(() => { const at = (e, x) => { const r = e.getBoundingClientRect(); return document.elementFromPoint(x(r), r.top + r.height / 2); };
+  const s = document.querySelector('#board-fragment #queued-release summary'), q = document.querySelector('#board-fragment .xp-b'); s.scrollIntoView({ block: 'center' });
+  const edge = at(s, (r) => r.right - 2), help = at(q, (r) => r.left + r.width / 2); if (edge && s.contains(edge)) edge.click();
+  return { toggled: !s.parentElement.open, help: help === q, sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth }; })()"""
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_heading_row_and_its_fold_arrow_are_big_enough_to_tap(served, browser, monkeypatch, size):
+    plain = helpers_board_stub.fragment
+    monkeypatch.setattr(helpers_board_stub, "fragment", lambda path: plain(path).replace("</main>", HEADS + "</main>"))
+    at(browser, served, monkeypatch, size)
+    to_home(browser, size)
+    shows(browser, "/")
+    assert wait_for(browser, "!!document.querySelector('#board-fragment .xp-b')", 10.0)
+    heads = browser.evaluate(HEAD_SIZES)
+    ends = browser.evaluate("[...document.querySelectorAll('#board-fragment summary h2')].map((h) => h.getBoundingClientRect().right)")
+    assert len(ends) == 2 and ends[0] == ends[1], ("the underline of the heading with a \"?\" runs as far as the others", ends)
+    section, sub, queued = heads
+    if size == PHONE:
+        assert all(h["row"] >= 44 and h["font"] >= 22 and min(h["box"]) >= 28 for h in heads), heads
+    else:   # compact: the subsection row stays about as tall as the board draws it
+        assert all(h["font"] >= 22 and min(h["box"]) >= 24 for h in (section, queued)) and sub["font"] >= 15 and min(sub["box"]) >= 16 and sub["row"] <= 22, heads
+    r = browser.evaluate(EDGE)
+    assert r == {"toggled": True, "help": True, "sideways": 0}, ("a tap at the row's right edge folds it, and the \"?\" keeps its own", r)

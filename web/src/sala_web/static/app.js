@@ -36,6 +36,54 @@ perfMark("app.js start");
 })();
 /* ---------- end timing loader ---------- */
 
+/* ---------- the open record (README "Timing") ----------
+   Always on, for the owner: one record a page load in the timing log, so a slow open can be read after the fact. Numbers, fixed step
+   names and the build only: no address, session or item name, or page text. Sent once: when the history has painted, when the page is
+   hidden or left, or after 60 s. */
+(function openRecord() {
+  if (document.documentElement.dataset.owner === "0") return;
+  try { if (localStorage.getItem("sala.debug.timing") === "1") return; } catch { /* no storage: recorded */ }   // the recorder above has it all
+  const STEPS = ["app.js start", "init", "sessions:request", "sessions:response", "sessions:rendered", "sessions:painted", "stream:open",
+    "stream:opened", "stream:reset", "history:rendered", "history:painted"];
+  const load = Math.random().toString(36).slice(2, 8);
+  const controlled = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+  const ms = (x) => Math.round(x || 0);
+  let long = 0, longMs = 0, sent = false;
+  try {
+    new PerformanceObserver((l) => { for (const e of l.getEntries()) { long++; longMs += e.duration; } }).observe({ type: "longtask", buffered: true });
+  } catch { /* no long task timing */ }
+  function send(why) {
+    if (sent) return;
+    sent = true;
+    clearTimeout(late);
+    try {
+      const at = {}, counts = {};
+      for (const m of performance.getEntriesByType("mark")) {
+        if (!STEPS.includes(m.name) || m.name in at) continue;
+        at[m.name] = ms(m.startTime);
+        for (const k of ["count", "bytes", "ms"]) if (m.detail && Number.isFinite(m.detail[k])) counts[m.name + " " + k] = m.detail[k];
+      }
+      const n = performance.getEntriesByType("navigation")[0];
+      const res = { count: 0, fetched: 0, bytes: 0, slowest: 0 };
+      for (const e of performance.getEntriesByType("resource")) {
+        res.count++;
+        if (e.transferSize) { res.fetched++; res.bytes += e.transferSize; }
+        res.slowest = Math.max(res.slowest, ms(e.duration));
+      }
+      const body = JSON.stringify([{ name: "open", load, why, t: ms(performance.now()), version: (document.querySelector('meta[name="sala-web-version"]') || {}).content || "",
+        type: n ? n.type : "", controlled, nav: n ? { responseStart: ms(n.responseStart), responseEnd: ms(n.responseEnd), dcl: ms(n.domContentLoadedEventStart), load: ms(n.loadEventEnd) } : null,
+        at, counts, res, longtasks: { count: long, ms: ms(longMs) } }]);
+      fetch("api/debug/timing", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true, cache: "no-store" }).catch(() => {});
+    } catch { /* best effort */ }
+  }
+  const late = setTimeout(() => send("late"), 60000);
+  try {   // told of the mark, not polling for it
+    new PerformanceObserver((l) => { if (l.getEntries().some((e) => e.name === "history:painted")) send("painted"); }).observe({ type: "mark", buffered: true });
+  } catch { /* no mark observer: sent when hidden, left or late */ }
+  document.addEventListener("visibilitychange", () => { if (document.hidden) send("hidden"); });
+  window.addEventListener("pagehide", () => send("left"));
+})();
+
 const $ = (sel, root = document) => root.querySelector(sel);
 const el = (tag, attrs = {}, ...kids) => {
   const n = document.createElement(tag);

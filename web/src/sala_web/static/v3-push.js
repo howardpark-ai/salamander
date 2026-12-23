@@ -13,8 +13,8 @@
    An app from before this does not answer, and gets no row. The server saves no subscription of a phone browser while the app has one
    (webpush.py): that browser drops its own, and a press on its switch says why.
 
-   Visibility: while any browser has notifications on (GET api/push, asked again each minute), a visible page says so every 10 s, and says it
-   is hidden as it goes. */
+   Visibility: the owner's visible page says so every 10 s, and says it is hidden as it goes, with or without notifications on: a release
+   waits for it too (deploy.sh). */
 (function () {
   const I = typeof SalaI18n === "undefined" ? null : SalaI18n;
   const able = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
@@ -23,21 +23,13 @@
 
   /* ---- visibility ---- */
   const PAGE = Math.random().toString(36).slice(2) + Date.now().toString(36);
-  let active = false, asked = 0;
   function beat() {
-    if (active) post("api/push/presence", { page: PAGE, visible: !document.hidden }, { keepalive: true }).catch(() => {});
-  }
-  async function look() {
-    asked = Date.now();
-    try {
-      const r = await fetch("api/push", { cache: "no-store" });
-      active = r.ok && (await r.json()).active === true;
-    } catch { return; /* asked again later */ }
-    if (!document.hidden) beat();
-    prune().catch(() => {});
+    post("api/push/presence", { page: PAGE, visible: !document.hidden }, { keepalive: true }).catch(() => {});
   }
   // closes this browser's notices that were handled elsewhere: no push may be silent here, so the page does it when it is open
+  let pruned = 0;
   async function prune() {
+    pruned = Date.now();
     if (app || !able) return;
     const reg = await navigator.serviceWorker.getRegistration();
     const shown = reg ? await reg.getNotifications() : [];
@@ -48,10 +40,11 @@
     for (const n of shown) if (gone.includes(n.tag)) n.close();
   }
   if (document.documentElement.dataset.owner !== "0") {
-    look();
-    setInterval(() => { if (document.hidden) return; if (Date.now() - asked >= 60000) look(); else beat(); }, 10000);
-    document.addEventListener("visibilitychange", () => { if (document.hidden) beat(); else look(); });
-    window.addEventListener("pagehide", () => { if (active) post("api/push/presence", { page: PAGE, visible: false }, { keepalive: true }).catch(() => {}); });
+    if (!document.hidden) beat();
+    prune().catch(() => {});
+    setInterval(() => { if (document.hidden) return; beat(); if (Date.now() - pruned >= 60000) prune().catch(() => {}); }, 10000);
+    document.addEventListener("visibilitychange", () => { beat(); if (!document.hidden) prune().catch(() => {}); });
+    window.addEventListener("pagehide", () => post("api/push/presence", { page: PAGE, visible: false }, { keepalive: true }).catch(() => {}));
   }
 
   /* ---- the switch ---- */
@@ -67,7 +60,6 @@
     const r = await post("api/push/subscribe", { subscription, lang: I.lang, ...more });
     if (!r.ok) throw new Error(String(r.status));
     if ((await r.json()).saved === false) return false;
-    active = true;
     beat();
     return true;
   }
@@ -104,7 +96,6 @@
     if (!sub) return;
     await forget(sub.endpoint);
     await sub.unsubscribe();
-    look();
   }
   // as the page opens: a browser that has a subscription hands it to the server again (it also carries the language the page is in now)
   async function resume() {
@@ -145,7 +136,6 @@
       const { subscription } = await ask("status");
       if (subscription) await forget(subscription.endpoint);
       await ask("off");
-      look();
     },
     // as the page opens: the app's subscription goes to the server again. If that fails this time, the app is still on
     async resume() {

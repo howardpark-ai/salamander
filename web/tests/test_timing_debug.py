@@ -261,12 +261,31 @@ def test_the_marks_the_render_and_the_recorder(served, browser):
     assert browser.evaluate(WAIT_PAINTED)
     assert browser.evaluate(STATE) == {"loaded": False, "flag": None, "script": False, "load": None}
     time.sleep(1.0)  # the previous page's last beacon lands
-    n = len(log_records(served))
+    full = lambda: [x for x in log_records(served) if x["name"] != "open"]   # the always-on record is not the recorder's
+    n = len(full())
     browser.send("Page.reload")
     assert browser.evaluate(WAIT_PAINTED)
     time.sleep(1.0)
-    assert len(log_records(served)) == n
+    assert len(full()) == n
     assert browser.evaluate("performance.getEntriesByType('mark').length") > 10  # the marks are still made, for nobody
+
+
+def test_every_open_records_its_timing_with_nothing_turned_on(served, browser):
+    transcript_file(served).write_text(big_transcript(N_MSGS, scale=0.4))
+    browser.open(f"{served['url']}/?secret=query-value#s={NAME}")
+    assert browser.evaluate(WAIT_PAINTED)
+    recs = wait_log(served, lambda rs: any(x["name"] == "open" for x in rs))
+    (rec,) = recs
+    assert rec["why"] == "painted" and rec["type"] == "navigate" and rec["controlled"] is False and rec["version"]
+    assert 0 <= rec["at"]["app.js start"] <= rec["at"]["sessions:rendered"] <= rec["at"]["history:painted"] <= rec["t"]
+    assert rec["counts"]["history:painted count"] == N_MSGS and rec["counts"]["stream:reset bytes"] > 10000
+    assert rec["res"]["count"] > 20 and rec["nav"]["responseStart"] > 0 and set(rec["longtasks"]) == {"count", "ms"}
+    raw = (served["settings"].state_dir / TD.LOG_NAME).read_text()
+    assert len(raw) < 2000 and not any(w in raw for w in (NAME, "query-value", "http", "static/", "api/", "#s="))
+    # once a load: hiding or leaving the page afterwards adds nothing
+    browser.evaluate("window.dispatchEvent(new Event('pagehide')); ''")
+    time.sleep(0.5)
+    assert len(log_records(served)) == 1
 
 
 def test_a_mark_another_script_clears_does_not_hide_the_marks_after_it(served, browser):

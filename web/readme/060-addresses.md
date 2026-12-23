@@ -56,6 +56,8 @@ session's name. The avatar's accessible text is `v3.names.avatar`. The look is `
 (`~/.config/salamander/avatars/`) is that session's avatar, on the sender line and on the phone's pill; a new or changed file shows at the next
 load of the page, with no release and no restart. `GET /api/config` lists them as `avatars` (no key when there is none) and
 `GET /api/avatar/<session>` serves one. With no file, or one that does not load, the avatar is the letter.
+The served page carries the chat session's picture itself (up to 256 KB), so its face is the picture from the first frame,
+before `api/config` answers.
 
 Tests: `tests/test_v3_names.py` (the config key, the page, the sheet's scope, the words) and `tests/test_v3_names_ui.py` (browser).
 
