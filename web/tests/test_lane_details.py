@@ -271,20 +271,18 @@ def test_a_lane_page_opened_by_its_address_has_no_overview_under_it_so_back_push
     assert back(browser)["hash"] == "#lane=subscription-2"
 
 
-def test_on_a_phone_the_lane_page_replaces_the_view_and_one_back_leaves(stub_sala, served, browser):
+def test_on_a_phone_back_from_the_lane_page_is_the_overview_it_was_opened_from(stub_sala, served, browser):
     open_app(browser, served, "#sessions", width=390)
     assert wait_for(browser, "document.readyState !== 'loading' && !!document.getElementById('q-strip') && getComputedStyle(document.getElementById('q-strip')).display !== 'none'")
     tap(browser, "#q-strip")     # a phone folds the lane cards into one chip strip: a tap opens them
     assert wait_for(browser, "document.getElementById('quota').classList.contains('q-open')")
     tap(browser, "a.q-details[href='lane/api']")
     h = hist(browser)
-    assert h["hash"] == "#lane=api" and h["entries"] == ["#lane=api"] and h["replace"], h        # one entry, replaced
-    tap(browser, "#ld-back")
+    assert h["hash"] == "#lane=api" and h["past"] == ["#sessions", "#lane=api"] and h["phone"], h
+    tap(browser, "#ld-back")   # the Overview is the entry under it: the browser's Back
     h = hist(browser)
-    assert h["hash"] == "#sessions" and h["entries"] == ["#sessions"] and h["name"] == "Overview", h
-    tap(browser, "a.q-details[href='lane/subscription-1']")
-    assert hist(browser)["hash"] == "#lane=subscription-1"
-    assert back(browser)["left"]      # Back left sala: nothing walked between the views
+    assert h["hash"] == "#sessions" and h["past"] == ["#sessions"] and h["name"] == "Overview", h
+    assert back(browser)["left"]
 
 
 def test_a_session_opened_from_the_lane_page_comes_back_to_it_in_a_browser(stub_sala, served, browser):

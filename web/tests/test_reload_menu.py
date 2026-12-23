@@ -25,8 +25,8 @@ def test_reload_is_an_icon_button_and_the_page_saves_the_draft_before_it_reloads
     button = button[:button.index("</button>")]
     assert button.endswith("</svg>"), button   # nothing after the icon: no word
     js = (STATIC / "app.js").read_text()
-    # the draft is stored before the page goes (the mark names the reload's cause: test_timing_debug.py)
-    assert 'function reloadPage(cause) { perfMark("reload", { cause: cause || "unknown" }); saveDraft(); location.reload(); }' in js
+    # the draft is stored before the page goes (the mark names the reload's cause: test_timing_debug.py); leaving(): the header's menu closing takes no history step that would cancel the reload
+    assert 'function reloadPage(cause) { perfMark("reload", { cause: cause || "unknown" }); saveDraft(); leaving(true); location.reload(); }' in js
     assert '$("#menu-reload").addEventListener("click", (e) => { setTopMenu(false); if (e.detail === 0) $("#top-menu-btn").focus(); reloadPage("menu"); });' in js   # a keyboard activation puts the focus back on ⋯
 
 

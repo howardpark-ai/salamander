@@ -139,10 +139,10 @@ def test_enter_opens_the_results_page_with_the_defaults_in_the_address(served, b
 
 @pytest.mark.parametrize("how", ["phone", "installed app"])
 def test_where_a_new_window_would_leave_sala_the_search_opens_in_place(served, browser, how):
-    """A phone's width and the installed app (replaceMode): the results page replaces this one; no window.open, no second tab."""
+    """A phone's width and the installed app (phoneOrApp): the results page replaces this one; no window.open, no second tab."""
     phone = how == "phone"
     open_page(served, browser, "#sessions", width=390 if phone else 1280, popups=True, standalone=not phone)
-    assert browser.evaluate("replaceMode()") is True
+    assert browser.evaluate("phoneOrApp()") is True
     if phone:
         browser.evaluate('document.querySelector("#v3-rail-open").click()')
         wait(browser, 'document.body.classList.contains("side-open")', "the drawer")
@@ -156,7 +156,7 @@ def test_where_a_new_window_would_leave_sala_the_search_opens_in_place(served, b
 def test_a_browser_that_blocks_the_new_tab_gets_the_search_in_place(served, browser):
     open_page(served, browser, "#sessions")                                                    # popups=False: window.open answers null
     assert browser.evaluate("window.open('about:blank', '_blank')") is None
-    assert browser.evaluate("replaceMode()") is False
+    assert browser.evaluate("phoneOrApp()") is False
     before = set(page_targets(browser))
     box_search(browser, "zebra")
     wait(browser, 'document.body.classList.contains("search-open") && document.querySelectorAll("#se-hits .se-hit").length === 3', "the results page, here")
@@ -319,39 +319,33 @@ def test_the_phone_has_the_box_at_the_drawers_top_and_does_not_scroll_sideways(s
 
 
 def test_on_a_phone_a_result_is_an_entry_and_back_finds_the_results_again(served, browser):
-    """A phone replaces the entry for every move between views, except opening a search result: that one pushes, so Back from the
-    result's chat is the results page (the same query and filters, read from its address), not whatever was before it."""
+    """Every view is an entry on a phone too: Back from a result's chat is the results page (the same query and filters, read
+    from its address), and a filter rewrites that entry in place."""
     open_page(served, browser, "#sessions", width=390)
-    assert browser.evaluate("replaceMode()") is True
+    assert browser.evaluate("phoneOrApp()") is True
     pos = lambda: browser.send("Page.getNavigationHistory")["currentIndex"]
-    start = pos()
-    browser.evaluate('go("#s=%s")' % NAME)                                                     # another move on a phone: replaced
-    wait(browser, 'SalaAddress.here() === "#s=%s"' % NAME, "the chat")
-    assert pos() == start
-    browser.evaluate('go("#sessions")')
-    wait(browser, 'SalaAddress.here() === "#sessions" && document.body.classList.contains("overview-open")', "the Overview")
-    assert pos() == start
     browser.evaluate('document.querySelector("#v3-rail-open").click()')
     wait(browser, 'document.body.classList.contains("side-open")', "the drawer")
+    start = pos()
     box_search(browser, "zebra")
     wait(browser, 'nav.busy === null && nav.pending === null && !document.body.classList.contains("side-open") && document.querySelectorAll("#se-hits .se-hit").length === 3', "the results")
+    at = pos()
     browser.evaluate('document.querySelector("#se-tools").click()')                           # a filter: the address rewritten in place
     wait(browser, 'window.__searchCalls.length === 2 && document.querySelectorAll("#se-hits .se-hit").length === 4', "the wider search")
     want = browser.evaluate("SalaAddress.here()")
-    assert pos() == start                                                                      # the search page replaced the entry too
+    assert pos() == at and at >= start
     browser.evaluate('document.querySelector("#se-hits a.se-link").click()')
     wait(browser, 'SalaAddress.here() === "#s=%s" && !document.body.classList.contains("search-open")' % NAME, "the result's chat opens")
-    assert pos() == start + 1                                                                  # the result pushed an entry
+    assert pos() == at + 1                                                                     # the result pushed an entry
     browser.evaluate("history.back()")
     wait(browser, 'SalaAddress.here() === %s && document.body.classList.contains("search-open") && document.querySelectorAll("#se-hits .se-hit").length === 4' % json.dumps(want),
          "Back finds the same results")
-    assert pos() == start
+    assert pos() == at
     assert address(browser) == {"q": "zebra", **DEFAULTS, "tools": "1"}
     assert browser.evaluate('document.querySelector("#se-tools").checked') is True
     assert browser.evaluate("window.__searchCalls.length") == 2                               # read from memory, not searched again
-    browser.evaluate('go("#sessions")')                                                        # and the next move replaces again
+    browser.evaluate("history.back()")                                                         # and Back again is the page before the search
     wait(browser, 'SalaAddress.here() === "#sessions"', "the Overview")
-    assert pos() == start
 
 
 def results_box_search(browser, q: str) -> None:

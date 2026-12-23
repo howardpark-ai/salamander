@@ -1,20 +1,15 @@
-"""What Back does (revised twice). The rules (`app.js`, "selection, hash, history"; `web/README.md`, *Back*):
+"""What Back does (revised Wed Dec 23rd 2026). The rules (`app.js`, "selection, address, history"; `web/README.md`, *Back*):
 
-- two modes, read live at every decision: REPLACE on a phone (max-width 760px) in any browser and in the installed app
-  (display-mode standalone) at any width, PUSH in a desktop or tablet browser or a phone wider than 760px;
-- replace mode: the sessions and the Overview are peer views of ONE history entry (no history between them); Back closes
-  the open layer (the sidebar drawer, the one layer there is), one Back (the New session page, /new, is a view with
-  an entry of its own in either mode, so Back returns from it); nothing open:
-  Back leaves sala; nothing intercepts that Back (no beforeunload);
-- push mode: every view is an entry, so Back and Forward walk the sessions visited; the sidebar is part of the page, so there is no layer at all;
-- a layer closed another way (scrim, close button, Escape) has its entry popped at once; a navigation with layers open
-  goes back under them first; the entries popped stay ahead as Forward entries and Forward re-opens their layers over the
-  view shown (the items sheet that was a second layer was removed Thu Nov 5th 2026: an entry of an earlier build that lists one reads as no layer);
-- sala opens on the view it was last on (a session still live, else the Overview) with the sidebar closed, in replace
-  mode; a deep link wins; a reload with layers recorded leaves them, so Back leaves with no dead entry under it;
+- every view is an entry, on every screen and width (a phone and the installed app too): Back and Forward walk the views
+  seen; Back leaves sala only from the first one; nothing intercepts that Back (no beforeunload);
+- a layer (here the sidebar drawer, a phone only; the menus and panels are in test_back_rule_ui.py) is closed by Back
+  first; closed another way (scrim, close button, Escape) its entry is popped at once; a navigation with layers open goes
+  back under them first, then pushes; Forward re-opens a drawer that Back closed;
+- a phone and the installed app open on the view they were last on (a session still live, else the Overview) with the
+  sidebar closed; a deep link wins; a reload with layers recorded leaves them, so Back leaves with no dead entry under it;
 - the composer's unsent text is kept per session, the box emptied when the owner leaves the session (it was sent to the
   wrong session before), and kept over a reload, a closed app and an Overview round trip; sending clears it;
-- Chat/Terminal and the ⋯ menu touch no history; the keyboard going up or down closes no layer.
+- Chat/Terminal leaves no entry behind; the keyboard going up or down closes no layer.
 
 The rule's first loss applies: a Back that leaves sala from a session, walks between views, or closes nothing drops
 the owner out of the conversation he was in (the installed app exits) or leaves him in a layer he cannot put away one-handed.
@@ -75,38 +70,42 @@ def table(name: str) -> str:
     return f"#sp-table a[href='s/{name}']"
 
 
-def one_entry(h: dict, view: str, layers=()) -> None:
-    """Replace mode: the view is the one entry sala has (the entry the app was opened at), `layers` on top of it."""
-    assert h["past"] == [view] * (1 + len(layers)) and h["i"] == len(layers) and h["state"]["layers"] == list(layers), h
+def on_top(h: dict, views: list, layers=()) -> None:
+    """`views` are sala's entries up to the current one, a layer's entry repeating its view; `layers` are the open ones."""
+    assert h["past"] == views + views[-1:] * len(layers) and h["i"] == len(h["past"]) - 1 and h["state"]["layers"] == list(layers), h
 
 
-# ---------- a phone (replace mode) ----------
+# ---------- a phone ----------
 
-def test_on_a_phone_the_sessions_and_the_overview_are_peer_views_of_one_entry_and_one_back_leaves(served, browser):
+def test_on_a_phone_every_view_is_an_entry_and_back_walks_them_and_leaves_from_the_first(served, browser):
     open_app(browser, served, f"#s={A}")
     h = hist(browser)
     in_session(h, A)
-    assert h["replace"] and h["entries"] == [f"#s={A}"] and h["len"] == 3 and h["state"]["layers"] == [], h   # about:blank, the sentinel, sala
-    # A → B → C through the drawer: each replaces the one entry (the drawer's own entry is popped first)
+    assert h["phone"] and h["entries"] == [f"#s={A}"] and h["len"] == 3 and h["state"]["layers"] == [], h   # about:blank, the sentinel, sala
+    # A → B → C through the drawer: each is an entry, and the drawer's own entry is popped first
+    seen = [f"#s={A}"]
     for name in (B, C):
         open_drawer(browser)
         tap(browser, row(name))
         h = hist(browser)
         in_session(h, name)
-        one_entry(h, f"#s={name}")
-    # the Overview is a peer view: the drawer's row replaces the entry too, the Overview's table opens a session the same way
+        seen.append(f"#s={name}")
+        on_top(h, seen)
+    # the Overview is a view of its own, and its table opens a session the same way
     open_drawer(browser)
     tap(browser, "#sidebar a.v3-nav[href='overview']")
     h = hist(browser)
     on_overview(h)
-    one_entry(h, "#sessions")
-    n = h["len"]
+    on_top(h, seen + ["#sessions"])
     tap(browser, table(A))
     h = hist(browser)
     in_session(h, A)
-    one_entry(h, f"#s={A}")
-    assert h["len"] == n, h   # a navigation that opens no layer adds no entry at all
-    # nothing open: one Back leaves sala for the page before it
+    on_top(h, seen + ["#sessions", f"#s={A}"])
+    on_overview(back(browser))
+    in_session(back(browser), C)
+    in_session(back(browser), B)
+    in_session(back(browser), A)
+    # the first screen: one Back leaves sala for the page before it
     h = back(browser)
     assert h["left"] and not h["sala"] and h["href"].endswith(SENTINEL), h
 
@@ -133,46 +132,45 @@ def test_back_closes_the_drawer_and_stays_and_a_row_tapped_in_it_leaves_no_stale
     assert h["drawer"] and h["past"] == [f"#s={A}"] * 2 and h["i"] == 1 and h["state"]["layers"] == ["drawer"] and h["active"] == "v3-side-fold", h
     h = back(browser)   # Back on the sidebar-open view closes the sidebar, it does not exit the app
     in_session(h, A)
-    one_entry(h, f"#s={A}")
+    on_top(h, [f"#s={A}"])
     assert not h["left"] and wait_for(browser, "document.getElementById('sidebar').getBoundingClientRect().right <= 0", 5.0)   # slid away
     # the scrim and the close button pop the entry
     open_drawer(browser)
     tap_at(browser, 350, 500)   # right of the 300px drawer
     h = hist(browser)
     assert not h["drawer"], h
-    one_entry(h, f"#s={A}")
+    on_top(h, [f"#s={A}"])
     open_drawer(browser)
     tap(browser, "#v3-side-fold")
     h = hist(browser)
     assert not h["drawer"] and h["active"] == "v3-rail-open", h   # the focus back on the button that opened it
-    one_entry(h, f"#s={A}")
-    # a row in the drawer: the drawer's entry is popped, the one entry is replaced; no stale entry is left under it
+    on_top(h, [f"#s={A}"])
+    # a row in the drawer: the drawer's entry is popped, the session's is pushed; no stale entry is left between them
     open_drawer(browser)
     tap(browser, row(B))
     h = hist(browser)
     in_session(h, B)
-    one_entry(h, f"#s={B}")
+    on_top(h, [f"#s={A}", f"#s={B}"])
     # the open session's own row: nothing changes
     open_drawer(browser)
     tap(browser, row(B))
     h = hist(browser)
     in_session(h, B)
-    one_entry(h, f"#s={B}")
-    assert back(browser)["left"]   # one Back leaves, however many sessions were opened
+    on_top(h, [f"#s={A}", f"#s={B}"])
+    in_session(back(browser), A)
+    assert back(browser)["left"]
 
 
-def test_a_navigation_with_layers_open_goes_back_under_them_first_and_forward_reopens_them_over_the_view_shown(served, browser):
+def test_forward_reopens_the_drawer_back_closed_and_a_navigation_from_it_cuts_it(served, browser):
     open_app(browser, served, f"#s={A}")
     open_drawer(browser)
+    assert not back(browser)["drawer"]
+    h = forward(browser)
+    assert h["selected"] == A and h["drawer"] and h["state"]["layers"] == ["drawer"], h
     tap(browser, row(B))
     h = hist(browser)
     in_session(h, B)
-    one_entry(h, f"#s={B}")
-    assert h["entries"] == [f"#s={B}", f"#s={A}"], h   # the drawer's entry, popped, stays ahead as a Forward entry (A's URL)
-    # Forward: the entry keeps the view that is shown and re-opens its drawer over it
-    h = forward(browser)
-    assert h["selected"] == B and h["hash"] == f"#s={B}" and h["drawer"] and h["state"]["layers"] == ["drawer"], h
-    assert back(browser)["selected"] == B
+    assert h["entries"] == [f"#s={A}", f"#s={B}"] and h["i"] == 1, h   # under the drawer first, then the push: no entry of it is left
 
 
 def test_a_reload_with_layers_open_leaves_them_and_one_back_leaves(served, browser):
@@ -194,7 +192,7 @@ def test_a_launch_with_no_view_opens_the_last_view_with_the_sidebar_closed(serve
     open_app(browser, served, "", remembered=f"#s={B}")
     h = hist(browser)
     in_session(h, B)
-    assert h["replace"] and h["entries"] == [f"#s={B}"] and h["len"] == 3 and h["state"]["layers"] == [] and not h["drawer"], h
+    assert h["phone"] and h["entries"] == [f"#s={B}"] and h["len"] == 3 and h["state"]["layers"] == [] and not h["drawer"], h
     wait_for(browser, "document.getElementById('sidebar').getBoundingClientRect().right <= 0")
     # written into the launch entry: a reload keeps it, and Back leaves
     reload(browser)
@@ -243,7 +241,8 @@ def test_a_session_link_that_outlived_its_session_has_a_way_to_the_overview(serv
     tap(browser, "#chat .empty a")
     h = hist(browser)
     on_overview(h)
-    one_entry(h, "#sessions")
+    on_top(h, ["#s=gone-for-good", "#sessions"])
+    assert back(browser)["selected"] == "gone-for-good"
     assert back(browser)["left"]
 
 
@@ -256,20 +255,21 @@ def test_an_older_address_set_from_outside_is_taken_as_the_browser_made_it_and_a
     h = hist(browser)
     in_session(h, B)
     assert h["entries"] == [f"#s={A}", f"#s={B}"] and h["i"] == 1 and h["state"]["layers"] == [], h
-    # a link in the page (here put into the chat) is sala's: the entry is replaced, none added
+    # a link in the page (here put into the chat) is sala's: an entry like any other view
     browser.evaluate(f"""const a = document.createElement("a"); a.href = "s/{C}"; a.id = "probe-link"; a.textContent = "C";
       document.getElementById("chat").append(a); ''""")
     browser.evaluate("document.getElementById('probe-link').click(); ''")
     settle(browser)
     h = hist(browser)
     in_session(h, C)
-    assert h["entries"] == [f"#s={A}", f"#s={C}"] and h["i"] == 1, h
-    # Back shows the entry below, then leaves
+    assert h["entries"] == [f"#s={A}", f"#s={B}", f"#s={C}"] and h["i"] == 2, h
+    # Back shows the entries below, then leaves
+    in_session(back(browser), B)
     in_session(back(browser), A)
     assert back(browser)["left"]
 
 
-def test_widening_the_window_pops_the_drawer_entry_and_the_next_navigation_pushes(served, browser):
+def test_widening_the_window_pops_the_drawer_entry_and_a_view_is_an_entry_at_either_width(served, browser):
     open_app(browser, served, f"#s={A}")
     open_drawer(browser)
     assert hist(browser)["i"] == 1
@@ -278,14 +278,12 @@ def test_widening_the_window_pops_the_drawer_entry_and_the_next_navigation_pushe
     settle(browser)
     h = hist(browser)
     in_session(h, A)
-    assert h["i"] == 0 and not h["replace"], h
-    # the mode is read at the decision: at 1280 in a browser a row pushes; the entries made before stay
+    assert h["i"] == 0 and not h["phone"], h
     tap(browser, row(B))
     h = hist(browser)
     in_session(h, B)
-    assert h["entries"] == [f"#s={A}", f"#s={B}"] and h["i"] == 1, h
+    on_top(h, [f"#s={A}", f"#s={B}"])
     in_session(back(browser), A)
-    # and back to a phone's width: a row replaces the entry it stands on
     browser.send("Emulation.setDeviceMetricsOverride", {"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": True})
     assert wait_for(browser, "innerWidth === 390")
     settle(browser)
@@ -293,23 +291,19 @@ def test_widening_the_window_pops_the_drawer_entry_and_the_next_navigation_pushe
     tap(browser, row(C))
     h = hist(browser)
     in_session(h, C)
-    one_entry(h, f"#s={C}")
+    on_top(h, [f"#s={A}", f"#s={C}"])
+    in_session(back(browser), A)
     assert back(browser)["left"]
 
 
-def test_the_chat_terminal_toggle_and_the_view_menu_touch_no_history(served, browser):
+def test_the_chat_terminal_toggle_and_the_view_menu_leave_no_entry(served, browser):
     open_app(browser, served, f"#s={A}")
     before = hist(browser)
-    n = browser.evaluate("history.length")
-    tap(browser, "#top-menu-btn")
-    tap(browser, ".tab[data-tab=terminal]")
-    h = hist(browser)
-    assert h["tab"] == "terminal" and h["entries"] == before["entries"] and h["i"] == before["i"] and h["state"] == before["state"], h
-    assert browser.evaluate("history.length") == n
-    tap(browser, "#top-menu-btn")
-    tap(browser, ".tab[data-tab=chat]")
-    h = hist(browser)
-    assert h["tab"] == "chat" and h["entries"] == before["entries"] and h["state"] == before["state"], h
+    for tab in ("terminal", "chat"):
+        tap(browser, "#top-menu-btn")
+        tap(browser, f".tab[data-tab={tab}]")
+        h = hist(browser)
+        assert h["tab"] == tab and h["past"] == before["past"] and h["i"] == before["i"] and h["state"] == before["state"], h
     assert back(browser)["left"]   # one Back, as if the toggle never happened
 
 
@@ -386,38 +380,33 @@ def test_an_entry_that_lists_the_removed_items_sheet_is_read_as_no_layer(served,
 
 # ---------- the installed app ----------
 
-def test_the_installed_app_at_a_tablet_or_desktop_width_replaces_like_a_phone(served, browser):
+def test_in_the_installed_app_at_a_tablet_or_desktop_width_back_walks_the_views(served, browser):
     open_app(browser, served, f"#s={A}", width=1280, standalone=True)
     h = hist(browser)
     in_session(h, A)
-    assert h["replace"] and h["state"]["layers"] == [], h
+    assert h["phone"] and h["state"]["layers"] == [], h
     tap(browser, row(B))   # the sidebar is part of the page at this width: a row is a tap away
     tap(browser, row(C))
-    h = hist(browser)
-    in_session(h, C)
-    one_entry(h, f"#s={C}")
     tap(browser, "#sidebar a.v3-nav[href='overview']")
     h = hist(browser)
     on_overview(h)
-    one_entry(h, "#sessions")
-    # no drawer layer on a wide screen, and no other layer: the session is the one entry, one Back leaves
-    tap(browser, table(A))
-    h = hist(browser)
-    in_session(h, A)
-    one_entry(h, f"#s={A}")
+    on_top(h, [f"#s={A}", f"#s={B}", f"#s={C}", "#sessions"])
+    in_session(back(browser), C)
+    in_session(back(browser), B)
+    in_session(back(browser), A)
     assert back(browser)["left"]
     # a launch with no view opens the last one here as well
     open_app(browser, served, "", width=1280, standalone=True, remembered=f"#s={B}")
     in_session(hist(browser), B)
 
 
-# ---------- a desktop browser (push mode) ----------
+# ---------- a desktop browser ----------
 
-def test_a_desktop_browser_pushes_a_view_per_entry_and_back_walks_the_sessions_visited(served, browser):
+def test_a_desktop_browser_has_a_view_per_entry_and_back_walks_the_sessions_visited(served, browser):
     open_app(browser, served, "#sessions", width=1280)
     h = hist(browser)
     on_overview(h)
-    assert not h["replace"], h
+    assert not h["phone"], h
     tap(browser, table(A))   # the Overview's table opens a session
     for name in (B, C):
         tap(browser, row(name))   # the sidebar is docked on a desktop: a row is a tap away
@@ -437,7 +426,7 @@ def test_a_desktop_browser_pushes_a_view_per_entry_and_back_walks_the_sessions_v
     on_overview(h)
     assert h["entries"] == ["#sessions", f"#s={A}", "#sessions"] and h["i"] == 2, h   # the push cut the Forward entries
     in_session(back(browser), A)
-    # nothing is laid over the view in push mode (the items popover that was a layer here was removed): no layer in the record
+    # nothing is laid over the view on a desktop (the items popover that was a layer here was removed): no layer in the record
     h = hist(browser)
     assert h["i"] == 1 and h["state"]["layers"] == [], h
     # Get Help on the Overview: a view entry pushed from there
@@ -447,11 +436,11 @@ def test_a_desktop_browser_pushes_a_view_per_entry_and_back_walks_the_sessions_v
     assert h["hash"] == "#s=help-session" and h["entries"][-2:] == ["#sessions", "#s=help-session"], h
 
 
-def test_the_new_session_page_is_a_view_with_a_link_of_its_own_in_push_mode(served, browser):
+def test_the_new_session_page_is_a_view_with_a_link_of_its_own(served, browser):
     open_app(browser, served, "#sessions", width=1280)
     tap(browser, table(A))
     in_session(hist(browser), A)
-    # the New session page is a view with a link of its own (/new, an entry in either mode), not a layer: Back returns from it
+    # the New session page is a view with a link of its own (/new), not a layer: Back returns from it
     browser.evaluate("go('#new')")   # no menu has an entry for it; this is the page's own navigation (Advanced on: open_app saves it)
     settle(browser)
     h = hist(browser)
@@ -462,10 +451,10 @@ def test_the_new_session_page_is_a_view_with_a_link_of_its_own_in_push_mode(serv
 
 def test_a_wide_browser_with_no_hash_opens_on_the_overview_by_replacing_the_launch_entry(served, browser):
     # no empty "Select a session" page; #sessions is written over the launch entry, so no entry is added
-    open_app(browser, served, "", width=1280, remembered=f"#s={B}")   # a remembered session is not used here (push mode)
+    open_app(browser, served, "", width=1280, remembered=f"#s={B}")   # a remembered session is not used on a wide browser
     h = hist(browser)
     on_overview(h)
-    assert not h["replace"] and h["entries"] == ["#sessions"] and h["i"] == 0 and h["len"] == 3 and h["state"]["layers"] == [], h
+    assert not h["phone"] and h["entries"] == ["#sessions"] and h["i"] == 0 and h["len"] == 3 and h["state"]["layers"] == [], h
     # Back from it leaves sala, as for a #sessions deep link
     assert back(browser)["left"]
     # a reload keeps the Overview and adds nothing
@@ -488,18 +477,18 @@ def test_a_wide_browser_with_no_hash_opens_on_the_overview_by_replacing_the_laun
     in_session(h, C)
     assert h["entries"] == [f"#s={C}"], h
     assert back(browser)["left"]
-    # the phone keeps its own rule (the last view, else the Overview) and the installed app too
+    # the phone keeps its own launch rule (the last view, else the Overview) and the installed app too
     open_app(browser, served, "", width=390, remembered=f"#s={B}")
     in_session(hist(browser), B)
     open_app(browser, served, "", width=1280, standalone=True, remembered=f"#s={B}")
     in_session(hist(browser), B)
 
 
-def test_a_phone_in_landscape_wider_than_the_drawer_layout_pushes_like_a_browser(served, browser):
+def test_a_phone_in_landscape_wider_than_the_drawer_layout_launches_like_a_browser(served, browser):
     open_app(browser, served, f"#s={A}", width=844)
     h = hist(browser)
     in_session(h, A)
-    assert not h["replace"], h
+    assert not h["phone"], h
     tap(browser, "#sidebar a.v3-nav[href='overview']")   # below 1100 px v3's sidebar is the folded icon rail: the Overview is its icon
     tap(browser, table(B))
     h = hist(browser)
@@ -526,7 +515,7 @@ def test_modified_clicks_and_links_to_other_pages_are_the_browser_s(served, brow
     settle(browser)
     h = hist(browser)
     in_session(h, A)
-    assert h["past"] == [f"#s={A}"], h
+    assert h["past"] == ["#sessions", f"#s={A}"], h
 
 
 # the v3 page's own addresses are at the root (static/address.js), written with the "#" form, the view's path or the full address
@@ -572,11 +561,11 @@ def test_a_link_in_a_reply_to_sala_s_own_page_stays_in_sala(served, browser, wid
     h = hist(browser)
     if kind in ("overview", "page"):
         on_overview(h)
-        want = ["#sessions"] if width <= 760 else [f"#s={A}", "#sessions"]
+        want = [f"#s={A}", "#sessions"]
     else:
         in_session(h, B)
-        want = [f"#s={B}"] if width <= 760 else [f"#s={A}", f"#s={B}"]
-    assert h["past"] == want, h   # the sidebar click's history: a phone's one entry became the view, a browser pushed one
+        want = [f"#s={A}", f"#s={B}"]
+    assert h["past"] == want, h   # the sidebar click's history: the view is pushed
 
 
 @pytest.mark.parametrize("width", [390, 1280])
@@ -600,12 +589,8 @@ def test_the_overview_link_keeps_working_at_both_widths(served, browser, width):
     tap(browser, "#sidebar a.v3-nav[href='overview']")
     h = hist(browser)
     on_overview(h)
-    if width <= 760:
-        one_entry(h, "#sessions")   # a phone: the one entry became the Overview
-        assert back(browser)["left"]
-    else:
-        assert h["past"] == [f"#s={A}", "#sessions"], h   # a browser: a view pushed
-        in_session(back(browser), A)
+    assert h["past"] == [f"#s={A}", "#sessions"], h
+    in_session(back(browser), A)
 
 
 # ---------- the composer's text ----------

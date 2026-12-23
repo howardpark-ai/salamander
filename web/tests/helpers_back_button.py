@@ -49,7 +49,7 @@ PAGE = """(() => typeof nav === 'undefined' ? { sala: false, href: location.href
   sala: true, href: location.href, hash: SalaAddress.here(), len: history.length, state: history.state && history.state.sala,
   overview: document.body.classList.contains("overview-open"), selected: state.selected,
   drawer: document.body.classList.contains("side-open"), newOpen: ns.open, msgs: document.querySelectorAll("#chat > .msg").length,
-  name: document.querySelector("#title .name").textContent, tab: state.tab, replace: replaceMode(),
+  name: document.querySelector("#title .name").textContent, tab: state.tab, phone: phoneOrApp(),
   active: document.activeElement && (document.activeElement.id || document.activeElement.className) })()"""
 
 
