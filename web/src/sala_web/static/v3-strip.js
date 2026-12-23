@@ -98,8 +98,8 @@
       row.append(more);
     }
     const a = more.firstElementChild;
-    // the link opens the item's brief page (chatanswer.js reads the row's address); the row's own url is kept as it is
-    const page = window.SalaAnswerFrame ? SalaAnswerFrame.briefPage(title.dataset.url) : title.dataset.url;
+    // the link opens the item's page (chatanswer.js reads the row's address); the row's own url is kept as it is
+    const page = window.SalaAnswerFrame ? SalaAnswerFrame.itemPage(title.dataset.url) : title.dataset.url;
     if (a.getAttribute("href") !== page) a.setAttribute("href", page);
   }
 
