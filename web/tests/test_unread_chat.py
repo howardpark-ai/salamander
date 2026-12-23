@@ -827,6 +827,14 @@ def test_a_stub_reply_of_a_turn_the_owner_typed_counts_as_it_does_on_the_transcr
     assert from_store.count() == 1
 
 
+@pytest.mark.parametrize("interim", [True, False])
+def test_a_stub_closing_a_turn_that_sent_counts_for_nothing(from_store, interim):
+    from_store.typed("anything?", AT(1))
+    CS.write_send(from_store.root_dir, CHAT, "Looking now.", send="answer", owner=OWNER, interim=interim, ts_ms=AT(2))
+    from_store.reply("No response requested.\n\n<!-- addressed: i:demo123 -->", AT(3))
+    assert from_store.count() == 1      # the sent line alone
+
+
 # ---------- a session with no store file is read from the transcript ----------
 
 def test_a_finished_reply_with_no_store_file_counts_as_the_transcript_counts_it(store, from_store, monkeypatch):

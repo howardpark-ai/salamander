@@ -19,11 +19,12 @@ import pytest
 import test_chatturns as TT
 from conftest import NAME as SERVED_NAME, transcript_file
 from sala_web import chatstore as CS
+from sala_web import notify as NT
 from sala_web import chatthread as T
 from sala_web import chatview as CV
 from sala_web import sessions as S
 from sala_web import transcript as TR
-from test_chat_thread import said, write
+from test_chat_thread import queued_peer, said, write
 from test_chatturns import OWNER, assistant, human, peer
 
 SID = "11111111-2222-3333-4444-555555555555"
@@ -703,3 +704,58 @@ def test_an_image_message_is_unchanged_by_the_fold(tmp_path):
     msgs = ask(root, projects)["messages"]
     assert [b["text"] for b in msgs[0]["blocks"] if b["kind"] == "text"] == ["[Image #1] see"]
     assert not any(b["kind"] == "upload" for b in msgs[0]["blocks"])
+
+
+# ── the stub that closes a turn which already sent its message ──────────────────────────────────────────────
+MARKED = NO_REPLY + "\n\n<!-- addressed: i:demo123 -->"
+
+
+def sent_turn(root, reply: str, *, interim: bool, joins: str = ""):
+    """The owner types, the session sends a line, the turn closes with `reply`; `joins`: a peer's message arrives mid-turn, before or after the send."""
+    note = RELAY + "FYI, the build is green."
+    CS.write_input(root, NAME, "Anything new?", "hook-prompt", ts_ms=ms(5))
+    if joins == "before":
+        CS.write_input(root, NAME, note, "hook-prompt", ts_ms=ms(5, 1))
+    CS.write_send(root, NAME, "Looking now.", send="answer", owner=OWNER, interim=interim, ts_ms=ms(5, 2))
+    if joins == "after":
+        CS.write_input(root, NAME, note, "hook-prompt", ts_ms=ms(5, 3))
+    CS.write_reply(root, NAME, reply, ts_ms=ms(6, 3))
+
+
+@pytest.mark.parametrize("reply", [NO_REPLY, MARKED])
+@pytest.mark.parametrize("interim", [True, False])
+@pytest.mark.parametrize("joins", ["", "before", "after"])
+def test_the_stub_closing_a_turn_that_sent_is_not_drawn_and_rings_nothing(tmp_path, reply, interim, joins):
+    lines = [human("Anything new?", 5), *([queued_peer(RELAY + "FYI, the build is green.", 5)] if joins else []), assistant(reply, 6)]
+    root, projects = home(tmp_path, lines)
+    sent_turn(root, reply, interim=interim, joins=joins)
+    last = [r for r in CS.lines(root, NAME) if r.get("src") == "hook-stop" and r["kind"] == "text"][-1]
+    assert (last["to"], last.get("covered")) == ("sessions", True)      # the record keeps it
+    assert [t for who, t in asked(root, projects) if who == "assistant"] == ["Looking now."]
+    assert NT.first_line(reply, OWNER, "human") == ""
+
+
+@pytest.mark.parametrize("text", [NO_REPLY + " Thanks", "The worker said: " + NO_REPLY])
+def test_a_longer_reply_after_an_interim_send_is_drawn(tmp_path, text):
+    root, projects = home(tmp_path, [human("Anything new?", 5), assistant(text, 6)])
+    sent_turn(root, text, interim=True)
+    assert [t for who, t in asked(root, projects) if who == "assistant"] == ["Looking now.", text]
+
+
+def test_the_stub_after_a_message_the_owner_typed_since_the_send_still_shows(tmp_path):
+    """The new question has no answer: the stub is what says so."""
+    root, projects = home(tmp_path, [human("Anything new?", 5), human("And the worker?", 5), assistant(NO_REPLY, 6)])
+    CS.write_input(root, NAME, "Anything new?", "hook-prompt", ts_ms=ms(5))
+    CS.write_send(root, NAME, "Looking now.", send="answer", owner=OWNER, interim=True, ts_ms=ms(5, 1))
+    CS.write_input(root, NAME, "And the worker?", "hook-prompt", ts_ms=ms(5, 2))
+    CS.write_reply(root, NAME, NO_REPLY, ts_ms=ms(6, 3))
+    assert [t for who, t in asked(root, projects) if who == "assistant"] == ["Looking now.", NO_REPLY]
+
+
+def test_a_recovered_stub_of_a_turn_that_sent_is_covered_too(tmp_path):
+    root, _ = home(tmp_path, [human("Anything new?", 5)])
+    CS.write_input(root, NAME, "Anything new?", "hook-prompt", ts_ms=ms(5))
+    CS.write_send(root, NAME, "Looking now.", send="answer", owner=OWNER, interim=True, ts_ms=ms(5, 1))
+    CS.append_recovered(root, NAME, NO_REPLY, ms(6))
+    last = CS.lines(root, NAME)[-1]
+    assert (last["src"], last["to"], last.get("covered")) == ("reconcile", "sessions", True)
