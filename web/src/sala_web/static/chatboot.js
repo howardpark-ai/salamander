@@ -1,11 +1,14 @@
 /* The first paint of the chat session's address.
 
-   The served markup is the page with no session: the header says "Select a session" and #chat says "Pick a session on the left.", until app.js has read its lists and
-   opened the session of the address. On the chat session's address that is another view shown first. So on a load of that one address this script hides those two until
-   the page has drawn the chat: visibility only, so nothing is drawn in their place and no box moves, and app.js's own loading line shows as soon as app.js writes it.
+   The served markup is the page with no session: the header says "Select a session" and #chat is empty, until app.js has opened the session of the address. On the chat
+   session's address that header is another view shown first. So on a load of that one address this script hides the header's name until the page has drawn the chat:
+   visibility only, so nothing is drawn in its place and no box moves, and app.js's own loading line shows as soon as app.js writes it.
    The header's name stays hidden until api/chat has answered too, so the session's real name does not show ahead of its label.
 
-   It reads the page (a MutationObserver) and writes one attribute on <html> and one <style> of its own; no other script knows of it. index.html names it only when a
+   It also asks for the chat's thread here, at the top of the page (window.SalaFirstRead), so that the messages wait for nothing the app reads later: app.js's init
+   hands the answer to chatlayer.js, which draws it while no session is selected yet.
+
+   For the hiding it reads the page (a MutationObserver) and writes one attribute on <html> and one <style> of its own. index.html names it only when a
    chat session is configured (app.py _page), and on every other address it does nothing. The address is read through address.js, loaded before it. It never holds the page back: it lets go as soon as the page draws anything
    else (not running, asleep, another view), on an uncaught error, and after a time limit. */
 (function () {
@@ -42,13 +45,22 @@
   const v3 = ((document.documentElement || {}).dataset || {}).ui === "v3";
   if (!chatBootWanted(session, SalaAddress.here(), media("(max-width: 760px)") || media("(display-mode: standalone)"), last, v3, SalaAddress.fallback(true))) return;
 
+  // the thread, asked for now (chatlayer.js's own read, and its time limit), and beside it the rows app.js reads in place of the session list: the chat session's,
+  // and those of the sessions a message held by the page waits for (the key is app.js's HELD_KEY; a test holds the files together). Each answer is null when the
+  // request itself failed, and its reader then asks again
+  let held = [];
+  try { held = Object.keys(JSON.parse(localStorage.getItem("salaweb.held") || "{}") || {}).slice(0, 20); } catch { /* nothing held that can be read */ }
+  const ask = (url) => fetch(url, { cache: "no-store", signal: AbortSignal.timeout(30000) }).catch(() => null);
+  window.SalaFirstRead = { session, answer: ask("api/chat/thread?replies=1"), rows: ask("api/chat/session?" + new URLSearchParams(held.map((n) => ["also", n]))) };
+
   const root = document.documentElement, style = document.createElement("style");
-  style.textContent = 'html[data-chat-boot] #title .name, html[data-chat-boot] #chat > [data-i18n="ui.chat.pick"] { visibility: hidden; }';
+  style.textContent = 'html[data-chat-boot] #title .name { visibility: hidden; }';
   const find = (selector) => document.querySelector(selector);
   const watch = new MutationObserver(() => {
     const first = find("#chat > :first-child"), name = find("#title .name"), entry = find("#side-chat");
     if (!chatBootHolds(session, {
-      drawn: !!first && first.getAttribute("data-i18n") !== "ui.chat.pick",   // the markup's own placeholder is gone
+      // the page has put something in #chat (served empty), and not only a thread drawn ahead of any selection (body.chat-early): the header still says "Select a session" then
+      drawn: !!first && !find("body.chat-early"),
       elsewhere: !!find("body.overview-open, body.new-open, body.search-open, body.harness-open, body.jobs-open, body.board-open"),
       asleep: !!find("#title .dot.sleeping"),
       answered: !!entry && !entry.hidden,

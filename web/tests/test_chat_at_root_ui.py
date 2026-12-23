@@ -91,7 +91,7 @@ def page(fronted, served, browser, monkeypatch):
 
 
 def test_the_chat_at_the_root_takes_its_assets_and_data_from_under_the_prefix(page, fronted):
-    assert wait_for(page, r"!!performance.getEntriesByType('resource').find((e) => /\/sessions\/api\/chat/.test(e.name))")
+    assert wait_for(page, r"!!performance.getEntriesByType('resource').find((e) => /\/sessions\/api\/chat$/.test(e.name))")
     assert page.evaluate(AT) == "/chat"
     assert page.evaluate("document.baseURI").endswith("/sessions/")
     assert "/sessions/static/app.js" in fronted["under"] and "/sessions/api/chat" in fronted["under"], fronted["under"]

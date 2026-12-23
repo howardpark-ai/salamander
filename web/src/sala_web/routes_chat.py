@@ -1,4 +1,4 @@
-"""The chat routes, moved out of app.py's create_app: GET /api/chat, GET /api/chat/thread, POST /api/chat/rendered, POST /api/chat/open and GET /api/chat/ready.
+"""The chat routes, moved out of app.py's create_app: GET /api/chat, GET /api/chat/session, GET /api/chat/thread, POST /api/chat/rendered, POST /api/chat/open and GET /api/chat/ready.
 
 `routes(st, settings, live_and_sleeping, chat_doc, enqueue)` takes the shared state as `st`. `live_and_sleeping`, `chat_doc` and `enqueue` (the outbox helper the typed
 prompt route uses) are helpers of create_app that stay there. The handlers moved word for word; the route order in create_app is unchanged (app.py splats this list where the three Route lines were).
@@ -26,6 +26,8 @@ from . import chatview as CV
 from . import itemref as IR
 from . import outbox as OB
 from . import promisewatch as PWA
+from . import sessions as S
+from . import spawn as SP
 from . import stripsource as SS
 from . import transcript as TR
 from . import tmuxio as T
@@ -39,6 +41,7 @@ from . import sessionref as SR
 
 REPLY_IDS_MAX = 60
 _MESSAGE_ID = re.compile(r"m-[0-9a-f]{8}")
+ALSO_MAX = 20   # the sessions /api/chat/session answers besides the chat's own, at most
 
 
 def _drop_not_read(doc: dict, ids: set[str]) -> None:
@@ -55,6 +58,21 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
         if not name:
             return JSONResponse({"configured": False}, headers={"Cache-Control": "no-store"})
         return JSONResponse(await chat_doc(name), headers={"Cache-Control": "no-store"})
+
+    async def api_chat_session(request: Request) -> Response:
+        # the rows the chat view reads, so it asks for no session list: the chat session's, and those `also` names (the sessions a message held by the page waits
+        # for), each as GET /api/sessions gives a row, its unread count included
+        refs = request.query_params.getlist("also")[:ALSO_MAX]
+        rows = await run_in_threadpool(live_and_sleeping)
+        name = chat_session()
+        chat = SR.pick(rows, name) if name else None
+        picked = [chat, *(SR.pick(rows, ref) for ref in refs)]
+        wanted = [s for s in rows if any(s is p for p in picked)]
+        side = await run_in_threadpool(S.side_records, settings.sala_state_dir / "side")
+        ended = await run_in_threadpool(SP.ops_ended, settings.sala_state_dir)   # the role and project lists as the list route reads them
+        scopes = S.group_sessions(wanted, await st.roles.listed(ended), side, await st.pages.listed_types(ended))
+        await run_in_threadpool(st.read_state.annotate, scopes)
+        return JSONResponse({"sessions": [r for sc in scopes for g in sc["groups"] for r in g["sessions"]]}, headers={"Cache-Control": "no-store"})
 
     async def api_chat_rendered(request: Request) -> Response:
         # the page's report of messages it put on a visible screen (chatrendered.py): same guards as the other POSTs (the origin check, JSON), then the
@@ -256,6 +274,7 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
     return [
         Route("/api/chat/replies", api_chat_replies),
         Route("/api/chat", api_chat),
+        Route("/api/chat/session", api_chat_session),
         Route("/api/chat/thread", api_chat_thread),
         Route("/api/chat/rendered", api_chat_rendered, methods=["POST"]),
         Route("/api/chat/open", api_chat_open, methods=["POST"]),

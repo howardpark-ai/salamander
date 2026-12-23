@@ -97,8 +97,10 @@ def test_the_script_reads_the_page_by_the_names_the_page_uses():
     assert 'localStorage.getItem("salaweb.lastView3")' in boot and 'const LAST_VIEW = "salaweb.lastView3";' in APP_JS
     # the key is not the one the phones saved a plain chat view under before the chat view had its own address (`salaweb.lastView`): nothing reads that value
     assert 'getItem("salaweb.lastView")' not in boot and '"salaweb.lastView"' not in APP_JS
-    # the markup's placeholder, the other views' classes, the sleeper's dot and the sidebar's entry
-    assert INDEX.count('<div id="chat"><div class="empty" data-i18n="ui.chat.pick">') == 1
+    # the sessions a held message waits for, whose rows are asked for with the chat's
+    assert 'localStorage.getItem("salaweb.held")' in boot and 'const HELD_KEY = "salaweb.held";' in APP_JS
+    # the empty thread the markup serves, the other views' classes, the sleeper's dot and the sidebar's entry
+    assert INDEX.count('<div id="chat"></div>') == 1
     for cls in ("overview-open", "new-open", "search-open"):
         assert f"body.{cls}" in boot and f'"{cls}"' in APP_JS, cls
     assert '$("#title .dot").className = "dot sleeping";' in APP_JS and '<a id="side-chat" ' in INDEX
@@ -151,7 +153,7 @@ DRAWN = {"drawn": True, "elsewhere": False, "asleep": False, "answered": False, 
 @needs_node
 @pytest.mark.parametrize("page, holds", [
     ({**DRAWN, "drawn": False, "name": "Select a session"}, True),
-    ({**DRAWN, "drawn": False, "answered": True}, True),                     # api/chat first: the placeholder is still there
+    ({**DRAWN, "drawn": False, "answered": True}, True),                     # api/chat first: the thread is still empty
     (DRAWN, True),                                                           # the chat's header ahead of its label
     ({**DRAWN, "answered": True, "name": "Demo Label"}, False),
     ({**DRAWN, "answered": True}, False),                                    # a label that is the session's own name
@@ -169,7 +171,7 @@ STAND_IN = r"""
 const src = require('fs').readFileSync(process.argv[1], 'utf8');
 function load({ hash = '#s=demo-chat', session = 'demo-chat', body = null, narrow = false, standalone = false, last = '', noStorage = false } = {}) {
   const seen = { attrs: new Set(), listeners: {}, timers: [], styled: false, watching: false };
-  const page = { first: 'ui.chat.pick', name: 'Select a session', elsewhere: false, asleep: false, answered: false };
+  const page = { first: undefined, name: 'Select a session', elsewhere: false, asleep: false, answered: false };
   let changed = null;
   const style = { textContent: '', remove() { seen.styled = false; } };
   const env = {
@@ -179,11 +181,12 @@ function load({ hash = '#s=demo-chat', session = 'demo-chat', body = null, narro
       documentElement: { setAttribute: (k) => seen.attrs.add(k), removeAttribute: (k) => seen.attrs.delete(k) },
       createElement: () => style,
       querySelector: (s) => {
-        if (s === '#chat > :first-child') return { getAttribute: () => page.first };
+        if (s === '#chat > :first-child') return page.first === undefined ? null : { getAttribute: () => page.first };
         if (s === '#title .name') return { textContent: page.name };
         if (s === '#side-chat') return { hidden: !page.answered };
         if (s === 'body.overview-open, body.new-open, body.search-open, body.harness-open, body.jobs-open, body.board-open') return page.elsewhere ? {} : null;
         if (s === '#title .dot.sleeping') return page.asleep ? {} : null;
+        if (s === 'body.chat-early') return page.early ? {} : null;
         throw new Error('a selector the stand-in does not know: ' + s);
       },
     },

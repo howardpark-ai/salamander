@@ -19,7 +19,7 @@ LABEL = "Demo One"
 
 WORDS = {"en": EN_T, "ko": KO_T}
 
-PICKS = [t[k] for t in WORDS.values() for k in ("ui.chat.pick", "app.pickSession")]
+PICKS = [t["app.pickSession"] for t in WORDS.values()]
 
 # how late each read answers, in ms (the first prefix that matches): the sessions before api/chat, so the chat is open for a while with its label unknown
 READS = [["api/chat", 1600], ["api/sessions", 700], ["api/", 300]]
@@ -38,7 +38,7 @@ RECORDER = """(() => {
     const name = document.querySelector("#title .name"), chat = document.querySelector("#chat"), root = document.documentElement;
     const pane = document.querySelector("#chat-pane"), strip = document.querySelector("#chat-strip"), bar = document.querySelector("#chat-strip-wait");
     if (name) frames.push({ t: performance.now(), head: text(name, named), chat: text(chat).slice(0, 400), raw: name.textContent,
-      pick: !!document.querySelector('#chat > [data-i18n="ui.chat.pick"]'), msgs: document.querySelectorAll("#chat > .msg").length,
+      blank: !!chat && !chat.children.length, msgs: document.querySelectorAll("#chat > .msg").length,
       loading: !!document.querySelector('#chat > .empty[data-i18n="app.loadingTranscript"]'), on: !!strip && !strip.hidden,
       rows: strip ? [...strip.querySelectorAll(".kept-row")].filter(seen).length : 0, bar: !!bar && seen(bar),
       tabs: bar ? [...bar.querySelectorAll("[role=tab]")].filter(seen).length : 0, narrow: root.clientWidth <= 760,
@@ -55,7 +55,7 @@ SLOW = """(() => {
   const recorded = (is) => new Promise((r) => { const look = () => (NAMED === null || window.__frames.some(is) ? r() : setTimeout(look, 20)); look(); });
   window.fetch = (url, opts) => { const u = String(url), hit = READS.find(([p]) => u.startsWith(p));
     return new Promise((r) => setTimeout(r, hit ? hit[1] : 0)).then(() => u === "api/chat" && recorded((f) => f.raw === NAMED)).then(() => {
-      if (FAIL.some((p) => u.startsWith(p))) throw new TypeError("staged: the read failed");
+      if (FAIL.some((p) => (p.endsWith("$") ? u === p.slice(0, -1) : u.startsWith(p)))) throw new TypeError("staged: the read failed");
       return real(url, opts); }); };
   const Real = window.EventSource;
   window.EventSource = class {
@@ -71,7 +71,8 @@ SLOW = """(() => {
 
 
 def prepare(browser, served, monkeypatch, lang="en", fail=(), extra=(), broken=None, reads=READS, stream_ms=STREAM_MS, in_turn=False, layer=False) -> None:
-    """The recorder and the delays, ahead of every document the page loads from here on. `broken`: a static file served as a script that throws; `reads` and
+    """The recorder and the delays, ahead of every document the page loads from here on. `fail`: the reads that throw, by prefix (ending in "$": that address
+    alone). `broken`: a static file served as a script that throws; `reads` and
     `stream_ms`: how late the reads and the transcript's stream answer. `in_turn`, for check_chat_load: also, api/chat is not asked for before a frame has shown
     the header's bare name, nor the stream before one has shown the loading line. The delays alone do not order these: a slow server or a late frame undoes them."""
     req = urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"lang": lang}).encode(), method="PUT",
@@ -93,6 +94,9 @@ def prepare(browser, served, monkeypatch, lang="en", fail=(), extra=(), broken=N
 
     monkeypatch.setattr(APP.RevalidatedStatic, "get_response", get_response)
     browser.send("Page.enable")
+    # the chat view's thread is asked for as the page starts (chatboot.js), not after the stream: it is made as late as the stream, and then some for
+    # app.js to have started, so that there is a while with the loading line up
+    reads = [["api/chat/thread", stream_ms + 1500], *reads]
     for source in (*(() if layer else (NO_LAYER,)), RECORDER, SLOW % (json.dumps(reads), json.dumps(list(fail)), json.dumps(NAME if in_turn else None), stream_ms), *extra):
         browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": source})
 
@@ -154,7 +158,7 @@ def check_chat_load(seen: list[dict], lang: str) -> None:
         assert not any(p in f["chat"] for p in PICKS), f
         assert f["over"] <= 0, f
     # the recorder was there for the steps that used to show: the served markup, and the chat open ahead of its label
-    assert any(f["pick"] and f["hold"] and f["head"] == "" and f["chat"] == "" for f in seen), seen[:5]
+    assert any(f["blank"] and f["hold"] and f["head"] == "" for f in seen), seen[:5]
     assert any(f["raw"] == NAME and f["hold"] and f["head"] == "" for f in seen), "the bare name was never held back"
     assert any(f["chat"] == WORDS[lang]["app.loadingTranscript"] for f in seen), "the loading line, in the page's language"
     assert (seen[-1]["head"], seen[-1]["hold"]) == (LABEL, False) and seen[-1]["msgs"] >= 1, seen[-1]
