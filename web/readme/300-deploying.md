@@ -26,11 +26,14 @@ What open browser windows see:
   in the page. The style sheets have a version of their own, `styles` (the same three places,
   `<meta name="sala-web-styles">`), a hash of the `*.css` files. A `<style>` block inside `index.html` or `terminal.html`
   is part of that HTML file, so a change to it is a page change.
-- **What the browser keeps.** The page names each script and style sheet with `?v=` and that file's own hash, so a release
-  gives a new address only to the files it changed. A script or sheet asked for by a version of what it holds now (its own
-  hash, or `version` or `styles` of its whole set) is answered `private, max-age=31536000, immutable`. Everything else
-  under `static/` (an address with no `?v=` or an old one, icons, fonts), the pages, the manifest and the service worker
-  are `no-cache`: asked for again at every load.
+- **What the browser keeps.** The page names each script, style sheet, font and icon with `?v=` and that file's own hash,
+  so a release gives a new address only to the files it changed. A file asked for by a version of what it holds now (its
+  own hash, or, for a script or sheet, `version` or `styles` of its whole set) is answered
+  `private, max-age=31536000, immutable`. Everything else under `static/` (an address with no `?v=` or an old one, the
+  icons the manifest and the service worker name), the pages, the manifest and the service worker are `no-cache`: asked for
+  again at every load.
+- **Compression.** The static files (the font, a woff2, and the PNG icons are compressed already), the pages and the JSON
+  answers go out gzipped to a request that takes it (`compress.py`).
 - **The page** compares both with the ones it loaded, at the start of every stream, every 60 s while it is visible, and
   when the tab comes back into view or gets focus (a hidden tab's timers ask the server nothing). A different page version shows a strip at the top, "sala was updated. Reload". A
   different styles version never does: the page copies each local sheet's `<link>` with the new `?v=` right after the old

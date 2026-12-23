@@ -33,6 +33,14 @@ def site(tmp_path, monkeypatch):
     return TestClient(A.create_app(settings)), static
 
 
+# what a page loads besides its scripts and sheets: the code face and the icons, by the attribute or url() that names each
+PICTURE = re.compile(r'''(?:src="|href="|url\("|content=")(static/(?:fonts|icons)/[^"]+)"''')
+
+
+def pictures(client: TestClient, page: str) -> set[str]:
+    return set(PICTURE.findall(client.get(page).raise_for_status().text))
+
+
 def named(client: TestClient, page: str) -> dict[str, str]:
     """{file: its address} for every script and style sheet the page names."""
     found = REFERENCE.findall(client.get(page).raise_for_status().text)
@@ -49,6 +57,27 @@ def test_every_script_and_sheet_a_page_names_is_kept_without_rechecking(site, pa
     client, _ = site
     addresses = named(client, page)
     assert {address: caching(client, address) for address in addresses.values()} == dict.fromkeys(addresses.values(), KEPT)
+
+
+@pytest.mark.parametrize("page, files", [
+    ("/", ["fonts/D2Coding-Regular.woff2", "icons/apple-touch-icon.png", "icons/icon-192.png", "icons/slack-logo.svg"]),
+    ("/terminal", ["fonts/D2Coding-Regular.woff2", "icons/icon-192.png"]),
+])
+def test_the_font_and_icons_a_page_names_are_kept_without_rechecking(site, page, files):
+    client, _ = site
+    found = pictures(client, page)
+    assert {address.split("?")[0] for address in found} == {"static/" + file for file in files}
+    assert {address: caching(client, address) for address in found} == dict.fromkeys(found, KEPT)
+
+
+def test_a_new_font_gets_a_new_address(site):
+    client, static = site
+    font = static / "fonts" / "D2Coding-Regular.woff2"
+    (before,) = [a for a in pictures(client, "/") if "woff2" in a]
+    font.write_bytes(font.read_bytes() + b"a release")
+    (after,) = [a for a in pictures(client, "/") if "woff2" in a]
+    assert after != before
+    assert caching(client, before) == "no-cache" and caching(client, after) == KEPT
 
 
 def test_a_release_gives_a_new_address_only_to_the_file_it_changed(site):
