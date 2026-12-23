@@ -1044,6 +1044,25 @@ printf '%s\n' kind=Recycle label=opgone done=2 total=3 closed=1 reported=1 "gave
 judge "$G1" "$GS" off
 [ "$(mval "$G1" state)" = stuck ] && ok "a pane given up for another reason is stuck even while its row is still on the list" || bad "gone with a row: state=$(mval "$G1" state) $(<"$POSTS")"
 rm -f "$SALA_SET_DIR/$GS"; cp "$HOME/deferred.bak" "$SALA_DEFERRED"; rm -f "$HOME/helper-runs.txt"
+# an operation that ends done while its set holds a pane given up (the helper finished it): the set left the word to this post
+gaveset() {  # <set> <op> [line…] — a closed relaunch set made by that operation, one pane given up
+    local s="$1" o="$2"; shift 2; printf '%s\n' kind=Recycle label=opgave done=2 total=3 closed=1 reported=1 "op=$o" "gave=sala-test-q6: its pane is gone" "$@" > "$SALA_SET_DIR/$s"
+}
+told() { [ "$(nops)" = 1 ] && has "$(<"$POSTS")" "sala-test-q6"; }
+: > "$POSTS"; : > "$SALA_DEFERRED"; V1=$(sid 316); VS="$(date +%s)-9316"; mkfin "$V1" sala-test-h recycle --force; gaveset "$VS" "$V1"; echo "set=$VS" >> "$OPS/$V1.op"
+fin "$V1" done "the helper revived what it could"
+told && ok "a recycle the helper finished: the one post names the pane given up" || bad "recycle: $(<"$POSTS")"
+rm -f "$SALA_SET_DIR/$VS"; : > "$POSTS"; V2=$(sid 317); VS="$(date +%s)-9317"; mkfin "$V2" sala-test-h revive --only sala-test-q6; gaveset "$VS" "$V2"
+fin "$V2" done "the helper says it is done"
+told && ok "a revive whose runner never recorded its set: the pane is still named" || bad "revive: $(<"$POSTS")"
+rm -f "$SALA_SET_DIR/$VS"; : > "$POSTS"; V3=$(sid 318); VS="$(date +%s)-9318"; mkfin "$V3" sala-test-h lane fallback subscription-1; gaveset "$VS" "$V3"
+for k in 1 2 3; do echo "detail=sala-test-m$k: moved" >> "$OPS/$V3.op"; done; echo "set=$VS" >> "$OPS/$V3.op"
+fin "$V3" done "the helper finished the move"
+told && ok "a lane fallback that moved three and left one: the pane left behind is named" || bad "fallback: $(<"$POSTS")"
+rm -f "$SALA_SET_DIR/$VS"; : > "$POSTS"; V4=$(sid 319); VS="$(date +%s)-9319"; mkfin "$V4" sala-test-h recycle --force; gaveset "$VS" "$V4" later=sala-test-q6; echo "set=$VS" >> "$OPS/$V4.op"
+fin "$V4" done "Recycle opgave: 2/3 relaunched"
+[ "$(nops)" = 0 ] && ok "a pane that had its own post at the later list's limit is not posted again" || bad "later: $(<"$POSTS")"
+rm -f "$SALA_SET_DIR/$VS"
 # update naming one other host: that host is the machine; no set and no session: sessions 0
 E8="$FK-98"; n0=$(evn); mkfin "$E8" sala-test-h update t-host-b; fin "$E8" done "t-host-b updated"
 [ "$(( $(evn) - n0 ))" = 1 ] && [ "$(evf verb)" = update ] && [ "$(evf machine)" = t-host-b ] && [ "$(evf sessions)" = 0 ] && [ "$(evf result)" = ok ] && ok "update t-host-b: machine t-host-b, sessions 0, ok" || bad "update event: $(evlast | paste -sd' ')"
