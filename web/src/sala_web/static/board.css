@@ -31,3 +31,18 @@ body.board-fragment #board-pane .board-fragment { display: block; flex: 1; min-h
    and the widths the board takes from the window would be taken from this pane: it is no container. */
 #board-fragment > [data-ss-fragment] { display: block !important; container: none !important; box-sizing: border-box; min-height: 100%; }
 #board-pane .board-signin:not([hidden]) { display: flex; flex-direction: column; align-items: center; gap: 12px; margin: auto; padding: 24px; text-align: center; }
+/* The board's item sheet (its own `#brief`, with its scrim and toast, all fixed to the window; under 800 px) stays off the shell's navigation. A phone: it ends at the
+   tab bar (57 px and the inset, v3-rail.css), keeping its top; the bar pads the gesture inset, so the sheet's footer does not pad it again. From 761 px, where the sidebar
+   is drawn: they start at its right edge (260 px, folded 60, v3-rail.css). The pane is not made their containing block: the board places its popups from the window */
+@media (max-width: 760px) {
+  html[data-ui="v3"]:not(.kbd-shown) body.board-fragment:has(#v3-tabs) #board-fragment #brief { bottom: calc(57px + env(safe-area-inset-bottom)); height: calc(92dvh - 57px - env(safe-area-inset-bottom)); }
+  html[data-ui="v3"]:not(.kbd-shown) body.board-fragment:has(#v3-tabs) #board-fragment #brief-scrim { bottom: calc(57px + env(safe-area-inset-bottom)); }
+  html[data-ui="v3"]:not(.kbd-shown) body.board-fragment:has(#v3-tabs) #board-fragment #brief-toast { bottom: calc(81px + env(safe-area-inset-bottom)); }
+  html[data-ui="v3"]:not(.kbd-shown) body.board-fragment:has(#v3-tabs) #board-fragment #brief .bbody :is(.bfoot, form.ianswer:not([data-cards])) { padding-bottom: 12px; }
+}
+@media (min-width: 761px) and (max-width: 799.98px) {
+  html[data-ui="v3"] body.board-fragment #board-fragment :is(#brief, #brief-scrim) { left: 260px; }
+  html[data-ui="v3"] body.board-fragment #board-fragment #brief-toast { left: calc(50% + 130px); max-width: calc(100vw - 292px); }
+  html[data-ui="v3"][data-v3-side="folded"] body.board-fragment #board-fragment :is(#brief, #brief-scrim) { left: 60px; }
+  html[data-ui="v3"][data-v3-side="folded"] body.board-fragment #board-fragment #brief-toast { left: calc(50% + 30px); max-width: calc(100vw - 92px); }
+}
