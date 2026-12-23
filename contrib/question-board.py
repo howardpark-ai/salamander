@@ -295,7 +295,7 @@ def mode_choice_raise():
         lines[1:1] = ["The question, whole: %s" % trim(d, LINE_CAP - 30) for d in meta["details"]]
         head = question.split(" Choices: ")[0]
         room = SUBJECT_MAX - len("%s%s: " % (subject_prefix(), trim(sess, SUBJECT_LABEL_MAX)))
-        if meta["details"] or len(one_line(head)) > room:   # never a clipped question in the title or the Decide line: the body carries it
+        if (meta["details"] and not head.endswith("?")) or len(one_line(head)) > room:   # never a clipped question in the title or the Decide line: the body carries it
             head = "which choice to pick in this window"
     text = "\n".join(fit_text(lines, [], meta["request"]))
     args = ["post", "question", "--project", project,

@@ -7863,7 +7863,7 @@ pane_prompt() {
 # "Move to background and exit" (2.1.34x; older builds have two choices) and "Stay", and a footer whose wording differs by build.
 # It is read from the BOTTOM of the whole visible screen, never from a fixed number of lines: a narrow pane wraps each task onto two
 # or more rows, so the title sits far above the choices, and with a long enough list it scrolls off. The screen must END in the
-# dialog: an optional footer, above it numbered rows 1 to n with the cursor "❯" on one, the first starting "Exit" and the last
+# dialog: an optional footer and hint line, above them numbered rows 1 to n with the cursor "❯" on one, the first starting "Exit" and the last
 # "Stay". Then either the title on a line of its own above them, or (the title scrolled off) the first row is exactly "Exit and stop
 # tasks". Ending there is what keeps conversation text that quotes the dialog out: the composer is drawn below a quote.
 # Esc is "Stay" and loses nothing. This is the one reading of it: exit_wait (lib/revive.sh) answers it for a relaunch, and the
@@ -7874,17 +7874,22 @@ exit_dialog_in() {
         { L[NR] = $0 }
         END {
             i = NR
-            for (f = 0; f < 2 && i && tolower(L[i]) ~ /(enter|esc) to /; f++) i--
-            want = 0; cur = 0; n = 0
+            # under the last choice: the footer, wrapped as far as the pane is narrow, and any hint line; never a composer, a reply or a rule
+            for (f = 0; f < 5 && i && L[i] !~ /^[ ]*(❯[ ]+)?[1-9]\.[ ]/; f++) { if (L[i] ~ /^[ ]*(❯|●|⎿|───)/) exit 1; i-- }
+            want = 0; cur = 0; n = 0; more = ""; gap = 0
             for (; i; i--) {
                 if (L[i] ~ /^[ ]*(❯[ ]+)?[1-9]\.[ ]/) {
                     t = L[i]; if (t ~ /❯/) cur++
                     sub(/^[ ]*(❯[ ]+)?/, "", t); num = t + 0; sub(/^[1-9]\.[ ]+/, "", t)
                     if (want && num != want) exit 1
+                    t = t more; more = ""; gap = 0
                     if (!want) last = t
                     first = t; n++; want = num - 1
                     if (num == 1) break
-                } else if (L[i] !~ /^       /) exit 1   # only a wrapped row may sit between the choices
+                } else {   # only a wrapped row may sit between the choices
+                    if (++gap > 3 || L[i] ~ /^[ ]*(❯|●|⎿|───)/) exit 1
+                    t = L[i]; sub(/^[ ]+/, "", t); more = " " t more
+                }
             }
             if (!i || n < 2 || cur != 1 || first !~ /^Exit/ || last !~ /^Stay/) exit 1
             if (first == "Exit and stop tasks") exit 0

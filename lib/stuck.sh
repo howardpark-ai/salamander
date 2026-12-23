@@ -19,8 +19,9 @@ sq_panes() {  # "<session>|<pane id>|<claude pid>" for every claude under a tmux
 # the rule or box top above it and at 14 lines; its box characters are dropped. The summary is its lines from the title to
 # the question (the first line that asks something), joined with " · ", scrubbed (scrub_text), cut to 200 characters; the
 # hash is the whole dialog's scrubbed text, so another command in the same kind of dialog is another question. A window cut at
-# the 14 lines, or whose summary is over 200 characters, is quoted whole or not at all: the question above its own choices, read with
-# the scrollback, else what kind of window it is, then the choices. SQ_WHOLE=1 prints that whole question alone, for the card. With a
+# the 14 lines, or whose summary is over 200 characters, is quoted whole or not at all: the sentence that asks, read with the
+# scrollback from the window's top rule, else what kind of window it is, then the choices with their descriptions where they fit.
+# SQ_WHOLE=1 prints the window's whole text above its choices when the summary does not hold it, for the card. With a
 # "Do you want to ..." line (the last one) the question is that line, and a window cut mid-script quotes the question alone.
 sq_read() {
     # the last 30 lines up to the last non-blank one: a dialog on a fresh pane sits in the screen's upper half, with blank rows under it
@@ -85,13 +86,18 @@ if dq:
 summary = scrub(" · ".join(head))
 # The dialog itself, read with the scrollback so that a question whose start left the screen is still whole. Its choices are the
 # one run 1..n that holds the cursor (a numbered plan or list above it is no choice); what it asks is the paragraph above them.
-full = [side.sub("", l.replace("\xa0", " ")) for l in history.split("\n")]
+rawfull = history.replace("\xa0", " ").split("\n")
+full = [side.sub("", l) for l in rawfull]
 opt = re.compile(r"^\s*(?:❯\s*)?([1-9])\.\s+(.+)")
+# the window top is the last full rule line; one with a numbered row right under it is a divider between the choices
+solid = lambda l: l.strip() and re.fullmatch(r"[\s─━═╭╮┌┐" + BLOCK + "]+", l)
+top = next((i for i in range(len(rawfull) - 1, -1, -1) if solid(rawfull[i]) and not opt.match(next((l for l in full[i + 1:] if l), ""))), -1)
 def dialog_rows(ls):
-    f = next((i for i in range(len(ls) - 1, -1, -1) if ls[i].lstrip().startswith("❯") and opt.match(ls[i])), None)
-    if f is None: return None, []
+    # the last line that starts with the cursor is this window'"'"'s cursor: any other window'"'"'s choices are old text
+    f = next((i for i in range(len(ls) - 1, top, -1) if ls[i].startswith("❯")), None)
+    if f is None or not opt.match(ls[f]): return None, []
     n = int(opt.match(ls[f]).group(1)); got = {n: f}
-    for i in range(f - 1, -1, -1):
+    for i in range(f - 1, top, -1):
         if n == 1: break
         r = opt.match(ls[i])
         if r and int(r.group(1)) == n - 1: n -= 1; got[n] = i
@@ -101,27 +107,48 @@ def dialog_rows(ls):
         r = opt.match(ls[i])
         if r and int(r.group(1)) != n + 1: break
         if r: n += 1; got[n] = i
-    return got[1], [(str(k), scrub(re.split(r"\s{2,}", opt.match(ls[got[k]]).group(2))[0])) for k in sorted(got)]
+    out = []
+    for k in sorted(got):
+        label, *same = re.split(r"\s{2,}", opt.match(ls[got[k]]).group(2), maxsplit=1)
+        for j in range(got[k] + 1, len(ls)):   # the description lines the window draws under the choice
+            if not re.match(r"\s{3}", rawfull[j]) or not ls[j] or opt.match(ls[j]) or border.fullmatch(rawfull[j]) or fpat.search(ls[j]): break
+            same.append(ls[j])
+        sl = scrub_lines([label] + same)
+        out.append((str(k), sl[0], re.sub(r"\s+", " ", " ".join(sl[1:])).strip().rstrip(".")))
+    return got[1], out
 top_row, rows = dialog_rows(full)
+# what the window asks: everything between its top and the first choice, blank lines included; with no rule above, one paragraph
 para, i = [], (top_row or 0) - 1
 while i >= 0 and not full[i]: i -= 1
-while i >= 0 and not border.fullmatch(full[i]): para.insert(0, re.sub(r"\s+", " ", full[i])); i -= 1
+while i > top:
+    if rawfull[i].strip() and border.fullmatch(rawfull[i]): break
+    if not full[i] and top < 0: break
+    if full[i] and not re.match(r"(?:←\s*)?[☐☒✔]", full[i]): para.insert(0, re.sub(r"\s+", " ", full[i]))
+    i -= 1
 asked = " ".join(scrub_lines(para)) if i >= 0 and para else ""   # i < 0: the capture ran out, so its start was never read
-if os.environ.get("SQ_WHOLE"): print(asked.replace("\t", " ")); sys.exit(0)
+q = next((x for x in reversed(re.split(r"(?<=[.?!])\s+", asked)) if x.endswith("?")), "")
 gone = s == 0 and sum(1 for l in full if l) > sum(1 for l in raw if l.strip())   # the reading ran out of screen with more above it
-if (cut or gone or len(summary) > 200) and not dq:
-    plan = any(re.search(r"Here is Claude.s plan|Ready to code\?", l) for l in full[: top_row or 0])
-    lead = "A plan is waiting for approval. " if plan else ""
+composed = (cut or gone or len(summary) > 200) and not dq
+plan = any(re.search(r"Here is Claude.s plan|Ready to code\?", l) for l in full[top + 1 : top_row or 0])
+lead = "A plan is waiting for approval. " if plan else ""
+flat = summary.replace(" · ", " ")
+if os.environ.get("SQ_WHOLE"):   # the whole text for the card, when the summary does not hold it
+    if composed or (not dq and q != asked and asked not in flat): print(asked.replace("\t", " "))
+    sys.exit(0)
+if composed:
     kind = "A plan is waiting for approval." if plan else "A question with numbered choices is waiting, too long to quote here." if rows else "A window is waiting in the terminal, too long to quote here."
-    asks = [lead + asked] + [lead + x for x in re.split(r"(?<=[.?!])\s+", asked) if x.endswith("?")][-1:] if asked else []
+    asks = [lead + (q or asked)] if asked else []
     if rows:
-        choices = " Choices: " + ", ".join(k + " " + t for k, t in rows) + "."
+        plain = " Choices: " + ", ".join(k + " " + t for k, t, _ in rows) + "."
+        told = [" Choices: " + "; ".join(k + " " + t + (": " + d if d else "") for k, t, d in rows) + "."] if any(d for _, _, d in rows) else []
         count = " It has %d numbered choices; read them in the pane." % len(rows)
-        tries = [x + choices for x in asks] + [x + count for x in asks] + [kind + choices, kind + count]
+        tries = [x + c for x in asks for c in told + [plain, count]] + [kind + c for c in told + [plain, count]]
     else:
         keys = " Enter picks, Esc cancels." if any("Esc to" in l for l in raw[-4:]) else ""
         tries = [x + " Read it in the pane." for x in asks] + [kind + keys + " Read it in the pane."]
     summary = next((x for x in tries if len(x) <= 200), tries[-1])
+elif rows and not dq and q and q not in summary and q in flat and len(lead + q) <= 200:
+    summary = lead + q   # a question the pane only wrapped is quoted as itself
 if len(summary) > 200: summary = summary[:199] + "…"
 print(hashlib.sha1(scrub("\n".join(lines)).encode()).hexdigest()[:16] + "\t" + summary.replace("\t", " "))'
 }
