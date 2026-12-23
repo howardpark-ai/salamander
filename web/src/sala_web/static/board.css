@@ -38,7 +38,7 @@ body.board-fragment #board-pane .board-fragment { display: block; flex: 1; min-h
   html[data-ui="v3"]:not(.kbd-shown) body.board-fragment:has(#v3-tabs) #board-fragment #brief { bottom: calc(57px + env(safe-area-inset-bottom)); height: calc(92dvh - 57px - env(safe-area-inset-bottom)); }
   html[data-ui="v3"]:not(.kbd-shown) body.board-fragment:has(#v3-tabs) #board-fragment #brief-scrim { bottom: calc(57px + env(safe-area-inset-bottom)); }
   html[data-ui="v3"]:not(.kbd-shown) body.board-fragment:has(#v3-tabs) #board-fragment #brief-toast { bottom: calc(81px + env(safe-area-inset-bottom)); }
-  html[data-ui="v3"]:not(.kbd-shown) body.board-fragment:has(#v3-tabs) #board-fragment #brief .bbody :is(.bfoot, form.ianswer:not([data-cards])) { padding-bottom: 10px; }
+  html[data-ui="v3"]:not(.kbd-shown) body.board-fragment:has(#v3-tabs) #board-fragment #brief .bbody :is(.bfoot, form.ianswer:not([data-cards])) { padding-bottom: 12px; }
 }
 @media (min-width: 761px) and (max-width: 799.98px) {
   html[data-ui="v3"] body.board-fragment #board-fragment :is(#brief, #brief-scrim) { left: 260px; }

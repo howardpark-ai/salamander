@@ -60,7 +60,7 @@ def test_the_phone_item_sheet_stops_at_the_tab_bar(served, browser, monkeypatch)
     # the bar pads the gesture inset, so the sheet's footer, which now ends above the bar, does not pad it again
     browser.send("Emulation.setSafeAreaInsetsOverride", {"insets": {"bottom": 24}})
     assert wait_for(browser, "document.getElementById('v3-tabs').getBoundingClientRect().height >= 80", 5.0), "the inset was not applied"
-    assert browser.evaluate("getComputedStyle(document.querySelector('#board-fragment .bfoot')).paddingBottom") == "10px"
+    assert browser.evaluate("getComputedStyle(document.querySelector('#board-fragment .bfoot')).paddingBottom") == "12px"
     browser.send("Emulation.setSafeAreaInsetsOverride", {"insets": {}})
     # typing in the sheet, the window shortened as by a keyboard: the bar stays (only the chat's composer hides it) and the sheet still ends at it
     browser.evaluate("document.querySelector('#board-fragment textarea').focus(); ''")
