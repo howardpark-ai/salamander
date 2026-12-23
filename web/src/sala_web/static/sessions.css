@@ -216,8 +216,10 @@
 /* the AWS lanes' spend cards (aws-platform and bedrock, an estimate at list prices): the figure and its estimate line as
    the API card's, then the models and the sessions as rows of a name, an amount and a share, every one on one line. A name
    gives way with an ellipsis only when the session's own name is longer than the card (its whole name is the tooltip) */
-#overview-pane .s-est { color: var(--muted); }
-/* the details page's estimate line and its (?): the (?) and its box stand outside the line, so the line still keeps to one line and cuts */
+/* the estimate line says what the figure is, and a phone has no hover for the rest of a cut line: it wraps, never cuts. In the page's font it is one line;
+   the machine's own font (the page's has not arrived from the CDN) can be wider than a narrow card */
+#overview-pane .s-est { color: var(--muted); white-space: normal; }
+/* the details page's estimate line and its (?): the (?) and its box stand outside the line, so the line wraps beside them */
 #overview-pane .s-est-row { display: flex; align-items: center; margin-top: 8px; }
 #overview-pane .s-est-row.q-end { margin-top: auto; padding-top: 8px; }
 #overview-pane .s-est-row > .s-est { min-width: 0; margin-top: 0; }

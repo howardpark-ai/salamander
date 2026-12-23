@@ -78,7 +78,11 @@
 <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
 <meta name="theme-color" content="#fafaf8" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#161617" media="(prefers-color-scheme: dark)">
-<link rel="apple-touch-icon" href="static/icons/apple-touch-icon.png">
+<link rel="apple-touch-icon" href="static/icons/apple-touch-icon.png?v={{v}}">
+<!-- the addresses the scripts load the font and the icons by: the same versioned ones the page uses (termclip.js, sessions.js) -->
+<meta name="sala-term-font" content="static/fonts/D2Coding-Regular.woff2?v={{v}}">
+<meta name="sala-icon-sala" content="static/icons/icon-192.png?v={{v}}">
+<meta name="sala-icon-slack" content="static/icons/slack-logo.svg?v={{v}}">
 <!-- the tab icon is stackshot's recipe (its dark tile and orange stroke, the same heavy line) drawn as sala's >_ glyph; the PNG icons match (tools/make_icons.py) -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f1f21'/%3E%3Cpath d='M9 11l6 5-6 5M18 22h6' stroke='%23f0a06a' stroke-width='4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
@@ -119,7 +123,7 @@
 <script src="static/chatboot.js?v={{v}}" data-chat-session="{{chatSession}}"></script><!--/chatboot-->
 <!-- the look's additions: the code face (D2Coding, served from static/fonts, so code looks the same on every device) and what a plain stylesheet rule does not make
      (two button levels, tinted tags, the link rule, the orange, the 32 and 44 px controls, one row per agent on a phone). Last in the head, after every stylesheet link, so it wins the cascade -->
-<style id="look">@font-face{font-family:"D2Coding";src:url("static/fonts/D2Coding-Regular.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+<style id="look">@font-face{font-family:"D2Coding";src:url("static/fonts/D2Coding-Regular.woff2?v={{v}}") format("woff2");font-weight:400;font-style:normal;font-display:swap}
 /* the additions the pass cannot make */
 #chat, #overview-pane, #search-pane, #new-pane { scrollbar-gutter: stable; }
 
@@ -208,7 +212,7 @@
     <div class="side-head">
       <!-- fixed at the top left on a wide screen, in the drawer's top on a phone. The app's icon (the installed app's, static/icons) and the name as one line: decorative, a fixed size so
            nothing shifts while it loads; the page <title> and the manifest keep the name "sala" -->
-      <span class="brand-line"><img class="brand-icon" src="static/icons/icon-192.png" width="20" height="20" alt=""><span class="brand">{{brand}}</span></span>
+      <span class="brand-line"><img class="brand-icon" src="static/icons/icon-192.png?v={{v}}" width="20" height="20" alt=""><span class="brand">{{brand}}</span></span>
       <button id="side-close" class="icon-btn only-narrow" aria-label="Close session list" data-i18n-aria-label="ui.side.close">&times;</button>
     </div>
     <!-- the search box, at the top of the sidebar on every page (the drawer's top on a phone): Enter opens the Search results page
@@ -295,7 +299,7 @@
     </header>
 <!--v3--><!-- the page's bar, in place of the header (v3-bar.js moves the thread's tabs into the first slot, and Reload, the ⋯ button and its menu into the second) -->
     <!-- the sala logo, left of the bar on every page but the chat (v3-bar.css shows it under the Overview, Search and Harness): a plain link to the chat view, which is the page's home. The server drops it when no chat session is set (app.py _page) -->
-    <div id="v3-bar" class="v3-bar"><!--home--><a id="v3-home" class="v3-home" href="{{home}}" aria-label="sala, back to chat" data-i18n-aria-label="v3.bar.home" title="Back to chat" data-i18n-title="v3.bar.homeTip"><img class="brand-icon" src="static/icons/icon-192.png" width="20" height="20" alt=""><span class="v3-home-word">sala</span></a><!--/home--><div id="v3-bar-strip" class="v3-bar-strip"></div><div id="v3-bar-end" class="v3-bar-end"><!--board--><a id="v3-board" class="v3-board" href="{{boardUrl}}" data-origins="{{boardOrigins}}" data-i18n="v3.bar.board">Board</a><!--/board--></div></div><!--/v3-->
+    <div id="v3-bar" class="v3-bar"><!--home--><a id="v3-home" class="v3-home" href="{{home}}" aria-label="sala, back to chat" data-i18n-aria-label="v3.bar.home" title="Back to chat" data-i18n-title="v3.bar.homeTip"><img class="brand-icon" src="static/icons/icon-192.png?v={{v}}" width="20" height="20" alt=""><span class="v3-home-word">sala</span></a><!--/home--><div id="v3-bar-strip" class="v3-bar-strip"></div><div id="v3-bar-end" class="v3-bar-end"><!--board--><a id="v3-board" class="v3-board" href="{{boardUrl}}" data-origins="{{boardOrigins}}" data-i18n="v3.bar.board">Board</a><!--/board--></div></div><!--/v3-->
     <section id="chat-pane" class="pane active">
       <!-- the chat session's strip (app.js "the chat session"): what waits on the owner, what the session has promised to report back and the kept-back switch, above
            the thread and OUTSIDE #chat (showTail replaces #chat's children); shown only while the open session is the chat session. The two lists (#chat-strip-wait)

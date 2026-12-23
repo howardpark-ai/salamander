@@ -147,7 +147,7 @@ def test_app_js_asks_the_gate_in_route_and_reads_no_v3_mark_for_it():
 
 def test_sessions_js_hands_the_rows_it_loaded_to_the_fleet_line_and_asks_for_nothing_more():
     src = (A.STATIC / "sessions.js").read_text()
-    assert "SalaV3Advanced.fleet(sp.rows)" in src
+    assert "SalaV3Advanced.fleet(rows)" in src and "const rows = agentsShown() ? sp.rows : liveSessions()" in src
     adv = re.sub(r"/\*.*?\*/", "", ADV_JS.read_text(), flags=re.S)
     assert not re.search(r"apiFetch\(|XMLHttpRequest|new EventSource", adv), "the fleet line is drawn from rows already loaded"
     assert len(re.findall(r"\bfetch\b", adv)) <= 3, "the only fetch the script touches is the search wrapper"

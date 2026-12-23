@@ -62,7 +62,9 @@ static int drafts_panel(const char *mode, const char *sid) {   /* FAKE_DRAFTS_PA
 static void child_spawn(void) {   /* a live child process under the fake (Linux: named, and gone with its parent) */
 #ifdef __linux__
     child = fork();
-    if (child == 0) { prctl(PR_SET_NAME, "fakechild", 0, 0, 0); prctl(PR_SET_PDEATHSIG, SIGTERM); for (;;) pause(); }
+    if (child == 0) {   /* SIGTERM ends the child alone: on_term, inherited, would remove the parent's registry row */
+        if (signal(SIGTERM, SIG_DFL) == SIG_IGN) signal(SIGTERM, SIG_IGN);
+        prctl(PR_SET_NAME, "fakechild", 0, 0, 0); prctl(PR_SET_PDEATHSIG, SIGTERM); for (;;) pause(); }
 #endif
 }
 static void child_start(void) { if (getenv("FAKE_CHILD")) child_spawn(); }   /* FAKE_CHILD: one for the fake's life */

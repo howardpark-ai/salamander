@@ -66,13 +66,16 @@ def off_names(state_dir: Path) -> set[str]:
 
 
 def last_result(row: dict) -> dict | None:
-    """The newest run: the run record's, else systemd's own word for the last run; None when there is none."""
-    rec = row.get("record")
+    """The newest finished run: the run record's, else systemd's own word for the last run; while a run is under way and there is no record, the
+    run before it from the journal, else "running" with the time this run began. None when there is none."""
+    rec = row.get("record") or row.get("previous")
     if rec:
         return {"result": rec["result"], "summary": rec.get("summary") or "", "when": (rec.get("start") or {}).get("when")}
     res = row.get("result") or {}
     if res.get("state") in ("ok", "failed"):
         return {"result": res["state"], "summary": res.get("text") or "", "when": (row.get("last") or {}).get("when")}
+    if res.get("state") == "running":
+        return {"result": "running", "summary": "", "when": (row.get("last") or {}).get("when")}
     return None
 
 
@@ -89,7 +92,7 @@ def job_rows(reading: dict, state_dir: Path, machine: str, epochs: bool = False)
         nxt = None if is_off else t.get("next")
         last = last_result(t)
         if last and epochs:
-            ran = ((t.get("record") or {}).get("start") or t.get("last") or {}).get("epoch")
+            ran = ((t.get("record") or t.get("previous") or {}).get("start") or t.get("last") or {}).get("epoch")
             last = {**last, "epoch": ran} if ran else last
         rows.append({
             "name": name, "use": t.get("summary") or "", "use_ko": t.get("summary_ko") or "", "machine": machine, "state": "off" if is_off else "on",

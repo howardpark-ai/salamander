@@ -36,6 +36,12 @@ MEASURE_S = MEASURE.replace(SELECTOR, ".q-name, .q-reset, .q-pct, .c-k, .c-v, .s
 # must still be one line
 MEASURE_S = MEASURE_S.replace('.q-plan"))', '.q-plan, .s-name"))')
 assert MEASURE_S != MEASURE and ".q-plan, .s-name" in MEASURE_S
+# the estimate line must be one line only in the page's own font, which comes from a CDN and may not have arrived when the card is measured; in the
+# machine's font it may wrap (the never-cut test below), and is still never cut
+ONE_LINE = "if (!oneLine(el)) "
+assert MEASURE_S.count(ONE_LINE + "bad.push(what") == 1
+MEASURE_S = MEASURE_S.replace(ONE_LINE + "bad.push(what", """const pageFont = [...document.fonts].some((f) => f.family.includes("Pretendard") && f.status === "loaded") && document.fonts.check('12px "Pretendard Variable"', el.textContent);
+      if (!oneLine(el) && (pageFont || !el.matches(".s-est"))) bad.push(what""")
 
 KST = timezone(timedelta(hours=9))
 SINCE_WORDS = START.astimezone(KST).strftime("%a %b") + " 1st"   # the card names the KST day, whatever zone the page shows
@@ -308,6 +314,7 @@ def test_the_spend_cards_keep_every_label_on_one_line_at_any_width(world, page, 
     open_overview(browser, page(), width=width)
     viewport(browser, width)
     assert wait_for(browser, "document.querySelectorAll('#q-cards .s-card .lane-chip:not(.lane-chip-pending)').length === 2")
+    wait_for(browser, "document.fonts.status === 'loaded'")   # the page's font, if the CDN gives it: MEASURE_S asks one line of the estimate only then
     got = browser.evaluate(f"({MEASURE_S})('#q-cards > .s-card')")
     assert len(got["cards"]) == 2
     report(got, width)
@@ -316,6 +323,28 @@ def test_the_spend_cards_keep_every_label_on_one_line_at_any_width(world, page, 
     assert_rows_inside(browser, "#q-cards > .s-card")
     # all the other cards of the Overview still hold
     report(browser.evaluate(f"({MEASURE_S})('#q-cards > .q-card')"), width)
+
+
+# the widest "since" the estimate line can say in English: the 1st of a May that is a Wednesday (KST)
+WIDEST_SINCE = "2030-04-30T15:00:00Z"
+
+
+@pytest.mark.parametrize("width", [320, 1100])   # the narrowest phone, and the narrowest three-column grid (the rail docks open at 1100)
+def test_the_spend_cards_estimate_line_is_never_cut_in_a_wider_font(world, page, browser, width):
+    """The page's font comes from a CDN: until it arrives the line is set in whatever the machine has, which may be far wider.
+    Monospace stands for that here, so the check does not depend on this machine's fonts or on the CDN. A phone has no hover to
+    read the rest of a cut line, so it wraps instead."""
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": wide_stub({**WIDE, "since": WIDEST_SINCE})})
+    open_overview(browser, page(), width=width)
+    viewport(browser, width)
+    assert wait_for(browser, "document.querySelectorAll('#q-cards .s-card .lane-chip:not(.lane-chip-pending)').length === 2")
+    got = browser.evaluate("""(() => { const style = document.createElement('style');
+      style.textContent = '#overview-pane .s-est { font-family: monospace !important; }'; document.head.append(style);
+      return [...document.querySelectorAll('#q-cards > .s-card .s-est')].map((e) => { const r = e.getBoundingClientRect(), c = e.closest('.q-card').getBoundingClientRect();
+        return { text: e.textContent, over: e.scrollWidth - e.clientWidth, inside: r.left >= c.left && r.right <= c.right }; }); })()""")
+    assert [g["text"] for g in got] == ["Estimate at list prices since Wed May 1st"] * 2, got
+    assert all(g["over"] <= 1 and g["inside"] for g in got), (width, got)
 
 
 @pytest.mark.parametrize("lane", ["aws-platform", "bedrock"])
@@ -328,6 +357,7 @@ def test_the_details_page_card_keeps_every_label_on_one_line_at_any_width(world,
     assert wait_for(browser, "document.querySelectorAll('#q-cards .s-card .lane-chip:not(.lane-chip-pending)').length === 2")
     browser.evaluate(f"location.hash = '#lane={lane}'")
     assert wait_for(browser, "document.body.classList.contains('lane-open') && !!document.querySelector('#ld-usage .s-card:not(.q-pending)')")
+    wait_for(browser, "document.fonts.status === 'loaded'")
     report(browser.evaluate(f"({MEASURE_S})('#ld-usage .s-card')"), width)
     assert_rows_inside(browser, "#ld-usage .s-card")
     assert len(cards(browser, "'#ld-usage .s-card'")[0]["sessions"]) == 7        # the details page lists all of them, aws platform's included

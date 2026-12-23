@@ -93,8 +93,17 @@ def last_record(runs_dir: Path | None, job: str) -> dict | None:
     return out
 
 
-def logs_rows(scope: str, service: str, run: Callable[[list[str]], tuple[int, str]], now: float | None = None) -> list[dict]:
-    """The runs the journal shows for a service, newest first; [] when there is no journal, or nothing in it."""
+def previous_run(scope: str, service: str, current: str, run: Callable[[list[str]], tuple[int, str]], now: float | None = None) -> dict | None:
+    """The newest run before the one under way (`current`: its invocation id), as the journal shows it: {"result", "summary", "start"}.
+    None when the journal holds no earlier run or not its end: an older run never stands for it."""
+    if not current:
+        return None
+    rows = logs_rows(scope, service, run, now, skip=current)
+    return {k: rows[0][k] for k in ("result", "summary", "start")} if rows and rows[0]["result"] in RESULTS else None
+
+
+def logs_rows(scope: str, service: str, run: Callable[[list[str]], tuple[int, str]], now: float | None = None, skip: str = "") -> list[dict]:
+    """The runs the journal shows for a service, newest first, without the invocation `skip`; [] when there is no journal, or nothing in it."""
     if not service or not NAME_RE.match(service):
         return []
     rc, out = run(["journalctl", *(["--user"] if scope == "user" else []), "-u", service, "-n", str(LOG_LINES), "-o", "json",
@@ -111,7 +120,7 @@ def logs_rows(scope: str, service: str, run: Callable[[list[str]], tuple[int, st
             continue
         key = e.get("_SYSTEMD_INVOCATION_ID") or e.get("INVOCATION_ID") or e.get("USER_INVOCATION_ID")
         msg = e.get("MESSAGE")
-        if not key or not isinstance(key, str) or not isinstance(msg, str):
+        if not key or not isinstance(key, str) or key == skip or not isinstance(msg, str):
             continue
         r = runs.get(key)
         if r is None:

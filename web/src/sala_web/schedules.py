@@ -83,7 +83,7 @@ NOTE_MAX = 300
 ALERT_UNIT = "sala-job-failed@"   # the template a job's OnFailure= starts (docs/units.md, "A failed run reaches stackshot")
 SWEEP_TIMER = "sala-watch.timer"   # reports a retry that got lost: while it is not active, no job is run again
 CRON_FLAG = "cron: move to a timer"
-SHOW_PROPS = "Id,LoadState,Type,ActiveState,SubState,Result,ExecMainStatus,ExecMainStartTimestamp,ExecMainExitTimestamp,ExecStart,FragmentPath,Description"
+SHOW_PROPS = "Id,LoadState,Type,ActiveState,SubState,Result,ExecMainStatus,ExecMainStartTimestamp,ExecMainExitTimestamp,ExecStart,FragmentPath,Description,InvocationID"
 TIMER_PROPS = "Id,LoadState,FragmentPath,Unit,Description,TimersCalendar,TimersMonotonic,LastTriggerUSec,ActiveState,ConditionResult,ConditionTimestamp"
 SYSTEM_PACKAGE_DIRS = ("/usr/", "/lib/")   # a unit (system or user scope) shipped by a package: not ours, left out of the list
 KNOWN_REPOS = ("salamander", "stackshot")   # under $HOME: where a unit file's git source is looked for (then the unit-repo table's checkouts)
@@ -1037,6 +1037,9 @@ def collect_scope(scope: str, run: Runner, repos: Repos, roots: list[str], repo_
             flags.append(_flag("failed", f"last run {result['text']}"))
         if result["state"] == "unknown":
             flags.append(_flag("no-service", result["text"]))
+        record = JR.last_record(runs_dir, sname.removesuffix(".service")) if sname else None
+        # systemd forgets how the run before ended when a new one starts; the journal still has it
+        previous = JR.previous_run(scope, sname, svc.get("InvocationID", ""), run, now) if result["state"] == "running" and not record else None
         for what, f in (("service", sfile), ("timer", tfile)):
             if f["problem"]:
                 flags.append(_flag(f["problem_code"], f"{what} unit: {f['problem']}"))
@@ -1058,7 +1061,7 @@ def collect_scope(scope: str, run: Runner, repos: Repos, roots: list[str], repo_
             "runs": {"command": os.path.basename(argv[0]) if argv else "", "script": tilde(script) if script else "",
                      "line": tilde(runs) if runs else ""},
             "schedule": sched, "plain": plain, "plain_parts": plain_parts,
-            "next": zone_time(t["next"], now), "last": zone_time(last, now), "result": result, "record": JR.last_record(runs_dir, sname.removesuffix(".service")) if sname else None, "lane": lane,
+            "next": zone_time(t["next"], now), "last": zone_time(last, now), "result": result, "record": record, "previous": previous, "lane": lane,
             "lane_note": model_note(scat),
             "flow": failure_flow(sname, scat, flows, scope=scope, service_type=svc.get("Type", ""), watched=watched) if scat else None,   # None: the unit's text could not be read, so nothing is claimed
             "links": {"script": repos.link(script) if script else None, "service": sfile["link"], "timer": tfile["link"]},

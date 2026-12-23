@@ -17,6 +17,11 @@ from pathlib import Path
 from . import sentimages as SI
 
 
+def card_on(name: str) -> bool:
+    """A card's switch (SALA_LOGIN_CARD, SALA_USAGE_CARD): off unless sala's config or the environment says on."""
+    return sala_setting(name, "off").lower() in ("1", "on", "yes", "true")
+
+
 def sala_setting(name: str, default: str = "") -> str:
     """One sala setting, the way sala reads it: the process environment wins, else the line `NAME=value` in sala's config file
     ($SALA_CONFIG, default ~/.config/salamander/config; read as text, never sourced, so a quoted value, a trailing `# note`, an

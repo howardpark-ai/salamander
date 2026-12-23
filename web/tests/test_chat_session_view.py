@@ -301,7 +301,7 @@ def test_the_help_line_is_a_pressed_button_and_a_hidden_box_never_a_line_under_t
     # the band's own (?): a pressed button of the band's head, with the note of the waiting list and the first list's served name
     assert 'id: "chat-wait-band-help", role: "note", hidden: true' in build and '"aria-controls": "chat-wait-band-help"' in build
     band = body_of(APP_JS, "function paintChatBand(")
-    assert '[["chat.onit.note", { group }]]' in band and 'el("span", tx(key, vars))' in band, "the band says its note with the first list's name, worded again on a language change"
+    assert '[["chat.onit.note", { group }], ["chat.onit.arrivedNote"]]' in band and 'el("span", tx(key, vars))' in band, "the band says its note with the first list's name and what Arrived means, worded again on a language change"
     assert "chatSelected() && onIt.length > 0" in band, "drawn only in the chat view and only while a message waits"
 
 def test_the_help_box_is_hidden_by_default_wraps_and_stays_inside_the_bar():

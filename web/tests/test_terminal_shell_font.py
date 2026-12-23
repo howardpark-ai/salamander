@@ -63,8 +63,8 @@ def test_the_font_is_d2coding_14px_loaded_in_the_frame_before_it_is_set():
     assert "const TERM_FONT_SIZE = 14;" in TERMCLIP
     assert """const TERM_FONT_FAMILY = '"D2Coding", Consolas, monospace';""" in TERMCLIP
     assert "font-display:block;size-adjust:100.2%" in TERMCLIP and "D2Coding-Regular.woff2" in TERMCLIP   # see the comment there: without it a cell is 6px, not 7
-    # an absolute address made from this script's own (ttyd's frame is served from /tty/; the ?v is kept)
-    assert "document.currentScript" in TERMCLIP and "new URL(" in TERMCLIP
+    # an absolute address made from the one the page names, ?v and all (ttyd's frame is served from /tty/)
+    assert 'meta[name="sala-term-font"]' in TERMCLIP and "new URL(named, document.baseURI)" in TERMCLIP
     fn = body_of(TERMCLIP, "async function applyTerminalFont(")
     assert fn.index("doc.fonts.load(") < fn.index("term.options.fontFamily") < fn.index("term.options.fontSize") < fn.index("term.fit")
     assert "win.dispatchEvent(new win.Event(\"resize\"))" in fn                # without term.fit ttyd's own resize handler refits

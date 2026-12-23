@@ -56,8 +56,10 @@ ConvertTo-Json -InputObject $rows -Compress -Depth 3
 """
 
 _NEVER_BEFORE = 946684800          # 2000-01-01: Windows writes a date before this for "never ran"
-_NOT_RUN, _RUNNING = 267011, 267009
-_NO_RESULT = {267008, 267010, 267012, 267013, 267045, _RUNNING, _NOT_RUN}   # ready, disabled, no more runs, not scheduled, queued...
+_NOT_RUN, _RUNNING, _STOPPED = 267011, 267009, 267014   # _STOPPED: the last run was ended from outside, which is no failure
+# Task Scheduler's other SCHED_S_ codes speak of the task, not of how a run ended: ready, disabled, no more runs, not scheduled, no valid
+# triggers, event triggers only, some triggers failed, batch logon problem, queued
+_NO_RESULT = {267008, 267010, 267012, 267013, 267015, 267016, 267035, 267036, 267045, _RUNNING, _NOT_RUN}
 _WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 
@@ -193,9 +195,13 @@ def _number(v) -> float | None:
 
 def _task_last(t: dict, now: float) -> dict | None:
     code, ran = _number(t.get("result")), _number(t.get("last"))
-    # a running task's code is the running one, or the refusal of a second start: neither is how a run ended
-    if t["state"] == "Running" or code is None or int(code) in _NO_RESULT or not ran or ran < _NEVER_BEFORE:
+    # a running task's code is the running one, or the refusal of a second start, and its record keeps nothing of the run before
+    if t["state"] == "Running":
+        return {"result": "running", "summary": "", "when": SCH.when_text(ran, now) if ran and ran >= _NEVER_BEFORE else None}
+    if code is None or int(code) in _NO_RESULT or not ran or ran < _NEVER_BEFORE:
         return None
+    if int(code) == _STOPPED:
+        return {"result": "stopped", "summary": "", "when": SCH.when_text(ran, now)}
     failed = int(code) != 0
     return {"result": "failed" if failed else "ok", "summary": f"exit status 0x{int(code) & 0xFFFFFFFF:08X}" if failed else "", "when": SCH.when_text(ran, now)}
 

@@ -126,7 +126,15 @@ def panel(state_dir: Path, name: str, sess, projects_dir: Path, owner: str, now_
         log.warning("promise panel: replies not read: %s", type(ex).__name__)
     if sess is not None:
         held = SS.held(sess, projects_dir, state_dir, now_ms / 1000, cache.setdefault("strip", {}), CC._FACTS, CC._LOCK, owner)
-    return PW.compute(records, answered, held, removed)
+    drawn = {}
+    if answered and sess is not None:      # where an arrived row's press goes: its answer, or its prompt when the thread does not have that answer
+        try:
+            from . import promisewatch     # here, as above: it builds on chatkeep
+            prompts = {(r.get("asked") or {}).get("id") for r in records if r["id"] in answered} - {None}
+            drawn = promisewatch.drawn_ids(state_dir, name, {*answered.values(), *prompts}, sess, projects_dir, owner, cache.setdefault("drawn", {}))
+        except Exception as ex:      # noqa: BLE001 - the row then aims at the store line's own id, or the prompt's noted one
+            log.warning("promise panel: the arrived rows' places not read: %s", type(ex).__name__)
+    return PW.compute(records, answered, held, removed, drawn)
 
 
 def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, zone, now_ms: int, board_doc: dict, cache: dict,

@@ -336,14 +336,19 @@ def peer_candidate(r: dict, peer: bool, shown: bool) -> str | None:
     return r["body"]
 
 
-def holds(ident: str, body: str, ts: int, copy_uuid: str | None, drawable: frozenset, released: frozenset, mark, owner: str, now: float) -> bool:
+def holds(ident: str, body: str, ts: int, copy_uuid: str | None, drawable: frozenset, released: frozenset, mark, owner: str, now: float,
+          superseded: frozenset = frozenset()) -> bool:
     """Whether the candidate reply (`peer_candidate`) with store id `ident`, words `body` written at `ts` (ms) waits (the module text): it is not urgent, not marked for
-    the owner and not released. `copy_uuid`: the uuid of the transcript's copy of it (None: the transcript has none, or has not caught up yet); `drawable`: the
-    uuids the causal rule draws by any rule (CC.drawable); `released`: the ids a tap released (chatsuperseded.released); `now`: epoch seconds. The turn's start is the
+    the owner, not released and not drawn before under its own id (`ident in drawable`: the chat-rendered logs, chatcausal; unless a click superseded the copy).
+    `copy_uuid`: the uuid of the transcript's copy of it (None: the transcript has none, or has not caught up yet); `drawable`: the uuids the causal rule draws by
+    any rule, and the ids the page has drawn (CC.drawable); `released`: the ids a tap released (chatsuperseded.released); `superseded`: the uuids a click replaced
+    (chatsuperseded.uuids); `now`: epoch seconds. The turn's start is the
     store's (the last input line before the reply), so a transcript that lags does not change the answer: the line waits until its copy shows up and the rule says.
     A line the transcript has no copy of waits by deliveryqueue.decide with the gate closed (the owner did not start the turn, so nothing opens it): only the urgent
     mark delivers it. The strip's rows (panelstore.peer_held) ask this same function."""
     if ident in released or copy_uuid in released:
+        return False
+    if ident in drawable and copy_uuid not in superseded:      # drawn once from this line: it stays, whatever the copy's turn now says
         return False
     text = CT.unlabeled(body)
     if copy_uuid is not None:
@@ -354,10 +359,11 @@ def holds(ident: str, body: str, ts: int, copy_uuid: str | None, drawable: froze
     return DQ.decide(DQ.ReplyFacts(ident, ts, RA.urgent_mark(text, owner)), closed).kind == DQ.HOLD
 
 
-def _waits(ln: _Line, mark, owner: str, copy_uuid: str | None, drawable: frozenset, now: float, released: frozenset = frozenset()) -> bool:
+def _waits(ln: _Line, mark, owner: str, copy_uuid: str | None, drawable: frozenset, now: float, released: frozenset = frozenset(),
+           superseded: frozenset = frozenset()) -> bool:
     """Whether the store line `ln` waits (`holds`); False for a line that is not a candidate (`peer_candidate`)."""
     got = peer_candidate(ln.r, ln.peer, ln.shown)
-    return got is not None and holds(ln.r["id"], got, ln.ts, copy_uuid, drawable, released, mark, owner, now)
+    return got is not None and holds(ln.r["id"], got, ln.ts, copy_uuid, drawable, released, mark, owner, now, superseded)
 
 
 def _stamp_ms(m: dict) -> float:
@@ -369,6 +375,11 @@ def _same_words(a: str, b: str) -> bool:
     return bool(a) and bool(b) and (a == b or a in b or b in a)
 
 
+def _nothing_to_read(role: str, body: object) -> bool:
+    """Whether a store line is a reply that is a stub or a footer and no more, whoever started its turn and whether or not the screen draws it."""
+    return role == "assistant" and isinstance(body, str) and CK.is_void(body, "other")
+
+
 def _match(lines: list[_Line], msgs: list[dict], skip: set[int] | None = None) -> dict[int, _Line]:
     """{index in msgs: the store line it is the transcript's copy of}: per line in order, the unused message of the same role with the same words that is
     nearest in time and within MATCH_MS. A message's words are normalized once, and only when a line comes near it; the messages of a role are sorted by
@@ -376,7 +387,9 @@ def _match(lines: list[_Line], msgs: list[dict], skip: set[int] | None = None) -
     (the same words within DUP_MS of a line that claimed the transcript's copy, or of a store-only line, of which the longer is kept): drawn nowhere.
     A refused line of the owner's (a cancelled message's) takes no transcript message: what the transcript has of those words is another message, or one
     that was read after all.
-    A sent line (`src` "send") is nobody's copy: it takes no message, so the screen draws it as sent, whatever transcript text holds its words."""
+    A sent line (`src` "send") is nobody's copy: it takes no message, so the screen draws it as sent, whatever transcript text holds its words.
+    A reply with nothing to read (_nothing_to_read: drawn or hidden) takes only a message with nothing to read: its words are a stub or a footer, which a
+    longer reply may hold too, and that reply would be left with no copy."""
     out: dict[int, _Line] = {}
     stamps = [_stamp_ms(m) for m in msgs]
     by_role: dict[str, tuple[list[float], list[int]]] = {}
@@ -399,6 +412,8 @@ def _match(lines: list[_Line], msgs: list[dict], skip: set[int] | None = None) -
                 if i not in texts:
                     texts[i] = CS._norm(_words(msgs[i]))
                 if not _same_words(texts[i], ln.words):
+                    continue
+                if texts[i] != ln.words and _nothing_to_read(ln.role, ln.r["body"]) and not CK.is_void(_words(msgs[i]), "other"):
                     continue
                 d = abs(stamps[i] - ln.ts)
                 if best is None or d < gap or (d == gap and i < best):
@@ -580,8 +595,9 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
     got: set[int] = set()              # the store lines of this page that the transcript's messages stand for, or that wait
     copy_of = {id(ln): all_msgs[i].get("uuid") for i, ln in matched.items()}
     opened = SUP.released(state_dir)    # the held replies a tap on their ready row released
+    replaced = SUP.uuids(state_dir)
     for ln in page:                    # the hold: a waiting line is neither drawn as the transcript's message nor built from the line
-        if _waits(ln, mark, owner, copy_of.get(id(ln)), drawable, now, opened):
+        if _waits(ln, mark, owner, copy_of.get(id(ln)), drawable, now, opened, replaced):
             got.add(id(ln))
     for i, m in enumerate(all_msgs):
         ln = matched.get(i)

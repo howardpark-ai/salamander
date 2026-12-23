@@ -14,6 +14,8 @@ No browser here: Starlette's TestClient over a fake empty state.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from starlette.testclient import TestClient
 
@@ -67,7 +69,7 @@ def test_the_code_font_is_served_with_a_font_type_and_its_licence_travels_with_i
     lic = client.get("/static/fonts/OFL.txt")
     assert lic.status_code == 200 and "SIL OPEN FONT LICENSE" in lic.text.upper()
     # the page names exactly this address, relative
-    assert 'url("static/fonts/D2Coding-Regular.woff2")' in client.get("/").text
+    assert re.search(r'url\("static/fonts/D2Coding-Regular\.woff2\?v=\w+"\)', client.get("/").text)
     # a path out of the tree is a 404
     for evil in ("..%2fapp.py", "%2e%2e/app.py", "fonts/..%2f..%2fapp.py"):
         assert client.get("/static/" + evil).status_code == 404, evil

@@ -152,7 +152,7 @@ def test_the_page_keeps_its_manifest_and_title_and_carries_the_face_and_the_addi
     assert out.count('<link rel="manifest" href="manifest.webmanifest"') == 1
     assert "<title>sala</title>" in out
     assert out.count('id="look"') == 1 and out.count("@font-face") == 1
-    assert 'url("static/fonts/D2Coding-Regular.woff2")' in out
+    assert 'url("static/fonts/D2Coding-Regular.woff2?v={{v}}")' in out
     # the additions come after every stylesheet link: same specificity, the later wins
     assert out.rindex('rel="stylesheet"') < out.index('id="look"') < out.index("</head>")
     # the template fields are left for the app to fill

@@ -20,7 +20,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from .apphelpers import _cross_origin, _err, logged
-from .config import sala_setting
+from .config import card_on, sala_setting
 
 TIMEOUT = 25
 WORDS = {"off": 404, "none": 404, "used": 409, "expired": 410, "stale": 409, "notopened": 409, "gone": 409, "badcode": 400}
@@ -80,7 +80,7 @@ def routes(st, settings, session, own_pane, owned) -> list[Route]:
         s = session(request)
         if not s:
             return _err(404, "no live session with that pid")
-        if sala_setting("SALA_LOGIN_CARD", "off").lower() not in ("1", "on", "yes", "true"):
+        if not card_on("SALA_LOGIN_CARD"):
             return JSONResponse({"card": None}, headers={"Cache-Control": "no-store"})   # off: no process is started for it
         code, out = await _run(settings, "show", s.name)
         try:

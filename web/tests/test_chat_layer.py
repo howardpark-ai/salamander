@@ -76,11 +76,11 @@ def test_the_page_always_holds_the_layers_two_files_and_a_leftover_retired_setti
 
 
 def test_the_re_ask_for_a_reply_that_waits_for_its_hooks_pauses_while_the_page_is_hidden():
-    """The timer is set only on a visible page, cleared when the page hides, and set again (by a read) when it shows."""
+    """The timer is set only on a visible page, cleared when the page hides, and set again by the read every show makes."""
     js = LAYER_JS.read_text(encoding="utf-8")
     assert "!document.hidden) mine.later = setTimeout(" in js
     assert 'document.addEventListener("visibilitychange"' in js
-    assert "if (document.hidden) { clearTimeout(st.later); st.later = 0; }" in js and "else if (st.laterAt !== null && !st.later) soon();" in js
+    assert "if (document.hidden) { clearTimeout(st.later); st.later = 0; }\n      else soon();" in js
 
 
 def test_both_files_are_served(served):

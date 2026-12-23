@@ -25,6 +25,7 @@ import pytest
 
 from sala_web import chatcausal as CC
 from sala_web import chatpage as CP
+from sala_web import chatkeep as CK
 from sala_web import chatstore as CS
 from sala_web import chatturns as CT
 from sala_web import chatview as CV
@@ -203,12 +204,12 @@ def a_row(rnd: random.Random, ids: list[str]) -> dict:
 
 
 def read_as_columns(read, rows: list[dict], by: str):
-    """(ids, times, words, roles, drawn, who starts the next turn) of a read of `rows`, or the name of what it raised."""
+    """(ids, times, words, roles, drawn, nothing to read, who starts the next turn) of a read of `rows`, or the name of what it raised."""
     try:
         got, after = read(copy.deepcopy(rows), by)
     except Exception as ex:      # noqa: BLE001 - which lines fail is part of what is compared
         return type(ex).__name__
-    return got.ids, got.ts, got.words, got.role, got.shown, after
+    return got.ids, got.ts, got.words, got.role, got.shown, got.void, after
 
 
 def by_after(rows: list[dict], by: str) -> str:
@@ -240,11 +241,11 @@ def test_the_one_pass_read_is_the_fold_and_the_screens_reading(seed):
         assert read_as_columns(lambda r, b: PS._cols(r, CT._mark_re(""), b), rows, by) == want
 
 
-def line(words: str, ts: float):
-    return SimpleNamespace(words=words, ts=ts)
+def line(words: str, ts: float, void: bool = False):
+    return SimpleNamespace(words=words, ts=ts, void=void)
 
 
-WORDS = ["ok", "go on", "go on please", "yes", "deploy it", "deploy it now", "stop", "", "a", "ab", "b"]
+WORDS = ["ok", "go on", "go on please", "yes", "deploy it", "deploy it now", "stop", "", "a", "ab", "b", "No response requested.", "it said No response requested. to me"]
 
 
 @pytest.mark.parametrize("seed", range(40))
@@ -262,7 +263,7 @@ def test_the_match_kept_between_calls_is_the_match_from_nothing(seed):
                 texts.append(rnd.choice(WORDS))
         if rnd.random() < 0.5:
             for _ in range(rnd.randint(0, 3)):
-                lines.append(line(rnd.choice(WORDS), rnd.uniform(0, span)))
+                lines.append(line(rnd.choice(WORDS), rnd.uniform(0, span), rnd.random() < 0.3))
         if rnd.random() < 0.05:
             lines = lines[rnd.randint(0, len(lines)):]
         if rnd.random() < 0.03:
@@ -295,13 +296,14 @@ def test_the_match_of_a_long_day_of_few_words_is_the_match_from_nothing(seed):
 
 def by_the_rule(lines: list, ts: list[float], texts: list[str]) -> dict[int, object]:
     """_Pairing's rule done line by line with no index: per store line in order, the unused transcript line within MATCH_MS of the same words, else of words
-    inside one another, nearest in time and then the lower index."""
+    inside one another, nearest in time and then the lower index; a line with nothing to read takes words inside one another only from a transcript line with
+    nothing to read."""
     out: dict[int, object] = {}
     for ln in lines:
         if not ln.words:
             continue
         near = [i for i in range(len(ts)) if i not in out and ln.ts - CV.MATCH_MS <= ts[i] <= ln.ts + CV.MATCH_MS]
-        pick = [i for i in near if texts[i] == ln.words] or [i for i in near if CV._same_words(texts[i], ln.words)]
+        pick = [i for i in near if texts[i] == ln.words] or [i for i in near if CV._same_words(texts[i], ln.words) and (not ln.void or CK.is_void(texts[i], "other"))]
         if pick:
             out[min(pick, key=lambda i: (abs(ts[i] - ln.ts), i))] = ln
     return out
@@ -318,7 +320,7 @@ def test_the_match_from_nothing_is_the_rule_line_by_line(seed):
             ts.sort()
         few = rnd.random() < 0.5
         texts = [rnd.choice(WORDS[:2] if few else WORDS) for _ in ts]
-        lines = [line(rnd.choice(WORDS), rnd.uniform(0, span)) for _ in range(rnd.randint(0, 120))]
+        lines = [line(rnd.choice(WORDS), rnd.uniform(0, span), rnd.random() < 0.3) for _ in range(rnd.randint(0, 120))]
         got = PS._pair(list(lines), list(ts), list(texts))
         assert {i: id(x) for i, x in got.items()} == {i: id(x) for i, x in by_the_rule(lines, ts, texts).items()}
 

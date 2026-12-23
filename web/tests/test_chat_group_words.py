@@ -141,7 +141,8 @@ def test_a_served_group_is_the_name_in_every_word_of_the_strip_in_both_languages
 @pytest.mark.parametrize("group,lang,name", [(GROUP, "en", SERVED_EN), (GROUP, "ko", SERVED_KO), (None, "en", OWN_EN), (None, "ko", OWN_KO)])
 def test_the_second_list_s_help_line_names_the_first_list_where_what_waits_for_the_owner_is(group, lang, name):
     got = run_cases([{"group": group, "lang": lang, "n": 3, "open": True, "tab": "onit"}])[0]
-    assert got["bandNote"] == (KO_T if lang == "ko" else EN_T)["chat.onit.note"].replace("{group}", name) and name in got["bandNote"], got
+    words = KO_T if lang == "ko" else EN_T
+    assert got["bandNote"] == words["chat.onit.note"].replace("{group}", name) + " | " + words["chat.onit.arrivedNote"] and name in got["bandNote"], got
     assert json.loads(got["bandVars"]) == {"group": name}, got      # the line holds the name, so the static applier never words it with a bare {group}
 
 

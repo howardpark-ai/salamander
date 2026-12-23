@@ -130,13 +130,12 @@ function hookTerminalClipboard(frame) {
 
 // ---- The terminal's face (hookTerminalFont) and the Shell's key log (hookShellTerminal) ----
 
-// The font file is the one the pages themselves load (static/fonts, @font-face in index.html). ttyd's frame is served from /tty/, so a relative
-// URL would resolve there: the address is made absolute from this script's own (static/termclip.js?v=<build>), which also keeps the cache-busting
-// `v` and whatever path prefix the app is served under.
+// The font file is the one the pages themselves load (static/fonts, @font-face in index.html), by the versioned address the page's
+// <meta name="sala-term-font"> names, so the browser keeps one copy. ttyd's frame is served from /tty/, so a relative URL would
+// resolve there: the address is made absolute from the page's base, which also keeps whatever path prefix the app is served under.
 const TERM_FONT_URL = (() => {
-  const own = document.currentScript && document.currentScript.src;
-  try { return new URL("fonts/D2Coding-Regular.woff2" + new URL(own).search, own).href; }
-  catch { return new URL("static/fonts/D2Coding-Regular.woff2", document.baseURI).href; }
+  const named = document.querySelector?.('meta[name="sala-term-font"]')?.content || "static/fonts/D2Coding-Regular.woff2";
+  try { return new URL(named, document.baseURI).href; } catch { return named; }
 })();
 const TERM_FONT_FAMILY = '"D2Coding", Consolas, monospace';
 const TERM_FONT_SIZE = 14;
