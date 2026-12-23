@@ -403,7 +403,9 @@ window.SalaAnswerFrame = (() => {
   const stepBoxOf = (it) => it.stepBox || (it.stepBox = el("div", { class: "ans-step", hidden: true }));
   async function readStep(it, e) {
     const r = e.r;
-    const changed = e.changed;   // a change the stream said before this read: the server's kept copy may be from before it, so the board is asked
+    // a change the stream said before this read: the server's kept copy may be from before it, so the board is asked. A first read has no mark of its
+    // own, and another reader's copy stays on the server for STEP_FRESH, so a change said that lately counts for it
+    const changed = e.changed || (!e.at && Date.now() - saidAt < STEP_FRESH);
     e.changed = false;           // set again by one said while this read is under way
     if (changed) e.fresh = true;
     let ok = false;              // a read that answers with the item as it is now
@@ -455,7 +457,8 @@ window.SalaAnswerFrame = (() => {
   const due = (e, rev) => !e.busy && !document.hidden && ((rev !== undefined && rev !== e.rev) || (Date.now() - e.at >= STEP_FRESH && !(e.ok && window.SalaLive && SalaLive.serving())));
   // a copy with no revision has only the stream's word that something changed: the first draw once it is STEP_FRESH old reads it again. The mark is kept
   // apart from `ok`, which a read under way sets when it lands
-  for (const topic of ["chat", "board"]) window.SalaLive?.on(topic, () => { for (const e of steps.values()) if (e.rev === undefined) { e.changed = true; e.ok = false; } });
+  let saidAt = 0;   // when the stream last said so
+  for (const topic of ["chat", "board"]) window.SalaLive?.on(topic, () => { saidAt = Date.now(); for (const e of steps.values()) if (e.rev === undefined) { e.changed = true; e.ok = false; } });
   // a read is asked for: `rev` is the revision it is made at, and past the first read of a copy a new one asks the board, not the server's copy
   function askFor(it, e, rev) {
     if (rev !== undefined && rev !== e.rev && e.at) e.fresh = true;
