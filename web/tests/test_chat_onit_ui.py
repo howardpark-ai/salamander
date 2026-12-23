@@ -199,7 +199,7 @@ def test_a_very_long_title_is_cut_with_an_ellipsis_and_the_row_stays_two_rows_wi
 def test_a_line_taken_off_leaves_the_list_and_the_count_follows(served, browser, monkeypatch, size):
     open_strip(browser, served, monkeypatch, size)
     change(browser, motion=promises()[2:])
-    assert wait_for(browser, f"{ONIT_TAB}.textContent.trim() === 'Waiting for an answer · 2'", 10.0)
+    assert wait_for(browser, f"{ONIT_TAB}.textContent.trim() === 'Answer in preparation · 2'", 10.0)
     s = state(browser)
     assert s["tabs"][0]["text"] == "Your move · 2", s
     got = browser.evaluate(ROWS)
@@ -210,7 +210,7 @@ def test_a_line_taken_off_leaves_the_list_and_the_count_follows(served, browser,
 def test_a_korean_page_names_the_band_and_words_the_rows_and_hides_it_with_no_row(served, browser, monkeypatch, size):
     open_strip(browser, served, monkeypatch, size)
     browser.evaluate("SalaI18n.setLang('ko'); ''")
-    band = cp(0xB2F5, 0x20, 0xAE30, 0xB2E4, 0xB9AC, 0xB294, 0x20, 0xC911)
+    band = cp(0xB2F5, 0xBCC0, 0x20, 0xC900, 0xBE44, 0x20, 0xC911)
     assert wait_for(browser, f"{ONIT_TAB}.textContent.trim() === {json.dumps(band + ' · 4')}", 10.0), state(browser)
     s = state(browser)
     assert s["tabs"][0]["text"] == cp(0xB0B4, 0x20, 0xCC28, 0xB840) + " · 2", s

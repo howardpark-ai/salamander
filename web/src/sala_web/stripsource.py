@@ -17,7 +17,7 @@ A line, as `shape` gives it:
   answer  answer-ready: the uuid of the held reply
   mid     the message's transcript uuid
 
-The "Waiting for an answer" panel is not built here: it lists the open promise records and the held replies (promiserows.py).
+The "Answer in preparation" panel is not built here: it lists the open promise records and the held replies (promiserows.py).
 
 The stackshot-message guard. A stackshot message to a peer is work only when its reply can be paired with it by the message's id (the sender's result says
 `message id m-...`, stripfacts puts those ids on the launch as `ids`, and the peer's reply names the id in its header). A message whose result carried no id
@@ -39,6 +39,7 @@ import logging
 import threading
 from pathlib import Path
 
+from . import chatstore
 from . import chatsuperseded as CS
 from . import chatturns as CT
 from . import config as CFG
@@ -110,6 +111,20 @@ def _with_store(facts: dict, state_dir: Path, name: str | None, now: float, cach
         return facts
     cache["store"] = key if done is facts else None
     return done
+
+
+def _sends_only(facts: dict, base: dict, since_ms: int | None) -> dict:
+    """`facts` less the words of the transcript's replies (`base`: the facts as the transcript gave them) written from the chat session's switch on
+    (chatstore.sends_only_since): the chat draws none of them (chatthread.without_free_words), so none is offered as a row's answer and none heads a row. Its row
+    waits on, as for a final reply the store holds as unsent (panelstore.py). This holds with no store line yet (the Stop has not run) and with
+    SALA_CHAT_FROM=transcript; the store's own lines, the sent ones, stay."""
+    if since_ms is None:
+        return facts
+    theirs = {r.get("uuid") for r in base.get("replies", [])}
+    late = lambda r: r.get("uuid") in theirs and not r.get("void") and r.get("ts", 0) * 1000 >= since_ms
+    if not any(map(late, facts.get("replies", []))):
+        return facts
+    return {**facts, "replies": [{**{k: v for k, v in r.items() if k != "text"}, "void": True, "unsent": True} if late(r) else r for r in facts["replies"]]}
 
 
 def _held(base: dict, rows: list[dict], state_dir: Path, name: str | None, now: float, cache: dict, path: Path, owner: str) -> list[dict]:
@@ -187,11 +202,14 @@ def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: d
         name = CFG.chat_session() if store_on else None
         key = (str(path), t[:2] if t else None, d[0] if d else None, facts["session"]["state"], int(now // BUCKET), gone_stamp,
                PS.stamp(state_dir, name), owner)
+        since = chatstore.sends_only_since(state_dir, CFG.chat_session())      # whichever place the chat reads from
+        key += (since,)
         memo = cache.setdefault("memo", {})
         got = memo.get(key)
         if got is None:
             base = facts
             facts = _with_store(facts, state_dir, name, now, cache, (str(path), t[:2] if t else None))
+            facts = _sends_only(facts, base, since)
             projected = SP.project(visible(facts), now)
             kept = list(reversed(projected))       # newest first, all of them
             out = [shape(r) for r in kept]

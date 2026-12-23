@@ -1,4 +1,4 @@
-"""The "Waiting for an answer" panel as a view of the open promise records (promises.py, promiserows.py, promisewatch.py, chatpage.panel).
+"""The "Answer in preparation" panel as a view of the open promise records (promises.py, promiserows.py, promisewatch.py, chatpage.panel).
 
 Held here:
   - rows: a prompt alone is no row; one message of his is one row, however many promises it got; a record that names no message has its own; the count is the rows;
@@ -514,8 +514,10 @@ def test_a_promise_not_to_be_answered_in_this_chat_opens_no_record(root, monkeyp
     CS.write_reply(root, NAME, "[pre-answer] Looking for the relay.", ts_ms=T + 3)
     assert PM.all_records(root) == []
     ask(root, "check the demo build", T + 4)
-    rid = promise(root, T + 5)
-    assert [r["id"] for r in PM.all_records(root)] == [rid]
+    promise(root, T + 5)      # the chat session's final reply is not in its chat: only what it sends promises there
+    assert PM.all_records(root) == []
+    rid, _ = CS.write_send(root, NAME, "Looking. Back soon.", send="answer", owner="Rowan", interim=True, ts_ms=T + 6)
+    assert len(PM.all_records(root)) == 1 and [line["id"] for line in CS.lines(root, NAME) if line.get("send")] == [rid]
 
 
 def old_records(root):

@@ -383,7 +383,7 @@ window.SALA_I18N_EN = {
   "chat.onit.unfold": "Show the waiting list",
   "chat.onit.oldest": "oldest {time}",
   "chat.onit.many": "{n} promised answers on this row",
-  "chat.onit.line": "Waiting for an answer · {n}",
+  "chat.onit.line": "Answer in preparation · {n}",
   "chat.onit.untitled": "Request",
   "chat.onit.note": "What the assistant has said it will report back on in this chat. When it is done, the line leaves this list; what waits for you is in the {group} list. Tap a line marked Reply ready and the session checks where it stands now and answers at the bottom of the chat. The tap shows only a short bubble marked with an arrow on your side. If no session is running, nothing is sent and the original message is shown under this list instead.",
   "chat.onit.arrivedNote": "Arrived means the answer is here but has not been on your screen yet. Tap the line to go to it; once the answer is on screen, the line goes.",
@@ -1129,7 +1129,7 @@ window.SALA_I18N_EN = {
   "v3.rail.tabs": "Main places",
   "v3.strip.page": "Open item page",
   "v3.side.home": "sala, go to the chat",
-  "v3.side.onit": "Waiting for an answer",
+  "v3.side.onit": "Answer in preparation",
   "v3.side.toggle": "Sidebar",
   "v3.work.label": "Working",
   "ui.hx.lastFired": "Last fired",
@@ -1156,5 +1156,8 @@ window.SALA_I18N_EN = {
   "v3.item.canvas.collapse": "Collapse",
   "v3.item.canvas.none": "The preview is not available.",
   "v3.item.canvas.frame": "Canvas preview",
-  "v3.choice.from": "{name} is waiting for your choice"
+  "v3.choice.from": "{name} is waiting for your choice",
+  "v3.pull.refreshing": "Refreshing",
+  "v3.pull.kept": "Not refreshed: unsent input is kept",
+  "v3.pull.failed": "Could not refresh"
 };

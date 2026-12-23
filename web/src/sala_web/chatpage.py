@@ -5,7 +5,7 @@ Pure functions over what the server already reads, so each can be tested alone:
   cards(text, host)   the link cards under a message: a /mockup/<n> link of this site and a claude.ai artifact link (chatkeep.with_cards)
   waiting(board_doc, your_move)    the owner's moves: stackshot's whole Your move list (yourmove.py) when there is one, else the board feed (board.py's cache)
   assemble(...)                    the whole answer: whether a session is set, its name, whether it is live, sleeping or absent and works, the count of kept-back lines,
-                                   the moves, and the rows of the "Waiting for an answer" panel: the session's open promise records (promiserows.py)
+                                   the moves, and the rows of the "Answer in preparation" panel: the session's open promise records (promiserows.py)
 
 No address is ever fetched from here and no file is read for a card: a /mockup/<n> card has no title (the page says "Canvas <n>"; the address answers a
 redirect to the canvas), and an artifact link's title is the link text or nothing (the page says "Claude artifact").
@@ -112,7 +112,7 @@ def panel(state_dir: Path, name: str, sess, projects_dir: Path, owner: str, now_
     records = [r for r in mine if r.get("state") == PM.OPEN]
     removed = [r for r in mine if r.get("why") == PM.REMOVED]
     known = records + removed      # a removed record's kept reply is looked up too: held back, it goes with the row
-    answered, held = {}, []
+    answered, earlier, held = {}, {}, []
     try:
         # the store is read again only when its file or the set of open records changed: a poll every few seconds does not parse the day's lines each time
         key = (PS.stamp(state_dir, name), SUP.stamp(state_dir), tuple(sorted(r["id"] for r in known)))
@@ -120,8 +120,10 @@ def panel(state_dir: Path, name: str, sess, projects_dir: Path, owner: str, now_
         if known and (memo is None or memo[0] != key):
             got = CST.lines(state_dir, name)
             gone = {i for i, s in CST.send_states(got, SUP.released_at(state_dir)).items() if s == DQ.WITHDRAWN}
-            memo = cache["promise-answered"] = (key, {i: lines[-1]["id"] for i, lines in PM.answered([r for r in got if r["id"] not in gone], known).items()})
-        answered = memo[1] if known else {}
+            found = PM.answered([r for r in got if r["id"] not in gone], known)
+            memo = cache["promise-answered"] = (key, {i: lines[-1]["id"] for i, lines in found.items()}, {i: [d["id"] for d in lines[:-1]] for i, lines in found.items()})
+        if known:
+            answered, earlier = memo[1], memo[2]
     except Exception as ex:      # noqa: BLE001
         log.warning("promise panel: replies not read: %s", type(ex).__name__)
     if sess is not None:
@@ -134,7 +136,7 @@ def panel(state_dir: Path, name: str, sess, projects_dir: Path, owner: str, now_
             drawn = promisewatch.drawn_ids(state_dir, name, {*answered.values(), *prompts}, sess, projects_dir, owner, cache.setdefault("drawn", {}))
         except Exception as ex:      # noqa: BLE001 - the row then aims at the store line's own id, or the prompt's noted one
             log.warning("promise panel: the arrived rows' places not read: %s", type(ex).__name__)
-    return PW.compute(records, answered, held, removed, drawn)
+    return PW.compute(records, answered, held, removed, drawn, earlier)
 
 
 def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, zone, now_ms: int, board_doc: dict, cache: dict,
@@ -144,7 +146,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     session). `cache` (a dict kept by the caller) holds the last read of a transcript, keyed by its size and time, so a poll of an unchanged
     file costs a stat (the strip's counts). `your_move`: the owner's whole Your move list when stackshot's read has one (yourmove.py), else None.
     `group`: stackshot's own name for that group, {"en", "ko"}, when its answer carried one (yourmove.py), else None: the strip's words use it in place of sala's own.
-    `motion` in the answer: the rows of the "Waiting for an answer" panel, one view of the session's open promise records and held replies (promiserows.py): nothing
+    `motion` in the answer: the rows of the "Answer in preparation" panel, one view of the session's open promise records and held replies (promiserows.py): nothing
     else makes a row, and nothing here closes a record (promisewatch.py does). `count` is the length of `motion`. `rendered_dir`: sala's state directory, with the records, the
     chat store and the delivered log (chatrendered.py). `not_reached`: the boards the feeds could not read, [{"board", "reason"}] (board.not_reached), passed on as
     `notReached` (only when there is one): the strip says so for each, never leaves a board out unsaid."""

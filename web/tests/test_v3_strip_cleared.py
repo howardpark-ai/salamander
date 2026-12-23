@@ -84,5 +84,5 @@ def test_the_popup_rows_press_the_pages_own_buttons_and_are_drawn_at_every_width
 
 
 def test_the_new_label_is_in_both_tables_and_the_korean_is_escaped():
-    assert EN["v3.side.onit"] == "Waiting for an answer" and KO["v3.side.onit"] != EN["v3.side.onit"]
+    assert EN["v3.side.onit"] == "Answer in preparation" and KO["v3.side.onit"] != EN["v3.side.onit"]
     assert re.search(r'"v3\.side\.onit": "(\\u[0-9a-f]{4}| )+"', (S / "i18n-ko.js").read_text())

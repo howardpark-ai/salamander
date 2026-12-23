@@ -42,12 +42,12 @@ window.SalaAppLinks = (() => {
     return null;
   }
 
-  // `form` "link": the board's home page with the item or canvas open; "page": an item's own page, under which its answer frame is
+  // an item: its page, under which its answer frame is. A canvas: with `form` "link" the board's home page with it open, with "page" as it came
   function rewrite(url, at, form) {
     const t = target(url, at);
     if (!t) return url;
-    if (form === "page") return t.item ? at.here + (t.name === at.home ? "" : "/" + t.name) + "/items/" + t.item : url;
-    if (t.item) return at.here + "/?item=" + t.name + "/" + t.item;
+    if (t.item) return at.here + "/" + t.name + "/items/" + t.item;   // the item's one address, the home board's too
+    if (form === "page") return url;
     return at.here + "/?board=" + t.name + "&canvas=" + t.canvas + (t.version ? "&v=" + encodeURIComponent(t.version) : "");
   }
 

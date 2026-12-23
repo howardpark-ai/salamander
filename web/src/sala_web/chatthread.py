@@ -46,7 +46,8 @@ A TURN WITH NO REPLY. These end a turn without one, so the next delivered line s
 When no such line exists (an interrupt that wrote none, an API error, a restart) the turn stays open, and the next delivered message's reply counts as its own.
 
 A SEARCH RESULT'S MESSAGE (`entry=<pos>`, entry_answer): the one message at the result's line is read on its own, as the session's page draws it, from this
-session's transcript or, with `session`, another one in the same folder.
+session's transcript or, with `session`, another one in the same folder. A turn's own words written after the chat session's switch are no part of the
+answer (without_free_words); an API error's line stays.
 
 PAGES hold whole turns and every cursor is a line's start, as in chatkeep. A read starts at a line that starts a turn, so a page, an older page and the
 live appends (read_from) give the same thread. The end of the file is read in segments, newest first, none read twice, and a page stops growing at
@@ -340,6 +341,8 @@ class Selector(CK.Keeper):
             if self.rest:
                 blocks += [b for b in m["blocks"] if b["kind"] == "file_image"] + _files(msg.get("content")) + _questions(msg.get("content"))
         out = CK._strip_mark({**m, "blocks": blocks}, self.mark) if blocks else None
+        if out and msg.get("model") == "<synthetic>":
+            out["error"] = True      # the CLI's words, not the session's (without_free_words keeps them)
         return [out] if out and out["blocks"] else []
 
 
@@ -652,7 +655,34 @@ def _tail(path: Path, sid: str, owner: str, n: int, cache: dict, rest: bool, dra
     return hit[1], hit[2]
 
 
-def entry_answer(*, name: str, sess, projects_dir: Path, at, session: str | None, host: str) -> dict:
+def without_free_words(messages: list[dict], since_ms: int | None) -> list[dict]:
+    """`messages` less the words the chat session wrote from `since_ms` on (chatstore.sends_only_since; None: all of them): its turns' text, mid-turn or final,
+    reaches the chat only as a sent line, which is the store's and not one of these. Files, question cards, errors, interrupts and command output stay."""
+    if since_ms is None:
+        return messages
+    out = []
+    for m in messages:
+        if m["role"] != "assistant" or m.get("error") or m.get("interrupt") or m.get("output") or _epoch(m.get("ts")) * 1000 < since_ms:
+            out.append(m)
+            continue
+        blocks = [b for b in m["blocks"] if b["kind"] != "text"]
+        if blocks:
+            out.append({**m, "blocks": blocks})
+    return out
+
+
+def _api_error_at(path: Path, at: int) -> bool:
+    """Whether the transcript line at byte `at` is the one a request that ended in an API error leaves."""
+    with path.open("rb") as f:
+        f.seek(at)
+        try:
+            d = json.loads(f.readline())
+        except ValueError:
+            return False
+    return isinstance(d, dict) and d.get("isApiErrorMessage") is True
+
+
+def entry_answer(*, name: str, sess, projects_dir: Path, at, session: str | None, host: str, state_dir: Path | None = None) -> dict:
     """The answer of GET /api/chat/thread for the configured chat session `name` (`sess`: its Session, live or sleeping, or None); at most one of `before`,
     `around` and `after` is given, and a bad one raises TR.BadCursor. Returns {"session", "messages", the transcript route's paging keys, "later" (newest page
     only: seconds until the page asks again while a reply waits for its Stop hooks), "busy", "cards": {uuid: link cards}}. `rest`: the route's `replies=1`.
@@ -666,7 +696,10 @@ def entry_answer(*, name: str, sess, projects_dir: Path, at, session: str | None
             path, sid = (other, session) if other is not None and other.is_file() else (None, sid)
         m = TR.read_entry(path, sid, at) if path is not None else None
         if m is not None:
-            msgs = OB.tap_view(CK.with_cards([dict(m)], host))   # a tap on a ready row is drawn as its short bubble, never as the page's instruction (outbox.tap_view)
+            from . import chatstore as CS      # here, not at the top: chatstore's compare reads this module
+            since = None if _api_error_at(path, int(at)) else CS.sends_only_since(state_dir, name)
+            msgs = [dict(x) for x in without_free_words([m], since)]      # one line read on its own keeps the thread's rule on a turn's own words
+            msgs = OB.tap_view(CK.with_cards(msgs, host))   # a tap on a ready row is drawn as its short bubble, never as the page's instruction (outbox.tap_view)
     return {"session": name, "messages": msgs, "entry": True, "busy": False,
             "cards": {m["uuid"]: m["cards"] for m in msgs if "cards" in m}}
 
@@ -703,6 +736,8 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
             msgs, cursor, at_start = read_before(path, sid, owner, before, n, rest, draw)
             page = {"messages": msgs, "before": cursor, "start": at_start}
         open_ = working and is_open(path, sid, owner)
-    msgs = OB.tap_view(CK.with_cards([dict(m) for m in page["messages"]], host))
+    from . import chatstore as CS      # here, not at the top: chatstore's compare reads this module
+    shown = without_free_words(page["messages"], CS.sends_only_since(state_dir, name))
+    msgs = OB.tap_view(CK.with_cards([dict(m) for m in shown], host))
     return {"session": name, **page, "messages": msgs, "busy": working and open_,
             "cards": {m["uuid"]: m["cards"] for m in msgs if "cards" in m}}

@@ -7,6 +7,7 @@ from __future__ import annotations
 import pytest
 
 from conftest import CHAT_READY
+from helpers_board_items_ui import wait_for
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 
 FRONT = {"name": "demo", "role": "front", "lane": "subscription-1", "status": "idle"}
@@ -30,10 +31,13 @@ PRESS = f"""(() => {{
 def test_a_press_on_an_item_link(served, browser, monkeypatch, ua, listed, moved):
     monkeypatch.setenv("SALA_BOARD_URL", BOARD)
     monkeypatch.setenv("SALA_BOARD_ORIGINS", served["url"] if listed else "")
-    served["settings"].stackshot_web, served["settings"].home_board = BOARD, "home"
+    served["settings"].stackshot_web, served["settings"].home_board = BOARD, "quay"
     browser.send("Emulation.setUserAgentOverride", {"userAgent": ua})
     browser.open(f"{served['url']}/v3/s/demo")
     browser.wait_ready(CHAT_READY)
-    assert browser.evaluate(PRESS) == (served["url"] + "/?item=home/7" if moved else BOARD + "/items/7")
+    assert browser.evaluate(PRESS) == (served["url"] + "/quay/items/7" if moved else BOARD + "/items/7")
     page = browser.evaluate(f"SalaAnswerFrame.address('{BOARD}/items/7').page")
-    assert page == (served["url"] if moved else BOARD) + "/items/7"
+    assert page == (served["url"] + "/quay" if moved else BOARD) + "/items/7"
+    if moved:   # the tap, followed: the page lands on the item's one address, with no home page between
+        browser.evaluate_navigating(f"const a = document.createElement('a'); a.href = '{BOARD}/items/7/brief'; document.body.append(a); a.click()")
+        assert wait_for(browser, f"location.href === '{served['url']}/quay/items/7'", 10.0), browser.evaluate("location.href")

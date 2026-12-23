@@ -155,7 +155,7 @@ def _input(r: dict) -> tuple[str, bool, bool]:
 
 def _replies(raw: list[dict], session: str, memo: dict | None = None, rows: list[dict] | None = None) -> list[dict]:
     """The replies of `session` that the chat draws, oldest first: a store line from the session (to the owner or to sessions only: the turn decides what it is,
-    as in the transcript), status ok (a voided line is refused), not `covered` by a send of its turn, that the screen does not hide as a void reply (chatview.void_ids, chatkeep.is_void). Each is
+    as in the transcript), status ok (a voided line is refused), not `covered` by a send of its turn and not `unsent` (the chat session's own, send-only), that the screen does not hide as a void reply (chatview.void_ids, chatkeep.is_void). Each is
     {"id", "ts", "body", "by", "scheduled", "sent"}: `sent` is a line `sala chat send` wrote (it has `send` too, its kind, and is never a void reply), `by` is who started the turn it answers ("human" or "other"), `scheduled` whether that was a scheduled turn. The turns
     are told as chatturns._turns_of tells them: an input line of the owner opens a turn (or takes an open one), a delivered line opens one only when none is open,
     a hook's follow-up reopens the turn that closed (and changes nothing else), and a line of the session closes it. A reply with no input line before it (the
@@ -185,7 +185,7 @@ def _replies(raw: list[dict], session: str, memo: dict | None = None, rows: list
         elif r["from"] == session:
             live, replied = False, True                     # a reply of the session closes its turn
             ts = r.get("ts")
-            if r["status"] != "ok" or r["id"] in hidden or r.get("covered") or type(ts) is not int or ts > horizon:
+            if r["status"] != "ok" or r["id"] in hidden or r.get("covered") or r.get("unsent") or type(ts) is not int or ts > horizon:
                 continue
             body = r["body"] if isinstance(r["body"], str) else ""
             if r.get("to") == "sessions":
@@ -267,7 +267,7 @@ def store_latest(root: Path, session: str, owner: str | None = None) -> int | No
         return times[-1] if times else None
 
 
-def _feed(lines: list[dict], owner: str, strict: bool, draw: frozenset = frozenset()) -> list[dict]:
+def _feed(lines: list[dict], owner: str, strict: bool, draw: frozenset = frozenset(), cut: int | None = None) -> list[dict]:
     """The replies (chatturns.reply_of's {"text", "ts", "uuid"}) of `lines`, in file order, that the chat view draws for `owner`."""
     kp = CK.Keeper("", owner, False, draw)
     out: list[dict] = []
@@ -276,15 +276,16 @@ def _feed(lines: list[dict], owner: str, strict: bool, draw: frozenset = frozens
         if d.get("type") != "assistant" or not any(m.get("role") == "assistant" for m in shown):
             continue
         r = CT.reply_of(d, strict)
-        if r is not None and r["ts"] is not None:
+        if r is not None and r["ts"] is not None and (cut is None or r["ts"] < cut):
             out.append(r)
     return out
 
 
 def visible_replies(path: Path, owner: str, strict: bool = False, since_ms: int | None = None, limit: int = TR.REPLY_COUNT_MAX,
-                    first: int = TR.REPLY_TAIL, cap: int = TR.REPLY_TAIL_MAX, stats: dict | None = None, draw: frozenset = frozenset()) -> list[dict]:
+                    first: int = TR.REPLY_TAIL, cap: int = TR.REPLY_TAIL_MAX, stats: dict | None = None, draw: frozenset = frozenset(), cut: int | None = None) -> list[dict]:
     """The replies the owner would see at the end of the transcript, oldest first, as far back as the scan has to look. With `since_ms` it looks back until
     it has read a closing reply that is not newer (or holds `limit` newer ones); without, until it has found one reply the owner would see.
+    `cut` (chatstore.sends_only_since): the chat draws no turn's words written from then on, so none of those replies is one he would see.
     `stats["widened"]` is set to whether the scan went beyond the first window."""
     try:
         size = path.stat().st_size
@@ -301,7 +302,7 @@ def visible_replies(path: Path, owner: str, strict: bool = False, since_ms: int 
                 if r is not None and r["ts"] is not None:
                     anchor = (i, r["ts"])
                     break
-        out = _feed(lines if anchor is None else lines[anchor[0] + 1:], owner, strict, draw)
+        out = _feed(lines if anchor is None else lines[anchor[0] + 1:], owner, strict, draw, cut)
         if since_ms is not None:
             newer = sum(1 for r in out if r["ts"] > since_ms)
             done = newer >= limit or (anchor is not None and anchor[1] <= since_ms)
@@ -315,12 +316,13 @@ def visible_replies(path: Path, owner: str, strict: bool = False, since_ms: int 
 
 
 def count_since(path: Path, owner: str, since_ms: int, strict: bool = False, limit: int = TR.REPLY_COUNT_MAX,
-                first: int = TR.REPLY_TAIL, cap: int = TR.REPLY_TAIL_MAX, stats: dict | None = None, draw: frozenset = frozenset()) -> int:
+                first: int = TR.REPLY_TAIL, cap: int = TR.REPLY_TAIL_MAX, stats: dict | None = None, draw: frozenset = frozenset(),
+                cut: int | None = None) -> int:
     """How many replies newer than `since_ms` the owner would see, at most `limit` (the chat session's transcript.count_replies_since)."""
-    return min(limit, sum(1 for r in visible_replies(path, owner, strict, since_ms, limit, first, cap, stats, draw) if r["ts"] > since_ms))
+    return min(limit, sum(1 for r in visible_replies(path, owner, strict, since_ms, limit, first, cap, stats, draw, cut) if r["ts"] > since_ms))
 
 
-def latest(path: Path, owner: str, stats: dict | None = None, draw: frozenset = frozenset()) -> dict | None:
+def latest(path: Path, owner: str, stats: dict | None = None, draw: frozenset = frozenset(), cut: int | None = None) -> dict | None:
     """The latest reply the owner would see: {"uuid", "ts"} (the chat session's transcript.latest_reply); None when there is none within the scan."""
-    got = visible_replies(path, owner, stats=stats, draw=draw)
+    got = visible_replies(path, owner, stats=stats, draw=draw, cut=cut)
     return {"uuid": got[-1]["uuid"], "ts": got[-1]["ts"]} if got else None

@@ -16,10 +16,12 @@ import pytest
 from sala_web import chatcausal as CC
 from sala_web import chatpage as CP
 from sala_web import chatstore as CS
+from sala_web import chatrendered as RN
 from sala_web import chatsuperseded as SUP
 from sala_web import chatunread as CU
 from sala_web import deliveryqueue as DQ
 from sala_web import promises as PM
+from sala_web import promisewatch as PWA
 from sala_web import stripsource as SS
 from test_chat_send import NAME, SESS, _rm_tmp, at, box, final_to, hook, lines, no_age_roll, ok, projects, screen, send, sent      # noqa: F401 - fixtures
 from test_chatturns import human, queued
@@ -118,11 +120,11 @@ def test_news_holds_the_next_answer(box):
     assert queue(box) == {"A release went out.": DQ.SHOWN, "All green.": DQ.WAITING}
 
 
-def test_a_final_reply_shown_in_the_chat_holds_the_next_send(box):
+def test_a_final_reply_is_not_a_chat_line_and_holds_no_send(box):
     hook(box, "prompt", prompt="Status?")
-    assert final_to(box, "All green.") == "user"
+    assert final_to(box, "All green.") == "sessions"
     ok(send(box, "One more.", "--kind", "answer"))
-    assert queue(box) == {"One more.": DQ.WAITING}
+    assert queue(box) == {"One more.": DQ.SHOWN}
 
 
 # ── what reads the queue ───────────────────────────────────────────────────────
@@ -176,6 +178,94 @@ def test_the_row_of_a_waiting_answer_is_the_promise_row_it_keeps(box, tmp_path, 
     assert (row["id"], row["state"], row["answer"], row["pressable"]) == (q, "answer-ready", a, True)
 
 
+# ── one promise is one row, however many of its messages are held ──
+def promised(box, *, first="Answer A."):
+    """His message and an interim for it, sent after `first` (None: the interim is the first send, so the chat shows it). The ids of the interim."""
+    CS.write_input(box[0], NAME, "Why did the sync stop?", "hook-prompt", ts_ms=at(1))
+    if first:
+        CS.write_send(box[0], NAME, first, send="answer", owner="Rowan", ts_ms=at(2))
+    return CS.write_send(box[0], NAME, "Looking at the sync.", send="answer", interim=True, owner="Rowan", ts_ms=at(3))[0]
+
+
+def reply(box, to, body="The token had expired.", minute=4, **kw):
+    return CS.write_send(box[0], NAME, body, send="answer", to_id=to, owner="Rowan", ts_ms=at(minute), **kw)[0]
+
+
+def settle(box, tmp_path, transcript, *drawn):
+    """The page reports `drawn`, and the server takes its round."""
+    RN.record(box[0], NAME, [{"id": i, "kind": "assistant", "text": "shown"} for i in drawn])
+    PWA.reconcile(box[0], NAME, LIVE, projects(tmp_path, transcript), "Rowan", {}, at(29))
+    PWA.release_held(box[0], NAME, LIVE, projects(tmp_path, transcript), "Rowan", {}, at(29))
+
+
+HIS = [human("Why did the sync stop?", 1)]
+
+
+def test_a_held_interim_and_its_held_answer_are_one_row_that_opens_the_answer(box, tmp_path, no_age_roll):
+    q = promised(box)
+    a = reply(box, q)
+    (row,) = panel(box, tmp_path, HIS)
+    assert (row["id"], row["state"], row["answer"], row["pressable"]) == (q, "answer-ready", a, True)
+
+
+def test_every_held_answer_of_one_promise_is_in_its_one_row(box, tmp_path, no_age_roll):
+    q = promised(box)
+    reply(box, q, "The token had expired.")
+    b = reply(box, q, "It is renewed now.", 5)
+    (row,) = panel(box, tmp_path, HIS)
+    assert (row["id"], row["state"], row["answer"]) == (q, "answer-ready", b)
+
+
+def test_two_promises_stay_two_rows(box, tmp_path, no_age_roll):
+    q = promised(box)
+    CS.write_input(box[0], NAME, "And the disk?", "peer", ts_ms=at(5))
+    r = CS.write_send(box[0], NAME, "Looking at the disk.", send="answer", interim=True, owner="Rowan", ts_ms=at(6))[0]
+    reply(box, q, minute=7)
+    reply(box, r, "The disk is fine.", 8)
+    assert sorted(row["id"] for row in panel(box, tmp_path, HIS)) == sorted([q, r])
+
+
+def test_an_interim_already_drawn_and_a_held_answer_are_one_row(box, tmp_path, no_age_roll):
+    q = promised(box, first=None)
+    CS.write_send(box[0], NAME, "Unrelated.", send="news", owner="Rowan", ts_ms=at(4))      # shown after the interim: the answer waits behind it
+    b = reply(box, q, minute=5)
+    RN.record(box[0], NAME, [{"id": q, "kind": "assistant", "text": "shown"}])
+    (row,) = panel(box, tmp_path, HIS)
+    assert (row["id"], row["state"], row["answer"]) == (q, "answer-ready", b)
+    assert screen(box, tmp_path, HIS) == ["Why did the sync stop?", "Looking at the sync.", "Unrelated."]
+
+
+def test_a_tap_on_the_answer_releases_the_held_interim_with_it_and_no_row_comes_back(box, tmp_path, no_age_roll):
+    q = promised(box)
+    a = reply(box, q)
+    ids = PWA.release_ids(box[0], NAME, held_rows(box, tmp_path, HIS), a)
+    assert ids == [q, a]
+    SUP.add(box[0], ids, at(28) / 1000, key="released")
+    assert screen(box, tmp_path, HIS)[-2:] == ["Looking at the sync.", "The token had expired."]
+    settle(box, tmp_path, HIS, a)
+    assert panel(box, tmp_path, HIS) == []
+
+
+def test_an_answer_shown_before_the_held_interim_takes_the_row_and_the_interim_is_still_drawn(box, tmp_path, no_age_roll):
+    q = promised(box)
+    a = reply(box, q, soon=True)      # shown at once, past the one that waits
+    (row,) = panel(box, tmp_path, HIS)
+    assert (row["id"], row["state"], row["answer_mid"]) == (q, "arrived", a)
+    assert "Looking at the sync." not in screen(box, tmp_path, HIS)
+    settle(box, tmp_path, HIS, a)
+    assert panel(box, tmp_path, HIS) == []
+    assert "Looking at the sync." in screen(box, tmp_path, HIS)
+
+
+def test_an_interim_his_next_message_withdrew_is_not_brought_back(box, tmp_path, no_age_roll):
+    q = promised(box)
+    CS.write_input(box[0], NAME, "Still there?", "hook-prompt", ts_ms=at(5))
+    a = reply(box, q, minute=6)
+    settle(box, tmp_path, HIS, a)
+    assert panel(box, tmp_path, HIS) == []
+    assert "Looking at the sync." not in screen(box, tmp_path, HIS)
+
+
 def test_without_a_send_nothing_reads_a_queue(box):
     hook(box, "prompt", prompt="Status?")
     hook(box, "stop", last_assistant_message="All green.")
@@ -183,14 +273,14 @@ def test_without_a_send_nothing_reads_a_queue(box):
 
 
 # ── sends and the final reply, around a blocked Stop and turns no message of his started ──
-def test_a_blocked_reply_of_a_later_turn_with_no_input_line_is_not_hidden_by_an_earlier_send(box, no_age_roll):
+def test_no_reply_of_a_later_blocked_turn_is_counted_beside_the_send(box, no_age_roll):
     hook(box, "prompt", prompt="What now?")
     ok(send(box, "Restart it.", "--kind", "answer"))
     hook(box, "stop", last_assistant_message="I sent it.")
-    assert final_to(box, "The restart finished.") == "user"      # a later turn, started with no input line
-    assert final_to(box, "The restart has finished.", stop_hook_active=True) == "user"
-    assert final_to(box, "The restart is finished.", stop_hook_active=True) == "user"      # blocked twice
-    assert CU.store_count_since(box[0], NAME, 0, owner="Rowan") == 2
+    assert final_to(box, "The restart finished.") == "sessions"      # a later turn, started with no input line
+    assert final_to(box, "The restart has finished.", stop_hook_active=True) == "sessions"
+    assert final_to(box, "The restart is finished.", stop_hook_active=True) == "sessions"      # blocked twice
+    assert CU.store_count_since(box[0], NAME, 0, owner="Rowan") == 1
 
 
 def test_an_interim_sent_again_after_a_blocked_stop_keeps_one_promise(box):
@@ -277,9 +367,9 @@ def test_the_answer_to_a_message_typed_mid_turn_shows_once_the_session_has_read_
 def test_a_message_read_before_the_last_answer_opens_nothing(box, tmp_path):
     hook(box, "prompt", prompt="What happened?")
     transcript = [human("What happened?", timestamp=_iso())]
-    hook(box, "stop", last_assistant_message="The disk filled up.")
+    ok(send(box, "The disk filled up.", "--kind", "answer", **told(tmp_path, *transcript)))
     ok(send(box, "More on it.", "--kind", "answer", **told(tmp_path, *transcript)))
-    assert queue(box) == {"More on it.": DQ.WAITING}
+    assert queue(box) == {"The disk filled up.": DQ.SHOWN, "More on it.": DQ.WAITING}
 
 
 def command_typed() -> dict:
@@ -297,15 +387,16 @@ def command_queued() -> dict:
 def test_a_slash_command_is_not_a_message_of_his(box, tmp_path, command):
     hook(box, "prompt", prompt="What happened?")
     before = [human("What happened?", timestamp=_iso())]
-    hook(box, "stop", last_assistant_message="The disk filled up.")
+    ok(send(box, "The disk filled up.", "--kind", "answer", **told(tmp_path, *before)))
     ok(send(box, "Waiting before it.", "--kind", "answer", **told(tmp_path, *before)))
     ok(send(box, "Sent after it.", "--kind", "answer", **told(tmp_path, *before, command())))      # the store has no line for a command
-    assert queue(box) == {"Waiting before it.": DQ.WAITING, "Sent after it.": DQ.WAITING}
+    assert queue(box) == {"The disk filled up.": DQ.SHOWN, "Waiting before it.": DQ.WAITING, "Sent after it.": DQ.WAITING}
 
 
-def test_a_shown_send_stays_when_the_reply_that_opened_the_chat_is_refused(box):
+def test_a_shown_send_stays_when_the_turns_reply_is_refused(box):
     hook(box, "prompt", prompt="What happened?")
     ok(send(box, "News first.", "--kind", "news"))
+    ok(send(box, "I am looking.", "--kind", "answer", "--interim", "--soon"))
     hook(box, "stop", last_assistant_message="[pre-answer] I am looking.")
     ok(send(box, "The cause is the disk.", "--kind", "answer"))
     assert queue(box)["The cause is the disk."] == DQ.SHOWN
@@ -327,9 +418,9 @@ def test_a_send_does_not_wait_behind_a_reply_the_stop_hook_sent_back(box, tmp_pa
 def test_a_stop_hook_that_sent_back_an_earlier_reply_opens_nothing(box, tmp_path):
     hook(box, "prompt", prompt="What happened?")
     env = told(tmp_path, refused())
-    hook(box, "stop", last_assistant_message="The disk filled up.")
+    ok(send(box, "The disk filled up.", "--kind", "answer"))
     ok(send(box, "More on it.", "--kind", "answer", **env))
-    assert queue(box) == {"More on it.": DQ.WAITING}
+    assert queue(box) == {"The disk filled up.": DQ.SHOWN, "More on it.": DQ.WAITING}
 
 
 def test_a_message_of_a_picture_alone_is_his_message(box):

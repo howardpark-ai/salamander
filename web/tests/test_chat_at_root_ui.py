@@ -160,14 +160,14 @@ def test_the_notifications_switch_turns_on_on_a_page_the_worker_does_not_cover(p
 
 def test_an_item_link_pressed_in_the_app_at_the_root_opens_on_this_origin_s_board(page, served):
     board = "https://board.example.test"
-    served["settings"].stackshot_web, served["settings"].home_board = board, "home"
+    served["settings"].stackshot_web, served["settings"].home_board = board, "quay"
     page.send("Emulation.setUserAgentOverride", {"userAgent": APP})
     page.reload(CHAT_VIEW)
     to = page.evaluate(PRESS)
-    assert to == served["url"] + "/?item=home/7"   # a query at the root: the board's home, not the chat
+    assert to == served["url"] + "/quay/items/7"   # a path under the board's name: the board's page, not one of the chat's
     assert page.evaluate(f"SalaAddress.own(new URL('{to}'))") is None
     assert page.evaluate(f"SalaAddress.board.src(SalaAddress.board.view(new URL('{to}')))") == to
-    assert page.evaluate(f"SalaAnswerFrame.address('{board}/items/7').page") == served["url"] + "/items/7"
+    assert page.evaluate(f"SalaAnswerFrame.address('{board}/items/7').page") == to
 
 
 @pytest.mark.parametrize("address", ["/board?board=x", "/board??board=x"])

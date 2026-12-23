@@ -1,7 +1,7 @@
-"""The chat's "waiting for an answer" band, in a headless Chromium (skipped when none is installed; GitHub CI runs it).
+"""The chat's "Answer in preparation" band, in a headless Chromium (skipped when none is installed; GitHub CI runs it).
 
 The panel that lists the messages the owner sent that still wait for an answer (the rows of api/chat `motion`) is a BAND directly above the input, not a tab of the top bar:
-  - while a row waits the band is drawn above the input, its head says "Waiting for an answer" and the count, and the bar has no second tab for it any more;
+  - while a row waits the band is drawn above the input, its head says "Answer in preparation" and the count, and the bar has no second tab for it any more;
   - with no waiting row the band is not drawn at all and takes no room, and it goes when the last row leaves;
   - a tall list is capped at 40% of the window and scrolls inside the band, the head and the input staying in view;
   - a tap on a ready row asks the server to open that answer (the press route of the rows is unchanged);
@@ -20,7 +20,7 @@ from helpers_chat_session_view_ui import DESKTOP, PHONE, api_chat
 from helpers_v3_bar_ui import SCHEMES, open_at, steady
 
 STATIC = Path(__file__).resolve().parent.parent / "src" / "sala_web" / "static"
-WORDS_KO = "\\ub2f5 \\uae30\\ub2e4\\ub9ac\\ub294 \\uc911"   # the catalog file writes every character as an escape
+WORDS_KO = "\\ub2f5\\ubcc0 \\uc900\\ube44 \\uc911"   # the catalog file writes every character as an escape
 
 PRESS_SPY = """(() => { window.__press = []; const real = window.fetch;
   window.fetch = (u, o) => {
@@ -63,7 +63,7 @@ def at(browser, served, monkeypatch, scheme, motion, size=PHONE):
 def test_the_band_is_above_the_input_and_says_waiting_for_an_answer(served, browser, monkeypatch, scheme):
     m = at(browser, served, monkeypatch, scheme, held(2))
     assert m["shown"] and m["rows"] == 2, m
-    assert m["head"] == "Waiting for an answer \u00b7 2", m["head"]
+    assert m["head"] == "Answer in preparation \u00b7 2", m["head"]
     assert m["band"]["b"] <= m["input"]["t"] + 1, "the band sits above the input"
     assert m["band"]["l"] >= 0 and m["band"]["r"] <= m["innerW"] and m["scrollW"] <= m["innerW"], "no sideways scroll"
     assert m["tabs"] == ["chat-strip-tab-move"] and not m["onitTab"], "the bar keeps Your move only"
@@ -129,18 +129,18 @@ def test_the_count_is_on_the_sidebars_chat_entry_in_the_drawer(served, browser, 
     assert wait_for(browser, "document.body.classList.contains('side-open')", 10.0)
     assert wait_for(browser, "(document.getAnimations().forEach((a) => { try { a.finish(); } catch (e) {} }), document.getElementById('sidebar').getBoundingClientRect().left === 0)", 10.0)
     got = count_in_sidebar(browser)
-    assert got["shown"] and got["text"] == "3" and got["label"] == "Waiting for an answer, 3", got
+    assert got["shown"] and got["text"] == "3" and got["label"] == "Answer in preparation, 3", got
 
 
 def test_the_count_is_on_the_sidebars_chat_entry_on_a_wide_screen(served, browser, monkeypatch):
     at(browser, served, monkeypatch, "light", held(3), size=DESKTOP)
     assert wait_for(browser, "(() => { const n = document.querySelector('#v3-nav-onit'); return !!n && n.getBoundingClientRect().width > 0; })()", 10.0), browser.evaluate("document.documentElement.dataset.v3Side")
     got = count_in_sidebar(browser)
-    assert got["text"] == "3" and got["label"] == "Waiting for an answer, 3", got
+    assert got["text"] == "3" and got["label"] == "Answer in preparation, 3", got
 
 
 def test_the_korean_words_and_their_english_twin_are_in_the_catalogs():
     ko, en = (STATIC / "i18n-ko.js").read_text(encoding="utf-8"), (STATIC / "i18n-en.js").read_text(encoding="utf-8")
     assert f'"chat.onit.line": "{WORDS_KO} \\u00b7 {{n}}"' in ko and f'"v3.side.onit": "{WORDS_KO}"' in ko
-    assert '"chat.onit.line": "Waiting for an answer \u00b7 {n}"' in en and '"v3.side.onit": "Waiting for an answer"' in en
+    assert '"chat.onit.line": "Answer in preparation \u00b7 {n}"' in en and '"v3.side.onit": "Answer in preparation"' in en
     assert "chat.onit.none" not in ko and "chat.onit.none" not in en, "the empty line of the old tab is gone: a band with no row is not drawn"
