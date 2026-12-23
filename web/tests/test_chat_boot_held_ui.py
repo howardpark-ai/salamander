@@ -49,8 +49,8 @@ def test_another_address_is_not_held(served, browser, monkeypatch, size, path, l
     until(browser, f"!!document.body && document.body.classList.contains('{drawn}')")
     seen = frames(browser)
     assert not any(f["hold"] for f in seen)
-    first = next(f for f in seen if f["pick"])      # the served markup shows as it did, which also shows the recorder sees it when nothing hides it
-    assert (first["head"], first["chat"]) == (EN_T["ui.hdr.selectSession"], EN_T["ui.chat.pick"]), first
+    first = next(f for f in seen if f["blank"])     # the served markup shows as it did, which also shows the recorder sees it when nothing hides it
+    assert (first["head"], first["chat"]) == (EN_T["ui.hdr.selectSession"], ""), first
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -73,7 +73,7 @@ def test_another_sessions_load_is_the_same_with_a_chat_session_set(served, brows
     without, with_chat = got
     assert with_chat == without
     # the sequence as it is: the served markup first, the loading line under the session's own name, then its thread
-    assert without[0] == (EN_T["ui.hdr.selectSession"], EN_T["ui.chat.pick"]), without
+    assert without[0] == (EN_T["ui.hdr.selectSession"], ""), without
     assert (NAME, WORDS[lang]["app.loadingTranscript"]) in without and without[-1][0] == NAME, without
 
 
@@ -110,7 +110,7 @@ def test_a_sleeping_chat_session_shows_the_page_as_it_is(wake, served, browser, 
 
 
 def test_a_failed_read_of_the_sessions_shows_the_page_as_it_is(served, browser, monkeypatch):
-    prepare(browser, served, monkeypatch, fail=["api/sessions"])
+    prepare(browser, served, monkeypatch, fail=["api/chat/session"])   # the chat view reads its own row, not the list
     load(browser, served, monkeypatch, PHONE, "chat")
     said = EN_T["app.notRunning"].replace("{name}", NAME)
     until(browser, f"!!{NAME_EL} && {NAME_EL}.textContent === {json.dumps(said)} && {LET_GO}", 40.0)
@@ -120,7 +120,7 @@ def test_a_failed_read_of_the_sessions_shows_the_page_as_it_is(served, browser, 
 
 
 def test_a_failed_read_of_the_chat_lets_the_session_s_name_show_after_the_time_limit(served, browser, monkeypatch):
-    prepare(browser, served, monkeypatch, fail=["api/chat"])
+    prepare(browser, served, monkeypatch, fail=["api/chat$"])
     load(browser, served, monkeypatch, PHONE, "chat")
     until(browser, f"!!{NAME_EL} && {NAME_EL}.textContent === '{NAME}' && {LET_GO} && document.querySelectorAll('#chat > .msg').length >= 1", 40.0)
     seen = frames(browser)
@@ -135,7 +135,7 @@ def test_a_script_error_shows_the_page_as_it_is(served, browser, monkeypatch):
     until(browser, f"document.readyState === 'complete' && location.protocol === 'http:' && {LET_GO}")
     seen = frames(browser)
     assert released_at(seen) < 8000
-    assert seen[-1]["head"] == EN_T["ui.hdr.selectSession"] and seen[-1]["chat"] == EN_T["ui.chat.pick"], seen[-1]
+    assert seen[-1]["head"] == EN_T["ui.hdr.selectSession"] and seen[-1]["chat"] == "", seen[-1]
 
 
 @pytest.mark.parametrize("start, head", [("#s=demo-other", "demo-other"), ("#sessions", EN_T["common.overview"])], ids=["from-a-session", "from-the-overview"])

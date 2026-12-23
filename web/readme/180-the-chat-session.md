@@ -28,8 +28,15 @@ which the next write of the name's text removes). Every other session, every oth
 is drawn again by the entry's own 25-second read of `api/chat` (`chatMarks`). The span has its own ellipsis rule (`#title .name > span[title]`, `style.css`), so a long label is cut inside the bar and no box of the header ends outside the window. `tests/test_session_label.py` (the function and the script's text) and `tests/test_session_label_ui.py` (a
 headless Chromium) hold it.
 
+**The chat view reads no session list.** `GET /api/sessions` is read by the views that draw sessions: the Overview with its Machines and Usage tabs (which count the
+listed agents), a session's view, the New session forms and
+Search. The chat view (and Jobs, Harness and the board page) reads `GET /api/chat/session` instead, at the start, every 10 seconds and on return
+to the page: the chat session's row, unread count included, and the rows of the sessions a message held by the page waits for, so a held message still goes in
+while the chat is open. `chatboot.js` asks for it beside the thread. A view that draws sessions, opened from there, asks for the list then: a session's page and
+the New session forms wait for the first answer, the Overview is drawn at once and groups when it comes.
+
 **The load of its address.** The served markup is the page with no session ("Select a session", "Pick a session on the left."), in English until the script has applied the saved language, and `app.js` opens a session only after its reads. The chat's
-messages do not wait for those: on the same load `chatboot.js` asks for the thread as it runs, and the layer draws it as `app.js` starts (`SalaThreadLayer.early`), ahead of the session list, with no session selected. Opening that session keeps what is
+messages do not wait for those: on the same load `chatboot.js` asks for the thread as it runs, and the layer draws it as `app.js` starts (`SalaThreadLayer.early`), waiting for nothing else, with no session selected. Opening that session keeps what is
 on screen, and the stream's first `reset` takes it over; the first read asked after that is the one that settles the waiting bubbles. A refused or failed first read, or a switch to another view, drops it. So that the chat
 session's address does not show that first, `static/chatboot.js`, run in the head before the first paint, hides the header's name and the markup's placeholder on a load that is on its way to the chat session: `/chat` (the chat view's own address, and what a reload asks for), or a phone's or the installed app's launch with no address whose remembered view is that. It is visibility only (no box moves and nothing new is drawn), and `app.js`'s own loading line shows as soon as it is written, in the
 saved language. It lets go when the page draws anything else (not running, asleep, the Overview, another session), when the chat is open and `api/chat` has answered (the header then says the label), on an uncaught error or a refused promise, and at the
