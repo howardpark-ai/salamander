@@ -6,6 +6,7 @@ job_usage() {
 usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedule SCHEDULE …] --description "…" --lane LANE
                     --project PROJECT [--runs-with PLACEMENT] [--note "…"] [--args "…"] [--scope user|system] [--checkout DIR]
                     [--class user|operations|server] [--job-board BOARD] [--runs-as AGENT]
+                    [--sign-in NAME …] [--trigger repeating|on-demand|one-off]
        sala job list [--unplaced]
        sala job on NAME [--by WHO]
        sala job off NAME [--by WHO]
@@ -36,9 +37,12 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
           the servers to another box, sessions = it stays with the Claude sessions and sala, home = only on the home box. Left out, the job is still added and
           the output says it is unplaced; an invalid value is refused.
           RECORD: once the units are made, add writes the job's record on the board server (stackshot client.py post job put): the name, schedule,
-          description, lane, project, repo checkout, script, args, this machine and the scope. --class, --job-board and --runs-as go there and nowhere
-          else: a new record needs a class (user needs a board and an agent of it to run as, operations a board, server neither), and the machine's
-          token decides the member and whether it may write that class. A write that fails leaves the job in place and exits as the add would have:
+          description, lane, project, repo checkout, script, args, this machine and the scope. --class, --job-board, --runs-as, --sign-in (a sign-in's
+          name, repeats) and --trigger go there: where records are written, add needs --class (user needs a board and an agent of it to run as,
+          operations a board, server neither) and refuses before writing anything without them; the machine's token decides the member and whether
+          it may write that class. --trigger (default repeating): on-demand = a condition starts it (--schedule is when it looks); one-off = after a
+          run succeeds (`sala-run-skipped:` is none) its timer is switched off and its record archived; a failed one stays listed (user scope only;
+          unit key X-Job-Trigger=one-off). A write that fails leaves the job in place and exits as the add would have:
           it says why and prints the command that writes the record later. --scope system writes none and prints that command. SALA_JOB_RECORD=off: none.
           When ~/.config/stackshot/jobs/stackshot.toml exists, add and remove make the record call with it (STACKSHOT_CONFIG), so with that folder's sign-in.
   list    our timers (not a package's): name, repo, schedule, lane, project, runs with (servers, sessions, home, or unplaced when the job has no valid
@@ -63,11 +67,12 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
           template-rendered unit) is left and named, one set of commit steps per repo. The wrapper ends with the job's own exit status and passes its output on.
           A job may print one line `sala-run-summary: TEXT` to be its summary, or `sala-run-skipped: WHY` (exit 0) for a run that did nothing.
   unset-record  takes the wrapper out of the ExecStart= again (the same walk, NAME or --all); the record files stay.
-  remove  disable and stop the timer, unlink the files, delete them from the repo checkout; prints what to commit. It also drops the job's rows
+  remove  stop the timer, clear its stamp (systemctl --user clean --what=state), disable it, unlink the files, delete them from the repo checkout; prints what to commit. It also drops the job's rows
           from job-boards.tsv, job-descriptions.ko.tsv, job-groups.tsv and job-flow.tsv in ~/.config/salamander/ (exact name only, a pattern
           stays), with or without --checkout. For a system-scope job they go before the printed sudo command is run.
           It removes this machine's row of the job's record on the board server (the record itself when this is its only machine); a failed removal
           is said, with the command, and changes no exit status. A system-scope job's record is kept, and the command is printed.
+          A one-off that ran successfully keeps its record, archived.
   --checkout DIR  (set-project, set-runs-with, set-record, unset-record, set-alert, remove) the job's file is changed or deleted in DIR and the
           linked production copy is left as it is, in a flow-main repo too (without it, a flow-main repo's linked file). A DIR that lacks the job's
           files is refused with nothing changed. With --all it applies to the flow-pr repos' jobs and to the jobs of the repo DIR is a checkout of. A DIR
@@ -104,7 +109,7 @@ USAGE
 }
 case "${1:-}" in
     ''|-h|--help|help) job_usage; [ -n "${1:-}" ] || exit 2; exit 0 ;;
-    add|list|on|off|run|remove|relink|check|set-project|set-runs-with|set-record|unset-record)   # the stackshot client's place and the state folder go to python only when the config sets them (python defaults the same way)
+    add|list|on|off|run|remove|relink|check|set-project|set-runs-with|set-record|unset-record|archive)   # the stackshot client's place and the state folder go to python only when the config sets them (python defaults the same way)
         [ -n "${SALA_STACKSHOT_DIR+x}" ] && export SALA_STACKSHOT_DIR; [ -n "${SALA_STACKSHOT_CLIENT+x}" ] && export SALA_STACKSHOT_CLIENT; export SALA_STATE_DIR; [ -n "${SALA_JOB_RECORD+x}" ] && export SALA_JOB_RECORD; [ -n "${SALA_JOB_GITHUB+x}" ] && export SALA_JOB_GITHUB; [ -n "${SALA_UNIT_PROJECT_MAP+x}" ] && export SALA_UNIT_PROJECT_MAP
         exec python3 -I -S "$SALA_ROOT/lib/unitjob.py" "$@" ;;
     alert|set-alert|check-alerts)   # lib/jobalert.py. A green run with no failed marker is the common case (every job's ExecStopPost=): it ends here, in no python

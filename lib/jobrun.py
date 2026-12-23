@@ -14,6 +14,7 @@ Standard library only, no model call. A unit's ExecStart= is
                          item (optional): the last `sala-run-item: REF` line the job printed, when REF looks like a board item (`team/123`): the
                          item a failed run links to. Any other text is dropped, and a record without the key is as valid as one with it. reason (a failed run only): the last line of its stderr
                          (else of its output), else `exit status N` or `killed by signal N`.
+  A successful run of a one-off (X-Job-Trigger=one-off in its unit, user scope) is followed by `sala job archive JOB`.
   The record is a courtesy: any error in writing it is one line on stderr, nothing else, and never changes the status the job ends with. A job whose command
   cannot be started ends 127 (a shell's code for it) and leaves a failed record.
 
@@ -213,6 +214,28 @@ def record_of(job, start, end, code, sig, tail, started):
     return rec
 
 
+def is_one_off(unit):
+    """Whether `job add --trigger one-off` wrote the unit: X-Job-Trigger=one-off in its file."""
+    folder = os.environ.get("SALA_JOB_USER_DIR") or os.path.join(os.path.expanduser("~"), ".config", "systemd", "user")
+    try:
+        with open(os.path.join(folder, unit), encoding="utf-8", errors="replace") as f:
+            return any(line.strip() == "X-Job-Trigger=one-off" for line in f)
+    except OSError:
+        return False
+
+
+def archive(job):
+    """`sala job archive JOB`, through bin/salamander so it runs with this box's settings; like the record, never a reason to fail the job."""
+    sala = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "salamander")
+    try:
+        rc = subprocess.run([sala, "job", "archive", job], stdin=subprocess.DEVNULL, timeout=90).returncode
+        why = "" if rc == 0 else "exit status %d" % rc
+    except (OSError, subprocess.TimeoutExpired) as e:
+        why = str(e)
+    if why:
+        print("jobrun: one-off %s ran but was not archived: %s" % (job, why), file=sys.stderr)
+
+
 def cmd_run(args):
     if len(args) < 3 or args[1] != "--":
         print("usage: jobrun.py run UNIT -- COMMAND [ARGS…]", file=sys.stderr)
@@ -248,15 +271,18 @@ def cmd_run(args):
         else:
             code = rc
     end = time.time()
+    with lock:
+        rec = record_of(job, start, end, code, sig, tail, started)
     try:
-        with lock:
-            rec = record_of(job, start, end, code, sig, tail, started)
         append_record(job, rec)
     except Exception as e:   # the record is a courtesy: never a reason to fail the job
         try:
             print("jobrun: no record written for %s: %s" % (job, e), file=sys.stderr)
         except Exception:
             pass
+    if rec["result"] == "ok" and is_one_off(args[0]):   # a skipped run did nothing: the job stays
+        sys.stdout.flush()
+        archive(job)
     if sig:
         try:
             signal.signal(sig, signal.SIG_DFL)
