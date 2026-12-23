@@ -54,6 +54,10 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
           A job may print one line `sala-run-summary: TEXT` to be its summary, or `sala-run-skipped: WHY` (exit 0) for a run that did nothing.
   unset-record  takes the wrapper out of the ExecStart= again (the same walk, NAME or --all); the record files stay.
   remove  disable and stop the timer, unlink the files, delete them from the repo checkout; prints what to commit.
+  --checkout DIR  (set-project, set-runs-with, set-record, unset-record, set-alert, remove) the job's file is changed or deleted in DIR and the
+          linked production copy is left as it is, in a flow-main repo too (without it, a flow-main repo's linked file). A DIR that lacks the job's
+          files is refused with nothing changed. With --all it applies to the flow-pr repos' jobs and to the jobs of the repo DIR is a checkout of. A DIR
+          that is no listed repo's checkout or worktree is refused.
   relink  once a pull request that added a job is deployed, point its links at the production checkout.
   check   the gap watcher's pass: our timers with no Description=, no X-Model-Lane=, no X-Project= or not in git. --post opens each gap as one board
           item (client.py post job-gap open, once per timer and gap; its mover is the builder of the repo that owns the script)

@@ -719,7 +719,12 @@ sed -i '/^OnFailure=\|^ExecStopPost=/d' "$MSVC" "$WSVC"; cp "$MSVC" "$T/mj.prod"
 in_wt set-alert '^OnFailure=' set-alert mj
 out=$(menv $S job unset-record --all --checkout "$W" 2>&1); rc=$?
 [ "$rc" = 0 ] && ! grep -q jobrun "$WSVC" && cmp -s "$MSVC" "$T/mj.prod" && ok "main repo, --checkout: --all edits the worktree of that repo, not production" || bad "unset-record --all --checkout (exit $rc): $out"
-git init -q "$T/other"; cp "$WSVC" "$T/mj.wt"
+git init -q "$T/other"
+for d in "$M/units" "$T/other"; do
+    out=$(menv $S job unset-record --all --checkout "$d" 2>&1); rc=$?
+    [ "$rc" = 2 ] && cmp -s "$MSVC" "$T/mj.prod" && ok "main repo: --all with a --checkout that is no listed repo's checkout is refused (${d##*/})" || bad "unset-record --all --checkout $d (exit $rc): $out"
+    cp "$T/mj.prod" "$MSVC"
+done
 : > "$T/ctl.log"
 out=$(menv $S job remove mj --checkout "$T/other" 2>&1); rc=$?
 [ "$rc" = 1 ] && [ -L "$MU/mj.timer" ] && [ -L "$MU/mj.service" ] && [ -f "$MSVC" ] && [ -f "$MTMR" ] && [ ! -s "$T/ctl.log" ] && case "$out" in *"is not in $T/other"*) true;; *) false;; esac \
