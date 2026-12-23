@@ -249,7 +249,7 @@
 #                                      transcript is what the model wrote, never proof of delivery; only this log says it was shown. Exit 2: a wrong call
 #   sala chat settle <record-id> <message-id>
 #                                      close one open promise record by naming the reply that answered it, one the chat has shown (lib/chatsettle.py)
-#   sala chat remove <record-id>       take one row off the "Waiting for an answer" panel because the owner asked for it; it never comes back
+#   sala chat remove <record-id>       take one row off the "Answer in preparation" panel because the owner asked for it; it never comes back
 #   sala chat delivered --session NAME [--json] <message-id>...
 #                                      per hand-off message id (m-1a2b3c4d, at most 50 a call): was the reply that carried the peer's answer drawn on the owner's screen, and when
 #                                      (lib/chatdelivered.py, read-only). unknown | waiting | answered | held | drawn, with the reply's uuid and the draw time in SALA_TZ; exit 0 whenever

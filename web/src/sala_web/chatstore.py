@@ -18,7 +18,10 @@ Two kinds of control line sit in the same file and take a number too: {"kind": "
 dropped. A line is never rewritten. A third kind, {"kind": "turn_end"}, is the Stop hook's mark that the session's turn is over (`write_turn_end`, bg as at that Stop); it
 is no message, `lines` drops it, and `turn_mark` reads it for the wheel (turnstate.py).
 
-WHO WRITES. The Stop hook (`write_reply`): the session's final reply. The sending side picks the destination at write time, from the last prompt event of the turn
+WHO WRITES. The Stop hook (`write_reply`): the session's final reply. THE CHAT SESSION (SALA_CHAT_SESSION) delivers by `sala chat send` alone: its final reply is stored
+`to` "sessions" with `unsent`: true whatever started the turn, and draws, counts and rings as nothing (one that opens with `[sessions only]` also holds `aside`: true, so no waiting row waits on it); its first Stop also marks the file `<stem>.sends-only` with
+that time (`sends_only_since`), and from then on the screen and the phone leave out the free words of its transcript (`chatthread.without_free_words`). Lines written
+before the mark are read as they were. EVERY OTHER SESSION: the sending side picks the destination at write time, from the last prompt event of the turn
 (`turn_origin`, `delivers_to_chat`): a turn the owner's prompt started goes to him (`to` "user"); a turn a peer's or a script's message started goes to him only when the reply
 opens with his `[for <name>]` mark; a turn a background task's notice started never does; a scheduled turn does. Anything else is `to` "sessions": kept in the record, off his
 chat. A reply that opens with `[sessions only]` is `to` "sessions" whatever started the turn. No reader judges the words to tell whose turn it was. The UserPromptSubmit hook and the web input route (`write_input`): what the owner typed.
@@ -35,7 +38,7 @@ An urgent send's body opens with the urgent line readyauto.py reads. The Stop's 
 those same words, is stored to "sessions" and marked `covered`: the send already said it, so it counts and rings as nothing. A turn starts after the last input line
 (or claim) or turn_end; for the final reply of a Stop that continues a blocked one, after the turn_end before the blocked Stop's own (its turn_end line is marked
 `continued`, so a chain of blocked Stops is stepped over whole) and after the last input line (or claim). An interim send repeated while the promise it opened is
-still open, with no input line since, is one line whatever turn_end lies between. A void (`void_last`) never names a sent line. Whether a send is drawn now, waits
+still open, with no input line since, is one line whatever turn_end lies between. A void (`void_last`) never names a sent line, nor an `unsent` reply. Whether a send is drawn now, waits
 or was withdrawn is deliveryqueue.send_states over these lines (`send_states`). A send made in a scheduled turn (`_in_scheduled_turn`) is stored `at_once`: it
 shows without a tap.
 
@@ -74,7 +77,6 @@ import time
 import zlib
 from pathlib import Path
 
-from . import chatkeep as KP
 from . import chatrecord as RC
 from . import chatsuperseded as SUP
 from . import config as CFG
@@ -569,11 +571,92 @@ def _has_screen(root: Path, session: str, stem: str) -> bool:
         chat = CFG.chat_session()
     except Exception:      # noqa: BLE001 - an unreadable setting is no reason to drop lines
         return True
-    if not chat or chat == session or chat == stem:
+    return not chat or _is_named(root, stem, chat)
+
+
+def _is_chat(root: Path, session: str, stem: str) -> bool:
+    """Whether `session` is the configured chat session (False with none configured or an unreadable setting)."""
+    try:
+        chat = CFG.chat_session()
+    except Exception:      # noqa: BLE001
+        return False
+    return bool(chat) and _is_named(root, stem, chat)
+
+
+def _is_named(root: Path, stem: str, chat: str) -> bool:
+    """Whether the lines filed under `stem` (`write_stem` of the writer) are the chat setting's. `chat` is what was typed, resolved here to the registry id
+    (sessionref.find), else to the stem a writer of that name files under: a session is never matched by its name."""
+    if chat == stem:
         return True
     from . import sessionref      # here, not at the top: sessionref imports sessions, which imports this module
     row = sessionref.find(_registry_rows(root), chat)
-    return row is not None and (row.get("id") == stem or row.get("name") == session)
+    return (row.get("id") if row is not None else _safe_stem(chat)) == stem
+
+
+SENDS_ONLY_EXT = ".sends-only"      # beside the store file: epoch ms from which the chat session's replies reach the chat by `sala chat send` alone
+
+
+def _turn_start(rows: list[dict]) -> int | None:
+    """The time of the last input line (or claim) of the turn `rows` end in (after the last turn_end), None when they hold none."""
+    for r in reversed(rows):
+        if r.get("kind") == "turn_end":
+            return None
+        if (r.get("from") in ("user", "other") or r.get("kind") == "claim") and type(r.get("ts")) is int:
+            return r["ts"]
+    return None
+
+
+def _first_unsent_turn(rows: list[dict]) -> int | None:
+    """When the turn of the first `unsent` reply of `rows` began (that reply's own time when its input line is not there), None with no such reply."""
+    for i, r in enumerate(rows):
+        if r.get("unsent") and type(r.get("ts")) is int:
+            start = _turn_start(rows[:i])
+            return r["ts"] if start is None else min(start, r["ts"])
+    return None
+
+
+def _mark_sends_only(root: Path, stem: str, ts_ms: int) -> None:
+    """Keep the time the send-only rule began for this session; a later call leaves it. That is the start of the turn it is first marked in (`ts_ms` when no
+    input line says so), so the words that turn wrote before its Stop are covered too; a mark file that was lost is put back from the first unsent reply."""
+    d = _dir(root)
+    if (d / f"{stem}{SENDS_ONLY_EXT}").exists():
+        return
+    rows = _raw(root, "", stem=stem)
+    began = _first_unsent_turn(rows)
+    if began is None:
+        start = _turn_start(rows)
+        began = ts_ms if start is None else min(start, ts_ms)
+    d.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(d / f"{stem}{SENDS_ONLY_EXT}", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return
+    with os.fdopen(fd, "w") as fh:
+        fh.write(str(began))
+
+
+def mark_if_chat(root: Path, session: str, ts_ms: int | None = None) -> None:
+    """The prompt hook's call, so the chat session's first turn under the rule draws none of its words while it still runs."""
+    stem = write_stem(root, session)
+    if _is_chat(root, session, stem):
+        _mark_sends_only(root, stem, int(time.time() * 1000) if ts_ms is None else int(ts_ms))
+
+
+def sends_only_since(root: Path | None, session: str) -> int | None:
+    """For the chat session, the epoch ms from which no free text of its turns is drawn, counted or rung; None for every other session, before its first prompt
+    or Stop, and with the store off."""
+    if root is None or not enabled():
+        return None
+    try:
+        stem = write_stem(root, session)
+        if not _is_chat(root, session, stem):
+            return None
+        try:
+            return int((_dir(root) / f"{stem}{SENDS_ONLY_EXT}").read_text())
+        except FileNotFoundError:
+            return _first_unsent_turn(_raw(root, session, stem=stem))
+    except (OSError, ValueError):
+        return None
 
 
 def _check_root(root: Path) -> None:
@@ -921,7 +1004,13 @@ def _at_once(root: Path, session: str, raw: list[dict], code: str, ts_ms: int, m
 
 
 MARKS_FIRST, MARKS_MAX = 1 << 20, 16 << 20      # how much of a transcript's end `_turn_marks` reads: first, and at most
-_SLASH_COMMAND = re.compile(r"/[A-Za-z][\w:-]*(?:\s|$)")      # `/model x`, `/plugin:name`; a path (`/srv/x`) is not one
+# The CLI's own commands, by name: a line that merely starts with a slash ("/tmp is full") is a message.
+_BUILTIN_COMMANDS = ("add-dir agents allowed-tools app bashes branch btw bug checkpoint chrome clear color compact config context continue copy cost desktop diff "
+                     "doctor effort exit export extra-usage fast feedback fork help hooks ide init insights install-github-app install-slack-app keybindings login "
+                     "logout loop mcp memory mobile model new output-style passes permissions plan plugin pr-comments privacy-settings quit rate-limit-options rc "
+                     "release-notes reload-plugins remote-control remote-env rename reset resume review rewind sandbox security-review settings skills stats status "
+                     "statusline stickers tasks teleport terminal-setup theme todos upgrade usage vim voice").split()
+_SLASH_COMMAND = re.compile(rf"/(?:{'|'.join(map(re.escape, _BUILTIN_COMMANDS))})(?:\s|$)")
 
 
 def _is_command(d: dict, text: str) -> bool:
@@ -955,29 +1044,35 @@ def _turn_marks(path: Path) -> tuple[int, int]:
 def write_reply(root: Path, session: str, text: str, bg: int = 0, zone=None, ts_ms: int | None = None, status: str = "ok",
                 continued: bool = False) -> str | None:
     """The session's final reply (a Stop). An empty reply writes nothing. Label and `bg` are stored as they are now. `continued`: the Stop follows a blocked one, so
-    the turn began before that Stop's turn_end."""
+    the turn began before that Stop's turn_end. The chat session's reply is a record only (`unsent`): its chat shows what `sala chat send` wrote."""
+    stem = write_stem(root, session)
+    chat = _is_chat(root, session, stem)
+    if chat:
+        _mark_sends_only(root, stem, int(time.time() * 1000) if ts_ms is None else int(ts_ms))
     if not isinstance(text, str) or not text.strip():
         return None
     to = "user"
     m = SESSIONS_ONLY.match(text)
     if m:
         to, text = "sessions", text[m.end():]
+    aside = bool(m)
     label, body = CT.split_label(text)
-    origin = turn_origin(root, session)
-    if to == "user" and origin != "human" and KP.is_void(text, "other") and origin is not None:
-        return None      # a message another session delivered started this turn and the reply has nothing to read: never queued for the owner
-    if to == "user" and not delivers_to_chat(origin, text):
-        to = "sessions"  # the sending side decides: a turn his own prompt did not start has no reply in his chat (kept in the record, off the chat)
-    covered = _sent_covers(_turn_sends(_raw(root, session, stem=write_stem(root, session)), ends=True, blocked=continued), body)
-    if covered:
-        to = "sessions"  # the turn already sent its message (SENDS)
+    covered = False
+    if chat:
+        to = "sessions"
+    else:
+        if to == "user" and not delivers_to_chat(turn_origin(root, session), text):
+            to = "sessions"  # the sending side decides: a turn his own prompt did not start has no reply in his chat (kept in the record, off the chat)
+        covered = _sent_covers(_turn_sends(_raw(root, session, stem=stem), ends=True, blocked=continued), body)
+        if covered:
+            to = "sessions"  # the turn already sent its message (SENDS)
 
     def opened(line: dict, stem: str) -> None:
         if _has_screen(root, session, stem):      # a session that has no chat screen promises the owner nothing in the chat
             PM.open_for(root, session, line, stem)
     within = opened if label == "pre-answer" and to == "user" else None      # a promise to answer in the chat opens with the reply
     return append(root, session, frm=session, to=to, body=body.strip(), label=label, bg=bg, status=status, src="hook-stop", ts_ms=ts_ms, zone=zone, within=within, kept=CT.kept_ids(text),
-                  extra={"covered": True} if covered else None)
+                  extra={"unsent": True, **({"aside": True} if aside else {})} if chat else {"covered": True} if covered else None)
 
 
 # A turn's start, read from the LAST PROMPT EVENT before the Stop (the hook-prompt line, or a web line the terminal has claimed). "human": his own prompt. "notice": a
@@ -1042,7 +1137,7 @@ def _last_reply(rows: list[dict], session: str) -> dict | None:
 def void_last(root: Path, session: str, zone=None) -> str | None:
     """A Stop that arrives with stop_hook_active true: the session's last stored reply was blocked. Appends a void line for it when it is still `ok`."""
     last = _last_reply(lines(root, session), session)
-    if last is None or last["status"] != "ok":
+    if last is None or last["status"] != "ok" or last.get("unsent"):      # an unsent reply was never in the chat: nothing to take back
         return None
     ref = last["id"]
     return append(root, session, frm=session, to="user", kind="void", ref=ref, src="hook-stop", zone=zone, within=lambda line, stem: PM.void_for(root, session, ref))
@@ -1161,6 +1256,8 @@ def append_recovered(root: Path, session: str, text: str, ts_ms: int, zone=None)
     if not isinstance(text, str) or not text.strip():
         return None
     to, label, body = _as_stored(text)
+    since = sends_only_since(root, session)
+    unsent = since is not None and ts_ms >= since      # an older one may have been on the screen already
     d = _dir(root)
     stem, left = _prepare(root, session)
     d.mkdir(parents=True, exist_ok=True)
@@ -1172,13 +1269,14 @@ def append_recovered(root: Path, session: str, text: str, ts_ms: int, zone=None)
             tail = _stored_tail(fd)
             if _holds(tail, _own_names(root, session), body, ts_ms):
                 return None
-            covered = _sent_covers(_turn_sends([r for r in tail if (r.get("ts") or 0) <= ts_ms], ends=True), body)      # a newer turn's send covers no older reply
-            if covered:
+            covered = not unsent and _sent_covers(_turn_sends([r for r in tail if (r.get("ts") or 0) <= ts_ms], ends=True), body)      # a newer turn's send covers no older reply
+            if covered or unsent:
                 to = "sessions"
             seq = _next_seq(d, fd, left)
             line = {"v": 1, "id": f"r:{session}:{seq}", "seq": seq, "from": session, "to": to, "kind": "text", "status": "ok", "label": label, "bg": 0,
                     "body": body[:CT.TEXT_MAX], "ts": int(ts_ms), "day": RC.day_of(int(ts_ms), zone), "src": "reconcile", "recovered": True,
-                    **({"covered": True} if covered else {})}
+                    **({"covered": True} if covered else {}),
+                    **({"unsent": True, **({"aside": True} if SESSIONS_ONLY.match(text) else {})} if unsent else {})}
             size = os.fstat(fd).st_size
             glue = b"\n" if size and os.pread(fd, 1, size - 1) != b"\n" else b""
             os.write(fd, glue + (json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
@@ -1314,11 +1412,13 @@ def _raw(root: Path, session: str, archive: bool = False, stem: str | None = Non
 def lines(root: Path, session: str, archive: bool = False) -> list[dict]:
     """The lines of `session` in order, control lines folded in (see the module docstring). An absent file, a bad line: skipped, never raised. The live window
     only; `archive` adds the rolled gz files before it."""
-    return _fold(_raw(root, session, archive, stem=write_stem(root, session)))
+    stem = write_stem(root, session)
+    return _fold(_raw(root, session, archive, stem=stem), unsent_stands(root, session, stem))
 
 
-def _fold(raw: list[dict]) -> list[dict]:
+def _fold(raw: list[dict], unsent: bool | None = None) -> list[dict]:
     """`lines`' control-line folding on the rows `_raw` read: a void line refuses the line it names, a claim line is dropped, the defaults are set."""
+    raw = as_read(raw, enabled() if unsent is None else unsent)
     voided = {d.get("ref") for d in raw if d.get("kind") == "void"}
     out = []
     for d in raw:
@@ -1336,6 +1436,17 @@ def _fold(raw: list[dict]) -> list[dict]:
             d["from"] = "other"      # stored as the owner's before the rules knew it; the file is append-only, so only what is read changes
         out.append(d)
     return out
+
+
+def unsent_stands(root: Path, session: str, stem: str | None = None) -> bool:
+    """Whether the send-only rule still holds for the `unsent` replies filed for `session`: the store is on and it is the configured chat session."""
+    return enabled() and _is_chat(root, session, stem or write_stem(root, session))
+
+
+def as_read(raw: list[dict], unsent: bool) -> list[dict]:
+    """`raw` as a reader takes it. With the store off, or for a session that is not the chat session any more, the `unsent` replies are not there, so they are
+    read from the transcript as any session's are (`unsent`: unsent_stands)."""
+    return raw if unsent else [r for r in raw if not r.get("unsent")]
 
 
 def chat_code(r: dict) -> str:

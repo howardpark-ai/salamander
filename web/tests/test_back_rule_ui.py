@@ -341,3 +341,19 @@ def test_a_popup_left_over_a_deep_linked_item_does_not_reopen_the_first_one(adva
     until(b, "document.getElementById('v3-acc-pop').hidden")
     time.sleep(0.5)
     assert b.evaluate(PANEL) and b.evaluate("document.querySelector('#brief').dataset.k") == "b9"
+
+
+def test_a_refresh_in_flight_does_not_redraw_an_item_that_was_just_closed(phone):
+    """A pull to refresh asked for the page with the item in it; the item is closed before the answer is back."""
+    to_board(phone)
+    tap(phone, "#row-other")
+    until(phone, PANEL)
+    phone.evaluate("""const real = window.fetch;
+      window.fetch = async (...a) => { const r = await real(...a); window.fetch = real; await new Promise((go) => { window.__answer = go; }); return r; };
+      window.__reload = SalaBoardFragment.reload(() => false); ''""")
+    assert wait_for(phone, "!!window.__answer")
+    tap(phone, "#brief [data-bact=close]")
+    until(phone, f"!({PANEL}) && !location.href.includes('a2')")
+    assert phone.evaluate("window.__answer(); window.__reload") == "done"
+    settle(phone)
+    assert not phone.evaluate(PANEL), "the refresh drew the closed item again"

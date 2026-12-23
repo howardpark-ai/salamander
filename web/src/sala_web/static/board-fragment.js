@@ -191,6 +191,34 @@
     draw(view, u, hash);
     return true;
   }
+  // the shown page, fetched again in place (a pull to refresh): "done"; "kept" when `keep()` says the page holds what a redraw would lose, asked again once the answer
+  // is here; "failed" when it could not be read. Unlike a first draw, a failure leaves the page on screen as it is.
+  async function reload(keep) {
+    const u = on ? srcOf(shownView) : null;
+    if (!u) return "failed";
+    u.hash = "";
+    if (loaded !== keyOf(u)) return "done";   // still on its first draw: that fetch is the refresh, and it is not cut short
+    if (keep()) return "kept";
+    const my = ++token;
+    if (ctl) ctl.abort();
+    ctl = new AbortController();
+    const timer = setTimeout(() => ctl && my === token && ctl.abort(), 15000);
+    try {
+      const r = await fetch(u.href, { headers: { "X-Sala-Shell": "1" }, credentials: "same-origin", cache: "no-store", signal: ctl.signal });
+      if (r.status === 401 && my === token) { signedOut(); return "done"; }
+      const text = r.ok ? await r.text() : "";
+      if (my !== token) return "done";   // the reader has moved: that move draws its own page
+      if (!/^\s*<div[^>]*data-ss-fragment/.test(text)) return "failed";
+      if (keep()) return "kept";
+      swap(text, u);
+      loaded = keyOf(u);
+      return "done";
+    } catch {
+      return my !== token ? "done" : "failed";   // cut short by a move elsewhere: nothing to say there
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   function hide() {   // true when the fragment was shown
     const was = on;
     token++;
@@ -240,6 +268,8 @@
     const u = srcOf(shownView);
     u.searchParams.delete("item");
     const view = A.board.view(u), at = srcOf(view);
+    token++;   // a refresh in flight (reload) was asked for the page with the item in it: its answer must not draw the closed panel again
+    if (ctl) ctl.abort();
     loaded = keyOf(at);
     shownView = view;
     const w = host().querySelector("[data-ss-fragment]");
@@ -247,5 +277,5 @@
     return view;
   }
 
-  window.SalaBoardFragment = { init(h) { hooks = h; }, show, hide, eligible: (view) => eligible(srcOf(view)), loading: () => on && pending, panel, namesItem, closeItem };
+  window.SalaBoardFragment = { init(h) { hooks = h; }, show, hide, reload, eligible: (view) => eligible(srcOf(view)), loading: () => on && pending, panel, namesItem, closeItem };
 })();

@@ -328,6 +328,21 @@ def _lines(rows: list[dict], mark, by: str = "human") -> list[_Line]:
     return out
 
 
+def sent_lines(state_dir: Path, session: str, owner: str) -> list[tuple[str, int, str]]:
+    """(id, ts in ms, words as drawn) of each line `sala chat send` wrote that the chat session's thread draws, oldest first, from the live window the thread
+    itself reads: what a search matches as that session's messages (search.py)."""
+    rows = CS.lines(Path(state_dir), session)
+    queued = CS.send_states(rows, SUP.released_at(state_dir))
+    mark = CT._mark_re(owner)
+    out = []
+    for ln in _lines(rows, mark):
+        if ln.sent and ln.shown and ln.words and queued.get(ln.r["id"], DQ.SHOWN) == DQ.SHOWN:
+            m = _built(ln.r, ln.role, mark)
+            if m is not None:
+                out.append((ln.r["id"], ln.ts, _words(m)))
+    return out
+
+
 def peer_candidate(r: dict, peer: bool, shown: bool) -> str | None:
     """The body of a store line `r` a hold may keep out of the chat: a reply the screen draws, to the owner, of a turn a delivered message started (`peer`), not
     written by the reconcile job and with a text body; None for any other line."""
@@ -484,6 +499,7 @@ def _older(*, name, sess, path, owner, n, pos, host, cache, rest, state_dir, web
     near = [ln for ln in lines if store_start - SLACK_S * 1000 <= ln.ts < store_start + SLACK_S * 1000]
     held = {msgs[i]["uuid"] for i in _match(near, msgs) if _stamp_ms(msgs[i]) < store_start}
     got, cursor, start = _history(path, sess, owner, store_start, held, n, rest, draw, pos)
+    got = CTH.without_free_words(got, CS.sends_only_since(state_dir, name))      # a store that rolled can start after the switch
     if webs:
         got = [_linked(m, webs) for m in got]
     got = _fold_files(got, _file_lines(lines))
@@ -592,6 +608,7 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
     matched = _match(_bounded(lines, lo_ms, hi_ms), all_msgs, twins)
 
     kept: list[dict] = []
+    since = CS.sends_only_since(state_dir, name)
     got: set[int] = set()              # the store lines of this page that the transcript's messages stand for, or that wait
     copy_of = {id(ln): all_msgs[i].get("uuid") for i, ln in matched.items()}
     opened = SUP.released(state_dir)    # the held replies a tap on their ready row released
@@ -610,7 +627,8 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
             continue                   # on another page, or the store keeps it off the screen
         if i >= len(t_shown) or not (lo_ms <= _stamp_ms(m) and (hi_ms is None or _stamp_ms(m) < hi_ms)):
             continue
-        kept.append(_linked(m, webs) if webs else m)
+        for m in CTH.without_free_words([m], since):
+            kept.append(_linked(m, webs) if webs else m)
     stamps = [_stamp_ms(m) for m in kept]
     for ln in page:
         if id(ln) in got or id(ln) in twins:

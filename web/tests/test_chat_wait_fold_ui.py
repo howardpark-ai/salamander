@@ -1,4 +1,4 @@
-"""The chat's "waiting for an answer" band says how many rows it has, and can be folded (a headless Chromium; skipped where none is
+"""The chat's "Answer in preparation" band says how many rows it has, and can be folded (a headless Chromium; skipped where none is
 installed, GitHub CI runs it). All names and texts are invented.
 
 At a phone's width (390 x 844):
@@ -47,7 +47,7 @@ def open_band(browser, served, monkeypatch, rows):
 @pytest.mark.parametrize("more", [0, 2, 9])
 def test_the_head_says_the_number_of_rows_on_the_page_with_no_tap(served, browser, monkeypatch, more):
     s = open_band(browser, served, monkeypatch, motion(more))
-    assert s["rows"] == more + 1 and s["head"] == f"Waiting for an answer \u00b7 {more + 1}", s
+    assert s["rows"] == more + 1 and s["head"] == f"Answer in preparation \u00b7 {more + 1}", s
 
 
 def test_the_fold_button_hides_the_rows_and_keeps_the_head_and_the_count(served, browser, monkeypatch):
@@ -56,7 +56,7 @@ def test_the_fold_button_hides_the_rows_and_keeps_the_head_and_the_count(served,
     browser.evaluate("document.querySelector('#chat-wait-band .wait-band-fold').click(); ''")
     assert wait_for(browser, "document.querySelector('#chat-wait-band .wait-band-fold').getAttribute('aria-expanded') === 'false'", 10.0)
     s = browser.evaluate(STATE)
-    assert s["band"] and not s["list"] and s["rows"] == 0 and s["head"] == "Waiting for an answer \u00b7 3" and s["stored"] == "1", s
+    assert s["band"] and not s["list"] and s["rows"] == 0 and s["head"] == "Answer in preparation \u00b7 3" and s["stored"] == "1", s
     assert s["h"] < s["innerH"] * 0.2, f"a folded band is small: {s['h']} of {s['innerH']}"
     browser.evaluate("document.querySelector('#chat-wait-band .wait-band-fold').click(); ''")
     assert wait_for(browser, "document.querySelector('#chat-wait-band .wait-band-fold').getAttribute('aria-expanded') === 'true'", 10.0)
@@ -78,7 +78,7 @@ def test_the_fold_survives_a_reload_and_a_new_row_does_not_unfold_it(served, bro
       window.__chat = Object.assign({{}}, window.__chat, {{ motion: m }}); loadChatMarks(); return ''; }})()""")
     assert wait_for(browser, "document.querySelector('#chat-wait-band .wait-band-line').textContent.endsWith('4')", 10.0)
     s = browser.evaluate(STATE)
-    assert s["expanded"] == "false" and not s["list"] and s["rows"] == 0 and s["head"] == "Waiting for an answer \u00b7 4", s
+    assert s["expanded"] == "false" and not s["list"] and s["rows"] == 0 and s["head"] == "Answer in preparation \u00b7 4", s
     assert s["h"] < s["innerH"] * 0.2, s
 
 

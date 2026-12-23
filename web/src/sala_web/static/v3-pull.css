@@ -1,0 +1,17 @@
+/* Pull to refresh (v3-pull.js): a round indicator over the top of the list that is pulled. It takes no touch of its own. */
+#v3-pull {
+  position: fixed; z-index: 60; width: 40px; height: 40px; margin-left: -20px; display: flex; align-items: center; justify-content: center;
+  box-sizing: border-box; border-radius: 50%; border: 1px solid var(--border); background: var(--panel); color: var(--text); box-shadow: 0 2px 8px rgba(0,0,0,.3);
+  pointer-events: none; transform: translateY(calc(var(--pull, 0px) - 40px)); opacity: .6;
+}
+#v3-pull[hidden] { display: none; }
+#v3-pull.ready, #v3-pull:not([data-state="pull"]) { opacity: 1; }
+#v3-pull svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#v3-pull .kept, #v3-pull .failed { display: none; }
+#v3-pull[data-state="kept"] .arrow, #v3-pull[data-state="failed"] .arrow { display: none; }
+#v3-pull[data-state="kept"] .kept, #v3-pull[data-state="failed"] .failed { display: inline; }
+#v3-pull[data-state="pull"] svg { transform: rotate(var(--turn, 0deg)); }
+#v3-pull[data-state="run"] svg { animation: v3-pull-spin .8s linear infinite; }
+@keyframes v3-pull-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #v3-pull[data-state="run"] svg { animation-duration: 3s; } }
+html[data-ui="v3"] #board-fragment { overscroll-behavior-y: contain; }
