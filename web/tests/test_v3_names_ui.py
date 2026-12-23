@@ -205,8 +205,11 @@ def test_a_session_with_a_picture_wears_it_on_the_line_and_the_pill(browser, ser
     open_v3(browser, served, dark=dark, msgs=thread("AUA"))
     labelled(browser, [0, 2])
     assert wait_for(browser, f"(() => {{ const d = {DRAWN}; return d.length === 3 && d.every((x) => x.ok); }})()", 10.0), browser.evaluate(DRAWN)
+    # the chat session's picture is drawn from the served page's own copy of it (app.py _chat_face), which names the address api/config gives it
+    carried = browser.evaluate("(() => { const m = document.querySelector('meta[name=chat-face]'); return [m.dataset.at, m.content]; })()")
+    assert carried[0].startswith(f"api/avatar/{NAME}?v=") and carried[1].startswith("data:image/svg+xml;base64,"), carried[0]
     for d in browser.evaluate(DRAWN):
-        assert d["letter"] == "" and d["src"].startswith(f"api/avatar/{NAME}?v=") and d["fills"] and d["shown"], d
+        assert d["letter"] == "" and d["src"] == carried[1] and d["fills"] and d["shown"], d
 
 
 # the answers about the sessions (the chat view's row, the list) are held until window.__release(), so the thread is drawn with no session selected yet (chatlayer.js early)

@@ -15,13 +15,15 @@
    advanced mode is the attribute `data-advanced` on <html> (a later stage writes it; until then a test sets it).
 
    The avatar of a session, here and in v3-rail.js's pill (`SalaAvatar`): the picture api/config `avatars` names for it, else the first letter of
-   the name; a picture that does not load leaves the letter. */
+   the name; a picture that does not load leaves the letter. The chat session's is carried in the served page, and is there before api/config answers. */
 (function () {
   const WHO = "v3-who";
   let chatName = "";
   let scheduled = 0;
 
-  let avatars = {};
+  // the chat session's picture as the served page carries it (app.py _chat_face), so no face of it is drawn as a letter first
+  const served = document.querySelector('meta[name="chat-face"]');
+  let avatars = served ? { [served.dataset.session]: served.content } : {};
   const broken = new Set();   // addresses that did not load: not asked again
   function draw(box) {
     const url = Object.hasOwn(avatars, box.dataset.session) ? avatars[box.dataset.session] : "";
@@ -30,6 +32,7 @@
       if (img && img.getAttribute("src") === url) return;   // the header is drawn again at every list read
       const next = document.createElement("img");
       next.alt = "";
+      next.decoding = "sync";   // the served page's picture is in the same frame as its box, never an empty circle first
       next.addEventListener("error", () => { broken.add(url); draw(box); });
       next.src = url;
       box.replaceChildren(next);
@@ -112,7 +115,8 @@
 
   // what api/config said: the display name, or none, and the sessions' pictures
   function note(config) {
-    const next = (config && config.avatars) || {};
+    // the address of the picture the page carries is drawn from the page: the same pixels, and no new image to wait for
+    const next = Object.fromEntries(Object.entries((config && config.avatars) || {}).map(([n, at]) => [n, served && at === served.dataset.at ? served.content : at]));
     if (JSON.stringify(next) !== JSON.stringify(avatars)) {
       avatars = next;
       document.querySelectorAll("[data-letter]").forEach(draw);   // the lines and the pill already drawn
