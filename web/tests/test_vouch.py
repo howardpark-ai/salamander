@@ -18,6 +18,7 @@ import pytest
 from sala_web import vouch as V
 
 PASS = "ssp_standin-pass-for-the-test"
+NEW_PASS = PASS + "-1"             # the one traded after the first forget
 NOW = 1_800_000_000.0                 # the test's clock, epoch seconds
 WORDS = "please approve the quarterly budget for the lantern project"
 
@@ -26,6 +27,7 @@ class Board:
     def __init__(self):
         self.calls: list[tuple[str, str, dict]] = []      # path, bearer, body
         self.status = 200
+        self.first: list[int] = []                        # statuses answered before `status`, one per call
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -36,8 +38,9 @@ class Board:
                 n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(n) or b"{}")
                 outer.calls.append((self.path, (self.headers.get("Authorization") or "").removeprefix("Bearer "), body))
-                raw = json.dumps({"ok": True} if outer.status == 200 else {"error": "no"}).encode()
-                self.send_response(outer.status)
+                status = outer.first.pop(0) if outer.first else outer.status
+                raw = json.dumps({"ok": True} if status == 200 else {"error": "no"}).encode()
+                self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
@@ -66,7 +69,18 @@ def world(tmp_path, monkeypatch):
     url = tmp_path / "client.url"
     url.write_text(board.url + "\n")
     script = tmp_path / "standin_key.py"
-    script.write_text("import sys\nif sys.argv[1] == 'form-pass':\n    print('" + PASS + "')\n")
+    gone = tmp_path / "forgotten"          # one character per forget-pass: each one makes the next trade give another pass
+    none_left = tmp_path / "no-new-pass"   # a test creates it: after a forget, no pass is traded
+    script.write_text(f"""import pathlib, sys
+gone = pathlib.Path({str(gone)!r})
+n = len(gone.read_text()) if gone.exists() else 0
+if sys.argv[1] == 'forget-pass':
+    gone.write_text('x' * (n + 1))
+elif sys.argv[1] == 'form-pass':
+    if n and pathlib.Path({str(none_left)!r}).exists():
+        sys.exit(1)
+    print({PASS!r} + (f'-{{n}}' if n else ''))
+""")
     script.chmod(stat.S_IRUSR | stat.S_IWUSR)
     monkeypatch.setenv("SALA_STACKSHOT_PASS", "on")
     monkeypatch.setenv("SALA_STACKSHOT_KEY_PY", str(script))
@@ -150,6 +164,45 @@ def test_the_edges_of_the_length_rule_are_vouched(world):
     add(w, line("e8", "a b c d e f g h"), line("e4000", "z" * 4000))
     w.v.cycle([("front-1", w.transcript)])
     assert [len(b["text"]) for b in bodies(w)] == [15, 4000]
+
+
+@pytest.mark.parametrize("refusal", [401, 403])
+def test_a_refused_pass_is_traded_and_the_message_sent_again_at_once(world, caplog, refusal):
+    w = world
+    w.board.first = [refusal]                    # the board restarted: the cached pass is gone
+    add(w, line("u1", WORDS))
+    with caplog.at_level(logging.INFO, logger="sala_web"):
+        w.v.cycle([("front-1", w.transcript)])
+    assert [bearer for _p, bearer, _b in w.board.calls] == [PASS, NEW_PASS]
+    assert bodies(w)[0] == bodies(w)[1]
+    assert w.v.delay == 0.0 and w.v.wait_until == 0.0
+    assert w.v._load()["front-1"]["uuids"] == ["u1"]
+    assert not [r for r in caplog.records if "said-vouch" in r.getMessage()]
+
+
+def test_a_second_refusal_backs_off_once_after_two_sends(world, caplog):
+    w = world
+    w.board.status = 401
+    add(w, line("u1", WORDS))
+    with caplog.at_level(logging.INFO, logger="sala_web"):
+        w.v.cycle([("front-1", w.transcript)])
+        w.v.cycle([("front-1", w.transcript)])
+    assert len(w.board.calls) == 2
+    assert w.v.delay == V.BACKOFF_FIRST_S
+    assert len([r for r in caplog.records if "said-vouch" in r.getMessage()]) == 1
+
+
+def test_with_no_new_pass_the_first_refusal_stands(world, caplog):
+    w = world
+    (w.tmp / "no-new-pass").touch()
+    w.board.first = [401]
+    add(w, line("u1", WORDS))
+    with caplog.at_level(logging.INFO, logger="sala_web"):
+        w.v.cycle([("front-1", w.transcript)])
+    assert len(w.board.calls) == 1
+    assert w.v.delay == V.BACKOFF_FIRST_S
+    msgs = [r.getMessage() for r in caplog.records if "said-vouch" in r.getMessage()]
+    assert len(msgs) == 1 and "401" in msgs[0]
 
 
 def test_a_404_logs_one_line_and_waits_instead_of_retrying(world, caplog):
