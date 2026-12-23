@@ -140,6 +140,8 @@ window.SalaThreadLayer = (() => {
     refresh(first.answer);
   }
   const holds = (name) => st.early && st.name === name;
+  // the thread drawn ahead still has a drawing to come: no stream has taken it over, or the read asked after the takeover is not in
+  const settling = () => st.early || st.adopted;
   // the thread drawn ahead is given up, and the page goes on as with none
   function drop() {
     if (!st.early) return;
@@ -198,6 +200,7 @@ window.SalaThreadLayer = (() => {
     if (mine.reading) { mine.again = true; return; }
     clearTimeout(mine.soon); mine.soon = 0; clearTimeout(mine.retry);
     mine.reading = true; mine.again = false; mine.readAt = Date.now();
+    const taken = mine.adopted;   // true: this read is asked after the stream took over the thread drawn ahead
     try {
       const page = await read(mine.name, mine.items.length ? "?n=" + LIVE_N : "", sent);
       if (mine !== st) return;
@@ -216,12 +219,12 @@ window.SalaThreadLayer = (() => {
       if (mine.laterAt !== null && !document.hidden) mine.later = setTimeout(() => { mine.later = 0; if (mine === st) soon(); }, Math.max(mine.laterAt, 0.5) * 1000);
       mine.busy = !!page.busy; mine.loaded = true; mine.failed = false; mine.delay = RETRY_MS;
       // the transcript's copy of a message takes its pending bubble's place
-      // a thread drawn ahead merges nothing until the stream has taken it over: then the next read offers every message of the owner's to the bubbles,
-      // those the stream's outbox brought (it follows the reset) with them
-      if (!mine.early) {
-        const all = mine.adopted;
-        mine.adopted = false;
-        for (const m of mine.items) if (ownWords(m) && (all || !had.has(m.uuid))) mergePending(m, !first && !all);
+      // a thread drawn ahead merges nothing until the stream has taken it over: then the first read asked after that offers every message of the owner's to
+      // the bubbles, those the stream's outbox brought (it follows the reset) with them. A read asked before and answered after offers none: a message is
+      // offered once (waiting.js firstSeen), and the outbox may not be in yet
+      if (!mine.early && (taken || !mine.adopted)) {
+        if (taken) mine.adopted = false;
+        for (const m of mine.items) if (ownWords(m) && (taken || !had.has(m.uuid))) mergePending(m, !first && !taken);
       }
       const end = mine.items.length ? mine.items[mine.items.length - 1].uuid : null;
       if (!first && end !== last && !chatScroll.pinned) chatScroll.unseen = true;
@@ -537,5 +540,5 @@ window.SalaThreadLayer = (() => {
     SalaI18n.onChange(paintOlder);   // every other word of the layer is rewritten by its data-i18n attribute
   }
 
-  return { takes, sync, early, holds, drop, reset, append, status, refresh, mergePage, withHit, onCard, cardAnswers };
+  return { takes, sync, early, holds, settling, drop, reset, append, status, refresh, mergePage, withHit, onCard, cardAnswers };
 })();
