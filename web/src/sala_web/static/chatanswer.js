@@ -403,7 +403,7 @@ window.SalaAnswerFrame = (() => {
   const stepBoxOf = (it) => it.stepBox || (it.stepBox = el("div", { class: "ans-step", hidden: true }));
   async function readStep(it, e) {
     const r = e.r;
-    e.ok = false;   // set again by a read that answers
+    e.ok = false;   // set again by a read that answers with the item as it is now
     try {
       if (typeof apiFetch !== "function") throw new Error("no api");
       const q = (r.ref ? "ref=" + encodeURIComponent(r.ref) + (r.home ? "&home=1" : "") : "") + (e.fresh ? (r.ref ? "&" : "") + "fresh=1" : "");   // fresh: the ask changed under a tap, so the server's copy is not the ask
@@ -411,7 +411,7 @@ window.SalaAnswerFrame = (() => {
       const res = await apiFetch("api/v3/item/" + r.key + (q ? "?" + q : ""), { cache: "no-store" }, { tries: 1 });
       if (res.ok) {
         const d = await res.json();
-        e.ok = true;
+        e.ok = !(d && d.stale);   // stale: the server's own read failed and this is its last good copy, so the item is read again
         if (d && typeof d.step === "string") e.text = d.step.trim();
         if (d && typeof d.ask === "string") e.ask = d.ask.trim();
         // only a page with the flag on gets these (the server leaves them out otherwise)
