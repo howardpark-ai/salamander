@@ -188,6 +188,19 @@ def test_the_tab_reads_when_it_opens_and_on_reload_and_the_other_tabs_never_read
     assert browser.evaluate("window.__usFetches") == 2 and browser.evaluate('document.querySelector("#ov-usage").offsetParent') is None
 
 
+def test_the_report_is_drawn_while_the_cdns_font_stylesheet_has_not_answered(served, browser):
+    """The text face's stylesheet comes from a CDN. A script waits for every stylesheet before it that applies to the screen, so a slow answer there
+    held the whole app back and the tab drew no table. Here the request is held and nothing answers it."""
+    browser.send("Fetch.enable", {"patterns": [{"urlPattern": "https://cdn.jsdelivr.net/*"}]})
+    try:
+        open_tab(served, browser, DESKTOP)
+        assert any(e.get("method") == "Fetch.requestPaused" for e in browser.events), "the stylesheet was not held"
+    finally:
+        browser.send("Fetch.disable")
+    wait(browser, '[...document.styleSheets].some((s) => (s.href || "").includes("pretendard") && s.media.mediaText === "all")',
+         "the face's stylesheet applies once it has arrived")
+
+
 # ── the Report ───────────────────────────────────────────────────────────────
 def test_the_report_shows_the_total_the_lanes_and_the_notes_in_dollars_and_never_a_token(served, browser):
     open_tab(served, browser, DESKTOP)
