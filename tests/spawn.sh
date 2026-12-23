@@ -816,6 +816,12 @@ if a[:2] == ["get", "project"]:
     p = proj(load(), a[2])
     if p is None: sys.stderr.write("stackshot: no such project [404]\n"); sys.exit(1)
     print(json.dumps(p)); sys.exit(0)
+if a[:2] == ["get", "roster"]:   # every agent the record lists; with $HOME/roster-lag, the newest registration is left out of the first answer that could hold it (stackshot publishes its roster a little after the record)
+    d = load(); names = [n for p in d["projects"].values() for n in p.get("agents", {})]
+    if os.path.exists(home + "/roster-lag"):
+        late = open(home + "/roster-lag").read().strip()
+        if late in names: names.remove(late); os.remove(home + "/roster-lag")
+    print(json.dumps({"schema": 1, "generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "board": "alpha", "agents": {n: {"board": "alpha"} for n in names}, "projects": {}})); sys.exit(0)
 sys.stderr.write("fake client: unexpected %s\n" % " ".join(a)); sys.exit(2)
 PY
 export SALA_STACKSHOT_CLIENT="$HOME/fake-client.py" SALA_READBACK_WAIT=2 SALA_READBACK_POLL=1
@@ -899,6 +905,15 @@ creset; : > "$HOME/tmux-fail-new"; run gamma-rec-rcv2 --project projects/foo --r
 run gamma-rec-rcv2 --project projects/foo --role front --mandate "rcv2 work" --lane subscription-1
 [ "$RC" != 0 ] && [ "$(cposts)" = 1 ] && has "$OUT" "as a back agent" && ! tmux has-session -t =gamma-rec-rcv2 2>/dev/null && ok "gate: a retry that names the other side is refused by the record, nothing registered twice" || bad "gate repeat other side: rc=$RC calls=$(cposts) — $OUT"
 
+# THE AGENT KEY comes after the roster: the gate's own checks have just read a roster without the new name, and stackshot's next one can trail the registration too
+printf '#!/bin/sh\necho ssk_FAKEFAKEFAKE\n' > "$HOME/.local/bin/ssh"; chmod +x "$HOME/.local/bin/ssh"
+creset; fakeenv "$(uuid 46)" gamma-rec-keyed; echo gamma-rec-keyed > "$HOME/roster-lag"; KF="$HOME/.local/state/salamander/agent-keys/gamma-rec-keyed"
+SALA_AGENT_KEY_MCP_URL=https://stackshot.example.test/mcp SALA_AGENT_KEY_PANES=gamma-rec-keyed SALA_AGENT_KEY_BOARD_HOST=board-host.example.test SALA_AGENT_KEY_ISSUE_CMD='issue {agent} {board}' \
+    run gamma-rec-keyed --role keyed --mandate "keyed work" --lane subscription-1
+[ "$RC" = 0 ] && [ -s "$KF.key" ] && [ ! -e "$HOME/roster-lag" ] && ok "agent key: a name just registered is waited for on the roster, and the pane's key is there before it launches" || bad "agent key after roster: rc=$RC $(grep gamma-rec-keyed "$HOME/.local/state/salamander/lanes.log") — $OUT"
+LAUNCH=$(tmux capture-pane -J -p -S - -t =gamma-rec-keyed:0 2>&1)
+has "$LAUNCH" "--mcp-config $KF.mcp.json" && ok "agent key: claude is launched with the pane's config file" || bad "agent key launch line: $LAUNCH"
+tmux kill-session -t =gamma-rec-keyed 2>/dev/null; rm -f "$HOME/.local/bin/ssh"
 # A SUB-PAGE (or a page with a hub: line) is no hub page: stackshot keeps the agents map on the hub page and answers a 400 for any other. The spawn lists the agent on the hub page, before any pane
 HUBREC='{"projects/foo": {"gamma-rec-main": [true, "Rowan contact (record)"]}, "projects/foo/sub": {}, "projects/foo/sub/deep": {}, "example/comp": {}}'
 hubrec() { mkrec 5 "$HUBREC"; python3 - "$SALA_PROJECT_RECORD" <<'PY'
