@@ -394,7 +394,13 @@ out=$(runjob oncelate fine); rc=$?
 rm -f "$T/job.fail"
 [ "$rc" = 0 ] && case "$out" in *"was not archived"*"post job put oncelate --archived yes"*) true;; *) false;; esac \
     && ok "an archive the server refuses leaves the run successful and prints the command" || bad "refused archive (exit $rc): $out"
-for j in oncefails onceskips oncelate; do $S job remove "$j" >/dev/null 2>&1; done
+$S job add oncestuck "${ADD[@]}" --script "$T/hub/scripts/fine.sh" --class server --trigger one-off >/dev/null 2>&1
+printf '#!/bin/sh\n[ "$2" = stop ] && exit 1\nexit 0\n' > "$T/bin/systemctl-stop-fails"; chmod +x "$T/bin/systemctl-stop-fails"
+: > "$T/client.log"
+out=$(SALA_JOB_SYSTEMCTL=$T/bin/systemctl-stop-fails $S job archive oncestuck 2>&1); rc=$?
+[ "$rc" = 1 ] && [ ! -s "$T/client.log" ] && [ ! -e "$SALA_STATE_DIR/job-done/oncestuck" ] && case "$out" in *"could not stop oncestuck.timer"*) true;; *) false;; esac \
+    && ok "a one-off whose timer cannot be switched off is not archived, exit 1" || bad "archive with a failing stop (exit $rc): $out; $(cat "$T/client.log")"
+for j in oncefails onceskips oncelate oncestuck; do $S job remove "$j" >/dev/null 2>&1; done
 rm -f "$SALA_STATE_DIR/job-switch.log"   # the switch tests below count their own lines
 
 # the job commands' own sign-in: a client config under the (temporary) HOME

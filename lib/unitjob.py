@@ -1039,12 +1039,9 @@ def cmd_archive(args):
     if len(pos) != 1 or not NAME_RE.match(pos[0]):
         die("give the job's name", "archive")
     name = pos[0]
+    cmd_switch([name, "--by", "one-off finished"], "off")   # dies if the timer stays on: a job that may run again is not archived
     os.makedirs(os.path.dirname(done_marker(name)), exist_ok=True)
     open(done_marker(name), "w").close()
-    try:
-        cmd_switch([name, "--by", "one-off finished"], "off")
-    except SystemExit:
-        pass   # said by die; the record is archived all the same
     return 0 if archive_record(name) else 1
 
 

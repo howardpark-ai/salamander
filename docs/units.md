@@ -191,7 +191,7 @@ SemVer version and publishes a GitHub Release. It is a systemd user timer added 
 - **Tags on the remote.** Before creating, the job lists the next tag on the remote (`git ls-remote --tags`): a tag that exists there, fetched or not, or a listing that fails, refuses (exit 2), because `gh release create` ignores `--target` for an existing tag. A tag on the deployed commit with no release page is not repaired: the job logs `WARNING: tag <t> has no release page` and exits 3.
 - **Exit:** 0 released, dry run or nothing to do; 1 a step failed (`gh pr list`, `gh release create`); 2 refused; 3 the last tag has no release page. Test: `tests/release-daily.sh`.
 - **Adding the timer (once, after the deploy).** From a worktree of the repo (a `flow pr` repo, so `--checkout`), then the unit files go in by pull request and `sala job relink release-daily` follows the deploy:
-  `sala job add release-daily --repo salamander --script lib/release-daily.sh --schedule "*-*-* 23:30:00 Asia/Seoul" --description "Daily release: tag the deployed main commit with the next 0.x version and publish a GitHub Release" --lane none --project infra/salamander --runs-with home --checkout <worktree>`
+  `sala job add release-daily --class server --repo salamander --script lib/release-daily.sh --schedule "*-*-* 23:30:00 Asia/Seoul" --description "Daily release: tag the deployed main commit with the next 0.x version and publish a GitHub Release" --lane none --project infra/salamander --runs-with home --checkout <worktree>`
 
 ## Every scheduled job is in git: `sala job` and the gap watcher
 

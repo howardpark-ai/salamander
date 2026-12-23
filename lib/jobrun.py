@@ -271,16 +271,17 @@ def cmd_run(args):
         else:
             code = rc
     end = time.time()
-    with lock:
-        rec = record_of(job, start, end, code, sig, tail, started)
+    rec = None
     try:
+        with lock:
+            rec = record_of(job, start, end, code, sig, tail, started)
         append_record(job, rec)
     except Exception as e:   # the record is a courtesy: never a reason to fail the job
         try:
             print("jobrun: no record written for %s: %s" % (job, e), file=sys.stderr)
         except Exception:
             pass
-    if rec["result"] == "ok" and is_one_off(args[0]):   # a skipped run did nothing: the job stays
+    if rec and rec["result"] == "ok" and is_one_off(args[0]):   # a skipped run did nothing: the job stays
         sys.stdout.flush()
         archive(job)
     if sig:
