@@ -591,9 +591,9 @@ spawn_register_do() {  # → stackshot lists NAME (the real yes) and the record 
 }
 # THE KEY COMES AFTER THE ROSTER: an agent key is issued for the board stackshot's roster places the agent on, and the pane's claude reads its config file only at launch. A name this run
 # registered reaches the roster a little after the record does, and the gate's own checks read a roster before the registration (kept SALA_RECORD_LIVE_TTL s): ask afresh until the name is there.
-spawn_await_roster() {  # → returns once the roster places NAME, or after 90 s (agent_key_prepare then logs why there is no key); never fails the spawn
+spawn_await_roster() {  # → returns once the roster places NAME, or after 180 s (agent_key_prepare then logs why there is no key); never fails the spawn
     [ -n "$REGISTERED_KEY" ] && agent_key_on "$NAME" || return 0
-    local end=$((SECONDS + 90))
+    local end=$((SECONDS + 180))
     until SALA_RECORD_LIVE_TTL=0 roster_run python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import roster; sys.exit(not roster.Seats("agent-key").agent_board(sys.argv[2])[0])' "$SALA_ROOT/lib" "$NAME"; do
         [ "$SECONDS" -lt "$end" ] || return 0
         sleep 3
