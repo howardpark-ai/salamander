@@ -297,3 +297,21 @@ def test_an_address_that_is_no_view_of_this_app_is_not_read_as_one():
     got = run_node(f"""const page = load({json.dumps(root)});
       console.log(JSON.stringify({json.dumps(others)}.map((u) => page.A.read(new URL(u)))));""")
     assert got == [None] * len(others), list(zip(others, got))
+
+
+# the board at the origin's root and the app under a path of its own: [the page's <base>, data-pages] -> the view of each link pressed
+@needs_node
+@pytest.mark.parametrize("pages", [False, True], ids=["under-the-prefix", "pages-at-the-root"])
+def test_with_the_board_at_the_root_the_app_s_own_paths_are_no_board_page(pages):
+    app = "https://sala.example.test/sessions/"
+    links = {app: None, app + "?debug=timing": None, app + "open": None, app + "projects/demo": None,
+             "https://sala.example.test/demo/": "#board=/demo/", "https://sala.example.test/demo/items/7": "#board=/demo/items/7",
+             "https://sala.example.test/projects/a%20b": "#board=/projects/a%2520b",
+             "https://sala.example.test/demo/infra/caf\u00e9": "#board=/demo/infra/caf%25C3%25A9"}
+    got = run_node(f"""const vm2 = require("vm");
+      const tag = {{ href: {json.dumps(app)}, dataset: {json.dumps({"pages": ""} if pages else {})} }}, location = new URL({json.dumps(app + "chat")}), window = {{}};
+      const board = {{ dataset: {{ at: "https://sala.example.test/" }} }};
+      const document = {{ querySelector: () => tag, baseURI: tag.href, documentElement: {{ dataset: {{ ui: "v3" }} }}, getElementById: () => board }};
+      vm2.runInNewContext(code, {{ window, document, location, history: {{ replaceState: () => {{}} }}, URL, Map }});
+      console.log(JSON.stringify({json.dumps(list(links))}.map((u) => window.SalaAddress.board.page(new URL(u)))));""")
+    assert dict(zip(links, got, strict=True)) == links

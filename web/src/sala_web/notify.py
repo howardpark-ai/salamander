@@ -72,7 +72,8 @@ from . import transcript as TR
 from . import webpush as WP
 from . import yourmove as YM
 from .apphelpers import log
-from .config import board_url, chat_name, chat_session, owner_name, sala_setting
+from .config import board_url, chat_session, owner_name, sala_setting
+from .profile import chat_name
 from . import sessionref as SR
 from . import tz as TZ
 
@@ -698,13 +699,12 @@ class Notifier:
                 state["done"][reply["uuid"]] = at
         return waiting
 
-    @staticmethod
-    def _reply_event(s, kind: str, uuid: str, line: str, message: str | None = None) -> dict:
+    def _reply_event(self, s, kind: str, uuid: str, line: str, message: str | None = None) -> dict:
         """`message`: the id of the reply in the chat's thread (the transcript's uuid), when it is known; the tap opens the chat at it (`<view>#m=<id>`)."""
         chat = SR.is_ref(s, chat_session())
         url = "s/" + quote(s.agent_id, safe="") if s.agent_id and not chat else "chat"   # never the name: it is renamed, and not an address outside Advanced
         event = {"kind": kind, "key": uuid, "tag": f"sala-chat:{getattr(s, 'agent_id', None) or s.name}", "url": url,
-                 "who": chat_name() if chat else s.name, "line": line}
+                 "who": chat_name(self.settings.sala_state_dir / "sessions.json") if chat else s.name, "line": line}
         if message:
             event["id"] = message
             event["url"] = f"{url}#m={quote(message, safe='')}"

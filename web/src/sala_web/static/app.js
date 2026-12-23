@@ -3056,6 +3056,7 @@ function openDrawer() { showDrawer(); pushLayer("drawer"); }
 function closeDrawer() { setDrawer(false); popLayer("drawer"); }
 defineLayer("drawer", { isOpen: drawerIsOpen, show: () => { if (narrow()) showDrawer(); }, hide: () => setDrawer(false), close: closeDrawer });
 if (window.SalaV3Item) defineLayer("item", SalaV3Item.layer(pushLayer, popLayer));   // the item sheet (v3-item.js) is a layer, so Back, Escape and Forward are the page's
+if (window.SalaV3Profile) defineLayer("profile", SalaV3Profile.layer(pushLayer, popLayer));   // the chat session's profile sheet (v3-profile.js), likewise
 
 /* the menus, popovers and the board's item panel: layers with no code of their own for history. Each says whether it is
    open and how to close it; syncPopups() runs when the page changes and keeps the entries in step. One drawn inside
