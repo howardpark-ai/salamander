@@ -9,7 +9,8 @@ everything owed in the chat is in the reply, even when work goes on. Work on a b
 Only the written label opens a record: the count of background work at the Stop (`bg`, replyclass.py) never does.
 
 CLOSING. Three things close a record, and time is none of them:
-  shown               the chat drew the reply that names the record in its `kept` mark (promisewatch.reconcile)
+  shown               the chat drew the reply that names the record in its `kept` mark (promisewatch.reconcile): an answer, or a `sala chat send --to`
+                      with `--interim`, whose own open record then holds what is still owed
   settled             someone named the drawn reply that answered it, for an answer with no mark (`settle`: sala chat settle)
   purged_on_request   the owner asked for the row to go (`remove`: sala chat remove); it never comes back
 "Drew" is the page's own report, the delivered log (`drawn`). A reply that is stored, held back or unread by the page is not drawn, and closes nothing.
@@ -351,11 +352,12 @@ def open_of(root: Path, name: str) -> list[tuple[Path, dict]]:
 
 
 def answered(rows: list[dict], records: list[dict]) -> dict[str, list[dict]]:
-    """{record id: the store lines (oldest first) of the replies that name it in their `kept` mark (`is_answer`)}; `rows`: the session's store lines (chatstore.lines)."""
+    """{record id: the store lines (oldest first) of the replies that name it in their `kept` mark}; `rows`: the session's store lines (chatstore.lines). A reply
+    counts when it is an answer (`is_answer`), or a send, interim ones too: its `--to` hands the debt to the promise the interim send opens."""
     want = {r["id"] for r in records}
     out: dict[str, list[dict]] = {}
     for d in rows:
-        if d.get("kept") and is_answer(d):
+        if d.get("kept") and is_answer({**d, "label": None} if d.get("src") == "send" else d):
             for i in d["kept"]:
                 if i in want:
                     out.setdefault(i, []).append(d)
