@@ -82,8 +82,32 @@ for w in exitquote exitquote2; do
     pane_exit_dialog "w-$w" && bad "pane_exit_dialog reads the quoted text of $w as the dialog" || ok "pane_exit_dialog: quoted text ($w) is no dialog"
 done
 r=$(sq_read w-tall); r=${r##*[[:cntrl:]]}
-case $r in "A question too long to read from the screen."*"1 Run them all"*"2 Run the browser ones"*"3 Skip"*) ok "a question that cannot be read whole is described in plain words: $r" ;; *) bad "tall window summary: $r" ;; esac
+case $r in "A question with numbered choices is waiting, too long to quote here. Choices: 1 Run them all, 2 Run the browser ones, 3 Skip.") ok "a question too long to quote is described in plain words: $r" ;; *) bad "tall window summary: $r" ;; esac
 [[ $r == *"cha…"* || $r == *"long explanation"* ]] && bad "the summary carries a cut fragment: $r" || ok "no cut fragment in the summary"
+
+# a long question with long option texts: the window is past the reader's 14 lines, its question short enough to quote whole
+asked() {
+    echo "● Done."; echo; echo "$RULE"; echo " ☐ Tests"; echo; echo " Which of these should run after the change that moves"; echo " the chat pages onto the new loader is in?"; echo
+    echo " ❯ 1. Run them all"; for i in $(seq 1 8); do echo "      part $i of what the first choice does, and"; done; echo "   2. Run the browser ones"; for i in $(seq 1 6); do echo "      part $i of what the second choice does, and"; done
+    echo "   3. Skip"; echo; echo " Enter to select · Esc to cancel"
+}
+asked > "$D/asked"
+# a plan approval taller than the reader: the numbered steps of the plan are no choices
+{ echo "● Done."; echo; echo "$RULE"; echo " Ready to code?"; echo; echo " Here is Claude's plan:"; echo
+  for i in $(seq 1 16); do echo " $i. change part $i of the loader"; done
+  echo; python3 -c 'print(chr(0x254C) * 56)'; echo " Would you like to proceed?"; echo; echo " ❯ 1. Yes, and auto-accept edits"; echo "   2. Yes, manually approve edits"; echo "   3. No, keep planning"; } > "$D/plan"
+for w in asked plan; do $T new-session -d -s "w-$w" -x 56 -y 50 -c "$HOME" "cat $D/$w; sleep 600"; done
+$T new-session -d -s w-scrolled -x 56 -y 12 -c "$HOME" "cat $D/asked; sleep 600"
+for w in asked plan scrolled; do waitfor "tmux capture-pane -p -t w-$w | grep -q ." 20; done
+sleep 0.3
+tmux capture-pane -p -t w-scrolled | grep -q "Which of these" && bad "fixture: the question did not scroll off" || ok "fixture: the question scrolled off the 12-row pane"
+want="Which of these should run after the change that moves the chat pages onto the new loader is in? Choices: 1 Run them all, 2 Run the browser ones, 3 Skip."
+for w in asked scrolled; do
+    r=$(sq_read "w-$w"); r=${r##*[[:cntrl:]]}
+    [ "$r" = "$want" ] && ok "$w: the whole question and each choice" || bad "$w summary: $r"
+done
+r=$(sq_read w-plan); r=${r##*[[:cntrl:]]}
+[ "$r" = "A plan is waiting for approval. Would you like to proceed? Choices: 1 Yes, and auto-accept edits, 2 Yes, manually approve edits, 3 No, keep planning." ] && ok "a tall plan approval: its question and its own choices only" || bad "plan summary: $r"
 
 for w in model theme fresh resume config idle idle2 idle3; do
     $T new-session -d -s "w-$w" -x 100 -y 30 -c "$HOME" "cat $D/$w; sleep 600" || { echo "no tmux"; exit 1; }

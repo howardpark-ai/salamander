@@ -199,6 +199,24 @@ done
 grep -q "no board item for this window (multi-select)" "$WLOG" && ok "a multi-select is logged as skipped once" || bad "no skip line for the multi-select"
 [ "$(grep -c "no board item for this window (multi-select)" "$WLOG")" = 1 ] && ok "and not again at the next tick" || bad "multi-select logged $(grep -c "no board item for this window (multi-select)" "$WLOG") times"
 
+echo "== a window with no numbered choice still gets its terminal row"
+{ echo "● Working on it."; echo; echo "$RULE"; echo " Login successful."; echo; echo " Press Enter to continue"; } > "$S/enter"
+{ echo "● Working on it."; echo; echo "$RULE"; echo " Theme"; echo; echo " ❯ Dark mode"; echo "   Light mode"; echo; echo " Enter to select · Esc to cancel"; } > "$S/picker"
+{ echo "● Working on it."; echo; echo "$RULE"; echo " Settings"; echo; echo "   Auto-compact          true"; echo " ❯ Verbose output        false"; echo; echo " Esc to go back"; } > "$S/settings"
+for w in enter picker settings; do
+    mkwin "n$w" "$S/$w"; q0=$(qn); inst "n$w"; wtick "n$w"; wtick "n$w"; inst "n$w"
+    [ "$(qn)" = "$q0" ] && [ "$(tn "n$w")" = 1 ] && ok "$w: no card, one terminal row" || bad "$w: cards $(( $(qn) - q0 )), rows $(tn "n$w")"
+done
+
+echo "== a long question is never clipped on the card"
+LONGQ="Which of these should run after the change that moves the chat pages onto the new loader, keeps the old one for a week for the people who have not reloaded their page, and removes the second copy of the message list that the phone layout still draws?"
+{ echo "● Working on it."; echo; echo "$RULE"; echo " $LONGQ" | fold -s -w 90 | sed 's/^/ /'; echo; echo " ❯ 1. Run them all (Recommended)"
+  for i in $(seq 1 14); do echo "      part $i of what the first choice does, and"; done; echo "   2. Skip"; echo; echo " Enter to select · Esc to cancel"; } > "$S/longq"
+mkwin lq "$S/longq"; inst lq
+[[ $(lastq 'o["ask"]') == "Decide: which choice to pick in this window · "* && $(lastq 'o["ask"]') != *"…"* ]] && ok "the Decide line says what is asked, unclipped" || bad "ask: $(lastq 'o["ask"]')"
+[[ $(lastq 'text') == *"The question, whole: "*"the phone layout still draws?"* ]] && ok "the item's text holds the whole question" || bad "text: $(lastq 'text')"
+[[ $(lastq 'o["subject"]') != *"…"* ]] && ok "the title is not clipped" || bad "subject: $(lastq 'o["subject"]')"
+
 echo "== no press while the item is unanswered, nor while somebody is at the pane, then the right digit"
 mkwin p "$S/fruit" "$S/alt"; inst p; PI=$(sk p bitem); PQ=$(lastq 'o["request-id"]')
 wtick p; inst p
