@@ -3016,7 +3016,8 @@ document.addEventListener("click", (e) => {
   const a = e.target.closest("a[href]");
   if (!a || (a.target && a.target !== "_self" && a.target !== "_blank") || a.origin !== location.origin) return;
   // a board's item, canvas or project page opens in the shell's frame, so the rail and the tab bar stay; a new tab or a document load would draw the board's page alone
-  const view = SalaAddress.read(a) || (a.hasAttribute("download") ? null : SalaAddress.board.page(new URL(a.href)));
+  // except a row title the board's home, drawn in this page, opens in its item sheet: its script listens after this one and leaves a defaultPrevented click alone
+  const view = SalaAddress.read(a) || (a.hasAttribute("download") || window.ssBrief?.takes?.(a) ? null : SalaAddress.board.page(new URL(a.href)));
   if (!view) return;
   if (!SalaAddress.read(a) && view !== here()) nav.entry = view;
   e.preventDefault();

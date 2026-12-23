@@ -106,6 +106,31 @@ def test_a_link_to_another_board_page_moves_to_the_frame_and_back(served, browse
 
 
 @pytest.mark.parametrize("size", SIZES)
+def test_a_link_the_boards_own_script_claims_is_left_to_it(served, browser, monkeypatch, size):
+    at(browser, served, monkeypatch, size)
+    to_home(browser, size)
+    shows(browser, "/")
+    # as the board's home does: its script arrives with the fragment (so it listens after the shell's), says which links are its own and opens those in place
+    browser.evaluate(f"""(() => {{
+      document.querySelector('#board-fragment main').insertAdjacentHTML('afterbegin', ['a1', 'b2'].map((i) =>
+        `<a id="row-${{i}}" class="${{i === 'a1' ? 'ir-link' : ''}}" target="_blank" href="{BASE}/items/${{i}}">${{i}}</a>`).join(''));
+      window.ssBrief = {{ takes: (a) => a.classList.contains('ir-link') }};
+      document.addEventListener('click', (e) => {{
+        const a = e.target.closest('a.ir-link');
+        if (!a || e.defaultPrevented) return;
+        e.preventDefault();
+        window.__claimed = a.id;
+      }});
+    }})(); ''""")
+    browser.evaluate("document.getElementById('row-a1').click(); ''")
+    assert browser.evaluate("window.__claimed") == "row-a1", "the shell took the tap from the board's script"
+    assert browser.evaluate(WHERE) == "/"
+    browser.evaluate("document.getElementById('row-b2').click(); ''")   # a link the script does not claim is still the shell's move, not a new tab
+    shows(browser, "/items/b2")
+    chrome_in_place(browser, size)
+
+
+@pytest.mark.parametrize("size", SIZES)
 def test_chat_to_board_and_back_to_board_keeps_one_shell_page(served, browser, monkeypatch, size):
     at(browser, served, monkeypatch, size)
     browser.evaluate("window.__marker = 'same page'; ''")
