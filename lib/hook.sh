@@ -67,7 +67,7 @@
 #
 # THE CHAT STORE (stage 1, written and not yet read by the screen): `stop` hands the payload to lib/chatstore.py, which appends the final reply
 # (last_assistant_message) to <state>/chat-record/store/<session id>.jsonl (the name when it has no id), and `prompt` does the same for the prompt, before its early exit. A file write, no
-# network. Any failure is one stderr line swallowed here: the hooks exit 0 and print nothing as before. SALA_CHAT_STORE=off turns it off.
+# network. Any failure is one stderr line swallowed here: the hooks exit 0 and print nothing as before. SALA_CHAT_STORE=off turns it off (the program still runs once a session is under the send-only rule, to keep what was written that way).
 # web/src/sala_web/chatstore.py holds the format and the rules.
 #
 # THE FLIP, measured on 2.1.294 with a throwaway `claude -p`: the hook runs BEFORE the registry row flips to idle. At hook
@@ -341,7 +341,7 @@ case "${1:-}" in
         _ev=PostToolUse; _wait=""
         if [ "$1" = prompt ]; then _ev=UserPromptSubmit; else _row_check; fi
         _sd="${XDG_STATE_HOME:-$HOME/.local/state}/salamander"; _wd="$_sd/waiting"; _nf="$_sd/notices.tsv"
-        if [ "$_ev" = UserPromptSubmit ] && [ "${SALA_CHAT_STORE:-on}" != off ] && [ ! -t 0 ]; then   # THE CHAT STORE: what reached the session as a prompt is appended to its store, before any early exit below
+        if [ "$_ev" = UserPromptSubmit ] && { [ "${SALA_CHAT_STORE:-on}" != off ] || compgen -G "$_sd/chat-record/store/*.sends-only" >/dev/null; } && [ ! -t 0 ]; then   # THE CHAT STORE: what reached the session as a prompt is appended to its store, before any early exit below
             _pl=""; IFS= read -r -d '' _pl || :
             _to=""; command -v timeout >/dev/null 2>&1 && _to=timeout
             printf '%s' "$_pl" | SALA_STATE_DIR="$_sd" SALA_REG_DIR="${SALA_REG_DIR:-$HOME/.claude/sessions}" ${_to:+"$_to" 10} python3 -I -S "$SALA_ROOT/lib/chatstore.py" prompt 2>/dev/null || :
@@ -478,7 +478,7 @@ PY
         _row_check
         . "$SALA_ROOT/lib/common.sh"
         _pl=""; IFS= read -r -d '' _pl || :                              # all of stdin, by the shell: the store write and the program below each read it
-        if [ "${SALA_CHAT_STORE:-on}" != off ]; then                    # THE CHAT STORE: the final reply is appended to <state>/chat-record/store/<session>.jsonl (a file write, no network); never fails the turn
+        if [ "${SALA_CHAT_STORE:-on}" != off ] || compgen -G "$SALA_STATE_DIR/chat-record/store/*.sends-only" >/dev/null; then   # THE CHAT STORE: the final reply is appended to <state>/chat-record/store/<session>.jsonl (a file write, no network); never fails the turn
             _to=""; command -v timeout >/dev/null 2>&1 && _to=timeout
             printf '%s' "$_pl" | SALA_STATE_DIR="$SALA_STATE_DIR" SALA_REG_DIR="$SALA_REG_DIR" ${_to:+"$_to" 10} python3 -I -S "$SALA_ROOT/lib/chatstore.py" stop 2>/dev/null || :
         fi

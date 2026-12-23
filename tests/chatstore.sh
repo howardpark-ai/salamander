@@ -88,6 +88,12 @@ hook stop '{"session_id":"nobody","last_assistant_message":"x","background_tasks
 [ "$(find "$ST" -type f | sort | tr '\n' ' ')" = "$before" ] && ok "no registry name, or a session id with a slash: nothing written" || bad "wrote for a nameless session"
 b=$(n alpha); SALA_CHAT_STORE=off hook stop "{\"session_id\":\"$U1\",\"last_assistant_message\":\"off\",\"background_tasks\":[]}" >/dev/null; SALA_CHAT_STORE=off hook prompt "{\"session_id\":\"$U1\",\"prompt\":\"off\"}" >/dev/null
 [ "$(n alpha)" = "$b" ] && ok "SALA_CHAT_STORE=off: nothing written" || bad "off still wrote"
+[ ! -e "$ST/alpha.sends-only.shown" ] && ok "off, no session under the send-only rule: no span kept" || bad "span kept with no rule"
+echo 1000 > "$ST/alpha.sends-only"
+SALA_CHAT_STORE=off hook prompt "{\"session_id\":\"$U1\",\"prompt\":\"off\"}" >/dev/null
+SALA_CHAT_STORE=off hook stop "{\"session_id\":\"$U1\",\"last_assistant_message\":\"off\",\"background_tasks\":[]}" >/dev/null
+[ "$(n alpha)" = "$b" ] && [ "$(wc -l < "$ST/alpha.sends-only.shown" 2>/dev/null)" = 2 ] && ok "off under the rule: both hooks keep the span written that way, and write no line" || bad "off span: $(ls "$ST")"
+rm -f "$ST/alpha.sends-only" "$ST/alpha.sends-only.shown"
 echo "== a name outside the name rule has a file; an old line rolls to a gz and the reply is still written"
 U4=$(uuid 4); row 104 "$U4" "odd one"
 hook stop "{\"session_id\":\"$U4\",\"last_assistant_message\":\"first\",\"background_tasks\":[]}" >/dev/null

@@ -20,6 +20,7 @@ from starlette.routing import Route
 
 from . import webpush as WP
 from .apphelpers import _err, log
+from .config import board_origins
 
 NO_STORE = {"Cache-Control": "no-store"}
 
@@ -52,6 +53,9 @@ def routes(notifier, owned, read_json_post) -> list[Route]:
         sub = WP.parse_subscription(body.get("subscription"), body.get("lang"), device)
         if sub is None:
             return _err(400, "not a push subscription")
+        origin, boards = request.headers.get("origin", "").lower(), board_origins().split()
+        if origin and boards and origin not in boards:
+            sub["framed"] = False      # this page is on another origin than the board's, so it cannot show a board page in its frame (notify.render)
         try:
             saved = await run_in_threadpool(store.add, sub)
         except OSError:

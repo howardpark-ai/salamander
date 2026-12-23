@@ -5,7 +5,7 @@ The world: test_v3_strip_ui's (api/chat answered by a stand-in: two moves, the f
 api/v3/item/<key> answered by a stand-in from the PR 7 recorded sample (the board's endpoint is not live: this is the sample, not a real answer). Held:
   - the strip's event opens exactly one sheet and pushes one history entry (the page's layer stack: `{ item: <key> }`); a second event while it is open
     does nothing; history.back(), the Back button and Escape each close it and pop the entry (none leaves one more), and history.forward() opens it again;
-  - the chat's scroll (600 px down a long thread) and the composer's draft are as they were after each way of closing; the chat is made inert while the
+  - the chat's scroll (600 px down a long thread) and the composer's draft are as they were after each way of closing; the chat is made inert (not the rail or the tab bar) while the
     sheet is open (not removed), and the focus goes to the Back button and back to the title;
   - the answer frame is made once, is the board's own answer-frame page, and is the same node after the strip underneath is drawn again;
   - the board's brief is never shown: no block, no heading, no word of it, at both sizes in both themes;
@@ -162,7 +162,7 @@ def test_each_way_of_closing_returns_to_the_chat_with_its_scroll_and_draft_and_p
     press(browser, "5")
     wait_open(browser)
     wait_content(browser)
-    assert browser.evaluate("document.getElementById('app').inert") is True and browser.evaluate("!!document.getElementById('chat')"), "the chat stays mounted, made inert"
+    assert browser.evaluate("!!document.getElementById('chat').closest('[inert]')") is True and browser.evaluate("!!document.getElementById('chat')"), "the chat stays mounted, made inert"
     if how == "history":
         browser.evaluate("history.back(); ''")
     elif how == "button":
@@ -174,7 +174,7 @@ def test_each_way_of_closing_returns_to_the_chat_with_its_scroll_and_draft_and_p
     after = hist(browser)
     assert after["idx"] == before["idx"] and after["layers"] == [], (before, after)   # the entry is popped (it stays ahead as a Forward entry, as after any Back)
     assert browser.evaluate(PANE) == 600 and browser.evaluate("getText()") == "half a thought"
-    assert browser.evaluate("document.getElementById('app').inert") is False
+    assert browser.evaluate("!!document.getElementById('chat').closest('[inert]')") is False
     assert browser.evaluate("document.activeElement === (" + page_link(title_of("5")) + ")"), "the focus goes back to the link that opened the sheet"
 
 
@@ -370,8 +370,10 @@ def test_the_sheet_is_the_window_has_a_44_px_back_button_scrolls_inside_itself_a
     wait_content(browser)
     browser.evaluate("document.getAnimations().forEach((a) => a.finish()); ''")   # a headless page may hold the slide-up at its start
     got = browser.evaluate(LOOK)
-    assert got["pos"] == "fixed" and [round(x) for x in got["box"]] == got["vp"], got
-    assert got["back"][2] >= 44 and got["back"][3] >= 44 and got["back"][0] <= 16 and got["back"][1] <= 16, got
+    rail = browser.evaluate("document.getElementById('sidebar').getBoundingClientRect().right")
+    left, bottom = (round(rail), 0) if size == DESKTOP else (0, 57)   # the docked rail is at its left, the tab bar under it
+    assert got["pos"] == "fixed" and [round(x) for x in got["box"]] == [left, 0, got["vp"][2] - left, got["vp"][3] - bottom], got
+    assert got["back"][2] >= 44 and got["back"][3] >= 44 and got["back"][0] - left <= 16 and got["back"][1] <= 16, got
     assert not got["wide"] and got["frame"] and got["title"] >= 4.5, got
     moved = browser.evaluate("(() => { const sc = document.querySelector('#v3-item .v3-item-scroll'); sc.scrollTop = 400; return sc.scrollTop; })()")
     assert moved == 400 and browser.evaluate(PANE) == 600, (moved, browser.evaluate(PANE))

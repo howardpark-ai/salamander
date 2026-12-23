@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -500,6 +501,90 @@ def test_with_the_store_off_the_chat_is_as_before_the_rule(box, tmp_path, no_age
         assert read(box, tmp_path, tr) == ["Is it done?", "It is done.", "And now?", "Still done."], read.__name__
     facts = {"replies": [{"uuid": "a1", "ts": at(1, 30) / 1000, "turn": "h1", "text": "It is done."}], "messages": []}
     assert PS.apply(facts, PS.lines_of(box[0], NAME, {}), at(1) / 1000, {})["replies"] == facts["replies"]
+
+
+def live_turn(box, prompt: str, *words: str) -> list[dict]:
+    """One turn through the real hooks at the clock's own time: its transcript lines, `words` being what it wrote on the way to a tool call and then its final."""
+    def now() -> str:
+        time.sleep(0.01)
+        return datetime.now(timezone.utc).isoformat()
+    hook(box, "prompt", prompt=prompt)
+    out = [human(prompt, timestamp=now())]
+    out += [assistant(w, stop="tool_use", tool=True) | {"timestamp": now()} for w in words[:-1]]
+    out.append(assistant(words[-1]) | {"timestamp": now()})
+    time.sleep(0.01)
+    hook(box, "stop", last_assistant_message=words[-1])
+    out.append({"type": "system", "subtype": "stop_hook_summary", "timestamp": now(), "isSidechain": False, "hookErrors": []})      # without it a read holds the reply
+    return out
+
+
+@pytest.mark.parametrize("old_way", ["off switch", "reverted writer"])
+def test_the_store_back_on_keeps_what_the_reader_saw_while_it_was_off(box, tmp_path, no_age_roll, monkeypatch, old_way):
+    tr = live_turn(box, "First?", "First done.")
+    # the old way: the switch stops the hooks' writes; reverted code writes the final reply as any session's
+    name, value = ("SALA_CHAT_STORE", "off") if old_way == "off switch" else ("SALA_CHAT_SESSION", "")
+    was = os.environ.get(name)
+    monkeypatch.setenv(name, value)
+    tr += live_turn(box, "Second?", "Reading the log.", "Second done.")
+    monkeypatch.delenv(name) if was is None else monkeypatch.setenv(name, was)
+    seen = ["Second?", "Reading the log.", "Second done."]
+    for read in (screen, thread_read):      # before a new turn, and after one
+        assert read(box, tmp_path, tr) == ["First?", *seen], read.__name__
+    tr += live_turn(box, "Third?", "Looking.", "Third done.")
+    for read in (screen, thread_read):
+        assert read(box, tmp_path, tr) == ["First?", *seen, "Third?"], read.__name__
+
+
+def test_the_store_off_after_an_interrupted_turn_draws_none_of_that_turns_words(box, tmp_path, no_age_roll, monkeypatch):
+    tr = live_turn(box, "First?", "First done.")
+    hook(box, "prompt", prompt="Second?")      # interrupted under the rule: words mid-turn, no Stop
+    time.sleep(0.01)
+    now = lambda: datetime.now(timezone.utc).isoformat()
+    tr += [human("Second?", timestamp=now()), assistant("Withheld words.", stop="tool_use", tool=True) | {"timestamp": now()}]
+    time.sleep(0.01)
+    monkeypatch.setenv("SALA_CHAT_STORE", "off")
+    tr += live_turn(box, "Third?", "Third done.")
+    monkeypatch.delenv("SALA_CHAT_STORE")
+    for read in (screen, thread_read):
+        assert read(box, tmp_path, tr) == ["First?", "Second?", "Third?", "Third done."], read.__name__
+
+
+def test_bad_bytes_in_the_span_file_spoil_their_own_line_alone(box, no_age_roll):
+    CS.write_reply(box[0], NAME, "Under the rule.", ts_ms=at(2))
+    mark = next((box[0] / "chat-record" / "store").glob("*.sends-only"))
+    mark.with_name(mark.name + ".shown").write_bytes(b"\xff\xfe torn\n" + f"{at(3)} {at(4)}\n".encode())
+    cut = CS.sends_only_since(box[0], NAME)
+    assert CS.withheld(cut, at(2, 30)) and not CS.withheld(cut, at(3, 30))
+
+
+def test_a_roll_keeps_what_was_written_the_old_way(box, monkeypatch):
+    monkeypatch.setattr(CS, "ROLL_DAYS", 10 ** 6)
+    CS.write_reply(box[0], NAME, "Under the rule.", ts_ms=at(1))
+    CS.write_turn_end(box[0], NAME, ts_ms=at(1, 1))
+    monkeypatch.setenv("SALA_CHAT_SESSION", "")
+    CS.write_reply(box[0], NAME, "The old way.", ts_ms=at(2))
+    CS.write_turn_end(box[0], NAME, ts_ms=at(2, 1))
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    monkeypatch.setattr(CS, "ROLL_BYTES", 1)
+    monkeypatch.setattr(CS, "KEEP_BYTES", 1)
+    CS.write_turn_end(box[0], NAME, ts_ms=at(3))
+    assert [r for r in CS.lines(box[0], NAME) if r["kind"] == "text"] == []
+    cut = CS.sends_only_since(box[0], NAME)
+    assert not CS.withheld(cut, at(2)) and CS.withheld(cut, at(2, 30))
+
+
+def test_a_roll_past_the_turn_end_before_an_old_way_reply_draws_nothing_earlier(box, monkeypatch):
+    monkeypatch.setattr(CS, "ROLL_DAYS", 10 ** 6)
+    CS.write_reply(box[0], NAME, "Under the rule.", ts_ms=at(1))
+    CS.write_turn_end(box[0], NAME, ts_ms=at(1, 1))
+    monkeypatch.setenv("SALA_CHAT_SESSION", "")
+    CS.write_reply(box[0], NAME, "The old way.", ts_ms=at(2))
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    monkeypatch.setattr(CS, "ROLL_BYTES", 1)
+    monkeypatch.setattr(CS, "KEEP_BYTES", 1)
+    assert CS.roll(box[0], NAME)                       # the old-way reply is all the live file keeps
+    cut = CS.sends_only_since(box[0], NAME)
+    assert CS.withheld(cut, at(1)) and not CS.withheld(cut, at(2))
 
 
 def test_with_the_setting_off_an_earlier_turn_of_the_chat_session_is_read_as_any_sessions(box, no_age_roll, monkeypatch):

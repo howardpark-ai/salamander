@@ -21,7 +21,7 @@ import pytest
 from conftest import NAME
 from sala_web import sessions as S
 from helpers_chat_session_view_ui import DESKTOP, SIZES
-from helpers_chat_boot_ui import CHAT_DRAWN, check_chat_load, frames, LANGS, load, prepare, until
+from helpers_chat_boot_ui import CHAT_DRAWN, check_chat_load, frames, LABEL, LANGS, load, prepare, until
 
 
 # ── the chat session's address ───────────────────────────────────────────────
@@ -76,11 +76,11 @@ LATE_FRAMES = """(() => { const real = window.requestAnimationFrame.bind(window)
 
 @pytest.mark.parametrize("late", ["the-sessions-read", "the-frames"])
 def test_a_late_read_or_late_frames_leave_the_load_in_its_steps(served, browser, monkeypatch, late):
-    """Each is longer than the delays leave between the steps: the sessions answered after api/chat's own delay, or no frame from the bare name until after
+    """Each is longer than the delays leave between the steps: the sessions answered after api/chat's own delay, or no frame from the header's label until after
     api/chat's and the stream's delays."""
     extra = []
     if late == "the-frames":
-        extra = [LATE_FRAMES % (json.dumps(NAME), 2500)]
+        extra = [LATE_FRAMES % (json.dumps(LABEL), 2500)]
     else:
         real = S.attach_agent_ids
 

@@ -343,6 +343,38 @@ def group_of(name: str, rules: list[tuple[str, str]]) -> str | None:
     return next((title for pattern, title in rules if fnmatchcase(name, pattern)), None)
 
 
+SAFETY_KINDS = ("fencing", "standby", "backup")
+
+
+def job_safety() -> list[tuple[str, str]] | None:
+    """The jobs whose switch-off the Jobs page asks about once more, from `job-safety.tsv` in sala's config folder, beside job-groups.tsv. A line is
+    `pattern<TAB>kind` (a shell pattern on the job's name without .timer; kind fencing, standby or backup); `#` starts a comment line. No file is no
+    such job; a file that cannot be read or has a malformed line is None: the page then asks for every job."""
+    try:
+        with open(config_file("job-safety.tsv"), encoding="utf-8-sig") as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        return []
+    except (OSError, UnicodeDecodeError):
+        return None
+    rules: list[tuple[str, str]] = []
+    for line in lines:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        name, kind = [*(x.strip() for x in line.split("\t")), "", ""][:2]
+        if not name or kind not in SAFETY_KINDS:
+            return None
+        rules.append((name.removesuffix(".timer"), kind))
+    return rules
+
+
+def safety_of(name: str, rules: list[tuple[str, str]] | None) -> str | None:
+    """"fencing" | "standby" | "backup" for a declared safety job, "unknown" when the list cannot be read, else None."""
+    if rules is None:
+        return "unknown"
+    return next((kind for pattern, kind in rules if fnmatchcase(name, pattern)), None)
+
+
 def job_boards() -> dict[str, str]:
     """{job name: board} from `job-boards.tsv` in sala's config folder, beside job-groups.tsv. A line is `name<TAB>board` (the name without .timer,
     exact, no pattern); `#` starts a comment line; the first line of a name wins. The names live outside this repo, as the jobs do. No file or a file

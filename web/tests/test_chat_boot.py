@@ -63,11 +63,11 @@ def test_with_a_chat_session_the_page_adds_one_script_in_the_head_and_nothing_el
     html = client.get("/").text
     assert len(HOME_LINK.findall(html)) == 1 and not HOME_LINK.search(plain)
     html = HOME_LINK.sub("", html)
-    tags = re.findall(r'<script src="static/chatboot\.js\?v=([0-9a-f]+)" data-chat-session="demo-chat"></script>', html)
+    tags = re.findall(r'<script src="static/chatboot\.js\?v=([0-9a-f]+)" data-chat-session="demo-chat" data-chat-name="Demo Label"></script>', html)
     assert tags == [PV.file_version(STATIC, "chatboot.js")], "versioned as the other scripts are"
     assert html.index("static/chatboot.js") < html.index('<style id="look">') < html.index("</head>")
     assert len(BLOCK.findall(html)) == 1 and BLOCK.sub("", html) == plain, "the block is the only difference"
-    assert "{{chatSession}}" not in html and "Demo Label" not in html
+    assert "{{chatSession}}" not in html and "{{chatName}}" not in html
 
 
 @pytest.mark.parametrize("value", ["", "  ", 'a b<script>', '"demo', "x" * 65])

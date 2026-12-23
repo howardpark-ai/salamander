@@ -32,7 +32,9 @@ What is sent:
   waiting row. A reply of a turn the owner typed, and of a scheduled turn, sends as before;
 - the reply to a **scheduled turn** (`[scheduled-turn]`).
 
-A tap opens the item or the conversation. Nothing is sent while a sala page, the full-size terminal included, is visible
+A tap opens the item or the conversation. An item opens inside the page, in the Board view, so the left rail (wide) or the tab bar (phone) is there and the chat's
+thread is not read: the notice's `url` is `board?/<board>/items/<n>` (`notify.shell_address`). A push subscription made from a page on another origin than the board's
+gets the message with `board` and `item` instead, as that page cannot frame the board. Nothing is sent while a sala page, the full-size terminal included, is visible
 on any device (the owner's visible page says so every 10 seconds, and is forgotten 25 seconds after it stops; a deploy waits for it
 too, *The quiet wait* in CONTRIBUTING.md). What was already
 there when notifications were turned on is not sent; a board that could not be read then, or that is added later, is
