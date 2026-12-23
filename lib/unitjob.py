@@ -1183,11 +1183,9 @@ def cmd_remove(args):
     else:
         say("system scope: sala never uses root. Run this yourself, as root, in the web UI's Shell:")
         say("  sudo systemctl disable --now %s.timer && sudo rm %s && sudo systemctl daemon-reload" % (name, " ".join(shlex.quote(f) for f in files)))
-    # --checkout on anything but the job's own route (flow pr: a worktree of its repo; flow main: the production checkout) leaves the machine's rows
-    if repo_files and o.get("checkout") and (checkout_of_root(ck, repos) != ck_repo if rec["flow"] == "pr" else ck != prod):
-        say("note: --checkout %s: this machine's config rows for %s are kept" % (tilde(ck), name))
-    else:
-        drop_job_rows(name)
+    drop_job_rows(name)   # whatever --checkout says: the job is off this machine, and a second `remove` finds no job to drop them for
+    if scope == "system":
+        say("note: this machine's config rows for %s are already gone; a system job keeps running until that command is run" % name)
     if not repo_files:
         say("no copy in a known repo was linked from there: nothing to delete from git")
         return 0
