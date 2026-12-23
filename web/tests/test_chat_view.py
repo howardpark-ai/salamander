@@ -181,6 +181,31 @@ def test_a_reply_that_only_contains_the_stub_is_drawn(tmp_path, text):
     assert asked(root, projects) == [("assistant", text)]
 
 
+def test_a_hidden_stub_takes_no_copy_of_a_later_reply_that_quotes_it(tmp_path):
+    """The transcript draws no copy of the stub, so the words of the stub inside a later reply must not make that reply's copy the stub's."""
+    quoting = f"The worker replied {NO_REPLY} to the ping, so the slides stand."
+    reply = assistant(f"[pre-answer] {quoting}", 8)
+    root, projects = home(tmp_path, [peer(RELAY + "FYI, the slides are drawn.", 5), peer(RELAY + "what did the worker say?", 7), reply])
+    (root / "chat-rendered.log").write_text(f"2026-01-01T00:00:00+00:00\t{NAME}\t{reply['uuid']}\tassistant\t000000000000\ttext\n")      # the page drew it: it stays
+    stub_store(root, True)
+    CS.write_input(root, NAME, RELAY + "what did the worker say?", "hook-prompt", ts_ms=ms(7))
+    CS.append(root, NAME, frm=NAME, to="user", label="pre-answer", body=quoting, src="hook-stop", ts_ms=ms(8, 3))
+    assert asked(root, projects) == [("assistant", quoting)]
+
+
+@pytest.mark.parametrize("status", ["ok", "refused"])
+def test_a_stub_with_no_copy_takes_none_from_a_later_reply_whether_or_not_it_is_drawn(tmp_path, status):
+    """A stub of a turn the owner started is drawn, and a refused one is not: neither is a reply that may take another reply's copy for its own."""
+    quoting = f"The worker replied {NO_REPLY} to the ping, so the slides stand."
+    root, projects = home(tmp_path, [human("Anything new?", 5), human("And the worker?", 7), assistant(quoting, 8)])
+    CS.write_input(root, NAME, "Anything new?", "hook-prompt", ts_ms=ms(5))
+    CS.append(root, NAME, frm=NAME, to="user", body=NO_REPLY, status=status, src="hook-stop", ts_ms=ms(6, 3))
+    CS.write_input(root, NAME, "And the worker?", "hook-prompt", ts_ms=ms(7))
+    CS.write_reply(root, NAME, quoting, ts_ms=ms(8, 3))
+    drawn = [text for who, text in asked(root, projects) if who == "assistant"]
+    assert drawn == ([NO_REPLY] if status == "ok" else []) + [quoting]
+
+
 def test_a_hidden_stub_stays_in_the_store_and_is_not_a_page_line(tmp_path):
     root, projects = home(tmp_path, stub_lines(True))
     stub_store(root, True)

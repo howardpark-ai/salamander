@@ -146,6 +146,23 @@ def test_a_stub_of_a_turn_the_owner_did_not_start_is_no_line_of_the_panel(w):
     assert ("assistant", words(stub)) not in panel_lines(w, 100)
 
 
+def test_the_reply_quoting_a_hidden_stub_keeps_its_own_transcript_copy_in_the_panel(w):
+    """The stub has no copy of its own: the panel's pairing must leave the later reply's copy to that reply, as the screen's does, or lists a drawn reply as held."""
+    stub = "No response requested."
+    quoting = f"The worker replied {stub} to the ping, so the slides stand."
+    w.lines(user("p1", 5, RELAY + "FYI, the slides are drawn.", origin="peer"), user("p2", 7, RELAY + "what did the worker say?", origin="peer"),
+            assistant("a1", 8, say("[pre-answer] " + quoting)))
+    CS.write_input(w.state, NAME, RELAY + "FYI, the slides are drawn.", "hook-prompt", ts_ms=at(5))
+    CS.append(w.state, NAME, frm=NAME, to="user", body=stub, src="hook-stop", ts_ms=at(6.5))      # a line already on disk (write_reply writes none now)
+    CS.write_input(w.state, NAME, RELAY + "what did the worker say?", "hook-prompt", ts_ms=at(7))
+    CS.append(w.state, NAME, frm=NAME, to="user", label="pre-answer", body=quoting, src="hook-stop", ts_ms=at(8.5))
+    facts = SF.read_facts(w.transcript, [w.state / "chat-rendered.log"], T0 + 100, None, {})
+    lines, memo = PS.lines_of(w.state, NAME, {}), {}
+    PS.apply(facts, lines, T0 + 100 - SP.DAY, memo)
+    held, _past = PS.peer_held(lines, memo, facts["replies"], OWNER, T0 + 100, frozenset({"a1"}), frozenset())
+    assert held == []      # the copy a1 is drawn, so the reply is not one the chat holds back
+
+
 # ---------- a line per request ----------
 
 def test_three_requests_of_one_turn_are_three_lines_on_both_paths(w, monkeypatch):
