@@ -48,19 +48,19 @@ slurp_model() { model_row "$1" | cut -f1; }   # <session> → the model its mode
 U1=$(uuid 1); U2=$(uuid 2); U3=$(uuid 3); UX=$(uuid 9)
 
 echo "== the launch-line prefix per lane: the key file's path, never its value"
-[ -z "$(lane_env_prefix subscription-1)" ] && ok "subscription-1: nothing on the line" || bad "subscription-1 prefix: '$(lane_env_prefix subscription-1)'"
+! grep -q = <<< "$(lane_env_prefix subscription-1)" && ok "subscription-1: nothing set on the line, only unset" || bad "subscription-1 prefix: '$(lane_env_prefix subscription-1)'"
 p=$(lane_env_prefix api)
 case "$p" in *"ANTHROPIC_API_KEY=\"\$(cat $KEYF)\" "*"ANTHROPIC_CUSTOM_HEADERS=\"anthropic-workspace-id: \$(cat $WSF)\" "*) ok "api: ANTHROPIC_API_KEY and the workspace header, each \$(cat <file>) for the pane's shell" ;; *) bad "api prefix: '$p'" ;; esac
 ! grep -qF "$DUMMY" <<< "$p" && ! grep -qF "$WSID" <<< "$p" && ok "api: neither value is in the typed text" || bad "a value leaked into the prefix"
 [ "$(lane_env_names api)" = "ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS ENABLE_PROMPT_CACHING_1H" ] && ok "api: the names a dry run shows (the key, the header and the pane's 1-hour cache switch)" || bad "lane_env_names api: $(lane_env_names api)"
-[ "$(lane_env_prefix team)" = "CLAUDE_CONFIG_DIR=$HOME/.claude-team " ] && ok "team: CLAUDE_CONFIG_DIR=<its directory>" || bad "team prefix: '$(lane_env_prefix team)'"
+[ "$(lane_env_prefix team)" = "$(lane_env_prefix subscription-1)CLAUDE_CONFIG_DIR=$HOME/.claude-team " ] && ok "team: the other lanes' variables unset, then CLAUDE_CONFIG_DIR=<its directory>" || bad "team prefix: '$(lane_env_prefix team)'"
 n=$(eval "$(lane_env_prefix api)env" | grep -c "^ANTHROPIC_API_KEY=$DUMMY\$"); h=$(eval "$(lane_env_prefix api)env" | grep -c "^ANTHROPIC_CUSTOM_HEADERS=anthropic-workspace-id: $WSID\$")
 [ "$n" = 1 ] && [ "$h" = 1 ] && ok "run by a shell, the line hands the process the key and the header from the files (counted, not printed)" || bad "evaluated prefix: key=$n header=$h"
 case "$p" in *"ENABLE_PROMPT_CACHING_1H=1 ") ok "api: the line ends with ENABLE_PROMPT_CACHING_1H=1 (the 1-hour prompt cache, which an API key does not get on its own)" ;; *) bad "api prefix lacks the 1-hour cache switch: '$p'" ;; esac
 [ "$(eval "${p}env" | grep -c '^ENABLE_PROMPT_CACHING_1H=1$')" = 1 ] && ! grep -q BEDROCK <<< "$p" && ok "run by a shell, the process gets ENABLE_PROMPT_CACHING_1H=1 once, and not bedrock's variant" || bad "evaluated prefix: cache switch"
 pj=$(lane_env_prefix api job)
 [ "$pj" = "${p%ENABLE_PROMPT_CACHING_1H=1 }" ] && ! grep -q ENABLE_PROMPT_CACHING <<< "$pj" && ok "lane_env_prefix api job: the same key and header and no cache switch (a one-shot job never reuses a 1-hour write)" || bad "api job prefix: '$pj'"
-[ -z "$(lane_env_prefix sdk)" ] && ! grep -q ENABLE_PROMPT_CACHING <<< "$(lane_env_prefix subscription-1; lane_env_prefix subscription-2)" && ok "subscription-1, subscription-2 and sdk carry no cache switch (the subscriptions get the 1 hour on their own; sdk's line is no claude line)" || bad "subscription-1/subscription-2/sdk carry a cache switch"
+[ -z "$(lane_env_prefix sdk)" ] && ! grep -q 'ENABLE_PROMPT_CACHING[A-Z0-9_]*=' <<< "$(lane_env_prefix subscription-1; lane_env_prefix subscription-2)" && ok "subscription-1, subscription-2 and sdk carry no cache switch (the subscriptions get the 1 hour on their own; sdk's line is no claude line)" || bad "subscription-1/subscription-2/sdk carry a cache switch"
 lane_check api >/dev/null && ok "lane_check api: the files are there" || bad "lane_check api: $(lane_check api)"
 lane_check subscription-2 >/dev/null && ok "lane_check subscription-2: the directory is signed in" || bad "lane_check subscription-2: $(lane_check subscription-2)"
 why=$(lane_check bogus); [ $? = 1 ] && grep -q 'unknown lane' <<< "$why" && ok "an unknown word is no lane, and the refusal says so" || bad "lane_check bogus: $why"
@@ -70,7 +70,7 @@ lane_check bogus >/dev/null 2>&1 && bad "an unknown lane passed" || ok "an unkno
 printf '{"fake":true}\n' > "$HOME/.claude-team/.credentials.json"
 
 echo "== resume_cmd: the session's lane on the resume line (every relaunch path builds it here)"
-[ "$(resume_cmd "$UX")" = "$(mod_env_prefix)$(resume_env_prefix)claude --resume $UX" ] && ok "no session, nothing recorded: the line as before (subscription-1)" || bad "resume_cmd: $(resume_cmd "$UX")"
+[ "$(resume_cmd "$UX")" = "$(lane_env_prefix subscription-1)$(mod_env_prefix)$(resume_env_prefix)claude --resume $UX" ] && ok "no session, nothing recorded: the line as before (subscription-1)" || bad "resume_cmd: $(resume_cmd "$UX")"
 lane_write sala-test-x api && [ "$(lane_for_session sala-test-x)" = api ] && ok "lane_write: the row is read back" || bad "lane_write/lane_for_session: $(slurp "$SALA_LANES")"
 r=$(resume_cmd "$UX" sala-test-x)
 case "$r" in "ANTHROPIC_API_KEY=\"\$(cat $KEYF)\" "*"claude --resume $UX") ok "a session on api: the key prefix, then the resume" ;; *) bad "resume_cmd on api: $r" ;; esac
@@ -88,7 +88,7 @@ arec() {  # <model> [extra json fields] → one assistant record
     printf '{"type":"assistant","isSidechain":false,"message":{"model":"%s","role":"assistant","content":[{"type":"text","text":"x"}]}%s,"sessionId":"%s"}\n' "$1" "${2:-}" "$UM"
 }
 { arec claude-sonnet-5 ',"effort":"medium"'; arec claude-opus-5 ',"effort":"high"'; arec claude-opus-5 ',"effort":"high"'; } > "$TM"
-[ "$(resume_cmd "$UM")" = "$(mod_env_prefix)$(resume_env_prefix)claude --resume $UM --model opus --effort high" ] && ok "an opus version pin (claude-opus-5): --model opus, the effort kept" || bad "opus pin: $(resume_cmd "$UM")"
+[ "$(resume_cmd "$UM")" = "$(lane_env_prefix subscription-1)$(mod_env_prefix)$(resume_env_prefix)claude --resume $UM --model opus --effort high" ] && ok "an opus version pin (claude-opus-5): --model opus, the effort kept" || bad "opus pin: $(resume_cmd "$UM")"
 arec claude-sonnet-5-5 ',"effort":"medium"' >> "$TM"
 case "$(resume_cmd "$UM")" in *" --model sonnet "*) ok "the newest turn on sonnet: --model sonnet (a family picked on purpose stays)" ;; *) bad "sonnet: $(resume_cmd "$UM")" ;; esac
 { arec claude-fable-5-1; arec claude-haiku-4-5-20251001; } >> "$TM"
@@ -105,8 +105,8 @@ arec claude-opus-5 ',"attributionSkill":"some-skill"' >> "$TM"
 { arec '<synthetic>'; arec gpt-unknown-1; } > "$TM"
 r=$(resume_cmd "$UM"); case "$r" in *--model*) bad "an unknown model gave a --model: $r" ;; *) ok "only <synthetic> and an unknown model: no --model" ;; esac
 printf '{"type":"user","message":{"role":"user","content":"hi"}}\nnot json\n' > "$TM"
-[ "$(resume_cmd "$UM")" = "$(mod_env_prefix)$(resume_env_prefix)claude --resume $UM" ] && ok "no assistant record: the line as before" || bad "no model: $(resume_cmd "$UM")"
-chmod 000 "$TM"; [ "$(resume_cmd "$UM")" = "$(mod_env_prefix)$(resume_env_prefix)claude --resume $UM" ] && ok "unreadable transcript: the line as before" || bad "unreadable: $(resume_cmd "$UM")"
+[ "$(resume_cmd "$UM")" = "$(lane_env_prefix subscription-1)$(mod_env_prefix)$(resume_env_prefix)claude --resume $UM" ] && ok "no assistant record: the line as before" || bad "no model: $(resume_cmd "$UM")"
+chmod 000 "$TM"; [ "$(resume_cmd "$UM")" = "$(lane_env_prefix subscription-1)$(mod_env_prefix)$(resume_env_prefix)claude --resume $UM" ] && ok "unreadable transcript: the line as before" || bad "unreadable: $(resume_cmd "$UM")"
 chmod 600 "$TM"; arec claude-opus-5 ',"effort":"xhigh"' > "$TM"
 mkdir -p "$HOME/.config/claude-lanes"; echo '{"mcpServers":{}}' > "$HOME/.config/claude-lanes/api-mcp.json"
 r=$(resume_cmd "$UM" sala-test-x)
