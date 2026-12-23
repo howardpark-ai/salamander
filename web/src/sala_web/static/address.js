@@ -146,7 +146,7 @@
      src(view) is the address the frame loads; at(path) is a path under the board as a full address (null off this origin); link(href) is a board address as the shell's own address when the frame is on, else the address it was. */
   // the board's pages that are drawn in the frame: the same set the board itself sends there when one is opened as a whole page, under a board's name or not; "/<board>/" is that board's home. The page folders are the board's configured ones
   const ITEM_ID = "(?:[a-z]\\d+|[1-9]\\d*|board-tmp-[a-z0-9-]*[a-z0-9]-[1-9]\\d*)";
-  const BOARD_PAGE = new RegExp("^(?:(?:/[A-Za-z][\\w-]*)?/(?:(?:items/" + ITEM_ID + "(?:/brief|/answer-frame)?|canvas/\\d+(?:/versions/[\\w.-]+)?(?:/raw)?|closed|projects|search|open|runners|audits|index\\.html)/?|(?:projects|infra)/[\\w./-]+)|/[A-Za-z][\\w-]*/)$");
+  const BOARD_PAGE = new RegExp("^(?:(?:/[A-Za-z][\\w-]*)?/(?:(?:items/" + ITEM_ID + "(?:/brief|/answer-frame)?|canvas/\\d+(?:/versions/[\\w.-]+)?(?:/raw)?|closed|projects|search|open|runners|audits|index\\.html)/?|(?:projects|infra)/.+)|/[A-Za-z][\\w-]*/)$");
   const HELD = /(\/items\/[^/]+(?=\/answer-frame)|\/canvas\/\d+(?:\/versions\/[\w.-]+)?(?=\/raw))\/(?:answer-frame|raw)\/?$/;   // a page another page draws in a frame: the page that holds it
   const BOARD = {
     base() {
@@ -187,6 +187,8 @@
       if (!b || !at || at.origin !== b.origin) return null;
       const top = b.pathname.replace(/\/+$/, "");
       if (!at.pathname.startsWith(top + "/")) return null;
+      const app = root().pathname;
+      if (app.length > top.length + 1 && at.pathname.startsWith(app)) return null;   // the app sits below the board's address: its root ("./") and what is under it are its own
       const rest = at.pathname.slice(top.length);
       let to = at;
       if (rest === "/") {
