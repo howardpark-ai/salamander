@@ -209,10 +209,10 @@ def test_a_session_with_a_picture_wears_it_on_the_line_and_the_pill(browser, ser
         assert d["letter"] == "" and d["src"].startswith(f"api/avatar/{NAME}?v=") and d["fills"] and d["shown"], d
 
 
-# the session list's answer is held until window.__release(), so the thread is drawn with no session selected yet (chatlayer.js early)
+# the answers about the sessions (the chat view's row, the list) are held until window.__release(), so the thread is drawn with no session selected yet (chatlayer.js early)
 HELD_LIST = """(() => { const real = window.fetch.bind(window); let release; const gate = new Promise((r) => { release = r; });
   window.__release = () => { release(); return ''; };
-  window.fetch = (url, opts) => String(url) === 'api/sessions' ? gate.then(() => real(url, opts)) : real(url, opts); })()"""
+  window.fetch = (url, opts) => (String(url) === 'api/sessions' || String(url).startsWith('api/chat/session')) ? gate.then(() => real(url, opts)) : real(url, opts); })()"""
 
 
 def test_a_thread_drawn_before_any_session_is_selected_wears_the_picture(browser, served, monkeypatch, tmp_path):
