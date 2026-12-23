@@ -178,6 +178,22 @@ def test_back_closes_the_account_popup_and_then_the_drawer(phone):
     back_leaves(phone)
 
 
+def test_a_popup_opened_again_at_once_stays_open_and_back_closes_it(phone):
+    popup = "!document.getElementById('v3-acc-pop').hidden"
+    drawer = "document.body.classList.contains('side-open')"
+    tap(phone, "#v3-rail-open")
+    until(phone, drawer)
+    tap(phone, "#v3-acc-row")
+    until(phone, popup)
+    # closed and opened again before the browser has answered the step back that drops the closed popup's entry
+    phone.evaluate("(async () => { const b = document.getElementById('v3-acc-row'); b.click(); await null; await null; b.click(); })()")
+    time.sleep(0.5)
+    until(phone, popup)
+    back_to(phone, f"!({popup}) && {drawer}")
+    back_to(phone, f"!({drawer}) && {CHAT_SHOWN}")
+    back_leaves(phone)
+
+
 def test_back_closes_the_top_menu_and_stays_on_the_page(advanced_phone):
     menu = "document.body.classList.contains('top-menu-open')"
     tap(advanced_phone, "#top-menu-btn")

@@ -85,11 +85,10 @@ def test_a_link_inside_the_fragment_is_the_shells_own_move(served, browser, monk
     shows(browser, "/items/b2")
     assert browser.evaluate("location.search") == "?/items/b2"
     assert browser.evaluate("window.__marker") == "same page"
-    if size == WIDE:   # a phone keeps one entry for the views (replaceMode): its Back leaves the page
-        browser.evaluate("history.back(); ''")
-        shows(browser, "/items/a1")
-        assert browser.evaluate("window.__marker") == "same page"
-        chrome_in_place(browser, size)
+    browser.evaluate("history.back(); ''")
+    shows(browser, "/items/a1")
+    assert browser.evaluate("window.__marker") == "same page"
+    chrome_in_place(browser, size)
 
 
 @pytest.mark.parametrize("size", SIZES)

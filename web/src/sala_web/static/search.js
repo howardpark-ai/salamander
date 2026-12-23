@@ -302,7 +302,7 @@ function hitRow(h) {
     // the server says where in the agent's chat the entry is (pos, target): its own line, or for a subagent's entry the Agent/Task call
     // that started the subagent; an older server sends neither, and a subagent's entry then opens the chat at its end
     const target = h.target !== undefined ? h.target : (h.sub ? "" : h.uuid);
-    openAt(h.name, target, { pos: Number.isInteger(h.pos) ? h.pos : null, session: h.session, push: true });
+    openAt(h.name, target, { pos: Number.isInteger(h.pos) ? h.pos : null, session: h.session });
   });
   li.append(a);
   return li;

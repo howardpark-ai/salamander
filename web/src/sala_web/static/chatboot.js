@@ -38,7 +38,7 @@
   const session = self && self.getAttribute("data-chat-session");
   // only ahead of the first paint (in the head, no body yet). A copy asked for again after a failed load (the script at the top of index.html) carries no session
   if (!session || document.body) return;
-  // the two queries are app.js's replaceMode and the key its LAST_VIEW (a test holds the files together)
+  // the two queries are app.js's phoneOrApp and the key its LAST_VIEW (a test holds the files together)
   const media = (q) => window.matchMedia(q).matches;
   let last = "";
   try { last = localStorage.getItem("salaweb.lastView3") || ""; } catch { /* storage unavailable */ }
