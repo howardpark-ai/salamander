@@ -33,11 +33,11 @@ def api_chat(**over) -> dict:
 
 
 def stub(doc: dict) -> str:
-    """api/chat answers `window.__chat` (a test changes it live); the rest of the page talks to the real server."""
+    """api/chat answers `window.__chat` (a test changes it live); the rest of the page talks to the real server, the chat session's row (api/chat/session) among it."""
     return """(() => {
   const real = window.fetch.bind(window), json = (o) => new Response(JSON.stringify(o), { headers: { "Content-Type": "application/json" } });
   window.__chat = %s;
-  window.fetch = (url, opts) => String(url).startsWith("api/chat") ? Promise.resolve(json(Object.assign({ count: (window.__chat.motion || []).length }, window.__chat))) : real(url, opts);
+  window.fetch = (url, opts) => String(url).startsWith("api/chat") && !String(url).startsWith("api/chat/session") ? Promise.resolve(json(Object.assign({ count: (window.__chat.motion || []).length }, window.__chat))) : real(url, opts);
 })()""" % json.dumps(doc)
 
 

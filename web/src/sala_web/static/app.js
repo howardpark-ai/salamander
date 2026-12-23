@@ -52,7 +52,8 @@ const el = (tag, attrs = {}, ...kids) => {
 
 const state = {
   byName: new Map(),
-  listRead: false,      // the session list has answered once (init)
+  listRead: false,      // a read of the sessions, the list's or the chat view's rows, has answered once (failed included)
+  listAt: 0,            // when the whole list last answered (failed included); 0: never
   selected: null,       // session name (kept in the address, /s/<name>)
   chatOpen: false,      // the open session was opened as the chat view (at #chat: chatViewShown); false for a plain session view
   current: null,        // the selected session object (pid etc.)
@@ -432,14 +433,17 @@ function chatSessionName() {
 }
 /* The address of a session's view (address.js `path`): outside Advanced a session's name is never an address. The chat session is the chat view, another
    session its permanent id (a name that is not in the list but looks like an id is one), and a session with no id has no address of its own (the root).
-   With Advanced on the name stays, as it was. The server's side is routes_pages.py: /s/<name> there is a redirect to the same two. */
+   With Advanced on the name stays, as it was. The server's side is routes_pages.py: /s/<name> there is a redirect to the same two.
+   The chat view reads no list, so there a name may be unknown only because nothing asked: it stays as the name until route() has the list. */
+const LIST_STALE_MS = 15000;   // a poll and a half: while a view that draws sessions is open, its polls keep the list younger than this
 const advancedOn = () => !!window.SalaV3Advanced && !SalaV3Advanced.daily();
 SalaAddress.named((name) => {
   if (advancedOn()) return null;
   const s = state.byName.get(name) || [...state.byName.values()].find((x) => (x.aliases || []).includes(name));   // an old name of a listed session is that session
   if (V3 && (s ? s.chat === true : name === chatSessionName())) return "chat";
   if (s) return s.agentId ? "s/" + encodeURIComponent(s.agentId) : "";
-  return /^[0-9a-f-]{8,}$/.test(name) ? "s/" + name : "";
+  if (/^[0-9a-f-]{8,}$/.test(name)) return "s/" + name;
+  return Date.now() - state.listAt > LIST_STALE_MS ? null : "";
 });
 const chatEntryOn = () => !!(chatView.data && chatView.data.configured);
 // the owner's count in the first list: his moves (stackshot's list)
@@ -1035,26 +1039,68 @@ async function loadSessions() {
   } catch (e) {
     perfMark("sessions:error", { msg: String(e && e.message || e).slice(0, 120) });
     rolesNote = () => tl("app.roles.loadFail"); showSideNote();
+    state.listRead = true; state.listAt = Date.now();
     setConn("api", true);
     return;
   }
   setConn("api", false);
   state.scopes = data.scopes || [];
   migrateSessionOrder();
-  state.byName = new Map();
-  for (const sc of state.scopes) for (const g of sc.groups) for (const s of g.sessions) state.byName.set(s.name, s);
   rolesNote = data.rolesError ? () => tl("app.roles.unavailable") : ""; showSideNote();
+  state.listAt = Date.now();
+  sessionsRead(state.scopes.flatMap((sc) => sc.groups.flatMap((g) => g.sessions)), null);
+}
+/* Which of the two a view reads. A view that draws sessions reads the whole list (api/sessions). The chat view, and the pages that draw none, read only the rows of
+   the chat session and of the sessions a held message or a wake waits on (api/chat/session): the chat never asks for the list. */
+const listWanted = (h = here()) => !(h === "#chat" || jobsHash(h) || harnessHash(h) || boardShown(h));   // the Machines and Usage tabs count the listed agents (sessions.js paintCounts)
+const refreshSessions = () => (listWanted() ? loadSessions() : loadSessionRows());
+const ROWS_MAX = 20;   // the names api/chat/session takes beside the chat's (routes_chat.py ALSO_MAX)
+function waitedFor() {
+  let kept = [];
+  try { kept = Object.keys(JSON.parse(localStorage.getItem(HELD_KEY) || "{}") || {}); } catch { /* storage unavailable */ }
+  return new Set([...kept, ...waking.keys(), ...state.pending.filter((p) => p.status === "held").map((p) => p.session)].slice(0, ROWS_MAX));
+}
+// `first`: the request chatboot.js sent at the top of the page, for init. Answers the names asked about beside the chat's, none when the read failed
+async function loadSessionRows(first) {
+  const asked = waitedFor();
+  let rows;
+  perfMark("rows:request");
+  try {
+    let r = await first;
+    if (!r || !r.ok) r = await apiFetch("api/chat/session?" + new URLSearchParams([...asked].map((n) => ["also", n])), { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    rows = (await r.json()).sessions;
+    if (!Array.isArray(rows)) throw new Error("not the rows");
+    perfMark("rows:response", { status: r.status });
+  } catch (e) {
+    perfMark("rows:error", { msg: String(e && e.message || e).slice(0, 120) });
+    state.listRead = true;
+    setConn("api", true);
+    return new Set();
+  }
+  setConn("api", false);
+  sessionsRead(rows, asked);
+  return asked;
+}
+// a read of the sessions is taken in. `asked`: the names a rows read asked about, the only ones besides the chat's it says anything of; null: `rows` is the whole list
+function sessionsRead(rows, asked) {
+  // the whole list replaces the map. A rows answer replaces what it speaks of, the chat session's row and the asked ones: another session's row, kept from an
+  // earlier list, waits for the next list
+  if (!asked) state.byName = new Map();
+  else for (const [name, s] of state.byName) if (s.chat === true || asked.has(name)) state.byName.delete(name);
+  for (const s of rows) state.byName.set(s.name, s);
+  state.listRead = true;
   renderSidebar();
   chatSync();   // the open session may have gained or lost the chat flag
   nsOwnSeen(); sdOwnSeen();   // a session one of the two forms just queued may be in the list now
   perfMark("sessions:rendered", { count: state.byName.size });
   // a reply that arrived while the owner has this session open (and is looking at the page) is read as it lands
   if (state.selected && !document.hidden) markRead(state.selected);
-  for (const [k, w] of waking) { const t = state.byName.get(k); if (!isSleeping(t)) { waking.delete(k); w.state = "woke"; persistHeld(); } }   // it is awake (or gone): nothing left to follow
-  settleHeld();   // what was held for a session that is live now goes in
+  for (const [k, w] of waking) { if (asked && !asked.has(k)) continue; const t = state.byName.get(k); if (!isSleeping(t)) { waking.delete(k); w.state = "woke"; persistHeld(); } }   // it is awake (or gone): nothing left to follow
+  settleHeld(asked);   // what was held for a session that is live now goes in
   SalaWaiting.tick();   // waiting messages: a sleeper's list from the server, and the shown session's buttons by its status now
   // keep the selection in step with the registry (a relaunched session gets a new pid)
-  if (state.selected) {
+  if (state.selected && (!asked || state.chatOpen || asked.has(state.selected))) {
     const s = state.byName.get(state.selected);
     if (isSleeping(s)) { if (state.sleepView !== s.name) selectSession(state.selected, { force: true }); else paintSleeping(s); }   // a sleeper has no pid: it is shown once, not reopened on every poll
     else if (s && (!state.current || s.pid !== state.current.pid)) selectSession(state.selected, { force: true });
@@ -1629,8 +1675,8 @@ function updateInflight() {
    draws nothing of them in a session or on the Overview (the title bar's item count button, the items sheet and the
    Agents table's red count were removed Thu Nov 5th 2026); they are kept for one reader, the New session page's board
    item picker (sdItemRows, "new session" below), which lists the open items of the live sessions from `board.sessions`.
-   Polled every 60 s while the page is visible, once on load and when it comes back into view; a failed poll changes
-   nothing, so a board that is away leaves the last list in place. */
+   Read while the New session page is open: when it opens, every 60 s while the page is visible and when it comes back into
+   view; a failed poll changes nothing, so a board that is away leaves the last list in place. */
 const BOARD_MS = 60000;
 const BOARD_FOLLOW_MS = 1500;  // the server's first answer after a start is a placeholder while it reads: ask again soon,
 const BOARD_FOLLOW_MAX = 10;   // a few times
@@ -2259,7 +2305,7 @@ async function nsPollStep(res, render) {
   res.state = v;
   res.reached = res.state;
   render();
-  await loadSessions();   // the new session is in the list as soon as its registry row lands
+  await refreshSessions();   // the new session is in the list as soon as its registry row lands
   v = verdict();
   if (v === "ready" || v === "late") return end(v);
   return false;
@@ -2815,11 +2861,21 @@ const newPageHash = (h = here()) => newHash(h) || sideHash(h);   // either form 
 const LAST_VIEW = "salaweb.lastView3";
 function rememberView(h) { try { localStorage.setItem(LAST_VIEW, h); } catch { /* storage unavailable */ } }
 function rememberedView() { try { return localStorage.getItem(LAST_VIEW) || ""; } catch { return ""; } }
+let listAsked = null;            // the list read route() started and has no answer of yet
+const readList = () => listAsked || (listAsked = loadSessions().finally(() => { listAsked = null; }));
 // the page for the address: the overview once, or a session (selectSession is a no-op for the open one)
 function route() {
   // a view only Advanced shows, asked for with Advanced off, is replaced in place by the chat's address (v3-advanced.js); the gated pieces of the page are put in or out first
   const away = window.SalaV3Advanced ? SalaV3Advanced.route(here()) : null;
   if (away !== null) navWrite(nav.cur, away, false);
+  // a view that draws sessions, reached from one that reads no list (the chat): the list is asked for. A session's page and the New session forms wait for the
+  // first one, without which they would say "not running"; the Overview is drawn now and groups when it comes (renderSidebar)
+  if (listWanted() && Date.now() - state.listAt > LIST_STALE_MS) {
+    const wait = !overviewFamily() && (!state.listAt || (hashName() !== null && !state.byName.has(hashName())));
+    const read = readList();
+    // the list is here: a session named in the address gets its own address (its id), then the view is drawn
+    if (wait) { read.then(() => { if (hashName() !== null && SalaAddress.path(here())) navWrite(nav.cur, here(), false); route(); }); return; }
+  }
   if (newPageHash()) { showNewPage(); sdMode(); }
   else if (searchHash()) showSearchPage();
   else if (harnessHash()) showHarnessPage();
@@ -2988,7 +3044,7 @@ if (window.SalaV3Item) defineLayer("item", SalaV3Item.layer(pushLayer, popLayer)
   nav.cur = { layers: [], idx: st ? st.idx : 0 };
   nav.idx = nav.cur.idx;
   // the address of a session (/s/<ref>, or a link of before, /#s=<name>) is left as written here: what it is written as depends on Advanced and on the session's id,
-  // which are not read yet (written now, a name would become the root); init rewrites a hash once they are (below, after loadSessions). Only the entry's record is made.
+  // which are not read yet (written now, a name would become the root); init rewrites a hash once they are (below, after the first read). Only the entry's record is made.
   if (st) return;
   if (/(?:^|&)s=/.test(here().slice(1))) { try { history.replaceState({ sala: nav.cur }, ""); } catch { /* as navWrite */ } }
   else navWrite(nav.cur, here(), false);
@@ -3187,7 +3243,7 @@ function setNewPage(on) {
   if (document.body.classList.contains("new-open") === on) return;
   document.body.classList.toggle("new-open", on);
   $("#side-new").classList.toggle("selected", on);
-  if (on) { $("#side-new").setAttribute("aria-current", "page"); setTopMenu(false); nsShow(); }
+  if (on) { $("#side-new").setAttribute("aria-current", "page"); setTopMenu(false); nsShow(); if (Date.now() - board.lastAt > 5000) loadBoard(); }
   else { $("#side-new").removeAttribute("aria-current"); nsHide(); document.body.classList.remove("side-mode"); }
 }
 // the header's name and the tab's title: "Overview", or "Lane <label>" on a lane's details page
@@ -3271,7 +3327,7 @@ async function askRef(value) {
   if (state.selected !== value || state.byName.get(value)) return;   // the owner moved on, or the list gained it
   if (d.found && d.state === "live" && d.name && d.name !== value) {
     navWrite(nav.cur, "#s=" + encodeURIComponent(d.name), false);
-    selectSession(d.name, { force: true });
+    selectSession(d.name, { force: true });   // not route(): outside Advanced the address reads back as the id just asked about
     return;
   }
   selectSession(value, { force: true });
@@ -3425,7 +3481,7 @@ async function wakeSleeper(name, { how = "button", op = "" } = {}) {
   else {
     const out = await nsPost("api/wake", { name, how });
     if (waking.get(name) !== w) return;
-    if (out.status === 200 && out.d.ok) { waking.delete(name); await loadSessions(); return; }   // not asleep any more: the list says what it is now
+    if (out.status === 200 && out.d.ok) { waking.delete(name); await refreshSessions(); return; }   // not asleep any more: the list says what it is now
     if (out.status !== 202 || !out.d.ok) { w.state = "failed"; w.error = String(out.d.error || "HTTP " + out.status); repaint(); return; }
     w.state = "queued"; w.op = out.d.op;
   }
@@ -3439,7 +3495,7 @@ async function wakeSleeper(name, { how = "button", op = "" } = {}) {
       const r = await fetch(`api/spawn/status?op=${encodeURIComponent(w.op)}`, { cache: "no-store" });
       if (r.ok) { const d = await r.json(); st = d.state || ""; if (nsOpPhase(st) === "failed") w.error = d.result || st; }
     } catch { /* the next tick asks again */ }
-    await loadSessions();   // drops this entry and opens the session when it is live again
+    await refreshSessions();   // drops this entry and opens the session when it is live again
     if (waking.get(name) !== w) return;
     if (nsOpPhase(st) === "failed") { w.state = "failed"; repaint(); return; }
     if (Date.now() - w.since > WAKE_GIVE_UP_MS) { w.state = "late"; repaint(); return; }
@@ -3468,7 +3524,7 @@ function persistHeld() {
   try { if (Object.keys(out).length) localStorage.setItem(HELD_KEY, JSON.stringify(out)); else localStorage.removeItem(HELD_KEY); } catch { /* storage unavailable */ }
 }
 // the bubbles of what a reload left held come back, and the wake they waited on is followed (its operation id) and not asked twice
-function restoreHeld() {
+function restoreHeld(asked) {
   let rec = {};
   try { rec = JSON.parse(localStorage.getItem(HELD_KEY) || "{}") || {}; } catch { rec = {}; }
   for (const [name, e] of Object.entries(rec)) {
@@ -3484,16 +3540,18 @@ function restoreHeld() {
     if (typeof e.op === "string" && e.op && isSleeping(state.byName.get(name)) && !waking.has(name)) wakeSleeper(name, { op: e.op });
   }
   persistHeld();   // an operation no one waits on any more is not followed after the next reload
-  settleHeld();
+  settleHeld(asked);
 }
 function redrawHeld(name) {
   for (const p of state.pending) if (p.session === name && p.status === "held") redrawPending(p);
   SalaWaiting.repaint(name);
 }
-// every poll of the list: held messages of a session that is live now go in; of one the list no longer has, they are told as not sent
-function settleHeld() {
+// every poll of the list: held messages of a session that is live now go in; of one the list no longer has, they are told as not sent. `asked` (a rows read):
+// only the names it asked about are spoken of
+function settleHeld(asked) {
   const names = new Set(state.pending.filter((p) => p.status === "held").map((p) => p.session));
   for (const name of names) {
+    if (asked && !asked.has(name)) continue;
     const s = state.byName.get(name);
     if (!s) { failHeld(name, tl("app.pend.notLive")); continue; }
     if (!isSleeping(s)) releaseHeld(name);
@@ -3619,7 +3677,7 @@ function openStream(s, { resume = false } = {}) {
     es.close();
     if (state.es === es) { state.es = null; setConn("sse", false); }
     setStatus(() => tl("app.st.ended"), "error");
-    loadSessions();
+    refreshSessions();
   });
 }
 /* the stream's tail shown as the chat (a "reset"): resumed = a reconnect of the same chat, which keeps the reader's place */
@@ -3655,7 +3713,7 @@ function scheduleReopen(name) {
     reopen.timer = null;
     if (!stillDown()) return;
     reopen.delay = Math.min(reopen.delay * 2, 15000);
-    await loadSessions();  // a relaunched session has a new pid: loadSessions reselects it
+    await refreshSessions();  // a relaunched session has a new pid: the read reselects it
     if (!stillDown()) return;
     const s = state.byName.get(name);
     if (!s) { selectSession(name, { force: true }); return; }
@@ -5532,6 +5590,7 @@ paintShellTip();
   perfMark("init", { controlled: !!(navigator.serviceWorker && navigator.serviceWorker.controller), hash: here().slice(0, 40) });
   // the chat view's thread is drawn from the request chatboot.js sent at the top of the page, waiting for nothing below
   if (window.SalaThreadLayer) SalaThreadLayer.early(window.SalaFirstRead);
+  const lanes = Promise.race([loadLaneNames(), sleep(800)]);   // the lanes' display names (sala's): a view that draws sessions waits for them briefly (a label says the lane code until they come, and the next poll draws them)
   await Promise.all([
     (async () => {
       try {
@@ -5540,7 +5599,6 @@ paintShellTip();
       } catch { /* default */ }
     })(),
     loadPrefs(),
-    Promise.race([loadLaneNames(), sleep(800)]),   // the lanes' display names (sala's): waited for briefly; a label says the lane code until they come, and the next poll draws them
   ]);
   // the toggle used to live in this browser's localStorage: carry it over once
   try {
@@ -5554,27 +5612,26 @@ paintShellTip();
   $("#show-sleeping").checked = !!state.prefs.showSleeping;
   overview.redraw();   // the Agents list's saved grouping and folds, if the list was drawn before the prefs came
   applyShowTools();
-  // the board items are read beside the sessions (the server answers both from its caches), for the New session page's
-  // item picker alone; nothing of the first paint waits for them
-  loadBoard();
   loadChatMarks();   // the sidebar's chat entry: its name and marks, whichever view opens first
   // a page that reads nothing of the session list is drawn now, not after it; one Advanced keeps back is left for below, where its redirect knows the chat
   const listless = (jobsHash() || harnessHash() || machinesHash() || usageHash() || boardShown()) && !(window.SalaV3Advanced && SalaV3Advanced.route(here()) !== null);
   const drawnAt = listless ? here() : null;
   if (listless) route();
-  await loadSessions();
-  state.listRead = true;
-  restoreHeld();   // what a reload left held for a sleeping session comes back before the chat is drawn
+  // the view the page opens on decides what is read: the address's, or for a launch with none the one it is rewritten to below (one Advanced keeps back is the chat's)
+  const bare = hashName() === null && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !jobsHash() && !boardShown();
+  // a phone or the installed app launched with no view: the view it was last on (a saved Session list is the Agents tab), else the default. A wide browser: the default
+  const saved = bare && replaceMode() ? rememberedView() : "", last = saved === "#list" ? "#sessions" : saved;
+  const opening = !bare ? here() : last === "#sessions" || hashName(last) !== null ? last : SalaAddress.fallback(!!chatSessionName());
+  const wholeList = listWanted((window.SalaV3Advanced && SalaV3Advanced.route(opening)) || opening);
+  if (wholeList) await lanes;
+  const asked = wholeList ? await readList() : await loadSessionRows(window.SalaFirstRead && window.SalaFirstRead.rows);   // readList: a tab drawn above has asked already
+  restoreHeld(asked);   // what a reload left held for a sleeping session comes back before the chat is drawn
   const name = hashName();
   if (name) perfMark("restore", { session: name });
-  if (replaceMode() && !name && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !jobsHash() && !boardShown()) {
-    // a phone or the installed app launched with no view: the view it was last on (a session still live), else the Overview
-    const saved = rememberedView(), last = saved === "#list" ? "#sessions" : saved, lastName = hashName(last);   // a saved Session list is the Agents tab
-    navWrite(nav.cur, (lastName !== null && state.byName.has(lastName)) || last === "#sessions" ? last : SalaAddress.fallback(!!chatSessionName()), false);   // a saved view wins over the default
-  } else if (!replaceMode() && name === null && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !jobsHash() && !boardShown()) {
-    // a wide browser launched with no view: SalaAddress.fallback (the Overview; the chat view on the page with a chat session), not an empty "Select a session" page; the launch entry is
-    // rewritten (replaceState), so Back is what it is for an /overview deep link
-    navWrite(nav.cur, SalaAddress.fallback(!!chatSessionName()), false);
+  if (bare) {
+    // the launch entry is rewritten (replaceState), so Back is what it is for an /overview deep link; a saved view wins over the default while its session is live
+    const lastName = hashName(last);
+    navWrite(nav.cur, (lastName !== null && state.byName.has(lastName)) || last === "#sessions" ? last : SalaAddress.fallback(!!chatSessionName()), false);
   }
   const pushedTo = SalaAddress.takeMessage();   // a push's link `chat#m=<id>`: the chat opens at that message (below, as a Search result does)
   if (pushedTo && hashName()) state.focusAt = pendingFocus(hashName(), pushedTo);
@@ -5584,15 +5641,15 @@ paintShellTip();
   if (nav.reload) { const n = nav.reload; nav.reload = 0; navBack(n); }  // layers the page had before a reload are left: Back then leaves
   refreshSendButton();
   shellRestore();
-  setInterval(() => { if (!document.hidden) loadSessions(); }, 10000);   // a hidden page asks nothing; it refreshes when it is shown again (below)
+  setInterval(() => { if (!document.hidden) refreshSessions(); }, 10000);   // a hidden page asks nothing; it refreshes when it is shown again (below)
   setInterval(() => { if (!document.hidden) checkVersion(); }, 60000);   // shown again, it checks at once (checkSoon)
-  setInterval(() => { if (!document.hidden) loadBoard(); }, BOARD_MS);
+  setInterval(() => { if (!document.hidden && document.body.classList.contains("new-open")) loadBoard(); }, BOARD_MS);
   setInterval(pollChatMarks, CHAT_MARKS_MS);   // whether or not the chat session is open; a hidden page asks nothing
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
     pollChatMarks();
-    loadSessions();  // the list, and a reply that landed while the page was hidden, is read now that it is in view
-    if (Date.now() - board.lastAt > 5000) loadBoard();
+    refreshSessions();  // the sessions, and a reply that landed while the page was hidden, are read now that it is in view
+    if (document.body.classList.contains("new-open") && Date.now() - board.lastAt > 5000) loadBoard();
   });
 })();
 

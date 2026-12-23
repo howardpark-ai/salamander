@@ -46,7 +46,8 @@ sessions.py:read_sleeping_sessions:edge: sala's sleep file names the sleeper; a 
 sessions.py:side_project:id now, fix pending: side records and roles are keyed by the session's name
 spend.py:__init__:edge: lanes.log names a session by the name it had; each name is resolved to the ids sessions.log filed it under
 spend.py:compute:in-memory: the `why` map of one computation, the lanes.log names no session was found for
-app.js:loadSessions:in-memory: rebuilds state.byName from the list on each poll
+app.js:sessionsRead:in-memory: rebuilds state.byName from the list, or the rows of the chat view's read, on each poll, and reads it
+app.js:route:in-memory: reads state.byName for the address's name, to know whether the list has to be read first
 app.js:plainFlag:in-memory: reads state.byName for the selected name
 app.js:chatSelected:in-memory: reads state.byName for the selected name
 app.js:paintChatEntry:in-memory: reads state.byName for the entry's session
