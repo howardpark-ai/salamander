@@ -62,11 +62,12 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
     async def api_chat_session(request: Request) -> Response:
         # the rows the chat view reads, so it asks for no session list: the chat session's, and those `also` names (the sessions a message held by the page waits
         # for), each as GET /api/sessions gives a row, its unread count included
-        names = set(request.query_params.getlist("also")[:ALSO_MAX])
+        refs = request.query_params.getlist("also")[:ALSO_MAX]
         rows = await run_in_threadpool(live_and_sleeping)
         name = chat_session()
         chat = SR.pick(rows, name) if name else None
-        wanted = [s for s in rows if s is chat or s.name in names]
+        picked = [chat, *(SR.pick(rows, ref) for ref in refs)]
+        wanted = [s for s in rows if any(s is p for p in picked)]
         side = await run_in_threadpool(S.side_records, settings.sala_state_dir / "side")
         ended = await run_in_threadpool(SP.ops_ended, settings.sala_state_dir)   # the role and project lists as the list route reads them
         scopes = S.group_sessions(wanted, await st.roles.listed(ended), side, await st.pages.listed_types(ended))
