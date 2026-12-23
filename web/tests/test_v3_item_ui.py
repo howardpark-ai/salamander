@@ -74,6 +74,12 @@ def redraw_list(browser) -> None:
     browser.evaluate("document.getElementById('chat-strip-wait').append(document.createTextNode('')); ''")
 
 
+def shut_row(browser, k: str) -> None:
+    """Shuts the item's row, if it is open. An open row reads an old copy again whenever its list is drawn, at a moment no test chooses: a shut one reads nothing,
+    and press() opens it again and takes that read out of the count."""
+    assert browser.evaluate(f"(() => {{ const t = {title_of(k)}; if ({page_link('t')}) t.click(); return !{page_link('t')}; }})()")
+
+
 def title_of(k: str) -> str:
     return f"[...document.querySelectorAll('#chat-strip-wait .v3-title')].find((b) => b.dataset.key === '{k}')"
 
@@ -281,6 +287,7 @@ def test_a_failed_read_over_a_copy_shows_the_copy_and_the_line(served, browser, 
     wait_content(browser)
     click(browser, "document.querySelector('#v3-item .v3-item-back')")
     wait_open(browser, False)
+    shut_row(browser, "5")
     # the copy is older than 15 s: the clock the page reads moves on, and the board answers an error
     browser.evaluate("(() => { const d = Date.now; window.__skew = 20000; Date.now = () => d() + window.__skew; window.__items['5'] = { __status: 500 }; return ''; })()")
     redraw_list(browser)
@@ -350,6 +357,7 @@ def test_first_content_is_within_1500_ms_of_the_tap_with_nothing_cached(served, 
         click(browser, "document.querySelector('#v3-item .v3-item-back')")
         wait_open(browser, False)
         assert wait_for(browser, "history.state.sala.layers.length === 0", 10.0)
+        shut_row(browser, "5")
         browser.evaluate("(() => { const d = Date.now; Date.now = () => d() + 20000; return ''; })()")   # the copy is old: the next open reads again
         redraw_list(browser)
     assert browser.evaluate("window.__reads.length") == 3
