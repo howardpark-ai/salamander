@@ -278,7 +278,9 @@ html[data-ui="v3"] {
   html[data-ui="v3"] #v3-bar#v3-bar #v3-pill .v3-pill-face {
     flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%;
     background: hsl(var(--v3-hue, 210) 55% 36%); color: #fff; font-size: 15px; font-weight: 600;   /* white on a dark tone of the hue: at least 4.5:1 in both themes */
+    overflow: hidden;
   }
+  html[data-ui="v3"] #v3-bar#v3-bar #v3-pill .v3-pill-face img { width: 100%; height: 100%; display: block; object-fit: cover; }
   html[data-ui="v3"] #v3-bar#v3-bar #v3-pill .v3-pill-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   html[data-ui="v3"] #v3-bar#v3-bar #v3-pill:focus-visible, html[data-ui="v3"] #v3-bar#v3-bar #v3-rail-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   html[data-ui="v3"] body.overview-open #v3-bar#v3-bar #v3-pill,
