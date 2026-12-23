@@ -3,7 +3,7 @@ is installed, GitHub CI runs it). All names are invented.
 
 Held, at 1280 x 800 and 390 x 844, in the light and the dark scheme:
   - the page top has no strip: the Your move tab, Reload and Shell are not drawn in the bar, the bar has no height, the Your move row is in the sidebar (the drawer on a
-    phone), Reload and Shell are rows of the account popup, and the count is in the waiting band above the input ("Waiting for an answer . N");
+    phone), Reload and Shell are rows of the account popup, and the count is in the waiting band above the input ("Answer in preparation . N");
   - every card of the Your move list opens and shows its ask, its options and the link to its page: a row of the Your move list that asks something and a row that is a step. On a wide screen the title opens the row in place; on a phone it opens the item's sheet, which holds the same words and a link to the
     page. (The words come from the item's own read, api/v3/item/<key>, which the test answers.)"""
 
@@ -84,7 +84,7 @@ def test_the_top_is_the_phones_on_every_width(served, browser, monkeypatch, size
     assert not m["reload"] and not m["shell"], "Reload and Shell are not in the bar"
     assert m["moveRow"] and m["moveText"].endswith("2"), "the Your move row, with its count, is in the sidebar"
     assert m["toolsDrawn"], "Reload and Shell are rows of the account popup"
-    assert m["band"] == "Waiting for an answer \u00b7 2", "the count is in the waiting band"
+    assert m["band"] == "Answer in preparation \u00b7 2", "the count is in the waiting band"
     assert m["scrollW"] <= m["innerW"], "no sideways scroll"
 
 

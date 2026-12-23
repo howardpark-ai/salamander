@@ -16,10 +16,12 @@ import pytest
 from sala_web import chatcausal as CC
 from sala_web import chatpage as CP
 from sala_web import chatstore as CS
+from sala_web import chatrendered as RN
 from sala_web import chatsuperseded as SUP
 from sala_web import chatunread as CU
 from sala_web import deliveryqueue as DQ
 from sala_web import promises as PM
+from sala_web import promisewatch as PWA
 from sala_web import stripsource as SS
 from test_chat_send import NAME, SESS, _rm_tmp, at, box, final_to, hook, lines, no_age_roll, ok, projects, screen, send, sent      # noqa: F401 - fixtures
 from test_chatturns import human, queued
@@ -174,6 +176,94 @@ def test_the_row_of_a_waiting_answer_is_the_promise_row_it_keeps(box, tmp_path, 
     a = CS.write_send(box[0], NAME, "The token had expired.", send="answer", to_id=q, owner="Rowan", ts_ms=at(4))[0]
     (row,) = panel(box, tmp_path, [human("Why did the sync stop?", 1)])
     assert (row["id"], row["state"], row["answer"], row["pressable"]) == (q, "answer-ready", a, True)
+
+
+# ── one promise is one row, however many of its messages are held ──
+def promised(box, *, first="Answer A."):
+    """His message and an interim for it, sent after `first` (None: the interim is the first send, so the chat shows it). The ids of the interim."""
+    CS.write_input(box[0], NAME, "Why did the sync stop?", "hook-prompt", ts_ms=at(1))
+    if first:
+        CS.write_send(box[0], NAME, first, send="answer", owner="Rowan", ts_ms=at(2))
+    return CS.write_send(box[0], NAME, "Looking at the sync.", send="answer", interim=True, owner="Rowan", ts_ms=at(3))[0]
+
+
+def reply(box, to, body="The token had expired.", minute=4, **kw):
+    return CS.write_send(box[0], NAME, body, send="answer", to_id=to, owner="Rowan", ts_ms=at(minute), **kw)[0]
+
+
+def settle(box, tmp_path, transcript, *drawn):
+    """The page reports `drawn`, and the server takes its round."""
+    RN.record(box[0], NAME, [{"id": i, "kind": "assistant", "text": "shown"} for i in drawn])
+    PWA.reconcile(box[0], NAME, LIVE, projects(tmp_path, transcript), "Rowan", {}, at(29))
+    PWA.release_held(box[0], NAME, LIVE, projects(tmp_path, transcript), "Rowan", {}, at(29))
+
+
+HIS = [human("Why did the sync stop?", 1)]
+
+
+def test_a_held_interim_and_its_held_answer_are_one_row_that_opens_the_answer(box, tmp_path, no_age_roll):
+    q = promised(box)
+    a = reply(box, q)
+    (row,) = panel(box, tmp_path, HIS)
+    assert (row["id"], row["state"], row["answer"], row["pressable"]) == (q, "answer-ready", a, True)
+
+
+def test_every_held_answer_of_one_promise_is_in_its_one_row(box, tmp_path, no_age_roll):
+    q = promised(box)
+    reply(box, q, "The token had expired.")
+    b = reply(box, q, "It is renewed now.", 5)
+    (row,) = panel(box, tmp_path, HIS)
+    assert (row["id"], row["state"], row["answer"]) == (q, "answer-ready", b)
+
+
+def test_two_promises_stay_two_rows(box, tmp_path, no_age_roll):
+    q = promised(box)
+    CS.write_input(box[0], NAME, "And the disk?", "peer", ts_ms=at(5))
+    r = CS.write_send(box[0], NAME, "Looking at the disk.", send="answer", interim=True, owner="Rowan", ts_ms=at(6))[0]
+    reply(box, q, minute=7)
+    reply(box, r, "The disk is fine.", 8)
+    assert sorted(row["id"] for row in panel(box, tmp_path, HIS)) == sorted([q, r])
+
+
+def test_an_interim_already_drawn_and_a_held_answer_are_one_row(box, tmp_path, no_age_roll):
+    q = promised(box, first=None)
+    CS.write_send(box[0], NAME, "Unrelated.", send="news", owner="Rowan", ts_ms=at(4))      # shown after the interim: the answer waits behind it
+    b = reply(box, q, minute=5)
+    RN.record(box[0], NAME, [{"id": q, "kind": "assistant", "text": "shown"}])
+    (row,) = panel(box, tmp_path, HIS)
+    assert (row["id"], row["state"], row["answer"]) == (q, "answer-ready", b)
+    assert screen(box, tmp_path, HIS) == ["Why did the sync stop?", "Looking at the sync.", "Unrelated."]
+
+
+def test_a_tap_on_the_answer_releases_the_held_interim_with_it_and_no_row_comes_back(box, tmp_path, no_age_roll):
+    q = promised(box)
+    a = reply(box, q)
+    ids = PWA.release_ids(box[0], NAME, held_rows(box, tmp_path, HIS), a)
+    assert ids == [q, a]
+    SUP.add(box[0], ids, at(28) / 1000, key="released")
+    assert screen(box, tmp_path, HIS)[-2:] == ["Looking at the sync.", "The token had expired."]
+    settle(box, tmp_path, HIS, a)
+    assert panel(box, tmp_path, HIS) == []
+
+
+def test_an_answer_shown_before_the_held_interim_takes_the_row_and_the_interim_is_still_drawn(box, tmp_path, no_age_roll):
+    q = promised(box)
+    a = reply(box, q, soon=True)      # shown at once, past the one that waits
+    (row,) = panel(box, tmp_path, HIS)
+    assert (row["id"], row["state"], row["answer_mid"]) == (q, "arrived", a)
+    assert "Looking at the sync." not in screen(box, tmp_path, HIS)
+    settle(box, tmp_path, HIS, a)
+    assert panel(box, tmp_path, HIS) == []
+    assert "Looking at the sync." in screen(box, tmp_path, HIS)
+
+
+def test_an_interim_his_next_message_withdrew_is_not_brought_back(box, tmp_path, no_age_roll):
+    q = promised(box)
+    CS.write_input(box[0], NAME, "Still there?", "hook-prompt", ts_ms=at(5))
+    a = reply(box, q, minute=6)
+    settle(box, tmp_path, HIS, a)
+    assert panel(box, tmp_path, HIS) == []
+    assert "Looking at the sync." not in screen(box, tmp_path, HIS)
 
 
 def test_without_a_send_nothing_reads_a_queue(box):
