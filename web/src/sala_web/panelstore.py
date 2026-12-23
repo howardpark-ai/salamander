@@ -102,7 +102,7 @@ def _rows_of(data: bytes) -> list[dict]:
 
 
 class _Row(SimpleNamespace):
-    """One line of _Lines as the screen's reading of it (chatview._Line) looks to a reader: r (the id alone), role, shown, words, ts, sent, code, ask."""
+    """One line of _Lines as the screen's reading of it (chatview._Line) looks to a reader: r (the id alone), role, shown, words, ts, sent, code, ask, void."""
 
 
 class _Lines:
@@ -111,34 +111,39 @@ class _Lines:
     thousands of objects the collector walks on every pass (that walk, and not the match, was what made a round of 24 sessions slower than the transcript alone).
     Tuples and not lists: the collector stops tracking a tuple of plain values once it has seen it, and walks every item of a list on each full pass.
     Iterating or indexing gives a row for each line looked at; the panel's own match reads the columns."""
-    __slots__ = ("ids", "ts", "words", "role", "shown", "peer", "sent", "code", "ask")
+    __slots__ = ("ids", "ts", "words", "role", "shown", "peer", "sent", "code", "ask", "void")
 
-    def __init__(self, ids=(), ts=(), words=(), role=(), shown=(), peer=(), sent=(), code=(), ask=()) -> None:
+    def __init__(self, ids=(), ts=(), words=(), role=(), shown=(), peer=(), sent=(), code=(), ask=(), void=()) -> None:
         """`peer`: per line, the body of a reply a hold may keep out of the chat (chatview.peer_candidate), else "" (all "" when not given). `sent`: per line,
         whether `sala chat send` wrote it (all False when not given). `code`: per line, what it is to the send queue (chatstore.chat_code; all "" when not given).
-        `ask`: per line, what it is to a waiting row (_ask; all "" when not given)."""
+        `ask`: per line, what it is to a waiting row (_ask; all "" when not given).
+        `void`: per line, whether it is a reply with nothing to read (chatview._nothing_to_read; all False when not given)."""
         self.ids, self.ts, self.words, self.role, self.shown = tuple(ids), tuple(ts), tuple(words), tuple(role), tuple(shown)
         self.peer = tuple(peer) if peer else ("",) * len(self.ids)
         self.sent = tuple(sent) if sent else (False,) * len(self.ids)
         self.code = tuple(code) if code else ("",) * len(self.ids)
         self.ask = tuple(ask) if ask else ("",) * len(self.ids)
+        self.void = tuple(void) if void else (False,) * len(self.ids)
 
     @classmethod
     def of(cls, lines) -> "_Lines":
         from . import chatstore as CS
+        from . import chatview as CV
         return cls([ln.r["id"] for ln in lines], [ln.ts for ln in lines], [ln.words for ln in lines], [ln.role for ln in lines], [ln.shown for ln in lines],
-                   [_candidate(ln.r, ln.peer, ln.shown) for ln in lines], [ln.sent for ln in lines], [CS.chat_code(ln.r) for ln in lines], [_ask(ln.r) for ln in lines])
+                   [_candidate(ln.r, ln.peer, ln.shown) for ln in lines], [ln.sent for ln in lines], [CS.chat_code(ln.r) for ln in lines], [_ask(ln.r) for ln in lines],
+                   [CV._nothing_to_read(ln.role, ln.r["body"]) for ln in lines])
 
     def __add__(self, lines) -> "_Lines":
         more = lines if isinstance(lines, _Lines) else _Lines.of(lines)
         return _Lines(self.ids + more.ids, self.ts + more.ts, self.words + more.words, self.role + more.role, self.shown + more.shown, self.peer + more.peer,
-                      self.sent + more.sent, self.code + more.code, self.ask + more.ask)
+                      self.sent + more.sent, self.code + more.code, self.ask + more.ask, self.void + more.void)
 
     def __len__(self) -> int:
         return len(self.ids)
 
     def _row(self, k: int) -> _Row:
-        return _Row(r={"id": self.ids[k]}, ts=self.ts[k], words=self.words[k], role=self.role[k], shown=self.shown[k], peer=self.peer[k], sent=self.sent[k], code=self.code[k], ask=self.ask[k])
+        return _Row(r={"id": self.ids[k]}, ts=self.ts[k], words=self.words[k], role=self.role[k], shown=self.shown[k], peer=self.peer[k], sent=self.sent[k], code=self.code[k],
+                    ask=self.ask[k], void=self.void[k])
 
     def __getitem__(self, k):
         if isinstance(k, slice):
@@ -186,6 +191,7 @@ def _cols(rows: list[dict], mark, by: str) -> tuple[_Lines, str]:
     sent: list[bool] = []
     code: list[str] = []
     ask: list[str] = []
+    void: list[bool] = []
     hidden: set[str] = set()      # void_ids: the replies of a turn the owner did not start that have nothing to read
     for d in rows:
         kind = d.get("kind")      # the fold: control lines out, the defaults set, a voided line refused, a delivered message another's
@@ -209,10 +215,11 @@ def _cols(rows: list[dict], mark, by: str) -> tuple[_Lines, str]:
             continue
         if frm == "user":
             by = "human"
-            who, drawn = "user", d["status"] == "ok"
+            who, drawn, nothing = "user", d["status"] == "ok", False
         else:
             who, drawn = "assistant", d["status"] == "ok" and d["to"] == "user"
-            if drawn and d["src"] != "send" and by != "human" and isinstance(body, str) and is_void(body, by):
+            nothing = isinstance(body, str) and is_void(body, "other")
+            if drawn and d["src"] != "send" and by != "human" and nothing:
                 hidden.add(d["id"])
         seq, at = d.get("seq"), d.get("ts")
         if seq and type(seq) is not int:
@@ -223,6 +230,7 @@ def _cols(rows: list[dict], mark, by: str) -> tuple[_Lines, str]:
         role.append(who)
         shown.append(drawn)
         sent.append(d["src"] == "send")
+        void.append(nothing)
         code.append(code_of(d))
         ask.append(_ask(d))
         peer.append(body if by == "other" and who == "assistant" and drawn and d["to"] == "user" and d["src"] != "send" and not d.get("recovered") and type(body) is str
@@ -230,7 +238,7 @@ def _cols(rows: list[dict], mark, by: str) -> tuple[_Lines, str]:
     if hidden:      # by id, as _lines hides them: every line of a hidden id
         shown = [s and i not in hidden for i, s in zip(ids, shown)]
         peer = [p if s else "" for p, s in zip(peer, shown)]
-    return _Lines(ids, ts, words, role, shown, peer, sent, code, ask), by
+    return _Lines(ids, ts, words, role, shown, peer, sent, code, ask, void), by
 
 
 def _whole(root: Path, session: str, path: Path) -> tuple[_Lines, dict | None]:
@@ -379,6 +387,7 @@ class _Pairing:
         # list's every item is visited on each full pass. A poll that goes round many sessions keeps tens of thousands of these items a session.
         self.lw: tuple[str, ...] = ()      # the store lines' words and times, as the last call had them
         self.lt: tuple[int, ...] = ()
+        self.lv: tuple[bool, ...] = ()     # per store line, whether it is a reply with nothing to read
         self.ts: tuple[float, ...] = ()
         self.texts: tuple[str, ...] = ()
         self.by_text: dict[str, tuple[int, ...]] = {}      # words -> the transcript lines with those words, by index
@@ -408,27 +417,30 @@ class _Pairing:
 
     def run(self, lines: list, ts: list[float], texts: list[str]) -> dict[int, object]:
         """The match for store lines that carry .words and .ts: {transcript line: its store line}."""
-        got = self.run_cols([ln.words for ln in lines], [ln.ts for ln in lines], ts, texts)
+        got = self.run_cols([ln.words for ln in lines], [ln.ts for ln in lines], ts, texts, [getattr(ln, "void", False) for ln in lines])
         return {i: lines[j] for i, j in got.items()}
 
-    def run_cols(self, lw, lt, ts, texts) -> dict[int, int]:
-        """The match for store lines given as their words and times (sequences): {transcript line: index of its store line}."""
-        return dict(self.update(lw, lt, ts, texts))
+    def run_cols(self, lw, lt, ts, texts, lv=()) -> dict[int, int]:
+        """The match for store lines given as their words and times (sequences): {transcript line: index of its store line}. `lv`: per store line, whether it
+        is a reply with nothing to read (all False when not given)."""
+        return dict(self.update(lw, lt, ts, texts, lv))
 
-    def update(self, lw, lt, ts, texts) -> dict[int, int]:
+    def update(self, lw, lt, ts, texts, lv=()) -> dict[int, int]:
         """run_cols' match, as the dict it keeps: read it before the next call (which changes it in place), never change it."""
         lw, lt, ts, texts = tuple(lw), tuple(lt), tuple(ts), tuple(texts)
+        lv = tuple(lv) if lv else (False,) * len(lw)
         try:
-            return self._run(lw, lt, ts, texts)
+            return self._run(lw, lt, lv, ts, texts)
         except BaseException:
             self._reset()      # a call cut short leaves nothing half done for the next one
             raise
 
-    def _run(self, lw: tuple, lt: tuple, ts: tuple, texts: tuple) -> dict[int, int]:
+    def _run(self, lw: tuple, lt: tuple, lv: tuple, ts: tuple, texts: tuple) -> dict[int, int]:
         import bisect
+        from . import chatkeep as CK
         from . import chatview as CV
         nl, nt = len(self.lw), len(self.ts)
-        if not (len(lw) >= nl and len(ts) >= nt and lw[:nl] == self.lw and lt[:nl] == self.lt and ts[:nt] == self.ts and texts[:nt] == self.texts):
+        if not (len(lw) >= nl and len(ts) >= nt and lw[:nl] == self.lw and lt[:nl] == self.lt and lv[:nl] == self.lv and ts[:nt] == self.ts and texts[:nt] == self.texts):
             self._reset()
             nl = nt = 0
         if nl == len(lw) and nt == len(ts):      # nothing added: the match is the one kept
@@ -486,7 +498,7 @@ class _Pairing:
                 order.insert(at, i)
         m = CV.MATCH_MS
         for j in range(first, len(lw)):
-            words, at_ms = lw[j], lt[j]
+            words, at_ms, void = lw[j], lt[j], lv[j]
             best, gap = None, 0.0
             if words:
                 lo, hi = at_ms - m, at_ms + m
@@ -509,7 +521,7 @@ class _Pairing:
                     fb.append(j)
                     for k in range(bisect.bisect_left(all_ts, lo), bisect.bisect_right(all_ts, hi)):
                         i = order[k]
-                        if i in out or not CV._same_words(texts[i], words):
+                        if i in out or not CV._same_words(texts[i], words) or (void and not CK.is_void(texts[i], "other")):
                             continue
                         d = abs(ts[i] - at_ms)
                         if best is None or d < gap or (d == gap and i < best):
@@ -526,7 +538,7 @@ class _Pairing:
                     by_line[w] = by_line.get(w, ()) + got
         if first < len(lw):
             self.version += 1
-        self.lw, self.lt, self.ts, self.texts = lw, lt, ts, texts
+        self.lw, self.lt, self.lv, self.ts, self.texts = lw, lt, lv, ts, texts
         self.out, self.by_line, self.by_text = out, by_line, by_text
         self.assign, self.fb, self.order, self.all_ts = tuple(assign), tuple(fb), tuple(order), tuple(all_ts)
         return out
@@ -561,17 +573,18 @@ def _store_side(lines: _Lines, lo: float, was: tuple | None) -> tuple:
     Grown from `was`, the one made for the lines before, when these are those lines with more after them (the store's file only grows, and a busy turn adds a
     line on each request): the new lines alone are looked at, and the answer is the one a start from nothing gives."""
     from . import chatturns as CT
-    at, role, words, shown, sent = lines.ts, lines.role, lines.words, lines.shown, lines.sent
+    at, role, words, shown, sent, void = lines.ts, lines.role, lines.words, lines.shown, lines.sent, lines.void
     n = 0
     if was is not None and was[1] == lo:
         old = was[0]
         n = len(old.ts)
-        if not (len(at) >= n and at[:n] == old.ts and role[:n] == old.role and words[:n] == old.words and shown[:n] == old.shown and sent[:n] == old.sent):
+        if not (len(at) >= n and at[:n] == old.ts and role[:n] == old.role and words[:n] == old.words and shown[:n] == old.shown and sent[:n] == old.sent
+                and void[:n] == old.void):
             n = 0
     if n:
-        _, _, kept, asst, owner, lw_a, lt_a, lw_o, lt_o, ok_r, ok_m, others, hide_r = was
+        _, _, kept, asst, owner, lw_a, lt_a, lw_o, lt_o, ok_r, ok_m, others, hide_r, lv_a = was
     else:
-        kept, asst, owner, lw_a, lt_a, lw_o, lt_o, ok_r, ok_m, others, hide_r = 0, (), (), (), (), (), (), (), (), (), ()
+        kept, asst, owner, lw_a, lt_a, lw_o, lt_o, ok_r, ok_m, others, hide_r, lv_a = 0, (), (), (), (), (), (), (), (), (), (), ()
     new = [k for k in range(n, len(at)) if at[k] >= lo]
     if new:
         a = tuple(k for k in new if role[k] == "assistant")
@@ -583,8 +596,9 @@ def _store_side(lines: _Lines, lo: float, was: tuple | None) -> tuple:
         kept += len(new)
         asst, owner = asst + a, owner + o
         lw_a, lt_a = lw_a + tuple("" if sent[k] else words[k] for k in a), lt_a + tuple(at[k] for k in a)
+        lv_a += tuple(void[k] for k in a)
         lw_o, lt_o = lw_o + tuple(words[k] if shown[k] else "" for k in o), lt_o + tuple(at[k] for k in o)
-    return (lines, lo, kept, asst, owner, lw_a, lt_a, lw_o, lt_o, ok_r, ok_m, others, hide_r)
+    return (lines, lo, kept, asst, owner, lw_a, lt_a, lw_o, lt_o, ok_r, ok_m, others, hide_r, lv_a)
 
 
 def apply(facts: dict, lines: list, since: float, memo: dict | None = None) -> dict:
@@ -602,7 +616,7 @@ def apply(facts: dict, lines: list, since: float, memo: dict | None = None) -> d
     cols = memo.get("cols")      # the store's side of the match: the same while the lines are the same objects
     if cols is None or cols[0] is not lines or cols[1] != lo:
         cols = memo["cols"] = _store_side(lines, lo, cols)
-    _, _, kept, asst, owner, lw_a, lt_a, lw_o, lt_o, ok_r, ok_m, others, hide_r = cols
+    _, _, kept, asst, owner, lw_a, lt_a, lw_o, lt_o, ok_r, ok_m, others, hide_r, lv_a = cols
     if not kept:
         return facts
     replies, messages = facts.get("replies", []), facts.get("messages", [])
@@ -611,7 +625,7 @@ def apply(facts: dict, lines: list, since: float, memo: dict | None = None) -> d
         memo["words"] = {"assistant": {}, "user": {}}
     pairs, known = memo["pairing"], memo["words"]
     by_r, by_m = pairs["assistant"], pairs["user"]
-    by_r.update(lw_a, lt_a, _times(replies), _word_list(known["assistant"], "assistant", _texts(replies)))
+    by_r.update(lw_a, lt_a, _times(replies), _word_list(known["assistant"], "assistant", _texts(replies)), lv_a)
     by_m.update(lw_o, lt_o, _times(messages), _word_list(known["user"], "user", _texts(messages)))
     plan = memo.get("plan")      # what the match makes of the facts: the same while the store's side and the match are
     if plan is None or plan[0] is not cols or plan[1] is not by_r or plan[2] != by_r.version or plan[3] is not by_m or plan[4] != by_m.version:

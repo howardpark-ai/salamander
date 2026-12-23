@@ -375,6 +375,11 @@ def _same_words(a: str, b: str) -> bool:
     return bool(a) and bool(b) and (a == b or a in b or b in a)
 
 
+def _nothing_to_read(role: str, body: object) -> bool:
+    """Whether a store line is a reply that is a stub or a footer and no more, whoever started its turn and whether or not the screen draws it."""
+    return role == "assistant" and isinstance(body, str) and CK.is_void(body, "other")
+
+
 def _match(lines: list[_Line], msgs: list[dict], skip: set[int] | None = None) -> dict[int, _Line]:
     """{index in msgs: the store line it is the transcript's copy of}: per line in order, the unused message of the same role with the same words that is
     nearest in time and within MATCH_MS. A message's words are normalized once, and only when a line comes near it; the messages of a role are sorted by
@@ -382,7 +387,9 @@ def _match(lines: list[_Line], msgs: list[dict], skip: set[int] | None = None) -
     (the same words within DUP_MS of a line that claimed the transcript's copy, or of a store-only line, of which the longer is kept): drawn nowhere.
     A refused line of the owner's (a cancelled message's) takes no transcript message: what the transcript has of those words is another message, or one
     that was read after all.
-    A sent line (`src` "send") is nobody's copy: it takes no message, so the screen draws it as sent, whatever transcript text holds its words."""
+    A sent line (`src` "send") is nobody's copy: it takes no message, so the screen draws it as sent, whatever transcript text holds its words.
+    A reply with nothing to read (_nothing_to_read: drawn or hidden) takes only a message with nothing to read: its words are a stub or a footer, which a
+    longer reply may hold too, and that reply would be left with no copy."""
     out: dict[int, _Line] = {}
     stamps = [_stamp_ms(m) for m in msgs]
     by_role: dict[str, tuple[list[float], list[int]]] = {}
@@ -405,6 +412,8 @@ def _match(lines: list[_Line], msgs: list[dict], skip: set[int] | None = None) -
                 if i not in texts:
                     texts[i] = CS._norm(_words(msgs[i]))
                 if not _same_words(texts[i], ln.words):
+                    continue
+                if texts[i] != ln.words and _nothing_to_read(ln.role, ln.r["body"]) and not CK.is_void(_words(msgs[i]), "other"):
                     continue
                 d = abs(stamps[i] - ln.ts)
                 if best is None or d < gap or (d == gap and i < best):

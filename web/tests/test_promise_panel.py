@@ -28,6 +28,7 @@ import pytest
 from sala_web import chatpage as CP
 from sala_web import chatrendered as RN
 from sala_web import chatstore as CS
+from sala_web import chatview as CV
 from sala_web import promiserows
 from sala_web import promises as PM
 from sala_web import promisewatch as PWA
@@ -640,6 +641,26 @@ def test_a_linked_record_stays_open_and_the_lead_is_still_told(root):
     PWA.expire(root, NAME, T + HOUR, HOUR, lambda session, text: sent.append(text) or 0)
     assert len(sent) == 1 and rid in sent[0]
     assert by_id(root)[rid]["state"] == PM.OPEN
+
+
+@pytest.mark.parametrize("cleared", [False, True], ids=["before the first round", "after a clear"])
+def test_an_arrived_row_carries_the_id_the_thread_draws_its_prompt_under(root, tmp_path, monkeypatch, cleared):
+    transcript(tmp_path, user("h1", 0, ASKED), assistant("a2", 3, say("[pre-answer] Looking.")), assistant("a3", 9, say("[answer] Here it is.")))
+    ask(root, ASKED, T0_MS)
+    rid = promise(root, T0_MS + 3000, "[pre-answer] Looking.")
+    result(root, T0_MS + 9000, rid)
+    sid = SID
+    if cleared:      # the record has the prompt's id in a transcript the session has left since
+        with feed(tmp_path) as settings:
+            round_of(tmp_path, monkeypatch, settings, T0_MS + MIN)
+        assert by_id(root)[rid]["asked"]["mid"] == "h1"
+        sid = OTHER_SID
+        write(tmp_path / "projects" / "-w" / f"{sid}.jsonl", [user("h2", 30, "one more thing")])
+    sess = SimpleNamespace(name=NAME, agent_id="", cwd="/w", session_id=sid, status="idle", sleeping=None, pid=1)
+    thread = CV.answer(name=NAME, sess=sess, projects_dir=tmp_path / "projects", owner="Rowan", n=50, before=None, after=None, host="", cache={}, state_dir=root)
+    (prompt,) = [m["uuid"] for m in thread["messages"] if m["role"] == "user" and ASKED in json.dumps(m)]
+    (row,) = CP.panel(root, NAME, sess, tmp_path / "projects", "Rowan", T0_MS + MIN, {})
+    assert (row["id"], row["state"], row["mid"]) == (rid, "arrived", prompt)
 
 
 MAIN_KEYS = ("id", "session", "sid", "reply_id", "opened_at", "text", "state")

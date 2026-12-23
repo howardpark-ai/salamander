@@ -219,7 +219,7 @@ class SalaVersion:
 
 class RevalidatedStatic(StaticFiles):
     """Static files that the browser re-checks on every load (a cheap 304 by ETag), so a deploy shows at the next
-    reload instead of after the browser's heuristic cache expires. A script or style sheet asked for by a version of what it
+    reload instead of after the browser's heuristic cache expires. A script, style sheet, font or icon asked for by a version of what it
     holds now is kept without re-checking: a change to it gives it another address (pageversion.py)."""
 
     async def get_response(self, path: str, scope) -> Response:
@@ -855,7 +855,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):
             await asyncio.wait_for(sender, GRACEFUL_SHUTDOWN_S - 1)   # a message being typed is finished; else it is left typing and a restart fails it, never sends it twice
 
-    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.JsonGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PrefixHeader), Middleware(OldAddress), Middleware(SG.SigninGuard, email_of=owners.email_of)])   # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN
+    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PrefixHeader), Middleware(OldAddress), Middleware(SG.SigninGuard, email_of=owners.email_of)])   # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN
     app.state.settings = settings
     app.state.shutting_down = st.shutting_down
     app.state.build_version = build_version
