@@ -249,7 +249,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      transcript is what the model wrote, never proof of delivery; only this log says it was shown. Exit 2: a wrong call
   sala chat settle <record-id> <message-id>
                                      close one open promise record by naming the reply that answered it, one the chat has shown (lib/chatsettle.py)
-  sala chat remove <record-id>       take one row off the "Waiting for an answer" panel because the owner asked for it; it never comes back
+  sala chat remove <record-id>       take one row off the "Answer in preparation" panel because the owner asked for it; it never comes back
   sala chat delivered --session NAME [--json] <message-id>...
                                      per hand-off message id (m-1a2b3c4d, at most 50 a call): was the reply that carried the peer's answer drawn on the owner's screen, and when
                                      (lib/chatdelivered.py, read-only). unknown | waiting | answered | held | drawn, with the reply's uuid and the draw time in SALA_TZ; exit 0 whenever
@@ -276,7 +276,7 @@ usage: salamander lane [--full]                                  the table (defa
        salamander lane <lane> <session>… [--dry-run] [--rescue]   record + relaunch those sessions on the lane
        salamander lane <lane> --all      [--dry-run]              every session and the default: one recycle --force
        salamander lane default <lane>    [--dry-run]              the default alone
-  also: names, env, exec, pin, unpin, pins, dormant, active, fallback, --migrate
+  also: names, check, env, exec, pin, unpin, pins, dormant, active, fallback, --migrate
   lanes: subscription-1 api subscription-2 sdk bedrock aws-platform
 (sala lane --help --full: every form, the pins, the dormant record, the fallback, Fable, the rescue and the stuck-process end)
 
@@ -645,7 +645,7 @@ usage: sala chat send --kind answer|urgent|news [--to q:<id>] [--interim] [--soo
                   drawn     that reply is in the delivered log (reply and drawn_at set)
                 Read-only: it writes no file and takes no lock. A reply drawn before the log began reads as answered.
 
-  settle        close one open promise record (a row of the "Waiting for an answer" panel) by naming the reply that answered it, for an answer that carried no
+  settle        close one open promise record (a row of the "Answer in preparation" panel) by naming the reply that answered it, for an answer that carried no
                 `kept` mark. The message id is one `sala chat log` prints. Exit 1, nothing changed: the record is not open, the chat has not shown that reply (it
                 is held back, or was never on the screen), or it is no answer to the owner written after the promise (a [pre-answer] is none)
   remove        take one row off that panel because the owner asked for it: its record closes as purged_on_request, with every other open record of the same
@@ -842,7 +842,7 @@ The door adds the identity headers `sala web-identity` prints, never forwards th
     or another proxy header (it did not come from the local render), or has a body or an Upgrade (no websocket);
   - any method but GET and HEAD (the two beacons a page posts on load, /api/chat/rendered and /api/read, are refused and never reach sala-web);
   - any path off the list: the pages /, /chat, /board, /overview, /usage, /schedules, /jobs and /s/<name>; /static/*; and the read-only /api routes config, account, prefs,
-    overview, sessions, lane-names, board-items, chat, chat/thread, chat/replies, chat/ready, quota, credit, spend, usage, usage/digest, schedules, jobs, s/<pid>/transcript, s/<pid>/stream,
+    overview, sessions, lane-names, board-items, chat, chat/session, chat/thread, chat/replies, chat/ready, quota, credit, spend, usage, usage/digest, schedules, jobs, s/<pid>/transcript, s/<pid>/stream,
     sleeping/<name>/transcript, v3/item/<key>, v3/canvas/<n>, resolve/<ref> and image/<id>/<id>/<n>/<n> (a chat image the
     transcript holds). Never /terminal, /api/shell, /api/debug, /api/upload, /api/push,
     /api/spawn or /api/bedrock-key.
@@ -940,6 +940,7 @@ verbs:
 ### sala lane --help --full --help (exit 0)
 usage: salamander lane [--full]                                the table (default lane; the lane fields; each session that differs from the default or has something to say: recorded lane, running lane; --full: every session)
        salamander lane --list | --json                           the lane fields alone: provider, client, org, billing, plan, account, credential, region, status
+       salamander lane check                                     the lane variables a user settings.json env block sets (names only; exit 1 when there is one)
        salamander lane names [--json] [--write]                  each lane's code, display name and old words (one line each: code TAB display TAB aliases; --json for stackshot; --write keeps $SALA_STATE_DIR/lane-names.json current)
        salamander lane env <lane>                                the NAME=value lines a session on the lane gets, bar the pane-only cache switch (no secret), for a job; subscription-1 sets none: nothing is printed
        salamander lane exec <lane> -- COMMAND [ARG…]             run COMMAND on the lane (a unit's ExecStart): the lane's environment; every other lane's variables are unset, subscription-1 too (never blanked)

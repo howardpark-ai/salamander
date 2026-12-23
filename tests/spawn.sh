@@ -929,6 +929,35 @@ creset; echo 400 > "$HOME/client-mode"; S0=$(sessions); run gamma-rec-subno --pr
 rm -f "$HOME/client-mode"
 creset; run gamma-rec-subdry --project projects/foo/sub --role back --mandate "sub work" --dry-run
 [ "$RC" = 0 ] && has "$OUT" "list it on projects/foo as a back agent" && [ "$(cposts)" = 0 ] && [ "$(sessions)" = "$S0" ] && ok "hub: the dry run names the hub page and asks nothing" || bad "hub dry: rc=$RC — $OUT"
+# THE NAME of a sub-page's agent is asked about on the page it will be listed on. The stub answers as stackshot's get agent-name does: a sub-page (or a page with a hub: line) is code hub
+# for every name; on a hub page every name is valid, as with a listing page whose sub-pages share its name space, or ($HOME/namecheck-clash) every name is the 409's code clash
+cat > "$HOME/sub-namecheck" <<'EOF'
+#!/usr/bin/env python3
+import json, os, sys
+home, key, names = os.environ["HOME"], sys.argv[1], sys.argv[2:]
+open(home + "/sub-namecheck-calls.txt", "a").write(key + "\n")
+code = "hub" if key.count("/") > 1 or key == "example/comp" else "clash" if os.path.exists(home + "/namecheck-clash") else "ok"
+print(json.dumps({"results": [{"name": n, "valid": code == "ok", "code": code, "reason": "" if code == "ok" else "refused (%s)" % code} for n in names]}))
+EOF
+chmod +x "$HOME/sub-namecheck"
+subsugg() { : > "$HOME/sub-namecheck-calls.txt"; SALA_AGENT_NAME_CMD="$HOME/sub-namecheck" run "$@"; }
+for k in projects/foo/sub projects/foo/sub/deep example/comp; do
+    hubrec; subsugg --suggest-name --project "$k" --role back
+    [ "$RC" = 0 ] && grep -qE '^[a-z0-9-]+$' <<< "$OUT" && [ "$(cat "$HOME/sub-namecheck-calls.txt")" = projects/foo ] \
+        && ok "hub name: a suggestion for $k asks about projects/foo, the page it is listed on ($OUT)" || bad "hub name $k: rc=$RC asked=$(cat "$HOME/sub-namecheck-calls.txt") — $OUT"
+done
+creset; subsugg --project projects/foo/sub --role back --mandate "sub work" --lane subscription-1 --dry-run
+[ "$RC" = 0 ] && has "$OUT" "list it on projects/foo as a back agent" && ok "hub name: a spawn with no name on a sub-page gets one and lists it on the hub page" || bad "hub name unnamed spawn: rc=$RC — $OUT"
+: > "$HOME/namecheck-clash"; subsugg --suggest-name --project projects/foo/sub --role back
+[ "$RC" = 1 ] && has "$OUT" "[clash]" && [ "$(wc -l < "$HOME/sub-namecheck-calls.txt")" = 1 ] && ok "hub name: a clash on the listing page is reported, asked once, no other name made up" || bad "hub name clash: rc=$RC — $OUT"
+rm -f "$HOME/namecheck-clash"
+# the extra agent of a sub-page's lead (<lead>-N) is registered on the hub page under the sub-page's own name, and started, once stackshot takes it there
+mkrec 5 '{"projects/foo": {"gamma-rec-main": [true, "contact"], "gamma-rec-sub-lead": [false, "sub lead"]}, "projects/foo/sub": {}}'; creset
+run --suggest-name --project projects/foo/sub --role back --numbered-of gamma-rec-sub-lead; numbered=$OUT
+fakeenv "$(uuid 74)" "$numbered"; run "$numbered" --project projects/foo/sub --role back --mandate "sub work" --lane subscription-1
+[ "$numbered" = gamma-rec-sub-lead-2 ] && [ "$RC" = 0 ] && grep -q "post project-agent projects/foo gamma-rec-sub-lead-2 " "$HOME/client-calls.txt" && tmux has-session -t =gamma-rec-sub-lead-2 2>/dev/null \
+    && ok "hub name: a sub-page lead's numbered agent is listed on the hub page and started" || bad "hub numbered: name=$numbered rc=$RC calls=$(cat "$HOME/client-calls.txt") — $OUT"
+tmux kill-session -t =gamma-rec-sub-lead-2 2>/dev/null
 mkrec 5 "$REC"; creset
 
 # a real spawn with --role none: the pane starts, the row has the project, no role and no_role=1, nothing is registered with stackshot

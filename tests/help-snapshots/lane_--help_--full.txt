@@ -2,6 +2,7 @@
 ### sala lane --help --full --help (exit 0)
 usage: salamander lane [--full]                                the table (default lane; the lane fields; each session that differs from the default or has something to say: recorded lane, running lane; --full: every session)
        salamander lane --list | --json                           the lane fields alone: provider, client, org, billing, plan, account, credential, region, status
+       salamander lane check                                     the lane variables a user settings.json env block sets (names only; exit 1 when there is one)
        salamander lane names [--json] [--write]                  each lane's code, display name and old words (one line each: code TAB display TAB aliases; --json for stackshot; --write keeps $SALA_STATE_DIR/lane-names.json current)
        salamander lane env <lane>                                the NAME=value lines a session on the lane gets, bar the pane-only cache switch (no secret), for a job; subscription-1 sets none: nothing is printed
        salamander lane exec <lane> -- COMMAND [ARG…]             run COMMAND on the lane (a unit's ExecStart): the lane's environment; every other lane's variables are unset, subscription-1 too (never blanked)

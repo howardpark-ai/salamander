@@ -570,12 +570,33 @@ def test_at_phone_width_each_section_has_its_list_the_filters_fit_and_a_select_s
     assert browser.evaluate("document.documentElement.scrollWidth <= innerWidth && document.getElementById('jobs-pane').scrollWidth <= document.getElementById('jobs-pane').clientWidth")
 
 
-def test_a_job_with_no_korean_line_shows_its_name_and_the_english_text_marked_as_english(served, browser, monkeypatch):
+@pytest.mark.parametrize("lang,marked", [("en", ""), ("ko", "en")])
+def test_a_job_with_no_korean_line_leads_with_its_description_and_keeps_its_name_small(served, browser, monkeypatch, lang, marked):
     jobs_at(browser, served, monkeypatch, DESKTOP)
-    browser.evaluate("SalaI18n.setLang('ko'); ''")
+    browser.evaluate(f"SalaI18n.setLang('{lang}'); ''")
+    want = ["Sends the weekly report", marked, "weekly-report"]
+    pair = "[{0}.querySelector('.jb-ds').textContent, {0}.querySelector('.jb-ds').lang, {0}.querySelector('.jb-nm').textContent]"
     cell = (ROW % "weekly-report") + ".querySelector('.jb-c-job')"
-    assert wait_for(browser, f"{cell}.querySelector('.jb-nm') && {cell}.querySelector('.jb-nm').lang === 'en'", 15.0), browser.evaluate(f"{cell}.textContent")
-    assert browser.evaluate(f"[{cell}.querySelector('.jb-ds').textContent, {cell}.querySelector('.jb-nm').textContent]") == ["weekly-report", "Sends the weekly report"]
+    assert wait_for(browser, f"{cell}.querySelector('.jb-ds') && {cell}.querySelector('.jb-ds').lang === '{marked}'", 15.0), browser.evaluate(f"{cell}.textContent")
+    assert browser.evaluate(pair.format(cell)) == want
+    browser.evaluate(f"{ROW % 'weekly-report'}.querySelector('.jb-chev').click(); ''")
+    browser.evaluate("document.querySelector('#jb-sections .jb-allrun').click(); ''")
+    head = "document.querySelector('#jb-job .jb-jobhead')"
+    assert wait_for(browser, f"!!{head}", 10.0)
+    assert browser.evaluate(pair.format(head)) == want
+
+
+@pytest.mark.parametrize("lang,marked", [("en", ""), ("ko", "en")])
+def test_a_phone_line_of_a_job_with_no_korean_line_is_its_description_and_a_tap_shows_the_name(served, browser, monkeypatch, lang, marked):
+    jobs_at(browser, served, monkeypatch, PHONE)
+    browser.evaluate(f"SalaI18n.setLang('{lang}'); ''")
+    row = "document.querySelector('#jb-sections .jb-list .jb-pr[data-key=\"box-a/weekly-report\"]')"
+    assert wait_for(browser, f"{row} && {row}.querySelector('.jb-pn').lang === '{marked}'", 15.0)
+    assert browser.evaluate(f"{row}.querySelector('.jb-pn').textContent") == "Sends the weekly report"
+    browser.evaluate(f"{row}.querySelector('.jb-pn').click(); ''")
+    under = f"{row}.nextElementSibling"
+    assert wait_for(browser, f"{under} && {under}.classList.contains('jb-pname')", 5.0)
+    assert "weekly-report" in browser.evaluate(f"{under}.firstElementChild.textContent")
 
 
 # ---- where the sections, the sort and the filters meet the standby job, the second machine's rows and the note ----
