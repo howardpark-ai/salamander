@@ -12,8 +12,9 @@ a short connect timeout. The read is `python3 -m sala_web.jobs`, which prints th
 job list and the log line is that machine's. An answer that does not come is a state ("unreachable": ssh did not connect or took too long;
 "unreadable": it connected and the command failed or printed something else; "off": no other machine is set), never an error for the page.
 
-Jobs that neither reading holds (Windows scheduled tasks, a second user's status file) come from jobsources.py, read only. That user writes its
+Jobs that neither reading holds (Windows scheduled tasks, a second user's status file) come from jobsources.py. That user writes its
 file with `python3 -m sala_web.jobs --status PATH`: this machine's rows of its own units and crontab, secrets starred, readable by the file's group.
+That user's jobs are switched and run through their own command (job_door.py, `peer_act` with `user`), when SALA_JOBS_STATUS_USER names them.
 
 The switch and run-now are lib/unitjob.py's `on` / `off` / `run` verbs, run as `sala job VERB NAME --by WHO`: the same code as the command line.
 
@@ -56,6 +57,8 @@ REMOTE_CMD = 'cd "$HOME/salamander/web/src" && python3 -m sala_web.jobs'
 SWITCH_TIMEOUT = 60.0
 WHO_RE = re.compile(r"^[A-Za-z0-9._%+@-]{1,100}$")          # what a signed-in address is made of; it goes on a command line
 ACTIONS = ("on", "off", "run")
+USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+DOOR = "/usr/local/libexec/sala-job-door"       # job_door.py, installed: the one command a second user's jobs are changed by
 ACK = "sala-job-action"         # the key only an answer to --act carries: a version without it prints its job list, which is no success
 ZONE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*$")   # an IANA zone name: safe to put on a command line
 
@@ -364,7 +367,7 @@ def arrange(out: dict, table: dict[str, str], allowed: set[str] | None = None) -
                      "machine": own["machine"], "state": own["state"], "switchable": bool(own.get("switchable")), "held": bool(on) and not running,
                      "stale": any(c.get("stale") for c in copies), "readonly": all(c.get("readonly") for c in copies),
                      "copies": [{"machine": c["machine"], "state": c["state"], "held": bool(c.get("held")), "next": c.get("next"), "last": c.get("last"),
-                                 "stale": bool(c.get("stale")), "readonly": bool(c.get("readonly")), "switchable": bool(c.get("switchable"))} for c in copies]})
+                                 "stale": bool(c.get("stale")), "readonly": bool(c.get("readonly")), "switchable": bool(c.get("switchable")), "noruns": bool(c.get("noruns"))} for c in copies]})
     every = allowed is None or allowed >= {*table.values(), ""}
     return {**out, "jobs": rows, "machines": out["machines"] if every else seen_machines(out["machines"], rows)}
 
@@ -446,15 +449,17 @@ def switch(sala_cmd: list[str], name: str, to: str, who: str) -> tuple[int, str]
     return p.returncode, (p.stdout if p.returncode == 0 else p.stderr).strip()
 
 
-def peer_act(host: str, action: str, name: str, who: str, run: Runner | None = None) -> tuple[str, int, str]:
+def peer_act(host: str, action: str, name: str, who: str, run: Runner | None = None, user: str = "") -> tuple[str, int, str]:
     """Switch or run one job on the other machine: (state, exit status, words). `state` is "ok" when that machine answered for this very action
-    (the status and words are then its `sala job`'s), else "off" | "unreachable" | "older" (it answered its job list, or something else)."""
+    (the status and words are then its `sala job`'s), else "off" | "unreachable" | "older" (it answered its job list, or something else).
+    `user` names a second user there: the job is that user's, reached by the one sudo rule for DOOR and by nothing else."""
     run = run or run_ssh
-    if action not in ACTIONS or not NAME_RE.match(name) or not HOST_RE.match(host or ""):
+    if action not in ACTIONS or not NAME_RE.match(name) or not HOST_RE.match(host or "") or (user and (user == "root" or not USER_RE.match(user))):
         return "off", 2, ""
+    command = f"sudo -n -u {user} {DOOR}" if user else f"{remote_cmd()} --act"
     who = who if WHO_RE.match(who) else "owner"
     rc, out = run(["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={CONNECT_TIMEOUT}", "-o", "StrictHostKeyChecking=accept-new",
-                   host, f"{remote_cmd()} --act {action} {name} --by {shlex.quote(who)}"], SWITCH_TIMEOUT + PEER_TIMEOUT)
+                   host, f"{command} {action} {name} --by {shlex.quote(who)}"], SWITCH_TIMEOUT + PEER_TIMEOUT)
     if rc == 255:
         return "unreachable", rc, ""
     try:

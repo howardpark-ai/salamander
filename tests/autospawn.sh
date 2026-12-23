@@ -80,6 +80,8 @@ def proj(d, key):
     pid = d["by_key"].get(key); return d["projects"].get(pid) if pid else None
 if a[:2] == ["post", "project-agent"]:
     key, name = a[2], a[3]
+    if os.path.exists(home + "/drop-listing"):   # stackshot says yes and its record never shows the name
+        print(json.dumps({"project": key, "agent": name, "page_owed": False, "note": "registered"})); sys.exit(0)
     d = load(); p = proj(d, key); p["agents"][name] = {"front": "--front" in a, "role": a[a.index("--role") + 1], "mandate_line": a[a.index("--mandate") + 1]}; save(d)
     print(json.dumps({"project": key, "agent": name, "page_owed": False, "note": "registered"})); sys.exit(0)
 if a[:2] == ["get", "project"]:
@@ -554,6 +556,23 @@ case "$N6" in gamma-baz-engineer-2) ok "the engineer is named <lead>-2" ;; *) ba
 [ -z "$(tmux list-sessions -F '#{session_name}' 2>/dev/null | grep -v '^keep-alive$' | grep -v "^$N6$")" ] && ok "no other session was made" || bad "sessions: $(tmux list-sessions -F '#{session_name}' | paste -sd' ' -)"
 tmux kill-session -t "=$N6" 2>/dev/null
 
+# stackshot sends a sub-page's own key with the lead it resolved on the hub page; the sub-page holds no agents map
+echo "== a sub-page whose lead is on the hub page: queued, run, registered on the hub page, started"
+resetauto; : > "$HOME/client-calls.txt"
+list projects/subh gamma-subh-engineer "the lead of subh"; list projects/subh gamma-subh-engineer-2 "its second"; lane_set gamma-subh-engineer-2 subscription-1
+call ops#600 projects/subh/part gamma-subh-engineer-2
+OP7=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT"); N7=$(mval "$OP7" arg)
+[ "$RC" = 0 ] && ok "a sub-page's hub lead is accepted: $OP7" || bad "sub-page lead: rc=$RC — $OUT"
+[ "$N7" = gamma-subh-engineer-3 ] && ok "a hub lead <x>-2 numbers the sub-page's engineer <x>-3" || bad "sub-page name: $N7"
+tmux set-environment -g FAKE_SESSION_ID "$(uuid 62)"; tmux set-environment -g FAKE_NAME "$N7"
+"$SALA" op --run "$OP7" >"$HOME/run7.out" 2>&1
+[ "$(mval "$OP7" state)" = done ] && tmux has-session -t "=$N7" 2>/dev/null && grep -q "^post project-agent projects/subh $N7 " "$HOME/client-calls.txt" \
+    && ok "...listed on the hub page and started" || bad "sub-page run: state=$(mval "$OP7" state) calls=$(cat "$HOME/client-calls.txt") — $(tail -5 "$HOME/run7.out")"
+tmux kill-session -t "=$N7" 2>/dev/null
+resetauto; S8=$(state)
+call ops#601 projects/subh/part gamma-nobody-engineer
+[ "$RC" = 13 ] && has "$OUT" "is not on projects/subh's agents map" && [ "$(state)" = "$S8" ] && ok "a lead on neither page: exit 13, nothing written" || bad "no lead: rc=$RC — $OUT"
+
 echo "== the auto retire door: refusals, the accepted call, the runner asking again, a run for real"
 resetauto; rm -f "$TSV"; confdef
 cat > "$HOME/fake-client-retire.py" <<'PY'
@@ -721,6 +740,19 @@ rcall "$E5" ops#921
 rm -f "$AUTO/.try-$E5"; : > "$OPLOG"; tick
 [ "$(state)" = "$S0" ] && [ -f "$AUTO/$E5" ] && ! grep -q "auto idle retire of $E5" "$OPLOG" && ok "...and the tick queues nothing and keeps the marker" || bad "probe, tick: state=$(state) log=$(cat "$OPLOG")"
 tmux kill-session -t "=$E5" 2>/dev/null; tmux set-environment -g FAKE_IDLE_AGE 60; rm -f "$HOME"/item.mode
+
+echo "== stackshot says yes to the registration and its record never shows the name: one post, and the name is not queued again"
+resetauto; rm -f "$TSV"; : > "$POSTS"; : > "$HOME/drop-listing"
+call ops#310 projects/baz gamma-baz-engineer
+OP7=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT"); N7=$(mval "$OP7" arg)
+"$SALA" op --run "$OP7" >"$HOME/run7.out" 2>&1
+[ "$(mval "$OP7" state)" = stuck ] && has "$(mval "$OP7" result)" "the record does not show it" && ! tmux has-session -t "=$N7" 2>/dev/null && [ ! -e "$AUTO/$N7" ] && ok "the run is stuck on the read-back: no session, no marker" || bad "unread: state=$(mval "$OP7" state) result=$(mval "$OP7" result)"
+[ "$(grep -c '^%%$' "$POSTS")" = 1 ] && has "$(<"$POSTS")" "Nobody has been asked to fix it: it needs a person." && ok "one post, and it does not claim the server will fix it" || bad "posts: $(<"$POSTS")"
+S0=$(state); call ops#311 projects/baz gamma-baz-engineer
+[ "$RC" = 15 ] && has "$OUT" "'$N7' is not queued again" && [ "$(state)" = "$S0" ] && [ "$(grep -c '^%%$' "$POSTS")" = 1 ] && ok "the next call for that name: exit 15, nothing queued, no second post" || bad "queued again: rc=$RC — $OUT; posts: $(<"$POSTS")"
+sed -i "s/^ended=.*/ended=$(($(date +%s) - 90000))/" "$DONE/$OP7.op"; call ops#312 projects/baz gamma-baz-engineer
+[ "$RC" = 0 ] && ok "a day later the name is tried again" || bad "after a day: rc=$RC — $OUT"
+rm -f "$HOME/drop-listing" "$OPS"/*.op; resetauto; rm -f "$TSV"
 
 [ "$fail" = 0 ] && echo "autospawn: pass" || echo "autospawn: FAIL"
 exit $fail

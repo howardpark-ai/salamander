@@ -346,15 +346,20 @@ def group_of(name: str, rules: list[tuple[str, str]]) -> str | None:
 SAFETY_KINDS = ("fencing", "standby", "backup")
 
 
+# built in, so a machine with no job-safety.tsv still asks; the file adds to these and its lines are matched first
+SAFETY_DEFAULTS = (("stackshot-fence-*", "fencing"), ("stackshot-standby-*", "standby"), ("*-standin-watch", "standby"),
+                   ("*-backup-*", "backup"), ("*-dump-*", "backup"))
+
+
 def job_safety() -> list[tuple[str, str]] | None:
     """The jobs whose switch-off the Jobs page asks about once more, from `job-safety.tsv` in sala's config folder, beside job-groups.tsv. A line is
-    `pattern<TAB>kind` (a shell pattern on the job's name without .timer; kind fencing, standby or backup); `#` starts a comment line. No file is no
-    such job; a file that cannot be read or has a malformed line is None: the page then asks for every job."""
+    `pattern<TAB>kind` (a shell pattern on the job's name without .timer; kind fencing, standby or backup); `#` starts a comment line. The
+    answer is the file's lines, then SAFETY_DEFAULTS; a file that cannot be read or has a malformed line is None: the page then asks for every job."""
     try:
         with open(config_file("job-safety.tsv"), encoding="utf-8-sig") as f:
             lines = f.read().splitlines()
     except FileNotFoundError:
-        return []
+        lines = []
     except (OSError, UnicodeDecodeError):
         return None
     rules: list[tuple[str, str]] = []
@@ -365,7 +370,7 @@ def job_safety() -> list[tuple[str, str]] | None:
         if not name or kind not in SAFETY_KINDS:
             return None
         rules.append((name.removesuffix(".timer"), kind))
-    return rules
+    return [*rules, *SAFETY_DEFAULTS]
 
 
 def safety_of(name: str, rules: list[tuple[str, str]] | None) -> str | None:

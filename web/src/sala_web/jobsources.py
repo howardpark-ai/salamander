@@ -1,11 +1,12 @@
 """Jobs the Jobs page lists that neither machine's own reading holds: Windows scheduled tasks and the jobs of a second user.
 
-Both are off unless set (the way SALA_JOBS_PEER is), both are read only, and nothing is stored: the last good answer lives in memory.
+Both are off unless set (the way SALA_JOBS_PEER is), both are read here, and nothing is stored: the last good answer lives in memory.
 
   SALA_JOBS_WINDOWS_HOSTS   ssh aliases of Windows machines, space separated. Each is asked for its scheduled tasks (outside \\Microsoft\\)
                             with a PowerShell command that only reads; only the tasks job-boards.tsv names are shown.
   SALA_JOBS_STATUS_FILE     an absolute path on the peer machine (SALA_JOBS_PEER) of a file another user there writes with
                             `python3 -m sala_web.jobs --status PATH`. It is read over the peer's ssh (`read_command`).
+  SALA_JOBS_STATUS_USER     that user's name. Set, the timers in the file have a switch and run-now, through job_door.py and nothing else.
 
 The file is another user's, so nothing in it is taken as it stands: every row is built from fields whose type and size were checked, and a
 value that fails is dropped.
@@ -361,12 +362,23 @@ def is_old(doc: dict, now: float) -> bool:
     return not -CLOCK_SKEW <= now - doc["written"] <= STATUS_MAX_AGE
 
 
-def status_rows(doc: dict, now: float, stale: bool = False) -> list[dict]:
-    """The file's rows, read only, under the writer's machine and user, their times worded at `now`."""
+def door_user() -> str:
+    """The second user whose jobs may be switched ('' = nobody). From this machine's setting only: the file's own `user` is its writer's word."""
+    user = sala_setting("SALA_JOBS_STATUS_USER").strip()
+    return user if JB.USER_RE.match(user) and user != "root" else ""
+
+
+def status_rows(doc: dict, now: float, stale: bool = False, door: str = "") -> list[dict]:
+    """The file's rows (read only unless `door` is the writer's name and the writer says the job has a switch), under the writer's machine and user, their times worded at `now`."""
     stale = stale or is_old(doc, now)
     rows = []
-    for row in filter(None, map(_status_row, doc["jobs"])):
+    for j in doc["jobs"]:
+        row = _status_row(j)
+        if row is None:
+            continue
         row.update(machine=status_label(doc), user=doc["user"], stale=stale)
+        if door and doc["user"] == door and j.get("switchable") is True and row["kind"] == "timer" and JB.NAME_RE.match(row["name"]):
+            row.update(switchable=True, readonly=False, noruns=True)   # its run records are that user's own: none are read
         rows.append(JB.reword(row, now))
     return rows
 
@@ -397,6 +409,24 @@ class Sources:
         self._run, self._spawn, self._clock, self._now = run, spawn, clock, now
         self._lock = threading.Lock()
         self._kept: dict[tuple, _Source] = {}
+        self._done: dict[tuple[str, str], tuple[str, float]] = {}   # (machine label, job) -> (state asked for, when): newer than the file
+
+    def acted(self, machine: str, name: str, state: str) -> None:
+        """A switch the second user's command confirmed: shown until the file, written every few minutes, is newer."""
+        with self._lock:
+            self._done[(machine, name)] = (state, self._now())
+
+    def door(self, machine: str, name: str) -> tuple[str, str] | None:
+        """(ssh host, user) when `name` on the row label `machine` is a job of the second user that has a switch, else None."""
+        user, peer = door_user(), JB.peer_host()
+        path = sala_setting("SALA_JOBS_STATUS_FILE").strip()
+        with self._lock:
+            source = self._kept.get(("status", peer, path))
+            data = source.data if source else None
+        if not user or data is None or status_label(data) != machine:
+            return None
+        rows = status_rows(data, self._now(), door=user)
+        return (peer, user) if any(job["name"] == name and job["switchable"] for job in rows) else None
 
     def _ask(self, argv: list[str], parse: Callable[[str], object]) -> tuple[str, object]:
         rc, out = (self._run or JB.run_ssh)(argv, TIMEOUT)
@@ -452,7 +482,12 @@ class Sources:
                     rows += windows_rows(data, key[1], table, now, stale=lost)
                 elif data is not None:
                     name = status_label(data)
-                    rows += status_rows(data, now, stale=lost)
+                    got = status_rows(data, now, stale=lost, door=door_user())
+                    for row in got:
+                        state_asked, at = self._done.get((row["machine"], row["name"]), ("", 0.0))
+                        if data["written"] < at:
+                            row.update(state=state_asked, **({"next": None} if state_asked == "off" else {}))
+                    rows += got
                     if state == "ok" and is_old(data, now):
                         state = "stale"
                 machines.append({"machine": name, "state": state, **({"kept": True} if lost and data is not None else {})})

@@ -147,7 +147,10 @@
      origin): base() is that address (a URL, no trailing "/"), null otherwise, and the board's links then stay plain links. v3-rail.js keeps the address it settled on in
      #v3-board's data-at (the link itself becomes the shell's address). view(at) names the board page `at` (a link or a location) as a view form, null for another page;
      src(view) is the address the frame loads; at(path) is a path under the board as a full address (null off this origin); link(href) is a board address as the shell's own address when the frame is on, else the address it was. */
-  const BOARD_PAGE = /^\/(?:[A-Za-z][\w-]*\/)?(?:items\/[a-z]?\d+(?:\/brief)?|canvas\/\d+(?:\/versions\/[\w.-]+)?|closed|projects(?:\/.*)?)\/?$/;
+  // the board's pages that are drawn in the frame: the same set the board itself sends there when one is opened as a whole page, under a board's name or not; "/<board>/" is that board's home. The page folders are the board's configured ones
+  const ITEM_ID = "(?:[a-z]\\d+|[1-9]\\d*|board-tmp-[a-z0-9-]*[a-z0-9]-[1-9]\\d*)";
+  const BOARD_PAGE = new RegExp("^(?:(?:/[A-Za-z][\\w-]*)?/(?:(?:items/" + ITEM_ID + "(?:/brief|/answer-frame)?|canvas/\\d+(?:/versions/[\\w.-]+)?(?:/raw)?|closed|projects|search|open|runners|audits|index\\.html)/?|(?:projects|infra)/.+)|/[A-Za-z][\\w-]*/)$");
+  const HELD = /(\/items\/[^/]+(?=\/answer-frame)|\/canvas\/\d+(?:\/versions\/[\w.-]+)?(?=\/raw))\/(?:answer-frame|raw)\/?$/;   // a page another page draws in a frame: the page that holds it
   const BOARD = {
     base() {
       const a = V3 ? document.getElementById("v3-board") : null, h = a && (a.dataset.at || a.getAttribute("href"));
@@ -182,20 +185,23 @@
       const b = BOARD.base();
       return b && /^\/(?![/\\])/.test(path || "") ? new URL(b.pathname.replace(/\/+$/, "") + path, b.origin + "/").href : null;
     },
-    page(at) {   // the view form of a link to a board's item, canvas or project page, `?item=<board>/<id>` and `?board=&canvas=` written as that page's one path; null for any other link
+    page(at) {   // the view form of a link to a board's page (BOARD_PAGE; the board's home under its own name), `?item=<board>/<id>` and `?board=&canvas=` written as that page's one path; null for any other link
       const b = BOARD.base();
       if (!b || !at || at.origin !== b.origin) return null;
       const top = b.pathname.replace(/\/+$/, "");
       if (!at.pathname.startsWith(top + "/")) return null;
+      const app = root().pathname;
+      if (app.length > top.length + 1 && at.pathname.startsWith(app)) return null;   // the app sits below the board's address: its root ("./") and what is under it are its own
       const rest = at.pathname.slice(top.length);
       let to = at;
       if (rest === "/") {
-        const item = /^([A-Za-z][\w-]*)\/([a-z]?\d+)$/.exec(at.searchParams.get("item") || "");
+        const item = new RegExp("^([A-Za-z][\\w-]*)/(" + ITEM_ID + "|\\d+)$").exec(at.searchParams.get("item") || "");
         const name = at.searchParams.get("board") || "", canvas = at.searchParams.get("canvas") || "", v = at.searchParams.get("v");
         if (item) to = new URL("/" + item[1] + "/items/" + item[2] + at.hash, b.origin);
         else if (/^[A-Za-z][\w-]*$/.test(name) && /^\d+$/.test(canvas)) to = new URL("/" + name + "/canvas/" + canvas + (v ? "/versions/" + encodeURIComponent(v) : "") + at.hash, b.origin);
-        else return null;
+        else if (!top && !canvas) return null;   // the bare root is this page's own; under its name the board's home
       } else if (!BOARD_PAGE.test(rest)) return null;
+      else if (HELD.test(rest)) to = new URL(at.pathname.replace(HELD, "$1"), b.origin);
       return BOARD.view(to);
     },
     link(href) {

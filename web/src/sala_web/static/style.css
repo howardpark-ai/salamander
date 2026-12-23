@@ -370,9 +370,9 @@ body.top-menu-open .top-tools { display: flex; }
 #top .pill.role-background { color: var(--role-back-text); border-color: color-mix(in srgb, var(--role-back) 70%, transparent); background: color-mix(in srgb, var(--role-back) 20%, var(--bg)); font-weight: 600; }
 #top .pill.mono { font-size: 12px; }
 /* "Reconnecting…" while the server restarts: quiet, not an error */
-.conn { flex: none; align-self: center; font-size: 12px; color: var(--muted); padding: 1px 8px; border-radius: 999px;
+.conn:where(:not([data-ss-fragment] *)) { flex: none; align-self: center; font-size: 12px; color: var(--muted); padding: 1px 8px; border-radius: 999px;
   border: 1px solid var(--border); background: var(--panel); white-space: nowrap; }
-.conn[hidden] { display: none; }
+.conn:where(:not([data-ss-fragment] *))[hidden] { display: none; }
 /* "sala was updated. Reload": a thin non-blocking strip above the header. The strip takes the card gray (--panel), so it follows each
    theme and the color tool; the orange is only on the Reload button (the look block in index.html draws #reload-btn solid). */
 .banner { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; padding: 8px 16px;
@@ -609,7 +609,7 @@ body.side-mode #sd-form { display: block; }
 .sd-lead { margin: 0; }
 #new-pane { overflow: hidden; outline: none; }
 #terminal-pane iframe { flex: 1; border: 0; width: 100%; height: 100%; background: var(--term-bg); }   /* the Terminal and Shell stay black, as a terminal is */
-.empty { color: var(--faint); text-align: center; padding: 48px 0; }
+.empty:where(:not([data-ss-fragment] *)) { color: var(--faint); text-align: center; padding: 48px 0; }
 .ref-page .ref-line { margin: 0 16px 8px; overflow-wrap: anywhere; }   /* a retired or unknown session's page: a long name or id wraps inside the width */
 /* the line at the top of the chat that loads older messages (app.js: olderReset); empty while idle, a small note while a page
    loads, a marker at the transcript's start; one height in all three, so its text never moves the messages */
@@ -686,18 +686,18 @@ body.side-mode #sd-form { display: block; }
 .md > :first-child { margin-top: 0; }
 .md > :last-child { margin-bottom: 0; }
 .md p { margin: 0 0 .7em; }
-.md pre { background: var(--code-bg); border-radius: 8px; padding: 8px 12px; overflow-x: auto; font: 13px/1.45 var(--mono); }
+.md pre:where(:not([data-ss-fragment] *)) { background: var(--code-bg); border-radius: 8px; padding: 8px 12px; overflow-x: auto; font: 13px/1.45 var(--mono); }
 /* a code block wraps on screen instead of scrolling (a scrolling code block is difficult to read). CSS only: the wrap is not in the text, so the copy button (it copies the block's raw textContent,
    app.js md()) and a hand selection give the source unchanged; real newlines still break lines. 'anywhere' breaks a
    token with no space (a URL, a hash). The right padding keeps the first line's text clear of the corner copy button
    (.code-copy, 28px wide at rest, inset 11px); overflow-x stays 'auto' only as a net, nothing normally overflows. */
-.md pre, .md pre code { white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
-.md pre { padding-right: 44px; }
+.md pre:where(:not([data-ss-fragment] *)), .md pre code:where(:not([data-ss-fragment] *)) { white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
+.md pre:where(:not([data-ss-fragment] *)) { padding-right: 44px; }
 /* inline code: family and size only (the `font` shorthand also reset line-height, so the box sat off the text's line);
    90% of the text, as on claude.ai */
-.md code { font-family: var(--mono); font-size: .9em; line-height: 1; vertical-align: baseline; background: var(--code-bg);
+.md code:where(:not([data-ss-fragment] *)) { font-family: var(--mono); font-size: .9em; line-height: 1; vertical-align: baseline; background: var(--code-bg);
   border-radius: 4px; padding: .15em .4em; }
-.md pre code { font-size: inherit; line-height: inherit; background: none; padding: 0; }  /* in a block: the pre's 13px, not 90% of it */
+.md pre code:where(:not([data-ss-fragment] *)) { font-size: inherit; line-height: inherit; background: none; padding: 0; }  /* in a block: the pre's 13px, not 90% of it */
 .md .codebox { position: relative; margin: 0 0 .7em; }
 .md .codebox > pre { margin: 0; }
 /* the copy button: a fixed height (pressed, "Copied" does not grow it) and one inset for its top and its right, half the
@@ -744,25 +744,27 @@ html.adv-on .msg.assistant .md.footer[data-shut] { display: block; }
 /* the closing paragraph after a footer (the ask the rulebook puts last; replyNodes' tail): body text, a gap, no rule */
 .msg.assistant .md.tail { margin-top: max(8px, var(--md-start, 0px)); }
 
-details.fold { margin: 4px 0; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
-details.fold > summary { cursor: pointer; list-style: none; padding: 4px 8px; font-size: 13px; color: var(--muted);
+/* The board's fragment (board-fragment.js) has its own details.fold, code blocks, .empty and .conn. `:where(:not([data-ss-fragment] *))` keeps a rule off
+   the board's elements and adds no specificity. A new rule here on a name the board also uses needs it too. */
+details.fold:where(:not([data-ss-fragment] *)) { margin: 4px 0; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+details.fold:where(:not([data-ss-fragment] *)) > summary { cursor: pointer; list-style: none; padding: 4px 8px; font-size: 13px; color: var(--muted);
   display: flex; gap: 8px; align-items: baseline; min-width: 0; }
-details.fold > summary::-webkit-details-marker { display: none; }
-details.fold > summary::before { content: "\25B8"; color: var(--faint); flex: none; }
-details.fold[open] > summary::before { content: "\25BE"; }
+details.fold:where(:not([data-ss-fragment] *)) > summary::-webkit-details-marker { display: none; }
+details.fold:where(:not([data-ss-fragment] *)) > summary::before { content: "\25B8"; color: var(--faint); flex: none; }
+details.fold:where(:not([data-ss-fragment] *))[open] > summary::before { content: "\25BE"; }
 /* the name keeps its width and the summary takes the rest, cut with an ellipsis; a name wider than the line (an MCP
    tool's, mcp__plugin_…__notion-check-mcp-next-steps) wraps instead of pushing the summary off the screen */
-details.fold > summary b { color: var(--text); font-weight: 600; flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
-details.fold > summary .sum { flex: 1 1 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-family: var(--mono); font-size: 12px; }
+details.fold:where(:not([data-ss-fragment] *)) > summary b { color: var(--text); font-weight: 600; flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+details.fold:where(:not([data-ss-fragment] *)) > summary .sum { flex: 1 1 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-family: var(--mono); font-size: 12px; }
 /* a notice pill's label (a task notification's summary, "message from <session>") wraps: all of it is read on a phone */
-details.notice > summary .sum { white-space: normal; overflow-wrap: anywhere; }
-details.fold .body { padding: 8px 8px 8px; border-top: 1px solid var(--border); }
-details.fold pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.45 var(--mono); max-height: 480px; overflow-y: auto; }
-details.fold .result { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); }
-details.fold .result.err pre { color: var(--error); }
-details.tool.err > summary b { color: var(--error); }
-details.thinking > summary { font-style: italic; }
-details.notice { background: transparent; }
+details.notice:where(:not([data-ss-fragment] *)) > summary .sum { white-space: normal; overflow-wrap: anywhere; }
+details.fold:where(:not([data-ss-fragment] *)) .body { padding: 8px 8px 8px; border-top: 1px solid var(--border); }
+details.fold:where(:not([data-ss-fragment] *)) pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.45 var(--mono); max-height: 480px; overflow-y: auto; }
+details.fold:where(:not([data-ss-fragment] *)) .result { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); }
+details.fold:where(:not([data-ss-fragment] *)) .result.err pre { color: var(--error); }
+details.tool.err:where(:not([data-ss-fragment] *)) > summary b { color: var(--error); }
+details.thinking:where(:not([data-ss-fragment] *)) > summary { font-style: italic; }
+details.notice:where(:not([data-ss-fragment] *)) { background: transparent; }
 /* the output of a finished ! command: open under its "! cmd" line, a small header "Output · N lines" with a Fold
    button, the first 12 lines and a "Show all N lines" button. Same border, radius and code surface as the live block it
    replaces (.live-bang); it is a column child, so .msg > * keeps it inside the chat width at phone width. */

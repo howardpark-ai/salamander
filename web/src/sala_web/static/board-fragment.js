@@ -25,13 +25,16 @@
   const host = () => $("board-fragment");
   // the fetch address of a view as a URL, null when it names no board page
   const srcOf = (view) => { const s = A.board.src(view); try { return s ? new URL(s) : null; } catch { return null; } };
+  // a first path part that can be a board's name: not one of the board's own pages
+  const OWN_NAME = /^\/(?!(?:items|canvas|closed|projects|search|open|runners|audits|boards)(?:\/|$))[A-Za-z][\w-]*(?=\/|$)/;
   // the board's home and an item page are the fragment's; the rest of the board's routes stay in the frame until the board lists its fragment routes
   function eligible(u) {
     const b = A.board.base();
     if (!u || !b) return false;
     const top = b.pathname.replace(/\/+$/, "");
     if (u.pathname !== top && !u.pathname.startsWith(top + "/")) return false;
-    const rest = u.pathname.slice(top.length);
+    let rest = u.pathname.slice(top.length);
+    if (!top) rest = rest.replace(OWN_NAME, "");   // a board at the origin's root: "/<board>" is that board's own address
     return rest === "" || rest === "/" || /^\/items\/[^/]+\/?$/.test(rest);
   }
   const keyOf = (u) => u.pathname + u.search;
@@ -200,6 +203,7 @@
     if (loaded !== keyOf(u)) return "done";   // still on its first draw: that fetch is the refresh, and it is not cut short
     if (keep()) return "kept";
     const my = ++token;
+    pending = false;   // a draw of this page still in flight is cut short here, and its own end no longer clears it
     if (ctl) ctl.abort();
     ctl = new AbortController();
     const timer = setTimeout(() => ctl && my === token && ctl.abort(), 15000);
