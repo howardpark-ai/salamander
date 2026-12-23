@@ -16,7 +16,7 @@ Standard library only, no model call anywhere; run as `python3 -I -S unitjob.py 
   set-runs-with NAME PLACEMENT [--checkout DIR] [--quiet]   write X-Runs-With=PLACEMENT (servers | sessions | home) into the service's git file (replacing one, or after X-Project=); prints what to commit
   set-record NAME|--all [--checkout DIR] [--quiet]   run the job's ExecStart= through the run-record wrapper (lib/jobrun.py), in the service's git file; prints what to commit;
                                  unset-record NAME|--all takes the wrapper out again
-  remove NAME [--checkout DIR]   disable, unlink (skipping a link disable already removed), daemon-reload, reset-failed, delete the files from the repo checkout; prints what to commit
+  remove NAME [--checkout DIR]   disable, unlink (skipping a link disable already removed), daemon-reload, reset-failed, delete the files from the repo checkout; prints what to commit; drops the job's rows from sala's config tables
   --checkout DIR on set-*, unset-record, set-alert and remove: only DIR's copy is changed or deleted, in a flow-main repo too
   relink NAME                    point a job's links at the production checkout once its pull request is deployed
   check [--post] [--quiet]       the gap watcher: our timers with no Description=, no X-Model-Lane=, no X-Project= or not in git; --post opens each gap as one
@@ -1085,6 +1085,36 @@ def cmd_add(args):
     return 0
 
 
+def drop_job_rows(name):
+    """Take the job's rows out of this machine's tables in sala's config folder: the lines whose key is exactly the job (a pattern that covers more stays)."""
+    base = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "salamander")
+    plain = (name, name + ".timer")
+    for table, keys in (("job-boards.tsv", plain), ("job-descriptions.ko.tsv", plain), ("job-groups.tsv", plain), ("job-flow.tsv", plain + (name + ".service",))):
+        path = os.path.realpath(os.path.join(base, table))
+        tmp = None
+        try:
+            with open(path, encoding="utf-8", newline="") as f:
+                lines = f.readlines()
+            kept = [ln for ln in lines if ln.lstrip("\ufeff").split("\t")[0].strip() not in keys]
+            if len(kept) == len(lines):
+                continue
+            if lines[0].startswith("\ufeff") and kept and not kept[0].startswith("\ufeff"):
+                kept[0] = "\ufeff" + kept[0]
+            fd, tmp = tempfile.mkstemp(prefix=table + ".", dir=os.path.dirname(path))
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+                f.writelines(kept)
+            shutil.copymode(path, tmp)
+            os.replace(tmp, path)
+            say("dropped %d row(s) of %s from %s" % (len(lines) - len(kept), name, tilde(path)))
+        except FileNotFoundError:
+            pass
+        except (OSError, UnicodeError) as e:
+            say("note: %s not changed (%s): take the rows of %s out by hand" % (tilde(path), one_line(str(e))[:200], name))
+        finally:
+            if tmp and os.path.exists(tmp):
+                os.unlink(tmp)
+
+
 def cmd_remove(args):
     pos, o = parse_flags(args, {"--checkout": ("checkout", 0)}, "remove")
     if len(pos) != 1:
@@ -1140,7 +1170,7 @@ def cmd_remove(args):
                 say("unlinked %s" % tilde(f))
             else:
                 say("%s was already removed by systemctl disable" % tilde(f))
-        for left in (os.path.join(dropin_dir(name), OFF_DROPIN), off_marker(name)):   # what `sala job off` left for this job
+        for left in (os.path.join(dropin_dir(name), OFF_DROPIN), off_marker(name), os.path.join(state_dir(), "failed", name + ".service")):   # per-job state
             if os.path.lexists(left):
                 os.unlink(left)
         try:
@@ -1153,6 +1183,11 @@ def cmd_remove(args):
     else:
         say("system scope: sala never uses root. Run this yourself, as root, in the web UI's Shell:")
         say("  sudo systemctl disable --now %s.timer && sudo rm %s && sudo systemctl daemon-reload" % (name, " ".join(shlex.quote(f) for f in files)))
+    # --checkout on anything but the job's own route (flow pr: a worktree of its repo; flow main: the production checkout) leaves the machine's rows
+    if repo_files and o.get("checkout") and (checkout_of_root(ck, repos) != ck_repo if rec["flow"] == "pr" else ck != prod):
+        say("note: --checkout %s: this machine's config rows for %s are kept" % (tilde(ck), name))
+    else:
+        drop_job_rows(name)
     if not repo_files:
         say("no copy in a known repo was linked from there: nothing to delete from git")
         return 0

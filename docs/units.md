@@ -226,6 +226,10 @@ sala job check [--post] [--quiet]   # the gap watcher's pass
   repo's linked file is the one changed. A checkout that lacks the job's files is refused and nothing changes. `remove` still disables and
   unlinks the job on the box. With `--all` the checkout applies to the `flow pr` repos' jobs and to the jobs of the repo it is a checkout of. `--all` with a directory that is no
   listed repo's checkout or worktree is refused.
+- **`remove` also drops the job's rows from this machine's tables** (`job-boards.tsv`, `job-descriptions.ko.tsv`, `job-groups.tsv`,
+  `job-flow.tsv` in `~/.config/salamander/`) and clears its failed-run marker. Only lines whose key is exactly the job go; a pattern that
+  covers other jobs stays. The rows are kept when `--checkout` is another checkout of a `flow main` repo, or, for a `flow pr` repo, a
+  directory that is not that repo's worktree.
 - **Refused, with the usage line and nothing written:** no or empty `--description`, no or unknown `--lane`, no `--project` or one that is not
   `scope/project`, a `--runs-with` that is none of `servers`, `sessions`, `home`, an unknown `--repo`, a
   `--script` that is not a file (or is neither executable nor `.py`/`.sh`), a schedule `systemd-analyze` does not accept, a taken name, a

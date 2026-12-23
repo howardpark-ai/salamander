@@ -53,7 +53,10 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
           template-rendered unit) is left and named, one set of commit steps per repo. The wrapper ends with the job's own exit status and passes its output on.
           A job may print one line `sala-run-summary: TEXT` to be its summary, or `sala-run-skipped: WHY` (exit 0) for a run that did nothing.
   unset-record  takes the wrapper out of the ExecStart= again (the same walk, NAME or --all); the record files stay.
-  remove  disable and stop the timer, unlink the files, delete them from the repo checkout; prints what to commit.
+  remove  disable and stop the timer, unlink the files, delete them from the repo checkout; prints what to commit. It also drops the job's rows
+          from job-boards.tsv, job-descriptions.ko.tsv, job-groups.tsv and job-flow.tsv in ~/.config/salamander/ (exact name only, a pattern
+          stays). They are kept when --checkout is not the job's own route: a flow-main repo's other checkout, or a flow-pr directory that
+          is not that repo's worktree.
   --checkout DIR  (set-project, set-runs-with, set-record, unset-record, set-alert, remove) the job's file is changed or deleted in DIR and the
           linked production copy is left as it is, in a flow-main repo too (without it, a flow-main repo's linked file). A DIR that lacks the job's
           files is refused with nothing changed. With --all it applies to the flow-pr repos' jobs and to the jobs of the repo DIR is a checkout of. A DIR
