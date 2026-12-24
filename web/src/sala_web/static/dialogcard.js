@@ -11,7 +11,7 @@
   const POLL_MS = 2000;
   const IDLE_POLL_MS = 5000;   // a session that does not wait: a choice window (a picker, a trust window) may still be open in its pane
   let boxOf = null;   // (v3-choice.js): the box the card is drawn in, under the bar; null when no box is mounted (the end of #chat)
-  const cur = { pid: null, name: "", mode: "", timer: null, card: null, sig: "", node: null, picks: new Set(), busy: false, run: 0, read: false, told: "" };
+  const cur = { pid: null, name: "", mode: "", timer: null, card: null, sig: "", node: null, picks: new Set(), busy: false, run: 0, read: false, told: "", pushed: null };
 
   const kids = (n, ...c) => { for (const x of c) if (x != null) n.append(x); return n; };
   const mk = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
@@ -112,6 +112,7 @@
     const run = cur.run, pid = cur.pid;
     if (pid == null) return true;
     let d = null;
+    const done = window.SalaLive?.reading?.("dialog");
     try {
       let r = await fetch(`api/s/${pid}/dialog`, { cache: "no-store" });
       // no registry row (yet): the server finds the pane by the session's tmux name
@@ -120,6 +121,17 @@
     } catch { /* the next poll tries again */ }
     if (run !== cur.run || cur.busy) return true;   // another session was selected, or an answer is on its way
     if (!d) return false;
+    cur.pushed = d;
+    apply(d);
+    done?.();
+  }
+  // the route's answer the page's stream brought. It is kept also while an answer is on its way, when it is not drawn: the server sends it once
+  function take(d) {
+    if (cur.pid == null) return;
+    cur.pushed = d;
+    if (!cur.busy) apply(d);
+  }
+  function apply(d) {
     if (cur.mode === "idle" && !d.card) {   // not waiting and nothing shown: no card, and nothing said to the thread
       show(null); cur.read = false; tell();
       return;
@@ -130,7 +142,7 @@
   }
 
   function stop() {
-    clearInterval(cur.timer); cur.timer = null; cur.pid = null; cur.mode = ""; cur.run++; cur.read = false;
+    clearInterval(cur.timer); cur.timer = null; cur.pid = null; cur.mode = ""; cur.run++; cur.read = false; cur.pushed = null;
     show(null);
     tell();
   }
@@ -148,7 +160,9 @@
     if (!mode) { if (cur.pid != null) stop(); return; }
     if (cur.pid === s.pid && cur.mode !== mode) {   // the status changed on the same session: another pace
       clearInterval(cur.timer); cur.mode = mode; cur.timer = every(mode);
-      poll();
+      // the stream brings the card when the pane's screen changes: the one it brought last is read again for the new status, and with none the route is
+      if (cur.busy) return;   // an answer is on its way: answer() reads the route when it ends
+      if (window.SalaLive?.carries?.("dialog") && cur.pushed) apply(cur.pushed); else poll();
       return;
     }
     if (cur.pid === s.pid) {   // the chat was drawn again (a reconnect, a reset): the card goes back under it
@@ -162,5 +176,5 @@
     poll();
   }
 
-  window.SalaQuestionCard = { sync, poll, standing, mount: (fn) => { boxOf = fn; } };
+  window.SalaQuestionCard = { sync, poll, take, standing, mount: (fn) => { boxOf = fn; } };
 })();

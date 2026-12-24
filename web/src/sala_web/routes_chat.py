@@ -50,6 +50,25 @@ def _drop_not_read(doc: dict, ids: set[str]) -> None:
     doc["messages"] = [m for m in doc.get("messages", []) if not (m.get("role") == "user" and m.get("uuid") in ids)]
 
 
+async def thread_doc(st, settings, name: str, sess, host: str, *, n: int = TAIL_N, before=None, around=None, after=None, rest: bool = False) -> dict:
+    """GET /api/chat/thread's answer for the chat session `name` (`sess`: its row, or None); the page's stream carries the same (routes_stream.py).
+    TR.BadCursor for a cursor that is none."""
+    if around is not None or CV.from_transcript():   # the old path (chatthread.py): SALA_CHAT_FROM=transcript, and `around`, whose cursor is a transcript position
+        doc = await run_in_threadpool(lambda: CTH.answer(
+            name=name, sess=sess, projects_dir=settings.projects_dir, owner=owner_name(), n=n, before=before, around=around, after=after,
+            host=host, cache=st.thread_cache, rest=rest, state_dir=settings.sala_state_dir))
+    else:      # the store's lines, and the transcript's mid-turn lines (chatview.py)
+        webs = {k: b.web for k, b in IR.other_boards().items() if b.web}
+        if settings.home_board and settings.stackshot_web:
+            webs.setdefault(settings.home_board, settings.stackshot_web)
+        doc = await run_in_threadpool(lambda: CV.answer(
+            name=name, sess=sess, projects_dir=settings.projects_dir, owner=owner_name(), n=n, before=before, after=after,
+            host=host, cache=st.thread_cache, rest=rest, state_dir=settings.sala_state_dir, webs=webs))
+    # after the store's lines were read: a message Claude has not read is its waiting bubble alone (outbox.not_read)
+    _drop_not_read(doc, st.outbox.not_read(OB.key_of(sess) if sess else name))
+    return doc
+
+
 def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
     async def api_chat(request: Request) -> Response:
         # what the chat session's entry and strip show, in one answer (chatpage.assemble): read-only. The session is the one SALA_CHAT_SESSION names, found by name
@@ -234,21 +253,9 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
                 return _err(400, str(e))
             return JSONResponse(doc, headers={"Cache-Control": "no-store"})
         try:
-            if around is not None or CV.from_transcript():   # the old path (chatthread.py): SALA_CHAT_FROM=transcript, and `around`, whose cursor is a transcript position
-                doc = await run_in_threadpool(lambda: CTH.answer(
-                    name=name, sess=sess, projects_dir=settings.projects_dir, owner=owner_name(), n=n, before=before, around=around, after=after,
-                    host=host, cache=st.thread_cache, rest=rest, state_dir=settings.sala_state_dir))
-            else:      # the store's lines, and the transcript's mid-turn lines (chatview.py)
-                webs = {k: b.web for k, b in IR.other_boards().items() if b.web}
-                if settings.home_board and settings.stackshot_web:
-                    webs.setdefault(settings.home_board, settings.stackshot_web)
-                doc = await run_in_threadpool(lambda: CV.answer(
-                    name=name, sess=sess, projects_dir=settings.projects_dir, owner=owner_name(), n=n, before=before, after=after,
-                    host=host, cache=st.thread_cache, rest=rest, state_dir=settings.sala_state_dir, webs=webs))
+            doc = await thread_doc(st, settings, name, sess, host, n=n, before=before, around=around, after=after, rest=rest)
         except TR.BadCursor as e:
             return _err(400, str(e))
-        # after the store's lines were read: a message Claude has not read is its waiting bubble alone (outbox.not_read)
-        _drop_not_read(doc, st.outbox.not_read(OB.key_of(sess) if sess else name))
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
 
     async def api_chat_replies(request: Request) -> Response:

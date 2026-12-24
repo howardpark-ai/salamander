@@ -14,7 +14,8 @@
    second time (fitAsks, onCard); the thread's own drawing stands where no card does or the card does not show the question whole, with a line that says how
    to answer only where no card answers it (cardAnswers).
 
-   STAYING LIVE needs no stream of its own: the session's stream already says when the transcript or the status changed. Each reset, append and status
+   STAYING LIVE needs no stream of its own: the page's stream brings the newest page whenever it changes (`thread`, take()). On a stream that does
+   not (an older server, a render), each reset, append and status
    event asks for the newest page again (one read at a time, MIN_GAP_MS apart) and merges it by uuid into what is shown. The newest page is read, and not
    `after` a cursor: `after` gives the turns that START at or after its cursor, so a reply of a turn that was open at the last read would never come.
    A newest page that does not reach what is held (a long time away) is followed back with `before` until it does.
@@ -177,11 +178,19 @@ window.SalaThreadLayer = (() => {
     // the output of a "!" command: its live block, named here by its title, goes when the output box is drawn (refresh)
     const block = $("#live-bang");
     if (block && d.messages.some(hasOutputBox)) st.ending = block.title;
-    soon();
+    if (!carried()) soon();
   }
   const hasOutputBox = (m) => m.blocks.some((b) => b.kind === "bang_output");
   function status(s) {
-    if (st.name === s.name) soon();
+    if (st.name === s.name && !carried()) soon();
+  }
+  // the page's stream brings the thread itself
+  const carried = () => !!window.SalaLive?.carries?.("thread");
+  // the newest page as the stream brought it (none: it could not be read there). While a read is on its way it waits: live.js hands it over again
+  function take(doc) {
+    if (st.name === null || st.gone || st.early || st.reading) return;
+    if (!doc || doc.session !== st.name) { soon(); return; }
+    refresh({ ok: true, json: async () => doc });
   }
   /* ---------- reading the thread ---------- */
   // `sent`: a request already on its way (chatboot.js's), read in place of a new one
@@ -206,6 +215,7 @@ window.SalaThreadLayer = (() => {
     clearTimeout(mine.soon); mine.soon = 0; clearTimeout(mine.retry);
     mine.reading = true; mine.again = false; mine.readAt = Date.now();
     const taken = mine.adopted;   // true: this read is asked after the stream took over the thread drawn ahead
+    const done = window.SalaLive?.reading?.("thread");
     try {
       const page = await read(mine.name, mine.items.length ? "?n=" + LIVE_N : "", sent);
       if (mine !== st) return;
@@ -221,7 +231,7 @@ window.SalaThreadLayer = (() => {
       if (messages.length || page.offset || !mine.items.length) Object.assign(mine, mergePage(mine, { messages, before: back.before, start: !!back.start }));
       // a final reply waits for its Stop hooks (chatthread.py): no stream event comes when they pass or the wait is over, so the page asks again when the answer says
       clearTimeout(mine.later); mine.later = 0; mine.laterAt = typeof page.later === "number" ? page.later : null;
-      if (mine.laterAt !== null && !document.hidden) mine.later = setTimeout(() => { mine.later = 0; if (mine === st) soon(); }, Math.max(mine.laterAt, 0.5) * 1000);
+      if (mine.laterAt !== null && !carried() && !document.hidden) mine.later = setTimeout(() => { mine.later = 0; if (mine === st) soon(); }, Math.max(mine.laterAt, 0.5) * 1000);
       mine.busy = !!page.busy; mine.loaded = true; mine.failed = false; mine.delay = RETRY_MS;
       // the transcript's copy of a message takes its pending bubble's place
       // a thread drawn ahead merges nothing until the stream has taken it over: then the first read asked after that offers every message of the owner's to
@@ -252,6 +262,7 @@ window.SalaThreadLayer = (() => {
       mine.reading = false;
     }
     if (mine !== st || mine.failed) return;
+    done?.();
     if (mine.again) soon();
     if (!mine.early) settleFocus();
   }
@@ -549,5 +560,5 @@ window.SalaThreadLayer = (() => {
     SalaI18n.onChange(paintOlder);   // every other word of the layer is rewritten by its data-i18n attribute
   }
 
-  return { takes, sync, early, holds, settling, drop, reword, reset, append, status, refresh, mergePage, withHit, onCard, cardAnswers };
+  return { takes, sync, early, holds, settling, drop, reword, reset, append, status, take, refresh, mergePage, withHit, onCard, cardAnswers };
 })();

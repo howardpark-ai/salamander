@@ -72,7 +72,7 @@ def test_the_jobs_page_has_its_own_tab_between_overview_and_the_board_and_pages_
 def test_the_open_tab_is_marked_for_chat_overview_and_jobs_and_the_board_only_while_its_page_is_in_the_shell():
     js = code(RAIL_JS)
     assert re.search(r'for \(const a of \[tabChat, tabOvw, tabJobs\]\.filter\(Boolean\)\) \{ if \(a\.id === "v3-tab-" \+ on\) a\.setAttribute\("aria-current", "page"\)', js)
-    assert 'if (here.startsWith("#board=")) tabBoard.setAttribute("aria-current", "page")' in js, "marked only for the board's page shown in the shell's frame, never for a board on another origin"
+    assert 'if (here.startsWith("#board=") && !atRunners) tabBoard.setAttribute("aria-current", "page")' in js, "marked only for the board's page shown in the shell's frame, never for a board on another origin; the runners page marks its own entry"
 
 
 def test_the_bar_is_drawn_in_the_phone_rule_only():

@@ -521,19 +521,22 @@ async function loadChatMarks() {
   if (chatView.reading) { chatView.again = true; return; }
   chatView.reading = true;
   let ok = false;
+  const done = window.SalaLive?.reading?.("chat");
   try {
     const r = await fetch("api/chat", { cache: "no-store" });
     if (r.ok) { chatMarks(await r.json()); ok = true; }
   } catch { /* the marks stay as they were; the next read asks again */ }
   chatView.reading = false;
+  done?.();
   if (chatView.again) { chatView.again = false; loadChatMarks(); }
   return ok;
 }
 function pollChatMarks() { if (!document.hidden) loadChatMarks(); }
 document.addEventListener("sala:rendered", () => chatStripSoon());   // a reply was reported as seen (chatrendered.js): its row may be gone
-// the stream said something changed in the open session: its strip is read again, at most once in CHAT_STRIP_MS
+// the stream said something changed in the open session: its strip is read again, at most once in CHAT_STRIP_MS; not when the stream brings the
+// chat's answer itself
 function chatStripSoon() {
-  if (chatView.soon || document.hidden || !chatSelected()) return;
+  if (chatView.soon || document.hidden || !chatSelected() || window.SalaLive?.carries?.("chat")) return;
   chatView.soon = setTimeout(() => { chatView.soon = 0; loadChatMarks(); }, CHAT_STRIP_MS);
 }
 // what api/chat said last: the entry and, while the chat session is open, the strip
@@ -1094,6 +1097,7 @@ function showSideNote() { $("#side-note").textContent = [rolesNote, state.prefsN
 
 async function loadSessions() {
   let data;
+  const done = window.SalaLive?.reading?.("rows");
   perfMark("sessions:request");
   try {
     const r = await apiFetch("api/sessions", { cache: "no-store" });
@@ -1106,17 +1110,31 @@ async function loadSessions() {
     setConn("api", true);
     return false;
   }
+  takeSessions(data);
+  done?.();
+}
+// GET api/sessions' answer, read or brought by the stream
+const rowsOf = (scopes) => scopes.flatMap((sc) => sc.groups.flatMap((g) => g.sessions));
+function takeSessions(data) {
   setConn("api", false);
   state.scopes = data.scopes || [];
   migrateSessionOrder();
   rolesNote = data.rolesError ? () => tl("app.roles.unavailable") : ""; showSideNote();
   state.listAt = Date.now(); state.listHeld = true;
-  sessionsRead(state.scopes.flatMap((sc) => sc.groups.flatMap((g) => g.sessions)), null);
+  sessionsRead(rowsOf(state.scopes), null);
 }
 /* Which of the two a view reads. A view that draws sessions reads the whole list (api/sessions). The chat view, and the pages that draw none, read only the rows of
    the chat session and of the sessions a held message or a wake waits on (api/chat/session): the chat never asks for the list. */
 const listWanted = (h = here()) => !(h === "#chat" || jobsHash(h) || harnessHash(h) || boardShown(h));   // the Machines and Usage tabs count the listed agents (sessions.js paintCounts)
 const refreshSessions = () => (listWanted() ? loadSessions() : loadSessionRows());
+// the whole list the stream brought: a view that draws sessions takes it all, one that reads only rows takes the rows it would have asked for
+function takeList(data) {
+  if (listWanted()) return takeSessions(data);
+  const asked = waitedFor(), wanted = (s) => s.chat === true || asked.has(s.name) || (s.aliases || []).some((a) => asked.has(a));
+  state.listHeld = false;
+  setConn("api", false);
+  sessionsRead(rowsOf(data.scopes || []).filter(wanted), asked);
+}
 const ROWS_MAX = 20;   // the names api/chat/session takes beside the chat's (routes_chat.py ALSO_MAX)
 function waitedFor() {
   let kept = [];
@@ -1129,6 +1147,7 @@ async function loadSessionRows(first) {
   state.listHeld = false;   // asked because something may have changed, and only these rows are read
   let rows;
   perfMark("rows:request");
+  const done = window.SalaLive?.reading?.("rows");
   try {
     let r = await first;
     if (!r || !r.ok) r = await apiFetch("api/chat/session?" + new URLSearchParams([...asked].map((n) => ["also", n])), { cache: "no-store" });
@@ -1144,6 +1163,7 @@ async function loadSessionRows(first) {
   }
   setConn("api", false);
   sessionsRead(rows, asked);
+  done?.();
   return asked;
 }
 // a read of the sessions is taken in. `asked`: the names a rows read asked about, the only ones besides the chat's it says anything of; null: `rows` is the whole list
@@ -1750,18 +1770,24 @@ const board = { sessions: {}, fetchedAt: null, error: null, pending: true, loade
 async function loadBoard() {
   board.lastAt = Date.now();
   let d;
+  const done = window.SalaLive?.reading?.("board");
   try {
     const r = await fetch("api/board-items", { cache: "no-store" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     d = await r.json();
   } catch { return false; }  // what is kept stays; the next poll asks again
+  takeBoard(d);
+  if (d.refreshing && d.pending && !window.SalaLive?.carries?.("board") && board.follow++ < BOARD_FOLLOW_MAX) setTimeout(loadBoard, BOARD_FOLLOW_MS);
+  else if (!d.refreshing) board.follow = 0;
+  done?.();
+}
+// GET api/board-items' answer, read or brought by the stream
+function takeBoard(d) {
   if (d.sessions && typeof d.sessions === "object") board.sessions = d.sessions;
   board.fetchedAt = d.fetchedAt || null;
   board.error = d.error || null;
   board.pending = !!d.pending;
   board.loaded = true;
-  if (d.refreshing && d.pending && board.follow++ < BOARD_FOLLOW_MAX) setTimeout(loadBoard, BOARD_FOLLOW_MS);
-  else if (!d.refreshing) board.follow = 0;
 }
 
 // A popover a mouse opens by hovering its trigger (after IN ms) and closes OUT ms after the pointer has left both the trigger
@@ -3331,7 +3357,7 @@ function showBoardPage() {
     setHarnessPage(false);
     setJobsPage(false);
     markBoardView(true);
-    $("#title .name").textContent = tl("v3.menu.board");
+    $("#title .name").textContent = boardName(here());
     clearHeaderBadges();
     layoutHeader();
     updateJump();
@@ -3341,15 +3367,19 @@ function showBoardPage() {
   boardTitle();
   renderSidebar();
 }
+// the menu's word for a board view: the runners page has a sidebar entry of its own, every other page is the Board's
+const boardName = (view) => tl(SalaAddress.board.runners(view) ? "v3.menu.runners" : "v3.menu.board");
 // the tab is named by the shown board page's own title (an item's number and title); the board's home, and a page still on its way, by the menu's word
 function boardTitle() {
   if (!document.body.classList.contains("board-open")) return;
+  const name = boardName(boardAt);
+  $("#title .name").textContent = name;
   let t = "";
   if (!/^#board=\/?(\?|%23|$)/.test(boardAt)) {
     if (document.body.classList.contains("board-fragment")) t = SalaBoardFragment.title();
     else try { const f = $("#board-frame"); if (SalaAddress.board.view(f.contentWindow.location) === boardAt) t = f.contentDocument.title; } catch { /* a page of another origin in the frame */ }
   }
-  setTitle(t || tl("v3.menu.board"));
+  setTitle(t || name);
 }
 // the fragment's own moves are the shell's (go), and one it cannot have falls back to the frame
 if (window.SalaBoardFragment) SalaBoardFragment.init({
@@ -3420,7 +3450,7 @@ function retitle() {
   else if (on("new-open")) sdMode();
   else if (on("jobs-open")) { setTitle(tl("jobs.title")); $("#title .name").textContent = tl("jobs.title"); }
   else if (on("harness-open")) { setTitle(tl("ui.hx.title")); $("#title .name").textContent = tl("ui.hx.title"); }
-  else if (on("board-open")) { boardTitle(); $("#title .name").textContent = tl("v3.menu.board"); }
+  else if (on("board-open")) boardTitle();
   else if (on("search-open")) { setTitle(tl("common.search")); $("#title .name").textContent = tl("common.search"); }
   else if (state.current && state.selected) updateHeader(state.current);
   else {
@@ -3783,18 +3813,25 @@ function liveSync() {
   topicStream.es?.addEventListener("version", (e) => { const d = JSON.parse(e.data); noteVersion(d.version, d.styles); });
 }
 const liveSoon = () => queueMicrotask(liveSync);
-for (const [topic, read] of Object.entries({
-  rows: async () => { const r = await refreshSessions(); return r !== false && !r?.failed; }, chat: () => loadChatMarks(), config: () => checkVersion(),
-  board: () => (document.body.classList.contains("new-open") ? loadBoard() : true),
-  outbox: () => SalaWaiting.tick(), dialog: () => window.SalaQuestionCard?.poll(),
-  logincard: () => window.SalaLoginCard?.poll(), usagecard: () => window.SalaUsageCard?.poll(),
-})) window.SalaLive?.on(topic, read);
+// each takes the answer the stream brought (`doc`), and reads the route when it brought none
+const took = (doc, take, read) => (doc === undefined ? read() : take(doc));
+for (const [topic, fn] of Object.entries({
+  rows: (doc) => took(doc, takeList, async () => { const r = await refreshSessions(); return r !== false && !r?.failed; }),
+  chat: (doc) => took(doc, chatMarks, loadChatMarks),
+  config: (doc) => took(doc, (c) => { upd.lastCheck = Date.now(); applyConfig(c); }, checkVersion),
+  board: (doc) => took(doc, takeBoard, () => (document.body.classList.contains("new-open") ? loadBoard() : true)),
+  outbox: (doc) => took(doc, (d) => SalaWaiting.take(d), () => SalaWaiting.tick()),
+  dialog: (doc) => took(doc, (d) => window.SalaQuestionCard?.take(d), () => window.SalaQuestionCard?.poll()),
+  logincard: (doc) => took(doc, (d) => window.SalaLoginCard?.take(d), () => window.SalaLoginCard?.poll()),
+  usagecard: (doc) => took(doc, (d) => window.SalaUsageCard?.take(d), () => window.SalaUsageCard?.poll()),
+  thread: (doc) => window.SalaThreadLayer?.take(doc),
+})) window.SalaLive?.on(topic, fn);
 function openStream(s, { resume = false } = {}) {
   perfMark("stream:open", { pid: s.pid, resume });
   const layer = window.SalaThreadLayer && SalaThreadLayer.takes(s) ? SalaThreadLayer : null;   // the chat session's own layer draws this thread
   // that layer draws no message of the stream, so it asks for no backlog of old ones
   const es = window.SalaLive
-    ? SalaLive.source(withPlain(`api/stream?watch=${LIVE_WATCH},dialog,logincard,usagecard&pid=${s.pid}${layer ? "&backlog=0" : ""}`, s))
+    ? SalaLive.source(withPlain(`api/stream?watch=${LIVE_WATCH},dialog,logincard,usagecard${layer ? ",thread" : ""}&pid=${s.pid}${layer ? "&backlog=0" : ""}`, s))
     : new EventSource(withPlain(`api/s/${s.pid}/stream${layer ? "?backlog=0" : ""}`, s));
   state.es = es;
   let opens = 0;

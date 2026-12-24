@@ -206,9 +206,17 @@
     const list = await read(name);
     if (list) sync(name, list, true);
   }
-  // every poll of the sessions list: a sleeping session has no stream, so its list is asked for
+  // the answer of the sleeping session's list the page's stream brought (GET api/outbox/{name})
+  function take(d) {
+    const name = state.sleepView;
+    if (!name) return;
+    learn(name, d);
+    if (d.renamedTo) followRename(name, d.renamedTo);
+    if (Array.isArray(d.messages)) sync(name, d.messages, true);
+  }
+  // every poll of the sessions list: a sleeping session has no stream, so its list is asked for, unless the page's stream brings it
   function tick() {
-    if (state.sleepView) refresh(state.sleepView);
+    if (state.sleepView && !window.SalaLive?.carries?.("outbox")) refresh(state.sleepView);
     if (state.selected) repaint(state.selected);
   }
   // whether the server still has a message of `name` to type
