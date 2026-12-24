@@ -228,6 +228,13 @@ before=$(cat "$U/tests/timings.json"); ( cd "$U" && python3 -I .github/scripts/u
 ( cd "$U" && python3 -I .github/scripts/update_timings.py --from-logs /nonexistent ) >/dev/null 2>&1; [ "$?" = 2 ] && ok "a log that cannot be read: exit 2" || bad "missing log: rc=$?"
 ( cd "$U" && python3 -I .github/scripts/update_timings.py --bogus ) >/dev/null 2>&1; [ "$?" = 2 ] && ok "an unknown option: exit 2" || bad "bogus option: rc=$?"
 
+# a test that prints mid-run: its file's line has no percentage, and the rest of its dots come on a line with no name
+printf 'web-shard (1)\tx\t2026-11-09T17:%s.0000000Z %s\n' 00:00 'collected 9 items' 00:05 'tests/test_one.py ...   [ 30%]' \
+  01:40 'tests/test_two.py ...' 01:40 'printed by a test' 01:50 '.   [ 70%]' > "$T/printed.txt"
+( cd "$U" && python3 -I .github/scripts/update_timings.py --from-logs "$T/printed.txt" ) >/dev/null 2>&1
+read -r one _ <<< "$(q "$U/web/tests/timings.json" tests/test_one.py)"; read -r two _ <<< "$(q "$U/web/tests/timings.json" tests/test_two.py)"
+[ "$one $two" = "5.0 105.0" ] && ok "web: a file that printed mid-run keeps its own time, not the file before it" || bad "printed: one=$one two=$two"
+
 echo "== update_timings.py reads the merge queue's runs only (a stub gh on PATH, no network)"
 G="$T/gh"; mkdir -p "$G/bin" "$G/logs"
 cp "$T/log0.txt" "$G/logs/101"; cp "$T/log1.txt" "$G/logs/102"

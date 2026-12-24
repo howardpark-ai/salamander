@@ -57,6 +57,7 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 LINE = re.compile(r"^(?:(?P<job>[^\t]*)\t(?P<step>[^\t]*)\t)?(?P<ts>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z) ?(?P<text>.*)$")
 SUITE = re.compile(r"^════ (tests/[A-Za-z0-9_.-]+\.sh) \(pass, (\d+)s\)")
 PROGRESS = re.compile(r"^(?:(tests/test_[A-Za-z0-9_]+\.py) )?[.sFExXpP ]*\[\s*\d+%\]\s*$")
+STARTED = re.compile(r"^(tests/test_[A-Za-z0-9_]+\.py)(?: |$)")   # a file's first line, whether or not its percentage is on it
 COLLECTED = re.compile(r"^collected \d+ items?")
 
 
@@ -88,10 +89,13 @@ def parse_web(lines):
         if COLLECTED.match(t):
             prev = ts
             continue
-        m = PROGRESS.match(t)
-        if not m or prev is None:
+        if prev is None:
             continue
-        current = m.group(1) or current
+        started = STARTED.match(t)
+        if started:   # a test that prints breaks its file's line: the later dots and percentage come on a line with no name
+            current = started.group(1)
+        if not PROGRESS.match(t):
+            continue
         if current:
             out[current] = out.get(current, 0.0) + max(ts - prev, 0.0)
         prev = ts
