@@ -3,7 +3,7 @@ and what the bar costs the page. The markup, the script under node and the sheet
 
 The world is the one the chat strip's tests use: the chat session open, api/chat answering two lines in "Your move" and one in "On it". Each width and each
 colour scheme is held in a phone's width (390 x 844) and a desktop's (1280 x 800):
-  - no header: `#top` is not drawn (and `/` still draws it, with no bar), nor the sidebar toggle, the Shell button, the status badge, the busy dot, the
+  - no header: `#shell-top` is not drawn (and `/` still draws it, with no bar), nor the sidebar toggle, the Shell button, the status badge, the busy dot, the
     session's name or the role chip of the menu;
   - one row: `#v3-bar` starts at the top of the page (at most 8 px under the safe area, also with an inset of 47 px), holds the two tabs, then Reload, then
     the ⋯ button, each top within 2 px of the others; every control is at least 32 x 32 px and takes a tap at its centre (no other element is over it);

@@ -1697,7 +1697,7 @@ function layoutHeader() {
     try { focused.focus({ preventScroll: true }); } catch { /* not focusable where it is now (a closed menu) */ }
   }
 }
-new ResizeObserver(layoutHeader).observe($("#top"));  // also fires once on observe: the first layout
+new ResizeObserver(layoutHeader).observe($("#shell-top"));  // also fires once on observe: the first layout
 new ResizeObserver(layoutHeader).observe($("#top-end"));  // the cluster grew or shrank (the badge changed): the side tracks follow
 if (document.fonts) { document.fonts.ready.then(layoutHeader); document.fonts.addEventListener("loadingdone", layoutHeader); }  // a web font changes the widths
 
@@ -3156,7 +3156,7 @@ const POPUPS = {
   topMenu: { isOpen: () => document.body.classList.contains("top-menu-open"), hide: () => setTopMenu(false) },
   account: pressed("#v3-acc-row"),
   colors: pressed("#ct-btn"),
-  attach: pressed("#attach"),
+  attach: pressed(".attach-btn"),
   rowMenu: { isOpen: () => !!rowMenu, hide: () => closeRowMenu() },
   picker: pressed(".ns-sum[aria-haspopup]"),
   help: pressed(".exp-help, .wait-help, .send-now-help, .hx-tip, .jb-th, .jb-flagb, .v3-tip-btn"),
@@ -5438,7 +5438,7 @@ const connDown = new Set();
 let connTimer = null;
 function setConn(key, down) {
   if (down) connDown.add(key); else connDown.delete(key);
-  const pill = $("#conn");
+  const pill = $("#shell-conn");
   if (!connDown.size) { clearTimeout(connTimer); connTimer = null; if (!pill.hidden) { pill.hidden = true; layoutHeader(); } return; }
   if (pill.hidden && !connTimer) {
     connTimer = setTimeout(() => { connTimer = null; if (connDown.size) { pill.hidden = false; layoutHeader(); } }, 800);  // it takes room beside the name

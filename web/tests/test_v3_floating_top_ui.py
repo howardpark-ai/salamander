@@ -2,7 +2,7 @@
 
 The world is the chat strip's: the chat session open, api/chat answering two lines in "Your move" and one in "On it". Every case runs at a phone's width (390 x 844),
 in the light and the dark scheme; the Advanced switch is on where a case needs the menu button. All names are invented.
-  - no strip: no element draws a row across the top; `#top` is not drawn and `#v3-bar` has no height or line, and the thread's pane starts at the top of the column;
+  - no strip: no element draws a row across the top; `#shell-top` is not drawn and `#v3-bar` has no height or line, and the thread's pane starts at the top of the column;
   - the menu button: one round button at the top left, 44 x 44, 8 px under the safe area's edge, the only menu icon drawn, hit-testable (nothing over its middle), and a
     tap on it opens the drawer;
   - the pill: at the top centre, the avatar (a circle with the name's first letter, on a colour taken from the session's id) and the name, 44 px high; a tap on it opens the
@@ -43,7 +43,7 @@ BOXES = r"""(() => {
   // the thread's first drawn row: the first thing in #chat that has a box and is not the (empty) line that loads older messages
   const msg = [...document.querySelectorAll('#chat > *')].find((e) => !e.classList.contains('older') && !e.classList.contains('newer') && e.getBoundingClientRect().height > 0);
   return {
-    top: getComputedStyle(q('#top')).display, bar: box(bar), barLine: getComputedStyle(bar).borderBottomWidth, barBg: getComputedStyle(bar).backgroundColor,
+    top: getComputedStyle(q('#shell-top')).display, bar: box(bar), barLine: getComputedStyle(bar).borderBottomWidth, barBg: getComputedStyle(bar).backgroundColor,
     main: box(main), pane: box(pane), chat: box(q('#chat')), msg: box(msg), rows,
     inset: parseFloat(getComputedStyle(main).paddingTop) || 0, innerW: innerWidth, scrollW: document.documentElement.scrollWidth,
     open: box(open), openHit: hit(open), openShown: shown(open), sideOpenShown: shown(q('#side-open')),

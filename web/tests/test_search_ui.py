@@ -72,7 +72,7 @@ def test_the_markup_has_the_box_in_the_sidebar_the_page_of_its_own_and_no_overvi
     assert side.index('id="side-search"') < side.index('class="side-top"') < side.index('id="session-list"')
     form = side[side.index('<form id="side-search"'):side.index("</form>")]
     assert 'role="search"' in form and len(re.findall(r"<input", form)) == 1 and 'type="search"' in form
-    assert '<section id="search-pane" class="pane"' in index and 'id="se-form"' in index
+    assert '<section id="search-pane" class="pane"' in index and 'id="shell-se-form"' in index
     assert 'static/search.js?v={{v}}' in index and 'static/search.css?v={{sv}}' in index
 
 
@@ -118,8 +118,8 @@ def test_enter_opens_the_results_page_with_the_defaults_in_the_address(served, b
       overview: document.body.classList.contains("overview-open"), title: document.querySelector("#title .name").textContent,
       pane: getComputedStyle(document.querySelector("#search-pane")).display, ov: getComputedStyle(document.querySelector("#overview-pane")).display,
       chips: [...document.querySelectorAll("#se-range .se-chip")].map((c) => [c.textContent, c.getAttribute("aria-pressed")]),
-      boxes: Object.fromEntries([...document.querySelectorAll("#se-form input[data-box]")].map((b) => [b.dataset.box, b.checked])),
-      labels: [...document.querySelectorAll("#se-form .se-row")].map((r) => r.textContent.replace(/\\s+/g, " ").trim()),
+      boxes: Object.fromEntries([...document.querySelectorAll("#shell-se-form input[data-box]")].map((b) => [b.dataset.box, b.checked])),
+      labels: [...document.querySelectorAll("#shell-se-form .se-row")].map((r) => r.textContent.replace(/\\s+/g, " ").trim()),
       box: document.querySelector("#side-q").value, focused: document.activeElement === document.querySelector("#side-q") }))()""")
     assert (s["overview"], s["title"], s["pane"], s["ov"]) == (False, "Search", "block", "none"), s
     assert s["chips"] == [["1 h", "false"], ["6 h", "true"], ["24 h", "false"], ["3 days", "false"], ["7 days", "false"], ["Pick dates…", "false"]]
@@ -133,7 +133,7 @@ def test_enter_opens_the_results_page_with_the_defaults_in_the_address(served, b
     assert (mine["name"], mine["open"], mine["href"], mine["sub"], mine["marks"]) == (NAME, True, "s/" + NAME, False, ["zebra"])
     summary = browser.evaluate('document.querySelector("#se-summary").textContent')
     assert re.match(r"^3 matches for “zebra”, newest first · 6 h to \w{3} \w{3} \d+(st|nd|rd|th) \d\d:\d\d \+04 · searched in \d+(\.\d)? s$", summary), summary
-    counts = browser.evaluate("""Object.fromEntries([...document.querySelectorAll("#se-form input[data-box]")].map((b) => [b.dataset.box, b.parentElement.querySelector("small").textContent]))""")
+    counts = browser.evaluate("""Object.fromEntries([...document.querySelectorAll("#shell-se-form input[data-box]")].map((b) => [b.dataset.box, b.parentElement.querySelector("small").textContent]))""")
     assert counts["tools"] == "(1)" and counts["unknown"] == "(1)" and counts["front"] == "(3)", counts
 
 
@@ -231,7 +231,7 @@ def test_a_reload_and_a_shared_link_open_the_same_search(served, browser):
     browser.send("Page.reload")
     wait(browser, READY + ' && SalaAddress.here() === %s && document.querySelectorAll("#se-hits .se-hit").length === 4' % json.dumps(want), "the reload opens the same search")
     assert browser.evaluate("window.__searchCalls") and len(browser.evaluate("window.__searchCalls")) == 1   # one search, at load
-    got = browser.evaluate("""(() => ({ boxes: Object.fromEntries([...document.querySelectorAll("#se-form input[data-box]")].map((b) => [b.dataset.box, b.checked])),
+    got = browser.evaluate("""(() => ({ boxes: Object.fromEntries([...document.querySelectorAll("#shell-se-form input[data-box]")].map((b) => [b.dataset.box, b.checked])),
       range: [...document.querySelectorAll("#se-range .se-chip")].filter((c) => c.getAttribute("aria-pressed") === "true").map((c) => c.textContent),
       box: document.querySelector("#side-q").value, open: document.body.classList.contains("search-open") }))()""")
     assert got == {"boxes": {"front": True, "back": True, "sub": False, "unknown": False, "messages": True, "tools": True, "output": False, "thinking": False},
@@ -350,7 +350,7 @@ def test_on_a_phone_a_result_is_an_entry_and_back_finds_the_results_again(served
 
 def results_box_search(browser, q: str) -> None:
     """Type the query in the results page's own box and press Enter there (a real key event)."""
-    browser.evaluate("""(() => { const i = document.querySelector("#se-query"); i.focus(); i.value = %s; })()""" % json.dumps(q))
+    browser.evaluate("""(() => { const i = document.querySelector("#shell-se-query"); i.focus(); i.value = %s; })()""" % json.dumps(q))
     key(browser, "Enter", "Enter", 13, text="\r")
 
 
@@ -358,11 +358,11 @@ def test_the_results_page_has_its_own_query_box_that_searches_again_with_the_fil
     from sala_web.app import STATIC
     index = (STATIC / "index.html").read_text()
     pane = index[index.index('<section id="search-pane"'):]
-    assert pane.index('id="se-query"') < pane.index('id="se-range"') and '<input id="se-query" type="search"' in pane   # the box is above the switches
+    assert pane.index('id="shell-se-query"') < pane.index('id="se-range"') and '<input id="shell-se-query" type="search"' in pane   # the box is above the switches
     open_page(served, browser)
     box_search(browser, "zebra")
     wait(browser, 'document.querySelectorAll("#se-hits .se-hit").length === 3', "three results")
-    box = browser.evaluate("""(() => { const q = document.querySelector("#se-query"), s = document.querySelector("#v3-sec-search .v3-search"), r = (e) => e.getBoundingClientRect();
+    box = browser.evaluate("""(() => { const q = document.querySelector("#shell-se-query"), s = document.querySelector("#v3-sec-search .v3-search"), r = (e) => e.getBoundingClientRect();
       return { value: q.value, shown: r(q).width > 200, aboveWhen: r(q).bottom <= r(document.querySelector("#se-range")).top, max: q.maxLength,
                look: [getComputedStyle(q).height, getComputedStyle(q).borderRadius], sideLook: [getComputedStyle(s).height, getComputedStyle(s).borderRadius] }; })()""")
     # prefilled from the address; v3 draws the sidebar's field 44 px high and the results page's box 34 px, both with an 8 px radius
@@ -384,14 +384,14 @@ def test_the_results_page_has_its_own_query_box_that_searches_again_with_the_fil
     assert browser.evaluate("history.length") == depth                                        # rewritten in place, like a switch
     assert "“answer”" in browser.evaluate('document.querySelector("#se-summary").textContent')
     assert hits(browser)[0]["text"] == "the zebra answer"
-    assert browser.evaluate('[document.querySelector("#se-query").value, document.querySelector("#side-q").value]') == ["answer", "answer"]
+    assert browser.evaluate('[document.querySelector("#shell-se-query").value, document.querySelector("#side-q").value]') == ["answer", "answer"]
     # a switch afterwards keeps the new query; a reload opens the same search with the box filled
     browser.evaluate('document.querySelector("#se-output").click()')
     wait(browser, "window.__searchCalls.length === 5", "a switch searches again")
     assert address(browser)["q"] == "answer" and address(browser)["output"] == "1"
     want = browser.evaluate("SalaAddress.here()")
     browser.send("Page.reload")
-    wait(browser, READY + ' && SalaAddress.here() === %s && document.querySelector("#se-query").value === "answer"' % json.dumps(want), "the reload fills the box")
+    wait(browser, READY + ' && SalaAddress.here() === %s && document.querySelector("#shell-se-query").value === "answer"' % json.dumps(want), "the reload fills the box")
     # Back leaves the page as for the switches (the entry was rewritten, not added)
     browser.evaluate("history.back()")
     wait(browser, 'SalaAddress.here() === "#sessions"', "Back is where the search started")
@@ -403,9 +403,9 @@ def test_the_phone_results_box_takes_the_full_width_and_searches_again(served, b
     wait(browser, 'document.body.classList.contains("side-open")', "the drawer")
     box_search(browser, "zebra")
     wait(browser, '!document.body.classList.contains("side-open") && document.querySelectorAll("#se-hits .se-hit").length === 3', "the results")
-    m = browser.evaluate("""(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), q = r("#se-query"), f = r("#se-form");
+    m = browser.evaluate("""(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(), q = r("#shell-se-query"), f = r("#shell-se-form");
       return { qLeft: q.left, qRight: q.right, fLeft: f.left, fRight: f.right, height: q.height, vw: document.documentElement.clientWidth,
-               font: getComputedStyle(document.querySelector("#se-query")).fontSize, doc: document.documentElement.scrollWidth,
+               font: getComputedStyle(document.querySelector("#shell-se-query")).fontSize, doc: document.documentElement.scrollWidth,
                pane: document.querySelector("#search-pane").scrollWidth, paneClient: document.querySelector("#search-pane").clientWidth }; })()""")
     assert m["qLeft"] >= m["fLeft"] and abs(m["qRight"] - m["fRight"]) <= 1 and m["height"] >= 44 and m["font"] == "16px", m   # the full width, a tap target
     assert m["doc"] <= m["vw"] and m["pane"] <= m["paneClient"], m                                                            # no sideways scroll

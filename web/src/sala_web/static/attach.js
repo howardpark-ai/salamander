@@ -21,7 +21,8 @@
              handlePaste(e), handleBeforeInput(e), pasteFromClipboard(), seenInEarlierLink(link, file, at), addImage(file), restore(entries),
              render(), refresh(), limits
 
-   hostEl gets, at its start, the attach button, its menu and the two hidden file inputs, in this order. */
+   hostEl gets, at its start, the attach button, its menu and the two hidden file inputs, in this order. Their ids (and the
+   default chips element's) go to the first composer of a document only: a later one has none, so no id is ever twice there. */
 (function () {
   if (window.SalaAttach) return;
 
@@ -330,6 +331,7 @@
     let uploadSeq = 0;
 
     // ---- the page: the button, its menu, the two inputs, the chips ----
+    const later = !!document.querySelector("#attach");   // another composer of this document has the ids
     hostEl.insertAdjacentHTML("afterbegin",
       `<button id="attach" class="attach-btn" type="button">${ATTACH_ICON}</button>` +
       '<div id="attach-menu" class="attach-menu" role="menu">' +
@@ -340,7 +342,9 @@
       '<input id="photo-input" type="file" accept="image/*,video/*" multiple hidden>');
     const attachBtn = hostEl.querySelector("#attach"), attachMenu = hostEl.querySelector("#attach-menu");
     const fileInput = hostEl.querySelector("#file-input"), photoInput = hostEl.querySelector("#photo-input");
-    const chipsEl = cfg.chipsEl || (() => { const n = h("div", { id: "chips" }); hostEl.before(n); return n; })();
+    const [photosItem, filesItem, pasteItem] = attachMenu.querySelectorAll('[role="menuitem"]');
+    if (later) for (const n of [attachBtn, attachMenu, photosItem, filesItem, pasteItem, fileInput, photoInput]) n.removeAttribute("id");
+    const chipsEl = cfg.chipsEl || (() => { const n = h("div", later ? {} : { id: "chips" }); hostEl.before(n); return n; })();
     chipsEl.classList.add("attach-chips");
     let statusEl = null;
     let slot = null;
@@ -355,9 +359,9 @@
     function paintLabels() {
       attachBtn.setAttribute("aria-label", tr("ui.cmp.attach")); attachBtn.title = tr("ui.cmp.attach");
       attachMenu.setAttribute("aria-label", tr("ui.cmp.menu"));
-      attachMenu.querySelector("#attach-photos").textContent = tr("ui.cmp.photos");
-      attachMenu.querySelector("#attach-files").textContent = tr("ui.cmp.files");
-      attachMenu.querySelector("#attach-paste").textContent = tr("ui.cmp.paste");
+      photosItem.textContent = tr("ui.cmp.photos");
+      filesItem.textContent = tr("ui.cmp.files");
+      pasteItem.textContent = tr("ui.cmp.paste");
     }
     paintLabels();
 
@@ -670,8 +674,8 @@
         const item = e.target.closest('[role="menuitem"]');
         if (!item) return;
         // inside the tap: the browser allows the chooser, and the clipboard read
-        if (item.id === "attach-paste") pasteFromClipboard();
-        else (item.id === "attach-photos" ? photoInput : fileInput).click();
+        if (item === pasteItem) pasteFromClipboard();
+        else (item === photosItem ? photoInput : fileInput).click();
         setAttachMenu(false);
       });
       attachMenu.addEventListener("keydown", (e) => {

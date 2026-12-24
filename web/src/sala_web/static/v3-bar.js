@@ -1,7 +1,7 @@
 "use strict";
 /* The page's bar. The server puts this script in the page (index.html, <!--v3-->).
 
-   The page has no header row (v3-bar.css hides #top). What the header held that the day needs, Reload and the ⋯ menu, goes into one row, the bar
+   The page has no header row (v3-bar.css hides #shell-top). What the header held that the day needs, Reload and the ⋯ menu, goes into one row, the bar
    (#v3-bar, in the markup after the header), at the right end of the thread's tabs (Your move, On it), which are in the row too:
 
      #v3-bar

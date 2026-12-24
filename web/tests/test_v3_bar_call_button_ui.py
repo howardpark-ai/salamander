@@ -130,7 +130,7 @@ def test_in_the_app_the_bar_with_reload_is_one_row_at_360_px_with_two_digit_coun
 
 
 # on a wide screen the call button floats over the top right of the pane: the pages whose own controls sit there, and one control of each
-UNDER_PAGES = [("/jobs", "#jb-reload"), ("/v3/overview", "#sp-help"), ("/search", "#se-query"), ("/board?/canvas/7", "#board-frame")]
+UNDER_PAGES = [("/jobs", "#jb-reload"), ("/v3/overview", "#sp-help"), ("/search", "#shell-se-query"), ("/board?/canvas/7", "#board-frame")]
 UNDER = r"""((sel) => {
   const e = document.querySelector(sel), a = e.getBoundingClientRect(), b = document.querySelector('#call-btn').getBoundingClientRect();
   // the middle of the control; of the board's frame, which fills the pane, a point near its top right corner

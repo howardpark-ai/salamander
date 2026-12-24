@@ -31,7 +31,7 @@ RECORDER = """(() => {
   const seen = (n) => n.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true });
   const text = (root, shown = seen) => { if (!root) return ""; let out = ""; const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let n; (n = walk.nextNode());) if (shown(n.parentElement)) out += n.data; return out.trim(); };
-  // The v3 page draws no header (#top is display: none; the bar and the sidebar show instead), but app.js still writes the session's name into the header's name
+  // The v3 page draws no header (#shell-top is display: none; the bar and the sidebar show instead), but app.js still writes the session's name into the header's name
   // and chatboot.js still hides it with visibility: so a frame reads the name by its own visibility and display, which is what the page and the script do to it.
   const named = (n) => { const cs = getComputedStyle(n); return cs.visibility === "visible" && cs.display !== "none"; };
   const read = () => {

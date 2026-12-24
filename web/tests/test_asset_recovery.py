@@ -32,9 +32,9 @@ import pytest
 from conftest import NAME, advanced_on
 
 CHAT = f"#s={NAME}"
-# search.css is what gives the Search page's box (#se-query, in the document from the start, hidden) its 32 px left padding, room for the icon.
+# search.css is what gives the Search page's box (#shell-se-query, in the document from the start, hidden) its 32 px left padding, room for the icon.
 # The sidebar's box is no proof of search.css on the v3 page: v3-menu.css styles it
-STYLED = "getComputedStyle(document.getElementById('se-query')).paddingLeft === '32px'"
+STYLED = "getComputedStyle(document.getElementById('shell-se-query')).paddingLeft === '32px'"
 TERMCLIP = "getComputedStyle(document.getElementById('terminal-pane')).position === 'relative'"
 BUTTON = "document.querySelectorAll('#side-colors .ct-btn').length === 1"
 READY = "document.readyState === 'complete' && typeof state !== 'undefined'"

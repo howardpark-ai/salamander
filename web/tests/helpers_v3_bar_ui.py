@@ -20,7 +20,7 @@ MEASURE = r"""(() => {
   const shown = (e) => !!e && e.getClientRects().length > 0;
   const box = (e) => { if (!e) return null; const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, b: b.bottom, w: b.width, h: b.height }; };
   const hit = (e) => { if (!shown(e)) return false; const b = e.getBoundingClientRect(), n = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !!n && e.contains(n); };
-  const bar = q('#v3-bar'), top = q('#top'), pane = q('#chat-pane'), wait = q('#chat-strip-wait'), main = q('#main');
+  const bar = q('#v3-bar'), top = q('#shell-top'), pane = q('#chat-pane'), wait = q('#chat-strip-wait'), main = q('#main');
   const tabs = [...document.querySelectorAll('#chat-strip-wait .wait-tab')];
   return {
     ui: document.documentElement.dataset.ui || null, bar: box(bar), barScroll: bar ? [bar.scrollWidth, bar.clientWidth] : null,
