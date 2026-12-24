@@ -31,6 +31,11 @@ BOARD_CSS = ("html{container:page/inline-size}body{margin:0;padding:0 16px}main{
              ".cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;max-width:calc(100cqw - 40px)}")
 
 
+# a plain GET form as the board's search filters are one: a box, and a chip that is a submit button with a name of its own. Its page is one the frame draws.
+FORM = (f'<form id="find" action="{BASE}/search" method="get"><input type="search" name="q"><button type="submit">find</button>'
+        '<button type="submit" id="chip" name="w" value="week">week</button></form>')
+
+
 def fragment(path: str) -> str:
     """The content-only form the board gives a shell (header X-Sala-Shell): one wrapper, the page's main, and a boot that defines SSI_init (here it only counts its calls and
     wires the one button that asks the shell to go to another item)."""
@@ -43,7 +48,7 @@ def fragment(path: str) -> str:
     return (f'<div data-ss-fragment="1" data-title="stub board {path}" data-lang="en" style="display:contents">{style}<main id="top"><h1 id="where">{path}</h1><div class="cards"><a>one</a><a>two</a><a>three</a></div>'
             f'<p><a id="to-item" href="{BASE}/items/a1">item</a> <a id="to-closed" href="{BASE}/closed">closed</a> <a id="to-home" href="{BASE}/">home</a> '
             f'<a id="bad-hash" href="#%E0%A4%A">bad anchor</a> '
-            f'<button id="nav-btn" type="button">next item</button></p>{anchors}</main><script data-ss-boot>{boot}</script></div>')
+            f'<button id="nav-btn" type="button">next item</button></p>{FORM}{anchors}</main><script data-ss-boot>{boot}</script></div>')
 
 
 def page(request: Request) -> Response:

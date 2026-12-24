@@ -3320,6 +3320,24 @@ function setJobsPage(on) {
   document.body.classList.toggle("jobs-open", on);
   if (on) { setTopMenu(false); jobsPage.show(jobHashName(), jobHashMachine()); } else jobsPage.hide();
 }
+// what a board page is called by its address alone, until the page itself is in: the words the server puts in the served title (pagetitle.py `_board`)
+const BOARD_WORDS = { closed: "v3.board.done", open: "v3.board.open", projects: "app.tab.projects", runners: "app.tab.runners", audits: "app.tab.audits", search: "app.tab.search" };
+function boardPageName(view) {
+  const path = view.slice("#board=".length).replace(/%(23|25)/g, (m, x) => (x === "23" ? "#" : "%")).split(/[?#]/)[0];
+  const segs = path.split("/").filter(Boolean), text = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
+  const page = (s) => Object.hasOwn(BOARD_WORDS, s) || ["items", "canvas", "infra", "index.html"].includes(s);
+  const board = segs.length && !page(segs[0]) && /^[A-Za-z][\w-]*$/.test(segs[0]) ? segs.shift() : "", home = tl("v3.menu.board");
+  if (!segs.length || segs[0] === "index.html") return board || home;
+  const [head, key = ""] = segs;
+  if (head === "items") {
+    if (/^[1-9][0-9]*$/.test(key)) return board + "#" + key;
+    const temporary = /^(board-tmp-[a-z0-9-]*[a-z0-9])-([1-9][0-9]*)$/.exec(key);
+    return temporary ? temporary[1] + "#" + temporary[2] : /^[a-z][0-9]+$/.test(key) ? key : home;
+  }
+  if (head === "canvas") return /^[0-9]+$/.test(key) ? tl("app.tab.canvas", { n: key }) : home;
+  if ((head === "projects" || head === "infra") && key) return text(segs[segs.length - 1]);
+  return Object.hasOwn(BOARD_WORDS, head) ? tl(BOARD_WORDS[head]) : home;
+}
 /* The Board page (/board, or the board page's own path: address.js): the board's own page (the path is under the board's address, address.js) in ONE same-origin frame filling the main area, so the rail, the
    drawer and the tab bar stay the shell's. Mounted only when the board is on this page's origin (SalaAddress.board.base; else the board's links are plain links). boardAt is the
    view the frame shows: set at once when the address asks for another page, and again from the frame's own location when it has loaded (a link clicked inside the frame
@@ -3345,33 +3363,16 @@ function showBoardPage() {
   boardTitle();
   renderSidebar();
 }
-// what a board page is called by its address alone, until the page itself is in: the words the server puts in the served title (pagetitle.py `_board`)
-const BOARD_WORDS = { closed: "v3.board.done", open: "v3.board.open", projects: "app.tab.projects", runners: "app.tab.runners", audits: "app.tab.audits", search: "app.tab.search" };
-function boardName(view) {
-  const path = view.slice("#board=".length).replace(/%(23|25)/g, (m, x) => (x === "23" ? "#" : "%")).split(/[?#]/)[0];
-  const segs = path.split("/").filter(Boolean), text = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
-  const page = (s) => Object.hasOwn(BOARD_WORDS, s) || ["items", "canvas", "infra", "index.html"].includes(s);
-  const board = segs.length && !page(segs[0]) && /^[A-Za-z][\w-]*$/.test(segs[0]) ? segs.shift() : "", home = tl("v3.menu.board");
-  if (!segs.length || segs[0] === "index.html") return board || home;
-  const [head, key = ""] = segs;
-  if (head === "items") {
-    if (/^[1-9][0-9]*$/.test(key)) return board + "#" + key;
-    const temporary = /^(board-tmp-[a-z0-9-]*[a-z0-9])-([1-9][0-9]*)$/.exec(key);
-    return temporary ? temporary[1] + "#" + temporary[2] : /^[a-z][0-9]+$/.test(key) ? key : home;
-  }
-  if (head === "canvas") return /^[0-9]+$/.test(key) ? tl("app.tab.canvas", { n: key }) : home;
-  if ((head === "projects" || head === "infra") && key) return text(segs[segs.length - 1]);
-  return Object.hasOwn(BOARD_WORDS, head) ? tl(BOARD_WORDS[head]) : home;
-}
-// the tab is named by the shown board page's own title (an item's number and title); the board's home by the menu's word, and a page still on its way by its address
+// the tab is named by the shown board page's own title (an item's number and title); the board's home, and a page still on its way, by the menu's word
 function boardTitle() {
   if (!document.body.classList.contains("board-open")) return;
   let t = "";
   if (!/^#board=\/?(\?|%23|$)/.test(boardAt)) {
     if (document.body.classList.contains("board-fragment")) t = SalaBoardFragment.title();
     else try { const f = $("#board-frame"); if (SalaAddress.board.view(f.contentWindow.location) === boardAt) t = f.contentDocument.title; } catch { /* a page of another origin in the frame */ }
+    t = t || boardPageName(boardAt);   // any page but the home, while still on its way, is called by its address
   }
-  setTitle(t || boardName(boardAt));
+  setTitle(t || tl("v3.menu.board"));
 }
 // the fragment's own moves are the shell's (go), and one it cannot have falls back to the frame
 if (window.SalaBoardFragment) SalaBoardFragment.init({

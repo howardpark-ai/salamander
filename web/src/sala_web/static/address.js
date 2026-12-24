@@ -135,11 +135,13 @@
 
   // data-pages: the address is a board page's own path: its view. Only the location is read so: a link to a board page is BOARD.page's (app.js)
   const boardHere = () => (ROOT_PAGES && BOARD.framed(location) ? BOARD.view(location) : null);
-  // data-pages: a board page's own path as the address of its view; null for every other view. Not in the Android app (its User-Agent holds salaapp/): it shows no
-  // address, and its Back compares the address with the board?<path> a tapped notification opened
-  const APP = typeof navigator === "object" && !!navigator && /\bsalaapp\//.test(navigator.userAgent || "");
+  // data-pages: a board page's own path as the address of its view; null for every other view. Two kinds of browser keep board?<path>, told by the User-Agent: the
+  // Android app (salaapp/), which shows no address and whose Back compares the address with the one a tapped notification opened, and WebKit on iOS and iPadOS, which
+  // sends no beforeunload (below), so a reload at an own path would lose the entry's record. An iPad asks as a Mac, and is told apart by its touch points
+  const ua = (typeof navigator === "object" && navigator && navigator.userAgent) || "";
+  const SHELL_FORM = /\bsalaapp\/|\b(iPhone|iPad|iPod)\b/.test(ua) || (/\bMacintosh\b/.test(ua) && navigator.maxTouchPoints > 1);
   function boardPath(view) {
-    if (!ROOT_PAGES || APP || !view.startsWith("#board=")) return null;
+    if (!ROOT_PAGES || SHELL_FORM || !view.startsWith("#board=")) return null;
     const src = BOARD.src(view);
     if (!src) return null;
     const u = new URL(src);

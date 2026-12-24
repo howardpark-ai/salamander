@@ -135,11 +135,11 @@ def test_the_page_names_a_board_address_as_the_server_does(page):
     for address, name in PAGES.items():
         if address.startswith("/board?") and address != "/board?board=x":
             view = "#board=" + address.partition("?")[2]
-            assert page.evaluate(f"boardName({json.dumps(view)})") == name, address
+            assert page.evaluate(f"boardPageName({json.dumps(view)})") == name, address
     temporary = "/quay/items/board-tmp-box-3"   # a temporary id: both rewrite its last dash, so neither shows the address's own form
     name = PT.page("/board", temporary, owner=True, advanced=True, registry=Path("/nonexistent"), lanes=[])
     assert name.startswith("board-tmp-box") and name != "board-tmp-box-3"
-    assert page.evaluate(f"boardName({json.dumps('#board=' + temporary)})") == name
+    assert page.evaluate(f"boardPageName({json.dumps('#board=' + temporary)})") == name
 
 
 def test_a_view_advanced_keeps_back_has_the_chat_s_title_from_the_first(page, served):

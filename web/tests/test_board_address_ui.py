@@ -291,3 +291,55 @@ def test_a_project_page_the_front_server_does_not_redirect_keeps_the_shell_s_own
         page.reload("document.readyState === 'complete'")
     assert wait_for(page, shown(ACCENTED)), page.evaluate(AT)
     assert page.evaluate(AT) == "/board?/quay/projects/caf%25C3%25A9"
+
+
+# WebKit on iOS and iPadOS sends no beforeunload (an iPad asks as a Mac, and is told apart by its touch points). Every browser there is WebKit
+WEBKIT = "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0"
+IPHONE = f"Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) {WEBKIT} Mobile/15E148 Safari/604.1"
+MAC = f"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) {WEBKIT} Safari/605.1.15"
+NO_UNLOAD = ("(() => { const add = window.addEventListener; window.addEventListener = function (type, ...rest) "
+             "{ if (type !== 'beforeunload') return add.call(this, type, ...rest); }; })()")
+RECORD = "[history.state?.sala?.idx, (history.state?.sala?.layers || []).join(), history.length]"
+
+
+@pytest.mark.parametrize("drawer", [False, True], ids=["plain", "drawer-open"])
+@pytest.mark.parametrize("ua, touches", [(IPHONE, 5), (MAC, 5)], ids=["iphone", "ipad"])
+def test_without_beforeunload_a_reload_leaves_back_and_forward_as_they_were(page, served, ua, touches, drawer):
+    page.send("Emulation.setUserAgentOverride", {"userAgent": ua})
+    page.send("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": touches})
+    page.send("Page.addScriptToEvaluateOnNewDocument", {"source": NO_UNLOAD})
+    page.reload(CHAT_VIEW)
+
+    def on(path: str, idx: int, length: int) -> None:
+        assert wait_for(page, shown(path)), page.evaluate(AT)
+        assert wait_for(page, f"document.title === {tab(TITLES[path])!r}"), page.evaluate("document.title")
+        assert wait_for(page, f"history.state?.sala?.idx === {idx} && !history.state.sala.layers.length"), page.evaluate(RECORD)
+        assert page.evaluate("history.length") == length, (path, page.evaluate(RECORD))
+
+    press(page, ITEM)
+    assert wait_for(page, shown(ITEM)), page.evaluate(AT)
+    press(page, CLOSED)
+    assert wait_for(page, shown(CLOSED)), page.evaluate(AT)
+    length = page.evaluate("history.length")
+    if drawer:
+        page.evaluate("document.querySelector('#v3-rail-open').click(); ''")
+        assert wait_for(page, "history.state?.sala?.layers.join() === 'drawer'"), page.evaluate(RECORD)
+        length += 1
+    page.reload("document.body.classList.contains('board-open')")
+    on(CLOSED, 2, length)
+    for step, path, idx in (("back", ITEM, 1), ("forward", CLOSED, 2), ("back", ITEM, 1)):
+        page.evaluate(f"history.{step}(); ''")
+        on(path, idx, length)
+    page.evaluate("history.back(); ''")
+    assert wait_for(page, f"location.pathname === '/chat' && {CHAT_VIEW}"), page.evaluate(AT)
+    assert page.evaluate("history.state?.sala?.idx") == 0
+    page.evaluate("history.forward(); ''")
+    on(ITEM, 1, length)
+    assert page.evaluate(AT) == "/board?" + ITEM, "such a browser is shown the shell's own form, which a reload is not redirected from"
+
+
+def test_a_mac_without_a_touch_screen_is_shown_the_page_s_own_path(page):
+    page.send("Emulation.setUserAgentOverride", {"userAgent": MAC})
+    page.reload(CHAT_VIEW)
+    press(page, ITEM)
+    at(page, ITEM, TITLES[ITEM])

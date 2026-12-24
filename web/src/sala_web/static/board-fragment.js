@@ -262,6 +262,22 @@
     e.preventDefault();
     hooks.go(view, false);
   });
+  // A board page's GET form (the search filters) would load the shell's own document: it is the shell's move instead. On `window`, so the board's handlers on the form
+  // and on the document have had their say; a POST form and one aimed at another window stay the browser's.
+  window.addEventListener("submit", (e) => {
+    const h = host(), f = e.target, b = e.submitter;
+    if (!on || !hooks || e.defaultPrevented || !h || !h.contains(f)) return;
+    const attr = (name) => (b && b.getAttribute("form" + name)) ?? f.getAttribute(name);
+    const target = attr("target");
+    if (/^(post|dialog)$/i.test(attr("method")) || (target && target !== "_self")) return;
+    let u;
+    try { u = new URL(attr("action") || "", new URL(loaded || "/", location.origin)); } catch { return; }
+    u.search = new URLSearchParams(new FormData(f, b)).toString();
+    const view = viewOf(u.href);
+    if (!view) return;
+    e.preventDefault();
+    if (view === shownView) show(view, true); else hooks.go(view, false);   // the same address again is fetched again, as a sent form is
+  });
   $("board-signin-go") && $("board-signin-go").addEventListener("click", () => {
     if (window.SalaSignin) SalaSignin.check();
     location.reload();   // the sign-in in front of the shell takes it from here
