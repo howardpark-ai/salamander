@@ -121,11 +121,16 @@
     } catch { /* the next poll tries again */ }
     if (run !== cur.run || cur.busy) return true;   // another session was selected, or an answer is on its way
     if (!d) return false;
+    cur.pushed = d;
     apply(d);
     done?.();
   }
-  // the route's answer the page's stream brought
-  function take(d) { if (cur.pid != null && !cur.busy) { cur.pushed = d; apply(d); } }
+  // the route's answer the page's stream brought. It is kept also while an answer is on its way, when it is not drawn: the server sends it once
+  function take(d) {
+    if (cur.pid == null) return;
+    cur.pushed = d;
+    if (!cur.busy) apply(d);
+  }
   function apply(d) {
     if (cur.mode === "idle" && !d.card) {   // not waiting and nothing shown: no card, and nothing said to the thread
       show(null); cur.read = false; tell();
@@ -156,6 +161,7 @@
     if (cur.pid === s.pid && cur.mode !== mode) {   // the status changed on the same session: another pace
       clearInterval(cur.timer); cur.mode = mode; cur.timer = every(mode);
       // the stream brings the card when the pane's screen changes: the one it brought last is read again for the new status, and with none the route is
+      if (cur.busy) return;   // an answer is on its way: answer() reads the route when it ends
       if (window.SalaLive?.carries?.("dialog") && cur.pushed) apply(cur.pushed); else poll();
       return;
     }
