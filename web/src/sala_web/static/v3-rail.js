@@ -10,7 +10,8 @@
      Chat            the chat's own entry, directly under Search. With Advanced on, it carries the count of the front agent's replies not yet read (the page's own `unread_count`)
      Board           Open items (with the number on the owner's move, and a red dot while there is one; board-open-count.js), Closed, and Project and Canvas greyed until their pages are
                      ready; links to the board's address, drawn only when the page has a Board link (#v3-board, SALA_BOARD_URL)
-     Sessions        Overview, Jobs, Machines, Usage (Machines is Advanced's, Usage the owner's: v3-advanced.js); the open one is marked (aria-current).
+     Sessions        Overview, Jobs, Runners, Machines, Usage (Machines is Advanced's, Usage the owner's: v3-advanced.js; Runners the board admin's, and a page
+                     of the board drawn in the shell's frame); the open one is marked (aria-current).
                      Overview carries no number (the session list is not on this page); Machines carries the number its tab has read. Folded: icons only; the name is the aria-label (no native title: it opens on a hover), a click follows the link
      the foot        Account, Theme, Language, the Advanced switch, the version line (v3-menu.js, v3-advanced.js, v3.js).
                      What the ⋯ menu held and the page itself does not need to keep in a menu moved here; the menu keeps the open session's facts and the Chat / Terminal switch.
@@ -81,6 +82,7 @@
     jobs: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     machines: '<path d="M4 4.5h16v6H4zM4 13.5h16v6H4zM7.5 7.5h.01M7.5 16.5h.01"/>',
     usage: '<path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/>',
+    runners: '<rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M10 8.5l5.5 3.5-5.5 3.5z"/>',
     work: '<path d="M13 3L5 13h6l-1 8 8-10h-6z"/>',
     deploy: '<path d="M12 16V5M7.5 9.5L12 5l4.5 4.5M5 19.5h14"/>',
     wait: '<path d="M9 5v14M15 5v14"/>',
@@ -184,6 +186,30 @@
     }
     boardNav.append(...Object.values(B));
   }
+  /* ---- Runners: the board's CI runners page, an entry of the Sessions group after Jobs. The board admits its admin alone, so the entry is drawn only when the board
+     answers this viewer's HEAD of the page's data (the same guard; it starts no read of GitHub), and never with no board on this page's origin. The last yes is kept
+     in this browser, so a reload draws the entry at once ---- */
+  const RUNNERS_KEY = "sala-v3-runners";
+  const runners = boardNav ? rowOf("runners", "v3.menu.runners", inShell(boardHref.replace(/\/+$/, "") + "/runners"), "v3-go-runners") : null;
+  const runnersData = () => (runners && addr && addr.board ? addr.board.at("/runners.json") : null);
+  function showRunners(yes) {
+    if (!yes) runners.remove();
+    else if (!runners.isConnected) (L.jobs || L.overview).after(runners);
+  }
+  let runnersKnown = false, runnersAsking = false;
+  function askRunners() {
+    const url = runnersData();
+    if (!url || runnersKnown || runnersAsking) return;
+    runnersAsking = true;
+    fetch(url, { method: "HEAD", credentials: "same-origin" }).then((r) => {
+      if (r.status >= 500) return;   // the board is down: no answer either way
+      runnersKnown = r.status !== 401;   // signed out of the board: asked again once its count answers
+      showRunners(r.ok);
+      try { if (r.ok) localStorage.setItem(RUNNERS_KEY, "1"); else localStorage.removeItem(RUNNERS_KEY); } catch { /* not kept */ }
+    }).catch(() => { /* no network: asked again later */ }).finally(() => { runnersAsking = false; });
+  }
+  try { if (runnersData() && localStorage.getItem(RUNNERS_KEY) === "1") showRunners(true); } catch { /* nothing kept */ }
+  askRunners();
   // the number of open items waiting on the owner's move (the feed's `mine`) at the row's end, with a red dot while it is above zero; with no answer from the feed, or nothing on his move, neither
   const openDot = el("span", { id: "v3-board-open-dot", class: "v3-nav-dot", role: "img", label: "v3.board.openMove", hidden: "" });
   if (B.open) { B.open.querySelector(".v3-lbl").after(openDot); B.open.querySelector(".v3-nav-count").id = "v3-board-open-count"; }
@@ -195,7 +221,8 @@
     clearTimeout(countRetry);
     if (retrying !== true) countTries = 0;
     BO.count(changed === true).then((c) => {
-      if (!c && countTries < COUNT_RETRY_MS.length && window.SalaLive?.serving()) {
+      if (c) askRunners();
+      if (!c &&countTries < COUNT_RETRY_MS.length && window.SalaLive?.serving()) {
         clearTimeout(countRetry);
         countRetry = setTimeout(() => { if (!document.hidden) paintOpen(true, true); }, COUNT_RETRY_MS[countTries++]);
       }
@@ -345,8 +372,11 @@
     const on = here === "" || here === "#chat" || here.startsWith("#s=") ? "chat" : here === "#sessions" ? "overview" : here === "#jobs" || here.startsWith("#job=") ? "jobs" : ["#machines", "#usage"].includes(here) ? here.slice(1) : "";
     for (const a of links) { if (a.id === "v3-go-" + on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
     for (const a of Object.values(B)) { if (a.dataset.view && a.dataset.view === here) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
+    // the runners page is a board page with an entry of its own: it marks Runners, never the Board
+    const atRunners = !!(addr && addr.board && addr.board.runners(here));
+    if (runners) { if (atRunners) runners.setAttribute("aria-current", "page"); else runners.removeAttribute("aria-current"); }
     const tabBoard = tabs.querySelector("#v3-tab-board");
-    if (tabBoard) { if (here.startsWith("#board=")) tabBoard.setAttribute("aria-current", "page"); else tabBoard.removeAttribute("aria-current"); }
+    if (tabBoard) { if (here.startsWith("#board=") && !atRunners) tabBoard.setAttribute("aria-current", "page"); else tabBoard.removeAttribute("aria-current"); }
     for (const a of [tabChat, tabOvw, tabJobs].filter(Boolean)) { if (a.id === "v3-tab-" + on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
   }
   mark.addEventListener("click", () => { if (typeof setDrawer === "function") setDrawer(false); });

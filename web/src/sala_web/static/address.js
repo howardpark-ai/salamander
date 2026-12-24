@@ -235,6 +235,7 @@
       if (!href) return href;
       try { const v = BOARD.view(new URL(href, location.href)); return v ? url(v) : href; } catch { return href; }
     },
+    runners: (view) => /^#board=(?:\/[A-Za-z][\w-]*)?\/runners\/?(?:\?|%23|$)/.test(view),   // the runners page, which has its own sidebar entry and name
   };
 
   /* A push's link is `<view>#m=<id>`: the id of a message of that view's thread (its data-uuid). It names no view (path() has none), so the view is the path's
