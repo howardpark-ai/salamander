@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 from starlette.testclient import TestClient
 
+from helpers_no_stream import NO_STREAM
 from sala_web import credit as CR
 from sala_web import sessions as S
 from sala_web import swr as SWR
@@ -678,7 +679,7 @@ def test_the_page_asks_for_the_spend_at_most_every_15_minutes(page_app, browser)
     url = page_app["start"](saved_credit=spend(1, 2), saved_age_h=0)
     page_app["gate"].set()
     browser.send("Page.enable")
-    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": INTERVALS})
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": NO_STREAM + INTERVALS})
     open_overview(browser, url)
     assert wait_for(browser, "!!document.querySelector('#q-cards .c-card:not(.q-pending) .c-today')")
     time.sleep(0.5)

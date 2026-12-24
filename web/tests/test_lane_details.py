@@ -288,7 +288,8 @@ def test_on_a_phone_back_from_the_lane_page_is_the_overview_it_was_opened_from(s
 def test_a_session_opened_from_the_lane_page_comes_back_to_it_in_a_browser(stub_sala, served, browser):
     open_app(browser, served, "#sessions", width=1280)
     tap(browser, "a.q-details[href='lane/subscription-1']")
-    assert wait_for(browser, "!!document.querySelector('#ld-table a[href^=\"s/\"]')")
+    # the record arrives on its own and moves the table down: the tap waits for it too
+    assert wait_for(browser, "!!document.querySelector('#ld-record dl') && !!document.querySelector('#ld-table a[href^=\"s/\"]')")
     tap(browser, "#ld-table a[href^='s/']")
     h = hist(browser)
     assert h["hash"].startswith("#s=") and not h["overview"], h

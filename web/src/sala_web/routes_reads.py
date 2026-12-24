@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import time
 from pathlib import Path
+from typing import Awaitable, Callable
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
@@ -70,12 +71,10 @@ async def rows_doc(st, settings, _live_and_sleeping) -> dict:
     return {"scopes": scopes, "groups": [g for sc in scopes for g in sc["groups"]], "rolesError": st.roles.last_error}
 
 
-def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset) -> list[Route]:
+def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[str, Callable[[], Awaitable[object]]]:
+    """The Overview's answers, each what its GET sends: the routes below serve them, and the page's stream (routes_stream.py) reads them."""
     # the Overview's three stackshot reads, each a command that takes hundreds of milliseconds once its cache expires
     last_roles, last_roster, last_types = LastAnswer(st.roles.get), LastAnswer(st.roster.get), LastAnswer(st.pages.types)
-
-    async def list_sessions(request: Request) -> Response:
-        return JSONResponse(await rows_doc(st, settings, _live_and_sleeping))
 
     def _overview_rows(r: dict[str, dict], roster: dict, types: dict[str, str] | None) -> list[dict]:
         # the Board column is each agent's own board from stackshot's roster, never the home board's by default
@@ -111,18 +110,15 @@ def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset)
                                        None if own else default))
         return rows
 
-    async def overview(request: Request) -> Response:
+    async def overview() -> object:
         r, roster, types = await asyncio.gather(last_roles.get(), last_roster.get(), last_types.get())
         rows = await run_in_threadpool(_overview_rows, r, roster, types)
-        return JSONResponse({"sessions": rows, "rolesError": st.roles.last_error, "rosterError": st.roster.last_error}, headers={"Cache-Control": "no-store"})
+        return {"sessions": rows, "rolesError": st.roles.last_error, "rosterError": st.roster.last_error}
 
-    async def get_lane_names(request: Request) -> Response:
-        return JSONResponse(await st.lane_names.get(), headers={"Cache-Control": "no-store"})
+    async def quota() -> object:
+        return {"lanes": await st.quota.get(dormant_lanes())}
 
-    async def get_quota(request: Request) -> Response:
-        return JSONResponse({"lanes": await st.quota.get(dormant_lanes())}, headers={"Cache-Control": "no-store"})
-
-    async def get_credit(request: Request) -> Response:
+    async def credit() -> object:
         # the API key's spend is the card's figure whether the lane is active or dormant (a dormant lane still shows its
         # period's spend): the same cache and the same Admin API read, at most every 15 minutes (a read of the org's cost report
         # with the admin key, which is not the inference key whose credit ran out); the dormant record is added beside it
@@ -132,9 +128,9 @@ def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset)
         d = dormant_lanes().get("api") or AC.refusal()
         if d:
             out.update({"lane": "api", "dormant": d})
-        return JSONResponse(out, headers={"Cache-Control": "no-store"})
+        return out
 
-    async def get_spend(request: Request) -> Response:
+    async def spend() -> object:
         # the count is from this machine's own transcripts and asks nobody anything, so a dormant lane keeps its figures;
         # its entry only gains "dormant" (a dormant lane the count has not reached yet is just {lane, dormant}: the card says pending)
         out = st.spend.get()
@@ -161,11 +157,26 @@ def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset)
             out["lanes"] = [{**x, "aws": counts} if x.get("lane") == "bedrock" else x for x in out["lanes"]]
             if counts.get("refreshing") or counts.get("state") == "pending":
                 out["refreshing"] = True   # the page asks again shortly, so the counts replace the transcripts' figures as soon as they land
-        return JSONResponse(out, headers={"Cache-Control": "no-store"})
+        return out
 
-    async def get_bedrock_key(request: Request) -> Response:
+    async def bedrock() -> object:
         # the temporary Bedrock key card: {"on": false} (and no call to CloudWatch) unless SALA_BEDROCK_SM_CARD is on; else the last read at once
-        return JSONResponse(st.bedrock_key.get(weekly_reset()), headers={"Cache-Control": "no-store"})
+        return st.bedrock_key.get(weekly_reset())
+
+    return {"overview": overview, "quota": quota, "credit": credit, "spend": spend, "bedrock": bedrock}
+
+
+def routes(st, settings, owned, _live_and_sleeping, reads: dict) -> list[Route]:
+    async def list_sessions(request: Request) -> Response:
+        return JSONResponse(await rows_doc(st, settings, _live_and_sleeping))
+
+    def answer(name: str):
+        async def get(request: Request) -> Response:
+            return JSONResponse(await reads[name](), headers={"Cache-Control": "no-store"})
+        return get
+
+    async def get_lane_names(request: Request) -> Response:
+        return JSONResponse(await st.lane_names.get(), headers={"Cache-Control": "no-store"})
 
     async def get_usage(request: Request) -> Response:
         # the Usage analysis tab (usage.py): the last saved count at once, whoever asks and however old it is (the daily job, usage_job.py, counts);
@@ -252,12 +263,12 @@ def routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset)
     return [
         Route("/api/sessions", list_sessions),
         Route("/api/resolve/{ref:path}", resolve_ref),
-        Route("/api/overview", overview),
+        Route("/api/overview", answer("overview")),
         Route("/api/lane-names", get_lane_names),
-        Route("/api/quota", get_quota),
-        Route("/api/credit", get_credit),
-        Route("/api/spend", get_spend),
-        Route("/api/bedrock-key", get_bedrock_key),
+        Route("/api/quota", answer("quota")),
+        Route("/api/credit", answer("credit")),
+        Route("/api/spend", answer("spend")),
+        Route("/api/bedrock-key", answer("bedrock")),
         Route("/api/schedules", owned(get_schedules)),
         Route("/api/schedules/{job}/runs", owned(get_job_runs)),
         Route("/api/machines", owned(get_machines)),

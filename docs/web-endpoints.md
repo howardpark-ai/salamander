@@ -262,7 +262,7 @@ none itself):
                                   {"running": false} when the pane no longer shows it. A reply or a model's own Bash call that
                                   shows "esc to interrupt" is not one. A stream that opens or reconnects during a command sends
                                   it right after its "reset"; a client that does not know the event ignores it
-  GET  /api/stream?watch=<topics>&page=<id>[&pid=<pid>&backlog=0[&all=1]][&name=<session>]
+  GET  /api/stream?watch=<topics>&page=<id>[&pid=<pid>&backlog=0[&all=1]][&name=<session>][&lane=<id>]
                                   SSE: an open page's one stream, in place of its timers (static/live.js). With pid it
                                   carries that session's events as GET /api/s/<pid>/stream does. For each watched topic it says
                                   "changed" {"topic"}: once at the open, then when the answer of the route the topic stands for
@@ -271,7 +271,13 @@ none itself):
                                   at most once in 10 s. Topics: rows (/api/sessions), chat (/api/chat), board
                                   (/api/board-items), config (/api/config), push (/api/push, owner), dialog, logincard (owner,
                                   switch) and usagecard (owner, switch) (each of these three needs pid), outbox (needs name, no
-                                  pid). A topic keeps its route's guard, asked at the open and every 2 s; a request that is signed
+                                  pid), overview (/api/overview, looked for and limited as rows), lane (/api/lanes/<id>,
+                                  owner, needs lane), and quota, credit, spend, bedrock (/api/bedrock-key) and gone
+                                  (/api/push/gone, owner), whose "changed" carries the route's answer as "doc", so the page
+                                  asks nothing for it. lane, the usage cards and gone are read again after a minute (the
+                                  cards after 2 s while the server refreshes them; gone also when the notifier's state file
+                                  changes). The first "doc" a stream carries comes from a read begun after it opened; with a read that
+                                  failed there is none, and the page reads the route. A topic keeps its route's guard, asked at the open and every 2 s; a request that is signed
                                   in no more ends the stream. Before a notification goes, with no page known to be visible, the
                                   owner's stream with a `page` id says "changed" {"topic": "here"} and the page answers with POST
                                   /api/push/presence; a stream that gets no answer in 5 s holds nothing back (a render through the

@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from starlette.testclient import TestClient
 
+from helpers_no_stream import NO_STREAM
 from sala_web import sessions as S
 from sala_web import spend as SPD
 from helpers_lane_cards_nowrap import MEASURE, WIDTHS, report, viewport
@@ -250,7 +251,7 @@ def test_a_count_that_cannot_be_made_says_so_on_the_card_and_never_a_blank(world
 
 def test_before_the_first_count_the_card_is_quiet(world, page, browser):
     browser.send("Page.enable")
-    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": """(() => { const real = window.fetch.bind(window);
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": NO_STREAM + """(() => { const real = window.fetch.bind(window);
       window.fetch = (url, opts) => String(url).startsWith("api/spend") ? Promise.resolve(new Response(JSON.stringify({ pending: true, lanes: [] }),
         { headers: { "Content-Type": "application/json" } })) : real(url, opts); })();"""})
     open_overview(browser, page())
@@ -289,7 +290,7 @@ WIDE["lanes"].append({**WIDE["lanes"][0], "lane": "bedrock"})   # bedrock carrie
 
 
 def wide_stub(answer) -> str:
-    return """(() => { const real = window.fetch.bind(window); window.fetch = (url, opts) => String(url).startsWith("api/spend")
+    return NO_STREAM + """(() => { const real = window.fetch.bind(window); window.fetch = (url, opts) => String(url).startsWith("api/spend")
       ? Promise.resolve(new Response(JSON.stringify(%s), { headers: { "Content-Type": "application/json" } })) : real(url, opts); })();""" % json.dumps(answer)
 
 

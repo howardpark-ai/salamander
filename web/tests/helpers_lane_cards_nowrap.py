@@ -3,6 +3,7 @@
 import json
 from datetime import datetime, timedelta, timezone
 
+from helpers_no_stream import NO_STREAM
 from helpers_lane_dormant import FRI
 from test_credit import wait_for
 
@@ -117,7 +118,7 @@ def extreme_stub(credit: dict) -> str:
         {"lane": "bedrock", "plan": "Enterprise (20x)", "error": "no sign-in on this lane"},
         {"lane": "aws-platform", "plan": "Enterprise (20x)", "dormant": {"reason": "Usage check refused (Alex, Tue Jan 6th)", "since": FRI}},
     ]}
-    return """(() => { const real = window.fetch.bind(window);
+    return NO_STREAM + """(() => { const real = window.fetch.bind(window);
       const answer = (o) => Promise.resolve(new Response(JSON.stringify(o), { headers: { "Content-Type": "application/json" } }));
       window.fetch = (url, opts) => String(url).startsWith("api/quota") ? answer(%s) : String(url).startsWith("api/credit") ? answer(%s) : real(url, opts);
     })();""" % (json.dumps(quota), json.dumps(credit))

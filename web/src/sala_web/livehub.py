@@ -33,12 +33,14 @@ class Topic:
     look: float = LOOK_EVERY
     gap: float = 0.0                                          # the shortest time between two `changed` of one stream
     owner: bool = False                                       # the route it stands for is the owner's
+    push: bool = False                                        # the stream's `changed` carries the answer: the page asks nothing for it
+    volatile: frozenset = VOLATILE                            # the fields that say no change
 
 
-def fingerprint(doc: object) -> str:
+def fingerprint(doc: object, volatile: frozenset = VOLATILE) -> str:
     def steady(v: object) -> object:
         if isinstance(v, dict):
-            return {k: steady(x) for k, x in v.items() if k not in VOLATILE}
+            return {k: steady(x) for k, x in v.items() if k not in volatile}
         if isinstance(v, list):
             return [steady(x) for x in v]
         return v
@@ -79,8 +81,10 @@ def dir_stamp(*dirs: Path) -> tuple:
 @dataclass
 class _Watch:
     fp: str | None = None
+    doc: object = None            # the answer fp was taken from
     looked: float | None = None
     read_at: float = 0.0
+    done_at: float = float("-inf")   # when the last finished read began
     ttl: float = 0.0
     stamp: object = None
     task: asyncio.Task | None = None
@@ -91,8 +95,12 @@ class Hub:
         self._clock = clock
         self._watches: dict[str, _Watch] = {}
 
-    def look(self, key: str, topic: Topic) -> str | None:
-        """The fingerprint of the last read of this source (None until one has finished), starting another when one is due."""
+    def now(self) -> float:
+        return self._clock()
+
+    def look(self, key: str, topic: Topic, since: float | None = None) -> str | None:
+        """The fingerprint of the last read of this source (None until one has finished), starting another when one is due.
+        With `since` (by now()), None until a read begun at or after it has finished, and one is started for it."""
         w = self._watches.get(key)
         if w is None:
             while len(self._watches) >= WATCHES_MAX:
@@ -100,26 +108,32 @@ class Hub:
             w = self._watches[key] = _Watch()
         now = self._clock()
         if w.task is None and w.looked is not None and now - w.looked >= max(FORGET_S, 2 * topic.look):
-            w.fp = None
-        if w.task is None and (w.looked is None or now - w.looked >= topic.look):
+            w.fp = w.doc = None
+        stale = since is not None and w.done_at < since
+        if w.task is None and (stale or w.looked is None or now - w.looked >= topic.look):
             w.looked = now
             try:
                 stamp = topic.stamp()
             except OSError:
                 stamp = None
-            if w.fp is None or stamp != w.stamp or now - w.read_at >= w.ttl:
+            if stale or w.fp is None or stamp != w.stamp or now - w.read_at >= w.ttl:
                 w.stamp, w.read_at = stamp, now
                 w.task = asyncio.get_running_loop().create_task(self._read(key, w, topic))
-        return w.fp
+        return None if since is not None and w.done_at < since else w.fp
+
+    def doc(self, key: str) -> object:
+        """The answer of the last read that succeeded, None with none."""
+        w = self._watches.get(key)
+        return w.doc if w else None
 
     async def _read(self, key: str, w: _Watch, topic: Topic) -> None:
         try:
             doc = await topic.read()
             w.ttl = topic.every(doc) if callable(topic.every) else topic.every
-            w.fp = fingerprint(doc)
+            w.fp, w.doc = fingerprint(doc, topic.volatile), doc
         except Exception as e:      # noqa: BLE001 - a source that cannot be read keeps its last answer; the page's own read says what is wrong
             log.warning("stream: could not read %s: %s", key.partition(":")[0], type(e).__name__)
             w.ttl = topic.every(None) if callable(topic.every) else topic.every
-            w.fp = w.fp or "unread"
+            w.fp, w.doc = w.fp or "unread", None   # no stream that opens is handed an answer from before the failure
         finally:
-            w.task = None
+            w.task, w.done_at = None, w.read_at

@@ -519,12 +519,18 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     async def get_lane(request: Request) -> Response:
-        # a lane's details page: its record from sala's lane table (`sala lane --json`, read-only; lanes.py takes
-        # every file path out of it), and its state from lane-state.tsv. A table sala cannot print is {"record": null,
-        # "error"}: the page says so and still shows the rest from the answers it already has
         lane = request.path_params["lane"]
         if not LN.LANE_ID_RE.match(lane):
             return _err(400, "that is no lane id")
+        doc = await lane_doc(lane)
+        if doc is None:
+            return _err(404, "sala's lane table has no such lane")
+        return JSONResponse(doc, headers={"Cache-Control": "no-store"})
+
+    async def lane_doc(lane: str) -> dict | None:
+        # a lane's details page: its record from sala's lane table (`sala lane --json`, read-only; lanes.py takes
+        # every file path out of it), and its state from lane-state.tsv. A table sala cannot print is {"record": null,
+        # "error"}: the page says so and still shows the rest from the answers it already has
         canonical = LS.norm(lane)
         rows, error = None, None
         try:
@@ -539,13 +545,12 @@ def create_app(settings: Settings | None = None) -> Starlette:
             error = str(e)
         record = LN.record_of(rows, lane) if rows is not None else None
         if rows is not None and record is None:
-            return _err(404, "sala's lane table has no such lane")
+            return None
         row = dormant_lanes().get(canonical)
         # as api/credit: with no api row in sala's record, a refusal in the shared API-credit record shows the api lane dormant
         refused = AC.refusal() if canonical == "api" and not row else None
         state = LN.state_of(record, row, refused)
-        return JSONResponse({"lane": canonical, "record": record, "state": state, "error": error},
-                            headers={"Cache-Control": "no-store"})
+        return {"lane": canonical, "record": record, "state": state, "error": error}
 
     def _session(request: Request) -> S.Session | None:
         try:
@@ -802,6 +807,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if gone := notifier.store.remove_device("app"):
             log.info("push: app subscription dropped on sign-out: count=%d", gone)
 
+    reads = routes_reads.docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset)   # the Overview's answers: its routes and the page's stream
+
     routes = [
         # the page is served at the root and at each view's path; /v3, /v3/<path>, /old and /old/<path> (addresses of before) are a 302 to the same path without the prefix
         *routes_pages.routes(settings, owners, owned, _page, st.prefs_path),   # the pages: the root and each view, the /v3 and /old redirects (addresses of before), /chat, the terminal (routes_pages.py)
@@ -822,14 +829,15 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/account", api_account),
         Route("/api/account/name", put_account_name, methods=["PUT"]),
         Route("/sessions", sessions_page),
-        *routes_reads.routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset),   # the read-only JSON APIs (routes_reads.py)
+        *routes_reads.routes(st, settings, owned, _live_and_sleeping, reads),   # the read-only JSON APIs (routes_reads.py)
         *routes_jobs.routes(st, settings, owned, owners, read_json_post),   # the recurring jobs of both machines and their on/off switch (routes_jobs.py)
         Route("/api/search", get_search),
         Route("/api/lanes/{lane}", owned(get_lane)),
         *routes_item.routes(st, _live_and_sleeping, read_json_post, owned),   # the board items, v3 item and canvas, color combos (routes_item.py)
         *routes_transcript.routes(st, settings, _session, _own_pane, page_versions),   # the transcript and stream routes (routes_transcript.py)
         *routes_stream.routes(st, settings, owners, notifier, _own_pane, page_versions, live_and_sleeping=_live_and_sleeping, chat_doc=_chat_doc,
-                              config_doc=config_doc, session_named=_session_named),   # the page's one stream (routes_stream.py)
+                              config_doc=config_doc, session_named=_session_named,
+                              reads=reads, lane_doc=lane_doc),   # the page's one stream (routes_stream.py)
         *routes_send.routes(st, _session, upload_path, _duplicate, _send_locked, lambda: LINE_PATIENCE),   # the page's send to a session (routes_send.py)
         *routes_stop.routes(st, settings, _session, _own_pane, _bang_screen, _readiness, lambda: STOP_WAIT, lambda: SEND_NOW_WINDOW),   # stop a ! command, send the waiting messages now (routes_stop.py)
         *routes_dialog.routes(st, settings, _session, _own_pane),   # the question or dialog card and its answer (routes_dialog.py)

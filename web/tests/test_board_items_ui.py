@@ -99,7 +99,7 @@ def test_the_one_reader_that_stays_is_still_in_the_script():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     assert 'fetch("api/board-items"' in js and "async function loadBoard()" in js
     assert "function sdItemRows()" in js and "board.sessions" in js and "rows: sdItemRows" in js
-    assert 'setInterval(() => { if (!document.hidden && document.body.classList.contains("new-open")) loadBoard(); }, BOARD_MS);' in js and "const BOARD_MS = 60000;" in js
+    assert 'setInterval(() => { if (!document.hidden && !resting() && document.body.classList.contains("new-open")) loadBoard(); }, BOARD_MS);' in js and "const BOARD_MS = 60000;" in js
 
 
 # ── the page ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -177,24 +177,26 @@ window.__advance = (ms) => { for (const { fn, ms: every } of [...window.__iv.val
 })();"""
 
 
-def test_the_page_asks_for_the_board_once_a_minute_while_the_new_session_page_is_open(served, browser):
+def test_with_no_stream_the_page_asks_for_the_board_once_a_minute_while_the_new_session_page_is_open(served, browser):
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": INTERVALS})
     open_page(browser, served, f"#s={FAKE}")
     browser.wait_ready(CHAT_READY)
+    browser.evaluate("SalaLive.serving = () => false; ''")   # with a stream up the timer asks nothing (test_idle_requests_ui.py)
     browser.evaluate("window.__advance(60000); ''")
     time.sleep(0.5)
     assert browser.evaluate("window.__boardCalls") == 0   # a session's view asks for none: not with the load, not by the minute
     browser.evaluate("go('#side='); ''")
     assert browser.evaluate(WAIT_BOARD)
     time.sleep(0.5)
-    assert browser.evaluate("window.__boardCalls") == 1   # once, as the New session page opens
+    opened = browser.evaluate("window.__boardCalls")
+    assert 1 <= opened <= 2   # as the New session page opens, and once more at its stream's first word
     browser.evaluate("window.__advance(60000 - 1); ''")
     time.sleep(0.3)
-    assert browser.evaluate("window.__boardCalls") == 1
+    assert browser.evaluate("window.__boardCalls") == opened
     browser.evaluate("window.__advance(60000); ''")
     time.sleep(0.3)
-    assert browser.evaluate("window.__boardCalls") == 2   # the next minute: one
+    assert browser.evaluate("window.__boardCalls") == opened + 1   # the next minute: one
     assert browser.evaluate("[...window.__iv.values()].some((v) => v.ms === 60000)")
     # a failed poll changes nothing the page holds, and shows no error on the page
     before = browser.evaluate("JSON.stringify(board.sessions)")

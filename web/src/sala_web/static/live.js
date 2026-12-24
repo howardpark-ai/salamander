@@ -1,7 +1,7 @@
 "use strict";
 /* A page's one stream (GET /api/stream, routes_stream.py), in place of the page's timers. While serving() says it is up the timers that
    stand for its topics do nothing; with it down they run as they always did. A `changed {topic}` event calls what on(topic, fn) registered, and
-   that reads the topic's own route. A hidden page holds no stream; a shown one opens a new one, which says every watched topic again.
+   that reads the topic's own route, or takes the `doc` the event carries (fn's argument). A hidden page holds no stream; a shown one opens a new one, which says every watched topic again.
 
    source(url) is an EventSource to the rest of the page: addEventListener, close and readyState. It differs in that it connects again by itself,
    after a silence as well as after an error. */
@@ -25,7 +25,7 @@
     t.busy = true;
     let ok = true;
     for (const fn of t.fns) {
-      try { if ((await fn()) === false) ok = false; } catch { ok = false; }
+      try { if ((await fn(t.doc)) === false) ok = false; } catch { ok = false; }
     }
     t.busy = false;
     if (t.again) { t.again = false; run(t); return; }
@@ -34,9 +34,9 @@
     t.timer = setTimeout(() => run(t), wait);
   }
   function changed(e) {
-    let t;
-    try { t = topics.get(JSON.parse(e.data).topic); } catch { return; }
-    if (t) { t.tries = 0; run(t); }
+    let d, t;
+    try { d = JSON.parse(e.data); t = topics.get(d.topic); } catch { return; }
+    if (t) { t.tries = 0; t.doc = d.doc; run(t); }
   }
 
   // `reopen`: an answer that is no stream (the browser gives up) is asked again here; without it the source reads CLOSED and its owner decides
