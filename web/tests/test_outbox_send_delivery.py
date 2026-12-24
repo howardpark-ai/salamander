@@ -13,7 +13,7 @@ from sala_web import outbox as OB
 from sala_web import sessions as S
 from sala_web import transcript as TR
 from sala_web.app import create_app
-from helpers_outbox_send import NAME, PANE, SID, VIDEO_REF, append, cancel, cleared, env, filler, iso, other_line, queued_before, transcript, until, user_line
+from helpers_outbox_send import NAME, PANE, SID, VIDEO_REF, append, append_at_once, cancel, cleared, env, filler, iso, other_line, queued_before, transcript, until, user_line
 
 
 def test_the_page_asking_twice_with_one_cid_sends_one_message(env):
@@ -185,7 +185,7 @@ def read_before_spy(env) -> list:
 def test_a_video_message_whose_row_is_far_back_in_a_long_transcript_becomes_delivered(env):
     """The row for the stored path is more than 120 messages back: the tail page alone never shows it."""
     e = queued_before(env, "", env.pid, S.proc_start(env.pid), uploads=(VIDEO_REF,))
-    append(transcript(env), [user_line(f"/srv/u/uploads/{VIDEO_REF}", e["sentAt"] + 400, "00000000-0000-4000-8000-0000000fffff")]
+    append_at_once(transcript(env), [user_line(f"/srv/u/uploads/{VIDEO_REF}", e["sentAt"] + 400, "00000000-0000-4000-8000-0000000fffff")]
            + filler(300, e["sentAt"] + 1000))
     assert until(lambda: [m["state"] for m in env.msgs()] == ["delivered"], 40.0), env.msgs()
     assert env.pane.submitted == []
@@ -195,7 +195,7 @@ def test_a_video_message_never_delivered_stays_queued_and_the_read_back_stops_at
     queued_before(env, "", env.pid, S.proc_start(env.pid), uploads=(VIDEO_REF,))
     calls = read_before_spy(env)
     n = OB.PAGE_N * (OB.BACK_PAGES + 5)
-    append(transcript(env), filler(n, int(time.time() * 1000) + 5000))        # every line is newer than the message: no start to find
+    append_at_once(transcript(env), filler(n, int(time.time() * 1000) + 5000))        # every line is newer than the message: no start to find
     assert until(lambda: len(calls) >= OB.BACK_PAGES, 40.0)   # the read-back walks many pages: a loaded runner needs more than 10 s
     time.sleep(0.6)
     assert len(calls) == OB.BACK_PAGES, "the pages read back are bounded"

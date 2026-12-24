@@ -287,6 +287,12 @@ def append(path: Path, lines: list[dict]) -> None:
         for d in lines:
             f.write(json.dumps(d) + "\n")
 
+def append_at_once(path: Path, lines: list[dict]) -> None:
+    """append() in one step: the running outbox reads the file as it was or as it is after, never half written."""
+    tmp = path.with_name(path.name + ".part")
+    tmp.write_text((path.read_text() if path.exists() else "") + "".join(json.dumps(d) + "\n" for d in lines))
+    os.replace(tmp, path)
+
 def queued_before(env, text: str, pid: int, proc_start: str | None, uploads: tuple = ()) -> dict:
     """An entry the outbox typed earlier, by a process that is gone (or is this one)."""
     # The entry is made apart and put into the running outbox already queued, in one step. `box.add` then `box.update` leaves a held entry in

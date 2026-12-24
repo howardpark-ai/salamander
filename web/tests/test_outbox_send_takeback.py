@@ -11,7 +11,7 @@ from sala_web import outbox as OB
 from sala_web import sendcore as SC
 from sala_web import sessions as S
 from sala_web import tmuxio as T
-from helpers_outbox_send import NAME, VIDEO_REF, append, cancel, cleared, env, filler, other_line, queued_before, settled, transcript, until, user_line
+from helpers_outbox_send import NAME, VIDEO_REF, append, append_at_once, cancel, cleared, env, filler, other_line, queued_before, settled, transcript, until, user_line
 
 
 @pytest.fixture(autouse=True)
@@ -412,7 +412,7 @@ def test_a_queued_message_with_an_upload_is_not_taken_back_and_nothing_is_presse
 
 def test_cancel_of_a_queued_video_the_transcript_shows_far_back_is_too_late_and_the_chip_clears(env):
     e = queued_before(env, "", env.pid, S.proc_start(env.pid), uploads=(VIDEO_REF,))
-    append(transcript(env), [user_line(f"/srv/u/uploads/{VIDEO_REF}", e["sentAt"] + 400, "00000000-0000-4000-8000-0000000fffff")]
+    append_at_once(transcript(env), [user_line(f"/srv/u/uploads/{VIDEO_REF}", e["sentAt"] + 400, "00000000-0000-4000-8000-0000000fffff")]
            + filler(300, e["sentAt"] + 1000))
     r = cancel(env, e["id"])
     assert r.status_code == 409 and r.json()["tooLate"] is True and r.json()["state"] == "delivered", r.text
