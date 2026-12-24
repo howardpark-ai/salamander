@@ -15,6 +15,7 @@ Held, at a desktop and a phone size:
   - a job's own page (/jobs/<name>): its facts and every run with the time, the length in words and the result in words, the one line of what a run
     processed only for a run whose record has it, and a failed run with its result and the reason; a table at a desktop width, a card a run at 390 px;
   - the open row has the same columns, and its All runs link opens that page in place (no reload), with a link back to the list.
+  - two views and four tabs list their own jobs, a failed one-off has a red border, explanations open on a click and the words follow the language.
 All names are invented."""
 
 from __future__ import annotations
@@ -928,3 +929,121 @@ def test_each_copy_has_its_own_controls_and_a_safety_job_asks_before_it_is_switc
     assert wait_for(browser, part("box-a", ".jb-swerr") + " !== null", 10.0)
     assert "did not answer" in browser.evaluate(part("box-a", ".jb-swerr") + ".textContent")
     assert browser.evaluate("window.__posts[1]") == ["api/jobs/nightly-backup/run", {"machine": "box-a"}]
+
+
+# ---- the views and the tabs -------------------------------------------------------------------------------------------------------
+
+def tabbed(name, view="mine", tab="recurring", result="ok", **more):
+    row = {**FAKE["jobs"][0], "name": name, "use": "", "group": None, "view": view, "tab": tab, "last": {"result": result, "summary": "", "when": "today 03:00"}}
+    return {**row, **more}
+
+
+TABBED = {"machines": FAKE["machines"], "groups": [], "jobs": [
+    tabbed("often"), tabbed("on-change", tab="condition"), tabbed("once-broke", tab="oneoff", result="failed"), tabbed("once-fine", tab="oneoff"),
+    tabbed("done-once", tab="history", state="off"), tabbed("keeper", view="server"),
+    tabbed("far-only", machine="box-b", machines=["box-b"], switchable=False, readonly=True, copies=[]),
+]}
+NAMES = "[...document.querySelectorAll('#jb-sections .jb-row')].map((e) => e.dataset.key.split('/')[1]).sort()"
+
+
+def tabbed_at(browser, served, monkeypatch, size):
+    open_at(browser, served, monkeypatch, "/jobs", size, "light", scripts=[stub_for(TABBED)], ready="")
+    assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-row').length === 2", 20.0), browser.evaluate("document.getElementById('jobs-pane').textContent")
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+def test_each_view_and_tab_lists_its_own_jobs(served, browser, monkeypatch, size):
+    tabbed_at(browser, served, monkeypatch, size)
+    words = lambda sel: browser.evaluate(f"[...document.querySelectorAll('{sel}')].map((e) => e.textContent)")
+    assert words(".jb-view") == ["My jobs (6)1", "Server (admin only) (1)"]
+    assert words(".jb-tab") == ["Recurring (2)", "Condition (1)", "One-off (2)1", "History (1)"]
+    assert browser.evaluate(NAMES) == ["far-only", "often"]
+    for tab, names in (("condition", ["on-change"]), ("oneoff", ["once-broke", "once-fine"]), ("history", ["done-once"])):
+        browser.evaluate(f"document.querySelector('.jb-tab[data-tab=\"{tab}\"]').click(); ''")
+        assert browser.evaluate(NAMES) == names, tab
+        assert browser.evaluate(f"document.querySelector('.jb-chip[data-f=all]').textContent") == f"All ({len(names)})"
+    assert browser.evaluate("document.querySelectorAll('#jb-sections .jb-sw, #jb-sections .jb-run').length") == 0, "a finished job has no switch"
+    assert "Finished" in browser.evaluate("document.querySelector('#jb-sections .jb-row .jb-c-onoff').textContent")
+    browser.evaluate("document.querySelector('.jb-view[data-view=server]').click(); document.querySelector('.jb-tab[data-tab=recurring]').click(); ''")
+    assert browser.evaluate(NAMES) == ["keeper"]
+    assert browser.evaluate("document.documentElement.scrollWidth <= innerWidth"), "no sideways scroll"
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+def test_a_failed_one_off_has_a_red_border_and_explanations_open_on_a_click(served, browser, monkeypatch, size):
+    tabbed_at(browser, served, monkeypatch, size)
+    shown = "[...document.querySelectorAll('#jobs-pane .jb-pop')].filter((e) => !e.hidden).map((e) => e.id)"
+    assert browser.evaluate(shown) == []
+    browser.evaluate("document.querySelector('#jb-tabs .jb-th').click(); ''")
+    assert browser.evaluate(shown) == ["jb-help-tabs"]
+    assert "red border" in browser.evaluate("document.getElementById('jb-help-tabs').textContent")
+    assert browser.evaluate("(() => { const r = document.getElementById('jb-help-tabs').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })()")
+    browser.evaluate("document.querySelector('#jb-views .jb-th').click(); ''")
+    assert browser.evaluate(shown) == ["jb-help-views"]
+    browser.evaluate("document.querySelector('.jb-tab[data-tab=oneoff]').click(); ''")
+    where = "#jb-sections .jb-row" if size == DESKTOP else "#jb-sections .jb-pr"
+    outline = browser.evaluate(f"[...document.querySelectorAll('{where}')].map((e) => [e.dataset.key, getComputedStyle(e).outlineStyle, getComputedStyle(e).outlineColor])")
+    by = {k.split("/")[1]: (style, color) for k, style, color in outline}
+    red = browser.evaluate("(() => { const p = document.createElement('i'); p.style.color = 'var(--error)'; document.getElementById('jobs-pane').append(p); const c = getComputedStyle(p).color; p.remove(); return c; })()")
+    assert by["once-broke"] == ("solid", red) and by["once-fine"][0] == "none", by
+
+
+def test_view_only_says_why_on_a_click_and_the_words_follow_the_language(served, browser, monkeypatch):
+    tabbed_at(browser, served, monkeypatch, DESKTOP)
+    row = "#jb-sections .jb-row[data-key=\"box-b/far-only\"]"
+    assert browser.evaluate(f"document.querySelectorAll('{row} .jb-sw').length") == 0
+    browser.evaluate(f"document.querySelector('{row} .jb-ro').click(); ''")
+    assert browser.evaluate(f"(() => {{ const p = document.querySelector('{row} .jb-pop'); return !p.hidden && p.textContent.length > 20; }})()")
+    assert browser.evaluate(f"document.querySelectorAll('#jb-sections .jb-xr').length") == 0, "the click does not open the row"
+    browser.evaluate("SalaI18n.setLang('ko'); ''")
+    for sel in (".jb-view", ".jb-tab"):
+        assert all(any("\uac00" <= c <= "\ud7a3" for c in w) for w in browser.evaluate(f"[...document.querySelectorAll('{sel}')].map((e) => e.textContent)"))
+
+
+NO_RECORD = """(() => { const inner = window.fetch;
+  window.fetch = (url, o) => (String(url).startsWith("api/schedules/done-once/runs")
+    ? Promise.resolve(new Response('{"ok": false, "error": "no such job"}', { status: 404 })) : inner(url, o)); })()"""
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+def test_a_record_row_with_no_run_record_says_no_run_yet(served, browser, monkeypatch, size):
+    copy = {"machine": "box-a", "state": "off", "readonly": False, "switchable": False, "last": None}   # this machine's, as jobrecords.py makes it
+    row = tabbed("done-once", tab="history", state="off", readonly=True, switchable=False, last=None, copies=[copy])
+    fake = {**TABBED, "jobs": [tabbed("often"), tabbed("often-too"), row]}
+    open_at(browser, served, monkeypatch, "/jobs", size, "light", scripts=[stub_for(fake), NO_RECORD], ready="")
+    assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-row').length === 2", 20.0)
+    browser.evaluate("document.querySelector('.jb-tab[data-tab=history]').click(); ''")
+    if size == DESKTOP:
+        browser.evaluate("document.querySelector('#jb-sections .jb-row .jb-chev').click(); ''")
+        box = "document.querySelector('#jb-sections .jb-xr')"
+    else:   # the phone's list has no runs: the row's link opens the job's page
+        browser.evaluate("document.querySelector('#jb-sections .jb-pn').click(); ''")
+        browser.evaluate("document.querySelector('#jb-sections .jb-allrun').click(); ''")
+        box = "(document.querySelector('.jb-jobhead') && document.getElementById('jobs-pane'))"
+    assert wait_for(browser, f"!!{box} && !/Loading/.test({box}.textContent)", 10.0)
+    said = browser.evaluate(f"{box}.textContent")
+    assert "This job has no run record yet." in said and "404" not in said, said
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+def test_a_failure_out_of_sight_is_counted_on_its_tab_and_view(served, browser, monkeypatch, size):
+    fake = {**TABBED, "jobs": TABBED["jobs"] + [tabbed("server-broke", view="server", tab="condition", result="failed")]}
+    open_at(browser, served, monkeypatch, "/jobs", size, "light", scripts=[stub_for(fake)], ready="")
+    assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-row').length === 2", 20.0)
+    marks = ("Object.fromEntries([...document.querySelectorAll('#jobs-pane .jb-view, #jobs-pane .jb-tab')]"
+             ".filter((b) => b.querySelector('.jb-failn')).map((b) => [b.dataset.view || b.dataset.tab, b.querySelector('.jb-failn').textContent]))")
+    assert browser.evaluate(marks) == {"mine": "1", "server": "1", "oneoff": "1"}, "the default view and tab show where to look"
+    assert browser.evaluate("document.querySelector('.jb-tab .jb-failn').getAttribute('aria-label')") == "1 failed"
+    browser.evaluate("document.querySelector('.jb-view[data-view=server]').click(); ''")
+    assert browser.evaluate(marks) == {"mine": "1", "server": "1", "condition": "1"}
+    assert browser.evaluate("(() => { const t = document.getElementById('jb-tabs'); return t.scrollWidth <= t.clientWidth && document.documentElement.scrollWidth <= innerWidth; })()")
+
+
+def test_the_phone_keeps_every_tab_in_reach_when_all_of_them_count_a_failure(served, browser, monkeypatch):
+    broke = [tabbed(f"{t}-{i}", tab=t, result="failed") for t in ("recurring", "condition", "oneoff", "history") for i in range(12)]
+    open_at(browser, served, monkeypatch, "/jobs", PHONE, "light", scripts=[stub_for({**TABBED, "jobs": broke})], ready="")
+    assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-row').length === 12", 20.0)
+    for lang in ("en", "ko"):
+        browser.evaluate(f"SalaI18n.setLang('{lang}'); ''")
+        assert browser.evaluate("[...document.querySelectorAll('#jb-tabs button')].every((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })"), lang
+        assert browser.evaluate("document.documentElement.scrollWidth <= innerWidth"), lang

@@ -13,7 +13,8 @@ Held, no browser, no real unit and no real ssh:
   - the page's scope is the user's boards, not a machine: `arrange` turns the rows of both machines into one row a job name (the copy that runs gives the
     result; a standby copy never does), each with its board from job-boards.tsv, set by name for this machine's and the second machine's rows alike;
   - a job's runs on the second machine are read over ssh with a read-only command (`python3 -m sala_web.jobs --runs NAME`), kept a short while;
-  - GET /api/schedules is not changed by any of it.
+  - GET /api/schedules is not changed by any of it;
+  - the job records (jobrecords.py): each row's view and tab, the view-only rows of finished and condition jobs, the read behind the answer and its sign-in.
 All names and addresses are invented (example.test); every file lives in the test's own temporary folder, which is locked while the test runs.
 """
 
@@ -25,12 +26,14 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 from starlette.testclient import TestClient
 
 from sala_web import jobs as JB
+from sala_web import jobrecords as JR
 from sala_web import schedules as SCH
 from sala_web.app import create_app
 from sala_web.config import Settings
@@ -764,6 +767,151 @@ def test_get_jobs_runs_is_the_owners_and_reads_the_second_machine_only(env):
     assert env["ssh"][0][-1].endswith(" --runs far-job")
     assert env["client"].get("/api/jobs/Bad%20Name/runs", headers={HEADER: OWNER}).status_code == 404
     assert len(env["ssh"]) == 1
+
+
+# ---- the views and tabs: the job records (jobrecords.py) -----------------------------------------------------------------------------
+
+def record(name, cls="user", trigger="repeating", state="enabled", machine=MINE, account="demo"):
+    return {"machine": machine, "account": account, "name": name, "class": cls, "trigger": trigger, "board": "board-a", "member": "", "runs_as": "",
+            "schedule": "", "state": state, "description": "an invented job"}
+
+
+def placed(tmp_path, monkeypatch, rows, records, state="ok"):
+    monkeypatch.setenv("SALA_WEB_MACHINE", MINE)
+    monkeypatch.setattr(JB, "machine_name", lambda: MINE)
+    out = JB.arrange({"machines": [], "jobs": rows, "groups": []}, {}, None)
+    got = JR.place(out, (state, records, False), {}, None, {"timers": []}, tmp_path)
+    return got, {j["name"]: (j["view"], j["tab"]) for j in got["jobs"]}
+
+
+def unit(name, **more):
+    return {"name": name, "use": "", "machine": MINE, "state": "on", "switchable": True, "schedule": "daily", **more}
+
+
+@pytest.mark.parametrize("cls,trigger,state,view,tab", [
+    ("user", "repeating", "enabled", "mine", "recurring"),
+    ("operations", "repeating", "enabled", "mine", "recurring"),
+    ("user", "on-demand", "enabled", "mine", "condition"),
+    ("user", "one-off", "enabled", "mine", "oneoff"),
+    ("user", "one-off", "archived", "mine", "history"),
+    ("server", "repeating", "enabled", "server", "recurring"),
+    ("server", "on-demand", "enabled", "server", "condition"),
+    ("server", "one-off", "enabled", "server", "oneoff"),
+    ("server", "one-off", "archived", "server", "history"),
+])
+def test_a_job_with_a_timer_is_under_the_view_and_tab_its_record_says(tmp_path, monkeypatch, cls, trigger, state, view, tab):
+    got, where = placed(tmp_path, monkeypatch, [unit("j")], [record("j", cls, trigger, state)])
+    assert where == {"j": (view, tab)} and len(got["jobs"]) == 1
+
+
+def test_a_job_with_no_record_is_a_recurring_job_of_mine_and_a_crontab_line_takes_no_record(tmp_path, monkeypatch):
+    rows = [unit("plain"), unit("cron-one", kind="cron", switchable=False)]
+    got, where = placed(tmp_path, monkeypatch, rows, [record("cron-one", "server")])
+    assert where["plain"] == where["cron-one"] == ("mine", "recurring")
+
+
+def test_a_finished_and_a_condition_job_with_no_timer_are_view_only_rows(tmp_path, monkeypatch):
+    records = [record("done", trigger="one-off", state="archived", machine=PEER), record("watcher", trigger="on-demand", state="disabled"),
+               record("gone-timer")]   # a repeating record with no timer is not listed
+    got, where = placed(tmp_path, monkeypatch, [], records)
+    assert where == {"done": ("mine", "history"), "watcher": ("mine", "condition")}
+    rows = {j["name"]: j for j in got["jobs"]}
+    assert all(j["readonly"] and not j["switchable"] for j in got["jobs"])
+    assert rows["done"]["machine"] == PEER and rows["done"]["copies"][0]["readonly"]
+    assert rows["watcher"]["state"] == "off" and not rows["watcher"]["copies"][0]["readonly"], "this machine's runs can be read"
+
+
+def test_a_finished_job_of_this_machine_shows_its_last_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(JB, "runs_answer", lambda name, reading, state_dir: {"runs": [{"result": "ok", "summary": "done", "start": {"when": "today 03:00"}}]})
+    got, _ = placed(tmp_path, monkeypatch, [], [record("done", trigger="one-off", state="archived")])
+    assert got["jobs"][0]["last"] == {"result": "ok", "summary": "done", "when": "today 03:00"}
+
+
+def test_the_records_lines_are_read_and_anything_else_is_refused():
+    line = "\t".join([MINE, "demo", "j", "server", "one-off", "-", "-", "-", "daily", "archived", "-"])
+    [r] = JR.parse(line + "\n")
+    assert (r["class"], r["trigger"], r["state"], r["board"], r["description"]) == ("server", "one-off", "archived", "", "")
+    assert JR.parse("no job is recorded\n") == []
+    with pytest.raises(ValueError):
+        JR.parse("usage: client.py get jobs\n")
+
+
+def test_the_records_are_answered_at_once_and_a_failed_read_keeps_the_ones_before(monkeypatch):
+    monkeypatch.setenv("SALA_WEB_JOB_RECORDS_CMD", "read-records")
+    line = "\t".join([MINE, "demo", "j", "user", "repeating", "-", "-", "-", "daily", "enabled", "-"])
+    answers, work, now = [(0, line), (1, "")], [], [0.0]
+    records = JR.Records(run=lambda argv: answers.pop(0), spawn=work.append, clock=lambda: now[0])
+    assert records.get() == ("pending", [], True)
+    work.pop()()
+    assert records.get()[0] == "ok" and records.get()[1][0]["name"] == "j" and not work
+    now[0] = JR.TTL
+    assert records.get()[2] is True
+    work.pop()()
+    state, kept, running = records.get()
+    assert (state, [r["name"] for r in kept], running) == ("unreadable", ["j"], False)
+    monkeypatch.setenv("SALA_WEB_JOB_RECORDS_CMD", "")
+    assert records.get() == ("off", [], False)
+
+
+def test_the_read_uses_the_jobs_sign_in_and_no_session_pass(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("STACKSHOT_CLIENT_PASS", "invented")
+    monkeypatch.delenv("STACKSHOT_CONFIG", raising=False)
+    env = JR.sign_in_env()
+    assert "STACKSHOT_CLIENT_PASS" not in env and "STACKSHOT_CONFIG" not in env
+    config = tmp_path / ".config" / "stackshot" / "jobs" / "stackshot.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text("")
+    assert JR.sign_in_env()["STACKSHOT_CONFIG"] == str(config)
+
+
+def test_get_jobs_places_each_row_and_says_when_the_records_could_not_be_read(env, tmp_path):
+    line = "\t".join([MINE, "demo", "swj", "server", "repeating", "-", "-", "-", "daily", "enabled", "-"])
+    fake = tmp_path / "records.py"
+    fake.write_text(f"print({line!r})")
+    env["mp"].setenv("SALA_WEB_JOB_RECORDS_CMD", f"{sys.executable} {fake}")
+
+    def read():
+        for _ in range(200):
+            out = env["client"].get("/api/jobs").json()
+            if out.get("records") != "pending":
+                return out
+            time.sleep(0.02)
+        raise AssertionError("the records never arrived")
+
+    out = read()
+    [swj] = [j for j in out["jobs"] if j["name"] == "swj"]
+    assert (swj["view"], swj["tab"]) == ("server", "recurring") and "records" not in out
+    fake.write_text("raise SystemExit(1)")
+    env["client"].get("/api/jobs?fresh=1")
+    for _ in range(200):
+        out = env["client"].get("/api/jobs").json()
+        if out.get("records") == "unreadable":
+            break
+        time.sleep(0.02)
+    assert out["records"] == "unreadable"
+
+
+def test_a_viewer_of_one_board_gets_no_record_row_of_another(env, tmp_path):
+    conf = tmp_path / "home" / ".config" / "salamander"
+    conf.mkdir(parents=True)
+    env["mp"].setenv("XDG_CONFIG_HOME", str(tmp_path / "home" / ".config"))
+    (conf / "job-boards.tsv").write_text("swj\tboard-b\nnear-done\tboard-a\nfar-done\tboard-b\n", encoding="utf-8")
+    env["mp"].setattr(JB, "boards_of", lambda email, table: {"board-a"})
+    # swj has a timer on a board the viewer lacks; unlisted-done has no line in the table, so no board, whatever its record says
+    records = [("near-done", MINE), ("far-done", "farbox"), ("unlisted-done", "otherbox"), ("swj", MINE)]
+    lines = ["\t".join([machine, "demo", name, "user", "one-off", "board-a" if name != "far-done" else "board-b", "-", "-", "daily", "archived", "-"])
+             for name, machine in records]
+    fake = tmp_path / "records.py"
+    fake.write_text(f"print({chr(10).join(lines)!r})")
+    env["mp"].setenv("SALA_WEB_JOB_RECORDS_CMD", f"{sys.executable} {fake}")
+    for _ in range(200):
+        out = env["client"].get("/api/jobs").json()
+        if out.get("records") != "pending":
+            break
+        time.sleep(0.02)
+    assert [(j["name"], j["board"]) for j in out["jobs"]] == [("near-done", "board-a")]
+    assert "farbox" not in json.dumps(out) and "otherbox" not in json.dumps(out)
 
 
 def test_a_walled_job_is_switchable_and_its_state_is_the_appliers_off_file(tmp_path, monkeypatch):

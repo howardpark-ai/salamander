@@ -297,6 +297,16 @@ def _roster_cmd() -> list[str]:
     return explicit or _stackshot_get_cmd("get", "roster")
 
 
+def _job_records_cmd() -> list[str]:
+    """The command the Jobs page reads the job records with (jobrecords.py): SALA_WEB_JOB_RECORDS_CMD (set empty: no records), else
+    `python3 <client.py> get jobs --all`; empty when this box has no stackshot client."""
+    explicit = os.environ.get("SALA_WEB_JOB_RECORDS_CMD")
+    if explicit is not None:
+        return explicit.split()
+    argv = _stackshot_get_cmd("get", "jobs", "--all")
+    return argv if argv and os.path.isfile(argv[1]) else []
+
+
 def _state_home() -> Path:
     v = os.environ.get("XDG_STATE_HOME")
     return Path(v) if v else Path.home() / ".local" / "state"

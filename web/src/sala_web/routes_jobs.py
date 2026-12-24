@@ -14,6 +14,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import jobs as JB
+from . import jobrecords as JR
 from . import jobsources as JS
 from . import schedules as SCH
 from .apphelpers import _err
@@ -25,6 +26,7 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
     peers = JB.PeerCache()
     peer_runs = JB.PeerRuns()
     sources = JS.Sources()
+    records = JR.Records()
 
     async def get_jobs(request: Request) -> Response:
         # this machine from the last reading of systemd (schedules.py's, served at once) with the switch state read now; the other machine
@@ -35,7 +37,11 @@ def routes(st, settings, owned, owners, read_json_post) -> list[Route]:
         # one row a job name, each with its board; the page shows the boards of the signed-in user (jobs.py `boards_of`), whatever machine runs a job
         table = SCH.job_boards()
         who = await run_in_threadpool(owners.email_of, request) or ""
-        return JSONResponse(JB.arrange(out, table, JB.boards_of(who, table)), headers=HEAD)
+        allowed = JB.boards_of(who, table)
+        rows = JB.arrange(out, table, allowed)
+        # the view and tab of each row come from the job records on the board server, read behind the answer (jobrecords.py)
+        got = records.get(fresh)
+        return JSONResponse(await run_in_threadpool(JR.place, rows, got, table, allowed, reading, settings.sala_state_dir), headers=HEAD)
 
     async def get_runs(request: Request) -> Response:
         # one job's runs as the other machine reads them (jobs.py PeerRuns: ssh, read only, kept 30 s); this machine's own are api/schedules/<job>/runs

@@ -9,7 +9,9 @@
    result. An open row holds the machine, the board, the lane, the last and the next run, the job's last five runs (api/schedules/<job>/runs for this machine's copy,
    api/jobs/<job>/runs, read over ssh, for a copy on another machine; a job with two copies has both lists, each under its machine: time, length, result, and the line of what the run processed when the run record has one) and an "All runs" link to the job's own page
    (/jobs/<name>, #job=<name>): the same pane, the job's facts and every run in the record, a table at a desktop width and a card a run at a phone's. The
-   default order is the off jobs first, then by name; the chips above filter by board.
+   default order is the off jobs first, then by name; the chips above filter by board. Above the chips, two views (my jobs, the server's) and four
+   tabs (recurring, condition, one-off, history): each row carries its own from the job records, and the chips, counts and sections are those of
+   the pair on screen.
    Sorting: a column's name is a button (aria-sort on its header); a click sorts by it, a second click reverses it; every section is sorted the same way.
    At a phone's width, where no header shows, a select and a direction button above the list do the same. Filtering: one row of controls above the
    sections, one a column (a select for Status and Latest result, a text box for Job and Schedule); a section with no job left is not drawn.
@@ -23,7 +25,7 @@
    `el`, `apiFetch`, `tl`, `laneLabel`, `explainPlace`, `expEl` and `scheduleWords` come from app.js, shared.js, i18n.js and schedules-words.js (used at call time).
    Everything else stays in this closure. */
 const jobsPage = (() => {
-const jb = { job: null, jobOn: "", data: null, error: null, filter: "all", open: new Set(), runs: new Map(), sort: { col: null, dir: 1 }, fil: { onoff: "", job: "", schedule: "", result: "" }, busy: new Set(), swErr: new Map(), swTip: new Set(), ask: new Map(), ran: new Set(), named: new Set(), seq: 0, tries: 0, timer: 0, bound: false, active: false };
+const jb = { job: null, jobOn: "", data: null, error: null, filter: "all", view: "mine", tab: "recurring", open: new Set(), runs: new Map(), sort: { col: null, dir: 1 }, fil: { onoff: "", job: "", schedule: "", result: "" }, busy: new Set(), swErr: new Map(), swTip: new Set(), ask: new Map(), ran: new Set(), named: new Set(), seq: 0, tries: 0, timer: 0, bound: false, active: false };
 const $in = (sel) => document.querySelector("#jobs-pane " + sel);
 const COLUMNS = [   // [id, name, why, what it reads]
   ["onoff", "jobs.col.onoff", "jobs.help.onoff", "jobs.reads.onoff"],
@@ -34,8 +36,16 @@ const COLUMNS = [   // [id, name, why, what it reads]
 ];
 const RESULT_WORD = { ok: "sch.hist.ok", failed: "sch.hist.failed", skipped: "sch.hist.skipped", unknown: "sch.hist.unknown", running: "jobs.res.running", stopped: "jobs.res.stopped" };
 const RUNS_SHOWN = 5;
+/* the page's two views and four tabs; a row says its own (api/jobs: from the job records), and a row that does not is a recurring job of mine */
+const VIEWS = [["mine", "jobs.view.mine", "jobs.view.help.mine"], ["server", "jobs.view.server", "jobs.view.help.server"]];   // [id, name, what it holds]
+const TABS = [["recurring", "jobs.tab.recurring", "jobs.tab.help.recurring"], ["condition", "jobs.tab.condition", "jobs.tab.help.condition"],
+  ["oneoff", "jobs.tab.oneoff", "jobs.tab.help.oneoff"], ["history", "jobs.tab.history", "jobs.tab.help.history"]];
 const FOLLOW_MS = 1500;
 const FOLLOW_MAX = 40;
+const viewOf = (r) => r.view || "mine";
+const tabOf = (r) => r.tab || "recurring";
+const inView = () => (jb.data ? jb.data.jobs.filter((r) => viewOf(r) === jb.view) : []);
+const scoped = () => inView().filter((r) => tabOf(r) === jb.tab);
 const keyOf = (r) => r.machine + "/" + r.name;
 const copyKey = (r, c) => c.machine + "/" + r.name;
 const local = () => (jb.data && jb.data.machines && jb.data.machines[0] ? jb.data.machines[0].machine : "");
@@ -89,9 +99,9 @@ function compare(col, dir) {
     return dir * (typeof x === "string" ? x.localeCompare(y, SalaI18n.lang) : x - y);
   };
 }
-/* the rows that pass the board chip and the column filters, in the order asked for */
+/* the rows of the view and tab that pass the board chip and the column filters, in the order asked for */
 function visible() {
-  const rows = jb.data ? jb.data.jobs : [];
+  const rows = scoped();
   const f = jb.fil, text = (x) => x.trim().toLowerCase();
   const job = text(f.job), sched = text(f.schedule);
   const out = rows.filter((r) => (jb.filter === "all" || (jb.filter === "none" ? !r.board : jb.filter === "b:" + r.board)) && (!f.onoff || r.state === f.onoff) && (!f.result || resultKey(r) === f.result)
@@ -104,7 +114,7 @@ function visible() {
 function sections(rows) {
   const groups = (jb.data && jb.data.groups) || [];
   if (!groups.length) return rows.length ? [{ title: null, label: null, rows, total: rows.length }] : [];
-  const known = new Set(groups.map((g) => g.title)), all = jb.data.jobs;
+  const known = new Set(groups.map((g) => g.title)), all = scoped();
   const inGroup = (r, title) => (known.has(r.group) ? r.group : "") === title;
   return [...groups, { title: "" }].map((g) => ({
     title: g.title, rows: rows.filter((r) => inGroup(r, g.title)), total: all.filter((r) => inGroup(r, g.title)).length,
@@ -183,6 +193,38 @@ function tip(btn, on) {
   if (on && typeof explainPlace === "function") explainPlace(pop);
 }
 
+/* ---------- the views and tabs ---------- */
+/* a small "i" whose click opens `keys`, one paragraph each, like a column's explanation */
+function about(pop, name, keys) {
+  return el("span", { class: "jb-exp" },
+    el("button", { type: "button", class: "jb-th", "aria-expanded": "false", "aria-controls": pop, "aria-label": tl(name), text: "i" }),
+    el("span", { class: "exp-pop jb-pop", id: pop, role: "note", hidden: true }, ...keys.map((k) => el("span", { text: tl(k) }))));
+}
+function failMark(n) {
+  return n ? el("span", { class: "jb-failn", role: "img", "aria-label": tl("jobs.tab.failed", { n }), text: String(n) }) : null;
+}
+function switcher(box, name, list, current, rowsOf, pick, info) {
+  box.replaceChildren(...list.map(([id, key]) => {
+    const b = el("button", { type: "button", class: "jb-" + name, ["data-" + name]: id, "aria-pressed": String(current === id), text: tl("jobs.sec.count", { title: tl(key), n: rowsOf(id).length }) });
+    const mark = failMark(rowsOf(id).filter(failed).length);
+    if (mark) b.append(mark);
+    b.addEventListener("click", () => {
+      pick(id);
+      render();
+      const again = $in('[data-' + name + '="' + id + '"]');
+      if (again) again.focus({ preventScroll: true });
+    });
+    return b;
+  }), info);
+}
+function views() {
+  const rows = inView();
+  switcher($in("#jb-views"), "view", VIEWS, jb.view, (v) => jb.data.jobs.filter((r) => viewOf(r) === v), (v) => { jb.view = v; },
+    about("jb-help-views", "jobs.view.about", VIEWS.map((v) => v[2])));
+  switcher($in("#jb-tabs"), "tab", TABS, jb.tab, (t) => rows.filter((r) => tabOf(r) === t), (t) => { jb.tab = t; },
+    about("jb-help-tabs", "jobs.tab.about", TABS.map((t) => t[2])));
+}
+
 /* ---------- a job's flags and failure flow (moved from the old Schedules tab) ---------- */
 const FLAG_KEYS = { failed: "app.ns.sw.failed", "no-service": "sch.flag.noService", "not-git": "sch.flag.notGit", "git-differs": "sch.flag.gitDiffers", "no-lane": "sch.flag.noLane", "bad-lane": "sch.flag.badLane", "no-project": "sch.flag.noProject", cron: "sch.flag.cron" };
 const flagWord = (code) => (Object.hasOwn(FLAG_KEYS, code) ? tl(FLAG_KEYS[code]) : code);
@@ -215,8 +257,14 @@ function factsKv(r) {
   return out;
 }
 const isCron = (r) => r.kind === "cron";
-/* what stands in the switch's place for a job that has none: a cron line, or a job the page only reads (`readonly`) */
-const noSwitch = (r) => (isCron(r) ? "jobs.sw.cron" : r.readonly ? "jobs.sw.viewOnly" : null);
+/* what stands in the switch's place for a job that has none: a finished job (History), a cron line, or a job the page only reads (`readonly`) */
+const noSwitch = (r) => (tabOf(r) === "history" ? "jobs.sw.finished" : isCron(r) ? "jobs.sw.cron" : r.readonly ? "jobs.sw.viewOnly" : null);
+/* "view only" is a button: its click says why */
+function viewOnlyNode(cls) {
+  const pop = "jb-ro-" + ++popN;
+  return el("div", { class: cls + " jb-exp" }, el("button", { type: "button", class: "jb-flagb jb-ro", "aria-expanded": "false", "aria-controls": pop, text: tl("jobs.sw.viewOnly") }),
+    el("span", { class: "exp-pop jb-pop", id: pop, role: "note", hidden: true }, el("span", { text: tl("jobs.sw.viewOnlyWhy") })));
+}
 const noLane = (r) => isCron(r) || (!!r.readonly && !r.lane);
 
 /* ---------- the switch and run-now ---------- */
@@ -264,13 +312,14 @@ const stateText = (s) => el("span", { class: "jb-swstate", text: tl(s === "on" ?
 /* one copy's controls; under its machine's name when the job has more than one */
 function copyControls(t) {
   const name = twin(t.r) ? el("div", { class: "jb-swmach", text: t.machine }) : null;
-  const body = t.readonly ? [stateText(t.state), el("div", { class: "jb-swnote jb-swcron", text: tl("jobs.sw.viewOnly") })]
+  const body = t.readonly ? [stateText(t.state), viewOnlyNode("jb-swnote jb-swcron")]
     : [el("div", { class: "jb-swrow" }, switchEl(t), stateText(t.state)), runButton(t), swTip(t, "jb-swtip"), ...notes(t)];
   return el("div", { class: "jb-swcol", "data-copy": t.key }, name, ...body.filter(Boolean));
 }
 function switchCell(r) {
+  if (noSwitch(r) === "jobs.sw.finished") return el("div", { class: "jb-swcol" }, el("div", { class: "jb-swnote jb-swcron", text: tl("jobs.sw.finished") }));
   if (isCron(r)) return el("div", { class: "jb-swcol" }, el("div", { class: "jb-swnote jb-swcron", text: tl("jobs.sw.cron") }));   // no switch that does nothing
-  if (r.readonly) return el("div", { class: "jb-swcol" }, stateText(r.state), el("div", { class: "jb-swnote jb-swcron", text: tl("jobs.sw.viewOnly") }));
+  if (r.readonly) return el("div", { class: "jb-swcol" }, stateText(r.state), viewOnlyNode("jb-swnote jb-swcron"));
   return el("div", { class: "jb-copies" }, ...targetsOf(r).map(copyControls));
 }
 function flip(t) {
@@ -391,6 +440,7 @@ async function loadRuns(r, c) {
     // this machine's copy: its own run records; a copy that runs on another machine: the server reads them there over ssh (read only)
     const mine = c.machine === local();
     const res = await apiFetch((mine ? "api/schedules/" : "api/jobs/") + encodeURIComponent(r.name) + "/runs", { cache: "no-store" }, { tries: 2 });
+    if (mine && res.status === 404) { jb.runs.set(k, { state: "ok", runs: [] }); if (jb.active) render(); return; }
     if (!res.ok) throw new Error(tl("common.serverAnswered", { status: res.status }));
     const d = await res.json();
     if (!mine && d.state !== "ok") throw new Error(d.reason || d.state || "");
@@ -451,12 +501,14 @@ function jobCell(r) {
   const title = el("div", { class: "jb-ds", text: l.title, lang: l.lang || null });
   return l.sub ? [title, el("div", { class: "jb-nm", text: l.sub })] : [title];
 }
+/* a failed job that runs once stays on its tab with a red border round it, not only the red edge of a failed row */
+const failedOnce = (r) => (failed(r) && tabOf(r) === "oneoff" ? " jb-fail-once" : "");
 function tableRows(rows) {
   return rows.flatMap((r) => {
     const k = keyOf(r), open = jb.open.has(k);
     const chev = el("button", { type: "button", class: "jb-chev", "aria-expanded": String(open), "aria-label": tl("jobs.open", { name: r.name }), text: open ? "▾" : "▸" });
     chev.addEventListener("click", (e) => { e.stopPropagation(); toggle(r); });
-    const tr = el("tr", { class: "jb-row" + (failed(r) ? " jb-fail" : "") + (open ? " jb-opened" : ""), "data-key": k },
+    const tr = el("tr", { class: "jb-row" + (failed(r) ? " jb-fail" : "") + failedOnce(r) + (open ? " jb-opened" : ""), "data-key": k },
       el("td", { class: "jb-c-arrow" }, chev), el("td", { class: "jb-c-onoff" }, switchCell(r)), el("td", { class: "jb-c-job" }, ...jobCell(r)),
       el("td", { class: "jb-c-schedule", text: scheduleText(r) }), el("td", { class: "jb-c-machine", text: machineText(r) }),
       el("td", { class: "jb-c-result" }, resultNode(r)));
@@ -474,9 +526,9 @@ function listRows(rows) {
     line.addEventListener("click", () => { if (jb.named.has(k)) jb.named.delete(k); else jb.named.add(k); render(); });
     const one = noSwitch(r) || twin(r) ? null : targetsOf(r)[0];   // two copies: their controls have a block of their own under the line
     const extra = one ? [runButton(one), ...notes(one)].filter(Boolean) : [];
-    return [el("div", { class: "jb-pr" + (failed(r) ? " jb-fail" : ""), "data-key": k }, one ? switchEl(one) : el("span", { class: "jb-swgap", "aria-hidden": "true" }), line, el("span", { class: "jb-prs" }, ...[resultNode(r), oldFailureNote(r)].filter(Boolean))),
+    return [el("div", { class: "jb-pr" + (failed(r) ? " jb-fail" : "") + failedOnce(r), "data-key": k }, one ? switchEl(one) : el("span", { class: "jb-swgap", "aria-hidden": "true" }), line, el("span", { class: "jb-prs" }, ...[resultNode(r), oldFailureNote(r)].filter(Boolean))),
       shown ? el("div", { class: "jb-pname" }, l.sub ? el("div", { text: tl("jobs.name", { name: r.name }) }) : null,
-        el("div", {}, el("span", { class: "jb-mach", text: machineText(r) })), ...(noSwitch(r) ? [el("div", { class: "jb-k", text: tl(noSwitch(r)) })] : []),
+        el("div", {}, el("span", { class: "jb-mach", text: machineText(r) })), ...(noSwitch(r) === "jobs.sw.viewOnly" ? [viewOnlyNode("jb-k")] : noSwitch(r) ? [el("div", { class: "jb-k", text: tl(noSwitch(r)) })] : []),
         el("div", {}, allRunsLink(r))) : null,
       !noSwitch(r) && twin(r) ? el("div", { class: "jb-pcopies" }, ...targetsOf(r).map(copyControls)) : null,
       extra.length ? el("div", { class: "jb-pcopies" }, ...extra) : null, one ? swTip(one, "jb-pname") : null].filter(Boolean);
@@ -484,7 +536,7 @@ function listRows(rows) {
 }
 /* the chips are the boards: "All", one a board of the rows (by name), and "No board" for the jobs the table has no entry for */
 function chips() {
-  const rows = jb.data ? jb.data.jobs : [];
+  const rows = scoped();
   const names = [...new Set(rows.map((r) => r.board).filter(Boolean))].sort();
   const bare = rows.filter((r) => !r.board).length;
   const list = [["all", tl("jobs.chip.all", { n: rows.length })], ...names.map((m) => ["b:" + m, m + " (" + rows.filter((r) => r.board === m).length + ")"]),
@@ -507,23 +559,26 @@ function render() {
   empty.hidden = true;
   if (!jb.data) {
     box.replaceChildren(); $in("#jb-chips").replaceChildren(); $in("#jb-filters").hidden = true;
+    $in("#jb-views").replaceChildren(); $in("#jb-tabs").replaceChildren();
     line.textContent = jb.error ? "" : tl("ui.sc.reading");
     if (jb.error) { empty.hidden = false; empty.textContent = tl("jobs.err", { error: jb.error }); }
     return;
   }
+  views();
   chips();
   $in("#jb-filters").hidden = false;
   syncControls();
   const rows = visible();
-  line.textContent = tl("jobs.count", { n: rows.length, total: jb.data.jobs.length });
+  line.textContent = tl("jobs.count", { n: rows.length, total: scoped().length });
   const NOTE = { unreachable: "jobs.mach.unreachable", unreadable: "jobs.mach.unreadable", off: "jobs.mach.off", stale: "jobs.mach.stale" };
   const noteOf = (m) => (m.kept && (m.state === "unreachable" || m.state === "unreadable") ? "jobs.mach.kept" : NOTE[m.state]);   // `kept`: its last rows are in the table
   const failed = readFailed(jb.data), noRows = !!jb.data.error && !!jb.data.pending;   // no earlier rows: the failure is said where the list would be
   const bad = (jb.data.machines || []).filter((m) => Object.hasOwn(NOTE, m.state));
   const noSystem = (jb.data.machines || []).filter((m) => m.state === "ok" && m.system_read === false);   // that machine's system timers could not be read, so they are not in the table
-  if (bad.length || noSystem.length || jb.error || failed) {
+  const unread = jb.data.records === "unreadable" ? tl("jobs.records.unread") : "";   // every job is then listed as a recurring job of mine
+  if (bad.length || noSystem.length || jb.error || failed || unread) {
     note.hidden = false;
-    note.textContent = [...bad.map((m) => tl(noteOf(m), { machine: m.machine })), ...noSystem.map((m) => tl("jobs.mach.noSystem", { machine: m.machine })), jb.error ? tl("jobs.err", { error: jb.error }) : "", failed].filter(Boolean).join(" ");
+    note.textContent = [...bad.map((m) => tl(noteOf(m), { machine: m.machine })), ...noSystem.map((m) => tl("jobs.mach.noSystem", { machine: m.machine })), jb.error ? tl("jobs.err", { error: jb.error }) : "", failed, unread].filter(Boolean).join(" ");
   }
   box.replaceChildren(...sections(rows).map(sectionEl));
   if (!rows.length && !noRows) { empty.hidden = false; empty.textContent = tl("jobs.empty"); }   // not when the reading failed: the note above says so, an empty list would be a false answer

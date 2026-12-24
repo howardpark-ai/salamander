@@ -194,6 +194,13 @@ def no_real_stackshot_state(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_job_records(monkeypatch):
+    """The Jobs page reads the job records with this box's stackshot client (jobrecords.py): set the command empty, so no test reads them.
+    A test of the records sets its own command after this."""
+    monkeypatch.setenv("SALA_WEB_JOB_RECORDS_CMD", "")
+
+
+@pytest.fixture(autouse=True)
 def no_real_tmux_server(monkeypatch):
     """Settings() defaults to the user's own tmux server, and the app makes the Shell's session at start (app.bring_up_shell) when a
     server answers: point the default at a private socket name nothing listens on, so a test that starts an app with `Settings()` never
