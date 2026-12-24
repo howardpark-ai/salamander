@@ -377,6 +377,10 @@ GIVE = """((way, target, name) => { const dt = new DataTransfer(); dt.items.add(
   else { target.files = dt.files; target.dispatchEvent(new Event('change', { bubbles: true })); }
   return document.body.classList.contains('dragging'); })"""
 NAMES = "{}.getUploads().map((u) => u.fileName)"
+# one drag event of a file: whether the page kept the browser from acting on it, and whether the drop mark is up
+DRAG = """((type, target) => { const dt = new DataTransfer(); dt.items.add(new File(['invented'], 'stray.txt', { type: 'text/plain' }));
+  const kept = !target.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+  return { kept, marked: document.body.classList.contains('dragging') }; })"""
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -399,8 +403,24 @@ def test_a_file_given_to_a_note_box_stays_out_of_the_chat_composer(served, brows
 @pytest.mark.parametrize("target", ["document.querySelector('#composer-editor .cm-content')", "document.querySelector('.compose-row')"], ids=["editor", "row"])
 def test_a_file_dropped_on_the_chat_composer_is_still_attached(served, browser, monkeypatch, size, target):
     at(browser, served, monkeypatch, size)
+    assert browser.evaluate(f"{DRAG}('dragenter', {target}).marked"), "the composer on screen shows where a drop goes"
     assert browser.evaluate(f"{GIVE}('drop', {target}, 'chat.txt')") is False
     assert wait_for(browser, NAMES.format("attach") + ".join() === 'chat.txt'", 10.0), browser.evaluate(NAMES.format("attach"))
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("target", ["document.querySelector('#board-fragment [data-ss-fragment]')", "document.body"], ids=["board-page", "shell"])
+def test_a_file_dropped_outside_a_note_box_on_a_board_page_goes_nowhere(served, browser, monkeypatch, size, target):
+    at(browser, served, monkeypatch, size)
+    to_home(browser, size)
+    shows(browser, "/")
+    assert browser.evaluate(NOTE_BOX)
+    seen = {type: browser.evaluate(f"{DRAG}('{type}', {target})") for type in ("dragenter", "dragover", "drop")}
+    time.sleep(0.3)
+    assert browser.evaluate(NAMES.format("attach")) == [], "the hidden chat composer took the file"
+    assert browser.evaluate(NAMES.format("window.__box")) == [] and browser.evaluate("window.__sent") == []
+    assert seen["dragover"]["kept"] and seen["drop"]["kept"], ("the browser would open the file in place of the page", seen)
+    assert not any(s["marked"] for s in seen.values()), ("the drop mark offers what nothing takes", seen)
 
 
 # the board's folding sections and groups, and the other elements whose class names the shell also uses
