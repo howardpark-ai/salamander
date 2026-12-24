@@ -58,6 +58,8 @@ def fronted(monkeypatch, tmp_path):
                 return await answer(send, 200, [(b"content-type", b"text/html; charset=utf-8")], BOARD)
             if path == "/open-counts.json":   # the board's own count feed, asked for because the board is on this origin
                 return await answer(send, 200, [(b"content-type", b"application/json")], b'{"mine": 0}')
+            if path == "/runners.json":   # the board's own answer to whether this viewer may open its runners page (the sidebar's Runners entry): not this one
+                return await answer(send, 403)
             if path.startswith("/sessions/"):
                 inner = dict(scope, path=path[len("/sessions"):], raw_path=scope["raw_path"][len("/sessions"):])
             elif PAGES.fullmatch(path):

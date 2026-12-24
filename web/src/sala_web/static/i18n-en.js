@@ -1146,6 +1146,7 @@ window.SALA_I18N_EN = {
   "v3.menu.nameSave": "Save",
   "v3.menu.notSignedIn": "Not signed in here",
   "v3.menu.board": "Board",
+  "v3.menu.runners": "Runners",
   "v3.menu.sessions": "Sessions",
   "v3.menu.settings": "Settings",
   "v3.menu.signOut": "Sign out",
