@@ -281,6 +281,7 @@
 # A runner that ended without a result (its unit gone, no pid alive, the marker still `running`) is found by the next tick
 # and handed to the stuck handler as a unit of its own (sala-op-<id>-stuck; never inside the tick: sala-watch.service is a
 # oneshot whose leftover processes die with it); a reboot's or power-off's runner gone with the boot id changed is the box back: done.
+# A reboot or power-off that is only queued (reboot.sh, power_queued) is not done: its runner waits (op_queued_wait).
 #
 # STUCK: at most one `claude -p` per operation (SALA_OP_STUCK=on), started by the runner on the SALA_JOB_LANE lane (subscription-1 is env -u
 # ANTHROPIC_API_KEY -u ANTHROPIC_CUSTOM_HEADERS -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CONFIG_DIR), default permission mode (no
@@ -2013,6 +2014,7 @@ op_run() {  # <id> — the unit's main process
     # 9>&-: a worker the verb detaches must not hold the lock the runner holds; the output streams into the log and into its own copy
     "$SALA_BIN" "${OP_RUN[@]}" 9>&- </dev/null 2>&1 | tee -a "$(op_out "$id")"; rc=${PIPESTATUS[0]}
     op_say "$id" "salamander $verb exited $rc after $(( $(date +%s) - t0 )) s"
+    if [ "$rc" = 0 ] && op_is_reboot_family "$verb" && [ -n "$(reboot_queued_unit)" ]; then op_queued_wait "$id" "$verb"; return 0; fi
     if [ "$rc" != 0 ] && op_retry_verb "$verb"; then   # THE RETRY: a failure a later run can pass queues the operation again (an auto spawn keeps its place); any other is the one notice, with no claude -p (a second model try is no retry of a failure that stays)
         rw="$(op_run_words) exited $rc: $(op_out_tail "$id" 4)"
         op_retry "$id" "$rw" && return 0
@@ -2048,6 +2050,16 @@ op_run() {  # <id> — the unit's main process
         op_judge_set "$id" "$set"; return 0
     fi
     op_done "$id" "$(op_out_tail "$id" 1)"
+}
+# op_queued_wait <id> <reboot|poweroff> — A QUEUED REBOOT (reboot.sh, power_queued): the verb ended well but the box is still up, so
+# the operation stays running. The shutdown ends this runner and the next tick says the box is back; `sala watch` clearing the
+# marker while the box is up says it did not happen. The lock is given back: the marker itself holds relaunches off.
+op_queued_wait() {
+    local id="$1" w=reboot; [ "$2" = poweroff ] && w=power-off
+    flock -u 9 2>/dev/null; exec 9>&-
+    op_say "$id" "the $w is only queued: waiting for the machine to go down"
+    while [ -n "$(reboot_queued_unit)" ]; do sleep 5; done
+    op_finish "$id" stuck "the queued $w did not happen: the machine is still up and the services stay stopped until salamander reboot --resume (no claude -p)"
 }
 op_done() {  # <id> <result> — done; a model change adds a line for each session whose model is not the one asked for (op_model_note)
     local t="$2" n=""; [ "$(op_val "$1" verb)" = model ] && n=$(op_model_note "$1"); [ -z "$n" ] || t="$t; $n"

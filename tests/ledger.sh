@@ -271,7 +271,10 @@ case "\$*" in
   "--no-ask-password start hp-"*) echo "systemctl \$*" >> "$PCALLS"
     if [ -n "\${STUB_CUT:-}" ]; then [ "\$(ps -o pgid= -p \$\$ | tr -d ' ')" != "$TPG" ] && kill -TERM 0; exit 1; fi
     [ -z "\${UNIT_ERR:-}" ] && exit 0; echo "\$UNIT_ERR" >&2; exit 1 ;;
-  "show -p ActiveState -p Job hp-"*) printf 'ActiveState=%s\nJob=%s\n' "\${UNIT_STATE:-failed}" "\${UNIT_JOB:-}"; exit 0 ;;
+  "show -p ActiveState -p Job hp-"*)
+    if [ -n "\${SHOW_HUP:-}" ] && [ "\$(ps -o pgid= -p \$\$ | tr -d ' ')" != "$TPG" ]; then trap '' HUP; kill -HUP 0; fi
+    [ -n "\${SHOW_FAIL:-}" ] && exit 1
+    printf 'ActiveState=%s\nJob=%s\n' "\${UNIT_STATE:-failed}" "\${UNIT_JOB:-}"; exit 0 ;;
   is-system-running) echo "\${SYS_STATE:-running}"; exit 0 ;;
   *hp-reboot*|*hp-poweroff*) echo "stub: refused: systemctl \$*" >&2; exit 1 ;;
 esac
@@ -340,6 +343,12 @@ done
 rm -f "${RMK:?}"; ledger_unfreeze test >/dev/null; echo running > "$HOME/hook.state"; : > "$PCALLS"
 out=$(STUB_CUT=1 UNIT_STATE=activating PATH="$SB:$PATH" SALA_REBOOT_HOOKS="t=$HOME/hook" setsid -w "$SALA" reboot --go 2>&1); rc=$?
 queued && ok "interrupted during the wait: marker kept, what is pending is said" || bad "interrupted: rc=$rc $(echo "$out" | tail -4)"
+rm -f "${RMK:?}"; ledger_unfreeze test >/dev/null; echo running > "$HOME/hook.state"; : > "$PCALLS"
+out=$(STUB_CUT=1 SHOW_HUP=1 UNIT_STATE=activating UNIT_JOB=7 PATH="$SB:$PATH" SALA_REBOOT_HOOKS="t=$HOME/hook" setsid -w "$SALA" reboot --go 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qx 'queued_unit=hp-reboot.service' "$RMK" && ! echo "$out" | grep -q HALTED && [ "$(<"$HOME/hook.state")" = stopped ] && ok "a second hangup while systemd is asked: the run goes on and the marker records the unit" || bad "second hangup: rc=$rc marker=$(slurp "$RMK") $(echo "$out" | tail -4)"
+: > "$POSTS"; UNIT_ERR="Failed to wait for response: Connection reset by peer" SHOW_FAIL=1 go
+[ "$rc" = 0 ] && grep -qx 'queued_unit=hp-reboot.service' "$RMK" && echo "$out" | grep -q 'the reboot may still be queued' && ! echo "$out" | grep -q 'the reboot is still queued' && ! echo "$out" | grep -q HALTED && grep -q 'Reboot may still be queued' "$POSTS" \
+    && ok "systemd cannot be asked: marker kept, said as maybe queued, not as queued" || bad "show failed: rc=$rc $(echo "$out" | tail -4) posts: $(cat "$POSTS")"
 unset -f go asked queued
 rm -rf "$SB"
 

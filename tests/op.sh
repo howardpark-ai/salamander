@@ -560,6 +560,19 @@ P=$(post " · log ~/.claude/salamander-op-$MF.log"); [ "$(nops)" = 1 ] && [ "$(s
 waitfor "grep -q 'sala op $MF\] .*stuck (1/2 succeeded): model batch: 2 session(s)' '$SOCKLOG'" 30 && [ "$(grep -c "sala op $MF\]" "$SOCKLOG")" = 1 ] && L=$(grep "sala op $MF\]" "$SOCKLOG") && has "$L" "sala-test-f: FAILED: boom (exit 1)" && ! has "$L" "sala-test-e:" && ok "one inbox notice: the count and the failure line" || bad "batch failure notice: $(<"$SOCKLOG")"
 rm -rf "$BSTUB"
 
+echo "== a reboot that is only queued is not reported as done (a stand-in reboot.sh: nothing is asked of the machine)"
+QSTUB="$HOME/queuedstub"; mkdir -p "$QSTUB/bin" "$QSTUB/lib"; cp "$ROOT/bin/salamander" "$QSTUB/bin/salamander"
+for f in "$ROOT"/lib/*; do ln -s "$f" "$QSTUB/lib/$(basename "$f")"; done; ln -s "$ROOT/mod" "$QSTUB/mod"; rm -f "$QSTUB/lib/reboot.sh"
+printf '%s\n' 'echo "queued_unit=hp-reboot.service" > "$SALA_LOG_DIR/salamander-reboot.marker"' 'echo "stand-in: the reboot is still queued"' 'exit 0' > "$QSTUB/lib/reboot.sh"
+QF="$(( $(date +%s) + 600 ))-78"; printf 'id=%s\ntime=%s\nfrom=sala-test-h\nwords=reboot t-host-a\nverb=reboot\nstate=running\n' "$QF" "${QF%%-*}" > "$OPS/$QF.op"
+: > "$POSTS"
+SALA_CGROUP_FILE="$HOME/op-unit.cgroup" "$QSTUB/bin/salamander" op --run "$QF" > "$HOME/queued.log" 2>&1 & QP=$!
+waitfor "grep -q 'only queued' '$HOME/queued.log' || [ -f '$DONE/$QF.op' ]" 60
+[ "$(mval "$QF" state)" = running ] && [ "$(nops)" = 0 ] && kill -0 "$QP" 2>/dev/null && ok "queued: the operation stays running, nothing posted as rebooted" || bad "queued reboot: state=$(mval "$QF" state) posts: $(<"$POSTS")"
+rm -f "$SALA_LOG_DIR/salamander-reboot.marker"; wait "$QP"   # what watch does once the unit has ended with the machine up
+[ "$(mval "$QF" state)" = stuck ] && has "$(mval "$QF" result)" "the queued reboot did not happen" && ! has "$(<"$POSTS")" "rebooted " && [ "$(runs)" = 0 ] && ok "the marker cleared with the machine up: stuck, said so, no claude -p" || bad "queued reboot, cleared: $(mval "$QF" state) $(mval "$QF" result) posts: $(<"$POSTS")"
+rm -rf "$QSTUB"
+
 echo "== the post of a many-session operation: a count of the sessions through, the failed and skipped ones named with their reason; one session named as before"
 # op_finish called on markers written by hand (nothing is run: the result, the lines and the set are what a run would leave)
 fin() { bash -c '. "$1/lib/common.sh"; . "$1/lib/op.sh"; op_finish "$2" "$3" "$4"' _ "$ROOT" "$@" >/dev/null 2>&1; }   # <id> done|stuck <result>
