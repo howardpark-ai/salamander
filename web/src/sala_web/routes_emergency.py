@@ -52,7 +52,7 @@ def routes(store: emergency.Store, clock=time.time) -> list[Route]:
             session = await run_in_threadpool(store.redeem, form.get("code", ""))
         except OSError as e:
             log.warning("emergency sign-in: the store cannot be written (%s)", type(e).__name__)
-            session = None
+            return PlainTextResponse(appsignin.FAILED, status_code=400, headers=HEADERS)
         if not session:
             log.info("emergency sign-in: refused: no such live link")
             return PlainTextResponse(appsignin.FAILED, status_code=400, headers=HEADERS)

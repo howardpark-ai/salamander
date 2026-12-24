@@ -126,6 +126,17 @@ class Store:
         finally:
             os.close(fd)
 
+    def _save(self, doc: dict, done: str, failed: str) -> None:
+        """Write the state, then log what that made true (called with the lock held): events.log never says `done` for a write that failed. A failed
+        write is logged as `failed` and raised; so is a line that cannot be written, and then the caller hands out nothing."""
+        try:
+            self._write(doc)
+        except OSError:
+            with contextlib.suppress(OSError):
+                self._event(failed)
+            raise
+        self._event(done)
+
     def _live(self, row: object, value: str) -> bool:
         """Whether `value` is the one a row holds the hash of, and the row has not ended."""
         if not isinstance(row, dict) or not isinstance(row.get("hash"), str) or not isinstance(row.get("expires"), (int, float)):
@@ -145,8 +156,7 @@ class Store:
             code = secrets.token_urlsafe(32)
             doc["issued"] = [*issued, now]
             doc["link"] = {"hash": _hash(code), "expires": now + LINK_S}
-            self._event(f"issued: one link, {LINK_S} s")
-            self._write(doc)
+            self._save(doc, f"issued: one link, {LINK_S} s", "issue failed: the state could not be saved")
         return code
 
     def redeem(self, code: str) -> str | None:
@@ -161,8 +171,8 @@ class Store:
             session = secrets.token_urlsafe(32)
             del doc["link"]
             doc["session"] = {"hash": _hash(session), "expires": self.clock() + SESSION_S}
-            self._event(f"used: one browser signed in, {SESSION_S} s")
-            self._write(doc)                  # before the cookie leaves: a link that cannot be marked used signs nobody in
+            # before the cookie leaves: a link that cannot be marked used signs nobody in
+            self._save(doc, f"used: one browser signed in, {SESSION_S} s", "use failed: the state could not be saved")
         return session
 
     def signed_in(self, cookie_header: str | None) -> bool:
@@ -177,8 +187,7 @@ class Store:
             doc = self._read()
             if self._live(doc.get("session"), cookie_value(cookie_header)):
                 del doc["session"]
-                self._write(doc)
-                self._event("signed out")
+                self._save(doc, "signed out", "sign-out failed: the state could not be saved")
 
 
 # ── the command line ──────────────────────────────────────────────────────────

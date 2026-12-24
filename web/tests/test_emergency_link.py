@@ -127,6 +127,35 @@ def test_sign_out_ends_the_session_it_is_given_and_no_other(store):
     assert not store.signed_in(cookie(session))
 
 
+def events_of(store) -> list[str]:
+    return [line.split(" ", 1)[1] for line in (store.directory / EM.EVENTS).read_text().splitlines()]
+
+
+def full(*_):
+    raise OSError(28, "No space left on device")
+
+
+def test_a_save_that_fails_hands_out_nothing_and_is_logged_as_failed(store, monkeypatch):
+    with monkeypatch.context() as m:
+        m.setattr(EM.os, "fsync", full)
+        with pytest.raises(OSError):
+            store.issue()
+    assert not (store.directory / EM.STATE).exists()
+    code = store.issue()
+    with monkeypatch.context() as m:
+        m.setattr(EM.os, "fsync", full)
+        with pytest.raises(OSError):
+            store.redeem(code)
+    session = store.redeem(code)                  # the failed use left the link as it was
+    assert session
+    with monkeypatch.context() as m:
+        m.setattr(EM.os, "fsync", full)
+        store.sign_out(cookie(session))
+    assert store.signed_in(cookie(session))
+    assert events_of(store) == ["issue failed: the state could not be saved", "issued: one link, 600 s", "use failed: the state could not be saved",
+                                "used: one browser signed in, 3600 s", "sign-out failed: the state could not be saved"]
+
+
 # --- the command -------------------------------------------------------------------------------------------------------------------------------
 
 @pytest.fixture
@@ -226,6 +255,18 @@ def test_a_code_signs_one_browser_in_as_the_owner_once_and_no_log_holds_it(web, 
     ours = "\n".join(x.getMessage() for x in caplog.records if x.name.startswith("sala_web"))
     assert code not in ours and session not in ours
     assert "emergency sign-in: a link was used" in ours and "emergency sign-in: refused: no such live link" in ours
+
+
+def test_a_use_that_cannot_be_saved_signs_nobody_in_and_says_so(web, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    code = web.store.issue()
+    with monkeypatch.context() as m:
+        m.setattr(EM.os, "fsync", full)
+        r = use(web, code)
+    assert r.status_code == 400 and r.text == "sign-in failed" and "set-cookie" not in r.headers
+    ours = "\n".join(x.getMessage() for x in caplog.records if x.name.startswith("sala_web"))
+    assert "emergency sign-in: the store cannot be written (OSError)" in ours
+    assert "no such live link" not in ours and "a link was used" not in ours
 
 
 def test_sign_out_ends_it(web):
