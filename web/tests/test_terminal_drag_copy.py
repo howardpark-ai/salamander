@@ -244,10 +244,11 @@ def test_no_offer_for_a_frame_that_is_gone(fake):
 SPY_TIMERS = """
 (() => {
   window.__timers = [];
+  window.__delays = [];
   for (const name of ["setTimeout", "setInterval"]) {
     const real = window[name].bind(window);
     window[name] = (fn, ms, ...a) => {
-      if (new Error().stack.includes("/termclip.js")) window.__timers.push(() => fn(...a));
+      if (new Error().stack.includes("/termclip.js")) { window.__timers.push(() => fn(...a)); window.__delays.push(ms); }
       return real(fn, ms, ...a);
     };
   }
@@ -265,10 +266,11 @@ def test_the_offer_has_no_timer(fake):
     wait_ms(fake, 500)
     fake.evaluate("for (let i = 0; i < window.__timers.length && i < 100; i++) window.__timers[i](); 1")
     assert fake.evaluate("document.querySelector('#terminal-pane .term-copy-offer button')?.getClientRects().length") == 1
-    # the spy does see termclip.js: the button's click sets a timer there (it takes the note away)
+    # the spy does see termclip.js: the button's click sets its 1600 ms timer there (it takes the note away); the frame hooks' own
+    # polling adds other delays
     seen = fake.evaluate("window.__timers.length")
     fake.evaluate("document.querySelector('#terminal-pane .term-copy-offer button').click()")
-    assert until(fake, "window.__timers.length > %d" % seen, 5) is True
+    assert until(fake, "window.__delays.slice(%d).includes(1600)" % seen, 5) is True
 
 
 def test_a_key_typed_in_the_terminal_dismisses_the_offer(fake):
