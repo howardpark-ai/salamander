@@ -19,6 +19,11 @@ The identity of a request, first one that answers:
   3. the gate's own cookie, asked of the sign-in proxy (account.py, the way the menu's account row is).
 A source that fails or is not set is "no identity", never an error.
 
+A browser signed in by the emergency link (`sala sign-in-link`, routes_emergency.py) is the owner's and counts as signed in, with no address.
+
+Each identity 2 or 3 answers is also told to the sign-in check (signin_check.py, off unless set), which compares it with the board server's answer off this
+path and decides nothing.
+
 A trusted proxy on another box can send the identity header together with a shared secret. SALA_TRUSTED_PROXY_KEY_FILE names a file that holds
 the secret (read at startup and again whenever its mtime changes); SALA_TRUSTED_PROXY_KEY_HEADER names the header that carries it (default
 X-Stackshot-Proxy-Key). With the file setting on, the identity header counts only on a request whose key header matches (constant-time compare).
@@ -118,11 +123,14 @@ def owners() -> frozenset[str] | None:
 
 
 class Owner:
-    """`account` is account.Account (the gate's cookie, asked of the proxy); `app_google` is appgoogle.AppGoogle (the app's cookie)."""
+    """`account` is account.Account (the gate's cookie, asked of the proxy); `app_google` is appgoogle.AppGoogle (the app's cookie). `check` is
+    signin_check.SignInCheck; `emergency` says whether a Cookie header holds a live emergency session (emergency.py). Both unset = neither is there."""
 
-    def __init__(self, account, app_google):
+    def __init__(self, account, app_google, check=None, emergency=None):
         self.account = account
         self.app_google = app_google
+        self.check = check
+        self.emergency = emergency
 
     def email_of(self, request: Request) -> str | None:
         cookie = request.headers.get("cookie")
@@ -138,12 +146,32 @@ class Owner:
         if name and HEADER_RE.fullmatch(name) and _proxy_state(request) in ("off", "ok"):
             v = (request.headers.get(name) or "").strip()
             if EMAIL_RE.fullmatch(v):
-                return v.lower()
+                return self._carried(request, v.lower())
         email = self.account.email_of(cookie)
-        return email.lower() if email else None
+        return self._carried(request, email.lower()) if email else None
+
+    def _carried(self, request: Request, email: str) -> str:
+        if self.check is not None:
+            self.check.request_identity(request, email)
+        return email
+
+    def compare(self, door: str, email: str, admitted: bool) -> None:
+        """Tell the sign-in check of one decision made at a sign-in."""
+        if self.check is not None:
+            self.check.observe(door, email, admitted)
+
+    def emergency_session(self, request: Request) -> bool:
+        return self.emergency is not None and self.emergency(request.headers.get("cookie"))
+
+    def signed_in(self, request: Request) -> bool:
+        """An identity or an emergency session: what the require-a-sign-in guard asks. Blocking: call it in a thread."""
+        return self.emergency_session(request) or self.email_of(request) is not None
 
     def is_owner(self, request: Request) -> bool:
-        """True when no list is configured, else when the request's identity is on it. Blocking (may ask the proxy): call it in a thread."""
+        """True for an emergency session; else True when no list is configured, else when the request's identity is on it. Blocking (may ask the proxy): call
+        it in a thread."""
+        if self.emergency_session(request):
+            return True
         listed = owners()
         if listed is None:
             return _proxy_state(request) != "bad"

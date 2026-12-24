@@ -8,7 +8,8 @@ the whole app, so the HTTP routes and the websockets, and any route added later,
     with it off the guard passes every request on untouched.
   - On: a request is served only when its method and path are on ALLOWED below, or the identity lookup the owner check uses (owner.Owner.email_of: the
     app's cookie, the forwarded header when SALA_OWNER_IDENTITY_HEADER names it, the gate's cookie asked of the sign-in proxy, which keeps its answer
-    in memory for 60 s) finds an address. Whether SALA_OWNER_EMAILS is set does not matter: the guard asks only whether there is an identity.
+    in memory for 60 s) finds an address, or the request holds an emergency session (owner.Owner.signed_in). Whether SALA_OWNER_EMAILS is set does not
+    matter: the guard asks only whether there is an identity.
   - Otherwise the answer is the board server's: a browser navigation (GET, Accept holds text/html, no websocket upgrade) is redirected (302) to the
     board's `/ui/login?next=<this path and query, URL-encoded>`, a local path only; any other request gets 401, `text/plain`, the body BODY and
     `Cache-Control: no-store`, with no Location. A websocket is closed before it is accepted (code 1008). With no board address set
@@ -16,7 +17,7 @@ the whole app, so the HTTP routes and the websockets, and any route added later,
     names the Host the request came in on (a relative Location), else on the board's origin.
 
 The allowed requests are the ones the sign-in proxy's own site file leaves open (GET and HEAD of the manifest, four icons and one script; POST of the
-three app sign-in doors), plus the questions the sign-in screen asks: GET /api/account, GET /app-signin/verify (it answers 401 itself) and the
+three app sign-in doors), the emergency link's page and its POST (routes_emergency.py), plus the questions the sign-in screen asks: GET /api/account, GET /app-signin/verify (it answers 401 itself) and the
 service worker file. Two more are open only on the app-only door (door.py: the proxy sets `X-Sala-Door: app` there and deletes it on every other door):
 GET /app-update/latest and GET /app-update/apk. Paths are compared exactly, as the path the app sees (a strip-prefix proxy has removed its prefix).
 """
@@ -57,6 +58,7 @@ ALLOWED: dict[str, tuple[str, ...]] = {
     "/app-signin/pickup": ("POST",),
     "/app-signin/nonce": ("POST",),
     "/app-signin/google": ("POST",),
+    "/app-signin/link": ("GET", "POST"),
 }
 
 

@@ -378,7 +378,8 @@ def test_the_two_paths_are_the_only_new_routes_and_nothing_stores_to_disk(client
     written = [p for p in tmp_path.rglob("*") if p.is_file() and SECRET in p.read_text(errors="ignore")]
     assert written == []
     paths = {r.path for r in client.app.routes if r.path.startswith("/app-signin")}
-    assert paths == {"/app-signin/start", "/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/verify", "/app-signin/signout"}   # the last four are appgoogle.py's
+    assert paths == {"/app-signin/start", "/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/verify", "/app-signin/signout",   # these four are appgoogle.py's
+                     "/app-signin/link"}   # routes_emergency.py's
 
 
 # --- the board's relay signs the owner in (proxy key + identity header, no cookie) -------------------------------------------------------------

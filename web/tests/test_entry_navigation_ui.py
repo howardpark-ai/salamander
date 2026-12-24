@@ -3,7 +3,8 @@ The board is the stub of helpers_board_stub.py. The routes:
 
   - a tap on a Your move notice (the Android app builds its address from the message's `board`/`item`, else takes `url`; the service worker takes `url`), which must
     not fetch the chat's thread;
-  - every GET route of the app that answers a page, read from the app itself, so a new page route is opened here without being listed;
+  - every GET route of the app that answers a page, read from the app itself, so a new page route is opened here without being listed (SIGNED_OUT apart: a sign-in step
+    has nowhere to navigate to);
   - a press on a link to a board page from inside the page (a reply's link, the chat's answer link, a search row, the item sheet's or a strip row's board link);
   - the item sheet a strip row opens over the chat."""
 
@@ -24,12 +25,14 @@ from helpers_v3_item_ui import wait_open
 from helpers_v3_rail_ui import SHOWN, rail_at, reap  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 from sala_web import app as A
+from sala_web import emergency as EM
 from sala_web import notify as NT
 
 WIDE = (1280, 800)
 PHONE = (390, 844)
 SIZES = [pytest.param(WIDE, id="wide"), pytest.param(PHONE, id="phone")]
 NAME = BASE.strip("/")   # the stub's board sits in a folder named as its home board, so the board's item path is under the board's address
+SIGNED_OUT = {EM.ROUTE}   # pages of a sign-in step, opened by a browser with no session: the emergency link's (routes_emergency.py)
 
 SEEN = lambda i: f"{SHOWN}(document.getElementById('{i}'))"
 NAV = {True: f"(({SEEN('v3-rail-open')} && {SEEN('v3-tabs')}) || {SEEN('term-rail')} || {SEEN('term-home')} || !!document.querySelector('.term-bar a'))",
@@ -78,10 +81,10 @@ def test_a_notice_tap_opens_the_item_with_the_navigation_and_without_the_chats_t
 
 
 def page_paths(served) -> list[str]:
-    """The paths of the app's GET routes that answer a page (a redirect followed)."""
+    """The paths of the app's GET routes that answer a page (a redirect followed), SIGNED_OUT apart."""
     paths = []
     for route in A.create_app(served["settings"]).router.routes:
-        if not isinstance(route, Route) or "GET" not in (route.methods or ()) or re.match(r"/(api|static)(/|$)", route.path) or route.path.startswith(BASE):
+        if not isinstance(route, Route) or "GET" not in (route.methods or ()) or re.match(r"/(api|static)(/|$)", route.path) or route.path.startswith(BASE) or route.path in SIGNED_OUT:
             continue
         path = re.sub(r"\{[^}]*\}", "x", route.path)
         try:
