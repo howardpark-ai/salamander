@@ -131,7 +131,7 @@ one host; a page that copies the two files is another (`tests/test_attach_module
 `onChange(uploads)` (after the chips were drawn: the host's send button reads it), `onChosen(file)`, `onStatus(message, kind)` (a
 notice; default a line under the chips), `onUnauthorized()` (a file upload answered 401), `t(key, vars)` (the words; English is built
 in, a key the host does not know falls back to it), `isBusy()` (the host is sending: the attach button is disabled), `dropTarget`
-(the element drag and drop is watched on; none, no drop handling), `chipsEl` (where the chips go; default a new element before
+(the element drag and drop is watched on; none, no drop handling; where one composer's target is inside another's, a drop goes to the inner one only), `chipsEl` (where the chips go; default a new element before
 `hostEl`) and `renderSend(slot)` (the host puts its own send button in the slot, the last child of `hostEl`).
 
 The handle: `getUploads()`, `clear()`, `add(files)`, `isUploading()`, `bindPaste(editableEl)` (the paste and `beforeinput` links with

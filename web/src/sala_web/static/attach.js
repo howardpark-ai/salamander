@@ -13,7 +13,7 @@
        onUnauthorized,  // () a file upload came back 401: the page checks its sign-in
        t,               // (key, vars) -> text; the keys are DEFAULT_WORDS' (English). A key the page does not know falls back to English
        isBusy,          // () -> true while the page is sending: the attach button is disabled and does nothing
-       dropTarget,      // the element drag and drop is watched on (the page's window); none: no drop handling
+       dropTarget,      // the element drag and drop is watched on (the page's window); none: no drop handling. A drop goes to the nearest composer only
        chipsEl,         // the element the chips are drawn in (default: a new one put before hostEl)
        renderSend,      // (slotEl) the page puts its own send button in the slot, which is the last child of hostEl
      });
@@ -316,6 +316,8 @@
   }
 
   const GESTURE_MS = 1000;
+  // drops a composer of this document has attached: the nearest drop target hears one first, and it is that composer's alone
+  const takenDrops = new WeakSet();
 
   function create(hostEl, cfg = {}) {
     const limits = { perFile: 500 * MB, perImageSource: 20 * MB, reencodeOver: 5 * MB, maxFiles: Infinity, totalBytes: Infinity, chunkOver: 32 * MB, chunkSize: 8 * MB, ...cfg.limits };
@@ -703,7 +705,7 @@
       dz.addEventListener("drop", (e) => {
         dragDepth = 0; document.body.classList.remove("dragging");
         const files = [...(e.dataTransfer?.files || [])];
-        if (files.length) { e.preventDefault(); noteGesture(1, files); files.forEach(addAttachment); }
+        if (files.length && !takenDrops.has(e)) { takenDrops.add(e); e.preventDefault(); noteGesture(1, files); files.forEach(addAttachment); }
       });
     }
 

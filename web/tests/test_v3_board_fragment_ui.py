@@ -362,6 +362,47 @@ def test_a_note_box_of_an_inline_board_page_shares_no_id_with_the_composer(serve
     assert browser.evaluate(NOTE_PICK) == {"open": True, "words": [True, True, True], "picks": ["image/*,video/*", ""]}, "a box without ids still works"
 
 
+# a note box as the board makes one: files dropped on its form, pasted into its text box or picked with its button are that box's own
+NOTE_BOX = """(() => { const form = document.createElement('form'), row = document.createElement('div'), text = document.createElement('textarea'), chips = document.createElement('div');
+  form.append(text, chips, row); document.querySelector('#board-fragment [data-ss-fragment]').append(form);
+  window.__box = SalaAttach.create(row, { dropTarget: form, chipsEl: chips, endpoint: 'note-upload' });
+  window.__box.bindPaste(text); window.__form = form;
+  window.__sent = []; const open = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (m, u, ...rest) { window.__sent.push(String(u).split('?')[0]); return open.call(this, m, u, ...rest); };
+  return true; })()"""
+# one file by each way in; answers what the event's handlers left behind
+GIVE = """((way, target, name) => { const dt = new DataTransfer(); dt.items.add(new File(['invented'], name, { type: 'text/plain' }));
+  if (way === 'drop') for (const type of ['dragenter', 'dragover', 'drop']) target.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+  else if (way === 'paste') target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  else { target.files = dt.files; target.dispatchEvent(new Event('change', { bubbles: true })); }
+  return document.body.classList.contains('dragging'); })"""
+NAMES = "{}.getUploads().map((u) => u.fileName)"
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("way, target", [("drop", "window.__form.querySelector('textarea')"), ("drop", "window.__form"), ("paste", "window.__form.querySelector('textarea')"),
+                                         ("pick", "window.__form.querySelector('input[type=file]')")], ids=["drop-on-text", "drop-on-box", "paste", "attach-button"])
+def test_a_file_given_to_a_note_box_stays_out_of_the_chat_composer(served, browser, monkeypatch, size, way, target):
+    at(browser, served, monkeypatch, size)
+    to_home(browser, size)
+    shows(browser, "/")
+    assert browser.evaluate(NOTE_BOX)
+    assert browser.evaluate(f"{GIVE}('{way}', {target}, 'note.txt')") is False, "the drop mark was left on the page"
+    assert wait_for(browser, "window.__sent.length > 0", 10.0)
+    time.sleep(0.3)
+    assert browser.evaluate(NAMES.format("window.__box")) == ["note.txt"]
+    assert browser.evaluate(NAMES.format("attach")) == [], "the hidden chat composer took the file too"
+    assert browser.evaluate("window.__sent") == ["note-upload"]
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("target", ["document.querySelector('#composer-editor .cm-content')", "document.querySelector('.compose-row')"], ids=["editor", "row"])
+def test_a_file_dropped_on_the_chat_composer_is_still_attached(served, browser, monkeypatch, size, target):
+    at(browser, served, monkeypatch, size)
+    assert browser.evaluate(f"{GIVE}('drop', {target}, 'chat.txt')") is False
+    assert wait_for(browser, NAMES.format("attach") + ".join() === 'chat.txt'", 10.0), browser.evaluate(NAMES.format("attach"))
+
+
 # the board's folding sections and groups, and the other elements whose class names the shell also uses
 FOLDS = """<style data-ss-style>details.fold>summary{list-style:none}details.fold>summary::-webkit-details-marker{display:none}
 details.fold>summary h2::before{content:'\\25B8  '}details.fold[open]>summary h2::before{content:'\\25BE  '}details.fold>summary h3::before{content:'\\25B8  '}details.fold[open]>summary h3::before{content:'\\25BE  '}
