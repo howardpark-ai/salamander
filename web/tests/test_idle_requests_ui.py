@@ -7,7 +7,8 @@ requests are counted as the browser sends them (DevTools), by path template, vis
 - a card the server's configuration turns off is never asked for; one that is on still appears;
 - the account is read at load and when the account menu opens, not on every sidebar repaint;
 - the Machines and Usage tabs do not read the Agents list, whose tab count and fleet line stay current;
-- no screen sends anything at all while idle: one stream (GET /api/stream) says what changed, and carries the usage cards' answers.
+- the full-size terminal page holds no stream and keeps its 10 s presence beat;
+- no other screen sends anything at all while idle: one stream (GET /api/stream) says what changed, and carries the usage cards' answers.
   With no stream the timers read as they did. A hidden page holds no stream, a shown one brings what changed
   meanwhile, a stream that is cut or goes silent is opened again, and a reply, a question and a new session show within 3 s. When a
   notification is about to go, the server asks over the stream and the page answers with one presence POST.
@@ -273,7 +274,9 @@ def test_idle_screen(served, screen, same_origin_board, streams, fast_stream, mo
     if chat:
         monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     page = Page(browser, served, path, push="push" in opts)
-    time.sleep(3.0)   # a board answer still pending is read again 2 s later (real time), and the stream says so then
+    streamed = label != "terminal"   # its own page: a stream would cost the server more than its 10 s presence beat
+    if streamed:
+        time.sleep(3.0)   # a board answer still pending is read again 2 s later (real time), and the stream says so then
     page.settle()
     visible = page.idle()
     page.visibility(hidden=True)
@@ -287,12 +290,17 @@ def test_idle_screen(served, screen, same_origin_board, streams, fast_stream, mo
     every = page.loaded + visible
     assert not every["/api/s/{pid}/logincard"] and not every["/api/s/{pid}/usagecard"], f"a card that is off was asked for: {dict(every)}"
     assert not visible["/api/account"], f"the account was read again by an idle page: {visible['/api/account']}"
-    assert not visible, f"an idle screen asked: {dict(visible)}"
+    if streamed:
+        assert not visible, f"an idle screen asked: {dict(visible)}"
+    else:
+        streams.count(0)
+        assert set(visible) == {"/api/push/presence"} and visible["/api/push/presence"] <= IDLE_S // 10 + 1, visible
     if label != "terminal":   # its own page, with no account and no config to catch up on
         assert page.loaded["/api/account"] == 1, page.loaded
         assert shown["/api/config"] and shown["/open-counts.json"], f"a page shown again catches up at once: {dict(shown)}"
-    assert shown["/api/stream"] == 1, f"a page shown again opens its stream: {dict(shown)}"
-    streams.count(1)
+    if streamed:
+        assert shown["/api/stream"] == 1, f"a page shown again opens its stream: {dict(shown)}"
+        streams.count(1)
 
 
 # A row the owner left open holds its item's words (api/v3/item), a copy that goes stale by age. With a revision the chat data says when it changed; without
@@ -373,7 +381,7 @@ def test_a_reply_and_a_question_show_within_3s_on_the_chat_screen(chat_screen, s
 
 
 @pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
-@pytest.mark.parametrize("path", ["/chat", "/terminal"])
+@pytest.mark.parametrize("path", ["/chat"])
 def test_an_open_page_answers_when_a_push_is_about_to_go(notifiers, chat_screen, push_service, streams, fast_stream, browser, path):
     notifier = notifiers[0]
     notifier.store.add(Browser(f"http://127.0.0.1:{push_service.server.server_port}/send/demo").sub)
@@ -694,3 +702,41 @@ def test_a_withdrawn_notice_closes_over_the_stream(notifiers, served, same_origi
     page.until("window.__closed.includes('seen-fake')", timeout=5.0)
     assert not browser.evaluate("window.__closed.includes('open-fake')")
     assert not page.taken()["/api/push/gone"]
+
+
+# this browser shows a notice only once the test says so: a push delivered after its withdrawal was sent
+LATE = """(() => { window.__closed = []; window.__late = false;
+  navigator.serviceWorker.getRegistration = async () => ({ getNotifications: async () =>
+    window.__late ? [{ tag: 'seen-fake', close() { window.__closed.push('seen-fake'); } }] : [] });
+})()"""
+
+
+@pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
+def test_a_notice_delivered_after_its_withdrawal_goes_within_a_minute(notifiers, served, same_origin_board, streams, fast_stream, browser):
+    notifier = notifiers[0]
+    notifier.path.parent.mkdir(parents=True, exist_ok=True)
+    notifier.path.write_text(json.dumps({"since": time.time(), "done": {}, "held": [], "gone": ["seen-fake"]}))
+    page = Page(browser, served, "/", scripts=(LATE,))
+    streams.count(1)
+    time.sleep(3.0)
+    page.taken()
+    browser.evaluate("window.__late = true")
+    sent = page.idle(70)
+    assert browser.evaluate("window.__closed") == ["seen-fake"]
+    assert not sent["/api/push/gone"], sent
+
+
+# every EventSource the page opens, so a test can hand it an event
+SOURCES = """(() => { const Real = window.EventSource; window.__sources = [];
+  window.EventSource = class extends Real { constructor(...a) { super(...a); window.__sources.push(this); } }; })()"""
+
+
+@pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
+def test_a_quota_word_with_no_figures_reads_the_route_once(served, same_origin_board, streams, fast_stream, browser):
+    page = Page(browser, served, "/", scripts=(SOURCES,))
+    streams.count(1)
+    time.sleep(3.0)
+    page.settle()
+    browser.evaluate("window.__sources.at(-1).dispatchEvent(new MessageEvent('changed', { data: JSON.stringify({ topic: 'quota' }) }))")
+    time.sleep(1.0)
+    assert page.taken() == Counter({"/api/quota": 1})

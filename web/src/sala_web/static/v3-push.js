@@ -44,19 +44,21 @@
     for (const n of shown) if (gone.includes(n.tag)) n.close();
   }
   const owner = document.documentElement.dataset.owner !== "0";
+  let told = null;   // the withdrawn tags as the stream last carried them
   if (owner) {
     if (!document.hidden) beat();
     prune().catch(() => {});
     setInterval(() => {
       if (document.hidden) return;
-      if (window.SalaLive?.serving()) return;   // the stream asks "here" and carries the withdrawn tags
-      beat();
-      if (Date.now() - pruned >= 60000) prune().catch(() => {});
+      const streamed = !!window.SalaLive?.serving();
+      if (!streamed) beat();   // with a stream the server asks "here"
+      // a notice can arrive after its withdrawal was said: the list the stream carried is held against it, with no request
+      if (Date.now() - pruned >= 60000) prune(streamed ? told : null).catch(() => {});
     }, 10000);
     document.addEventListener("visibilitychange", () => { beat(); if (!document.hidden) prune().catch(() => {}); });
     window.addEventListener("pagehide", () => say(false));
     window.SalaLive?.on("here", () => { say(!document.hidden); });
-    window.SalaLive?.on("gone", (doc) => prune(doc?.gone));
+    window.SalaLive?.on("gone", (doc) => { told = doc?.gone ?? null; return prune(told); });
   }
 
   /* ---- the switch ---- */

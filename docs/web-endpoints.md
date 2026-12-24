@@ -276,7 +276,8 @@ none itself):
                                   (/api/push/gone, owner), whose "changed" carries the route's answer as "doc", so the page
                                   asks nothing for it. lane, the usage cards and gone are read again after a minute (the
                                   cards after 2 s while the server refreshes them; gone also when the notifier's state file
-                                  changes). A topic keeps its route's guard, asked at the open and every 2 s; a request that is signed
+                                  changes). The first "doc" a stream carries comes from a read begun after it opened; with a read that
+                                  failed there is none, and the page reads the route. A topic keeps its route's guard, asked at the open and every 2 s; a request that is signed
                                   in no more ends the stream. Before a notification goes, with no page known to be visible, the
                                   owner's stream with a `page` id says "changed" {"topic": "here"} and the page answers with POST
                                   /api/push/presence; a stream that gets no answer in 5 s holds nothing back (a render through the

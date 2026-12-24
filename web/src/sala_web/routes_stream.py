@@ -192,6 +192,7 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                 feed = SessionFeed(st, settings, own_pane, s0, request, resume=resume)
                 await feed.start()
             opened, seen_at = time.monotonic(), presence.now()
+            hub_opened = hub.now()
             told: dict[str, float] = {}       # topic -> when it was last said to have changed (the open's own word apart)
             owner, topics = False, []
             guard_at = heard_at = key_at = float("-inf")
@@ -241,7 +242,8 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                         t = lane_topic(lane) if topic == "lane" else shared[topic]
                         if topic == "lane":
                             key += f":{lane}"
-                        fp, gap = hub.look(key, t), t.gap
+                        # an answer this stream carries for the first time is read after it opened: the page's own request may be newer than one held
+                        fp, gap = hub.look(key, t, since=hub_opened if t.push and topic not in sent else None), t.gap
                         pushed = key if t.push else None
                     if fp is None or sent.get(topic) == fp:
                         continue

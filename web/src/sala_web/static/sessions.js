@@ -1408,10 +1408,12 @@ function watch() {
   if (!sp.active) return { topics: [], lane: null };
   return { topics: [...(agentsShown() ? ["overview"] : []), "quota", "credit", "spend", "bedrock", ...(sp.lane ? ["lane"] : [])], lane: laneId() };
 }
+// a card's word with no answer in it (the server's own read failed): the card reads its route, which says what is wrong
+const card = (topic, apply) => (doc) => (doc === undefined ? loadCards({ [topic]: true }) : apply(doc));
 for (const [topic, take] of Object.entries({
   overview: () => load(), lane: () => laneLoad(),
-  quota: (doc) => applyCards({ ok: doc }), credit: (doc) => applyCards(null, doc), spend: (doc) => applyCards(null, null, doc),
-  bedrock: (doc) => applyCards(null, null, null, doc),
+  quota: card("quota", (doc) => applyCards({ ok: doc })), credit: card("credit", (doc) => applyCards(null, doc)),
+  spend: card("spend", (doc) => applyCards(null, null, doc)), bedrock: card("bedrock", (doc) => applyCards(null, null, null, doc)),
 })) window.SalaLive?.on(topic, (doc) => (sp.active ? take(doc) : true));
 // the lane names (sala's, api/lane-names) are asked again with every refresh; a label that changes (sala renamed a lane) is drawn at once from the answers the cards already hold
 function refreshAll() { load(); loadCards(); laneLoad(); schedule(); loadLaneNames().then((changed) => { if (changed && sp.active) { load(); loadCards(); laneLoad(); } }); }
