@@ -82,3 +82,4 @@ waiting.js:asking:in-memory: reads state.byName for the asking session's name
 waiting.js:view:in-memory: reads state.byName for a held message's session
 waiting.js:followRename:edge: the rename the page was told of (old name to new), checked against the rebuilt map
 waiting.js:post:in-memory: reads state.byName for a held message's session
+jobrecords.py:place:in-memory: job names, not sessions: the job records of one answer, grouped by job name

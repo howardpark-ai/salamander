@@ -780,7 +780,7 @@ def placed(tmp_path, monkeypatch, rows, records, state="ok"):
     monkeypatch.setenv("SALA_WEB_MACHINE", MINE)
     monkeypatch.setattr(JB, "machine_name", lambda: MINE)
     out = JB.arrange({"machines": [], "jobs": rows, "groups": []}, {}, None)
-    got = JR.place(out, (state, records, False), {}, {"timers": []}, tmp_path)
+    got = JR.place(out, (state, records, False), {}, None, {"timers": []}, tmp_path)
     return got, {j["name"]: (j["view"], j["tab"]) for j in got["jobs"]}
 
 
@@ -890,3 +890,25 @@ def test_get_jobs_places_each_row_and_says_when_the_records_could_not_be_read(en
             break
         time.sleep(0.02)
     assert out["records"] == "unreadable"
+
+
+def test_a_viewer_of_one_board_gets_no_record_row_of_another(env, tmp_path):
+    conf = tmp_path / "home" / ".config" / "salamander"
+    conf.mkdir(parents=True)
+    env["mp"].setenv("XDG_CONFIG_HOME", str(tmp_path / "home" / ".config"))
+    (conf / "job-boards.tsv").write_text("swj\tboard-b\nnear-done\tboard-a\nfar-done\tboard-b\n", encoding="utf-8")
+    env["mp"].setattr(JB, "boards_of", lambda email, table: {"board-a"})
+    # swj has a timer on a board the viewer lacks; unlisted-done has no line in the table, so no board, whatever its record says
+    records = [("near-done", MINE), ("far-done", "farbox"), ("unlisted-done", "otherbox"), ("swj", MINE)]
+    lines = ["\t".join([machine, "demo", name, "user", "one-off", "board-a" if name != "far-done" else "board-b", "-", "-", "daily", "archived", "-"])
+             for name, machine in records]
+    fake = tmp_path / "records.py"
+    fake.write_text(f"print({chr(10).join(lines)!r})")
+    env["mp"].setenv("SALA_WEB_JOB_RECORDS_CMD", f"{sys.executable} {fake}")
+    for _ in range(200):
+        out = env["client"].get("/api/jobs").json()
+        if out.get("records") != "pending":
+            break
+        time.sleep(0.02)
+    assert [(j["name"], j["board"]) for j in out["jobs"]] == [("near-done", "board-a")]
+    assert "farbox" not in json.dumps(out) and "otherbox" not in json.dumps(out)

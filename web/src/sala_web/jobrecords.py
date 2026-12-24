@@ -124,15 +124,16 @@ def _record_row(name: str, records: list[dict], table: dict[str, str], reading: 
     row = {"name": name, "use": own["description"], "use_ko": SCH.ko_descriptions().get(name, ""), "machine": here if mine else own["machine"],
            "state": state, "switchable": False, "held": False, "stale": False, "readonly": True, "lane": None, "owner": None,
            "group": SCH.group_of(name, rules), "schedule": own["schedule"], "plain_parts": None, "next": None, "last": last, "kind": "timer",
-           "flags": [], "flow": None, "lane_note": None, "board": table.get(name, own["board"]), "machines": [c["machine"] for c in copies],
+           "flags": [], "flow": None, "lane_note": None, "board": table.get(name, ""), "machines": [c["machine"] for c in copies],
            "copies": copies}
     safety = SCH.safety_of(name, SCH.job_safety())
     return {**row, "safety": safety} if safety else row
 
 
-def place(out: dict, got: tuple[str, list[dict], bool], table: dict[str, str], reading: dict, state_dir: Path) -> dict:
+def place(out: dict, got: tuple[str, list[dict], bool], table: dict[str, str], allowed: set[str] | None, reading: dict, state_dir: Path) -> dict:
     """jobs.arrange's answer with `view` (mine | server) and `tab` (recurring | condition | oneoff | history) on every row, the view-only rows
-    of finished and condition jobs no timer lists, and `records` when the records could not be read."""
+    of finished and condition jobs no timer lists, and `records` when the records could not be read. A view-only row passes `jobs.arrange`'s
+    board check: the table's board of the name, `allowed` None keeping all."""
     state, records, running = got
     by: dict[str, list[dict]] = {}
     for r in records:
@@ -148,6 +149,8 @@ def place(out: dict, got: tuple[str, list[dict], bool], table: dict[str, str], r
             theirs = []
         rows.append({**row, "view": view_of(theirs), "tab": tab_of(theirs)})
     for name, theirs in by.items():
+        if allowed is not None and table.get(name, "") not in allowed:
+            continue
         if name not in listed and JB.NAME_RE.match(name) and tab_of(theirs) != "recurring":
             rows.append({**_record_row(name, theirs, table, reading, state_dir), "view": view_of(theirs), "tab": tab_of(theirs)})
     more = {"records": state} if state in ("pending", "unreadable") else {}
