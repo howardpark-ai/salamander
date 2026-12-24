@@ -33,7 +33,7 @@ mkdir -p "$HOME" "$T/bin" "$T/u" "$T/log" "$SALA_JOB_SYSTEM_DIR" "$XDG_CONFIG_HO
 # one stub for every system command, told apart by its own name
 cat > "$T/bin/stub" <<'PY'
 #!/usr/bin/env python3
-import json, os, re, sys
+import glob, json, os, re, sys
 T = os.environ["W"]; me = os.path.basename(sys.argv[0]); a = sys.argv[1:]
 open(os.path.join(T, me + ".log"), "a").write(" ".join(a) + "\n")
 def path(*p): return os.path.join(T, *p)
@@ -52,6 +52,11 @@ if me == "systemctl":
     elif verb in ("start", "restart"):
         keep(path("active"), active | set(units))
     elif verb in ("stop", "disable"):
+        if verb == "stop" and units and units[0].endswith(".service"):   # what a run in flight still has while it is stopped
+            if os.path.exists(path("stop.fail")): sys.exit("Failed to stop (test)")
+            name = units[0][:-len(".service")]
+            loaded = open(path("nft.loaded")).read() if os.path.exists(path("nft.loaded")) else ""
+            json.dump({"rules": loaded, "code": bool(glob.glob(path("root/usr/local/lib/sala-jobs/code/*/" + name)))}, open(path("stop." + name), "w"))
         if verb == "stop" or "--now" in a: keep(path("active"), active - set(units))
         if verb == "disable":
             for u in units:
@@ -300,6 +305,64 @@ check("another machine's job is left to that machine", not os.path.exists(r("etc
 check("the other jobs still run", q.returncode == 0 and "canary.timer" in read(p("active")).split())
 check("someone else's unit is left alone", read(r("etc/systemd/system/theirs.service")) == "[Service]\nExecStart=/bin/true\n")
 publish(ALL); records([record(e) for e in ALL]); wall("apply")
+
+print("a job refused on a pass, or taken out while it runs")
+# alone in its wall, so only this job keeps its user in the rule
+solo = job("solo", member="cy", allow=[{"address": "198.51.100.9", "port": 9443}])
+def with_solo(e, **kw):
+    publish(ALL + ([e] if e else [])); records([record(x) for x in ALL] + [record(e or solo)])
+    return wall("apply", **kw)
+def account_uid(account):
+    return next((l.split(":")[2] for l in read(p("passwd")).split() if l.startswith(account + ":")), "none")
+def walled(rules, uid): return uid in (rules.split("\n", 1)[0].split()[2:] if rules else [])
+def allowed(uid): return "meta skuid %s ip daddr 198.51.100.9 " % uid in read(p("nft.loaded"))
+def stopped(name): return json.loads(read(p("stop." + name)) or '{"rules": "", "code": false}')
+def kept(label, q):
+    check(label + ": its units and code stay, switched off",
+          q.returncode == 0 and read(solo_unit) == had_solo and os.path.isfile(r("etc/systemd/system/solo.timer")) and os.path.isfile(solo_code + "/jobs/run.sh")
+          and os.path.exists(solo_off) and "solo.timer" not in read(p("active")).split() and "solo: removed" not in q.stdout, q.stdout)
+    check(label + ": its user stays in the firewall rule", walled(read(p("nft.loaded")), solo_uid), read(p("nft.loaded")))
+with_solo(solo)
+solo_unit, solo_off = r("etc/systemd/system/solo.service"), r("var/lib/sala-jobs/off/solo")
+solo_code, solo_uid, had_solo = r("usr/local/lib/sala-jobs/code/job-cy-demo/solo"), account_uid("job-cy-demo"), read(solo_unit)
+check("it is built", had_solo and allowed(solo_uid) and "solo.timer" in read(p("active")).split())
+q = with_solo(dict(solo, code=["jobs", "not-released"]))
+kept("code not read this pass", q)
+check("code not read this pass: the listed address is still allowed", allowed(solo_uid), read(p("nft.loaded")))
+q = with_solo(solo)
+check("the next good pass switches it on", not os.path.exists(solo_off) and "solo.timer" in read(p("active")).split(), q.stdout)
+put(p("home/.config/systemd/user/solo.timer"), "")
+q = with_solo(solo)
+kept("refused outright", q)
+check("refused outright: only DNS is left to it", not allowed(solo_uid), read(p("nft.loaded")))
+os.unlink(p("home/.config/systemd/user/solo.timer"))
+with_solo(solo)
+put(p("stop.fail"), "")
+q = with_solo(None)
+kept("taken out and not stopped", q)
+os.unlink(p("stop.fail"))
+q = with_solo(None)
+check("taken out: the run is stopped while its code and its rule are still there",
+      walled(stopped("solo")["rules"], solo_uid) and stopped("solo")["code"], (q.stdout, read(p("systemctl.log"))[-600:]))
+check("and then removed, from the rule too", not os.path.exists(solo_unit) and not os.path.exists(solo_code) and not walled(read(p("nft.loaded")), solo_uid), q.stdout)
+with_solo(solo)
+os.unlink(p("stop.solo")) if os.path.exists(p("stop.solo")) else None
+q = with_solo(dict(solo, board="other"))
+check("moved to another wall: the run under the old user is stopped first",
+      walled(stopped("solo")["rules"], solo_uid) and "User=job-cy-other" in read(solo_unit).splitlines(), q.stdout + read(solo_unit))
+publish(ALL); records([record(e) for e in ALL]); wall("apply")
+
+print("the list's repo not fetched")
+url = subprocess.run(["git", "-C", p("listco"), "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip()
+git(p("listco"), "remote", "set-url", "origin", p("nowhere"))
+records([record(canary, enabled=False)] + [record(e) for e in ALL[1:]])
+q = wall("apply")
+check("exit 1, and the last fetched list still switches", q.returncode == 1 and os.path.exists(off) and "canary.timer" not in read(p("active")).split(), q.stdout)
+check("status.json says so", "not fetched" in read(r("var/lib/sala-jobs/status.json")), read(r("var/lib/sala-jobs/status.json")))
+git(p("listco"), "remote", "set-url", "origin", url)
+records([record(e) for e in ALL])
+q = wall("apply")
+check("fetched again: exit 0, and the line is gone", q.returncode == 0 and "not fetched" not in read(r("var/lib/sala-jobs/status.json")), q.stdout)
 
 print("the firewall")
 os.unlink(p("nft.loaded"))

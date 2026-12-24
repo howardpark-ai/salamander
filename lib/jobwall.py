@@ -5,7 +5,8 @@ Standard library only, no model call. It runs as root from a ROOT-OWNED COPY of 
 account that runs sala ("the owner") doing everything that needs the owner's sign-in or files.
 
   apply [--dry-run]   one pass, what the applier's timer runs: read the approved list and the job records, then make accounts, code, the firewall
-                      rule, units and switches match. A list or a record read that fails changes nothing and exits 1.
+                      rule, units and switches match. A list or a record read that fails changes nothing and exits 1; a list's repo that
+                      is not fetched has the last fetched list applied, and the pass exits 1.
   guard JOB           a walled unit's ExecStartPre=+: load the firewall rule, and fail (so the job does not start) when it cannot
   after JOB           a walled unit's ExecStopPost=+: the run record, one retry, the failed-job item and a one-off's archive (`sala job alert walled`)
   remove              undo: the units, the accounts, the code and state folders, the firewall rule
@@ -164,11 +165,14 @@ def as_owner(cfg, argv, timeout=60, data=None, env=None, binary=False):
 # ---- the approved list and the records -------------------------------------------------------------------------------------------------------
 
 def read_list(cfg):
+    """-> (the entries, whether they are an older fetch's because this one failed)."""
     git = ["git", "-C", cfg["list_repo"]]
+    stale = False
     if "/" in cfg["list_ref"]:
         p = as_owner(cfg, git + ["fetch", "--quiet", cfg["list_ref"].split("/")[0]])
-        if p.returncode != 0:
-            say("the list's repo was not fetched, the last fetched list is read: " + one_line(p.stderr))
+        stale = p.returncode != 0
+        if stale:
+            say("the list's repo was not fetched: " + one_line(p.stderr))
     p = as_owner(cfg, git + ["show", "%s:%s" % (cfg["list_ref"], cfg["list_path"])])
     if p.returncode != 0:
         raise Stop("the approved list was not read: " + one_line(p.stderr))
@@ -177,7 +181,7 @@ def read_list(cfg):
         assert isinstance(jobs, list) and all(isinstance(j, dict) for j in jobs)
     except (ValueError, KeyError, TypeError, AssertionError):
         raise Stop("the approved list is not {\"jobs\": [{...}]}")
-    return jobs
+    return jobs, stale
 
 
 def read_records(cfg):
@@ -525,18 +529,28 @@ def enabled(name):
     return os.path.lexists(os.path.join(units_dir(), "timers.target.wants", name + ".timer"))
 
 
+def wall_of(name):
+    """The account one of this applier's units runs as, or ''."""
+    return unit_value(read(os.path.join(units_dir(), name + ".service")) or "", "X-Sala-Wall")
+
+
+def stop_run(name):
+    """Stop a run in flight and wait for its ExecStopPost=. -> whether the unit is stopped."""
+    return not os.path.exists(os.path.join(units_dir(), name + ".service")) or systemctl("stop", name + ".service").returncode == 0
+
+
 def drop_unit(name):
-    """Stop and delete one of this applier's units, its off file and its code."""
+    """Delete one of this applier's units, its off file and its code. A run in flight is stopped first (stop_run)."""
     if os.path.exists(os.path.join(units_dir(), name + ".timer")):
         systemctl("disable", "--now", name + ".timer")
-    account = re.search(r"^X-Sala-Wall=([a-z0-9_-]+)$", read(os.path.join(units_dir(), name + ".service")) or "", re.M)
+    account = wall_of(name)
     for ext in (".service", ".timer"):
         p = os.path.join(units_dir(), name + ext)
         if (read(p) or "").startswith(MARK):
             remove(p)
     remove(state_file("off", name))
     if account:
-        shutil.rmtree(os.path.join(lib_dir(), "code", account.group(1), name), ignore_errors=True)
+        shutil.rmtree(os.path.join(lib_dir(), "code", account, name), ignore_errors=True)
 
 
 # ---- apply ----------------------------------------------------------------------------------------------------------------------------------
@@ -591,17 +605,20 @@ def decide(cfg, entries, records):
 
 
 def apply(cfg, dry=False):
-    entries, records = read_list(cfg), read_records(cfg)
+    (entries, stale), records = read_list(cfg), read_records(cfg)
     jobs, refused, report = decide(cfg, entries, records)
+    if stale:
+        report.insert(0, "the list's repo was not fetched: the last fetched list is applied, so a later change to it has not taken effect")
     if dry:
         for name, j in sorted(jobs.items()):
             say("%s\t%s\t%s" % (name, j["account"], "on" if j["on"] else "off: " + j["why"]))
         for line in report:
             say(line)
-        return 0
+        return 1 if stale else 0
     os.makedirs(state_dir(), exist_ok=True)
     os.chmod(state_dir(), 0o755)
     ids = ensure_accounts({j["account"] for j in jobs.values()})
+    unbuilt = {}
     for name, j in list(jobs.items()):
         try:
             if j["account"] not in ids:
@@ -611,27 +628,44 @@ def apply(cfg, dry=False):
         except (ValueError, OSError, tarfile.TarError) as e:
             refused[name] = one_line(e)
             report.append("%s: refused: %s" % (name, refused[name]))
-            del jobs[name]
+            unbuilt[name] = jobs.pop(name)
+    # only a job the list no longer holds (or a finished one-off, or an archived one) loses its units; a refused one keeps its last good ones, switched off.
+    # A run of a unit that goes, or moves to another wall, is stopped while its code and its user's place in the rule are still there.
+    built = {name: wall_of(name) for name in walled_units()}
+    for name in sorted(built):
+        if name not in refused and (name not in jobs or jobs[name]["account"] != built[name]) and not stop_run(name):
+            jobs.pop(name, None)
+            refused[name] = "its run was not stopped, left for a later pass"
+            report.append("%s: refused: %s" % (name, refused[name]))
     walls = {}
     for j in jobs.values():
         walls.setdefault(ids[j["account"]][0], []).extend((p["address"], p["port"]) for p in j["e"].get("allow") or [])
+    kept = sorted(set(built) & set(refused))
+    for name in kept:   # its user stays in the rule, so a run in flight stays walled: with the listed addresses when the entry itself was accepted
+        uid_gid, j = account_ids(built[name]), unbuilt.get(name)
+        if uid_gid:
+            pairs = j["e"].get("allow") or [] if j and j["account"] == built[name] else []
+            walls.setdefault(uid_gid[0], []).extend((p["address"], p["port"]) for p in pairs)
     walled = load_firewall(walls, cfg)
     if not walled:
         for j in jobs.values():
             j["on"], j["why"] = False, "no firewall rule"
 
-    gone = sorted(walled_units() - set(jobs))
+    gone = sorted(set(built) - set(jobs) - set(refused))
     for name in gone:
         drop_unit(name)
         say("%s: removed" % name)
     reload, restart = bool(gone), set()
-    for name, j in sorted(jobs.items()):
+    switch = {name: (j["on"], j["why"]) for name, j in jobs.items()}
+    switch.update({name: (False, "refused: " + refused[name]) for name in kept})
+    for name, (on, why) in sorted(switch.items()):
         off = state_file("off", name)
-        if j["on"]:
+        if on:
             if remove(off):
                 say("%s: switched on" % name)
-        elif write(off, j["why"] + "\n"):
-            say("%s: switched off (%s)" % (name, j["why"]))
+        elif write(off, why + "\n"):
+            say("%s: switched off (%s)" % (name, why))
+    for name, j in sorted(jobs.items()):
         service = write(os.path.join(units_dir(), name + ".service"), service_text(j["e"], j["account"], j["code"], j["runner"]))
         timer = False
         if j["e"].get("schedule") and j["e"].get("trigger") != "on-demand":
@@ -646,20 +680,21 @@ def apply(cfg, dry=False):
             restart.add(name)
     if reload or restart:
         systemctl("daemon-reload")
-    timers = sorted(n for n in jobs if os.path.exists(os.path.join(units_dir(), n + ".timer")))
+    timers = sorted(n for n in switch if os.path.exists(os.path.join(units_dir(), n + ".timer")))
     active = systemctl("is-active", *[n + ".timer" for n in timers]).stdout.split() if timers else []
     for name, state in zip(timers, active + ["unknown"] * len(timers)):
+        on = switch[name][0]
         if not enabled(name):
             systemctl("enable", name + ".timer")
-        if jobs[name]["on"] and (state != "active" or name in restart):
+        if on and (state != "active" or name in restart):
             systemctl("restart", name + ".timer")
-        elif not jobs[name]["on"] and state == "active":
+        elif not on and state == "active":
             systemctl("stop", name + ".timer")
     write(os.path.join(state_dir(), "status.json"), json.dumps({"jobs": {n: {"account": j["account"], "on": j["on"], "why": j["why"]} for n, j in jobs.items()},
                                                                "report": report}, indent=1, sort_keys=True) + "\n")
     for line in report:
         say(line)
-    return 0 if walled else 1
+    return 0 if walled and not stale else 1
 
 
 # ---- guard, after, remove ------------------------------------------------------------------------------------------------------------------
