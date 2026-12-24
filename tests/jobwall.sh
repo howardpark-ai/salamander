@@ -367,8 +367,10 @@ def bad_entry(field, payload):
     elif field == "port": e["allow"] = [{"address": "198.51.100.9", "port": "9443" + payload}]
     else: e[field] = e.get(field, "repeating" if field == "trigger" else "") + payload
     return e
+# a description is prose: it is escaped where it is written, not refused (checked below)
+PROSE = ("a specifier", "a quote", "an apostrophe", "a backslash", "a variable")
 for field in FIELDS:
-    through = [label for label, payload in BAD if not jobwall.refusals(bad_entry(field, payload), {})]
+    through = [label for label, payload in BAD if not (field == "description" and label in PROSE) and not jobwall.refusals(bad_entry(field, payload), {})]
     check(field + " holds none of them", not through, through)
 plain = dict(solo, schedule=["OnCalendar=Mon..Fri *-*-* 03:00:00"], description="caf" + chr(0xE9) + " report (weekly): a+b, c/d " + chr(0x2014) + " done...", args="")
 check("and plain values pass", not jobwall.refusals(solo, {}) and not jobwall.refusals(plain, {}), jobwall.refusals(solo, {}) + jobwall.refusals(plain, {}))
@@ -392,6 +394,111 @@ check("and is not switched on while the entry is refused", os.path.exists(solo_o
 publish(ALL + [solo]); wall("apply")
 check("a good entry switches it on again", installed() == had, installed()[3:])
 publish(ALL); records([record(e) for e in ALL]); wall("apply")
+
+print("ordinary punctuation in a description")
+text = "Ann's \"weekly\" report: 100% of %h, %% and %n, $HOME ${USER} `id` a\\b; #1 & (more)"
+said = dict(solo, description=text)
+check("it is not refused", not jobwall.refusals(said, {}), jobwall.refusals(said, {}))
+q = with_solo(said)
+for f in (solo_unit, r("etc/systemd/system/solo.timer")):
+    check(os.path.basename(f) + ": one Description= line, every % doubled",
+          [l for l in read(f).splitlines() if l.startswith("Description=")] == ["Description=" + text.replace("%", "%%")], q.stdout + read(f))
+check("and the job is on", not os.path.exists(solo_off) and "solo.timer" in read(p("active")).split(), q.stdout)
+for label, bad_text in (("a last backslash, which would join the next line to it", "ends in \\"), ("a last backslash before a space", "ends in \\ "),
+                        ("a newline", "a\nExecStart=/bin/true"), ("a NUL", "a" + chr(0)), ("a step up", "a/../b")):
+    check("still refused: " + label, jobwall.refusals(dict(solo, description=bad_text), {}))
+# systemd's own parser reads the unit the applier writes (--test: it prints what it loaded and starts nothing)
+systemd = "/usr/lib/systemd/systemd"
+os.makedirs(p("parse"), exist_ok=True)
+put(p("parse", "default.target"), "[Unit]\nWants=solo.service\n")
+put(p("parse", "solo.service"), read(solo_unit))
+q = sh(systemd, "--test", "--system", "--no-pager", env={"SYSTEMD_UNIT_PATH": p("parse")}) if os.path.exists(systemd) else None
+if q and "Description:" in q.stdout:
+    got = q.stdout.split("Unit solo.service:", 1)[-1].split("Description: ", 1)[-1].split("\n", 1)[0]
+    check("systemd reads the description as the list has it", got == text, (got, text))
+else:
+    print("  skip: systemd cannot load units in test mode on this box")
+publish(ALL); records([record(e) for e in ALL]); wall("apply")
+
+print("a rejected job raises an alert, once")
+def posts(word="job-failed"): return [l.split()[1] for l in read(p("client.log")).splitlines() if l.startswith(word + " ")]
+def quiet(): put(p("client.log"), "")
+def passes(n=2):
+    return [wall("apply") for _ in range(n)][0]
+passes(1)      # whatever the cases above left rejected is closed
+quiet()
+new = job("newbie", code=["projects"], script="projects/secret.txt")
+publish(ALL + [new]); records([record(e) for e in ALL] + [record(new)])
+q = wall("apply", "--dry-run")
+check("a dry run posts nothing", not posts(), read(p("client.log")))
+q = passes()
+check("a newly listed job that is refused is posted once over two passes", posts() == ["sala-wall-refused-newbie.service"], q.stdout + q.stderr + read(p("client.log")))
+check("its reason is on the run record", "its code paths" in read(p("state/salamander/job-runs/sala-wall-refused-newbie.jsonl")))
+quiet()
+publish(ALL + [job("newbie")]); records([record(e) for e in ALL] + [record(job("newbie"))])
+q = passes()
+check("accepted again: closed once", posts("job-ok") == ["sala-wall-refused-newbie.service"] and not posts(), q.stdout + read(p("client.log")))
+quiet()
+publish(ALL + [job("newbie", code=["jobs", "not-released"])])
+q = passes()
+check("code not in the released commit: posted once", posts() == ["sala-wall-refused-newbie.service"], q.stdout + read(p("client.log")))
+publish(ALL); records([record(e) for e in ALL]); quiet()
+q = passes()
+check("taken out of the list: closed", posts("job-ok") == ["sala-wall-refused-newbie.service"], q.stdout + read(p("client.log")))
+quiet()
+records([record(canary, args="--all")] + [record(e) for e in ALL[1:]] + [record(job("rogue")), record(job("gone"), archived=True)])
+q = passes()
+check("a record that is rejected, differing or not listed, is posted once; an archived one is not",
+      sorted(posts()) == ["sala-wall-refused-canary.service", "sala-wall-refused-rogue.service"], q.stdout + read(p("client.log")))
+records([record(e) for e in ALL]); quiet()
+passes()
+check("and both are closed once they are right", sorted(posts("job-ok")) == ["sala-wall-refused-canary.service", "sala-wall-refused-rogue.service"], read(p("client.log")))
+quiet()
+put(p("config.json.good"), read(p("config.json")))
+put(p("config.json"), json.dumps(dict(json.loads(read(p("config.json"))), salamander=p("no-checkout"))))
+publish(ALL + [new]); records([record(e) for e in ALL] + [record(new)])
+q = wall("apply")
+put(p("config.json"), read(p("config.json.good")))
+passes()
+check("an alert that could not be run is tried at the next pass", posts() == ["sala-wall-refused-newbie.service"], q.stdout + read(p("client.log")))
+publish(ALL); records([record(e) for e in ALL]); wall("apply")
+
+def held(unit): return os.path.exists(p("state/salamander/failed/" + unit))
+def alerted(name): return os.path.exists(r("var/lib/sala-jobs/alerted/" + name))
+mine = "sala-wall-refused-newbie.service"
+with_new, with_fixed = ALL + [new], ALL + [job("newbie")]
+def listed(entries): publish(entries); records([record(e) for e in ALL] + [record(e) for e in entries if e["name"] not in [a["name"] for a in ALL]])
+def refusing(on):
+    if on: put(p("client.fail"), "")
+    else: os.remove(p("client.fail"))
+listed(with_new); refusing(True); quiet(); passes()
+check("a post that was refused is made again at the next pass", posts() == [mine, mine], read(p("client.log")))
+refusing(False); quiet(); passes()
+check("and once stackshot takes it, no more", posts() == [mine], read(p("client.log")))
+listed(with_fixed); refusing(True); quiet(); passes()
+check("a close that was refused is made again at the next pass, and its note stays", posts("job-ok") == [mine, mine] and alerted("newbie") and held(mine), read(p("client.log")))
+refusing(False); quiet(); passes()
+check("and once it is taken: closed, the note gone", posts("job-ok") == [mine] and not alerted("newbie") and not held(mine), read(p("client.log")))
+listed(with_new); refusing(True); wall("apply"); listed(with_fixed); quiet(); passes(); refusing(False)
+check("a rejection gone before its post was taken leaves nothing to post later", not held(mine) and not alerted("newbie") and not posts(), read(p("client.log")))
+for name in ("two..dots", "ends."):
+    dotted = job(name, code=["projects"], script="projects/secret.txt")
+    listed(ALL + [dotted]); quiet(); passes()
+    check(name + ": a refused job with these dots is posted once", posts() == ["sala-wall-refused-%s.service" % name], read(p("client.log")))
+    listed(ALL); quiet(); passes()
+    check(name + ": and closed", posts("job-ok") == ["sala-wall-refused-%s.service" % name], read(p("client.log")))
+
+print("an entry whose name is no text")
+for label, bad_name in (("a list", ["x"]), ("an object", {"a": 1})):
+    quiet()
+    broken = dict(job("broken"), name=bad_name)
+    publish(ALL + [broken]); records([record(canary, enabled=False)] + [record(e) for e in ALL[1:]])
+    q = passes()
+    check(label + ": refused, no crash, and the other entries still apply",
+          q.returncode == 0 and ": refused: its name is not a job name" in q.stdout and os.path.exists(off) and "canary.timer" not in read(p("active")).split(), (q.stdout + q.stderr)[-900:])
+    check(label + ": posted once, for the bad entry alone", len(posts()) == 1 and posts()[0].startswith("sala-wall-refused-entry-"), read(p("client.log")))
+    publish(ALL); records([record(e) for e in ALL]); quiet(); wall("apply")
+    check(label + ": closed when the entry is gone", len(posts("job-ok")) == 1, read(p("client.log")))
 
 print("a record of the wrong shape")
 records([record(canary, sign_ins=5)] + [record(e) for e in ALL[1:]] + [{"name": ["x"]}, "not a record", {"name": "zz\nfake: line", "machines": [{"machine": HOST, "account": "job-x"}]}])
@@ -452,6 +559,12 @@ def after(name, result="success", code="exited", status="0", journal="all done\n
     put(p("client.log"), ""); put(p("systemd-run.log"), "")
     return wall("after", name, env={"SERVICE_RESULT": result, "EXIT_CODE": code, "EXIT_STATUS": status, "INVOCATION_ID": "abc123"})
 def last_run(f=runs): return json.loads(read(f).splitlines()[-1])
+listed(ALL + [job("two..dots")]); wall("apply")
+q = after("two..dots", "exit-code", "exited", "78", "boom\n")
+check("a failed run of a job with two dots in its name is posted", posts() == ["two..dots.service"], q.stdout + q.stderr + read(p("client.log")))
+q = after("two..dots")
+check("and closed by its next success", posts("job-ok") == ["two..dots.service"], q.stdout + q.stderr + read(p("client.log")))
+listed(ALL); wall("apply")
 q = after("canary", journal="working\nsala-run-summary: 3 sent\n")
 check("a good run leaves a run record", q.returncode == 0 and last_run()["result"] == "ok" and last_run()["summary"] == "3 sent" and last_run()["start"] == 1795399000, q.stdout + q.stderr)
 check("and posts nothing", "job-" not in read(p("client.log")) and not os.path.exists(marker))

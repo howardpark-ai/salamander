@@ -6,7 +6,7 @@ account that runs sala ("the owner") doing everything that needs the owner's sig
 
   apply [--dry-run]   one pass, what the applier's timer runs: read the approved list and the job records, then make accounts, code, the firewall
                       rule, units and switches match. A list or a record read that fails changes nothing and exits 1; a list's repo that
-                      is not fetched has the last fetched list applied, and the pass exits 1.
+                      is not fetched has the last fetched list applied, and the pass exits 1. A rejected entry or record raises one alert.
   guard JOB           a walled unit's ExecStartPre=+: load the firewall rule, and fail (so the job does not start) when it cannot
   after JOB           a walled unit's ExecStopPost=+: the run record, one retry, the failed-job item and a one-off's archive (`sala job alert walled`)
   remove              undo: the units, the accounts, the code and state folders, the firewall rule
@@ -61,7 +61,8 @@ RULES = {
     "address": r"[0-9A-Fa-f.:]{2,45}",
     "lane": r"[a-z][a-z0-9-]{0,30}",
     "project": r"(?=.{1,80}\Z)[a-z][a-z0-9-]*/[a-z0-9][a-z0-9._-]*",
-    "description": r"(?!.*\.\./)[^%$\\\"'`]{1,300}",
+    # prose, written only as a unit's Description= (head_lines). A last backslash would join the next line to it, so it is refused.
+    "description": r"(?!.*\.\./)(?!.*\\\s*\Z).{1,300}",
 }
 
 
@@ -505,7 +506,9 @@ def entry_hash(e):
 
 
 def head_lines(e, account):
-    lines = [MARK, "[Unit]", "Description=" + (e.get("description") or "walled job " + e["name"]), "X-Sala-Wall=" + account]
+    # systemd reads % in Description= as a specifier; quotes, $ and a backslash inside the line it keeps as written
+    description = (e.get("description") or "walled job " + e["name"]).replace("%", "%%")
+    lines = [MARK, "[Unit]", "Description=" + description, "X-Sala-Wall=" + account]
     lines += ["%s=%s" % (key, e[k]) for key, k in (("X-Model-Lane", "lane"), ("X-Project", "project")) if e.get(k)]
     return lines
 
@@ -610,13 +613,14 @@ def drop_unit(name):
 # ---- apply ----------------------------------------------------------------------------------------------------------------------------------
 
 def decide(cfg, entries, records):
-    """-> ({name: {"e", "account", "on", "why"}} to build, {name: why it is refused}, the names whose job is left as it is, the lines to report).
+    """-> ({name: {"e", "account", "on", "why"}} to build, {name: why it is refused}, the names whose job is left as it is, the lines to report,
+    {key: why} of the entries and records rejected for what they hold, one alert each).
 
     A job whose entry is bad is left as it is, and a bad entry with no usable name leaves every job the list does not name: it may be that one."""
     machine = cfg["machine"]
     mine = [(i, e) for i, e in enumerate(entries, 1) if e.get("machine") == machine or not fits("machine", e.get("machine"))]
     names = [e.get("name") for _, e in mine]
-    jobs, refused, left, report = {}, {}, set(), []
+    jobs, refused, left, report, rejected = {}, {}, set(), [], {}
     for i, e in mine:
         why = refusals(e, cfg)
         name = e["name"] if fits("name", e.get("name")) else "entry %d" % i
@@ -632,20 +636,23 @@ def decide(cfg, entries, records):
                 why = [taken(name, cfg)]
         if why:
             refused[name] = "; ".join(why)
+            # an entry with no usable name is known by what it holds: its place in the list moves
+            rejected[name if fits("name", e.get("name")) else "entry-" + entry_hash(e)] = refused[name]
             continue
         jobs[name] = {"e": e, "account": account}
     if not all(fits("name", n) for n in names):
-        for name in walled_units() - set(names):
+        for name in walled_units() - {n for n in names if isinstance(n, str)}:
             refused[name] = "an entry of the list has no usable name, so no job is removed"
             left.add(name)
     for name in [n for n in left if (records.get(n) or {}).get("archived")]:
         left.discard(name)      # its record ends it, not the entry
         refused.pop(name)
+        rejected.pop(name, None)
     walls = {}
     for name, j in jobs.items():
         walls.setdefault(j["account"], set()).add((j["e"].get("member") or "", j["e"]["board"]))
     for name in [n for n, j in jobs.items() if len(walls[j["account"]]) > 1]:
-        refused[name] = "account %s would be shared by two walls" % jobs.pop(name)["account"]
+        refused[name] = rejected[name] = "account %s would be shared by two walls" % jobs.pop(name)["account"]
     for name, j in list(jobs.items()):
         e, record = j["e"], records.get(name)
         if (read(state_file("done", name)) or "").strip() == entry_hash(e) or (record or {}).get("archived"):
@@ -657,7 +664,7 @@ def decide(cfg, entries, records):
             if other:
                 report.append("%s: the record's %s differs from the list; the list's is used" % (name, ", ".join(other)))
             if runs:
-                j["why"] = "the record's %s differs from the list" % ", ".join(runs)
+                j["why"] = rejected[name] = "the record's %s differs from the list" % ", ".join(runs)
                 report.append("%s: %s, so it is off" % (name, j["why"]))
             else:
                 j["on"] = row_of(record, machine).get("enabled") is True
@@ -665,13 +672,49 @@ def decide(cfg, entries, records):
     for name, record in records.items():
         if name not in names and any(m.get("machine") == machine and str(m.get("account")).startswith("job-") for m in record.get("machines") or []):
             report.append("%s: a record names a wall account, but the list does not hold the job" % name)
+            if not record.get("archived"):      # a finished one-off's record stays behind, on purpose
+                rejected[name] = "a record names a wall account, but the list does not hold the job"
     report += ["%s: refused: %s" % kv for kv in sorted(refused.items())]
-    return jobs, refused, left, report
+    return jobs, refused, left, report, rejected
+
+
+def report_run(cfg, unit, lines, env):
+    """A run of UNIT, or what stands for one, given to the owner's `sala job alert walled`, which keeps the record and posts and closes the failure."""
+    p = as_owner(cfg, [os.path.join(cfg["salamander"], "bin", "salamander"), "job", "alert", "walled", unit], 90, lines, env)
+    for line in (p.stderr or "").splitlines():
+        say(line)
+    if p.returncode != 0:
+        say("%s: the run was not reported: exit %s" % (unit, p.returncode))
+    return p
+
+
+def alert_rejected(cfg, rejected):
+    """One failure for each new rejection, as a failed run's, and its success once it is no longer rejected. Its unit is a name of its own, so no run
+    of a job closes it. A file under alerted/ means an alert may be open: it holds the reason once stackshot has taken the post, and it goes once stackshot
+    has taken the close. Until then each pass makes the call again."""
+    folder = os.path.join(state_dir(), "alerted")
+    noted = set(os.listdir(folder)) if os.path.isdir(folder) else set()
+    for key in sorted(set(rejected) | noted):
+        new = key in rejected
+        note = state_file("alerted", key)
+        if new and read(note):
+            continue
+        if new:
+            write(note, "")   # before the post: a pass that stops half way still closes it
+        # 78 (EX_CONFIG): posted at once, with no retry
+        env = {"SERVICE_RESULT": "exit-code" if new else "success", "EXIT_CODE": "exited", "EXIT_STATUS": "78" if new else "0"}
+        p = report_run(cfg, "sala-wall-refused-%s.service" % key, "refused: %s\n" % rejected[key] if new else "", env)
+        if "settled" not in (p.stdout or "").splitlines():
+            continue
+        if new:
+            write(note, rejected[key] + "\n")
+        else:
+            remove(note)
 
 
 def apply(cfg, dry=False):
     (entries, stale), records = read_list(cfg), read_records(cfg)
-    jobs, refused, left, report = decide(cfg, entries, records)
+    jobs, refused, left, report, rejected = decide(cfg, entries, records)
     if stale:
         report.insert(0, "the list's repo was not fetched: the last fetched list is applied, so a later change to it has not taken effect")
     if dry:
@@ -691,7 +734,7 @@ def apply(cfg, dry=False):
             j["code"] = ensure_code(cfg, j["e"], j["account"], ids[j["account"]][1])
             j["runner"] = interpreter(j["e"]["script"], os.path.join(j["code"], j["e"]["script"]))
         except (ValueError, OSError, tarfile.TarError) as e:
-            refused[name] = one_line(e)
+            refused[name] = rejected[name] = one_line(e)
             report.append("%s: refused: %s" % (name, refused[name]))
             unbuilt[name] = jobs.pop(name)
     # only a job the list no longer holds (or a finished one-off, or an archived one) loses its units; a refused one keeps its last good ones, switched off.
@@ -761,6 +804,7 @@ def apply(cfg, dry=False):
             systemctl("restart", name + ".timer")
         elif not on and state == "active":
             systemctl("stop", name + ".timer")
+    alert_rejected(cfg, rejected)
     write(os.path.join(state_dir(), "status.json"), json.dumps({"jobs": {n: {"account": j["account"], "on": j["on"], "why": j["why"]} for n, j in jobs.items()},
                                                                "report": report}, indent=1, sort_keys=True) + "\n")
     for line in report:
@@ -808,11 +852,7 @@ def after(cfg, job):
     env = {k: os.environ.get(k, "") for k in ("SERVICE_RESULT", "EXIT_CODE", "EXIT_STATUS")}
     env["SALA_WALL_STARTED"] = started.lstrip("@")
     sala = os.path.join(cfg["salamander"], "bin", "salamander")
-    p = as_owner(cfg, [sala, "job", "alert", "walled", unit], 90, lines, env)
-    for line in (p.stderr or "").splitlines():
-        say(line)
-    if p.returncode != 0:
-        say("%s: the run was not reported: exit %s" % (job, p.returncode))
+    p = report_run(cfg, unit, lines, env)
     if "retry" in (p.stdout or "").splitlines():
         q = run(command("SYSTEMD_RUN", "systemd-run") + ["--quiet", "--collect", "--unit=sala-wall-retry-" + job, "--on-active=" + RETRY_DELAY, "--timer-property=AccuracySec=1s",
                                                         "--", "systemctl", "start", "--no-block", unit], 30)
