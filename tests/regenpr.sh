@@ -11,7 +11,8 @@
 #   5. a regen branch whose pull request is closed or merged is deleted; an open one's branch and a branch with no pull request at all stay
 #   6. never a loop: once the regen commit is on main a second run finds no difference
 #   7. a branch of this name with no pull request is reused when it holds the same tree, refused when it does not
-#   8. the pull request call fails: exit 1, the pushed branch stays for the next run
+#   8. the pull request call fails: exit 1, the pushed branch stays for the next run, and the line carries gh's error on one line with no token; when a pull
+#      request for the branch is open all the same (another run made it first), the run counts it as opened
 #   9. the push is refused (the pre-push scan gate can refuse after a long wait): tried up to 3 times in all, a pause between (REGEN_PUSH_PAUSE, 0 here); the first
 #      refused and the second taken gives the pull request; a refusal after which the branch is on the remote with the same tree is reused, not pushed again; all 3
 #      refused: exit 1, the one `skipped: the push of <branch> was refused` line, the gate's last lines on stderr before it, no pull request; never forced
@@ -46,13 +47,27 @@ case "\$*" in *" push "*|"push "*) echo "\$*" >> "$T/pushes"
         fi ;; esac ;; esac
 exec "$REALGIT" "\$@"
 EOF
-# the stub gh: `pr list` answers $T/prs.json (what the test put there), `pr create` and `pr close` are logged ($T/ghcalls) and answered
+# the stub gh: `pr list` answers $T/prs.json (what the test put there; a row is into main and from this repository unless it says otherwise), filtered by
+# --head, --base and --state open and cut to the --json fields, `pr create` and
+# `pr close` are logged ($T/ghcalls) and answered. $T/createfail makes `pr create` fail with that file's text on stderr; $T/createrace is the prs.json
+# that is there once it has failed (another run's pull request)
 cat > "$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 echo "gh $*" >> "$T/ghcalls"
 case "$1 $2" in
-    "pr list")   cat "$T/prs.json" ;;
-    "pr create") [ -e "$T/createfail" ] && exit 1
+    "pr list")   python3 - "$T/prs.json" "$@" <<'PY'
+import json, sys
+path, args = sys.argv[1], sys.argv[2:]
+opt = lambda name: args[args.index(name) + 1] if name in args else None
+rows = [dict({"baseRefName": "main", "isCrossRepository": False}, **r) for r in json.load(open(path))]
+rows = [r for r in rows if opt("--head") in (None, r["headRefName"]) and opt("--base") in (None, r["baseRefName"]) and (opt("--state") != "open" or r["state"] == "OPEN")]
+print(json.dumps([{k: r[k] for k in opt("--json").split(",")} for r in rows]))   # as gh: the asked fields only
+PY
+        ;;
+    "pr create") if [ -e "$T/createfail" ]; then
+                     [ -e "$T/createrace" ] && cp "$T/createrace" "$T/prs.json"
+                     cat "$T/createfail" >&2; exit 1
+                 fi
                  while [ $# -gt 0 ]; do [ "$1" = --body-file ] && cp "$2" "$T/lastbody"; shift; done
                  echo "https://github.com/o/r/pull/77" ;;
     "pr close")  : ;;
@@ -92,7 +107,7 @@ mkfx() {  # <name>: $F = the fixture dir; main holds a part whose generated file
       bash "$T/stub.sh"; : > "$T/runs"
       git add -A; git commit -q -m "fixture: parts and their generated files"; git push -q origin main 2>/dev/null )
     stale() { ( cd "$F/w" && printf 'row two\n' > docs/subcommands/020-two.md && git add -A && git commit -q -m "a part without its generated files" && git push -q origin main 2>/dev/null ); : > "$T/pushes"; }   # the fixture's own push is not the job's
-    : > "$T/runs"; : > "$T/pushes"; : > "$T/ghcalls"; rm -f "$T/ghbad" "$T/createfail" "$T/lastbody" "$T/pushrefuse" "$T/pushland"; echo '[]' > "$T/prs.json"
+    : > "$T/runs"; : > "$T/pushes"; : > "$T/ghcalls"; rm -f "$T/ghbad" "$T/createfail" "$T/createrace" "$T/lastbody" "$T/pushrefuse" "$T/pushland"; echo '[]' > "$T/prs.json"
 }
 main_tip() { git -C "$F/remote.git" rev-parse main; }
 branches() { git -C "$F/remote.git" for-each-ref --format='%(refname:short)' 'refs/heads/bot/regen-*' | tr '\n' ' '; }
@@ -104,6 +119,10 @@ prs() {  # <number> <state> <hours old> <branch>… → prs.json, one regen pull
         json="$json${json:+,}{\"number\":$n,\"state\":\"$s\",\"headRefName\":\"$b\",\"createdAt\":\"$(date -u -d "@$((now - h * 3600))" +%FT%TZ)\"}"
     done; echo "[$json]" > "$T/prs.json"
 }
+foreign() {  # <file> <number> <hours old> <branch> <extra json fields> → an open pull request that is not this script's (a fork's, or into another base)
+    echo "[{\"number\":$2,\"state\":\"OPEN\",\"headRefName\":\"$4\",\"createdAt\":\"$(date -u -d "@$(($(date +%s) - $3 * 3600))" +%FT%TZ)\",$5}]" > "$1"
+}
+FORK='"isCrossRepository":true' OTHERBASE='"baseRefName":"release"'
 leftovers() { { git -C "$F/w" worktree list | tail -n +2; ls -A "$T/tmp"; } | tr '\n' ' '; }
 
 echo "== 1. a listed file differs: one branch, one pull request"
@@ -155,6 +174,16 @@ out=$(job); rc=$?
 [ "$rc" = 0 ] && has "$out" "regen: opened PR #77" && grep -q '^gh pr close 61 .*--delete-branch' "$T/ghcalls" && [ "$(creates)" = 1 ] \
     && ok "one open 9 hours old (past the stale age of 6) is closed with its branch and replaced by one new pull request" || bad "rc=$rc calls=$(cat "$T/ghcalls") $out"
 
+for kind in "$FORK" "$OTHERBASE"; do
+    for hours in 1 9; do
+        mkfx c4f; stale
+        foreign "$T/prs.json" 62 "$hours" bot/regen-abc1234 "$kind"
+        out=$(job); rc=$?
+        [ "$rc" = 0 ] && has "$out" "regen: opened PR #77" && ! grep -q '^gh pr close' "$T/ghcalls" \
+            && ok "an open one that is not ours ($kind, $hours h) neither blocks nor is closed" || bad "rc=$rc calls=$(cat "$T/ghcalls") $out"
+    done
+done
+
 echo "== 5. a regen branch whose pull request is closed or merged is deleted"
 mkfx c5; stale
 for b in bot/regen-aaa1111 bot/regen-bbb2222 bot/regen-ccc3333 bot/regen-ddd4444; do git -C "$F/remote.git" branch "$b" main; done
@@ -192,10 +221,36 @@ out=$(job); rc=$?
 
 echo "== 8. the pull request call fails"
 mkfx c8; stale
-: > "$T/createfail"
+short=$(git -C "$F/remote.git" rev-parse --short main)
+token="ghs_$(printf 'a%.0s' {1..36})"   # made here, so no token shape is in this file
+printf 'gh-as-bot: no pr ref added: a warning of the wrapper\nHTTP 502: Bad Gateway\nsent with %s\n' "$token" > "$T/createfail"
+prs 52 MERGED 1 "bot/regen-$short"; cp "$T/prs.json" "$T/createrace"   # a pull request of this branch that is not open is no success
 out=$(job); rc=$?
-[ "$rc" != 0 ] && has "$out" "gh pr create failed" && [ "$(branches)" = "bot/regen-$(git -C "$F/remote.git" rev-parse --short main) " ] && ok "non-zero, the line says so, the pushed branch stays for the next run" || bad "rc=$rc branches=$(branches) $out"
-rm -f "$T/createfail"
+[ "$rc" != 0 ] && has "$out" "gh pr create failed" && [ "$(branches)" = "bot/regen-$short " ] && ok "non-zero, the line says so, the pushed branch stays for the next run" || bad "rc=$rc branches=$(branches) $out"
+[ "$(printf '%s\n' "$out" | wc -l)" = 1 ] && has "$out" "HTTP 502: Bad Gateway sent with" && ! has "$out" "$token" && ! has "$out" "a warning of the wrapper" \
+    && ok "the one line carries gh's error, with no token and no wrapper warning" || bad "line: $out"
+mkfx c8b; stale
+short=$(git -C "$F/remote.git" rev-parse --short main)
+printf 'a pull request for branch "bot/regen-%s" into branch "main" already exists:\nhttps://github.com/o/r/pull/88\n' "$short" > "$T/createfail"
+prs 88 OPEN 0 "bot/regen-$short"; cp "$T/prs.json" "$T/createrace"; echo '[]' > "$T/prs.json"
+out=$(job); rc=$?
+[ "$rc" = 0 ] && has "$out" "regen: opened PR #88" && has "$out" "already exists" && [ "$(creates)" = 1 ] \
+    && ok "it fails but the branch has an open pull request: exit 0, 'opened PR #88', gh's text kept" || bad "rc=$rc $out"
+for kind in "$FORK" "$OTHERBASE"; do
+    mkfx c8c; stale
+    short=$(git -C "$F/remote.git" rev-parse --short main)
+    echo "HTTP 502: Bad Gateway" > "$T/createfail"
+    foreign "$T/createrace" 89 0 "bot/regen-$short" "$kind"
+    out=$(job); rc=$?
+    [ "$rc" = 1 ] && has "$out" "gh pr create failed" && ! has "$out" "opened PR" && ok "it fails and the only open pull request of that branch name is not ours ($kind): a failure" || bad "rc=$rc $out"
+done
+mkfx c8d; stale
+dotted="ghs_$(printf 'a%.0s' {1..20}).$(printf 'b%.0s' {1..20})-$(printf 'c%.0s' {1..20})"
+bare="$(printf 'd%.0s' {1..20}).$(printf 'e%.0s' {1..20})"
+printf 'sent %s and Bearer %s end\n' "$dotted" "$bare" > "$T/createfail"
+out=$(job); rc=$?
+has "$out" "sent *** and Bearer *** end" && ok "a dotted token and a bare Bearer value are masked whole" || bad "line: $out"
+[ -z "$(leftovers)" ] && ok "no worktree or temporary folder is left" || bad "left: $(leftovers)"
 
 echo "== 9. the push is refused: tried 3 times in all"
 mkfx c10; stale

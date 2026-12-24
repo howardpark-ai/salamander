@@ -15,6 +15,7 @@
 # The push is tried up to 3 times (the pre-push scan gate can refuse after a long wait when its lane is busy), with REGEN_PUSH_PAUSE seconds between; before each new
 # try the open pull requests and the remote branch are looked at again. If all 3 are refused the gate's last lines are printed on stderr (`regen: push refused: ...`)
 # and then the one `skipped:` line; a push is never forced.
+# When `gh pr create` fails and an open pull request into main from this repository's branch is there all the same (another run opened it first), that counts as opened.
 # Prints one line, `regen: opened PR #N` | `regen: nothing to regenerate` | `regen: skipped: <why>`, and exits 0 (opened, nothing, or skipped for a PR already open) or 1.
 # Usage: bash .github/scripts/regen-pr.sh [<remote> [<main sha>]]     (remote defaults to origin; the sha to the fetched tip of its main)
 #   REGEN_CMD          the generator command, run in the worktree (default `bash .github/scripts/regen-generated.sh`); tests/regenpr.sh sets a stub
@@ -49,15 +50,16 @@ if [ -n "$PIN" ]; then BASE=$(git rev-parse --verify --quiet "$PIN^{commit}") ||
 else BASE=$(git rev-parse FETCH_HEAD); fi
 SHORT=$(git rev-parse --short "$BASE"); BRANCH="bot/regen-$SHORT"
 
-# the regen pull requests that exist: "<number> <state> <hours old> <branch>" a line (state OPEN, CLOSED or MERGED)
-list_prs() { prs=$(gh pr list --repo "$REPO" --state all --limit 200 --json number,state,headRefName,createdAt 2>/dev/null | python3 -c '
+# the regen pull requests that exist: "<number> <state> <hours old> <branch>" a line (state OPEN, CLOSED or MERGED); ours only: into main, from this repository
+# (anybody can open a pull request from a fork with a bot/regen-* branch name)
+list_prs() { prs=$(gh pr list --repo "$REPO" --base main --state all --limit 200 --json number,state,headRefName,createdAt,isCrossRepository 2>/dev/null | python3 -c '
 import json, sys, datetime
 try: rows = json.load(sys.stdin)
 except Exception: sys.exit(1)
 now = datetime.datetime.now(datetime.timezone.utc)
 for r in rows:
     b = r.get("headRefName", "")
-    if b.startswith("bot/regen-"):
+    if b.startswith("bot/regen-") and r.get("isCrossRepository") is False:
         t = datetime.datetime.fromisoformat(r["createdAt"].replace("Z", "+00:00"))
         print(r["number"], r["state"], int((now - t).total_seconds() // 3600), b)') || stop 1 "skipped: cannot list the pull requests of $REPO"; }
 list_prs
@@ -155,7 +157,17 @@ n=${#changed[@]}
     echo
     echo "Release: auto"
 } > "$W/body.md"
-url=$(gh pr create --repo "$REPO" --base main --head "$BRANCH" --title "$SUBJECT" --body-file "$W/body.md" 2>/dev/null) || stop 1 "skipped: gh pr create failed (branch $BRANCH is pushed)"
+if ! url=$(gh pr create --repo "$REPO" --base main --head "$BRANCH" --title "$SUBJECT" --body-file "$W/body.md" 2>"$W/gh.err"); then
+    # gh's text on one line, at most 200 characters, tokens and URL credentials masked
+    err=$(grep -v '^gh-as-bot:' "$W/gh.err" | tr '[:cntrl:]' ' ' \
+        | sed -E 's/(gh[a-z]_|github_pat_)[A-Za-z0-9_.-]+/***/g; s#(bearer) +[A-Za-z0-9._~+/=-]+#\1 ***#gI; s#(https?://)[^/@ ]+@#\1***@#g; s/ +/ /g; s/^ //; s/ $//' | cut -c1-200)
+    # another run of this script can push the same branch and open its pull request between our look at the open ones and this call
+    # (`--head` matches the branch name alone, so a fork's pull request is filtered out here)
+    num=$(gh pr list --repo "$REPO" --head "$BRANCH" --base main --state open --json number,isCrossRepository 2>/dev/null \
+        | python3 -c 'import json, sys; print(next(r["number"] for r in json.load(sys.stdin) if r["isCrossRepository"] is False))' 2>/dev/null)
+    [[ $num =~ ^[0-9]+$ ]] || stop 1 "skipped: gh pr create failed (branch $BRANCH is pushed): ${err:-no error text}"
+    stop 0 "opened PR #$num (gh pr create failed: ${err:-no error text})"
+fi
 num=${url##*/}
 [[ $num =~ ^[0-9]+$ ]] || stop 1 "skipped: gh pr create answered no pull request number"
 stop 0 "opened PR #$num"
