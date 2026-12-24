@@ -881,11 +881,18 @@ The door adds the identity headers `sala web-identity` prints, never forwards th
                 the page reads from the served page and from /api/prefs. The door passes the request's Accept-Language through, adds the one for --lang
                 when the request has none, and, with --lang, shows that language in the served page and in /api/prefs (the saved setting is not
                 changed: the door writes nothing). Board texts come in the saved language. Default: unset, the saved language.
---board         also show the board page inside the shell frame. The page's Board link is made the door's own address (/_board), so the frame mounts, and
-                the door forwards GET and HEAD of /_board, /_board/ and /_board/items/<id> (the two pages the frame fetches) to the board at SALA_BOARD_URL
-                with X-Sala-Shell: 1 and the board's read-only render cookie. The cookie is read from ~/.config/stackshot/render-cookie (or render-cookie.<name>
-                when the board's URL path starts with that name) inside the door, sent only to the board's own host, never to the render and never to
-                sala-web, and a Set-Cookie of the board is dropped. With no cookie file the door answers 503 for those paths. Default: off, the board is not served.
+--board         also show the board's pages inside the shell. The page's Board link is made the door's own address (/_board), and the door forwards GET
+                and HEAD of these, and no other, to the board at SALA_BOARD_URL with the board's read-only render cookie:
+                  under /_board: / (the home), fragment-routes.json, items/<id>, items/<id>/brief, projects/<page>, infra/<page>, runners, closed,
+                  projects, audits, search, open and canvas/<n>;
+                  under /_board and at the board's own address: canvas/<n>/raw, static/<hash>.js|css and fonts/<file>.
+                A board at its host's root also answers these behind "/<name>", its own name only: the door asks the board for /<name>/ once, and takes the
+                name only when that page is the board's home at that address. Otherwise the address is refused.
+                X-Sala-Shell goes on when the render sends it as 1 (the page's fragment), else not (the whole page). A redirect to a listed path of the same board
+                is relayed as the door's own path; any other redirect is refused. The cookie is read from ~/.config/stackshot/render-cookie (or
+                render-cookie.<name> when the board's URL path starts with that name) inside the door, sent only to the board's own host, never to the render
+                and never to sala-web, and a Set-Cookie of the board is dropped. The board itself refuses a page its cookie may not read. With no cookie file
+                the door answers 503 for those paths. Default: off, the board is not served.
 --upstream      sala-web's unix socket (default SALA_WEB_SOCKET, else $XDG_RUNTIME_DIR/sala-web/sala-web.sock) or a loopback http address.
 --env NAME      the variable that carries the door's address (default SALA_VIEW_DOOR_URL).
 
