@@ -26,6 +26,7 @@ body.jobs-open #jobs-pane { display: block; }
 #jobs-pane .jb-view { padding: 4px 12px; border: 1px solid var(--faint); border-radius: 8px; }
 #jobs-pane .jb-view[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: var(--accent); color: var(--link); font-weight: 600; }
 #jobs-pane .jb-tabs { gap: 4px; border-bottom: 1px solid var(--border); }
+#jobs-pane .jb-failn { display: inline-block; min-width: 16px; margin-left: 4px; border-radius: 8px; background: var(--error); color: var(--panel); font-size: 12px; font-weight: 600; line-height: 16px; text-align: center; }
 #jobs-pane .jb-tab { padding: 4px 8px; border: 0; border-bottom: 2px solid transparent; }
 #jobs-pane .jb-tab[aria-pressed="true"] { border-bottom-color: var(--accent); color: var(--text); font-weight: 600; }
 #jobs-pane .jb-views .jb-pop, #jobs-pane .jb-tabs .jb-pop { left: auto; right: 0; width: min(280px, 80vw); display: grid; gap: 8px; text-align: left; }

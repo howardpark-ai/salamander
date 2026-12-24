@@ -1082,6 +1082,7 @@ window.SALA_I18N_EN = {
   "jobs.tab.recurring": "Recurring",
   "jobs.tab.condition": "Condition",
   "jobs.tab.oneoff": "One-off",
+  "jobs.tab.failed": "{n} failed",
   "jobs.tab.history": "History",
   "jobs.tab.about": "About the four tabs",
   "jobs.tab.help.recurring": "Recurring: runs again and again on a schedule.",

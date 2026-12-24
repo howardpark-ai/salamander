@@ -1070,6 +1070,7 @@ window.SALA_I18N_KO = {
   "jobs.tab.recurring": "\ubc18\ubcf5",
   "jobs.tab.condition": "\uc870\uac74\ubd80 \uc2dc\uc791",
   "jobs.tab.oneoff": "\uc77c\ud68c\uc131",
+  "jobs.tab.failed": "\uc2e4\ud328 {n}\uac74",
   "jobs.tab.history": "\uc9c0\ub09c \uae30\ub85d",
   "jobs.tab.about": "\ub124 \ud0ed \uc124\uba85",
   "jobs.tab.help.recurring": "\ubc18\ubcf5: \uc815\ud574\uc9c4 \uc77c\uc815\uc5d0 \ub530\ub77c \uacc4\uc18d \ub2e4\uc2dc \uc2e4\ud589\ub429\ub2c8\ub2e4.",

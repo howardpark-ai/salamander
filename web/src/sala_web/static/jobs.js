@@ -200,9 +200,14 @@ function about(pop, name, keys) {
     el("button", { type: "button", class: "jb-th", "aria-expanded": "false", "aria-controls": pop, "aria-label": tl(name), text: "i" }),
     el("span", { class: "exp-pop jb-pop", id: pop, role: "note", hidden: true }, ...keys.map((k) => el("span", { text: tl(k) }))));
 }
-function switcher(box, name, list, current, count, pick, info) {
+function failMark(n) {
+  return n ? el("span", { class: "jb-failn", role: "img", "aria-label": tl("jobs.tab.failed", { n }), text: String(n) }) : null;
+}
+function switcher(box, name, list, current, rowsOf, pick, info) {
   box.replaceChildren(...list.map(([id, key]) => {
-    const b = el("button", { type: "button", class: "jb-" + name, ["data-" + name]: id, "aria-pressed": String(current === id), text: tl("jobs.sec.count", { title: tl(key), n: count(id) }) });
+    const b = el("button", { type: "button", class: "jb-" + name, ["data-" + name]: id, "aria-pressed": String(current === id), text: tl("jobs.sec.count", { title: tl(key), n: rowsOf(id).length }) });
+    const mark = failMark(rowsOf(id).filter(failed).length);
+    if (mark) b.append(mark);
     b.addEventListener("click", () => {
       pick(id);
       render();
@@ -214,9 +219,9 @@ function switcher(box, name, list, current, count, pick, info) {
 }
 function views() {
   const rows = inView();
-  switcher($in("#jb-views"), "view", VIEWS, jb.view, (v) => jb.data.jobs.filter((r) => viewOf(r) === v).length, (v) => { jb.view = v; },
+  switcher($in("#jb-views"), "view", VIEWS, jb.view, (v) => jb.data.jobs.filter((r) => viewOf(r) === v), (v) => { jb.view = v; },
     about("jb-help-views", "jobs.view.about", VIEWS.map((v) => v[2])));
-  switcher($in("#jb-tabs"), "tab", TABS, jb.tab, (t) => rows.filter((r) => tabOf(r) === t).length, (t) => { jb.tab = t; },
+  switcher($in("#jb-tabs"), "tab", TABS, jb.tab, (t) => rows.filter((r) => tabOf(r) === t), (t) => { jb.tab = t; },
     about("jb-help-tabs", "jobs.tab.about", TABS.map((t) => t[2])));
 }
 
@@ -435,6 +440,7 @@ async function loadRuns(r, c) {
     // this machine's copy: its own run records; a copy that runs on another machine: the server reads them there over ssh (read only)
     const mine = c.machine === local();
     const res = await apiFetch((mine ? "api/schedules/" : "api/jobs/") + encodeURIComponent(r.name) + "/runs", { cache: "no-store" }, { tries: 2 });
+    if (mine && res.status === 404) { jb.runs.set(k, { state: "ok", runs: [] }); if (jb.active) render(); return; }
     if (!res.ok) throw new Error(tl("common.serverAnswered", { status: res.status }));
     const d = await res.json();
     if (!mine && d.state !== "ok") throw new Error(d.reason || d.state || "");

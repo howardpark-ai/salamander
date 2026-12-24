@@ -955,8 +955,8 @@ def tabbed_at(browser, served, monkeypatch, size):
 def test_each_view_and_tab_lists_its_own_jobs(served, browser, monkeypatch, size):
     tabbed_at(browser, served, monkeypatch, size)
     words = lambda sel: browser.evaluate(f"[...document.querySelectorAll('{sel}')].map((e) => e.textContent)")
-    assert words(".jb-view") == ["My jobs (6)", "Server (admin only) (1)"]
-    assert words(".jb-tab") == ["Recurring (2)", "Condition (1)", "One-off (2)", "History (1)"]
+    assert words(".jb-view") == ["My jobs (6)1", "Server (admin only) (1)"]
+    assert words(".jb-tab") == ["Recurring (2)", "Condition (1)", "One-off (2)1", "History (1)"]
     assert browser.evaluate(NAMES) == ["far-only", "often"]
     for tab, names in (("condition", ["on-change"]), ("oneoff", ["once-broke", "once-fine"]), ("history", ["done-once"])):
         browser.evaluate(f"document.querySelector('.jb-tab[data-tab=\"{tab}\"]').click(); ''")
@@ -998,3 +998,52 @@ def test_view_only_says_why_on_a_click_and_the_words_follow_the_language(served,
     browser.evaluate("SalaI18n.setLang('ko'); ''")
     for sel in (".jb-view", ".jb-tab"):
         assert all(any("\uac00" <= c <= "\ud7a3" for c in w) for w in browser.evaluate(f"[...document.querySelectorAll('{sel}')].map((e) => e.textContent)"))
+
+
+NO_RECORD = """(() => { const inner = window.fetch;
+  window.fetch = (url, o) => (String(url).startsWith("api/schedules/done-once/runs")
+    ? Promise.resolve(new Response('{"ok": false, "error": "no such job"}', { status: 404 })) : inner(url, o)); })()"""
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+def test_a_record_row_with_no_run_record_says_no_run_yet(served, browser, monkeypatch, size):
+    copy = {"machine": "box-a", "state": "off", "readonly": False, "switchable": False, "last": None}   # this machine's, as jobrecords.py makes it
+    row = tabbed("done-once", tab="history", state="off", readonly=True, switchable=False, last=None, copies=[copy])
+    fake = {**TABBED, "jobs": [tabbed("often"), tabbed("often-too"), row]}
+    open_at(browser, served, monkeypatch, "/jobs", size, "light", scripts=[stub_for(fake), NO_RECORD], ready="")
+    assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-row').length === 2", 20.0)
+    browser.evaluate("document.querySelector('.jb-tab[data-tab=history]').click(); ''")
+    if size == DESKTOP:
+        browser.evaluate("document.querySelector('#jb-sections .jb-row .jb-chev').click(); ''")
+        box = "document.querySelector('#jb-sections .jb-xr')"
+    else:   # the phone's list has no runs: the row's link opens the job's page
+        browser.evaluate("document.querySelector('#jb-sections .jb-pn').click(); ''")
+        browser.evaluate("document.querySelector('#jb-sections .jb-allrun').click(); ''")
+        box = "(document.querySelector('.jb-jobhead') && document.getElementById('jobs-pane'))"
+    assert wait_for(browser, f"!!{box} && !/Loading/.test({box}.textContent)", 10.0)
+    said = browser.evaluate(f"{box}.textContent")
+    assert "This job has no run record yet." in said and "404" not in said, said
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+def test_a_failure_out_of_sight_is_counted_on_its_tab_and_view(served, browser, monkeypatch, size):
+    fake = {**TABBED, "jobs": TABBED["jobs"] + [tabbed("server-broke", view="server", tab="condition", result="failed")]}
+    open_at(browser, served, monkeypatch, "/jobs", size, "light", scripts=[stub_for(fake)], ready="")
+    assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-row').length === 2", 20.0)
+    marks = ("Object.fromEntries([...document.querySelectorAll('#jobs-pane .jb-view, #jobs-pane .jb-tab')]"
+             ".filter((b) => b.querySelector('.jb-failn')).map((b) => [b.dataset.view || b.dataset.tab, b.querySelector('.jb-failn').textContent]))")
+    assert browser.evaluate(marks) == {"mine": "1", "server": "1", "oneoff": "1"}, "the default view and tab show where to look"
+    assert browser.evaluate("document.querySelector('.jb-tab .jb-failn').getAttribute('aria-label')") == "1 failed"
+    browser.evaluate("document.querySelector('.jb-view[data-view=server]').click(); ''")
+    assert browser.evaluate(marks) == {"mine": "1", "server": "1", "condition": "1"}
+    assert browser.evaluate("(() => { const t = document.getElementById('jb-tabs'); return t.scrollWidth <= t.clientWidth && document.documentElement.scrollWidth <= innerWidth; })()")
+
+
+def test_the_phone_keeps_every_tab_in_reach_when_all_of_them_count_a_failure(served, browser, monkeypatch):
+    broke = [tabbed(f"{t}-{i}", tab=t, result="failed") for t in ("recurring", "condition", "oneoff", "history") for i in range(12)]
+    open_at(browser, served, monkeypatch, "/jobs", PHONE, "light", scripts=[stub_for({**TABBED, "jobs": broke})], ready="")
+    assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-row').length === 12", 20.0)
+    for lang in ("en", "ko"):
+        browser.evaluate(f"SalaI18n.setLang('{lang}'); ''")
+        assert browser.evaluate("[...document.querySelectorAll('#jb-tabs button')].every((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })"), lang
+        assert browser.evaluate("document.documentElement.scrollWidth <= innerWidth"), lang
