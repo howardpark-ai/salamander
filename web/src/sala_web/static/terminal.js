@@ -6,6 +6,9 @@
    old link comes here without the drawer ever opening. It waits for the answer at most SHELL_OPEN_WAIT_MS and loads the frame
    whatever the answer, so the page is never left blank. */
 const SHELL_OPEN_WAIT_MS = 8000;
+// the page's one stream (live.js), so it posts no presence while idle: the server asks "here" over it before a notification, and `gone` brings the
+// withdrawn notices, which v3-push.js would otherwise read each minute
+if (document.documentElement.dataset.owner !== "0") window.SalaLive?.source("api/stream?watch=gone", { reopen: true });
 async function openShellSession() {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), SHELL_OPEN_WAIT_MS);

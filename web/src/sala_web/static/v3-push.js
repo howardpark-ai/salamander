@@ -14,7 +14,7 @@
    (webpush.py): that browser drops its own, and a press on its switch says why.
 
    Visibility: the owner's visible page says so every 10 s, and says it is hidden as it goes, with or without notifications on: a release
-   waits for it too (deploy.sh). The chat screen does not repeat it while its stream is up (live.js): the open stream stands for the release,
+   waits for it too (deploy.sh). A page does not repeat it while its stream is up (live.js): the open stream stands for the release,
    and before the server sends a message it asks over the stream (the topic `here`), which the page answers with the same POST. */
 (function () {
   const I = typeof SalaI18n === "undefined" ? null : SalaI18n;
