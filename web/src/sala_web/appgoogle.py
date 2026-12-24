@@ -39,7 +39,7 @@ from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 
-from . import appsignin
+from . import appsignin, emergency
 from .config import path_prefix, sala_setting
 
 log = logging.getLogger("sala_web")
@@ -131,10 +131,11 @@ def _read(env: str) -> bytes | None:
 class AppGoogle:
     """Nonces, the key cache, the allow list and the cookie. `clock` is epoch seconds, `fetch` returns (jwks, ttl); a test hands in its own."""
 
-    def __init__(self, clock=time.time, fetch=fetch_jwks, record: Callable[[str], None] | None = None):
+    def __init__(self, clock=time.time, fetch=fetch_jwks, record: Callable[[str], None] | None = None, compare: Callable[[str, str, bool], None] | None = None):
         self.clock = clock
         self.fetch = fetch
         self.record = record or (lambda email: None)
+        self.compare = compare or (lambda door, email, admitted: None)      # the sign-in check (signin_check.py): queues, decides nothing
         self._lock = threading.Lock()
         self._nonces: dict[str, float] = {}
         self._keys: dict[str, dict] = {}
@@ -269,9 +270,14 @@ class AppGoogle:
         claim_nonce = claims.get("nonce")
         if not isinstance(claim_nonce, str) or not hmac.compare_digest(claim_nonce.encode("utf-8"), nonce.encode("utf-8")):
             return None, "nonce claim"
-        if not isinstance(email, str) or email.strip().lower() not in self.allowed():
+        if not isinstance(email, str):
             return None, "not allowed"
-        return email.strip().lower(), ""
+        email = email.strip().lower()
+        listed = email in self.allowed()
+        self.compare("app", email, listed)
+        if not listed:
+            return None, "not allowed"
+        return email, ""
 
     # --- the cookie -----------------------------------------------------------------------------------------------------------------------
 
@@ -368,6 +374,8 @@ def routes(g: AppGoogle, on_signout: Callable[[Request], None] | None = None) ->
                 log.warning("app-google: sign-out: push cleanup failed")
         resp = Response(status_code=303, headers={**appsignin.HEADERS, "Location": path_prefix() + "/"})
         names = [COOKIE] + [n for n, _ in appsignin.gate_cookies(request.headers.get("cookie"))]
+        if emergency.cookie_value(request.headers.get("cookie")):
+            names.append(emergency.COOKIE)
         for name in dict.fromkeys(names):
             resp.headers.append("set-cookie", f"{name}=; Secure; HttpOnly; Path=/; SameSite=Lax; {appsignin.COOKIE_AGE_ATTR}=0")
         return resp

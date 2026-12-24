@@ -339,7 +339,7 @@ that is the Host the request came in on); every other request gets `401`, `text/
 Allowed with no identity, the same open paths as the proxy's own site file and nothing more of the app: `GET`/`HEAD` of `/manifest.webmanifest`, `/sw.js`,
 the four icons under `/static/icons/` (`icon-192.png`, `icon-512.png`, `icon-512-maskable.png`, `apple-touch-icon.png`) and
 `/static/vendor/cm6-composer.min.js`; `GET /api/account` (it answers `"email": null`); `GET /app-signin/verify` (it answers its own 401); and
-`POST /app-signin/pickup`, `/app-signin/nonce` and `/app-signin/google`.
+`POST /app-signin/pickup`, `/app-signin/nonce` and `/app-signin/google`; and `GET`/`POST` of `/app-signin/link`, the emergency link's page, which signs a browser in only with a one-time code that `sala sign-in-link` printed in a shell on this machine (`web/readme/218-the-emergency-link.md`; the proxy's login stays in front of it).
 
 Allowed with no identity on the app-only door (*The app door*, below) and on the key door with the right proxy key (*The key door*, below): `GET /app-update/latest` and
 `GET /app-update/apk`. The same paths on any other door are not on the list.

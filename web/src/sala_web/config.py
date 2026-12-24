@@ -126,6 +126,12 @@ def board_url() -> str:
     return _web_address("SALA_BOARD_URL")
 
 
+def signin_check_url() -> str:
+    """SALA_SIGNIN_CHECK_URL: the address of the main board's server, asked at each sign-in whether the address may sign in (signin_check.py). Empty (the
+    default) = nothing is asked."""
+    return _web_address("SALA_SIGNIN_CHECK_URL")
+
+
 def redirect_old_address_to() -> str:
     """SALA_REDIRECT_OLD_ADDRESS_TO: the base URL a page request on the old direct address is sent to, as <base>/sessions<path> (old_address.py).
     Empty (the default) = no redirect."""

@@ -178,7 +178,7 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
 
         def guards() -> tuple[bool, list[str]] | None:
             """(the owner's request, the watched topics it may hear now), None when it is signed in no more."""
-            if SG.required() and owners.email_of(request) is None:
+            if SG.required() and not owners.signed_in(request):
                 return None
             owner = owners.is_owner(request)
             return owner, [t for t in watch if (owner or t not in OWNER_TOPICS) and (t not in CARD_SWITCH or card_on(CARD_SWITCH[t]))]

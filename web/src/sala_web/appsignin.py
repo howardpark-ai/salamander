@@ -193,9 +193,11 @@ async def board_identity(request: Request, owners, app_google) -> str | None:
     if owners is None or app_google is None or not getattr(app_google, "on", False) or not OW.proxy_key_matches(request.headers):
         return None
     email = await run_in_threadpool(owners.email_of, request)
-    if not email or not await run_in_threadpool(owners.is_owner, request) or email.lower() not in app_google.allowed():
+    if not email:
         return None
-    return email.lower()
+    admitted = await run_in_threadpool(owners.is_owner, request) and email.lower() in app_google.allowed()
+    owners.compare("app", email, admitted)      # the sign-in check hears what was decided (signin_check.py); it changes nothing
+    return email.lower() if admitted else None
 
 
 def routes(signin: AppSignin, owners=None, app_google=None) -> list[Route]:

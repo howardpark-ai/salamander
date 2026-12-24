@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 92
+contract-version: 93
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -357,6 +357,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **90** — Wed Dec 23rd 2026. New interface 44, the job record: `sala job add` now calls `client.py post job put <name> …` after it makes the units, and `sala job remove` calls `post job remove <name>`. Both are best effort.
 - **91** — Thu Dec 24th 2026. Interface 44 (job record): when `~/.config/stackshot/jobs/stackshot.toml` exists, the record calls of `sala job add` and `remove` set `STACKSHOT_CONFIG` to it; without it nothing changes.
 - **92** — Thu Dec 24th 2026. Interface 44 (job record): sala web now reads the records too (`client.py get jobs --all`, with the job sign-in), for the views and tabs of its Jobs page.
+- **93** — Thu Dec 24th 2026. New interface 45, the sign-in check: with `SALA_SIGNIN_CHECK_URL` set, sala web asks `POST /client/may-sign-in` beside each sign-in and logs whether the answer agrees with its own lists; it decides nothing. Interface 37: `sala stackshot-key` takes `--web`, a second key of this machine's under the sender `sala-web`, for that question alone; the first key is as before.
 
 ## How each entry reads
 
@@ -420,6 +421,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 | 42 | The auto spawn door (`sala op spawn --auto …`, `$SALA_STATE_DIR/auto/<name>`, `$SALA_STATE_DIR/autospawn.tsv`) | stackshot → sala (ssh) | unstable (first release; off by default) | `tests/autospawn.sh` (a made-up record, a stub client, the queue off) |
 | 43 | Agent key commands (`tools/agent_keys.py issue` and `revoke`, run on the board host) | sala → stackshot (ssh) | unstable (first release; off by default) | `tests/agentkey.sh` |
 | 44 | Job record (`client.py post job put` / `remove`, from `sala job add` and `remove`) | sala → stackshot | stable from version 90 | `tests/jobs.sh` (a stub client.py) |
+| 45 | May this address sign in? (`POST /client/may-sign-in`, `SALA_SIGNIN_CHECK_URL`; compared and logged only) | sala web → stackshot | unstable (first release) | `web/tests/test_signin_check.py` |
 
 ## 1. Heartbeat fleet store
 
@@ -1220,6 +1222,7 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
     an environment variable or an error text. A key file other people can read is refused. The fingerprint is the SHA-256 (hex) of the 32 public bytes; sala shows its first 16 characters.
   - **Enroll.** `sala stackshot-key enroll` (init first) runs `POST /keys/enroll` with `{"public_key": <43 characters base64url>, "label": "sala", "sender": "sala"}` (`sender` `sala` covers the `sala-*` senders sala's calls carry). The answer is
     `state` `pending` or `approved`, the `fingerprint`, its `short` form and, while pending, the board `item` on which the owner approves it. The same key again answers its state and changes nothing. sala does this once per machine, never on its own.
+  - **The web server's second key.** `--web` on `init`, `enroll` and `status` acts on a second key with its own folder (`stackshot-web-key/`), pass file (`stackshot-webpass`) and `sender` `sala-web` (the label too), for interface 45 alone; the first key is not touched.
   - **A claim.** A compact JWS: header `{"alg":"EdDSA"}`, payload `iss` (the full fingerprint), `aud` (the server address, no trailing slash: `STACKSHOT_URL`, else `<secrets>/client.url`, else `[client] url`), `iat`, `exp` (`iat` + 55 s) and
     `jti` (at least 32 characters, never reused), at most 2048 characters, signed over `<header>.<payload>`.
   - **A pass.** `POST /keys/pass` with `{"claim": <the JWS>}` answers `{"pass": "ssp_...", "expires_in": 600, ...}`. A 403 whose `state` is `pending` means the key waits for the owner; a 403 `unknown` means the server does not know or refuses it; a 401 is a fault in the claim.
@@ -1331,6 +1334,15 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
 - **Absent or changed**: no `client.py` on the box, a refusal or a server not reached: the job is added or removed all the same, with the same exit status. A new record needs `--class`, which the server does not default.
 - **Test**: `tests/jobs.sh` (a stub client.py), `web/tests/test_jobs_board.py` (the lines the page reads).
 - **Stable**: from version 90.
+
+## 45. May this address sign in? (the sign-in check)
+
+- **Direction**: sala web → stackshot (HTTP). Added in version 93. The contract is stackshot's (its client contract, *May this address sign in?*).
+- **Mechanism**: `POST /client/may-sign-in` on the server `SALA_SIGNIN_CHECK_URL` names, `Authorization: Bearer <pass>`, the pass of the key approved under the sender `sala-web` (interface 37, `--web`; claim audience: that same address), body `{"sender": "sala-web", "address": "…", "door": "relay" | "app" | "tailnet"}`. A 200 is `{"allowed": bool, "reason": str, "member": str | null, "expires_at": epoch seconds}`. sala waits 3 s and follows no redirect. An answer is asked again for the same identity no sooner than its `expires_at`, at most 10 minutes later.
+- **Owners**: sala `web/src/sala_web/signin_check.py`, `formpass.py`; stackshot the route and its contract page.
+- **Absent or changed**: fail-open in this version, because the answer decides nothing: unset, not a question is sent; a timeout, any status but 200 and an unreadable body are logged as `no_answer` (401 and 403 after one new pass), and the sign-in is as it would have been.
+- **Test**: `web/tests/test_signin_check.py` (a stub server on loopback).
+- **Stable / unstable**: unstable (first release; nothing is decided by it).
 
 ## Not an interface, but a name
 

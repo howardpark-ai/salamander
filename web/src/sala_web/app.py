@@ -75,6 +75,9 @@ from .appstate import AppState
 from . import account as ACC
 from . import owner as OW
 from . import signin_guard as SG
+from . import signin_check as SIC
+from . import emergency as EM
+from . import routes_emergency as RE
 from .old_address import OldAddress
 from .drain_refused import DrainRefused
 from .key_door_guard import KeyDoorGuard
@@ -731,12 +734,15 @@ def create_app(settings: Settings | None = None) -> Starlette:
     static_app = RevalidatedStatic(directory=STATIC)
     app_signin = AS.AppSignin()
     account = ACC.Account(settings.state_dir, app_email=lambda header: app_google.email_of_cookie(AG.cookie_value(header)) if app_google.on else None)
-    app_google = AG.AppGoogle(record=lambda email: account._record(email, "app-google"))
+    signin_check = SIC.SignInCheck()      # off unless SALA_SIGNIN_CHECK_URL: compares each sign-in with the board server's answer, decides nothing
+    app_google = AG.AppGoogle(record=lambda email: account._record(email, "app-google"), compare=signin_check.observe)
 
     async def api_account(request: Request) -> Response:
         # the signed-in account of THIS request, asked of the sign-in proxy (account.py): {"email": addr | null, "source": whether a source is set}, plus the two
         # paths the menu's rows go to when a source is set. Read-only, no-store; a source that fails is a null email, never an error.
         doc = await run_in_threadpool(account.answer, request.headers.get("cookie"), request.headers.get("user-agent"))
+        if signin_check.on():
+            await run_in_threadpool(owners.email_of, request)   # every page asks this route: the check hears of the identity it carries (owner.py)
         if not doc.get("email") and OW.proxy_key_matches(request.headers):
             # no cookie of ours: the board's relay sends the owner's address in the identity header with the proxy key (owner.py checks both). That page has
             # no sign-in of its own to leave, so the menu gets no sign-out and no switch link
@@ -787,7 +793,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 return _err(500, f"could not save the name: {e.strerror or e}")
         return JSONResponse({"ok": True, "name": display_name(prefs, email)}, headers={"Cache-Control": "no-store"})
 
-    owners = OW.Owner(account, app_google)
+    emergency_links = EM.Store()      # `sala sign-in-link`: the way in that needs no board server (routes_emergency.py)
+    owners = OW.Owner(account, app_google, check=signin_check, emergency=emergency_links.signed_in)
 
     def owned(handler):
         """The owner's routes (owner.py): a request that is not the owner's gets 403 "owner only" and the handler does not run."""
@@ -801,7 +808,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
                            opened_upto=st.read_state.opened_upto)   # Web Push (notify.py)
 
     def _drop_app_push(request: Request) -> None:
-        """A sign-out by an identified owner ends the app's notifications; a request with no identity removes nothing."""
+        """A sign-out ends the request's emergency session; by an identified owner it ends the app's notifications too (a request with no identity
+        removes none)."""
+        emergency_links.sign_out(request.headers.get("cookie"))
         if owners.email_of(request) is None or not owners.is_owner(request):
             return
         if gone := notifier.store.remove_device("app"):
@@ -814,6 +823,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         *routes_pages.routes(settings, owners, owned, _page, st.prefs_path),   # the pages: the root and each view, the /v3 and /old redirects (addresses of before), /chat, the terminal (routes_pages.py)
         *routes_chat.routes(st, settings, _live_and_sleeping, _chat_doc, _enqueue),   # the chat entry, thread and rendered report (routes_chat.py)
         *AG.routes(app_google, _drop_app_push),   # the app's native Google sign-in (appgoogle.py): nonce and google are open doors like pickup, verify is the gate's forward_auth target
+        *RE.routes(emergency_links),   # the emergency link's page (routes_emergency.py); links are issued from a shell only
         *AS.routes(app_signin, owners, app_google),   # the Android app's sign-in (appsignin.py); /app-signin/pickup is the one path with no sign-in in front of it
         Route("/manifest.webmanifest", manifest),
         Route("/sw.js", service_worker),
@@ -913,7 +923,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):
             await asyncio.wait_for(sender, GRACEFUL_SHUTDOWN_S - 1)   # a message being typed is finished; else it is left typing and a restart fails it, never sends it twice
 
-    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PrefixHeader), Middleware(OldAddress), Middleware(SG.SigninGuard, email_of=owners.email_of)])   # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN
+    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PrefixHeader), Middleware(OldAddress), Middleware(SG.SigninGuard, email_of=owners.signed_in)])   # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN
     app.state.settings = settings
     app.state.shutting_down = st.shutting_down
     app.state.build_version = build_version
@@ -932,6 +942,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     app.state.app_signin = app_signin
     app.state.app_google = app_google
     app.state.account = account
+    app.state.signin_check = signin_check
     return app
 
 
