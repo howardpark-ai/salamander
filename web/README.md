@@ -1483,6 +1483,9 @@ address, history"; `tests/test_back_button.py`, `tests/test_back_rule_ui.py`).
   page itself: its own close button puts the address back to the page under it.
 - **The frame of the other board pages adds no entry of its own**: the shell's moves of it replace the frame's page, so
   one Back is one page. A link followed inside the frame is still the frame's own entry.
+- **A GET form on a board page drawn without a frame stays in the shell** (`static/board-fragment.js`): sent, it is the
+  shell's own move to the address the form names, so the shell is not reloaded. A POST form and a form aimed at another
+  window are the browser's.
 - **A phone and the installed app open on the view they were last on**, with the sidebar closed: the session last shown if it is
   still live, else the Overview (a `localStorage` key, written on every view; a saved `#list` opens the Agents tab). A deep link (`/s/<name>`,
   `/overview`) wins over it. The view is written to the launch entry, so a reload keeps it. A wide browser has no
