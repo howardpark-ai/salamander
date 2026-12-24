@@ -3844,7 +3844,7 @@ function liveSync() {
   topicStream.es?.close();
   topicStream.url = url;
   topicStream.es = url ? SalaLive.source(url, { reopen: true }) : null;
-  topicStream.es?.addEventListener("version", (e) => { const d = JSON.parse(e.data); noteVersion(d.version, d.styles); });
+  topicStream.es?.addEventListener("version", (e) => { const d = streamed(JSON.parse(e.data)); noteVersion(d.version, d.styles); });
 }
 const liveSoon = () => queueMicrotask(liveSync);
 // each takes the answer the stream brought (`doc`), and reads the route when it brought none
@@ -3852,7 +3852,7 @@ const took = (doc, take, read) => (doc === undefined ? read() : take(doc));
 for (const [topic, fn] of Object.entries({
   rows: (doc) => took(doc, takeList, async () => { const r = await refreshSessions(); return r !== false && !r?.failed; }),
   chat: (doc) => took(doc, chatMarks, loadChatMarks),
-  config: (doc) => took(doc, (c) => { upd.lastCheck = Date.now(); applyConfig(c); }, checkVersion),
+  config: (doc) => took(doc, (c) => { upd.lastCheck = Date.now(); applyConfig(streamed(c)); }, checkVersion),
   board: (doc) => took(doc, takeBoard, () => (document.body.classList.contains("new-open") ? loadBoard() : true)),
   outbox: (doc) => took(doc, (d) => SalaWaiting.take(d), () => SalaWaiting.tick()),
   dialog: (doc) => took(doc, (d) => window.SalaQuestionCard?.take(d), () => window.SalaQuestionCard?.poll()),
@@ -3886,7 +3886,7 @@ function openStream(s, { resume = false } = {}) {
   });
   es.addEventListener("version", (e) => {
     if (!events++) perfMark("stream:first-event");  // the server's first event on every stream
-    try { const d = JSON.parse(e.data); noteVersion(d.version, d.styles); } catch { /* ignore */ }
+    try { const d = streamed(JSON.parse(e.data)); noteVersion(d.version, d.styles); } catch { /* ignore */ }
   });
   es.addEventListener("reset", (e) => {
     const t0 = performance.now();
@@ -5274,7 +5274,7 @@ function watchForInsertedImages(host) {
 // reload, nothing of the scroll position or the composer lost.
 const LOADED_VERSION = document.querySelector('meta[name="sala-web-version"]')?.content || "";
 const LOADED_STYLES = document.querySelector('meta[name="sala-web-styles"]')?.content || "";
-const upd = { available: false, lastCheck: 0, styles: LOADED_STYLES, configSeen: false };
+const upd = { available: false, lastCheck: 0, styles: LOADED_STYLES, configSeen: false, asked: 0, took: 0 };
 const AUTO_RELOAD_GAP_MS = 60000;  // never more than one automatic reload a minute in a tab (no reload loop)
 
 // A new style version: every local sheet's <link> is copied with the new ?v=, put right after the old one (the cascade order holds)
@@ -5344,11 +5344,26 @@ function applyConfig(c) {
   paintShellNames();
   noteVersion(c.version, c.styles);
 }
+// An older answer never restyles the page over a newer one (the versions are hashes, so their order comes from when they were
+// asked for). Two reads of api/config can be answered out of order: of those, an earlier-asked one that comes in last keeps no
+// style version. A stream's answer can have been read before what the page has read since: a style version there that differs
+// only makes the page ask.
+function latestRead(n, c) {
+  if (n < upd.took) return { ...c, styles: "" };
+  upd.took = n;
+  return c;
+}
+function streamed(d) {
+  if (!d.styles || d.styles === upd.styles) return d;
+  checkVersion();
+  return { ...d, styles: "" };
+}
 async function checkVersion() {
   upd.lastCheck = Date.now();
+  const n = ++upd.asked;
   try {
     const r = await fetch("api/config", { cache: "no-store" });
-    if (r.ok) applyConfig(await r.json());
+    if (r.ok) applyConfig(latestRead(n, await r.json()));
     return r.ok;
   } catch { return false; /* the server is restarting: the next check or the stream will tell */ }
 }
@@ -5883,7 +5898,8 @@ paintShellTip();
     (async () => {
       try {
         upd.lastCheck = Date.now();
-        applyConfig(await (await apiFetch("api/config", { cache: "no-store" })).json());
+        const n = ++upd.asked;
+        applyConfig(latestRead(n, await (await apiFetch("api/config", { cache: "no-store" })).json()));
       } catch { /* default */ }
     })(),
     loadPrefs(),

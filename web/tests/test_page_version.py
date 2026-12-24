@@ -158,7 +158,7 @@ def test_the_version_check_applies_what_the_config_tells_and_there_is_one_timer(
                  "paintShellNames()", "nsRenderScopes()", "noteVersion(c.version, c.styles)"):
         assert want in apply, want
     check = JS[JS.index("async function checkVersion()"):JS.index("const checkSoon")]
-    assert "applyConfig(await r.json())" in check
+    assert "applyConfig(latestRead(n, await r.json()))" in check
     # the start and the 60 s check read the config through the same function; no second timer reads it
     assert JS.count("applyConfig(") == 4   # its definition, the start, the check, the answer the stream brings
     assert JS.count("setInterval(() => { if (!document.hidden && !resting()) checkVersion(); }, 60000)") == 1   # a hidden page asks nothing
