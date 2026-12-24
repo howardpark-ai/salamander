@@ -4182,7 +4182,7 @@ function restoreAnchor(a) {
 // Pinned: the view follows the bottom (on open, as late content such as images changes height, on new messages).
 // Only the user scrolling up unpins; reaching the bottom again re-pins. Programmatic scrolls only ever go down,
 // so they cannot unpin.
-const chatScroll = { pinned: true, unseen: false, lastTop: 0, savedTop: 0, toggledAt: -Infinity };
+const chatScroll = { pinned: true, unseen: false, lastTop: 0, saved: null, toggledAt: -Infinity };
 const NEAR_BOTTOM = 80;
 const pane = () => $("#chat-pane");
 const distFromBottom = () => { const p = pane(); return p.scrollHeight - p.scrollTop - p.clientHeight; };
@@ -5081,14 +5081,20 @@ function toComposer(p) {
 
 /* ---------- tabs and terminal ---------- */
 function setTab(tab) {
-  if (state.tab === "chat" && tab !== "chat") { drawOlderNow(); chatScroll.savedTop = pane().scrollTop; }
+  if (state.tab === "chat" && tab !== "chat") chatScroll.saved = scrollAnchor();   // a message, not a height: older rows may go in above while the chat is away
   state.tab = tab;
   for (const b of document.querySelectorAll(".tab")) { b.classList.toggle("active", b.dataset.tab === tab); b.setAttribute("aria-pressed", String(b.dataset.tab === tab)); }
   $("#chat-pane").classList.toggle("active", tab === "chat");
   $("#terminal-pane").classList.toggle("active", tab === "terminal");
   if (tab === "chat") {
     if (chatScroll.pinned) scrollToBottom();
-    else { pane().scrollTop = chatScroll.savedTop; chatScroll.lastTop = pane().scrollTop; }
+    else if (chatScroll.saved) {
+      const at = chatScroll.saved;
+      chatScroll.saved = null;
+      restoreAnchor(at);
+      // rows that went in above while the chat was away take their real heights in the next frame: put the message back once more
+      requestAnimationFrame(() => requestAnimationFrame(() => { if (state.tab === "chat") restoreAnchor(at); }));
+    }
   }
   updateJump();
   if (tab === "terminal") loadTerminal();

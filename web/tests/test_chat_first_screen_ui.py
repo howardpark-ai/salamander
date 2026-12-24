@@ -15,6 +15,7 @@ import os
 import subprocess
 import time
 
+import pytest
 from conftest import CWD, NAME, transcript_file
 from helpers_board_items_ui import wait_for
 from helpers_chat_layer_ui import append, write
@@ -37,6 +38,9 @@ FIRST_FRAME = """(() => { const look = () => { const n = document.querySelectorA
 HOLD = """(() => { const real = window.setTimeout.bind(window), held = []; let on = true;
   window.setTimeout = (fn, ms, ...rest) => { if (on && typeof fn === 'function' && fn.name === 'step') { held.push(fn); return 0; } return real(fn, ms, ...rest); };
   window.__release = () => { on = false; for (const fn of held.splice(0)) fn(); }; })()"""
+
+# one "now" for the page: the times on the rows ("5 min ago") cannot tick over between two draws that are compared
+STILL_CLOCK = "(() => { const t = Date.now(); Date.now = () => t; })()"
 
 
 def tool_result(uuid: str, sec: int, ident: str, text: str) -> dict:
@@ -69,7 +73,7 @@ def at_end(browser) -> bool:
 
 
 def test_the_newest_rows_show_first_and_the_finished_chat_is_the_one_drawn_at_once(served, browser, monkeypatch):
-    lines = open_history(browser, served, monkeypatch, FIRST_FRAME)
+    lines = open_history(browser, served, monkeypatch, FIRST_FRAME, STILL_CLOCK)
     uuids = [d["uuid"] for d in lines if d["uuid"] != "r1"]   # the result is drawn inside its call, not as a row
     assert wait_for(browser, f"{COUNT} === {len(uuids)}", 20.0)
     assert 0 < browser.evaluate("window.__first") < len(uuids)
@@ -98,6 +102,29 @@ def test_a_reader_who_scrolls_up_meanwhile_stays_on_the_same_message(served, bro
     assert wait_for(browser, f"{COUNT} === 159", 20.0)
     top = f"(document.querySelector('#chat > [data-uuid=\"{at[0]}\"]').getBoundingClientRect().top - document.querySelector('#chat-pane').getBoundingClientRect().top)"
     assert wait_for(browser, f"Math.abs({top} - ({at[1]})) < 3", 5.0), (browser.evaluate(top), at)
+    assert not browser.evaluate("chatScroll.pinned")
+
+
+@pytest.mark.parametrize("drawn", ["while away", "after the return"])
+def test_a_reader_who_looks_at_the_terminal_meanwhile_comes_back_to_the_same_message(served, browser, monkeypatch, drawn):
+    open_history(browser, served, monkeypatch, HOLD)
+    assert wait_for(browser, f"{COUNT} > 0", 20.0)
+    browser.evaluate("const p = document.querySelector('#chat-pane'); p.scrollTop = Math.round(p.scrollHeight / 3); ''")
+    assert wait_for(browser, "!chatScroll.pinned", 5.0)
+    time.sleep(0.5)
+    at = browser.evaluate("(() => { const a = scrollAnchor(); return [a.uuid, a.off]; })()")
+    browser.evaluate("setTab('terminal'); ''")
+    if drawn == "while away":
+        browser.evaluate("window.__release(); ''")
+        assert wait_for(browser, f"{COUNT} === 159", 20.0)
+    browser.evaluate("setTab('chat'); ''")
+    if drawn == "after the return":
+        time.sleep(0.5)
+        browser.evaluate("window.__release(); ''")
+        assert wait_for(browser, f"{COUNT} === 159", 20.0)
+    time.sleep(0.5)
+    top = f"(document.querySelector('#chat > [data-uuid=\"{at[0]}\"]').getBoundingClientRect().top - document.querySelector('#chat-pane').getBoundingClientRect().top)"
+    assert abs(browser.evaluate(top) - at[1]) < 3, (browser.evaluate(top), at)
     assert not browser.evaluate("chatScroll.pinned")
 
 
