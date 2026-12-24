@@ -47,18 +47,23 @@ case "\$*" in *" push "*|"push "*) echo "\$*" >> "$T/pushes"
         fi ;; esac ;; esac
 exec "$REALGIT" "\$@"
 EOF
-# the stub gh: `pr list` answers $T/prs.json (what the test put there; with `--head` the number of the first open one of that branch), `pr create` and
+# the stub gh: `pr list` answers $T/prs.json (what the test put there; a row is into main and from this repository unless it says otherwise), filtered by
+# --head, --base and --state open and cut to the --json fields, `pr create` and
 # `pr close` are logged ($T/ghcalls) and answered. $T/createfail makes `pr create` fail with that file's text on stderr; $T/createrace is the prs.json
 # that is there once it has failed (another run's pull request)
 cat > "$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 echo "gh $*" >> "$T/ghcalls"
 case "$1 $2" in
-    "pr list")   head=; while [ $# -gt 0 ]; do [ "$1" = --head ] && head=$2; shift; done
-                 if [ -z "$head" ]; then cat "$T/prs.json"
-                 else python3 -c 'import json, sys
-for r in json.load(open(sys.argv[1])):
-    if r["headRefName"] == sys.argv[2] and r["state"] == "OPEN": print(r["number"]); break' "$T/prs.json" "$head"; fi ;;
+    "pr list")   python3 - "$T/prs.json" "$@" <<'PY'
+import json, sys
+path, args = sys.argv[1], sys.argv[2:]
+opt = lambda name: args[args.index(name) + 1] if name in args else None
+rows = [dict({"baseRefName": "main", "isCrossRepository": False}, **r) for r in json.load(open(path))]
+rows = [r for r in rows if opt("--head") in (None, r["headRefName"]) and opt("--base") in (None, r["baseRefName"]) and (opt("--state") != "open" or r["state"] == "OPEN")]
+print(json.dumps([{k: r[k] for k in opt("--json").split(",")} for r in rows]))   # as gh: the asked fields only
+PY
+        ;;
     "pr create") if [ -e "$T/createfail" ]; then
                      [ -e "$T/createrace" ] && cp "$T/createrace" "$T/prs.json"
                      cat "$T/createfail" >&2; exit 1
@@ -114,6 +119,10 @@ prs() {  # <number> <state> <hours old> <branch>… → prs.json, one regen pull
         json="$json${json:+,}{\"number\":$n,\"state\":\"$s\",\"headRefName\":\"$b\",\"createdAt\":\"$(date -u -d "@$((now - h * 3600))" +%FT%TZ)\"}"
     done; echo "[$json]" > "$T/prs.json"
 }
+foreign() {  # <file> <number> <hours old> <branch> <extra json fields> → an open pull request that is not this script's (a fork's, or into another base)
+    echo "[{\"number\":$2,\"state\":\"OPEN\",\"headRefName\":\"$4\",\"createdAt\":\"$(date -u -d "@$(($(date +%s) - $3 * 3600))" +%FT%TZ)\",$5}]" > "$1"
+}
+FORK='"isCrossRepository":true' OTHERBASE='"baseRefName":"release"'
 leftovers() { { git -C "$F/w" worktree list | tail -n +2; ls -A "$T/tmp"; } | tr '\n' ' '; }
 
 echo "== 1. a listed file differs: one branch, one pull request"
@@ -164,6 +173,16 @@ prs 61 OPEN 9 bot/regen-abc1234
 out=$(job); rc=$?
 [ "$rc" = 0 ] && has "$out" "regen: opened PR #77" && grep -q '^gh pr close 61 .*--delete-branch' "$T/ghcalls" && [ "$(creates)" = 1 ] \
     && ok "one open 9 hours old (past the stale age of 6) is closed with its branch and replaced by one new pull request" || bad "rc=$rc calls=$(cat "$T/ghcalls") $out"
+
+for kind in "$FORK" "$OTHERBASE"; do
+    for hours in 1 9; do
+        mkfx c4f; stale
+        foreign "$T/prs.json" 62 "$hours" bot/regen-abc1234 "$kind"
+        out=$(job); rc=$?
+        [ "$rc" = 0 ] && has "$out" "regen: opened PR #77" && ! grep -q '^gh pr close' "$T/ghcalls" \
+            && ok "an open one that is not ours ($kind, $hours h) neither blocks nor is closed" || bad "rc=$rc calls=$(cat "$T/ghcalls") $out"
+    done
+done
 
 echo "== 5. a regen branch whose pull request is closed or merged is deleted"
 mkfx c5; stale
@@ -217,6 +236,20 @@ prs 88 OPEN 0 "bot/regen-$short"; cp "$T/prs.json" "$T/createrace"; echo '[]' > 
 out=$(job); rc=$?
 [ "$rc" = 0 ] && has "$out" "regen: opened PR #88" && has "$out" "already exists" && [ "$(creates)" = 1 ] \
     && ok "it fails but the branch has an open pull request: exit 0, 'opened PR #88', gh's text kept" || bad "rc=$rc $out"
+for kind in "$FORK" "$OTHERBASE"; do
+    mkfx c8c; stale
+    short=$(git -C "$F/remote.git" rev-parse --short main)
+    echo "HTTP 502: Bad Gateway" > "$T/createfail"
+    foreign "$T/createrace" 89 0 "bot/regen-$short" "$kind"
+    out=$(job); rc=$?
+    [ "$rc" = 1 ] && has "$out" "gh pr create failed" && ! has "$out" "opened PR" && ok "it fails and the only open pull request of that branch name is not ours ($kind): a failure" || bad "rc=$rc $out"
+done
+mkfx c8d; stale
+dotted="ghs_$(printf 'a%.0s' {1..20}).$(printf 'b%.0s' {1..20})-$(printf 'c%.0s' {1..20})"
+bare="$(printf 'd%.0s' {1..20}).$(printf 'e%.0s' {1..20})"
+printf 'sent %s and Bearer %s end\n' "$dotted" "$bare" > "$T/createfail"
+out=$(job); rc=$?
+has "$out" "sent *** and Bearer *** end" && ok "a dotted token and a bare Bearer value are masked whole" || bad "line: $out"
 [ -z "$(leftovers)" ] && ok "no worktree or temporary folder is left" || bad "left: $(leftovers)"
 
 echo "== 9. the push is refused: tried 3 times in all"
