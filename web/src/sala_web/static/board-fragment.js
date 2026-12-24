@@ -10,7 +10,7 @@
 
    A bare 401 is the shell's own sign-in (signin.js), never the board's: the host shows the shell's notice (#board-signin) and asks SalaSignin to check.
 
-   init({ go(view, replace), frame(view) }) is called once by app.js; show(view) answers true when the view is the fragment's (it starts to draw it), false for any other
+   init({ go(view, replace), frame(view), drawn() }) is called once by app.js (drawn: a fragment is on the page, so its title() can name the tab); show(view) answers true when the view is the fragment's (it starts to draw it), false for any other
    board page (the frame's); hide() empties the host (the init runs once on the empty host, so the board's timers and listeners end).
 
    The board's item panel (#brief) is the shell's to close with Back (app.js POPUPS): panel() is it while open, loading() says a page is being fetched, namesItem() says
@@ -177,7 +177,7 @@
     } catch (e) {
       if (my === token && !(e && e.name === "AbortError")) fallback(view);
     } finally {
-      if (my === token) pending = false;
+      if (my === token) { pending = false; hooks.drawn(); }
     }
   }
 
@@ -216,6 +216,7 @@
       if (keep()) return "kept";
       swap(text, u);
       loaded = keyOf(u);
+      hooks.drawn();
       return "done";
     } catch {
       return my !== token ? "done" : "failed";   // cut short by a move elsewhere: nothing to say there
@@ -266,6 +267,8 @@
     location.reload();   // the sign-in in front of the shell takes it from here
   });
 
+  // the shown page's own title ("" while a page is on its way)
+  const title = () => (on && !pending && host() && host().querySelector("[data-ss-fragment]")?.getAttribute("data-title")) || "";
   const panel = () => (on && !pending && host() ? host().querySelector("#brief:not([hidden])") : null);
   const namesItem = () => { const u = srcOf(shownView); return !!u && u.searchParams.has("item"); };
   function closeItem() {
@@ -281,5 +284,5 @@
     return view;
   }
 
-  window.SalaBoardFragment = { init(h) { hooks = h; }, show, hide, reload, eligible: (view) => eligible(srcOf(view)), loading: () => on && pending, panel, namesItem, closeItem };
+  window.SalaBoardFragment = { init(h) { hooks = h; }, show, hide, reload, eligible: (view) => eligible(srcOf(view)), loading: () => on && pending, title, panel, namesItem, closeItem };
 })();
