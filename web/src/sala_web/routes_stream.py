@@ -1,10 +1,12 @@
 """GET /api/stream: the one server-sent event stream of an open page, in place of its timers (static/live.js).
 
-  GET /api/stream?watch=rows,chat,...&page=<presence id>[&pid=<pid>&backlog=0[&all=1]][&name=<session>]
+  GET /api/stream?watch=rows,chat,...&page=<presence id>[&pid=<pid>&backlog=0[&all=1]][&name=<session>][&lane=<lane id>]
 
 With `pid` it carries that session's events, the ones GET /api/s/{pid}/stream sends (routes_transcript.SessionFeed). For each watched
 topic it sends `changed {"topic": ...}`, once at the open and again when the answer of the route the topic stands for differs; the page
-then reads that route, so payloads and their guards stay the routes' own. A topic keeps its route's guard, asked at the open and again
+then reads that route, so payloads and their guards stay the routes' own. The usage cards' topics and `gone` carry the route's answer
+as `doc` in the `changed`, so the page asks nothing for them: a card's footer says when its figures were read, and that time moves
+with each reading although no figure does. A topic keeps its route's guard, asked at the open and again
 every GUARD_S: the sign-in for all, the owner check for the cards and the push state, the card's switch for a card.
 
 `page` is the presence id of the page. The page posts no presence while idle, so when a notification is about to go and no page is known
@@ -29,6 +31,7 @@ from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
 from . import livehub as LH
+from . import lanes as LN
 from . import outbox as OB
 from . import panelstore as PS
 from . import promises as PM
@@ -55,9 +58,11 @@ RENDER_HEADER = "x-sala-view-door"     # set by lib/view-door.py: a headless ren
 PAGE_ID_MAX = 64
 NAME_MAX = 200
 
+SLOW_S = 60.0   # how old the answer of a topic with no file to watch may get before it is read again
 SESSION_TOPICS = ("dialog", "logincard", "usagecard")     # they need a pid
-TOPICS = ("rows", "chat", "board", "config", "push", "outbox") + SESSION_TOPICS
-OWNER_TOPICS = ("push", "logincard", "usagecard")
+CARD_TOPICS = ("quota", "credit", "spend", "bedrock")
+TOPICS = ("rows", "chat", "board", "config", "push", "gone", "outbox", "overview", "lane") + CARD_TOPICS + SESSION_TOPICS
+OWNER_TOPICS = ("push", "gone", "lane", "logincard", "usagecard")
 CARD_SWITCH = {"logincard": "SALA_LOGIN_CARD", "usagecard": "SALA_USAGE_CARD"}
 BOOT = secrets.token_hex(4)     # a token of another run of the server says nothing
 
@@ -79,7 +84,13 @@ def _token(header: str | None, pid: int | None) -> tuple[dict, dict | None]:
         return {}, None
 
 
-def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_sleeping, chat_doc, config_doc, session_named) -> list[Route]:
+def _refreshing(doc: object) -> bool:
+    """A read runs behind this answer (a card's, or one of its lanes'): ask it again soon."""
+    return isinstance(doc, dict) and bool(doc.get("refreshing") or any(isinstance(x, dict) and x.get("refreshing") for x in doc.get("lanes") or []))
+
+
+def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_sleeping, chat_doc, config_doc, session_named,
+           reads, lane_doc) -> list[Route]:
     hub = LH.Hub()
     state = settings.sala_state_dir
     presence = notifier.presence
@@ -96,13 +107,31 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
     async def push_doc() -> object:
         return {"active": bool(await run_in_threadpool(notifier.store.subscriptions))}
 
+    async def gone_doc() -> object:
+        return {"gone": await run_in_threadpool(notifier.gone)}
+
+    def rows_stamp() -> tuple:
+        return (LH.dir_stamp(settings.sessions_dir, settings.sleep_dir, state / "side"),
+                LH.file_stamp(state / "sessions.json", settings.pane_map, st.read_state.path))
+
+    def card(name: str) -> LH.Topic:
+        # the server's own cache decides how often anything is asked upstream; every field is one the card draws, the times of a reading and of a next try included
+        return LH.Topic(reads[name], every=lambda d: 2.0 if _refreshing(d) else SLOW_S, push=True, volatile=frozenset())
+
+    def lane_topic(lane: str) -> LH.Topic:
+        async def read() -> object:
+            return await lane_doc(lane)
+        return LH.Topic(read, every=SLOW_S, owner=True)
+
     # `every` is the period of the page's timer that the topic replaces, so the server reads no more often than one tab made it
     shared = {
         # the stamp shows a change of the files the list is made of within seconds; `every` covers what only tmux and /proc know, and
         # `gap` keeps a session writing turn after turn at the one read in 10 s the page's timer made
         "rows": LH.Topic(lambda: routes_reads.rows_doc(st, settings, live_and_sleeping), every=10.0, gap=10.0,
-                         stamp=lambda: (LH.dir_stamp(settings.sessions_dir, settings.sleep_dir, state / "side"),
-                                        LH.file_stamp(state / "sessions.json", settings.pane_map, st.read_state.path))),
+                         stamp=rows_stamp),
+        "overview": LH.Topic(reads["overview"], every=10.0, gap=10.0, stamp=rows_stamp),
+        **{name: card(name) for name in CARD_TOPICS},
+        "gone": LH.Topic(gone_doc, every=SLOW_S, stamp=lambda: LH.file_stamp(notifier.path), owner=True, push=True),
         "chat": LH.Topic(chat_read, every=25.0, gap=5.0,
                          stamp=lambda: (PS.stamp(state, chat_session()), LH.dir_stamp(PM._dir(state)))),
         "board": LH.Topic(board_doc, every=lambda d: 2.0 if d is not None and (d.get("refreshing") or d.get("pending")) else 60.0),
@@ -142,6 +171,9 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
         name = q.get("name", "")
         if not 0 < len(name) <= NAME_MAX:
             watch = [t for t in watch if t != "outbox"]
+        lane = q.get("lane", "")
+        if not LN.LANE_ID_RE.match(lane):
+            watch = [t for t in watch if t != "lane"]
         sent, resume = _token(request.headers.get("last-event-id"), pid)
 
         def guards() -> tuple[bool, list[str]] | None:
@@ -190,7 +222,7 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                     if feed.gone:
                         return
                 for topic in topics:
-                    gap = 0.0
+                    gap, pushed = 0.0, None
                     if topic == "dialog":
                         if feed.looks == looks:
                             continue
@@ -205,7 +237,12 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                     elif topic in SESSION_TOPICS:
                         fp = hub.look(*session_topic(topic, feed.s))
                     else:
-                        fp, gap = hub.look(f"{topic}:{path_prefix()}", shared[topic]), shared[topic].gap   # an answer can hold the door's prefix
+                        key = f"{topic}:{path_prefix()}"   # an answer can hold the door's prefix
+                        t = lane_topic(lane) if topic == "lane" else shared[topic]
+                        if topic == "lane":
+                            key += f":{lane}"
+                        fp, gap = hub.look(key, t), t.gap
+                        pushed = key if t.push else None
                     if fp is None or sent.get(topic) == fp:
                         continue
                     if topic in sent:
@@ -213,7 +250,8 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                             continue
                         told[topic] = now
                     sent[topic] = fp
-                    yield sse("changed", {"topic": topic})
+                    doc = hub.doc(pushed) if pushed else None
+                    yield sse("changed", {"topic": topic} if doc is None else {"topic": topic, "doc": doc})
                 if now - ping_at >= PING_S:
                     ping_at = now
                     yield sse("ping", {})
