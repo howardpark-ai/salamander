@@ -30,11 +30,13 @@ body.board-fragment #board-pane .board-fragment { display: block; flex: 1; min-h
    its header, which reaches out into that padding, made the page scroll sideways. With a box the wrapper would also become the board's `page` container (its `html` rule),
    and the widths the board takes from the window would be taken from this pane: it is no container. */
 #board-fragment > [data-ss-fragment] { display: block !important; container: none !important; box-sizing: border-box; min-height: 100%; }
-/* the side panel's ways on, above a page that had the panel (board-fragment.js): one row of 44 px, taken off the page's least height */
-#board-fragment > .board-ways { display: flex; align-items: center; gap: 20px; height: 44px; padding: 0 16px; white-space: nowrap; overflow: hidden; }
+/* the side panel's ways on, above a page that had the panel (board-fragment.js): a row of 44 px, taken off the page's least height */
+#board-fragment > .board-ways { display: flex; flex-wrap: wrap; align-items: center; column-gap: 20px; min-height: 44px; padding: 0 16px; white-space: nowrap; }
 #board-fragment > .board-ways > a, #board-fragment > .board-ways > button { flex: none; padding: 0; border: 0; background: none; font: inherit; line-height: 44px; color: var(--accent); cursor: pointer; }
 #board-fragment > .board-ways > button:disabled { color: var(--muted); cursor: default; }
-#board-fragment > .board-ways > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+/* what Audit now answered, read in full: beside the button where there is room for it, else on a row of its own */
+#board-fragment > .board-ways > span { flex: 1 1 260px; min-width: 0; white-space: normal; overflow-wrap: anywhere; padding: 8px 0; color: var(--muted); }
+#board-fragment > .board-ways > span:empty { display: none; }
 #board-fragment > .board-ways ~ [data-ss-fragment] { min-height: calc(100% - 44px); }
 #board-pane .board-signin:not([hidden]) { display: flex; flex-direction: column; align-items: center; gap: 12px; margin: auto; padding: 24px; text-align: center; }
 /* The board's item sheet (its own `#brief`, with its scrim and toast, all fixed to the window; under 800 px) stays off the shell's navigation. A phone: it ends at the

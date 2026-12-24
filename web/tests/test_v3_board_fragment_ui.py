@@ -29,7 +29,7 @@ import pytest
 
 import helpers_board_stub
 from helpers_board_items_ui import wait_for
-from helpers_board_stub import BARE, BASE, LEAKY, LOCKED, MOVED
+from helpers_board_stub import AWAY, BARE, BASE, LEAKY, LOCKED, MOVED
 from helpers_v3_rail_ui import SHOWN, press, rail_at, reap  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 
@@ -460,12 +460,12 @@ def test_the_side_panels_ways_on_are_above_a_list_page(served, browser, monkeypa
     shows(browser, "/projects")
 
 
-def test_no_audit_is_offered_without_one_and_the_home_has_no_bar(served, browser, monkeypatch):
+def test_audits_stays_reachable_with_auditing_off_and_the_home_has_no_bar(served, browser, monkeypatch):
     monkeypatch.setattr(helpers_board_stub, "AUDIT_ENABLED", False)
     at(browser, served, monkeypatch, WIDE, path="/board?/closed")
     shows(browser, "/closed")
     time.sleep(1.0)
-    assert browser.evaluate("[...document.querySelectorAll('.board-ways > *')].map((e) => e.textContent)") == ["Projects"]
+    assert browser.evaluate("[...document.querySelectorAll('.board-ways > *')].map((e) => e.textContent)") == ["Projects", "Audits"]
     to_home(browser, WIDE)
     shows(browser, "/")
     assert browser.evaluate("!document.querySelector('.board-ways')")
@@ -489,3 +489,50 @@ def test_a_row_title_opens_in_the_shell_after_the_boards_home_was_drawn(served, 
     browser.evaluate("(() => { const a = document.createElement('a'); a.className = 'ir-link'; a.target = '_blank'; a.href = " + repr(BASE + "/items/a1") + "; "
                      "document.querySelector('#board-fragment [data-ss-fragment] main').append(a); a.click(); })(); ''")
     shows(browser, "/items/a1")
+
+
+def test_a_folder_the_board_lists_is_not_taken_for_a_boards_name_at_the_origins_root(served, browser, monkeypatch):
+    monkeypatch.setattr(helpers_board_stub, "ROOT_LIST", True)
+    monkeypatch.setattr(helpers_board_stub, "PAGES", [*helpers_board_stub.PAGES, "/infra/{page}"])
+    monkeypatch.setenv("SALA_BOARD_URL", served["url"])
+    rail_at(browser, served, monkeypatch, WIDE, path="/board?/infra/demo", on=False, ready="true")
+    shows(browser, "/infra/demo")
+    bar = "#board-fragment > .board-ways"
+    assert wait_for(browser, f"!!document.querySelector('{bar} button')", 10.0), browser.evaluate(f"document.querySelector('{bar}').textContent")
+    assert browser.evaluate(f"[...document.querySelectorAll('{bar} a')].map((a) => a.getAttribute('href').replace(location.origin, ''))") == ["/projects", "/audits"]
+
+
+def test_a_page_redirected_off_the_boards_address_is_drawn_without_the_bar(served, browser, monkeypatch):
+    at(browser, served, monkeypatch, WIDE, path="/board?/open?" + AWAY)
+    shows(browser, "/elsewhere/open")
+    assert browser.evaluate("!document.querySelector('.board-ways')")
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("answer, said", [
+    ((409, "an audit run is already in progress since this morning; wait for it to finish before starting another one", "text/plain"), None),
+    ((502, "<html><head><title>502 Bad Gateway</title></head><body><h1>502</h1></body></html>", "text/html"), "Could not start the audit (502)"),
+], ids=["long", "gateway"])
+def test_what_audit_now_answers_is_read_in_full_and_never_as_html(served, browser, monkeypatch, size, answer, said):
+    monkeypatch.setattr(helpers_board_stub, "AUDIT_ANSWER", answer)
+    at(browser, served, monkeypatch, size, path="/board?/open")
+    shows(browser, "/open")
+    bar = "#board-fragment > .board-ways"
+    assert wait_for(browser, f"!!document.querySelector('{bar} button')", 10.0)
+    browser.evaluate(f"document.querySelector('{bar} button').click(); ''")
+    status = f"document.querySelector('{bar} [role=status]')"
+    assert wait_for(browser, f"{status}.textContent === {(said or answer[1])!r}", 10.0), browser.evaluate(f"{status}.textContent")
+    assert browser.evaluate(f"(() => {{ const s = {status}, r = s.getBoundingClientRect(), b = s.parentElement.getBoundingClientRect(); "
+                            "return [s.scrollWidth <= s.clientWidth, r.right <= innerWidth, r.bottom <= b.bottom + 1, r.width >= 200]; })()") == [True] * 4
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_the_boards_own_reload_in_place_keeps_the_scroll_place(served, browser, monkeypatch, size):
+    at(browser, served, monkeypatch, size, path="/board?/open")
+    shows(browser, "/open")
+    browser.evaluate("document.getElementById('board-fragment').scrollTop = 500; ''")
+    drawn = browser.evaluate("window.__ssi")
+    browser.evaluate("SSI_nav(''); ''")
+    assert wait_for(browser, f"window.__ssi > {drawn}", 10.0), "the page was not drawn again"
+    time.sleep(0.3)
+    assert browser.evaluate(TOP) == 500

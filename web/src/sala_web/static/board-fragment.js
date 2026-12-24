@@ -5,8 +5,9 @@
    so the page is never empty. A list that cannot be read leaves the home and an item page as fragments. The Audits page is framed whatever the list says: its fragment
    carries no script for its Audit now button.
 
-   A fragment leaves out the board's side panel, so above every page but the home and an item's the shell draws the panel's ways on: Projects, and, while the board
-   answers that the audit is on (<board>/audit/status, its admin's alone), Audits and Audit now (POST <board>/audit/now).
+   A fragment leaves out the board's side panel, so above every page but the home and an item's the shell draws the panel's ways on: Projects,
+   Audits (that framed page has the panel's other cards), and, while the board answers that the audit is on (<board>/audit/status, its admin's alone), Audit now
+   (POST <board>/audit/now).
 
    Where the reader was on a page is kept for its history entry (show's `entry`), so a Back or a Forward to it returns there; a new navigation starts at the top.
 
@@ -55,7 +56,8 @@
     if (r.status === 404) return HOME_AND_ITEM;   // a board from before the list
     const { pages, boxes } = await r.json();
     if (!r.ok) throw new Error("no route list");
-    return { pages: pages.map((p) => pattern(p.route)), boxes: (boxes || []).map((p) => pattern(p.route)) };
+    const folders = new Set([...pages, ...(boxes || [])].map((p) => p.route.split("/")[1]));   // first parts that are the board's own, never a board's name
+    return { pages: pages.map((p) => pattern(p.route)), boxes: (boxes || []).map((p) => pattern(p.route)), folders };
   }
   function routes() {
     const b = A.board.base(), url = b.origin + b.pathname.replace(/\/+$/, "") + "/fragment-routes.json";
@@ -74,10 +76,11 @@
   const placeOf = (view) => { const p = places.get(entry); return p && p.view === view ? p.top : null; };
   host() && host().addEventListener("scroll", () => { if (on && !pending && entry !== null) places.set(entry, { view: shownView, top: host().scrollTop }); });
 
-  // the side panel's ways on, above a page that had the panel in the frame
-  function ways(u) {
+  // the side panel's ways on, above a page that had the panel in the frame; folders: the first parts the board's list names
+  function ways(u, folders) {
     const b = A.board.base(), top = b.pathname.replace(/\/+$/, "");
-    const root = top + (top ? "" : (OWN_NAME.exec(u.pathname) || [""])[0]);   // a board at the origin's root keeps its "/<name>"
+    const name = top ? "" : (OWN_NAME.exec(u.pathname) || [""])[0];
+    const root = top + (folders && folders.has(name.slice(1)) ? "" : name);   // a board at the origin's root keeps its "/<name>"
     const say = (tag, key, props) => {
       const n = Object.assign(document.createElement(tag), props, { textContent: SalaI18n.t(key) });
       n.setAttribute("data-i18n", key);
@@ -86,7 +89,8 @@
     const bar = document.createElement("div");
     bar.className = "board-ways";
     bar.setAttribute("role", "navigation");
-    bar.append(say("a", "app.tab.projects", { href: root + "/projects" }));
+    const audits = say("a", "app.tab.audits", { href: root + "/audits" });   // offered with the audit off too: that page has the panel's other cards
+    bar.append(say("a", "app.tab.projects", { href: root + "/projects" }), audits);
     fetch(root + "/audit/status", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } })
       .then((r) => (r.ok && !r.redirected ? r.json() : null))
       .then((d) => {
@@ -97,17 +101,24 @@
           now.disabled = true;
           said.textContent = "";
           said.removeAttribute("data-i18n");
-          let ok = false;
+          let ok = false, status = 0;
           try {
             const r = await fetch(root + "/audit/now", { method: "POST", credentials: "same-origin", cache: "no-store" });
-            const text = r.redirected || r.status === 401 ? "" : (await r.text()).trim().slice(0, 200);
+            // the board answers in plain text; anything else (a proxy's error page) is never shown
+            const plain = !r.redirected && r.status !== 401 && (r.headers.get("content-type") || "").startsWith("text/plain");
+            const text = plain ? (await r.text()).trim().slice(0, 300) : "";
             ok = r.status === 202;
-            if (text) said.textContent = said.title = text;
+            status = r.status;
+            if (text) said.textContent = text;
           } catch { /* said below */ }
           if (!ok) now.disabled = false;
-          if (!said.textContent) { said.textContent = SalaI18n.t(ok ? "v3.board.auditCued" : "v3.board.auditFailed"); said.setAttribute("data-i18n", ok ? "v3.board.auditCued" : "v3.board.auditFailed"); }
+          if (said.textContent) return;
+          const key = ok ? "v3.board.auditCued" : "v3.board.auditFailed";
+          said.textContent = SalaI18n.t(key);
+          if (!ok && status >= 400) said.textContent += ` (${status})`;
+          else said.setAttribute("data-i18n", key);
         });
-        bar.append(say("a", "app.tab.audits", { href: root + "/audits" }), now, said);
+        bar.append(now, said);
       })
       .catch(() => { /* no audit to offer */ });
     return bar;
@@ -207,7 +218,7 @@
     }
     return frag;
   }
-  function swap(text, u) {   // u: the address that answered
+  function swap(text, u, folders) {   // u: the address that answered
     const h = host();
     h.replaceChildren();
     delete window.ssBrief;
@@ -221,7 +232,8 @@
     // entry left, over an open item). Added before the board's first init, so after the shell's own listeners and ahead of every one of the board's.
     if (!quiet) { quiet = true; window.addEventListener("popstate", (e) => { if (on) e.stopImmediatePropagation(); }); }
     window.SSI_init(h);
-    if (!matches(HOME_AND_ITEM.pages, below(u))) h.prepend(ways(u));
+    const paths = below(u);   // null: redirected off the board's address, where there is no panel to stand in for
+    if (paths && !matches(HOME_AND_ITEM.pages, paths)) h.prepend(ways(u, folders));
     $("board-signin").hidden = true;
     h.scrollTop = 0;
   }
@@ -253,9 +265,10 @@
       const text = r.ok ? await r.text() : "";
       if (my !== token) return;
       if (!r.ok || !/^\s*<div[^>]*data-ss-fragment/.test(text)) { fallback(view); return; }
-      swap(text, r.redirected ? new URL(r.url) : u);
+      const here = host().scrollTop;
+      swap(text, r.redirected ? new URL(r.url) : u, known.folders);
       loaded = keyOf(u);
-      if (top === null) scrollToHash(hash); else host().scrollTop = top;
+      if (top === "here") host().scrollTop = here; else if (top === null) scrollToHash(hash); else host().scrollTop = top;
     } catch (e) {
       if (my === token && !(e && e.name === "AbortError")) fallback(view);
     } finally {
@@ -263,7 +276,7 @@
     }
   }
 
-  function show(view, again, at) {
+  function show(view, again, at, stay) {
     const u = srcOf(view), paths = below(u);
     const list = paths && routes();
     if (!list || (list.now && !drawable(list.now, paths))) { hide(); return false; }
@@ -274,7 +287,7 @@
     visible(true);
     shownView = view;
     if (at !== undefined) entry = at;
-    const top = again ? null : placeOf(view);
+    const top = again ? (stay ? "here" : null) : placeOf(view);   // stay: the board's own reload in place
     if (!again && !pending && loaded === keyOf(u)) {   // the same page, another anchor
       if (top === null) scrollToHash(hash); else host().scrollTop = top;
       return true;
@@ -302,7 +315,7 @@
       if (my !== token) return "done";   // the reader has moved: that move draws its own page
       if (!/^\s*<div[^>]*data-ss-fragment/.test(text)) return "failed";
       if (keep()) return "kept";
-      swap(text, r.redirected ? new URL(r.url) : u);
+      swap(text, r.redirected ? new URL(r.url) : u, routes().now?.folders);
       loaded = keyOf(u);
       hooks.drawn();
       return "done";
@@ -329,7 +342,7 @@
   document.addEventListener("ssi:navigate", (e) => {
     if (!on || !hooks) return;
     const d = e.detail || {};
-    if (!d.href) { e.preventDefault(); show(shownView, true); return; }
+    if (!d.href) { e.preventDefault(); show(shownView, true, undefined, true); return; }
     const view = viewOf(d.href);
     if (!view) return;
     e.preventDefault();

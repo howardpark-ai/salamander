@@ -19,10 +19,13 @@ BOXES = ["/canvas/{n}"]
 ROUTES_STATUS = 200                 # a test sets another to have a list that cannot be read
 BARE = "/items/bare/brief"          # listed, and answered with its article alone, no fragment
 MOVED = "state=old"                 # /open asked with this query is redirected to /open?state=mine
+AWAY = "state=away"                 # /open asked with this query is redirected to a fragment outside the board's address
 LEAKY = "/items/leaky"              # a fragment whose style holds the page-level rules a board's own page has (html, body, :root, bare tags, @media)
 LOCKED = "/items/locked"            # a bare 401 for a request that asks for the fragment, as a signed-out board answers it
 TALL = ["/open", "/closed", "/projects/alpha"]   # list pages long enough to scroll
 AUDIT_ENABLED = True                # a test sets False: no audit is configured
+AUDIT_ANSWER = (202, "audit cued", "text/plain")   # what POST /audit/now answers: status, body, content type
+ROOT_LIST = False                   # a test with the board at the origin's root sets True: the list and the audit answer there too
 AUDITS_ASKED = []                   # one entry per POST to /audit/now
 
 
@@ -64,21 +67,26 @@ def fragment(path: str) -> str:
 
 
 def page(request: Request) -> Response:
-    path = request.url.path[len(BASE):] or "/"
+    path = (request.url.path[len(BASE):] if request.url.path.startswith(BASE) else request.url.path) or "/"
+    if not request.url.path.startswith(BASE) and not (ROOT_LIST or request.url.path == "/elsewhere/open"):
+        return Response(status_code=404)
     if path == "/audit/status":
         return JSONResponse({"enabled": AUDIT_ENABLED, "running": False})
     if path == "/audit/now" and request.method == "POST":
         AUDITS_ASKED.append(path)
-        return Response("audit cued", status_code=202, media_type="text/plain")
+        status, body, kind = AUDIT_ANSWER
+        return Response(body, status_code=status, media_type=kind)
     if path == "/fragment-routes.json":
         body = {"pages": [{"route": r, "fragment_url": r, "title": r} for r in PAGES], "boxes": [{"route": r, "box_url": r, "title": r} for r in BOXES]}
         return JSONResponse(body, status_code=ROUTES_STATUS)
     listed = any(re.fullmatch(re.sub(r"\{\w+\}", "[^/]+", r), path) for r in PAGES)
-    if request.headers.get("x-sala-shell") == "1" and (listed or path.startswith("/items/")):
+    if request.headers.get("x-sala-shell") == "1" and (listed or path.startswith("/items/") or path == "/elsewhere/open"):
         if path == BARE:
             return HTMLResponse('<article class="bitem">brief</article>')
         if path == "/open" and request.url.query == MOVED:
             return RedirectResponse(f"{BASE}/open?state=mine", status_code=302)
+        if path == "/open" and request.url.query == AWAY:
+            return RedirectResponse("/elsewhere/open", status_code=302)
         if path == LOCKED:
             return Response(status_code=401, headers={"Cache-Control": "no-store", "Vary": "X-Sala-Shell"})
         return HTMLResponse(fragment(path), headers={"Vary": "X-Sala-Shell"})
@@ -93,5 +101,7 @@ def add_board_stub(app) -> None:
     """The stub's routes, in front of the app's own (a path of the stub is no page of the app)."""
     if not hasattr(app, "router"):   # a test that wraps the app (a proxy in front) serves no board
         return
+    for at in ("/fragment-routes.json", "/infra/{key}", "/audit/status", "/elsewhere/open"):   # outside the board's folder: 404 unless a test asks (page)
+        app.router.routes.insert(0, Route(at, page))
     app.router.routes.insert(0, Route(BASE, page))
     app.router.routes.insert(0, Route(BASE + "/{rest:path}", page, methods=["GET", "POST"]))
