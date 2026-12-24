@@ -261,7 +261,7 @@ def test_the_offer_has_no_timer(fake):
     fake.evaluate(SPY_TIMERS)
     fake.evaluate("window.__osc(%s)" % json.dumps("c;" + b64("kept")))
     assert until(fake, "document.querySelector('#terminal-pane .term-copy-offer')") is True
-    fake.evaluate("SalaLive.source('api/events').close(); 1")            # a timer of the page's own, set while the offer is up
+    fake.evaluate("setTimeout(() => {}, 45000); 1")                      # a long timer of the page's own, pending while the offer is up
     wait_ms(fake, 500)
     fake.evaluate("for (let i = 0; i < window.__timers.length && i < 100; i++) window.__timers[i](); 1")
     assert fake.evaluate("document.querySelector('#terminal-pane .term-copy-offer button')?.getClientRects().length") == 1
