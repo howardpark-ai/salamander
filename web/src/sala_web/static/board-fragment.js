@@ -6,7 +6,7 @@
    carries no script for its Audit now button.
 
    A fragment leaves out the board's side panel, so above every page but the home and an item's the shell draws the panel's ways on: Projects,
-   Audits (that framed page has the panel's other cards), and, while the board answers that the audit is on (<board>/audit/status, its admin's alone), Audit now
+   and, when <board>/audit/status answers (its admin's alone), Audits (that framed page has the panel's other cards) and, while the audit is on, Audit now
    (POST <board>/audit/now).
 
    Where the reader was on a page is kept for its history entry (show's `entry`), so a Back or a Forward to it returns there; a new navigation starts at the top.
@@ -89,12 +89,13 @@
     const bar = document.createElement("div");
     bar.className = "board-ways";
     bar.setAttribute("role", "navigation");
-    const audits = say("a", "app.tab.audits", { href: root + "/audits" });   // offered with the audit off too: that page has the panel's other cards
-    bar.append(say("a", "app.tab.projects", { href: root + "/projects" }), audits);
+    bar.append(say("a", "app.tab.projects", { href: root + "/projects" }));
     fetch(root + "/audit/status", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } })
       .then((r) => (r.ok && !r.redirected ? r.json() : null))
       .then((d) => {
-        if (!d || !d.enabled) return;
+        if (!d) return;   // refused: the reader is no admin, and the board would refuse the Audits page too
+        bar.append(say("a", "app.tab.audits", { href: root + "/audits" }));   // with the audit off too: that page has the panel's other cards
+        if (!d.enabled) return;
         const now = say("button", "v3.board.auditNow", { type: "button", disabled: !!d.running }), said = document.createElement("span");
         said.setAttribute("role", "status");
         now.addEventListener("click", async () => {
@@ -232,8 +233,7 @@
     // entry left, over an open item). Added before the board's first init, so after the shell's own listeners and ahead of every one of the board's.
     if (!quiet) { quiet = true; window.addEventListener("popstate", (e) => { if (on) e.stopImmediatePropagation(); }); }
     window.SSI_init(h);
-    const paths = below(u);   // null: redirected off the board's address, where there is no panel to stand in for
-    if (paths && !matches(HOME_AND_ITEM.pages, paths)) h.prepend(ways(u, folders));
+    if (!matches(HOME_AND_ITEM.pages, below(u))) h.prepend(ways(u, folders));
     $("board-signin").hidden = true;
     h.scrollTop = 0;
   }
@@ -250,6 +250,12 @@
     hooks.frame(view);
   }
 
+  // the address that answered; null when a redirect took it off the board's address: such a page is the frame's, with its own panel and links
+  function answered(r, u) {
+    const at = r.redirected ? new URL(r.url) : u;
+    return below(at) ? at : null;
+  }
+
   async function draw(view, u, paths, list, hash, top) {
     const my = ++token;
     pending = true;
@@ -264,9 +270,10 @@
       if (r.status === 401) { signedOut(); return; }
       const text = r.ok ? await r.text() : "";
       if (my !== token) return;
-      if (!r.ok || !/^\s*<div[^>]*data-ss-fragment/.test(text)) { fallback(view); return; }
+      const from = answered(r, u);
+      if (!r.ok || !from || !/^\s*<div[^>]*data-ss-fragment/.test(text)) { fallback(view); return; }
       const here = host().scrollTop;
-      swap(text, r.redirected ? new URL(r.url) : u, known.folders);
+      swap(text, from, known.folders);
       loaded = keyOf(u);
       if (top === "here") host().scrollTop = here; else if (top === null) scrollToHash(hash); else host().scrollTop = top;
     } catch (e) {
@@ -287,7 +294,8 @@
     visible(true);
     shownView = view;
     if (at !== undefined) entry = at;
-    const top = again ? (stay ? "here" : null) : placeOf(view);   // stay: the board's own reload in place
+    // stay: the board's own reload in place; asked while the next page is still on its way, what is scrolled is the old page, so the new one opens where its move would
+    const top = again && !(stay && pending) ? (stay ? "here" : null) : placeOf(view);
     if (!again && !pending && loaded === keyOf(u)) {   // the same page, another anchor
       if (top === null) scrollToHash(hash); else host().scrollTop = top;
       return true;
@@ -313,9 +321,11 @@
       if (r.status === 401 && my === token) { signedOut(); return "done"; }
       const text = r.ok ? await r.text() : "";
       if (my !== token) return "done";   // the reader has moved: that move draws its own page
-      if (!/^\s*<div[^>]*data-ss-fragment/.test(text)) return "failed";
+      const from = answered(r, u);
+      if (from && !/^\s*<div[^>]*data-ss-fragment/.test(text)) return "failed";
       if (keep()) return "kept";
-      swap(text, r.redirected ? new URL(r.url) : u, routes().now?.folders);
+      if (!from) { fallback(shownView); return "done"; }
+      swap(text, from, routes().now?.folders);
       loaded = keyOf(u);
       hooks.drawn();
       return "done";

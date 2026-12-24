@@ -502,10 +502,26 @@ def test_a_folder_the_board_lists_is_not_taken_for_a_boards_name_at_the_origins_
     assert browser.evaluate(f"[...document.querySelectorAll('{bar} a')].map((a) => a.getAttribute('href').replace(location.origin, ''))") == ["/projects", "/audits"]
 
 
-def test_a_page_redirected_off_the_boards_address_is_drawn_without_the_bar(served, browser, monkeypatch):
+def test_a_page_redirected_off_the_boards_address_is_framed(served, browser, monkeypatch):
     at(browser, served, monkeypatch, WIDE, path="/board?/open?" + AWAY)
-    shows(browser, "/elsewhere/open")
+    framed(browser, "/open?" + AWAY)
     assert browser.evaluate("!document.querySelector('.board-ways')")
+
+
+def test_a_refresh_redirected_off_the_boards_address_frames_the_page(served, browser, monkeypatch):
+    at(browser, served, monkeypatch, WIDE, path="/board?/open")
+    shows(browser, "/open")
+    monkeypatch.setattr(helpers_board_stub, "AWAY_NOW", True)
+    browser.evaluate("SalaBoardFragment.reload(() => false); ''")
+    framed(browser, "/open")
+
+
+def test_a_reader_the_board_refuses_the_audit_status_gets_neither_audit_link(served, browser, monkeypatch):
+    monkeypatch.setattr(helpers_board_stub, "AUDIT_STATUS", 403)
+    at(browser, served, monkeypatch, WIDE, path="/board?/open")
+    shows(browser, "/open")
+    time.sleep(1.0)
+    assert browser.evaluate("[...document.querySelectorAll('.board-ways > *')].map((e) => e.textContent)") == ["Projects"]
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -536,3 +552,16 @@ def test_the_boards_own_reload_in_place_keeps_the_scroll_place(served, browser, 
     assert wait_for(browser, f"window.__ssi > {drawn}", 10.0), "the page was not drawn again"
     time.sleep(0.3)
     assert browser.evaluate(TOP) == 500
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_reload_asked_while_the_next_page_loads_does_not_carry_the_scroll_over(served, browser, monkeypatch, size):
+    at(browser, served, monkeypatch, size, path="/board?/open")
+    shows(browser, "/open")
+    browser.evaluate("document.getElementById('board-fragment').scrollTop = 500; ''")
+    assert wait_for(browser, f"{TOP} === 500", 10.0)
+    follow(browser, "/closed?slow=1")
+    browser.evaluate("SSI_nav(''); ''")   # the old page's script, still there while the next page is fetched
+    shows(browser, "/closed")
+    time.sleep(0.3)
+    assert browser.evaluate(TOP) == 0

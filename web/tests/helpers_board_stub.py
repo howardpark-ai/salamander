@@ -4,6 +4,7 @@ heading that names its path, links to the others and the home page's four anchor
 from __future__ import annotations
 
 import re
+import time
 
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -24,6 +25,9 @@ LEAKY = "/items/leaky"              # a fragment whose style holds the page-leve
 LOCKED = "/items/locked"            # a bare 401 for a request that asks for the fragment, as a signed-out board answers it
 TALL = ["/open", "/closed", "/projects/alpha"]   # list pages long enough to scroll
 AUDIT_ENABLED = True                # a test sets False: no audit is configured
+AUDIT_STATUS = 200                  # a test sets 403: the reader is no admin
+AWAY_NOW = False                    # a test sets True: /open is redirected as if asked with AWAY
+SLOW = "slow=1"                     # a fragment asked with this query takes a while
 AUDIT_ANSWER = (202, "audit cued", "text/plain")   # what POST /audit/now answers: status, body, content type
 ROOT_LIST = False                   # a test with the board at the origin's root sets True: the list and the audit answer there too
 AUDITS_ASKED = []                   # one entry per POST to /audit/now
@@ -71,6 +75,8 @@ def page(request: Request) -> Response:
     if not request.url.path.startswith(BASE) and not (ROOT_LIST or request.url.path == "/elsewhere/open"):
         return Response(status_code=404)
     if path == "/audit/status":
+        if AUDIT_STATUS != 200:
+            return Response("refused", status_code=AUDIT_STATUS, media_type="text/plain")
         return JSONResponse({"enabled": AUDIT_ENABLED, "running": False})
     if path == "/audit/now" and request.method == "POST":
         AUDITS_ASKED.append(path)
@@ -85,7 +91,9 @@ def page(request: Request) -> Response:
             return HTMLResponse('<article class="bitem">brief</article>')
         if path == "/open" and request.url.query == MOVED:
             return RedirectResponse(f"{BASE}/open?state=mine", status_code=302)
-        if path == "/open" and request.url.query == AWAY:
+        if request.url.query == SLOW:
+            time.sleep(1.5)
+        if path == "/open" and (request.url.query == AWAY or AWAY_NOW):
             return RedirectResponse("/elsewhere/open", status_code=302)
         if path == LOCKED:
             return Response(status_code=401, headers={"Cache-Control": "no-store", "Vary": "X-Sala-Shell"})
