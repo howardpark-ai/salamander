@@ -18,6 +18,7 @@ const SHIPPED = {
   "sala-heartbeat": "sch.job.heartbeat",
   "sala-pr-watcher-cleanup": "sch.job.prWatcherCleanup",
   "sala-test-trim": "sch.job.testTrim",
+  "sala-timings-refresh": "sch.job.timingsRefresh",
   "sala-watch": "sch.job.watch",
   "sala-web-usage-count": "sch.job.usageCount",
 };

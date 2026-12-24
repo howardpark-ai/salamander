@@ -29,13 +29,19 @@ Usage (stdlib only; `gh` signed in for the first form), from the root of a check
       logs saved by hand (a whole run's `gh run view --log`, or one job's); no network
   --label TEXT  with --from-logs: what the logs are, recorded in the file's "source" (default "saved logs")
   --dry-run  prints what would change and the estimated worst shard for each family; writes nothing.
+  --min-gain PCT  write a family's file only when the refreshed record would cut its slowest shard by more than PCT percent: the tests
+      on this checkout are dealt once by the record in the file and once by the refreshed one, to as many shards as tests.yml's matrix
+      has (read from it), and both deals are timed with the refreshed numbers (a suites shard: its wall time at 8 suites at once; a web
+      shard: the sum of its files). One line per family says which it was. timings-pr.sh (the weekly pull request) runs it with 10.
 It always ends with those estimates, which are the numbers to quote in a pull request (CONTRIBUTING.md, *Timings*).
 
 trim_report.py --fresh-timings (the weekly size report) imports run_logs, collect and merge to time the suites from the newest queue runs
 without writing either file.
 """
 import datetime
+import glob
 import json
+import math
 import os
 import re
 import statistics
@@ -52,6 +58,9 @@ FILES = {  # family → (timings file, where the keys' files are, the shard coun
 }
 
 EVENT = "merge_group"   # the runs whose logs are read: GitHub's merge queue, which runs the full suite (a pull request runs a selection, a push to main none)
+WORKFLOW = ".github/workflows/tests.yml"
+SHARD_JOB = {"suites": "suites-shard", "web": "web-shard"}   # the job of each family whose matrix says how many shards CI runs
+SLOTS = 8   # suites a shard runs at once (tests.yml's -j: two per CPU, at most 8)
 MIN_SUITES = 20   # a run that ran fewer suites (a pull request's selection) says little: a suite alone is faster than among eighty, and the deal is for the full set
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 LINE = re.compile(r"^(?:(?P<job>[^\t]*)\t(?P<step>[^\t]*)\t)?(?P<ts>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z) ?(?P<text>.*)$")
@@ -79,7 +88,9 @@ def jobs_of(text):
 
 
 def parse_suites(lines):
-    return {m.group(1): float(m.group(2)) for _, t in lines for m in [SUITE.match(t)] if m}
+    """{suite: seconds} from the pass lines; a number too long to be finite is dropped (deal.py refuses a record that holds one)."""
+    found = ((m.group(1), float(m.group(2))) for _, t in lines for m in [SUITE.match(t)] if m)
+    return {k: v for k, v in found if math.isfinite(v)}
 
 
 def parse_web(lines):
@@ -190,8 +201,41 @@ def estimates(family, timings):
     return f"{family}: {len(timings)} entries, {sum(timings.values()):.0f} s in all; " + "; ".join(parts)
 
 
+def ci_shards(root):
+    """{family: shard count} as tests.yml's matrices say, so the estimate deals to the shards CI really runs."""
+    with open(os.path.join(root, WORKFLOW), encoding="utf-8") as f:
+        text = f.read()
+    counts = {}
+    for family, job in SHARD_JOB.items():
+        block = re.search(r"^  %s:[^\n]*\n(.*?)(?=^  [A-Za-z_]|\Z)" % job, text, re.M | re.S)
+        matrix = block and re.search(r"^ +shard: \[([0-9, ]+)\]", block.group(1), re.M)
+        if not matrix:
+            raise ValueError(f"{WORKFLOW}: no `shard: [...]` matrix in the {job} job")
+        counts[family] = len(matrix.group(1).split(","))
+    return counts
+
+
+def tests_of(family, root):
+    """The keys CI would deal for this family on the checkout at `root`: what tests/run.sh lists, and web-shard.sh's web/tests/test_*.py."""
+    if family == "web":
+        return ["tests/" + os.path.basename(p) for p in glob.glob(os.path.join(root, "web", "tests", "test_*.py"))]
+    r = subprocess.run(["bash", os.path.join(root, "tests", "run.sh"), "--list"], capture_output=True, text=True, timeout=60)
+    if r.returncode != 0 or not r.stdout.split():
+        raise ValueError(f"tests/run.sh --list gave no suite: {r.stderr.strip()[:200]}")
+    return [f"tests/{name}.sh" for name in r.stdout.split()]
+
+
+def slowest(family, items, record, truth, n):
+    """Seconds of the slowest of n shards when `record` deals the items and each really takes what `truth` says."""
+    shards, _ = deal.deal(items, record, n)
+    took = deal.weights(items, truth)
+    if family == "suites":
+        return max(makespan(s, took, SLOTS) for s in shards)
+    return max(sum(took[i] for i in s) for s in shards)
+
+
 def main(argv):
-    runs, repo, dry, logs, where, event = 10, None, False, None, None, EVENT
+    runs, repo, dry, logs, where, event, min_gain, counts = 10, None, False, None, None, EVENT, None, None
     args = list(argv)
     try:
         while args:
@@ -204,6 +248,10 @@ def main(argv):
                 repo = args.pop(0)
             elif a == "--dry-run":
                 dry = True
+            elif a == "--min-gain":
+                min_gain = float(args.pop(0))
+                if not math.isfinite(min_gain):
+                    raise ValueError("--min-gain takes a finite number")
             elif a == "--label":
                 where = args.pop(0)
             elif a == "--from-logs":
@@ -217,6 +265,12 @@ def main(argv):
     except (IndexError, ValueError, OSError) as e:
         print(f"update_timings.py: bad argument ({e}); see the header of {os.path.basename(__file__)}", file=sys.stderr)
         return 2
+    if min_gain is not None:
+        try:
+            counts = ci_shards(ROOT)
+        except (OSError, ValueError) as e:
+            print(f"update_timings.py: {e}", file=sys.stderr)
+            return 2
     if logs is None:
         if repo is None:
             rc, out, err = gh("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
@@ -240,10 +294,26 @@ def main(argv):
         new = merge(old, per[family], prefix)
         changed = sum(1 for k in new if old.get(k) != new[k]) + sum(1 for k in old if k not in new)
         print(f"{path}: {len(per[family])} of {len(logs)} logs showed {family}; {changed} entries changed ({len(old)} → {len(new)})")
-        print("  " + estimates(family, new))
-        if not per[family] and not old:
+        wanted = bool(per[family])
+        if min_gain is None:
+            print("  " + estimates(family, new))
+            if not per[family] and not old:
+                status = 1
+        elif not per[family]:   # a full queue run shows every family: none in any log means the logs are no longer read right
+            print(f"update_timings.py: no log showed {family}, so whether {path} is stale cannot be told", file=sys.stderr)
             status = 1
-        if not dry and per[family]:
+        else:
+            try:
+                items = tests_of(family, ROOT)
+            except ValueError as e:
+                print(f"update_timings.py: {e}", file=sys.stderr)
+                return 2
+            before, after = (slowest(family, items, record, new, counts[family]) for record in (old, new))
+            gain = (before - after) / before * 100 if before else 0.0
+            wanted = gain > min_gain
+            verdict = "refreshed" if wanted else f"kept, it takes more than {min_gain:g}%"
+            print(f"gain: {family}: slowest of {counts[family]} shards {before:.0f} s -> {after:.0f} s ({gain:.1f}% less): {verdict}")
+        if not dry and wanted:
             write(path, new, f"median over {len(per[family])} CI logs ({where or 'saved logs'}), by .github/scripts/update_timings.py")
     return status
 

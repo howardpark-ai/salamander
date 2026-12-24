@@ -1,0 +1,12 @@
+[Unit]
+Description=Weekly pull request refreshing the recorded test times CI deals its shards by, when the refresh cuts a slowest shard by more than 10%
+X-Model-Lane=none
+X-Project=infra/salamander
+X-Runs-With=home
+OnFailure=sala-job-failed@%n.service
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 -I -S %h/salamander/lib/jobrun.py run %n -- %h/salamander/.github/scripts/timings-pr.sh
+ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
