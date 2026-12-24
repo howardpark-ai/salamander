@@ -113,6 +113,23 @@ fire_post_recycle() {
     fi
     post_recycle_hook "$RLOG" reboot "$started" "$@" ${boot_skipped[@]+"${boot_skipped[@]}"}
 }
+# power_down <reboot|poweroff> <shutdown(8) flag> — the last act. A machine may hold hp-<verb>.service, a root unit a session may
+# only start: then it is started, and sudo is the path without it or where the start is not allowed. A unit that ran and failed
+# never falls back to sudo, which would get round whatever it checked. → 0 asked for; 1 refused, POWER_WHY says by what
+power_down() {
+    local unit="hp-$1" err
+    if systemctl cat "$unit.service" >/dev/null 2>&1; then
+        err=$(LC_ALL=C systemctl --no-ask-password start "$unit.service" 2>&1) && return 0
+        [ "$(systemctl is-system-running 2>/dev/null)" = stopping ] && return 0   # the shutdown it queued cancels its own start job
+        rlog "$err"
+        case "$err" in
+            *"Access denied"*|*"authentication required"*) ;;
+            *) POWER_WHY="$unit.service failed: see journalctl -u $unit"; return 1 ;;
+        esac
+    fi
+    POWER_WHY=sudo
+    sudo -n systemctl "$1" 2>/dev/null || sudo -n shutdown "$2" now 2>/dev/null
+}
 notes_line() { local n; n=$("$SALA_BIN" note --list 2>/dev/null | grep -v '^no unhandled' | awk '{print $2}' | sort -u | paste -sd' '); [ -n "$n" ] && echo "session notes pending: $n"; }
 
 MODE="${1:-}"
@@ -368,9 +385,9 @@ fi
 if [ -n "$POWEROFF" ]; then
     st_put step rebooting; say "  ⏻ power-off marker written; powering off now ($(( $(date +%s) - t0 ))s after the pause); the box stays off until someone powers it on"
     sync
-    sudo -n systemctl poweroff 2>/dev/null || sudo -n shutdown -P now 2>/dev/null || { rm -f "$RMARK"; halt "the power-off command was refused (sudo)"; }
+    power_down poweroff -P || { rm -f "$RMARK"; halt "the power-off command was refused ($POWER_WHY)"; }
     exit 0
 fi
 st_put step rebooting; say "  ⏻ reboot marker written; rebooting now ($(( $(date +%s) - t0 ))s after the pause)"
 sync
-sudo -n systemctl reboot 2>/dev/null || sudo -n shutdown -r now 2>/dev/null || { rm -f "$RMARK"; halt "the reboot command was refused (sudo)"; }
+power_down reboot -r || { rm -f "$RMARK"; halt "the reboot command was refused ($POWER_WHY)"; }

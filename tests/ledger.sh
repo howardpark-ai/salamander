@@ -260,6 +260,19 @@ echo "$out" | grep -q '✅ power-off dry run complete' && echo "$out" | grep -q 
 echo "$out" | grep -q 'sala reboot --dry-run --poweroff — paused at' && ok "the pause line says --poweroff" || bad "no --poweroff in the pause line: $(echo "$out" | head -2)"
 SB="$HOME/stubbin"; mkdir -p "$SB"; PCALLS="$HOME/power-calls.txt"; : > "$PCALLS"
 for c in sudo shutdown poweroff halt reboot; do printf '#!/bin/sh\necho "%s $*" >> "%s"\nexit "${STUB_RC:-0}"\n' "$c" "$PCALLS" > "$SB/$c"; chmod +x "$SB/$c"; done
+# systemctl too, or a machine that holds hp-poweroff.service would be powered off: no unit unless $SB/unit.installed, a start
+# fails with UNIT_ERR when set, and every call that is not about power goes to the real one
+cat > "$SB/systemctl" <<EOF
+#!/bin/sh
+case "\$*" in
+  "cat hp-"*) [ -e "$SB/unit.installed" ]; exit ;;
+  "--no-ask-password start hp-"*) echo "systemctl \$*" >> "$PCALLS"; [ -z "\${UNIT_ERR:-}" ] && exit 0; echo "\$UNIT_ERR" >&2; exit 1 ;;
+  is-system-running) echo "\${SYS_STATE:-running}"; exit 0 ;;
+esac
+exec $(command -v systemctl || echo true) "\$@"
+EOF
+chmod +x "$SB/systemctl"
+[ "$(PATH="$SB:$PATH" command -v systemctl)" = "$SB/systemctl" ] || { echo "FAIL: systemctl is not stubbed"; exit 1; }
 RMK="$SALA_LOG_DIR/salamander-reboot.marker"; rm -f "$RMK"
 out=$(PATH="$SB:$PATH" SALA_REBOOT_HOOKS="t=$HOME/hook" "$SALA" reboot --go --poweroff 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -qx 'sudo -n systemctl poweroff' "$PCALLS" && ! grep -q 'reboot' "$PCALLS" && [ "$(wc -l < "$PCALLS")" = 1 ] && ok "--go --poweroff ends in sudo -n systemctl poweroff (once, no reboot call)" || bad "power-off calls: rc=$rc $(cat "$PCALLS") $(echo "$out" | tail -3)"
@@ -288,6 +301,28 @@ out=$(PATH="$SB:$PATH" SALA_REBOOT_HOOKS="t=$HOME/hook" "$HOME/anc/claude" "$SAL
 [ "$rc" = 0 ] && grep -qx 'sudo -n systemctl poweroff' "$PCALLS" && ok "from the queue's runner unit, reboot --go --dry-run --poweroff still runs (sudo stubbed)" || bad "runner reboot --go --dry-run --poweroff: rc=$rc $(cat "$PCALLS") $(echo "$out" | tail -2)"
 rm -f "$RMK"; ledger_unfreeze test >/dev/null; echo running > "$HOME/hook.state"
 [ "$(<"$HOME/hook.state")" = running ] && ok "the hook was started again" || bad "hook state: $(<"$HOME/hook.state")"
+
+echo "== reboot --go: the last act is hp-reboot / hp-poweroff where the machine holds the unit, else sudo"
+go() {  # [--poweroff] → out, rc; PCALLS holds what was asked of the machine
+    rm -f "${RMK:?}"; ledger_unfreeze test >/dev/null; echo running > "$HOME/hook.state"; : > "$PCALLS"
+    out=$(PATH="$SB:$PATH" SALA_REBOOT_HOOKS="t=$HOME/hook" "$SALA" reboot --go "$@" 2>&1); rc=$?
+}
+asked() { [ "$(cat "$PCALLS")" = "$1" ]; }
+go; [ "$rc" = 0 ] && asked "sudo -n systemctl reboot" && ok "reboot, no unit: sudo" || bad "reboot without the unit: rc=$rc $(cat "$PCALLS") $(echo "$out" | tail -3)"
+STUB_RC=1 go; [ "$rc" != 0 ] && echo "$out" | grep -q 'the reboot command was refused (sudo)' && [ ! -e "$RMK" ] && ok "reboot, no unit, sudo refused: halted as before" || bad "refused sudo: rc=$rc $(echo "$out" | tail -3)"
+touch "$SB/unit.installed"
+for v in reboot poweroff; do
+    f=""; [ $v = poweroff ] && f=--poweroff
+    go $f; [ "$rc" = 0 ] && asked "systemctl --no-ask-password start hp-$v.service" && ok "$v, unit installed: it is started, no sudo" || bad "$v with the unit: rc=$rc $(cat "$PCALLS") $(echo "$out" | tail -3)"
+done
+UNIT_ERR="Failed to start hp-reboot.service: Interactive authentication required." go
+[ "$rc" = 0 ] && asked "systemctl --no-ask-password start hp-reboot.service"$'\n'"sudo -n systemctl reboot" && ok "a start that is not allowed (the unit is there, the rule is not): sudo" || bad "start refused: rc=$rc $(cat "$PCALLS")"
+UNIT_ERR="Job for hp-reboot.service failed because the control process exited with error code." go
+[ "$rc" != 0 ] && asked "systemctl --no-ask-password start hp-reboot.service" && echo "$out" | grep -q 'hp-reboot.service failed' && [ ! -e "$RMK" ] && ok "a unit that ran and failed halts the reboot; sudo does not get round it" || bad "unit failed: rc=$rc $(cat "$PCALLS") $(echo "$out" | tail -3)"
+UNIT_ERR="Job for hp-reboot.service canceled." SYS_STATE=stopping go
+[ "$rc" = 0 ] && asked "systemctl --no-ask-password start hp-reboot.service" && [ -e "$RMK" ] && ok "a start job the shutdown canceled counts as asked for: the marker stays" || bad "canceled by the shutdown: rc=$rc $(echo "$out" | tail -3)"
+rm -f "$RMK"; ledger_unfreeze test >/dev/null; echo running > "$HOME/hook.state"
+unset -f go asked
 rm -rf "$SB"
 
 echo "== sala restore NAME: the tmux session in the row's cwd, then resumed by uuid"

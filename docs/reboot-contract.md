@@ -51,7 +51,9 @@ pane you run it in:
    heartbeat. Any failure → **halt: no reboot**, `start` + `resume` the ones already stopped, report.
 4. **Dry run:** `start` every hook in reverse order (each `status` must exit 0), then `resume --since T --sessions <live>`.
    **Real run:** writes the reboot marker (`T`, the pane snapshot, the planned checks) and issues the reboot as the
-   running session's last act.
+   running session's last act. Where the machine holds a root unit `hp-reboot.service` (`hp-poweroff.service` for a
+   power-off) that the sala user may start, sala starts it and needs no sudo; a unit that runs and fails halts the run.
+   Without the unit, or where the start is not allowed, it is `sudo -n systemctl reboot`, then `sudo -n shutdown -r now`.
 
 **At boot** (the marker is present): `sala watch` launches the boot half as its own systemd unit. It waits for revive,
 recreates every session of the frozen pane-map roster that did not come back (see *The pane map during a reboot*),
