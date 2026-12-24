@@ -239,15 +239,38 @@ def test_no_offer_for_a_frame_that_is_gone(fake):
     assert fake.evaluate("document.querySelectorAll('.term-copy-offer').length") == 0
 
 
+# Keeps the timers termclip.js itself sets, told by the script in the caller's stack: the page's other timers (live.js's stream
+# watchdog, re-armed on every message) say nothing about the offer.
+SPY_TIMERS = """
+(() => {
+  window.__timers = [];
+  window.__delays = [];
+  for (const name of ["setTimeout", "setInterval"]) {
+    const real = window[name].bind(window);
+    window[name] = (fn, ms, ...a) => {
+      if (new Error().stack.includes("/termclip.js")) { window.__timers.push(() => fn(...a)); window.__delays.push(ms); }
+      return real(fn, ms, ...a);
+    };
+  }
+  return 1;
+})()
+"""
+
+
 def test_the_offer_has_no_timer(fake):
-    # every delay the page schedules while the offer is made is short: nothing is set to expire it (a click is a fresh gesture)
-    fake.evaluate("""(() => { window.__delays = []; const st = window.setTimeout.bind(window);
-      window.setTimeout = (fn, ms, ...a) => { window.__delays.push(ms || 0); return st(fn, ms, ...a); }; return 1; })()""")
+    # nothing expires the offer (a click is a fresh gesture): every timer termclip.js set for it is run at once, and it stays
+    fake.evaluate(SPY_TIMERS)
     fake.evaluate("window.__osc(%s)" % json.dumps("c;" + b64("kept")))
     assert until(fake, "document.querySelector('#terminal-pane .term-copy-offer')") is True
+    fake.evaluate("setTimeout(() => {}, 45000); 1")                      # a long timer of the page's own, pending while the offer is up
     wait_ms(fake, 500)
-    assert max(fake.evaluate("window.__delays") or [0]) < 5000
-    assert len(offers(fake)) == 1
+    fake.evaluate("for (let i = 0; i < window.__timers.length && i < 100; i++) window.__timers[i](); 1")
+    assert fake.evaluate("document.querySelector('#terminal-pane .term-copy-offer button')?.getClientRects().length") == 1
+    # the spy does see termclip.js: the button's click sets its 1600 ms timer there (it takes the note away); the frame hooks' own
+    # polling adds other delays
+    seen = fake.evaluate("window.__timers.length")
+    fake.evaluate("document.querySelector('#terminal-pane .term-copy-offer button').click()")
+    assert until(fake, "window.__delays.slice(%d).includes(1600)" % seen, 5) is True
 
 
 def test_a_key_typed_in_the_terminal_dismisses_the_offer(fake):
