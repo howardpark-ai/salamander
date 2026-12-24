@@ -1344,7 +1344,7 @@ letters = ["s"]                          # bare letter ids (`s7`) that belong to
 
 
 Every view has a path of its own: `s/<id>` (a session; `s/<name>` in Advanced only, see below), `overview`, `jobs`, `machines`, `usage`, `lane/<id>`,
-`new`, `side?<what to prefill>`, `search?<query>` and `chat` (the chat session's chat view). The page is served at the root `/` and at each of them
+`new`, `side?<what to prefill>`, `search?<query>` and `chat` (the chat session's chat view). A page of the board shown in the shell is `board?<its path>`, or with the pages at the root its own path (*Hosts*, `tests/test_board_address_ui.py`). The page is served at the root `/` and at each of them
 (`/s/<name>`, `/overview`, `/lane/<id>`, …) with no prefix; any other path is a 404. The addresses the page had under `/v3` (`/v3`, `/v3/s/<name>`,
 `/v3/overview`, …) are a relative 302 to the same path without `/v3`, the query kept, so a link written earlier opens the same view; the installed
 app's start address (`./`) opens the page with no redirect (the old `/?arg=` redirect to `/terminal` comes first). Each view's path is
@@ -1467,7 +1467,8 @@ address, history"; `tests/test_back_button.py`, `tests/test_back_rule_ui.py`).
 
 - **A page is an entry**, on a phone and in the installed app too: a tab, a session, the Overview, a board page, a link in
   a reply, a search result. A redirect, a filter and the launch rewrite the entry in place. Nothing intercepts the Back
-  that leaves: no `beforeunload`, no entry pushed on launch.
+  that leaves: no entry pushed on launch, and no `beforeunload` except while the address is a board page's own path, where it only
+  rewrites the address so that a reload keeps the entry's record (*Hosts*); it never asks or stops.
 - **A layer is one pushed entry**, with the same URL and the open layers in `history.state` (`{sala: {layers, idx, under}}`).
   Closed another way (its button, the scrim, Escape), its entry is popped at once, so the next Back is not spent on an
   entry that changes nothing. Entries are pushed after taps only: Chromium skips entries pushed without a user gesture
@@ -2882,6 +2883,7 @@ Two settings, both empty by default (nothing changes while they are empty, and b
 - `<prefix>/` (to `/chat`, or `/overview` with no chat session), `<prefix>/search`, `<prefix>/list`, `<prefix>/schedules`, `<prefix>/sessions` and the old `/old` and `/v3` addresses answer 301 to the new address, the query kept. With no chat session `/chat` answers 302 `./`, as without the header, so a front server that answers its bare `/` with the chat must send that answer somewhere else (its board). A front server that passes `<prefix>/overview` and `/overview` on in the same way leaves the app nothing to tell them apart by, so for the other page addresses the 301 is the front server's; where it sends none, the page rewrites the address bar;
 - the manifest has `scope` `/` and `start_url` `/chat`. The service worker's scope stays `<prefix>/`, so these pages are outside it;
 - the Board view frames the board's home as `/?view=board`, since the front server may answer the bare `/` with the chat, and a page of this app opened inside the frame takes the whole window instead.
+- a board page in the Board view (an item, a canvas, Closed, Projects, a project's page, Search, Open, Runners, Audits, one board's home) has its own path as the address, `/<board>/items/<n>`, and names the browser tab with its own title. The board's home stays `/board`, its filters `/board?…`. One path then serves two documents, and the front server tells them apart by the Fetch Metadata request header `Sec-Fetch-Dest` (W3C): `document` from the owner's browser is answered 302 to `/board?<path>`, where the page puts the path back in place; `iframe`, a script's fetch and a client that sends no such header get the board's page, so this app is never loaded inside its own frame. A `/board?<path>` link of before opens the same page and its address is rewritten in the page (a server redirect there would loop with that 302). A redirected reload would lose the history entry's record (what Back walks), so the page leaves under `/board?<path>` and writes its own path back when it loads. WebKit on iOS and iPadOS sends no `beforeunload`, so a browser there (by the User-Agent; an iPad that asks as a Mac, by its touch points) is shown `/board?<path>` and no own path. A path the front server does not redirect (one with a percent escape or another character outside letters, digits, `_`, `.`, `/` and `-`, such as a project's page with a non-ASCII name) keeps `/board?<path>`. In the Android app (`salaapp/`) the address stays `/board?<path>`: it shows none, and its Back matches the address a tapped notification opened. `tests/test_board_address_ui.py` covers it.
 
 Without the header every response is as before. `tests/test_chat_at_root.py` and `tests/test_chat_at_root_ui.py` cover it.
 ## Data sources
