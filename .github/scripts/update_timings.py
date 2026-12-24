@@ -41,6 +41,7 @@ without writing either file.
 import datetime
 import glob
 import json
+import math
 import os
 import re
 import statistics
@@ -87,7 +88,9 @@ def jobs_of(text):
 
 
 def parse_suites(lines):
-    return {m.group(1): float(m.group(2)) for _, t in lines for m in [SUITE.match(t)] if m}
+    """{suite: seconds} from the pass lines; a number too long to be finite is dropped (deal.py refuses a record that holds one)."""
+    found = ((m.group(1), float(m.group(2))) for _, t in lines for m in [SUITE.match(t)] if m)
+    return {k: v for k, v in found if math.isfinite(v)}
 
 
 def parse_web(lines):
@@ -247,6 +250,8 @@ def main(argv):
                 dry = True
             elif a == "--min-gain":
                 min_gain = float(args.pop(0))
+                if not math.isfinite(min_gain):
+                    raise ValueError("--min-gain takes a finite number")
             elif a == "--label":
                 where = args.pop(0)
             elif a == "--from-logs":

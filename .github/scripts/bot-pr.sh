@@ -4,7 +4,7 @@
 # request of its kind waits before it is replaced), PUSH_PAUSE (seconds between the tries of a refused push), SUBJECT (the commit and pull request title),
 # OPEN_WHY (why a young open one is left alone), CLOSE_NEXT (what replaces a stale one), BOT_REPO (owner/name; empty: from the remote's url).
 #   bot_setup <remote> [<main sha>]  fetches the remote's main; sets REMOTE, REPO, BASE, SHORT, BRANCH
-#   bot_sweep                        lists the pull requests of its kind and deletes the branches whose pull request is closed or merged
+#   bot_sweep                        lists the open pull requests of its kind, and deletes its branches whose pull request is closed or merged (each looked up)
 #   bot_one_open                     at most one open: a young one ends the run (exit 0), a stale one is closed
 #   bot_worktree                     sets W (a locked temporary folder, removed when the caller exits) and WT, a detached worktree of BASE
 #   bot_commit <message body> <path>...   commits exactly these paths of WT by the neutral identity
@@ -32,9 +32,10 @@ bot_setup() {  # <remote> [<main sha>]
     SHORT=$(git rev-parse --short "$BASE"); BRANCH="$BOT_PREFIX$SHORT"
 }
 
-# the pull requests of this kind that exist: "<number> <state> <hours old> <branch>" a line (state OPEN, CLOSED or MERGED); ours only: into main, from this repository
+# the OPEN pull requests of this kind: "<number> <state> <hours old> <branch>" a line; ours only: into main, from this repository. Open ones only, because a list
+# of every state is cut at its limit within days, and an old open one would drop out of it
 # (anybody can open a pull request from a fork with a branch name of this kind)
-list_prs() { prs=$(gh pr list --repo "$REPO" --base main --state all --limit 200 --json number,state,headRefName,createdAt,isCrossRepository 2>/dev/null | python3 -c '
+list_prs() { prs=$(gh pr list --repo "$REPO" --base main --state open --limit 200 --json number,state,headRefName,createdAt,isCrossRepository 2>/dev/null | python3 -c '
 import json, sys, datetime
 try: rows = json.load(sys.stdin)
 except Exception: sys.exit(1)
@@ -47,12 +48,17 @@ for r in rows:
 
 # a branch of this kind whose pull request is closed or merged (and has none open) is deleted
 bot_sweep() {
-    local b
+    local b gone
     list_prs
     while read -r b; do
         [ -n "$b" ] || continue
-        printf '%s\n' "$prs" | awk -v b="$b" '$4 == b && $2 == "OPEN" { f = 1 } END { exit !f }' && continue   # one is open: keep
-        printf '%s\n' "$prs" | awk -v b="$b" '$4 == b { f = 1 } END { exit !f }' || continue                  # none at all (a push whose PR call failed): keep
+        # asked by the branch's name: gone when it has a pull request of ours and none open; none at all (a push whose PR call failed) is kept
+        gone=$(gh pr list --repo "$REPO" --base main --head "$b" --state all --limit 100 --json state,isCrossRepository </dev/null 2>/dev/null | python3 -c '
+import json, sys
+try: ours = [r for r in json.load(sys.stdin) if r.get("isCrossRepository") is False]
+except Exception: sys.exit(1)
+print("yes" if ours and all(r["state"] != "OPEN" for r in ours) else "no")') || stop 1 "skipped: cannot list the pull requests of $b"
+        [ "$gone" = yes ] || continue
         git push -q "$REMOTE" --delete "$b" >/dev/null 2>&1 || true
     done < <(git ls-remote --heads "$REMOTE" "$BOT_PREFIX*" 2>/dev/null | sed -n 's#.*\trefs/heads/##p')
 }

@@ -48,7 +48,7 @@ case "\$*" in *" push "*|"push "*) echo "\$*" >> "$T/pushes"
 exec "$REALGIT" "\$@"
 EOF
 # the stub gh: `pr list` answers $T/prs.json (what the test put there; a row is into main and from this repository unless it says otherwise), filtered by
-# --head, --base and --state open and cut to the --json fields, `pr create` and
+# --head, --base and --state open, newest first, cut to --limit (30) and the --json fields, `pr create` and
 # `pr close` are logged ($T/ghcalls) and answered. $T/createfail makes `pr create` fail with that file's text on stderr; $T/createrace is the prs.json
 # that is there once it has failed (another run's pull request)
 cat > "$T/bin/gh" <<'EOF'
@@ -61,6 +61,7 @@ path, args = sys.argv[1], sys.argv[2:]
 opt = lambda name: args[args.index(name) + 1] if name in args else None
 rows = [dict({"baseRefName": "main", "isCrossRepository": False}, **r) for r in json.load(open(path))]
 rows = [r for r in rows if opt("--head") in (None, r["headRefName"]) and opt("--base") in (None, r["baseRefName"]) and (opt("--state") != "open" or r["state"] == "OPEN")]
+rows = sorted(rows, key=lambda r: r["createdAt"], reverse=True)[:int(opt("--limit") or 30)]   # as gh: newest first, at most --limit
 print(json.dumps([{k: r[k] for k in opt("--json").split(",")} for r in rows]))   # as gh: the asked fields only
 PY
         ;;
@@ -196,6 +197,23 @@ for b in bot/regen-aaa1111; do git -C "$F/remote.git" branch "$b" main; done
 prs 51 CLOSED 80 bot/regen-aaa1111
 out=$(job); rc=$?
 [ "$rc" = 0 ] && has "$out" "nothing to regenerate" && [ -z "$(branches)" ] && ok "the clean-up also runs when there is nothing to regenerate" || bad "rc=$rc branches=$(branches) $out"
+
+echo "== 5b. more pull requests since than one listing holds: the open one is still seen, the closed one's branch still goes"
+crowd() {  # 250 closed pull requests of other branches, all newer than the rows of prs.json
+    python3 - "$T/prs.json" <<'PY'
+import json, sys, datetime
+rows = json.load(open(sys.argv[1]))
+now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+rows += [{"number": 1000 + i, "state": "CLOSED", "headRefName": f"other/{i}", "createdAt": now} for i in range(250)]
+json.dump(rows, open(sys.argv[1], "w"))
+PY
+}
+mkfx c5c; stale
+git -C "$F/remote.git" branch bot/regen-aaa1111 main; git -C "$F/remote.git" branch bot/regen-ccc3333 main
+prs 51 CLOSED 80 bot/regen-aaa1111  53 OPEN 1 bot/regen-ccc3333; crowd
+out=$(job); rc=$?
+[ "$rc" = 0 ] && has "$out" "skipped: PR #53" && [ "$(creates)" = 0 ] && ok "the old open one is found: none is doubled" || bad "rc=$rc $out"
+[ "$(branches)" = "bot/regen-ccc3333 " ] && ok "(and the old closed one's branch is deleted)" || bad "branches: $(branches)"
 
 echo "== 6. never a loop: the regen commit on main finds no difference"
 mkfx c6; stale

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/timingspr.sh: the weekly timings pull request (.github/scripts/timings-pr.sh, run by systemd/sala-timings-refresh.timer; CONTRIBUTING.md, *Timings*).
 # Everything runs in a locked temporary folder against a local bare repository standing for the remote, and a stub `gh` on PATH that answers the run logs and the
-# pull request calls from files and logs every call; no network, nothing of this checkout is written. The push, stale-PR and error paths the script shares with
+# pull request calls from files (`pr list` filtered and cut as gh does) and logs every call; no network, nothing of this checkout is written. The push, stale-PR and error paths the script shares with
 # regen-pr.sh (.github/scripts/bot-pr.sh) are held by tests/regenpr.sh.
 #   1. the gain is over 10%: one branch bot/timings-<short sha>, one commit holding only the timings files by the neutral identity, pushed plainly, one pull
 #      request whose body ends `Release: auto`; the run record's line; no worktree or temp folder left
@@ -9,6 +9,7 @@
 #   3. the shard counts are tests.yml's: the same record and logs that gain at 2 web shards gain nothing when the matrix says 1
 #   4. an open young timings pull request is not doubled; a stale one is closed and replaced; when nothing is to refresh it is left alone
 #   5. logs that show no web time, a `gh run list` that fails, a workflow with no matrix: exit 1, nothing pushed
+#   6. a time or a --min-gain that is not a finite number is dropped or refused
 # Usage: bash tests/timingspr.sh
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -22,14 +23,23 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROM
 export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
 SUBJECT="chore: refresh the recorded test times"
 
-# the stub gh: `run list` answers one merge_group run, `run view --log` prints $T/log, `pr list` answers $T/prs.json, `pr create` and `pr close` are logged
+# the stub gh: `run list` answers one merge_group run, `run view --log` prints $T/log, `pr list` answers $T/prs.json as gh would, `pr create` and `pr close` are logged
 cat > "$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 echo "gh $*" >> "$T/ghcalls"
 case "$1 $2" in
     "run list")  [ -e "$T/listfail" ] && { echo "HTTP 502" >&2; exit 1; }; echo '[{"databaseId": 11, "event": "merge_group"}]' ;;
-    "run view")  cat "$T/log" ;;
-    "pr list")   cat "$T/prs.json" ;;
+    "run view")  [ -e "$T/meanwhile" ] && cp "$T/meanwhile" "$T/prs.json"; cat "$T/log" ;;   # another run's pull request appears while the logs are read
+    "pr list")   python3 -I - "$T/prs.json" "$@" <<'PY'
+import json, sys
+path, args = sys.argv[1], sys.argv[2:]
+opt = lambda name: args[args.index(name) + 1] if name in args else None
+rows = [dict({"baseRefName": "main", "isCrossRepository": False}, **r) for r in json.load(open(path))]
+rows = [r for r in rows if opt("--head") in (None, r["headRefName"]) and opt("--base") in (None, r["baseRefName"]) and (opt("--state") != "open" or r["state"] == "OPEN")]
+rows = sorted(rows, key=lambda r: r["createdAt"], reverse=True)[:int(opt("--limit") or 30)]
+print(json.dumps([{k: r[k] for k in opt("--json").split(",")} for r in rows]))
+PY
+        ;;
     "pr create") while [ $# -gt 0 ]; do [ "$1" = --body-file ] && cp "$2" "$T/lastbody"; shift; done
                  echo "https://github.com/o/r/pull/77" ;;
     "pr close")  : ;;
@@ -79,7 +89,7 @@ mkfx() {  # <name> [<web matrix>]
       record web/tests/timings.json tests/test_a.py 100 tests/test_b.py 90 tests/test_c.py 9 tests/test_d.py 10
       git add -A; git commit -q -m fixture; git push -q origin main 2>/dev/null )
     { weblog 100 10 100 10; suitelog; } > "$T/log"
-    : > "$T/ghcalls"; rm -f "$T/ghbad" "$T/lastbody" "$T/listfail"; echo '[]' > "$T/prs.json"
+    : > "$T/ghcalls"; rm -f "$T/ghbad" "$T/lastbody" "$T/listfail" "$T/meanwhile"; echo '[]' > "$T/prs.json"
 }
 job() { ( cd "$F/w" && bash .github/scripts/timings-pr.sh origin 2>&1 ); }   # sets $?: use `out=$(job); rc=$?`
 branches() { git -C "$F/remote.git" for-each-ref --format='%(refname:short)' 'refs/heads/bot/*' | tr '\n' ' '; }
@@ -127,6 +137,14 @@ mkfx c4b "1"; open_pr 5 170
 out=$(job); rc=$?
 [ "$rc" = 0 ] && ! grep -q '^gh pr close' "$T/ghcalls" && ok "nothing to refresh: the open one is left alone" || bad "rc=$rc: $(cat "$T/ghcalls")"
 
+mkfx c4c; open_pr 5 1; mv "$T/prs.json" "$T/meanwhile"; echo '[]' > "$T/prs.json"
+out=$(job); rc=$?
+[ "$rc" = 0 ] && has "$out" "skipped: PR #5" && [ "$(creates)" = 0 ] && [ -z "$(branches)" ] && ok "one opened while the logs were read: nothing is pushed or opened" || bad "rc=$rc: $out"
+mkfx c4d; open_pr 5 1; mv "$T/prs.json" "$T/after-push"; echo '[]' > "$T/prs.json"
+printf '#!/bin/sh\ncp "%s" "%s"\n' "$T/after-push" "$T/prs.json" > "$F/remote.git/hooks/post-receive"; chmod +x "$F/remote.git/hooks/post-receive"
+out=$(job); rc=$?
+[ "$rc" = 0 ] && has "$out" "skipped: PR #5" && [ "$(creates)" = 0 ] && ok "one opened during the push: no second one is opened" || bad "rc=$rc: $out"
+
 echo "== 5. it fails loudly and pushes nothing"
 mkfx c5; suitelog > "$T/log"
 out=$(job); rc=$?
@@ -137,6 +155,14 @@ out=$(job); rc=$?
 mkfx c5c; ( cd "$F/w" && echo 'jobs: {}' > .github/workflows/tests.yml && git commit -qam nomatrix && git push -q origin main 2>/dev/null )
 out=$(job); rc=$?
 [ "$rc" = 1 ] && has "$out" "matrix in the suites-shard job" && [ -z "$(branches)" ] && [ -z "$(leftovers)" ] && ok "a workflow with no shard matrix" || bad "rc=$rc: $out"
+
+echo "== 6. a time that is no finite number is never recorded"
+mkfx c6
+{ suitelog; printf 'suites-shard (1)\trun\t2026-01-01T00:00:00.0000000Z ════ tests/s01.sh (pass, %ss)\n' "$(printf '9%.0s' $(seq 400))"; } > "$T/inf.log"
+out=$(cd "$F/w" && python3 -I -B .github/scripts/update_timings.py --from-logs "$T/inf.log" 2>&1); rc=$?
+[ "$rc" = 0 ] && ! grep -q Infinity "$F/w/tests/timings.json" && ok "a pass line too long to be finite is dropped" || bad "rc=$rc: $out $(head -c 300 "$F/w/tests/timings.json")"
+out=$(cd "$F/w" && python3 -I -B .github/scripts/update_timings.py --from-logs "$T/inf.log" --min-gain nan 2>&1); rc=$?
+[ "$rc" = 2 ] && has "$out" "finite" && ok "--min-gain nan is refused" || bad "rc=$rc: $out"
 
 [ "$fail" = 0 ] && echo "timingspr: all passed" || echo "timingspr: FAILED"
 exit "$fail"

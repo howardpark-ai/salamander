@@ -688,7 +688,7 @@ Several things keep CI small:
   predicts 11.1 minutes for every shard, which is the mean, so the floor is the mean and not the biggest file (`tests/test_chat_boot_ui.py`, 5.5 minutes, runs alone in a shard and is under it). A stale record
   costs wall time, never a wrong result. **The weekly pull request:** `.github/scripts/timings-pr.sh` (`systemd/sala-timings-refresh.timer`,
   `docs/units.md`) runs the updater with `--min-gain 10` on main and, only when a family's slowest shard would be more than 10% shorter at the
-  shard counts of `tests.yml`, opens one `bot/timings-*` pull request (`Release: auto`) with that family's file.
+  shard counts of `tests.yml`, opens one `bot/timings-*` pull request (`Release: auto`) with that family's file. The job that queues releases asks for no verify comment on it while it touches nothing but the two timing files.
 - **`clean-text.yml` is a workflow of its own** (*Clean commit and PR text*, above): a PR's title and body can change with no
   push, and `tests.yml` would run every suite again for each edit. It runs on
   `opened`, `edited`, `synchronize` and `reopened`, and not on a push to `main`. Its job name, `clean-text`, is the check

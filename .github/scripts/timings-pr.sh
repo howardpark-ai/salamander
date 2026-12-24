@@ -49,7 +49,7 @@ changed=()
 while IFS= read -r f; do changed+=("$f"); done < <(git -C "$WT" diff --name-only -- tests/timings.json web/tests/timings.json)
 [ "${#changed[@]}" -gt 0 ] || stop 0 "nothing to refresh: $(printf '%s\n' "$gains" | paste -sd ';')"
 
-bot_one_open
+list_prs; bot_one_open   # listed again: reading the logs takes minutes, and another run may have opened one meanwhile
 bot_commit "Made by .github/scripts/update_timings.py on main at $SHORT." "${changed[@]}"
 bot_push
 
@@ -72,6 +72,9 @@ bot_push
     echo "Estimated slowest shard, the current record's deal against the refreshed one's, both timed with the refreshed numbers (the same runs, so the gain is an upper estimate):"
     printf '%s\n' "$gains" | sed 's/^/- /'
     echo
+    echo "No verify comment is expected: the release job passes a \`bot/timings-*\` pull request of the bot that changes only the two timing files, once its required checks succeed."
+    echo
     echo "Release: auto"
 } > "$W/body.md"
+list_prs; bot_one_open   # and right before opening: a refused push can take many minutes
 bot_open_pr "$W/body.md"
