@@ -134,7 +134,7 @@
 
   // the address a closed view is sent to: the chat session's own view, else the Overview (always shown)
   function chatAddress() {
-    try { if (chatView.data && chatView.data.session) return "#chat"; } catch { /* not read yet */ }   // the chat session's chat view
+    try { if (chatSessionName()) return "#chat"; } catch { /* app.js has not started */ }   // the chat session's chat view: the served page names it before api/chat answers
     return "#sessions";
   }
   // app.js route(): the pieces of the page in step with the switch, then null to draw `view`, or the address to draw in its place

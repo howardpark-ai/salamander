@@ -66,7 +66,8 @@ def test_with_a_chat_session_the_page_adds_one_script_in_the_head_and_nothing_el
     tags = re.findall(r'<script src="static/chatboot\.js\?v=([0-9a-f]+)" data-chat-session="demo-chat" data-chat-name="Demo Label"></script>', html)
     assert tags == [PV.file_version(STATIC, "chatboot.js")], "versioned as the other scripts are"
     assert html.index("static/chatboot.js") < html.index('<style id="look">') < html.index("</head>")
-    assert len(BLOCK.findall(html)) == 1 and BLOCK.sub("", html) == plain, "the block is the only difference"
+    title = re.compile(r"<title>.*?</title>")   # named for the chat session when one is set (test_page_titles.py)
+    assert len(BLOCK.findall(html)) == 1 and title.sub("", BLOCK.sub("", html)) == title.sub("", plain), "the block and the title are the only differences"
     assert "{{chatSession}}" not in html and "{{chatName}}" not in html
 
 

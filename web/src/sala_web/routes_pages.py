@@ -17,6 +17,7 @@ from starlette.responses import RedirectResponse, Response
 from starlette.routing import Match, Route
 
 from . import applinks as AL
+from . import pagetitle as PT
 from . import sessionref as SR
 from . import sessions as S
 from . import wheresight as WS
@@ -68,7 +69,14 @@ class _RootOnly(Route):
         return match, child
 
 
-def routes(settings, owners, owned, _page, prefs_path) -> list[Route]:
+def routes(settings, owners, owned, _page, prefs_path, lane_names) -> list[Route]:
+    registry = settings.sala_state_dir / "sessions.json"
+
+    def page_name(request: Request, owner: bool) -> PT.Name:
+        path, root = request.scope["path"], request.scope.get("root_path", "")
+        advanced = owner and _read_prefs(prefs_path)["v3Advanced"] is True
+        return PT.page(path.removeprefix(root), request.scope["query_string"].decode("latin-1"), owner=owner, advanced=advanced, registry=registry, lanes=lane_names.known())
+
     async def index(request: Request, ui: str = "") -> Response:
         # ui "v3" (every view of the page): the page's <html data-ui> and its v3 script and style sheet
         # /?arg=<tmux session> was ttyd's own URL before sala-web took the host: keep those links working
@@ -81,9 +89,10 @@ def routes(settings, owners, owned, _page, prefs_path) -> list[Route]:
         owner = await run_in_threadpool(owners.is_owner, request)   # owner.py: a page for any other account has no Advanced switch (data-owner="0")
         attrs = AL.boards_attr(request.headers.get("user-agent", ""), settings.home_board, settings.stackshot_web) if owner else ""
         pfx = chat_root_prefix(request)
+        title = await run_in_threadpool(page_name, request, owner)
         if pfx:   # the page is at the root of the address, outside the app's root: <base> names the root itself, so assets and the API stay under it
-            return _page("index.html", base=pfx + "/", ui=ui, owner=owner, pages=True, attrs=attrs)
-        return _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./", ui=ui, owner=owner, attrs=attrs)
+            return _page("index.html", base=pfx + "/", ui=ui, owner=owner, pages=True, attrs=attrs, title=title)
+        return _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./", ui=ui, owner=owner, attrs=attrs, title=title)
 
     async def session_page(request: Request, ui: str = "") -> Response:
         # the route takes any rest, since a name may hold "/" (sent as %2F, decoded before routing)
@@ -162,7 +171,8 @@ def routes(settings, owners, owned, _page, prefs_path) -> list[Route]:
         # window, so that the clipboard code (static/termclip.js) is on it; bare /tty/ in a tab has none. Under the same login as
         # "/" (the proxy sends only /tty to ttyd, everything else here), and ?arg=<tmux session> is read by the page, not here.
         WS.note(request, settings)
-        return _page("terminal.html", pages=bool(chat_root_prefix(request)))   # the terminal stays under the app's root; its links to the pages move
+        name = request.query_params.get("arg") or ("ui.hdr.terminal", {})   # the owner's route: the session it names is his to see
+        return _page("terminal.html", pages=bool(chat_root_prefix(request)), title=name)   # the terminal stays under the app's root; its links to the pages move
 
     return [
         Route("/", root_page),

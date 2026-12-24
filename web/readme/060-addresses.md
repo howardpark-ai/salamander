@@ -14,6 +14,14 @@ adding no history entry (`tests/test_addresses.py`, `tests/test_addresses_ui.py`
 
 `/old` and `/old/<view>` (an earlier page, removed) answer a relative 302 to the same path without the prefix, like `/v3`, so a bookmark or a link of before still opens the view.
 
+### The tab's title
+
+Each page's title is its own name, then the app's: `Overview · sala` (the i18n key `app.tab.title`, so it is in the saved language). The served HTML carries
+it already (`pagetitle.py`), so a tab is never named `sala` first, and the page's script says the same words after a move and after Back (`setTitle`). A
+session's page is named by the session, a job's by the job for the owner's account only, and a view Advanced keeps back by the chat it is drawn as. A board
+page is named by what its address holds (`repo#5 · sala`, `Canvas 3 · sala`) until the board's page is in, then by that page's own title: an item's or a
+canvas's title is the board server's to give, to the accounts that may see it (`tests/test_page_titles.py`, `tests/test_page_titles_ui.py`).
+
 ### The page
 
 The page is served at `/` and at `/<view>` (`/s/<name>`, `/overview`, `/jobs`, `/jobs/<name>`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness`). `/schedules`, the address of the old Schedules tab, is a relative 302 to `jobs` (the query kept), and `#schedules` is rewritten to `#jobs` by the page. `/list`, the address of the Session list of before, is a relative 302 to `overview`, whose Agents tab has every session.

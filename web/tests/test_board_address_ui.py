@@ -79,6 +79,11 @@ def page(boarded, served, browser, monkeypatch):
     return browser
 
 
+def tab(name: str) -> str:
+    """The tab's title of a page called `name` (app.js setTitle)."""
+    return f"{name} \u00b7 sala"
+
+
 def shown(path: str) -> str:
     """JS: the shell is up (its sidebar, the board view) and the main area holds that board page, as the fragment or in the frame."""
     frame = f"{FRAME}.contentDocument.getElementById('where')?.textContent === '{path}' && !{FRAME}.contentDocument.getElementById('sidebar')"
@@ -94,7 +99,7 @@ def press(page, path: str) -> None:
 
 def at(page, path: str, title: str) -> None:
     assert wait_for(page, shown(path.split("?")[0].split("#")[0])), page.evaluate(AT)
-    assert wait_for(page, f"document.title === {title!r}"), page.evaluate("document.title")
+    assert wait_for(page, f"document.title === {tab(title)!r}"), page.evaluate("document.title")
     assert page.evaluate(AT + " + location.hash") == path
 
 
@@ -120,7 +125,7 @@ def test_a_board_page_opens_at_its_own_address_and_names_the_tab_and_a_reload_or
 def test_a_link_inside_the_frame_takes_the_address_and_the_title_along(page):
     page.evaluate("go('#board='); ''")
     assert wait_for(page, shown("/"))
-    assert page.evaluate(AT) == "/board" and page.evaluate("document.title") == "Board"
+    assert page.evaluate(AT) == "/board" and page.evaluate("document.title") == tab("Board")
     for name, path in (("canvas", CANVAS), ("closed", CLOSED), ("project", PROJECT)):
         page.evaluate(f"{FRAME}.contentDocument.getElementById('to-{name}').click(); ''")
         at(page, path, TITLES[path])
@@ -177,7 +182,7 @@ def test_the_board_s_home_and_its_filters_keep_their_address(page, served, addre
     page.wait_ready("document.body.classList.contains('board-open')")
     for _ in ("loaded", "reloaded"):
         assert wait_for(page, shown("/") + f" && {AT} === '{settled}'"), page.evaluate(AT)
-        assert page.evaluate("document.title") == "Board"
+        assert page.evaluate("document.title") == tab("Board")
         assert page.evaluate(f"{FRAME}.src") == served["url"] + ("/?owner=x" if "owner" in address else "/?view=board")
         page.reload("document.body.classList.contains('board-open')")
 
@@ -187,7 +192,7 @@ def test_the_android_app_keeps_the_address_it_opened(page, served):
     page.send("Page.navigate", {"url": served["url"] + "/board?" + ITEM})
     page.wait_ready("document.body.classList.contains('board-open')")
     assert wait_for(page, shown(ITEM))
-    assert wait_for(page, f"document.title === {TITLES[ITEM]!r}")
+    assert wait_for(page, f"document.title === {tab(TITLES[ITEM])!r}")
     assert page.evaluate(AT) == "/board?" + ITEM
 
 
@@ -282,7 +287,7 @@ def test_a_project_page_the_front_server_does_not_redirect_keeps_the_shell_s_own
     press(page, "/quay/projects/caf%C3%A9")
     for load in ("opened", "reloaded"):
         assert wait_for(page, shown(ACCENTED)), (load, page.evaluate(AT))
-        assert wait_for(page, f"document.title === {TITLES[ACCENTED]!r}"), (load, page.evaluate("document.title"))
+        assert wait_for(page, f"document.title === {tab(TITLES[ACCENTED])!r}"), (load, page.evaluate("document.title"))
         page.reload("document.readyState === 'complete'")
     assert wait_for(page, shown(ACCENTED)), page.evaluate(AT)
     assert page.evaluate(AT) == "/board?/quay/projects/caf%25C3%25A9"

@@ -8,7 +8,7 @@ means one of those.
 
 The sidebar's header is the app's icon (`static/icons/icon-192.png`, an `<img>` with `alt=""`
 and a fixed 20 x 20 size, so nothing shifts while it loads) and the words **salamander** (or **salamander : <suffix>** when `SALA_BRAND_SUFFIX` is set; written into the page by the server so a reload shows no flash, and served by `api/config` as `brand` for `app.js` to repaint) on one line, in the
-drawer on a phone and, on a wide screen, in the one fixed block at the top left. The page `<title>`, the manifest and the update banner still say "sala".
+drawer on a phone and, on a wide screen, in the one fixed block at the top left. The manifest and the update banner still say "sala", and every tab title ends with it (*The tab's title*, below).
 
 **The owner's name.** The page's own text that names the person running the machine (the New session form's "a session <name> talks
 to" hint) and the `--words` the form queues ("<name>, via the sala web form: new ...") take the name from sala's `SALA_OWNER_NAME`

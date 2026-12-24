@@ -1602,8 +1602,10 @@ function mergeOrder(visibleNew, full, saved, maxStale = Infinity) {
 
 // the tab title is the app's ("sala"): re-assert it if anything (e.g. the framed
 // terminal) changes it
-let wantTitle = "sala";
-function setTitle(t) { wantTitle = t || "sala"; document.title = wantTitle; }   // "": a name not known yet
+// every view's title is its own name, then the app's (app.tab.title); the served page carries its own already (pagetitle.py says the same words), so until a
+// view names itself the tab keeps it
+let wantTitle = document.title, titled = false;
+function setTitle(page) { titled = true; wantTitle = page ? tl("app.tab.title", { page }) : "sala"; document.title = wantTitle; }   // "": a name not known yet
 new MutationObserver(() => { if (document.title !== wantTitle) document.title = wantTitle; })
   .observe(document.querySelector("title"), { childList: true, characterData: true, subtree: true });
 
@@ -3292,10 +3294,12 @@ function showHarnessPage() {
   layoutHeader();
   updateJump();
 }
+// a job's own page is named by the job, for the owner's account alone (the jobs are the owner's: the served title says the same)
+const jobsTitle = () => (document.documentElement.dataset.owner !== "0" && jobHashName()) || tl("jobs.title");
 // the Jobs page (/jobs): every recurring job of both machines in one table, each with its on/off switch (jobs.js); a view of the main area like Harness,
 // with a link of its own, a row in the rail (v3-rail.js) and a tab of the phone's bar
 function showJobsPage() {
-  if (document.body.classList.contains("jobs-open")) { jobsPage.show(jobHashName(), jobHashMachine()); return; }
+  if (document.body.classList.contains("jobs-open")) { jobsPage.show(jobHashName(), jobHashMachine()); setTitle(jobsTitle()); return; }
   perfMark("jobs");
   leaveSession();
   setOverview(false);
@@ -3305,7 +3309,7 @@ function showJobsPage() {
   markBoardView(false);
   setJobsPage(true);
   renderSidebar();
-  setTitle(tl("jobs.title"));
+  setTitle(jobsTitle());
   $("#title .name").textContent = tl("jobs.title");
   clearHeaderBadges();
   layoutHeader();
@@ -3341,7 +3345,25 @@ function showBoardPage() {
   boardTitle();
   renderSidebar();
 }
-// the tab is named by the shown board page's own title (an item's number and title); the board's home, and a page still on its way, by the menu's word
+// what a board page is called by its address alone, until the page itself is in: the words the server puts in the served title (pagetitle.py `_board`)
+const BOARD_WORDS = { closed: "v3.board.done", open: "v3.board.open", projects: "app.tab.projects", runners: "app.tab.runners", audits: "app.tab.audits", search: "app.tab.search" };
+function boardName(view) {
+  const path = view.slice("#board=".length).replace(/%(23|25)/g, (m, x) => (x === "23" ? "#" : "%")).split(/[?#]/)[0];
+  const segs = path.split("/").filter(Boolean), text = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
+  const page = (s) => Object.hasOwn(BOARD_WORDS, s) || ["items", "canvas", "infra", "index.html"].includes(s);
+  const board = segs.length && !page(segs[0]) && /^[A-Za-z][\w-]*$/.test(segs[0]) ? segs.shift() : "", home = tl("v3.menu.board");
+  if (!segs.length || segs[0] === "index.html") return board || home;
+  const [head, key = ""] = segs;
+  if (head === "items") {
+    if (/^[1-9][0-9]*$/.test(key)) return board + "#" + key;
+    const temporary = /^(board-tmp-[a-z0-9-]*[a-z0-9])-([1-9][0-9]*)$/.exec(key);
+    return temporary ? temporary[1] + "#" + temporary[2] : /^[a-z][0-9]+$/.test(key) ? key : home;
+  }
+  if (head === "canvas") return /^[0-9]+$/.test(key) ? tl("app.tab.canvas", { n: key }) : home;
+  if ((head === "projects" || head === "infra") && key) return text(segs[segs.length - 1]);
+  return Object.hasOwn(BOARD_WORDS, head) ? tl(BOARD_WORDS[head]) : home;
+}
+// the tab is named by the shown board page's own title (an item's number and title); the board's home by the menu's word, and a page still on its way by its address
 function boardTitle() {
   if (!document.body.classList.contains("board-open")) return;
   let t = "";
@@ -3349,7 +3371,7 @@ function boardTitle() {
     if (document.body.classList.contains("board-fragment")) t = SalaBoardFragment.title();
     else try { const f = $("#board-frame"); if (SalaAddress.board.view(f.contentWindow.location) === boardAt) t = f.contentDocument.title; } catch { /* a page of another origin in the frame */ }
   }
-  setTitle(t || tl("v3.menu.board"));
+  setTitle(t || boardName(boardAt));
 }
 // the fragment's own moves are the shell's (go), and one it cannot have falls back to the frame
 if (window.SalaBoardFragment) SalaBoardFragment.init({
@@ -3418,14 +3440,14 @@ function retitle() {
   const on = (c) => document.body.classList.contains(c);
   if (on("overview-open")) setOverviewTitle();
   else if (on("new-open")) sdMode();
-  else if (on("jobs-open")) { setTitle(tl("jobs.title")); $("#title .name").textContent = tl("jobs.title"); }
+  else if (on("jobs-open")) { setTitle(jobsTitle()); $("#title .name").textContent = tl("jobs.title"); }
   else if (on("harness-open")) { setTitle(tl("ui.hx.title")); $("#title .name").textContent = tl("ui.hx.title"); }
   else if (on("board-open")) { boardTitle(); $("#title .name").textContent = tl("v3.menu.board"); }
   else if (on("search-open")) { setTitle(tl("common.search")); $("#title .name").textContent = tl("common.search"); }
   else if (state.current && state.selected) updateHeader(state.current);
   else {
     const shown = state.selected && shownName(state.selected);
-    setTitle(shown || "sala");
+    if (state.selected) setTitle(notLiveTitle(state.selected, refAsked.get(state.selected)));   // with none open the tab keeps its title: this runs at a load too
     $("#title .name").textContent = !state.selected ? tl("ui.hdr.selectSession") : shown ? tl("app.notRunning", { name: shown }) : "";
     layoutHeader();
   }
@@ -3440,7 +3462,8 @@ SalaI18n.onChange(() => {
 });
 function setOverviewTitle() {
   const id = overview.laneId(), t = id === null ? tl("common.overview") : tl("app.laneTitle", { name: laneLabel(id) });
-  setTitle(t);
+  // the Machines and Usage tabs have an address of their own, so the tab is named by it; the header stays the Overview's
+  setTitle(machinesHash() ? tl("common.machines") : usageHash() ? tl("v3.menu.usage") : t);
   $("#title .name").textContent = t;
 }
 /* the Overview's three tabs: "sessions" (Agents, /overview), "machines" (/machines) and "usage" (Usage analysis, /usage). The pane's data-tab shows the
@@ -3501,6 +3524,14 @@ async function askRef(value) {
   }
   selectSession(value, { force: true });
 }
+// the tab's name for a session address the list has no session of: the chat's label, else the name the server knows the value by, else (an id that names
+// nothing) the word Session, as the served title says (pagetitle.py `_session`)
+function notLiveTitle(name, answer) {
+  const shown = shownName(name);
+  if (shown !== name) return shown;
+  const listed = [...state.byName.values()].find((x) => x.agentId === name), called = (answer && answer.name) || (listed && listed.name);
+  return called || (/^[0-9a-f-]{8,}$/.test(name) ? tl("app.tab.session") : name);
+}
 function refPage(d) {
   const overview = el("a", { href: viewHref("#sessions", "overview"), text: tl("app.openOverview"), "data-i18n": "app.openOverview" });
   if (d.found === false) return el("div", { class: "empty ref-page" }, el("div", { class: "ref-line", text: tl("app.ref.none"), "data-i18n": "app.ref.none" }), el("div", { class: "ref-line" }, overview));
@@ -3553,7 +3584,9 @@ function selectSession(name, { force = false } = {}) {
   if (!s) {
     state.current = null;
     const shown = name && shownName(name);
-    setTitle(shown || "sala");
+    // until the server says what the value is, a page just loaded keeps the title it was served with
+    const answer = name ? refAsked.get(name) : undefined;
+    if (answer || titled || !name) setTitle(name ? notLiveTitle(name, answer) : "");
     $("#title .name").textContent = !name ? tl("ui.hdr.selectSession") : shown ? tl("app.notRunning", { name: shown }) : "";
     clearHeaderBadges();
       $("#title .dot").className = "dot";
@@ -3623,7 +3656,7 @@ async function showSleeping(s) {
   $("#title .name").textContent = shownName(s.name, s);
   clearHeaderBadges();
   titleBar.status.replaceChildren(el("span", { class: "pill sleeping", text: tl("app.sleeping.tag") }));
-  setTitle(shownName(s.name, s) || "sala");
+  setTitle(shownName(s.name, s));
   layoutHeader();
   $("#chat").replaceChildren(el("div", { class: "empty", text: tl("app.loadingTranscript"), "data-i18n": "app.loadingTranscript" }));
   olderReset(null);

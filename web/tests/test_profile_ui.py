@@ -138,7 +138,7 @@ def test_a_new_name_shows_everywhere_and_fits_the_header_and_the_default_comes_b
     browser.evaluate(f"document.getElementById('v3-profile-name').value = {json.dumps(WIDE_NAME)}")
     press(browser, ".v3-profile-row .v3-profile-main")
     name = json.dumps(WIDE_NAME)
-    assert wait_for(browser, f"document.querySelector('{PILL_NAME}').textContent === {name} && document.title === {name}", 30.0)
+    assert wait_for(browser, f"document.querySelector('{PILL_NAME}').textContent === {name} && document.title === {name} + ' \u00b7 sala'", 30.0)
     assert browser.evaluate("document.querySelector('script[data-chat-name]').getAttribute('data-chat-name')") == WIDE_NAME
     assert wait_for(browser, f"document.querySelector('#title .name').textContent === {name}")
     cut = browser.evaluate(f"(() => {{ const n = document.querySelector('{PILL_NAME}'); return [n.scrollWidth, n.clientWidth]; }})()")

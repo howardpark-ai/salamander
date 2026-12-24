@@ -86,11 +86,11 @@ def test_the_chat_session_is_never_named_by_its_session_name_on_a_cold_start_or_
         assert wait_for(browser, f"{LISTED} && !window.__chat && {HEAD} !== 'Select a session'", 60.0), load
         never_bare(browser)
         early = browser.evaluate(f"[window.__chat, {HEAD}, document.title, {PILL}]")
-        assert early == [False, DISPLAY, DISPLAY, ["Z", DISPLAY]], (load, early)
+        assert early == [False, DISPLAY, DISPLAY + " \u00b7 sala", ["Z", DISPLAY]], (load, early)
         assert wait_for(browser, "document.querySelector('#chat .v3-name')?.textContent === " + json.dumps(DISPLAY), 30.0), load
         assert wait_for(browser, "window.__chat && window.__config", 30.0), load
         never_bare(browser)
-        assert browser.evaluate(f"[{HEAD}, document.title]") == [DISPLAY, DISPLAY]
+        assert browser.evaluate(f"[{HEAD}, document.title]") == [DISPLAY, DISPLAY + " \u00b7 sala"]
         browser.send("Page.reload")
         assert wait_for(browser, "window.__chat === false", 30.0), load
 
@@ -111,4 +111,4 @@ def test_another_session_keeps_its_own_name(browser, served):
     start(browser, served, DESKTOP)
     assert wait_for(browser, f"{UP} && window.__chat && state.listRead", 60.0)
     browser.send("Page.navigate", {"url": f"{served['url']}/s/{sid}"})
-    assert wait_for(browser, f"{UP} && {HEAD} === {json.dumps(OTHER)} && document.title === {json.dumps(OTHER)}", 60.0)
+    assert wait_for(browser, f"{UP} && {HEAD} === {json.dumps(OTHER)} && document.title === {json.dumps(OTHER + ' \u00b7 sala')}", 60.0)

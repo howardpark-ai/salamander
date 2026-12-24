@@ -32,7 +32,7 @@ import pytest
 from conftest import NAME, transcript_file
 from sala_web import app as A
 from sala_web import chatkeep as CK
-from test_addresses import ADDRESS_JS, BASE, ROOTS
+from test_addresses import ADDRESS_JS, BASE, ROOTS, TITLE
 from test_chatkeep import fold, get_json, pid, read_events, scenario, write
 from test_chatturns import OWNER
 from helpers_v3_shell import app_client, visits  # noqa: F401  (visits: the autouse fixture that keeps visits off this box)
@@ -158,7 +158,7 @@ def test_the_plain_session_path_is_no_redirect_for_any_session_and_the_old_prefi
     monkeypatch.setenv("SALA_CHAT_SESSION", "demo-chat")
     plain, other = client.get("/s/demo-chat", follow_redirects=False), client.get("/s/demo-other", follow_redirects=False)
     assert plain.status_code == other.status_code == 200, "no redirect from the chat session's own path"
-    assert plain.text == other.text and BASE.findall(plain.text) == ["../"]
+    assert TITLE.sub("", plain.text) == TITLE.sub("", other.text) and BASE.findall(plain.text) == ["../"]
     for old in ("/v3/s/demo-chat",):
         r = client.get(old, follow_redirects=False)
         assert (r.status_code, r.headers["location"]) == (302, "../../s/demo-chat"), old

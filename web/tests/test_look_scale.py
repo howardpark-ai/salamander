@@ -150,7 +150,7 @@ def page() -> str:
 def test_the_page_keeps_its_manifest_and_title_and_carries_the_face_and_the_additions_once():
     out = page()
     assert out.count('<link rel="manifest" href="manifest.webmanifest"') == 1
-    assert "<title>sala</title>" in out
+    assert "<title>{{title}}</title>" in out
     assert out.count('id="look"') == 1 and out.count("@font-face") == 1
     assert 'url("static/fonts/D2Coding-Regular.woff2?v={{v}}")' in out
     # the additions come after every stylesheet link: same specificity, the later wins
@@ -176,6 +176,5 @@ def test_the_script_registers_the_worker_has_no_old_icons_and_checks_at_the_comm
     assert 'viewBox="0 0 20 20"' not in src
     m = re.search(r"const ICON_CHECK = .*", src)
     assert m and 'stroke-width="2"' in m.group(0) and "2.2" not in m.group(0)
-    # the title is sala's own, with no mark in front of it
-    assert 'let wantTitle = "sala";' in src
-    assert re.search(r'function setTitle\(t\) \{ wantTitle = t \|\| "sala"; document\.title = wantTitle; \}', src)
+    # the title is the view's name and sala's own, with no mark in front of it
+    assert re.search(r'function setTitle\(page\) \{ titled = true; wantTitle = page \? tl\("app\.tab\.title", \{ page \}\) : "sala"; document\.title = wantTitle; \}', src)
