@@ -50,6 +50,7 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
           a JSON object with switched_at (UTC), switched_by, name, machine, account, enabled, from, to, result. switched_by: --by WHO (the web gives the signed-in owner), else the calling session's name (SALA_SESSION_ID looked
           up in the registry), else the shell's user. An unknown NAME, a package's timer and a system-scope job are refused (exit 1); the web page's
           switch (POST /api/jobs/NAME/switch) runs this same verb. `remove` also clears what `off` left.
+          A walled job (a system unit the root applier wrote, docs/units.md "Walled jobs") is switched by writing its record on the board server: the applier applies it within two minutes.
   run     start a job's service once, now, without waiting for its timer. Refused for an off job, a job a start condition holds back on this box
           (a standby copy), a system-scope job and a name `list` does not hold. Two lines in job-switch.log, the same object with from "-", to "run".
   set-project  writes X-Project=PROJECT into a job's service file in git (replaces the line, or adds it after X-Model-Lane=) and prints what to
