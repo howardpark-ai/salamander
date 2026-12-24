@@ -225,8 +225,8 @@ const noLane = (r) => isCron(r) || (!!r.readonly && !r.lane);
    switched where it runs; nothing is written. */
 const twin = (r) => copiesOf(r).filter((c) => !c.readonly).length > 1;
 const targetsOf = (r) => (twin(r)
-  ? copiesOf(r).map((c) => ({ r, key: copyKey(r, c), machine: c.machine, state: c.state, held: c.held, switchable: c.switchable, readonly: c.readonly }))
-  : [{ r, key: keyOf(r), machine: r.machine, state: r.state, held: copiesOf(r).some((c) => c.machine === r.machine && c.held), switchable: r.switchable, readonly: r.readonly }]);
+  ? copiesOf(r).map((c) => ({ r, key: copyKey(r, c), machine: c.machine, state: c.state, held: c.held, switchable: c.switchable, walled: c.walled, readonly: c.readonly }))
+  : [{ r, key: keyOf(r), machine: r.machine, state: r.state, held: copiesOf(r).some((c) => c.machine === r.machine && c.held), switchable: r.switchable, walled: r.walled, readonly: r.readonly }]);
 const tipId = (t) => "jb-swtip-" + t.key.replace(/[^A-Za-z0-9_-]/g, "_");
 function switchEl(t) {
   const open = !t.switchable && jb.swTip.has(t.key);
@@ -250,7 +250,7 @@ const button = (cls, key, text, onClick) => {
   return b;
 };
 /* run now: only for a copy that is on and that no start condition holds back (`sala job run` refuses the others) */
-const runButton = (t) => (t.switchable && t.state === "on" && !t.held ? button("jb-run", t.key, tl("jobs.run.now"), () => send(t, "run")) : null);
+const runButton = (t) => (t.switchable && !t.walled && t.state === "on" && !t.held ? button("jb-run", t.key, tl("jobs.run.now"), () => send(t, "run")) : null);
 /* what the last press on a copy left to say: the question before a safety job is switched off, a run that was asked for, or an error */
 function notes(t) {
   const kind = jb.ask.get(t.key), err = jb.swErr.get(t.key);

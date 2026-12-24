@@ -76,7 +76,7 @@ def test_a_row_has_the_nine_things_the_page_shows(tmp_path):
     assert r["use"] == "Run the watchdog: the queue, the heals and the post-boot report"
     assert (r["machine"], r["state"], r["lane"], r["owner"], r["schedule"]) == (MINE, "on", "subscription-1", "projects/demo", "every 2 min")
     assert r["next"] == FAKE["timers"][0]["next"]
-    assert set(r) == {"name", "use", "use_ko", "machine", "state", "switchable", "lane", "owner", "group", "schedule", "plain_parts", "next", "last", "held", "kind", "flags", "flow", "lane_note"}
+    assert set(r) == {"name", "use", "use_ko", "machine", "state", "switchable", "lane", "owner", "group", "schedule", "plain_parts", "next", "last", "held", "kind", "flags", "flow", "lane_note", "walled"}
     assert r["held"] is False
 
 
@@ -764,3 +764,15 @@ def test_get_jobs_runs_is_the_owners_and_reads_the_second_machine_only(env):
     assert env["ssh"][0][-1].endswith(" --runs far-job")
     assert env["client"].get("/api/jobs/Bad%20Name/runs", headers={HEADER: OWNER}).status_code == 404
     assert len(env["ssh"]) == 1
+
+
+def test_a_walled_job_is_switchable_and_its_state_is_the_appliers_off_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("SALA_WALL_STATE_DIR", str(tmp_path / "walls"))
+    walled = {**FAKE["timers"][0], "scope": "system", "walled": True, "name": "walled-thing.timer", "held": True}
+    mark_off(tmp_path, "walled-thing")   # the user switch's marker says nothing about a walled job
+    row = JB.job_rows({"timers": [walled]}, tmp_path, MINE)[0]
+    assert (row["walled"], row["switchable"], row["state"], row["held"]) == (True, True, "on", True)
+    (tmp_path / "walls" / "off").mkdir(parents=True)
+    (tmp_path / "walls" / "off" / "walled-thing").write_text("")
+    row = JB.job_rows({"timers": [walled]}, tmp_path, MINE)[0]
+    assert (row["state"], row["next"], row["held"]) == ("off", None, False)
