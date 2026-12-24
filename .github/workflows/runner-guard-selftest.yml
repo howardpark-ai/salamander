@@ -1,0 +1,14 @@
+# A self-hosted runner's job-started hook must refuse this event: a dispatch is expected to FAIL at the hook, the marker never printed.
+# If the marker prints, the guard is broken. The labels are literal (LIGHT_RUNNER's) so that the job never falls back to a hosted runner.
+name: runner-guard-selftest
+on:
+  repository_dispatch:
+    types: [runner-guard-selftest]
+permissions: {}
+jobs:
+  must-be-refused:
+    runs-on: [self-hosted, pool, light]
+    timeout-minutes: 5
+    steps:
+      - name: must never run
+        run: echo "RUNNER-GUARD-BROKEN this step ran"
