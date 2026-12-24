@@ -1489,6 +1489,17 @@ address, history"; `tests/test_back_button.py`, `tests/test_back_rule_ui.py`).
   too (`app.js`, `POPUPS`): their own code knows nothing of history, the page is watched for them opening and closing.
 - **The board's item panel** is a layer on every screen. A panel the address itself named (`/board?...item=...`) is the
   page itself: its own close button puts the address back to the page under it.
+- **A board page is drawn without a frame when the board lists it** (`static/board-fragment.js`): the shell reads
+  `<board>/fragment-routes.json` once and fetches a listed page as its content-only fragment (the home, an item, a
+  brief, a project's page, Open items, Closed, Projects, Search, Runners). A canvas is framed, and so are the Audits page (its fragment has no script for its Audit now button), a page
+  the list does not name and one the board answers with anything but a fragment. A board with no list that can be read
+  leaves the home and an item page as fragments and every other page framed.
+- **A fragment has no side panel, so the shell draws its ways on** above every such page but the home and an item's:
+  Projects and, when `<board>/audit/status` answers (the board's admin), Audits (that framed page has the side panel's
+  other cards) and, while it says the audit is on, Audit now (`POST <board>/audit/now`). A page redirected off the
+  board's address is framed.
+- **Back and Forward return to the place on a page drawn without a frame**, kept per history entry; a new move to it
+  starts at the top.
 - **The frame of the other board pages adds no entry of its own**: the shell's moves of it replace the frame's page, so
   one Back is one page. A link followed inside the frame is still the frame's own entry.
 - **A GET form on a board page drawn without a frame stays in the shell** (`static/board-fragment.js`): sent, it is the
@@ -2817,7 +2828,7 @@ tap and a drag that starts in a field stay the browser's.
 | Sidebar | the session list, the open and unread counts, the marks and the version rows; the drawer stays open |
 | The chat's two lists | what waits on the owner and what is on it |
 
-- **Board**: the home and an item page (the fragment) are fetched again in place; a framed board page is reloaded. A page that holds something typed or picked
+- **Board**: a page drawn without a frame (the fragment) is fetched again in place; a framed board page is reloaded. A page that holds something typed or picked
   and not sent, or has an item's sheet open, is left as it is, and the indicator shows a lock. A failed fetch leaves the page on screen. The board is framed only
   when it is served from the app's own origin; otherwise its links leave the app and the browser's own pull applies.
 - **Chat and a session's thread**: a drag down there scrolls to older messages, which load by themselves.
