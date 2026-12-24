@@ -3385,7 +3385,7 @@ function showBoardPage() {
     updateJump();
   }
   const want = here();
-  if (want !== boardAt) { boardAt = want; if (!(window.SalaBoardFragment && SalaBoardFragment.show(want))) boardFrame(SalaAddress.board.src(want)); }   // the home and an item page are the board's fragment (board-fragment.js), the rest the frame's
+  if (want !== boardAt) { boardAt = want; if (!(window.SalaBoardFragment && SalaBoardFragment.show(want, false, nav.cur.idx))) boardFrame(SalaAddress.board.src(want)); }   // a page the board lists as a fragment is drawn here (board-fragment.js), the rest in the frame
   boardTitle();
   renderSidebar();
 }

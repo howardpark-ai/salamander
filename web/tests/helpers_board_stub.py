@@ -21,6 +21,9 @@ BARE = "/items/bare/brief"          # listed, and answered with its article alon
 MOVED = "state=old"                 # /open asked with this query is redirected to /open?state=mine
 LEAKY = "/items/leaky"              # a fragment whose style holds the page-level rules a board's own page has (html, body, :root, bare tags, @media)
 LOCKED = "/items/locked"            # a bare 401 for a request that asks for the fragment, as a signed-out board answers it
+TALL = ["/open", "/closed", "/projects/alpha"]   # list pages long enough to scroll
+AUDIT_ENABLED = True                # a test sets False: no audit is configured
+AUDITS_ASKED = []                   # one entry per POST to /audit/now
 
 
 LEAKY_CSS = (
@@ -47,6 +50,7 @@ def fragment(path: str) -> str:
     """The content-only form the board gives a shell (header X-Sala-Shell): one wrapper, the page's main, and a boot that defines SSI_init (here it only counts its calls and
     wires the one button that asks the shell to go to another item)."""
     anchors = "".join(f'<h2 id="{a}">{a}</h2><div style="height:900px"></div>' for a in ANCHORS) if path == "/" else ""
+    anchors += '<div style="height:2400px"></div>' if path in TALL else ""
     boot = ("(function(){window.SSI_nav=function(h,r){var e=new CustomEvent('ssi:navigate',{cancelable:true,detail:{href:h,replace:!!r}});"
             "document.dispatchEvent(e);return e.defaultPrevented};"
             "window.SSI_init=function(root){window.__ssi=(window.__ssi||0)+1;var b=root.querySelector('#nav-btn');"
@@ -61,6 +65,11 @@ def fragment(path: str) -> str:
 
 def page(request: Request) -> Response:
     path = request.url.path[len(BASE):] or "/"
+    if path == "/audit/status":
+        return JSONResponse({"enabled": AUDIT_ENABLED, "running": False})
+    if path == "/audit/now" and request.method == "POST":
+        AUDITS_ASKED.append(path)
+        return Response("audit cued", status_code=202, media_type="text/plain")
     if path == "/fragment-routes.json":
         body = {"pages": [{"route": r, "fragment_url": r, "title": r} for r in PAGES], "boxes": [{"route": r, "box_url": r, "title": r} for r in BOXES]}
         return JSONResponse(body, status_code=ROUTES_STATUS)
@@ -85,4 +94,4 @@ def add_board_stub(app) -> None:
     if not hasattr(app, "router"):   # a test that wraps the app (a proxy in front) serves no board
         return
     app.router.routes.insert(0, Route(BASE, page))
-    app.router.routes.insert(0, Route(BASE + "/{rest:path}", page))
+    app.router.routes.insert(0, Route(BASE + "/{rest:path}", page, methods=["GET", "POST"]))

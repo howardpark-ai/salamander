@@ -3,8 +3,8 @@ Chromium (skipped when none is installed; GitHub CI runs it). The board is a tin
 a fragment, never the real one.
 
 Held, at 1280 and at 390 px:
-  - every listed page (the home, an item and its brief, a project's page, Open items, Closed, Projects, Audits, Search, Runners) is drawn without the frame, the list is
-    read once, a canvas is framed, and a list that cannot be read or an answer that is no fragment leaves the frame; a redirected page carries its final address;
+  - every listed page (the home, an item and its brief, a project's page, Open items, Closed, Projects, Search, Runners) is drawn without the frame, the list is
+    read once, a canvas and the Audits page are framed, and a list that cannot be read or an answer that is no fragment leaves the frame; a redirected page carries its final address;
   - the home and an item page show in the shell with its rail (wide) or its drawer button and tab bar (phone) in place, and the board's own page frame is not used;
   - a link tapped inside the fragment is the shell's own move: the address changes, the page is not reloaded, the chrome stays, and the board's init ran again after the swap;
   - a board script that asks to go somewhere (SSI_nav) goes through the shell the same way;
@@ -12,6 +12,8 @@ Held, at 1280 and at 390 px:
   - the board's page CSS (html, body, :root, bare tags) stays inside the fragment: the shell's tab bar, body padding and variables are unchanged, the board's own
     variable and its dark rule still reach the fragment's content;
   - the shell's own rules for its folds, code blocks and notices do not restyle the board's elements of the same names (its sections are `details.fold` too);
+  - Back and Forward return to the place the reader had on a list page, and a new navigation starts at the top;
+  - above a page that had the board's side panel, Projects, Audits and Audit now are there to press;
   - a bare 401 shows the shell's own sign-in notice, never the board's page.
 
 Set SALA_BOARD_SHOTS to a folder to leave a screenshot of the board's folds at each width there."""
@@ -21,6 +23,7 @@ from __future__ import annotations
 import base64
 import os
 import pathlib
+import time
 
 import pytest
 
@@ -122,7 +125,7 @@ def test_a_link_to_a_canvas_moves_to_the_frame_and_back(served, browser, monkeyp
 
 
 @pytest.mark.parametrize("size", SIZES)
-@pytest.mark.parametrize("path", ["/projects/alpha", "/items/a1/brief", "/runners", "/closed", "/projects", "/audits", "/search", "/open"])
+@pytest.mark.parametrize("path", ["/projects/alpha", "/items/a1/brief", "/runners", "/closed", "/projects", "/search", "/open"])
 def test_a_listed_page_opened_cold_is_drawn_without_the_frame(served, browser, monkeypatch, size, path):
     at(browser, served, monkeypatch, size, path="/board?" + path)
     shows(browser, path)
@@ -402,3 +405,87 @@ def test_a_heading_row_and_its_fold_arrow_are_big_enough_to_tap(served, browser,
         assert all(h["font"] >= 22 and min(h["box"]) >= 24 for h in (section, queued)) and sub["font"] >= 15 and min(sub["box"]) >= 16 and sub["row"] <= 22, heads
     r = browser.evaluate(EDGE)
     assert r == {"toggled": True, "help": True, "sideways": 0}, ("a tap at the row's right edge folds it, and the \"?\" keeps its own", r)
+
+
+TOP = "Math.round(document.getElementById('board-fragment').scrollTop)"
+
+
+def follow(browser, path: str) -> None:
+    """A tap on a link of the drawn page, as a row title or a project's name is one."""
+    browser.evaluate("(() => { const a = document.createElement('a'); a.href = " + repr(BASE + path) + "; a.textContent = 'row'; "
+                     "document.querySelector('#board-fragment [data-ss-fragment] main').append(a); a.click(); })(); ''")
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("page, then", [("/open", "/projects/alpha"), ("/closed", "/items/a1"), ("/projects/alpha", "/items/a1")])
+def test_back_returns_to_the_place_on_a_list_page_and_a_new_move_starts_at_the_top(served, browser, monkeypatch, size, page, then):
+    at(browser, served, monkeypatch, size, path="/board?" + page)
+    shows(browser, page)
+    browser.evaluate("document.getElementById('board-fragment').scrollTop = 500; ''")
+    assert wait_for(browser, f"{TOP} === 500", 10.0)
+    time.sleep(0.2)   # the scroll event has been handled
+    follow(browser, then)
+    shows(browser, then)
+    assert browser.evaluate(TOP) == 0
+    browser.evaluate("history.back(); ''")
+    shows(browser, page)
+    assert wait_for(browser, f"{TOP} === 500", 10.0), browser.evaluate(TOP)
+    browser.evaluate("history.forward(); ''")
+    shows(browser, then)
+    assert browser.evaluate(TOP) == 0
+    follow(browser, page)   # the same page by a new move
+    shows(browser, page)
+    assert browser.evaluate(TOP) == 0
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_the_side_panels_ways_on_are_above_a_list_page(served, browser, monkeypatch, size):
+    helpers_board_stub.AUDITS_ASKED.clear()
+    at(browser, served, monkeypatch, size, path="/board?/open")
+    shows(browser, "/open")
+    bar = "#board-fragment > .board-ways"
+    assert wait_for(browser, f"!!document.querySelector('{bar} button')", 10.0), "no Audit now"
+    boxes = browser.evaluate(f"[...document.querySelectorAll('{bar} > a, {bar} > button')].map((e) => {{ const r = e.getBoundingClientRect(); "
+                             "return [e.textContent, r.left >= 0 && r.right <= innerWidth && r.height >= 44 && r.width > 0]; })")
+    assert boxes == [["Projects", True], ["Audits", True], ["Audit now", True]], boxes
+    browser.evaluate(f"document.querySelector('{bar} button').click(); ''")
+    assert wait_for(browser, f"(document.querySelector('{bar} [role=status]') || {{}}).textContent === 'audit cued'", 10.0)
+    assert len(helpers_board_stub.AUDITS_ASKED) == 1
+    browser.evaluate(f"""document.querySelector('{bar} a[href$="/audits"]').click(); ''""")
+    framed(browser, "/audits")
+    assert browser.evaluate("location.search") == "?/audits"
+    browser.evaluate("history.back(); ''")
+    shows(browser, "/open")
+    browser.evaluate(f"""document.querySelector('{bar} a[href$="/projects"]').click(); ''""")
+    shows(browser, "/projects")
+
+
+def test_no_audit_is_offered_without_one_and_the_home_has_no_bar(served, browser, monkeypatch):
+    monkeypatch.setattr(helpers_board_stub, "AUDIT_ENABLED", False)
+    at(browser, served, monkeypatch, WIDE, path="/board?/closed")
+    shows(browser, "/closed")
+    time.sleep(1.0)
+    assert browser.evaluate("[...document.querySelectorAll('.board-ways > *')].map((e) => e.textContent)") == ["Projects"]
+    to_home(browser, WIDE)
+    shows(browser, "/")
+    assert browser.evaluate("!document.querySelector('.board-ways')")
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_the_audits_page_stays_in_the_frame(served, browser, monkeypatch, size):
+    at(browser, served, monkeypatch, size, path="/board?/audits")
+    framed(browser, "/audits")
+    chrome_in_place(browser, size)
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_row_title_opens_in_the_shell_after_the_boards_home_was_drawn(served, browser, monkeypatch, size):
+    at(browser, served, monkeypatch, size)
+    to_home(browser, size)
+    shows(browser, "/")
+    browser.evaluate("window.ssBrief = { takes: (a) => a.classList.contains('ir-link') }; ''")   # the home's own script defines it
+    browser.evaluate("document.querySelector('#board-fragment #to-closed').click(); ''")
+    shows(browser, "/closed")
+    browser.evaluate("(() => { const a = document.createElement('a'); a.className = 'ir-link'; a.target = '_blank'; a.href = " + repr(BASE + "/items/a1") + "; "
+                     "document.querySelector('#board-fragment [data-ss-fragment] main').append(a); a.click(); })(); ''")
+    shows(browser, "/items/a1")
