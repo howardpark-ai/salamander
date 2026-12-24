@@ -1,7 +1,7 @@
 """A tap on a decision card in the chat, server side (tapanswer.py): POST /api/v3/item/<key>/answer, behind SALA_CHAT_TAP_ANSWER, no browser.
 
 The route forwards the owner's pick and the ask's reference to the board's `POST /client/answer`. Everything runs against the stand-in
-(fake_stackshot.py); the real board is never called.
+(fake_stackshot.py) and a stand-in key script for sala's pass (formpass.py); the real board is never called.
 
 What is held:
   - flag off (the default): the route is 404 and nothing reaches the board; the served page is not marked data-tap, and the item read carries
@@ -9,6 +9,8 @@ What is held:
   - the board's answer reaches the page as 200 {"ok", "code": "sent"}, its 409 as 409 with the plain word (`stale`), and every other failure as
     502 with one short word; nothing of the token, the address or the board's own words is in an answer or a log line;
   - what the board is sent is the item as the board names it, the pick (a label or free words, exactly one) and the reference, and nothing else;
+  - the answer goes with a pass of sala's key for the board that is asked, never with a machine token; with no pass nothing is sent; a refusal is
+    502 `refused` and one log line with the status;
   - a request that is not the owner's is 403 and nothing reaches the board; a wrong body or key is 400 and nothing reaches the board.
 
 What a wrong answer costs: a tap that answers a question other than the one drawn, a card that says it was answered when it was not, a secret in a
@@ -25,7 +27,6 @@ from starlette.testclient import TestClient
 
 from fake_stackshot import FakeStackshot
 from sala_web.app import create_app
-from sala_web import projpick as PP
 from sala_web.config import Settings
 
 SAMPLE = json.loads((Path(__file__).parent / "fixtures" / "client-item-sample.json").read_text())
@@ -34,6 +35,7 @@ FLAG = "SALA_CHAT_TAP_ANSWER"
 URL = "/api/v3/item/demo-a%237/answer"
 BODY = {"choice": "Paper", "ref": "ref-1"}
 BOARD_WORDS = "words-of-the-board-that-must-not-travel"
+OTHER_PASS = "ssp_standin-other-board-pass"
 
 
 @pytest.fixture
@@ -44,6 +46,18 @@ def world(tmp_path, monkeypatch):
     monkeypatch.delenv("SALA_OWNER_EMAILS", raising=False)
     monkeypatch.delenv("SALA_OWNER_IDENTITY_HEADER", raising=False)
     monkeypatch.delenv(FLAG, raising=False)
+    # the stand-in key script: `form-pass [--board NAME]` prints that board's pass (nothing when the file `no-pass` is there), every call is noted
+    script, asked = tmp_path / "standin_key.py", tmp_path / "asked"
+    script.write_text(f"""import pathlib, sys
+with open({str(asked)!r}, "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\\n")
+if sys.argv[1] == "form-pass":
+    if pathlib.Path({str(tmp_path / "no-pass")!r}).exists():
+        sys.exit(1)
+    print({OTHER_PASS!r} if sys.argv[2:] == ["--board", "demo-b"] else {ss.answer_pass!r})
+""")
+    monkeypatch.setenv("SALA_STACKSHOT_PASS", "on")
+    monkeypatch.setenv("SALA_STACKSHOT_KEY_PY", str(script))
     claude = tmp_path / "claude"
     (claude / "sessions").mkdir(parents=True)
     (claude / "projects").mkdir()
@@ -51,7 +65,7 @@ def world(tmp_path, monkeypatch):
                               tmux_socket_name="salaweb-pytest-unused", roles_cmd=["false"]))
     ss.items["7"] = {**SAMPLE, "ask_ref": "ref-1", "ask_options": ["Paper", {"label": "Glass"}, "Paper", 3]}
     try:
-        yield {"client": TestClient(app), "ss": ss, "mp": monkeypatch}
+        yield {"client": TestClient(app), "ss": ss, "mp": monkeypatch, "tmp": tmp_path}
     finally:
         ss.close()
 
@@ -113,21 +127,66 @@ def test_a_tap_is_sent_to_the_board_as_the_boards_own_item_and_taken(world):
     assert [p["body"] for p in posts(world["ss"])] == [{"key": "demo-a#7", "choice": "Paper", "text": "", "ref": "ref-1"}]
 
 
-def test_the_home_board_is_asked_with_the_machine_token_and_never_with_the_form_pass(world):
+def asked(w) -> list[str]:
+    p = w["tmp"] / "asked"
+    return p.read_text().splitlines() if p.exists() else []
+
+
+def tap_lines(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == "sala_web.tapanswer"]
+
+
+def test_the_answer_goes_with_salas_pass_and_not_the_machine_token(world):
     on(world)
-    asked, tokens = [], []
-    send = PP._send
-
-    def spy_send(url, method, token, data, timeout):
-        tokens.append(token)
-        return send(url, method, token, data, timeout)
-
-    world["mp"].setattr(PP.FP, "form_pass", lambda base: asked.append(base) or "a-form-pass")   # the pass is the New session form's alone
-    world["mp"].setattr(PP, "_send", spy_send)
     r = world["client"].post(URL, json=BODY)
     assert r.status_code == 200 and r.json() == {"ok": True, "code": "sent", "sent": "decision"}
-    assert asked == [] and tokens == [world["ss"].token]
-    assert len(posts(world["ss"])) == 1
+    assert world["ss"].refused == [] and len(posts(world["ss"])) == 1 and asked(world) == ["form-pass"]
+
+
+def test_a_refused_tap_is_told_to_the_page_and_is_one_log_line(world, caplog):
+    on(world)
+    world["ss"].answer_reply = (403, {"error": BOARD_WORDS})
+    with caplog.at_level(logging.DEBUG):
+        r = world["client"].post(URL, json=BODY)
+    assert r.status_code == 502 and r.json() == {"ok": False, "code": "refused"}
+    assert len(posts(world["ss"])) == 1                                     # a refusal is a decision: not sent again, and never with the token
+    assert len(tap_lines(caplog)) == 1 and "403" in tap_lines(caplog)[0]
+    assert world["ss"].answer_pass not in caplog.text and world["ss"].token not in caplog.text and BOARD_WORDS not in caplog.text
+
+
+def test_with_no_pass_nothing_is_sent_and_the_page_is_told(world, caplog):
+    on(world)
+    (world["tmp"] / "no-pass").touch()
+    with caplog.at_level(logging.DEBUG):
+        r = world["client"].post(URL, json=BODY)
+    assert r.status_code == 502 and r.json() == {"ok": False, "code": "refused"}
+    assert posts(world["ss"]) == [] and world["ss"].refused == []
+    assert len(tap_lines(caplog)) == 1 and "no pass" in tap_lines(caplog)[0]
+
+
+def test_an_ended_pass_is_traded_again_once(world, caplog):
+    on(world)
+    world["ss"].answer_pass, old = "ssp_after-a-restart", world["ss"].answer_pass   # the script still gives the old one
+    with caplog.at_level(logging.DEBUG):
+        r = world["client"].post(URL, json=BODY)
+    assert r.status_code == 502 and r.json() == {"ok": False, "code": "refused"}
+    assert asked(world) == ["form-pass", "forget-pass", "form-pass"] and world["ss"].refused == ["other", "other"]
+    assert len(tap_lines(caplog)) == 1 and "401" in tap_lines(caplog)[0] and old not in caplog.text
+
+
+def test_a_listed_board_is_asked_with_that_boards_own_pass(world):
+    on(world)
+    other = FakeStackshot(world["tmp"] / "other-cfg")
+    other.answer_pass = OTHER_PASS
+    try:
+        boards = world["tmp"] / "boards.toml"
+        boards.write_text(f'[boards.demo-b]\nurl = "{other.url}"\nweb = "https://b.example.test"\ntoken_file = "{other.token_file}"\n')
+        world["mp"].setenv("SALA_WEB_BOARDS", str(boards))
+        r = world["client"].post("/api/v3/item/demo-b%237/answer", json=BODY)
+        assert r.status_code == 200 and r.json()["ok"] is True
+        assert len(posts(other)) == 1 and other.refused == [] and posts(world["ss"]) == [] and asked(world) == ["form-pass --board demo-b"]
+    finally:
+        other.close()
 
 
 def test_free_words_are_sent_as_text(world):

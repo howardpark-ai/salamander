@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 92
+contract-version: 93
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -357,6 +357,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **90** — Wed Dec 23rd 2026. New interface 44, the job record: `sala job add` now calls `client.py post job put <name> …` after it makes the units, and `sala job remove` calls `post job remove <name>`. Both are best effort.
 - **91** — Thu Dec 24th 2026. Interface 44 (job record): when `~/.config/stackshot/jobs/stackshot.toml` exists, the record calls of `sala job add` and `remove` set `STACKSHOT_CONFIG` to it; without it nothing changes.
 - **92** — Thu Dec 24th 2026. Interface 44 (job record): sala web now reads the records too (`client.py get jobs --all`, with the job sign-in), for the views and tabs of its Jobs page.
+- **93** — Thu Dec 24th 2026. Interface 37 (a caller's own key): a tap on a decision card (`POST /client/answer`, sala web) goes with a pass of sala's key and nothing else, a listed board with that board's own pass; the machine token it was sent with before is refused by stackshot with 403. `lib/stackshot_key.py form-pass` and `forget-pass` take `--board NAME`.
 
 ## How each entry reads
 
@@ -412,7 +413,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 | 35 | Sleeping sessions (marker file, `sleeping` in `sessions.json` and `session-registry.json`, `sala sessions --json`, `sala op wake`) | sala → stackshot (the wake: stackshot's side runs sala's CLI) | stable from version 51 (first release); the wake on a message line from version 52 | `tests/sleepshow.sh`, `tests/sleeping.sh`, `tests/sleepverbs.sh`, `tests/sleeptick.sh` |
 | 34 | Spawn gate (`client.py post project-agent … --sender sala-spawn` before a pane exists; `post project-agent-retire` before a pane is closed; `GET /client/agent-name`) | sala → stackshot | stable from version 48 | `tests/spawn.sh`, `tests/retire.sh`, `tests/rename.sh` (a stub `client.py`) |
 | 36 | Failed scheduled runs (`client.py job-failed`, `client.py job-ok`, from `sala job alert`, run by a job's `OnFailure=` and `ExecStopPost=`) | sala → stackshot | stable | `tests/jobalert.sh` (a stub client.py) |
-| 37 | A caller's own key (`sala stackshot-key`, `POST /keys/enroll`, `POST /keys/pass`; the pass on the New session form's calls) | sala → stackshot | unstable (first release; stackshot's routes are the contract it is written against) | `tests/stackshotkey.sh` (a stub server that checks the claim as the contract says), `web/tests/test_formpass.py` |
+| 37 | A caller's own key (`sala stackshot-key`, `POST /keys/enroll`, `POST /keys/pass`; the pass on the New session form's calls and on a tapped answer) | sala → stackshot | unstable (first release; stackshot's routes are the contract it is written against) | `tests/stackshotkey.sh` (a stub server that checks the claim as the contract says), `web/tests/test_formpass.py`, `web/tests/test_chat_tap_answer.py` |
 | 38 | Agent state (`agent-state.json` in the live store, `POST /client/agent-state`; `SALA_AGENT_STATE_POST_CMD`) | sala → stackshot | unstable (first release; stackshot's route is being built) | `tests/agentstate.sh` (a stub stackshot checkout and a stub post command; the parity section needs the real checkout) |
 | 39 | Machines (`machines.json` in the live store, `POST /client/machines`; `SALA_MACHINES_POST_CMD`) | sala → stackshot | unstable (first release; stackshot's route is not built yet, a 404 is expected) | `tests/machinespost.sh` (a made-up fleet folder, a stub post command) |
 | 40 | sala-web's Your move list (`GET /client/your-move`) | sala web → stackshot | stable (the route is live) | `web/tests/test_yourmove.py`, `test_chatpage.py` (a fake stackshot) |
@@ -1229,6 +1230,7 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
     The shell call sites use it: `agent_register` and `rename_side_run` (`post project-agent`), `rename_list_run` (`post project-agent-rename`), `_retire_call` (`post project-agent-retire`) in `lib/common.sh`, and the default of `SALA_BGAGENTS_POST_CMD` in `lib/bgagents.sh`
     (an explicit setting is used as written). sala's web app makes its own HTTP calls: `web/src/sala_web/formpass.py` asks `lib/stackshot_key.py form-pass` for the pass (the web app's environment has no `cryptography`) for `Stackshot.add_agent` (`projpick.py`),
     and the color combos reads and writes (`colors.py`); a 401 or 403 on such a call drops the cached pass and repeats the call once with the machine token. The other reads, `post project` and `post project-list` keep the machine token.
+    The web app's tap on a decision card (`POST /client/answer`, `tapanswer.py`, behind `SALA_CHAT_TAP_ANSWER`) goes with a pass or not at all: no pass, nothing is sent; a 401 drops the cached pass and sends once more with a new one. A listed board is sent its own pass (`form-pass --board NAME`).
   - **Settings.** `SALA_STACKSHOT_PASS=off` skips the pass step (the machine token, as before); `SALA_STACKSHOT_KEY_DIR` and `SALA_STACKSHOT_PASS_DIR` move the two folders; `SALA_STACKSHOT_PASS_BACKOFF` (default 30 s) is how long a failed trade is not tried again.
 - **Owners**: sala `lib/stackshot_key.py`, `lib/stackshot_form.py`, `lib/stackshot-key.sh`, `lib/common.sh` (`SALA_FORM_PY`), `lib/bgagents.sh`, `web/src/sala_web/formpass.py`, `projpick.py`, `colors.py`. stackshot: `POST /keys/enroll`, `POST /keys/pass`, and the routes that accept a pass.
 - **Absent or changed**: never blocking. No key, a key still pending, `cryptography` missing, a key file open to others, no server address, a server that is not reached, or one that answers 401, 403, 429 or 5xx: no pass is used and the call goes with the machine token, as before version 57; one line per five
