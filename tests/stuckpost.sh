@@ -49,7 +49,9 @@ mk() {  # <suffix> <uuid> [prompt file] — a fake claude in tmux session sala-t
 }
 pane() { tmux display -p -t "sala-test-$1" '#{pane_id}'; }
 screen() { tmux capture-pane -p -t "$(pane "$1")" | grep -v '^[[:space:]]*$'; }
-sw() { "$SALA" watch --stuck >/dev/null 2>&1; }
+# A tick skips its pass while another holder has the stuck lock, and the hook's detached closer (lib/hook.sh _row_check) holds it
+# a moment past the clear the test waits for: so the lock is waited for first, or the tick after a hook does nothing.
+sw() { [ ! -e "$STATE.lock" ] || flock -w 60 "$STATE.lock" true; "$SALA" watch --stuck >/dev/null 2>&1; }
 stv() { awk -F= -v k="$1" '$1==k {print substr($0, length(k)+2); exit}' "$STATE" 2>/dev/null; }
 TOKEN="sk-ant-FAKE0123456789abcdefghijklmnopqrstuv"; DUMMY="dummy-key-NOT-REAL-$$"; HEX="0123456789abcdef0123456789abcdef"
 HOOK="https://hooks.slack.com/services/T0000/B0000/FAKEFAKEFAKEFAKE"
