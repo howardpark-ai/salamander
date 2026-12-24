@@ -2976,6 +2976,7 @@ function navWrite(st, hash, push) {
   nav.cur = st;
   try { history[push ? "pushState" : "replaceState"]({ sala: st }, "", SalaAddress.url(hash || "")); }
   catch { /* a browser refusing (too many writes in a row): the page still changes */ }
+  SalaAddress.watch();
 }
 function navBack(n) {
   clearTimeout(nav.busy);
@@ -3075,6 +3076,7 @@ window.addEventListener("popstate", (e) => {
   if (here() !== shownHash()) route();  // a layer's entry has the page's own address: nothing to redraw
   syncPopups();
 });
+window.addEventListener("popstate", () => SalaAddress.watch());
 // a plain click on a link to one of the page's views is sala's (go); a modified click, another target or
 // another address is the browser's. A link with target=_blank still counts when it points at one of sala's own views
 // (a link in a reply: every link there is made target=_blank, for the off-origin ones): on a phone the
@@ -3185,7 +3187,11 @@ document.addEventListener("click", (e) => {
   nav.idx = nav.cur.idx;
   // the address of a session (/s/<ref>, or a link of before, /#s=<name>) is left as written here: what it is written as depends on Advanced and on the session's id,
   // which are not read yet (written now, a name would become the root); init rewrites a hash once they are (below, after the first read). Only the entry's record is made.
-  if (st) return;
+  if (st) {   // a board page's reload comes back at board?<path> with its record (address.js): its own path again, the record kept
+    if (here().startsWith("#board=")) try { history.replaceState(history.state, "", SalaAddress.url(here())); } catch { /* as navWrite */ }
+    SalaAddress.watch();
+    return;
+  }
   if (/(?:^|&)s=/.test(here().slice(1))) { try { history.replaceState({ sala: nav.cur }, ""); } catch { /* as navWrite */ } }
   else navWrite(nav.cur, here(), false);
 })();

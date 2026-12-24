@@ -17,8 +17,10 @@ from test_app_links_ui import APP
 from test_chat_at_root_ui import AT, CHAT_VIEW, FRAME, fronted  # noqa: F401 (a fixture)
 
 PAGE_PATH = re.compile(r"/(?:quay/)?(?:items/\d+|canvas/\d+|closed|projects/.+)|/quay/")
+REDIRECTED = re.compile(r"[\w./-]+", re.ASCII)   # the front server matches a path as sent, so one with a percent escape is not redirected
 ITEM, CANVAS, CLOSED, PROJECT = "/quay/items/5", "/quay/canvas/3", "/quay/closed", "/quay/projects/harbor"
-TITLES = {ITEM: "quay#5 \u00b7 Ship the ferry", CANVAS: "Harbor plan", CLOSED: "Closed \u00b7 quay", PROJECT: "harbor \u00b7 quay", "/quay/": "quay"}
+ACCENTED = "/quay/projects/caf\u00e9"   # its path goes over the wire percent-encoded
+TITLES = {ACCENTED: "caf\u00e9 \u00b7 quay", ITEM: "quay#5 \u00b7 Ship the ferry", CANVAS: "Harbor plan", CLOSED: "Closed \u00b7 quay", PROJECT: "harbor \u00b7 quay", "/quay/": "quay"}
 FRAGMENTS = (ITEM,)   # the board draws an item's page as a content-only fragment for a shell; the rest stay in the frame
 
 
@@ -52,7 +54,7 @@ def boarded(fronted, monkeypatch):  # noqa: F811
                 return await inner(scope, receive, send)
             headers = {k.decode(): v.decode() for k, v in scope["headers"]}
             dest = headers.get("sec-fetch-dest", "")
-            if dest == "document" and path != "/":
+            if dest == "document" and path != "/" and REDIRECTED.fullmatch(scope["raw_path"].decode().partition("?")[0]):
                 to = "/board?" + (path + ("?" + query if query else "")).replace("%", "%25")
                 status, extra, body, got = 302, [(b"location", to.encode())], b"", "redirect"
             else:
@@ -187,3 +189,100 @@ def test_the_android_app_keeps_the_address_it_opened(page, served):
     assert wait_for(page, shown(ITEM))
     assert wait_for(page, f"document.title === {TITLES[ITEM]!r}")
     assert page.evaluate(AT) == "/board?" + ITEM
+
+
+def test_a_reload_at_a_page_s_own_path_keeps_the_record_and_back_and_forward_walk_every_entry(page, served, boarded):
+    press(page, ITEM)
+    at(page, ITEM, TITLES[ITEM])
+    press(page, CLOSED)
+    at(page, CLOSED, TITLES[CLOSED])
+    record, length = page.evaluate("JSON.stringify(history.state)"), page.evaluate("history.length")
+    boarded.clear()
+    page.reload("document.body.classList.contains('board-open')")
+    at(page, CLOSED, TITLES[CLOSED])
+    assert (CLOSED, "document", "redirect") in boarded
+    assert (page.evaluate("JSON.stringify(history.state)"), page.evaluate("history.length")) == (record, length)
+
+    def walk(step: str, path: str, idx: int) -> None:
+        page.evaluate(f"history.{step}(); ''")
+        at(page, path, TITLES[path])
+        assert (page.evaluate("history.state?.sala?.idx"), page.evaluate("history.length")) == (idx, length), (step, path)
+
+    walk("back", ITEM, 1)
+    walk("forward", CLOSED, 2)
+    walk("back", ITEM, 1)
+    page.evaluate("history.back(); ''")
+    assert wait_for(page, f"location.pathname === '/chat' && {CHAT_VIEW}"), page.evaluate(AT)
+    assert page.evaluate("history.state?.sala?.idx") == 0
+    walk("forward", ITEM, 1)
+
+    # another document and back: the same entry, its record and its own path
+    page.send("Page.navigate", {"url": served["url"] + "/sessions/static/icons/icon-192.png"})
+    assert wait_for(page, "location.pathname.endsWith('.png')"), page.evaluate(AT)
+    page.evaluate("history.back(); ''")
+    page.wait_ready("document.body.classList.contains('board-open')")
+    at(page, ITEM, TITLES[ITEM])
+    assert page.evaluate("history.state?.sala?.idx") == 1
+
+    # a board page as the first screen after another document: Back leaves to it as before, Forward returns
+    for path in ("/sessions/static/icons/icon-192.png", ITEM):
+        page.send("Page.navigate", {"url": served["url"] + path})
+        assert wait_for(page, shown(ITEM) if path == ITEM else "location.pathname.endsWith('.png')"), page.evaluate(AT)
+    at(page, ITEM, TITLES[ITEM])
+    page.evaluate("history.back(); ''")
+    assert wait_for(page, "location.pathname.endsWith('.png')"), page.evaluate(AT)
+    page.evaluate("history.forward(); ''")
+    assert wait_for(page, "document.body && document.body.classList.contains('board-open')"), page.evaluate(AT)
+    at(page, ITEM, TITLES[ITEM])
+
+
+def test_only_a_board_page_at_its_own_path_listens_for_the_page_leaving(page):
+    def listeners() -> int:
+        r = page.send("Runtime.evaluate", {"expression": "(getEventListeners(window).beforeunload || []).length", "includeCommandLineAPI": True, "returnByValue": True})
+        return r["result"]["value"]
+
+    assert listeners() == 0
+    press(page, ITEM)
+    at(page, ITEM, TITLES[ITEM])
+    press(page, CLOSED)
+    at(page, CLOSED, TITLES[CLOSED])
+    assert listeners() == 1
+    page.evaluate("history.go(-2); ''")
+    assert wait_for(page, f"location.pathname === '/chat' && {CHAT_VIEW}"), page.evaluate(AT)
+    assert listeners() == 0
+    page.evaluate("history.forward(); ''")
+    at(page, ITEM, TITLES[ITEM])
+    assert listeners() == 1
+
+
+def test_a_reload_keeps_the_record_and_the_query_and_the_anchor(page, boarded):
+    full, whole = ITEM + "?tab=a%20b#note", f"{AT} + location.hash"
+    press(page, full)
+    assert wait_for(page, f"{whole} === {full!r}"), page.evaluate(whole)
+    page.evaluate("history.replaceState({sala: {layers: [], idx: 1, under: '#board=/quay/closed'}}, ''); ''")
+    record = page.evaluate("JSON.stringify(history.state)")
+    boarded.clear()
+    page.reload("document.body.classList.contains('board-open')")
+    assert wait_for(page, f"{whole} === {full!r}"), page.evaluate(whole)
+    assert (ITEM, "document", "redirect") in boarded
+    assert page.evaluate("JSON.stringify(history.state)") == record
+
+
+def test_a_page_that_stays_after_all_takes_its_own_path_again(page):
+    press(page, ITEM)
+    at(page, ITEM, TITLES[ITEM])
+    page.evaluate("window.__later = []; const real = window.setTimeout; window.setTimeout = (f, ms) => (ms === 30000 ? window.__later.push(f) : real(f, ms));"
+                  "window.dispatchEvent(new Event('beforeunload')); ''")   # a link that downloads: the page is asked to leave and does not
+    assert page.evaluate(AT) == "/board?" + ITEM
+    page.evaluate("window.__later.forEach((f) => f()); ''")
+    assert page.evaluate(AT) == ITEM
+
+
+def test_a_project_page_the_front_server_does_not_redirect_keeps_the_shell_s_own_form(page):
+    press(page, "/quay/projects/caf%C3%A9")
+    for load in ("opened", "reloaded"):
+        assert wait_for(page, shown(ACCENTED)), (load, page.evaluate(AT))
+        assert wait_for(page, f"document.title === {TITLES[ACCENTED]!r}"), (load, page.evaluate("document.title"))
+        page.reload("document.readyState === 'complete'")
+    assert wait_for(page, shown(ACCENTED)), page.evaluate(AT)
+    assert page.evaluate(AT) == "/board?/quay/projects/caf%25C3%25A9"

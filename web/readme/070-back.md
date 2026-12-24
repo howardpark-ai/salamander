@@ -7,7 +7,8 @@ address, history"; `tests/test_back_button.py`, `tests/test_back_rule_ui.py`).
 
 - **A page is an entry**, on a phone and in the installed app too: a tab, a session, the Overview, a board page, a link in
   a reply, a search result. A redirect, a filter and the launch rewrite the entry in place. Nothing intercepts the Back
-  that leaves: no `beforeunload`, no entry pushed on launch.
+  that leaves: no entry pushed on launch, and no `beforeunload` except while the address is a board page's own path, where it only
+  rewrites the address so that a reload keeps the entry's record (*Hosts*); it never asks or stops.
 - **A layer is one pushed entry**, with the same URL and the open layers in `history.state` (`{sala: {layers, idx, under}}`).
   Closed another way (its button, the scrim, Escape), its entry is popped at once, so the next Back is not spent on an
   entry that changes nothing. Entries are pushed after taps only: Chromium skips entries pushed without a user gesture

@@ -143,8 +143,23 @@
     const src = BOARD.src(view);
     if (!src) return null;
     const u = new URL(src);
-    return BOARD.framed(u) ? u.pathname + u.search + u.hash : null;
+    // the front server redirects a whole page to the shell only for a path of these characters as sent (no percent escape): another keeps board?<path>
+    return BOARD.framed(u) && /^[\w./-]+$/.test(u.pathname) ? u.pathname + u.search + u.hash : null;
   }
+
+  /* A reload at a board page's own path is redirected to board?<path>, and a redirected reload loses the entry's record (history.state). So the page leaves under
+     the redirect's target already. app.js navInit writes the own path back once it loads; this page does when it did not leave after all (a download, or back
+     from the back/forward cache). Not at once: an address written before the redirect answers loses the record too. */
+  const leaving = () => {
+    if (!boardHere()) return;
+    const mine = location.href;
+    history.replaceState(history.state, "", "/board?" + (location.pathname + location.search).replace(/%/g, "%25") + location.hash);
+    const held = location.href, back = () => { if (location.href === held) history.replaceState(history.state, "", mine); };
+    setTimeout(back, 30000);
+    window.addEventListener("pageshow", back, { once: true });
+  };
+  // listened to only while the address is a board page's own path, so no other view has a beforeunload (readme/070-back.md); app.js calls this after the address changes
+  const watch = () => window[boardHere() ? "addEventListener" : "removeEventListener"]("beforeunload", leaving);
 
   /* The view a launch with no view in its address (and no saved one to reopen) opens: THE one place the default lives. On the page it is the chat
      view when a chat session is configured (`chat`), else the Overview. */
@@ -242,7 +257,7 @@
   const messageOf = (hash) => { const m = /^#m=([^&]+)$/.exec(hash || ""); return m ? decode(m[1]) : null; };
   let pushed = messageOf(location.hash);
 
-  window.SalaAddress = { path, read, here, own, url, fallback, board: BOARD, named: (fn) => { named = fn; },
+  window.SalaAddress = { path, read, here, own, url, watch, fallback, board: BOARD, named: (fn) => { named = fn; },
     messageOf, takeMessage: () => { const id = pushed; pushed = null; return id; } };
 
   // data-pages at an address from before the move (under the app's root): the page's own address takes its place. A front server that passes both on
