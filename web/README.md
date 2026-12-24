@@ -1321,8 +1321,8 @@ token (HTTP 401)", "stackshot unreachable (…)") and nothing is retried before 
 `overdue` `false`, so `board.py` leaves out the kind and the date. No page reads these fields now (the picker uses the id and the
 subject); the route keeps sending them as stackshot's interface describes (`docs/stackshot-contracts.md`).
 
-The page polls `api/board-items` once a minute while it is visible (and once on coming back after 5 s hidden; on the chat
-screen it asks when its stream says the answer changed, *The chat session*), with a few quick follow-ups while a first
+The page polls `api/board-items` once a minute while it is visible (and once on coming back after 5 s hidden; while its
+stream is up it asks only when the stream says the answer changed, *The chat session*), with a few quick follow-ups while a first
 answer is still `pending`. Nothing waits for it: the first paint does not, and the picker says
 "No open board items of the running sessions are known yet" until the first answer lands. Sessions' names are taken from
 the live registry, so a retired pane stops being asked on the next round.
@@ -2320,18 +2320,19 @@ which the next write of the name's text removes). Every other session, every oth
 is drawn again by the entry's own 25-second read of `api/chat` (`chatMarks`). The span has its own ellipsis rule (`#title .name > span[title]`, `style.css`), so a long label is cut inside the bar and no box of the header ends outside the window. `tests/test_session_label.py` (the function and the script's text) and `tests/test_session_label_ui.py` (a
 headless Chromium) hold it.
 
-**One stream, no timers.** While the chat screen is on view its tab holds one server-sent stream, `GET /api/stream` (`routes_stream.py`,
-`static/live.js`), and asks nothing on a timer. The stream carries the open session's events and says `changed` with a topic when the answer of a
+**One stream, no timers.** A visible tab of the app holds one server-sent stream, `GET /api/stream` (`routes_stream.py`,
+`static/live.js`), and reads the sessions, the chat's marks, the board items, the config and the open session's cards on no timer. The stream carries the open session's events and says `changed` with a topic when the answer of a
 route differs: the sessions, the chat session, the board items, the config and version, the push state, the question, sign-in and usage
 cards, and the messages held for a sleeping session. The page then reads that route once (for the sessions, the chat view's own rows, below). The server looks only while a stream asks, once for
-all of them (`livehub.py`). A hidden tab closes its stream; a tab shown again opens a new one and is told every topic. A stream that drops, or
-says nothing for 45 s, is opened again with a growing wait. While no stream answers, the page's timers run as on any other screen. The other
-screens still ask on their own timers.
+all of them (`livehub.py`); a change of the sessions is said within seconds, and at most once in 10 s while a session keeps writing. A hidden tab closes its stream; a tab shown again opens a new one and is told every topic. A stream that drops, or
+says nothing for 45 s, is opened again with a growing wait. A chat drawn from a stream that opens again keeps what it shows and adds what came
+meanwhile; only when the newest message shown is no longer among the last 200 is it drawn again. While no stream answers, the page's timers run.
+The Overview's quota, spend and credit cards, a lane's page and the New session page still ask on their own timers.
 
 **An item's words.** A card or an open row shows its step or question from the item's own read. The chat data's row for an item on the first list
 carries the item's revision (its `updated` time), and a card or row on screen reads the item again when that changes; opening a row reads it again
 too. Where a row has no revision, a copy older than 15 s is read again when the screen is next drawn after the stream says the chat data changed.
-With no stream, any copy older than 15 s is read again when drawn. The read that follows a change asks the board, not the server's kept copy.
+With no stream, any copy older than 15 s is read again when drawn. The read that follows a change asks the board, not the server's kept copy, and so does an item's first read within 15 s of one.
 A hidden page reads none.
 
 **The chat view reads no session list.** `GET /api/sessions` is read by the views that draw sessions: the Overview with its Machines and Usage tabs (which count the
@@ -2415,7 +2416,7 @@ For each message the owner sends from a page (`POST /api/outbox/<name>`, and an 
 A browser that is the app's WebView of a version older than 0.5.2 sends no token and reads as mobile web. `tests/test_client_record.py` holds it, with real User-Agent strings.
 ## A waiting question
 
-A session that waits for an answer (its status is `waiting`: a question with choices, or a permission dialog) shows the question as a **card** at the end of its conversation, in sala's own view of every session and in the chat session's view alike (`static/dialogcard.js`, `static/dialogcard.css`). The page asks `GET /api/s/<pid>/dialog` every 2 s while the selected session waits (not while the tab is hidden; on the chat screen the page's stream says when the question changes and the page asks then, *The chat session*), and the card is gone as soon as the pane shows no question. A card is drawn for a waiting session, and also for an `idle` session or one with no known status when its pane shows a choice window; such a session is asked too, every 5 s, because a numbered choice window (the `/model` picker, a trust or login window) can be open without the status saying `waiting`, and an empty answer says nothing to the thread. A `busy` session is asked too, every 5 s: a permission dialog of a subagent, or a hard-coded check such as "This shell -c script runs rm and could not be checked", can open while the registry still says `busy`; its card shows in the normal chat view, and a busy session whose pane shows no dialog gets none. The route also takes `?name=<tmux session name>`: with no registry row for the pid (a window shown before the CLI wrote its row) the pane is found by that name (letters, digits, `.`, `_`, `-` only, and the session tmux answers with must be that name exactly, so a prefix, a wildcard or `name:window` finds nothing; the shell drawer's session never), and the page asks again with the name after a 404. A numberless picker (`/theme`) is no card; the stuck-question watch alerts for it (`docs/stuck-question-recovery.md`).
+A session that waits for an answer (its status is `waiting`: a question with choices, or a permission dialog) shows the question as a **card** at the end of its conversation, in sala's own view of every session and in the chat session's view alike (`static/dialogcard.js`, `static/dialogcard.css`). The page asks `GET /api/s/<pid>/dialog` every 2 s while the selected session waits (not while the tab is hidden; while the page's stream is up it says when the question changes and the page asks then, *The chat session*), and the card is gone as soon as the pane shows no question. A card is drawn for a waiting session, and also for an `idle` session or one with no known status when its pane shows a choice window; such a session is asked too, every 5 s, because a numbered choice window (the `/model` picker, a trust or login window) can be open without the status saying `waiting`, and an empty answer says nothing to the thread. A `busy` session is asked too, every 5 s: a permission dialog of a subagent, or a hard-coded check such as "This shell -c script runs rm and could not be checked", can open while the registry still says `busy`; its card shows in the normal chat view, and a busy session whose pane shows no dialog gets none. The route also takes `?name=<tmux session name>`: with no registry row for the pid (a window shown before the CLI wrote its row) the pane is found by that name (letters, digits, `.`, `_`, `-` only, and the session tmux answers with must be that name exactly, so a prefix, a wildcard or `name:window` finds nothing; the shell drawer's session never), and the page asks again with the name after a 404. A numberless picker (`/theme`) is no card; the stuck-question watch alerts for it (`docs/stuck-question-recovery.md`).
 
 - **One answer.** A numbered dialog (`❯ 1. ...`, `2. ...` below the last rule, with nothing under it) is a button for each option: its words and the description under it, no number. One tap sends that option's number (one keypress, as the composer does); the options are the words the pane draws, so a permission dialog is a card too. A dialog is drawn only when the screen reads as one (`tmuxio.card`: a numbered line in the conversation is never a card).
 - **Several answers.** A multi-select question (rows `1. [ ] Alpha` with `[✔]` once chosen, a last row `Type something`, a row `Submit`, or `Next` on a question that is not the last one) is a checkbox row for each option, a hint and one **Send** (the button, and the hint that names it, say Next, in the page's language, on that question). Send sends the picks, and the server sets the marks (the digit of each option whose mark differs, nothing for one already right), reads the screen to see the marks are exactly the picks, presses Down until the focus is on that row (`Submit` or `Next`; reading the screen after each, at most a row's count and a few more) and presses Enter. Whenever the screen does not read as asked, it stops before Enter and says so (409), so nothing is submitted that was not chosen. The review Claude Code then draws (`1. Submit answers`) is a numbered dialog, so it is the next card. The free-text row has no checkbox (a button cannot type); that answer is typed in the Terminal tab.
@@ -2602,7 +2603,7 @@ A tap opens the item or the conversation. An item opens inside the page, in the 
 thread is not read: the notice's `url` is `board?/<board>/items/<n>` (`notify.shell_address`). A push subscription made from a page on another origin than the board's
 gets the message with `board` and `item` instead, as that page cannot frame the board. A subscription that comes through the board's proxy (it carries the trusted-proxy key, `250-hosts.md`) counts as the board's origin, and replaces what was stored for that browser or app. Nothing but a withdrawal is sent while a sala page, the full-size terminal included, is visible
 on any device (the owner's visible page says so every 10 seconds and is forgotten 25 seconds after it stops; a deploy waits for it too,
-*The quiet wait* in CONTRIBUTING.md). The chat screen does not repeat it while its stream is up: the open stream stands for the deploy, and
+*The quiet wait* in CONTRIBUTING.md). A page does not repeat it while its stream is up: the open stream stands for the deploy, and
 before a notification goes the server asks it over its stream and waits up to 5 seconds for the answer, which a page that lost its network
 cannot give. What was already
 there when notifications were turned on is not sent; a board that could not be read then, or that is added later, is
@@ -3100,8 +3101,8 @@ What open browser windows see:
   again at every load.
 - **Compression.** The static files (the font, a woff2, and the PNG icons are compressed already), the pages and the JSON
   answers go out gzipped to a request that takes it (`compress.py`).
-- **The page** compares both with the ones it loaded, at the start of every stream, every 60 s while it is visible (the chat
-  screen: when its stream says the config or the version changed), and when the tab comes back into view or gets focus (a hidden tab's timers ask the server nothing). A different page version shows a strip at the top, "sala was updated. Reload". A
+- **The page** compares both with the ones it loaded, at the start of every stream, every 60 s while it is visible (while its
+  stream is up: when the stream says the config or the version changed), and when the tab comes back into view or gets focus (a hidden tab's timers ask the server nothing). A different page version shows a strip at the top, "sala was updated. Reload". A
   different styles version never does: the page copies each local sheet's `<link>` with the new `?v=` right after the old
   one and removes the old one when the copy has loaded (`swapStyles` in `app.js`), so the new styles are in force with
   no reload, and the scroll position, the composer's text and the open views stay as they were; a copy that fails to load
@@ -3128,8 +3129,8 @@ What open browser windows see:
 - **During a restart** the SSE stream ends (uvicorn ends streams at once on SIGTERM and gives an in-flight send up to
   8 s), the page shows a quiet "Reconnecting…" in the header if the gap lasts past 800 ms, and EventSource reconnects
   after 1 s (the server sends `retry: 1000`; if the browser gives up, the page reopens the stream, backing off to
-  15 s). The reconnected stream's `reset` replaces the chat with the same tail: a view pinned to the bottom stays
-  there, a view scrolled up keeps the message being read in place. GETs, the prefs PUT and uploads retry briefly on
+  15 s). The reconnected stream's `reset` adds what came meanwhile to the chat shown (it is drawn again only when
+  its newest message is not in the tail sent): a view pinned to the bottom stays there, a view scrolled up keeps the message being read in place. GETs, the prefs PUT and uploads retry briefly on
   a network error or a 502–504 / 52x; a send is never repeated on its own (its bubble offers Retry).
 - **The Terminal tab** (ttyd) does not depend on sala-web and is not reloaded on a version change.
 - **Copy in the Terminal tab**: a selection made with the mouse is tmux's (`mouse on`), and tmux (`set-clipboard on`)
@@ -3223,7 +3224,7 @@ part of `web/`.
 | `GET /api/s/<pid>/transcript?around=<cursor>` | about n/2 messages before the line at the cursor (a Search result's `pos`) and the rest from it on, with `before`, `start`, `after` (the cursor for the next newer page) and `end` (the end of the file is in); 400 on a bad cursor |
 | `GET /api/s/<pid>/transcript?after=<cursor>` | the n messages from the cursor on, the new `after` and `end`; 400 on a bad cursor |
 | `GET /api/s/<pid>/stream` | SSE: `retry: 1000`, `version`, `reset` (last 200 messages; with `?backlog=0`, the chat view's, only the last reply's model and effort), then `append`, `status`, `live`, `gone`. `live` is the pane of a running `!` command (*A running `!` command*); a client that does not know it ignores it |
-| `GET /api/stream?watch=<topics>&page=<id>` | SSE: the chat screen's one stream (`&pid=<pid>&backlog=0[&all=1]` for the open session, `&name=<session>` for a sleeping one's held messages): `version`, the session's events as `/api/s/<pid>/stream` sends them, `changed {"topic"}` when the answer of the route a topic stands for differs (and once at the open; the topic `here` asks the owner's page to POST `/api/push/presence`, before a notification goes), `ping` every 15 s, `bye` after 90 s with a resume id. Each topic keeps its route's guard (*The chat session*) |
+| `GET /api/stream?watch=<topics>&page=<id>` | SSE: an open page's one stream (`&pid=<pid>&backlog=0[&all=1]` for the open session, `&name=<session>` for a sleeping one's held messages): `version`, the session's events as `/api/s/<pid>/stream` sends them, `changed {"topic"}` when the answer of the route a topic stands for differs (and once at the open; the topic `here` asks the owner's page to POST `/api/push/presence`, before a notification goes), `ping` every 15 s, `bye` after 90 s with a resume id. Each topic keeps its route's guard (*The chat session*) |
 | `GET /api/s/<pid>/dialog` | what the session's pane shows as a question: `{"card": null}` or `{"card": {kind, text, title, options, focus}}` (*A waiting question*); read from the screen, nothing sent |
 | `POST /api/s/<pid>/dialog` | `{"expect": "<the card's text>", "key": "<option number>" or "esc"}` or `{"expect": ..., "picks": [<option numbers>]}` as `application/json` -> `{ok, sent}`; 409 (`changed: true` when the question is another one by now) sends nothing, or stops before Enter |
 | `POST /api/s/<pid>/stop` | `{}` as `application/json`: Stop for a running `!` command, Escape and then, if it still runs a second later, Ctrl-C, into that session's own pane → `{ok, sent: ["Escape"(, "C-c")]}`; 409 with nothing sent when no `!` command runs there; origin and content-type checked like the other POSTs |
@@ -3251,7 +3252,7 @@ part of `web/`.
 | `POST /api/push/subscribe` | `{"subscription", "lang", "app"}`: saves this browser's push subscription, or with `"app": true` the Android app's (https endpoints only) → `{ok, saved}`; `saved` is false for a phone browser while the app has notifications (*Notifications*, *One ring a phone*) |
 | `POST /api/push/unsubscribe` | `{"endpoint"}`: removes it |
 | `GET /api/push/gone` | `{"gone": [tag]}`: the tags of the notifications withdrawn lately |
-| `POST /api/push/presence` | `{"page", "visible"}`: a page says it is visible; nothing is pushed while one is, and a deploy waits to restart the app. The chat screen, while its stream is up, sends it when the stream asks, and the open stream stands for the deploy |
+| `POST /api/push/presence` | `{"page", "visible"}`: a page says it is visible; nothing is pushed while one is, and a deploy waits to restart the app. A page whose stream is up sends it when the stream asks, and the open stream stands for the deploy |
 | `PUT /api/prefs` | merge the given keys into them, as `application/json`; returns the result |
 | `POST /api/read` | `{"name": "<session name>"}` as `application/json` (403 cross-origin, 415 other types, 413 over 4 KB, 400 bad body, 404 no live session by that name): the owner opened that session, so its read marker in `state_dir/read-state.json` moves up to its latest reply (the chat session's: its latest reply the owner would see); returns `{ok, name, moved}` (*The unread reply count*) |
 | `GET /api/spawn/options` | (every `/api/spawn` route is the owner's: another account gets `403` `owner only`, *The owner's accounts*) what the New session form offers: `projects` (`[{key, title}]`, the project pages; the form no longer reads them, `GET /api/spawn/projects` is its list), `dirs`, `lanes`, `efforts`, `models` (`opus`, `sonnet`, `haiku`, `fable`), `defaults` (`{lane, model, effort}`: what a spawn with none chosen follows, for "use default (<value>)": sala's default lane from `sala lane --json`, the model and effort from `settings.json`; `""` when unreadable), `nameMax`, `mandateMax`, `error` (why the list is empty, else null); never cached |
