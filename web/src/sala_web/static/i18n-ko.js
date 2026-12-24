@@ -1139,6 +1139,7 @@ window.SALA_I18N_KO = {
   "v3.menu.nameSave": "\uc800\uc7a5",
   "v3.menu.notSignedIn": "\uc5ec\uae30\uc11c\ub294 \ub85c\uadf8\uc778\ud558\uc9c0 \uc54a\uc558\uc2b5\ub2c8\ub2e4",
   "v3.menu.board": "\ubcf4\ub4dc",
+  "v3.menu.runners": "\ub7ec\ub108",
   "v3.menu.sessions": "\uc138\uc158",
   "v3.menu.settings": "\uc124\uc815",
   "v3.menu.signOut": "\ub85c\uadf8\uc544\uc6c3",

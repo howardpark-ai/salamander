@@ -38,7 +38,7 @@ def routes(st, _live_and_sleeping, read_json_post, owned) -> list[Route]:
         body = await read_json_post(request)
         if isinstance(body, Response):
             return body
-        status, out = await run_in_threadpool(TAP.answer, request.path_params["key"], body, st.item_reader.token_path, st.item_reader.url_path)
+        status, out = await run_in_threadpool(TAP.answer, request.path_params["key"], body, st.item_reader.url_path)
         return JSONResponse(out, status_code=status, headers={"Cache-Control": "no-store"})
 
     async def tap_answer(request: Request) -> Response:
