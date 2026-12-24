@@ -504,7 +504,8 @@ def alert_ok(unit):
 
 def alert_walled(unit):
     """A walled job is a system unit under its own user, which cannot write here: its root hook hands this account the run's result and output. The record
-    line, the one retry (printed as `retry`: only root can start the unit) and the failure are a user job's."""
+    line, the one retry (printed as `retry`: only root can start the unit) and the failure are a user job's. `settled` is printed once stackshot has taken what
+    there was to say: without it the failure is not posted yet, or its item not closed."""
     import jobrun
     result = os.environ.get("SERVICE_RESULT", "success")
     status = os.environ.get("EXIT_STATUS", "")
@@ -531,6 +532,8 @@ def alert_walled(unit):
         log("%s: no run record written: %s" % (unit, e))
     if result == "success":
         alert_ok(unit)
+        if read_marker(unit) is None:
+            print("settled")
         return
     if read_marker(unit) is None:
         timer = os.environ.get("SALA_JOB_SWEEP_TIMER") or SWEEP_TIMER
@@ -545,7 +548,8 @@ def alert_walled(unit):
             print("retry")
             return
         log("%s failed: no retry, posting now (%s)" % (unit, why or "the marker could not be written"))
-    post_failed(unit, iso_z(end), project_of(unit))
+    if post_failed(unit, iso_z(end), project_of(unit)):
+        print("settled")
 
 
 ALERT_VERBS = {"failed": alert_failed, "ok": alert_ok, "retry": alert_retry, "walled": alert_walled}
@@ -554,7 +558,8 @@ ALERT_VERBS = {"failed": alert_failed, "ok": alert_ok, "retry": alert_retry, "wa
 def cmd_alert(args):
     if args == ["sweep"]:
         run = alert_sweep
-    elif len(args) == 2 and args[0] in ALERT_VERBS and UNIT_RE.match(args[1]) and ".." not in args[1]:
+    elif len(args) == 2 and args[0] in ALERT_VERBS and UNIT_RE.match(args[1]) and (args[0] == "walled" or ".." not in args[1]):
+        # a walled job's name may hold `..` (`a..b`, or `a.` before `.service`); UNIT_RE allows no slash and no leading dot, so it is still only a file name
         run = lambda: ALERT_VERBS[args[0]](args[1])
     else:
         print(USAGE["alert"], file=sys.stderr)

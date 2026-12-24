@@ -690,20 +690,26 @@ def report_run(cfg, unit, lines, env):
 
 def alert_rejected(cfg, rejected):
     """One failure for each new rejection, as a failed run's, and its success once it is no longer rejected. Its unit is a name of its own, so no run
-    of a job closes it. A file under alerted/ holds what was told; a report that did not run leaves no change, so the next pass makes it again."""
+    of a job closes it. A file under alerted/ means an alert may be open: it holds the reason once stackshot has taken the post, and it goes once stackshot
+    has taken the close. Until then each pass makes the call again."""
     folder = os.path.join(state_dir(), "alerted")
-    told = set(os.listdir(folder)) if os.path.isdir(folder) else set()
-    for key in sorted(set(rejected) ^ told):
+    noted = set(os.listdir(folder)) if os.path.isdir(folder) else set()
+    for key in sorted(set(rejected) | noted):
         new = key in rejected
+        note = state_file("alerted", key)
+        if new and read(note):
+            continue
+        if new:
+            write(note, "")   # before the post: a pass that stops half way still closes it
         # 78 (EX_CONFIG): posted at once, with no retry
         env = {"SERVICE_RESULT": "exit-code" if new else "success", "EXIT_CODE": "exited", "EXIT_STATUS": "78" if new else "0"}
         p = report_run(cfg, "sala-wall-refused-%s.service" % key, "refused: %s\n" % rejected[key] if new else "", env)
-        if p.returncode != 0:
+        if "settled" not in (p.stdout or "").splitlines():
             continue
         if new:
-            write(state_file("alerted", key), rejected[key] + "\n")
+            write(note, rejected[key] + "\n")
         else:
-            remove(state_file("alerted", key))
+            remove(note)
 
 
 def apply(cfg, dry=False):
