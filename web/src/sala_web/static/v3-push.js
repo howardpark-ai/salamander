@@ -23,21 +23,24 @@
   const post = (path, body, more) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), ...more });
 
   /* ---- visibility ---- */
-  // the chat screen's stream is opened under this same id, so the server knows which page it asks (live.js; the terminal page has none)
+  // the page's stream is opened under this same id, so the server knows which page it asks (live.js)
   const PAGE = window.SalaLive ? SalaLive.page : Math.random().toString(36).slice(2) + Date.now().toString(36);
   const say = (visible) => post("api/push/presence", { page: PAGE, visible }, { keepalive: true }).catch(() => {});
   function beat() { say(!document.hidden); }
   // closes this browser's notices that were handled elsewhere: no push may be silent here, so the page does it when it is open
   let pruned = 0;
-  async function prune() {
+  async function prune(known) {   // the withdrawn tags, when the stream carried them
     pruned = Date.now();
     if (app || !able) return;
     const reg = await navigator.serviceWorker.getRegistration();
     const shown = reg ? await reg.getNotifications() : [];
     if (!shown.length) return;
-    const r = await fetch("api/push/gone", { cache: "no-store" });
-    if (!r.ok) return;
-    const { gone } = await r.json();
+    let gone = known;
+    if (!gone) {
+      const r = await fetch("api/push/gone", { cache: "no-store" });
+      if (!r.ok) return;
+      ({ gone } = await r.json());
+    }
     for (const n of shown) if (gone.includes(n.tag)) n.close();
   }
   const owner = document.documentElement.dataset.owner !== "0";
@@ -46,12 +49,14 @@
     prune().catch(() => {});
     setInterval(() => {
       if (document.hidden) return;
-      if (!window.SalaLive?.serving()) beat();
+      if (window.SalaLive?.serving()) return;   // the stream asks "here" and carries the withdrawn tags
+      beat();
       if (Date.now() - pruned >= 60000) prune().catch(() => {});
     }, 10000);
     document.addEventListener("visibilitychange", () => { beat(); if (!document.hidden) prune().catch(() => {}); });
     window.addEventListener("pagehide", () => say(false));
     window.SalaLive?.on("here", () => { say(!document.hidden); });
+    window.SalaLive?.on("gone", (doc) => prune(doc?.gone));
   }
 
   /* ---- the switch ---- */

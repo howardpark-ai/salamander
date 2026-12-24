@@ -14,6 +14,8 @@ async function openShellSession() {
   } catch { /* the frame loads anyway: ttyd's own "No tmux session named ..." says what is missing */ }
   finally { clearTimeout(timer); }
 }
+// the stream answers the server's ask whether the page is looked at (v3-push.js posts no beat of its own while it is up)
+window.SalaLive?.source("api/stream?watch=gone", { reopen: true });
 (async function () {
   const arg = new URLSearchParams(location.search).get("arg") || "";
   let base = ((u) => u.pathname + u.search)(new URL("tty/?arg=", document.baseURI)), shellSession = "";   // the page's own base: a path prefix is in it

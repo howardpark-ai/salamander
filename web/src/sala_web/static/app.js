@@ -3432,6 +3432,7 @@ let overviewTab = "sessions";
 function setOverviewTab(tab) {
   const was = overviewTab;
   overviewTab = tab;
+  liveSoon();   // the view's topics changed: the stream follows (also after a lane's page opened or closed, which names a tab next)
   $("#overview-pane").dataset.tab = tab;
   for (const t of OV_TABS) {
     const a = $("#ov-tab-" + t);
@@ -3460,6 +3461,7 @@ function setOverview(on) {
   $("#side-ovw").classList.toggle("selected", on);
   if (on) { $("#side-ovw").setAttribute("aria-current", "page"); setTopMenu(false); overview.start(); }
   else { $("#side-ovw").removeAttribute("aria-current"); overview.stop(); }
+  liveSoon();
 }
 
 /* ---------- a session's address after a rename or a retire ----------
@@ -3747,11 +3749,13 @@ const reopen = { timer: null, delay: 1000 };
 /* A page reads the sessions, the chat's marks, the board and the config on its stream's word, not on a timer (live.js, /api/stream): an open
    session's stream carries the topics too, and with none to stream (a list page, a session that sleeps or is gone) they come on a stream of
    their own. */
-const LIVE_WATCH = "rows,chat,board,config";
+const LIVE_WATCH = "rows,chat,board,config,gone";
 const resting = () => !!window.SalaLive && SalaLive.serving();   // the stream says what changed: a timer asks nothing
 const topicStream = { es: null, url: "" };
 function liveSync() {
-  const url = window.SalaLive && !state.es ? `api/stream?watch=${LIVE_WATCH}` + (state.sleepView ? `,outbox&name=${encodeURIComponent(state.sleepView)}` : "") : "";
+  const ov = overview.watch();
+  const url = window.SalaLive && !state.es ? `api/stream?watch=${[LIVE_WATCH, ...ov.topics, ...(state.sleepView ? ["outbox"] : [])].join(",")}`
+    + (state.sleepView ? `&name=${encodeURIComponent(state.sleepView)}` : "") + (ov.lane ? `&lane=${encodeURIComponent(ov.lane)}` : "") : "";
   if (url === topicStream.url) return;
   topicStream.es?.close();
   topicStream.url = url;
@@ -3761,6 +3765,7 @@ function liveSync() {
 const liveSoon = () => queueMicrotask(liveSync);
 for (const [topic, read] of Object.entries({
   rows: async () => { const r = await refreshSessions(); return r !== false && !r?.failed; }, chat: () => loadChatMarks(), config: () => checkVersion(),
+  board: () => (document.body.classList.contains("new-open") ? loadBoard() : true),
   outbox: () => SalaWaiting.tick(), dialog: () => window.SalaQuestionCard?.poll(),
   logincard: () => window.SalaLoginCard?.poll(), usagecard: () => window.SalaUsageCard?.poll(),
 })) window.SalaLive?.on(topic, read);
@@ -5836,7 +5841,7 @@ paintShellTip();
   // a hidden page asks nothing; it refreshes when it is shown again (below). The stream stands for the sessions, version and marks timers (resting)
   setInterval(() => { if (!document.hidden && !resting()) refreshSessions(); }, 10000);
   setInterval(() => { if (!document.hidden && !resting()) checkVersion(); }, 60000);   // shown again, it checks at once (checkSoon)
-  setInterval(() => { if (!document.hidden && document.body.classList.contains("new-open")) loadBoard(); }, BOARD_MS);
+  setInterval(() => { if (!document.hidden && !resting() && document.body.classList.contains("new-open")) loadBoard(); }, BOARD_MS);
   setInterval(() => { if (!resting()) pollChatMarks(); }, CHAT_MARKS_MS);   // whether or not the chat session is open
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;

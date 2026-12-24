@@ -1,9 +1,9 @@
 "use strict";
 /* The sessions overview, a view of index.html's main area (/overview): every live session's project, role, status,
-   model and lane, from api/overview every 10 s; above it, each account lane's usage limits from api/quota every 60 s,
-   and the API key's spend (metered and sdk lanes) from api/credit every 15 minutes, the server's cache age, and the
-   AWS lanes' month-to-date spend (an estimate at list prices) from api/spend every 60 s. It polls
-   only while shown: app.js calls overview.start() when the view opens and overview.stop() when it leaves. laneLabel
+   model and lane, from api/overview; above it, each account lane's usage limits from api/quota,
+   and the API key's spend (metered and sdk lanes) from api/credit, and the
+   AWS lanes' month-to-date spend (an estimate at list prices) from api/spend. The page's stream (live.js)
+   says when one changed and carries the cards' answers; the timers here ask only while no stream is up, and only while shown: app.js calls overview.start() when the view opens and overview.stop() when it leaves. laneLabel
    and modelLabel come from shared.js. Everything else stays inside this closure, so nothing clashes with app.js's names. */
 const overview = (() => {
 const REFRESH_MS = 10000;
@@ -382,9 +382,11 @@ async function load() {
     renderNote();
     render();
     laneRender();
+    return true;
   } catch (e) {
     sp.note = { key: "ov.err.sessions", vars: { msg: e.message }, bad: true };
     renderNote();
+    return false;
   }
 }
 
@@ -1232,6 +1234,15 @@ async function loadCards(which = { quota: true, credit: true, spend: true, bedro
     which.spend ? getJson("api/spend").catch((e) => ({ error: tl("ov.err.awsSpend", { msg: e.message }), local: { key: "ov.err.awsSpend", msg: e.message }, failed: true })) : null,
     which.bedrock ? getJson("api/bedrock-key").catch(() => undefined) : undefined,   // a failed ask keeps the last answer's card; no answer ever: no card
   ]);
+  applyCards(q, c, w, b);
+  const again = { bedrock: !!(b && b.refreshing), quota: !!(q && q.ok && (q.ok.lanes || []).some((l) => l.refreshing)), credit: !!(c && c.refreshing), spend: !!(w && w.refreshing) };
+  if ((again.quota || again.credit || again.spend || again.bedrock) && sp.active && sp.tries++ < FOLLOW_MAX) {
+    clearTimeout(sp.follow);
+    sp.follow = setTimeout(() => loadCards(again, true), FOLLOW_MS);
+  }
+}
+// the answers that came (null or undefined: none this time) into the cards they belong to
+function applyCards(q, c, w, b) {
   if (q && q.ok) {
     sp.quota = q.ok.lanes || [];
     sp.qcards = sp.quota.map((q) => quotaCard(q));
@@ -1247,13 +1258,8 @@ async function loadCards(which = { quota: true, credit: true, spend: true, bedro
     sp.spend = w.failed ? (sp.spend ? { ...sp.spend, error: w.error, local: w.local } : { pending: true, error: w.error, local: w.local }) : w;
     sp.scards = SPEND_LANES.map((lane) => spendCard(lane, spendOf(lane, sp.spend)));
   }
-  if (which.bedrock && b !== undefined) { sp.bedrock = b; sp.bcard = bedrockCard(b); }
+  if (b !== undefined) { sp.bedrock = b; sp.bcard = bedrockCard(b); }
   drawCards();
-  const again = { bedrock: !!(b && b.refreshing), quota: !!(q && q.ok && (q.ok.lanes || []).some((l) => l.refreshing)), credit: !!(c && c.refreshing), spend: !!(w && w.refreshing) };
-  if ((again.quota || again.credit || again.spend || again.bedrock) && sp.active && sp.tries++ < FOLLOW_MAX) {
-    clearTimeout(sp.follow);
-    sp.follow = setTimeout(() => loadCards(again, true), FOLLOW_MS);
-  }
 }
 
 /* A LANE'S DETAILS PAGE (/lane/<id>, a view of the same pane as the overview, so it polls what the overview polls
@@ -1369,6 +1375,9 @@ async function laneLoad() {
   } catch (e) {
     if (sp.lane !== l) return;
     l.error = e.message;
+    l.loaded = true;
+    laneRender();
+    return false;
   }
   l.loaded = true;
   laneRender();
@@ -1389,10 +1398,21 @@ function schedule() {
   clearInterval(sp.timer);
   clearInterval(sp.qtimer);
   clearInterval(sp.ctimer);
-  sp.timer = setInterval(() => { if (!document.hidden && agentsShown()) load(); }, REFRESH_MS);
-  sp.qtimer = setInterval(() => { if (!document.hidden) { loadCards({ quota: true, spend: true, bedrock: true }); laneLoad(); } }, QUOTA_MS);
-  sp.ctimer = setInterval(() => { if (!document.hidden) loadCards({ credit: true }); }, CREDIT_MS);
+  const asks = () => !document.hidden && !window.SalaLive?.serving();   // the stream says what changed: a timer asks nothing
+  sp.timer = setInterval(() => { if (asks() && agentsShown()) load(); }, REFRESH_MS);
+  sp.qtimer = setInterval(() => { if (asks()) { loadCards({ quota: true, spend: true, bedrock: true }); laneLoad(); } }, QUOTA_MS);
+  sp.ctimer = setInterval(() => { if (asks()) loadCards({ credit: true }); }, CREDIT_MS);
 }
+// what the view as it stands wants from the page's stream (app.js liveSync)
+function watch() {
+  if (!sp.active) return { topics: [], lane: null };
+  return { topics: [...(agentsShown() ? ["overview"] : []), "quota", "credit", "spend", "bedrock", ...(sp.lane ? ["lane"] : [])], lane: laneId() };
+}
+for (const [topic, take] of Object.entries({
+  overview: () => load(), lane: () => laneLoad(),
+  quota: (doc) => applyCards({ ok: doc }), credit: (doc) => applyCards(null, doc), spend: (doc) => applyCards(null, null, doc),
+  bedrock: (doc) => applyCards(null, null, null, doc),
+})) window.SalaLive?.on(topic, (doc) => (sp.active ? take(doc) : true));
 // the lane names (sala's, api/lane-names) are asked again with every refresh; a label that changes (sala renamed a lane) is drawn at once from the answers the cards already hold
 function refreshAll() { load(); loadCards(); laneLoad(); schedule(); loadLaneNames().then((changed) => { if (changed && sp.active) { load(); loadCards(); laneLoad(); } }); }
 document.addEventListener("visibilitychange", () => { if (sp.active && !document.hidden) refreshAll(); });
@@ -1407,7 +1427,7 @@ SalaI18n.onChange(() => {
   else laneRender();
 });
 
-// the view opens: read everything now, then poll; it leaves: stop polling (what it showed stays for the next open)
+// the view opens: read everything now; it leaves: stop the fallback timers (what it showed stays for the next open)
 function start() {
   if (sp.active) return;
   sp.active = true;
@@ -1428,5 +1448,5 @@ function redraw() { if (sp.loaded) render(); }
 function recards() { if (sp.ccard) { buildCards(); drawCards(); } }
 // a pull to refresh (v3-pull.js): the rows, the cards and, on a lane's page, its record
 const refresh = () => Promise.all([load(), loadCards(), laneLoad()]).then(() => {});
-return { start, stop, back, refresh, showLane, laneId, redraw, regroup, recards };
+return { start, stop, back, refresh, showLane, laneId, redraw, regroup, recards, watch };
 })();
