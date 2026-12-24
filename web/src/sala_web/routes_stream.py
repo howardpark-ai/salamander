@@ -34,6 +34,7 @@ from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
+from . import chatrendered as RN
 from . import livehub as LH
 from . import lanes as LN
 from . import outbox as OB
@@ -150,7 +151,7 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
         **{name: card(name) for name in CARD_TOPICS},
         "gone": LH.Topic(gone_doc, every=SLOW_S, stamp=lambda: LH.file_stamp(notifier.path), owner=True, push=True),
         "chat": LH.Topic(chat_read, every=25.0, look=1.0, gap=1.0, push=True,
-                         stamp=lambda: (PS.stamp(state, chat_session()), LH.dir_stamp(PM._dir(state)))),
+                         stamp=lambda: (PS.stamp(state, chat_session()), LH.dir_stamp(PM._dir(state)), LH.file_stamp(state / RN.LOG_NAME))),
         "board": LH.Topic(board_doc, every=lambda d: 2.0 if d is not None and (d.get("refreshing") or d.get("pending")) else 60.0, push=True),
         "config": LH.Topic(config_doc, every=60.0, stamp=lambda: LH.file_stamp(config_path()), push=True),
         "push": LH.Topic(push_doc, every=60.0, stamp=lambda: LH.file_stamp(notifier.store.subs_path), owner=True),
@@ -191,7 +192,8 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
         lane = q.get("lane", "")
         if not LN.LANE_ID_RE.match(lane):
             watch = [t for t in watch if t != "lane"]
-        if s0 is None or not chat_session() or not SR.is_ref(s0, chat_session()):
+        of_chat = s0 is not None and bool(chat_session()) and SR.is_ref(s0, chat_session())   # this stream's open session is the chat session
+        if not of_chat:
             watch = [t for t in watch if t != "thread"]
         host = request.headers.get("host", "")
         render = RENDER_HEADER in request.headers
@@ -248,9 +250,11 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                         yield sse("changed", {"topic": "here"})
                 if feed is not None:
                     async for event, data in feed.step(now):
-                        if "thread" in topics and event in ("append", "status", "outbox"):   # the thread and the strip say it: read them again
-                            hub.poke(f"thread:{path_prefix()}:{host}")
-                            hub.poke(f"chat:{path_prefix()}")
+                        if of_chat and event in ("append", "status", "outbox"):   # the thread and the strip say it: read them again
+                            if "thread" in topics:
+                                hub.poke(f"thread:{path_prefix()}:{host}")
+                            if "chat" in topics:    # the strip's counts come from the transcript, which its stamp does not cover
+                                hub.poke(f"chat:{path_prefix()}")
                         yield sse(event, data)
                     if feed.gone:
                         return
@@ -282,24 +286,24 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                         fp, gap = hub.look(key, t, since=hub_opened if t.push and not render and topic not in sent else None), t.gap
                     if fp is None or sent.get(topic) == fp:
                         continue
-                    if topic in sent:
-                        if now - told.get(topic, float("-inf")) < gap:
-                            continue
-                        told[topic] = now
-                    sent[topic] = fp
+                    if topic in sent and now - told.get(topic, float("-inf")) < gap:
+                        continue
                     if key is not None:
                         doc = hub.doc(key)
                     elif topic == "outbox" and not render:
                         doc = await routes_outbox.list_doc(st, session_named, name)
+                    word = {"topic": topic}
                     if doc is not None and not render:
                         allowed = await run_in_threadpool(guards)     # asked again: nothing leaves a sign-in that has ended
                         if allowed is None:
                             return
                         if topic not in allowed[1]:
-                            continue
-                        yield sse("changed", _carried(topic, doc, zipped))
-                    else:
-                        yield sse("changed", {"topic": topic})
+                            continue        # nothing was said, so nothing is recorded: it is said when the topic is allowed again
+                        word = _carried(topic, doc, zipped)
+                    if topic in sent:
+                        told[topic] = now
+                    sent[topic] = fp
+                    yield sse("changed", word)
                 if now - ping_at >= PING_S:
                     ping_at = now
                     yield sse("ping", {})

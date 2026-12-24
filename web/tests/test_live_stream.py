@@ -25,6 +25,8 @@ from urllib.parse import urlsplit
 import pytest
 
 from conftest import SID, transcript_line
+from sala_web import chatpage as CP
+from sala_web import chatrendered as RN
 from sala_web import livehub as LH
 from sala_web import notify as NF
 from sala_web import routes_logincard as RL
@@ -384,6 +386,33 @@ def test_the_open_chat_is_carried_as_the_thread_reads_it(live):
     assert stream.wait(lambda s: "thread" in s.topics(at) and "A second demo reply." in json.dumps(got(s, "thread")), timeout=20), stream.events[at:]
 
 
+def test_the_chats_strip_is_sent_when_the_open_transcript_grows_without_the_thread_watched(live, monkeypatch):
+    monkeypatch.setitem(globals(), "FAST", 1.0)   # real time: the chat answer is otherwise read again only every 25 s
+    stream = live.open(watch="chat")
+    opened(stream, "chat")
+    before = got(stream, "chat")["keptLines"]
+    at = stream.mark()
+    with live.transcript.open("a") as f:   # a turn another session's message started: the chat view keeps it back, and the strip counts it
+        line = json.loads(transcript_line("user", [{"type": "text", "text": "Another Claude session sent a message:\nfrom: demo-other\n\nBuild please."}], "u-9"))
+        line["timestamp"] = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())   # the strip counts today's
+        f.write(json.dumps(line) + "\n")
+    assert stream.wait(lambda s: "chat" in s.topics(at), timeout=8), stream.events[at:]
+    assert got(stream, "chat")["keptLines"] == route(live, "/api/chat")[1]["keptLines"] > before
+
+
+def test_the_chats_strip_is_sent_again_after_a_reply_is_reported_seen(live, monkeypatch):
+    monkeypatch.setitem(globals(), "FAST", 1.0)
+    assemble, log = CP.assemble, live.settings.sala_state_dir / RN.LOG_NAME   # stands for the rows that read the delivered log
+    monkeypatch.setattr(CP, "assemble", lambda **kw: {**assemble(**kw), "logged": log.stat().st_size if log.exists() else 0})
+    stream = live.open(watch="chat", pid=False)
+    opened(stream, "chat")
+    assert got(stream, "chat")["logged"] == 0
+    at = stream.mark()
+    assert RN.record(live.settings.sala_state_dir, "me", [{"id": "a-1", "kind": "assistant", "text": "The demo build passed."}]) == 1
+    assert stream.wait(lambda s: "chat" in s.topics(at), timeout=8), stream.events[at:]
+    assert got(stream, "chat")["logged"] > 0
+
+
 def test_a_stream_for_another_session_than_the_chats_carries_no_thread(live, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", "another")
     stream = live.open(watch="rows,thread")
@@ -442,6 +471,26 @@ def test_no_answer_leaves_a_sign_in_that_has_ended(live, monkeypatch):
     live.screen = DIALOG_PANE
     assert stream.ended.wait(6), stream.events[at:]
     assert "changed" not in stream.names(at), stream.events[at:]
+
+
+def test_an_answer_the_guard_held_back_is_sent_when_its_topic_is_allowed_again(live, monkeypatch):
+    monkeypatch.setattr(RS, "GUARD_S", 3600.0)     # only the check made before an answer goes is left
+    on, real = [True], RS.card_on
+    monkeypatch.setattr(RS, "CARD_SWITCH", {**RS.CARD_SWITCH, "board": "DEMO_BOARD_SWITCH"})   # a switch the test can turn
+    monkeypatch.setattr(RS, "card_on", lambda name: on[0] if name == "DEMO_BOARD_SWITCH" else real(name))
+    stream = live.open(watch="board")
+    opened(stream, "board")
+    on[0] = False
+    at, reads = stream.mark(), live.reads["board"]
+    live.board = {"items": [], "note": "two"}
+    deadline = time.monotonic() + 20
+    while live.reads["board"] == reads and time.monotonic() < deadline:
+        time.sleep(0.1)
+    time.sleep(2)          # the new answer is read, and the stream has looked at it
+    assert live.reads["board"] > reads and stream.topics(at) == [], stream.events[at:]
+    on[0] = True
+    assert stream.wait(lambda s: "board" in s.topics(at), timeout=4), stream.events[at:]
+    assert got(stream, "board") == live.board
 
 
 def test_the_key_door_stream_ends_when_the_proxy_key_changes(live, monkeypatch):
