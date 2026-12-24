@@ -261,13 +261,19 @@ echo "$out" | grep -q 'sala reboot --dry-run --poweroff — paused at' && ok "th
 SB="$HOME/stubbin"; mkdir -p "$SB"; PCALLS="$HOME/power-calls.txt"; : > "$PCALLS"
 for c in sudo shutdown poweroff halt reboot; do printf '#!/bin/sh\necho "%s $*" >> "%s"\nexit "${STUB_RC:-0}"\n' "$c" "$PCALLS" > "$SB/$c"; chmod +x "$SB/$c"; done
 # systemctl too, or a machine that holds hp-poweroff.service would be powered off: no unit unless $SB/unit.installed, a start
-# fails with UNIT_ERR when set, and every call that is not about power goes to the real one
+# fails with UNIT_ERR when set (STUB_CUT=1: the whole process group is ended mid-wait, as a closed terminal does), UNIT_STATE and
+# UNIT_JOB are what `show` says; any other call naming a power unit is refused, and the rest goes to the real one
+TPG=$(ps -o pgid= -p $$ | tr -d ' ')   # the suite's own process group, which the STUB_CUT stub never signals
 cat > "$SB/systemctl" <<EOF
 #!/bin/sh
 case "\$*" in
   "cat hp-"*) [ -e "$SB/unit.installed" ]; exit ;;
-  "--no-ask-password start hp-"*) echo "systemctl \$*" >> "$PCALLS"; [ -z "\${UNIT_ERR:-}" ] && exit 0; echo "\$UNIT_ERR" >&2; exit 1 ;;
+  "--no-ask-password start hp-"*) echo "systemctl \$*" >> "$PCALLS"
+    if [ -n "\${STUB_CUT:-}" ]; then [ "\$(ps -o pgid= -p \$\$ | tr -d ' ')" != "$TPG" ] && kill -TERM 0; exit 1; fi
+    [ -z "\${UNIT_ERR:-}" ] && exit 0; echo "\$UNIT_ERR" >&2; exit 1 ;;
+  "show -p ActiveState -p Job hp-"*) printf 'ActiveState=%s\nJob=%s\n' "\${UNIT_STATE:-failed}" "\${UNIT_JOB:-}"; exit 0 ;;
   is-system-running) echo "\${SYS_STATE:-running}"; exit 0 ;;
+  *hp-reboot*|*hp-poweroff*) echo "stub: refused: systemctl \$*" >&2; exit 1 ;;
 esac
 exec $(command -v systemctl || echo true) "\$@"
 EOF
@@ -280,7 +286,7 @@ grep -qx 'mode=poweroff' "$RMK" && grep -q '^boot_id=' "$RMK" && grep -q '^pause
 echo "$out" | grep -q 'power-off marker written; powering off now' && ok "the run says power-off" || bad "no power-off line: $(echo "$out" | tail -3)"
 [ "$(awk -F= '$1=="mode"{print $2}' "$SALA_LOG_DIR/salamander-reboot.state")" = "--go --poweroff" ] && ok "the state records the mode" || bad "state: $(cat "$SALA_LOG_DIR/salamander-reboot.state")"
 SALA_REBOOT_HOOKS="t=$HOME/hook" "$SALA" reboot --status 2>&1 | grep -q 'last run: --go --poweroff' && ok "--status shows the power-off mode" || bad "status line: $(SALA_REBOOT_HOOKS="t=$HOME/hook" "$SALA" reboot --status 2>&1 | tail -2)"
-rm -f "$RMK"; ledger_unfreeze test >/dev/null; echo running > "$HOME/hook.state"
+rm -f "${RMK:?}"; ledger_unfreeze test >/dev/null; echo running > "$HOME/hook.state"
 : > "$PCALLS"; : > "$HOME/hook.log"; : > "$POSTS"
 out=$(STUB_RC=1 PATH="$SB:$PATH" SALA_REBOOT_HOOKS="t=$HOME/hook" "$SALA" reboot --go --poweroff 2>&1); rc=$?
 [ "$rc" != 0 ] && echo "$out" | grep -q 'HALTED: the power-off command was refused (sudo) — no power-off; rolling back' && [ ! -e "$RMK" ] && [ ! -e "$SALA_LEDGER_FREEZE" ] && ok "a refused sudo halts with the rollback: marker removed, freeze lifted" || bad "refused: rc=$rc marker=$([ -e "$RMK" ] && echo yes || echo no) $(echo "$out" | tail -3)"
@@ -296,10 +302,10 @@ for xa in "--go --dry-run" "--go --dry-run --poweroff" "--go --check --poweroff"
 done
 out=$(PATH="$SB:$PATH" SALA_CGROUP_FILE=/dev/null SALA_REBOOT_HOOKS="t=$HOME/hook" "$HOME/anc/claude" "$SALA" reboot --dry-run 2>&1); rc=$?
 [ "$rc" != 0 ] && echo "$out" | grep -q "sala op reboot --from" && [ ! -s "$PCALLS" ] && ok "a session's plain reboot --dry-run: still guarded, as before" || bad "session plain reboot --dry-run: rc=$rc $(echo "$out" | tail -2)"
-rm -f "$RMK"; ledger_unfreeze test >/dev/null; echo running > "$HOME/hook.state"; : > "$PCALLS"
+rm -f "${RMK:?}"; ledger_unfreeze test >/dev/null; echo running > "$HOME/hook.state"; : > "$PCALLS"
 out=$(PATH="$SB:$PATH" SALA_REBOOT_HOOKS="t=$HOME/hook" "$HOME/anc/claude" "$SALA" reboot --go --dry-run --poweroff 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -qx 'sudo -n systemctl poweroff' "$PCALLS" && ok "from the queue's runner unit, reboot --go --dry-run --poweroff still runs (sudo stubbed)" || bad "runner reboot --go --dry-run --poweroff: rc=$rc $(cat "$PCALLS") $(echo "$out" | tail -2)"
-rm -f "$RMK"; ledger_unfreeze test >/dev/null; echo running > "$HOME/hook.state"
+rm -f "${RMK:?}"; ledger_unfreeze test >/dev/null; echo running > "$HOME/hook.state"
 [ "$(<"$HOME/hook.state")" = running ] && ok "the hook was started again" || bad "hook state: $(<"$HOME/hook.state")"
 
 echo "== reboot --go: the last act is hp-reboot / hp-poweroff where the machine holds the unit, else sudo"
@@ -321,8 +327,20 @@ UNIT_ERR="Job for hp-reboot.service failed because the control process exited wi
 [ "$rc" != 0 ] && asked "systemctl --no-ask-password start hp-reboot.service" && echo "$out" | grep -q 'hp-reboot.service failed' && [ ! -e "$RMK" ] && ok "a unit that ran and failed halts the reboot; sudo does not get round it" || bad "unit failed: rc=$rc $(cat "$PCALLS") $(echo "$out" | tail -3)"
 UNIT_ERR="Job for hp-reboot.service canceled." SYS_STATE=stopping go
 [ "$rc" = 0 ] && asked "systemctl --no-ask-password start hp-reboot.service" && [ -e "$RMK" ] && ok "a start job the shutdown canceled counts as asked for: the marker stays" || bad "canceled by the shutdown: rc=$rc $(echo "$out" | tail -3)"
-rm -f "$RMK"; ledger_unfreeze test >/dev/null; echo running > "$HOME/hook.state"
-unset -f go asked
+[ "$(PATH="$SB:$PATH" systemctl stop hp-reboot.service 2>&1)" = "stub: refused: systemctl stop hp-reboot.service" ] && ok "the stub passes no other call on a power unit to the real systemctl" || bad "stub passthrough"
+go; echo "$out" | grep -q 'starting hp-reboot.service: it first waits for a running package upgrade' && ok "the run says the unit may wait for an upgrade" || bad "no waiting line: $(echo "$out" | tail -3)"
+queued() { [ "$rc" = 0 ] && grep -qx 'queued_unit=hp-reboot.service' "$RMK" && echo "$out" | grep -q 'the reboot is still queued' && ! echo "$out" | grep -q HALTED && [ "$(<"$HOME/hook.state")" = stopped ] && [ -e "$SALA_LEDGER_FREEZE" ]; }
+UNIT_ERR="Failed to wait for response: Connection reset by peer" UNIT_STATE=activating UNIT_JOB=7 go
+queued && ok "a lost start client with the unit still activating: queued, no rollback, marker and freeze stay" || bad "lost client: rc=$rc $(echo "$out" | tail -4)"
+for st in activating failed; do
+    : > "$POSTS"; PATH="$SB:$PATH" UNIT_STATE=$st "$SALA" watch >/dev/null 2>&1
+    if [ $st = activating ]; then [ -e "$RMK" ] && [ -e "$SALA_LEDGER_FREEZE" ] && ok "watch leaves a queued reboot's marker and freeze, its process gone" || bad "watch, still queued: marker=$([ -e "$RMK" ] && echo yes || echo no) freeze=$([ -e "$SALA_LEDGER_FREEZE" ] && echo yes || echo no)"
+    else [ ! -e "$RMK" ] && [ ! -e "$SALA_LEDGER_FREEZE" ] && grep -q 'The queued reboot did not happen' "$POSTS" && ok "the unit failed later: watch clears the marker and the freeze, and says so" || bad "watch, failed: marker=$([ -e "$RMK" ] && echo yes || echo no) posts: $(cat "$POSTS")"; fi
+done
+rm -f "${RMK:?}"; ledger_unfreeze test >/dev/null; echo running > "$HOME/hook.state"; : > "$PCALLS"
+out=$(STUB_CUT=1 UNIT_STATE=activating PATH="$SB:$PATH" SALA_REBOOT_HOOKS="t=$HOME/hook" setsid -w "$SALA" reboot --go 2>&1); rc=$?
+queued && ok "interrupted during the wait: marker kept, what is pending is said" || bad "interrupted: rc=$rc $(echo "$out" | tail -4)"
+unset -f go asked queued
 rm -rf "$SB"
 
 echo "== sala restore NAME: the tmux session in the row's cwd, then resumed by uuid"
