@@ -94,6 +94,8 @@ class FakeStackshot:
         self.request_items_reply: tuple[int, object] | None = None
         # the answer verb (`POST /client/answer`, a tap on a decision card): a forced answer; with none it takes the answer ({"sent": "decision"})
         self.answer_reply: tuple[int, object] | None = None
+        # like the real board, the answer verb takes a pass of sala's key and nothing else: the machine token is 403, any other bearer 401
+        self.answer_pass = "ssp_standin-answer-pass"
         # one board item (`GET /client/items/<key>`, bodies keyed by the number as text), a forced answer and a delay; an unknown key is a 404
         self.items: dict[str, object] = {}
         self.item_reply: tuple[int, object] | None = None
@@ -104,6 +106,7 @@ class FakeStackshot:
         self.canvases: dict[str, object] = {}
         self.canvas_reply: tuple[int, object] | None = None
         self.canvas_delay = 0.0
+        self.refused: list[str] = []          # what each refused call of the answer verb carried
         self._lock = threading.Lock()
         outer = self
 
@@ -186,7 +189,12 @@ class FakeStackshot:
 
             def do_POST(self):
                 u = urlsplit(self.path)
-                if not self._auth():
+                if u.path == "/client/answer":
+                    bearer = self.headers.get("Authorization")
+                    if bearer != f"Bearer {outer.answer_pass}":
+                        outer.refused.append("machine token" if bearer == f"Bearer {outer.token}" else "other")
+                        return self._send(403 if bearer == f"Bearer {outer.token}" else 401, {"error": "refused: only sala's own key may answer"})
+                elif not self._auth():
                     return
                 n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(n) or b"{}")
