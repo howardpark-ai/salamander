@@ -20,6 +20,17 @@ body.jobs-open #jobs-pane { display: block; }
   color: var(--text); cursor: pointer; }
 #jobs-pane .jb-chip:hover { background: var(--hover); }
 #jobs-pane .jb-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: var(--accent); color: var(--link); font-weight: 600; }
+/* the views (buttons) and the tabs (an underlined row), each with its "i" */
+#jobs-pane .jb-views, #jobs-pane .jb-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 0; }
+#jobs-pane .jb-view, #jobs-pane .jb-tab { font: inherit; font-size: 15px; min-height: var(--ctl); background: transparent; color: var(--muted); cursor: pointer; }
+#jobs-pane .jb-view { padding: 4px 12px; border: 1px solid var(--faint); border-radius: 8px; }
+#jobs-pane .jb-view[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: var(--accent); color: var(--link); font-weight: 600; }
+#jobs-pane .jb-tabs { gap: 4px; border-bottom: 1px solid var(--border); }
+#jobs-pane .jb-tab { padding: 4px 8px; border: 0; border-bottom: 2px solid transparent; }
+#jobs-pane .jb-tab[aria-pressed="true"] { border-bottom-color: var(--accent); color: var(--text); font-weight: 600; }
+#jobs-pane .jb-views .jb-pop, #jobs-pane .jb-tabs .jb-pop { left: auto; right: 0; width: min(280px, 80vw); display: grid; gap: 8px; text-align: left; }
+#jobs-pane .jb-pop[hidden] { display: none !important; }
+#jobs-pane .jb-views .jb-exp, #jobs-pane .jb-tabs .jb-exp { margin-left: auto; }
 #jobs-pane button:focus-visible, #jobs-pane a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #jobs-pane .jb-empty { margin: 24px 0; padding: 16px; border: 1px dashed var(--border); border-radius: 8px; color: var(--muted); overflow-wrap: anywhere; }
 #jobs-pane .jb-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -42,6 +53,7 @@ body.jobs-open #jobs-pane { display: block; }
 #jobs-pane .jb-row { cursor: pointer; }
 #jobs-pane .jb-row:hover { background: var(--hover); }
 #jobs-pane .jb-fail td:first-child { box-shadow: inset 4px 0 0 var(--error); }
+#jobs-pane .jb-fail-once { outline: 2px solid var(--error); outline-offset: -2px; }
 #jobs-pane .jb-chev { box-sizing: border-box; width: 36px; height: 36px; padding: 0; border: 1px solid var(--faint); border-radius: 8px; background: transparent; color: var(--text);
   font: inherit; font-size: 17px; line-height: 1; cursor: pointer; }
 #jobs-pane .jb-chev:hover { background: var(--hover); }
@@ -67,6 +79,7 @@ body.jobs-open #jobs-pane { display: block; }
 #jobs-pane .jb-flagb[aria-expanded="true"] { border-bottom-color: var(--text); }
 @media (pointer: coarse) { #jobs-pane .jb-flagb { min-height: 44px; } }
 #jobs-pane .jb-swnote { margin-top: 4px; font-size: 12px; color: var(--muted); }
+#jobs-pane .jb-swnote.jb-exp { display: flex; }   /* "view only" is a button, on its own line under the state */
 #jobs-pane .jb-swcol { position: relative; }
 #jobs-pane .jb-swtip { position: absolute; left: 0; top: 100%; z-index: 3; box-sizing: border-box; width: 220px; margin-top: 4px; padding: 8px 12px; border: 1px solid var(--border);
   border-radius: 8px; background: var(--panel); color: var(--text); font-size: 13px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18); }
@@ -158,4 +171,6 @@ body.jobs-open #jobs-pane { display: block; }
   #jobs-pane .jb-sortphone { display: grid; }
   #jobs-pane .jb-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #jobs-pane .jb-page { padding: 12px 8px 48px; }
+  #jobs-pane .jb-tabs { gap: 0; flex-wrap: nowrap; }
+  #jobs-pane .jb-tab { font-size: 13px; padding: 4px 6px; }
 }

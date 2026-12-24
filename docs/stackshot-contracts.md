@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 91
+contract-version: 92
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -356,6 +356,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **89** — Wed Dec 23rd 2026. Interface 42 (the auto spawn door): the lead is looked up on the page `--project` names and, when that page does not list it, on its hub page, as the spawn gate looks up a new name; so a sub-page's key with the hub's lead is accepted. Nothing changes in the call.
 - **90** — Wed Dec 23rd 2026. New interface 44, the job record: `sala job add` now calls `client.py post job put <name> …` after it makes the units, and `sala job remove` calls `post job remove <name>`. Both are best effort.
 - **91** — Thu Dec 24th 2026. Interface 44 (job record): when `~/.config/stackshot/jobs/stackshot.toml` exists, the record calls of `sala job add` and `remove` set `STACKSHOT_CONFIG` to it; without it nothing changes.
+- **92** — Thu Dec 24th 2026. Interface 44 (job record): sala web now reads the records too (`client.py get jobs --all`, with the job sign-in), for the views and tabs of its Jobs page.
 
 ## How each entry reads
 
@@ -1325,10 +1326,10 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
 ## 44. Job record
 
 - **Direction**: sala → stackshot (CLI, on the machine the job runs on, `client.py post job`; `client.py` is found as for interface 18). Added in version 90.
-- **Mechanism**: `sala job add` calls `client.py post job put <name> --trigger repeating --description <text> --lane <lane> --project <page> --schedule <OnXxx=value> [--schedule …] --repo <checkout> --script <path> [--args <text>] --scope user [--class <class>] [--job-board <board>] [--runs-as <agent>]`; the client adds this machine and account. `sala job remove` calls `post job remove <name> --machine <short host name>`, and where the refusal says the machine is the job's `only machine`, `post job remove <name>`. `STACKSHOT_CLIENT_PASS` is taken out of the client's environment. When `~/.config/stackshot/jobs/stackshot.toml` exists, both calls set `STACKSHOT_CONFIG` to it, so the client reads the token and address of the folder that config names (the job sign-in: `~/.config/stackshot/jobs/`, mode 0700, with `client.token`, `client.url` and `stackshot.toml`); without it they take the machine's token. No other sala command reads that folder. Exit 0 is success and its output is shown; anything else is shown as a note with the command to run later.
-- **Owners**: sala `lib/unitjob.py` (`write_record`, `remove_record`). stackshot: `client.py` `job`, the job record's rules.
+- **Mechanism**: `sala job add` calls `client.py post job put <name> --trigger repeating --description <text> --lane <lane> --project <page> --schedule <OnXxx=value> [--schedule …] --repo <checkout> --script <path> [--args <text>] --scope user [--class <class>] [--job-board <board>] [--runs-as <agent>]`; the client adds this machine and account. `sala job remove` calls `post job remove <name> --machine <short host name>`, and where the refusal says the machine is the job's `only machine`, `post job remove <name>`. `STACKSHOT_CLIENT_PASS` is taken out of the client's environment. When `~/.config/stackshot/jobs/stackshot.toml` exists, both calls set `STACKSHOT_CONFIG` to it, so the client reads the token and address of the folder that config names (the job sign-in: `~/.config/stackshot/jobs/`, mode 0700, with `client.token`, `client.url` and `stackshot.toml`); without it they take the machine's token. Sala web's Jobs page reads the records with `client.py get jobs --all`, under the same two rules (`web/src/sala_web/jobrecords.py`, read behind the page's answer, kept 60 s; `SALA_WEB_JOB_RECORDS_CMD` replaces the command): one line a job a machine, eleven tab-separated fields (machine, account, name, class, trigger, board, member, runs-as, schedule, `enabled` | `disabled` | `archived`, description; `-` is empty), or `no job is recorded`. No other sala command reads that folder. Exit 0 is success and its output is shown; anything else is shown as a note with the command to run later.
+- **Owners**: sala `lib/unitjob.py` (`write_record`, `remove_record`), `web/src/sala_web/jobrecords.py`. stackshot: `client.py` `job`, the job record's rules.
 - **Absent or changed**: no `client.py` on the box, a refusal or a server not reached: the job is added or removed all the same, with the same exit status. A new record needs `--class`, which the server does not default.
-- **Test**: `tests/jobs.sh` (a stub client.py).
+- **Test**: `tests/jobs.sh` (a stub client.py), `web/tests/test_jobs_board.py` (the lines the page reads).
 - **Stable**: from version 90.
 
 ## Not an interface, but a name
