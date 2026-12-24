@@ -242,6 +242,9 @@ release --run 14
 reset; view MERGED "" "$MERGED_C"; cruns 1 "changes:completed:success" "suites:completed:cancelled"
 release --run 14; [ "$rc" = 1 ] && ! called "^deploy.sh $" && ok "a cancelled check run counts as a failure too" || bad "cancelled: rc=$rc $out"
 
+reset; view MERGED "" "$MERGED_C"; cruns 1 "${PASS3[@]}" "runner-guard-selftest:completed:failure"
+release --run 14; [ "$rc" = 0 ] && called "^deploy.sh $" && ok "the runner guard self-test, which fails by design, is not read as a failed check" || bad "guard selftest: rc=$rc $out"
+
 echo "== an already merged PR with nothing on main"
 reset; view MERGED "" "$MERGED_C"
 release --run 15

@@ -209,7 +209,8 @@ def replaced(old):
         new,name=flow(r),r.get("name","")
         if new and new[0]>mine[0] and new[1:]==mine[1:] and app(r)==app(old) and name not in own and "${{" not in name and shape.fullmatch(name): return True
     return False
-runs=[r for r in runs if not replaced(r)]
+# runner-guard-selftest.yml fails by design (the runner refuses its job), so its check is no verdict on the commit
+runs=[r for r in runs if not replaced(r) and r.get("name")!="runner-guard-selftest"]
 def bucket(r):
     if r.get("status")!="completed": return "pending"
     c=r.get("conclusion")
