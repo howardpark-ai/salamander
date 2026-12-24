@@ -137,6 +137,44 @@ def test_a_link_the_boards_own_script_claims_is_left_to_it(served, browser, monk
     chrome_in_place(browser, size)
 
 
+FRAMED = "(document.getElementById('board-frame').getAttribute('src') || '')"
+# forms the shell must leave to the browser or to the board; the listener added here runs after the shell's, sees what it did and stops the browser's own send
+LEFT_ALONE = """(() => { const main = document.querySelector('#board-fragment main'), out = [];
+  const see = (e) => { out.push(e.defaultPrevented); e.preventDefault(); };
+  addEventListener('submit', see);
+  for (const [form, button] of [['method="post"', ''], ['target="_blank"', ''], ['', 'formmethod="post"'], ['', 'formtarget="_blank"']]) {
+    main.insertAdjacentHTML('beforeend', '<form ' + form + '><button type="submit" ' + button + '>go</button></form>');
+    main.lastElementChild.requestSubmit(main.lastElementChild.firstElementChild);
+  }
+  removeEventListener('submit', see);
+  return out; })()"""
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_get_form_inside_the_fragment_is_the_shells_own_move(served, browser, monkeypatch, size):
+    at(browser, served, monkeypatch, size)
+    to_home(browser, size)
+    shows(browser, "/")
+    browser.evaluate("window.__marker = 'same page'; document.querySelector('#board-fragment #find input').value = 'two words'; document.querySelector('#board-fragment #chip').click(); ''")
+    query = "/search?q=two+words&w=week"
+    assert wait_for(browser, f"window.__marker === 'same page' && {FRAMED}.endsWith({BASE + query!r})", 20.0), browser.evaluate(f"[window.__marker || null, location.href, {FRAMED}]")
+    assert browser.evaluate("location.search") == "?" + query
+    chrome_in_place(browser, size)
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_form_sent_again_is_fetched_again_and_other_forms_are_left_alone(served, browser, monkeypatch, size):
+    at(browser, served, monkeypatch, size)
+    to_home(browser, size)
+    shows(browser, "/")
+    assert browser.evaluate(LEFT_ALONE) == [False, False, False, False]
+    browser.evaluate("window.__marker = 'same page'; document.querySelector('#board-fragment #find').setAttribute('action', ''); document.querySelector('#board-fragment #chip').click(); ''")
+    assert wait_for(browser, "window.__ssi === 2 && location.search === '??q=&w=week'", 20.0), browser.evaluate("[window.__ssi, location.href]")
+    browser.evaluate("document.querySelector('#board-fragment #find').setAttribute('action', ''); document.querySelector('#board-fragment #chip').click(); ''")   # the same address once more
+    assert wait_for(browser, "window.__ssi === 3", 20.0), browser.evaluate("[window.__ssi, location.href]")
+    assert browser.evaluate("window.__marker") == "same page"
+
+
 @pytest.mark.parametrize("size", SIZES)
 def test_chat_to_board_and_back_to_board_keeps_one_shell_page(served, browser, monkeypatch, size):
     at(browser, served, monkeypatch, size)
