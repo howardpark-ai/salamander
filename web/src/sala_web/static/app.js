@@ -3852,7 +3852,7 @@ const took = (doc, take, read) => (doc === undefined ? read() : take(doc));
 for (const [topic, fn] of Object.entries({
   rows: (doc) => took(doc, takeList, async () => { const r = await refreshSessions(); return r !== false && !r?.failed; }),
   chat: (doc) => took(doc, chatMarks, loadChatMarks),
-  config: (doc) => took(doc, (c) => { upd.lastCheck = Date.now(); applyConfig(streamed(c)); }, checkVersion),
+  config: (doc) => took(doc, (c) => { upd.lastCheck = Date.now(); const d = streamed(c); applyConfig(d); return d.asked; }, checkVersion),
   board: (doc) => took(doc, takeBoard, () => (document.body.classList.contains("new-open") ? loadBoard() : true)),
   outbox: (doc) => took(doc, (d) => SalaWaiting.take(d), () => SalaWaiting.tick()),
   dialog: (doc) => took(doc, (d) => window.SalaQuestionCard?.take(d), () => window.SalaQuestionCard?.poll()),
@@ -5347,7 +5347,7 @@ function applyConfig(c) {
 // An older answer never restyles the page over a newer one (the versions are hashes, so their order comes from when they were
 // asked for). Two reads of api/config can be answered out of order: of those, an earlier-asked one that comes in last keeps no
 // style version. A stream's answer can have been read before what the page has read since: a style version there that differs
-// only makes the page ask.
+// only makes the page ask (`asked`: how that went, for live.js to run a config message again when it failed).
 function latestRead(n, c) {
   if (n < upd.took) return { ...c, styles: "" };
   upd.took = n;
@@ -5355,8 +5355,7 @@ function latestRead(n, c) {
 }
 function streamed(d) {
   if (!d.styles || d.styles === upd.styles) return d;
-  checkVersion();
-  return { ...d, styles: "" };
+  return { ...d, styles: "", asked: checkVersion() };
 }
 async function checkVersion() {
   upd.lastCheck = Date.now();

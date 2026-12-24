@@ -140,6 +140,31 @@ def test_an_old_style_version_from_a_stream_does_not_bring_the_old_styles_back(s
     assert set(browser.evaluate(HREFS)) == {got["styles"]}
 
 
+# every EventSource the page opens is kept, so a test can put a message on the live one as the server would; the server's own config
+# message is noted, as one that lands after the test's would take its place
+KEEP_STREAMS = """window.__streams = []; window.EventSource = class extends EventSource {
+  constructor(...a) { super(...a); window.__streams.push(this); this.addEventListener('changed', (e) => { if (JSON.parse(e.data).topic === 'config') window.__told = 1; }); } };"""
+
+
+def test_a_stream_config_answer_whose_check_fails_is_asked_about_again(static_copy, served, browser):
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": KEEP_STREAMS})
+    open_chat(served, browser)
+    assert wait_for(browser, "window.__told")
+    style = static_copy / "style.css"
+    style.write_text(style.read_text() + "\n:root { --page-version-probe: 12px; }\n")
+    newer = browser.evaluate("fetch('api/config', { cache: 'no-store' }).then((r) => r.json()).then((c) => { window.__doc = c; return c.styles; })")
+    assert newer != browser.evaluate("LOADED_STYLES")
+    # the next read of api/config fails, once; then the stream brings the config with the newer style version
+    browser.evaluate("window.__failed = 0; const real = window.fetch; window.fetch = (url, o) => (url === 'api/config' && !window.__failed++ "
+                     "? Promise.reject(new TypeError('no answer')) : real(url, o)); "
+                     "window.__streams.find((s) => s.url.includes('api/stream') && s.readyState === 1)"
+                     ".dispatchEvent(new MessageEvent('changed', { data: JSON.stringify({ topic: 'config', doc: window.__doc }) })); ''")
+    assert wait_for(browser, "window.__failed > 0")
+    assert wait_for(browser, "getComputedStyle(document.documentElement).getPropertyValue('--page-version-probe').trim() === '12px'"), browser.evaluate("upd.styles")
+    assert wait_for(browser, f"{HREFS}.every((v) => v === upd.styles)")   # each old sheet goes once its copy has loaded
+    assert browser.evaluate("upd.styles") == newer and set(browser.evaluate(HREFS)) == {newer}
+
+
 def test_the_suffix_the_zone_and_the_shell_names_follow_the_server_without_a_reload(static_copy, served, browser, monkeypatch):
     open_chat(served, browser)
     assert browser.evaluate("document.querySelector('.brand').textContent") == "salamander"

@@ -185,7 +185,7 @@ def read_before_spy(env) -> list:
 def test_a_video_message_whose_row_is_far_back_in_a_long_transcript_becomes_delivered(env):
     """The row for the stored path is more than 120 messages back: the tail page alone never shows it."""
     e = queued_before(env, "", env.pid, S.proc_start(env.pid), uploads=(VIDEO_REF,))
-    append(transcript(env), [user_line(f"/srv/u/uploads/{VIDEO_REF}", e["sentAt"] + 400, "00000000-0000-4000-8000-0000000fffff")]
+    append_at_once(transcript(env), [user_line(f"/srv/u/uploads/{VIDEO_REF}", e["sentAt"] + 400, "00000000-0000-4000-8000-0000000fffff")]
            + filler(300, e["sentAt"] + 1000))
     assert until(lambda: [m["state"] for m in env.msgs()] == ["delivered"], 40.0), env.msgs()
     assert env.pane.submitted == []
