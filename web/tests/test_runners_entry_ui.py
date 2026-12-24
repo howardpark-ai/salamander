@@ -103,7 +103,7 @@ def test_the_entry_follows_jobs_and_opens_the_page_at_runners_which_a_reload_kee
     open_runners(page, size)
     on_runners(page)
     assert not page.evaluate("document.body.classList.contains('side-open')"), "a phone's drawer closes on the entry"
-    assert page.evaluate("document.title") == "CI runners"
+    assert page.evaluate("document.title") == "CI runners \u00b7 sala"
 
     page.reload("document.body.classList.contains('board-open')")
     on_runners(page)

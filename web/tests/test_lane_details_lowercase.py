@@ -27,7 +27,7 @@ CSS = (STATIC / "sessions.css").read_text()
 
 def test_a_bedrock_page_names_its_lane_and_its_status_in_lower_case(stub_sala, world, page, browser):
     p = open_lane(browser, adv(page()), "#lane=bedrock")
-    assert p["title"] == "bedrock" + "bedrock lane" and p["name"] == "Lane bedrock" and p["docTitle"] == "Lane bedrock", p
+    assert p["title"] == "bedrock" + "bedrock lane" and p["name"] == "Lane bedrock" and p["docTitle"] == "Lane bedrock \u00b7 sala", p
     assert p["chip"] == "not configured" and p["line"] == "No session can be put on this lane yet.", p
     assert "Bedrock" not in p["title"] and "Not configured" not in p["chip"] + p["line"]
 
@@ -35,7 +35,7 @@ def test_a_bedrock_page_names_its_lane_and_its_status_in_lower_case(stub_sala, w
 def test_an_aws_platform_page_uses_the_label_words_not_the_records_capitalised_label(stub_sala, world, page, browser):
     p = open_lane(browser, adv(page()), "#lane=aws-platform")
     assert p["title"] == "aws-platform" + "aws-platform lane", p["title"]
-    assert "Claude Platform on AWS" not in p["title"] and p["name"] == "Lane aws-platform" and p["docTitle"] == "Lane aws-platform", p
+    assert "Claude Platform on AWS" not in p["title"] and p["name"] == "Lane aws-platform" and p["docTitle"] == "Lane aws-platform \u00b7 sala", p
     assert p["chip"] == "not configured", p
 
 

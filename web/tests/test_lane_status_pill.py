@@ -105,4 +105,4 @@ def test_a_lane_page_and_the_session_views_say_the_labels_in_lower_case(world, p
     # the Usage card's head has no status pill (the page head's is the one, and needs sala's lane table, which this page has no stand-in for)
     assert browser.evaluate("document.querySelectorAll('#ld-usage .lane-chip').length") == 0
     assert browser.evaluate("[...document.querySelectorAll('#ld-usage .q-head .sp-pill')].map((p) => p.textContent)") == ["bedrock"]
-    assert browser.evaluate("document.title") == "Lane bedrock"
+    assert browser.evaluate("document.title") == "Lane bedrock \u00b7 sala"

@@ -28,7 +28,7 @@ def client(tmp_path):
 
 def test_the_page_names_the_app_sala(client):
     html = client.get("/").text
-    assert "<title>sala</title>" in html
+    assert "<title>Overview \u00b7 sala</title>" in html   # the page's own name, then the app's (test_page_titles.py)
     assert '<span class="brand">salamander</span>' in html   # the sidebar's header, served with its text (no suffix set); the name elsewhere stays sala
     assert '<span data-i18n="ui.banner.updated">sala was updated.</span>' in html
     # nothing the page shows says sala-web: the text between tags and the attributes a user can read
@@ -49,12 +49,12 @@ def test_the_manifest_and_the_scripts_name_it_sala(client):
     m = client.get("/manifest.webmanifest").json()
     assert m["name"] == "sala" and m["short_name"] == "sala"
     js = (STATIC / "app.js").read_text()
-    # the title starts as sala, and setTitle, which every view goes through, falls back to it when it has no name
-    assert 'let wantTitle = "sala";' in js and 'function setTitle(t) { wantTitle = t || "sala";' in js
+    # the title starts as the served one, and setTitle, which every view goes through, ends it with the app's name, which is all of it when a view has no name
+    assert "let wantTitle = document.title" in js and 'function setTitle(page) { titled = true; wantTitle = page ? tl("app.tab.title", { page }) : "sala";' in js
     assert 'document.querySelector(\'meta[name="sala-web-version"]\')' in js  # reads the meta the page carries
 
 
-def test_the_tab_title_is_sala_then_the_session_name(served, browser, monkeypatch):
+def test_the_tab_title_is_the_view_s_name_then_sala(served, browser, monkeypatch):
     monkeypatch.setenv("SALA_BRAND_SUFFIX", "example fleet")
     browser.width, browser.height = 1280, 800   # a wide browser window with no view opens on the Overview (test_back_button.py)
     browser.open(f"{served['url']}/")
@@ -64,9 +64,9 @@ def test_the_tab_title_is_sala_then_the_session_name(served, browser, monkeypatc
             "  res({ title: document.title, brand: document.querySelector('#sidebar .brand').textContent });"
             "})(); })")
     got = browser.evaluate(wait)
-    assert got == {"title": "Overview", "brand": "salamander : example fleet"}, got   # the sidebar's header; the tab names the view
+    assert got == {"title": "Overview \u00b7 sala", "brand": "salamander : example fleet"}, got   # the sidebar's header; the tab names the view
     browser.open(f"{served['url']}/#s={NAME}")
     title = browser.evaluate("new Promise((res) => { const t0 = Date.now(); (function poll() {"
-                             f"  if (document.title !== {NAME!r} && Date.now() - t0 < 15000) return setTimeout(poll, 100);"
+                             f"  if (document.title !== {NAME + ' \u00b7 sala'!r} && Date.now() - t0 < 15000) return setTimeout(poll, 100);"
                              "  res(document.title); })(); })")
-    assert title == NAME
+    assert title == NAME + " \u00b7 sala"

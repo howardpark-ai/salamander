@@ -6,7 +6,7 @@ button (v3-rail.js). The brand suffix is not in it; this file sets a made-up one
 
 Held here:
 - the page markup (no browser): the old page's header (served under /old/) keeps its icon <img> with alt="" and a fixed width and height, the text
-  exact, the page <title> and the manifest still "sala";
+  exact, the page <title> ends in "sala" and the manifest still says it;
 - in a headless Chromium (skipped when none is installed; GitHub CI runs it), the wordmark at 1280 px (docked) and at 390 px (the drawer): the icon
   loaded, 24 x 24 and decorative, the name on one line, the toggle, icon and name in that order on one row, nothing cut or beyond the sidebar, no suffix."""
 
@@ -61,7 +61,7 @@ def test_the_markup_has_the_icon_and_the_words_and_the_name_stays_sala(tmp_path)
     assert re.search(r'<img class="brand-icon" src="static/icons/icon-192\.png\?v=\w+" width="20" height="20" alt="">', html)
     assert f'<span class="brand">{TEXT}</span>' in html and "{{brand}}" not in html           # the full text is in the served page (no flash); app.js repaints it from api/config
     assert c.get("/api/config").json()["brand"] == SUFFIX
-    assert "<title>sala</title>" in html and '<span data-i18n="ui.banner.updated">sala was updated.</span>' in html          # the page's name and the banner keep "sala"
+    assert "sala</title>" in html and '<span data-i18n="ui.banner.updated">sala was updated.</span>' in html          # the page's name and the banner keep "sala"
     assert c.get("/manifest.webmanifest").json()["name"] == "sala"
     assert c.get("/static/icons/icon-192.png").status_code == 200                              # the file the header and the installed app share
 

@@ -93,6 +93,10 @@ class LaneNames:
         except OSError:
             return None
 
+    def known(self) -> list[dict]:
+        """The table held, else the saved file's, else the codes; the command is not run (a page's first byte does not wait for it)."""
+        return self._rows or self._from_file() or codes_only()
+
     async def rows(self) -> list[dict]:
         async with self._lock:
             if self._rows is not None and time.monotonic() - self._at < self._ttl:

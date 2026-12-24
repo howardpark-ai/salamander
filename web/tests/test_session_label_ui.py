@@ -22,7 +22,7 @@ READ = """(() => { const n = document.querySelector('#title .name'), t = n.query
 
 def says_name(text: str) -> str:
     """The header and the tab title say `text`, and nothing in the header has a tooltip."""
-    return (f"(() => {{ const n = document.querySelector('#title .name'); return n.textContent === {text!r} && document.title === {text!r} "
+    return (f"(() => {{ const n = document.querySelector('#title .name'); return n.textContent === {text!r} && document.title === {text + ' \u00b7 sala'!r} "
             f"&& !n.hasAttribute('title') && n.querySelectorAll('[title]').length === 0; }})()")
 
 

@@ -60,6 +60,7 @@ from . import routes_outbox
 from . import routes_pages
 from . import routes_prefs
 from . import routes_profile
+from . import pagetitle as PT
 from . import profile as PF
 from . import routes_push
 from . import routes_jobs
@@ -334,14 +335,15 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return (f'<meta name="chat-face" data-session="{htmllib.escape(label)}" data-at="{htmllib.escape(face_address(label, got[1]))}" '
                 f'content="data:{AVATAR_TYPES[got[0].suffix]};base64,{data}">')
 
-    def _page(name: str, base: str = "./", ui: str = "", owner: bool = True, pages: bool = False, attrs: str = "") -> Response:
+    def _page(name: str, base: str = "./", ui: str = "", owner: bool = True, pages: bool = False, attrs: str = "", title: PT.Name = "") -> Response:
         # the title bar's text is in the served page (paintBrand only repaints it), so a reload shows no flash of the bare name.
         suffix = brand_suffix()
         brand = htmllib.escape("salamander : " + suffix if suffix else "salamander")
         page, styles = page_versions()
+        lang = _read_prefs(st.prefs_path)["lang"]
         html = (PV.stamp(STATIC, (STATIC / name).read_text()).replace("{{build}}", page).replace("{{v}}", page).replace("{{sv}}", styles)
                 .replace("{{brand}}", brand).replace("{{owner}}", htmllib.escape(owner_name()))
-                .replace("{{lang}}", _read_prefs(st.prefs_path)["lang"])   # the saved language is in the served page: no flash of the other
+                .replace("{{lang}}", lang)   # the saved language is in the served page: no flash of the other
                 .replace("{{base}}", base).replace("{{pages}}", " data-pages" if pages else "").replace("{{ui}}", (f' data-ui="{ui}"' if ui else "") + ("" if owner else ' data-owner="0"')
                 + (' data-tap="1"' if owner and TAP.enabled() else "") + attrs))   # data-tap: the chat's decision cards can be tapped (tapanswer.py), the owner's page only
         # the v3 script and style sheet are in the page's v3 blocks, which a page with no ui (the terminal's) is served without
@@ -369,6 +371,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 else re.sub(r"<!--board-->.*?<!--/board-->", "", html, flags=re.S))
         # the chat session's display name, so the first frame that names it uses it (app.js chatLabel); last, so no placeholder inside a name is filled
         html = html.replace("{{chatName}}", htmllib.escape(PF.chat_name(settings.sala_state_dir / "sessions.json")))
+        html = html.replace("{{title}}", htmllib.escape(PT.tab(STATIC, lang, title)))   # last: a name may come from the address, and no placeholder in it is filled
         if "<!--chatface-->" in html:
             html = html.replace("<!--chatface-->", _chat_face())
         return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
@@ -820,7 +823,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     routes = [
         # the page is served at the root and at each view's path; /v3, /v3/<path>, /old and /old/<path> (addresses of before) are a 302 to the same path without the prefix
-        *routes_pages.routes(settings, owners, owned, _page, st.prefs_path),   # the pages: the root and each view, the /v3 and /old redirects (addresses of before), /chat, the terminal (routes_pages.py)
+        *routes_pages.routes(settings, owners, owned, _page, st.prefs_path, st.lane_names),   # the pages: the root and each view, the /v3 and /old redirects (addresses of before), /chat, the terminal (routes_pages.py)
         *routes_chat.routes(st, settings, _live_and_sleeping, _chat_doc, _enqueue),   # the chat entry, thread and rendered report (routes_chat.py)
         *AG.routes(app_google, _drop_app_push),   # the app's native Google sign-in (appgoogle.py): nonce and google are open doors like pickup, verify is the gate's forward_auth target
         *RE.routes(emergency_links),   # the emergency link's page (routes_emergency.py); links are issued from a shell only

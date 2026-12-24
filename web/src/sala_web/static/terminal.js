@@ -23,7 +23,6 @@ async function openShellSession() {
     if (c && typeof c.terminalUrl === "string" && c.terminalUrl) base = c.terminalUrl;
     if (c && typeof c.shellSession === "string") shellSession = c.shellSession;
   } catch { /* the default address */ }
-  if (arg) document.title = arg;
   if (arg && arg === shellSession) await openShellSession();   // any other session is attached as it is, never made here
   const frame = document.createElement("iframe");
   frame.src = base + encodeURIComponent(arg);
