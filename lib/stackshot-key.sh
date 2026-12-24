@@ -2,9 +2,9 @@
 # Sourced by bin/salamander; the work is lib/stackshot_key.py (standard library and the `cryptography` package). Prints no secret.
 stackshot_key_usage() {
     cat <<'USAGE'
-usage: sala stackshot-key init
-       sala stackshot-key enroll [--board NAME]
-       sala stackshot-key status [--board NAME]
+usage: sala stackshot-key init [--web]
+       sala stackshot-key enroll [--web] [--board NAME]
+       sala stackshot-key status [--web] [--board NAME]
 
   init    makes sala's Ed25519 key for stackshot if there is none (idempotent) and prints its short fingerprint (the first 16 characters). The private half is kept
           in $XDG_STATE_HOME/salamander/stackshot-key/key (folder 700, file 600), made once and never overwritten, printed, logged or put on a command line.
@@ -19,6 +19,10 @@ usage: sala stackshot-key init
   A call the client routes to another board (a project that lives on a board of boards.toml) goes with a pass of that board's own, from a key enrolled there (enroll --board NAME): its claim
   names the board's public address (`web` in boards.toml), the trade goes to the address the board is reached at (`url`), and the pass reaches the client in STACKSHOT_CLIENT_PASS_<BOARD>. The
   home pass is never sent to another board. A board that does not trust the key yet costs one line on standard error and the call keeps the machine token. Everything else sala asks of stackshot keeps the machine token.
+
+  --web   the web server's own key in place of sala's: a second key, enrolled under the sender sala-web, for the one question only the web server may ask (may this address
+          sign in? SALA_SIGNIN_CHECK_URL). It is kept in $XDG_STATE_HOME/salamander/stackshot-web-key/key with a pass cache of its own; sala's key is not touched. Once per
+          server: `sala stackshot-key enroll --web` on the web server's machine, then the owner approves it on the board item. Until then the question goes unasked.
 USAGE
 }
 case "${1:-}" in
@@ -26,9 +30,14 @@ case "${1:-}" in
     init|enroll|status) ;;
     *) echo "salamander stackshot-key: unknown argument '$1'" >&2; stackshot_key_usage >&2; exit 2 ;;
 esac
+stackshot_key_args=()      # the arguments with --web (once, anywhere after the verb) left out, for the count below
+stackshot_key_web=0
+for stackshot_key_a in "$@"; do
+    if [ "$stackshot_key_a" = --web ] && [ "$stackshot_key_web" = 0 ]; then stackshot_key_web=1; else stackshot_key_args+=("$stackshot_key_a"); fi
+done
 case "$1" in
-    init) [ $# = 1 ] || { echo "salamander stackshot-key: $1 takes no argument" >&2; stackshot_key_usage >&2; exit 2; } ;;
-    *) [ $# = 1 ] || { [ $# = 3 ] && [ "$2" = --board ]; } || { echo "salamander stackshot-key: $1 takes nothing but --board NAME" >&2; stackshot_key_usage >&2; exit 2; } ;;
+    init) [ "${#stackshot_key_args[@]}" = 1 ] || { echo "salamander stackshot-key: $1 takes nothing but --web" >&2; stackshot_key_usage >&2; exit 2; } ;;
+    *) [ "${#stackshot_key_args[@]}" = 1 ] || { [ "${#stackshot_key_args[@]}" = 3 ] && [ "${stackshot_key_args[1]}" = --board ]; } || { echo "salamander stackshot-key: $1 takes nothing but --web and --board NAME" >&2; stackshot_key_usage >&2; exit 2; } ;;
 esac
 export SALA_STATE_DIR SALA_LOG_DIR
 exec python3 "$SALA_ROOT/lib/stackshot_key.py" "$@"

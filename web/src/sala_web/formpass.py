@@ -8,7 +8,9 @@ The signing needs the `cryptography` package, which this app's own environment d
 (a folder under $XDG_RUNTIME_DIR, mode 700) is shared with the shell side, so a pass traded by `sala spawn` serves this app too, and the other way round.
 
 Never required: no key, a key still waiting, a server that says no, a missing script or package, a timeout = None here, and the caller uses the machine token as it always did.
-SALA_STACKSHOT_PASS=off skips the step (what the tests set); SALA_STACKSHOT_KEY_PY names the script (a test's stand-in)."""
+SALA_STACKSHOT_PASS=off skips the step (what the tests set); SALA_STACKSHOT_KEY_PY names the script (a test's stand-in).
+
+`web=True` asks for a pass of the web server's own key (`--web`, the sender `sala-web`): the sign-in check's alone (signin_check.py). There is no machine token behind it."""
 
 from __future__ import annotations
 
@@ -29,31 +31,31 @@ def _script() -> Path | None:
     return None
 
 
-def _run(verb: str, base: str) -> subprocess.CompletedProcess | None:
+def _run(verb: str, base: str, web: bool) -> subprocess.CompletedProcess | None:
     script = _script()
     if script is None:
         return None
     env = dict(os.environ)
     env["STACKSHOT_URL"] = base      # the claim's audience is the address this call goes to
     try:
-        return subprocess.run(["python3", str(script), verb], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=TIMEOUT, env=env, check=False)
+        return subprocess.run(["python3", str(script), verb, *(["--web"] if web else [])], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=TIMEOUT, env=env, check=False)
     except (OSError, subprocess.SubprocessError):
         return None
 
 
-def form_pass(base: str) -> str | None:
+def form_pass(base: str, web: bool = False) -> str | None:
     """A pass for a form call to the server at `base`, or None (use the machine token). Blocking: run it where the call is made (a thread)."""
     if os.environ.get("SALA_STACKSHOT_PASS", "").strip().lower() in OFF:
         return None
-    p = _run("form-pass", base)
+    p = _run("form-pass", base, web)
     if p is None or p.returncode != 0:
         return None
     pw = p.stdout.decode("ascii", "replace").strip()
     return pw if pw.startswith("ssp_") and pw.isprintable() and " " not in pw else None
 
 
-def forget(base: str) -> None:
+def forget(base: str, web: bool = False) -> None:
     """The server refused the pass (a restart of the server ends every pass): drop the cached one so the next call trades again."""
-    _run("forget-pass", base)
+    _run("forget-pass", base, web)
 
 

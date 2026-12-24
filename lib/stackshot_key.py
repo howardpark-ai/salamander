@@ -15,7 +15,11 @@ a signed claim is traded for a pass that lasts ten minutes, and the pass goes on
     python3 stackshot_key.py form-pass   a pass on stdout (never on a terminal), or nothing and exit 1: the web app's way to ask (lib/stackshot_form.py is the shell side)
     python3 stackshot_key.py forget-pass drop the cached pass (the web app does when the server refused one)
 
-`sala stackshot-key <init|enroll|status> [--board NAME]` is the same (lib/stackshot-key.sh).
+`sala stackshot-key <init|enroll|status> [--web] [--board NAME]` is the same (lib/stackshot-key.sh).
+
+--web (any verb): the web server's own key, `sala-web`, in place of sala's. It is a second key pair, for the one question only the web server may ask (`POST /client/may-sign-in`
+takes a key approved under the sender `sala-web` and no other; web/src/sala_web/signin_check.py). It has its own folder (stackshot-web-key/key beside stackshot-key/), pass cache
+(stackshot-webpass) and log mark, so making, enrolling or forgetting it touches nothing of sala's key.
 
 Other boards: a call the stackshot client routes to another board (a project that lives there) needs a pass of a key enrolled on THAT board; the home pass is never sent there. The boards
 are the tables of boards.toml, the file stackshot's client and sala-web read ($SALA_WEB_BOARDS, else ${XDG_CONFIG_HOME:-~/.config}/stackshot/boards.toml): `url` (or `url_file`) is the
@@ -32,7 +36,7 @@ Where things are:
                     `form-pass`, to a pipe), never in an argv, never logged.
   the log           $SALA_LOG_DIR/salamander-stackshot-key.log (default ~/.claude): ONE line per five minutes at most, saying why no pass was used.
 
-Settings (all optional): SALA_STACKSHOT_PASS=off (use no pass at all: the machine token, as before), SALA_STACKSHOT_KEY_DIR and SALA_STACKSHOT_PASS_DIR (the two folders above),
+Settings (all optional): SALA_STACKSHOT_PASS=off (use no pass at all: the machine token, as before), SALA_STACKSHOT_KEY_DIR, SALA_STACKSHOT_WEB_KEY_DIR (--web's key folder) and SALA_STACKSHOT_PASS_DIR (the folders above),
 SALA_STACKSHOT_PASS_BACKOFF (seconds a failed trade is not tried again, default 30). The server address is the one stackshot's own client uses (STACKSHOT_URL, else
 <secrets>/client.url, else [client] url of stackshot.toml) and is also the home claim's audience, without a trailing slash.
 
@@ -41,6 +45,7 @@ goes on with the machine token: a pass is never required for a call that worked 
 from __future__ import annotations
 
 import base64
+import collections
 import fcntl
 import hashlib
 import json
@@ -63,6 +68,14 @@ TIMEOUT = 8.0             # one request to the server
 LOG_GAP = 300             # at most one log line per this many seconds
 BACKOFF = 30              # seconds a failed trade is not tried again
 OFF_WORDS = ("off", "0", "no", "false")
+
+
+# The two keys. `name` is the label and the sender it is enrolled under; `folder` and `env` say where its private half is kept; `cache` and `mark` name its pass and its
+# log mark, so neither key touches the other's files (a board's name is added with a "-", and neither name is another's plus one).
+Key = collections.namedtuple("Key", "name folder env cache mark flag without")
+HOME_KEY = Key(SENDER, "stackshot-key", "SALA_STACKSHOT_KEY_DIR", "stackshot-pass", "stackshot-key-logged", "", "the machine token goes instead")
+WEB_KEY = Key("sala-web", "stackshot-web-key", "SALA_STACKSHOT_WEB_KEY_DIR", "stackshot-webpass", "stackshot-webkey-logged", " --web", "the web server's question goes unasked")
+_key = HOME_KEY      # main() picks WEB_KEY for --web; an importer (lib/stackshot_form.py) keeps sala's own
 
 
 class KeyProblem(Exception):
@@ -88,7 +101,7 @@ def state_home() -> str:
 
 
 def key_dir() -> str:
-    return os.environ.get("SALA_STACKSHOT_KEY_DIR") or os.path.join(state_home(), "salamander", "stackshot-key")
+    return os.environ.get(_key.env) or os.path.join(state_home(), "salamander", _key.folder)
 
 
 def key_file() -> str:
@@ -184,7 +197,7 @@ def load_private():
     try:
         fd = os.open(kf, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     except FileNotFoundError:
-        raise KeyProblem("no key yet (run: sala stackshot-key enroll)") from None
+        raise KeyProblem("no key yet (run: sala stackshot-key enroll%s)" % _key.flag) from None
     except OSError:
         raise KeyProblem("the key file cannot be opened") from None
     with os.fdopen(fd, "rb") as f:
@@ -322,7 +335,8 @@ def _words(d: dict | None, key: str = "error", n: int = 120) -> str:
 
 
 def enroll_key(priv, base: str) -> tuple[int, dict | None, str]:
-    return post_json(base, "/keys/enroll", {"public_key": b64u(public_raw(priv)), "label": LABEL, "sender": SENDER})
+    label = LABEL if _key is HOME_KEY else _key.name
+    return post_json(base, "/keys/enroll", {"public_key": b64u(public_raw(priv)), "label": label, "sender": _key.name})
 
 
 def make_claim(priv, aud: str, now: float | None = None) -> str:
@@ -376,7 +390,7 @@ def note(why: str, now: float | None = None, board: str = "") -> None:
     """One line in salamander-stackshot-key.log saying why no pass was used; at most one per LOG_GAP seconds (for each board on its own). Never raises, never holds a secret."""
     try:
         now = time.time() if now is None else now
-        mark = os.path.join(_state_dir(), "stackshot-key-logged" + ("-" + board if board else ""))
+        mark = os.path.join(_state_dir(), _key.mark + ("-" + board if board else ""))
         try:
             if 0 <= now - os.stat(mark).st_mtime < LOG_GAP:
                 return
@@ -389,7 +403,7 @@ def note(why: str, now: float | None = None, board: str = "") -> None:
         os.makedirs(_log_dir(), exist_ok=True)
         stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(now))
         with open(os.path.join(_log_dir(), "salamander-stackshot-key.log"), "a", encoding="utf-8") as f:
-            f.write("[%s] no pass used (%s): %s\n" % (stamp, ("for board %s, none is sent there" % board) if board else "the machine token goes instead", " ".join(why.split())[:300]))
+            f.write("[%s] no pass used (%s): %s\n" % (stamp, ("for board %s, none is sent there" % board) if board else _key.without, " ".join(why.split())[:300]))
     except OSError:
         pass
 
@@ -400,7 +414,7 @@ def _cache_paths(board: str = "") -> tuple[str, str, str, str] | None:
     d = pass_dir()
     if not _private_dir(d):
         return None
-    n = "stackshot-pass" + ("-" + board if board else "")
+    n = _key.cache + ("-" + board if board else "")
     return d, os.path.join(d, n), os.path.join(d, n + ".lock"), os.path.join(d, n + ".failed")
 
 
@@ -601,7 +615,10 @@ def cmd_enroll(board: str = "") -> int:
         print("next: the owner approves it on that item" if item else "next: the owner approves it on the server's command line")
     else:
         print("item: none (already approved)")
-        print("next: nothing; the New session form's calls use a pass now" if not board else "next: nothing; calls routed to board %s use a pass now" % board)
+        if _key is WEB_KEY:
+            print("next: nothing; the web server's sign-in check uses a pass now")
+        else:
+            print("next: nothing; the New session form's calls use a pass now" if not board else "next: nothing; calls routed to board %s use a pass now" % board)
     return 0
 
 
@@ -644,7 +661,11 @@ def cmd_form_pass() -> int:
 
 def main(argv: list[str]) -> int:
     verbs = {"init": cmd_init, "enroll": cmd_enroll, "status": cmd_status, "form-pass": cmd_form_pass, "forget-pass": lambda: (forget_pass(), 0)[1]}
-    usage = "usage: stackshot_key.py init | enroll [--board NAME] | status [--board NAME] | form-pass | forget-pass"
+    usage = "usage: stackshot_key.py init | enroll [--board NAME] | status [--board NAME] | form-pass | forget-pass; --web with any of them for the web server's key"
+    global _key
+    _key = WEB_KEY if argv[2:].count("--web") == 1 else HOME_KEY
+    if _key is WEB_KEY:
+        argv = argv[:2] + [a for a in argv[2:] if a != "--web"]
     if len(argv) < 2 or argv[1] not in verbs:
         print(usage, file=sys.stderr)
         return 2

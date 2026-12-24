@@ -5,6 +5,7 @@
 # real stackshot, makes a key anywhere but in the suite's own temporary folders, or enrolls anything.
 #   the key       `init` makes a 0600 file in a 0700 folder, 32 raw bytes in base64url without padding; a second run and eight at once leave the one key as it was; nothing printed holds it
 #   enroll        the body (the 43-character public key, label `sala`, sender `sala`), the printed state / short fingerprint / item / what happens next, a repeat answers the same, an approved key
+#   --web         a second key of the web server's own (label and sender `sala-web`): its own folder, pass file and state, the first key untouched
 #   status        none | unknown (not enrolled) | pending | approved, from a signed claim
 #   the claim     header {"alg":"EdDSA"}, iss = the SHA-256 of the public bytes, aud = the address without a trailing slash, exp = iat + 55, a jti of 32 or more characters that is new each time, at most 2048 characters
 #   the pass      reused until 60 s before it ends (one trade for several calls; a cache that is 30 s from its end trades again), the cache folder 0700 and its file 0600
@@ -267,6 +268,29 @@ cap env STACKSHOT_URL=http://127.0.0.1:1 python3 "$KEY" enroll
 cap env STACKSHOT_URL=http://127.0.0.1:1 python3 "$KEY" status
 [ "$RC" = 0 ] && grep -q '^server: unknown (the server was not reached' <<< "$OUT" && ok "status with the server down: unknown, with the reason" || bad "status down: $OUT"
 
+echo "== --web: the web server's own second key, sender sala-web, beside the first"
+WEBKEYF="$XDG_STATE_HOME/salamander/stackshot-web-key/key"; WEBCACHE="$XDG_RUNTIME_DIR/salamander/stackshot-webpass"
+SUM=$(sha256sum < "$KEYF"); [ ! -e "$WEBKEYF" ] && ok "nothing made the second key by itself" || bad "a web key was there before enroll --web"
+admin '{"reset_log": true}'
+cap $SALA stackshot-key enroll --web
+[ "$RC" = 0 ] && grep -q '^state: pending$' <<< "$OUT" && ! grep -q "^key: $SHORT\$" <<< "$OUT" && ok "enroll --web asks for a key of its own, pending" || bad "enroll --web: rc=$RC $OUT"
+[ "$(mode "${WEBKEYF%/*}")" = 700 ] && [ "$(mode "$WEBKEYF")" = 600 ] && ok "its folder is 0700 and its file 0600" || bad "web key modes"
+WEBSECRET=$(tr -d '\n' < "$WEBKEYF")
+[ "$(sha256sum < "$KEYF")" = "$SUM" ] && [ "$WEBSECRET" != "$SECRET" ] && ok "the first key is as it was, and the second is another" || bad "the first key changed"
+chk '[(e["label"], e["sender"], e["new"]) for e in L if e["op"]=="enroll"] == [("sala-web", "sala-web", True)] and L[0]["fp"] != "'"$FP"'"' && ok "the body: label and sender sala-web, a new fingerprint" || bad "enroll --web body"
+cap $SALA stackshot-key status --web
+grep -q '^server: pending$' <<< "$OUT" && ok "status --web: the second key's own state" || bad "status --web: $OUT"
+cap $SALA stackshot-key status
+grep -q '^server: approved$' <<< "$OUT" && grep -q "^fingerprint: $SHORT\$" <<< "$OUT" && ok "status without --web: still the first key, still approved" || bad "status beside --web: $OUT"
+admin '{"approve": true}'; admin '{"reset_log": true}'; rm -f "$CACHE" "$WEBCACHE"
+web_pw=$(python3 "$KEY" form-pass --web 2>/dev/null </dev/null); wrc=$?     # not kept in out/: it is the pass
+home_pw=$(python3 "$KEY" form-pass 2>/dev/null </dev/null)
+[ "$wrc" = 0 ] && [[ $web_pw == ssp_* ]] && [ "$web_pw" != "$home_pw" ] && ok "form-pass --web answers a pass of its own" || bad "form-pass --web: rc=$wrc"
+chk 'len([e for e in L if e["op"]=="pass"])==2 and L[0]["payload"]["iss"] != "'"$FP"'" and L[1]["payload"]["iss"] == "'"$FP"'"' && ok "each pass is traded by its own key" || bad "trades of the two keys"
+[ "$(mode "$WEBCACHE")" = 600 ] && [ "$(mode "$CACHE")" = 600 ] && ok "and each is kept in its own 0600 file" || bad "pass caches"
+cap $SALA stackshot-key enroll --web --web
+[ "$RC" = 2 ] && ok "--web twice: exit 2" || bad "--web twice: rc=$RC"
+
 echo "== the call sites go through the wrapper"
 rm -f "$FAKE_OUT"; rm -f "$CACHE"; admin '{"reset_log": true}'
 sx() { SALA_CONFIG=/dev/null SALA_ROOT="$ROOT" SALA_STACKSHOT_CLIENT="$CLIENT" bash -c '. "$SALA_ROOT/lib/common.sh"; '"$1" 2>&1; }
@@ -397,6 +421,7 @@ done <<< "$PASSES"
 if grep -rqF -- "$SECRET" "$T/out" "$SALA_LOG_DIR" "$FAKE_OUT" "$T/w.out" "$T/w.err" "$T/f.out" "$T/f.err" "$T/h.py" 2>/dev/null; then bad "the private key is in a kept output"; else ok "the private key is in no output, log or client record"; fi
 others=$(grep -rlF --exclude=key -- "$SECRET" "$HOME" "$XDG_STATE_HOME/salamander" 2>/dev/null | sed "s|^$T/||")
 [ -n "$others" ] && bad "the private key is in a file other than its own: $others" || ok "the private key is in no file but its own"
+if grep -rqF -- "$WEBSECRET" "$T/out" "$SALA_LOG_DIR" "$FAKE_OUT" "$XDG_RUNTIME_DIR" 2>/dev/null; then bad "the web key's private half is in a kept output"; else ok "nor is the web key's private half"; fi
 if grep -rqF -- "$SECRET" "$XDG_RUNTIME_DIR" 2>/dev/null; then bad "the private key is in the pass cache"; else ok "the private key is not in the pass cache"; fi
 python3 - "$ROOT" <<'PY' && ok "the sources never put a key or a pass in an argv, an environment variable of its own, or a print (read as text)" || bad "a source prints or passes a secret"
 import re, sys
