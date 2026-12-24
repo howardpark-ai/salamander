@@ -1,17 +1,18 @@
 "use strict";
-/* The board's home and item page inside the shell, as the board's content-only FRAGMENT (the request carries `X-Sala-Shell: 1`), in #board-fragment, a part of the
-   Board page (app.js showBoardPage; board.css). Every other board page stays in the frame (#board-frame); a fragment that cannot be had (an old board, a failed answer)
-   falls back to the frame, so the page is never empty.
+/* The board's pages inside the shell, as the board's content-only FRAGMENT (the request carries `X-Sala-Shell: 1`), in #board-fragment, a part of the Board page
+   (app.js showBoardPage; board.css). The board says which pages have a fragment form (<board>/fragment-routes.json: `pages`, and `boxes`, which are framed whole and
+   matched first); every other board page stays in the frame (#board-frame), and a fragment that cannot be had (an old board, a failed answer) falls back to the frame,
+   so the page is never empty. A list that cannot be read leaves the home and an item page as fragments.
 
    The board's side of it (its fragment boot, v2): after each swap the shell calls window.SSI_init(host); the wrapper carries data-url, the path and query the
-   fragment was fetched from (set here before the init, since the shell's own address is another); a page script that would go somewhere calls SSI_nav(href, replace),
+   fragment was fetched from, after any redirect (set here before the init, since the shell's own address is another); a page script that would go somewhere calls SSI_nav(href, replace),
    which fires a cancelable `ssi:navigate` on the document: it is taken here (preventDefault) and goes through the shell's own address. A link clicked in the fragment
    that names a board page is the same. A board address is built only by SalaAddress.board (address.js: src(), view()), so one that leaves the board's origin is refused.
 
    A bare 401 is the shell's own sign-in (signin.js), never the board's: the host shows the shell's notice (#board-signin) and asks SalaSignin to check.
 
-   init({ go(view, replace), frame(view), drawn() }) is called once by app.js (drawn: a fragment is on the page, so its title() can name the tab); show(view) answers true when the view is the fragment's (it starts to draw it), false for any other
-   board page (the frame's); hide() empties the host (the init runs once on the empty host, so the board's timers and listeners end).
+   init({ go(view, replace), frame(view), drawn() }) is called once by app.js (drawn: a fragment is on the page, so its title() can name the tab); show(view) answers true when it takes the view (it starts to draw it; on the first one, once the route list is read,
+   so it may still hand it to the frame through `frame`), false for any other board page (the frame's); hide() empties the host (the init runs once on the empty host, so the board's timers and listeners end).
 
    The board's item panel (#brief) is the shell's to close with Back (app.js POPUPS): panel() is it while open, loading() says a page is being fetched, namesItem() says
    the shown view's address names the item, and closeItem() takes the item out of that view (the panel was closed: the page under it stays drawn) and answers the view. */
@@ -20,22 +21,45 @@
   if (!A || !A.board) return;
   const $ = (id) => document.getElementById(id);
   let quiet = false;
-  let hooks = null, loaded = "", shownView = "", token = 0, ctl = null, on = false, pending = false;
+  let hooks = null, loaded = "", drawnAt = "", shownView = "", token = 0, ctl = null, on = false, pending = false;   // loaded: the address asked for; drawnAt: the one answered (a redirect's end)
 
   const host = () => $("board-fragment");
   // the fetch address of a view as a URL, null when it names no board page
   const srcOf = (view) => { const s = A.board.src(view); try { return s ? new URL(s) : null; } catch { return null; } };
   // a first path part that can be a board's name: not one of the board's own pages
   const OWN_NAME = /^\/(?!(?:items|canvas|closed|projects|search|open|runners|audits|boards)(?:\/|$))[A-Za-z][\w-]*(?=\/|$)/;
-  // the board's home and an item page are the fragment's; the rest of the board's routes stay in the frame until the board lists its fragment routes
-  function eligible(u) {
+  // a view's path below the board's address, as it is and, for a board at the origin's root, without a board's name in front ("/<board>" is that board's own address); null off the board
+  function below(u) {
     const b = A.board.base();
-    if (!u || !b) return false;
+    if (!u || !b) return null;
     const top = b.pathname.replace(/\/+$/, "");
-    if (u.pathname !== top && !u.pathname.startsWith(top + "/")) return false;
-    let rest = u.pathname.slice(top.length);
-    if (!top) rest = rest.replace(OWN_NAME, "");   // a board at the origin's root: "/<board>" is that board's own address
-    return rest === "" || rest === "/" || /^\/items\/[^/]+\/?$/.test(rest);
+    if (u.pathname !== top && !u.pathname.startsWith(top + "/")) return null;
+    const rest = u.pathname.slice(top.length);
+    return top ? [rest] : [rest, rest.replace(OWN_NAME, "")];
+  }
+  // a listed route ("/items/{id}/brief") as a test of such a path: each {name} is one part of it
+  const pattern = (route) => new RegExp("^" + route.replace(/\/+$/, "").split(/\{\w+\}/).map((s) => s.replace(/[.*+?^()|[\]\\]/g, "\\$&")).join("[^/]+") + "/?$");
+  const HOME_AND_ITEM = { pages: ["/", "/items/{id}"].map(pattern), boxes: [] };
+  const matches = (patterns, paths) => patterns.some((p) => paths.some((x) => p.test(x)));
+  const drawable = (list, paths) => !matches(list.boxes, paths) && matches(list.pages, paths);   // a box first: it is framed whatever the pages say
+  const lists = new Map();   // the list's address -> { now: the list once read, done: its promise }; one read for each board address
+  async function readRoutes(url) {
+    const r = await fetch(url, { headers: { "X-Sala-Shell": "1" }, credentials: "same-origin", signal: AbortSignal.timeout(10000) });
+    if (r.status === 404) return HOME_AND_ITEM;   // a board from before the list
+    const { pages, boxes } = await r.json();
+    if (!r.ok) throw new Error("no route list");
+    return { pages: pages.map((p) => pattern(p.route)), boxes: (boxes || []).map((p) => pattern(p.route)) };
+  }
+  function routes() {
+    const b = A.board.base(), url = b.origin + b.pathname.replace(/\/+$/, "") + "/fragment-routes.json";
+    let list = lists.get(url);
+    if (!list) {
+      list = { now: null };
+      // a read that failed (signed out, the board away) is not kept: the next page asks again
+      list.done = readRoutes(url).then((l) => (list.now = l), () => { lists.delete(url); return HOME_AND_ITEM; });
+      lists.set(url, list);
+    }
+    return list;
   }
   const keyOf = (u) => u.pathname + u.search;
 
@@ -131,14 +155,15 @@
     }
     return frag;
   }
-  function swap(text, u) {
+  function swap(text, u) {   // u: the address that answered
     const h = host();
     h.replaceChildren();
     const range = document.createRange();
     range.selectNodeContents(h);
     h.appendChild(scopeStyles(range.createContextualFragment(text)));   // a script element made by the parser's fragment runs when it is inserted: the board's boot
     const w = h.querySelector("[data-ss-fragment]");
-    w.setAttribute("data-url", keyOf(u));
+    drawnAt = keyOf(u);
+    w.setAttribute("data-url", drawnAt);
     // The board's page listens for popstate to follow its own address, which here is the shell's: it would close its panel on any step of the shell's history (a popup's
     // entry left, over an open item). Added before the board's first init, so after the shell's own listeners and ahead of every one of the board's.
     if (!quiet) { quiet = true; window.addEventListener("popstate", (e) => { if (on) e.stopImmediatePropagation(); }); }
@@ -148,30 +173,33 @@
   }
   function signedOut() {
     empty();
-    loaded = "";
+    loaded = drawnAt = "";
     $("board-signin").hidden = false;
     if (window.SalaSignin) SalaSignin.check();
   }
   function fallback(view) {
     visible(false);
     empty();
-    loaded = "";
+    loaded = drawnAt = "";
     hooks.frame(view);
   }
 
-  async function draw(view, u, hash) {
+  async function draw(view, u, paths, list, hash) {
     const my = ++token;
     pending = true;
     if (ctl) ctl.abort();
     ctl = new AbortController();
     try {
+      const known = list.now || await list.done;
+      if (my !== token) return;
+      if (!drawable(known, paths)) { fallback(view); return; }
       const r = await fetch(u.href, { headers: { "X-Sala-Shell": "1" }, credentials: "same-origin", cache: "no-store", signal: ctl.signal });
       if (my !== token) return;
       if (r.status === 401) { signedOut(); return; }
       const text = r.ok ? await r.text() : "";
       if (my !== token) return;
       if (!r.ok || !/^\s*<div[^>]*data-ss-fragment/.test(text)) { fallback(view); return; }
-      swap(text, u);
+      swap(text, r.redirected ? new URL(r.url) : u);
       loaded = keyOf(u);
       scrollToHash(hash);
     } catch (e) {
@@ -182,8 +210,9 @@
   }
 
   function show(view, again) {
-    const u = srcOf(view);
-    if (!u || !eligible(u)) { hide(); return false; }
+    const u = srcOf(view), paths = below(u);
+    const list = paths && routes();
+    if (!list || (list.now && !drawable(list.now, paths))) { hide(); return false; }
     const hash = u.hash;
     u.hash = "";
     const frame = $("board-frame");
@@ -191,7 +220,7 @@
     visible(true);
     shownView = view;
     if (!again && loaded === keyOf(u)) { scrollToHash(hash); return true; }   // the same page, another anchor
-    draw(view, u, hash);
+    draw(view, u, paths, list, hash);
     return true;
   }
   // the shown page, fetched again in place (a pull to refresh): "done"; "kept" when `keep()` says the page holds what a redraw would lose, asked again once the answer
@@ -214,7 +243,7 @@
       if (my !== token) return "done";   // the reader has moved: that move draws its own page
       if (!/^\s*<div[^>]*data-ss-fragment/.test(text)) return "failed";
       if (keep()) return "kept";
-      swap(text, u);
+      swap(text, r.redirected ? new URL(r.url) : u);
       loaded = keyOf(u);
       hooks.drawn();
       return "done";
@@ -230,7 +259,7 @@
     pending = false;
     if (ctl) ctl.abort();
     ctl = null;
-    loaded = "";
+    loaded = drawnAt = "";
     shownView = "";
     if (host() && (on || host().firstChild)) empty();
     visible(false);
@@ -249,7 +278,7 @@
   });
   // a board address (as the board wrote it, against the page it was drawn for) as the shell's view form
   function viewOf(href) {
-    try { return A.board.view(new URL(href, new URL(loaded || "/", location.origin))); } catch { return null; }
+    try { return A.board.view(new URL(href, new URL(drawnAt || "/", location.origin))); } catch { return null; }
   }
   document.addEventListener("click", (e) => {
     if (!on || !hooks || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
@@ -271,7 +300,7 @@
     const target = attr("target");
     if (/^(post|dialog)$/i.test(attr("method")) || (target && target !== "_self")) return;
     let u;
-    try { u = new URL(attr("action") || "", new URL(loaded || "/", location.origin)); } catch { return; }
+    try { u = new URL(attr("action") || "", new URL(drawnAt || "/", location.origin)); } catch { return; }
     u.search = new URLSearchParams(new FormData(f, b)).toString();
     const view = viewOf(u.href);
     if (!view) return;
@@ -295,10 +324,13 @@
     if (ctl) ctl.abort();
     loaded = keyOf(at);
     shownView = view;
+    const drawn = new URL(drawnAt || loaded, location.origin);
+    drawn.searchParams.delete("item");
+    drawnAt = keyOf(drawn);
     const w = host().querySelector("[data-ss-fragment]");
-    if (w) w.setAttribute("data-url", loaded);
+    if (w) w.setAttribute("data-url", drawnAt);
     return view;
   }
 
-  window.SalaBoardFragment = { init(h) { hooks = h; }, show, hide, reload, eligible: (view) => eligible(srcOf(view)), loading: () => on && pending, title, panel, namesItem, closeItem };
+  window.SalaBoardFragment = { init(h) { hooks = h; }, show, hide, reload, loading: () => on && pending, title, panel, namesItem, closeItem };
 })();

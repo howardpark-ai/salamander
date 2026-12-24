@@ -198,9 +198,9 @@ def test_a_pull_left_for_the_chat_says_nothing_there(served, browser, monkeypatc
 
 
 def test_a_pull_on_a_framed_board_page_reloads_the_frame(served, browser, monkeypatch):
-    at(browser, served, monkeypatch, "/board?/closed")
+    at(browser, served, monkeypatch, "/board?/canvas/7")
     frame = "document.getElementById('board-frame')"
-    assert wait_for(browser, f"((({frame}.contentDocument || document).getElementById('where')) || {{}}).textContent === '/closed'", 20.0)
+    assert wait_for(browser, f"((({frame}.contentDocument || document).getElementById('where')) || {{}}).textContent === '/canvas/7'", 20.0)
     time.sleep(0.3)   # the frame's load event
     browser.evaluate(f"{frame}.contentWindow.__old = true; ''")
     drag(browser, *middle(browser, "#board-frame"), dy=300)

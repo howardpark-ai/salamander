@@ -21,6 +21,11 @@ address, history"; `tests/test_back_button.py`, `tests/test_back_rule_ui.py`).
   too (`app.js`, `POPUPS`): their own code knows nothing of history, the page is watched for them opening and closing.
 - **The board's item panel** is a layer on every screen. A panel the address itself named (`/board?...item=...`) is the
   page itself: its own close button puts the address back to the page under it.
+- **A board page is drawn without a frame when the board lists it** (`static/board-fragment.js`): the shell reads
+  `<board>/fragment-routes.json` once and fetches a listed page as its content-only fragment (the home, an item, a
+  brief, a project's page, Open items, Closed, Projects, Audits, Search, Runners). A canvas is framed, and so are a page
+  the list does not name and one the board answers with anything but a fragment. A board with no list that can be read
+  leaves the home and an item page as fragments and every other page framed.
 - **The frame of the other board pages adds no entry of its own**: the shell's moves of it replace the frame's page, so
   one Back is one page. A link followed inside the frame is still the frame's own entry.
 - **A GET form on a board page drawn without a frame stays in the shell** (`static/board-fragment.js`): sent, it is the

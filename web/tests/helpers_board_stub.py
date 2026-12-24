@@ -3,15 +3,22 @@ heading that names its path, links to the others and the home page's four anchor
 
 from __future__ import annotations
 
+import re
+
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
 BASE = "/board-stub"
 ANCHORS = ["your-move", "agents-at-work", "queued-release", "waiting-list"]
 
 
-FRAGMENT_PATHS = ("/", "/items/")   # the pages the stub draws as a fragment for a shell (the home and an item page); the others are full pages only
+# what the board lists at /fragment-routes.json: the pages the stub draws as a fragment for a shell, and the ones a shell frames whole; any other page is a full page only
+PAGES = ["/", "/items/{id}", "/projects/{page}", "/items/{id}/brief", "/runners", "/closed", "/projects", "/audits", "/search", "/open"]
+BOXES = ["/canvas/{n}"]
+ROUTES_STATUS = 200                 # a test sets another to have a list that cannot be read
+BARE = "/items/bare/brief"          # listed, and answered with its article alone, no fragment
+MOVED = "state=old"                 # /open asked with this query is redirected to /open?state=mine
 LEAKY = "/items/leaky"              # a fragment whose style holds the page-level rules a board's own page has (html, body, :root, bare tags, @media)
 LOCKED = "/items/locked"            # a bare 401 for a request that asks for the fragment, as a signed-out board answers it
 
@@ -47,13 +54,22 @@ def fragment(path: str) -> str:
     style = f"<style data-ss-style>{LEAKY_CSS if path == LEAKY else BOARD_CSS}</style>" + ("<i id=\"ss-probe\"></i>" if path == LEAKY else "")
     return (f'<div data-ss-fragment="1" data-title="stub board {path}" data-lang="en" style="display:contents">{style}<main id="top"><h1 id="where">{path}</h1><div class="cards"><a>one</a><a>two</a><a>three</a></div>'
             f'<p><a id="to-item" href="{BASE}/items/a1">item</a> <a id="to-closed" href="{BASE}/closed">closed</a> <a id="to-home" href="{BASE}/">home</a> '
+            f'<a id="to-canvas" href="{BASE}/canvas/7">canvas</a> '
             f'<a id="bad-hash" href="#%E0%A4%A">bad anchor</a> '
             f'<button id="nav-btn" type="button">next item</button></p>{FORM}{anchors}</main><script data-ss-boot>{boot}</script></div>')
 
 
 def page(request: Request) -> Response:
     path = request.url.path[len(BASE):] or "/"
-    if request.headers.get("x-sala-shell") == "1" and (path == "/" or path.startswith(FRAGMENT_PATHS[1])):
+    if path == "/fragment-routes.json":
+        body = {"pages": [{"route": r, "fragment_url": r, "title": r} for r in PAGES], "boxes": [{"route": r, "box_url": r, "title": r} for r in BOXES]}
+        return JSONResponse(body, status_code=ROUTES_STATUS)
+    listed = any(re.fullmatch(re.sub(r"\{\w+\}", "[^/]+", r), path) for r in PAGES)
+    if request.headers.get("x-sala-shell") == "1" and (listed or path.startswith("/items/")):
+        if path == BARE:
+            return HTMLResponse('<article class="bitem">brief</article>')
+        if path == "/open" and request.url.query == MOVED:
+            return RedirectResponse(f"{BASE}/open?state=mine", status_code=302)
         if path == LOCKED:
             return Response(status_code=401, headers={"Cache-Control": "no-store", "Vary": "X-Sala-Shell"})
         return HTMLResponse(fragment(path), headers={"Vary": "X-Sala-Shell"})

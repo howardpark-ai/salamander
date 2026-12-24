@@ -1,8 +1,10 @@
-"""The board's home and item page open INSIDE the shell as the board's content-only fragment (static/board-fragment.js, app.js showBoardPage, board.css), in a headless
+"""The board's pages that the board lists as fragments open INSIDE the shell as the board's content-only fragment (static/board-fragment.js, app.js showBoardPage, board.css), in a headless
 Chromium (skipped when none is installed; GitHub CI runs it). The board is a tiny local stand-in (helpers_board_stub.py) that answers a request with `X-Sala-Shell: 1` with
 a fragment, never the real one.
 
 Held, at 1280 and at 390 px:
+  - every listed page (the home, an item and its brief, a project's page, Open items, Closed, Projects, Audits, Search, Runners) is drawn without the frame, the list is
+    read once, a canvas is framed, and a list that cannot be read or an answer that is no fragment leaves the frame; a redirected page carries its final address;
   - the home and an item page show in the shell with its rail (wide) or its drawer button and tab bar (phone) in place, and the board's own page frame is not used;
   - a link tapped inside the fragment is the shell's own move: the address changes, the page is not reloaded, the chrome stays, and the board's init ran again after the swap;
   - a board script that asks to go somewhere (SSI_nav) goes through the shell the same way;
@@ -24,7 +26,7 @@ import pytest
 
 import helpers_board_stub
 from helpers_board_items_ui import wait_for
-from helpers_board_stub import BASE, LEAKY, LOCKED
+from helpers_board_stub import BARE, BASE, LEAKY, LOCKED, MOVED
 from helpers_v3_rail_ui import SHOWN, press, rail_at, reap  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 
@@ -50,6 +52,11 @@ def chrome_in_place(browser, size) -> None:
 def shows(browser, path: str) -> None:
     assert wait_for(browser, f"document.body.classList.contains('board-open') && document.body.classList.contains('board-fragment') && {WHERE} === {path!r}", 20.0), browser.evaluate(
         f"[document.body.className, location.href, document.getElementById('board-fragment').innerHTML.slice(0, 200)]")
+
+
+def framed(browser, path: str) -> None:
+    assert wait_for(browser, "document.body.classList.contains('board-open') && !document.body.classList.contains('board-fragment') && "
+                    f"(document.getElementById('board-frame').getAttribute('src') || '').endsWith({BASE + path!r})", 20.0), browser.evaluate("[document.body.className, location.href]")
 
 
 def to_home(browser, size) -> None:
@@ -100,16 +107,67 @@ def test_a_link_inside_the_fragment_is_the_shells_own_move(served, browser, monk
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_a_link_to_another_board_page_moves_to_the_frame_and_back(served, browser, monkeypatch, size):
+def test_a_link_to_a_canvas_moves_to_the_frame_and_back(served, browser, monkeypatch, size):
     at(browser, served, monkeypatch, size)
     to_home(browser, size)
     shows(browser, "/")
-    browser.evaluate("window.__marker = 'same page'; document.querySelector('#board-fragment #to-closed').click(); ''")
-    assert wait_for(browser, "document.body.classList.contains('board-open') && !document.body.classList.contains('board-fragment') && "
-                    f"(document.getElementById('board-frame').getAttribute('src') || '').endsWith({BASE + '/closed'!r})", 20.0), browser.evaluate("document.body.className")
-    assert browser.evaluate("location.search") == "?/closed"
+    browser.evaluate("window.__marker = 'same page'; document.querySelector('#board-fragment #to-canvas').click(); ''")
+    framed(browser, "/canvas/7")
+    assert browser.evaluate("location.search") == "?/canvas/7"
     assert browser.evaluate("window.__marker") == "same page"
     chrome_in_place(browser, size)
+    browser.evaluate("history.back(); ''")
+    shows(browser, "/")
+    assert browser.evaluate("window.__marker") == "same page"
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("path", ["/projects/alpha", "/items/a1/brief", "/runners", "/closed", "/projects", "/audits", "/search", "/open"])
+def test_a_listed_page_opened_cold_is_drawn_without_the_frame(served, browser, monkeypatch, size, path):
+    at(browser, served, monkeypatch, size, path="/board?" + path)
+    shows(browser, path)
+    assert browser.evaluate("document.querySelector('#board-fragment #where').getBoundingClientRect().height") > 0
+    assert browser.evaluate("document.getElementById('board-frame').getAttribute('src')") is None, "the frame was used for a listed page"
+    chrome_in_place(browser, size)
+
+
+ROUTE_READS = "performance.getEntriesByType('resource').filter((e) => e.name.endsWith('/fragment-routes.json')).length"
+
+
+def test_the_route_list_is_read_once_and_a_canvas_opened_cold_is_framed(served, browser, monkeypatch):
+    at(browser, served, monkeypatch, WIDE, path="/board?/canvas/7")
+    framed(browser, "/canvas/7")
+    to_home(browser, WIDE)
+    shows(browser, "/")
+    browser.evaluate("document.querySelector('#board-fragment #to-closed').click(); ''")
+    shows(browser, "/closed")
+    assert browser.evaluate(ROUTE_READS) == 1
+
+
+def test_a_route_list_that_cannot_be_read_leaves_the_home_and_an_item_as_fragments(served, browser, monkeypatch):
+    monkeypatch.setattr(helpers_board_stub, "ROUTES_STATUS", 500)
+    at(browser, served, monkeypatch, WIDE)
+    to_home(browser, WIDE)
+    shows(browser, "/")
+    browser.evaluate("document.querySelector('#board-fragment #to-item').click(); ''")
+    shows(browser, "/items/a1")
+    browser.evaluate("history.back(); ''")
+    shows(browser, "/")
+    browser.evaluate("document.querySelector('#board-fragment #to-closed').click(); ''")
+    framed(browser, "/closed")
+
+
+def test_a_listed_page_answered_without_a_fragment_is_framed(served, browser, monkeypatch):
+    at(browser, served, monkeypatch, WIDE, path="/board?" + BARE)
+    framed(browser, BARE)
+
+
+def test_a_redirected_page_carries_its_final_address_and_is_still_refreshed(served, browser, monkeypatch):
+    at(browser, served, monkeypatch, WIDE, path="/board?/open?" + MOVED)
+    shows(browser, "/open")
+    assert browser.evaluate("document.querySelector('#board-fragment [data-ss-fragment]').getAttribute('data-url')") == BASE + "/open?state=mine"
+    assert browser.evaluate("SalaBoardFragment.reload(() => false)") == "done"
+    assert browser.evaluate("window.__ssi") >= 2, "the refresh of a redirected page did nothing"
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -137,7 +195,6 @@ def test_a_link_the_boards_own_script_claims_is_left_to_it(served, browser, monk
     chrome_in_place(browser, size)
 
 
-FRAMED = "(document.getElementById('board-frame').getAttribute('src') || '')"
 # forms the shell must leave to the browser or to the board; the listener added here runs after the shell's, sees what it did and stops the browser's own send
 LEFT_ALONE = """(() => { const main = document.querySelector('#board-fragment main'), out = [];
   const see = (e) => { out.push(e.defaultPrevented); e.preventDefault(); };
@@ -157,7 +214,9 @@ def test_a_get_form_inside_the_fragment_is_the_shells_own_move(served, browser, 
     shows(browser, "/")
     browser.evaluate("window.__marker = 'same page'; document.querySelector('#board-fragment #find input').value = 'two words'; document.querySelector('#board-fragment #chip').click(); ''")
     query = "/search?q=two+words&w=week"
-    assert wait_for(browser, f"window.__marker === 'same page' && {FRAMED}.endsWith({BASE + query!r})", 20.0), browser.evaluate(f"[window.__marker || null, location.href, {FRAMED}]")
+    shows(browser, "/search")
+    assert browser.evaluate("window.__marker") == "same page"
+    assert browser.evaluate("document.querySelector('#board-fragment [data-ss-fragment]').getAttribute('data-url')") == BASE + query
     assert browser.evaluate("location.search") == "?" + query
     chrome_in_place(browser, size)
 
