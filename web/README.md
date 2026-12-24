@@ -8,7 +8,7 @@ means one of those.
 
 The sidebar's header is the app's icon (`static/icons/icon-192.png`, an `<img>` with `alt=""`
 and a fixed 20 x 20 size, so nothing shifts while it loads) and the words **salamander** (or **salamander : <suffix>** when `SALA_BRAND_SUFFIX` is set; written into the page by the server so a reload shows no flash, and served by `api/config` as `brand` for `app.js` to repaint) on one line, in the
-drawer on a phone and, on a wide screen, in the one fixed block at the top left. The page `<title>`, the manifest and the update banner still say "sala".
+drawer on a phone and, on a wide screen, in the one fixed block at the top left. The manifest and the update banner still say "sala", and every tab title ends with it (*The tab's title*, below).
 
 **The owner's name.** The page's own text that names the person running the machine (the New session form's "a session <name> talks
 to" hint) and the `--words` the form queues ("<name>, via the sala web form: new ...") take the name from sala's `SALA_OWNER_NAME`
@@ -853,7 +853,7 @@ not grow a second Overview entry) and **Reload**; then
 
 A table sala cannot print blanks the Record section only ("The lane record is not available just now.", the reason in a
 quiet line above it) and is read again when the stream says the answer changed; the rest of the page stays. `/lane/<unknown>` says
-sala's lane table has no such lane. The header and the tab's title read `Lane <name>` (the lane's name as sala says it, lower case: `laneLabel`). The page's own title is the label pill and the lane's name in the labels' words, `bedrock lane`, `aws-platform lane` (`laneLabel`, lower case), never the lane table's capitalised label (`Bedrock`, `Claude Platform on AWS`). **Details ›** on a card is in the plain text colour (`--text`), not the lane's colour; it keeps its hover underline and focus ring. The page is asked for at most as often
+sala's lane table has no such lane. The header reads `Lane <name>` and the tab's title `Lane <name> · sala` (the lane's name as sala says it, lower case: `laneLabel`). The page's own title is the label pill and the lane's name in the labels' words, `bedrock lane`, `aws-platform lane` (`laneLabel`, lower case), never the lane table's capitalised label (`Bedrock`, `Claude Platform on AWS`). **Details ›** on a card is in the plain text colour (`--text`), not the lane's colour; it keeps its hover underline and focus ring. The page is asked for at most as often
 as the quota is: when it opens, every minute, and when the tab is shown again.
 
 ### Sleeping sessions
@@ -1355,6 +1355,14 @@ deeper), which `static/address.js` fixes to the root's full address before the p
 adding no history entry (`tests/test_addresses.py`, `tests/test_addresses_ui.py`).
 
 `/old` and `/old/<view>` (an earlier page, removed) answer a relative 302 to the same path without the prefix, like `/v3`, so a bookmark or a link of before still opens the view.
+
+### The tab's title
+
+Each page's title is its own name, then the app's: `Overview · sala` (the i18n key `app.tab.title`, so it is in the saved language). The served HTML carries
+it already (`pagetitle.py`), so a tab is never named `sala` first, and the page's script says the same words after a move and after Back (`setTitle`). A
+session's page is named by the session, a job's by the job for the owner's account only, and a view Advanced keeps back by the chat it is drawn as. A board
+page is named by what its address holds (`repo#5 · sala`, `Canvas 3 · sala`) until the board's page is in, then by that page's own title: an item's or a
+canvas's title is the board server's to give, to the accounts that may see it (`tests/test_page_titles.py`, `tests/test_page_titles_ui.py`).
 
 ### The page
 
