@@ -16,6 +16,7 @@ import json
 
 import pytest
 
+from helpers_no_stream import NO_STREAM
 from test_credit import wait_for  # noqa: F401
 from helpers_lane_cards_nowrap import CREDITS, FULL, extreme_stub, viewport  # noqa: F401
 from helpers_lane_dormant import adv, open_overview, page, record, world  # noqa: F401  (fixtures)
@@ -78,7 +79,7 @@ def assert_one_baseline(got: list[dict], where) -> None:
 @pytest.mark.parametrize("width", WIDTHS)
 def test_the_invisible_pending_chip_holds_the_same_baseline(world, page, browser, width):
     browser.send("Page.enable")
-    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": PENDING_STUB})
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": NO_STREAM + PENDING_STUB})
     open_overview(browser, adv(page()), width=width)
     viewport(browser, width)
     assert wait_for(browser, "document.querySelectorAll('#q-cards .q-pending .lane-chip-pending').length >= 2")

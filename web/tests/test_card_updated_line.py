@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from helpers_no_stream import NO_STREAM
 from sala_web import quota as Q
 from sala_web import swr as SWR
 from test_credit import wait_for  # noqa: F401
@@ -35,7 +36,7 @@ DORMANT = {"reason": "No credit on the API key", "since": FRI}
 
 def stub(quota: list, credit: dict, spend: dict) -> str:
     """A fetch stub installed before the page loads: the three answers the Overview draws its cards from."""
-    return """(() => { const real = window.fetch.bind(window);
+    return NO_STREAM + """(() => { const real = window.fetch.bind(window);
       const answer = (o) => Promise.resolve(new Response(JSON.stringify(o), { headers: { "Content-Type": "application/json" } }));
       window.fetch = (url, opts) => String(url).startsWith("api/quota") ? answer(%s) : String(url).startsWith("api/credit") ? answer(%s)
         : String(url).startsWith("api/spend") ? answer(%s) : real(url, opts);

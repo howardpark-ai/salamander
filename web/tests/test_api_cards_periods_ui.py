@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from helpers_no_stream import NO_STREAM
 from test_credit import wait_for
 from helpers_lane_cards_nowrap import MEASURE, WIDTHS, report, viewport
 from helpers_lane_dormant import open_overview, page, world  # noqa: F401  (fixtures: the app, its page)
@@ -39,7 +40,7 @@ SPEND = {"month": "2026-10", "since": "2026-10-01T00:00:00Z", "fetchedAt": NOW_M
 
 
 def stub(credit: dict, spend: dict) -> str:
-    return """(() => { const real = window.fetch.bind(window);
+    return NO_STREAM + """(() => { const real = window.fetch.bind(window);
       const answer = (o) => Promise.resolve(new Response(JSON.stringify(o), { headers: { "Content-Type": "application/json" } }));
       window.fetch = (url, opts) => String(url).startsWith("api/credit") ? answer(%s) : String(url).startsWith("api/spend") ? answer(%s) : real(url, opts);
     })();""" % (json.dumps(credit), json.dumps(spend))
@@ -103,7 +104,7 @@ def test_an_answer_from_before_the_rows_existed_shows_dashes_and_a_blank_week_li
 
 # a week nobody could count says why in place of the dash; the Ultra card's limit names follow the page's language
 def stub_all(answers: dict) -> str:
-    return """(() => { const real = window.fetch.bind(window), A = %s;
+    return NO_STREAM + """(() => { const real = window.fetch.bind(window), A = %s;
       const answer = (o) => Promise.resolve(new Response(JSON.stringify(o), { headers: { "Content-Type": "application/json" } }));
       window.fetch = (url, opts) => { const k = Object.keys(A).find((p) => String(url).startsWith(p)); return k ? answer(A[k]) : real(url, opts); };
     })();""" % json.dumps(answers)
