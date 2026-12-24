@@ -42,6 +42,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from . import job_door as JOB_DOOR
 from . import jobruns as JR
 from . import schedules as SCH
 from . import tz as TZ
@@ -59,6 +60,7 @@ WHO_RE = re.compile(r"^[A-Za-z0-9._%+@-]{1,100}$")          # what a signed-in a
 ACTIONS = ("on", "off", "run")
 USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 DOOR = "/usr/local/libexec/sala-job-door"       # job_door.py, installed: the one command a second user's jobs are changed by
+DOOR_SEND = f'{JOB_DOOR.PYTHON} -I "$HOME/salamander/web/src/sala_web/job_door.py" send'   # its socket's client, on the other machine
 ACK = "sala-job-action"         # the key only an answer to --act carries: a version without it prints its job list, which is no success
 ZONE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*$")   # an IANA zone name: safe to put on a command line
 
@@ -461,14 +463,17 @@ def switch(sala_cmd: list[str], name: str, to: str, who: str) -> tuple[int, str]
 def peer_act(host: str, action: str, name: str, who: str, run: Runner | None = None, user: str = "") -> tuple[str, int, str]:
     """Switch or run one job on the other machine: (state, exit status, words). `state` is "ok" when that machine answered for this very action
     (the status and words are then its `sala job`'s), else "off" | "unreachable" | "older" (it answered its job list, or something else).
-    `user` names a second user there: the job is that user's, reached by the one sudo rule for DOOR and by nothing else."""
+    `user` names a second user there: the job is that user's, reached through DOOR's socket where it is installed, else by the one sudo rule
+    for DOOR, and by nothing else. The socket unit, not `user`, says who runs DOOR."""
     run = run or run_ssh
     if action not in ACTIONS or not NAME_RE.match(name) or not HOST_RE.match(host or "") or (user and (user == "root" or not USER_RE.match(user))):
         return "off", 2, ""
-    command = f"sudo -n -u {user} {DOOR}" if user else f"{remote_cmd()} --act"
     who = who if WHO_RE.match(who) else "owner"
+    ask = f"{action} {name} --by {shlex.quote(who)}"
+    command = (f"if [ -S {JOB_DOOR.SOCKET} ]; then {DOOR_SEND} {ask}; else sudo -n -u {user} {DOOR} {ask}; fi" if user
+               else f"{remote_cmd()} --act {ask}")
     rc, out = run(["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={CONNECT_TIMEOUT}", "-o", "StrictHostKeyChecking=accept-new",
-                   host, f"{command} {action} {name} --by {shlex.quote(who)}"], SWITCH_TIMEOUT + PEER_TIMEOUT)
+                   host, command], SWITCH_TIMEOUT + PEER_TIMEOUT)
     if rc == 255:
         return "unreachable", rc, ""
     try:
