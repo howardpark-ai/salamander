@@ -88,10 +88,13 @@ BOARD_FILES = tuple(re.compile(p) for p in (
     r"/static/[0-9a-f]{12}\.(?:js|css)",                        # a whole page's scripts and styles, named by their hash
     r"/fonts/[A-Za-z0-9_.-]+",
 ))
-# First parts that are never a board's name (a board at its host's root has "/<name>" in front of its addresses).
-NOT_A_BOARD = frozenset(("api", "app-signin", "app-update", "audit", "audits", "auth", "authorize", "boards", "canvas", "client", "closed", "consent", "fonts",
-                         "frontdoor", "hook", "infra", "items", "join", "keys", "login", "mcp", "open", "prefs", "projects", "register", "runners", "search",
-                         "static", "token", "ui", "verify"))
+# A board at its host's root may write "/<name>" in front of its addresses. Only its own name is taken there, as the board itself says it (BoardRoute.owns);
+# these first parts are the board server's routes, never a board's name, and are not even asked about.
+NOT_A_BOARD = frozenset((".well-known", "admin", "all", "answer-tokens", "api", "app-signin", "app-update", "audit", "audits", "auth", "authorize", "board",
+                         "boards", "canvas", "chat", "client", "closed", "colors", "consent", "drive", "files", "find", "fonts", "for-you", "frontdoor",
+                         "harness", "healthz", "hook", "infra", "items", "jobs", "join", "keys", "landed", "lane", "login", "machines", "mcp", "mockup", "new",
+                         "open", "overview", "prefs", "probe", "projects", "register", "render-stamp", "routing", "runners", "search", "sessions", "side",
+                         "static", "token", "ui", "usage", "verify"))
 REDIRECTS = (301, 302, 303, 307, 308)
 
 HELP = """usage: sala view-door exec [--lang en|ko] [--board] [--upstream <socket|http://127.0.0.1:port>] [--env NAME] [--] <command> [args...]
@@ -118,9 +121,11 @@ The door adds the identity headers `sala web-identity` prints, never forwards th
 --board         also show the board's pages inside the shell. The page's Board link is made the door's own address (/_board), and the door forwards GET
                 and HEAD of these, and no other, to the board at SALA_BOARD_URL with the board's read-only render cookie:
                   under /_board: / (the home), fragment-routes.json, items/<id>, items/<id>/brief, projects/<page>, infra/<page>, runners, closed,
-                  projects, audits, search, open and canvas/<n> (with a board at its host's root, also behind "/<board>");
+                  projects, audits, search, open and canvas/<n>;
                   under /_board and at the board's own address: canvas/<n>/raw, static/<hash>.js|css and fonts/<file>.
-                X-Sala-Shell goes on when the render sends it (the page's fragment), else not (the whole page). A redirect to a listed path of the same board
+                A board at its host's root also answers these behind "/<name>", its own name only: the door asks the board for /<name>/ once, and takes the
+                name only when that page is the board's home at that address. Otherwise the address is refused.
+                X-Sala-Shell goes on when the render sends it as 1 (the page's fragment), else not (the whole page). A redirect to a listed path of the same board
                 is relayed as the door's own path; any other redirect is refused. The cookie is read from ~/.config/stackshot/render-cookie (or
                 render-cookie.<name> when the board's URL path starts with that name) inside the door, sent only to the board's own host, never to the render
                 and never to sala-web, and a Set-Cookie of the board is dropped. The board itself refuses a page its cookie may not read. With no cookie file
@@ -200,10 +205,12 @@ def split_target(target: str) -> str | None:
     return target.split("?", 1)[0]
 
 
-def board_path(path: str, prefix: str) -> str | None:
+def board_path(path: str, prefix: str, owns) -> str | None:
     """The path below the board's address (`prefix`, "" for a board at its host's root) for a door path the board answers, else None. Under BOARD_MOUNT:
-    BOARD_PAGES and BOARD_FILES; at the board's own address: BOARD_FILES. Judged like path_allowed."""
-    if "\\" in path or re.search(r"%(?:2f|5c)", path, re.I) or any(seg in (".", "..") for seg in unquote(path).split("/")):
+    BOARD_PAGES and BOARD_FILES; at the board's own address: BOARD_FILES. A board at its host's root also answers them behind "/<name>", for the one name
+    `owns` says is its own. Judged like path_allowed, and no control character, encoded or not."""
+    decoded = unquote(path)
+    if "\\" in path or re.search(r"%(?:2f|5c)", path, re.I) or any(c < " " or "\x7f" <= c <= "\x9f" for c in decoded) or any(seg in (".", "..") for seg in decoded.split("/")):
         return None
     if path == BOARD_MOUNT or path.startswith(BOARD_MOUNT + "/"):
         rest, listed = path[len(BOARD_MOUNT):], BOARD_PAGES + BOARD_FILES
@@ -211,9 +218,12 @@ def board_path(path: str, prefix: str) -> str | None:
         rest, listed = path[len(prefix):], BOARD_FILES
     else:
         return None
+    if any(p.fullmatch(rest) for p in listed):
+        return rest or "/"
     named = None if prefix else re.fullmatch(r"/([a-z][a-z0-9-]{1,31})(/.*)", rest)
-    below = named[2] if named and named[1] not in NOT_A_BOARD else rest
-    return (rest or "/") if any(p.fullmatch(below) for p in listed) else None
+    if named and named[1] not in NOT_A_BOARD and any(p.fullmatch(named[2]) for p in listed) and owns(named[1]):
+        return rest
+    return None
 
 
 def path_allowed(path: str) -> bool:
@@ -280,6 +290,7 @@ class BoardRoute:
             raise ValueError("--board sends a cookie only over https (or to a loopback board)")
         self.scheme, self.host, self.port, self.prefix = u.scheme, u.hostname, u.port or (443 if u.scheme == "https" else 80), u.path.rstrip("/")
         self.netloc = u.netloc
+        self.name = None      # a board at its host's root: its own name, once the board has said it (owns)
         first = self.prefix.strip("/").split("/")[0]
         named = os.path.join(cookie_dir, "render-cookie." + first)
         self.cookie_file = named if first and re.fullmatch(r"[a-z][a-z0-9-]{1,31}", first) and os.path.isfile(named) else os.path.join(cookie_dir, "render-cookie")
@@ -292,6 +303,28 @@ class BoardRoute:
         except (OSError, UnicodeDecodeError):
             return None
         return line if re.fullmatch(r"[A-Za-z0-9_]{1,64}=[\x21-\x7e]{1,2048}", line) and ";" not in line else None
+
+    def owns(self, name: str) -> bool:
+        """Whether the board at this host's root is the one named `name`, by the board's own answer: its home at /<name>/ is a page whose sign-in link is
+        /<name>/. Any other answer is no, so the address is refused. The name is kept once said and is never printed or logged."""
+        if self.name is not None:
+            return name == self.name
+        cookie = self.cookie()
+        if cookie is None:
+            return False
+        conn = self.connect()
+        try:
+            conn.request("GET", f"/{name}/", headers={"Cookie": cookie, "Accept": "text/html"})
+            resp = conn.getresponse()
+            page = resp.read(8 << 20) if resp.status == 200 else b""
+        except (OSError, http.client.HTTPException, ValueError):
+            return False
+        finally:
+            conn.close()
+        if f'<a href="/{name}/" id="conn-signin">'.encode() not in page:
+            return False
+        self.name = name
+        return True
 
     def relay(self, location: str, asked: str) -> str | None:
         """The door path for a redirect the board answered to `asked`, or None when it leaves the board's host or names no listed board path."""
@@ -308,7 +341,7 @@ class BoardRoute:
         if self.prefix and path != self.prefix and not path.startswith(self.prefix + "/"):
             return None
         to = BOARD_MOUNT + path[len(self.prefix):]
-        if board_path(to, self.prefix) is None:
+        if board_path(to, self.prefix, self.owns) is None:
             return None
         to += ("?" + u.query if u.query else "") + ("#" + u.fragment if u.fragment else "")
         return to if all(" " < c < "\x7f" for c in to) else None
@@ -404,7 +437,8 @@ class Handler(BaseHTTPRequestHandler):
         return None
 
     def of_the_board(self, path: str) -> bool:
-        return bool(self.server.board) and board_path(path, self.server.board.prefix) is not None
+        board = self.server.board
+        return bool(board) and board_path(path, board.prefix, board.owns) is not None
 
     def upstream_headers(self) -> dict[str, str]:
         out = {k: v for k in PASS_HEADERS if (v := self.headers.get(k)) is not None}
@@ -470,16 +504,18 @@ class Handler(BaseHTTPRequestHandler):
             conn.close()
 
     def serve_board(self, path_only: str) -> None:
-        """GET or HEAD of a listed board path, forwarded to the pinned board host with the render cookie. X-Sala-Shell goes on only when the render sent it, as
-        to the board itself: with it the board answers a page's fragment, without it the whole page a frame shows."""
+        """GET or HEAD of a listed board path, forwarded to the pinned board host with the render cookie. X-Sala-Shell goes on only when the render sent it as "1",
+        as to the board itself: with it the board answers a page's fragment, without it the whole page a frame shows."""
         board = self.server.board
         cookie = board.cookie()
         if cookie is None:
             self.record(self.refuse_with(503, "board-cookie-missing"), None, 0)
             return
         query = self.path[len(path_only):]
-        target = board.prefix + board_path(path_only, board.prefix) + query
-        headers = {k: v for k in PASS_HEADERS + ("x-sala-shell", "sec-fetch-dest") if (v := self.headers.get(k)) is not None}
+        target = board.prefix + board_path(path_only, board.prefix, board.owns) + query
+        headers = {k: v for k in PASS_HEADERS + ("sec-fetch-dest",) if (v := self.headers.get(k)) is not None}
+        if self.headers.get("x-sala-shell") == "1":
+            headers["x-sala-shell"] = "1"
         headers["Cookie"] = cookie
         conn = board.connect()
         sent = 0

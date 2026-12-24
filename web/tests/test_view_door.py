@@ -369,8 +369,8 @@ def test_web_proxy_doc_guard_names_real_chats_and_test_content():
 FAKE_COOKIE = "fake_ui=fake-render-cookie-5555"
 
 
-class StubBoard(HTTPServer):
-    pass
+class StubBoard(socketserver.ThreadingMixIn, HTTPServer):      # as the board, it answers the door's question about its name while a request is open
+    daemon_threads = True
 
 
 class StubHandler(BaseHTTPRequestHandler):
@@ -387,6 +387,9 @@ class StubHandler(BaseHTTPRequestHandler):
         self.server.seen.append({"method": self.command, "path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}})
         body = b'<div data-ss-fragment="1">board</div>'
         status, location = self.server.redirect or (200, None)
+        if self.path == "/demo-board/":      # this board's home at its own name, as the board writes its sign-in link there
+            body += f'<a href="{self.server.home}" id="conn-signin">Sign in</a>'.encode()
+            status, location = 200, None
         self.send_response(status)
         if location is not None:
             self.send_header("Location", location.format(port=self.server.server_address[1]))
@@ -403,7 +406,7 @@ class StubHandler(BaseHTTPRequestHandler):
 @pytest.fixture
 def board(env):
     stub = StubBoard(("127.0.0.1", 0), StubHandler)
-    stub.seen, stub.redirect = [], None
+    stub.seen, stub.redirect, stub.home = [], None, "/demo-board/"
     threading.Thread(target=stub.serve_forever, daemon=True).start()
     cdir = env["tmp"] / "stackshot"
     cdir.mkdir()
@@ -578,3 +581,54 @@ def test_exec_board_needs_a_board_url(env, monkeypatch):
     monkeypatch.delenv("SALA_BOARD_URL", raising=False)
     p = run_exec(env, "--board", "--", sys.executable, "-c", "pass")
     assert p.returncode == 2 and "SALA_BOARD_URL" in p.stderr
+
+
+NOT_THE_BOARDS = ["/answer-tokens/", "/sessions/search", "/routing/closed", "/colors/", "/render-stamp/", "/sessions/canvas/1/raw",
+                  "/sessions/static/0123456789ab.js", "/drive/fonts/x"]
+
+
+@pytest.mark.parametrize("path", ["/_board" + p for p in NOT_THE_BOARDS[:5]] + NOT_THE_BOARDS[5:] + ["/_board" + p for p in NOT_THE_BOARDS[5:]])
+def test_a_route_of_the_board_server_is_not_taken_as_a_boards_name(env, board, path):
+    assert ask(board["door"], path=path)[0] == 403
+    assert board["stub"].seen == []
+
+
+@pytest.mark.parametrize("location", NOT_THE_BOARDS)
+def test_a_redirect_to_a_route_of_the_board_server_is_refused(env, board, location):
+    board["stub"].redirect = (302, location)
+    status, headers, _ = ask(board["door"], path="/_board/items/a0")
+    assert status == 403 and "Location" not in headers
+    assert [s["path"] for s in board["stub"].seen] == ["/items/a0"]
+
+
+@pytest.mark.parametrize("path", ["/_board/other-board/items/a1", "/_board/other-board/", "/other-board/canvas/7/raw"])
+def test_a_name_that_is_not_the_boards_own_is_refused(env, board, path):
+    assert ask(board["door"], path=path)[0] == 403
+    assert all(s["path"] == "/other-board/" for s in board["stub"].seen)      # only the question, never the address asked for
+
+
+def test_the_boards_name_is_asked_of_the_board_once(env, board):
+    for path in ("/_board/demo-board/items/a1", "/_board/demo-board/closed"):
+        assert ask(board["door"], path=path)[0] == 200
+    assert ask(board["door"], path="/_board/other-board/closed")[0] == 403
+    assert [s["path"] for s in board["stub"].seen] == ["/demo-board/", "/demo-board/items/a1", "/demo-board/closed"]
+
+
+def test_a_board_that_does_not_name_itself_gets_no_name(env, board):
+    board["stub"].home = "/"
+    assert ask(board["door"], path="/_board/demo-board/items/a1")[0] == 403
+    assert [s["path"] for s in board["stub"].seen] == ["/demo-board/"]
+
+
+@pytest.mark.parametrize("path", ["/items/%00", "/items/%0d%0a", "/items/a%09b", "/projects/a%7f", "/items/%c2%85"])
+def test_a_control_character_in_a_board_path_is_refused(env, board, path):
+    assert ask(board["door"], path="/_board" + path)[0] == 403
+    assert board["stub"].seen == []
+    board["stub"].redirect = (302, path)
+    assert ask(board["door"], path="/_board/items/a0")[0] == 403
+
+
+@pytest.mark.parametrize("value", ["0", "true", "1, 1", "11"])
+def test_the_shell_header_goes_on_only_as_the_value_the_shell_sends(env, board, value):
+    assert ask(board["door"], path="/_board/closed", headers={"X-Sala-Shell": value})[0] == 200
+    assert "x-sala-shell" not in board["stub"].seen[-1]["headers"]
