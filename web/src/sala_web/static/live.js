@@ -112,5 +112,6 @@
   window.addEventListener("pageshow", (e) => { if (e.persisted) each("wake"); });
   window.addEventListener("online", () => each("renew"));   // the network is back, maybe another one: what was open may be dead
 
-  window.SalaLive = { page: PAGE, on, source, reading, serving: () => [...streams].some((s) => s.up()), carries: (topic) => [...streams].some((s) => s.carries(topic)) };
+  const carries = (topic) => window.SalaLive.serving() && [...streams].some((s) => s.carries(topic));
+  window.SalaLive = { page: PAGE, on, source, reading, carries, serving: () => [...streams].some((s) => s.up()) };
 })();

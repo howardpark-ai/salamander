@@ -208,8 +208,13 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
 
         async def gen():
             yield f"retry: {SSE_RETRY_MS}\n\n"
+            allowed = await run_in_threadpool(guards)
+            if allowed is None:
+                return
+            owner, topics = allowed
             shell, styles = page_versions()
-            yield sse("version", {"version": shell, "styles": styles, "carries": [] if render else [t for t in watch if t != "push"]})
+            # `carries`: the topics whose answer this stream brings this reader; the page reads nothing else's for them
+            yield sse("version", {"version": shell, "styles": styles, "carries": [] if render else [t for t in topics if t != "push"]})
             feed = None
             if s0 is not None:
                 feed = SessionFeed(st, settings, own_pane, s0, request)
@@ -218,8 +223,8 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
             hub_opened = hub.now()
             sent: dict[str, str] = {}         # topic -> the fingerprint of what this stream last said
             told: dict[str, float] = {}       # topic -> when it was last said to have changed (the open's own word apart)
-            owner, topics = False, []
-            guard_at = heard_at = key_at = float("-inf")
+            guard_at = opened
+            heard_at = key_at = float("-inf")
             asked = 0
             ping_at = opened
             looks = 0

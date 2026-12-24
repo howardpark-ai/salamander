@@ -147,8 +147,9 @@ def test_the_flag_decides_the_strip_and_the_body_class_and_the_entry_hides_the_s
     # opening, leaving and a refreshed list all re-decide it
     for head in ("function selectSession(", "function leaveSession()", "function sessionsRead("):
         assert "chatSync()" in body_of(APP_JS, head), head
-    for head in ("async function loadSessions()", "async function loadSessionRows("):
+    for head in ("function takeSessions(data)", "async function loadSessionRows("):
         assert "sessionsRead(" in body_of(APP_JS, head), head
+    assert "takeSessions(data)" in body_of(APP_JS, "async function loadSessions()")
     vis = body_of(APP_JS, "const visibleSessions = (g, p = state.prefs) => {").replace("\n};", "")
     assert "!isChatRow(s)" in vis
     assert "const isChatRow = (s) => !!s && s.chat === true && !!chatLabel();" in APP_JS, "the row stays visible while no entry exists"

@@ -33,7 +33,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from conftest import NAME, advanced_on
+from conftest import NAME, NO_STREAM_ANSWERS, advanced_on
 from helpers_chat_answer_ui import ROWS, STUB, row
 from helpers_chat_layer_ui import append, write
 from helpers_chat_onit_ui import MOVE_TAB
@@ -88,7 +88,7 @@ CLOCK = """(() => {
 })()"""
 
 # the server says push is on for this device (the page then beats its presence)
-PUSH_ON = """(() => { const real = window.fetch.bind(window);
+PUSH_ON = """(() => { /* stream answers stand */ const real = window.fetch.bind(window);
   window.fetch = async (u, o) => { const r = await real(u, o); return String(u) === 'api/push' ? new Response('{"active":true}') : r; }; })()"""
 
 
@@ -632,10 +632,11 @@ def shows(element: str, words: str) -> str:
 
 
 @pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
-def test_the_overview_shows_a_new_session_with_no_timer(served, same_origin_board, streams, other_session, browser):
+def test_the_overview_shows_a_new_session_with_no_timer(served, same_origin_board, streams, fast_stream, other_session, browser):
     page = Page(browser, served, "/")
     streams.count(1)
     time.sleep(1.0)   # the open's own words are in
+    page.settle()     # the load's own follow-up asks are done
     page.taken()
     other_session()
     page.until(shows("sp-table", "other-fake"), timeout=25.0, tick=True)
@@ -669,8 +670,8 @@ def test_a_lane_page_follows_its_record_and_leaves_the_topic_with_the_page(serve
     page.taken()
     browser.evaluate("window.__told = 0; SalaLive.on('lane', () => { window.__told += 1; })")
     browser.evaluate("window.dispatchEvent(new Event('online'))")
-    page.until("window.__told > 0", timeout=5.0)
-    assert page.taken()["/api/lanes/{lane}"] >= 1
+    page.until("window.__told > 0", timeout=5.0)   # the new stream says the record again, and brings it
+    assert not page.idle(10)["/api/lanes/{lane}"]
     browser.evaluate("document.getElementById('ov-tab-sessions').click()")
     time.sleep(1.0)
     page.taken()
@@ -687,6 +688,7 @@ def test_a_reply_reaches_the_open_chat_with_no_request(chat_screen, streams, fas
     page.until(says(ANSWERED_NEXT), tick=True)
     time.sleep(2.0)
     sent = page.taken() + page.idle(30)
+    del sent["/api/chat/rendered"]   # the page's own report that the reply was seen, not a read
     assert sent == Counter(), dict(sent)
 
 
@@ -706,20 +708,9 @@ def test_a_lane_page_takes_its_record_from_the_stream(served, same_origin_board,
     assert sent == Counter(), dict(sent)
 
 
-# the stream of a server from before an answer came with the word: `changed` says the topic only, and `version` names nothing carried
-OLDER = """(() => { const Real = window.EventSource;
-  window.EventSource = class extends Real {
-    addEventListener(name, fn, opts) {
-      if (name !== 'changed' && name !== 'version') return super.addEventListener(name, fn, opts);
-      return super.addEventListener(name, (e) => { const d = JSON.parse(e.data); delete d.doc; delete d.z; delete d.carries;
-        fn(new MessageEvent(name, { data: JSON.stringify(d) })); }, opts);
-    }
-  }; })()"""
-
-
 @pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
 def test_a_server_that_sends_no_answer_is_read(chat_screen, streams, fast_stream, browser):
-    page = Page(browser, chat_screen, "/chat", scripts=(OLDER,))
+    page = Page(browser, chat_screen, "/chat", scripts=(NO_STREAM_ANSWERS,))   # as a server from before answers came with the word
     page.until(says(ANSWERED), tick=True)
     time.sleep(3.0)
     page.settle()

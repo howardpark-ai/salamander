@@ -376,10 +376,12 @@ def test_the_open_chat_is_carried_as_the_thread_reads_it(live):
     want = route(live, "/api/chat/thread?session=me&n=40&rest=1")[1]
     assert plain(got(stream, "thread")) == plain(want)
     at = stream.mark()
-    with live.transcript.open("a") as f:
-        f.write(transcript_line("assistant", [{"type": "text", "text": "A second demo reply."}], "a-2", model="claude-opus-5-5"))
-    assert stream.wait(lambda s: "thread" in s.topics(at), timeout=3), stream.events[at:]
-    assert "A second demo reply." in json.dumps(got(stream, "thread"))
+    with live.transcript.open("a") as f:   # a turn the person typed: the chat view keeps back the reply to any other
+        f.write(transcript_line("user", [{"type": "text", "text": "A second demo question."}], "u-9", human=True))
+        reply = json.loads(transcript_line("assistant", [{"type": "text", "text": "A second demo reply."}], "a-2", model="claude-opus-5-5"))
+        reply["message"]["stop_reason"] = "end_turn"   # what makes it the turn's final reply
+        f.write(json.dumps(reply) + "\n")
+    assert stream.wait(lambda s: "thread" in s.topics(at) and "A second demo reply." in json.dumps(got(s, "thread")), timeout=20), stream.events[at:]
 
 
 def test_a_stream_for_another_session_than_the_chats_carries_no_thread(live, monkeypatch):

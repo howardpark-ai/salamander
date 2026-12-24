@@ -231,7 +231,7 @@ window.SalaThreadLayer = (() => {
       if (messages.length || page.offset || !mine.items.length) Object.assign(mine, mergePage(mine, { messages, before: back.before, start: !!back.start }));
       // a final reply waits for its Stop hooks (chatthread.py): no stream event comes when they pass or the wait is over, so the page asks again when the answer says
       clearTimeout(mine.later); mine.later = 0; mine.laterAt = typeof page.later === "number" ? page.later : null;
-      if (mine.laterAt !== null && !document.hidden && !carried()) mine.later = setTimeout(() => { mine.later = 0; if (mine === st) soon(); }, Math.max(mine.laterAt, 0.5) * 1000);
+      if (mine.laterAt !== null && !carried() && !document.hidden) mine.later = setTimeout(() => { mine.later = 0; if (mine === st) soon(); }, Math.max(mine.laterAt, 0.5) * 1000);
       mine.busy = !!page.busy; mine.loaded = true; mine.failed = false; mine.delay = RETRY_MS;
       // the transcript's copy of a message takes its pending bubble's place
       // a thread drawn ahead merges nothing until the stream has taken it over: then the first read asked after that offers every message of the owner's to
