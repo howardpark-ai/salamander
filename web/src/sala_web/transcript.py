@@ -12,10 +12,13 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import BinaryIO
 
 from . import sentimages as SI
 
@@ -730,10 +733,73 @@ def bang_scan(path: Path, start: int, end: int, prev: dict | None) -> dict | Non
     return prev
 
 
+UUID_KEY_RE = re.compile(rb'"uuid"\s*:\s*"([^"\\\n]*)"')
+INDEX_CHUNK = 4 << 20
+INDEX_FILES = 16    # transcripts whose index is kept, the least recently asked for dropped first
+INDEX_MARK = 64     # bytes before the indexed end, compared on each use to see a file rewritten in place
+
+
+class _UuidIndex:
+    """Where the first complete line with each "uuid" key starts in one transcript. It is read only as far as a lookup
+    needs and then on from there, so no lookup reads a byte of an unchanged file that an earlier one indexed."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self._reset(None)
+
+    def _reset(self, ident: tuple[int, int] | None) -> None:
+        self.ident = ident
+        self.at: dict[bytes, int] = {}
+        self.end = 0        # the lines before this byte are indexed; always a line's start
+        self.mark = b""
+
+    def line_start(self, f: BinaryIO, uuid: bytes) -> int:
+        """The byte to search for this uuid's line from: its first indexed line, else the end of the complete lines (only
+        a line still being written is left to look at)."""
+        with self.lock:
+            st = os.fstat(f.fileno())
+            ident = (st.st_dev, st.st_ino)
+            f.seek(self.end - len(self.mark))
+            if ident != self.ident or st.st_size < self.end or f.read(len(self.mark)) != self.mark:
+                self._reset(ident)      # replaced, truncated or rewritten
+            f.seek(self.end)
+            partial: list[bytes] = []   # the head of a line longer than what has been read so far
+            while uuid not in self.at:
+                data = f.read(INDEX_CHUNK)
+                if not data:
+                    break
+                cut = data.rfind(b"\n") + 1
+                if not cut:
+                    partial.append(data)
+                    continue
+                block = b"".join([*partial, data[:cut]])
+                partial = [data[cut:]]
+                for m in UUID_KEY_RE.finditer(block):
+                    self.at.setdefault(m[1], self.end + block.rfind(b"\n", 0, m.start()) + 1)
+                self.end += len(block)
+                self.mark = block[-INDEX_MARK:]
+            return self.at.get(uuid, self.end)
+
+
+_indexes: dict[Path, _UuidIndex] = {}
+_indexes_lock = threading.Lock()
+
+
+def _seek_uuid(f: BinaryIO, path: Path, uuid: str) -> None:
+    """Move f past the lines that cannot be this uuid's, so a lookup does not grow with how deep its line sits."""
+    with _indexes_lock:
+        index = _indexes.pop(path, None) or _UuidIndex()
+        _indexes[path] = index
+        if len(_indexes) > INDEX_FILES:
+            del _indexes[next(iter(_indexes))]
+    f.seek(index.line_start(f, uuid.encode()))
+
+
 def find_image(path: Path, uuid: str, i: int, j: int) -> tuple[str, bytes] | None:
     """The base64 image at content[i] (or content[i].content[j]) of the line with this uuid."""
     needle = f'"{uuid}"'.encode()
     with path.open("rb") as f:
+        _seek_uuid(f, path, uuid)
         for line in f:
             if needle not in line:
                 continue
@@ -760,6 +826,7 @@ def find_sent_file(path: Path, uuid: str, i: int, k: int) -> tuple[str, str] | N
     the line with this uuid; None when the line, the block or the file is not there."""
     needle = f'"{uuid}"'.encode()
     with path.open("rb") as f:
+        _seek_uuid(f, path, uuid)
         for line in f:
             if needle not in line:
                 continue
@@ -784,6 +851,7 @@ def find_md_image(path: Path, uuid: str, i: int, n: int) -> tuple[str, str] | No
     parse_line clips it, so n counts what the page was offered."""
     needle = f'"{uuid}"'.encode()
     with path.open("rb") as f:
+        _seek_uuid(f, path, uuid)
         for line in f:
             if needle not in line:
                 continue
