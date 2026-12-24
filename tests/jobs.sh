@@ -59,7 +59,7 @@ if a[:2] == ["post", "job"]:
     open(os.path.join(T, "job.pass"), "a").write("set\n" if os.environ.get("STACKSHOT_CLIENT_PASS") else "none\n")
     open(os.path.join(T, "job.config"), "a").write((os.environ.get("STACKSHOT_CONFIG") or "-") + "\n")
     verb, name, rest = a[2], a[3], a[4:]
-    known = {"--class", "--trigger", "--job-board", "--runs-as", "--schedule", "--description", "--lane", "--project", "--repo", "--script", "--args", "--scope"} if verb == "put" else {"--machine"}
+    known = {"--class", "--trigger", "--job-board", "--runs-as", "--schedule", "--description", "--lane", "--project", "--repo", "--script", "--args", "--scope", "--sign-in", "--archived"} if verb == "put" else {"--machine"}
     if verb not in ("put", "remove") or len(rest) % 2 or any(f not in known for f in rest[::2]): die("usage: client.py post job put <name> …")
     opt = dict(zip(rest[::2], rest[1::2]))
     if os.path.exists(os.path.join(T, "job.fail")): die("stackshot: job not %s [0] refused (test)" % ("recorded" if verb == "put" else "removed"))
@@ -284,7 +284,7 @@ out=$($S job remove saljob --checkout "$T/sal" 2>&1); rc=$?
 [ "$rc" = 2 ] && [ -L "$T/u/saljob.timer" ] && ok "remove refuses the production checkout" || bad "remove on production (exit $rc): $out"
 : > "$T/ctl.log"
 out=$($S job remove saljob --checkout "$T/sal-wt" 2>&1); rc=$?
-[ "$rc" = 0 ] && [ ! -e "$T/u/saljob.timer" ] && [ ! -L "$T/u/saljob.service" ] && [ ! -e "$T/sal-wt/systemd/saljob.timer" ] && [ -f "$T/sal/systemd/saljob.timer" ] && grep -qx -- '--user disable --now saljob.timer' "$T/ctl.log" \
+[ "$rc" = 0 ] && [ ! -e "$T/u/saljob.timer" ] && [ ! -L "$T/u/saljob.service" ] && [ ! -e "$T/sal-wt/systemd/saljob.timer" ] && [ -f "$T/sal/systemd/saljob.timer" ] && grep -qx -- '--user disable saljob.timer' "$T/ctl.log" \
     && case "$out" in *"git -C $T/sal-wt add -- systemd/saljob.service systemd/saljob.timer"*"gh pr create"*) true;; *) false;; esac && ok "remove: disabled, unlinked, deleted from the worktree only, the commit steps printed" || bad "remove (exit $rc): $out"
 out=$($S job remove nightly 2>&1); rc=$?
 [ "$rc" = 0 ] && [ ! -e "$T/u/nightly.timer" ] && [ ! -e "$SVC" ] && [ ! -e "$TMR" ] && case "$out" in *"git -C $T/hub add -- units/nightly/systemd/nightly.service"*"pull --rebase --autostash"*) true;; *) false;; esac && ok "remove of a main repo's job" || bad "remove nightly (exit $rc): $out"
@@ -294,7 +294,7 @@ out=$($S job remove nothere 2>&1); rc=$?
 # the repo copies and print the git steps, and must reset-failed afterwards
 $S job add unlinker "${ADD[@]}" > /dev/null 2>&1
 UNL=$T/hub/units/unlinker/systemd
-printf '#!/bin/sh\necho "$*" >> "%s/ctl.log"\n[ "$2" = disable ] && rm -f "%s/u/$4"\nexit 0\n' "$T" "$T" > "$T/bin/systemctl-disable-unlinks"
+printf '#!/bin/sh\necho "$*" >> "%s/ctl.log"\n[ "$2" = disable ] && rm -f "%s/u/$3"\nexit 0\n' "$T" "$T" > "$T/bin/systemctl-disable-unlinks"
 chmod +x "$T/bin/systemctl-disable-unlinks"
 : > "$T/ctl.log"
 out=$(SALA_JOB_SYSTEMCTL=$T/bin/systemctl-disable-unlinks $S job remove unlinker 2>&1); rc=$?
@@ -314,7 +314,7 @@ out=$($S job add quiet "${ADD[@]}" --class server 2>&1); rc=$?
 export SALA_JOB_RECORD=on
 
 out=$(STACKSHOT_CLIENT_PASS=test-pass $S job add rec "${ADD[@]}" --schedule OnBootSec=5min --args 'merge --all' --class user --job-board example-board --runs-as example-agent 2>&1); rc=$?
-want="post|job|put|rec|--trigger|repeating|--description|nightly thing|--lane|none|--project|projects/example|--schedule|OnCalendar=*-*-* 03:30:00 UTC|--schedule|OnBootSec=5min|--repo|$T/hub|--script|$T/hub/scripts/job.sh|--args|merge --all|--scope|user|--class|user|--job-board|example-board|--runs-as|example-agent"
+want="post|job|put|rec|--trigger|repeating|--description|nightly thing|--lane|none|--project|projects/example|--schedule|OnCalendar=*-*-* 03:30:00 UTC|--schedule|OnBootSec=5min|--repo|$T/hub|--script|$T/hub/scripts/job.sh|--args|merge --all|--scope|user|--class|user|--job-board|example-board|--runs-as|example-agent|--archived|no"
 [ "$rc" = 0 ] && [ "$(argv_of put rec)" = "$want" ] && case "$out" in *"enabled and started rec.timer"*"job record: recorded rec: class user"*) true;; *) false;; esac \
     && ok "add writes the job's record with what it knows, after the unit is made" || bad "add record (exit $rc): got '$(argv_of put rec)' / $out"
 [ "$(tail -n 1 "$T/job.pass")" = none ] && ok "the record is written with the machine's token: a session's pass is not handed on" || bad "the pass reached the client"
@@ -325,13 +325,15 @@ out=$($S job remove rec 2>&1); rc=$?
 post|job|remove|rec" ] && [ -z "$(grep -P '^rec\t' "$T/job.records")" ] && case "$out" in *"job record: removed rec"*) true;; *) false;; esac \
     && ok "remove takes this machine's row, and the record itself where this is its only machine" || bad "remove record (exit $rc): got '$(argv_of remove rec)' / $out"
 
-printf 'two\telsewhere\ntwo\there\n' >> "$T/job.records"; $S job add two "${ADD[@]}" >/dev/null 2>&1; : > "$T/client.log"
+printf 'two\telsewhere\ntwo\there\n' >> "$T/job.records"; $S job add two "${ADD[@]}" --class server >/dev/null 2>&1; : > "$T/client.log"
 out=$($S job remove two 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(argv_of remove two)" = "post|job|remove|two|--machine|$HOSTN" ] && [ "$(grep -P '^two\t' "$T/job.records")" = "$(printf 'two\telsewhere')" ] \
     && ok "remove leaves the record of a job that another machine also runs" || bad "remove shared record (exit $rc): '$(argv_of remove two)' / $out"
 
-out=$($S job add bare "${ADD[@]}" 2>&1); rc=$?
-[ "$rc" = 0 ] && [ -L "$T/u/bare.timer" ] && case "$out" in *"the job's record was not written: stackshot: job not recorded [400] a new job needs class"*"add --class user|operations|server"*"python3 $T/bin/client post job put bare --trigger repeating"*"to commit"*) true;; *) false;; esac \
+: > "$T/job.fail"
+out=$($S job add bare "${ADD[@]}" --class server 2>&1); rc=$?
+rm -f "$T/job.fail"
+[ "$rc" = 0 ] && [ -L "$T/u/bare.timer" ] && case "$out" in *"the job's record was not written: stackshot: job not recorded [0] refused (test)"*"python3 $T/bin/client post job put bare --trigger repeating"*"to commit"*) true;; *) false;; esac \
     && ok "a refused write leaves the job in place, exit 0, and says why and how to write it later" || bad "refused record (exit $rc): $out"
 : > "$T/job.fail"
 out=$($S job add down "${ADD[@]}" --class server 2>&1); rc=$?
@@ -352,6 +354,55 @@ out=$($S job remove rsys 2>&1); rc=$?
     && ok "remove of a system job writes nothing and prints the command" || bad "system remove (exit $rc): $out"
 out=$($S job add typo "${ADD[@]}" --class admin 2>&1); rc=$?
 [ "$rc" = 2 ] && [ ! -e "$T/u/typo.timer" ] && case "$out" in *"--class 'admin' is none of: user, operations, server"*) true;; *) false;; esac && ok "a class that is none of the three is refused before anything is written" || bad "bad class (exit $rc): $out"
+# ---- what the record needs is asked before anything is written; sign-ins and the trigger go in it --------------------------------------
+: > "$T/client.log"
+refused "no --class where records are written" 2 "--class is required" r1 "${ADD[@]}"
+refused "a user job without a board" 2 "a job of class user needs --job-board" r1 "${ADD[@]}" --class user --runs-as example-agent
+refused "a user job without an agent" 2 "a job of class user needs --runs-as" r1 "${ADD[@]}" --class user --job-board example-board
+refused "an operations job without a board" 2 "a job of class operations needs --job-board" r1 "${ADD[@]}" --class operations
+refused "a trigger that is none of the three" 2 "--trigger 'sometimes' is none of" r1 "${ADD[@]}" --class server --trigger sometimes
+out=$($S job add r1 "${ADD[@]}" --class server --sign-in NOT-A-NAME 2>&1); rc=$?
+[ "$rc" = 2 ] && [ ! -e "$T/u/r1.timer" ] && case "$out" in *NOT-A-NAME*) false;; *"--sign-in takes the NAME"*) true;; *) false;; esac && ok "a sign-in that is no name is refused and not repeated" || bad "bad sign-in (exit $rc): $out"
+[ ! -s "$T/client.log" ] && ok "no refusal calls the client" || bad "a refused add called the client: $(cat "$T/client.log")"
+$S job add cond "${ADD[@]}" --class server --trigger on-demand --sign-in mail --sign-in chat >/dev/null 2>&1
+case "$(argv_of put cond)" in "post|job|put|cond|--trigger|on-demand|"*"|--sign-in|mail|--sign-in|chat|--archived|no") ok "the record takes the trigger and each sign-in name";; *) bad "trigger/sign-in: $(argv_of put cond)";; esac
+$S job remove cond >/dev/null 2>&1
+
+# ---- a one-off: archived after a run that succeeds, listed after one that does not ----------------------------------------------------
+printf '#!/bin/sh\necho done\n' > "$T/hub/scripts/fine.sh"; printf '#!/bin/sh\nexit 3\n' > "$T/hub/scripts/fails.sh"
+printf '#!/bin/sh\necho "sala-run-skipped: nothing to do"\n' > "$T/hub/scripts/skips.sh"; chmod +x "$T/hub/scripts/"{fine,fails,skips}.sh
+# the unit's run, as systemd would make it: the wrapper in this tree, on the unit's name, around the script
+runjob() { python3 -I -S "$ROOT/lib/jobrun.py" run "$1.service" -- "$T/hub/scripts/$2.sh" 2>&1; }
+for j in fine fails skips; do $S job add "once$j" "${ADD[@]}" --script "$T/hub/scripts/$j.sh" --class server --trigger one-off >/dev/null 2>&1; done
+grep -qx 'X-Job-Trigger=one-off' "$T/u/oncefine.service" && ok "a one-off's unit says it is one" || bad "unit: $(cat "$T/u/oncefine.service")"
+: > "$T/client.log"; : > "$T/ctl.log"
+runjob oncefails fails >/dev/null; rc=$?; runjob onceskips skips >/dev/null
+[ "$rc" = 3 ] && [ ! -s "$T/client.log" ] && [ ! -e "$T/state/salamander/job-off/oncefails" ] && case "$($S job list 2>&1)" in *oncefails*) true;; *) false;; esac \
+    && ok "a failed or skipped one-off stays on and listed, its record untouched" || bad "failed one-off (exit $rc): $(cat "$T/client.log")"
+out=$(runjob oncefine fine); rc=$?
+[ "$rc" = 0 ] && [ "$(argv_of put oncefine)" = "post|job|put|oncefine|--archived|yes" ] && [ -e "$T/state/salamander/job-off/oncefine" ] && grep -qx -- '--user stop oncefine.timer' "$T/ctl.log" \
+    && ok "a successful one-off: its timer is switched off and its record archived" || bad "one-off (exit $rc): '$(argv_of put oncefine)'; $out; $(cat "$T/ctl.log")"
+: > "$T/client.log"; : > "$T/ctl.log"
+out=$($S job remove oncefine 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -z "$(argv_of remove oncefine)" ] && [ "$(argv_of put oncefine)" = "post|job|put|oncefine|--archived|yes" ] && [ ! -e "$T/state/salamander/job-done/oncefine" ] \
+    && ok "removing a finished one-off keeps its record, archived" || bad "remove finished one-off (exit $rc): $(cat "$T/client.log") / $out"
+[ "$(grep -E '^--user (stop|clean|disable)' "$T/ctl.log")" = "$(printf -- '--user stop oncefine.timer\n--user clean --what=state oncefine.timer\n--user disable oncefine.timer')" ] \
+    && ok "remove clears the timer's stamp with systemctl clean, before the unit is disabled" || bad "clean order: $(cat "$T/ctl.log")"
+$S job add oncelate "${ADD[@]}" --script "$T/hub/scripts/fine.sh" --class server --trigger one-off >/dev/null 2>&1
+: > "$T/job.fail"
+out=$(runjob oncelate fine); rc=$?
+rm -f "$T/job.fail"
+[ "$rc" = 0 ] && case "$out" in *"was not archived"*"post job put oncelate --archived yes"*) true;; *) false;; esac \
+    && ok "an archive the server refuses leaves the run successful and prints the command" || bad "refused archive (exit $rc): $out"
+$S job add oncestuck "${ADD[@]}" --script "$T/hub/scripts/fine.sh" --class server --trigger one-off >/dev/null 2>&1
+printf '#!/bin/sh\n[ "$2" = stop ] && exit 1\nexit 0\n' > "$T/bin/systemctl-stop-fails"; chmod +x "$T/bin/systemctl-stop-fails"
+: > "$T/client.log"
+out=$(SALA_JOB_SYSTEMCTL=$T/bin/systemctl-stop-fails $S job archive oncestuck 2>&1); rc=$?
+[ "$rc" = 1 ] && [ ! -s "$T/client.log" ] && [ ! -e "$SALA_STATE_DIR/job-done/oncestuck" ] && case "$out" in *"could not stop oncestuck.timer"*) true;; *) false;; esac \
+    && ok "a one-off whose timer cannot be switched off is not archived, exit 1" || bad "archive with a failing stop (exit $rc): $out; $(cat "$T/client.log")"
+for j in oncefails onceskips oncelate oncestuck; do $S job remove "$j" >/dev/null 2>&1; done
+rm -f "$SALA_STATE_DIR/job-switch.log"   # the switch tests below count their own lines
+
 # the job commands' own sign-in: a client config under the (temporary) HOME
 JC=$HOME/.config/stackshot/jobs/stackshot.toml
 mkdir -p "$(dirname "$JC")"; : > "$JC"

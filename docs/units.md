@@ -191,7 +191,7 @@ SemVer version and publishes a GitHub Release. It is a systemd user timer added 
 - **Tags on the remote.** Before creating, the job lists the next tag on the remote (`git ls-remote --tags`): a tag that exists there, fetched or not, or a listing that fails, refuses (exit 2), because `gh release create` ignores `--target` for an existing tag. A tag on the deployed commit with no release page is not repaired: the job logs `WARNING: tag <t> has no release page` and exits 3.
 - **Exit:** 0 released, dry run or nothing to do; 1 a step failed (`gh pr list`, `gh release create`); 2 refused; 3 the last tag has no release page. Test: `tests/release-daily.sh`.
 - **Adding the timer (once, after the deploy).** From a worktree of the repo (a `flow pr` repo, so `--checkout`), then the unit files go in by pull request and `sala job relink release-daily` follows the deploy:
-  `sala job add release-daily --repo salamander --script lib/release-daily.sh --schedule "*-*-* 23:30:00 Asia/Seoul" --description "Daily release: tag the deployed main commit with the next 0.x version and publish a GitHub Release" --lane none --project infra/salamander --runs-with home --checkout <worktree>`
+  `sala job add release-daily --class server --repo salamander --script lib/release-daily.sh --schedule "*-*-* 23:30:00 Asia/Seoul" --description "Daily release: tag the deployed main commit with the next 0.x version and publish a GitHub Release" --lane none --project infra/salamander --runs-with home --checkout <worktree>`
 
 ## Every scheduled job is in git: `sala job` and the gap watcher
 
@@ -200,13 +200,13 @@ Every scheduled job is a systemd service + timer kept in git in the repo that ow
 (`lib/job.sh`, `lib/unitjob.py`), and a watcher finds the jobs that are not.
 
 ```
-sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedule …] --description "…" --lane LANE --project SCOPE/PROJECT [--runs-with servers|sessions|home] [--note "…"] [--args "…"] [--scope user|system] [--checkout DIR] [--class user|operations|server] [--job-board BOARD] [--runs-as AGENT]
+sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedule …] --description "…" --lane LANE --project SCOPE/PROJECT [--runs-with servers|sessions|home] [--note "…"] [--args "…"] [--scope user|system] [--checkout DIR] [--class user|operations|server] [--job-board BOARD] [--runs-as AGENT] [--sign-in NAME …] [--trigger repeating|on-demand|one-off]
 sala job list [--unplaced]          # our timers: name, repo, schedule, lane, project, runs with (or unplaced), in git yes/no, scope, state (on/off)
 sala job on NAME | off NAME [--by WHO]   # off stops the timer and keeps it stopped across a reboot (a marker file + a drop-in, never `systemctl disable`); on starts it; one JSON line before and one after a change in <state>/job-switch.log (switched_at, switched_by, name, machine, account, enabled, from, to, result)
 sala job run NAME [--by WHO]        # start the service once, now; refused for an off or standby job; two lines in job-switch.log
 sala job set-project NAME PROJECT [--checkout DIR] [--quiet]   # write X-Project= into the job's git file; prints what to commit
 sala job set-runs-with NAME servers|sessions|home [--checkout DIR] [--quiet]   # write X-Runs-With= the same way
-sala job remove NAME [--checkout DIR]   # disable --now, unlink (what disable already removed is skipped), daemon-reload, reset-failed, delete the repo copies
+sala job remove NAME [--checkout DIR]   # stop, clean --what=state, disable, unlink (what disable already removed is skipped), daemon-reload, reset-failed, delete the repo copies
 sala job relink NAME                # after the pull request that added a job is deployed
 sala job check [--post] [--quiet]   # the gap watcher's pass
 ```
@@ -218,16 +218,20 @@ sala job check [--post] [--quiet]   # the gap watcher's pass
   `daemon-reload`, `enable --now <name>.timer`. **System scope** only writes the files and prints the `sudo install … && sudo systemctl
   enable --now` line for the owner: sala never uses sudo.
 - **The job's record on the board server.** A scheduled job is also a record on the board server, and a timer with no record counts as drift. Once the
-  units are made, `add` writes it with stackshot's `client.py post job put`: the name, trigger `repeating`, each schedule line, description, lane,
-  project, repo checkout, script, args, scope, and this machine and account (the client adds them). `--class`, `--job-board` and `--runs-as` go to the
-  record only, and the server has no default for them: a new record needs `--class` (`user` also needs a board and an agent of it to run as,
-  `operations` a board, `server` neither); the machine's token decides the member and whether it may write that class. A job that already has a
-  record needs none of the three. `remove` sends `post job remove NAME --machine <this host>`, and where the server answers that this is the job's
+  units are made, `add` writes it with stackshot's `client.py post job put`: the name, trigger, each schedule line, description, lane,
+  project, repo checkout, script, args, scope, and this machine and account (the client adds them). `--class`, `--job-board`, `--runs-as` and `--sign-in` (the name of a
+  sign-in the job may use, repeats, never its value) go to the record. Where records are written, `add` needs `--class` (`user` also needs a board and an
+  agent of it to run as, `operations` a board, `server` neither) and refuses without them before any file is written; the machine's token decides the
+  member and whether it may write that class. `remove` sends `post job remove NAME --machine <this host>`, and where the server answers that this is the job's
   only machine, removes the record itself. A write that fails leaves the job as it is and keeps the command's exit status: it says why and prints the
   command for later. `--scope system` writes and removes nothing, and prints the command. `SALA_JOB_RECORD=off` turns both off (the test suites set it).
   The job commands can have a sign-in of their own, for a machine whose own token the server refuses: the folder `~/.config/stackshot/jobs/` (mode 0700)
   with `client.token`, `client.url` and a `stackshot.toml` that includes `../stackshot.toml` and points the secrets path at that folder. When that
   `stackshot.toml` exists, `add` and `remove` run the record call with `STACKSHOT_CONFIG` set to it; every other sala command goes on as before.
+- **Trigger.** `--trigger repeating` (the default), `on-demand` (a condition starts the job: `--schedule` is when it looks for it) or `one-off`. A one-off's
+  unit carries `X-Job-Trigger=one-off`; after a run that succeeds (a `sala-run-skipped:` run is none) `lib/jobrun.py` runs `sala job archive NAME`, which
+  switches the timer off (as `sala job off`) and archives the record. A failed run leaves the job on and listed. `remove` keeps a finished one-off's
+  record, archived. A `--scope system` one-off has no run wrapper and is not archived by itself.
 - **It commits nothing.** It prints the `git status` and the exact steps. A repo with `flow main` commits straight to main (`pull --rebase
   --autostash`, `push`). A repo with `flow pr` (salamander) goes by branch and pull request, and nobody edits its production checkout:
   `--checkout` is a worktree (`git worktree add`), the files are written there and linked from there, and once the release has deployed
