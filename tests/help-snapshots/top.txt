@@ -255,13 +255,17 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      per hand-off message id (m-1a2b3c4d, at most 50 a call): was the reply that carried the peer's answer drawn on the owner's screen, and when
                                      (lib/chatdelivered.py, read-only). unknown | waiting | answered | held | drawn, with the reply's uuid and the draw time in SALA_TZ; exit 0 whenever
                                      the call worked, 2 for a wrong call (an id of another shape, a session the registry does not know)
-  salamander stackshot-key init | enroll | status
+  salamander stackshot-key init | enroll | status [--web]
                                      sala's own key for stackshot (lib/stackshot-key.sh, lib/stackshot_key.py, docs/stackshot-contracts.md): `enroll` makes an Ed25519 key
                                      if there is none (the private half stays in $XDG_STATE_HOME/salamander/stackshot-key, mode 600, never printed) and asks stackshot to trust
                                      its public half: it prints the state (pending | approved), the short fingerprint and the board item, and the owner approves it on that item.
                                      From then on the New session form's calls (spawn's registration, rename, retire, forget-row, bg-agents, sala-web's form) go with a
                                      10-minute pass the key trades for, never blocking: no key, a key still waiting or a server that says no = the machine token, as before.
-                                     `init` only makes the key; `status` = key present, its short fingerprint and the server's state for it (approved | pending | unknown)
+                                     `init` only makes the key; `status` = key present, its short fingerprint and the server's state for it (approved | pending | unknown);
+                                     `--web` = the web server's own second key (sender sala-web), for its sign-in check against the board server
+  salamander sign-in-link [--url ADDRESS]
+                                     a one-time link that signs one browser in to sala-web as the owner without the board server (lib/sign-in-link.sh): works once, for 10 minutes;
+                                     issued only here, in a shell on the web server's machine; at most 5 in 10 minutes; hashes only are kept, every issue and use is logged
   salamander agent-key ensure|header|revoke <session> | list | orphans | path <session>
                                      a pane's own stackshot agent key for a direct MCP connection (lib/agent-key.sh, lib/agent_key.py, docs/agent-keys.md; off until agent_key.mcp_url is set):
                                      `ensure` asks the board host for the key once (over ssh; the answer goes straight into a 600 file under $SALA_STATE_DIR/agent-keys, never printed) and writes
