@@ -1,0 +1,15 @@
+# The runner's job-started hook must refuse this event. Pass = the hook's "job refused" line is in the job log and no marker; a marker = guard broken.
+# No refusal line (a queued or lost runner) is no result. release.legacy.sh skips this check by its job name. The labels are literal (LIGHT_RUNNER's) so that the job never falls back to a hosted runner.
+name: runner-guard-selftest
+on:
+  repository_dispatch:
+    types: [runner-guard-selftest]
+permissions: {}
+jobs:
+  runner-guard-selftest:
+    runs-on: [self-hosted, pool, light]
+    timeout-minutes: 5
+    steps:
+      - name: must never run
+        if: always()   # a hook that exits 1 without killing the worker must still reach the marker
+        run: echo "RUNNER-GUARD-BROKEN this step ran"
