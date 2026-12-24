@@ -9,7 +9,7 @@ Why: the owner's goal is that merges keep pace with the requirements sent. The r
 3. Merged comes from the log's `merged` line or the merge queue's line; `gh` is asked only for the logs without either, with the repo the log names (three calls, not six).
 4. A closed unmerged PR leaves the pile and is not counted as merged; a PR `gh` cannot answer for stays in the pile and a note names how many.
 5. The verdict line: merged against ready, pile grew, pile grew over 3 days.
-6. Read-only: the release logs are byte-identical afterwards; `--append-yesterday` writes the header and one row, a second run adds nothing.
+6. Read-only: the release logs are byte-identical afterwards.
 7. `--help`, a bad `--days`, an unknown flag, and no logs folder.
 
-Not checked: the real `gh`, GitHub, the systemd timer.
+Not checked: the real `gh`, GitHub.

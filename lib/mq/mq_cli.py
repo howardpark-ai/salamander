@@ -285,7 +285,7 @@ def cmd_status(argv):
                 print("        %s" % g["note"])
     done = [e for e in d["queue"] if e["state"] in S.TERMINAL]
     if done:
-        print("recently finished:")
+        print("past entries, history only (the queue is off):" if d["mode"] == "off" else "recently finished:")
         for e in done[-8:]:
             print("  #%-5d %-8s %s  %s" % (e["pr"], e["state"], ago(e.get("ended")), e.get("reason") or ""))
     return 0
