@@ -393,6 +393,10 @@ chk2 'len([e for e in L if e["op"]=="pass" and e["status"]==200])==1' && ok "the
 cap python3 "$FORM" run "$CLIENT" post project-agent-rename projects/x agent --sender sala-rename
 chk2 'len([e for e in L if e["op"]=="pass"])==1' && ok "a second call reuses the cached board pass: one trade" || bad "board cache"
 [ "$(stat -c %a "$XDG_RUNTIME_DIR"/salamander/stackshot-pass-other-board)" = 600 ] && ok "the board's cache file is 0600" || bad "board cache mode"
+one=$(python3 "$KEY" form-pass --board other-board 2>/dev/null </dev/null)    # not kept in out/: it is the pass
+[ -n "$one" ] && [ "$one" = "$BP" ] && ok "form-pass --board answers that board's cached pass, not the home one" || bad "form-pass --board"
+python3 "$KEY" forget-pass --board other-board </dev/null
+[ ! -e "$XDG_RUNTIME_DIR/salamander/stackshot-pass-other-board" ] && [ -e "$CACHE" ] && ok "forget-pass --board drops that board's pass only" || bad "forget-pass --board"
 
 echo "== a board that fails never breaks the call; off and no boards file change nothing"
 admin2 '{"fail": 500}'; reset_fallback

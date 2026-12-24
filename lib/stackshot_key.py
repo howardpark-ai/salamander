@@ -12,8 +12,10 @@ a signed claim is traded for a pass that lasts ten minutes, and the pass goes on
                                          With --board, the key is enrolled on that other board of boards.toml (see below) instead of the home board
     python3 stackshot_key.py status [--board NAME]
                                          is there a key, its short fingerprint, and the server's state for it (approved | pending | unknown); with --board, that board's
-    python3 stackshot_key.py form-pass   a pass on stdout (never on a terminal), or nothing and exit 1: the web app's way to ask (lib/stackshot_form.py is the shell side)
-    python3 stackshot_key.py forget-pass drop the cached pass (the web app does when the server refused one)
+    python3 stackshot_key.py form-pass [--board NAME]
+                                         a pass on stdout (never on a terminal), or nothing and exit 1: the web app's way to ask (lib/stackshot_form.py is the shell side)
+    python3 stackshot_key.py forget-pass [--board NAME]
+                                         drop the cached pass (the web app does when the server refused one)
 
 `sala stackshot-key <init|enroll|status> [--web] [--board NAME]` is the same (lib/stackshot-key.sh).
 
@@ -469,6 +471,22 @@ def get_pass() -> str | None:
         return None
 
 
+def get_board_pass(name: str) -> str | None:
+    """A pass for one other board of boards.toml, or None after a log line. Never raises."""
+    if pass_off():
+        return None
+    try:
+        b = find_board(name)
+        if b is None or not b.aud:
+            note("boards.toml gives no address or no public address (web) for this board, so no claim can be made for it", board=name)
+            return None
+        priv = load_private()
+        return _traded(priv, fingerprint(priv), b.post_to, b.aud, name)
+    except Exception as e:
+        note(str(e) if isinstance(e, KeyProblem) else "the pass step failed (%s)" % type(e).__name__, board=name)
+        return None
+
+
 def get_board_passes() -> list[tuple[str, str | None]]:
     """A pass for each other board of boards.toml -> [(board name, pass or None)], in file order; [] with the pass step off, no key or no boards file. None: that board gave no pass (no public
     address, key not enrolled or approved there, not reached): one log line per five minutes for that board says why. Never raises."""
@@ -649,10 +667,10 @@ def cmd_status(board: str = "") -> int:
     return 0
 
 
-def cmd_form_pass() -> int:
+def cmd_form_pass(board: str = "") -> int:
     if sys.stdout.isatty():
         return _fail("a pass is not printed to a terminal", 2)
-    pw = get_pass()
+    pw = get_board_pass(board) if board else get_pass()
     if not pw:
         return 1
     sys.stdout.write(pw + "\n")
@@ -660,8 +678,9 @@ def cmd_form_pass() -> int:
 
 
 def main(argv: list[str]) -> int:
-    verbs = {"init": cmd_init, "enroll": cmd_enroll, "status": cmd_status, "form-pass": cmd_form_pass, "forget-pass": lambda: (forget_pass(), 0)[1]}
-    usage = "usage: stackshot_key.py init | enroll [--board NAME] | status [--board NAME] | form-pass | forget-pass; --web with any of them for the web server's key"
+    verbs = {"init": cmd_init, "enroll": cmd_enroll, "status": cmd_status, "form-pass": cmd_form_pass, "forget-pass": lambda board="": (forget_pass(board), 0)[1]}
+    usage = ("usage: stackshot_key.py init | enroll [--board NAME] | status [--board NAME] | form-pass [--board NAME] | forget-pass [--board NAME];"
+             " --web with any of them for the web server's key")
     global _key
     _key = WEB_KEY if argv[2:].count("--web") == 1 else HOME_KEY
     if _key is WEB_KEY:
@@ -671,7 +690,7 @@ def main(argv: list[str]) -> int:
         return 2
     if len(argv) == 2:
         return verbs[argv[1]]()
-    if argv[1] in ("enroll", "status") and len(argv) == 4 and argv[2] == "--board" and re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", argv[3]):
+    if argv[1] != "init" and len(argv) == 4 and argv[2] == "--board" and re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", argv[3]):
         return verbs[argv[1]](argv[3])
     print(usage, file=sys.stderr)
     return 2
