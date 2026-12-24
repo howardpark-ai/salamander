@@ -650,6 +650,7 @@ window.SALA_I18N_EN = {
   "sch.job.prWatcherCleanup": "Delete the finished one-time scheduled tasks that watched a pull request",
   "sch.job.releaseDaily": "Tag the deployed main commit with the next version and publish a GitHub Release",
   "sch.job.testTrim": "Weekly report on the size of the test suites",
+  "sch.job.timingsRefresh": "Weekly refresh of the recorded test times",
   "sch.job.usageCount": "Count what this machine's Claude Code replies cost at list prices and save it",
   "sch.job.watch": "Keep the agents running: revive stopped ones, run the queue, update and recycle, report after a reboot",
   "sch.p.afterRun": "{span} after each run ends",
