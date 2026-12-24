@@ -87,7 +87,7 @@ elif me == "nft":
 elif me == "ip":
     print(json.dumps([{"dst": "default", "gateway": "203.0.113.1"}, {"dst": "203.0.113.0/24"}] if "-4" in a else [{"dst": "2001:db8:1::/64"}]))
 elif me == "journalctl":
-    if "--sync" not in a and os.path.exists(path("journal")): print(open(path("journal")).read(), end="")
+    if "--sync" not in a and os.path.exists(path("journal")): sys.stdout.buffer.write(open(path("journal"), "rb").read())
 PY
 chmod +x "$T/bin/stub"
 for c in systemctl sysusers userdel nft ip journalctl systemd-run; do ln -s stub "$T/bin/$c"; done
@@ -143,7 +143,7 @@ os.makedirs(p("listsrc")); git(p("listsrc"), "init", "-q", "-b", "main")
 
 def job(name, **kw):
     e = {"name": name, "machine": HOST, "class": "user", "board": "demo", "member": "ann", "schedule": ["OnCalendar=*-*-* 03:00:00 UTC"], "repo": REPO,
-         "script": "jobs/run.sh", "args": "--say '50% $HOME'", "sign_ins": ["mail"], "code": ["jobs"], "allow": [{"address": "198.51.100.7", "port": 9443}],
+         "script": "jobs/run.sh", "args": "--say hello --n=3,4", "sign_ins": ["mail"], "code": ["jobs"], "allow": [{"address": "198.51.100.7", "port": 9443}],
          "description": "a walled job", "lane": "none", "project": "team/demo"}
     e.update(kw)
     return e
@@ -174,7 +174,9 @@ check("a member's wall", jobwall.account_of("ann", "demo") == "job-ann-demo")
 check("a board's operations wall", jobwall.account_of("", "demo") == "job-ops-demo")
 long_a, long_b = jobwall.account_of("ann", "demo-board-with-a-long-name-a"), jobwall.account_of("ann", "demo-board-with-a-long-name-b")
 check("a long name is cut to at most 31 and stays unique", len(long_a) <= 31 and len(long_b) <= 31 and long_a != long_b, (long_a, long_b))
-check("a character a user name cannot hold", re.fullmatch(r"job-ann-de-mo-[0-9a-f]{8}", jobwall.account_of("ann", "de.mo")), jobwall.account_of("ann", "de.mo"))
+check("a character a user name cannot hold", re.fullmatch(r"job--ann-de-mo-[0-9a-f]{12}", jobwall.account_of("ann", "de.mo")), jobwall.account_of("ann", "de.mo"))
+for label, one, two in (("a hyphen in one name or the other", ("a-b", "c"), ("a", "b-c")), ("a member who reads as the operations wall", ("ops-x", "y"), ("", "x-y"))):
+    check("two walls never get one user: " + label, jobwall.account_of(*one) != jobwall.account_of(*two), (jobwall.account_of(*one), jobwall.account_of(*two)))
 check("the verb prints it", wall("account", "--board", "demo", "--member", "ann").stdout.strip() == "job-ann-demo")
 
 print("as root")
@@ -205,7 +207,7 @@ for line in ("User=job-ann-demo", "Group=job-ann-demo", "ProtectHome=yes", "Prot
              "ExecStopPost=+/usr/bin/python3 -I -S /usr/local/lib/sala-jobs/jobwall.py after canary"):
     check("canary.service has " + line, line in s.splitlines(), s)
 code = r("usr/local/lib/sala-jobs/code/job-ann-demo/canary")
-check("ExecStart is the copied script, quoted, % and $ escaped", 'ExecStart="%s/jobs/run.sh" "--say" "50%%%% $$HOME"' % code in s.splitlines(), s)
+check("ExecStart is the copied script and its arguments, each quoted", 'ExecStart="%s/jobs/run.sh" "--say" "hello" "--n=3,4"' % code in s.splitlines(), s)
 check("the listed code is copied", os.path.isfile(code + "/jobs/run.sh") and os.path.isfile(code + "/jobs/helper.py"))
 check("nothing else of the repo is", not os.path.exists(code + "/projects") and not os.path.exists(code + "/other"))
 check("the copy is not readable by others", stat.S_IMODE(os.stat(code + "/jobs/run.sh").st_mode) == 0o750 and stat.S_IMODE(os.stat(code).st_mode) == 0o750)
@@ -352,6 +354,62 @@ check("moved to another wall: the run under the old user is stopped first",
       walled(stopped("solo")["rules"], solo_uid) and "User=job-cy-other" in read(solo_unit).splitlines(), q.stdout + read(solo_unit))
 publish(ALL); records([record(e) for e in ALL]); wall("apply")
 
+print("every value of the list is held to a rule")
+FIELDS = ("name", "machine", "class", "board", "member", "trigger", "schedule", "repo", "script", "args", "sign_ins", "code", "address", "port", "description",
+          "lane", "project")
+NUL = chr(0) + "ExecStartPre=+/bin/false"
+BAD = (("a NUL", NUL), ("a newline", "\n"), ("a line of its own", "\nUser=root"), ("a return", "\r"), ("a tab", "\t"), ("an escape", chr(27)),
+       ("a line separator", chr(0x2028)), ("a specifier", "%h"), ("a quote", '"'), ("an apostrophe", "'"), ("a backslash", "\\"), ("a variable", "$X"), ("a step up", "/../x"))
+def bad_entry(field, payload):
+    e = dict(solo)
+    if field in ("schedule", "sign_ins", "code"): e[field] = e[field] + [e[field][0] + payload]   # one bad item beside a good one
+    elif field == "address": e["allow"] = [{"address": "198.51.100.9" + payload, "port": 9443}]
+    elif field == "port": e["allow"] = [{"address": "198.51.100.9", "port": "9443" + payload}]
+    else: e[field] = e.get(field, "repeating" if field == "trigger" else "") + payload
+    return e
+for field in FIELDS:
+    through = [label for label, payload in BAD if not jobwall.refusals(bad_entry(field, payload), {})]
+    check(field + " holds none of them", not through, through)
+plain = dict(solo, schedule=["OnCalendar=Mon..Fri *-*-* 03:00:00"], description="caf" + chr(0xE9) + " report (weekly): a+b, c/d " + chr(0x2014) + " done...", args="")
+check("and plain values pass", not jobwall.refusals(solo, {}) and not jobwall.refusals(plain, {}), jobwall.refusals(solo, {}) + jobwall.refusals(plain, {}))
+
+with_solo(solo)
+solo_timer, rules_file = r("etc/systemd/system/solo.timer"), r("var/lib/sala-jobs/nft.rules")
+def installed(): return read(solo_unit), read(solo_timer), read(rules_file), os.path.isfile(solo_code + "/jobs/run.sh"), os.path.exists(solo_off), "solo.timer" in read(p("active")).split()
+had = installed()
+check("the job runs", had[0] and had[3] and not had[4] and had[5], had[3:])
+for field in FIELDS:
+    publish(ALL + [bad_entry(field, NUL)])
+    q = wall("apply")
+    check(field + " with a NUL: refused, and the running job is not touched", q.returncode == 0 and "refused" in q.stdout and installed() == had,
+          (q.stdout + q.stderr)[-700:])
+    publish(ALL + [solo]); wall("apply")
+publish(ALL + [bad_entry("description", "\n")]); records([record(e) for e in ALL] + [record(solo, enabled=False)])
+q = wall("apply")
+check("a refused entry's job is still switched off by its record", os.path.exists(solo_off) and "solo.timer" not in read(p("active")).split() and read(solo_unit) == had[0], q.stdout)
+records([record(e) for e in ALL] + [record(solo)]); wall("apply")
+check("and is not switched on while the entry is refused", os.path.exists(solo_off) and "solo.timer" not in read(p("active")).split())
+publish(ALL + [solo]); wall("apply")
+check("a good entry switches it on again", installed() == had, installed()[3:])
+publish(ALL); records([record(e) for e in ALL]); wall("apply")
+
+print("a record of the wrong shape")
+records([record(canary, sign_ins=5)] + [record(e) for e in ALL[1:]] + [{"name": ["x"]}, "not a record", {"name": "zz\nfake: line", "machines": [{"machine": HOST, "account": "job-x"}]}])
+q = wall("apply")
+check("no crash, and its job is off", q.returncode == 0 and os.path.exists(off) and "ops-report.timer" in read(p("active")).split(), q.stdout + q.stderr[-600:])
+check("a name that is no job name is not printed", "fake: line" not in q.stdout, q.stdout)
+records([record(canary, machines=3)] + [record(e) for e in ALL[1:]])
+q = wall("apply")
+check("machines of the wrong shape: off", q.returncode == 0 and os.path.exists(off), q.stdout + q.stderr[-600:])
+for label, row in (("a row that is no row", "not a record"), ("a row with no name", {"machines": []}), ("sign-ins that are no list", record(demand, sign_ins=5)),
+                   ("a machine that is no row", {"name": "elsewhere", "machines": ["x"]})):
+    records([record(e) for e in ALL]); wall("apply")
+    records([record(canary, enabled=False), row] + [record(e) for e in ALL[1:] if not (isinstance(row, dict) and row.get("name") == e["name"])])
+    q = wall("apply")
+    check("another job's switch-off still applies beside " + label, q.returncode == 0 and os.path.exists(off) and "canary.timer" not in read(p("active")).split(), (q.stdout + q.stderr)[-600:])
+records([record(e) for e in ALL]); wall("apply")
+check("a job name with a newline is no argument", wall("guard", "canary\n").returncode == 2)
+
 print("the list's repo not fetched")
 url = subprocess.run(["git", "-C", p("listco"), "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip()
 git(p("listco"), "remote", "set-url", "origin", p("nowhere"))
@@ -390,7 +448,7 @@ put(r("etc/systemd/system/theirs.service"), "[Service]\nExecStart=/bin/true\n")
 runs = p("state/salamander/job-runs/canary.jsonl")
 marker = p("state/salamander/failed/canary.service")
 def after(name, result="success", code="exited", status="0", journal="all done\n"):
-    put(p("journal"), journal)
+    with open(p("journal"), "wb") as f: f.write(journal if isinstance(journal, bytes) else journal.encode())
     put(p("client.log"), ""); put(p("systemd-run.log"), "")
     return wall("after", name, env={"SERVICE_RESULT": result, "EXIT_CODE": code, "EXIT_STATUS": status, "INVOCATION_ID": "abc123"})
 def last_run(f=runs): return json.loads(read(f).splitlines()[-1])
@@ -422,6 +480,12 @@ check("its unit and code are removed, though the record still says on", not os.p
 publish(ALL[:3] + [dict(once, args="--again")]); records([record(e) for e in ALL[:3]] + [record(dict(once, args="--again"))]); wall("apply")
 check("a changed entry runs again", os.path.exists(r("etc/systemd/system/once.timer")))
 publish(ALL); records([record(e) for e in ALL]); wall("apply")
+
+q = after("canary", "exit-code", "exited", "2", b"caf\xe9 \xff\xfe boom\n")
+check("output that is not UTF-8 is recorded", q.returncode == 0 and last_run()["result"] == "failed" and "boom" in last_run()["reason"], (q.stdout + q.stderr)[-600:])
+q = after("canary", "exit-code", "exited", "2", b"\xff boom\n")
+check("and its second failure is posted", "job-failed canary.service" in read(p("client.log")), (q.stdout + q.stderr)[-600:] + read(p("client.log")))
+after("canary")
 
 print("sala job")
 put(p("client.log"), "")

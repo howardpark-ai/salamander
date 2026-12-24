@@ -16,6 +16,7 @@ The approved list is JSON, {"jobs": [{name, machine, class, board, member, trigg
 lane, project}]}: `repo` is the checkout as the record holds it, `code` the paths of it that are copied, `script` one file among them, `allow` the
 {"address", "port"} pairs the wall may reach besides DNS. A record only switches a listed job on or off. A record that differs from the list in what
 runs (class, board, member, repo, script, args, sign_ins, account) leaves the job off; a difference in schedule or wording is reported, not applied.
+Every value is held to one allow rule (RULES). The job of an entry that breaks one is left as it was built: its record can switch it off, nothing else moves.
 
 The settings are /etc/sala-jobs/config.json, written by whoever installs the applier: owner, salamander (that checkout), list_repo, list_ref,
 list_path, records (the argv that prints the records as JSON, `{machine}` replaced) or client (stackshot's client.py), and optionally machine, env,
@@ -26,10 +27,6 @@ import fcntl, hashlib, io, ipaddress, json, os, pwd, re, shlex, shutil, signal, 
 
 MARK = "# written by sala jobwall: edits here are overwritten"
 TABLE = "sala_jobs"
-NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,59}$")          # lib/unitjob.py NAME_RE
-SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,60}$")
-SIGN_IN_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,47}$")
-SCHEDULE_RE = re.compile(r"^(OnCalendar|OnBootSec|OnStartupSec|OnUnitActiveSec|OnUnitInactiveSec|OnActiveSec)=[A-Za-z0-9 *:/.,~+_-]{1,120}$")
 ACCOUNT_MAX = 31                 # systemd-sysusers refuses a longer user name
 CLASSES = ("user", "operations")     # server jobs stay on the admin account
 TRIGGERS = ("repeating", "on-demand", "one-off")
@@ -44,6 +41,28 @@ RETRY_DELAY = "5min"
 # guard and after inherit the walled unit's PATH, which holds no /usr/sbin, where nft and runuser are
 ROOT_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 OUTPUT_LINES = 200
+# The one rule for every value of the list or a record that reaches a unit file, a path, a unit or user name, a command line or the firewall rule. It says
+# what is allowed and is matched whole (`$` would let a last newline through), so no control character, NUL, %, $, quote, backslash or `../` gets in.
+_SLUG = r"[a-z0-9][a-z0-9_.-]{0,60}"
+_WORD = r"[A-Za-z0-9_.,:=@+/-]+"
+_PART = r"[A-Za-z0-9_.@+][A-Za-z0-9_.@+-]*"
+RULES = {
+    "name": r"[a-z0-9][a-z0-9_.-]{0,59}",               # lib/unitjob.py NAME_RE
+    "machine": r"[a-z0-9][a-z0-9_.-]{0,62}",
+    "class": "|".join(CLASSES),
+    "trigger": "|".join(TRIGGERS),
+    "board": _SLUG,
+    "member": _SLUG,
+    "sign_in": r"[a-z0-9][a-z0-9_.-]{0,47}",
+    "schedule": r"(?!.*\.\./)(OnCalendar|OnBootSec|OnStartupSec|OnUnitActiveSec|OnUnitInactiveSec|OnActiveSec)=[A-Za-z0-9 *:/.,~+_-]{1,120}",
+    "repo": r"(/[A-Za-z0-9_.@+-]+)+",
+    "path": r"%s(/%s)*" % (_PART, _PART),               # a code path and the script, inside the repo
+    "args": r"(?!.*\.\.)(?=.{1,1000}\Z)%s( %s)*" % (_WORD, _WORD),
+    "address": r"[0-9A-Fa-f.:]{2,45}",
+    "lane": r"[a-z][a-z0-9-]{0,30}",
+    "project": r"(?=.{1,80}\Z)[a-z][a-z0-9-]*/[a-z0-9][a-z0-9._-]*",
+    "description": r"(?!.*\.\./)[^%$\\\"'`]{1,300}",
+}
 
 
 class Stop(Exception):
@@ -129,7 +148,8 @@ def remove(path):
 
 def run(argv, timeout=60, data=None, env=None, binary=False):
     try:
-        return subprocess.run(argv, capture_output=True, text=not binary, timeout=timeout, env=env, cwd="/", **({"input": data} if data is not None else {"stdin": subprocess.DEVNULL}))
+        # a job's output is any bytes: what is not UTF-8 is replaced, never a reason to stop
+        return subprocess.run(argv, capture_output=True, text=not binary, encoding=None if binary else "utf-8", errors=None if binary else "replace", timeout=timeout, env=env, cwd="/", **({"input": data} if data is not None else {"stdin": subprocess.DEVNULL}))
     except (OSError, subprocess.TimeoutExpired) as e:
         return subprocess.CompletedProcess(argv, 127, b"" if binary else "", str(e).encode() if binary else str(e))
 
@@ -191,90 +211,127 @@ def read_records(cfg):
         raise Stop("the job records were not read: " + one_line(p.stderr or p.stdout))
     try:
         rows = json.loads(p.stdout)["jobs"]
-        return {r["name"]: r for r in rows}
-    except (ValueError, KeyError, TypeError):
+        assert isinstance(rows, list)
+    except (ValueError, KeyError, TypeError, AssertionError):
         raise Stop("the records command did not print {\"jobs\": [...]}")
+    return {r["name"]: held(r) for r in rows if isinstance(r, dict) and fits("name", r.get("name"))}
+
+
+def held(r):
+    """A record's row in the shape the comparisons read: sign-ins that are no list of names differ from every entry, machines that are no rows are none."""
+    signs, machines = r.get("sign_ins") or [], r.get("machines")
+    if not isinstance(signs, list) or not all(fits("sign_in", s) for s in signs):
+        signs = [None]
+    return dict(r, sign_ins=signs, machines=[m for m in machines if isinstance(m, dict)] if isinstance(machines, list) else [])
 
 
 def account_of(member, board):
-    """job-<member>-<board>, or job-ops-<board>; a name sysusers would refuse or cut is shortened and made unique by a hash of the whole."""
+    """job-<member>-<board>, or job-ops-<board>. No two walls get one name: where that could be read two ways (a `-` in the member's name), is too long or holds
+    a character a user name cannot, the name is `job--` (no plain one starts so), its start and a hash of member and board kept apart."""
     base = "job-%s-%s" % (member or "ops", board)
     clean = re.sub(r"[^a-z0-9_-]", "-", base)
-    if clean == base and len(clean) <= ACCOUNT_MAX:
+    if clean == base and len(clean) <= ACCOUNT_MAX and "-" not in member:
         return clean
-    return "%s-%s" % (clean[:ACCOUNT_MAX - 9].rstrip("-"), hashlib.sha256(base.encode()).hexdigest()[:8])
+    digest = hashlib.sha256(json.dumps([member, board]).encode()).hexdigest()[:12]
+    return "job--%s-%s" % (clean[4:ACCOUNT_MAX - 14].rstrip("-"), digest)
 
 
-def relative(path):
-    """PATH as a plain path inside a repo: no root, no `..`, no private folder, nothing git would read as an option or a pattern."""
-    if not isinstance(path, str) or not path or path != os.path.normpath(path) or path.startswith(("/", "-", ":")) or path == "." or any(c in path for c in "*?[\n\\"):
+def fits(field, value):
+    """Whether FIELD of the list or a record may hold VALUE (RULES)."""
+    if field == "port":
+        return type(value) is int and 0 < value < 65536
+    if not isinstance(value, str) or not value.isprintable() or not re.fullmatch(RULES[field], value):
         return False
-    return not any(part in PRIVATE_DIRS or part == ".." for part in path.lower().split("/"))
+    if field == "address":
+        try:
+            ipaddress.ip_address(value)
+        except ValueError:
+            return False
+    if field in ("repo", "path"):      # plain, and in no private folder
+        return value == os.path.normpath(value) and value != "." and not any(part == ".." or part in PRIVATE_DIRS for part in value.lower().split("/"))
+    return True
+
+
+def refused_ports(cfg):
+    return set(REFUSED_PORTS) | set(cfg.get("refuse_ports") or [])
 
 
 def refusals(e, cfg):
-    """Why the applier will not build this entry of the list, whoever approved it; [] when it will."""
-    def text(v):
-        return isinstance(v, str) and "\n" not in v and "\r" not in v
+    """Why the applier will not build this entry of the list, whoever approved it; [] when it will. No reason repeats a value."""
+    def value(key, absent=""):
+        v = e.get(key)
+        return absent if v is None else v
 
-    if not isinstance(e.get("name"), str) or not NAME_RE.match(e["name"]):
+    if not fits("name", e.get("name")):
         return ["its name is not a job name"]
     out = []
-    cls, board, member = e.get("class"), e.get("board") or "", e.get("member") or ""
-    if cls not in CLASSES:
-        out.append("class %r gets no wall" % cls)
-    if not isinstance(board, str) or not SLUG_RE.match(board):
+    cls, board, member = e.get("class"), e.get("board"), value("member")
+    if not fits("machine", e.get("machine")):
+        out.append("its machine is not a machine name")
+    if not fits("class", cls):
+        out.append("its class gets no wall")
+    if not fits("board", board):
         out.append("it names no board")
-    if cls == "user" and (not isinstance(member, str) or not SLUG_RE.match(member) or member == "ops"):
+    if member != "" and not fits("member", member) or cls == "user" and member in ("", "ops"):
         out.append("a user job names its member")
-    if cls == "operations" and member:
+    if cls == "operations" and member != "":
         out.append("an operations job has no member")
-    if e.get("trigger", "repeating") not in TRIGGERS:
+    if not fits("trigger", e.get("trigger", "repeating")):
         out.append("its trigger is none of " + ", ".join(TRIGGERS))
-    schedule = e.get("schedule") or []
-    if not isinstance(schedule, list) or not all(isinstance(s, str) and SCHEDULE_RE.match(s) for s in schedule):
+    schedule = value("schedule", [])
+    if not isinstance(schedule, list) or not all(fits("schedule", s) for s in schedule):
         out.append("its schedule is not a list of OnCalendar=/On…Sec= lines")
     elif not schedule and e.get("trigger") != "on-demand":
         out.append("it has no schedule")
-    repo = e.get("repo")
-    if not text(repo) or not os.path.isabs(repo) or repo != os.path.normpath(repo) or any(p in PRIVATE_DIRS for p in repo.lower().split("/")):
+    if not fits("repo", e.get("repo")):
         out.append("its repo is not the plain path of a checkout")
-    code = e.get("code")
-    if not isinstance(code, list) or not code or not all(relative(p) for p in code):
+    code, script = e.get("code"), e.get("script")
+    if not isinstance(code, list) or not code or not all(fits("path", p) for p in code):
         out.append("its code paths are not plain paths inside the repo, outside " + ", ".join(PRIVATE_DIRS[:-1]))
-    elif not relative(e.get("script")) or not any(e["script"] == p or e["script"].startswith(p + "/") for p in code):
+    elif not fits("path", script) or not any(script == p or script.startswith(p + "/") for p in code):
         out.append("its script is not in its code paths")
-    args = e.get("args") or ""
-    try:
-        assert text(args)
-        shlex.split(args)
-    except (AssertionError, ValueError):
-        out.append("its arguments are not one line of words")
-    signs = e.get("sign_ins") or []
-    if not isinstance(signs, list) or not all(isinstance(s, str) and SIGN_IN_RE.match(s) for s in signs):
+    args = value("args")
+    if args != "" and not fits("args", args):
+        out.append("its arguments are not plain words with one space between them")
+    signs = value("sign_ins", [])
+    if not isinstance(signs, list) or not all(fits("sign_in", s) for s in signs):
         out.append("a sign-in name is not a plain name")
-    ports = set(REFUSED_PORTS) | set(cfg.get("refuse_ports") or [])
-    allow = e.get("allow") or []
+    for key in ("description", "lane", "project"):
+        if value(key) != "" and not fits(key, value(key)):
+            out.append("its %s holds what it may not" % key)
+    allow = value("allow", [])
     if not isinstance(allow, list):
         return out + ["its allowed addresses are not a list"]
     for pair in allow:
-        try:
-            ipaddress.ip_address(pair["address"])
-            port = pair["port"]
-            assert type(port) is int and 0 < port < 65536 and "%" not in pair["address"]
-        except (ValueError, KeyError, TypeError, AssertionError):
+        if not isinstance(pair, dict) or not fits("address", pair.get("address")) or not fits("port", pair.get("port")):
             out.append("an allowed address is not an IP address and a port")
-            continue
-        if port in ports:
-            out.append("port %d is refused (the web UI's and adb's ports)" % port)
-    if not all(text(e.get(k) or "") for k in ("description", "lane", "project")):
-        out.append("its description, lane and project are one line each")
+        elif pair["port"] in refused_ports(cfg):
+            out.append("port %d is refused (the web UI's and adb's ports)" % pair["port"])
     return out
+
+
+def pairs(e):
+    """The (address, port) pairs of an accepted entry, each address in its one written form."""
+    return sorted({(str(ipaddress.ip_address(p["address"])), p["port"]) for p in e.get("allow") or []})
+
+
+def built_pairs(name, cfg):
+    """The pairs the job's service unit was built with, each held to the rule again."""
+    out = []
+    for word in unit_value(read(os.path.join(units_dir(), name + ".service")) or "", "X-Sala-Allow").split():
+        address, _, port = word.rpartition("#")
+        if fits("address", address) and re.fullmatch(r"[0-9]{1,5}", port) and fits("port", int(port)) and int(port) not in refused_ports(cfg):
+            out.append((address, int(port)))
+    return out
+
+
+def row_of(record, machine):
+    return next((m for m in (record or {}).get("machines") or [] if m.get("machine") == machine), None)
 
 
 def differences(e, account, record, machine):
     """(what differs in what would run, what differs otherwise) between the record and the list's entry."""
-    row = next((m for m in record.get("machines") or [] if m.get("machine") == machine), None)
+    row = row_of(record, machine)
     want = {"class": e["class"], "board": e["board"], "member": e.get("member") or "", "repo": e["repo"], "script": os.path.join(e["repo"], e["script"]),
             "args": e.get("args") or "", "sign_ins": sorted(e.get("sign_ins") or [])}
     have = {k: sorted(record.get(k) or []) if k == "sign_ins" else record.get(k) or "" for k in want}
@@ -443,17 +500,13 @@ def load_firewall(walls, cfg):
 
 # ---- units --------------------------------------------------------------------------------------------------------------------------------
 
-def systemd_word(word):
-    return '"%s"' % word.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$")
-
-
 def entry_hash(e):
     return hashlib.sha256(json.dumps(e, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def head_lines(e, account):
-    lines = [MARK, "[Unit]", "Description=" + (e.get("description") or "walled job " + e["name"]).replace("%", "%%"), "X-Sala-Wall=" + account]
-    lines += ["%s=%s" % (key, e[k].replace("%", "%%")) for key, k in (("X-Model-Lane", "lane"), ("X-Project", "project")) if e.get(k)]
+    lines = [MARK, "[Unit]", "Description=" + (e.get("description") or "walled job " + e["name"]), "X-Sala-Wall=" + account]
+    lines += ["%s=%s" % (key, e[k]) for key, k in (("X-Model-Lane", "lane"), ("X-Project", "project")) if e.get(k)]
     return lines
 
 
@@ -471,7 +524,8 @@ def interpreter(script, path):
 def service_text(e, account, code, runner):
     home = "/var/lib/sala-jobs/" + account
     applier = "/usr/bin/python3 -I -S /usr/local/lib/sala-jobs/jobwall.py"
-    lines = head_lines(e, account) + [
+    allow = " ".join("%s#%d" % pair for pair in pairs(e))
+    lines = head_lines(e, account) + (["X-Sala-Allow=" + allow] if allow else []) + [
         "X-Sala-Entry=" + entry_hash(e), "X-Job-Trigger=" + e.get("trigger", "repeating"),
         "ConditionPathExists=!/var/lib/sala-jobs/off/" + e["name"],
         "After=network-online.target nftables.service", "Wants=network-online.target",
@@ -480,7 +534,7 @@ def service_text(e, account, code, runner):
         "Environment=HOME=%s PATH=/usr/local/lib/sala-jobs/tools:/usr/local/bin:/usr/bin:/bin" % home,
         "ProtectHome=yes", "ProtectProc=invisible", "ProtectSystem=strict", "PrivateTmp=yes", "NoNewPrivileges=yes", "InaccessiblePaths=-/run/tailscale",
         "ExecStartPre=+%s guard %s" % (applier, e["name"]),
-        "ExecStart=" + " ".join(systemd_word(w) for w in runner + [os.path.join(code, e["script"])] + shlex.split(e.get("args") or "")),
+        "ExecStart=" + " ".join('"%s"' % w for w in runner + [os.path.join(code, e["script"])] + (e.get("args") or "").split()),
         "ExecStopPost=+%s after %s" % (applier, e["name"]),
     ]
     return "\n".join(lines) + "\n"
@@ -556,13 +610,18 @@ def drop_unit(name):
 # ---- apply ----------------------------------------------------------------------------------------------------------------------------------
 
 def decide(cfg, entries, records):
-    """-> ({name: {"e", "account", "on", "why"}} to build, {name: why it is refused}, the lines to report)."""
-    mine = [e for e in entries if e.get("machine") == cfg["machine"]]
-    names = [e.get("name") for e in mine]
-    jobs, refused, report = {}, {}, []
-    for e in mine:
-        name = str(e.get("name"))
+    """-> ({name: {"e", "account", "on", "why"}} to build, {name: why it is refused}, the names whose job is left as it is, the lines to report).
+
+    A job whose entry is bad is left as it is, and a bad entry with no usable name leaves every job the list does not name: it may be that one."""
+    machine = cfg["machine"]
+    mine = [(i, e) for i, e in enumerate(entries, 1) if e.get("machine") == machine or not fits("machine", e.get("machine"))]
+    names = [e.get("name") for _, e in mine]
+    jobs, refused, left, report = {}, {}, set(), []
+    for i, e in mine:
         why = refusals(e, cfg)
+        name = e["name"] if fits("name", e.get("name")) else "entry %d" % i
+        if why:
+            left.add(name)
         if names.count(e.get("name")) > 1:
             why = ["the list names it twice"]
         if not why:
@@ -575,6 +634,13 @@ def decide(cfg, entries, records):
             refused[name] = "; ".join(why)
             continue
         jobs[name] = {"e": e, "account": account}
+    if not all(fits("name", n) for n in names):
+        for name in walled_units() - set(names):
+            refused[name] = "an entry of the list has no usable name, so no job is removed"
+            left.add(name)
+    for name in [n for n in left if (records.get(n) or {}).get("archived")]:
+        left.discard(name)      # its record ends it, not the entry
+        refused.pop(name)
     walls = {}
     for name, j in jobs.items():
         walls.setdefault(j["account"], set()).add((j["e"].get("member") or "", j["e"]["board"]))
@@ -587,26 +653,25 @@ def decide(cfg, entries, records):
             continue
         j["on"], j["why"] = False, "no record"
         if record:
-            runs, other = differences(e, j["account"], record, cfg["machine"])
+            runs, other = differences(e, j["account"], record, machine)
             if other:
                 report.append("%s: the record's %s differs from the list; the list's is used" % (name, ", ".join(other)))
             if runs:
                 j["why"] = "the record's %s differs from the list" % ", ".join(runs)
                 report.append("%s: %s, so it is off" % (name, j["why"]))
             else:
-                row = next(m for m in record["machines"] if m.get("machine") == cfg["machine"])
-                j["on"] = row.get("enabled") is True
+                j["on"] = row_of(record, machine).get("enabled") is True
                 j["why"] = "" if j["on"] else "switched off"
     for name, record in records.items():
-        if name not in names and any(m.get("machine") == cfg["machine"] and str(m.get("account")).startswith("job-") for m in record.get("machines") or []):
+        if name not in names and any(m.get("machine") == machine and str(m.get("account")).startswith("job-") for m in record.get("machines") or []):
             report.append("%s: a record names a wall account, but the list does not hold the job" % name)
     report += ["%s: refused: %s" % kv for kv in sorted(refused.items())]
-    return jobs, refused, report
+    return jobs, refused, left, report
 
 
 def apply(cfg, dry=False):
     (entries, stale), records = read_list(cfg), read_records(cfg)
-    jobs, refused, report = decide(cfg, entries, records)
+    jobs, refused, left, report = decide(cfg, entries, records)
     if stale:
         report.insert(0, "the list's repo was not fetched: the last fetched list is applied, so a later change to it has not taken effect")
     if dry:
@@ -639,13 +704,13 @@ def apply(cfg, dry=False):
             report.append("%s: refused: %s" % (name, refused[name]))
     walls = {}
     for j in jobs.values():
-        walls.setdefault(ids[j["account"]][0], []).extend((p["address"], p["port"]) for p in j["e"].get("allow") or [])
+        walls.setdefault(ids[j["account"]][0], []).extend(pairs(j["e"]))
     kept = sorted(set(built) & set(refused))
-    for name in kept:   # its user stays in the rule, so a run in flight stays walled: with the listed addresses when the entry itself was accepted
+    for name in kept:   # its user stays in the rule, so a run in flight stays walled: a job left as it is keeps the addresses it was built with
         uid_gid, j = account_ids(built[name]), unbuilt.get(name)
         if uid_gid:
-            pairs = j["e"].get("allow") or [] if j and j["account"] == built[name] else []
-            walls.setdefault(uid_gid[0], []).extend((p["address"], p["port"]) for p in pairs)
+            allow = built_pairs(name, cfg) if name in left else pairs(j["e"]) if j and j["account"] == built[name] else []
+            walls.setdefault(uid_gid[0], []).extend(allow)
     walled = load_firewall(walls, cfg)
     if not walled:
         for j in jobs.values():
@@ -657,7 +722,13 @@ def apply(cfg, dry=False):
         say("%s: removed" % name)
     reload, restart = bool(gone), set()
     switch = {name: (j["on"], j["why"]) for name, j in jobs.items()}
-    switch.update({name: (False, "refused: " + refused[name]) for name in kept})
+    for name in kept:
+        record, unit = records.get(name), read(os.path.join(units_dir(), name + ".service")) or ""
+        row = row_of(record, cfg["machine"]) or {}
+        stays = (walled and row.get("enabled") is True and row.get("account") == built[name] and not record.get("member_left")
+                 and (read(state_file("done", name)) or "").strip() != unit_value(unit, "X-Sala-Entry"))
+        if not (name in left and stays):      # left as it is: neither switched on nor off
+            switch[name] = (False, "refused: " + refused[name])
     for name, (on, why) in sorted(switch.items()):
         off = state_file("off", name)
         if on:
@@ -797,9 +868,9 @@ def main(argv):
     try:
         if verb == "apply" and args in ([], ["--dry-run"]):
             return apply(load_config(), True) if args else locked(lambda: apply(load_config()))
-        if verb == "guard" and len(args) == 1 and NAME_RE.match(args[0]):
+        if verb == "guard" and len(args) == 1 and fits("name", args[0]):
             return guard(args[0])
-        if verb == "after" and len(args) == 1 and NAME_RE.match(args[0]):
+        if verb == "after" and len(args) == 1 and fits("name", args[0]):
             return after(load_config(), args[0])
         if verb == "remove" and not args:
             return locked(uninstall)
