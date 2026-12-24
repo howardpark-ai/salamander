@@ -2059,7 +2059,7 @@ op_queued_wait() {
     flock -u 9 2>/dev/null; exec 9>&-
     op_say "$id" "the $w is only queued: waiting for the machine to go down"
     while [ -n "$(reboot_queued_unit)" ]; do sleep 5; done
-    op_finish "$id" stuck "the queued $w did not happen: the machine is still up and the services stay stopped until salamander reboot --resume (no claude -p)"
+    op_finish "$id" stuck "the queued $w did not happen: the machine is still up; if the services are still stopped, salamander reboot --resume starts them (no claude -p)"
 }
 op_done() {  # <id> <result> — done; a model change adds a line for each session whose model is not the one asked for (op_model_note)
     local t="$2" n=""; [ "$(op_val "$1" verb)" = model ] && n=$(op_model_note "$1"); [ -z "$n" ] || t="$t; $n"

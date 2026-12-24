@@ -124,7 +124,7 @@ power_down() {
     local unit="hp-$1.service" err rc over=0
     if systemctl cat "$unit" >/dev/null 2>&1; then
         say "  … starting $unit: it first waits for a running package upgrade, so this can take a while"
-        trap 'rlog "interrupted while $unit was starting"' INT HUP TERM
+        trap "rlog 'interrupted while $unit was starting'" INT HUP TERM   # expanded now: the trap outlives this function's locals
         err=$(LC_ALL=C systemctl --no-ask-password start "$unit" 2>&1); rc=$?
         [ "$rc" = 0 ] && return 0
         [ "$(systemctl is-system-running 2>/dev/null)" = stopping ] && return 0   # the shutdown it queued cancels its own start job
