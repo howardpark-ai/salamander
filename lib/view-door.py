@@ -13,8 +13,8 @@ Every request is judged by default deny (docs/subcommands/696-view-door.md has t
   3. the path is on the allow list below (ALLOW_EXACT, ALLOW_PATTERNS, /static/);
   4. what is forwarded is built from a short list of harmless request headers plus the identity headers; Cookie, Authorization and every other header of
      the request are dropped, and a Set-Cookie of the answer is dropped.
-  5. with --board, the board's frame (its home and an item page, GET and HEAD) is answered on the door's own origin under /_board and forwarded to the
-     board's own host with the board's read-only render cookie, read from its file inside this process; see BoardRoute.
+  5. with --board, the board's pages the shell shows (BOARD_PAGES and the files they load, BOARD_FILES; GET and HEAD) are answered on the door's own
+     origin and forwarded to the board's own host with the board's read-only render cookie, read from its file inside this process; see BoardRoute.
 Every request, allowed or refused, leaves one JSON line in <state>/view-door/<YYYY-MM>.jsonl (mode 0600): time (UTC), method, path, the query's KEYS only,
 the decision, the reason, sala-web's status and the bytes sent. Never a header, a cookie, a body, an identity or a key. A start and a stop line frame each
 run, with the wrapped command's first word only.
@@ -34,7 +34,7 @@ import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qsl, unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
 
 ENV_DEFAULT = "SALA_VIEW_DOOR_URL"
 BOARD_MOUNT = "/_board"   # where --board puts the board on the door's own origin (the board's own root would be the shell's "/")
@@ -72,6 +72,30 @@ ALLOW_PATTERNS = tuple(re.compile(p) for p in (
     r"/api/image/[0-9A-Fa-f-]{8,64}/[0-9A-Fa-f-]{8,64}/\d{1,9}/-?\d{1,9}",   # a chat image the transcript holds (read-only; the route answers only the raster types, read from the transcript by its two ids)
     r"/static/[A-Za-z0-9._~%/-]{1,200}",    # the page's own scripts, styles, fonts and icons
 ))
+# --board: the board paths that are forwarded, below the board's own address. Anything else of the board is refused: no token, sign-in or API route.
+# The route list and the pages the shell draws or frames, under BOARD_MOUNT only.
+BOARD_PAGES = tuple(re.compile(p) for p in (
+    r"/?",                                                      # the home
+    r"/fragment-routes\.json",                                  # the list of pages the shell draws as fragments
+    r"/items/" + NAME + r"(?:/brief)?/?",
+    r"/(?:projects|infra)/" + NAME + r"/?",                     # a project page, in the folders the shell knows (static/address.js BOARD_PAGE)
+    r"/(?:runners|closed|projects|audits|search|open)/?",
+    r"/canvas/\d{1,9}/?",
+))
+# What those pages load by the board's own address, which the board writes without BOARD_MOUNT: also answered at that address on the door.
+BOARD_FILES = tuple(re.compile(p) for p in (
+    r"/canvas/\d{1,9}/raw",                                     # the canvas itself, in the canvas page's frame
+    r"/static/[0-9a-f]{12}\.(?:js|css)",                        # a whole page's scripts and styles, named by their hash
+    r"/fonts/[A-Za-z0-9_.-]+",
+))
+# A board at its host's root may write "/<name>" in front of its addresses. Only its own name is taken there, as the board itself says it (BoardRoute.owns);
+# these first parts are the board server's routes, never a board's name, and are not even asked about.
+NOT_A_BOARD = frozenset((".well-known", "admin", "all", "answer-tokens", "api", "app-signin", "app-update", "audit", "audits", "auth", "authorize", "board",
+                         "boards", "canvas", "chat", "client", "closed", "colors", "consent", "drive", "files", "find", "fonts", "for-you", "frontdoor",
+                         "harness", "healthz", "hook", "infra", "items", "jobs", "join", "keys", "landed", "lane", "login", "machines", "mcp", "mockup", "new",
+                         "open", "overview", "prefs", "probe", "projects", "register", "render-stamp", "routing", "runners", "search", "sessions", "side",
+                         "static", "token", "ui", "usage", "verify"))
+REDIRECTS = (301, 302, 303, 307, 308)
 
 HELP = """usage: sala view-door exec [--lang en|ko] [--board] [--upstream <socket|http://127.0.0.1:port>] [--env NAME] [--] <command> [args...]
 
@@ -94,11 +118,18 @@ The door adds the identity headers `sala web-identity` prints, never forwards th
                 the page reads from the served page and from /api/prefs. The door passes the request's Accept-Language through, adds the one for --lang
                 when the request has none, and, with --lang, shows that language in the served page and in /api/prefs (the saved setting is not
                 changed: the door writes nothing). Board texts come in the saved language. Default: unset, the saved language.
---board         also show the board page inside the shell frame. The page's Board link is made the door's own address (/_board), so the frame mounts, and
-                the door forwards GET and HEAD of /_board, /_board/ and /_board/items/<id> (the two pages the frame fetches) to the board at SALA_BOARD_URL
-                with X-Sala-Shell: 1 and the board's read-only render cookie. The cookie is read from ~/.config/stackshot/render-cookie (or render-cookie.<name>
-                when the board's URL path starts with that name) inside the door, sent only to the board's own host, never to the render and never to
-                sala-web, and a Set-Cookie of the board is dropped. With no cookie file the door answers 503 for those paths. Default: off, the board is not served.
+--board         also show the board's pages inside the shell. The page's Board link is made the door's own address (/_board), and the door forwards GET
+                and HEAD of these, and no other, to the board at SALA_BOARD_URL with the board's read-only render cookie:
+                  under /_board: / (the home), fragment-routes.json, items/<id>, items/<id>/brief, projects/<page>, infra/<page>, runners, closed,
+                  projects, audits, search, open and canvas/<n>;
+                  under /_board and at the board's own address: canvas/<n>/raw, static/<hash>.js|css and fonts/<file>.
+                A board at its host's root also answers these behind "/<name>", its own name only: the door asks the board for /<name>/ once, and takes the
+                name only when that page is the board's home at that address. Otherwise the address is refused.
+                X-Sala-Shell goes on when the render sends it as 1 (the page's fragment), else not (the whole page). A redirect to a listed path of the same board
+                is relayed as the door's own path; any other redirect is refused. The cookie is read from ~/.config/stackshot/render-cookie (or
+                render-cookie.<name> when the board's URL path starts with that name) inside the door, sent only to the board's own host, never to the render
+                and never to sala-web, and a Set-Cookie of the board is dropped. The board itself refuses a page its cookie may not read. With no cookie file
+                the door answers 503 for those paths. Default: off, the board is not served.
 --upstream      sala-web's unix socket (default SALA_WEB_SOCKET, else $XDG_RUNTIME_DIR/sala-web/sala-web.sock) or a loopback http address.
 --env NAME      the variable that carries the door's address (default SALA_VIEW_DOOR_URL).
 
@@ -174,15 +205,24 @@ def split_target(target: str) -> str | None:
     return target.split("?", 1)[0]
 
 
-def board_path(path: str) -> str | None:
-    """The path under the board for a path the frame fetches (the board's home or an item page), else None. Judged like path_allowed."""
-    if not path.startswith(BOARD_MOUNT) or "\\" in path or re.search(r"%(?:2f|5c)", path, re.I):
+def board_path(path: str, prefix: str, owns) -> str | None:
+    """The path below the board's address (`prefix`, "" for a board at its host's root) for a door path the board answers, else None. Under BOARD_MOUNT:
+    BOARD_PAGES and BOARD_FILES; at the board's own address: BOARD_FILES. A board at its host's root also answers them behind "/<name>", for the one name
+    `owns` says is its own. Judged like path_allowed, and no control character, encoded or not."""
+    decoded = unquote(path)
+    if "\\" in path or re.search(r"%(?:2f|5c)", path, re.I) or any(c < " " or "\x7f" <= c <= "\x9f" for c in decoded) or any(seg in (".", "..") for seg in decoded.split("/")):
         return None
-    rest = path[len(BOARD_MOUNT):]
-    if rest in ("", "/") or re.fullmatch(r"/items/" + NAME + r"/?", rest):
-        if any(seg in (".", "..") for seg in unquote(rest).split("/")):
-            return None
+    if path == BOARD_MOUNT or path.startswith(BOARD_MOUNT + "/"):
+        rest, listed = path[len(BOARD_MOUNT):], BOARD_PAGES + BOARD_FILES
+    elif path.startswith(prefix + "/"):
+        rest, listed = path[len(prefix):], BOARD_FILES
+    else:
+        return None
+    if any(p.fullmatch(rest) for p in listed):
         return rest or "/"
+    named = None if prefix else re.fullmatch(r"/([a-z][a-z0-9-]{1,31})(/.*)", rest)
+    if named and named[1] not in NOT_A_BOARD and any(p.fullmatch(named[2]) for p in listed) and owns(named[1]):
+        return rest
     return None
 
 
@@ -249,6 +289,8 @@ class BoardRoute:
         if u.scheme == "http" and u.hostname not in ("127.0.0.1", "localhost", "::1"):
             raise ValueError("--board sends a cookie only over https (or to a loopback board)")
         self.scheme, self.host, self.port, self.prefix = u.scheme, u.hostname, u.port or (443 if u.scheme == "https" else 80), u.path.rstrip("/")
+        self.netloc = u.netloc
+        self.name = None      # a board at its host's root: its own name, once the board has said it (owns)
         first = self.prefix.strip("/").split("/")[0]
         named = os.path.join(cookie_dir, "render-cookie." + first)
         self.cookie_file = named if first and re.fullmatch(r"[a-z][a-z0-9-]{1,31}", first) and os.path.isfile(named) else os.path.join(cookie_dir, "render-cookie")
@@ -261,6 +303,48 @@ class BoardRoute:
         except (OSError, UnicodeDecodeError):
             return None
         return line if re.fullmatch(r"[A-Za-z0-9_]{1,64}=[\x21-\x7e]{1,2048}", line) and ";" not in line else None
+
+    def owns(self, name: str) -> bool:
+        """Whether the board at this host's root is the one named `name`, by the board's own answer: its home at /<name>/ is a page whose sign-in link is
+        /<name>/. Any other answer is no, so the address is refused. The name is kept once said and is never printed or logged."""
+        if self.name is not None:
+            return name == self.name
+        cookie = self.cookie()
+        if cookie is None:
+            return False
+        conn = self.connect()
+        try:
+            conn.request("GET", f"/{name}/", headers={"Cookie": cookie, "Accept": "text/html"})
+            resp = conn.getresponse()
+            page = resp.read(8 << 20) if resp.status == 200 else b""
+        except (OSError, http.client.HTTPException, ValueError):
+            return False
+        finally:
+            conn.close()
+        if f'<a href="/{name}/" id="conn-signin">'.encode() not in page:
+            return False
+        self.name = name
+        return True
+
+    def relay(self, location: str, asked: str) -> str | None:
+        """The door path for a redirect the board answered to `asked`, or None when it leaves the board's host or names no listed board path."""
+        if not location:
+            return None
+        try:
+            u = urlsplit(urljoin(f"{self.scheme}://{self.netloc}{asked}", location))
+            port = u.port or (443 if u.scheme == "https" else 80)
+        except ValueError:
+            return None
+        if u.scheme != self.scheme or u.hostname != self.host or port != self.port or "@" in u.netloc:
+            return None
+        path = u.path or "/"
+        if self.prefix and path != self.prefix and not path.startswith(self.prefix + "/"):
+            return None
+        to = BOARD_MOUNT + path[len(self.prefix):]
+        if board_path(to, self.prefix, self.owns) is None:
+            return None
+        to += ("?" + u.query if u.query else "") + ("#" + u.fragment if u.fragment else "")
+        return to if all(" " < c < "\x7f" for c in to) else None
 
     def connect(self):
         if self.scheme == "https":
@@ -348,9 +432,13 @@ class Handler(BaseHTTPRequestHandler):
         path = split_target(self.path)
         if path is None:
             return "target-not-origin-form"
-        if not path_allowed(path) and not (self.server.board and board_path(path) is not None):
+        if not path_allowed(path) and not self.of_the_board(path):
             return "path-not-listed"
         return None
+
+    def of_the_board(self, path: str) -> bool:
+        board = self.server.board
+        return bool(board) and board_path(path, board.prefix, board.owns) is not None
 
     def upstream_headers(self) -> dict[str, str]:
         out = {k: v for k in PASS_HEADERS if (v := self.headers.get(k)) is not None}
@@ -369,7 +457,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         lang = self.server.lang
         path_only = self.path.split("?", 1)[0]   # the string judge() judged: the target is origin-form here
-        if self.server.board and board_path(path_only) is not None:
+        if self.of_the_board(path_only):
             self.serve_board(path_only)
             return
         rewrite = (bool(lang) or bool(self.server.board)) and (path_only == "/api/prefs" or not path_only.startswith(("/api/", "/static/")))
@@ -416,16 +504,18 @@ class Handler(BaseHTTPRequestHandler):
             conn.close()
 
     def serve_board(self, path_only: str) -> None:
-        """The board's frame: GET or HEAD of its home or an item page, forwarded to the pinned board host with X-Sala-Shell and the render cookie."""
+        """GET or HEAD of a listed board path, forwarded to the pinned board host with the render cookie. X-Sala-Shell goes on only when the render sent it as "1",
+        as to the board itself: with it the board answers a page's fragment, without it the whole page a frame shows."""
         board = self.server.board
         cookie = board.cookie()
         if cookie is None:
             self.record(self.refuse_with(503, "board-cookie-missing"), None, 0)
             return
         query = self.path[len(path_only):]
-        target = board.prefix + (board_path(path_only) or "/") + query
-        headers = {k: v for k in PASS_HEADERS if (v := self.headers.get(k)) is not None}
-        headers["X-Sala-Shell"] = "1"
+        target = board.prefix + board_path(path_only, board.prefix, board.owns) + query
+        headers = {k: v for k in PASS_HEADERS + ("sec-fetch-dest",) if (v := self.headers.get(k)) is not None}
+        if self.headers.get("x-sala-shell") == "1":
+            headers["x-sala-shell"] = "1"
         headers["Cookie"] = cookie
         conn = board.connect()
         sent = 0
@@ -436,14 +526,23 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, http.client.HTTPException, ValueError):
                 self.record(self.refuse_with(502, "board-upstream-error"), None, 0)
                 return
+            to = None
+            if resp.status in REDIRECTS:   # only a redirect to a listed path of the same board is relayed, as the door's own path
+                to = board.relay(resp.getheader("Location") or "", target)
+                if to is None:
+                    self.record(self.refuse_with(403, "board-redirect-not-listed"), resp.status, 0)
+                    return
             self.send_response(resp.status)
             for k, v in resp.getheaders():
-                if k.lower() in DROP_ANSWER or k.lower() == "location":   # no cookie, and no redirect off the door's origin
+                if k.lower() in DROP_ANSWER or k.lower() in ("location", "refresh") or (to and k.lower() == "content-length"):   # no cookie, nothing that leaves the door's origin
                     continue
                 self.send_header(k, v)
+            if to:
+                self.send_header("Location", to)
+                self.send_header("Content-Length", "0")
             self.send_header("Connection", "close")
             self.end_headers()
-            if self.command != "HEAD":
+            if self.command != "HEAD" and not to:
                 try:
                     while chunk := resp.read(65536):
                         self.wfile.write(chunk)
