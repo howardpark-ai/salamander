@@ -3310,7 +3310,7 @@ function setJobsPage(on) {
   document.body.classList.toggle("jobs-open", on);
   if (on) { setTopMenu(false); jobsPage.show(jobHashName(), jobHashMachine()); } else jobsPage.hide();
 }
-/* The Board page (/board?<path>): the board's own page (the path is under the board's address, address.js) in ONE same-origin frame filling the main area, so the rail, the
+/* The Board page (/board, or the board page's own path: address.js): the board's own page (the path is under the board's address, address.js) in ONE same-origin frame filling the main area, so the rail, the
    drawer and the tab bar stay the shell's. Mounted only when the board is on this page's origin (SalaAddress.board.base; else the board's links are plain links). boardAt is the
    view the frame shows: set at once when the address asks for another page, and again from the frame's own location when it has loaded (a link clicked inside the frame
    navigates the frame alone, and the shell's address follows it, rewritten in place, so a reload or a shared link lands on the same page). */
@@ -3325,7 +3325,6 @@ function showBoardPage() {
     setHarnessPage(false);
     setJobsPage(false);
     markBoardView(true);
-    setTitle(tl("v3.menu.board"));
     $("#title .name").textContent = tl("v3.menu.board");
     clearHeaderBadges();
     layoutHeader();
@@ -3333,12 +3332,24 @@ function showBoardPage() {
   }
   const want = here();
   if (want !== boardAt) { boardAt = want; if (!(window.SalaBoardFragment && SalaBoardFragment.show(want))) boardFrame(SalaAddress.board.src(want)); }   // the home and an item page are the board's fragment (board-fragment.js), the rest the frame's
+  boardTitle();
   renderSidebar();
+}
+// the tab is named by the shown board page's own title (an item's number and title); the board's home, and a page still on its way, by the menu's word
+function boardTitle() {
+  if (!document.body.classList.contains("board-open")) return;
+  let t = "";
+  if (!/^#board=\/?(\?|%23|$)/.test(boardAt)) {
+    if (document.body.classList.contains("board-fragment")) t = SalaBoardFragment.title();
+    else try { const f = $("#board-frame"); if (SalaAddress.board.view(f.contentWindow.location) === boardAt) t = f.contentDocument.title; } catch { /* a page of another origin in the frame */ }
+  }
+  setTitle(t || tl("v3.menu.board"));
 }
 // the fragment's own moves are the shell's (go), and one it cannot have falls back to the frame
 if (window.SalaBoardFragment) SalaBoardFragment.init({
   go: (view, replace) => { if (replace) { navWrite(nav.cur, view, false); route(); } else go(view); },
   frame: (view) => boardFrame(SalaAddress.board.src(view)),
+  drawn: boardTitle,
 });
 // the shell's own move of the frame adds no entry to the tab's history (go() pushed the view's): once the frame has a page, the next one replaces it
 function boardFrame(url) {
@@ -3352,10 +3363,13 @@ function boardSync() {
   try { own = SalaAddress.own(f.contentWindow.location); at = SalaAddress.board.view(f.contentWindow.location); } catch { /* a page of another origin in the frame: the address stays */ }
   // one of this app's own pages in the frame (a board page's link to the chat) would be the app inside itself: the frame is emptied and the shell goes there
   if (own !== null) { boardAt = ""; f.contentWindow.location.replace("about:blank"); go(own); return; }
-  if (!at || at === boardAt) return;
-  boardAt = at;
-  if (at !== here()) navWrite(nav.cur, at, false);
-  renderSidebar();
+  if (!at) return;
+  if (at !== boardAt) {
+    boardAt = at;
+    if (at !== here()) navWrite(nav.cur, at, false);
+    renderSidebar();
+  }
+  boardTitle();
 }
 $("#board-frame").addEventListener("load", (e) => {
   boardSync();
@@ -3400,7 +3414,7 @@ function retitle() {
   else if (on("new-open")) sdMode();
   else if (on("jobs-open")) { setTitle(tl("jobs.title")); $("#title .name").textContent = tl("jobs.title"); }
   else if (on("harness-open")) { setTitle(tl("ui.hx.title")); $("#title .name").textContent = tl("ui.hx.title"); }
-  else if (on("board-open")) { setTitle(tl("v3.menu.board")); $("#title .name").textContent = tl("v3.menu.board"); }
+  else if (on("board-open")) { boardTitle(); $("#title .name").textContent = tl("v3.menu.board"); }
   else if (on("search-open")) { setTitle(tl("common.search")); $("#title .name").textContent = tl("common.search"); }
   else if (state.current && state.selected) updateHeader(state.current);
   else {

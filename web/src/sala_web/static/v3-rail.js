@@ -119,7 +119,7 @@
 
   /* ---- the menu's groups, top to bottom: Search and Chat, the Board group, then Sessions (this app's own views): Overview, Jobs, Machines, Usage; Machines is Advanced's and Usage the owner's
      (v3-advanced.js takes each out of the page, and puts it back, with Advanced off and on). Board (drawn only when the page has a Board link, #v3-board, SALA_BOARD_URL):
-     the board's views, each a link to the board's address (the greyed ones no link): with the board on this page's origin the link is the shell's own address (/board?<path>, the page in the shell's frame), else a plain link (the board is another page, with its own sign-in). Folded, only the icons show; each link keeps its
+     the board's views, each a link to the board's address (the greyed ones no link): with the board on this page's origin the link is the shell's own address (/board or the board page's own path, the page in the shell's frame), else a plain link (the board is another page, with its own sign-in). Folded, only the icons show; each link keeps its
      name as aria-label (no hover text); a click on one always goes where the link goes ---- */
   // a small heading over each group, drawn only when there are two (the Sessions group alone needs none: the menu is then as it was, one list at the same places)
   // the board's links: on an origin the board's pages are served on too (the page's data-origins on #v3-board: SALA_BOARD_ORIGINS and the board's own), a link is the

@@ -15,7 +15,9 @@
      #search?<query>            search?<query>
      #side=<payload>            side?<payload>      (a "#" inside the payload, as in a board item's id, is %23)
      #board=<payload>           board?<payload>     (the page's v3 only: a page of the board shown in the shell's frame; the payload is the board's own path, query and anchor
-                                                     under the board's address, "#" as %23 and "%" as %25; empty: the board's home)
+                                                     under the board's address, "#" as %23 and "%" as %25; empty: the board's home, the address board)
+                                                     With data-pages, a payload that is a page the board frames (BOARD_PAGE) has that page's own path as its address:
+                                                     /<board>/items/<n>, not board?/<board>/items/<n>
      ""                         the root itself: no view
 
    Every path is relative, so the app may sit under a proxy's path prefix. The server puts <base href> in the page ("./", or "../" for the
@@ -24,6 +26,11 @@
 
    With <base data-pages> (the front server serves the pages at the root of its address, web/readme/250-hosts.md) the addresses above are "/<path>",
    outside the app's root, and search is find (/search is the board's there). "api/…" and "static/…" stay under the app's root, which <base> names.
+
+   A board page's own path is one address for two documents: the whole tab gets this page, a frame gets the board's page. The board server tells them apart by
+   the Fetch Metadata request header Sec-Fetch-Dest (W3C Fetch Metadata): "document" from the owner's browser is answered 302 to /board?<path>, which loads this
+   page, and navInit (app.js) writes the path back. "iframe", a script's fetch, and a client that sends no such header get the board's page itself, so this
+   page is never loaded inside its own frame.
 
    An address of before, with the view after "#" (/#s=<name>, /#sessions, …: saved and shared links use them), is read as that view, and is
    rewritten to the view's path in place: here at a load, by app.js when it arrives in an open page. The server never sees a fragment.
@@ -47,8 +54,10 @@
   const decode = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
   const hasPayload = (view) => /^#(search|side=|board=)/.test(view);   // a view whose address has a query of its own
 
-  // a view form -> its page's address: the path under the root, or with data-pages the address at the root; null for what names no view
+  // a view form -> its page's address: the path under the root, or with data-pages the address at the root (a board page's: its own path); null for what names no view
   function path(view) {
+    const board = boardPath(view);
+    if (board) return board;
     const p = under(view);
     return !ROOT_PAGES || p === null ? p : "/" + p.replace(/^search(?=\?|$)/, "find");
   }
@@ -122,7 +131,20 @@
     return !hasPayload(view) && ownQuery(at.search) && ownQuery(at.search) !== ownQuery(location.search) ? null : view === "#list" ? "#sessions" : view === "#schedules" ? "#jobs" : view;
   }
 
-  const here = () => read(location) || "";
+  const here = () => read(location) || boardHere() || "";
+
+  // data-pages: the address is a board page's own path: its view. Only the location is read so: a link to a board page is BOARD.page's (app.js)
+  const boardHere = () => (ROOT_PAGES && BOARD.framed(location) ? BOARD.view(location) : null);
+  // data-pages: a board page's own path as the address of its view; null for every other view. Not in the Android app (its User-Agent holds salaapp/): it shows no
+  // address, and its Back compares the address with the board?<path> a tapped notification opened
+  const APP = typeof navigator === "object" && !!navigator && /\bsalaapp\//.test(navigator.userAgent || "");
+  function boardPath(view) {
+    if (!ROOT_PAGES || APP || !view.startsWith("#board=")) return null;
+    const src = BOARD.src(view);
+    if (!src) return null;
+    const u = new URL(src);
+    return BOARD.framed(u) ? u.pathname + u.search + u.hash : null;
+  }
 
   /* The view a launch with no view in its address (and no saved one to reopen) opens: THE one place the default lives. On the page it is the chat
      view when a chat session is configured (`chat`), else the Overview. */
@@ -161,6 +183,11 @@
         u.search = ""; u.hash = ""; u.pathname = u.pathname.replace(/\/+$/, "");
         return u;
       } catch { return null; }
+    },
+    framed(at) {   // is `at` (a URL or a location) a board page the board draws in the frame (BOARD_PAGE) and none of this page's own addresses
+      const b = BOARD.base();
+      const top = b && b.pathname.replace(/\/+$/, "");
+      return !!b && at.origin === b.origin && at.pathname.startsWith(top + "/") && BOARD_PAGE.test(at.pathname.slice(top.length)) && own(at) === null;
     },
     view(at) {
       const b = BOARD.base();

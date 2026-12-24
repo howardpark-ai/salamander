@@ -46,8 +46,10 @@ self.addEventListener("notificationclick", (event) => {
   const top = new URL(self.registration.scope).pathname, to = new URL(at(url));
   const rest = to.pathname.startsWith(top) ? to.pathname.slice(top.length) : "";
   const atRoot = /^(chat$|board$|s\/.)/.test(rest) ? new URL("/" + rest + to.search, to.origin).href : "";
+  // a board page's window there is at the page's own path, not at board?<path> (address.js). Its frame has that path too and may be hidden: a nested window is no match
+  const atPage = rest === "board" && to.search.startsWith("?/") ? at(to.origin + to.search.slice(1).replace(/%(23|25)/g, (m, x) => (x === "23" ? "#" : "%"))) : "";
   event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((all) => {
-    const there = all.find((w) => w.url === url) || all.find((w) => at(w.url) === at(url)) || all.find((w) => at(w.url) === atRoot);
+    const there = all.find((w) => w.url === url) || all.find((w) => at(w.url) === at(url)) || all.find((w) => at(w.url) === atRoot || (w.frameType !== "nested" && at(w.url) === atPage));
     if (!there) return self.clients.openWindow(url);
     if (data.id && there.postMessage) there.postMessage({ source: "sala", kind: "open-message", url: data.url, id: data.id });
     return there.focus();

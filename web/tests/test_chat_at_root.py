@@ -235,7 +235,7 @@ def run_node(body: str):
 FORMS = [("", "/"), ("#chat", "/chat"), ("#sessions", "/overview"), ("#machines", "/machines"), ("#usage", "/usage"), ("#new", "/new"),
          ("#harness", "/harness"), ("#jobs", "/jobs"), ("#job=nightly-sync&on=box-b", "/jobs/nightly-sync/on/box-b"), ("#lane=api", "/lane/api"),
          ("#s=demo-main", "/s/demo-main"), ("#search", "/find"), ("#search?q=zebra&hours=24", "/find?q=zebra&hours=24"), ("#side=", "/side"),
-         ("#side=item%2338", "/side?item%2338"), ("#board=", "/board"), ("#board=/items/7", "/board?/items/7")]
+         ("#side=item%2338", "/side?item%2338"), ("#board=", "/board"), ("#board=/items/7", "/items/7"), ("#board=/quay/canvas/3", "/quay/canvas/3"), ("#board=/?item=a", "/board?/?item=a")]
 
 
 @needs_node
@@ -284,7 +284,7 @@ def test_the_board_s_addresses_and_this_app_s_are_not_mistaken_for_each_other():
 
 WORKER = r"""
 const handlers = {}, opened = [], focused = [], posted = [];
-const windows = JSON.parse(process.argv[2]).map((url) => ({ url, focus: () => focused.push(url), postMessage: (m) => posted.push(m.url) }));
+const windows = JSON.parse(process.argv[2]).map((w) => w.split(" ")).map(([url, frameType]) => ({ url, frameType: frameType || "top-level", focus: () => focused.push(url), postMessage: (m) => posted.push(m.url) }));
 globalThis.self = {
   addEventListener: (name, f) => { handlers[name] = f; },
   skipWaiting: () => {},
@@ -302,8 +302,12 @@ require(process.argv[1]);
 @needs_node
 @pytest.mark.parametrize("windows, url, focused, opened", [
     (["/", "/chat"], "chat#m=abc-1", "/chat", None), (["/s/a1b2"], "s/a1b2#m=abc-1", "/s/a1b2", None), (["/sessions/chat"], "chat#m=abc-1", "/sessions/chat", None),
-    (["/", "/overview"], "chat#m=abc-1", None, "/sessions/chat#m=abc-1"), (["/"], "./", None, "/sessions/"), (["/s/other"], "s/a1b2", None, "/sessions/s/a1b2")],
-    ids=["chat-at-the-root", "session-at-the-root", "chat-under-the-prefix", "no-chat-window", "the-board-home-is-no-match", "another-session"])
+    (["/", "/overview"], "chat#m=abc-1", None, "/sessions/chat#m=abc-1"), (["/"], "./", None, "/sessions/"), (["/s/other"], "s/a1b2", None, "/sessions/s/a1b2"),
+    (["/quay/items/7"], "board?/quay/items/7", "/quay/items/7", None), (["/quay/items/7?lang=en#notes"], "board?/quay/items/7?lang=en%23top", "/quay/items/7?lang=en#notes", None),
+    (["/quay/items/8"], "board?/quay/items/7", None, "/sessions/board?/quay/items/7"),
+    (["/quay/items/7 nested", "/chat"], "board?/quay/items/7", None, "/sessions/board?/quay/items/7")],
+    ids=["chat-at-the-root", "session-at-the-root", "chat-under-the-prefix", "no-chat-window", "the-board-home-is-no-match", "another-session",
+         "a-board-page-at-its-own-path", "its-query-and-anchor", "another-item", "a-board-page-s-frame-is-no-match"])
 def test_a_tap_finds_the_window_of_a_page_at_the_root(windows, url, focused, opened):
     base = "https://board.example.test"
     out = subprocess.run([NODE, "-e", WORKER, str(A.STATIC / "sw.js"), json.dumps([base + w for w in windows]), json.dumps({"url": url, "id": "abc-1"})],

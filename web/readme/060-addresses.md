@@ -2,7 +2,7 @@
 
 
 Every view has a path of its own: `s/<id>` (a session; `s/<name>` in Advanced only, see below), `overview`, `jobs`, `machines`, `usage`, `lane/<id>`,
-`new`, `side?<what to prefill>`, `search?<query>` and `chat` (the chat session's chat view). The page is served at the root `/` and at each of them
+`new`, `side?<what to prefill>`, `search?<query>` and `chat` (the chat session's chat view). A page of the board shown in the shell is `board?<its path>`, or with the pages at the root its own path (*Hosts*, `tests/test_board_address_ui.py`). The page is served at the root `/` and at each of them
 (`/s/<name>`, `/overview`, `/lane/<id>`, …) with no prefix; any other path is a 404. The addresses the page had under `/v3` (`/v3`, `/v3/s/<name>`,
 `/v3/overview`, …) are a relative 302 to the same path without `/v3`, the query kept, so a link written earlier opens the same view; the installed
 app's start address (`./`) opens the page with no redirect (the old `/?arg=` redirect to `/terminal` comes first). Each view's path is
