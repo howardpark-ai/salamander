@@ -1,0 +1,405 @@
+#!/usr/bin/env bash
+# tests/jobwall.sh — job walls (lib/jobwall.py, and what `sala job` does with a walled job; docs/units.md "Walled jobs"). Nothing here runs as root or
+# touches this machine: the applier's files go under $T/root (SALA_WALL_ROOT), and systemctl, systemd-sysusers, nft, ip, journalctl, systemd-run and
+# userdel are stubs that log their arguments; the approved list and the code are temporary git repos; the records are a file; stackshot's client is a stub.
+#   account  the name of a wall: job-<member>-<board>, job-ops-<board>, at most 31 characters
+#   apply    units, code, the firewall rule and switches made to match the list; a second pass changes nothing; a failed read changes nothing
+#   forged   a record that names another member, script, argument, sign-in name or account runs nothing
+#   refused  what the list may not ask for, whoever approved it
+#   after    a walled run reported as a user job's: the run record, one retry, the failed-job item, job-ok, a one-off archived
+#   sala job on/off writes the record; list reads the applier's off file; remove refuses
+#   remove   the undo
+# Usage: bash tests/jobwall.sh   (exit 0 = pass; a few seconds). The temporary tree is locked while the suite runs and removed at its end.
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
+. "$ROOT/tests/lib.sh"
+# as root the applier ignores every test override and would act on this machine
+[ "$(id -u)" != 0 ] || { echo "jobwall: not run as root"; exit 1; }
+T=$(mktemp -d "${TMPDIR:-/tmp}/sala-jobwall.XXXXXX")
+exec 8< "$T"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
+trap 'exec 8<&-; rm -rf "$T"' EXIT
+export W=$T WROOT=$ROOT
+export HOME=$T/home SALA_CONFIG=/dev/null XDG_STATE_HOME=$T/state XDG_CONFIG_HOME=$T/home/.config
+export SALA_WALL_ROOT=$T/root SALA_WALL_CONFIG=$T/config.json SALA_WALL_PASSWD=$T/passwd SALA_WALL_STATE_DIR=$T/root/var/lib/sala-jobs
+export SALA_WALL_SYSTEMCTL=$T/bin/systemctl SALA_WALL_SYSUSERS=$T/bin/sysusers SALA_WALL_NFT=$T/bin/nft SALA_WALL_IP=$T/bin/ip
+export SALA_WALL_JOURNALCTL=$T/bin/journalctl SALA_WALL_SYSTEMD_RUN=$T/bin/systemd-run SALA_WALL_USERDEL=$T/bin/userdel
+export SALA_JOB_USER_DIR=$T/u SALA_JOB_SYSTEM_DIR=$T/root/etc/systemd/system SALA_JOB_SYSTEMCTL=$T/bin/systemctl SALA_JOB_REPOS=$T/repos.tsv
+export SALA_STATE_DIR=$T/state/salamander SALA_STACKSHOT_CLIENT=$T/bin/client SALA_LOG_DIR=$T/log
+export SALA_RECORD_LIVE=off SALA_PROJECT_RECORD=$T/projects.json SALA_ROSTER_FILE=$T/roster.json
+unset SALA_STACKSHOT_DIR SALA_JOB_RECORD SALA_UNIT_PROJECT_MAP SALA_JOB_ALERT_FALLBACK
+mkdir -p "$HOME" "$T/bin" "$T/u" "$T/log" "$SALA_JOB_SYSTEM_DIR" "$XDG_CONFIG_HOME/salamander"
+: > "$T/passwd"; : > "$T/repos.tsv"
+
+# one stub for every system command, told apart by its own name
+cat > "$T/bin/stub" <<'PY'
+#!/usr/bin/env python3
+import json, os, re, sys
+T = os.environ["W"]; me = os.path.basename(sys.argv[0]); a = sys.argv[1:]
+open(os.path.join(T, me + ".log"), "a").write(" ".join(a) + "\n")
+def path(*p): return os.path.join(T, *p)
+def names(f): return set(open(f).read().split()) if os.path.exists(f) else set()
+def keep(f, s): open(f, "w").write("\n".join(sorted(s)))
+if me == "systemctl":
+    user = a[:1] == ["--user"]
+    a = a[1:] if user else a
+    verb = a[0]
+    wants = path("root/etc/systemd/system/timers.target.wants")
+    units = [x for x in a[1:] if x.endswith((".timer", ".service"))]
+    active = names(path("active"))
+    if verb == "enable":
+        os.makedirs(wants, exist_ok=True)
+        for u in units: open(os.path.join(wants, u), "w").close()
+    elif verb in ("start", "restart"):
+        keep(path("active"), active | set(units))
+    elif verb in ("stop", "disable"):
+        if verb == "stop" or "--now" in a: keep(path("active"), active - set(units))
+        if verb == "disable":
+            for u in units:
+                if os.path.exists(os.path.join(wants, u)): os.unlink(os.path.join(wants, u))
+    elif verb == "is-active":
+        if "--quiet" in a: sys.exit(1 if os.path.exists(path("watch.off")) else 0)
+        print("\n".join("active" if u in active else "inactive" for u in units))
+    elif verb == "show" and "--value" in a:
+        print("@1795399000")
+elif me == "sysusers":
+    have = [l.split(":")[0] for l in open(path("passwd")).read().split()]
+    for line in open(a[0]):
+        m = re.match(r"u (\S+) ", line)
+        if m and m.group(1) not in have:
+            n = 2000 + len(have); have.append(m.group(1))
+            open(path("passwd"), "a").write("%s:x:%d:%d\n" % (m.group(1), n, os.getgid()))
+elif me == "userdel":
+    rows = [l for l in open(path("passwd")).read().split() if l.split(":")[0] != a[0]]
+    open(path("passwd"), "w").write("".join(r + "\n" for r in rows))
+elif me == "nft":
+    if a[:1] == ["-f"]:
+        if os.path.exists(path("nft.fail")): sys.exit("Error: nft said no")
+        open(path("nft.loaded"), "w").write(open(a[1]).read())
+    elif a[:1] == ["list"]:
+        sys.exit(0 if os.path.exists(path("nft.loaded")) else 1)
+    elif a[:1] == ["delete"] and os.path.exists(path("nft.loaded")):
+        os.unlink(path("nft.loaded"))
+elif me == "ip":
+    print(json.dumps([{"dst": "default", "gateway": "203.0.113.1"}, {"dst": "203.0.113.0/24"}] if "-4" in a else [{"dst": "2001:db8:1::/64"}]))
+elif me == "journalctl":
+    if "--sync" not in a and os.path.exists(path("journal")): print(open(path("journal")).read(), end="")
+PY
+chmod +x "$T/bin/stub"
+for c in systemctl sysusers userdel nft ip journalctl systemd-run; do ln -s stub "$T/bin/$c"; done
+
+# stackshot's client: logs its argv; refuses a switched_by that is no member (as the server does), and everything while $T/client.fail exists
+cat > "$T/bin/client" <<'PY'
+#!/usr/bin/env python3
+import os, sys
+T = os.environ["W"]; a = sys.argv[1:]
+open(os.path.join(T, "client.log"), "a").write(" ".join(a) + "\n")
+if os.path.exists(os.path.join(T, "client.fail")): sys.exit("stackshot: refused (test)")
+if "--switched-by" in a and a[a.index("--switched-by") + 1] == "one-off finished":
+    sys.exit("stackshot: switched_by 'one-off finished' is no member and no agent")
+print("ok")
+PY
+chmod +x "$T/bin/client"
+
+cat > "$T/run.py" <<'PY'
+import contextlib, io, json, os, re, shutil, socket, stat, subprocess, sys
+T, ROOT = os.environ["W"], os.environ["WROOT"]
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+import jobwall
+bad = 0
+def check(name, got, detail=""):
+    global bad
+    bad += not got
+    print(("  ok  " if got else "  FAIL ") + name + ("" if got or not detail else " — " + str(detail)[-1500:]))
+def p(*a): return os.path.join(T, *a)
+def r(*a): return os.path.join(T, "root", *a)
+def read(f):
+    return open(f).read() if os.path.exists(f) else ""
+def sh(*a, env=None, data=None):
+    return subprocess.run(a, capture_output=True, text=True, env={**os.environ, **(env or {})}, input=data if data is not None else "", timeout=60)
+def wall(*a, env=None): return sh(sys.executable, "-I", "-S", os.path.join(ROOT, "lib", "jobwall.py"), *a, env=env)
+def sala(*a, env=None, data=None): return sh("bash", os.path.join(ROOT, "bin", "salamander"), "job", *a, env=env, data=data)
+def git(d, *a): subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *a], check=True, capture_output=True)
+def commit(d):
+    git(d, "add", "-A"); git(d, "commit", "-qm", "t", "--allow-empty")
+def put(f, text, mode=0o644):
+    os.makedirs(os.path.dirname(f), exist_ok=True)
+    open(f, "w").write(text); os.chmod(f, mode)
+
+HOST = socket.gethostname().split(".")[0].lower()
+REPO = os.path.realpath(p("repo"))
+os.makedirs(REPO); git(REPO, "init", "-q")
+put(REPO + "/jobs/run.sh", "#!/bin/bash\necho hello\n", 0o755)
+put(REPO + "/jobs/helper.py", "print()\n")
+put(REPO + "/projects/secret.txt", "private\n")
+put(REPO + "/other/unlisted.txt", "not listed\n")
+os.makedirs(REPO + "/linked"); os.symlink("/etc/hostname", REPO + "/linked/out"); put(REPO + "/linked/run.sh", "#!/bin/bash\n", 0o755)
+commit(REPO)
+os.makedirs(p("listsrc")); git(p("listsrc"), "init", "-q", "-b", "main")
+
+def job(name, **kw):
+    e = {"name": name, "machine": HOST, "class": "user", "board": "demo", "member": "ann", "schedule": ["OnCalendar=*-*-* 03:00:00 UTC"], "repo": REPO,
+         "script": "jobs/run.sh", "args": "--say '50% $HOME'", "sign_ins": ["mail"], "code": ["jobs"], "allow": [{"address": "198.51.100.7", "port": 9443}],
+         "description": "a walled job", "lane": "none", "project": "team/demo"}
+    e.update(kw)
+    return e
+def record(e, enabled=True, account=None, **kw):
+    rec = {k: e.get(k) for k in ("name", "class", "board", "member", "args", "sign_ins", "schedule", "description", "lane", "project", "repo")}
+    rec.update(script=os.path.join(e["repo"], e["script"]), trigger=e.get("trigger", "repeating"), archived=False, member_left=False,
+               machines=[{"machine": HOST, "account": account or jobwall.account_of(e.get("member") or "", e["board"]), "enabled": enabled}])
+    rec.update(kw)
+    return rec
+def publish(jobs, raw=None):
+    put(p("listsrc", "list.json"), raw if raw is not None else json.dumps({"version": 1, "jobs": jobs}))
+    commit(p("listsrc"))
+def records(rows): put(p("records.json"), json.dumps({"jobs": rows}))
+
+canary = job("canary")
+ops = job("ops-report", **{"class": "operations", "member": "", "allow": [], "args": ""})
+demand = job("by-hand", trigger="on-demand", schedule=[])
+once = job("once", trigger="one-off", member="bo")
+ALL = [canary, ops, demand, once]
+publish(ALL)
+subprocess.run(["git", "clone", "-q", p("listsrc"), p("listco")], check=True)
+records([record(e) for e in ALL])
+put(p("config.json"), json.dumps({"owner": "owner-account", "salamander": ROOT, "list_repo": p("listco"), "list_path": "list.json", "list_ref": "origin/main",
+                                  "records": ["cat", p("records.json")], "machine": HOST, "owner_home": p("home")}))
+
+print("account")
+check("a member's wall", jobwall.account_of("ann", "demo") == "job-ann-demo")
+check("a board's operations wall", jobwall.account_of("", "demo") == "job-ops-demo")
+long_a, long_b = jobwall.account_of("ann", "demo-board-with-a-long-name-a"), jobwall.account_of("ann", "demo-board-with-a-long-name-b")
+check("a long name is cut to at most 31 and stays unique", len(long_a) <= 31 and len(long_b) <= 31 and long_a != long_b, (long_a, long_b))
+check("a character a user name cannot hold", re.fullmatch(r"job-ann-de-mo-[0-9a-f]{8}", jobwall.account_of("ann", "de.mo")), jobwall.account_of("ann", "de.mo"))
+check("the verb prints it", wall("account", "--board", "demo", "--member", "ann").stdout.strip() == "job-ann-demo")
+
+print("as root")
+# guard and after run as root under the walled unit's PATH: acted out here with the user id and the run stubbed, nothing is run
+import pwd
+seen, real = [], (os.geteuid, pwd.getpwnam, jobwall.run, os.environ["PATH"])
+unit_path = next(w for w in jobwall.service_text(job("x"), "job-ann-demo", "/c", []).split() if w.startswith("PATH="))[5:]
+os.environ["PATH"] = unit_path
+os.geteuid = lambda: 0
+pwd.getpwnam = lambda n: type("P", (), {"pw_dir": "/srv/demo/o", "pw_uid": 1, "pw_gid": 1})()
+jobwall.run = lambda argv, *a, **k: seen.append(argv)
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        jobwall.main(["account", "--board", "demo"])
+    jobwall.as_owner({"owner": "o"}, ["git", "status"])
+finally:
+    os.geteuid, pwd.getpwnam, jobwall.run, os.environ["PATH"] = real
+check("the owner is reached through runuser by its full path", seen and os.path.isabs(seen[0][0]) and seen[0][0].endswith("/runuser"), (seen, unit_path))
+
+print("apply")
+q = wall("apply")
+check("the first pass succeeds", q.returncode == 0, q.stdout + q.stderr)
+unit = r("etc/systemd/system/canary.service")
+s = read(unit)
+for line in ("User=job-ann-demo", "Group=job-ann-demo", "ProtectHome=yes", "ProtectProc=invisible", "ProtectSystem=strict", "PrivateTmp=yes", "NoNewPrivileges=yes",
+             "StateDirectory=sala-jobs/job-ann-demo", "InaccessiblePaths=-/run/tailscale", "X-Sala-Wall=job-ann-demo", "Type=oneshot",
+             "ExecStartPre=+/usr/bin/python3 -I -S /usr/local/lib/sala-jobs/jobwall.py guard canary",
+             "ExecStopPost=+/usr/bin/python3 -I -S /usr/local/lib/sala-jobs/jobwall.py after canary"):
+    check("canary.service has " + line, line in s.splitlines(), s)
+code = r("usr/local/lib/sala-jobs/code/job-ann-demo/canary")
+check("ExecStart is the copied script, quoted, % and $ escaped", 'ExecStart="%s/jobs/run.sh" "--say" "50%%%% $$HOME"' % code in s.splitlines(), s)
+check("the listed code is copied", os.path.isfile(code + "/jobs/run.sh") and os.path.isfile(code + "/jobs/helper.py"))
+check("nothing else of the repo is", not os.path.exists(code + "/projects") and not os.path.exists(code + "/other"))
+check("the copy is not readable by others", stat.S_IMODE(os.stat(code + "/jobs/run.sh").st_mode) == 0o750 and stat.S_IMODE(os.stat(code).st_mode) == 0o750)
+check("the operations job runs as the board's operations user", "User=job-ops-demo" in read(r("etc/systemd/system/ops-report.service")))
+check("an on-demand job has a service and no timer", os.path.isfile(r("etc/systemd/system/by-hand.service")) and not os.path.exists(r("etc/systemd/system/by-hand.timer")))
+active = set(read(p("active")).split())
+check("the timers are enabled and started", {"canary.timer", "ops-report.timer", "once.timer"} <= active and os.path.exists(r("etc/systemd/system/timers.target.wants/canary.timer")), active)
+check("no job is off", not os.listdir(r("var/lib/sala-jobs/off")) if os.path.isdir(r("var/lib/sala-jobs/off")) else True)
+rules = read(p("nft.loaded"))
+uid = next(l.split(":")[2] for l in read(p("passwd")).split() if l.startswith("job-ann-demo:"))
+check("only a wall user's packets meet the rule", re.search(r"meta skuid \{ [0-9, ]*\b%s\b[0-9, ]* \} jump wall" % uid, rules) and "policy accept" in rules, rules)
+check("DNS and the listed address and port are allowed", "th dport 53 accept" in rules and "meta skuid %s ip daddr 198.51.100.7 meta l4proto { tcp, udp } th dport 9443 accept" % uid in rules, rules)
+check("this machine, the tailnet and the networks it is on are refused",
+      "fib daddr type { local, broadcast, multicast, anycast } reject" in rules and "100.64.0.0/10" in rules and "203.0.113.0/24" in rules and "2001:db8:1::/64" in rules and "192.168.0.0/16" in rules, rules)
+
+put(p("systemctl.log"), ""); put(p("nft.log"), "")
+q = wall("apply")
+check("a second pass says and changes nothing", q.returncode == 0 and not q.stdout.strip() and "daemon-reload" not in read(p("systemctl.log"))
+      and "restart" not in read(p("systemctl.log")) and "-f" not in read(p("nft.log")), q.stdout + read(p("systemctl.log")) + read(p("nft.log")))
+os.unlink(p("nft.loaded"))
+wall("apply")
+check("a flushed rule is loaded again", os.path.exists(p("nft.loaded")))
+
+print("switch")
+off = r("var/lib/sala-jobs/off/canary")
+records([record(canary, enabled=False)] + [record(e) for e in ALL[1:]])
+q = wall("apply")
+check("a record switched off stops the timer and writes the off file", os.path.exists(off) and "canary.timer" not in read(p("active")).split(), q.stdout)
+check("its units stay", os.path.exists(unit) and "ConditionPathExists=!/var/lib/sala-jobs/off/canary" in read(r("etc/systemd/system/canary.timer")))
+records([record(e) for e in ALL])
+wall("apply")
+check("switched on again", not os.path.exists(off) and "canary.timer" in read(p("active")).split())
+records([record(e) for e in ALL[1:]])
+wall("apply")
+check("no record: off", os.path.exists(off) and "canary.timer" not in read(p("active")).split())
+records([record(e) for e in ALL]); wall("apply")
+
+print("forged records")
+before = read(unit)
+for label, kw in (("another member", {"member": "bo"}), ("another board", {"board": "other"}), ("another script", {"script": REPO + "/jobs/helper.py"}),
+                  ("another repo", {"repo": "/tmp"}), ("other arguments", {"args": "--all"}), ("another sign-in name", {"sign_ins": ["mail", "bank"]}),
+                  ("another class", {"class": "operations"}), ("a member who left", {"member_left": True}),
+                  ("the account hp", {"account": "hp"}), ("the account root", {"account": "root"}), ("another wall's account", {"account": "job-bo-demo"})):
+    records([record(canary, **kw)] + [record(e) for e in ALL[1:]])
+    q = wall("apply")
+    check(label + ": off, and the unit is the list's still",
+          os.path.exists(off) and "canary.timer" not in read(p("active")).split() and read(unit) == before and "differs from the list" in q.stdout, q.stdout)
+    records([record(e) for e in ALL]); wall("apply")
+rogue = job("rogue")
+records([record(e) for e in ALL] + [record(rogue)])
+q = wall("apply")
+check("a record the list does not hold builds nothing and is printed", not os.path.exists(r("etc/systemd/system/rogue.service")) and "rogue: a record names a wall account" in q.stdout, q.stdout)
+records([record(canary, schedule=["OnCalendar=minutely"], description="other words")] + [record(e) for e in ALL[1:]])
+q = wall("apply")
+check("another schedule in the record is printed and the list's is used", not os.path.exists(off) and "OnCalendar=*-*-* 03:00:00 UTC" in read(r("etc/systemd/system/canary.timer"))
+      and "differs from the list; the list's is used" in q.stdout, q.stdout)
+records([record(e) for e in ALL])
+
+print("a failed read changes nothing")
+def snapshot():
+    out = {}
+    for base in (r("etc"), r("var"), r("usr")):
+        for d, _, files in os.walk(base):
+            for f in files:
+                out[os.path.join(d, f)] = read(os.path.join(d, f))
+    return out
+wall("apply")
+had = snapshot()
+os.rename(p("records.json"), p("records.away"))
+q = wall("apply")
+check("records not read: exit 1, nothing changed", q.returncode == 1 and snapshot() == had and "nothing was changed" in q.stdout, q.stdout)
+os.rename(p("records.away"), p("records.json"))
+publish(None, raw="{not json")
+q = wall("apply")
+check("list not JSON: exit 1, nothing changed", q.returncode == 1 and snapshot() == had, q.stdout)
+publish(ALL)
+
+print("refused by the applier whatever the list says")
+put(p("home/.config/systemd/user/has-user-timer.timer"), "")
+put(r("etc/systemd/system/theirs.service"), "[Service]\nExecStart=/bin/true\n")
+put(r("usr/lib/systemd/system/packaged.timer"), "")
+refused = {
+    "srv": job("srv", **{"class": "server"}), "private": job("private", code=["projects"], script="projects/secret.txt"),
+    "context": job("context", code=["jobs", "context"]), "handoffs": job("handoffs", code=["a/handoffs"]), "out": job("out", code=[".."]),
+    "whole": job("whole", code=["."]), "outside-code": job("outside-code", script="other/unlisted.txt"), "link": job("link", code=["linked"], script="linked/run.sh"),
+    "adb": job("adb", allow=[{"address": "127.0.0.1", "port": 5037}]), "webport": job("webport", allow=[{"address": "127.0.0.1", "port": 8443}]),
+    "hostname-allow": job("hostname-allow", allow=[{"address": "example.com", "port": 443}]),
+    "inject": job("inject", schedule=["OnCalendar=daily\nExecStart=/bin/true"]), "desc": job("desc", description="a\nUser=root"),
+    "has-user-timer": job("has-user-timer"), "theirs": job("theirs"), "packaged": job("packaged"), "twice": job("twice"),
+}
+publish(ALL + list(refused.values()) + [job("twice"), job("elsewhere", machine="otherbox")])
+records([record(e) for e in ALL] + [record(e) for e in refused.values() if e["name"] != "desc"])
+q = wall("apply")
+for name in refused:
+    check(name + " is refused", (name + ": refused: ") in q.stdout and not (read(r("etc/systemd/system", name + ".service")).startswith("# written by sala jobwall")), q.stdout)
+check("another machine's job is left to that machine", not os.path.exists(r("etc/systemd/system/elsewhere.service")) and "elsewhere" not in q.stdout)
+check("the other jobs still run", q.returncode == 0 and "canary.timer" in read(p("active")).split())
+check("someone else's unit is left alone", read(r("etc/systemd/system/theirs.service")) == "[Service]\nExecStart=/bin/true\n")
+publish(ALL); records([record(e) for e in ALL]); wall("apply")
+
+print("the firewall")
+os.unlink(p("nft.loaded"))
+put(p("nft.fail"), "")
+q = wall("apply")
+check("a rule that does not load: exit 1, every wall job off and stopped", q.returncode == 1 and os.path.exists(off) and "canary.timer" not in read(p("active")).split(), q.stdout)
+q = wall("guard", "canary")
+check("guard: no rule, the job does not start", q.returncode == 1, q.stdout)
+os.unlink(p("nft.fail"))
+wall("apply")
+os.unlink(p("nft.loaded"))
+q = wall("guard", "canary")
+check("guard: loads the rule before the job starts", q.returncode == 0 and os.path.exists(p("nft.loaded")), q.stdout + q.stderr)
+check("guard: a job that is no wall does not start", wall("guard", "theirs").returncode == 1)
+# the stub takes any text: where this box gives an unprivileged network namespace, nft itself reads the rule (-c: nothing is loaded)
+nft = shutil.which("nft", path="/usr/sbin:/usr/bin:/sbin:/bin")
+if nft and sh("unshare", "-rn", "true").returncode == 0:
+    q = sh("unshare", "-rn", nft, "-c", "-f", r("var/lib/sala-jobs/nft.rules"))
+    check("nft reads the rule", q.returncode == 0, q.stdout + q.stderr)
+else:
+    print("  skip: nft cannot read the rule on this box (no nft, or no unprivileged user namespace)")
+
+print("after a run")
+put(r("etc/systemd/system/theirs.service"), "[Service]\nExecStart=/bin/true\n")
+runs = p("state/salamander/job-runs/canary.jsonl")
+marker = p("state/salamander/failed/canary.service")
+def after(name, result="success", code="exited", status="0", journal="all done\n"):
+    put(p("journal"), journal)
+    put(p("client.log"), ""); put(p("systemd-run.log"), "")
+    return wall("after", name, env={"SERVICE_RESULT": result, "EXIT_CODE": code, "EXIT_STATUS": status, "INVOCATION_ID": "abc123"})
+def last_run(f=runs): return json.loads(read(f).splitlines()[-1])
+q = after("canary", journal="working\nsala-run-summary: 3 sent\n")
+check("a good run leaves a run record", q.returncode == 0 and last_run()["result"] == "ok" and last_run()["summary"] == "3 sent" and last_run()["start"] == 1795399000, q.stdout + q.stderr)
+check("and posts nothing", "job-" not in read(p("client.log")) and not os.path.exists(marker))
+q = after("canary", "exit-code", "exited", "2", "boom\n")
+check("a first failure: recorded, nothing posted", last_run()["result"] == "failed" and last_run()["exit"] == 2 and last_run()["reason"] == "boom" and "job-failed" not in read(p("client.log")), q.stdout)
+check("and runs once more in 5 minutes", "--on-active=5min" in read(p("systemd-run.log")) and "systemctl start --no-block canary.service" in read(p("systemd-run.log")), read(p("systemd-run.log")))
+q = after("canary", "exit-code", "exited", "2", "boom\n")
+check("a second failure posts the failed job", re.search(r"^job-failed canary\.service \S+ \S+Z team/demo$", read(p("client.log")), re.M) and not read(p("systemd-run.log")), q.stdout + read(p("client.log")))
+q = after("canary")
+check("the next success closes it", "job-ok canary.service" in read(p("client.log")) and not os.path.exists(marker), q.stdout)
+q = after("canary", "exit-code", "exited", "78", "no key\n")
+check("exit 78 is posted at once", "job-failed" in read(p("client.log")) and not read(p("systemd-run.log")), q.stdout)
+after("canary")
+q = after("canary", "signal", "killed", "KILL", "")
+check("a killed run is recorded with its signal", last_run()["result"] == "failed" and last_run()["signal"] == 9, last_run())
+after("canary")
+q = after("once", journal="sala-run-skipped: nothing to do\n")
+check("a skipped one-off stays", not os.path.exists(r("var/lib/sala-jobs/done/once")) and "--archived" not in read(p("client.log")), q.stdout)
+q = after("once")
+log = read(p("client.log"))
+check("a one-off that succeeded is switched off and archived", os.path.exists(r("var/lib/sala-jobs/done/once")) and "post job put once --machine %s --enabled no" % HOST in log
+      and "post job put once --archived yes" in log, q.stdout + q.stderr + log)
+q = wall("apply")
+check("its unit and code are removed, though the record still says on", not os.path.exists(r("etc/systemd/system/once.timer")) and not os.path.exists(r("etc/systemd/system/once.service"))
+      and not os.path.exists(r("usr/local/lib/sala-jobs/code/job-bo-demo/once")), q.stdout)
+publish(ALL[:3] + [dict(once, args="--again")]); records([record(e) for e in ALL[:3]] + [record(dict(once, args="--again"))]); wall("apply")
+check("a changed entry runs again", os.path.exists(r("etc/systemd/system/once.timer")))
+publish(ALL); records([record(e) for e in ALL]); wall("apply")
+
+print("sala job")
+put(p("client.log"), "")
+q = sala("off", "canary", "--by", "tester")
+check("off writes the record", q.returncode == 0 and "post job put canary --machine %s --enabled no --switched-by tester" % HOST in read(p("client.log")), q.stdout + q.stderr)
+check("and no user drop-in or marker", not os.path.exists(p("u/canary.timer.d")) and not os.path.exists(p("state/salamander/job-off/canary")))
+put(p("client.log"), "")
+q = sala("on", "canary", "--by", "tester")
+check("on writes the record", q.returncode == 0 and "--enabled yes --switched-by tester" in read(p("client.log")), q.stdout + q.stderr)
+put(p("client.fail"), "")
+q = sala("off", "canary")
+check("a refused record fails the switch", q.returncode == 1 and "was not written" in q.stdout + q.stderr, q.stdout + q.stderr)
+os.unlink(p("client.fail"))
+records([record(canary, enabled=False)] + [record(e) for e in ALL[1:]]); wall("apply")
+q = sala("list")
+row = next((l for l in q.stdout.splitlines() if l.startswith("canary ")), "")
+check("list shows the applier's off file", row.split()[-2:] == ["system", "off"], q.stdout + q.stderr)
+check("list: the others are on", next((l for l in q.stdout.splitlines() if l.startswith("ops-report ")), "").split()[-2:] == ["system", "on"], q.stdout)
+q = sala("remove", "canary")
+check("remove refuses a walled job", q.returncode == 1 and "approved list" in q.stdout + q.stderr and os.path.exists(unit), q.stdout + q.stderr)
+q = sala("run", "canary")
+check("run refuses a walled job", q.returncode == 1, q.stdout + q.stderr)
+records([record(e) for e in ALL]); wall("apply")
+
+print("dry run and remove")
+publish(ALL + [job("new-one")]); records([record(e) for e in ALL] + [record(job("new-one"))])
+had = snapshot()
+q = wall("apply", "--dry-run")
+check("a dry run prints and changes nothing", "new-one\tjob-ann-demo\ton" in q.stdout and snapshot() == had, q.stdout)
+publish([e for e in ALL if e is not ops]); records([record(e) for e in ALL])
+q = wall("apply")
+check("a job taken out of the list is removed", not os.path.exists(r("etc/systemd/system/ops-report.timer")) and "ops-report: removed" in q.stdout, q.stdout)
+put(r("etc/systemd/system/sala-job-walls.timer"), "[Timer]\nOnUnitActiveSec=1min\n")
+put(p("systemctl.log"), "")
+q = wall("remove")
+check("remove stops the applier's own timer first", read(p("systemctl.log")).splitlines()[0] == "disable --now sala-job-walls.timer", read(p("systemctl.log")))
+check("units, code, state and rule are gone", q.returncode == 0 and not os.path.exists(unit) and not os.path.exists(r("var/lib/sala-jobs"))
+      and not os.path.exists(r("usr/local/lib/sala-jobs/code")) and not os.path.exists(p("nft.loaded")), q.stdout)
+check("every account it ever made is deleted", read(p("passwd")).strip() == "", read(p("passwd")))
+check("another's unit is left", os.path.exists(r("etc/systemd/system/theirs.service")))
+sys.exit(1 if bad else 0)
+PY
+python3 "$T/run.py" || fail=1
+exit "${fail:-0}"
