@@ -24,7 +24,7 @@ log = logging.getLogger("sala_web")
 
 HEADERS = {**appsignin.HEADERS, "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY"}
 PAGE = """<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in</title>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in · sala</title>
 <form method="post"><input type="hidden" name="code" id="code"><button id="go">Sign in</button></form>
 <p id="none" hidden>The link's code is missing from the address. Open the whole link again.</p>
 <script>
