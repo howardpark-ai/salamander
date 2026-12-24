@@ -1637,6 +1637,14 @@ if ! tmux_server_up; then
 fi
 [ "$CHECK_ONLY" = 1 ] || gone_tick   # a mapped session whose tmux session is gone is said once: BEFORE the busy exit below, which a long revive worker keeps true for hours (lib/barepane.sh); it restores nothing
 busy_elsewhere && { [ "$CHECK_ONLY" = 1 ] || bare_state_reset; wlog "skip: a resurrect restore or a salamander revive is running"; exit 0; }   # (the bare-pane clocks start over: lib/barepane.sh)
+# A QUEUED REBOOT THAT DID NOT HAPPEN (reboot.sh, power_queued): the marker of this boot holds off relaunches and snapshots as long
+# as it stands, so once its unit is over with the machine still up, the marker goes and the owner is told; the freeze follows below.
+if [ "$CHECK_ONLY" = 0 ] && qu=$(reboot_queued_unit) && [ -n "$qu" ] && [ "$(_kv_first "$SALA_LOG_DIR/salamander-reboot.marker" boot_id)" = "$(boot_id)" ] \
+        && [ "$(systemctl is-system-running 2>/dev/null)" != stopping ] && unit_over "$qu"; then
+    rm -f "$SALA_LOG_DIR/salamander-reboot.marker"
+    wlog "the queued $qu ended without taking the machine down: reboot marker cleared"
+    notify "🚨 *The queued reboot did not happen*" "$qu ended and the machine is still up" "the services sala reboot stopped are still stopped: run \`sala reboot --resume\`" "Details: journalctl -u $qu"
+fi
 # A STALE FREEZE: the roster freeze a recycle or reboot holds on the pane map (common.sh, ledger_freeze)
 # is lifted by the run that took it; a driver that died (a kill, a crash) or a boot half that never ran leaves it, and
 # every spawn, rename, retire and adopt is refused meanwhile — so a freeze whose owner is dead on this boot, a recycle's

@@ -4401,10 +4401,15 @@ SALA_LEDGER_FREEZE="${SALA_SIDECAR%.tsv}.freeze"; SALA_LEDGER_FROZEN="${SALA_SID
 ledger_frozen() { [ -s "$SALA_LEDGER_FREEZE" ]; }
 ledger_freeze_field() { _kv_first "$SALA_LEDGER_FREEZE" "$1"; }
 ledger_freeze_line() { ledger_frozen || { echo "not frozen"; return; }; echo "frozen for a $(ledger_freeze_field reason) since $(local_human "$(ledger_freeze_field time)") (pid $(ledger_freeze_field owner_pid), by $(ledger_freeze_field by))"; }
+# unit_over <system unit> → 0 only when systemd says it is failed or inactive with no job; an unanswered question is not over
+unit_over() { local s; s=$(systemctl show -p ActiveState -p Job "$1" 2>/dev/null) || return 1
+    case "$s" in *Job=[1-9]*) return 1 ;; *ActiveState=failed*|*ActiveState=inactive*) return 0 ;; esac; return 1; }
+# reboot_queued_unit → the unit a `sala reboot` left queued when it lost the wait for it (the marker's queued_unit), else nothing
+reboot_queued_unit() { _kv_first "$SALA_LOG_DIR/salamander-reboot.marker" queued_unit 2>/dev/null; }
 ledger_freeze_stale() {  # → 0 when the freeze file names an owner dead on this boot, a recycle's freeze from another boot, or one older than SALA_FREEZE_MAX
     ledger_frozen || return 1
     local pid bid t; pid=$(ledger_freeze_field owner_pid); bid=$(ledger_freeze_field boot_id); t=$(ledger_freeze_field time)
-    if [ "$bid" = "$(boot_id)" ]; then [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && return 0
+    if [ "$bid" = "$(boot_id)" ]; then [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && [ -z "$(reboot_queued_unit)" ] && return 0
     elif [ "$(ledger_freeze_field reason)" != reboot ]; then return 0; fi   # only a reboot's freeze is meant to cross a boot
     [ $(( $(date +%s) - ${t:-0} )) -ge "$SALA_FREEZE_MAX" ]
 }

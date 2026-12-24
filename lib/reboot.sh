@@ -113,6 +113,39 @@ fire_post_recycle() {
     fi
     post_recycle_hook "$RLOG" reboot "$started" "$@" ${boot_skipped[@]+"${boot_skipped[@]}"}
 }
+# power_down <reboot|poweroff> <shutdown(8) flag> — the last act. A machine may hold hp-<verb>.service, a root unit a session may
+# only start: then it is started, and sudo is the path without it or where the start is not allowed. A unit that ran and failed
+# never falls back to sudo, which would get round whatever it checked. The start waits for the unit, and losing that wait (Ctrl-C,
+# a closed terminal, a lost bus) does not take the job back: only a unit systemd says is over counts as failed.
+# → 0 asked for; 1 refused, POWER_WHY says by what; 2 the unit's job still stands, or systemd could not be asked
+power_down() {
+    local unit="hp-$1.service" err rc
+    if systemctl cat "$unit" >/dev/null 2>&1; then
+        say "  … starting $unit: it first waits for a running package upgrade, so this can take a while"
+        trap 'rlog "interrupted while $unit was starting"' INT HUP TERM
+        err=$(LC_ALL=C systemctl --no-ask-password start "$unit" 2>&1); rc=$?
+        trap - INT HUP TERM
+        [ "$rc" = 0 ] && return 0
+        [ "$(systemctl is-system-running 2>/dev/null)" = stopping ] && return 0   # the shutdown it queued cancels its own start job
+        rlog "start $unit (rc $rc): $err"
+        case "$err" in
+            *"Access denied"*|*"authentication required"*) ;;
+            *) unit_over "$unit" || return 2
+               POWER_WHY="$unit failed: see journalctl -u $unit"; return 1 ;;
+        esac
+    fi
+    POWER_WHY=sudo
+    sudo -n systemctl "$1" 2>/dev/null || sudo -n shutdown "$2" now 2>/dev/null
+}
+# power_queued <reboot|poweroff> — the start was lost with its job standing: keep the marker and the stopped services, say so, and
+# leave the unit's name in the marker, by which `watch` keeps the freeze and clears both if the unit ends without doing it
+power_queued() {
+    trap '' INT HUP TERM PIPE
+    echo "queued_unit=hp-$1.service" >> "$RMARK"
+    say "  ⏳ lost contact with hp-$1.service: the $rw is still queued. The services stay stopped and the marker stays until it happens"
+    tell_owner "⏳ *$RW still queued on $(hostname)*" "the wait for hp-$1.service was lost, its job was not" "services stay stopped until the machine goes down" "if the unit fails, sala watch clears the marker and says so"
+    exit 0
+}
 notes_line() { local n; n=$("$SALA_BIN" note --list 2>/dev/null | grep -v '^no unhandled' | awk '{print $2}' | sort -u | paste -sd' '); [ -n "$n" ] && echo "session notes pending: $n"; }
 
 MODE="${1:-}"
@@ -368,9 +401,10 @@ fi
 if [ -n "$POWEROFF" ]; then
     st_put step rebooting; say "  ⏻ power-off marker written; powering off now ($(( $(date +%s) - t0 ))s after the pause); the box stays off until someone powers it on"
     sync
-    sudo -n systemctl poweroff 2>/dev/null || sudo -n shutdown -P now 2>/dev/null || { rm -f "$RMARK"; halt "the power-off command was refused (sudo)"; }
-    exit 0
+    power_down poweroff -P; case $? in 0) exit 0 ;; 2) power_queued poweroff ;; esac
+    rm -f "$RMARK"; halt "the power-off command was refused ($POWER_WHY)"
 fi
 st_put step rebooting; say "  ⏻ reboot marker written; rebooting now ($(( $(date +%s) - t0 ))s after the pause)"
 sync
-sudo -n systemctl reboot 2>/dev/null || sudo -n shutdown -r now 2>/dev/null || { rm -f "$RMARK"; halt "the reboot command was refused (sudo)"; }
+power_down reboot -r; case $? in 0) exit 0 ;; 2) power_queued reboot ;; esac
+rm -f "$RMARK"; halt "the reboot command was refused ($POWER_WHY)"
