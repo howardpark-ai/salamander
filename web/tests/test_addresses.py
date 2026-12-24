@@ -41,6 +41,7 @@ PLAIN = {"/overview": "./", "/machines": "./", "/usage": "./", "/new": "./", "/s
 QUERIED = {"/side?item%2338": "./", "/side?from:demo-main": "./", "/search?q=zebra&hours=24": "./", "/s/demo-main?debug=timing": "../"}
 VIEWS = {**PLAIN, **QUERIED}
 BASE = re.compile(r'<base href="([^"]*)">')
+TITLE = re.compile(r"<title>.*?</title>")   # each page has its own (test_page_titles.py)
 HELP_ID = str(uuid.uuid4())
 
 
@@ -74,13 +75,13 @@ def headers(r) -> dict:
 
 # ── every view is a path under the root ──────────────────────────────────────
 @pytest.mark.parametrize("path", VIEWS)
-def test_a_view_s_path_serves_the_same_page_as_the_root_and_only_its_base_differs(client, visits, path):
+def test_a_view_s_path_serves_the_same_page_as_the_root_and_only_its_base_and_title_differ(client, visits, path):
     root = client.get("/", follow_redirects=False)
     r = client.get(path, follow_redirects=False)
     assert r.status_code == root.status_code == 200
     assert headers(r) == headers(root)
     assert BASE.findall(root.text) == ["./"] and BASE.findall(r.text) == [VIEWS[path]]
-    assert BASE.sub('<base href="./">', r.text) == root.text and "{{" not in r.text
+    assert TITLE.sub("", BASE.sub('<base href="./">', r.text)) == TITLE.sub("", root.text) and "{{" not in r.text
     assert len(visits) == 2, "the visit is recorded as the root's is"
 
 

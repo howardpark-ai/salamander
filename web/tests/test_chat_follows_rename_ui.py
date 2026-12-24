@@ -66,7 +66,7 @@ def test_the_open_chat_follows_a_rename_of_the_chat_session_without_a_reload(ser
     got = browser.evaluate(texts())
     assert [t for t in got if t in (PROMPT, FIRST, SECOND)] == [PROMPT, FIRST, SECOND], got       # in order
     assert browser.evaluate("window.__same_page") == 1                                              # no reload
-    assert wait_for(browser, f"document.title === {DISPLAY!r}", 10.0), browser.evaluate("document.title")
+    assert wait_for(browser, f"document.title === {DISPLAY + ' \u00b7 sala'!r}", 10.0), browser.evaluate("document.title")
     assert browser.evaluate("document.querySelector('#title .name').textContent") == DISPLAY
     assert wait_for(browser, "document.querySelectorAll('#chat .v3-who .v3-name').length >= 1", 10.0)
     assert set(browser.evaluate("[...document.querySelectorAll('#chat .v3-who .v3-name')].map((n) => n.textContent)")) == {DISPLAY}
@@ -87,5 +87,5 @@ def test_an_open_plain_session_moves_to_its_new_name(served, browser, monkeypatc
     (st / "sessions.json").write_text(json.dumps({"schema": 1, "sessions": {row["id"]: row}}))
     browser.evaluate("loadSessions(); ''")
     assert wait_for(browser, f"state.selected === {NEW!r} && !!state.current && state.current.name === {NEW!r}", 15.0), browser.evaluate("state.selected")
-    assert browser.evaluate("document.title") == NEW and browser.evaluate("window.__same_page") == 1
+    assert browser.evaluate("document.title") == NEW + " \u00b7 sala" and browser.evaluate("window.__same_page") == 1
     assert browser.evaluate("SalaAddress.here()") == "#s=" + NEW

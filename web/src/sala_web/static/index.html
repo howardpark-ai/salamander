@@ -14,7 +14,7 @@
      shows the update strip, a different styles version is swapped in place (app.js swapStyles) -->
 <meta name="sala-web-version" content="{{build}}">
 <meta name="sala-web-styles" content="{{sv}}">
-<title>sala</title>
+<title>{{title}}</title>
 <!-- a static file that does not load must not leave the page half made. On a mobile network a request is sometimes dropped (the server never
      sees it), and a stylesheet or script that fails is skipped without a word: the side panel's search box came up unstyled and the Colors
      button was missing until a reload. This small script, first in the head so that it hears every failure, asks again for the page's own

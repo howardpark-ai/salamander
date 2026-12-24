@@ -250,7 +250,7 @@ not grow a second Overview entry) and **Reload**; then
 
 A table sala cannot print blanks the Record section only ("The lane record is not available just now.", the reason in a
 quiet line above it) and is read again when the stream says the answer changed; the rest of the page stays. `/lane/<unknown>` says
-sala's lane table has no such lane. The header and the tab's title read `Lane <name>` (the lane's name as sala says it, lower case: `laneLabel`). The page's own title is the label pill and the lane's name in the labels' words, `bedrock lane`, `aws-platform lane` (`laneLabel`, lower case), never the lane table's capitalised label (`Bedrock`, `Claude Platform on AWS`). **Details ›** on a card is in the plain text colour (`--text`), not the lane's colour; it keeps its hover underline and focus ring. The page is asked for at most as often
+sala's lane table has no such lane. The header reads `Lane <name>` and the tab's title `Lane <name> · sala` (the lane's name as sala says it, lower case: `laneLabel`). The page's own title is the label pill and the lane's name in the labels' words, `bedrock lane`, `aws-platform lane` (`laneLabel`, lower case), never the lane table's capitalised label (`Bedrock`, `Claude Platform on AWS`). **Details ›** on a card is in the plain text colour (`--text`), not the lane's colour; it keeps its hover underline and focus ring. The page is asked for at most as often
 as the quota is: when it opens, every minute, and when the tab is shown again.
 
 ### Sleeping sessions

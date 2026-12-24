@@ -148,7 +148,7 @@ def test_every_lane_card_has_a_details_link_in_its_head_dormant_ones_too(stub_sa
 def test_the_max_page_has_its_record_its_state_its_limits_and_its_own_sessions(stub_sala, world, page, browser):
     p = open_lane(browser, adv(page()))
     assert p["laneOpen"] and p["overviewOpen"] and p["shown"] and p["listHidden"] and p["hash"] == "#lane=subscription-1"
-    assert p["name"] == "Lane ultra" and p["docTitle"] == "Lane ultra" and p["title"] == "ultraultra lane", p
+    assert p["name"] == "Lane ultra" and p["docTitle"] == "Lane ultra \u00b7 sala" and p["title"] == "ultraultra lane", p
     assert p["record"] == {"Provider": "anthropic", "Client": "claude-code", "Organization": "Example Org", "Billing": "Subscription",
                            "Plan": "Max 20x", "Account": "alex@example.com", "Signs in with": "Login"}, p["record"]
     assert p["chip"] == "active" and "lane-chip-active" in p["chipCls"] and p["line"] == "" and not p["lineShown"] and p["note"] == ""   # an active lane: a pill, no line

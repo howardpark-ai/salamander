@@ -46,7 +46,7 @@ def test_a_navigation_on_the_retired_host_is_served_like_on_any_host_not_redirec
     c = env["client"]
     for host in (OLD, f"{OLD}:443", "unknown.example", NEW):
         r = get(c, "/", host)
-        assert r.status_code == 200 and "<title>sala</title>" in r.text and "location" not in r.headers, host
+        assert r.status_code == 200 and "sala</title>" in r.text and "location" not in r.headers, host
         assert get(c, "/", host, method="HEAD").status_code == 200, host
         assert get(c, "/sessions", host).status_code == 302 and get(c, "/sessions", host).headers["location"] == "./overview"
         assert get(c, "/manifest.webmanifest", host, accept="application/manifest+json,*/*").status_code == 200, host
@@ -99,7 +99,7 @@ def test_any_other_host_is_untouched(env):
         r = c.get("/?arg=", headers={"Host": host, "Accept": HTML}, follow_redirects=False)
         assert r.status_code == 302 and r.headers["location"] == "/terminal?arg=", host  # the index's own redirect
         r = c.get("/", headers={"Host": host, "Accept": HTML}, follow_redirects=False)
-        assert r.status_code == 200 and "<title>sala</title>" in r.text, host
+        assert r.status_code == 200 and "sala</title>" in r.text, host
         assert c.get("/manifest.webmanifest", headers={"Host": host}).status_code == 200, host
     assert c.get("/").status_code == 200  # the tests' own client, no Host of its own
 
