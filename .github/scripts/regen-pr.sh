@@ -15,6 +15,7 @@
 # The push is tried up to 3 times (the pre-push scan gate can refuse after a long wait when its lane is busy), with REGEN_PUSH_PAUSE seconds between; before each new
 # try the open pull requests and the remote branch are looked at again. If all 3 are refused the gate's last lines are printed on stderr (`regen: push refused: ...`)
 # and then the one `skipped:` line; a push is never forced.
+# When `gh pr create` fails and an open pull request for the branch is there all the same (another run opened it first), that counts as opened.
 # Prints one line, `regen: opened PR #N` | `regen: nothing to regenerate` | `regen: skipped: <why>`, and exits 0 (opened, nothing, or skipped for a PR already open) or 1.
 # Usage: bash .github/scripts/regen-pr.sh [<remote> [<main sha>]]     (remote defaults to origin; the sha to the fetched tip of its main)
 #   REGEN_CMD          the generator command, run in the worktree (default `bash .github/scripts/regen-generated.sh`); tests/regenpr.sh sets a stub
@@ -155,7 +156,15 @@ n=${#changed[@]}
     echo
     echo "Release: auto"
 } > "$W/body.md"
-url=$(gh pr create --repo "$REPO" --base main --head "$BRANCH" --title "$SUBJECT" --body-file "$W/body.md" 2>/dev/null) || stop 1 "skipped: gh pr create failed (branch $BRANCH is pushed)"
+if ! url=$(gh pr create --repo "$REPO" --base main --head "$BRANCH" --title "$SUBJECT" --body-file "$W/body.md" 2>"$W/gh.err"); then
+    # gh's text on one line, at most 200 characters, tokens and URL credentials masked
+    err=$(grep -v '^gh-as-bot:' "$W/gh.err" | tr '[:cntrl:]' ' ' \
+        | sed -E 's/(gh[a-z]_|github_pat_)[A-Za-z0-9_]+/***/g; s#(https?://)[^/@ ]+@#\1***@#g; s/ +/ /g; s/^ //; s/ $//' | cut -c1-200)
+    # another run of this script can push the same branch and open its pull request between our look at the open ones and this call
+    num=$(gh pr list --repo "$REPO" --head "$BRANCH" --state open --json number --jq '.[0].number' 2>/dev/null)
+    [[ $num =~ ^[0-9]+$ ]] || stop 1 "skipped: gh pr create failed (branch $BRANCH is pushed): ${err:-no error text}"
+    stop 0 "opened PR #$num (gh pr create failed: ${err:-no error text})"
+fi
 num=${url##*/}
 [[ $num =~ ^[0-9]+$ ]] || stop 1 "skipped: gh pr create answered no pull request number"
 stop 0 "opened PR #$num"
