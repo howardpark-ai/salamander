@@ -3,13 +3,16 @@
 Held, on the app served on a loopback port with no tmux (the pane, the login card's script and the board are stand-ins):
   - every watched topic is said once at the open and once per change of its source, and nothing is said when nothing changed;
   - no stream, no read;
-  - a stream ends at its age with a `bye` whose id says what it told, and the stream after it sends only what changed;
-  - a topic keeps the guard of the route it stands for: the owner's topics, a card's switch, the sign-in;
+  - the server does not end a stream that the page holds;
+  - a `changed` carries the answer of the route the topic stands for, under that route's guard: the owner's topics, a card's switch, the
+    sign-in, the key door's proxy key; one stream's answer does not reach another, and a render through the view door gets none;
   - before a notification goes, the owner's open stream is asked whether its page is visible: a page that answers gets none, one that does
     not answer gets it, and a page that said it is hidden is not asked."""
 
 from __future__ import annotations
 
+import base64
+import gzip
 import http.client
 import json
 import os
@@ -310,31 +313,143 @@ def test_no_stream_means_nothing_is_read(live):
     assert live.reads == before
 
 
-def test_a_stream_at_its_age_hands_on_what_it_told(live, monkeypatch):
-    monkeypatch.setattr(RS, "AGE_S", 4.0)
-    first = live.open()
-    opened(first)
-    assert first.ended.wait(8) and first.names()[-1] == "bye"
-    token = first.last_id
-    assert token
-
-    monkeypatch.setattr(RS, "AGE_S", 90.0)
-    second = live.open(headers={"Last-Event-ID": token})
+def test_the_server_does_not_end_a_stream(live, monkeypatch):
+    monkeypatch.setattr(RS, "PING_S", 1.0)
+    real = time.monotonic
+    stream = live.open()
+    opened(stream)
+    monkeypatch.setattr(RS.time, "monotonic", lambda: real() * 100)     # hours of the stream's own clock
     time.sleep(2)
-    assert second.topics() == [] and "reset" not in second.names() and "status" not in second.names(), second.events
-    second.close()
+    assert not stream.ended.is_set() and "bye" not in stream.names(), stream.events[-5:]
 
-    live.screen = DIALOG_PANE          # changed between the two streams: said, and only that
-    third = live.open(headers={"Last-Event-ID": token})
-    assert third.wait(lambda s: "dialog" in s.topics())
-    time.sleep(1)
-    assert third.topics() == ["dialog"] and "reset" not in third.names(), third.events
 
-    for bad in ("", "not json", json.dumps({**json.loads(token), "b": "another-run"}), json.dumps({**json.loads(token), "at": 1.0}), "[" * 1500):
-        fresh = live.open(headers={"Last-Event-ID": bad})
-        opened(fresh)
-        assert "reset" in fresh.names()
-        fresh.close()
+def got(stream: Stream, topic: str) -> object:
+    """The answer the last `changed` of `topic` carried; fails when it carried none."""
+    data = [d for n, d in stream.events if n == "changed" and d["topic"] == topic][-1]
+    if "z" in data:
+        return json.loads(gzip.decompress(base64.b64decode(data["z"])))
+    assert "doc" in data, data
+    return data["doc"]
+
+
+def route(live: Live, path: str, headers: dict | None = None) -> tuple[int, object]:
+    conn = http.client.HTTPConnection(urlsplit(live.url).netloc, timeout=20)
+    try:
+        conn.request("GET", path, headers=headers or {})
+        r = conn.getresponse()
+        body = r.read()
+        return r.status, json.loads(body) if r.status == 200 else None
+    finally:
+        conn.close()
+
+
+CLOCKS = {"fetchedAt", "offset", "serverTime", "now", "at", "age", "ageS"}
+
+
+def plain(doc: object) -> object:
+    """An answer without the fields that say when it was read."""
+    if isinstance(doc, dict):
+        return {k: plain(v) for k, v in doc.items() if k not in CLOCKS}
+    return [plain(x) for x in doc] if isinstance(doc, list) else doc
+
+
+def test_a_changed_word_carries_the_answer_of_its_route(live):
+    stream = live.open()
+    opened(stream)
+    version = next(d for n, d in stream.events if n == "version")
+    assert set(version["carries"]) == set(ALL.split(",")) - {"push"}
+    pid = live.pid
+    routes = {"rows": "/api/sessions", "chat": "/api/chat", "board": "/api/board-items", "config": "/api/config",
+              "dialog": f"/api/s/{pid}/dialog", "logincard": f"/api/s/{pid}/logincard", "usagecard": f"/api/s/{pid}/usagecard"}
+    for topic, path in routes.items():
+        status, want = route(live, path)
+        assert status == 200 and plain(got(stream, topic)) == plain(want), topic
+    live.screen = DIALOG_PANE
+    at = stream.mark()
+    assert stream.wait(lambda s: "dialog" in s.topics(at), timeout=3)
+    assert got(stream, "dialog")["card"] and got(stream, "dialog") == route(live, routes["dialog"])[1]
+
+
+def test_the_open_chat_is_carried_as_the_thread_reads_it(live):
+    stream = live.open(watch="rows,thread")
+    opened(stream, "rows,thread")
+    want = route(live, "/api/chat/thread?session=me&n=40&rest=1")[1]
+    assert plain(got(stream, "thread")) == plain(want)
+    at = stream.mark()
+    with live.transcript.open("a") as f:
+        f.write(transcript_line("assistant", [{"type": "text", "text": "A second demo reply."}], "a-2", model="claude-opus-5-5"))
+    assert stream.wait(lambda s: "thread" in s.topics(at), timeout=3), stream.events[at:]
+    assert "A second demo reply." in json.dumps(got(stream, "thread"))
+
+
+def test_a_stream_for_another_session_than_the_chats_carries_no_thread(live, monkeypatch):
+    monkeypatch.setenv("SALA_CHAT_SESSION", "another")
+    stream = live.open(watch="rows,thread")
+    opened(stream, "rows")
+    time.sleep(1.5)
+    assert "thread" not in stream.topics() and next(d for n, d in stream.events if n == "version")["carries"] == ["rows"]
+
+
+def test_a_large_answer_comes_gzipped_to_a_page_that_takes_it(live):
+    live.board = {"items": [], "note": "demo " * 2000}
+    zipped = live.open(watch="board", extra="&z=1")
+    opened(zipped, "board")
+    bare = live.open(watch="board")
+    opened(bare, "board")
+    words = {s: next(d for n, d in s.events if n == "changed") for s in (zipped, bare)}
+    assert set(words[zipped]) == {"topic", "z"} and set(words[bare]) == {"topic", "doc"}
+    assert got(zipped, "board") == got(bare, "board") == live.board
+
+
+def test_an_answer_goes_only_to_who_may_read_its_route(live, monkeypatch):
+    monkeypatch.setenv("SALA_OWNER_EMAILS", OWNER)
+    monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
+    live.login_card("open")
+    everything = ALL + ",overview,lane,quota,credit,spend,bedrock,gone"
+    extra = "&lane=api"
+    owner = live.open(watch=everything, headers={HEADER: OWNER}, page="page-owner", extra=extra)
+    assert owner.wait(lambda s: "logincard" in s.topics() and "gone" in s.topics()), owner.events
+    other = live.open(watch=everything, headers={HEADER: OTHER}, page="page-other", extra=extra)
+    opened(other, "rows,chat,board,config,dialog,overview,quota,credit,spend,bedrock")
+    time.sleep(1.5)
+    owners = {"push", "logincard", "usagecard", "lane", "gone"}
+    assert not owners & set(other.topics()), other.events
+    assert not owners & set(next(d for n, d in other.events if n == "version")["carries"])
+    for path in (f"/api/s/{live.pid}/logincard", f"/api/s/{live.pid}/usagecard", "/api/lanes/api", "/api/push/gone"):
+        assert route(live, path, {HEADER: OTHER})[0] == 403, path        # the routes' own answer to the same request
+    # what differs between the two readers of one topic is what the route says to each
+    for who, stream in ((OWNER, owner), (OTHER, other)):
+        for topic, path in (("rows", "/api/sessions"), ("chat", "/api/chat"), ("config", "/api/config"), ("overview", "/api/overview")):
+            assert plain(got(stream, topic)) == plain(route(live, path, {HEADER: who})[1]), (who, topic)
+
+
+def test_a_render_through_the_view_door_is_given_no_answer(live):
+    render = live.open(headers={"X-Sala-View-Door": "1"}, page="page-render")
+    opened(render)
+    assert next(d for n, d in render.events if n == "version")["carries"] == []
+    assert [set(d) for n, d in render.events if n == "changed"] == [{"topic"}] * len(render.topics())
+
+
+def test_no_answer_leaves_a_sign_in_that_has_ended(live, monkeypatch):
+    monkeypatch.setattr(RS, "GUARD_S", 3600.0)     # only the check made before an answer goes is left
+    stream = live.open()
+    opened(stream)
+    monkeypatch.setenv("SALA_REQUIRE_SIGNIN", "on")
+    at = stream.mark()
+    live.board = {"items": [], "note": "two"}
+    live.screen = DIALOG_PANE
+    assert stream.ended.wait(6), stream.events[at:]
+    assert "changed" not in stream.names(at), stream.events[at:]
+
+
+def test_the_key_door_stream_ends_when_the_proxy_key_changes(live, monkeypatch):
+    monkeypatch.setattr(RS, "is_key_door", lambda headers: True)
+    ok = [True]
+    monkeypatch.setattr(RS, "proxy_key_matches", lambda headers: ok[0])
+    stream = live.open()
+    opened(stream)
+    ok[0] = False
+    assert stream.ended.wait(4), stream.events
 
 
 def test_the_owners_topics_are_the_owners_alone(live, monkeypatch):

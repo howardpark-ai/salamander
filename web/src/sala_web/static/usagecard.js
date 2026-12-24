@@ -68,11 +68,15 @@
     const run = cur.run, pid = cur.pid;
     if (pid == null) return true;
     let d = null;
+    const done = window.SalaLive?.reading?.("usagecard");
     try { const r = await fetch(`api/s/${pid}/usagecard`, { cache: "no-store" }); if (r.ok) d = await r.json(); } catch { /* the next poll tries again */ }
     if (run !== cur.run) return true;
     if (!d) return false;
     show(d.card || null);
+    done?.();
   }
+  // the route's answer the page's stream brought
+  function take(d) { if (cur.pid != null) show(d.card || null); }
 
   function stop() { clearInterval(cur.timer); cur.timer = null; cur.pid = null; cur.run++; cur.doneAt = 0; show(null); }
 
@@ -86,5 +90,5 @@
     poll();
   }
 
-  window.SalaUsageCard = { sync, poll };
+  window.SalaUsageCard = { sync, poll, take };
 })();

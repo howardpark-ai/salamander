@@ -115,11 +115,15 @@
     const run = cur.run, pid = cur.pid;
     if (pid == null) return true;
     let d = null;
+    const done = window.SalaLive?.reading?.("logincard");
     try { const r = await fetch(`api/s/${pid}/logincard`, { cache: "no-store" }); if (r.ok) d = await r.json(); } catch { /* the next poll tries again */ }
     if (run !== cur.run || cur.busy) return true;
     if (!d) return false;
     show(d.card || null);
+    done?.();
   }
+  // the route's answer the page's stream brought
+  function take(d) { if (cur.pid != null && !cur.busy) show(d.card || null); }
 
   function stop() { clearInterval(cur.timer); cur.timer = null; cur.pid = null; cur.run++; show(null); }
 
@@ -133,5 +137,5 @@
     poll();
   }
 
-  window.SalaLoginCard = { sync, poll };
+  window.SalaLoginCard = { sync, poll, take };
 })();

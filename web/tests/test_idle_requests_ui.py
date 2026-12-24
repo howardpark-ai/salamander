@@ -8,7 +8,8 @@ requests are counted as the browser sends them (DevTools), by path template, vis
 - the account is read at load and when the account menu opens, not on every sidebar repaint;
 - the Machines and Usage tabs do not read the Agents list, whose tab count and fleet line stay current;
 - the full-size terminal page holds no stream and keeps its 10 s presence beat;
-- no other screen sends anything at all while idle: one stream (GET /api/stream) says what changed, and carries the usage cards' answers.
+- no other screen sends anything at all while idle: one stream (GET /api/stream) carries what changed;
+- data that changes while a screen is open is on screen with no request at all.
   With no stream the timers read as they did. A hidden page holds no stream, a shown one brings what changed
   meanwhile, a stream that is cut or goes silent is opened again, and a reply, a question and a new session show within 3 s. When a
   notification is about to go, the server asks over the stream and the page answers with one presence POST.
@@ -34,10 +35,11 @@ import pytest
 
 from conftest import NAME, advanced_on
 from helpers_chat_answer_ui import ROWS, STUB, row
-from helpers_chat_layer_ui import write
+from helpers_chat_layer_ui import append, write
 from helpers_chat_onit_ui import MOVE_TAB
 from helpers_chat_session_view_ui import api_chat
 from sala_web import app as A
+from sala_web import lanes as LN
 from sala_web import notify as NF
 from sala_web import quota as Q
 from sala_web import routes_logincard, routes_stream, usagecard
@@ -586,7 +588,7 @@ def test_the_agents_count_and_fleet_line_stay_current_on_the_machines_tab(served
             {**first, "pid": other.pid, "sessionId": "other", "name": "other-fake", "status": "waiting", "procStart": S.proc_start(other.pid)}))
         page.until("document.getElementById('ov-n-agents').textContent === '2'", tick=True)
         sent = page.taken()
-        assert not sent["/api/overview"] and sent["/api/sessions"], sent
+        assert not sent["/api/overview"] and not sent["/api/sessions"], sent
         assert "1" in browser.evaluate("document.getElementById('v3-fleet').textContent")
         browser.evaluate("document.getElementById('ov-tab-sessions').click()")
         time.sleep(1.0)
@@ -636,8 +638,9 @@ def test_the_overview_shows_a_new_session_with_no_timer(served, same_origin_boar
     time.sleep(1.0)   # the open's own words are in
     page.taken()
     other_session()
-    page.until(shows("sp-table", "other-fake"), timeout=25.0)
-    assert page.taken()["/api/overview"] == 1
+    page.until(shows("sp-table", "other-fake"), timeout=25.0, tick=True)
+    page.until(listed("other-fake"), tick=True)
+    assert page.taken() + page.idle(30) == Counter()
 
 
 @pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
@@ -672,6 +675,58 @@ def test_a_lane_page_follows_its_record_and_leaves_the_topic_with_the_page(serve
     time.sleep(1.0)
     page.taken()
     assert not page.idle(120)["/api/lanes/{lane}"]
+
+
+@pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
+def test_a_reply_reaches_the_open_chat_with_no_request(chat_screen, streams, fast_stream, browser):
+    page = Page(browser, chat_screen, "/chat")
+    page.until(says(ANSWERED), tick=True)
+    time.sleep(3.0)
+    page.settle()
+    append(chat_screen, human(ASKED_NEXT, 3), assistant(ANSWERED_NEXT, 4))
+    page.until(says(ANSWERED_NEXT), tick=True)
+    time.sleep(2.0)
+    sent = page.taken() + page.idle(30)
+    assert sent == Counter(), dict(sent)
+
+
+@pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
+def test_a_lane_page_takes_its_record_from_the_stream(served, same_origin_board, streams, fast_stream, often, monkeypatch, browser):
+    held = {}
+    monkeypatch.setattr(LN, "state_of", lambda *_a: held.get("state") or {"state": "active"})
+    page = Page(browser, served, "/lane/subscription-2")
+    time.sleep(3.0)
+    page.settle()
+    words = "document.body.textContent.includes(tl('ov.lane.notSetUp'))"
+    assert not browser.evaluate(words)
+    held["state"] = {"state": "not set up"}
+    page.until(words, tick=True)
+    time.sleep(1.0)
+    sent = page.taken() + page.idle(30)
+    assert sent == Counter(), dict(sent)
+
+
+# the stream of a server from before an answer came with the word: `changed` says the topic only, and `version` names nothing carried
+OLDER = """(() => { const Real = window.EventSource;
+  window.EventSource = class extends Real {
+    addEventListener(name, fn, opts) {
+      if (name !== 'changed' && name !== 'version') return super.addEventListener(name, fn, opts);
+      return super.addEventListener(name, (e) => { const d = JSON.parse(e.data); delete d.doc; delete d.z; delete d.carries;
+        fn(new MessageEvent(name, { data: JSON.stringify(d) })); }, opts);
+    }
+  }; })()"""
+
+
+@pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
+def test_a_server_that_sends_no_answer_is_read(chat_screen, streams, fast_stream, browser):
+    page = Page(browser, chat_screen, "/chat", scripts=(OLDER,))
+    page.until(says(ANSWERED), tick=True)
+    time.sleep(3.0)
+    page.settle()
+    append(chat_screen, human(ASKED_NEXT, 3), assistant(ANSWERED_NEXT, 4))
+    page.until(says(ANSWERED_NEXT), tick=True)
+    time.sleep(2.0)
+    assert page.taken()["/api/chat/thread"]
 
 
 @pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)

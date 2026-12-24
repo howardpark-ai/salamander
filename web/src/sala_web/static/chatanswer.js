@@ -458,7 +458,15 @@ window.SalaAnswerFrame = (() => {
   // a copy with no revision has only the stream's word that something changed: the first draw once it is STEP_FRESH old reads it again. The mark is kept
   // apart from `ok`, which a read under way sets when it lands
   let saidAt = 0;   // when the stream last said so
-  for (const topic of ["chat", "board"]) window.SalaLive?.on(topic, () => { saidAt = Date.now(); for (const e of steps.values()) if (e.rev === undefined) { e.changed = true; e.ok = false; } });
+  const said = () => { saidAt = Date.now(); for (const e of steps.values()) if (e.rev === undefined) { e.changed = true; e.ok = false; } };
+  let waitSaid = null;   // the waiting items of the last chat answer: the rest of it says nothing about an item
+  window.SalaLive?.on("chat", (doc) => {
+    const now = doc ? JSON.stringify((doc.waiting || []).map((w) => [w.id, w.rev])) : null;
+    if (now !== null && now === waitSaid) return;
+    waitSaid = now;
+    said();
+  });
+  window.SalaLive?.on("board", said);
   // a read is asked for: `rev` is the revision it is made at, and past the first read of a copy a new one asks the board, not the server's copy
   function askFor(it, e, rev) {
     if (rev !== undefined && rev !== e.rev && e.at) e.fresh = true;

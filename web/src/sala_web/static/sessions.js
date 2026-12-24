@@ -370,18 +370,23 @@ function renderNote() {
   note.className = "sp-note" + (sp.note && sp.note.bad ? " error" : "");
   note.textContent = sp.note ? tl(sp.note.key, sp.note.vars) : "";
 }
+// GET api/overview's answer, read or brought by the page's stream
+function takeOverview(data) {
+  sp.rows = data.sessions || [];
+  sp.loaded = true;
+  sp.loadedAt = Date.now();
+  sp.note = data.rolesError ? { key: "ov.err.roles", vars: { error: data.rolesError } } : null;
+  renderNote();
+  render();
+  laneRender();
+}
 async function load() {
+  const done = window.SalaLive?.reading?.("overview");
   try {
     const r = await fetch("api/overview", { cache: "no-store" });
     if (!r.ok) throw new Error("HTTP " + r.status);
-    const data = await r.json();
-    sp.rows = data.sessions || [];
-    sp.loaded = true;
-    sp.loadedAt = Date.now();
-    sp.note = data.rolesError ? { key: "ov.err.roles", vars: { error: data.rolesError } } : null;
-    renderNote();
-    render();
-    laneRender();
+    takeOverview(await r.json());
+    done?.();
     return true;
   } catch (e) {
     sp.note = { key: "ov.err.sessions", vars: { msg: e.message }, bad: true };
@@ -1359,9 +1364,18 @@ function laneRender() {
   document.getElementById("ld-count").textContent = tl("ov.lane.count", { n: rows.length });
 }
 
+// GET api/lanes/<id>'s answer, read or brought by the page's stream (the lane whose page is open)
+function takeLane(d) {
+  const l = sp.lane;
+  if (!l || d.lane !== l.id) return;
+  l.record = d.record || null; l.state = d.state || null; l.error = d.error || null; l.notFound = false;
+  l.loaded = true;
+  laneRender();
+}
 async function laneLoad() {
   const l = sp.lane;
   if (!l) return;
+  const done = window.SalaLive?.reading?.("lane");
   try {
     const r = await fetch("api/lanes/" + encodeURIComponent(l.id), { cache: "no-store" });
     if (sp.lane !== l) return;   // another lane's page (or none) was opened meanwhile
@@ -1381,6 +1395,7 @@ async function laneLoad() {
   }
   l.loaded = true;
   laneRender();
+  done?.();
 }
 
 // the details page of a lane opens (id), or closes (null); app.js calls it when the address is /lane/<id> or anything else
@@ -1408,10 +1423,10 @@ function watch() {
   if (!sp.active) return { topics: [], lane: null };
   return { topics: [...(agentsShown() ? ["overview"] : []), "quota", "credit", "spend", "bedrock", ...(sp.lane ? ["lane"] : [])], lane: laneId() };
 }
-// a card's word with no answer in it (the server's own read failed): the card reads its route, which says what is wrong
+// the stream brings each topic's answer. A word with no answer in it (the server's own read failed): the route is read, which says what is wrong
 const card = (topic, apply) => (doc) => (doc === undefined ? loadCards({ [topic]: true }) : apply(doc));
 for (const [topic, take] of Object.entries({
-  overview: () => load(), lane: () => laneLoad(),
+  overview: (doc) => (doc === undefined ? load() : takeOverview(doc)), lane: (doc) => (doc === undefined ? laneLoad() : takeLane(doc)),
   quota: card("quota", (doc) => applyCards({ ok: doc })), credit: card("credit", (doc) => applyCards(null, doc)),
   spend: card("spend", (doc) => applyCards(null, null, doc)), bedrock: card("bedrock", (doc) => applyCards(null, null, null, doc)),
 })) window.SalaLive?.on(topic, (doc) => (sp.active ? take(doc) : true));

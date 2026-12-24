@@ -1,5 +1,5 @@
 """What the one stream of a page (routes_stream.py) watches. A topic is one thing the chat screen reads; the hub reads its source once
-for every open stream and compares a fingerprint of the answer, and the stream says `changed` when it differs.
+for every open stream and compares a fingerprint of the answer, and the stream says `changed`, with the answer, when it differs.
 
 Nothing here runs by itself: a source is read only when a stream asks (look), in a task of its own so that a slow read holds no
 stream up, and then only when its cheap stamp (a few stats) moved or its answer is older than a request of the page would have been.
@@ -33,7 +33,7 @@ class Topic:
     look: float = LOOK_EVERY
     gap: float = 0.0                                          # the shortest time between two `changed` of one stream
     owner: bool = False                                       # the route it stands for is the owner's
-    push: bool = False                                        # the stream's `changed` carries the answer: the page asks nothing for it
+    push: bool = False                                        # the answer is read after a stream opened before that stream carries it
     volatile: frozenset = VOLATILE                            # the fields that say no change
 
 
@@ -87,6 +87,7 @@ class _Watch:
     done_at: float = float("-inf")   # when the last finished read began
     ttl: float = 0.0
     stamp: object = None
+    due: bool = False             # poke(): read again at the next look, stamp or not
     task: asyncio.Task | None = None
 
 
@@ -116,10 +117,15 @@ class Hub:
                 stamp = topic.stamp()
             except OSError:
                 stamp = None
-            if stale or w.fp is None or stamp != w.stamp or now - w.read_at >= w.ttl:
-                w.stamp, w.read_at = stamp, now
+            if stale or w.due or w.fp is None or stamp != w.stamp or now - w.read_at >= w.ttl:
+                w.stamp, w.read_at, w.due = stamp, now, False
                 w.task = asyncio.get_running_loop().create_task(self._read(key, w, topic))
         return None if since is not None and w.done_at < since else w.fp
+
+    def poke(self, key: str) -> None:
+        """Something that no stamp shows changed: read this source again at its next look."""
+        if w := self._watches.get(key):
+            w.due = True
 
     def doc(self, key: str) -> object:
         """The answer of the last read that succeeded, None with none."""

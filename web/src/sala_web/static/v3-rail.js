@@ -219,7 +219,15 @@
     document.addEventListener("sala-board-open", paintOpen);   // board-open-count.js setFeed
     paintOpen();
     setInterval(() => { if (!document.hidden && !window.SalaLive?.serving()) paintOpen(); }, (BO ? BO.KEEP_MS : 30000));   // count() answers from its 30 s keep in between
-    for (const topic of ["chat", "board"]) window.SalaLive?.on(topic, () => paintOpen(true));   // the chat screen: on the stream's word, not the timer
+    // the chat screen: on the stream's word, not the timer. The chat's answer moves for much that is not this count, so only its waiting items ask again
+    let waits = null;
+    window.SalaLive?.on("chat", (doc) => {
+      const now = doc ? JSON.stringify((doc.waiting || []).map((w) => [w.id, w.rev])) : null;
+      if (now !== null && now === waits) return;
+      waits = now;
+      paintOpen(true);
+    });
+    window.SalaLive?.on("board", () => paintOpen(true));
     document.addEventListener("visibilitychange", () => { if (!document.hidden) paintOpen(); });
   }
   // the front agent's replies not yet read, on the Chat entry (Advanced); the link says it too (aria-describedby: its own name stays "Chat")
