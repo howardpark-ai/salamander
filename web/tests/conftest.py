@@ -359,6 +359,23 @@ def _page_font_script() -> str:
 
 PAGE_FONT_SCRIPT = _page_font_script()
 
+# A test that answers a route itself puts its own `window.fetch` in the page, and the event stream is the real server's: its `changed` would bring the real
+# answer past the test's. CDP.send puts this ahead of such a script: the stream then says what changed and brings no answer, and says nothing of the chat
+# thread, as a server from before the answers did, so the page reads the test's. A script that says STREAM_ANSWERS_STAND answers no route the stream carries, and keeps the answers.
+STREAM_ANSWERS_STAND = "stream answers stand"
+_STUBS_FETCH = re.compile(r"window\.fetch\s*=")
+NO_STREAM_ANSWERS = """(() => { const Real = window.EventSource; if (!Real || Real.noAnswers) return;
+  window.EventSource = class extends Real {
+    static noAnswers = true;
+    addEventListener(name, fn, opts) {
+      if (name !== 'changed' && name !== 'version') return super.addEventListener(name, fn, opts);
+      return super.addEventListener(name, (e) => { const d = JSON.parse(e.data); delete d.doc; delete d.z; delete d.carries;
+        if (name === 'changed' && d.topic === 'thread') return;
+        fn(new MessageEvent(name, { data: JSON.stringify(d) })); }, opts);
+    }
+  }; })();
+"""
+
 
 class CDP:
     """A headless Chromium on --remote-debugging-pipe, one page attached; `send` is a DevTools call on that page. Its scrollbars are hidden; `scrollbars`
@@ -448,6 +465,8 @@ class CDP:
         # a navigation to the app's page by a session's name saves Advanced on first, a test's own Page.navigate as well as `open`
         if method == "Page.navigate" and not self.keep_advanced and _name_opener_needs_advanced((params or {}).get("url", "")):
             advanced_on(_SERVED_NOW)
+        if method == "Page.addScriptToEvaluateOnNewDocument" and _STUBS_FETCH.search(params["source"]) and STREAM_ANSWERS_STAND not in params["source"]:
+            params = {**params, "source": NO_STREAM_ANSWERS + params["source"]}
         return self.call(method, params, self.session)
 
     def open(self, url: str, dark: bool = True, keep_advanced: bool = False) -> None:

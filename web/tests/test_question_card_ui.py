@@ -17,9 +17,12 @@ Runs in a headless Chromium when one is installed (conftest.py: `served`, `brows
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 
 import pytest
 
+from sala_web import tmuxio as T
 from test_v3_choice_ui import open_v3
 from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import api_chat, open_page
@@ -121,3 +124,86 @@ def test_a_session_that_is_busy_with_no_dialog_has_no_card(served, browser, monk
     assert wait_for(browser, "window.__gets.length >= 1", 20.0)
     assert browser.evaluate("document.querySelectorAll('#v3-choice > .q-card').length") == 0
     assert browser.evaluate("document.getElementById('v3-choice').hidden")
+
+
+# The stream sends a changed card once, so the page keeps the newest one it was sent, also the one that comes while an answer is on its way: a later change of
+# the session's status redraws from that copy. These tests keep the server's stream as it is and stand in for the pane it reads; only the answer is stubbed.
+PANE = (Path(__file__).parent / "fixtures" / "capture-dialog.txt").read_text()
+NEXT_PANE = PANE.replace("Allow this read outside", "Go on with this read outside")
+EMPTY = (Path(__file__).parent / "fixtures" / "capture-empty.txt").read_text()
+HOLD_POST = """(() => { /* stream answers stand */ const real = window.fetch.bind(window);
+  window.fetch = (u, o) => (/^api\\/s\\/\\d+\\/dialog$/.test(String(u)) && o && o.method === 'POST'
+    ? new Promise((done) => { window.__release = () => done(new Response('{"ok":true}', { headers: { 'Content-Type': 'application/json' } })); })
+    : real(u, o)); })()"""
+WATCH = """(() => { const sync = SalaQuestionCard.sync; SalaQuestionCard.sync = (s) => { sync(s); window.__status = s && s.status; };
+  SalaLive.on('dialog', (d) => { window.__brought = d; }); })(); ''"""
+SHOWN = "[...document.querySelectorAll('.q-card')].map((n) => [n.textContent.includes('Go on') ? 'next' : 'first', [...n.querySelectorAll('button')].some((b) => !b.disabled)])"
+
+
+def open_on_pane(browser, served, monkeypatch) -> dict:
+    """The session's page with the card of PANE, drawn from the real stream; `pane["screen"]` is what the server reads."""
+    pane = {"screen": NEXT_PANE}
+
+    async def pane_pid(*_a):
+        return os.getpid()
+
+    async def capture(*_a):
+        return pane["screen"]
+
+    monkeypatch.delenv("SALA_LOGIN_CARD", raising=False)
+    monkeypatch.delenv("SALA_USAGE_CARD", raising=False)
+    monkeypatch.setattr(T, "pane_pid", pane_pid)
+    monkeypatch.setattr(T, "capture", capture)
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": HOLD_POST})
+    browser.open(f"{served['url']}/s/{served['name']}")
+    browser.wait_ready()
+    assert wait_for(browser, "!!document.querySelector('.q-card') && !!window.SalaLive?.carries('dialog')", 20.0)
+    browser.evaluate(WATCH)
+    pane["screen"] = PANE   # a change the test sees arrive: the stream's first word is behind, so none lands in the middle of what follows
+    assert wait_for(browser, "window.__brought?.card && JSON.stringify(" + SHOWN + ") === '[[\"first\",true]]'", 20.0)
+    browser.evaluate("window.__brought = undefined; ''")
+    return pane
+
+
+def set_status(served, status: str) -> None:
+    path = served["settings"].claude_dir / "sessions" / f"{os.getpid()}.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "status": status}))
+
+
+@pytest.mark.parametrize("served", [{"status": "waiting"}], indirect=True)
+def test_an_answered_card_does_not_come_back_on_a_status_change(served, browser, monkeypatch):
+    pane = open_on_pane(browser, served, monkeypatch)
+    browser.evaluate("document.querySelector('.q-card button.q-opt').click(); ''")
+    pane["screen"] = EMPTY
+    assert wait_for(browser, "window.__brought?.card === null", 20.0)   # the stream's word comes while the answer is on its way
+    browser.evaluate("window.__release(); ''")
+    assert wait_for(browser, "!document.querySelector('.q-card')", 10.0)
+    set_status(served, "busy")
+    assert wait_for(browser, "window.__status === 'busy'", 20.0)
+    assert browser.evaluate(SHOWN) == []
+
+
+@pytest.mark.parametrize("served", [{"status": "waiting"}], indirect=True)
+def test_a_status_change_draws_no_new_card_while_an_answer_is_on_its_way(served, browser, monkeypatch):
+    pane = open_on_pane(browser, served, monkeypatch)
+    browser.evaluate("document.querySelector('.q-card button.q-opt').click(); ''")
+    pane["screen"] = NEXT_PANE
+    assert wait_for(browser, "window.__brought?.card?.text.includes('Go on')", 20.0)
+    set_status(served, "busy")
+    assert wait_for(browser, "window.__status === 'busy'", 20.0)
+    assert browser.evaluate(SHOWN) == [["first", False]]   # a card drawn now would have buttons that send nothing
+    browser.evaluate("window.__release(); ''")
+    assert wait_for(browser, "JSON.stringify(" + SHOWN + ") === '[[\"next\",true]]'", 10.0)
+
+
+@pytest.mark.parametrize("served", [{"status": "waiting"}], indirect=True)
+def test_a_card_a_read_took_away_does_not_come_back_on_a_status_change(served, browser, monkeypatch):
+    open_on_pane(browser, served, monkeypatch)
+    # the read says the question is gone before the stream has (the server's pane, which the stream reads, still shows it)
+    browser.evaluate("""(() => { const real = window.fetch.bind(window); window.fetch = (u, o) => (/\\/dialog$/.test(String(u))
+      ? Promise.resolve(new Response('{"card":null}')) : real(u, o)); window.SalaQuestionCard.poll(); })(); ''""")
+    assert wait_for(browser, "!document.querySelector('.q-card')", 10.0)
+    set_status(served, "busy")
+    assert wait_for(browser, "window.__status === 'busy'", 20.0)
+    assert browser.evaluate(SHOWN) == []

@@ -108,7 +108,7 @@ def test_the_thread_is_asked_for_and_drawn_while_the_session_s_row_is_still_on_i
     settled(browser)
     thread_is(browser, SHOWN)   # nothing twice, nothing lost
     assert browser.evaluate("[getText(), document.querySelector('#send').disabled]") == ["hello", False]
-    watch = "rows,chat,board,config,gone,dialog,logincard,usagecard"
+    watch = "rows,chat,board,config,gone,dialog,logincard,usagecard,thread"
     assert browser.evaluate("window.__streams.map((u) => u.split('&page=')[0])") == [f"api/stream?watch={watch}&pid={os.getpid()}&backlog=0"]
     # the stream's takeover kept what was on screen: the same nodes, never an empty or a loading chat between
     assert browser.evaluate("[window.__first === document.querySelector('#chat > .msg'), window.__emptied]") == [True, False]

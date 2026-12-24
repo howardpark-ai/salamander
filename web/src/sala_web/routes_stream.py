@@ -1,28 +1,32 @@
 """GET /api/stream: the one server-sent event stream of an open page, in place of its timers (static/live.js).
 
-  GET /api/stream?watch=rows,chat,...&page=<presence id>[&pid=<pid>&backlog=0[&all=1]][&name=<session>][&lane=<lane id>]
+  GET /api/stream?watch=rows,chat,...&page=<presence id>[&pid=<pid>&backlog=0[&all=1]][&name=<session>][&lane=<lane id>][&z=1]
 
 With `pid` it carries that session's events, the ones GET /api/s/{pid}/stream sends (routes_transcript.SessionFeed). For each watched
-topic it sends `changed {"topic": ...}`, once at the open and again when the answer of the route the topic stands for differs; the page
-then reads that route, so payloads and their guards stay the routes' own. The usage cards' topics and `gone` carry the route's answer
-as `doc` in the `changed`, so the page asks nothing for them: a card's footer says when its figures were read, and that time moves
-with each reading although no figure does. A topic keeps its route's guard, asked at the open and again
-every GUARD_S: the sign-in for all, the owner check for the cards and the push state, the card's switch for a card.
+topic it sends `changed {"topic": ..., "doc": ...}`, once at the open and again when the answer of the route the topic stands for differs:
+`doc` is that route's answer, so the page asks nothing (server-sent events carrying state). `thread` (with the chat session's `pid`) is
+the newest page of its thread. With `z=1` a large `doc` comes as `z`, its JSON gzipped and in base64. A `changed` with no `doc` (the
+source could not be read) makes the page read the route. `version` names in `carries` the topics of this stream that bring their answer.
+
+A `doc` leaves under its route's guard: the sign-in for all, the owner check where the route has one, the card's switch for a card,
+asked when the stream opens, every GUARD_S and again before each `doc`; through the key door, the proxy key too. A render through the
+view door (RENDER_HEADER) is given no `doc` at all: it reads each route through the door, which allows fewer of them.
 
 `page` is the presence id of the page. The page posts no presence while idle, so when a notification is about to go and no page is known
 to be visible (notify.Presence.ask), the owner's streams with a page id say `changed {"topic": "here"}` and the page answers with its
 presence POST. An open stream holds no notification back by itself: a page that lost its network cannot answer. The page closes the
 stream when it is hidden. A render through the view door (RENDER_HEADER) is never asked: its page cannot post presence there.
 
-The server ends a stream at AGE_S with a `bye`, whose `id:` says what the page has been told: the browser connects again with it and
-only what changed since is sent.
+The stream stays open while the page is shown; the pings keep a proxy from dropping it.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import gzip
 import json
-import secrets
+import logging
 import time
 
 from starlette.concurrency import run_in_threadpool
@@ -30,13 +34,17 @@ from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
+from . import chatrendered as RN
 from . import livehub as LH
 from . import lanes as LN
 from . import outbox as OB
 from . import panelstore as PS
 from . import promises as PM
+from . import routes_chat
 from . import routes_logincard
+from . import routes_outbox
 from . import routes_reads
+from . import sessionref as SR
 from . import sessions as S
 from . import signin_guard as SG
 from . import tmuxio as T
@@ -45,43 +53,38 @@ from . import usagecard as UC
 from .appconst import SSE_RETRY_MS
 from .apphelpers import _err, ui_lang
 from .config import card_on, chat_session, config_path, path_prefix
+from .door import is_key_door
 from .notify import mark_viewed
+from .owner import proxy_key_matches
 from .routes_transcript import SSE_HEADERS, SessionFeed, sse
 
-AGE_S = 90.0          # a stream this old ends and the page connects again
+log = logging.getLogger("sala_web")
+
 PING_S = 15.0         # the page reopens a stream it has heard nothing from for 45 s
 PRESENCE_S = 10.0     # how often an open stream says its page can be asked whether it is visible
 GUARD_S = 2.0         # the guards of the watched topics are asked again this often
 TICK = 0.75
-RESUME_S = 30.0       # a resume token older than this is not read
+THREAD_N = 40         # messages the pushed thread holds: what the page's own live read asks for (chatlayer.js LIVE_N)
+ZIP_MIN = 4096        # a doc shorter than this goes as it is
 RENDER_HEADER = "x-sala-view-door"     # set by lib/view-door.py: a headless render, which is no page anyone looks at
 PAGE_ID_MAX = 64
 NAME_MAX = 200
 
 SLOW_S = 60.0   # how old the answer of a topic with no file to watch may get before it is read again
-SESSION_TOPICS = ("dialog", "logincard", "usagecard")     # they need a pid
+SESSION_TOPICS = ("dialog", "logincard", "usagecard", "thread")     # they need a pid
 CARD_TOPICS = ("quota", "credit", "spend", "bedrock")
 TOPICS = ("rows", "chat", "board", "config", "push", "gone", "outbox", "overview", "lane") + CARD_TOPICS + SESSION_TOPICS
 OWNER_TOPICS = ("push", "gone", "lane", "logincard", "usagecard")
 CARD_SWITCH = {"logincard": "SALA_LOGIN_CARD", "usagecard": "SALA_USAGE_CARD"}
-BOOT = secrets.token_hex(4)     # a token of another run of the server says nothing
 
 
-def _token(header: str | None, pid: int | None) -> tuple[dict, dict | None]:
-    """What the stream before this one told the page (its `bye` id): the topics' fingerprints and the session feed's mark. ({}, None)
-    for anything else."""
-    try:
-        doc = json.loads(header) if header and len(header) < 2000 else None
-        if not isinstance(doc, dict) or doc.get("b") != BOOT or doc.get("p") != pid or not 0 <= time.time() - doc["at"] < RESUME_S:
-            return {}, None
-        topics = {k: v for k, v in doc["t"].items() if k in TOPICS and isinstance(v, str)}
-        f = doc.get("f")
-        if not (isinstance(f, dict) and isinstance(f.get("sid"), str) and isinstance(f.get("off"), int)
-                and isinstance(f.get("status"), (str, type(None))) and isinstance(f.get("outbox"), (int, type(None)))):
-            f = None
-        return topics, f
-    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
-        return {}, None
+def _carried(topic: str, doc: object, zipped: bool) -> dict:
+    """The data of a `changed` that brings the answer."""
+    if zipped:
+        raw = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace")
+        if len(raw) >= ZIP_MIN:
+            return {"topic": topic, "z": base64.b64encode(gzip.compress(raw, 5, mtime=0)).decode("ascii")}
+    return {"topic": topic, "doc": doc}
 
 
 def _refreshing(doc: object) -> bool:
@@ -121,21 +124,36 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
     def lane_topic(lane: str) -> LH.Topic:
         async def read() -> object:
             return await lane_doc(lane)
-        return LH.Topic(read, every=SLOW_S, owner=True)
+        return LH.Topic(read, every=SLOW_S, owner=True, push=True)
+
+    def thread_topic(host: str) -> LH.Topic:
+        async def read() -> object:
+            name = chat_session()
+            if not name:
+                return None
+            sess = SR.pick(await run_in_threadpool(live_and_sleeping), name)
+            try:
+                return await routes_chat.thread_doc(st, settings, sess.name if sess else name, sess, host, n=THREAD_N, rest=True)
+            except Exception as e:      # noqa: BLE001 - no doc: the page reads the route, which says what is wrong
+                log.warning("stream: could not read the thread: %s", type(e).__name__)
+                return None
+        # `later`: the seconds until a reply that waits for its hooks is drawn; nothing else says when they are over
+        return LH.Topic(read, every=lambda d: max(d["later"], 0.5) if d and isinstance(d.get("later"), (int, float)) else 30.0,
+                        look=0.7, push=True, volatile=LH.VOLATILE | {"later", "offset"})
 
     # `every` is the period of the page's timer that the topic replaces, so the server reads no more often than one tab made it
     shared = {
         # the stamp shows a change of the files the list is made of within seconds; `every` covers what only tmux and /proc know, and
         # `gap` keeps a session writing turn after turn at the one read in 10 s the page's timer made
         "rows": LH.Topic(lambda: routes_reads.rows_doc(st, settings, live_and_sleeping), every=10.0, gap=10.0,
-                         stamp=rows_stamp),
-        "overview": LH.Topic(reads["overview"], every=10.0, gap=10.0, stamp=rows_stamp),
+                         stamp=rows_stamp, push=True),
+        "overview": LH.Topic(reads["overview"], every=10.0, gap=10.0, stamp=rows_stamp, push=True),
         **{name: card(name) for name in CARD_TOPICS},
         "gone": LH.Topic(gone_doc, every=SLOW_S, stamp=lambda: LH.file_stamp(notifier.path), owner=True, push=True),
-        "chat": LH.Topic(chat_read, every=25.0, gap=5.0,
-                         stamp=lambda: (PS.stamp(state, chat_session()), LH.dir_stamp(PM._dir(state)))),
-        "board": LH.Topic(board_doc, every=lambda d: 2.0 if d is not None and (d.get("refreshing") or d.get("pending")) else 60.0),
-        "config": LH.Topic(config_doc, every=60.0, stamp=lambda: LH.file_stamp(config_path())),
+        "chat": LH.Topic(chat_read, every=25.0, look=1.0, gap=1.0, push=True,
+                         stamp=lambda: (PS.stamp(state, chat_session()), LH.dir_stamp(PM._dir(state)), LH.file_stamp(state / RN.LOG_NAME))),
+        "board": LH.Topic(board_doc, every=lambda d: 2.0 if d is not None and (d.get("refreshing") or d.get("pending")) else 60.0, push=True),
+        "config": LH.Topic(config_doc, every=60.0, stamp=lambda: LH.file_stamp(config_path()), push=True),
         "push": LH.Topic(push_doc, every=60.0, stamp=lambda: LH.file_stamp(notifier.store.subs_path), owner=True),
     }
 
@@ -144,12 +162,12 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
             async def read() -> object:
                 return await routes_logincard.card_doc(settings, s.name)
             return f"logincard:{s.session_id}", LH.Topic(read, every=lambda d: 3.0 if d and d.get("card") else 10.0, look=1.0,
-                                                   stamp=lambda: LH.dir_stamp(state / "logincards"))
+                                                   stamp=lambda: LH.dir_stamp(state / "logincards"), push=True)
         path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)
 
         async def read_usage() -> object:
             return await run_in_threadpool(UC.card, path, time.time())
-        return f"usagecard:{s.session_id}", LH.Topic(read_usage, every=10.0, look=1.0,
+        return f"usagecard:{s.session_id}", LH.Topic(read_usage, every=10.0, look=1.0, push=True,
                                                      stamp=lambda: LH.file_stamp(path) if path else None)
 
     async def stream(request: Request) -> Response:
@@ -174,28 +192,41 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
         lane = q.get("lane", "")
         if not LN.LANE_ID_RE.match(lane):
             watch = [t for t in watch if t != "lane"]
-        sent, resume = _token(request.headers.get("last-event-id"), pid)
+        of_chat = s0 is not None and bool(chat_session()) and SR.is_ref(s0, chat_session())   # this stream's open session is the chat session
+        if not of_chat:
+            watch = [t for t in watch if t != "thread"]
+        host = request.headers.get("host", "")
+        render = RENDER_HEADER in request.headers
+        zipped = q.get("z") == "1"
 
         def guards() -> tuple[bool, list[str]] | None:
             """(the owner's request, the watched topics it may hear now), None when it is signed in no more."""
             if SG.required() and owners.email_of(request) is None:
+                return None
+            if is_key_door(request.headers) and not proxy_key_matches(request.headers):   # asked at the open (key_door_guard.py); the key can change under an open stream
                 return None
             owner = owners.is_owner(request)
             return owner, [t for t in watch if (owner or t not in OWNER_TOPICS) and (t not in CARD_SWITCH or card_on(CARD_SWITCH[t]))]
 
         async def gen():
             yield f"retry: {SSE_RETRY_MS}\n\n"
+            allowed = await run_in_threadpool(guards)
+            if allowed is None:
+                return
+            owner, topics = allowed
             shell, styles = page_versions()
-            yield sse("version", {"version": shell, "styles": styles})
+            # `carries`: the topics whose answer this stream brings this reader; the page reads nothing else's for them
+            yield sse("version", {"version": shell, "styles": styles, "carries": [] if render else [t for t in topics if t != "push"]})
             feed = None
             if s0 is not None:
-                feed = SessionFeed(st, settings, own_pane, s0, request, resume=resume)
+                feed = SessionFeed(st, settings, own_pane, s0, request)
                 await feed.start()
             opened, seen_at = time.monotonic(), presence.now()
             hub_opened = hub.now()
+            sent: dict[str, str] = {}         # topic -> the fingerprint of what this stream last said
             told: dict[str, float] = {}       # topic -> when it was last said to have changed (the open's own word apart)
-            owner, topics = False, []
-            guard_at = heard_at = key_at = float("-inf")
+            guard_at = opened
+            heard_at = key_at = float("-inf")
             asked = 0
             ping_at = opened
             looks = 0
@@ -219,48 +250,63 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
                         yield sse("changed", {"topic": "here"})
                 if feed is not None:
                     async for event, data in feed.step(now):
+                        if of_chat and event in ("append", "status", "outbox"):   # the thread and the strip say it: read them again
+                            if "thread" in topics:
+                                hub.poke(f"thread:{path_prefix()}:{host}")
+                            if "chat" in topics:    # the strip's counts come from the transcript, which its stamp does not cover
+                                hub.poke(f"chat:{path_prefix()}")
                         yield sse(event, data)
                     if feed.gone:
                         return
                 for topic in topics:
-                    gap, pushed = 0.0, None
+                    gap, key, doc = 0.0, None, None
                     if topic == "dialog":
                         if feed.looks == looks:
                             continue
                         looks = feed.looks
-                        fp = LH.fingerprint(T.card(feed.screen) if feed.screen else None)
+                        card = T.card(feed.screen) if feed.screen else None
+                        fp = LH.fingerprint(card)
+                        doc = None if feed.screen is None else {"card": card}     # no screen: the page's own read says why
                     elif topic == "outbox":
                         if now - key_at >= 10.0:
                             key_at = now
                             s = await session_named(name)
                             box_key = OB.key_of(s) if s else name
                         fp = str(st.outbox.version(box_key))
-                    elif topic in SESSION_TOPICS:
-                        fp = hub.look(*session_topic(topic, feed.s))
                     else:
-                        key = f"{topic}:{path_prefix()}"   # an answer can hold the door's prefix
-                        t = lane_topic(lane) if topic == "lane" else shared[topic]
-                        if topic == "lane":
-                            key += f":{lane}"
+                        if topic == "thread":
+                            key, t = f"thread:{path_prefix()}:{host}", thread_topic(host)     # the reply's link cards are read against the host
+                        elif topic in SESSION_TOPICS:
+                            key, t = session_topic(topic, feed.s)
+                        elif topic == "lane":
+                            key, t = f"lane:{path_prefix()}:{lane}", lane_topic(lane)
+                        else:
+                            key, t = f"{topic}:{path_prefix()}", shared[topic]   # an answer can hold the door's prefix
                         # an answer this stream carries for the first time is read after it opened: the page's own request may be newer than one held
-                        fp, gap = hub.look(key, t, since=hub_opened if t.push and topic not in sent else None), t.gap
-                        pushed = key if t.push else None
+                        fp, gap = hub.look(key, t, since=hub_opened if t.push and not render and topic not in sent else None), t.gap
                     if fp is None or sent.get(topic) == fp:
                         continue
+                    if topic in sent and now - told.get(topic, float("-inf")) < gap:
+                        continue
+                    if key is not None:
+                        doc = hub.doc(key)
+                    elif topic == "outbox" and not render:
+                        doc = await routes_outbox.list_doc(st, session_named, name)
+                    word = {"topic": topic}
+                    if doc is not None and not render:
+                        allowed = await run_in_threadpool(guards)     # asked again: nothing leaves a sign-in that has ended
+                        if allowed is None:
+                            return
+                        if topic not in allowed[1]:
+                            continue        # nothing was said, so nothing is recorded: it is said when the topic is allowed again
+                        word = _carried(topic, doc, zipped)
                     if topic in sent:
-                        if now - told.get(topic, float("-inf")) < gap:
-                            continue
                         told[topic] = now
                     sent[topic] = fp
-                    doc = hub.doc(pushed) if pushed else None
-                    yield sse("changed", {"topic": topic} if doc is None else {"topic": topic, "doc": doc})
+                    yield sse("changed", word)
                 if now - ping_at >= PING_S:
                     ping_at = now
                     yield sse("ping", {})
-                if now - opened >= AGE_S:
-                    token = {"b": BOOT, "p": pid, "at": int(time.time()), "t": sent, "f": feed.mark() if feed else None}
-                    yield f"id: {json.dumps(token, separators=(',', ':'))}\nretry: 100\n" + sse("bye", {})
-                    return
                 await asyncio.sleep(TICK)
 
         return StreamingResponse(gen(), media_type="text/event-stream", headers=SSE_HEADERS)

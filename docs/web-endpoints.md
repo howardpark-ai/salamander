@@ -265,24 +265,26 @@ none itself):
   GET  /api/stream?watch=<topics>&page=<id>[&pid=<pid>&backlog=0[&all=1]][&name=<session>][&lane=<id>]
                                   SSE: an open page's one stream, in place of its timers (static/live.js). With pid it
                                   carries that session's events as GET /api/s/<pid>/stream does. For each watched topic it says
-                                  "changed" {"topic"}: once at the open, then when the answer of the route the topic stands for
-                                  differs; the page reads that route. A rows change is looked for every 2 s in the
+                                  "changed" {"topic", "doc"}: once at the open, then when the answer of the route the topic stands
+                                  for differs, with that answer as "doc" (with z=1, a large one as "z": gzipped JSON in base64),
+                                  so the page asks nothing for it. With no "doc" (the read failed, or a render through the view
+                                  door) the page reads the route, as a page does with a server that sends none. A rows change is looked for every 2 s in the
                                   files the list is made of (and the list read every 10 s for what only tmux knows), and is said
                                   at most once in 10 s. Topics: rows (/api/sessions), chat (/api/chat), board
                                   (/api/board-items), config (/api/config), push (/api/push, owner), dialog, logincard (owner,
                                   switch) and usagecard (owner, switch) (each of these three needs pid), outbox (needs name, no
                                   pid), overview (/api/overview, looked for and limited as rows), lane (/api/lanes/<id>,
-                                  owner, needs lane), and quota, credit, spend, bedrock (/api/bedrock-key) and gone
-                                  (/api/push/gone, owner), whose "changed" carries the route's answer as "doc", so the page
-                                  asks nothing for it. lane, the usage cards and gone are read again after a minute (the
-                                  cards after 2 s while the server refreshes them; gone also when the notifier's state file
-                                  changes). The first "doc" a stream carries comes from a read begun after it opened; with a read that
-                                  failed there is none, and the page reads the route. A topic keeps its route's guard, asked at the open and every 2 s; a request that is signed
-                                  in no more ends the stream. Before a notification goes, with no page known to be visible, the
+                                  owner, needs lane), thread (the chat session's newest page of /api/chat/thread; with that
+                                  session's pid), quota, credit, spend, bedrock (/api/bedrock-key) and gone (/api/push/gone,
+                                  owner). lane, the usage cards and gone are read again after a minute (the cards after 2 s while
+                                  the server refreshes them; gone also when the notifier's state file changes). The first "doc" a
+                                  stream carries comes from a read begun after it opened. "version" names in "carries" the topics
+                                  whose answer this stream brings. A topic keeps its route's guard, asked at the open, every 2 s
+                                  and before each "doc"; a request that is signed in no more ends the stream. Before a notification goes, with no page known to be visible, the
                                   owner's stream with a `page` id says "changed" {"topic": "here"} and the page answers with POST
                                   /api/push/presence; a stream that gets no answer in 5 s holds nothing back (a render through the
-                                  view door is not asked). Also "version" at the open and "ping" every 15 s. After 90 s it ends with "bye", whose id: the browser sends back as
-                                  Last-Event-ID, so only what changed since is said again. 404 for a pid that is not live
+                                  view door is not asked). Also "version" at the open and "ping" every 15 s. The server does not end the stream; a stream that
+                                  opens again is told every topic. 404 for a pid that is not live
   POST /api/s/<pid>/stop          {} -> Stop for a running `!` command (the same pane check): Escape into that session's own pane
                                   and, if the command still runs a second later, Ctrl-C -> {"ok", "sent": ["Escape"[, "C-c"]]}.
                                   409 and nothing sent when no `!` command is running (or the pane is not the session's), 403

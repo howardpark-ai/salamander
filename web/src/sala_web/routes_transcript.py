@@ -56,11 +56,9 @@ def _plain_view(request: Request) -> bool:
 class SessionFeed:
     """One live session's events, as GET /api/s/{pid}/stream and the page's one stream (routes_stream.py) both send them: `start`,
     then `step` again and again, each giving the (event, data) pairs that are new; `gone` says the session is not there any more.
-    `screen` is the pane as last captured (None: no pane) and `looks` counts the captures, for the caller that draws from it.
+    `screen` is the pane as last captured (None: no pane) and `looks` counts the captures, for the caller that draws from it."""
 
-    `resume` is the `mark()` of a stream of this session that ended a moment ago: what it already told the page is not told again."""
-
-    def __init__(self, st, settings, own_pane, s0: S.Session, request: Request, resume: dict | None = None):
+    def __init__(self, st, settings, own_pane, s0: S.Session, request: Request):
         self.st, self.settings, self._own_pane = st, settings, own_pane
         self.pid, self.s = s0.pid, s0
         self.host = request.headers.get("host", "")   # a link to a mockup page "on this site" is read against it (the chat session's cards)
@@ -90,9 +88,6 @@ class SessionFeed:
         self.idle_looks = 0
         self.ob_key = ""
         self.ob_seen = None   # the outbox version the page was last given
-        self.resume = resume
-        if resume:
-            self.status, self.ob_seen = resume.get("status"), resume.get("outbox")
 
     async def start(self) -> None:
         self.ob_key = await run_in_threadpool(self._outbox_key, self.s)
@@ -101,11 +96,6 @@ class SessionFeed:
         """The key the session's outbox list is kept under: its registry id (find_session gives none), else its name; the move of a list kept by name is left to the callers that hold the live rows (session_named, the pump)."""
         S.attach_agent_ids([s], S.load_agent_rows(self.settings.sala_state_dir / "sessions.json"))
         return self.st.outbox.adopt_for(s, ())
-
-    def mark(self) -> dict:
-        """What the page has been told: the conversation and how far into it, the status, the outbox list and whether a `!` block shows."""
-        return {"sid": self.s.session_id, "off": self.off, "status": self.status, "outbox": self.ob_seen,
-                "live": self.live_sent is not None, "empty": self.announced_empty}
 
     async def step(self, now: float):
         while True:
@@ -158,18 +148,13 @@ class SessionFeed:
             yield "outbox", {"messages": OB.public(self.st.outbox.entries(self.ob_key))}
 
     async def _open(self, cur: S.Session):
-        """The conversation of `cur` from its end: a `reset`, unless the stream before this one left the page with exactly that."""
+        """The conversation of `cur` from its end: a `reset`."""
         changed = cur.session_id != self.s.session_id
         self.s = s = cur
         self.ob_key = await run_in_threadpool(self._outbox_key, s)
         self.path = TR.transcript_path(self.settings.projects_dir, s.cwd, s.session_id)
-        resume, self.resume = self.resume, None
-        if resume and resume.get("sid") != s.session_id:
-            resume, changed = None, True
         if self.path is None:
-            if resume and resume.get("empty"):
-                self.announced_empty = True
-            elif changed or not self.announced_empty:
+            if changed or not self.announced_empty:
                 # a new session has no transcript until its first prompt: say so once
                 self.announced_empty = True
                 yield "reset", {"session": s.to_json(), "messages": [], "note": "no transcript yet"}
@@ -189,9 +174,6 @@ class SessionFeed:
         self.bang = await run_in_threadpool(TR.bang_running, self.path)
         self.pane, self.live_sent, self.last_live, self.idle_looks = None, None, 0.0, 0
         self.live_every = LIVE_EVERY if self.bang else LIVE_LOOK_EVERY
-        if resume and resume.get("off") == self.off:
-            self.live_sent = {} if resume.get("live") else None     # a block the page shows is taken down, or drawn again, by the next look
-            return
         # before: the cursor for an older page (GET transcript?before=); start: there is none
         yield "reset", {"session": s.to_json(), "messages": OB.tap_view(msgs), "before": cursor, "start": cursor == 0}
 

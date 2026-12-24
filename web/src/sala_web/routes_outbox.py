@@ -38,21 +38,29 @@ from .appconst import TAKE_BACK_STILL_THERE, TAKE_BACK_STRAY, TAKE_BACK_UNCONFIR
 from .apphelpers import _cross_origin, _err, log, logged
 
 
+def _renamed(body: dict, asked: str, s: S.Session | None) -> dict:
+    """An answer says the session's permanent `id` (when it has one: the page addresses it by that from then on). A request that named the
+    session by an old name also says the current one (`renamedTo`), so the page follows it; one that named it by its id never does."""
+    if s is not None:
+        if s.agent_id:
+            body["id"] = s.agent_id
+        if s.name != asked and not SR.names_id(s.agent_id or "", asked):
+            body["renamedTo"] = s.name
+    return body
+
+
+async def list_doc(st, session_named, asked: str) -> dict:
+    """GET /api/outbox/{name}'s answer; the page's stream carries the same (routes_stream.py)."""
+    s = await session_named(asked)
+    name = OB.key_of(s) if s else asked     # the list is kept under the session's id (outbox.key_of)
+    return _renamed({"ok": True, "messages": OB.public(st.outbox.entries(name)), "version": st.outbox.version(name)}, asked, s)
+
+
 def routes(st, settings, upload_path, session_named, message_view, enqueue, readiness, release, track, box_kept, box_emptied, own_pane,
            answer_dialog, log_cleared, take_back_wait, take_back_line_wait, take_back_line_poll, line_patience) -> list[Route]:
     def _outbox_name(request: Request) -> str | None:
         name = request.path_params.get("name", "")
         return name if isinstance(name, str) and 0 < len(name) <= 200 else None
-
-    def _renamed(body: dict, asked: str, s: S.Session | None) -> dict:
-        """An answer says the session's permanent `id` (when it has one: the page addresses it by that from then on). A request that named the
-        session by an old name also says the current one (`renamedTo`), so the page follows it; one that named it by its id never does."""
-        if s is not None:
-            if s.agent_id:
-                body["id"] = s.agent_id
-            if s.name != asked and not SR.names_id(s.agent_id or "", asked):
-                body["renamedTo"] = s.name
-        return body
 
     def _text_and_uploads(body: object) -> tuple[str, list[str], list[Path]] | Response:
         if not isinstance(body, dict):
@@ -99,10 +107,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         name = _outbox_name(request)
         if not name:
             return _err(404, "no such session")
-        s = await session_named(name)
-        asked, name = name, (OB.key_of(s) if s else name)     # the list is kept under the session's id (outbox.key_of)
-        return JSONResponse(_renamed({"ok": True, "messages": OB.public(st.outbox.entries(name)), "version": st.outbox.version(name)}, asked, s),
-                            headers={"Cache-Control": "no-store"})
+        return JSONResponse(await list_doc(st, session_named, name), headers={"Cache-Control": "no-store"})
 
     cid_turns: dict[tuple[str, str], list] = {}     # (session, cid) -> [lock, holders]: posts that carry one cid take turns, so the second finds the first one's entry
 

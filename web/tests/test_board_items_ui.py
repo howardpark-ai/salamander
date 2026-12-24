@@ -188,7 +188,7 @@ def test_with_no_stream_the_page_asks_for_the_board_once_a_minute_while_the_new_
     assert browser.evaluate("window.__boardCalls") == 0   # a session's view asks for none: not with the load, not by the minute
     browser.evaluate("go('#side='); ''")
     assert browser.evaluate(WAIT_BOARD)
-    time.sleep(0.5)
+    time.sleep(2.0)   # the stream's first word on the board follows a read begun after it opened: a tick or two of the server later
     opened = browser.evaluate("window.__boardCalls")
     assert 1 <= opened <= 2   # as the New session page opens, and once more at its stream's first word
     browser.evaluate("window.__advance(60000 - 1); ''")
