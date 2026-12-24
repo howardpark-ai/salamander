@@ -9,14 +9,15 @@ Held, against a fake sala-web on a unix socket (the app itself is not needed: th
   - the door listens on 127.0.0.1 only;
   - `exec` returns the command's exit code (a signal as 128+n, a missing command as 127) and the door is gone when it ends, with a start and a stop line;
   - --lang: Accept-Language added when the request has none, the page's and /api/prefs' language shown;
-  - --board: the page's Board link becomes the door's own address; the board's home and item pages are forwarded (GET and HEAD) to a stub board on loopback with
-    X-Sala-Shell and the fake cookie file's line, which reaches only the stub, never sala-web, never the answer or the log; a POST, a path off the board list and a
-    missing cookie file are refused; a Set-Cookie of the board is dropped; with the switch off the board paths are refused;
+  - --board: the page's Board link becomes the door's own address; each listed board path is forwarded (GET and HEAD) to a stub board on loopback with the fake
+    cookie file's line, which reaches only the stub, never sala-web, never the answer or the log; X-Sala-Shell as the render sent it; a redirect to a listed path of
+    the same board is relayed and any other refused; a POST, a path off the board list and a missing cookie file are refused; a Set-Cookie of the board is dropped; with the switch off the board paths are refused;
   - the help text and the doc page carry the private-content guard.
 All addresses, keys and names are invented."""
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import http.client
 import importlib.util
@@ -378,10 +379,17 @@ class StubHandler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def handle(self):
+        with contextlib.suppress(ConnectionResetError):      # the door closes without reading a redirect's body
+            super().handle()
+
     def reply(self):
         self.server.seen.append({"method": self.command, "path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}})
         body = b'<div data-ss-fragment="1">board</div>'
-        self.send_response(200)
+        status, location = self.server.redirect or (200, None)
+        self.send_response(status)
+        if location is not None:
+            self.send_header("Location", location.format(port=self.server.server_address[1]))
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Set-Cookie", "minted=cookie-secret-6666")
@@ -395,7 +403,7 @@ class StubHandler(BaseHTTPRequestHandler):
 @pytest.fixture
 def board(env):
     stub = StubBoard(("127.0.0.1", 0), StubHandler)
-    stub.seen = []
+    stub.seen, stub.redirect = [], None
     threading.Thread(target=stub.serve_forever, daemon=True).start()
     cdir = env["tmp"] / "stackshot"
     cdir.mkdir()
@@ -451,11 +459,91 @@ def test_a_refused_method_never_reaches_the_board(env, board, method):
     assert status == 403 and board["stub"].seen == []
 
 
-@pytest.mark.parametrize("path", ["/_board/closed", "/_board/api/x", "/_board/items", "/_board/items/a/brief", "/_board/../chat", "/_board/items/%2e%2e",
-                                  "/_board//x", "/_boardx", "/_board/items/a%2fb", "/_board/canvas/1"])
+@pytest.mark.parametrize("path", ["/_board/api/x", "/_board/items", "/_board/../chat", "/_board/items/%2e%2e", "/_board//x", "/_boardx", "/_board/items/a%2fb",
+                                  "/_board/items/a/answer-frame", "/_board/items/a/answer-tokens", "/_board/items/a/files/1", "/_board/answer-tokens", "/_board/token",
+                                  "/_board/ui/login", "/_board/authorize", "/_board/audit/status", "/_board/audit/now", "/_board/runners.json", "/_board/runners/switch",
+                                  "/_board/open-counts.json", "/_board/board.md", "/_board/render-stamp", "/_board/canvas/1/revision", "/_board/canvas/1/versions/20260101T000000.000000Z",
+                                  "/_board/projects/a/b", "/_board/other/a", "/_board/demo-board", "/_board/api/closed", "/_board/ui/open",
+                                  "/_board/static/app.js", "/closed/x", "/items/a", "/fragment-routes.json", "/canvas/1", "/_board/static/0123456789AB.js", "/fonts/../x"])
 def test_a_path_off_the_board_list_is_refused(env, board, path):
     status, _, _ = ask(board["door"], path=path)
     assert status == 403 and board["stub"].seen == []
+
+
+LISTED = ["/fragment-routes.json", "/items/a1", "/items/a1/brief", "/projects/alpha-page", "/infra/alpha-box", "/runners", "/closed", "/projects", "/audits",
+          "/search", "/open", "/canvas/7", "/canvas/7/raw", "/static/0123456789ab.js", "/static/0123456789ab.css", "/fonts/a.woff2",
+          "/demo-board/", "/demo-board/items/a1", "/demo-board/fragment-routes.json", "/demo-board/projects/alpha-page"]
+FILES = ["/canvas/7/raw?fit=1", "/static/0123456789ab.js", "/static/0123456789ab.css", "/fonts/a.woff2", "/demo-board/canvas/7/raw"]
+
+
+@pytest.mark.parametrize("path", LISTED)
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_each_listed_board_path_is_forwarded(env, board, path, method):
+    status, _, _ = ask_logged(env, board["door"], method, "/_board" + path)
+    assert status == 200 and env["up"].seen == []
+    seen = board["stub"].seen[-1]
+    assert (seen["method"], seen["path"], seen["headers"]["cookie"]) == (method, path, FAKE_COOKIE)
+    row = log_lines(env)[-1]
+    assert (row["path"], row["decision"]) == ("/_board" + path, "allow")
+
+
+@pytest.mark.parametrize("path", LISTED)
+def test_a_post_on_a_listed_board_path_is_refused(env, board, path):
+    assert ask(board["door"], "POST", "/_board" + path, body=b"x=1")[0] == 403
+    assert board["stub"].seen == []
+
+
+@pytest.mark.parametrize("path", FILES)
+def test_a_file_the_board_names_by_its_own_address_reaches_the_board(env, board, path):
+    assert ask(board["door"], path=path)[0] == 200
+    assert board["stub"].seen[-1]["path"] == path and env["up"].seen == []
+
+
+def test_a_board_under_a_path_answers_at_that_path_only(env, board):
+    board["door"].board.prefix = "/demo-board"
+    for path, upstream in (("/_board/closed?q=1", "/demo-board/closed?q=1"), ("/demo-board/canvas/7/raw", "/demo-board/canvas/7/raw"),
+                           ("/demo-board/static/0123456789ab.js", "/demo-board/static/0123456789ab.js")):
+        assert ask(board["door"], path=path)[0] == 200
+        assert board["stub"].seen[-1]["path"] == upstream
+    board["stub"].seen.clear()
+    for path in ("/canvas/7/raw", "/demo-board/closed", "/demo-board/items/a1", "/_board/other-board/closed"):
+        assert ask(board["door"], path=path)[0] == 403
+    assert board["stub"].seen == []
+
+
+def test_the_shell_header_goes_on_only_when_the_render_sends_it(env, board):
+    ask(board["door"], path="/_board/closed", headers={"X-Sala-Shell": "1"})
+    ask(board["door"], path="/_board/canvas/7", headers={"Sec-Fetch-Dest": "iframe"})
+    fragment, frame = (s["headers"] for s in board["stub"].seen)
+    assert fragment["x-sala-shell"] == "1"
+    assert "x-sala-shell" not in frame and frame["sec-fetch-dest"] == "iframe"
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+@pytest.mark.parametrize("location,relayed", [("/demo-board/items/a1", "/_board/demo-board/items/a1"), ("a1?x=1#c", "/_board/items/a1?x=1#c"),
+                                              ("http://127.0.0.1:{port}/items/a1/brief", "/_board/items/a1/brief")])
+def test_a_redirect_on_the_same_board_stays_on_the_door(env, board, status, location, relayed):
+    board["stub"].redirect = (status, location)
+    got, headers, body = ask(board["door"], path="/_board/items/a0")
+    assert (got, headers["Location"], body) == (status, relayed, b"")
+    assert not any(k.lower() == "set-cookie" for k in headers)
+
+
+@pytest.mark.parametrize("location", ["https://elsewhere.example.test/items/a1", "//elsewhere.example.test/items/a1", "http://127.0.0.1:1/items/a1",
+                                      "https://127.0.0.1:{port}/items/a1", "http://user@127.0.0.1:{port}/items/a1", "http://127.0.0.1:99999/items/a1",
+                                      "/ui/login?next=/items/a1", "/items/a1/answer-frame", "/items/%2e%2e/token", ""])
+def test_any_other_redirect_is_refused(env, board, location):
+    board["stub"].redirect = (302, location)
+    status, headers, body = ask_logged(env, board["door"], path="/_board/items/a0")
+    assert status == 403 and b"board-redirect-not-listed" in body and "Location" not in headers
+    row = log_lines(env)[-1]
+    assert (row["decision"], row["reason"], row["upstream_status"]) == ("refuse", "board-redirect-not-listed", 302)
+
+
+def test_a_redirect_out_of_the_boards_path_is_refused(env, board):
+    board["door"].board.prefix = "/demo-board"
+    board["stub"].redirect = (302, "/other-board/items/a1")
+    assert ask(board["door"], path="/_board/items/a0")[0] == 403
 
 
 def test_a_missing_cookie_file_is_a_clear_refusal_and_nothing_is_sent(env, board):
