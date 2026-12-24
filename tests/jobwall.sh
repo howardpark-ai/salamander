@@ -526,6 +526,7 @@ check("units, code, state and rule are gone", q.returncode == 0 and not os.path.
       and not os.path.exists(r("usr/local/lib/sala-jobs/code")) and not os.path.exists(p("nft.loaded")), q.stdout)
 check("every account it ever made is deleted", read(p("passwd")).strip() == "", read(p("passwd")))
 check("another's unit is left", os.path.exists(r("etc/systemd/system/theirs.service")))
+check("a removal is left on record, so that nothing installs it again by itself", os.path.isfile(r("etc/sala-jobs/removed")))
 sys.exit(1 if bad else 0)
 PY
 python3 "$T/run.py" || fail=1

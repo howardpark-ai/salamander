@@ -830,6 +830,8 @@ def after(cfg, job):
 def uninstall():
     if os.path.lexists(os.path.join(units_dir(), APPLIER_TIMER)):   # first, or the next pass builds it all again
         systemctl("disable", "--now", APPLIER_TIMER)
+    # whatever installs the applier reads this and leaves it off: a removal holds until someone deletes the file and installs it again
+    write(at("/etc/sala-jobs/removed"), "removed by jobwall.py remove: delete this file to install the applier again\n")
     names = walled_units()
     for name in sorted(names):
         systemctl("stop", name + ".service")

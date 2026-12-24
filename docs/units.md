@@ -333,7 +333,7 @@ A walled job runs as a system unit under a Linux user of its own, so it reads on
 - **Network:** an nftables table (`inet sala_jobs`) refuses a walled user every address of the machine, of private and shared ranges and of the networks the machine is on, but for DNS and the listed address and port pairs. Each unit loads it before it starts and does not start without it.
 - **Runs** are reported as a user job's are: the unit's root hook hands the result and the output to `sala job alert walled` on the admin account, which writes the run record, holds the failure for one retry and posts it; a one-off that succeeded is archived.
 - **Switching:** `sala job on|off` and the web switch write the record; the applier applies it within two minutes. An off job's timer stays enabled and is stopped, and an off file (`/var/lib/sala-jobs/off/<job>`) keeps a reboot from starting it. `sala job run` does not start a walled job.
-- **By hand:** `jobwall.py apply --dry-run` prints what would be built. `jobwall.py remove` takes the units, the users, their code and state, and the firewall rule away.
+- **By hand:** `jobwall.py apply --dry-run` prints what would be built. `jobwall.py remove` takes the units, the users, their code and state, and the firewall rule away, and leaves `/etc/sala-jobs/removed`: what installs the applier does not install it again while that file is there.
 
 ## A failed run reaches stackshot
 
