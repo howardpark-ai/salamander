@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # `salamander merge-tally` (lib/mergetally.sh, lib/mergetally.py), run through the real verb against a temporary folder of made-up pr-N.log files and a fake `gh`
 # on PATH that logs every call and answers from files in $FAKE_DIR. No network, no real release log. Kept because the owner reads this table to tell whether merges keep
-# pace with the requirements sent, and `--append-yesterday` writes its row to a file for good: a wrong day (KST against UTC), a merge counted twice, or a closed PR left in the
+# pace with the requirements sent: a wrong day (KST against UTC), a merge counted twice, or a closed PR left in the
 # pile would all read as a fact. Checks: the table of four days for six PRs (ready by the log's first start line, merged by the log's "merged" line or the merge queue's
 # line, merged by gh for a log without either, a closed unmerged PR leaving the pile, a PR gh cannot answer for staying in it); the one verdict line (merged against ready
 # over the finished days, the pile grown, grown over the last 3 days); gh asked only for the logs without a merged line and with the repo the log names; the release logs
-# unchanged; --append-yesterday writing the header and one row, and a second run adding nothing; --help, a bad --days and an unknown flag; no logs folder. Not checked:
+# unchanged; --help, a bad --days and an unknown flag; no logs folder. Not checked:
 # the real gh, GitHub, systemd.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -74,9 +74,6 @@ echo "== read-only, and a short window"
 out=$(mt 2>&1); [ "$(grep -c '^20' <<<"$out")" = 7 ] && ok "default: seven days" || bad "default window: $out"
 out=$(mt --days 1 2>&1); [ "$(grep -c '^20' <<<"$out")" = 1 ] && has "$out" "no finished day in the window yet" && ok "one day is today alone: no verdict" || bad "days 1: $out"
 
-echo "== --append-yesterday with gh failing: no row, non-zero, no file"
-out=$(mt --append-yesterday 2>&1); rc=$?
-[ "$rc" != 0 ] && [ ! -e "$STATE/merge-tally.tsv" ] && has "$out" "gh could not answer" && ok "gh fails for PR 5: nothing written, exit $rc, reason on stderr" || bad "refuse rc=$rc out=$out"
 echo '{"mergedAt":"0001-01-01T00:00:00Z","closedAt":"0001-01-01T00:00:00Z","state":"OPEN"}' > "$FAKE_DIR/gh.5"
 
 echo "== a log with no time is left out, with a note"
@@ -84,14 +81,9 @@ echo "no stamp here" > "$REL/pr-8.log"
 out=$(mt --days 2 2>&1); has "$out" "note: 1 log(s) with no time were left out" && ok "the timestamp-less log is named in a note" || bad "no note: $out"
 rm -f "$REL/pr-8.log"
 
-echo "== --append-yesterday"
-out=$(mt --append-yesterday 2>&1); rc=$?
-[ "$rc" = 0 ] && [ "$(cat "$STATE/merge-tally.tsv")" = "$(printf 'day\tready\tmerged\twaiting\twait_n\twait_p50_min\twait_p90_min\n%s\t2\t1\t3\t1\t1440\t1440' "$D1")" ] && ok "the header and yesterday's row" || bad "append rc=$rc out=$out file=$(cat "$STATE/merge-tally.tsv" 2>&1)"
-out=$(mt --append-yesterday 2>&1); [ "$(wc -l < "$STATE/merge-tally.tsv")" = 2 ] && has "$out" "already in" && ok "a second run adds nothing" || bad "second append: $out"
-
 echo "== the calls that are refused"
 out=$(mt --help 2>&1); rc=$?; [ "$rc" = 0 ] && has "$out" "usage: salamander merge-tally" && ok "--help: exit 0" || bad "help rc=$rc"
-for a in "--days" "--days x" "--days 0" "--bogus" "--days 3 --append-yesterday"; do
+for a in "--days" "--days x" "--days 0" "--bogus" "--append-yesterday"; do
     out=$(mt $a 2>&1); rc=$?
     { [ "$rc" = 2 ] && has "$out" "usage:"; } || { [ "$rc" = 2 ] && has "$out" "--days takes"; } && ok "'$a': exit 2" || bad "'$a': rc=$rc out=$out"
 done
@@ -118,8 +110,5 @@ has "$out" "minutes waited from ready to merged" && ok "the table says what it m
 echo '{"mergedAt":"'"$(at 2 04:00)"'","closedAt":"'"$(at 2 04:00)"'","state":"MERGED"}' > "$FAKE_DIR/gh.16"
 out=$(mt --days 5 2>&1); wt=$(grep "^wait $(day 2) " <<<"$out" | sed 's/^wait //')
 [ "$(tr -s ' ' <<<"$wt")" = "$(day 2) 1 120 120" ] && ok "gh's mergedAt gives a wait too (02:00 to 04:00: 120 min)" || bad "gh wait: $wt"
-rm -f "$STATE/merge-tally.tsv"
-out=$(mt --append-yesterday 2>&1); rc=$?
-[ "$rc" = 0 ] && [ "$(tail -1 "$STATE/merge-tally.tsv")" = "$(printf '%s\t0\t0\t0\t0\t-\t-' "$(day 1)")" ] && ok "an empty day appends zeros and dashes, no division by zero" || bad "empty append rc=$rc: $out $(cat "$STATE/merge-tally.tsv")"
 
 [ "$fail" = 0 ]

@@ -235,10 +235,10 @@
 #                                      lib/codex-review.py, docs/codex-review.md). Only the two repos it names; one review per head sha; a review passes the public scan
 #                                      before it is posted on a public repo. Never blocks or fails a merge or release: exit 0 for a valid call, one short line, log under
 #                                      ~/.local/state/salamander/codex-review/; SALA_CODEX_REVIEW=off turns it off. release.sh --run starts it detached for an open PR
-#   salamander merge-tally [--days N] | --append-yesterday
+#   salamander merge-tally [--days N]
 #                                      per Asia/Seoul day, from the release logs: PRs ready to merge, PRs merged, and the waiting pile at the day's end (default 7 days),
-#                                      then one line: merged >= ready, and did the pile grow. Read-only; --append-yesterday (the daily timer) adds yesterday's row to
-#                                      ~/.local/state/salamander/merge-tally.tsv (lib/mergetally.sh, lib/mergetally.py)
+#                                      then one line: merged >= ready, and did the pile grow. Read-only
+#                                      (lib/mergetally.sh, lib/mergetally.py)
 #   salamander mq add N… | status [--json] | drop N | pause | resume | wait N [--timeout S] | doctor   [--repo OWNER/NAME]
 #                                      our own merge queue for a repo without GitHub's (lib/mq.sh, lib/mq/, docs/mq.md): PRs wait in a line, each one is
 #                                      an entry stacked on the entry ahead, pushed as a queue/main/g<seq> branch and tested at once, a failed one is failed alone. Host file mode = "shadow" tests and writes

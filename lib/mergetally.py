@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """lib/mergetally.py -- `salamander merge-tally`: per KST day, how many PRs became ready to merge, how many merged, and the waiting pile.
 
-Read-only over the release logs (<state>/releases/pr-N.log); the one thing it writes is the daily row `--append-yesterday` adds to
-<state>/merge-tally.tsv. Standard library only; `gh` is a child process, run only for a PR whose log does not say it merged.
+Read-only over the release logs (<state>/releases/pr-N.log); it writes nothing. Standard library only; `gh` is a child process, run only for a PR whose log does not say it merged.
 
   ready    the PR's release started: the time of the first "release of PR #N starts" line of its log (else the log's first line).
   merged   the log's own line "merged" or "merged by GitHub's merge queue as <sha>"; with neither, `gh pr view N --json mergedAt`.
@@ -155,7 +154,6 @@ def verdict(prs, rows, today):
 def main(argv):
     ap = argparse.ArgumentParser(prog="salamander merge-tally", add_help=False)
     ap.add_argument("--days", type=int, default=7)
-    ap.add_argument("--append-yesterday", action="store_true")
     ap.add_argument("-h", "--help", action="store_true")
     a = ap.parse_args(argv)
     state = os.environ.get("SALA_STATE_DIR") or os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "salamander")
@@ -169,24 +167,6 @@ def main(argv):
     today = dt.datetime.now(KST).date()
     prs, notime = load(releases)
     bad = sum(1 for p in prs if p.unresolved)
-    if a.append_yesterday:
-        day = today - dt.timedelta(days=1)
-        out = os.path.join(state, "merge-tally.tsv")
-        have = open(out).read() if os.path.exists(out) else ""
-        if any(l.startswith(day.isoformat() + "\t") for l in have.splitlines()):
-            print("merge-tally: %s is already in %s" % (day, out))
-            return 0
-        if bad:
-            print("merge-tally: gh could not answer for %d PR(s) whose log has no merged line; no row written for %s, so a wrong waiting count is not kept" % (bad, day), file=sys.stderr)
-            return 1
-        _, r, m, w = tally(prs, day, day)[0]
-        n, p50, p90 = wait_stats(prs, day)
-        with open(out, "a") as f:
-            if not have:
-                f.write("day\tready\tmerged\twaiting\twait_n\twait_p50_min\twait_p90_min\n")
-            f.write("%s\t%d\t%d\t%d\t%d\t%s\t%s\n" % (day, r, m, w, n, fmt_min(p50), fmt_min(p90)))
-        print("merge-tally: %s ready %d merged %d waiting %d wait(n=%d p50=%s p90=%s min) -> %s" % (day, r, m, w, n, fmt_min(p50), fmt_min(p90), out))
-        return 0
     rows = tally(prs, today - dt.timedelta(days=a.days - 1), today)
     print("%-12s %6s %7s %8s" % ("day (KST)", "ready", "merged", "waiting"))
     for d, r, m, w in rows:

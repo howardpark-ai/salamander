@@ -1177,6 +1177,10 @@ def sc_status_and_default_repo():
     w.drive()
     r = w.mq("status")
     check("status lists what finished", "recently finished" in r.stdout and "tested" in r.stdout, r.stdout)
+    with open(os.path.join(w.cfg, "mergequeue", "acme__widgets.toml"), "w") as f:
+        f.write('mode = "off"\n')
+    r = w.mq("status")
+    check("with the mode off the finished entries are labelled as past", "past entries, history only" in r.stdout and "recently finished" not in r.stdout and "tested" in r.stdout, r.stdout)
     r = run(["bash", os.path.join(ROOT, "bin", "salamander"), "mq", "status"], w.env, cwd=w.d)
     check("no --repo and no origin: exit 2 with the reason", r.returncode == 2 and "--repo" in r.stderr, (r.returncode, r.stderr))
     r = w.mq("--help")
