@@ -2,11 +2,12 @@
 installed; GitHub CI runs it). The board is a tiny local page (helpers_board_stub.py) served by the test server on its own origin, never the real one.
 
 Held:
-  - every link of the rail's Board group (Open items, Closed; Project and Canvas are greyed and open nothing) opens its board page in the one frame, the address
-    becomes /board?<path> and the page is not reloaded; on a wide window the sidebar stays at the left, at 390 px the drawer's button and the tab bar stay and the frame
-    sits between them with nothing of the floating controls over it;
+  - every link of the rail's Board group (Open items, Closed; Project and Canvas are greyed and open nothing) opens its board page in the shell without the frame (the
+    board lists it), the address becomes /board?<path> and the page is not reloaded; on a wide window the sidebar stays at the left, at 390 px the drawer's button and
+    the tab bar stay and the page sits between them with nothing of the floating controls over it;
   - Chat to Board and back keeps the same page (a marker on window survives), and the browser's Back and Forward return to the same views;
-  - a reload on the board's address returns to the board view; a link clicked inside the frame moves the frame alone and the address follows it;
+  - a reload on the board's address returns to the board view; a link clicked inside the frame moves the frame alone and the address follows it (a reload then draws
+    a listed page without the frame);
   - a board on another origin is not framed: the rail's links stay plain links to its address, and the board's address of the shell opens the chat."""
 
 from __future__ import annotations
@@ -23,10 +24,10 @@ PHONE = (390, 844)
 FRAME = "document.getElementById('board-frame')"
 # the frame's own location, as "<path>|<hash>", once its document is loaded
 FRAME_AT = f"(() => {{ try {{ const w = {FRAME}.contentWindow; return w.document.readyState === 'complete' ? w.location.pathname + '|' + w.location.hash : ''; }} catch {{ return ''; }} }})()"
-# (rail link, where the page shows, the shell's address query); the board's home is the fragment's (its heading names "/"), the other pages the frame's (its path and hash)
+# (rail link, the page the fragment's heading names, the shell's address query); the frame tests below use a canvas, which the board has framed
 LINKS = [
-    ("open", BASE + "/open|", "?/open"),
-    ("done", BASE + "/closed|", "?/closed"),
+    ("open", "/open", "?/open"),
+    ("done", "/closed", "?/closed"),
 ]
 
 
@@ -48,6 +49,11 @@ def fragment_shows(browser, want: str) -> None:
         "[document.body.className, location.href, document.getElementById('board-fragment').innerHTML.slice(0, 200)]")
 
 
+def to_canvas(browser) -> None:
+    """The shell is moved to a canvas's address the way Back does (the rail's Canvas row is greyed)."""
+    browser.evaluate("history.pushState(null, '', location.pathname.replace(/\\/[^/]*$/, '') + '/board?/canvas/7'); dispatchEvent(new PopStateEvent('popstate')); ''")
+
+
 def frame_shows(browser, want: str) -> None:
     assert wait_for(browser, f"document.body.classList.contains('board-open') && {FRAME_AT} === {want!r}", 20.0), browser.evaluate(
         f"[document.body.className, location.href, {FRAME_AT}]")
@@ -55,13 +61,13 @@ def frame_shows(browser, want: str) -> None:
 
 @pytest.mark.parametrize("size", [pytest.param(WIDE, id="wide"), pytest.param(PHONE, id="phone")])
 @pytest.mark.parametrize("name, want, query", LINKS, ids=[x[0] for x in LINKS])
-def test_each_board_link_opens_its_page_in_the_frame_with_the_shells_controls_in_place(served, browser, monkeypatch, size, name, want, query):
+def test_each_board_link_opens_its_page_in_the_shell_with_the_shells_controls_in_place(served, browser, monkeypatch, size, name, want, query):
     phone = size == PHONE
     at(browser, served, monkeypatch, size)
     browser.evaluate("window.__marker = 'same page'; ''")
     open_link(browser, name, phone)
-    page = "board-fragment" if want == "/" else "board-frame"
-    (fragment_shows if want == "/" else frame_shows)(browser, want)
+    page = "board-fragment"
+    fragment_shows(browser, want)
     assert browser.evaluate("location.pathname.endsWith('/board') && location.search") == query
     assert wait_for(browser, "!document.body.classList.contains('side-open') && (document.getAnimations().forEach((a) => a.finish()), true)", 5.0), "the drawer stays open over the page"
     assert browser.evaluate("window.__marker") == "same page", "the page was reloaded"
@@ -83,14 +89,14 @@ def test_each_board_link_opens_its_page_in_the_frame_with_the_shells_controls_in
 def test_chat_to_board_and_back_keeps_the_page_and_back_and_forward_return_to_the_views(served, browser, monkeypatch):
     at(browser, served, monkeypatch, WIDE)
     browser.evaluate("window.__marker = 'same page'; ''")
-    open_link(browser, "done", False)
-    frame_shows(browser, BASE + "/closed|")
+    to_canvas(browser)
+    frame_shows(browser, BASE + "/canvas/7|")
     press(browser, "#v3-go-chat")
     assert wait_for(browser, "!document.body.classList.contains('board-open')", 15.0)
     assert browser.evaluate("window.__marker") == "same page"
     browser.evaluate("history.back(); ''")
-    frame_shows(browser, BASE + "/closed|")
-    assert browser.evaluate("location.search") == "?/closed"
+    frame_shows(browser, BASE + "/canvas/7|")
+    assert browser.evaluate("location.search") == "?/canvas/7"
     browser.evaluate("history.forward(); ''")
     assert wait_for(browser, "!document.body.classList.contains('board-open')", 15.0)
     assert browser.evaluate("window.__marker") == "same page", "a Back and a Forward reloaded the page"
@@ -98,19 +104,18 @@ def test_chat_to_board_and_back_keeps_the_page_and_back_and_forward_return_to_th
 
 @pytest.mark.parametrize("size", [pytest.param(WIDE, id="wide"), pytest.param(PHONE, id="phone")])
 def test_a_reload_on_the_boards_address_returns_to_the_board_view(served, browser, monkeypatch, size):
-    at(browser, served, monkeypatch, size)
-    open_link(browser, "done", size == PHONE)
-    frame_shows(browser, BASE + "/closed|")
+    at(browser, served, monkeypatch, size, path="/board?/canvas/7", ready="true")
+    frame_shows(browser, BASE + "/canvas/7|")
     browser.reload()
-    frame_shows(browser, BASE + "/closed|")
-    assert browser.evaluate("location.search") == "?/closed"
+    frame_shows(browser, BASE + "/canvas/7|")
+    assert browser.evaluate("location.search") == "?/canvas/7"
     assert browser.evaluate(SHOWN + ("(document.getElementById('v3-tabs'))" if size == PHONE else "(document.getElementById('sidebar'))"))
 
 
 def test_a_link_inside_the_frame_moves_the_frame_alone_and_the_address_follows_it(served, browser, monkeypatch):
     at(browser, served, monkeypatch, WIDE)
-    open_link(browser, "open", False)
-    frame_shows(browser, BASE + "/open|")
+    to_canvas(browser)
+    frame_shows(browser, BASE + "/canvas/7|")
     browser.evaluate("window.__marker = 'same page'; " + FRAME + ".contentDocument.getElementById('to-closed').click(); ''")
     frame_shows(browser, BASE + "/closed|")
     browser.evaluate("window.__marker = 'same page'; " + FRAME + ".contentDocument.getElementById('to-projects').click(); ''")
@@ -118,7 +123,7 @@ def test_a_link_inside_the_frame_moves_the_frame_alone_and_the_address_follows_i
     assert wait_for(browser, "location.search === '?/projects'", 10.0), browser.evaluate("location.href")
     assert browser.evaluate("window.__marker") == "same page"
     browser.reload()
-    frame_shows(browser, BASE + "/projects|")
+    fragment_shows(browser, "/projects")   # loaded by the shell, a listed page is drawn without the frame
 
 
 def test_a_board_on_another_origin_is_not_framed_and_its_links_stay_plain(served, browser, monkeypatch):

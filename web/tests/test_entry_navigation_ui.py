@@ -114,11 +114,13 @@ LINKS = [
     ("item", f"/{NAME}/items/7", "_blank", ("fragment", "/items/7")),
     ("item-same-window", f"/{NAME}/items/7", "", ("fragment", "/items/7")),
     ("item-query", f"/?item={NAME}/7", "_blank", ("fragment", "/items/7")),
-    ("brief", f"/{NAME}/items/7/brief", "_blank", ("frame", f"{BASE}/items/7/brief")),
+    ("brief", f"/{NAME}/items/7/brief", "_blank", ("fragment", "/items/7/brief")),
     ("canvas", f"/{NAME}/canvas/3", "_blank", ("frame", f"{BASE}/canvas/3")),
     ("canvas-query", f"/?board={NAME}&canvas=3&v=2", "", ("frame", f"{BASE}/canvas/3/versions/2")),
-    ("project", "/projects/demo", "", ("frame", f"{BASE}/projects/demo")),
-    *((p, f"/{NAME}/{p}", "_blank", ("frame", f"{BASE}/{p}")) for p in ("search", "open", "runners", "audits", "infra/demo")),
+    ("project", "/projects/demo", "", ("fragment", "/projects/demo")),
+    *((p, f"/{NAME}/{p}", "_blank", ("fragment", f"/{p}")) for p in ("search", "open", "runners")),
+    ("audits", f"/{NAME}/audits", "_blank", ("frame", f"{BASE}/audits")),   # its fragment has no script for Audit now
+    ("infra", f"/{NAME}/infra/demo", "_blank", ("frame", f"{BASE}/infra/demo")),   # a page the board's list does not name
     ("home", f"/{NAME}/", "_blank", ("fragment", "/")),
     ("temporary-item", f"/{NAME}/items/board-tmp-box-3", "_blank", ("fragment", "/items/board-tmp-box-3")),
     ("raw-canvas", f"/{NAME}/canvas/3/raw", "_blank", ("frame", f"{BASE}/canvas/3")),
@@ -163,7 +165,8 @@ def test_the_boards_view_has_no_logo_and_has_the_navigation(served, browser, mon
 def test_loading_the_boards_view_of_a_page_has_the_navigation(served, browser, monkeypatch, path, size):
     start(browser, served, monkeypatch, size)
     load(browser, served["url"] + "/board?" + path)
-    assert wait_for(browser, f"{NAV[size == PHONE]} && {FRAME} === {BASE + path!r}", 20.0), state(browser)
+    shown, want = (FRAME, BASE + path) if path in ("/audits", f"/{NAME}/") else (FRAGMENT, path)   # the Audits page is framed; the stub's folder written twice is no listed page
+    assert wait_for(browser, f"{NAV[size == PHONE]} && {shown} === {want!r}", 20.0), state(browser)
 
 
 @pytest.mark.parametrize("path, heading", [(BASE, "/"), (BASE + "/", "/"), (BASE + "/items/7", "/items/7")], ids=["home", "home-slash", "item"])

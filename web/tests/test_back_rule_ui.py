@@ -39,7 +39,7 @@ if(named()){p.dataset.k=named();p.hidden=false}}})()"""
 HOME = ('<div data-ss-fragment="1" data-title="stub board" data-lang="en" style="display:contents"><main><h1 id="where">/</h1>'
         '<p><a class="ir-link" id="row-own" href="/?item=a1" target="_blank" rel="noopener" style="display:block;line-height:44px">an item of this board</a>'
         f'<a class="ir-link" id="row-other" href="{BASE}?item=a2" style="display:block;line-height:44px">an item of another board</a>'
-        f'<a id="to-closed" href="{BASE}/closed" style="display:block;line-height:44px">a page of the board that is no part of the home</a></p></main>'
+        f'<a id="to-canvas" href="{BASE}/canvas/7" style="display:block;line-height:44px">a page of the board that is framed</a></p></main>'
         '<section id="brief" hidden style="position:fixed;left:0;right:0;top:120px;height:240px;background:#fff;color:#000;z-index:30">'
         '<button type="button" data-bact="close" style="padding:12px">close</button> <button type="button" id="brief-act" style="padding:12px">act</button> '
         '<button type="button" id="brief-next" style="padding:12px">next item</button></section>'
@@ -226,10 +226,10 @@ def test_the_top_menu_closed_by_its_button_leaves_no_entry_behind(advanced_phone
 
 def test_back_walks_the_board_pages_drawn_both_ways(phone):
     # the home is drawn in the shell, another page of the board in its frame: going between them adds no step of the frame's own
-    framed = "(() => { const f = document.getElementById('board-frame'); try { return document.body.classList.contains('board-open') && f.contentWindow.location.pathname.endsWith('/closed') && !!f.contentDocument.getElementById('where'); } catch { return false; } })()"
+    framed = "(() => { const f = document.getElementById('board-frame'); try { return document.body.classList.contains('board-open') && f.contentWindow.location.pathname.endsWith('/canvas/7') && !!f.contentDocument.getElementById('where'); } catch { return false; } })()"
     home = f"{BOARD_SHOWN} && location.search === ''"
     to_board(phone)
-    tap(phone, "#to-closed")
+    tap(phone, "#to-canvas")
     until(phone, framed)
     tap(phone, "#v3-tab-board")
     until(phone, home)

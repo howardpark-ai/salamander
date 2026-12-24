@@ -92,7 +92,7 @@ def test_nothing_lies_over_the_button_at_the_boards_top_right(served, browser, m
 
 @pytest.mark.parametrize("size", WIDE, ids=["1152", "1440"])
 def test_a_page_in_the_frame_starts_at_the_top_on_a_wide_screen(served, browser, monkeypatch, size):
-    board_at(browser, served, monkeypatch, size, False, path="/board?/closed")
+    board_at(browser, served, monkeypatch, size, False, path="/board?/canvas/7")
     assert wait_for(browser, "document.getElementById('board-frame').getBoundingClientRect().height > 0", 20.0)
     assert browser.evaluate("document.getElementById('board-frame').getBoundingClientRect().top") == 0
 

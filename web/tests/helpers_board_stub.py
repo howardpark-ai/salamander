@@ -3,17 +3,34 @@ heading that names its path, links to the others and the home page's four anchor
 
 from __future__ import annotations
 
+import re
+import time
+
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
 BASE = "/board-stub"
 ANCHORS = ["your-move", "agents-at-work", "queued-release", "waiting-list"]
 
 
-FRAGMENT_PATHS = ("/", "/items/")   # the pages the stub draws as a fragment for a shell (the home and an item page); the others are full pages only
+# what the board lists at /fragment-routes.json: the pages the stub draws as a fragment for a shell, and the ones a shell frames whole; any other page is a full page only
+PAGES = ["/", "/items/{id}", "/projects/{page}", "/items/{id}/brief", "/runners", "/closed", "/projects", "/audits", "/search", "/open"]
+BOXES = ["/canvas/{n}"]
+ROUTES_STATUS = 200                 # a test sets another to have a list that cannot be read
+BARE = "/items/bare/brief"          # listed, and answered with its article alone, no fragment
+MOVED = "state=old"                 # /open asked with this query is redirected to /open?state=mine
+AWAY = "state=away"                 # /open asked with this query is redirected to a fragment outside the board's address
 LEAKY = "/items/leaky"              # a fragment whose style holds the page-level rules a board's own page has (html, body, :root, bare tags, @media)
 LOCKED = "/items/locked"            # a bare 401 for a request that asks for the fragment, as a signed-out board answers it
+TALL = ["/open", "/closed", "/projects/alpha"]   # list pages long enough to scroll
+AUDIT_ENABLED = True                # a test sets False: no audit is configured
+AUDIT_STATUS = 200                  # a test sets 403: the reader is no admin
+AWAY_NOW = False                    # a test sets True: /open is redirected as if asked with AWAY
+SLOW = "slow=1"                     # a fragment asked with this query takes a while
+AUDIT_ANSWER = (202, "audit cued", "text/plain")   # what POST /audit/now answers: status, body, content type
+ROOT_LIST = False                   # a test with the board at the origin's root sets True: the list and the audit answer there too
+AUDITS_ASKED = []                   # one entry per POST to /audit/now
 
 
 LEAKY_CSS = (
@@ -40,6 +57,7 @@ def fragment(path: str) -> str:
     """The content-only form the board gives a shell (header X-Sala-Shell): one wrapper, the page's main, and a boot that defines SSI_init (here it only counts its calls and
     wires the one button that asks the shell to go to another item)."""
     anchors = "".join(f'<h2 id="{a}">{a}</h2><div style="height:900px"></div>' for a in ANCHORS) if path == "/" else ""
+    anchors += '<div style="height:2400px"></div>' if path in TALL else ""
     boot = ("(function(){window.SSI_nav=function(h,r){var e=new CustomEvent('ssi:navigate',{cancelable:true,detail:{href:h,replace:!!r}});"
             "document.dispatchEvent(e);return e.defaultPrevented};"
             "window.SSI_init=function(root){window.__ssi=(window.__ssi||0)+1;var b=root.querySelector('#nav-btn');"
@@ -47,13 +65,36 @@ def fragment(path: str) -> str:
     style = f"<style data-ss-style>{LEAKY_CSS if path == LEAKY else BOARD_CSS}</style>" + ("<i id=\"ss-probe\"></i>" if path == LEAKY else "")
     return (f'<div data-ss-fragment="1" data-title="stub board {path}" data-lang="en" style="display:contents">{style}<main id="top"><h1 id="where">{path}</h1><div class="cards"><a>one</a><a>two</a><a>three</a></div>'
             f'<p><a id="to-item" href="{BASE}/items/a1">item</a> <a id="to-closed" href="{BASE}/closed">closed</a> <a id="to-home" href="{BASE}/">home</a> '
+            f'<a id="to-canvas" href="{BASE}/canvas/7">canvas</a> '
             f'<a id="bad-hash" href="#%E0%A4%A">bad anchor</a> '
             f'<button id="nav-btn" type="button">next item</button></p>{FORM}{anchors}</main><script data-ss-boot>{boot}</script></div>')
 
 
 def page(request: Request) -> Response:
-    path = request.url.path[len(BASE):] or "/"
-    if request.headers.get("x-sala-shell") == "1" and (path == "/" or path.startswith(FRAGMENT_PATHS[1])):
+    path = (request.url.path[len(BASE):] if request.url.path.startswith(BASE) else request.url.path) or "/"
+    if not request.url.path.startswith(BASE) and not (ROOT_LIST or request.url.path == "/elsewhere/open"):
+        return Response(status_code=404)
+    if path == "/audit/status":
+        if AUDIT_STATUS != 200:
+            return Response("refused", status_code=AUDIT_STATUS, media_type="text/plain")
+        return JSONResponse({"enabled": AUDIT_ENABLED, "running": False})
+    if path == "/audit/now" and request.method == "POST":
+        AUDITS_ASKED.append(path)
+        status, body, kind = AUDIT_ANSWER
+        return Response(body, status_code=status, media_type=kind)
+    if path == "/fragment-routes.json":
+        body = {"pages": [{"route": r, "fragment_url": r, "title": r} for r in PAGES], "boxes": [{"route": r, "box_url": r, "title": r} for r in BOXES]}
+        return JSONResponse(body, status_code=ROUTES_STATUS)
+    listed = any(re.fullmatch(re.sub(r"\{\w+\}", "[^/]+", r), path) for r in PAGES)
+    if request.headers.get("x-sala-shell") == "1" and (listed or path.startswith("/items/") or path == "/elsewhere/open"):
+        if path == BARE:
+            return HTMLResponse('<article class="bitem">brief</article>')
+        if path == "/open" and request.url.query == MOVED:
+            return RedirectResponse(f"{BASE}/open?state=mine", status_code=302)
+        if request.url.query == SLOW:
+            time.sleep(1.5)
+        if path == "/open" and (request.url.query == AWAY or AWAY_NOW):
+            return RedirectResponse("/elsewhere/open", status_code=302)
         if path == LOCKED:
             return Response(status_code=401, headers={"Cache-Control": "no-store", "Vary": "X-Sala-Shell"})
         return HTMLResponse(fragment(path), headers={"Vary": "X-Sala-Shell"})
@@ -68,5 +109,7 @@ def add_board_stub(app) -> None:
     """The stub's routes, in front of the app's own (a path of the stub is no page of the app)."""
     if not hasattr(app, "router"):   # a test that wraps the app (a proxy in front) serves no board
         return
+    for at in ("/fragment-routes.json", "/infra/{key}", "/audit/status", "/elsewhere/open"):   # outside the board's folder: 404 unless a test asks (page)
+        app.router.routes.insert(0, Route(at, page))
     app.router.routes.insert(0, Route(BASE, page))
-    app.router.routes.insert(0, Route(BASE + "/{rest:path}", page))
+    app.router.routes.insert(0, Route(BASE + "/{rest:path}", page, methods=["GET", "POST"]))

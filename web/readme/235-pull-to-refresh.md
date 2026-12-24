@@ -21,7 +21,7 @@ tap and a drag that starts in a field stay the browser's.
 | Sidebar | the session list, the open and unread counts, the marks and the version rows; the drawer stays open |
 | The chat's two lists | what waits on the owner and what is on it |
 
-- **Board**: the home and an item page (the fragment) are fetched again in place; a framed board page is reloaded. A page that holds something typed or picked
+- **Board**: a page drawn without a frame (the fragment) is fetched again in place; a framed board page is reloaded. A page that holds something typed or picked
   and not sent, or has an item's sheet open, is left as it is, and the indicator shows a lock. A failed fetch leaves the page on screen. The board is framed only
   when it is served from the app's own origin; otherwise its links leave the app and the browser's own pull applies.
 - **Chat and a session's thread**: a drag down there scrolls to older messages, which load by themselves.

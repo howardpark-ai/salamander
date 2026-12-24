@@ -2,7 +2,7 @@
 installed; GitHub CI runs it). The board is the tiny local stand-in (helpers_board_stub.py). Beside test_v3_board_frame_ui.py (each rail link, one at a time) and
 test_v3_board_fragment_ui.py (the fragment's moves), this file holds what they leave open:
 
-  - a board address opened cold (the home, an item page, a page in the frame) shows the shell's chrome ONCE, at 1280 and at 390 px: one left rail on a wide window with
+  - a board address opened cold (the home, an item page, a list page, a canvas in the frame) shows the shell's chrome ONCE, at 1280 and at 390 px: one left rail on a wide window with
     no tab bar and no drawer button, one drawer (left edge) with its button and one tab bar at the foot on a phone; none of it comes from the board's page, whether that is the
     fragment inside the shell or the page in the frame;
   - from Chat to a board route and back, then to the board again, the shell is ONE page: a marker on window survives and the rail, the drawer's button and the tab bar are each
@@ -26,8 +26,9 @@ SIZES = [pytest.param(WIDE, id="wide"), pytest.param(PHONE, id="phone")]
 ROUTES = [
     ("home", "/board?/", "fragment", "/"),
     ("item", "/board?/items/a1", "fragment", "/items/a1"),
-    ("closed", "/board?/closed", "frame", BASE + "/closed|"),
-    ("projects", "/board?/projects", "frame", BASE + "/projects|"),
+    ("closed", "/board?/closed", "fragment", "/closed"),
+    ("projects", "/board?/projects", "fragment", "/projects"),
+    ("canvas", "/board?/canvas/7", "frame", BASE + "/canvas/7|"),
 ]
 FRAME_AT = "((f) => { try { const l = f.contentWindow.location; return l.pathname + '|' + l.hash; } catch { return ''; } })(document.getElementById('board-frame'))"
 WHERE = "(document.querySelector('#board-fragment #where') || {}).textContent"
@@ -82,7 +83,7 @@ def test_chat_to_a_board_route_and_back_keeps_one_shell_instance(served, browser
     at(browser, served, monkeypatch, size)
     browser.evaluate("window.__marker = 'same page'; ''")
     for _ in range(2):   # the Closed route, then the Open items route (Project and Canvas are greyed, they open nothing), each from Chat and back to Chat
-        for link, kind, want in (("done", "frame", BASE + "/closed|"), ("open", "frame", BASE + "/open|")):
+        for link, kind, want in (("done", "fragment", "/closed"), ("open", "fragment", "/open")):
             if phone:
                 open_drawer(browser)
             press(browser, f"#v3-board-{link}")
