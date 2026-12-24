@@ -1,0 +1,14 @@
+# One request on sala-job-door.socket, run as the second user. Fill in @SECOND_USER@ and @LOGIN_USER@ (web/README.md).
+[Unit]
+Description=One request of the second user's job command (sala-job-door)
+X-Model-Lane=none
+X-Project=sala/salamander
+CollectMode=inactive-or-failed
+
+[Service]
+User=@SECOND_USER@
+ExecStart=/usr/local/libexec/sala-job-door --socket @LOGIN_USER@
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=120

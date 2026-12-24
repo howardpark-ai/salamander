@@ -44,7 +44,7 @@ def box(env, tmp_path):
     stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> {shlex.quote(str(log))}\necho "done there"\n')
     stub.chmod(0o755)
     written = time.time() - 60
-    prefix = f"sudo -n -u {USER} {JB.DOOR} "
+    prefix = f"else sudo -n -u {USER} {JB.DOOR} "     # the branch for a machine without the socket; test_jobs_door_socket.py runs both
 
     class Box:
         sent: list[str] = []
@@ -63,13 +63,13 @@ def box(env, tmp_path):
             self.sent.append(command)
             if self.answer is not None:
                 return self.answer
-            assert command.startswith(prefix) and argv[-2] == PEER
+            assert prefix in command and command.endswith("; fi") and argv[-2] == PEER
             out, code = io.StringIO(), []
             with pytest.MonkeyPatch.context() as mp, contextlib.redirect_stdout(out):
                 mp.setenv("SALA_WEB_SALA_CMD", str(stub))
                 mp.setattr(DOOR.os, "chdir", lambda path: None)
                 mp.setattr(DOOR.os, "execve", lambda exe, args, e: code.append(JB.act(args[4:])))
-                DOOR.main(shlex.split(command[len(prefix):]))
+                DOOR.main(shlex.split(command.split(prefix)[1].removesuffix("; fi")))
             return code[0], out.getvalue()
 
     there = Box()

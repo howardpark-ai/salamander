@@ -18,24 +18,34 @@ The command replaces the file in one step and leaves it mode 0640: the writer, t
 
 **What the rows say.** They are *View only* (a second user's timers get a switch and a *Run now* button only as *Jobs of a second user* sets up): no switch, no run button, no run list, the same Status, Job, Schedule, Machine, Latest result and board. A second user's job is named `machine (user)` and is a row of its own even when the login user has a job of that name. A task name that two machines hold is one row, as a job of two machines is: it lists both, and a failed result on either shows. A disabled task has no next run. A running task's record keeps nothing of the run before, so it reads *running now*; a task whose last run was ended from outside (`0x00041306`) reads *stopped*, not *failed*.
 
-**Jobs of a second user.** The page can switch and run that user's timers through one command, `sala-job-door` (`web/src/sala_web/job_door.py`). It takes exactly `on|off|run NAME --by WHO` and refuses everything else: no shell, no other verb, no path, no setting from the caller's environment, and it does not run as root. It runs `sala job` from that user's `~/salamander`, so NAME must be in that user's own job list and the line of who and when goes to that user's `job-switch.log`, with `caller`, the account that came in through sudo, beside the WHO it claims. Each switch or run writes two lines, `"result": "started"` before the job is touched and `"done"` or `"failed"` after, so one cut off by a signal still leaves the first. The door sets its own umask and refuses to act under a file-size limit, so neither stops the log being written. A switch shows on the page at once, before the status file is next written. That user's run lists are not read.
+**Jobs of a second user.** The page can switch and run that user's timers through one command, `sala-job-door` (`web/src/sala_web/job_door.py`). It takes exactly `on|off|run NAME --by WHO` and refuses everything else: no shell, no other verb, no path, no setting from the caller's environment, and it does not run as root. It runs `sala job` from that user's `~/salamander`, so NAME must be in that user's own job list and the line of who and when goes to that user's `job-switch.log`, with `caller`, the account that asked, beside the WHO it claims. Each switch or run writes two lines, `"result": "started"` before the job is touched and `"done"` or `"failed"` after, so one cut off by a signal still leaves the first. The door sets its own umask and refuses to act under a file-size limit, so neither stops the log being written. A switch shows on the page at once, before the status file is next written. That user's run lists are not read.
 
-**Install**, on the peer machine, once: a root-owned copy of the command, taken from the merged commit, and one sudo rule. Then on the machine that serves the page set `SALA_JOBS_STATUS_USER=<second-user>` and restart sala-web.
+**Install**, on the peer machine, once, by an administrator: a root-owned copy of the command, taken from the merged commit, and the socket that reaches it. Then on the machine that serves the page set `SALA_JOBS_STATUS_USER=<second-user>` and restart sala-web.
 
 ```
 d=$(mktemp -d)
 git -C <checkout> show <merged-commit>:web/src/sala_web/job_door.py > "$d/door"
+for u in sala-job-door.socket sala-job-door@.service; do
+  git -C <checkout> show "<merged-commit>:web/contrib/$u" | sed 's/@LOGIN_USER@/<login-user>/; s/@SECOND_USER@/<second-user>/' > "$d/$u"
+done
 sudo install -D -o root -g root -m 0755 "$d/door" /usr/local/libexec/sala-job-door
-echo '<login-user> ALL=(<second-user>) NOPASSWD: /usr/local/libexec/sala-job-door' > "$d/rule"
-sudo visudo -cf "$d/rule" && sudo install -o root -g root -m 0440 "$d/rule" /etc/sudoers.d/sala-job-door
-rm "$d/door" "$d/rule" && rmdir "$d"
-sudo -n -u <second-user> /usr/local/libexec/sala-job-door   # as <login-user>: prints the usage line
+sudo install -o root -g root -m 0644 "$d/sala-job-door.socket" "$d/sala-job-door@.service" /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now sala-job-door.socket
+rm "$d/door" "$d/sala-job-door.socket" "$d/sala-job-door@.service" && rmdir "$d"
 ```
 
-`<login-user>` is the account the page reaches the machine as. The second user needs a `~/salamander` checkout or link and lingering (`loginctl enable-linger`). The door runs the code of that checkout, so update it to the release that holds this door: an older one writes no `caller` and only one line, after the switch.
+Then, as `<login-user>`, ask for a job that does not exist. The answer is JSON with `"rc": 1` and words saying there is no such job, and nothing is changed:
 
-**What the rule trusts.** Only the door is a root-owned copy. What it loads at run time is the second user's own: the code in their `~/salamander` (`web/src`, `bin/`, `lib/`), their `~/.config/salamander/config`, their user units and the scripts those run, and Python's user packages in `~/.local`. This setup assumes that `<login-user>` may already act as `<second-user>`, as an account with full sudo can; the rule then gives it nothing new. If the rule is meant to be the limit, `<login-user>`'s sudo must be this one command, and it must be able to write none of those files and no folder or link on the way to one.
+```
+python3 -I ~/salamander/web/src/sala_web/job_door.py send run no-such-job --by check
+```
 
-A changed `job_door.py` is installed again the same way.
+`<login-user>` is the account the page reaches the machine as; only it can open the socket, and both its `~/salamander` checkout and the installed copy need to hold the socket code. The second user needs a `~/salamander` checkout or link and lingering (`loginctl enable-linger`). The door runs the code of that checkout, so update it to the release that holds this door: an older one writes no `caller` and only one line, after the switch. A refused request is told to the journal of `sala-job-door@`, not to the caller.
+
+**The sudo rule** is the older way in, which the page still takes where `/run/sala-job-door.sock` is not there: `<login-user> ALL=(<second-user>) NOPASSWD: /usr/local/libexec/sala-job-door` in `/etc/sudoers.d/sala-job-door`. With the socket answering, remove that file.
+
+**What the socket or the rule trusts.** Only the door and the two units are root-owned copies. What it loads at run time is the second user's own: the code in their `~/salamander` (`web/src`, `bin/`, `lib/`), their `~/.config/salamander/config`, their user units and the scripts those run, and Python's user packages in `~/.local`. This setup assumes that `<login-user>` may already act as `<second-user>`, as an account with full sudo can; either one then gives it nothing new. If it is meant to be the limit, `<login-user>` must have no sudo but the rule (none at all with the socket), and it must be able to write none of those files and no folder or link on the way to one.
+
+A changed `job_door.py` or unit is installed again the same way, followed by `sudo systemctl restart sala-job-door.socket`.
 
 **When a source does not answer.** The page never waits for one: it reads each behind the page and keeps the answer 60 seconds. A machine that cannot be read, or a file that is old, keeps its last rows, the result column reads *not reached* (a failure stays *failed*, with *not reached* under it on a phone) and a note names the machine. One that has never answered has no rows, only the note. The other machine's own rows, read over ssh, are kept the same way.

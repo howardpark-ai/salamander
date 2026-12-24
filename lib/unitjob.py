@@ -12,7 +12,7 @@ Standard library only, no model call anywhere; run as `python3 -I -S unitjob.py 
                                  and a drop-in beside the timer; never `systemctl disable`, which would delete the link of a linked unit), on starts it again;
                                  every change appends two lines to <state folder>/job-switch.log, `result` "started" before anything is touched and
                                  "done" or "failed" after it: a JSON object with switched_at, switched_by, name, machine, account, enabled, from, to,
-                                 result (and caller, the account that came in through sudo). `run NAME` starts the service once, from "-", to "run"
+                                 result (and caller, the account that came in through sudo or the second user's job socket). `run NAME` starts the service once, from "-", to "run"
   list [--unplaced]   our timers (not shipped by a package): name, repo, schedule, lane, project, runs with (servers, sessions, home or unplaced), in git yes/no, scope, state (on or off);
                                  --unplaced: only the jobs with no valid placement
   set-project NAME PROJECT [--checkout DIR] [--quiet]   write X-Project=PROJECT into the service's git file (replacing one, or after X-Model-Lane=); prints what to commit
@@ -794,7 +794,7 @@ def log_switch(who, name, was, now, result):
         account = getpass.getuser()
     except Exception:
         account = "unknown"
-    sudo = os.environ.get("SUDO_USER")     # who is claimed is `switched_by`; this is the account sudo saw
+    sudo = os.environ.get("SUDO_USER")     # who is claimed is `switched_by`; this is the account sudo (or job_door.py's socket) saw
     line = json.dumps({"switched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "switched_by": who, "name": name, "machine": socket.gethostname(),
                        "account": account, "enabled": (now if result == "done" else was) != "off", "from": was, "to": now,
                        "result": result, **({"caller": sudo} if sudo else {})}, ensure_ascii=False) + "\n"

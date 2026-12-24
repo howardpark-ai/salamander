@@ -1,0 +1,18 @@
+# The job command of a second user (web/src/sala_web/job_door.py), for the login user alone. A system unit, installed by an
+# administrator on the peer machine with @LOGIN_USER@ filled in (web/README.md, *Jobs of a second user*).
+[Unit]
+Description=Socket of the second user's job command (sala-job-door)
+
+[Socket]
+ListenStream=/run/sala-job-door.sock
+# only this user (and root) can connect; the door checks the peer's uid again
+SocketUser=@LOGIN_USER@
+SocketGroup=root
+SocketMode=0600
+Accept=yes
+MaxConnections=4
+# a stopped socket leaves no file behind, so the page's command does not take it for an installed one
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
