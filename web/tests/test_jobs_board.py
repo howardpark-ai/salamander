@@ -79,7 +79,7 @@ def test_a_row_has_the_nine_things_the_page_shows(tmp_path):
     assert r["use"] == "Run the watchdog: the queue, the heals and the post-boot report"
     assert (r["machine"], r["state"], r["lane"], r["owner"], r["schedule"]) == (MINE, "on", "subscription-1", "projects/demo", "every 2 min")
     assert r["next"] == FAKE["timers"][0]["next"]
-    assert set(r) == {"name", "use", "use_ko", "machine", "state", "switchable", "lane", "owner", "group", "schedule", "plain_parts", "next", "last", "held", "kind", "flags", "flow", "lane_note"}
+    assert set(r) == {"name", "use", "use_ko", "machine", "state", "switchable", "lane", "owner", "group", "schedule", "plain_parts", "next", "last", "held", "kind", "flags", "flow", "lane_note", "walled"}
     assert r["held"] is False
 
 
@@ -912,3 +912,15 @@ def test_a_viewer_of_one_board_gets_no_record_row_of_another(env, tmp_path):
         time.sleep(0.02)
     assert [(j["name"], j["board"]) for j in out["jobs"]] == [("near-done", "board-a")]
     assert "farbox" not in json.dumps(out) and "otherbox" not in json.dumps(out)
+
+
+def test_a_walled_job_is_switchable_and_its_state_is_the_appliers_off_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("SALA_WALL_STATE_DIR", str(tmp_path / "walls"))
+    walled = {**FAKE["timers"][0], "scope": "system", "walled": True, "name": "walled-thing.timer", "held": True}
+    mark_off(tmp_path, "walled-thing")   # the user switch's marker says nothing about a walled job
+    row = JB.job_rows({"timers": [walled]}, tmp_path, MINE)[0]
+    assert (row["walled"], row["switchable"], row["state"], row["held"]) == (True, True, "on", True)
+    (tmp_path / "walls" / "off").mkdir(parents=True)
+    (tmp_path / "walls" / "off" / "walled-thing").write_text("")
+    row = JB.job_rows({"timers": [walled]}, tmp_path, MINE)[0]
+    assert (row["state"], row["next"], row["held"]) == ("off", None, False)

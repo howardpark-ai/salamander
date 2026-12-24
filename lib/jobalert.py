@@ -3,6 +3,8 @@
 
 Standard library only, no model call; run as `python3 -I -S jobalert.py <verb> …` by lib/job.sh.
 
+  alert walled UNIT   what a walled job's root hook (lib/jobwall.py `after`) runs after every run, the run's output on stdin: writes the run record,
+                      closes a failure on success, and on a first failure prints `retry` (the hook starts the unit again 5 minutes later) instead of posting
   alert failed UNIT   what systemd/sala-job-failed@.service runs when UNIT fails. The first failure of a user oneshot unit posts nothing: the marker
                       `failed/UNIT` in the state folder says `retrying` and a transient timer (systemd-run) runs `alert retry UNIT` 5 minutes later. A failure
                       while the marker says so, and any failure of a unit that is not run again (no_retry_reason), posts ONE call,
@@ -34,7 +36,7 @@ SALA_STACKSHOT_DIR (as for `sala job check`), SALA_UNIT_PROJECT_MAP (the project
 job-flow.tsv is), SALA_JOB_ALERT_FALLBACK (a project page key: where a failure goes when its X-Project= is no project page), SALA_PROJECT_RECORD / SALA_ROSTER_FILE / SALA_RECORD_LIVE (where the
 record and the roster are read, lib/stackshot_record.py), SALA_JOB_SYSTEMD_RUN (systemd-run), SALA_JOB_RETRY_DELAY (5min) and SALA_JOB_SWEEP_TIMER (sala-watch.timer), both for tests only.
 """
-import fnmatch, json, os, re, shlex, socket, sys, time
+import fnmatch, json, os, re, shlex, signal, socket, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)   # run with -I -S: the script's folder is not on the path by itself
@@ -59,7 +61,7 @@ ONFAILURE_LINE = "OnFailure=sala-job-failed@%n.service"
 STOPPOST_LINE = "ExecStopPost=-%h/salamander/bin/salamander job alert ok %n"
 UNIT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:_.@\\-]{0,200}$")   # a unit name: also the marker's file name, so no slash and no leading dot
 USAGE = {"check-alerts": "usage: sala job check-alerts [--quiet]",
-         "alert": "usage: sala job alert failed UNIT | sala job alert ok UNIT | sala job alert retry UNIT | sala job alert sweep   (run by systemd: OnFailure=, ExecStopPost=, the retry's timer, sala watch; docs/units.md)",
+         "alert": "usage: sala job alert failed UNIT | sala job alert walled UNIT | sala job alert ok UNIT | sala job alert retry UNIT | sala job alert sweep   (run by systemd: OnFailure=, ExecStopPost=, the retry's timer, sala watch; docs/units.md)",
          "set-alert": "usage: sala job set-alert NAME [--checkout DIR] [--quiet]"}
 
 
@@ -411,10 +413,10 @@ def alert_failed(unit):
     post_failed(unit, when, project)
 
 
-def show(unit, *props):
-    """`systemctl --user show` of those properties as a dict; {} when it does not answer."""
+def show(unit, *props, scope=("--user",)):
+    """`systemctl show` (the user manager's, unless scope is ()) of those properties as a dict; {} when it does not answer."""
     u = uj()
-    p = u.run(u.systemctl_argv("--user", "show", *[w for name in props for w in ("-p", name)], unit), 10)
+    p = u.run(u.systemctl_argv(*scope, "show", *[w for name in props for w in ("-p", name)], unit), 10)
     return dict(l.split("=", 1) for l in p.stdout.splitlines() if "=" in l) if p.returncode == 0 else {}
 
 
@@ -449,7 +451,7 @@ def alert_retry(unit):
 
 
 def is_running(unit):
-    got = show(unit, "ActiveState", "Job")
+    got = show(unit, "ActiveState", "Job", scope=() if uj().walled_unit(unit) else ("--user",))
     return got.get("ActiveState") in ("activating", "active", "reloading", "deactivating") or bool(got.get("Job"))
 
 
@@ -500,7 +502,53 @@ def alert_ok(unit):
     remove_marker(unit)
 
 
-ALERT_VERBS = {"failed": alert_failed, "ok": alert_ok, "retry": alert_retry}
+def alert_walled(unit):
+    """A walled job is a system unit under its own user, which cannot write here: its root hook hands this account the run's result and output. The record
+    line, the one retry (printed as `retry`: only root can start the unit) and the failure are a user job's."""
+    import jobrun
+    result = os.environ.get("SERVICE_RESULT", "success")
+    status = os.environ.get("EXIT_STATUS", "")
+    code, sig = 0, 0
+    if os.environ.get("EXIT_CODE") == "exited" and status.isdigit():
+        code = int(status)
+    elif os.environ.get("EXIT_CODE") in ("killed", "dumped"):
+        sig = int(getattr(signal, "SIG" + status, 0))
+        code = 128 + sig
+    if result != "success" and code == 0:   # it did not get to run, or systemd ended it (a timeout): no status of its own
+        code = 1
+    end = time.time()
+    try:
+        start = float(os.environ.get("SALA_WALL_STARTED") or end)
+    except ValueError:
+        start = end
+    tail = jobrun.Tail()
+    for line in sys.stdin.read().splitlines():
+        tail.line(line[:jobrun.LINE_MAX], False)
+    job = jobrun.job_of(unit)
+    try:
+        jobrun.append_record(job, jobrun.record_of(job, start or end, end, code, sig, tail, True))
+    except Exception as e:   # noqa: BLE001 - the record is a courtesy: the failure is reported all the same
+        log("%s: no run record written: %s" % (unit, e))
+    if result == "success":
+        alert_ok(unit)
+        return
+    if read_marker(unit) is None:
+        timer = os.environ.get("SALA_JOB_SWEEP_TIMER") or SWEEP_TIMER
+        if code == EX_CONFIG:
+            why = "it exited %d: another run is no use" % EX_CONFIG
+        else:
+            why = flow_refusal(unit)
+        if not why and uj().run(uj().systemctl_argv("--user", "is-active", "--quiet", timer), 10).returncode != 0:
+            why = "%s is not active: nothing would report a retry that is lost" % timer
+        if not why and write_marker(unit, iso_z(end), project_of(unit), RETRYING):
+            log("%s failed: it runs once more, nothing posted yet" % unit)
+            print("retry")
+            return
+        log("%s failed: no retry, posting now (%s)" % (unit, why or "the marker could not be written"))
+    post_failed(unit, iso_z(end), project_of(unit))
+
+
+ALERT_VERBS = {"failed": alert_failed, "ok": alert_ok, "retry": alert_retry, "walled": alert_walled}
 
 
 def cmd_alert(args):

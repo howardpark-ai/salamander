@@ -395,6 +395,20 @@ def in_git(path, repos, script):
     return False, "%s is a plain file (%s), not a symlink into a git repo and not a copy of a git file" % (base, where), None, "not-git"
 
 
+def walled(stext):
+    """Whether a service's text is a walled job's: the unit the root applier wrote (lib/jobwall.py)."""
+    return bool(last_value(unit_sections(stext), "Unit", "X-Sala-Wall"))
+
+
+def walled_unit(unit):
+    return walled(read_text(os.path.join(system_dir(), unit)))
+
+
+def wall_off(name):
+    """Whether the applier has a walled job switched off (SALA_WALL_STATE_DIR: where it keeps that)."""
+    return os.path.lexists(os.path.join(os.environ.get("SALA_WALL_STATE_DIR") or "/var/lib/sala-jobs", "off", name))
+
+
 def scan(repos):
     """Our timers: [{scope, timer, service, timer_path, service_path, text, ...}] from the two unit folders. A timer whose file (or its
     service's) resolves under /usr/ or /lib/ is a package's and left out; a timer with no readable service unit is left out."""
@@ -458,6 +472,8 @@ def gaps_of(row, repos):
 def find_gaps(repos):
     found = []
     for row in scan(repos):
+        if walled(row["stext"]):   # written from the approved list, not from a repo's unit files
+            continue
         repo, rec = owner_of(row, repos)
         for code, text in gaps_of(row, repos):
             found.append({"unit": row["timer"], "scope": row["scope"], "code": code, "text": text, "repo": repo, "builder": rec["builder"],
@@ -700,8 +716,9 @@ def cmd_list(args):
         states = [in_git(row["service_path"], repos, row["script"]), in_git(row["timer_path"], repos, row["script"])]
         repo = next((r for _, _, r, _ in states if r), None) or (repo_of(row["script"], repos) if row["script"] else None)
         git_ok = all(ok for ok, _, _, _ in states)
-        rows.append((row["timer"][:-6], repo or "-", "; ".join(row["schedule"]) or "-", row["lane"] or "-", row["project"] or "-", placed, "yes" if git_ok else "no", row["scope"],
-                     "off" if row["scope"] == "user" and is_off(row["timer"][:-6]) else "on"))
+        name, in_wall = row["timer"][:-6], walled(row["stext"])
+        rows.append((name, repo or "-", "; ".join(row["schedule"]) or "-", row["lane"] or "-", row["project"] or "-", placed, "-" if in_wall else "yes" if git_ok else "no", row["scope"],
+                     "off" if (wall_off(name) if in_wall else row["scope"] == "user" and is_off(name)) else "on"))
     head = ("NAME", "REPO", "SCHEDULE", "LANE", "PROJECT", "RUNS WITH", "IN GIT", "SCOPE", "STATE")
     w = [max(len(str(x[i])) for x in rows + [head]) for i in range(len(head))]
     for r in [head] + rows:
@@ -849,6 +866,8 @@ def cmd_switch(args, to):
     row = next((r for r in scan(load_repos()) if r["timer"] == name + ".timer"), None)   # sala job's own list: ours, not a package's
     if row is None:
         die("no job %r in `sala job list`: sala job switches only the jobs it lists" % name, verb, 1)
+    if walled(row["stext"]):
+        return switch_walled(name, to, switch_who(o.get("by")), verb)
     if row["scope"] != "user":
         die("%s is a system-scope job: sala never uses root; switch it yourself, as root" % name, verb, 1)
     was = "off" if is_off(name) else "on"
@@ -886,6 +905,26 @@ def cmd_switch(args, to):
             die("could not start %s.timer: %s" % (name, one_line(r.stderr)[:200]), verb, 1)
     log_switch(who, name, was, to, "done")
     say("%s switched %s (was %s)" % (name, to, was))
+    return 0
+
+
+def switch_walled(name, to, who, verb):
+    """A walled job is switched in its record on the board server: the root applier reads it and starts or stops the timer. There is no
+    "already on" here: the off file says what the applier did last, not what the record says."""
+    argv = record_client()
+    if argv is None:
+        die("%s is a walled job: its switch is written to its record on the board server, and records are off or there is no client here" % name, verb, 1)
+    was = "off" if wall_off(name) else "on"
+    call = ["post", "job", "put", name, "--machine", this_host(), "--enabled", "yes" if to == "on" else "no"]
+    log_switch(who, name, was, to, "started")
+    p = record_call(argv, call + ["--switched-by", who])
+    if p.returncode != 0 and "switched_by" in p.stderr:   # the server takes a member's or an agent's name only
+        p = record_call(argv, call)
+    if p.returncode != 0:
+        log_failed(who, name, was, to)
+        die("the record of %s was not written: %s" % (name, one_line(p.stderr or p.stdout)[:300] or "exit %s" % p.returncode), verb, 1)
+    log_switch(who, name, was, to, "done")
+    say("%s: its record says %s; the applier applies it within two minutes" % (name, to))
     return 0
 
 
@@ -1348,6 +1387,8 @@ def cmd_remove(args):
     files = [f for f in files if os.path.lexists(f)]
     if any(is_packaged(os.path.realpath(f)) for f in files):
         die("%s is a package's unit, not ours: sala job never removes it" % name, "remove", 1)
+    if scope == "system" and walled_unit(name + ".service"):
+        die("%s is a walled job: it comes from the approved list, and the applier removes it once it is out of that list" % name, "remove", 1)
     # where the repo copies are, and the checkout they go from
     repo_files, ck_repo = [], None
     for f in files:

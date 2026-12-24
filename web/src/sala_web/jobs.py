@@ -73,6 +73,14 @@ def off_names(state_dir: Path) -> set[str]:
         return set()
 
 
+def wall_off_names() -> set[str]:
+    """The walled jobs the root applier has switched off (lib/jobwall.py; SALA_WALL_STATE_DIR: where it keeps that)."""
+    try:
+        return {p.name for p in (Path(os.environ.get("SALA_WALL_STATE_DIR") or "/var/lib/sala-jobs") / "off").iterdir() if NAME_RE.match(p.name)}
+    except OSError:
+        return set()
+
+
 def last_result(row: dict) -> dict | None:
     """The newest finished run: the run record's, else systemd's own word for the last run; while a run is under way and there is no record, the
     run before it from the journal, else "running" with the time this run began. None when there is none."""
@@ -90,13 +98,14 @@ def last_result(row: dict) -> dict | None:
 def job_rows(reading: dict, state_dir: Path, machine: str, epochs: bool = False) -> list[dict]:
     """The rows of one machine from a Schedules reading and its state folder. `epochs`: each last run carries its time as a number beside its
     words, so a reader can word it again later (`reword`)."""
-    off = off_names(state_dir)
+    off, wall_off = off_names(state_dir), wall_off_names()
     rows = []
     for t in reading.get("timers") or []:
         name = str(t.get("name") or "").removesuffix(".timer")
         if not name:
             continue
-        is_off = t.get("scope") == "user" and name in off
+        walled = bool(t.get("walled"))   # a system unit under its own user: its switch is written to its record, and only root can start it by hand
+        is_off = name in wall_off if walled else t.get("scope") == "user" and name in off
         nxt = None if is_off else t.get("next")
         last = last_result(t)
         if last and epochs:
@@ -104,7 +113,7 @@ def job_rows(reading: dict, state_dir: Path, machine: str, epochs: bool = False)
             last = {**last, "epoch": ran} if ran else last
         rows.append({
             "name": name, "use": t.get("summary") or "", "use_ko": t.get("summary_ko") or "", "machine": machine, "state": "off" if is_off else "on",
-            "switchable": t.get("scope") == "user", "held": bool(t.get("held")), "lane": t.get("lane"), "owner": t.get("project"),
+            "switchable": walled or t.get("scope") == "user", "walled": walled, "held": bool(t.get("held")) and not (walled and is_off), "lane": t.get("lane"), "owner": t.get("project"),
             "group": t.get("group"), "schedule": t.get("plain") or "", "plain_parts": t.get("plain_parts"), "next": nxt, "last": last,
             "kind": "timer", "flags": t.get("flags") or [], "flow": t.get("flow"), "lane_note": t.get("lane_note"),
         })
@@ -364,10 +373,10 @@ def arrange(out: dict, table: dict[str, str], allowed: set[str] | None = None) -
         if allowed is not None and board_name not in allowed:
             continue
         rows.append({**rep, "board": board_name, "machines": [c["machine"] for c in (running or pool)],
-                     "machine": own["machine"], "state": own["state"], "switchable": bool(own.get("switchable")), "held": bool(on) and not running,
+                     "machine": own["machine"], "state": own["state"], "switchable": bool(own.get("switchable")), "walled": bool(own.get("walled")), "held": bool(on) and not running,
                      "stale": any(c.get("stale") for c in copies), "readonly": all(c.get("readonly") for c in copies),
                      "copies": [{"machine": c["machine"], "state": c["state"], "held": bool(c.get("held")), "next": c.get("next"), "last": c.get("last"),
-                                 "stale": bool(c.get("stale")), "readonly": bool(c.get("readonly")), "switchable": bool(c.get("switchable")), "noruns": bool(c.get("noruns"))} for c in copies]})
+                                 "stale": bool(c.get("stale")), "readonly": bool(c.get("readonly")), "switchable": bool(c.get("switchable")), "walled": bool(c.get("walled")), "noruns": bool(c.get("noruns"))} for c in copies]})
     every = allowed is None or allowed >= {*table.values(), ""}
     return {**out, "jobs": rows, "machines": out["machines"] if every else seen_machines(out["machines"], rows)}
 

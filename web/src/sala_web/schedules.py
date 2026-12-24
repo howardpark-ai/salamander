@@ -1058,8 +1058,9 @@ def collect_scope(scope: str, run: Runner, repos: Repos, roots: list[str], repo_
         script_root = repos.root_of(script) if script else None
         uroots = [*roots, *([script_root] if script_root else [])]
         groots = known_roots(repos, [*(repo_roots or []), *uroots])
-        sfile = unit_file_state(svc.get("FragmentPath", ""), repos, uroots, groots)
-        tfile = unit_file_state(tprops.get("FragmentPath", ""), repos, uroots, groots)
+        walled = scope == "system" and bool(re.search(r"^X-Sala-Wall=\S", scat, re.M))   # lib/jobwall.py wrote it from the approved list: no git file to compare
+        sfile, tfile = [{"path": f, "link": None, "rendered": None, "problem": None} if walled else unit_file_state(f, repos, uroots, groots)
+                        for f in (svc.get("FragmentPath", ""), tprops.get("FragmentPath", ""))]
         lane = model_lane(scat)
         project = model_project(scat)
         project = project_map().get(project, project) if project else project   # SALA_UNIT_PROJECT_MAP
@@ -1093,7 +1094,7 @@ def collect_scope(scope: str, run: Runner, repos: Repos, roots: list[str], repo_
         sched = timer_schedule(tcat, tprops)
         plain, plain_parts = read_schedule(sched)
         rows.append({
-            "scope": scope, "name": t["unit"], "service": sname, "held": held, "description": (desc := svc.get("Description") or tprops.get("Description", "")),
+            "scope": scope, "walled": walled, "name": t["unit"], "service": sname, "held": held, "description": (desc := svc.get("Description") or tprops.get("Description", "")),
             "summary": summary_of(desc, t["unit"]), "summary_ko": korean.get(t["unit"].removesuffix(".timer")), "project": project,
             "runs": {"command": os.path.basename(argv[0]) if argv else "", "script": tilde(script) if script else "",
                      "line": tilde(runs) if runs else ""},
