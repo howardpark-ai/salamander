@@ -26,6 +26,7 @@ import pytest
 from conftest import CHAT_READY, NAME
 from sala_web import app as A
 
+SLOW_S = 4
 STRIP = "(() => { const b = document.getElementById('update-banner'); return !!b && !b.hidden && b.offsetHeight > 0; })()"
 CHECK = "checkVersion().then(() => ({ strip: %s, styles: upd.styles, loaded: LOADED_STYLES, marker: window.__marker === 1 }))" % STRIP
 
@@ -104,6 +105,39 @@ def test_a_style_only_change_is_applied_in_place(static_copy, served, browser):
     # a second check with nothing new swaps nothing
     again = browser.evaluate(CHECK)
     assert again["strip"] is False and again["styles"] == got["styles"]
+
+
+HREFS = "[...document.querySelectorAll('link[rel=stylesheet][href^=\"static/\"]')].map((l) => l.getAttribute('href').split('?v=')[1])"
+
+
+@pytest.fixture
+def slow_first_version(monkeypatch):
+    """The server's first read of `sala --version` takes seconds, so the answer that pays for it comes in after later ones."""
+    read = A.SalaVersion._attempt
+    monkeypatch.setattr(A.SalaVersion, "_attempt", lambda self: (time.sleep(SLOW_S), read(self))[1])
+
+
+def test_an_answer_that_comes_in_late_does_not_bring_the_old_styles_back(slow_first_version, static_copy, served, browser):
+    open_chat(served, browser)   # the page's first api/config, or its stream's, is still being answered
+    style = static_copy / "style.css"
+    style.write_text(style.read_text() + "\n:root { --page-version-probe: 12px; }\n")
+    got = browser.evaluate(CHECK)
+    assert got["styles"] != got["loaded"], got
+    time.sleep(SLOW_S + 2)   # the late answer is in
+    assert browser.evaluate("upd.styles") == got["styles"]
+    assert set(browser.evaluate(HREFS)) == {got["styles"]}
+
+
+def test_an_old_style_version_from_a_stream_does_not_bring_the_old_styles_back(static_copy, served, browser):
+    open_chat(served, browser)
+    style = static_copy / "style.css"
+    style.write_text(style.read_text() + "\n:root { --page-version-probe: 12px; }\n")
+    got = browser.evaluate(CHECK)
+    assert wait_for(browser, "getComputedStyle(document.documentElement).getPropertyValue('--page-version-probe').trim() === '12px'")
+    browser.evaluate("state.es.dispatchEvent(new MessageEvent('version', { data: JSON.stringify({ version: LOADED_VERSION, styles: LOADED_STYLES }) })); ''")
+    time.sleep(1)
+    assert browser.evaluate("upd.styles") == got["styles"]
+    assert set(browser.evaluate(HREFS)) == {got["styles"]}
 
 
 def test_the_suffix_the_zone_and_the_shell_names_follow_the_server_without_a_reload(static_copy, served, browser, monkeypatch):
