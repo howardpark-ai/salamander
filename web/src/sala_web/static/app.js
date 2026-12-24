@@ -3325,7 +3325,7 @@ function showBoardPage() {
     setHarnessPage(false);
     setJobsPage(false);
     markBoardView(true);
-    $("#title .name").textContent = tl("v3.menu.board");
+    $("#title .name").textContent = boardName(here());
     clearHeaderBadges();
     layoutHeader();
     updateJump();
@@ -3335,15 +3335,19 @@ function showBoardPage() {
   boardTitle();
   renderSidebar();
 }
+// the menu's word for a board view: the runners page has a sidebar entry of its own, every other page is the Board's
+const boardName = (view) => tl(SalaAddress.board.runners(view) ? "v3.menu.runners" : "v3.menu.board");
 // the tab is named by the shown board page's own title (an item's number and title); the board's home, and a page still on its way, by the menu's word
 function boardTitle() {
   if (!document.body.classList.contains("board-open")) return;
+  const name = boardName(boardAt);
+  $("#title .name").textContent = name;
   let t = "";
   if (!/^#board=\/?(\?|%23|$)/.test(boardAt)) {
     if (document.body.classList.contains("board-fragment")) t = SalaBoardFragment.title();
     else try { const f = $("#board-frame"); if (SalaAddress.board.view(f.contentWindow.location) === boardAt) t = f.contentDocument.title; } catch { /* a page of another origin in the frame */ }
   }
-  setTitle(t || tl("v3.menu.board"));
+  setTitle(t || name);
 }
 // the fragment's own moves are the shell's (go), and one it cannot have falls back to the frame
 if (window.SalaBoardFragment) SalaBoardFragment.init({
@@ -3414,7 +3418,7 @@ function retitle() {
   else if (on("new-open")) sdMode();
   else if (on("jobs-open")) { setTitle(tl("jobs.title")); $("#title .name").textContent = tl("jobs.title"); }
   else if (on("harness-open")) { setTitle(tl("ui.hx.title")); $("#title .name").textContent = tl("ui.hx.title"); }
-  else if (on("board-open")) { boardTitle(); $("#title .name").textContent = tl("v3.menu.board"); }
+  else if (on("board-open")) boardTitle();
   else if (on("search-open")) { setTitle(tl("common.search")); $("#title .name").textContent = tl("common.search"); }
   else if (state.current && state.selected) updateHeader(state.current);
   else {
