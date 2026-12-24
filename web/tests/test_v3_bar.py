@@ -54,7 +54,7 @@ def test_the_page_has_the_two_buttons_once_with_the_ids_the_markup_gives_them_an
     plain = re.sub(r"<!--(v3|chatboot|home)-->.*?<!--/\1-->\n?", "", INDEX.read_text(), flags=re.S)
     assert sorted(set(ids(page)) - {"v3-bar", "v3-bar-strip", "v3-bar-end"}) == sorted(set(ids(plain))), "the bar adds three ids and nothing is taken away"
     assert len(ids(page)) == len(ids(plain)) + 3
-    assert ids(page).index("top") < ids(page).index("v3-bar") < ids(page).index("chat-pane"), "the bar is the header's place, over the panes"
+    assert ids(page).index("shell-top") < ids(page).index("v3-bar") < ids(page).index("chat-pane"), "the bar is the header's place, over the panes"
 
 
 def test_every_piece_of_the_bar_in_index_html_is_inside_a_v3_block(client):
@@ -99,7 +99,7 @@ def test_every_rule_of_the_sheet_sits_under_the_v3_attribute():
 
 def test_the_header_is_hidden_and_the_buttons_are_at_least_as_big_as_a_finger_needs_in_the_sheet():
     css = re.sub(r"/\*.*?\*/", "", BAR_CSS.read_text(), flags=re.S)
-    assert re.search(r'html\[data-ui="v3"\] header#top \{ display: none; \}', css)
+    assert re.search(r'html\[data-ui="v3"\] header#shell-top \{ display: none; \}', css)
     assert re.search(r"width: 36px;[^}]*height: 36px", css)
 
 

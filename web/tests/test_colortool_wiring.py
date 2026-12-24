@@ -247,8 +247,8 @@ def test_the_preview_rules_repeat_the_declarations_of_the_rules_they_stand_for()
     mirrored = dict(re.findall(r'"(\.ct-prev[^{"]*)\{([^}]*)\}"', WIRING.read_text(encoding="utf-8")))
     css = (STATIC / "style.css").read_text(encoding="utf-8")
     sessions = (STATIC / "sessions.css").read_text(encoding="utf-8")
-    originals = {".ct-prev .pill": css.split("#top .pill {", 1)[1],
-                 ".ct-prev .pill.role-front": css.split("#top .pill.role-front {", 1)[1],
+    originals = {".ct-prev .pill": css.split("#shell-top .pill {", 1)[1],
+                 ".ct-prev .pill.role-front": css.split("#shell-top .pill.role-front {", 1)[1],
                  ".ct-prev .sp-tag": sessions.split("#overview-pane .sp-tag {", 1)[1],
                  ".ct-prev .sp-eff.eff-max": sessions.split("#overview-pane .sp-eff.eff-max {", 1)[1]}
     assert set(mirrored) - {".ct-prev"} == set(originals)
@@ -504,7 +504,7 @@ def test_the_dark_page_draws_the_shipped_labels_and_disabled_buttons(served, bro
     go(browser, served["url"] + "/", ready="document.readyState === 'complete'")
     got = browser.evaluate("""(() => {
       const mk = (parent, tag, cls) => { const e = document.createElement(tag); e.className = cls; e.textContent = 'x'; parent.appendChild(e); return e; };
-      const top = document.getElementById('top') || document.body, sr = mk(document.body, 'div', 'x'); sr.id = 'search-pane';
+      const top = document.getElementById('shell-top') || document.body, sr = mk(document.body, 'div', 'x'); sr.id = 'search-pane';
       const els = { ucount: mk(document.body, 'span', 'ucount'), front: mk(top, 'span', 'pill role-front'), hit: mk(sr, 'span', 'se-role front') };
       const out = {};
       for (const [k, e] of Object.entries(els)) { const s = getComputedStyle(e); out[k] = [s.color, s.backgroundColor, parseFloat(s.borderTopWidth) > 0 ? s.borderTopColor : null, s.boxShadow]; }

@@ -130,7 +130,7 @@
 #chat, #overview-pane, #search-pane, #new-pane { scrollbar-gutter: stable; }
 
 /* two buttons. Main: the composer's solid button, in the theme color, one to a form. Secondary: sala's lighter button, firmed up: full text color, an outline at 3:1 */
-#overview-pane .sp-btn, .shell-btn, #se-more, .se-chip, .ns-link, .ns-chip {
+#overview-pane .sp-btn, .shell-btn, #shell-se-more, .se-chip, .ns-link, .ns-chip {
   box-sizing: border-box; min-height: var(--ctl); height: auto; padding: 4px 12px; border: 1px solid var(--faint); border-radius: 8px; background: transparent;
   color: var(--text); font: inherit; font-size: 13px; line-height: 1.2; font-weight: 400; gap: 8px; }
 .send-btn { width: var(--ctl); height: var(--ctl); border: 0; border-radius: 8px; background: var(--accent-solid, var(--accent)); color: var(--accent-on-solid, var(--accent-text)); }
@@ -149,7 +149,7 @@
   #overview-pane .q-head, #overview-pane .q-head-end { gap: 4px; } }
 
 /* tags: tinted, no outline, 4 px corners, never a button */
-#top .pill, #overview-pane .sp-pill { border: 0 !important; border-radius: 4px; height: 20px; line-height: 20px; padding: 0 8px; font-size: 12px; font-weight: 500; }
+#shell-top .pill, #overview-pane .sp-pill { border: 0 !important; border-radius: 4px; height: 20px; line-height: 20px; padding: 0 8px; font-size: 12px; font-weight: 500; }
 
 /* links: no underline until hover, as on stackshot */
 .md a[href], .bubble a[href], details.fold pre a[href], #ov-machines a { text-decoration: none; }
@@ -255,7 +255,7 @@
       <span data-i18n="ui.banner.updated">sala was updated.</span>
       <button id="reload-btn" class="slim-touch" type="button" data-i18n="common.reload">Reload</button>
     </div>
-    <header id="top">
+    <header id="shell-top">
       <!-- the sidebar's toggle: fixed at the top left on a wide screen (over the title bar and the sidebar, never moving), in the bar on a phone -->
       <button id="side-open" class="icon-btn" aria-label="Show session list" data-i18n-aria-label="ui.hdr.showList" aria-controls="sidebar" aria-expanded="false" title="Show sidebar" data-i18n-title="ui.hdr.showSidebar"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
       <!-- the title bar: a three-column grid,
@@ -266,7 +266,7 @@
            toggle under them. The name never gives way while anything else is still in the bar: the Shell button, then Reload,
            then the status badge leave for the ⋯ menu, one at a time, as the name needs the room (app.js, "header: the name
            first"); on a narrow phone that is all three. -->
-      <div id="title"><span class="who"><span class="dot"></span><span class="name">Select a session</span></span><div id="top-end" class="top-end"><span id="conn" class="conn" role="status" hidden data-i18n="ui.hdr.reconnecting">Reconnecting…</span><span id="top-status" class="top-status" data-word="Status" data-i18n-word="common.status"></span>
+      <div id="title"><span class="who"><span class="dot"></span><span class="name">Select a session</span></span><div id="top-end" class="top-end"><span id="shell-conn" class="conn" role="status" hidden data-i18n="ui.hdr.reconnecting">Reconnecting…</span><span id="top-status" class="top-status" data-word="Status" data-i18n-word="common.status"></span>
       <!-- the installed app has no browser bar: a reload of its own, always here (the banner's shows only for a new
            build); it keeps the composer's draft as the banner's button does. Icon only in the bar (the label is its
            aria-label and tooltip); a row with the word in the ⋯ menu when it has folded there (style.css) -->
@@ -460,11 +460,11 @@
          each box is what that box adds to the answer, given the other group's boxes -->
     <section id="search-pane" class="pane" aria-label="Search" data-i18n-aria-label="common.search">
       <div id="se-page" class="sp se-page">
-        <form id="se-form" class="se-controls" aria-label="Search filters" data-i18n-aria-label="ui.se.filters" autocomplete="off">
+        <form id="shell-se-form" class="se-controls" aria-label="Search filters" data-i18n-aria-label="ui.se.filters" autocomplete="off">
           <!-- the query, the sidebar box's twin: prefilled from the address; Enter searches again with the filters below (search.js) -->
           <div class="se-q">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-            <input id="se-query" type="search" name="q" maxlength="200" placeholder="Search" data-i18n-placeholder="common.search" aria-label="Search the transcripts" data-i18n-aria-label="ui.side.searchLabel" enterkeyhint="search" spellcheck="false" autocapitalize="off">
+            <input id="shell-se-query" type="search" name="q" maxlength="200" placeholder="Search" data-i18n-placeholder="common.search" aria-label="Search the transcripts" data-i18n-aria-label="ui.side.searchLabel" enterkeyhint="search" spellcheck="false" autocapitalize="off">
           </div>
           <div class="se-scope" id="se-scope" role="group" aria-label="Search" data-i18n-aria-label="common.search" hidden>
             <button type="button" class="se-chip" data-in="all" aria-pressed="true" data-i18n="ui.hx.all">All</button>
@@ -504,7 +504,7 @@
           <h2 id="se-chat-head" class="se-head" hidden><span data-i18n="ui.hdr.chat">Chat</span> <small id="se-chat-range"></small><span class="exp"><button type="button" class="exp-help" aria-expanded="false" aria-controls="exp-srch-chat-note" data-i18n-aria-label="ui.explain" aria-label="More about this"><span class="q" aria-hidden="true">?</span></button><span class="exp-pop" id="exp-srch-chat-note" role="note" hidden data-i18n="srch.chat.note">This machine's conversations, over the range picked under Chat (the last 6 hours unless changed).</span></span></h2>
           <div id="se-summary" class="se-summary" role="status"></div>
           <ol id="se-hits" class="se-hits"></ol>
-          <button id="se-more" class="se-more" type="button" hidden></button>
+          <button id="shell-se-more" class="se-more" type="button" hidden></button>
         </div>
         <div id="se-board" hidden>
           <h2 class="se-head"><span data-i18n="v3.bar.board">Board</span> <small data-i18n="srch.board.allTime">All time</small><span class="exp"><button type="button" class="exp-help" aria-expanded="false" aria-controls="exp-srch-board-note" data-i18n-aria-label="ui.explain" aria-label="More about this"><span class="q" aria-hidden="true">?</span></button><span class="exp-pop" id="exp-srch-board-note" role="note" hidden data-i18n="srch.board.note">Every board you are on: items, history, projects and sessions. The board's own search answers. Back returns here.</span></span></h2>

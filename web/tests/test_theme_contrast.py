@@ -158,7 +158,7 @@ def test_the_accent_and_the_links_are_the_icons_orange():
 def test_front_and_metered_use_call_and_never_the_accent():
     """The front badge and the metered lane use --call, never the accent token (both are the one orange now, so the token alone tells them apart in the CSS);
     the Ultra lane's blue is untouched."""
-    front = CSS.split("#top .pill.role-front {", 1)[1].split("}", 1)[0]
+    front = CSS.split("#shell-top .pill.role-front {", 1)[1].split("}", 1)[0]
     assert "var(--call)" in front and "var(--accent)" not in front
     assert re.search(r"\.lane-api\s*\{\s*--lane:\s*var\(--call\);\s*\}", CSS)
     assert "#search-pane .se-role.front" in (STATIC / "search.css").read_text(encoding="utf-8")

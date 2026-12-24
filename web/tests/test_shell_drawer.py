@@ -38,7 +38,7 @@ STATE = r"""
   const box = (e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height }; };
   const d = q("#shell-drawer"), btn = q("#shell-btn");
   return { btn: box(btn), btnShown: getComputedStyle(btn).display !== "none", expanded: btn.getAttribute("aria-expanded"), title: btn.title,
-           label: getComputedStyle(q(".shell-label")).display, bar: box(q("#top")),
+           label: getComputedStyle(q(".shell-label")).display, bar: box(q("#shell-top")),
            hidden: d.hidden, drawer: d.hidden ? null : box(d), scrim: getComputedStyle(q("#shell-scrim")).display,
            composer: box(q("#composer")), composerShown: getComputedStyle(q("#composer")).display !== "none",
            frames: [...document.querySelectorAll("#shell-term iframe")].map((f) => f.getAttribute("src")), open: document.body.classList.contains("shell-open"),

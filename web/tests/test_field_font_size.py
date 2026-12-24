@@ -110,7 +110,7 @@ def assert_all_16px(browser, where: str, must: tuple[str, ...] = (), width: int 
     return got
 
 
-PAGE_FIELDS = ("#input", "#side-q", "#se-query", "#se-from", "#se-to", "#ns-filter", "#ns-name", "#ns-mandate",
+PAGE_FIELDS = ("#input", "#side-q", "#shell-se-query", "#se-from", "#se-to", "#ns-filter", "#ns-name", "#ns-mandate",
                "#ns-model-other", "#ns-lane", "#ns-model", "#ns-effort", "#sd-project", "#sd-agents", "#sd-name", "#sd-mandate")
 
 
@@ -151,7 +151,7 @@ def test_a_new_field_cannot_slip_under_16px_the_query_finds_a_field_added_at_run
 VIEWS = {
     "new session": ("#ns-filter", "#ns-name", "#ns-mandate", "#ns-model-other", "#ns-lane", "#ns-model", "#ns-effort"),
     "quick session": ("#sd-project", "#sd-agents", "#sd-name", "#sd-mandate"),
-    "search page": ("#side-q", "#se-query", "#se-from", "#se-to"),
+    "search page": ("#side-q", "#shell-se-query", "#se-from", "#se-to"),
     "usage explorer": ("#ex-sa", "#ex-sb"),
 }
 
@@ -169,7 +169,7 @@ def open_view(view: str, served, browser, width: int) -> None:
         from helpers_search_ui import prepare
         prepare(served)
         open_search_page(served, browser, "#search?q=zebra&hours=6&front=1&messages=1", width=width, prepared=True)
-        until(browser, "document.querySelector('#se-form').getClientRects().length", "the search page")
+        until(browser, "document.querySelector('#shell-se-form').getClientRects().length", "the search page")
         browser.evaluate("document.querySelector('#se-range [data-hours=\"dates\"]').click(); 1")       # the date boxes
         until(browser, "document.querySelector('#se-from').getClientRects().length", "the date boxes")
     elif view == "usage explorer":

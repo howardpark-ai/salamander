@@ -7,7 +7,7 @@
 
 /* the header: hidden, not removed (app.js still writes the title and the status into it). Its sidebar toggle, the name, the status badge and the
    busy dot are in it, so none is drawn (the Shell button was moved out of it, to the bar: v3-bar.js) */
-html[data-ui="v3"] header#top { display: none; }
+html[data-ui="v3"] header#shell-top { display: none; }
 
 html[data-ui="v3"] #v3-bar {
   position: relative;   /* the menu is placed from the buttons' box, the bar sits over the thread */

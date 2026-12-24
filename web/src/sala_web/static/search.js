@@ -1,7 +1,7 @@
 "use strict";
 /* Search: the sidebar's search box (#side-search, on every page) and the Search results page (#search-pane, a page of its own at
    /search?q=…). Enter in the box opens the page, in a new tab where the browser allows it (app.js), with the box's defaults: the last 6 hours, front agents only, messages only. The page
-   is the results list under its own query box (#se-query) and the When / Agents / Content filters; Enter in that box runs the search again
+   is the results list under its own query box (#shell-se-query) and the When / Agents / Content filters; Enter in that box runs the search again
    with the filters as they are, and an empty query does nothing, as in the sidebar's box. The query and every filter are in the
    address (the same parameters api/search takes), so a reload, Back and a shared link open the same search; changing a filter runs
    the search again and rewrites the address in place (no new history entry: Back still leaves the page). The search runs ON THE
@@ -89,7 +89,7 @@ function fillForm(f) {
   $in("#se-to").value = f.to;
   setRange(f.hours);
   se.in = f.in;
-  for (const box of [$in("#se-query"), document.getElementById("side-q")]) if (box && document.activeElement !== box) box.value = f.q;
+  for (const box of [$in("#shell-se-query"), document.getElementById("side-q")]) if (box && document.activeElement !== box) box.value = f.q;
 }
 
 /* run the search f describes; a newer one cancels the one still running */
@@ -130,9 +130,9 @@ function rerun() {
 
 /* Enter in the page's own box: the query changes, the filters stay; the address follows in place, as for a filter. Empty: nothing, as in the sidebar's box */
 function rerunQuery() {
-  const q = $in("#se-query").value.trim().slice(0, 200);
+  const q = $in("#shell-se-query").value.trim().slice(0, 200);
   if (!q) return;
-  $in("#se-query").value = q;   // trimmed, as the address will have it
+  $in("#shell-se-query").value = q;   // trimmed, as the address will have it
   const f = { ...readForm(), q };
   if (f.hours === "dates" && !f.from) return;
   bd.q = null;                  // Enter asks the board again too
@@ -345,7 +345,7 @@ function render() {
 }
 
 function renderChat(scope) {
-  const sum = $in("#se-summary"), list = $in("#se-hits"), more = $in("#se-more");
+  const sum = $in("#se-summary"), list = $in("#se-hits"), more = $in("#shell-se-more");
   drawCounts();
   $in("#se-think-note").hidden = !$in("#se-thinking").checked;
   const d = se.data;
@@ -381,8 +381,8 @@ let bound = false;
 function bind() {
   if (bound) return;
   bound = true;
-  $in("#se-form").addEventListener("submit", (e) => e.preventDefault());
-  $in("#se-query").addEventListener("keydown", (e) => {
+  $in("#shell-se-form").addEventListener("submit", (e) => e.preventDefault());
+  $in("#shell-se-query").addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || e.isComposing) return;
     e.preventDefault();
     rerunQuery();
@@ -393,7 +393,7 @@ function bind() {
   for (const id of ["#se-from", "#se-to"]) $in(id).addEventListener("change", () => { if (se.hours === "dates") rerun(); });
   for (const b of BOXES) $in("#se-" + b).addEventListener("change", () => { $in("#se-think-note").hidden = !$in("#se-thinking").checked; rerun(); });
   for (const c of document.querySelectorAll("#search-pane #se-scope [data-in]")) c.addEventListener("click", () => setScope(c.dataset.in));
-  $in("#se-more").addEventListener("click", () => { if (layout() === "all") setScope("chat"); else { se.shown += PAGE; render(); } });
+  $in("#shell-se-more").addEventListener("click", () => { if (layout() === "all") setScope("chat"); else { se.shown += PAGE; render(); } });
   $in("#se-board-more").addEventListener("click", () => { if (se.in === "all") setScope("board"); else { bd.shown += PAGE; render(); } });
 }
 

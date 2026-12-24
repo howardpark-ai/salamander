@@ -61,13 +61,18 @@ def fragment(path: str) -> str:
     boot = ("(function(){window.SSI_nav=function(h,r){var e=new CustomEvent('ssi:navigate',{cancelable:true,detail:{href:h,replace:!!r}});"
             "document.dispatchEvent(e);return e.defaultPrevented};"
             "window.SSI_init=function(root){window.__ssi=(window.__ssi||0)+1;var b=root.querySelector('#nav-btn');"
-            "if(b)b.onclick=function(){SSI_nav('" + BASE + "/items/b2')}}})()")
+            "if(b)b.onclick=function(){SSI_nav('" + BASE + "/items/b2')};"
+            "root.querySelectorAll('.audit-run').forEach(function(a){a.onclick=function(){fetch('" + BASE + "/audit/now',{method:'POST'})}})}})()")
+    # as on the board's Audits fragment, its cards carry two Audit now buttons of their own, wired by its script
+    runs = "".join(f'<button type="button" class="audit-run" id="{i}">Audit now</button>' for i in ("audit-now", "audit-now-page")) if path == "/audits" else ""
+    # ids the board's own pages carry: every one has the connection notice, and the search page its filter form, box and "more" link
+    ids = '<div id="conn" hidden></div>' + ('<form id="se-form"><input id="se-query" type="hidden"></form><a id="se-more"></a>' if path == "/search" else "")
     style = f"<style data-ss-style>{LEAKY_CSS if path == LEAKY else BOARD_CSS}</style>" + ("<i id=\"ss-probe\"></i>" if path == LEAKY else "")
     return (f'<div data-ss-fragment="1" data-title="stub board {path}" data-lang="en" style="display:contents">{style}<main id="top"><h1 id="where">{path}</h1><div class="cards"><a>one</a><a>two</a><a>three</a></div>'
             f'<p><a id="to-item" href="{BASE}/items/a1">item</a> <a id="to-closed" href="{BASE}/closed">closed</a> <a id="to-home" href="{BASE}/">home</a> '
             f'<a id="to-canvas" href="{BASE}/canvas/7">canvas</a> '
             f'<a id="bad-hash" href="#%E0%A4%A">bad anchor</a> '
-            f'<button id="nav-btn" type="button">next item</button></p>{FORM}{anchors}</main><script data-ss-boot>{boot}</script></div>')
+            f'<button id="nav-btn" type="button">next item</button></p>{FORM}{anchors}{runs}</main>{ids}<script data-ss-boot>{boot}</script></div>')
 
 
 def page(request: Request) -> Response:

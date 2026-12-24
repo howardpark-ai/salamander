@@ -54,6 +54,6 @@ def test_the_colour_tokens_exist_for_both_themes():
     media, theme = rest.split(':root[data-theme="dark"]', 1)
     for tok in ("--role-front-text", "--role-back", "--role-back-text"):
         assert tok in light and tok in media and tok in theme, tok
-    assert "#top .pill.role-front {" in CSS and "#top .pill.role-background {" in CSS
-    assert "var(--accent-solid, var(--call)) 12%" in CSS.split("#top .pill.role-front {", 1)[1].split("}", 1)[0]   # front is the orange (--call, or the solid orange the color tool sets), not the accent's blue
+    assert "#shell-top .pill.role-front {" in CSS and "#shell-top .pill.role-background {" in CSS
+    assert "var(--accent-solid, var(--call)) 12%" in CSS.split("#shell-top .pill.role-front {", 1)[1].split("}", 1)[0]   # front is the orange (--call, or the solid orange the color tool sets), not the accent's blue
 

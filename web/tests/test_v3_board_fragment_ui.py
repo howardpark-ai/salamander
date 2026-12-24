@@ -4,7 +4,7 @@ a fragment, never the real one.
 
 Held, at 1280 and at 390 px:
   - every listed page (the home, an item and its brief, a project's page, Open items, Closed, Projects, Search, Runners) is drawn without the frame, the list is
-    read once, a canvas and the Audits page are framed, and a list that cannot be read or an answer that is no fragment leaves the frame; a redirected page carries its final address;
+    read once, a canvas is framed, and a list that cannot be read or an answer that is no fragment leaves the frame; a redirected page carries its final address;
   - the home and an item page show in the shell with its rail (wide) or its drawer button and tab bar (phone) in place, and the board's own page frame is not used;
   - a link tapped inside the fragment is the shell's own move: the address changes, the page is not reloaded, the chrome stays, and the board's init ran again after the swap;
   - a board script that asks to go somewhere (SSI_nav) goes through the shell the same way;
@@ -13,7 +13,7 @@ Held, at 1280 and at 390 px:
     variable and its dark rule still reach the fragment's content;
   - the shell's own rules for its folds, code blocks and notices do not restyle the board's elements of the same names (its sections are `details.fold` too);
   - Back and Forward return to the place the reader had on a list page, and a new navigation starts at the top;
-  - above a page that had the board's side panel, Projects, Audits and Audit now are there to press;
+  - above a page that had the board's side panel, Projects, Audits and Audit now are there to press; the Audits page has its own Audit now, so only Projects is above it;
   - a bare 401 shows the shell's own sign-in notice, never the board's page.
 
 Set SALA_BOARD_SHOTS to a folder to leave a screenshot of the board's folds at each width there."""
@@ -311,8 +311,8 @@ SIZED = """(() => { const h = document.getElementById('board-fragment'), out = [
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_the_boards_content_is_sized_though_its_main_shares_an_id_with_the_shells_header(served, browser, monkeypatch, size):
-    """The board's <main> is id="top", the shell's header is #top and the page hides that header: its rule must not reach the board's main (then nothing in the fragment has a width)."""
+def test_the_boards_content_is_sized_though_the_shells_header_is_hidden(served, browser, monkeypatch, size):
+    """The board's <main> is id="top" and the page hides the shell's header (#shell-top): that rule must not reach the board's main (then nothing in the fragment has a width)."""
     at(browser, served, monkeypatch, size)
     to_home(browser, size)
     shows(browser, "/")
@@ -321,8 +321,45 @@ def test_the_boards_content_is_sized_though_its_main_shares_an_id_with_the_shell
     assert r["main"] != "none", ("the shell's header rule hides the board's main", r)
     assert all(w > 0 for tag, w in r["boxes"] if tag != "STYLE"), r
     assert dict(r["boxes"])["MAIN"] > 200 and dict(r["boxes"])["DIV"] > 100, r
-    assert browser.evaluate("document.querySelectorAll('header#top').length") == 1, "the shell still has its one header"
-    assert browser.evaluate("getComputedStyle(document.querySelector('header#top')).display") == "none", "and the page still hides it"
+    assert browser.evaluate("document.querySelectorAll('header#shell-top').length") == 1, "the shell still has its one header"
+    assert browser.evaluate("getComputedStyle(document.querySelector('header#shell-top')).display") == "none", "and the page still hides it"
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("path, carried", [("/", ["top", "conn"]), ("/search", ["top", "conn", "se-form", "se-query", "se-more"])], ids=["home", "search"])
+def test_an_inline_board_page_shares_no_id_with_the_shell(served, browser, monkeypatch, size, path, carried):
+    at(browser, served, monkeypatch, size)
+    to_home(browser, size)
+    shows(browser, "/")
+    if path != "/":
+        at(browser, served, monkeypatch, size, path="/board?" + path)
+        shows(browser, path)
+    assert browser.evaluate(f"{carried}.filter((i) => !document.querySelector('#board-fragment [id=\"' + i + '\"]'))") == [], "the fragment lost its ids"
+    assert browser.evaluate("[...document.querySelectorAll('[id]')].map((e) => e.id).filter((x, i, a) => a.indexOf(x) !== i)") == []
+
+
+# what the board's note boxes do on a page drawn inline: its script finds the shell's SalaAttach and builds a composer on each row
+NOTE_BOXES = """(() => { const at = document.querySelector('#board-fragment [data-ss-fragment]');
+  Object.defineProperty(navigator, 'userAgent', { configurable: true, get: () => 'Android' });   // the two-entry menu, where an item is told by which it is
+  window.__boxes = [1, 2].map(() => { const row = document.createElement('div'); row.className = 'note-row'; at.append(row); SalaAttach.create(row, {}); return row; });
+  return window.__boxes.length; })()"""
+NOTE_PICK = """(() => { const row = window.__boxes[1], picks = [];
+  for (const i of row.querySelectorAll('input[type="file"]')) i.click = () => picks.push(i.accept);
+  row.querySelector('.attach-btn').click();
+  const open = row.querySelector('.attach-menu').classList.contains('on'), items = [...row.querySelectorAll('[role="menuitem"]')];
+  items[0].click(); items[1].click();
+  return { open, words: items.map((b) => !!b.textContent), picks }; })()"""
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_note_box_of_an_inline_board_page_shares_no_id_with_the_composer(served, browser, monkeypatch, size):
+    at(browser, served, monkeypatch, size)
+    to_home(browser, size)
+    shows(browser, "/")
+    assert browser.evaluate(NOTE_BOXES) == 2
+    assert browser.evaluate("[...document.querySelectorAll('[id]')].map((e) => e.id).filter((x, i, a) => a.indexOf(x) !== i)") == []
+    assert browser.evaluate("!!document.querySelector('.compose-row > #attach')"), "the composer keeps its own"
+    assert browser.evaluate(NOTE_PICK) == {"open": True, "words": [True, True, True], "picks": ["image/*,video/*", ""]}, "a box without ids still works"
 
 
 # the board's folding sections and groups, and the other elements whose class names the shell also uses
@@ -452,7 +489,7 @@ def test_the_side_panels_ways_on_are_above_a_list_page(served, browser, monkeypa
     assert wait_for(browser, f"(document.querySelector('{bar} [role=status]') || {{}}).textContent === 'audit cued'", 10.0)
     assert len(helpers_board_stub.AUDITS_ASKED) == 1
     browser.evaluate(f"""document.querySelector('{bar} a[href$="/audits"]').click(); ''""")
-    framed(browser, "/audits")
+    shows(browser, "/audits")
     assert browser.evaluate("location.search") == "?/audits"
     browser.evaluate("history.back(); ''")
     shows(browser, "/open")
@@ -472,10 +509,21 @@ def test_audits_stays_reachable_with_auditing_off_and_the_home_has_no_bar(served
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_the_audits_page_stays_in_the_frame(served, browser, monkeypatch, size):
+def test_the_audits_page_is_drawn_inline_with_only_its_own_audit_now(served, browser, monkeypatch, size):
+    helpers_board_stub.AUDITS_ASKED.clear()
     at(browser, served, monkeypatch, size, path="/board?/audits")
-    framed(browser, "/audits")
+    shows(browser, "/audits")
+    assert browser.evaluate("document.getElementById('board-frame').getAttribute('src')") is None, "the Audits page was framed"
     chrome_in_place(browser, size)
+    time.sleep(1.0)   # the shell's bar asks the audit status before it would add to itself
+    assert browser.evaluate("[...document.querySelectorAll('.board-ways > *')].map((e) => e.textContent)") == ["Projects"]
+    assert browser.evaluate("[...document.querySelectorAll('#board-fragment button')].filter((b) => b.textContent === 'Audit now').map((b) => b.id)") == ["audit-now", "audit-now-page"]
+    browser.evaluate("document.getElementById('audit-now-page').click(); ''")
+    for _ in range(100):
+        if helpers_board_stub.AUDITS_ASKED:
+            break
+        time.sleep(0.1)
+    assert len(helpers_board_stub.AUDITS_ASKED) == 1, "the board's script did not wire its button"
 
 
 @pytest.mark.parametrize("size", SIZES)
