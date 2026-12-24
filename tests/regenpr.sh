@@ -103,6 +103,7 @@ mkfx() {  # <name>: $F = the fixture dir; main holds a part whose generated file
       mkdir -p .github/scripts docs/subcommands web/readme tests/help-snapshots
       printf '%s' "$LISTTEXT" > .github/single-writer-files
       cp "$SCRIPT" .github/scripts/regen-pr.sh 2>/dev/null
+      cp "$ROOT/.github/scripts/bot-pr.sh" .github/scripts/
       printf 'row one\n' > docs/subcommands/010-one.md; printf 'readme one\n' > web/readme/010-one.md
       bash "$T/stub.sh"; : > "$T/runs"
       git add -A; git commit -q -m "fixture: parts and their generated files"; git push -q origin main 2>/dev/null )
