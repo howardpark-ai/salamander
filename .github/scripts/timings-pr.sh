@@ -27,8 +27,19 @@ SUBJECT="chore: refresh the recorded test times"
 BOT_TAG=timings; BOT_PREFIX=bot/timings-; BOT_REPO=${TIMINGS_REPO:-}
 OPEN_WHY="it is not doubled"; CLOSE_NEXT="this refresh"
 . "$ROOT/.github/scripts/bot-pr.sh"
+PUSHED=
+# a run that ends between its push and its pull request takes the branch with it: nothing else would ever delete one that has no pull request. Only this
+# run's own tree, and only when the branch is known to have no pull request of ours
+drop_orphan() {
+    [ -n "$PUSHED" ] && git fetch -q "$REMOTE" "$BRANCH" 2>/dev/null || return 0
+    [ "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$(git -C "$WT" rev-parse 'HEAD^{tree}')" ] || return 0
+    [ "$(gh pr list --repo "$REPO" --base main --head "$BRANCH" --state all --json isCrossRepository </dev/null 2>/dev/null \
+        | python3 -I -c 'import json, sys; print(sum(r["isCrossRepository"] is False for r in json.load(sys.stdin)))' 2>/dev/null)" = 0 ] || return 0
+    git push -q "$REMOTE" --delete "$BRANCH" >/dev/null 2>&1 || true
+}
 stop() {  # <exit code> <message>: as bot-pr.sh's, and a good end also says so to the job's run record (lib/jobrun.py)
     local rc=$1; shift; say "$*"
+    case "$*" in opened*) ;; *) drop_orphan ;; esac
     if [ "$rc" = 0 ]; then
         case "$*" in
             opened*) echo "sala-run-summary: $*" ;;
@@ -51,6 +62,7 @@ while IFS= read -r f; do changed+=("$f"); done < <(git -C "$WT" diff --name-only
 
 list_prs; bot_one_open   # listed again: reading the logs takes minutes, and another run may have opened one meanwhile
 bot_commit "Made by .github/scripts/update_timings.py on main at $SHORT." "${changed[@]}"
+PUSHED=1
 bot_push
 
 {

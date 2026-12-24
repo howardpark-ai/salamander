@@ -40,7 +40,8 @@ rows = sorted(rows, key=lambda r: r["createdAt"], reverse=True)[:int(opt("--limi
 print(json.dumps([{k: r[k] for k in opt("--json").split(",")} for r in rows]))
 PY
         ;;
-    "pr create") while [ $# -gt 0 ]; do [ "$1" = --body-file ] && cp "$2" "$T/lastbody"; shift; done
+    "pr create") [ -e "$T/createfail" ] && { echo "HTTP 502" >&2; exit 1; }
+                 while [ $# -gt 0 ]; do [ "$1" = --body-file ] && cp "$2" "$T/lastbody"; shift; done
                  echo "https://github.com/o/r/pull/77" ;;
     "pr close")  : ;;
     *)           echo "unexpected gh $*" >> "$T/ghbad"; exit 1 ;;
@@ -89,7 +90,7 @@ mkfx() {  # <name> [<web matrix>]
       record web/tests/timings.json tests/test_a.py 100 tests/test_b.py 90 tests/test_c.py 9 tests/test_d.py 10
       git add -A; git commit -q -m fixture; git push -q origin main 2>/dev/null )
     { weblog 100 10 100 10; suitelog; } > "$T/log"
-    : > "$T/ghcalls"; rm -f "$T/ghbad" "$T/lastbody" "$T/listfail" "$T/meanwhile"; echo '[]' > "$T/prs.json"
+    : > "$T/ghcalls"; rm -f "$T/ghbad" "$T/lastbody" "$T/listfail" "$T/meanwhile" "$T/createfail"; echo '[]' > "$T/prs.json"
 }
 job() { ( cd "$F/w" && bash .github/scripts/timings-pr.sh origin 2>&1 ); }   # sets $?: use `out=$(job); rc=$?`
 branches() { git -C "$F/remote.git" for-each-ref --format='%(refname:short)' 'refs/heads/bot/*' | tr '\n' ' '; }
@@ -144,6 +145,15 @@ mkfx c4d; open_pr 5 1; mv "$T/prs.json" "$T/after-push"; echo '[]' > "$T/prs.jso
 printf '#!/bin/sh\ncp "%s" "%s"\n' "$T/after-push" "$T/prs.json" > "$F/remote.git/hooks/post-receive"; chmod +x "$F/remote.git/hooks/post-receive"
 out=$(job); rc=$?
 [ "$rc" = 0 ] && has "$out" "skipped: PR #5" && [ "$(creates)" = 0 ] && ok "one opened during the push: no second one is opened" || bad "rc=$rc: $out"
+[ -z "$(branches)" ] && ok "(and the pushed branch, which has no pull request, is deleted)" || bad "branches: $(branches)"
+mkfx c4e; open_pr 5 1; b=bot/timings-$(git -C "$F/remote.git" rev-parse --short main)
+sed "s#bot/timings-old#$b#" "$T/prs.json" > "$T/after-push"; echo '[]' > "$T/prs.json"
+printf '#!/bin/sh\ncp "%s" "%s"\n' "$T/after-push" "$T/prs.json" > "$F/remote.git/hooks/post-receive"; chmod +x "$F/remote.git/hooks/post-receive"
+out=$(job); rc=$?
+[ "$rc" = 0 ] && has "$out" "skipped: PR #5" && [ "$(branches)" = "$b " ] && ok "another run's pull request of this very branch keeps the branch" || bad "rc=$rc: $out $(branches)"
+mkfx c4f; touch "$T/createfail"
+out=$(job); rc=$?
+[ "$rc" = 1 ] && has "$out" "gh pr create failed" && [ -z "$(branches)" ] && [ -z "$(leftovers)" ] && ok "a pull request that cannot be opened leaves no branch" || bad "rc=$rc: $out $(branches)"
 
 echo "== 5. it fails loudly and pushes nothing"
 mkfx c5; suitelog > "$T/log"
