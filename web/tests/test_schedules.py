@@ -574,6 +574,14 @@ def test_an_unknown_lane_is_flagged(box):
     assert codes(t) == ["bad-lane"] and "opus" in t["flags"][0]["text"]
 
 
+def test_a_walled_job_s_system_unit_is_marked_and_not_compared_with_git(box):
+    box.add("in-wall", link=False)
+    box.timers[-1]["s_txt"] = box.timers[-1]["s_txt"].replace("[Unit]\n", "[Unit]\nX-Sala-Wall=job-ann-demo\n")
+    box.system, box.listing = box.listing(), lambda scope="user": "[]"   # listed by the system manager only
+    t = by_name(SCH.collect(box), "in-wall.timer")
+    assert (t["scope"], t["walled"], codes(t)) == ("system", True, [])
+
+
 def test_a_plain_file_is_flagged_not_a_symlink_into_git(box):
     box.add("loose", link=False)
     t = by_name(SCH.collect(box), "loose.timer")
