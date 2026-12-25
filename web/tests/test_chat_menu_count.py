@@ -10,6 +10,7 @@ import pytest
 
 from sala_web import chatpage as CP
 from sala_web import chatstore as CS
+from sala_web import promises as PM
 from sala_web import unread as UR
 
 NAME = "demo-chat"
@@ -70,3 +71,26 @@ def test_a_row_that_goes_from_being_prepared_to_ready_adds_no_second(tmp_path, m
     spoken: set = set()
     CP.panel(root, NAME, object(), tmp_path / "projects", OWNER, now + 10_000, {}, spoken)
     assert {"u-held", done, first} <= spoken
+
+
+def _doc(tmp_path, root, now: int, unseen: list) -> dict:
+    return CP.assemble(name=NAME, display=NAME, owner=OWNER, sess=None, projects_dir=tmp_path / "projects", zone=None, now_ms=now + 10_000, board_doc={}, cache={},
+                       rendered_dir=root, unseen=unseen)
+
+
+def _promise(root, asked: str, ts: int) -> str:
+    CS.append(root, NAME, frm="user", to=NAME, body=asked, ts_ms=ts)
+    return CS.write_reply(root, NAME, "[pre-answer] Looking. Back soon.", ts_ms=ts + 100)
+
+
+def test_one_reply_that_keeps_two_promises_is_one_row_and_one_answer(tmp_path):
+    root = tmp_path / "state"
+    root.mkdir()
+    now = int(time.time() * 1000) - 60_000
+    one = _promise(root, "check the demo build", now)
+    two = _promise(root, "read the demo notes", now + 1000)
+    done = CS.write_reply(root, NAME, f"[answer] Both are done. <!-- kept:q:{one},q:{two} -->", ts_ms=now + 3000)
+    got = _doc(tmp_path, root, now, [done])
+    assert (got["count"], got["unreadLoose"]) == (1, 0), got["motion"]
+    (row,) = got["motion"]
+    assert row["n"] == 2 and [q["id"] for q in row["reqs"]] == [two, one] and {q["answer_mid"] for q in row["reqs"]} == {done}

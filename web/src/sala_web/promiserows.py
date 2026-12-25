@@ -9,7 +9,8 @@ page to open the row into. The header number is the number of rows (`count`), so
 the reply held for it with it.
 
 Rows of one topic are one row (`topics`, deliveryqueue.topics: a send that replaced another, or stands beside it on the same topic): it says `topic`, shows the
-furthest state and the newest words, and opens into one entry per record or held reply.
+furthest state and the newest words, and opens into one entry per record or held reply. So are the rows that point at the same reply (one reply that keeps two promises):
+it is one answer, listed once and counted once.
 
 Every open record is an answer still owed in the chat, so every one is in a row. One linked to a board item (`item`, promiselink.py) is no exception: the link says where
 the work is followed, not that the chat is owed nothing.
@@ -84,10 +85,11 @@ def compute(records: list[dict], answered: dict[str, str] | None = None, held: l
 
 
 def _by_topic(rows: list[tuple[dict, set[str]]], topics: dict[str, str]) -> list[dict]:
-    """The rows of `rows` ((row, the store lines it stands for)), those that share a topic made one."""
+    """The rows of `rows` ((row, the store lines it stands for)), those that share a topic or point at the same reply made one."""
     groups: list[tuple[set[str], list[dict]]] = []
     for row, ids in rows:
         keys = {topics[i] for i in ids if i in topics}
+        keys |= {e.get("answer") or e.get("answer_mid") for e in row.get("_reqs") or [row]} - {None}
         joined = [g for g in groups if g[0] & keys]
         for g in joined:
             groups.remove(g)
