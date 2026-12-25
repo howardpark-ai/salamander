@@ -2,7 +2,7 @@
 <html lang="{{lang}}">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="color-scheme" content="dark">
 <title>{{title}}</title>
 <!-- The full-size terminal: the Shell drawer's "Open full size" link, and the old /?arg=<session> links, land here instead of on ttyd's
@@ -51,6 +51,20 @@
 <a id="term-go-usage" href="usage" aria-label="Usage" data-i18n-aria-label="v3.menu.usage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></svg></a>
 </nav>
 <div id="term-full" class="term-full"></div>
+<div id="term-bottom" class="term-bottom">
+  <div id="term-note" class="term-note" role="status"></div>
+  <div id="term-keys" class="term-keys" role="toolbar" aria-label="Terminal keys" data-i18n-aria-label="ui.shell.keys" hidden>
+        <button type="button" data-key="Escape">Esc</button>
+        <button type="button" data-key="Tab">Tab</button>
+        <button type="button" data-key="ctrl" aria-pressed="false">Ctrl</button>
+        <button type="button" data-key="C-c">Ctrl+C</button>
+        <button type="button" data-key="paste" data-i18n="ui.shell.paste">Paste</button>
+        <button type="button" data-key="Left" aria-label="Left" data-i18n-aria-label="ui.shell.left">&larr;</button>
+        <button type="button" data-key="Up" aria-label="Up" data-i18n-aria-label="ui.shell.up">&uarr;</button>
+        <button type="button" data-key="Down" aria-label="Down" data-i18n-aria-label="ui.shell.down">&darr;</button>
+        <button type="button" data-key="Right" aria-label="Right" data-i18n-aria-label="ui.shell.right">&rarr;</button>
+  </div>
+</div>
 <script src="static/i18n-en.js?v={{v}}"></script>
 <script src="static/i18n-ko.js?v={{v}}"></script>
 <script src="static/i18n.js?v={{v}}"></script>

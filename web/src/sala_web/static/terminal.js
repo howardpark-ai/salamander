@@ -17,6 +17,20 @@ async function openShellSession() {
   } catch { /* the frame loads anyway: ttyd's own "No tmux session named ..." says what is missing */ }
   finally { clearTimeout(timer); }
 }
+// the Shell drawer's key row on this page too (a phone: termclip.css); the frame ends above it
+function shellKeyRow(frame, host) {
+  const row = document.getElementById("term-keys"), bottom = document.getElementById("term-bottom"), note = document.getElementById("term-note");
+  const say = (text) => { note.textContent = text; };
+  const keys = wireShellKeys(row, { frame: () => frame, note: say, send: async (key) => {
+    try {
+      const r = await fetch("api/shell/keys", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }) });
+      say(r.ok ? "" : tl("app.shell.keyFail", { msg: (await r.json().catch(() => ({}))).error || r.statusText }));
+    } catch (e) { say(tl("app.shell.keyFail", { msg: e.message })); }
+  } });
+  frame.addEventListener("load", () => keys.hookCtrl(frame));
+  row.hidden = false;
+  new ResizeObserver(() => { host.style.bottom = bottom.offsetHeight + "px"; }).observe(bottom);
+}
 (async function () {
   const arg = new URLSearchParams(location.search).get("arg") || "";
   let base = ((u) => u.pathname + u.search)(new URL("tty/?arg=", document.baseURI)), shellSession = "";   // the page's own base: a path prefix is in it
@@ -31,9 +45,11 @@ async function openShellSession() {
   frame.src = base + encodeURIComponent(arg);
   frame.title = arg ? tl("term.frameTitleFor", { name: arg }) : tl("ui.hdr.terminal");
   frame.allow = "clipboard-read; clipboard-write";
-  document.getElementById("term-full").append(frame);
+  const host = document.getElementById("term-full");
+  host.append(frame);
   hookTerminalClipboard(frame);
   hookTerminalFont(frame);   // D2Coding 14px for any session
   if (arg && arg === shellSession) hookShellTerminal(frame);   // the key log is the Shell session's alone
+  if (arg && arg === shellSession && document.documentElement.dataset.owner !== "0") shellKeyRow(frame, host);
   frame.addEventListener("load", () => { try { frame.contentWindow.focus(); } catch { /* cross-origin */ } }, { once: true });
 })();

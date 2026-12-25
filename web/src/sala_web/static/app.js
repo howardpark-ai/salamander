@@ -3152,7 +3152,7 @@ const POPUPS = {
     isOpen: () => !!boardPanel() && !SalaBoardFragment.namesItem(),
     hide: () => { const p = boardPanel(), x = p && p.querySelector('[data-bact="close"]'); if (x) x.click(); },
   },
-  shell: { isOpen: () => narrow() && !!shell.open, hide: () => setShell(false) },
+  shell: { isOpen: () => (narrow() || !!window.salaApp) && !!shell.open, hide: () => setShell(false) },
   topMenu: { isOpen: () => document.body.classList.contains("top-menu-open"), hide: () => setTopMenu(false) },
   account: pressed("#v3-acc-row"),
   colors: pressed("#ct-btn"),
@@ -3432,6 +3432,7 @@ function boardSync() {
 }
 $("#board-frame").addEventListener("load", (e) => {
   boardSync();
+  try { e.target.contentDocument.addEventListener("click", shellLinkClick); } catch { /* not ours to watch */ }
   try { const w = e.target.contentWindow; w.addEventListener("hashchange", boardSync); w.addEventListener("popstate", boardSync); } catch { /* not ours to watch */ }
 });
 function markBoardView(on) {
@@ -5724,12 +5725,11 @@ if ("serviceWorker" in navigator) {
    `created: true` in the answer means the old shell had ended (typed `exit`), so the frame is built again.
    Kept: whether it is open, per browser (localStorage: a phone and a desktop differ, and a sheet with a backdrop must not
    come up on the phone because the desktop left it open), and its height on a wide screen in api/prefs (shellHeight, like laneOrder:
-   it follows the owner to every browser). The phone's key row sends keys the soft keyboard lacks through POST api/shell/keys (a
-   fixed list of tmux key names, never text); Ctrl is sticky: the next key of the row, or the next letter typed into the terminal,
-   goes as Ctrl+key. */
+   it follows the owner to every browser). The phone's key row (termclip.js) sends keys the soft keyboard lacks through POST api/shell/keys (a
+   fixed list of tmux key names, never text) and pastes into the frame's own terminal. */
 const SHELL_OPEN_KEY = "salaweb.shellOpen";
 const SHELL_MIN_H = 120;
-const shell = { open: false, ctrl: false, seq: 0, drag: null, noteTimer: 0, saveTimer: 0 };
+const shell = { open: false, seq: 0, drag: null, noteTimer: 0, saveTimer: 0 };
 const shellBtn = $("#shell-btn"), shellDrawer = $("#shell-drawer"), shellHost = $("#shell-term");
 
 // the tallest it may be: three quarters of what is visible, so the page above it always keeps a bar and a composer
@@ -5770,7 +5770,7 @@ async function ensureShellFrame() {
   hookTerminalClipboard(frame);
   hookTerminalFont(frame);
   hookShellTerminal(frame);   // the key log is the Shell's alone (the font is every terminal frame's)
-  frame.addEventListener("load", () => hookShellCtrl(frame));
+  frame.addEventListener("load", () => shellKeys.hookCtrl(frame));
   // the frame takes the focus when it has loaded, unless the drawer was closed meanwhile or the focus went to the composer or another field
   if (!narrow()) frame.addEventListener("load", () => {
     if (!shell.open || inTextField()) return;
@@ -5780,6 +5780,7 @@ async function ensureShellFrame() {
 
 /* the names the server told (api/config: this machine's short hostname and sala's SALA_SHELL_SESSION) on the button, the chip and the
    full-size link; painted when the config arrives and again when the drawer opens */
+const shellOwner = () => document.documentElement.dataset.owner !== "0";
 const shellTitle = () => (state.host ? tl("app.shell.titleOn", { host: state.host }) : tl("common.shell"));
 function paintShellNames() {
   if (!shellDrawer.isConnected) return;   // with Advanced off: the drawer and its button are not in the page (v3-advanced.js)
@@ -5792,7 +5793,7 @@ function paintShellNames() {
 function paintShellTip() { shellBtn.title = state.host ? tl("app.shell.titleOn", { host: state.host }) + " (Ctrl+`)" : tl("ui.hdr.shellTip"); }
 
 function setShell(open, remember = true) {
-  if (open && !shellDrawer.isConnected) return;   // with Advanced off: no drawer to open (v3-advanced.js)
+  if (open && (!shellDrawer.isConnected || !shellOwner())) return;   // the Shell is the owner's (the server refuses any other account too)
   shell.open = open;
   shellDrawer.hidden = !open;
   document.body.classList.toggle("shell-open", open);
@@ -5804,7 +5805,7 @@ function setShell(open, remember = true) {
     ensureShellFrame();
   } else {
     shell.seq++;
-    setShellCtrl(false);
+    shellKeys.reset();
     if (shellDrawer.contains(document.activeElement)) (shellBtn.closest("#top-tools") ? $("#top-menu-btn") : shellBtn).focus();   // folded into the ⋯ menu (closed by now): its button
   }
 }
@@ -5863,11 +5864,8 @@ shellHandle.addEventListener("keydown", (e) => {
   saveShellHeight(h);
 });
 
-// the key row (a phone): each button is one fixed key name for the server; Ctrl arms the next key
-function setShellCtrl(on) {
-  shell.ctrl = on;
-  $("#shell-ctrl").setAttribute("aria-pressed", String(on));
-}
+// the key row and Paste (a phone), shared with the full-size page: termclip.js
+const shellKeys = wireShellKeys($("#shell-keys"), { frame: () => shellHost.querySelector("iframe"), send: sendShellKey, note: shellNote });
 async function sendShellKey(key) {
   try {
     const r = await apiFetch("api/shell/keys", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }) }, { tries: 1 });
@@ -5879,33 +5877,25 @@ async function sendShellKey(key) {
     shellNote(tl("app.shell.keyFail", { msg: e.message }));
   }
 }
-// a tap on a key must not take the focus from the terminal (the soft keyboard would close): the press itself is cancelled, the click still fires
-for (const ev of ["pointerdown", "mousedown"]) {
-  $("#shell-keys").addEventListener(ev, (e) => { if (e.target.closest("button[data-key]")) e.preventDefault(); });
+
+/* a link to the Shell (its full-size page, on this page's origin or the board's) opens the drawer where the reader is, on a phone and in the app:
+   the app has no session on the board's browser address, and Back closes the sheet. Any other terminal link stays the browser's. */
+function isShellLink(a) {
+  if (a.id === "shell-full" || !state.shellSession) return false;
+  let u;
+  try { u = new URL(a.href); } catch { return false; }
+  const board = (($("#v3-board") || {}).dataset?.origins || "").split(" ");
+  if (u.origin !== location.origin && !board.includes(u.origin.toLowerCase())) return false;
+  return [new URL("terminal", document.baseURI).pathname, "/sessions/terminal"].includes(u.pathname) && u.searchParams.get("arg") === state.shellSession;
 }
-$("#shell-keys").addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-key]");
-  if (!b) return;
-  const key = b.dataset.key;
-  if (key === "ctrl") { setShellCtrl(!shell.ctrl); return; }
-  setShellCtrl(false);   // Ctrl lasts for one key; Ctrl+C is its own button, and Esc, Tab and the arrows have no Ctrl form here
-  sendShellKey(key);
-});
-// a letter typed into the terminal while Ctrl is armed goes as Ctrl+letter (best effort: a soft keyboard that reports no key
-// name, "Unidentified", is sent as typed and Ctrl stays armed for the row)
-function hookShellCtrl(frame) {
-  let doc = null;
-  try { doc = frame.contentDocument; } catch { return; }
-  if (!doc || doc.__shellCtrl) return;
-  doc.__shellCtrl = true;
-  doc.addEventListener("keydown", (e) => {
-    if (!shell.ctrl || e.ctrlKey || e.metaKey || e.altKey || !/^[a-zA-Z]$/.test(e.key)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    setShellCtrl(false);
-    sendShellKey("C-" + e.key.toLowerCase());
-  }, true);
+function shellLinkClick(e) {
+  if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  const a = e.target.closest && e.target.closest("a[href]");
+  if (!a || !shellOwner() || !(narrow() || window.salaApp) || !isShellLink(a)) return;
+  e.preventDefault();
+  setShell(true);
 }
+document.addEventListener("click", shellLinkClick);
 
 // on load: the same open/closed as this browser left it (the frame is built only then, still lazily)
 function shellRestore() {

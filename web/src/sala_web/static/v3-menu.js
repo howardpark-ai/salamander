@@ -435,10 +435,11 @@
     return b;
   };
   const toolRows = [];
-  if (shellBtn) toolRows.push(toolRow("v3-acc-shell", "shell", "common.shell", shellBtn));
-  if (shellBtn) { toolRows[0].setAttribute("aria-controls", "shell-drawer"); toolRows[0].setAttribute("aria-expanded", shellBtn.getAttribute("aria-expanded") || "false"); }
+  const shellMine = shellBtn && document.documentElement.dataset.owner !== "0";   // the Shell is the owner's
+  if (shellMine) toolRows.push(toolRow("v3-acc-shell", "shell", "common.shell", shellBtn));
+  if (shellMine) { toolRows[0].setAttribute("aria-controls", "shell-drawer"); toolRows[0].setAttribute("aria-expanded", shellBtn.getAttribute("aria-expanded") || "false"); }
   if (reloadBtn) toolRows.push(toolRow("v3-acc-reload", "reload", "common.reload", reloadBtn));
-  if (shellBtn && window.MutationObserver) {
+  if (shellMine && window.MutationObserver) {
     const shellRow = toolRows[0];
     new window.MutationObserver(() => shellRow.setAttribute("aria-expanded", shellBtn.getAttribute("aria-expanded") || "false")).observe(shellBtn, { attributes: true, attributeFilter: ["aria-expanded"] });
   }

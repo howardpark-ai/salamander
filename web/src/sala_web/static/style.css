@@ -1248,10 +1248,10 @@ body.shell-dragging .shell-term iframe { pointer-events: none; }
   .shell-btn[aria-expanded="true"] { background: none; }
   .shell-btn[aria-expanded="true"]::before { border-color: var(--accent-solid, var(--accent)); background: color-mix(in srgb, var(--accent-solid, var(--accent)) 16%, var(--bg)); }
   .shell-label { display: none; }
-  .shell-scrim { position: fixed; inset: 0; z-index: 34; background: var(--scrim-strong); }
+  .shell-scrim { position: fixed; inset: 0; z-index: 72; background: var(--scrim-strong); }
   body.shell-open .shell-scrim { display: block; }
   /* a bottom sheet at the visible bottom of the screen (--app-h and --app-top are the visual viewport's height and offset, see fitShell in app.js) */
-  .shell-drawer { position: fixed; left: 0; right: 0; bottom: calc(100dvh - var(--app-h, 100dvh) - var(--app-top, 0px)); z-index: 35; height: calc(var(--app-h, 100dvh) * .6);
+  .shell-drawer { position: fixed; left: 0; right: 0; bottom: calc(100dvh - var(--app-h, 100dvh) - var(--app-top, 0px)); z-index: 73; height: calc(var(--app-h, 100dvh) * .6);
     border-radius: 8px 8px 0 0; box-shadow: var(--shadow-sheet); padding-bottom: env(safe-area-inset-bottom); overflow: hidden; }
   .kbd-up .shell-drawer { padding-bottom: 0; }   /* the keyboard covers the gesture bar: no inset */
   .shell-handle { height: 20px; cursor: default; }
@@ -1261,8 +1261,8 @@ body.shell-dragging .shell-term iframe { pointer-events: none; }
   .shell-close { width: auto; min-height: 44px; margin-left: auto; padding: 0 12px; font-size: 15px; color: var(--text); }
   .shell-close svg { display: none; }
   .shell-close-word { display: inline; }
-  .shell-keys { display: flex; flex: none; gap: 8px; padding: 8px 8px; border-top: 1px solid var(--border); background: var(--side-bg); }
-  .shell-keys button { flex: 1 1 44px; min-width: 44px; height: 40px; padding: 0 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text);
+  .shell-keys { display: grid; grid-template-columns: repeat(5, 1fr); flex: none; gap: 8px; padding: 8px 8px; border-top: 1px solid var(--border); background: var(--side-bg); }
+  .shell-keys button { min-width: 44px; height: 40px; padding: 0 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text);
     font-family: var(--mono); font-size: 13px; line-height: 1; cursor: pointer; touch-action: manipulation; }
   .shell-keys button:active { background: var(--hover); }
   .shell-keys button[aria-pressed="true"] { border-color: var(--accent-solid, var(--accent)); background: color-mix(in srgb, var(--accent-solid, var(--accent)) 22%, var(--panel)); color: color-mix(in srgb, var(--accent) 55%, var(--text)); }
