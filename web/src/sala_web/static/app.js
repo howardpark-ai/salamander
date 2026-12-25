@@ -5089,6 +5089,7 @@ const attach = SalaAttach.create($(".compose-row"), {
   t: tl,
   isBusy: () => state.sending,
   dropTarget: window,
+  takesDrops: () => $(".compose-row").getClientRects().length > 0,   // not on a page that hides the composer (the board, Search, Jobs, ...)
   renderSend: (slot) => slot.append($("#send")),
 });
 $("#send").addEventListener("click", send);
