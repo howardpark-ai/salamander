@@ -524,13 +524,14 @@ const shownName = (name, s) => {
   return sessionLabelFrom(chatKnown(), isChat && here, name);
 };
 const unreadSessions = () => liveSessions().filter((s) => !isChatRow(s));
-async function loadChatMarks() {
+// `sent`: a request already on its way (chatboot.js's), read in place of a new one
+async function loadChatMarks(sent) {
   if (chatView.reading) { chatView.again = true; return; }
   chatView.reading = true;
   let ok = false;
   const done = window.SalaLive?.reading?.("chat");
   try {
-    const r = await fetch("api/chat", { cache: "no-store" });
+    const r = sent ? await sent : await fetch("api/chat", { cache: "no-store" });
     if (r.ok) { chatMarks(await r.json()); ok = true; }
   } catch { /* the marks stay as they were; the next read asks again */ }
   chatView.reading = false;
@@ -774,7 +775,7 @@ function chatLoadFold() { try { return localStorage.getItem(CHAT_FOLD_KEY) === "
 function chatSaveFold(on) { try { if (on) localStorage.setItem(CHAT_FOLD_KEY, "1"); else localStorage.removeItem(CHAT_FOLD_KEY); } catch { /* private window */ } }
 // the band above the input: there while the chat view is open and a message waits, so it holds the room of its rows only then
 function paintChatBand(onIt, onCount, group) {
-  const u = chatView.ui, show = chatSelected() && onIt.length > 0;
+  const u = chatView.ui, show = (chatSelected() || chatAhead()) && onIt.length > 0;
   if (chatView.waitFolded === undefined) chatView.waitFolded = chatLoadFold();
   const folded = chatView.waitFolded;
   u.band.hidden = !show;
@@ -3610,7 +3611,7 @@ function selectSession(name, { force = false } = {}) {
   $("#sleep-band").hidden = true;
   if (!document.hidden) markRead(name, { force: true });  // opening a session reads its latest reply
   if (switching) restoreDraft(name);
-  state.modelInfo = null; updateModelLine();
+  if (!early) { state.modelInfo = null; updateModelLine(); }   // a thread drawn ahead keeps the model line it came with
   const s = state.byName.get(name);
   perfMark("select", { session: name || "", live: !!s, force });
   if (state.es) { state.es.close(); state.es = null; }
