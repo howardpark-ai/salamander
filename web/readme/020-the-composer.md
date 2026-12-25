@@ -230,7 +230,7 @@ the file): `app.js start`, `init`, `sessions:request`, `sessions:response`, `ses
 `history:rendered` (count, bytes, ms), `history:painted`, `overview:painted` (the Overview's list drawn from an answer; with
 Advanced off, when its usage figures are),
 `jobs:painted` (the Jobs table drawn), `stream:append`, `version` (the server's and the page's),
-`reload` with its cause (`auto`, `banner`, `menu`, `overview`), `sessions:error`, `fetch:retry`, `fetch:error`,
+`reload` with its cause (`auto`, `banner`, `menu`, `overview`, `late`), `sessions:error`, `fetch:retry`, `fetch:error`,
 `stream:error`, `sw:registered`, `sw:statechange`, `sw:updatefound`, `sw:controllerchange`. A mark costs microseconds,
 stays in the page.
 
