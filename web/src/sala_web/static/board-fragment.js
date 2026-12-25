@@ -255,7 +255,8 @@
     // entry left, over an open item). Added before the board's first init, so after the shell's own listeners and ahead of every one of the board's.
     if (!quiet) { quiet = true; window.addEventListener("popstate", (e) => { if (on) e.stopImmediatePropagation(); }); }
     window.SSI_init(h);
-    if (!matches(NO_WAYS, below(u))) h.prepend(ways(u, folders));
+    // a board under a path prefix redirects an item to its name's address, so this one is read without the name whatever the board's address
+    if (!matches(NO_WAYS, [below(u)[0].replace(OWN_NAME, "")])) h.prepend(ways(u, folders));   // below(u)[0] has its name: stripped once, never twice
     $("board-signin").hidden = true;
     h.scrollTop = 0;
   }
