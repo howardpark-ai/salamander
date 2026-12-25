@@ -554,7 +554,7 @@ the file): `app.js start`, `init`, `sessions:request`, `sessions:response`, `ses
 `history:rendered` (count, bytes, ms), `history:painted`, `overview:painted` (the Overview's list drawn from an answer; with
 Advanced off, when its usage figures are),
 `jobs:painted` (the Jobs table drawn), `stream:append`, `version` (the server's and the page's),
-`reload` with its cause (`auto`, `banner`, `menu`, `overview`), `sessions:error`, `fetch:retry`, `fetch:error`,
+`reload` with its cause (`auto`, `banner`, `menu`, `overview`, `late`), `sessions:error`, `fetch:retry`, `fetch:error`,
 `stream:error`, `sw:registered`, `sw:statechange`, `sw:updatefound`, `sw:controllerchange`. A mark costs microseconds,
 stays in the page.
 
@@ -3194,6 +3194,16 @@ What open browser windows see:
   again at every load.
 - **Compression.** The static files (the font, a woff2, and the PNG icons are compressed already), the pages and the JSON
   answers go out gzipped to a request that takes it (`compress.py`).
+- **Minified as served.** A script or style sheet of ours asked for by the current version of its file, as the served page asks,
+  goes out minified by esbuild (`minify.py`; the binary comes with `uv sync`, from the `esbuild-bin` wheel). Nothing generated
+  is kept in the repository and the release has no build step: the first request after a restart or a change minifies the file
+  and keeps the result in memory, with its Brotli form for a request that takes it. Each file is minified on its own, so the names one script takes from another stay. Any other
+  address, and `vendor/`, is served as the file is; so is everything when esbuild cannot run (a warning in the log).
+- **The Overview and Jobs pages draw first.** On those two pages the composer's editor, the markdown libraries and, on an
+  English page, the Korean words are named as `type="text/late"` scripts (`routes_pages.late_scripts`), and `app.js`
+  (`SalaLate`) runs them once the view is drawn, at the first press or key, or after 6 s. A view gone on to before they are
+  in is drawn in place once they are; if they are not in after 8 s, its address is loaded as its own page. The Overview's first ask is `api/overview?cached=1`: the newest answer the server
+  holds, at once, with `asOf`; a fresh read follows it, and rows older than 10 s say "as of" their time until it is in.
 - **The page** compares both with the ones it loaded, at the start of every stream, every 60 s while it is visible (while its
   stream is up: when the stream says the config or the version changed), and when the tab comes back into view or gets focus (a hidden tab's timers ask the server nothing). A different page version shows a strip at the top, "sala was updated. Reload". A
   different styles version never does: the page copies each local sheet's `<link>` with the new `?v=` right after the old
