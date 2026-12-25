@@ -104,8 +104,9 @@ box; no route reads it back. A temporary diagnostic: remove the key log with the
 
 **The key row (phone).** A soft keyboard has no Esc, Tab, Ctrl or arrows, so the sheet (and the full-size Shell page on a phone) has two rows
 under the terminal: Esc, Tab, Ctrl (sticky: it applies to the next key and clears), Ctrl+C, Paste, and left, up, down, right, each at least 44 px wide and 40 high.
-**Paste** reads the clipboard where the browser allows it; where it does not (the Android app), it opens a box to paste into with a long press. What goes in there
-is handed to the terminal and never shown or kept in the page, so it also works at a prompt that hides what is typed.
+**Paste** reads the clipboard where the browser allows it; where it does not (the Android app), it opens a box to paste into with a long press. A pasted or
+inserted chunk is handed to the terminal whole and the box closes. Text typed or composed there goes to the terminal as each key or word is committed,
+and only Enter submits it. None of it is readable or kept in the page (a word still being composed is masked), so it also works at a prompt that hides what is typed.
 A key button posts **`POST /api/shell/keys`** `{"key": "<name>"}`; the server runs `tmux send-keys -t =<SALA_SHELL_SESSION>: <name>`
 for a name on a fixed allowlist (`Escape`, `Tab`, `Up`, `Down`, `Left`, `Right`, `Enter`, `BSpace`, `C-a` to `C-z`), never
 free text: any other name is 400 with nothing sent, a missing session 502, a cross-origin post 403 and anything but

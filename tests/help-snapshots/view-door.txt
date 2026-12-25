@@ -1,6 +1,6 @@
 
 ### sala view-door --help (exit 0)
-usage: sala view-door exec [--lang en|ko] [--board] [--no-samples] [--upstream <socket|http://127.0.0.1:port>] [--env NAME] [--] <command> [args...]
+usage: sala view-door exec [--lang en|ko] [--board | --sample-board] [--no-samples] [--upstream <socket|http://127.0.0.1:port>] [--env NAME] [--] <command> [args...]
 
 Run <command> with a read-only door to sala-web's signed-in pages, for a headless render on this box. The door is a small forwarder on 127.0.0.1 (a free
 port) that lives only while <command> runs: it is started first, its address is put in the environment variable SALA_VIEW_DOOR_URL (--env NAME picks
@@ -42,6 +42,14 @@ and never gets a sample, a write is still refused, and /terminal, the Shell draw
                 render-cookie.<name> when the board's URL path starts with that name) inside the door, sent only to the board's own host, never to the render
                 and never to sala-web, and a Set-Cookie of the board is dropped. The board itself refuses a page its cookie may not read. With no cookie file
                 the door answers 503 for those paths. Default: off, the board is not served.
+--sample-board  as --board, but the pages are those of stackshot's invented sample board (`stackshot sample-board`), so the item, brief and list
+                pages can be drawn without any board's sign-in. The door runs it on 127.0.0.1 from the stackshot checkout (SALA_STACKSHOT_DIR, else
+                ~/stackshot) while <command> runs and stops it after. The checkout is only read: the Python environment is built in
+                <state>/view-door/sample-board-venv with `uv sync --frozen` (uv: SALA_STACKSHOT_UV, else PATH). No render cookie is read and no
+                Cookie, Authorization or identity header is sent to it, and the board set in SALA_BOARD_URL is not asked for anything.
+                A render opens $SALA_VIEW_DOOR_URL/board (the home) or /board?<path>, for /closed, /projects, /projects/sample-app,
+                /items/s1 to /items/s4, /items/s1/brief and /items/s2/brief. sala-web draws its Board link, and so the frame, only with
+                SALA_BOARD_URL set. The shell around the page is this box's own sala-web: the private content guard below holds.
 --upstream      sala-web's unix socket (default SALA_WEB_SOCKET, else $XDG_RUNTIME_DIR/sala-web/sala-web.sock) or a loopback http address.
 --env NAME      the variable that carries the door's address (default SALA_VIEW_DOOR_URL).
 

@@ -125,8 +125,8 @@ def test_with_advanced_off_the_menu_has_no_shell_entry(chat):
 BOXES = "[...document.querySelectorAll('%s button[data-key]')].map((e) => { const r = e.getBoundingClientRect(); return [e.dataset.key, r.width, r.height, r.left, r.right]; })"
 KEYS = ["Escape", "Tab", "ctrl", "C-c", "paste", "Left", "Up", "Down", "Right"]
 # the terminal in the frame stands in; the clipboard cannot be read, as in the Android app's WebView
-STAND_IN = """(() => { const f = document.querySelector('%s iframe'); window.__pasted = [];
-  f.contentWindow.term = { paste: (t) => window.__pasted.push(t), focus: () => {} };
+STAND_IN = """(() => { const f = document.querySelector('%s iframe'); window.__pasted = []; window.__typed = []; window.__focused = 0;
+  f.contentWindow.term = { paste: (t) => window.__pasted.push(t), input: (d) => window.__typed.push(d), focus: () => { window.__focused++; } };
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: () => Promise.reject(new Error("denied")), writeText: () => Promise.resolve() } }); })()"""
 PASTE_EVENT = """(() => { const t = document.querySelector('.shell-paste textarea'), d = new DataTransfer(); d.setData('text/plain', %s);
   return t.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); })()"""
@@ -170,6 +170,100 @@ def test_a_clipboard_the_page_may_read_is_pasted_at_once(chat):
     press(b, "#shell-keys [data-key='paste']")
     assert until(b, "window.__pasted.length")
     assert b.evaluate("window.__pasted") == [VALUE] and not b.evaluate("!!document.querySelector('.shell-paste')")
+
+
+# The Paste box under a real keyboard's event order (CDP input, not dispatched events)
+BOX = "document.querySelector('.shell-paste textarea')"
+
+
+@pytest.fixture
+def box(chat):
+    b = chat
+    b.evaluate("setShell(true); ''")
+    assert until(b, "document.querySelectorAll('#shell-term iframe').length")
+    settle(b)
+    b.evaluate(STAND_IN % "#shell-term")
+    press(b, "#shell-keys [data-key='paste']")
+    assert until(b, f"document.activeElement === {BOX} && !!{BOX}")
+    return b
+
+
+def key(b, name, code, text="", vk=0):
+    down = {"type": "keyDown" if text else "rawKeyDown", "key": name, "code": code, "windowsVirtualKeyCode": vk}
+    if text:
+        down["text"] = text
+    b.send("Input.dispatchKeyEvent", down)
+    b.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": name, "code": code, "windowsVirtualKeyCode": vk})
+
+
+def enter(b):
+    key(b, "Enter", "Enter", "\r", 13)
+
+
+def compose(b, word):
+    for n in range(1, len(word) + 1):
+        b.send("Input.imeSetComposition", {"text": word[:n], "selectionStart": n, "selectionEnd": n})
+
+
+def typed_so_far(b):
+    settle(b)
+    assert b.evaluate("window.__pasted") == [], "typed text went as a paste"
+    return "".join(b.evaluate("window.__typed"))
+
+
+def still_open_and_empty(b):
+    assert b.evaluate(f"!!{BOX} && document.activeElement === {BOX} && {BOX}.value === ''") and b.evaluate("window.__focused") == 0
+
+
+def test_keys_typed_into_the_box_reach_the_shell_one_by_one_and_enter_submits(box):
+    b = box
+    for c in "made up":
+        key(b, c, "Space" if c == " " else f"Key{c.upper()}", c)
+    assert typed_so_far(b) == "made up"
+    still_open_and_empty(b)
+    enter(b)
+    assert typed_so_far(b) == "made up\r"
+    assert not b.evaluate("!!document.querySelector('.shell-paste')") and b.evaluate("window.__focused") == 1
+
+
+def test_a_keyboard_that_names_no_key_still_types(box):
+    b = box
+    for c in "xyz":
+        b.send("Input.dispatchKeyEvent", {"type": "rawKeyDown", "key": "Unidentified", "windowsVirtualKeyCode": 229})
+        b.send("Input.insertText", {"text": c})
+        b.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Unidentified", "windowsVirtualKeyCode": 229})
+    assert typed_so_far(b) == "xyz"
+    still_open_and_empty(b)
+
+
+def test_a_composed_word_is_masked_then_sent_unsubmitted(box):
+    b = box
+    compose(b, "made")
+    assert typed_so_far(b) == "", "sent before the word was committed"
+    assert b.evaluate(f"getComputedStyle({BOX}).webkitTextSecurity") == "disc"
+    b.send("Input.insertText", {"text": "made"})
+    assert typed_so_far(b) == "made"
+    still_open_and_empty(b)
+    assert b.evaluate(f"getComputedStyle({BOX}).webkitTextSecurity") == "none"   # the placeholder reads
+    compose(b, "up")
+    b.send("Input.insertText", {"text": "up"})
+    enter(b)
+    assert typed_so_far(b) == "madeup\r"
+
+
+def test_backspace_in_the_emptied_box_goes_to_the_shell(box):
+    b = box
+    key(b, "a", "KeyA", "a")
+    key(b, "Backspace", "Backspace", vk=8)
+    assert typed_so_far(b) == "a\x7f"
+
+
+def test_a_chunk_a_keyboard_inserts_is_pasted_once(box):
+    b = box
+    b.send("Input.insertText", {"text": VALUE})
+    settle(b)
+    assert b.evaluate("window.__pasted") == [VALUE] and b.evaluate("window.__typed") == []
+    assert not b.evaluate("!!document.querySelector('.shell-paste')")
 
 
 def test_the_full_size_page_of_the_shell_has_the_keys_and_paste(served, browser, fake):
