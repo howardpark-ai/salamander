@@ -11,6 +11,7 @@
 .shell-paste { display: flex; flex: none; gap: 8px; padding: 8px; background: var(--side-bg, #1f1f21); }
 .shell-paste textarea { flex: 1; min-width: 0; min-height: 44px; box-sizing: border-box; resize: none; padding: 8px; font: 16px/1.5 system-ui, sans-serif;
   border: 1px solid var(--border, #3a3a3d); border-radius: 8px; background: var(--panel, #2c2c2f); color: var(--text, #ececea); }
+.shell-paste textarea:not(:placeholder-shown) { -webkit-text-security: disc; }
 .shell-paste button { flex: none; min-height: 44px; padding: 0 16px; border: 1px solid var(--border, #3a3a3d); border-radius: 8px; font: 15px system-ui, sans-serif; background: none; color: var(--text, #ececea); }
 .term-bottom { position: fixed; left: 48px; right: 0; bottom: 0; display: none; flex-direction: column; background: #1f1f21; padding-bottom: env(safe-area-inset-bottom, 0px); }
 .term-note:not(:empty) { padding: 4px 8px; font: 12px system-ui, sans-serif; color: #ececea; }

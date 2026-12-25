@@ -273,16 +273,17 @@ function hookShellTerminal(frame) {   // the Shell session's frame only: the key
 
 // ---- The phone's key row (the Shell drawer and the Shell's full-size page) ----
 
-// Paste: the clipboard where the page may read it; an Android WebView may not, so a box takes the system's own Paste. The box never shows
-// the text (preventDefault) and is gone once it has it: what goes into a hidden passphrase prompt is nowhere on the page.
-function pasteIntoTerminal(frame, text, note) {
+// Paste: the clipboard where the page may read it; an Android WebView may not, so a box takes the system's own Paste. A pasted or
+// inserted chunk goes whole and closes the box. A keyboard also types into it: that goes to the terminal as each key or composed word
+// is committed, the box staying open, and only Enter submits. The box is emptied at once and masked while a word is composed
+// (termclip.css): what goes into a hidden passphrase prompt is never readable on the page.
+function useTerminal(frame, note, use) {
   let term = null;
   try { term = frame && frame.contentWindow.term; } catch { /* cross-origin */ }
   if (!term || typeof term.paste !== "function") { note(tl("ui.shell.pasteFail")); return; }
-  term.paste(text);
-  term.focus();
+  use(term);
 }
-function offerPasteBox(row, take) {
+function offerPasteBox(row, take, type) {
   const box = document.createElement("div");
   box.className = "shell-paste";
   const area = document.createElement("textarea");
@@ -295,15 +296,32 @@ function offerPasteBox(row, take) {
   close.type = "button";
   close.textContent = tl("common.close");
   close.addEventListener("click", () => box.remove());
+  const drain = () => { const text = area.value; area.value = ""; return text; };
   const done = (text) => { area.value = ""; box.remove(); take(text); };
+  const typed = () => { const text = drain(); if (text) type(text); };
   area.addEventListener("paste", (e) => {
     e.preventDefault();
     e.stopPropagation();   // not the page's own paste (attachments)
     const text = e.clipboardData && e.clipboardData.getData("text/plain");
     if (text) done(text);
   });
-  // a keyboard's clipboard chip inserts without a paste event
-  area.addEventListener("input", (e) => { if (!e.isComposing && area.value) done(area.value); });
+  area.addEventListener("compositionend", typed);
+  // more than one character outside a composition is a chunk: a keyboard's clipboard chip inserts without a paste event
+  area.addEventListener("input", (e) => {
+    if (e.isComposing) return;
+    if ([...area.value].length > 1) done(area.value); else typed();
+  });
+  area.addEventListener("beforeinput", (e) => {
+    if (e.inputType !== "insertLineBreak") return;
+    e.preventDefault();
+    box.remove();
+    type(drain() + "\r", true);
+  });
+  area.addEventListener("keydown", (e) => {   // the box is empty between words, so Backspace is the terminal's
+    if (e.key !== "Backspace" || e.isComposing || area.value) return;
+    e.preventDefault();
+    type("\x7f");
+  });
   box.append(area, close);
   row.before(box);
   area.focus();
@@ -312,7 +330,8 @@ function offerPasteBox(row, take) {
 function wireShellKeys(row, { frame, send, note }) {
   let ctrl = false;
   const setCtrl = (on) => { ctrl = on; row.querySelector('[data-key="ctrl"]').setAttribute("aria-pressed", String(on)); };
-  const take = (text) => pasteIntoTerminal(frame(), text, note);
+  const take = (text) => useTerminal(frame(), note, (term) => { term.paste(text); term.focus(); });
+  const type = (data, back) => useTerminal(frame(), note, (term) => { term.input(data); if (back) term.focus(); });
   // a tap on a key must not take the focus from the terminal (the soft keyboard would close): the press itself is cancelled, the click still fires
   for (const ev of ["pointerdown", "mousedown"]) {
     row.addEventListener(ev, (e) => { if (e.target.closest("button[data-key]")) e.preventDefault(); });
@@ -327,7 +346,7 @@ function wireShellKeys(row, { frame, send, note }) {
     row.parentElement.querySelector(".shell-paste")?.remove();
     let text = "";
     try { text = await navigator.clipboard.readText(); } catch { /* not readable here: the box */ }
-    if (text) take(text); else offerPasteBox(row, take);
+    if (text) take(text); else offerPasteBox(row, take, type);
   });
   return {
     reset: () => { setCtrl(false); row.parentElement.querySelector(".shell-paste")?.remove(); },
