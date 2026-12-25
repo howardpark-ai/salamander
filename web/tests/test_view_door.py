@@ -834,7 +834,7 @@ ASK_PATHS = """
 import json, os, sys, urllib.request
 out = []
 for path in sys.argv[2:]:
-    r = urllib.request.Request(os.environ["SALA_VIEW_DOOR_URL"] + path, headers={"Cookie": "mine=client-cookie-7777", "Authorization": "Bearer bearer-secret-2222"})
+    r = urllib.request.Request(os.environ["SALA_VIEW_DOOR_URL"] + path, headers={"Cookie": "mine=client-cookie-7777", "Authorization": "Bearer bearer-secret-2222", "X-Sala-Shell": "1"})
     try:
         with urllib.request.urlopen(r, timeout=10) as a:
             out.append([path, a.status, a.read().decode(), a.headers.get("Set-Cookie")])
@@ -875,14 +875,17 @@ def gone(pid):
 
 def test_exec_sample_board_serves_the_board_paths_from_the_sample_without_any_credential(env, sample):
     out = env["tmp"] / "answers"
-    paths = ["/_board", "/_board/items/s1/brief", "/_board/projects/sample-app", "/fonts/a.woff2", "/render-stamp?live=1", "/favicon.svg"]
+    paths = ["/_board", "/_board/items/s1/brief", "/_board/projects/sample-app", "/fonts/a.woff2", "/render-stamp?live=1", "/favicon.svg",
+             "/answer-tokens?ids=s1,s2", "/_board/fragment-routes.json"]
     p = run_exec(env, "--sample-board", "--", sys.executable, "-c", ASK_PATHS, str(out), *paths, "/_board/token", "/items/s1")
     assert p.returncode == 0, p.stderr
     answers = json.loads(out.read_text())
     assert [a[1] for a in answers] == [200] * len(paths) + [403, 403]
     assert answers[1][2] == "sample page /items/s1/brief" and all(a[3] is None for a in answers)
     seen = [json.loads(line) for line in (sample["here"] / "seen").read_text().splitlines()]
-    assert [s[0] for s in seen] == ["/", "/items/s1/brief", "/projects/sample-app", "/fonts/a.woff2", "/render-stamp?live=1", "/favicon.svg"]
+    assert [s[0] for s in seen] == ["/", "/items/s1/brief", "/projects/sample-app", "/fonts/a.woff2", "/render-stamp?live=1", "/favicon.svg",
+                                    "/answer-tokens?ids=s1,s2", "/fragment-routes.json"]
+    assert all(s[1]["x-sala-shell"] == "1" for s in seen if s[0] in ("/", "/fragment-routes.json", "/items/s1/brief"))   # the page's fragment is asked for as one
     sent = json.dumps(seen)
     for secret in ("cookie", "authorization", IDENT.lower(), KEY_HEADER.lower(), "fake-render-cookie-5555", "client-cookie", "bearer-secret", KEY, OWNER):
         assert secret not in sent
@@ -909,3 +912,46 @@ def test_exec_sample_board_refuses_a_second_board_and_a_missing_checkout(env, sa
     monkeypatch.setenv("SALA_STACKSHOT_DIR", str(env["tmp"] / "no-checkout"))
     p = run_exec(env, "--sample-board", "--", "true")
     assert p.returncode == 2 and "stackshot checkout" in p.stderr
+
+
+@pytest.fixture
+def sample_door(env, board):
+    """A door on the sample route, the stub board standing in for the sample server."""
+    door = VD.Door(("unix", str(env["tmp"] / "w.sock")), None, VD.Log(str(env["state"])),
+                   VD.SampleBoard(f"http://127.0.0.1:{board['stub'].server_address[1]}"), samples=True)
+    threading.Thread(target=door.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    try:
+        yield door
+    finally:
+        door.shutdown()
+        door.server_close()
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_the_samples_answer_tokens_are_asked_of_the_sample_with_no_credential(env, board, sample_door, method):
+    env["up"].seen.clear()
+    status, headers, _ = ask(sample_door, method, "/answer-tokens?ids=s1,s2",
+                             headers={"Accept": "application/json", "Cookie": "mine=client-cookie-7777", "Authorization": "Bearer bearer-secret-2222",
+                                      IDENT: OWNER, KEY_HEADER: KEY})
+    assert status == 200 and not any(k.lower() == "set-cookie" for k in headers)
+    [seen] = board["stub"].seen
+    assert (seen["method"], seen["path"], seen["headers"]["accept"]) == (method, "/answer-tokens?ids=s1,s2", "application/json")
+    assert not {"cookie", "authorization", IDENT.lower(), KEY_HEADER.lower()} & set(seen["headers"])
+    assert env["up"].seen == []
+
+
+@pytest.mark.parametrize("path", ["/answer-tokens", "/_board/items/s1/answer", "/items/s1/answer", "/_board/fragment-routes.json"])
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+def test_the_sample_takes_no_write(env, board, sample_door, path, method):
+    env["up"].seen.clear()
+    status, _, body = ask(sample_door, method, path)
+    assert (status, body) == (403, b"refused: method\n") and board["stub"].seen == [] and env["up"].seen == []
+
+
+@pytest.mark.parametrize("path", ["/answer-tokens", "/answer-tokens?ids=a1", "/_board/answer-tokens?ids=a1", "/demo-board/answer-tokens?ids=a1"])
+@pytest.mark.parametrize("method", ["GET", "HEAD", "POST"])
+def test_the_real_boards_answer_tokens_are_refused(env, board, path, method):
+    env["up"].seen.clear()
+    board["door"].samples = VD.SAMPLES
+    assert ask(board["door"], method, path)[0] == 403
+    assert env["up"].seen == [] and not [s for s in board["stub"].seen if "answer-tokens" in s["path"]]
