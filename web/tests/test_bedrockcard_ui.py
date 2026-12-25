@@ -147,6 +147,14 @@ TIP = f"{CARD} .aw-h .exp-help"
 POP = f"{CARD} .aw-h .exp-pop"
 
 
+def test_the_phone_strip_chip_is_the_cards_name_alone(world, page, browser, fake):   # noqa: F811
+    """The daily line is a marker, not a limit: the folded strip does not show the card's `today / line` figure; the opened card still does."""
+    got = drawn(browser, page())
+    chips = browser.evaluate("[...document.querySelectorAll('#q-chips .q-chip')].map((n) => n.textContent)")
+    assert [c for c in chips if c.startswith("Bedrock key")] == ["Bedrock key"], chips
+    assert " / 10M" in got["text"], got["text"]
+
+
 def test_the_cost_tooltip_opens_on_a_tap_and_closes_on_a_second_tap_an_outside_tap_and_escape(world, page, browser, fake):   # noqa: F811
     drawn(browser, page())
     state = lambda: browser.evaluate(f"(() => {{ const b = document.querySelector('{TIP}'), p = document.querySelector('{POP}'); return [b.getAttribute('aria-expanded'), !p.hidden, p.textContent]; }})()")

@@ -1176,6 +1176,7 @@ function stripChips(cards) {
     if (card.classList.contains("q-pending")) continue;
     const label = (card.querySelector(".q-head .sp-pill") || {}).textContent;
     if (!label) continue;
+    if (card.classList.contains("lane-" + BK_LANE)) { chips.push(label); continue; }   // the key card's figure is against a marker, not a limit: its chip is the name alone
     const figs = [...card.querySelectorAll(".q-pct")].map((n) => n.dataset.short || n.textContent.replace(/ used$/, "")).filter((t) => /\d/.test(t)).slice(0, 2);
     const money = card.querySelector(".c-v");
     const rest = figs.length ? figs.join(" \u00b7 ") : money ? money.textContent : "";
