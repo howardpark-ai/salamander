@@ -803,6 +803,29 @@ def test_the_drawer_page_is_the_listed_shell_with_its_opener(env):
     assert b'id="view-door-drawer"' not in ask(door, path="/overview")[2]   # no other page opens it
 
 
+@pytest.mark.parametrize("with_board", [False, True], ids=["no-board", "board"])
+@pytest.mark.parametrize("samples", [True, False], ids=["samples", "no-samples"])
+def test_every_page_with_the_apps_script_is_given_the_doors_terminal_address(env, samples, with_board):
+    page = b'<!DOCTYPE html>\n<html lang="en"><head></head><body><script src="static/app.js?v=1"></script>\n<script>later()</script></body></html>'
+    env["up"].answers["/"] = env["up"].answers["/s/demo"] = (page, "text/html; charset=utf-8")
+    door = env["make"](samples=samples)
+    if with_board:
+        door.board = VD.BoardRoute("http://127.0.0.1:9", str(env["tmp"]))
+    for path in ("/", "/s/demo"):
+        status, headers, body = ask(door, path=path, headers={"If-None-Match": '"x"'})
+        assert status == 200 and int(headers["Content-Length"]) == len(body)
+        assert b'app.js?v=1"></script><script id="view-door-terminal">' in body   # right after it: nothing runs between
+    assert all("if-none-match" not in x["headers"] for x in env["up"].seen)   # a 304 would leave the render with an unchanged copy
+
+
+@pytest.mark.parametrize("path", ["/machines", "/harness", "/new", "/side", "/search", "/find", "/lane/demo", "/jobs/demo"])
+def test_no_other_page_the_door_draws_opens_the_drawer(env, path):
+    env["up"].answers["/overview"] = (b'<!DOCTYPE html>\n<html lang="en"><head><base href="./"></head><body><script src="static/app.js"></script></body></html>',
+                                      "text/html; charset=utf-8")
+    status, _, body = ask(env["make"](samples=True), path=path)
+    assert status == 200 and b'id="view-door-terminal"' in body and b'id="view-door-drawer"' not in body
+
+
 def test_exec_answers_samples_unless_no_samples(env):
     get = "import os,urllib.request,urllib.error\nu=os.environ['SALA_VIEW_DOOR_URL'].rstrip('/')+'/api/bedrock-key'\n" \
           "try: print(urllib.request.urlopen(u).status)\nexcept urllib.error.HTTPError as e: print(e.code)"

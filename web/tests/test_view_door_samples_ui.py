@@ -12,6 +12,7 @@ import http.server
 import importlib.util
 import json
 import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -36,11 +37,11 @@ IDS = ["phone", "desktop"]
 
 
 @pytest.fixture
-def door(served, tmp_path, monkeypatch):
-    """The door's address, in front of the served app."""
+def door(served, tmp_path, monkeypatch, request):
+    """The door's address, in front of the served app. Samples on, unless the test is parametrized otherwise (indirect)."""
     monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-config"))
     port = int(served["url"].rsplit(":", 1)[1])
-    d = VD.Door(("tcp", ("127.0.0.1", port)), None, VD.Log(str(tmp_path / "door-state")), samples=True)
+    d = VD.Door(("tcp", ("127.0.0.1", port)), None, VD.Log(str(tmp_path / "door-state")), samples=getattr(request, "param", True))
     thread = threading.Thread(target=d.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     thread.start()
     with contextlib.closing(d.socket):
@@ -222,10 +223,45 @@ def test_the_shell_drawer_and_its_paste_box(real_ttyd, door, browser, tmp_path, 
     terminal = [(r["path"], r["decision"]) for r in rows if r.get("path", "").startswith(("/tty", "/api/shell", "/terminal"))]
     assert terminal and set(terminal) == {("/tty/", "sample")}, terminal
     assert real_ttyd.asked == []
+    # no clipboard is read: the drawer's own stub says no, whatever the browser would have said
+    assert browser.evaluate("navigator.clipboard.readText().then(() => 'read', (e) => e.message)") == "SAMPLE"
+
+
+def test_the_drawers_own_answer_is_for_opening_the_shell_alone(door, browser):
+    """Every other request of that page goes to the door as it is: a read gets sala-web's answer and a write is refused."""
+    open_at(browser, f"{door}/sample-shell", WIDTHS[1])
+    sees(browser, "#shell-drawer .shell-chip", "SAMPLE")
+    assert browser.evaluate("apiFetch('api/config').then((r) => r.json()).then((d) => 'version' in d)") is True
+    assert browser.evaluate("apiFetch('api/shell/keys', { method: 'POST' }).then((r) => r.status)") == 403
 
 
 def test_every_sample_page_points_its_terminal_at_the_stand_in(real_ttyd, door, browser):
     open_at(browser, f"{door}/overview", WIDTHS[1])
     assert wait_for(browser, "typeof upd !== 'undefined' && upd.configSeen === true", 30)
     assert browser.evaluate("state.terminalUrl") == "tty/?arg="
+    browser.evaluate("checkVersion().then(() => { window.__reread = true; }); ''")   # api/config read again: the address stays
+    assert wait_for(browser, "window.__reread === true", 30)
+    assert browser.evaluate("state.terminalUrl") == "tty/?arg="
     assert real_ttyd.asked == []
+
+
+@ADVANCED
+@pytest.mark.parametrize("door, decision", [(True, "sample"), (False, "refuse")], ids=["samples", "no-samples"], indirect=["door"])
+@pytest.mark.parametrize("size", WIDTHS, ids=IDS)
+def test_the_terminal_tab_asks_the_door_and_never_the_terminal(real_ttyd, door, decision, browser, tmp_path, size):
+    """This machine's terminal is at its own address: with samples the tab draws the stand-in, without them the door refuses the frame."""
+    open_at(browser, f"{door}/s/{NAME}", size)
+    browser.wait_ready(CHAT_READY)
+    assert wait_for(browser, "upd.configSeen === true", 30)
+    browser.evaluate("""document.querySelector('[data-tab="terminal"]').click(); ''""")
+    assert wait_for(browser, "!!document.querySelector('#terminal-pane iframe')", 30)
+
+    def asked() -> set:
+        rows = [json.loads(x) for f in (tmp_path / "door-state" / "view-door").glob("*.jsonl") for x in f.read_text().splitlines()]
+        return {(r["path"], r["decision"]) for r in rows if r.get("path", "").startswith("/tty")}
+
+    deadline = time.monotonic() + 30
+    while not asked() and not real_ttyd.asked and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert real_ttyd.asked == []
+    assert asked() == {("/tty/", decision)}
