@@ -12,6 +12,8 @@ Held, against a fake sala-web on a unix socket (the app itself is not needed: th
   - --board: the page's Board link becomes the door's own address; each listed board path is forwarded (GET and HEAD) to a stub board on loopback with the fake
     cookie file's line, which reaches only the stub, never sala-web, never the answer or the log; X-Sala-Shell as the render sent it; a redirect to a listed path of
     the same board is relayed and any other refused; a POST, a path off the board list and a missing cookie file are refused; a Set-Cookie of the board is dropped; with the switch off the board paths are refused;
+  - --sample-board: the board paths go to a sample server run from the checkout (a fake uv and server here), with no cookie, credential or secret
+    variable, sala-web and the set board see none of them, and the server's PID is gone when `exec` ends;
   - the help text and the doc page carry the private-content guard;
   - samples (lib/view_door_samples.py): a refused GET a page draws from is answered by the door with SAMPLE data and logged "sample", sala-web sees nothing of
     it (a refused page is drawn from /overview), writes and everything else stay refused, /api/config's card switches read on, --no-samples turns it all off.
@@ -733,3 +735,124 @@ def test_the_shells_board_chips_are_drawn_from_samples_and_the_board_sees_nothin
 
 def test_a_board_chip_is_refused_when_the_board_is_off(env):
     assert ask(env["make"](samples=True), path="/_board/open-counts.json")[0] == 403
+
+
+# -- --sample-board --------------------------------------------------------------------------------------------------------------------------
+
+# A stand-in for uv and for the `stackshot` it would install: `uv sync` writes the server into UV_PROJECT_ENVIRONMENT/bin. The server notes its PID, its
+# environment's names and every request's headers in files beside the fake uv.
+FAKE_SERVER = """#!{python}
+import http.server, json, os, sys
+here = {here!r}
+open(here + "/pid", "w").write(str(os.getpid()))
+open(here + "/env", "w").write(json.dumps(sorted(os.environ)))
+
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        open(here + "/seen", "a").write(json.dumps([self.path, {{k.lower(): v for k, v in self.headers.items()}}]) + "\\n")
+        body = b"sample page " + self.path.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        if self.path != "/render-stamp?live=1":
+            self.send_header("Content-Length", str(len(body)))
+        self.send_header("Set-Cookie", "minted=cookie-secret-4444")
+        self.end_headers()
+        self.wfile.write(body)
+
+s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+print(json.dumps({{"url": "http://127.0.0.1:%d" % s.server_address[1], "pages": {{}}}}), flush=True)
+s.serve_forever()
+"""
+FAKE_UV = """#!{python}
+import json, os, sys
+here = {here!r}
+open(here + "/uv-args", "w").write(json.dumps(sys.argv[1:]))
+bin = os.path.join(os.environ["UV_PROJECT_ENVIRONMENT"], "bin")
+os.makedirs(bin, exist_ok=True)
+with open(os.path.join(bin, "stackshot"), "w") as f:
+    f.write({server!r})
+os.chmod(os.path.join(bin, "stackshot"), 0o755)
+"""
+# The wrapped command: each path through the door, with credentials of its own.
+ASK_PATHS = """
+import json, os, sys, urllib.request
+out = []
+for path in sys.argv[2:]:
+    r = urllib.request.Request(os.environ["SALA_VIEW_DOOR_URL"] + path, headers={"Cookie": "mine=client-cookie-7777", "Authorization": "Bearer bearer-secret-2222"})
+    try:
+        with urllib.request.urlopen(r, timeout=10) as a:
+            out.append([path, a.status, a.read().decode(), a.headers.get("Set-Cookie")])
+    except urllib.error.HTTPError as e:
+        out.append([path, e.code, e.read().decode(), None])
+open(sys.argv[1], "w").write(json.dumps(out))
+"""
+
+
+@pytest.fixture
+def sample(env, monkeypatch):
+    here = env["tmp"] / "fake"
+    checkout = env["tmp"] / "checkout"
+    here.mkdir()
+    checkout.mkdir()
+    (checkout / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    uv = here / "uv"
+    uv.write_text(FAKE_UV.format(python=sys.executable, here=str(here), server=FAKE_SERVER.format(python=sys.executable, here=str(here))))
+    uv.chmod(0o755)
+    home = env["tmp"] / "home"
+    (home / ".config" / "stackshot").mkdir(parents=True)
+    (home / ".config" / "stackshot" / "render-cookie").write_text("fake_ui=fake-render-cookie-5555\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("SALA_STACKSHOT_DIR", str(checkout))
+    monkeypatch.setenv("SALA_STACKSHOT_UV", str(uv))
+    monkeypatch.setenv("SALA_BOARD_URL", "https://board.example.test")   # never asked: the sample takes its place
+    monkeypatch.setenv("DEMO_API_TOKEN", "token-secret-8888")
+    return {"here": here, "checkout": checkout}
+
+
+def gone(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def test_exec_sample_board_serves_the_board_paths_from_the_sample_without_any_credential(env, sample):
+    out = env["tmp"] / "answers"
+    paths = ["/_board", "/_board/items/s1/brief", "/_board/projects/sample-app", "/fonts/a.woff2", "/render-stamp?live=1", "/favicon.svg"]
+    p = run_exec(env, "--sample-board", "--", sys.executable, "-c", ASK_PATHS, str(out), *paths, "/_board/token", "/items/s1")
+    assert p.returncode == 0, p.stderr
+    answers = json.loads(out.read_text())
+    assert [a[1] for a in answers] == [200] * len(paths) + [403, 403]
+    assert answers[1][2] == "sample page /items/s1/brief" and all(a[3] is None for a in answers)
+    seen = [json.loads(line) for line in (sample["here"] / "seen").read_text().splitlines()]
+    assert [s[0] for s in seen] == ["/", "/items/s1/brief", "/projects/sample-app", "/fonts/a.woff2", "/render-stamp?live=1", "/favicon.svg"]
+    sent = json.dumps(seen)
+    for secret in ("cookie", "authorization", IDENT.lower(), KEY_HEADER.lower(), "fake-render-cookie-5555", "client-cookie", "bearer-secret", KEY, OWNER):
+        assert secret not in sent
+    assert env["up"].seen == []
+    names = json.loads((sample["here"] / "env").read_text())
+    assert not [n for n in names if n.startswith("SALA_") or n == "DEMO_API_TOKEN"]
+    args = json.loads((sample["here"] / "uv-args").read_text())
+    assert args[0] == "sync" and "--frozen" in args and str(sample["checkout"]) in args
+    assert os.listdir(sample["checkout"]) == ["pyproject.toml"]
+    assert gone(int((sample["here"] / "pid").read_text()))
+
+
+def test_exec_sample_board_stops_the_server_when_the_command_fails_or_the_door_is_signalled(env, sample):
+    p = run_exec(env, "--sample-board", "--", "/nonexistent-command")
+    assert p.returncode == 127 and gone(int((sample["here"] / "pid").read_text()))
+    child = "import os, signal, time; os.kill(os.getppid(), signal.SIGTERM); time.sleep(30)"
+    p = run_exec(env, "--sample-board", "--", sys.executable, "-c", child)
+    assert p.returncode == 128 + 15 and gone(int((sample["here"] / "pid").read_text()))
+
+
+def test_exec_sample_board_refuses_a_second_board_and_a_missing_checkout(env, sample, monkeypatch):
+    p = run_exec(env, "--sample-board", "--board", "--", "true")
+    assert p.returncode == 2 and not (sample["here"] / "uv-args").exists()
+    monkeypatch.setenv("SALA_STACKSHOT_DIR", str(env["tmp"] / "no-checkout"))
+    p = run_exec(env, "--sample-board", "--", "true")
+    assert p.returncode == 2 and "stackshot checkout" in p.stderr
