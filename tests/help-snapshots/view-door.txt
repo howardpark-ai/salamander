@@ -51,7 +51,8 @@ Paste box open (a phone or a desktop width).
                 Cookie, Authorization or identity header is sent to it, and the board set in SALA_BOARD_URL is not asked for anything.
                 A render opens $SALA_VIEW_DOOR_URL/board (the home) or /board?<path>, for /closed, /projects, /projects/sample-app,
                 /items/s1 to /items/s4, /items/s1/brief and /items/s2/brief. sala-web draws its Board link, and so the frame, only with
-                SALA_BOARD_URL set. The shell around the page is this box's own sala-web: the private content guard below holds.
+                SALA_BOARD_URL set. The sample alone also gets GET and HEAD of /answer-tokens (the answer boxes' tokens) at the door's root;
+                sending an answer is refused. The shell around the page is this box's own sala-web: the private content guard below holds.
 --upstream      sala-web's unix socket (default SALA_WEB_SOCKET, else $XDG_RUNTIME_DIR/sala-web/sala-web.sock) or a loopback http address.
 --env NAME      the variable that carries the door's address (default SALA_VIEW_DOOR_URL).
 

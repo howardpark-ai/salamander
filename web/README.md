@@ -553,8 +553,9 @@ stays in the page.
 
 **The open record** (always on, the owner's pages, no switch): each page load posts one record named `open` to the same log: the
 ms of the first of each load step above (`at`), their counts and bytes, the navigation timing and type, the build, whether the
-worker controls the page, the page's resources as totals (count, fetched, bytes, slowest) and its long tasks. No address, session
-or item name, or page text. Sent when the history has painted, when the page is hidden or left, or after 60 s (`why`). With the
+worker controls the page, the page's resources as totals (count, fetched, bytes, slowest) and its long tasks, the page the launch
+opened (`page`: a route name such as `chat`, `board` or `session`) and `device` (`phone` or `desktop`, by the window's width).
+No address, query, session or item name or id, title or page text. Sent when the history has painted, when the page is hidden or left, or after 60 s (`why`). With the
 flag on, the full recorder runs instead.
 
 - **Enable** by opening `https://sala.example.com/?debug=timing` (your sala address) once in the browser (on the phone: in Chrome, then
