@@ -156,6 +156,9 @@ async function apiFetch(url, opts = {}, { tries = 5 } = {}) {
 
 /* ---------- markdown ---------- */
 if (window.marked) noSingleTildeStrike(marked);  // only ~~x~~ strikes; a lone ~ is text (shared.js)
+// ** closes and opens next to Korean, Chinese and Japanese letters even against punctuation (**"x"** with a letter right after), which plain CommonMark
+// leaves as asterisks: the CJK-friendly emphasis amendment (vendor/marked-cjk-friendly.js). Its emStrong alone: its del would replace the rule above.
+if (window.marked && window.markedCjkFriendly) marked.use({ tokenizer: { emStrong: markedCjkFriendly().tokenizer.emStrong } });
 // every link in a message opens in a new tab, whatever its address (a page of this site included): the page itself is never left, so the browser's
 // "Leave site?" prompt cannot fire and the session is not lost. One exception: in the installed app a new tab is a new app window whose Back closes
 // the whole app, so a link to a page of this site opens in the same window there. Read at render time; {} means no target and no rel.
