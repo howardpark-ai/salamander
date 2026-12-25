@@ -235,11 +235,12 @@ const PHONE = window.matchMedia("(max-width: 760px)");
 const fitted = new WeakMap();   // a table -> the box width it was last fitted at, so a change of height alone (a fold) does not fit it again
 function fitTable(table, force = true) {
   const wrap = table.parentElement;
+  if (PHONE.matches) { wrap.classList.add("fold"); fitted.delete(table); return; }   // folded at a phone's width whatever it measures, so the page is not laid out to ask
   if (!force && fitted.get(table) === wrap.clientWidth) return;
   wrap.classList.remove("fold");
   const w = wrap.clientWidth;
   fitted.set(table, w);
-  if (PHONE.matches || table.getBoundingClientRect().width > w + 0.5) wrap.classList.add("fold");
+  if (table.getBoundingClientRect().width > w + 0.5) wrap.classList.add("fold");
 }
 if (typeof ResizeObserver === "function") {
   const watch = new ResizeObserver((entries) => { for (const e of entries) fitTable(e.target.querySelector("table"), false); });

@@ -19,8 +19,8 @@
    Text built in script calls tl() when it is drawn and is drawn again on a language change: a module that keeps what it drew
    registers a function with SalaI18n.onChange(fn) that draws it again from what it already holds (no new request). */
 const SalaI18n = (() => {
-  const EN = window.SALA_I18N_EN || {};
-  const tables = { en: EN, get ko() { return window.SALA_I18N_KO || {}; } };   // the Korean table may come after this file (app.js SalaLate)
+  // the table the page does not draw with may come after this file (app.js SalaLate); the Korean one has every English key, so a Korean page needs no fallback meanwhile
+  const tables = { get en() { return window.SALA_I18N_EN || {}; }, get ko() { return window.SALA_I18N_KO || {}; } };
   const LOCALE = { en: "en-US", ko: "ko-KR" };
   const PLURAL = { en: (n) => (n === 1 ? "one" : "other"), ko: () => "other" };
   const norm = (l) => (l === "ko" ? "ko" : "en");
@@ -39,7 +39,7 @@ const SalaI18n = (() => {
   function t(key, vars) {
     const n = vars && typeof vars.n === "number" ? vars.n : undefined;
     let s = find(tables[lang], lang, key, n);
-    if (s === undefined && lang !== "en") s = find(EN, "en", key, n);
+    if (s === undefined && lang !== "en") s = find(tables.en, "en", key, n);
     return fill(s === undefined ? key : s, vars);
   }
 

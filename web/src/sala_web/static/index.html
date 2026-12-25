@@ -790,12 +790,12 @@
 </div>
 <div id="drop-hint" data-i18n="ui.cmp.drop">Drop files to attach</div>
 <!-- the vendor libraries, for the scripts below only: here and not in the head, where they held the first paint back (the composer's bundle is the biggest file but app.js) -->
-<!-- data-late: the Overview and Jobs pages are drawn before this script and run it afterwards (app.js SalaLate); ="en": only on an English page -->
+<!-- data-late: the Overview and Jobs pages are drawn before this script and run it afterwards (app.js SalaLate); ="en": only on an English page; ="ko": only on a Korean one -->
 <script src="static/vendor/marked.min.js?v={{v}}" data-late></script>
 <script src="static/vendor/marked-cjk-friendly.js?v={{v}}" data-late></script>
 <script src="static/vendor/purify.min.js?v={{v}}" data-late></script>
 <script src="static/vendor/cm6-composer.min.js?v={{v}}" data-late></script>
-<script src="static/i18n-en.js?v={{v}}"></script>
+<script src="static/i18n-en.js?v={{v}}" data-late="ko"></script>
 <script src="static/i18n-ko.js?v={{v}}" data-late="en"></script>
 <script src="static/i18n.js?v={{v}}"></script>
 <script src="static/shared.js?v={{v}}"></script>

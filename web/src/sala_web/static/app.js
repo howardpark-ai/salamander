@@ -182,7 +182,7 @@ const SalaLate = (() => {
   }
   return {
     waiting: () => out.size > 0,
-    drawn: () => { if (out.size && !asked) requestAnimationFrame(() => setTimeout(load)); },   // the view's drawing is painted first
+    drawn: () => { if (out.size && !asked) requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(load))); },   // the view's drawing is painted, and its painted mark set (perfShown), first
     then: (fn) => { if (out.size) waiting.push(fn); else fn(); },
     // gone on to a view that needs them: they are asked for now; if they don't come, the address is loaded as its own page
     need: (fn) => {
@@ -5607,7 +5607,8 @@ document.addEventListener("click", (e) => { if (!e.target.closest("#top-tools, #
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing) { setTopMenu(false); closeTopLayer(); } });
 function setPlaceholder() { if (composer) cm6Composer.setPlaceholder(composer, placeholderFor()); }
 SalaLate.then(() => { mountComposer(); paintComposerWords(); });
-if (!window.SALA_I18N_KO) SalaLate.then(() => { if (SalaI18n.lang === "ko") SalaI18n.repaint(); });  // switched to Korean before its words were in
+const lateWords = !window.SALA_I18N_KO ? "ko" : !window.SALA_I18N_EN ? "en" : "";
+if (lateWords) SalaLate.then(() => { if (SalaI18n.lang === lateWords) SalaI18n.repaint(); });  // switched to the other language before its words were in
 window.matchMedia("(max-width: 760px)").addEventListener("change", setPlaceholder);
 touchMode.addEventListener("change", setPlaceholder);
 $("#show-back").addEventListener("change", (e) => { savePrefs({ showAll: e.target.checked }); renderSidebar(); });

@@ -3,6 +3,7 @@ when they are, or as its own page if they never come; and the rows the server ke
 
 from __future__ import annotations
 
+import json
 import time
 import urllib.request
 from pathlib import Path
@@ -72,6 +73,41 @@ def test_a_session_pressed_while_the_late_scripts_are_held_is_drawn_in_place_onc
     until(browser, "!!state.selected && state.selected === hashName() && document.getElementById('chat-pane').getClientRects().length > 0", 30.0)
     assert browser.evaluate(f"location.pathname.endsWith('/{href}') && window.__overviewDocument === true && !!window.marked && !!window.DOMPurify"), "in place, no reload"
     assert browser.evaluate("window.__errors") == []
+
+
+@pytest.mark.parametrize("page", ["overview", "jobs"])
+def test_the_late_scripts_are_asked_for_after_the_page_is_marked_as_shown(served, browser, advanced, page):
+    """Asked for sooner, the composer's editor can run between the rows being drawn and the screen showing them."""
+    end = time.time() + 60.0
+    while json.load(urllib.request.urlopen(served["url"] + "/api/jobs", timeout=60)).get("pending"):   # a first reading draws no rows
+        assert time.time() < end
+        time.sleep(0.2)
+    browser.open(f"{served['url']}/{page}")
+    mark = f"performance.getEntriesByName('{page}:painted')[0]"
+    until(browser, f"!!{mark} && !window.SalaLate.waiting()", 30.0)
+    shown, asked = browser.evaluate(f"[{mark}.startTime, performance.getEntriesByType('resource').find((r) => r.name.includes('cm6-composer')).startTime]")
+    assert asked >= shown, (asked, shown)
+
+
+def test_english_chosen_before_its_words_arrived_shows_once_they_do(served, browser, advanced):
+    """A Korean page is drawn before the English table is in."""
+    put_lang(served, "ko")
+    browser.send("Fetch.enable", {"patterns": [{"urlPattern": "*static/i18n-en.js*"}]})   # held
+    heading = "document.querySelector('#sp-table thead th').textContent"
+    try:
+        arrive(browser, f"{served['url']}/overview")
+        until(browser, ROWS, 30.0)
+        korean = browser.evaluate(heading)
+        assert browser.evaluate("!window.SALA_I18N_EN && SalaI18n.lang === 'ko' && SalaI18n.t('common.search') !== 'common.search'")
+        browser.evaluate("(SalaI18n.setLang('en'), '')")
+    finally:
+        browser.send("Fetch.disable")
+    until(browser, f"!window.SalaLate.waiting() && SalaI18n.t('common.search') === 'Search' && {heading} !== '{korean}' && !{heading}.includes('.')", 30.0)
+
+
+def put_lang(served, lang: str) -> None:
+    req = urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"lang": lang}).encode(), method="PUT", headers={"Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=30).read()
 
 
 def test_a_page_whose_composer_bundle_never_came_loads_the_next_one_whole(served, browser, advanced):
