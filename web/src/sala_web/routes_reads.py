@@ -76,16 +76,20 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
     # the Overview's three stackshot reads, each a command that takes hundreds of milliseconds once its cache expires
     last_roles, last_roster, last_types = LastAnswer(st.roles.get), LastAnswer(st.roster.get), LastAnswer(st.pages.types)
 
-    def _overview_rows(r: dict[str, dict], roster: dict, types: dict[str, str] | None) -> list[dict]:
+    def _listed() -> tuple[list, dict[str, dict]]:
+        listed = _live_and_sleeping()
+        # a sleeper's lane and model are what its wake will start (sala's own answer: sleep --list --json), never "unknown" and never an alias with no version
+        plans = st.wake_plans.latest() if any(s.sleeping is not None for s in listed) else {}
+        return listed, plans
+
+    def _overview_rows(listed: list, plans: dict[str, dict], r: dict[str, dict], roster: dict, types: dict[str, str] | None) -> list[dict]:
         # the Board column is each agent's own board from stackshot's roster, never the home board's by default
-        rows = S.overview_rows(_live_and_sleeping(), r, S.side_records(settings.sala_state_dir / "side"), types,
+        rows = S.overview_rows(listed, r, S.side_records(settings.sala_state_dir / "side"), types,
                                S.roster_boards(roster))
         records = S.sala_models(settings.sala_models)  # read once per poll; {} when sala keeps no record
         # what the CLI follows with no flag and no record: the default lane's settings.json, as the New session
         # form reads it; one small file, read once per poll like the record ("" for what it cannot read: no default)
         default = SP.claude_defaults(settings.claude_dir)
-        # a sleeper's lane and model are what its wake will start (sala's own answer: sleep --list --json), never "unknown" and never an alias with no version
-        plans = st.wake_plans.latest() if any(row.get("sleeping") is not None for row in rows) else {}
         wake_cat = S.wake_catalog(st.catalogs, [row["pid"] for row in rows if row["pid"]]) if plans else {}
         for row in rows:
             path = TR.transcript_path(settings.projects_dir, row.pop("cwd"), row["sessionId"])
@@ -111,8 +115,9 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
         return rows
 
     async def overview() -> object:
-        r, roster, types = await asyncio.gather(last_roles.get(), last_roster.get(), last_types.get())
-        rows = await run_in_threadpool(_overview_rows, r, roster, types)
+        # the box's own reads (the session list, the wake plans) run beside stackshot's, not after them: on a cold server each takes a second or more
+        r, roster, types, (listed, plans) = await asyncio.gather(last_roles.get(), last_roster.get(), last_types.get(), run_in_threadpool(_listed))
+        rows = await run_in_threadpool(_overview_rows, listed, plans, r, roster, types)
         return {"sessions": rows, "rolesError": st.roles.last_error, "rosterError": st.roster.last_error}
 
     async def quota() -> object:
