@@ -32,6 +32,19 @@ _NEW_NAMES = {"search": "find", "list": "overview", "schedules": "jobs"}
 _LINK = re.compile(r'(<a\b[^>]*?\shref=")([^"#?:]+)"')
 
 
+_LATE = re.compile(r'<script src="([^"]+)" data-late(="en")?></script>')
+
+
+def late_scripts(html: str, late: bool, lang: str) -> str:
+    """The page's data-late scripts: as they are written everywhere else, and on a page drawn before them (`late`) as text/late, which the browser neither
+    fetches nor runs until app.js asks (SalaLate). data-late="en" is late on an English page only."""
+    def tag(m: re.Match) -> str:
+        if late and (m[2] is None or lang == "en"):
+            return f'<script type="text/late" data-src="{m[1]}"></script>'
+        return f'<script src="{m[1]}"></script>'
+    return _LATE.sub(tag, html)
+
+
 def root_address(rest: str) -> str | None:
     """The address at the root for `rest`, a path under the app's root: "" is the chat, or the Overview with no chat session. None for what is no page,
     or stays under the prefix (the terminal)."""
@@ -89,10 +102,12 @@ def routes(settings, owners, owned, _page, prefs_path, lane_names) -> list[Route
         owner = await run_in_threadpool(owners.is_owner, request)   # owner.py: a page for any other account has no Advanced switch (data-owner="0")
         attrs = AL.boards_attr(request.headers.get("user-agent", ""), settings.home_board, settings.stackshot_web) if owner else ""
         pfx = chat_root_prefix(request)
+        # the Overview and Jobs views are drawn without the composer and the markdown libraries (late_scripts)
+        late = request.scope["path"].removeprefix(request.scope.get("root_path", "")).strip("/").split("/")[0] in ("overview", "jobs")
         title = await run_in_threadpool(page_name, request, owner)
         if pfx:   # the page is at the root of the address, outside the app's root: <base> names the root itself, so assets and the API stay under it
-            return _page("index.html", base=pfx + "/", ui=ui, owner=owner, pages=True, attrs=attrs, title=title)
-        return _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./", ui=ui, owner=owner, attrs=attrs, title=title)
+            return _page("index.html", base=pfx + "/", ui=ui, owner=owner, pages=True, attrs=attrs, title=title, late=late)
+        return _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./", ui=ui, owner=owner, attrs=attrs, title=title, late=late)
 
     async def session_page(request: Request, ui: str = "") -> Response:
         # the route takes any rest, since a name may hold "/" (sent as %2F, decoded before routing)

@@ -621,6 +621,7 @@ async function load(fresh = false, follow = false) {
     jb.error = e && e.message ? e.message : String(e);   // the last answer, if any, stays on the page
   }
   if (jb.active && redraw) render();
+  if (jb.data) window.SalaLate?.drawn();
   if (again && jb.active && jb.tries++ < FOLLOW_MAX) jb.timer = setTimeout(() => load(false, true), FOLLOW_MS);
 }
 function bind() {

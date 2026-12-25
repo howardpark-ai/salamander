@@ -154,11 +154,53 @@ async function apiFetch(url, opts = {}, { tries = 5 } = {}) {
   }
 }
 
+/* ---------- the scripts that come after the first drawing ---------- */
+// The Overview and Jobs pages are drawn without the composer's editor, the markdown libraries and (on an English page) the Korean words: their <script>
+// tags are served as type="text/late" (app.py _page) and run here, in the page's order, once the view is drawn. Every other page has run them above by
+// now, and nothing here waits. then(fn) runs fn when they are in.
+const SalaLate = (() => {
+  const tags = [...document.querySelectorAll('script[type="text/late"]')], waiting = [];
+  const out = new Set(tags.map((tag) => tag.dataset.src));   // the files not in yet
+  let asked = false;
+  function load() {
+    if (asked) return;
+    asked = true;
+    for (const tag of tags) {
+      const script = document.createElement("script");
+      script.src = tag.dataset.src;
+      script.async = false;   // in the order they are added
+      document.head.append(script);
+    }
+  }
+  if (out.size) {
+    // heard at the document, not on the element: a file that failed is asked again by index.html's recovery, as a copy of its element
+    document.addEventListener("load", (e) => {
+      if (out.delete(e.target.getAttribute?.("src")?.replace(/&r=\d+$/, "")) && !out.size) for (const fn of waiting.splice(0)) fn();
+    }, true);
+    setTimeout(load, 6000);   // a view whose data never comes
+    for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, load, { capture: true, once: true });
+  }
+  return {
+    waiting: () => out.size > 0,
+    drawn: () => { if (out.size && !asked) requestAnimationFrame(() => setTimeout(load)); },   // the view's drawing is painted first
+    then: (fn) => { if (out.size) waiting.push(fn); else fn(); },
+    // gone on to a view that needs them: they are asked for now; if they don't come, the address is loaded as its own page
+    need: (fn) => {
+      load();
+      const stuck = setTimeout(() => reloadPage("late"), 8000);
+      waiting.push(() => { clearTimeout(stuck); fn(); });
+    },
+  };
+})();
+window.SalaLate = SalaLate;
+
 /* ---------- markdown ---------- */
-if (window.marked) noSingleTildeStrike(marked);  // only ~~x~~ strikes; a lone ~ is text (shared.js)
-// ** closes and opens next to Korean, Chinese and Japanese letters even against punctuation (**"x"** with a letter right after), which plain CommonMark
-// leaves as asterisks: the CJK-friendly emphasis amendment (vendor/marked-cjk-friendly.js). Its emStrong alone: its del would replace the rule above.
-if (window.marked && window.markedCjkFriendly) marked.use({ tokenizer: { emStrong: markedCjkFriendly().tokenizer.emStrong } });
+SalaLate.then(() => {
+  if (window.marked) noSingleTildeStrike(marked);  // only ~~x~~ strikes; a lone ~ is text (shared.js)
+  // ** closes and opens next to Korean, Chinese and Japanese letters even against punctuation (**"x"** with a letter right after), which plain CommonMark
+  // leaves as asterisks: the CJK-friendly emphasis amendment (vendor/marked-cjk-friendly.js). Its emStrong alone: its del would replace the rule above.
+  if (window.marked && window.markedCjkFriendly) marked.use({ tokenizer: { emStrong: markedCjkFriendly().tokenizer.emStrong } });
+});
 // every link in a message opens in a new tab, whatever its address (a page of this site included): the page itself is never left, so the browser's
 // "Leave site?" prompt cannot fire and the session is not lost. One exception: in the installed app a new tab is a new app window whose Back closes
 // the whole app, so a link to a page of this site opens in the same window there. Read at render time; {} means no target and no rel.
@@ -168,7 +210,8 @@ function linkTarget(href) {
   if (own && window.matchMedia("(display-mode: standalone)").matches) return {};
   return { target: "_blank", rel: "noopener noreferrer" };
 }
-if (window.DOMPurify) {
+SalaLate.then(() => {
+  if (!window.DOMPurify) return;
   DOMPurify.addHook("uponSanitizeElement", (node, data) => {
     if (node.nodeType !== 1) return;
     // what is not on screen stays off it: a popover is only hidden, a dialog that is not open goes with its words
@@ -183,7 +226,7 @@ if (window.DOMPurify) {
       for (const k of ["target", "rel"]) { if (t[k]) node.setAttribute(k, t[k]); else node.removeAttribute(k); }
     }
   });
-}
+});
 // marked's HTML as the nodes a reply may show (the rules are MD_PURIFY, mdAttr and mdStyle in shared.js); the sanitized
 // nodes themselves, not their HTML to parse a second time (the same tree; measured as a slice of a long history's render,
 // Wed Oct 14th 2026)
@@ -2986,6 +3029,8 @@ function route() {
   // a view only Advanced shows, asked for with Advanced off, is replaced in place by the chat's address (v3-advanced.js); the gated pieces of the page are put in or out first
   const away = window.SalaV3Advanced ? SalaV3Advanced.route(here()) : null;
   if (away !== null) navWrite(nav.cur, away, false);
+  // the Overview or Jobs page, gone on from before its late scripts are in: the next view is drawn, in place, when they are
+  if (SalaLate.waiting() && !jobsHash() && !overviewFamily()) { SalaLate.need(route); return; }
   // a view that draws sessions, reached from one that reads no list (the chat): the list is asked for. A session's page and the New session forms wait for the
   // first one, without which they would say "not running"; the Overview is drawn now and groups when it comes (renderSidebar)
   if (listWanted() && !listFresh()) {
@@ -4054,6 +4099,7 @@ function inSlices(live, build, done) {
     if (build(OLDER_SLICE)) setTimeout(step, 0);
     else finish();
   };
+  Object.defineProperty(step, "name", { value: "step" });   // the served script is minified (minify.py) and the browser tests hold these steps by name
   drawingOlder = finish;
   requestAnimationFrame(() => setTimeout(step, 0));   // after the first screen has been painted
 }
@@ -5179,35 +5225,40 @@ for (const ev of ["pointerdown", "mousedown"]) {
 // Indent and Outdent for a phone, which has no Tab key: shown only on a touch screen, with the editor focused and the caret on a
 // numbered item. They run the Tab and Shift+Tab command (cm6Composer.indentItem), and a press never takes the focus.
 const listKeys = $("#list-keys"), coarse = window.matchMedia("(pointer: coarse)");
-function syncListKeys() { listKeys.hidden = !(coarse.matches && composer.hasFocus && cm6Composer.onNumberedLine(composer.state)); }
+let composer = null, input = null, unmounted = "";   // the editor (mountComposer, below); until it is in, the text is here
+function syncListKeys() { listKeys.hidden = !(coarse.matches && composer?.hasFocus && cm6Composer.onNumberedLine(composer.state)); }
 coarse.addEventListener("change", syncListKeys);
 for (const b of listKeys.querySelectorAll("button")) {
   for (const ev of ["pointerdown", "mousedown"]) b.addEventListener(ev, (e) => e.preventDefault());
   b.addEventListener("click", () => { cm6Composer.indentItem(composer, b.dataset.dir === "out"); composer.focus(); syncListKeys(); });
 }
-const composer = cm6Composer.createEditor($("#composer-editor"), {
-  id: "input", label: tl("app.composer.label"), placeholder: placeholderFor(),
-  // Enter sends on a desktop, and Shift+Enter is a new line. In touch mode, a phone or a tablet typing on its on-screen
-  // keyboard (`(pointer: coarse) and (hover: none)`), Enter is a new line and only the Send button or Ctrl/Cmd+Enter sends,
-  // as in the Claude app: an on-screen keyboard has no Shift to hold with Enter (Shift+Enter did not give a new line
-  // on some phone keyboards). A keyboard attached to a tablet
-  // keeps Shift+Enter and Ctrl/Cmd+Enter. Android in desktop mode (desktop windowing) reports a fine pointer with
-  // hover and gets the desktop rule; a phone or tablet with a mouse or keyboard attached stays in touch mode, since
-  // Chromium keeps the touchscreen its primary pointer there (ui/base/pointer/pointer_device_android.cc). The query is read
-  // at the key, not at load, so a dock is followed. Never during an IME composition (keyCode 229 or isComposing): the
-  // bundle's commands leave the key to the browser then.
-  touch: () => touchMode.matches,
-  onSend: () => send(),
-  onChange: () => { refreshSendButton(); saveDraftSoon(); },   // a change by typing, a paste or a key; setText makes none (callers refresh)
-  extensions: [composerImageHandlers(),
-    cm6Composer.EditorView.updateListener.of((u) => { if (u.docChanged || u.selectionSet || u.focusChanged) syncListKeys(); })],
-});
-const input = composer.contentDOM;   // the editable, #input
+function mountComposer() {
+  composer = cm6Composer.createEditor($("#composer-editor"), {
+    id: "input", label: tl("app.composer.label"), placeholder: placeholderFor(),
+    // Enter sends on a desktop, and Shift+Enter is a new line. In touch mode, a phone or a tablet typing on its on-screen
+    // keyboard (`(pointer: coarse) and (hover: none)`), Enter is a new line and only the Send button or Ctrl/Cmd+Enter sends,
+    // as in the Claude app: an on-screen keyboard has no Shift to hold with Enter (Shift+Enter did not give a new line
+    // on some phone keyboards). A keyboard attached to a tablet
+    // keeps Shift+Enter and Ctrl/Cmd+Enter. Android in desktop mode (desktop windowing) reports a fine pointer with
+    // hover and gets the desktop rule; a phone or tablet with a mouse or keyboard attached stays in touch mode, since
+    // Chromium keeps the touchscreen its primary pointer there (ui/base/pointer/pointer_device_android.cc). The query is read
+    // at the key, not at load, so a dock is followed. Never during an IME composition (keyCode 229 or isComposing): the
+    // bundle's commands leave the key to the browser then.
+    touch: () => touchMode.matches,
+    onSend: () => send(),
+    onChange: () => { refreshSendButton(); saveDraftSoon(); },   // a change by typing, a paste or a key; setText makes none (callers refresh)
+    extensions: [composerImageHandlers(),
+      cm6Composer.EditorView.updateListener.of((u) => { if (u.docChanged || u.selectionSet || u.focusChanged) syncListKeys(); })],
+  });
+  input = composer.contentDOM;   // the editable, #input
+  if (unmounted) setText(unmounted);
+}
 // The composer's own words (the box's name and its placeholder) are the page's language NOW. cm6Composer.resetDoc rebuilds the editor's state from the
 // extensions it was created with, which hold the words of the moment of creation, so every setText (a send, a session switch, a draft put back) would
 // bring those back: English on a Korean page made before the saved language arrived, or the long placeholder after the window narrowed. These words are
 // therefore set in one place, painted at start, on a language, width or touch-mode change, and after every setText.
 function paintComposerWords() {
+  if (!composer) return;
   input.setAttribute("aria-label", tl("app.composer.label"));
   setPlaceholder();
 }
@@ -5217,15 +5268,16 @@ SalaI18n.onChange(() => {   // the words around the draft change; the draft itse
   const frame = $("#terminal-pane iframe");
   if (frame && state.current) frame.title = tl("term.frameTitleFor", { name: state.current.name });
 });
-const getText = () => composer.state.doc.toString();
+const getText = () => (composer ? composer.state.doc.toString() : unmounted);
 // the text replaced as a textarea's value= does: no change event, no undo step (the history starts over), the caret at the end
-function setText(v) { cm6Composer.resetDoc(composer, v); paintComposerWords(); syncListKeys(); }
-function selectionOf() { const r = composer.state.selection.main; return { start: r.from, end: r.to, backward: r.head < r.anchor }; }
+function setText(v) { if (!composer) { unmounted = v; return; } cm6Composer.resetDoc(composer, v); paintComposerWords(); syncListKeys(); }
+function selectionOf() { if (!composer) return { start: 0, end: 0, backward: false }; const r = composer.state.selection.main; return { start: r.from, end: r.to, backward: r.head < r.anchor }; }
 function selectOffsets(start, end, backward = false) {
+  if (!composer) return;
   const len = composer.state.doc.length, a = Math.max(0, Math.min(start, len)), b = Math.max(0, Math.min(end, len));
   composer.dispatch({ selection: backward ? { anchor: b, head: a } : { anchor: a, head: b } });
 }
-function focusEnd() { composer.focus(); const n = getText().length; selectOffsets(n, n); composer.dispatch({ effects: cm6Composer.EditorView.scrollIntoView(n) }); }  // as a textarea's value= leaves the caret
+function focusEnd() { if (!composer) return; composer.focus(); const n = getText().length; selectOffsets(n, n); composer.dispatch({ effects: cm6Composer.EditorView.scrollIntoView(n) }); }  // as a textarea's value= leaves the caret
 // a quote from the reply's selection (chatquote.js) goes to the end of the composer, as if typed: its text, the buttons, the draft and the focus
 let quotedText = null;   // the composer's text as the last quote left it: it ends with the newline the quote added
 function quoteInto(block) { setText(SalaQuote.appendTo(getText(), block)); quotedText = getText(); refreshSendButton(); saveDraftSoon(); focusEnd(); }
@@ -5394,7 +5446,7 @@ function maybeAutoReload() {
   try { sessionStorage.setItem("salaweb.autoReloadAt", String(Date.now())); } catch { /* storage unavailable */ }
   reloadPage("auto");
 }
-// cause: who asked (auto, banner, menu, overview), marked for the timing log before the page goes
+// cause: who asked (auto, banner, menu, overview, late), marked for the timing log before the page goes
 function reloadPage(cause) { perfMark("reload", { cause: cause || "unknown" }); saveDraft(); leaving(true); location.reload(); }
 // What api/config tells: read at start and again by every version check (the 60 s one, a tab coming back, a focus), so a
 // changed title suffix, zone, scope list or Shell name shows without a reload.
@@ -5553,8 +5605,9 @@ $("#ld-reload").addEventListener("click", () => reloadPage("overview"));  // a l
 document.addEventListener("click", (e) => { if (!e.target.closest("#top-tools, #top-menu-btn")) setTopMenu(false); });
 // Escape closes the menu and the top layer (one per press); not one an IME is handling (a Korean composition in the mandate box)
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing) { setTopMenu(false); closeTopLayer(); } });
-function setPlaceholder() { cm6Composer.setPlaceholder(composer, placeholderFor()); }
-paintComposerWords();
+function setPlaceholder() { if (composer) cm6Composer.setPlaceholder(composer, placeholderFor()); }
+SalaLate.then(() => { mountComposer(); paintComposerWords(); });
+if (!window.SALA_I18N_KO) SalaLate.then(() => { if (SalaI18n.lang === "ko") SalaI18n.repaint(); });  // switched to Korean before its words were in
 window.matchMedia("(max-width: 760px)").addEventListener("change", setPlaceholder);
 touchMode.addEventListener("change", setPlaceholder);
 $("#show-back").addEventListener("change", (e) => { savePrefs({ showAll: e.target.checked }); renderSidebar(); });

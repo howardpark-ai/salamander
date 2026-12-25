@@ -44,7 +44,7 @@ def test_one_function_paints_the_label_and_the_placeholder_and_the_language_hook
     assert 'input.setAttribute("aria-label", tl("app.composer.label"))' in fn and "setPlaceholder()" in fn
     hook = piece(r"SalaI18n\.onChange\(\(\) => \{   // the words around the draft change.*?\n\}\);\n")
     assert "paintComposerWords();" in hook and 'setAttribute("aria-label"' not in hook
-    assert re.search(r"function setPlaceholder\(\) \{[^\n]*\}\npaintComposerWords\(\);\n", APP), "painted at start, after the editor and the placeholder's helper exist"
+    assert re.search(r"function setPlaceholder\(\) \{[^\n]*\}\nSalaLate\.then\(\(\) => \{ mountComposer\(\); paintComposerWords\(\); \}\);", APP), "painted once the editor is in, after the placeholder's helper"
     assert 'addEventListener("change", setPlaceholder)' in APP, "a width and a touch-mode change repaint the placeholder"
 
 

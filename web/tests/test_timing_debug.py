@@ -135,7 +135,7 @@ def test_app_js_marks_first_and_loads_the_recorder_only_with_the_flag():
         assert f'perfMark("{name}"' in APP_JS, name
     # every reload names its cause
     assert "function reloadPage(cause)" in APP_JS and APP_JS.count("location.reload()") == 1
-    assert re.findall(r'reloadPage\("(\w+)"\)', APP_JS) and set(re.findall(r'reloadPage\("(\w+)"\)', APP_JS)) == {"auto", "banner", "menu", "overview"}
+    assert re.findall(r'reloadPage\("(\w+)"\)', APP_JS) and set(re.findall(r'reloadPage\("(\w+)"\)', APP_JS)) == {"auto", "banner", "menu", "overview", "late"}
     # the recorder: capped, batched, keepalive, a beacon at pagehide; the marks, resources and long tasks observed
     assert "const CAP = 1000" in RECORDER_JS and "const FLUSH_MS = 300" in RECORDER_JS and "keepalive: true" in RECORDER_JS
     assert "navigator.sendBeacon" in RECORDER_JS and '"pagehide"' in RECORDER_JS and '"visibilitychange"' in RECORDER_JS

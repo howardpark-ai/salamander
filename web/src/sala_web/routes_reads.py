@@ -34,6 +34,7 @@ from .config import sala_setting
 
 
 LAST_ANSWER_GRACE = 0.005  # a cache that is still fresh answers well inside this; a longer read is left to run for the next ask
+OVERVIEW_STALE_S = 10.0    # the page's own poll of the overview (sessions.js REFRESH_MS): a kept answer older than this is shown as of its time
 
 
 class LastAnswer:
@@ -114,11 +115,25 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
                                        None if own else default))
         return rows
 
+    newest: list = []   # [(when its read began, the newest overview answer)]
+
     async def overview() -> object:
+        began = time.time()
         # the box's own reads (the session list, the wake plans) run beside stackshot's, not after them: on a cold server each takes a second or more
         r, roster, types, (listed, plans) = await asyncio.gather(last_roles.get(), last_roster.get(), last_types.get(), run_in_threadpool(_listed))
         rows = await run_in_threadpool(_overview_rows, listed, plans, r, roster, types)
-        return {"sessions": rows, "rolesError": st.roles.last_error, "rosterError": st.roster.last_error}
+        doc = {"sessions": rows, "rolesError": st.roles.last_error, "rosterError": st.roster.last_error}
+        if not newest or began >= newest[0][0]:
+            newest[:] = [(began, doc)]
+        return doc
+
+    async def kept_overview() -> object:
+        """The newest answer the server has, at once, with when it was read ("asOf", epoch ms; "stale" once older than one poll); it is read now
+        when there is none. The page's first ask (?cached=1) takes this and then reads afresh."""
+        if not newest:
+            return await overview()
+        began, doc = newest[0]
+        return {**doc, "asOf": int(began * 1000), "stale": time.time() - began > OVERVIEW_STALE_S}
 
     async def quota() -> object:
         return {"lanes": await st.quota.get(dormant_lanes())}
@@ -168,7 +183,7 @@ def docs(st, settings, _live_and_sleeping, dormant_lanes, weekly_reset) -> dict[
         # the temporary Bedrock key card: {"on": false} (and no call to CloudWatch) unless SALA_BEDROCK_SM_CARD is on; else the last read at once
         return st.bedrock_key.get(weekly_reset())
 
-    return {"overview": overview, "quota": quota, "credit": credit, "spend": spend, "bedrock": bedrock}
+    return {"overview": overview, "kept_overview": kept_overview, "quota": quota, "credit": credit, "spend": spend, "bedrock": bedrock}
 
 
 def routes(st, settings, owned, _live_and_sleeping, reads: dict) -> list[Route]:
@@ -179,6 +194,10 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict) -> list[Route]:
         async def get(request: Request) -> Response:
             return JSONResponse(await reads[name](), headers={"Cache-Control": "no-store"})
         return get
+
+    async def get_overview(request: Request) -> Response:
+        read = reads["kept_overview" if request.query_params.get("cached") == "1" else "overview"]
+        return JSONResponse(await read(), headers={"Cache-Control": "no-store"})
 
     async def get_lane_names(request: Request) -> Response:
         return JSONResponse(await st.lane_names.get(), headers={"Cache-Control": "no-store"})
@@ -268,7 +287,7 @@ def routes(st, settings, owned, _live_and_sleeping, reads: dict) -> list[Route]:
     return [
         Route("/api/sessions", list_sessions),
         Route("/api/resolve/{ref:path}", resolve_ref),
-        Route("/api/overview", answer("overview")),
+        Route("/api/overview", get_overview),
         Route("/api/lane-names", get_lane_names),
         Route("/api/quota", answer("quota")),
         Route("/api/credit", answer("credit")),

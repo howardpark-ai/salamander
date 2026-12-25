@@ -573,6 +573,7 @@ window.SALA_I18N_KO = {
   "ov.rec.provider": "\uc81c\uacf5\uc5c5\uccb4",
   "ov.rec.region": "\ub9ac\uc804",
   "ov.resets": "{when} \ucd08\uae30\ud654",
+  "ov.row.asOf": "{time} \uae30\uc900, \uac31\uc2e0 \uc911\u2026",
   "ov.row.count": "\uc2e4\ud589 \uc911 {total}\uac1c, \uc791\uc5c5 \uc911 {working}\uac1c",
   "ov.row.default": "(\uae30\ubcf8\uac12)",
   "ov.row.inJob": "\ubc31\uadf8\ub77c\uc6b4\ub4dc \uc791\uc5c5 {job}\uc5d0\uc11c \uc2e4\ud589 \uc911",

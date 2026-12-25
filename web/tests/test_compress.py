@@ -10,6 +10,7 @@ from starlette.testclient import TestClient
 
 from sala_web import app as A
 from sala_web import compress
+from sala_web import minify as MF
 from sala_web.config import Settings
 
 PACKED = {"accept-encoding": "gzip"}
@@ -39,9 +40,10 @@ def test_every_script_and_sheet_of_the_page_is_sent_compressed(client):
     for path, v in named:
         r, body = raw(client, f"{path}?v={v}", PACKED)
         file = (A.STATIC / path.removeprefix("static/")).read_bytes()
-        if len(file) >= compress.MINIMUM_BYTES:
+        served = MF.minify(file, MF.LOADERS["." + path.rpartition(".")[2]]) if MF.applies(path) else file   # minify.py
+        if len(served) >= compress.MINIMUM_BYTES:
             assert r.headers["content-encoding"] == "gzip" and "Accept-Encoding" in r.headers["vary"], path
-            assert gzip.decompress(body) == file, path
+            assert gzip.decompress(body) == served, path
         plain_bytes += len(file)
         sent_bytes += len(body)
     assert sent_bytes < plain_bytes / 2

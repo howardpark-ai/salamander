@@ -577,6 +577,7 @@ window.SALA_I18N_EN = {
   "ov.rec.provider": "Provider",
   "ov.rec.region": "Region",
   "ov.resets": "Resets {when}",
+  "ov.row.asOf": "as of {time}, updating…",
   "ov.row.count": "{total} live, {working} working",
   "ov.row.default": "(default)",
   "ov.row.inJob": "in background job {job}",

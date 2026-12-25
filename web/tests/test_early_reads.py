@@ -41,7 +41,7 @@ def test_the_script_stands_above_the_stylesheets_and_every_script_that_reads():
 
 @needs_node
 @pytest.mark.parametrize("path, reads", [
-    ("overview", ["api/sessions", "api/overview"]),
+    ("overview", ["api/sessions", "api/overview?cached=1"]),
     ("jobs", ["api/jobs"]),
     ("jobs/demo-job", ["api/jobs"]),
     ("jobs/demo-job/on/demo-box", ["api/jobs"]),
