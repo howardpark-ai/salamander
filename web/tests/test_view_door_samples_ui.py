@@ -293,10 +293,10 @@ def test_the_terminal_stays_on_the_door_when_the_apps_script_loads_late(real_tty
 
 
 @pytest.mark.parametrize("door", [True, False], ids=["samples", "no-samples"], indirect=True)
-def test_the_apps_own_stream_names_the_doors_terminal(real_ttyd, door):
-    """The served app's config event, read through the door as it arrives."""
+def test_the_apps_own_stream_reaches_the_render_line_by_line(real_ttyd, door):
+    """The door forwards an event stream in whole lines, each as it arrives. sala-web sends a render no document on it, so no address."""
     with urllib.request.urlopen(f"{door}/api/stream?watch=config", timeout=30) as stream:
         for line in stream:
-            if b"terminalUrl" in line:
+            if b'"topic": "config"' in line:
                 break
-    assert json.loads(line.removeprefix(b"data:"))["terminalUrl"] == "tty/?arg=", line
+    assert json.loads(line.removeprefix(b"data:")) == {"topic": "config"}
