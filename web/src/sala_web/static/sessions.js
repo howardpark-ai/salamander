@@ -324,10 +324,7 @@ function render() {
   const table = document.getElementById("sp-table");   // none with Advanced off: the Agents table is not in the page (v3-advanced.js)
   if (table) renderTable(table);
   const working = sp.rows.filter((r) => r.status === "working").length;
-  // with Advanced off the sessions line is not in the page (renderNote), so the count says itself that the fresh read failed
-  const failed = sp.asOf && sp.note && sp.note.bad && !document.getElementById("sp-note");
-  document.getElementById("sp-count").textContent = tl("ov.row.count", { total: sp.rows.length, working }) + asOfPart()
-    + (failed ? " · " + tl(sp.note.key, sp.note.vars) : "");
+  document.getElementById("sp-count").textContent = tl("ov.row.count", { total: sp.rows.length, working }) + asOfPart();
   paintCounts();
 }
 // what a count of the rows says when they are not from a fresh read

@@ -133,14 +133,3 @@ def test_kept_rows_whose_fresh_read_failed_say_their_time_and_the_failure(served
     browser.open(served["url"] + path)
     shown = f"document.querySelectorAll('{rows} td:first-child a').length > 0"
     until(browser, f"{shown} && {says(count, 'as of ')} && {says(note, 'Could not load the sessions')}", 30.0)
-
-
-def test_with_no_sessions_line_the_count_says_the_fresh_read_failed(served, browser, monkeypatch):
-    urllib.request.urlopen(served["url"] + "/api/overview", timeout=60).read()
-    monkeypatch.setenv("SALA_OWNER_EMAILS", "owner@example.test")   # not the owner and Advanced off: no Agents panel, so no sessions line
-    browser.send("Page.enable")
-    browser.send("Network.enable")
-    browser.send("Network.setBlockedURLs", {"urls": ["*api/stream*"]})
-    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": NO_FRESH_READ})
-    browser.open(served["url"] + "/overview")
-    until(browser, f"!document.getElementById('sp-note') && {says('sp-count', 'as of ')} && {says('sp-count', 'Could not load the sessions')}", 30.0)
