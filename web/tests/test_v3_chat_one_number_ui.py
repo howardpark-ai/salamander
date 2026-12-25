@@ -63,6 +63,10 @@ def test_the_chat_row_shows_one_number_of_what_waits_in_chat(served, browser, mo
     check(browser, size, "5")                    # the chat was read since api/chat answered
     set_state(browser, 2, 2, [])
     check(browser, size, "2")
+    set_state(browser, 0, 0, rows(working=1))
+    check(browser, size, "1")
+    set_state(browser, 1, 0, rows(ready=1))
+    check(browser, size, "1")                    # the row went from being prepared to ready: its unread reply adds no second
     set_state(browser, 3, None, rows(ready=2))
     check(browser, size, "3")                    # a server that does not tell them apart: the larger, so none counts twice
     set_state(browser, 7, 7, rows(ready=4))

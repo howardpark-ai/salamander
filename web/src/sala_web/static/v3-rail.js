@@ -306,7 +306,8 @@
     onitCount.hidden = tabCount.hidden = !(n > 0);
     onitCount.textContent = tabCount.textContent = shown;
     onitRow.b.setAttribute("aria-label", n > 0 ? I.t("v3.side.chatWaiting", { n }) : I.t("v3.side.onit"));
-    onitRow.b.removeAttribute("data-i18n-aria-label");
+    if (n > 0) { onitRow.b.setAttribute("data-i18n-aria-label", "v3.side.chatWaiting"); onitRow.b.setAttribute("data-i18n-vars", JSON.stringify({ n })); }
+    else onitRow.b.removeAttribute("data-i18n-aria-label");
     if (n > 0) L.chat.setAttribute("aria-describedby", onitRow.b.id); else L.chat.removeAttribute("aria-describedby");   // the link's own name stays "Chat"
     // the tab's own name carries the count (the chip is aria-hidden): "Chat, 4 waiting in chat"
     if (n > 0) tabChat.setAttribute("aria-label", I.t("ui.hdr.chat") + ", " + I.t("v3.side.chatWaiting", { n })); else tabChat.removeAttribute("aria-label");

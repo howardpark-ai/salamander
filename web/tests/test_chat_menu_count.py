@@ -47,3 +47,26 @@ def test_a_reply_that_a_row_stands_for_is_not_counted_again(tmp_path):
     marks.write_text(json.dumps({"version": 1, "sessions": {NAME: {"read": now + 5000, "seen": 1, "store": True}}}))
     state = UR.ReadState(marks, tmp_path / "projects", chat=lambda: NAME, owner=lambda: OWNER, store_root=root)
     assert doc() == (1, 0)
+
+
+def test_a_row_that_goes_from_being_prepared_to_ready_adds_no_second(tmp_path, monkeypatch):
+    root = tmp_path / "state"
+    root.mkdir()
+    now = int(time.time() * 1000) - 60_000
+    CS.append(root, NAME, frm="user", to=NAME, body="check the demo build", ts_ms=now)
+    first = CS.write_reply(root, NAME, "[pre-answer] Looking. Back soon.", ts_ms=now + 1000)
+
+    def total(unseen):
+        got = CP.assemble(name=NAME, display=NAME, owner=OWNER, sess=None, projects_dir=tmp_path / "projects", zone=None, now_ms=now + 10_000, board_doc={}, cache={},
+                          rendered_dir=root, unseen=unseen)
+        return got["motion"][0]["state"], got["count"] + got["unreadLoose"]
+
+    assert total([first]) == ("working", 1)
+    done = CS.write_reply(root, NAME, f"[answer] Here it is. <!-- kept:q:{first} -->", ts_ms=now + 2000)
+    assert total([first, done]) == ("arrived", 1)
+    # a held reply (the "ready" row) is a row's too: the panel names every id it goes by
+    held = {"answer": "u-held", "ids": ["u-held", done], "mid": "", "text": "", "head": "Here it is.", "sent": now // 1000, "pressable": True, "past": False}
+    monkeypatch.setattr(CP.SS, "held", lambda *a, **k: [held])
+    spoken: set = set()
+    CP.panel(root, NAME, object(), tmp_path / "projects", OWNER, now + 10_000, {}, spoken)
+    assert {"u-held", done, first} <= spoken
