@@ -492,8 +492,10 @@ has the number: Open items carries the feed's `mine`, Overview none (the owner d
 rows have none. Folded to the icon rail, each row keeps its name as `aria-label` (no native `title`: nothing opens on a hover); a click on an icon always follows the link, as it does on the open rail. A phone's drawer holds both groups (the bottom tab bar
 keeps its Chat and Overview tabs), and the search box and the groups scroll inside the drawer, so the foot stays in reach on a short window.
 
-The sidebar lists no session: the list of them is the Overview's Agents tab (Advanced). With Advanced on, the Chat entry carries the number of the chat
-session's replies not yet read ("9+" above nine) while another view is open.
+The sidebar lists no session: the list of them is the Overview's Agents tab (Advanced). While a chat session is set, the Chat entry carries one number,
+with Advanced on or off and whatever view is open: the answers of every row of *Answer in preparation* (a topic's row holds several) plus the unread replies
+no row stands for ("9+" above nine, nothing at zero; the folded rail draws none). The phone's Chat tab shows the same number; a press on the sidebar's
+number opens the chat at that list.
 
 **The display name.** The header shows the account's display name, kept per signed-in address in the machine's `prefs.json` (`displayNames`, never given by
 `GET /api/prefs` and refused by `PUT /api/prefs`). Unset it is the part of the address before the @. It is set in the menu's Account row (*Display name*, a small
