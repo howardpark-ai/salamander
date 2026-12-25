@@ -15,11 +15,14 @@ Every request is judged by default deny (docs/subcommands/696-view-door.md has t
      the request are dropped, and a Set-Cookie of the answer is dropped.
   5. with --board, the board's pages the shell shows (BOARD_PAGES and the files they load, BOARD_FILES; GET and HEAD) are answered on the door's own
      origin and forwarded to the board's own host with the board's read-only render cookie, read from its file inside this process; see BoardRoute.
-Every request, allowed or refused, leaves one JSON line in <state>/view-door/<YYYY-MM>.jsonl (mode 0600): time (UTC), method, path, the query's KEYS only,
+  6. SAMPLES (view_door_samples.py, on unless --no-samples): a GET or HEAD that passes 1 and 2 and is off the list, so would be refused, is answered by the
+     door with invented data marked SAMPLE when a page needs it to draw a card, a picture or a page. Nothing of it reaches sala-web (for a refused page the
+     door asks sala-web for /overview, a listed page, and serves that HTML at the address). Every other refusal stands, and no write is ever answered.
+Every request, allowed, refused or answered with a sample, leaves one JSON line in <state>/view-door/<YYYY-MM>.jsonl (mode 0600): time (UTC), method, path, the query's KEYS only,
 the decision, the reason, sala-web's status and the bytes sent. Never a header, a cookie, a body, an identity or a key. A start and a stop line frame each
 run, with the wrapped command's first word only.
 
-Standard library only; web-identity.py is loaded from beside this file."""
+Standard library only; web-identity.py and view_door_samples.py are loaded from beside this file."""
 from __future__ import annotations
 
 import datetime
@@ -97,7 +100,7 @@ NOT_A_BOARD = frozenset((".well-known", "admin", "all", "answer-tokens", "api", 
                          "static", "token", "ui", "usage", "verify"))
 REDIRECTS = (301, 302, 303, 307, 308)
 
-HELP = """usage: sala view-door exec [--lang en|ko] [--board] [--upstream <socket|http://127.0.0.1:port>] [--env NAME] [--] <command> [args...]
+HELP = """usage: sala view-door exec [--lang en|ko] [--board] [--no-samples] [--upstream <socket|http://127.0.0.1:port>] [--env NAME] [--] <command> [args...]
 
 Run <command> with a read-only door to sala-web's signed-in pages, for a headless render on this box. The door is a small forwarder on 127.0.0.1 (a free
 port) that lives only while <command> runs: it is started first, its address is put in the environment variable SALA_VIEW_DOOR_URL (--env NAME picks
@@ -113,6 +116,15 @@ The door adds the identity headers `sala web-identity` prints, never forwards th
     sleeping/<name>/transcript, v3/item/<key>, v3/canvas/<n>, resolve/<ref> and image/<id>/<id>/<n>/<n> (a chat image the
     transcript holds). Never /terminal, /api/shell, /api/debug, /api/upload, /api/push,
     /api/spawn or /api/bedrock-key.
+
+Samples. Some of what is refused is what a card or a page is drawn from, so the door answers those GETs itself with invented data that says SAMPLE on screen:
+the temporary Bedrock key card and its chip, the choice, login and usage-limit cards of a session, waiting messages, a lane's details, the Machines and Harness
+tabs, the replies behind a usage figure, a job's runs, search, the name-and-picture sheet, saved colors, the New session and Side session forms, and pictures
+(avatars and attached images), and with --board the sidebar's open count and Runners entry and the Audits link and Audit now button over a board page (the
+board's own pages are not sampled). The pages /machines, /harness, /new, /side, /search, /find, /lane/<id> and /jobs/<name> are served too (the door fetches
+/overview for them). The login and usage-limit cards are shown on every session, whatever this machine's switches say. sala-web never sees the refused request
+and never gets a sample, a write is still refused, and /terminal, the Shell drawer and an operation's log are not sampled (they are only real data).
+--no-samples    refuse all of it, as if there were none: the page as this machine's data draws it through the door.
 
 --lang ko|en    the interface language of the render. sala-web does not read Accept-Language: the language is the saved page setting (prefs `lang`), which
                 the page reads from the served page and from /api/prefs. The door passes the request's Accept-Language through, adds the one for --lang
@@ -133,7 +145,7 @@ The door adds the identity headers `sala web-identity` prints, never forwards th
 --upstream      sala-web's unix socket (default SALA_WEB_SOCKET, else $XDG_RUNTIME_DIR/sala-web/sala-web.sock) or a loopback http address.
 --env NAME      the variable that carries the door's address (default SALA_VIEW_DOOR_URL).
 
-Log: one JSON line per request, allowed or refused, in <state>/view-door/<YYYY-MM>.jsonl (mode 0600): time (UTC), method, path, the query's keys only,
+Log: one JSON line per request (decision allow, refuse or sample), in <state>/view-door/<YYYY-MM>.jsonl (mode 0600): time (UTC), method, path, the query's keys only,
 decision, reason, sala-web's status and bytes; plus a start and a stop line per run holding the command's first word. No header, cookie, body, identity or
 key is ever written.
 
@@ -152,7 +164,16 @@ def _load_identity():
     return mod
 
 
+def _load_samples():
+    here = os.path.dirname(os.path.abspath(__file__))
+    spec = importlib.util.spec_from_file_location("view_door_samples", os.path.join(here, "view_door_samples.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 WI = _load_identity()
+SAMPLES = _load_samples()
 
 
 def state_dir() -> str:
@@ -226,13 +247,18 @@ def board_path(path: str, prefix: str, owns) -> str | None:
     return None
 
 
-def path_allowed(path: str) -> bool:
+def plain_path(path: str) -> bool:
+    """A path that can be read one way only: no backslash, encoded slash, NUL or dot segment."""
     if not path.startswith("/") or "\\" in path:
         return False
     if re.search(r"%(?:2f|5c)", path, re.I):   # an encoded slash or backslash: the upstream may split it into segments the list never saw
         return False
     decoded = unquote(path)
-    if "\x00" in decoded or any(seg in (".", "..") for seg in decoded.split("/")):
+    return "\x00" not in decoded and not any(seg in (".", "..") for seg in decoded.split("/"))
+
+
+def path_allowed(path: str) -> bool:
+    if not plain_path(path):
         return False
     if path in ALLOW_EXACT:
         return True
@@ -356,9 +382,10 @@ class Door(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, upstream, lang: str | None, log: Log, board: BoardRoute | None = None):
+    def __init__(self, upstream, lang: str | None, log: Log, board: BoardRoute | None = None, samples: bool = False):
         super().__init__(("127.0.0.1", 0), Handler)
         self.upstream, self.lang, self.log, self.board = upstream, lang, log, board
+        self.samples = SAMPLES if samples else None
         self.port = self.server_address[1]
 
     def connect(self):
@@ -395,11 +422,12 @@ class Handler(BaseHTTPRequestHandler):
         self.record(self.refuse_with(code, "malformed"), None, 0)
 
     # -- one request ---------------------------------------------------------------------------------------------------------------------------
-    def record(self, reason: str | None, status: int | None, nbytes: int) -> None:
+    def record(self, reason: str | None, status: int | None, nbytes: int, sample: str | None = None) -> None:
         parts = urlsplit(getattr(self, "path", "") or "")
         keys = sorted({clean(k, 40) for k, _ in parse_qsl(parts.query, keep_blank_values=True)})[:20]
         self.server.log.event({"event": "request", "method": clean(getattr(self, "command", "") or "", 16), "path": clean(parts.path, 300), "query_keys": keys,
-                               "decision": "refuse" if reason else "allow", "reason": reason, "upstream_status": status, "bytes": nbytes})
+                               "decision": "refuse" if reason else "sample" if sample else "allow", "reason": reason or sample, "upstream_status": status,
+                               "bytes": nbytes})
 
     def refuse_with(self, code: int, reason: str) -> str:
         body = f"refused: {reason}\n".encode()
@@ -452,30 +480,53 @@ class Handler(BaseHTTPRequestHandler):
 
     def serve(self) -> None:
         reason = self.judge()
+        lang, samples = self.server.lang, self.server.samples
+        path_only = self.path.split("?", 1)[0]   # the string judge() judged: the target is origin-form here
+        shell = False
+        # judge() has passed every other rule: host, proxy, body, GET or HEAD. A board path is sampled only when the board is on (--board).
+        if reason == "path-not-listed" and samples and plain_path(path_only) and (self.server.board or not path_only.startswith(BOARD_MOUNT + "/")):
+            made = samples.answer(path_only, self.path[len(path_only) + 1:])
+            if made is not None:
+                self.answer_sample(*made)
+                return
+            shell = samples.is_page(path_only)
+            reason = None if shell else reason
         if reason:
             self.record(self.refuse_with(403, reason), None, 0)
             return
-        lang = self.server.lang
-        path_only = self.path.split("?", 1)[0]   # the string judge() judged: the target is origin-form here
         if self.of_the_board(path_only):
             self.serve_board(path_only)
             return
-        rewrite = (bool(lang) or bool(self.server.board)) and (path_only == "/api/prefs" or not path_only.startswith(("/api/", "/static/")))
+        target = samples.SHELL if shell else self.path   # a refused page is never asked of sala-web: the listed shell is, and drawn at that address
+        flags = bool(samples) and path_only == "/api/config"
+        pages = shell or not path_only.startswith(("/api/", "/static/"))
+        rewrite = flags or ((bool(lang) or bool(self.server.board)) and path_only == "/api/prefs") or (pages and bool(lang or self.server.board or samples))
         conn = self.server.connect()
         status, sent = None, 0
         try:
             try:
-                conn.request(self.command, self.path, headers=self.upstream_headers())
+                headers = self.upstream_headers()
+                if shell or flags or (samples and pages):   # a 304 would leave the render with a copy the door did not change
+                    headers = {k: v for k, v in headers.items() if k not in ("if-none-match", "if-modified-since", "range")}
+                conn.request(self.command, target, headers=headers)
                 resp = conn.getresponse()
             except (OSError, http.client.HTTPException, ValueError):
                 self.record(self.refuse_with(502, "upstream-error"), None, 0)
                 return
             status = resp.status
             ctype = resp.getheader("Content-Type", "") or ""
-            rewrite = rewrite and self.command == "GET" and (ctype.startswith("text/html") or (bool(lang) and path_only == "/api/prefs" and "json" in ctype))
-            body = None
-            if rewrite:
+            rewrite = rewrite and self.command == "GET" and status == 200 and (
+                ctype.startswith("text/html") or ("json" in ctype and (flags or (bool(lang) and path_only == "/api/prefs"))))
+            body, sample = None, "page" if shell else None
+            if rewrite and flags:
+                raw = resp.read(8 << 20)
+                body = samples.flagged(raw)
+                sample = "switches-on" if body is not None else None
+                body = raw if body is None else body
+            elif rewrite:
                 body = self.rewritten(resp.read(8 << 20), path_only)
+                if samples and ctype.startswith("text/html"):
+                    body = samples.marked(samples.shell_at(body, path_only) if shell else body)
             self.send_response(status)
             for k, v in resp.getheaders():
                 if k.lower() in DROP_ANSWER or (body is not None and k.lower() == "content-length"):
@@ -486,7 +537,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
             self.end_headers()
             if self.command == "HEAD":
-                self.record(None, status, 0)
+                self.record(None, status, 0, sample)
                 return
             try:
                 if body is not None:
@@ -499,9 +550,22 @@ class Handler(BaseHTTPRequestHandler):
                         sent += len(chunk)
             except (OSError, http.client.HTTPException):
                 pass   # the render went away, or sala-web ended the stream
-            self.record(None, status, sent)
+            self.record(None, status, sent, sample)
         finally:
             conn.close()
+
+    def answer_sample(self, ctype: str, body: bytes) -> None:
+        """The door's own answer in place of a refused GET: nothing is forwarded."""
+        self.send_response(200)
+        for k, v in (("Content-Type", ctype), ("Content-Length", str(len(body))), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
+                     ("Connection", "close")):
+            self.send_header(k, v)
+        self.end_headers()
+        sent = 0
+        if self.command != "HEAD":
+            self.wfile.write(body)
+            sent = len(body)
+        self.record(None, None, sent, "picture" if ctype.startswith("image/") else "data")
 
     def serve_board(self, path_only: str) -> None:
         """GET or HEAD of a listed board path, forwarded to the pinned board host with the render cookie. X-Sala-Shell goes on only when the render sent it as "1",
@@ -580,7 +644,7 @@ def usage_error(msg: str) -> int:
 
 def run_exec(argv: list[str]) -> int:
     lang = upstream_arg = None
-    use_board = False
+    use_board, samples = False, True
     env_name = ENV_DEFAULT
     i = 0
     while i < len(argv):
@@ -590,6 +654,10 @@ def run_exec(argv: list[str]) -> int:
             break
         if a == "--board":
             use_board = True
+            i += 1
+            continue
+        if a == "--no-samples":
+            samples = False
             i += 1
             continue
         if a in ("--lang", "--upstream", "--env"):
@@ -620,10 +688,10 @@ def run_exec(argv: list[str]) -> int:
         log = Log(state_dir())
     except (ValueError, OSError) as e:
         return usage_error(f"cannot start: {e.strerror if isinstance(e, OSError) and e.strerror else e}")
-    door = Door(upstream, lang, log, board)
+    door = Door(upstream, lang, log, board, samples)
     threading.Thread(target=door.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
     first = clean(os.path.basename(cmd[0]), 64)
-    log.event({"event": "start", "command": first, "port": door.port, "lang": lang, "board": use_board})
+    log.event({"event": "start", "command": first, "port": door.port, "lang": lang, "board": use_board, "samples": samples})
     env = {**os.environ, env_name: f"http://127.0.0.1:{door.port}"}
     code, proc, got = 127, None, []
     old = {}

@@ -12,7 +12,9 @@ Held, against a fake sala-web on a unix socket (the app itself is not needed: th
   - --board: the page's Board link becomes the door's own address; each listed board path is forwarded (GET and HEAD) to a stub board on loopback with the fake
     cookie file's line, which reaches only the stub, never sala-web, never the answer or the log; X-Sala-Shell as the render sent it; a redirect to a listed path of
     the same board is relayed and any other refused; a POST, a path off the board list and a missing cookie file are refused; a Set-Cookie of the board is dropped; with the switch off the board paths are refused;
-  - the help text and the doc page carry the private-content guard.
+  - the help text and the doc page carry the private-content guard;
+  - samples (lib/view_door_samples.py): a refused GET a page draws from is answered by the door with SAMPLE data and logged "sample", sala-web sees nothing of
+    it (a refused page is drawn from /overview), writes and everything else stay refused, /api/config's card switches read on, --no-samples turns it all off.
 All addresses, keys and names are invented."""
 
 from __future__ import annotations
@@ -71,7 +73,9 @@ class FakeHandler(BaseHTTPRequestHandler):
     def reply(self):
         self.server.seen.append({"method": self.command, "path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}})
         body, ctype = b'{"ok": true}', "application/json"
-        if self.path.startswith("/api/prefs"):
+        if self.path in self.server.answers:
+            body, ctype = self.server.answers[self.path]
+        elif self.path.startswith("/api/prefs"):
             body = b'{"lang": "en", "showAll": false}'
         elif self.path in ("/", "/chat"):
             body, ctype = b'<!DOCTYPE html>\n<html lang="en" data-ui="v3"><body>page</body></html>', "text/html; charset=utf-8"
@@ -101,12 +105,12 @@ def env():
                        "SALA_CONFIG": str(tmp / "no-config"), "SALA_STATE_DIR": str(tmp / "state"), "SALA_WEB_SOCKET": str(tmp / "w.sock")})
     os.environ.pop("SALA_TRUSTED_PROXY_KEY_HEADER", None)
     up = FakeUpstream(str(tmp / "w.sock"), FakeHandler)
-    up.seen = []
+    up.seen, up.answers = [], {}
     threading.Thread(target=up.serve_forever, daemon=True).start()
     doors = []
 
-    def make(lang=None):
-        door = VD.Door(("unix", str(tmp / "w.sock")), lang, VD.Log(str(tmp / "state")))
+    def make(lang=None, samples=False):
+        door = VD.Door(("unix", str(tmp / "w.sock")), lang, VD.Log(str(tmp / "state")), **({"samples": True} if samples else {}))
         threading.Thread(target=door.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         doors.append(door)
         return door
@@ -632,3 +636,100 @@ def test_a_control_character_in_a_board_path_is_refused(env, board, path):
 def test_the_shell_header_goes_on_only_as_the_value_the_shell_sends(env, board, value):
     assert ask(board["door"], path="/_board/closed", headers={"X-Sala-Shell": value})[0] == 200
     assert "x-sala-shell" not in board["stub"].seen[-1]["headers"]
+
+
+# ── samples ──────────────────────────────────────────────────────────────────
+SAMPLED = [
+    "/api/bedrock-key", "/api/s/1/dialog", "/api/s/1/logincard", "/api/s/1/usagecard", "/api/outbox/demo", "/api/lanes/ultra", "/api/machines", "/api/harness",
+    "/api/usage/replies", "/api/schedules/nightly/runs", "/api/jobs/nightly/runs", "/api/search", "/api/profile", "/api/colors/combos", "/api/spawn/options",
+    "/api/spawn/projects", "/api/spawn/suggest", "/api/spawn/item",
+]
+PICTURES = ["/api/avatar/demo", "/api/upload-image/demo.png", "/api/upload/folder/a.JPG", "/api/file-image/aaaa1111/bbbb2222/1/1", "/api/md-image/aaaa1111/bbbb2222/1/1"]
+SHELL_HTML = b'<!DOCTYPE html>\n<html lang="en" data-ui="v3"><head><base href="./"></head><body>shell</body></html>'
+
+
+@pytest.mark.parametrize("path", SAMPLED)
+def test_a_refused_read_a_card_draws_from_is_answered_by_the_door_and_sala_web_sees_nothing(env, path):
+    door = env["make"](samples=True)
+    status, headers, body = ask_logged(env, door, path=path + "?q=" + QUERY_VALUE)
+    assert status == 200 and headers["Content-Type"] == "application/json" and headers["Cache-Control"] == "no-store"
+    assert json.loads(body) and env["up"].seen == []
+    row = log_lines(env)[-1]
+    assert (row["decision"], row["reason"], row["upstream_status"], row["bytes"]) == ("sample", "data", None, len(body))
+    status, _, head = ask_logged(env, door, "HEAD", path)
+    assert status == 200 and head == b"" and env["up"].seen == []
+
+
+@pytest.mark.parametrize("path", PICTURES)
+def test_a_refused_picture_is_a_drawing_that_says_sample(env, path):
+    status, headers, body = ask_logged(env, env["make"](samples=True), path=path)
+    assert status == 200 and headers["Content-Type"] == "image/svg+xml" and b">SAMPLE</text>" in body
+    assert env["up"].seen == [] and log_lines(env)[-1]["reason"] == "picture"
+
+
+@pytest.mark.parametrize("path, base", [("/machines", "./"), ("/harness", "./"), ("/new", "./"), ("/side", "./"), ("/search", "./"), ("/find", "./"),
+                                        ("/lane/ultra", "../"), ("/jobs/nightly", "../"), ("/jobs/nightly/on/box", "../../../")])
+def test_a_refused_page_is_the_listed_shell_drawn_at_its_address(env, path, base):
+    env["up"].answers["/overview"] = (SHELL_HTML, "text/html; charset=utf-8")
+    status, _, body = ask_logged(env, env["make"](samples=True), path=path + "?q=" + QUERY_VALUE, headers={"If-None-Match": '"x"'})
+    assert status == 200 and f'<base href="{base}">'.encode() in body and b'id="view-door-sample"' in body
+    (seen,) = env["up"].seen
+    assert seen["path"] == "/overview" and "if-none-match" not in seen["headers"]
+    row = log_lines(env)[-1]
+    assert (row["decision"], row["reason"], row["path"]) == ("sample", "page", path)
+
+
+@pytest.mark.parametrize("path", ["/terminal", "/tty/", "/api/shell/open", "/api/shell/keys", "/api/debug/timing", "/api/upload", "/api/upload/abc/f.txt",
+                                  "/api/push/key", "/api/spawn", "/api/s/1/send", "/api/spawn/job/1", "/api/lanes/ultra/switch", "/sw.js",
+                                  "/api/outbox/..", "/api/lanes/%2e%2e", "/api//machines", "/api/avatar/a%2fb"])
+def test_with_samples_on_everything_else_is_still_refused(env, path):
+    status, _, body = ask(env["make"](samples=True), path=path)
+    assert status == 403 and body == b"refused: path-not-listed\n" and env["up"].seen == []
+
+
+@pytest.mark.parametrize("path", SAMPLED + ["/machines", "/api/config"])
+@pytest.mark.parametrize("method", ["POST", "DELETE"])
+def test_with_samples_on_a_write_is_refused_and_never_answered(env, path, method):
+    status, _, body = ask(env["make"](samples=True), method, path)
+    assert status == 403 and body == b"refused: method\n" and env["up"].seen == []
+
+
+def test_with_samples_on_the_other_rules_still_stand(env):
+    door = env["make"](samples=True)
+    assert ask(door, path="/api/bedrock-key", headers={"X-Forwarded-For": "192.0.2.1"})[2] == b"refused: proxied\n"
+    assert ask(door, path="/api/bedrock-key", headers={"Host": "demo.example.test"})[2] == b"refused: host-not-loopback\n"
+    assert env["up"].seen == []
+
+
+def test_the_card_switches_read_on_and_nothing_else_of_the_config_changes(env):
+    env["up"].answers["/api/config"] = (b'{"loginCard": false, "usageCard": false, "host": "demo"}', "application/json")
+    door = env["make"](samples=True)
+    assert json.loads(ask_logged(env, door, path="/api/config")[2]) == {"loginCard": True, "usageCard": True, "host": "demo"}
+    assert (log_lines(env)[-1]["decision"], log_lines(env)[-1]["reason"]) == ("sample", "switches-on")
+    env["up"].answers["/api/config"] = (b'{"loginCard": true, "usageCard": true}', "application/json")
+    assert ask_logged(env, door, path="/api/config")[2] == b'{"loginCard": true, "usageCard": true}'
+    assert log_lines(env)[-1]["decision"] == "allow"
+    env["up"].answers["/api/config"] = (b'{"loginCard": false}', "application/json")
+    assert ask(env["make"](), path="/api/config")[2] == b'{"loginCard": false}'
+
+
+def test_exec_answers_samples_unless_no_samples(env):
+    get = "import os,urllib.request,urllib.error\nu=os.environ['SALA_VIEW_DOOR_URL'].rstrip('/')+'/api/bedrock-key'\n" \
+          "try: print(urllib.request.urlopen(u).status)\nexcept urllib.error.HTTPError as e: print(e.code)"
+    assert run_exec(env, "--", sys.executable, "-c", get).stdout.strip() == "200"
+    assert run_exec(env, "--no-samples", "--", sys.executable, "-c", get).stdout.strip() == "403"
+    assert env["up"].seen == []
+
+
+@pytest.mark.parametrize("path", ["/_board/open-counts.json", "/_board/runners.json", "/_board/audit/status"])
+def test_the_shells_board_chips_are_drawn_from_samples_and_the_board_sees_nothing(env, board, path):
+    board["door"].samples = VD.SAMPLES
+    status, _, body = ask(board["door"], path=path)
+    assert status == 200 and json.loads(body)
+    assert ask(board["door"], "HEAD", path)[0] == 200
+    assert ask(board["door"], "POST", path)[0] == 403
+    assert board["stub"].seen == [] and env["up"].seen == []
+
+
+def test_a_board_chip_is_refused_when_the_board_is_off(env):
+    assert ask(env["make"](samples=True), path="/_board/open-counts.json")[0] == 403
