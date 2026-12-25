@@ -4,7 +4,7 @@
    matched first); every other board page stays in the frame (#board-frame), and a fragment that cannot be had (an old board, a failed answer) falls back to the frame,
    so the page is never empty. A list that cannot be read leaves the home and an item page as fragments.
 
-   A fragment leaves out the board's side panel, so above every page but the home and an item's the shell draws the panel's ways on: Projects,
+   A fragment leaves out the board's side panel, so above every page but the home, an item's and its brief the shell draws the panel's ways on: Projects,
    and, when <board>/audit/status answers (its admin's alone), Audits (that page has the panel's other cards) and, while the audit is on, Audit now
    (POST <board>/audit/now). The Audits page gets Projects alone: it has its own Audit now buttons.
 
@@ -46,6 +46,7 @@
   // a listed route ("/items/{id}/brief") as a test of such a path: each {name} is one part of it
   const pattern = (route) => new RegExp("^" + route.replace(/\/+$/, "").split(/\{\w+\}/).map((s) => s.replace(/[.*+?^()|[\]\\]/g, "\\$&")).join("[^/]+") + "/?$");
   const HOME_AND_ITEM = { pages: ["/", "/items/{id}"].map(pattern), boxes: [] };
+  const NO_WAYS = [...HOME_AND_ITEM.pages, pattern("/items/{id}/brief")];   // the pages drawn with no ways() bar
   const matches = (patterns, paths) => patterns.some((p) => paths.some((x) => p.test(x)));
   const drawable = (list, paths) => !matches(list.boxes, paths) && matches(list.pages, paths);   // a box first: it is framed whatever the pages say
   const lists = new Map();   // the list's address -> { now: the list once read, done: its promise }; one read for each board address
@@ -254,7 +255,7 @@
     // entry left, over an open item). Added before the board's first init, so after the shell's own listeners and ahead of every one of the board's.
     if (!quiet) { quiet = true; window.addEventListener("popstate", (e) => { if (on) e.stopImmediatePropagation(); }); }
     window.SSI_init(h);
-    if (!matches(HOME_AND_ITEM.pages, below(u))) h.prepend(ways(u, folders));
+    if (!matches(NO_WAYS, below(u))) h.prepend(ways(u, folders));
     $("board-signin").hidden = true;
     h.scrollTop = 0;
   }
