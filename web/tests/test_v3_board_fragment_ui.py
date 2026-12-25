@@ -14,6 +14,7 @@ Held, at 1280 and at 390 px:
   - the shell's own rules for its folds, code blocks and notices do not restyle the board's elements of the same names (its sections are `details.fold` too);
   - Back and Forward return to the place the reader had on a list page, and a new navigation starts at the top;
   - above a page that had the board's side panel, Projects, Audits and Audit now are there to press; the Audits page has its own Audit now, so only Projects is above it;
+  - with the board at the origin's root, that Projects opens the projects of the board the address names, and an account page's header with nothing to show is not drawn;
   - a bare 401 shows the shell's own sign-in notice, never the board's page.
 
 Set SALA_BOARD_SHOTS to a folder to leave a screenshot of the board's folds at each width there."""
@@ -548,6 +549,36 @@ def test_a_folder_the_board_lists_is_not_taken_for_a_boards_name_at_the_origins_
     bar = "#board-fragment > .board-ways"
     assert wait_for(browser, f"!!document.querySelector('{bar} button')", 10.0), browser.evaluate(f"document.querySelector('{bar}').textContent")
     assert browser.evaluate(f"[...document.querySelectorAll('{bar} a')].map((a) => a.getAttribute('href').replace(location.origin, ''))") == ["/projects", "/audits"]
+
+
+def at_the_origins_root(browser, served, monkeypatch, size, view) -> None:
+    monkeypatch.setattr(helpers_board_stub, "ROOT_LIST", True)
+    monkeypatch.setenv("SALA_BOARD_URL", served["url"])
+    rail_at(browser, served, monkeypatch, size, path="/board?" + view, on=False, ready="true")
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("view, drawn", [("/team/closed", "/closed"), ("/team/audits", "/audits"), ("/team/runners", "/runners"), ("/closed?board=team", "/closed")])
+def test_projects_above_a_page_at_the_origins_root_opens_that_boards_projects(served, browser, monkeypatch, size, view, drawn):
+    at_the_origins_root(browser, served, monkeypatch, size, view)
+    shows(browser, drawn)
+    browser.evaluate("document.querySelector('#board-fragment > .board-ways > a').click(); ''")
+    shows(browser, "/projects")
+    assert browser.evaluate("document.querySelector('#board-fragment [data-ss-fragment]').getAttribute('data-url')") == "/projects?board=team"
+
+
+HEADER = "document.querySelector('#board-fragment header.top')"
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("view", ["/audits", "/runners"])
+def test_an_account_pages_empty_header_draws_no_line(served, browser, monkeypatch, size, view):
+    at_the_origins_root(browser, served, monkeypatch, size, view)
+    shows(browser, view)
+    assert browser.evaluate(f"{HEADER}.getBoundingClientRect().height") == 0
+    monkeypatch.setattr(helpers_board_stub, "STALE", True)   # an old updated time is something to say: the header stays
+    assert browser.evaluate("SalaBoardFragment.reload(() => false)") == "done"
+    assert browser.evaluate(f"{HEADER}.getBoundingClientRect().height") > 0
 
 
 def test_a_page_redirected_off_the_boards_address_is_framed(served, browser, monkeypatch):

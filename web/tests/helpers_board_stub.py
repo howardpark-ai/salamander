@@ -30,6 +30,8 @@ AWAY_NOW = False                    # a test sets True: /open is redirected as i
 SLOW = "slow=1"                     # a fragment asked with this query takes a while
 AUDIT_ANSWER = (202, "audit cued", "text/plain")   # what POST /audit/now answers: status, body, content type
 ROOT_LIST = False                   # a test with the board at the origin's root sets True: the list and the audit answer there too
+ROOT_BOARD = "team"                 # with ROOT_LIST, the board's name at the origin's root: its account and list pages answer as a board with the `/` shell does (root_page)
+STALE = False                       # a test sets True: the account pages' header says its updated time is old
 AUDITS_ASKED = []                   # one entry per POST to /audit/now
 
 
@@ -75,6 +77,30 @@ def fragment(path: str) -> str:
             f'<button id="nav-btn" type="button">next item</button></p>{FORM}{anchors}{runs}</main>{ids}<script data-ss-boot>{boot}</script></div>')
 
 
+# the header the board draws on an account page, as a fragment has it (its title taken out), with the board's own rules for it
+def account_header() -> str:
+    return ('<style data-ss-style>header.top{position:sticky;top:0;margin:0 -16px 32px;padding:14px 16px 8px;border-bottom:2px solid #888;box-shadow:0 6px 14px -8px #000}'
+            'header.top .hbar{display:flex}header.top.bare .hbar:not(:has(#rendered.old)){display:none}</style>'
+            f'<header class="top bare">\n<div class="hbar"><p class="rline"><span id="rendered"{" class=\"old\"" if STALE else ""}>1m ago</span></p></div>\n\n\n</header>')
+
+
+def root_page(request: Request) -> Response:
+    """The board at the origin's root: under `/<name>` a list or account view is redirected, to `?board=<name>` or, for the account's own, to the plain address; a `/projects` that names no board goes to the home."""
+    path = request.url.path
+    named = path.startswith(f"/{ROOT_BOARD}/")
+    view = path[len(ROOT_BOARD) + 1:] if named else path
+    if not ROOT_LIST:
+        return Response(status_code=404)
+    if named and view in ("/audits", "/runners"):
+        return RedirectResponse(view, status_code=302)
+    if named and view in ("/closed", "/projects", "/open"):
+        return RedirectResponse(f"{view}?board={ROOT_BOARD}", status_code=302)
+    if view == "/projects" and request.query_params.get("board") != ROOT_BOARD:
+        return RedirectResponse(f"/{ROOT_BOARD}", status_code=302)
+    html = fragment(view)
+    return HTMLResponse(html.replace('<main id="top">', '<main id="top">' + account_header()) if view in ("/audits", "/runners") else html)
+
+
 def page(request: Request) -> Response:
     path = (request.url.path[len(BASE):] if request.url.path.startswith(BASE) else request.url.path) or "/"
     if not request.url.path.startswith(BASE) and not (ROOT_LIST or request.url.path == "/elsewhere/open"):
@@ -116,5 +142,7 @@ def add_board_stub(app) -> None:
         return
     for at in ("/fragment-routes.json", "/infra/{key}", "/audit/status", "/elsewhere/open"):   # outside the board's folder: 404 unless a test asks (page)
         app.router.routes.insert(0, Route(at, page))
+    for at in (f"/{ROOT_BOARD}", f"/{ROOT_BOARD}/{{rest:path}}", "/projects", "/closed", "/audits", "/runners"):
+        app.router.routes.insert(0, Route(at, root_page))
     app.router.routes.insert(0, Route(BASE, page))
     app.router.routes.insert(0, Route(BASE + "/{rest:path}", page, methods=["GET", "POST"]))
