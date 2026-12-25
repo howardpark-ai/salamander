@@ -109,6 +109,12 @@ SAMPLE_ROOT_FILES = ("/render-stamp", "/favicon.svg")
 SAMPLE_ENV = ("HOME", "PATH", "TMPDIR", "LANG", "LC_ALL", "XDG_CACHE_HOME", "UV_CACHE_DIR")
 SAMPLE_SYNC_SECONDS, SAMPLE_START_SECONDS = 600, 60
 
+# The terminal address of every page the door draws, in every mode: the door's own tty/?arg=, never this machine's, which may be another origin the door does not
+# stand in front of. There it is the samples' stand-in, or with --no-samples refused. The page keeps the address in state.terminalUrl (static/app.js) and writes it
+# from api/config and from its stream, so the property itself is pinned, in a script right after app.js: no answer can be read between the two.
+OWN_TERMINAL = (b'<script id="view-door-terminal">Object.defineProperty(state, "terminalUrl", { configurable: true, get: () => "tty/?arg=", set() {} });'
+                b'</script>')
+
 HELP = """usage: sala view-door exec [--lang en|ko] [--board | --sample-board] [--no-samples] [--upstream <socket|http://127.0.0.1:port>] [--env NAME] [--] <command> [args...]
 
 Run <command> with a read-only door to sala-web's signed-in pages, for a headless render on this box. The door is a small forwarder on 127.0.0.1 (a free
@@ -135,7 +141,8 @@ board's own pages are not sampled). The pages /machines, /harness, /new, /side, 
 and never gets a sample, a write is still refused, and the /terminal page and an operation's log are not sampled (they are only real data). No real
 terminal is drawn: a terminal frame gets the door's own stand-in page of invented text at /tty/, and /sample-shell is the Shell drawer over it with its
 Paste box open (a phone or a desktop width).
---no-samples    refuse all of it, as if there were none: the page as this machine's data draws it through the door.
+No real terminal, in any mode. Every page the door draws is given the door's own tty/?arg= as its terminal address, whatever this machine's is.
+--no-samples    refuse all of it, as if there were none: the page as this machine's data draws it through the door (a terminal frame is refused).
 
 --lang ko|en    the interface language of the render. sala-web does not read Accept-Language: the language is the saved page setting (prefs `lang`), which
                 the page reads from the served page and from /api/prefs. The door passes the request's Accept-Language through, adds the one for --lang
@@ -274,6 +281,11 @@ def plain_path(path: str) -> bool:
         return False
     decoded = unquote(path)
     return "\x00" not in decoded and not any(seg in (".", "..") for seg in decoded.split("/"))
+
+
+def own_terminal(html: bytes) -> bytes:
+    """`html` with OWN_TERMINAL after the app's script, when it has one."""
+    return re.sub(rb'static/app\.js[^>]*>\s*</script>', lambda m: m.group(0) + OWN_TERMINAL, html, count=1)
 
 
 def path_allowed(path: str) -> bool:
@@ -583,13 +595,13 @@ class Handler(BaseHTTPRequestHandler):
         target = samples.SHELL if shell else self.path   # a refused page is never asked of sala-web: the listed shell is, and drawn at that address
         flags = bool(samples) and path_only == "/api/config"
         pages = shell or not path_only.startswith(("/api/", "/static/"))
-        rewrite = flags or ((bool(lang) or bool(self.server.board)) and path_only == "/api/prefs") or (pages and bool(lang or self.server.board or samples))
+        rewrite = flags or pages or ((bool(lang) or bool(self.server.board)) and path_only == "/api/prefs")
         conn = self.server.connect()
         status, sent = None, 0
         try:
             try:
                 headers = self.upstream_headers()
-                if shell or flags or (samples and pages):   # a 304 would leave the render with a copy the door did not change
+                if shell or flags or pages:   # a 304 would leave the render with a copy the door did not change
                     headers = {k: v for k, v in headers.items() if k not in ("if-none-match", "if-modified-since", "range")}
                 conn.request(self.command, target, headers=headers)
                 resp = conn.getresponse()
@@ -608,8 +620,10 @@ class Handler(BaseHTTPRequestHandler):
                 body = raw if body is None else body
             elif rewrite:
                 body = self.rewritten(resp.read(8 << 20), path_only)
-                if samples and ctype.startswith("text/html"):
-                    body = samples.marked(samples.shell_at(body, path_only) if shell else body)
+                if ctype.startswith("text/html"):
+                    body = own_terminal(body)
+                    if samples:
+                        body = samples.marked(samples.shell_at(body, path_only) if shell else body)
             self.send_response(status)
             for k, v in resp.getheaders():
                 if k.lower() in DROP_ANSWER or (body is not None and k.lower() == "content-length"):
