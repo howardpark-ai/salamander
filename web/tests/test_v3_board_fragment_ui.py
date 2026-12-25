@@ -621,6 +621,39 @@ def test_a_row_title_opens_in_the_shell_after_the_boards_home_was_drawn(served, 
     shows(browser, "/items/a1")
 
 
+OWN_PAGES = ["/", "/items/a1", "/items/a1/brief"]   # the home, an item and its brief: no bar of the shell's above them
+BAR = "!!document.querySelector('#board-fragment > .board-ways')"
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("path", OWN_PAGES)
+def test_no_bar_above_the_home_or_an_item_that_a_board_under_a_prefix_moves_to_its_name(served, browser, monkeypatch, size, path):
+    monkeypatch.setattr(helpers_board_stub, "NAMED", "alpha")
+    at(browser, served, monkeypatch, size, path="/board?" + path)
+    shows(browser, path)
+    drawn = browser.evaluate("document.querySelector('#board-fragment [data-ss-fragment]').dataset.url")
+    assert drawn == BASE + "/alpha" + path.rstrip("/"), drawn
+    assert not browser.evaluate(BAR)
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("path", OWN_PAGES)
+def test_no_bar_above_the_home_or_an_item_asked_for_by_the_boards_name_under_a_prefix(served, browser, monkeypatch, size, path):
+    monkeypatch.setattr(helpers_board_stub, "NAMED", "alpha")
+    named = "/alpha" + path.rstrip("/")
+    at(browser, served, monkeypatch, size, path="/board?" + named)
+    framed(browser, named)   # the list names no such page under a prefix: the frame's, which has no bar of the shell's
+    assert not browser.evaluate(BAR)
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_the_bar_stays_above_a_list_page_that_a_board_under_a_prefix_moves_to_its_name(served, browser, monkeypatch, size):
+    monkeypatch.setattr(helpers_board_stub, "NAMED", "alpha")
+    at(browser, served, monkeypatch, size, path="/board?/open")
+    shows(browser, "/open")
+    assert browser.evaluate(BAR)
+
+
 def test_a_folder_the_board_lists_is_not_taken_for_a_boards_name_at_the_origins_root(served, browser, monkeypatch):
     monkeypatch.setattr(helpers_board_stub, "ROOT_LIST", True)
     monkeypatch.setattr(helpers_board_stub, "PAGES", [*helpers_board_stub.PAGES, "/infra/{page}"])

@@ -32,6 +32,7 @@ AUDIT_ANSWER = (202, "audit cued", "text/plain")   # what POST /audit/now answer
 ROOT_LIST = False                   # a test with the board at the origin's root sets True: the list and the audit answer there too
 ROOT_BOARD = "team"                 # with ROOT_LIST, the board's name at the origin's root: its account and list pages answer as a board with the `/` shell does (root_page)
 STALE = False                       # a test sets True: the account pages' header says its updated time is old
+NAMED = ""                          # a test sets a board's name: the board under BASE answers at /<name>/... too, and a shell asking without the name is redirected there
 AUDITS_ASKED = []                   # one entry per POST to /audit/now
 
 
@@ -110,6 +111,9 @@ def page(request: Request) -> Response:
     path = (request.url.path[len(BASE):] if request.url.path.startswith(BASE) else request.url.path) or "/"
     if not request.url.path.startswith(BASE) and not (ROOT_LIST or request.url.path == "/elsewhere/open"):
         return Response(status_code=404)
+    named = bool(NAMED) and (path == f"/{NAMED}" or path.startswith(f"/{NAMED}/"))
+    if named:
+        path = path[len(NAMED) + 1:] or "/"
     if path == "/audit/status":
         if AUDIT_STATUS != 200:
             return Response("refused", status_code=AUDIT_STATUS, media_type="text/plain")
@@ -123,6 +127,8 @@ def page(request: Request) -> Response:
         return JSONResponse(body, status_code=ROUTES_STATUS)
     listed = any(re.fullmatch(re.sub(r"\{\w+\}", "[^/]+", r), path) for r in PAGES)
     if request.headers.get("x-sala-shell") == "1" and (listed or path.startswith("/items/") or path == "/elsewhere/open"):
+        if NAMED and not named:
+            return RedirectResponse(f"{BASE}/{NAMED}{path.rstrip('/')}", status_code=302)
         if path == BARE:
             return HTMLResponse('<article class="bitem">brief</article>')
         if path == "/open" and request.url.query == MOVED:
