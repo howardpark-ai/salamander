@@ -9,8 +9,9 @@ usage: sala sign-in-link [--url ADDRESS]
   opens it is signed in as the owner for 1 hour. A new link replaces the one before, and at most 5 are issued in 10 minutes. Only hashes are kept, and every issue
   and use is a line in $XDG_STATE_HOME/salamander/web-signin-link/events.log. A login the proxy puts in front of the web server still applies.
 
-  --url ADDRESS   the address the web server is opened at (https://host or https://host/prefix). Default: SALA_SESSION_URL's, when that ends in /s/{id};
-                  with neither, the link is printed from /app-signin/link on, to be put after the address by hand.
+  --url ADDRESS   the address the web server is opened at (https://host or https://host/prefix). Default: SALA_SIGNIN_LINK_URL, else SALA_SESSION_URL's
+                  when that ends in /s/{id}; with neither, the link is printed from /app-signin/link on, to be put after the address by hand. Set
+                  SALA_SIGNIN_LINK_URL where session links name another server, such as the board server's.
 USAGE
 }
 case "${1:-}" in
@@ -18,5 +19,5 @@ case "${1:-}" in
     ''|--url) ;;
     *) echo "salamander sign-in-link: unknown argument '$1'" >&2; sign_in_link_usage >&2; exit 2 ;;
 esac
-export SALA_SESSION_URL
+export SALA_SESSION_URL SALA_SIGNIN_LINK_URL
 exec python3 -I "$SALA_ROOT/web/src/sala_web/emergency.py" "$@"
