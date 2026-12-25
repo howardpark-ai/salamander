@@ -103,10 +103,11 @@ def waiting(board_doc: dict, your_move: list[dict] | None = None) -> list[dict]:
     return out
 
 
-def panel(state_dir: Path, name: str, sess, projects_dir: Path, owner: str, now_ms: int, cache: dict) -> list[dict]:
+def panel(state_dir: Path, name: str, sess, projects_dir: Path, owner: str, now_ms: int, cache: dict, spoken: set | None = None) -> list[dict]:
     """The panel's rows: the open promise records of session `name`, with what the chat store says of each one's reply, and the replies the chat holds back
     (promiserows.compute). A failed read of the store or of the held replies drops no record: its row says less. A sent answer his next message withdrew
-    (deliveryqueue.send_states) answers nothing here: its record stays open and its row goes back to working."""
+    (deliveryqueue.send_states) answers nothing here: its record stays open and its row goes back to working. `spoken`, when given, takes the store ids of
+    every reply a row stands for: each record's own, those that keep it, and the held ones."""
     from . import chatcausal as CC, chatstore as CST, chatsuperseded as SUP, deliveryqueue as DQ     # here, not at the top: they build on chatkeep, which imports this module
     mine = [r for _, r in PM.of_session(state_dir, name)]
     records = [r for r in mine if r.get("state") == PM.OPEN]
@@ -136,12 +137,17 @@ def panel(state_dir: Path, name: str, sess, projects_dir: Path, owner: str, now_
             drawn = promisewatch.drawn_ids(state_dir, name, {*answered.values(), *prompts}, sess, projects_dir, owner, cache.setdefault("drawn", {}))
         except Exception as ex:      # noqa: BLE001 - the row then aims at the store line's own id, or the prompt's noted one
             log.warning("promise panel: the arrived rows' places not read: %s", type(ex).__name__)
+    if spoken is not None:
+        spoken.update(r["id"] for r in records)
+        spoken.update(answered.values())
+        spoken.update(i for ids in earlier.values() for i in ids)
+        spoken.update(i for h in held for i in (h["answer"], *h.get("ids", ())))
     return PW.compute(records, answered, held, removed, drawn, earlier)
 
 
 def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, zone, now_ms: int, board_doc: dict, cache: dict,
              your_move: list[dict] | None = None, group: dict | None = None, rendered_dir: Path | None = None,
-             not_reached: list[dict] | None = None) -> dict:
+             not_reached: list[dict] | None = None, unseen: list[str] | None = None) -> dict:
     """The whole answer of GET /api/chat for the configured session `name` (`sess`: its Session, live or sleeping, or None when sala has no such
     session). `cache` (a dict kept by the caller) holds the last read of a transcript, keyed by its size and time, so a poll of an unchanged
     file costs a stat (the strip's counts). `your_move`: the owner's whole Your move list when stackshot's read has one (yourmove.py), else None.
@@ -149,7 +155,8 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     `motion` in the answer: the rows of the "Answer in preparation" panel, one view of the session's open promise records and held replies (promiserows.py): nothing
     else makes a row, and nothing here closes a record (promisewatch.py does). `count` is the length of `motion`. `rendered_dir`: sala's state directory, with the records, the
     chat store and the delivered log (chatrendered.py). `not_reached`: the boards the feeds could not read, [{"board", "reason"}] (board.not_reached), passed on as
-    `notReached` (only when there is one): the strip says so for each, never leaves a board out unsaid."""
+    `notReached` (only when there is one): the strip says so for each, never leaves a board out unsaid. `unseen`: the store ids of the replies newer than the read marker
+    (unread.ReadState.unseen_ids), when known; `unreadLoose` is how many of them no row stands for, so the menu counts each answer once."""
     kept_today, kept_lines, floor = 0, 0, False
     counts = cache.setdefault("counts", {})
     present = "absent"
@@ -178,8 +185,11 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                 if len(counts) > 8:
                     counts.clear()
                 counts[str(path)] = (stamp, kept_today, floor, kept_lines)
-    computed = panel(rendered_dir, name, sess, projects_dir, owner, now_ms, cache) if rendered_dir is not None else []
+    spoken: set = set()
+    computed = panel(rendered_dir, name, sess, projects_dir, owner, now_ms, cache, spoken) if rendered_dir is not None else []
+    loose = None if unseen is None else min(TR.REPLY_COUNT_MAX, sum(i not in spoken for i in unseen))
     return {"configured": True, "session": name, "name": display, "present": present, "busy": status in ("busy", "waiting"),
             "keptToday": kept_today, "keptTodayFloor": floor, "keptLines": kept_lines,
             "waiting": waiting(board_doc, your_move), "group": group,
-            "motion": computed, "count": len(computed), **({"notReached": list(not_reached)} if not_reached else {})}
+            "motion": computed, "count": len(computed), **({"notReached": list(not_reached)} if not_reached else {}),
+            **({"unreadLoose": loose} if loose is not None else {})}
