@@ -93,13 +93,24 @@ def queue(box):
     return {r["body"].splitlines()[-1]: got[r["id"]] for r in sent(box)}
 
 
+def named(box) -> tuple:
+    """The numbers of the answers sent so far: a send of a test of the queue names them as other topics, so it can be sent while one of them waits."""
+    return tuple(r["seq"] for r in sent(box) if r.get("label") != "pre-answer")
+
+
+def naming(box) -> tuple:
+    """`named` as the command's flag."""
+    got = ",".join(map(str, named(box)))
+    return ("--other-topic", got) if got else ()
+
+
 def test_the_stored_lines_queue_the_same_way(box):
     hook(box, "prompt", prompt="What happened?")
     ok(send(box, "Answer A.", "--kind", "answer"))
     ok(send(box, "Answer B.", "--kind", "answer"))
-    ok(send(box, "News.", "--kind", "news"))
-    ok(send(box, "Soon C.", "--kind", "answer", "--soon"))
-    ok(send(box, "Urgent D.", *URGENT))
+    ok(send(box, "News.", "--kind", "news", *naming(box)))
+    ok(send(box, "Soon C.", "--kind", "answer", "--soon", *naming(box)))
+    ok(send(box, "Urgent D.", *URGENT, *naming(box)))
     assert queue(box) == {"Answer A.": DQ.SHOWN, "Answer B.": DQ.WAITING, "News.": DQ.WAITING, "Soon C.": DQ.SHOWN, "Urgent D.": DQ.SHOWN}
 
 
@@ -135,7 +146,7 @@ def held_rows(box, tmp_path, transcript):
 def test_a_waiting_send_is_not_drawn_not_counted_and_has_a_ready_row(box, tmp_path, no_age_roll):
     CS.write_input(box[0], NAME, "What happened?", "hook-prompt", ts_ms=at(1))
     for n, (body, kind) in enumerate((("Answer A.", "answer"), ("Answer B.", "answer"), ("Urgent C.", "urgent")), 2):
-        CS.write_send(box[0], NAME, body, send=kind, reason="writes fail" if kind == "urgent" else "", owner="Rowan", ts_ms=at(n))
+        CS.write_send(box[0], NAME, body, send=kind, reason="writes fail" if kind == "urgent" else "", owner="Rowan", ts_ms=at(n), other_topic=named(box))
     a, b, c = sent(box)
     transcript = [human("What happened?", 1)]
     assert screen(box, tmp_path, transcript) == ["What happened?", "Answer A.", "Urgent C."]
@@ -145,7 +156,7 @@ def test_a_waiting_send_is_not_drawn_not_counted_and_has_a_ready_row(box, tmp_pa
     assert (row["answer"], row["release"], row["pressable"], row["past"], row["head"]) == (b["id"], [b["id"]], True, False, "Answer B.")
 
     SUP.add(box[0], [b["id"]], at(5) / 1000, key="released")      # the tap
-    assert screen(box, tmp_path, transcript) == ["What happened?", "Answer A.", "Urgent C.", "Answer B."]
+    assert screen(box, tmp_path, transcript) == ["What happened?", "Answer A.", "Answer B.", "Urgent C."]      # where it was sent
     assert CU.store_count_since(box[0], NAME, 0, owner="Rowan") == 3
     assert held_rows(box, tmp_path, transcript) == []
 
@@ -211,7 +222,7 @@ def test_a_held_interim_and_its_held_answer_are_one_row_that_opens_the_answer(bo
 def test_every_held_answer_of_one_promise_is_in_its_one_row(box, tmp_path, no_age_roll):
     q = promised(box)
     reply(box, q, "The token had expired.")
-    b = reply(box, q, "It is renewed now.", 5)
+    b = reply(box, q, "It is renewed now.", 5, other_topic=named(box))
     (row,) = panel(box, tmp_path, HIS)
     assert (row["id"], row["state"], row["answer"]) == (q, "answer-ready", b)
 
@@ -352,11 +363,11 @@ def test_the_answer_to_a_message_typed_mid_turn_shows_once_the_session_has_read_
     ok(send(box, "Waiting when he wrote.", "--kind", "answer", **told(tmp_path, *before)))
     CS.write_input(box[0], NAME, words, "web")
     hook(box, "prompt", prompt=words)      # the hook fires when the message is queued, not when it is read
-    ok(send(box, "On the first question.", "--kind", "answer", **told(tmp_path, *before)))
-    ok(send(box, "Still on the first.", "--kind", "answer", **told(tmp_path, *before)))
+    ok(send(box, "On the first question.", "--kind", "answer", *naming(box), **told(tmp_path, *before)))
+    ok(send(box, "Still on the first.", "--kind", "answer", *naming(box), **told(tmp_path, *before)))
     after = [*before, *read_mid_turn(words, typed)]
-    ok(send(box, "On the second.", "--kind", "answer", **told(tmp_path, *after)))
-    ok(send(box, "One more.", "--kind", "answer", **told(tmp_path, *after)))
+    ok(send(box, "On the second.", "--kind", "answer", *naming(box), **told(tmp_path, *after)))
+    ok(send(box, "One more.", "--kind", "answer", *naming(box), **told(tmp_path, *after)))
     got = queue(box)
     assert got["On the second."] == (DQ.SHOWN if opens else DQ.WAITING)
     assert got["Waiting when he wrote."] == (DQ.WITHDRAWN if opens else DQ.WAITING)
@@ -389,7 +400,7 @@ def test_a_slash_command_is_not_a_message_of_his(box, tmp_path, command):
     before = [human("What happened?", timestamp=_iso())]
     ok(send(box, "The disk filled up.", "--kind", "answer", **told(tmp_path, *before)))
     ok(send(box, "Waiting before it.", "--kind", "answer", **told(tmp_path, *before)))
-    ok(send(box, "Sent after it.", "--kind", "answer", **told(tmp_path, *before, command())))      # the store has no line for a command
+    ok(send(box, "Sent after it.", "--kind", "answer", *naming(box), **told(tmp_path, *before, command())))      # the store has no line for a command
     assert queue(box) == {"The disk filled up.": DQ.SHOWN, "Waiting before it.": DQ.WAITING, "Sent after it.": DQ.WAITING}
 
 

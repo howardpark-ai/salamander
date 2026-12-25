@@ -135,7 +135,8 @@ def test_a_refused_check_stores_nothing_and_a_passing_one_sees_the_message(box, 
     r = send(box, "Words.", "--kind", "answer", SALA_CHAT_SEND_CHECK="/nonexistent/check")
     assert r.returncode == 1 and not (box[0] / "chat-record").exists()
     ok(send(box, "Fine words.", "--kind", "news", **env))
-    assert json.loads(seen.read_text()) == {"session": NAME, "body": "Fine words.", "kind": "news", "to": "", "interim": False, "soon": False, "reason": ""}
+    assert json.loads(seen.read_text()) == {"session": NAME, "body": "Fine words.", "kind": "news", "to": "", "interim": False, "soon": False, "reason": "",
+                                           "replaces": [], "same_topic": [], "other_topic": []}
     assert [r["body"] for r in sent(box)] == ["Fine words."]
 
 

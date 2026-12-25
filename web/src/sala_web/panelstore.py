@@ -111,19 +111,21 @@ class _Lines:
     thousands of objects the collector walks on every pass (that walk, and not the match, was what made a round of 24 sessions slower than the transcript alone).
     Tuples and not lists: the collector stops tracking a tuple of plain values once it has seen it, and walks every item of a list on each full pass.
     Iterating or indexing gives a row for each line looked at; the panel's own match reads the columns."""
-    __slots__ = ("ids", "ts", "words", "role", "shown", "peer", "sent", "code", "ask", "void")
+    __slots__ = ("ids", "ts", "words", "role", "shown", "peer", "sent", "code", "ask", "void", "folds")
 
-    def __init__(self, ids=(), ts=(), words=(), role=(), shown=(), peer=(), sent=(), code=(), ask=(), void=()) -> None:
+    def __init__(self, ids=(), ts=(), words=(), role=(), shown=(), peer=(), sent=(), code=(), ask=(), void=(), folds=()) -> None:
         """`peer`: per line, the body of a reply a hold may keep out of the chat (chatview.peer_candidate), else "" (all "" when not given). `sent`: per line,
         whether `sala chat send` wrote it (all False when not given). `code`: per line, what it is to the send queue (chatstore.chat_code; all "" when not given).
         `ask`: per line, what it is to a waiting row (_ask; all "" when not given).
-        `void`: per line, whether it is a reply with nothing to read (chatview._nothing_to_read; all False when not given)."""
+        `void`: per line, whether it is a reply with nothing to read (chatview._nothing_to_read; all False when not given).
+        `folds`: per line, the ids of the unread sends it replaced (chatstore.ids_of; all () when not given)."""
         self.ids, self.ts, self.words, self.role, self.shown = tuple(ids), tuple(ts), tuple(words), tuple(role), tuple(shown)
         self.peer = tuple(peer) if peer else ("",) * len(self.ids)
         self.sent = tuple(sent) if sent else (False,) * len(self.ids)
         self.code = tuple(code) if code else ("",) * len(self.ids)
         self.ask = tuple(ask) if ask else ("",) * len(self.ids)
         self.void = tuple(void) if void else (False,) * len(self.ids)
+        self.folds = tuple(folds) if folds else ((),) * len(self.ids)
 
     @classmethod
     def of(cls, lines) -> "_Lines":
@@ -131,19 +133,19 @@ class _Lines:
         from . import chatview as CV
         return cls([ln.r["id"] for ln in lines], [ln.ts for ln in lines], [ln.words for ln in lines], [ln.role for ln in lines], [ln.shown for ln in lines],
                    [_candidate(ln.r, ln.peer, ln.shown) for ln in lines], [ln.sent for ln in lines], [CS.chat_code(ln.r) for ln in lines], [_ask(ln.r) for ln in lines],
-                   [CV._nothing_to_read(ln.role, ln.r["body"]) for ln in lines])
+                   [CV._nothing_to_read(ln.role, ln.r["body"]) for ln in lines], [CS.ids_of(ln.r, "folds") for ln in lines])
 
     def __add__(self, lines) -> "_Lines":
         more = lines if isinstance(lines, _Lines) else _Lines.of(lines)
         return _Lines(self.ids + more.ids, self.ts + more.ts, self.words + more.words, self.role + more.role, self.shown + more.shown, self.peer + more.peer,
-                      self.sent + more.sent, self.code + more.code, self.ask + more.ask, self.void + more.void)
+                      self.sent + more.sent, self.code + more.code, self.ask + more.ask, self.void + more.void, self.folds + more.folds)
 
     def __len__(self) -> int:
         return len(self.ids)
 
     def _row(self, k: int) -> _Row:
         return _Row(r={"id": self.ids[k]}, ts=self.ts[k], words=self.words[k], role=self.role[k], shown=self.shown[k], peer=self.peer[k], sent=self.sent[k], code=self.code[k],
-                    ask=self.ask[k], void=self.void[k])
+                    ask=self.ask[k], void=self.void[k], folds=self.folds[k])
 
     def __getitem__(self, k):
         if isinstance(k, slice):
@@ -192,6 +194,7 @@ def _cols(rows: list[dict], mark, by: str) -> tuple[_Lines, str]:
     code: list[str] = []
     ask: list[str] = []
     void: list[bool] = []
+    folds: list[tuple] = []
     hidden: set[str] = set()      # void_ids: the replies of a turn the owner did not start that have nothing to read
     for d in rows:
         kind = d.get("kind")      # the fold: control lines out, the defaults set, a voided line refused, a delivered message another's
@@ -233,12 +236,13 @@ def _cols(rows: list[dict], mark, by: str) -> tuple[_Lines, str]:
         void.append(nothing)
         code.append(code_of(d))
         ask.append(_ask(d))
+        folds.append(CS.ids_of(d, "folds"))
         peer.append(body if by == "other" and who == "assistant" and drawn and d["to"] == "user" and d["src"] != "send" and not d.get("recovered") and type(body) is str
                     else "")
     if hidden:      # by id, as _lines hides them: every line of a hidden id
         shown = [s and i not in hidden for i, s in zip(ids, shown)]
         peer = [p if s else "" for p, s in zip(peer, shown)]
-    return _Lines(ids, ts, words, role, shown, peer, sent, code, ask, void), by
+    return _Lines(ids, ts, words, role, shown, peer, sent, code, ask, void, folds), by
 
 
 def _whole(root: Path, session: str, path: Path) -> tuple[_Lines, dict | None]:

@@ -113,22 +113,25 @@ def panel(state_dir: Path, name: str, sess, projects_dir: Path, owner: str, now_
     records = [r for r in mine if r.get("state") == PM.OPEN]
     removed = [r for r in mine if r.get("why") == PM.REMOVED]
     known = records + removed      # a removed record's kept reply is looked up too: held back, it goes with the row
-    answered, earlier, held = {}, {}, []
+    answered, earlier, held, topics = {}, {}, [], {}
+    if sess is not None:
+        held = SS.held(sess, projects_dir, state_dir, now_ms / 1000, cache.setdefault("strip", {}), CC._FACTS, CC._LOCK, owner)
     try:
         # the store is read again only when its file or the set of open records changed: a poll every few seconds does not parse the day's lines each time
         key = (PS.stamp(state_dir, name), SUP.stamp(state_dir), tuple(sorted(r["id"] for r in known)))
         memo = cache.get("promise-answered")      # one slot: the chat session's; a record id names its session, so another's records make another key
-        if known and (memo is None or memo[0] != key):
+        wanted = bool(known) or len(held) > 1      # one held reply and no record: no row it could share a topic with
+        if wanted and (memo is None or memo[0] != key):
             got = CST.lines(state_dir, name)
-            gone = {i for i, s in CST.send_states(got, SUP.released_at(state_dir)).items() if s == DQ.WITHDRAWN}
+            states = CST.send_states(got, SUP.released_at(state_dir))
+            gone = {i for i, s in states.items() if s == DQ.WITHDRAWN}
             found = PM.answered([r for r in got if r["id"] not in gone], known)
-            memo = cache["promise-answered"] = (key, {i: lines[-1]["id"] for i, lines in found.items()}, {i: [d["id"] for d in lines[:-1]] for i, lines in found.items()})
-        if known:
-            answered, earlier = memo[1], memo[2]
+            memo = cache["promise-answered"] = (key, {i: lines[-1]["id"] for i, lines in found.items()}, {i: [d["id"] for d in lines[:-1]] for i, lines in found.items()},
+                                                DQ.topics(states, CST.declared(got, "replaces", "same_topic")))
+        if wanted:
+            answered, earlier, topics = memo[1], memo[2], memo[3]
     except Exception as ex:      # noqa: BLE001
         log.warning("promise panel: replies not read: %s", type(ex).__name__)
-    if sess is not None:
-        held = SS.held(sess, projects_dir, state_dir, now_ms / 1000, cache.setdefault("strip", {}), CC._FACTS, CC._LOCK, owner)
     drawn = {}
     if answered and sess is not None:      # where an arrived row's press goes: its answer, or its prompt when the thread does not have that answer
         try:
@@ -142,7 +145,7 @@ def panel(state_dir: Path, name: str, sess, projects_dir: Path, owner: str, now_
         spoken.update(answered.values())
         spoken.update(i for ids in earlier.values() for i in ids)
         spoken.update(i for h in held for i in (h["answer"], *h.get("ids", ())))
-    return PW.compute(records, answered, held, removed, drawn, earlier)
+    return PW.compute(records, answered, held, removed, drawn, earlier, topics)
 
 
 def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, zone, now_ms: int, board_doc: dict, cache: dict,

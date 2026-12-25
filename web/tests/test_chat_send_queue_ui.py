@@ -70,7 +70,8 @@ def test_an_answer_and_an_urgent_send_show_and_ring_and_the_second_answer_waits(
     rung = tick()
     for body, kind in ((A, "answer"), (B, "answer"), (C, "urgent")):
         clock[0] += 1
-        CS.write_send(root, NAME, body, send=kind, reason="writes fail" if kind == "urgent" else "", owner=OWNER, ts_ms=int(clock[0] * 1000))
+        named = tuple(r["seq"] for r in CS.lines(root, NAME) if r.get("src") == "send")   # as other topics: one of them may wait
+        CS.write_send(root, NAME, body, send=kind, reason="writes fail" if kind == "urgent" else "", owner=OWNER, ts_ms=int(clock[0] * 1000), other_topic=named)
         rung += tick()
     assert rung == [A, C]
 

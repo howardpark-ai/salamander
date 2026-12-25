@@ -29,6 +29,12 @@ body.chat-layer #chat :is(.cl-ask-multi, .cl-ask-how) { font-size: 12px; color: 
 body.chat-layer #chat .cl-ask-how { overflow-wrap: anywhere; }
 body.chat-layer #chat .cl-borrowed-note { font-size: 12px; color: var(--muted); margin-bottom: 4px; }   /* a Search result's message the thread keeps back (chatlayer.js borrowEntry) */
 body.chat-layer #chat .cl-recovered-note { font-size: 12px; color: var(--muted); margin-top: 4px; }   /* a reply the reconcile job filled in from the transcript (chatview.py) */
+/* a send another one replaced (chatlayer.js changedNode): folded to its line until "Changed" opens it */
+body.chat-layer #chat > .msg.cl-folded:not(.cl-open) > :not(.cl-changed) { display: none; }
+body.chat-layer #chat .cl-changed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+body.chat-layer #chat .cl-changed button { background: none; border: 0; padding: 0; min-height: 32px; font: inherit; color: inherit; cursor: pointer; }
+body.chat-layer #chat .cl-changed button.cl-changed-word { text-decoration: underline dotted; text-underline-offset: 4px; }
+body.chat-layer #chat .cl-changed button.cl-changed-new { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; }
 body.chat-layer #chat > .msg:has(~ .msg:not(.local)) .cl-ask-how { display: none; }   /* answered, cancelled or moved past */
 body.chat-layer :is(#chat > .msg, .cl-ask, .cl-ask-how)[hidden] { display: none; }   /* the card under the thread shows it (chatlayer.js fitAsks) */
 

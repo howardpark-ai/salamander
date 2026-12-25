@@ -41,7 +41,8 @@ SETTINGS (sala's config file, read at every tick, so a change needs no restart):
 NOTHING IS SENT while a sala page is visible on any device (Presence), and what happens then is dropped: the owner is looking. A chat screen
 posts nothing while idle, so before a message goes out its page is asked and has CONFIRM_S to answer that it is visible. During quiet
 hours events are kept and sent as one message when the hours end. A conversation has one notification (the same `tag`, so a newer message
-replaces the older one); each Your move item has its own. A Your move item that leaves the list has its notice withdrawn (pushwithdraw.py) and
+replaces the older one); each Your move item has its own. A notice whose send another replaced while it was out is sent again under its tag, without sound, with the
+newer one's first line (chatstore.changed_sends). A Your move item that leaves the list has its notice withdrawn (pushwithdraw.py) and
 rings again if it comes back; a reply's notice is withdrawn once the owner has opened the conversation up to it on any device. A Your move item with no address of its own opens the chat, as a chat reply does:
 when both come within PAIR_S the second arrives without sound.
 
@@ -356,13 +357,14 @@ class Notifier:
         withdrawn = self._take_back(state, items, boards)      # before the events: an item that comes back is new to them
         prefs = read_prefs()
         events = self._item_events(state, items, boards, prefs) + self._reply_events(state, prefs)
-        if in_quiet(prefs.quiet, self.now()):
+        quiet_now = in_quiet(prefs.quiet, self.now())
+        if quiet_now:
             for e in events:
                 state["held"] = [h for h in state["held"] if h["tag"] != e["tag"]] + [e]
             state["held"] = state["held"][-HELD_MAX:]
             batches = []
         else:
-            held = self._still_news(state, items, prefs)
+            held = [self._replaced_by(h) or h for h in self._still_news(state, items, prefs)]
             state["held"] = []
             tags = {e["tag"] for e in events}
             held = [h for h in held if h["tag"] not in tags]
@@ -371,14 +373,56 @@ class Notifier:
         silent = [] if visible else [not combined and self._rang_already(state, batch[0]) for batch, combined in batches]
         slots = [] if visible else [PW.note_shown(state, "sala-quiet" if combined else batch[0]["tag"], batch, self.now(), WP.TTL_S)
                                     for batch, combined in batches]
+        if not visible and prefs.preview == "line":
+            for batch, combined in batches:
+                if not combined and batch[0].get("send"):
+                    state["shown"][batch[0]["tag"]]["said"] = batch[0]      # its words may be replaced while the notice is out
+        rewritten = [] if quiet_now or prefs.preview != "line" else self._replaced(state, {e["tag"] for batch, _ in batches for e in batch})
+        if rewritten and (self.presence.visible() or self.presence.ask()):
+            rewritten = []      # asked again at a later tick
+        for tag, event in rewritten:
+            state["shown"][tag]["said"] = event
         # saved before the sends: a restart in the middle loses a message rather than sending it twice
         WP.write_private(self.path, json.dumps(state).encode())
         self._withdraw(state, withdrawn)      # whatever is visible or quiet: it shows nothing
+        for tag, event in rewritten:      # the same notice with the newer words: no sound, and no notice where there was none
+            self._send([event], prefs.preview, False, True, state.get("gone", [])[-PW.GONE_SENT:], PW.topic(state["shown"][tag]["slot"]))
         if visible:
             log.info("push: not sent, a page is visible: events=%d", sum(len(b) for b, _ in batches))
             return
         for (batch, combined), quietly, slot in zip(batches, silent, slots):
             self._send(batch, prefs.preview, combined, quietly, state.get("gone", [])[-PW.GONE_SENT:], PW.topic(slot))
+
+    def _replaced(self, state: dict, ringing: set[str]) -> list[tuple[str, dict]]:
+        """The notices out whose words a later send replaced, as (tag, the event as it reads now). A tag that rings this tick is left to that ring."""
+        out = []
+        for tag, entry in state.get("shown", {}).items():
+            if tag in ringing or not entry.get("said") or self.now() - entry["at"] >= WP.TTL_S:
+                continue
+            newer = self._replaced_by(entry["said"])
+            if newer is not None:
+                out.append((tag, newer))
+        return out
+
+    def _replaced_by(self, event: dict) -> dict | None:
+        """A sent reply's notice once another send replaced it (chatstore.changed_sends): that one's first line; None while it stands, or when the store cannot be
+        read. The tap goes to the new send, and while that one waits on its ready row to the folded old one, which leads to it."""
+        if not event.get("send"):
+            return None
+        name, uuid = event["send"]
+        try:
+            rows = CS.lines(self.settings.sala_state_dir, name)
+            got = CS.changed_sends(rows, SUP.released_at(self.settings.sala_state_dir)).get(uuid)
+        except OSError:
+            return None
+        new = got and next((d for d in rows if d.get("id") == got["by"]), None)
+        line = first_line(new["body"], owner_name()) if new else ""
+        if not line:
+            return None
+        out = {**event, "line": line, "send": [name, got["by"]]}
+        if not got["waiting"]:
+            out.update(id=got["by"], key=got["by"], url=f"{event['url'].partition('#')[0]}#m={quote(got['by'], safe='')}")
+        return out
 
     def _rang_already(self, state: dict, event: dict) -> bool:
         """Whether this event opens the chat and the other sort (a Your move item, a reply) rang for the chat a moment ago; else it is noted."""
@@ -644,7 +688,7 @@ class Notifier:
                     continue
                 marks[r["id"]] = at
                 if line and r["id"] not in released and r["send"] in ("answer", "urgent") and (prefs.scheduled or not r["scheduled"]):
-                    found.append(self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line, r["id"], ts=r["ts"]))
+                    found.append({**self._reply_event(s, "scheduled" if r["scheduled"] else "reply", r["id"], line, r["id"], ts=r["ts"]), "send": [s.name, r["id"]]})
                 continue
             if (r["scheduled"] and not prefs.scheduled) or not line or not self._store_rings(r, owner):
                 marks[r["id"]] = at

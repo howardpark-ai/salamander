@@ -132,6 +132,8 @@ def test_app_js_hands_over_in_the_named_places_and_nowhere_else():
         "if (layer) { layer.reset(s, d, resumed); chatStripSoon(); return; }",
         "if (layer) { layer.append(s, d); chatStripSoon(); return; }",
         "if (layer) layer.status(s);",
+        "if (!window.SalaThreadLayer || !SalaThreadLayer.takes(state.byName.get(name))) selectSession(name, { force: true });",   # openAt: an entry not drawn here
+        "else if (state.es === es) SalaThreadLayer.seek();",             # openAt: the layer reads the thread afresh itself, the stream stays
         "if (window.SalaThreadLayer) SalaThreadLayer.early(window.SalaFirstRead);",   # init
     ]
     for f in sorted(STATIC.glob("*.js")):

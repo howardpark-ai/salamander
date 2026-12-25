@@ -175,7 +175,7 @@ def _waiting_sends(state_dir: Path, name: str, cache: dict, path: Path) -> list[
         lines = PS.lines_of(state_dir, name, mine)
     if not any(lines.sent):
         return []
-    states = DQ.send_states(zip(lines.ids, lines.ts, lines.code), CS.released_at(state_dir))
+    states = DQ.fold(DQ.send_states(zip(lines.ids, lines.ts, lines.code), CS.released_at(state_dir)), zip(lines.ids, lines.folds))
     return [{"answer": i, "ids": [i], "mid": "", "text": "", "head": SP.head_of(words), "sent": int(ts / 1000), "pressable": True, "past": False, "release": [i]}
             for i, ts, words in zip(lines.ids, lines.ts, lines.words) if states.get(i) == DQ.WAITING]
 
