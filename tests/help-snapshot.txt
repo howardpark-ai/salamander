@@ -860,7 +860,7 @@ usage: sala version | --version
   already in the checkout; a deploy fetches them). Exit 0 · 2 usage.
 
 ### sala view-door --help (exit 0)
-usage: sala view-door exec [--lang en|ko] [--board] [--upstream <socket|http://127.0.0.1:port>] [--env NAME] [--] <command> [args...]
+usage: sala view-door exec [--lang en|ko] [--board] [--no-samples] [--upstream <socket|http://127.0.0.1:port>] [--env NAME] [--] <command> [args...]
 
 Run <command> with a read-only door to sala-web's signed-in pages, for a headless render on this box. The door is a small forwarder on 127.0.0.1 (a free
 port) that lives only while <command> runs: it is started first, its address is put in the environment variable SALA_VIEW_DOOR_URL (--env NAME picks
@@ -876,6 +876,15 @@ The door adds the identity headers `sala web-identity` prints, never forwards th
     sleeping/<name>/transcript, v3/item/<key>, v3/canvas/<n>, resolve/<ref> and image/<id>/<id>/<n>/<n> (a chat image the
     transcript holds). Never /terminal, /api/shell, /api/debug, /api/upload, /api/push,
     /api/spawn or /api/bedrock-key.
+
+Samples. Some of what is refused is what a card or a page is drawn from, so the door answers those GETs itself with invented data that says SAMPLE on screen:
+the temporary Bedrock key card and its chip, the choice, login and usage-limit cards of a session, waiting messages, a lane's details, the Machines and Harness
+tabs, the replies behind a usage figure, a job's runs, search, the name-and-picture sheet, saved colors, the New session and Side session forms, and pictures
+(avatars and attached images), and with --board the sidebar's open count and Runners entry and the Audits link and Audit now button over a board page (the
+board's own pages are not sampled). The pages /machines, /harness, /new, /side, /search, /find, /lane/<id> and /jobs/<name> are served too (the door fetches
+/overview for them). The login and usage-limit cards are shown on every session, whatever this machine's switches say. sala-web never sees the refused request
+and never gets a sample, a write is still refused, and /terminal, the Shell drawer and an operation's log are not sampled (they are only real data).
+--no-samples    refuse all of it, as if there were none: the page as this machine's data draws it through the door.
 
 --lang ko|en    the interface language of the render. sala-web does not read Accept-Language: the language is the saved page setting (prefs `lang`), which
                 the page reads from the served page and from /api/prefs. The door passes the request's Accept-Language through, adds the one for --lang
@@ -896,7 +905,7 @@ The door adds the identity headers `sala web-identity` prints, never forwards th
 --upstream      sala-web's unix socket (default SALA_WEB_SOCKET, else $XDG_RUNTIME_DIR/sala-web/sala-web.sock) or a loopback http address.
 --env NAME      the variable that carries the door's address (default SALA_VIEW_DOOR_URL).
 
-Log: one JSON line per request, allowed or refused, in <state>/view-door/<YYYY-MM>.jsonl (mode 0600): time (UTC), method, path, the query's keys only,
+Log: one JSON line per request (decision allow, refuse or sample), in <state>/view-door/<YYYY-MM>.jsonl (mode 0600): time (UTC), method, path, the query's keys only,
 decision, reason, sala-web's status and bytes; plus a start and a stop line per run holding the command's first word. No header, cookie, body, identity or
 key is ever written.
 
