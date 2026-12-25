@@ -195,7 +195,7 @@ sala is, *Deploying* below.
   - There is no answer box: a running command cannot be answered from the page yet (a send is still refused with "no input
     box in the pane"), and the terminal tab is the way to type to it.
 - Sending is allowed while the session is busy: Claude Code queues the prompt.
-- Images and files: pasted into the composer, dropped on the page, or picked with the attach button beside it (a file chooser
+- Images and files: pasted into the composer, dropped on the page while the composer is on it (on a page without the composer, the chat composer takes no dropped file and does not open it, while a note box on a board page still takes files dropped on it), or picked with the attach button beside it (a file chooser
   for any file; on Android (its user agent) or any touch-first device (a coarse primary pointer, as a tablet whose Chrome sends a desktop agent has) the attach button opens a three-entry menu instead: "Photos and videos" (`#photo-input`,
   `accept="image/*,video/*"`, which Chrome shows as the photo picker), "Files and camera" (`#file-input`, no accept
   list, the chooser with the camera) and "Paste image" (`#attach-paste`: `navigator.clipboard.read()` inside the tap, one
@@ -455,7 +455,7 @@ one host; a page that copies the two files is another (`tests/test_attach_module
 `onChange(uploads)` (after the chips were drawn: the host's send button reads it), `onChosen(file)`, `onStatus(message, kind)` (a
 notice; default a line under the chips), `onUnauthorized()` (a file upload answered 401), `t(key, vars)` (the words; English is built
 in, a key the host does not know falls back to it), `isBusy()` (the host is sending: the attach button is disabled), `dropTarget`
-(the element drag and drop is watched on; none, no drop handling), `chipsEl` (where the chips go; default a new element before
+(the element drag and drop is watched on; none, no drop handling; where one composer's target is inside another's, a drop goes to the inner one only), `takesDrops()` (false while the composer is off screen: a drop attaches nothing, and the browser still does not open the file; default always true), `chipsEl` (where the chips go; default a new element before
 `hostEl`) and `renderSend(slot)` (the host puts its own send button in the slot, the last child of `hostEl`).
 
 The handle: `getUploads()`, `clear()`, `add(files)`, `isUploading()`, `bindPaste(editableEl)` (the paste and `beforeinput` links with
