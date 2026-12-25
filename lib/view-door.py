@@ -109,11 +109,10 @@ SAMPLE_ROOT_FILES = ("/render-stamp", "/favicon.svg")
 SAMPLE_ENV = ("HOME", "PATH", "TMPDIR", "LANG", "LC_ALL", "XDG_CACHE_HOME", "UV_CACHE_DIR")
 SAMPLE_SYNC_SECONDS, SAMPLE_START_SECONDS = 600, 60
 
-# The terminal address of every page the door draws, in every mode: the door's own tty/?arg=, never this machine's, which may be another origin the door does not
-# stand in front of. There it is the samples' stand-in, or with --no-samples refused. The page keeps the address in state.terminalUrl (static/app.js) and writes it
-# from api/config and from its stream, so the property itself is pinned, in a script right after app.js: no answer can be read between the two.
-OWN_TERMINAL = (b'<script id="view-door-terminal">Object.defineProperty(state, "terminalUrl", { configurable: true, get: () => "tty/?arg=", set() {} });'
-                b'</script>')
+# The terminal address the render is told, in every mode: the door's own, never this machine's, which may be another origin the door does not stand in front
+# of. There it is the samples' stand-in, or with --no-samples refused. sala-web names the address as `terminalUrl` in /api/config and in its event streams
+# (static/app.js and static/terminal.js read it), so the door rewrites it in both before the render sees it.
+TERMINAL_URL = re.compile(rb'("terminalUrl"\s*:\s*)"(?:[^"\\]|\\.)*"')
 
 HELP = """usage: sala view-door exec [--lang en|ko] [--board | --sample-board] [--no-samples] [--upstream <socket|http://127.0.0.1:port>] [--env NAME] [--] <command> [args...]
 
@@ -141,7 +140,8 @@ board's own pages are not sampled). The pages /machines, /harness, /new, /side, 
 and never gets a sample, a write is still refused, and the /terminal page and an operation's log are not sampled (they are only real data). No real
 terminal is drawn: a terminal frame gets the door's own stand-in page of invented text at /tty/, and /sample-shell is the Shell drawer over it with its
 Paste box open (a phone or a desktop width).
-No real terminal, in any mode. Every page the door draws is given the door's own tty/?arg= as its terminal address, whatever this machine's is.
+No real terminal, in any mode. api/config and the event streams name the door's own tty/?arg= as the terminal address, whatever this machine's is, and a
+redirect that would leave the door is refused.
 --no-samples    refuse all of it, as if there were none: the page as this machine's data draws it through the door (a terminal frame is refused).
 
 --lang ko|en    the interface language of the render. sala-web does not read Accept-Language: the language is the saved page setting (prefs `lang`), which
@@ -283,9 +283,16 @@ def plain_path(path: str) -> bool:
     return "\x00" not in decoded and not any(seg in (".", "..") for seg in decoded.split("/"))
 
 
-def own_terminal(html: bytes) -> bytes:
-    """`html` with OWN_TERMINAL after the app's script, when it has one."""
-    return re.sub(rb'static/app\.js[^>]*>\s*</script>', lambda m: m.group(0) + OWN_TERMINAL, html, count=1)
+def own_terminal(data: bytes) -> bytes:
+    """A JSON document, or a line of an event stream, with the door's terminal address for sala-web's."""
+    return TERMINAL_URL.sub(rb'\1"tty/?arg="', data)
+
+
+def stays_on_door(location: str) -> bool:
+    """Whether a redirect's Location keeps the render on the door: an address with no scheme and no host, readable one way only. A browser reads a
+    backslash as a slash and drops tabs and newlines."""
+    return (all(" " < c < "\x7f" for c in location) and not re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", location)
+            and not location.replace("\\", "/").startswith("//"))
 
 
 def path_allowed(path: str) -> bool:
@@ -595,13 +602,14 @@ class Handler(BaseHTTPRequestHandler):
         target = samples.SHELL if shell else self.path   # a refused page is never asked of sala-web: the listed shell is, and drawn at that address
         flags = bool(samples) and path_only == "/api/config"
         pages = shell or not path_only.startswith(("/api/", "/static/"))
-        rewrite = flags or pages or ((bool(lang) or bool(self.server.board)) and path_only == "/api/prefs")
+        config = path_only == "/api/config"
+        rewrite = flags or ((bool(lang) or bool(self.server.board)) and path_only == "/api/prefs") or (pages and bool(lang or self.server.board or samples))
         conn = self.server.connect()
         status, sent = None, 0
         try:
             try:
                 headers = self.upstream_headers()
-                if shell or flags or pages:   # a 304 would leave the render with a copy the door did not change
+                if shell or config or (samples and pages):   # a 304 would leave the render with a copy the door did not change
                     headers = {k: v for k, v in headers.items() if k not in ("if-none-match", "if-modified-since", "range")}
                 conn.request(self.command, target, headers=headers)
                 resp = conn.getresponse()
@@ -609,6 +617,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.record(self.refuse_with(502, "upstream-error"), None, 0)
                 return
             status = resp.status
+            if status in REDIRECTS and not stays_on_door(resp.getheader("Location") or ""):   # sala-web's old-address redirect, a sign-in page elsewhere
+                self.record(self.refuse_with(403, "redirect-off-door"), status, 0)
+                return
             ctype = resp.getheader("Content-Type", "") or ""
             rewrite = rewrite and self.command == "GET" and status == 200 and (
                 ctype.startswith("text/html") or ("json" in ctype and (flags or (bool(lang) and path_only == "/api/prefs"))))
@@ -620,13 +631,14 @@ class Handler(BaseHTTPRequestHandler):
                 body = raw if body is None else body
             elif rewrite:
                 body = self.rewritten(resp.read(8 << 20), path_only)
-                if ctype.startswith("text/html"):
-                    body = own_terminal(body)
-                    if samples:
-                        body = samples.marked(samples.shell_at(body, path_only) if shell else body)
+                if samples and ctype.startswith("text/html"):
+                    body = samples.marked(samples.shell_at(body, path_only) if shell else body)
+            if config and self.command == "GET":   # whatever the status and type say: no mode hands the render this machine's terminal address
+                body = own_terminal(resp.read(8 << 20) if body is None else body)
+            events = body is None and ctype.startswith("text/event-stream")
             self.send_response(status)
             for k, v in resp.getheaders():
-                if k.lower() in DROP_ANSWER or (body is not None and k.lower() == "content-length"):
+                if k.lower() in DROP_ANSWER + ("refresh",) or ((body is not None or events) and k.lower() == "content-length"):   # a rewrite changes the length
                     continue
                 self.send_header(k, v)
             if body is not None:
@@ -641,10 +653,22 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(body)
                     sent = len(body)
                 else:
-                    while chunk := resp.read1(65536):   # one chunk at a time: a server-sent event goes out as it arrives
-                        self.wfile.write(chunk)
-                        self.wfile.flush()
-                        sent += len(chunk)
+                    # one chunk at a time, each going out as it arrives; an event stream in whole lines (its config event names the
+                    # terminal address), by read1 alone: readline waits for the NEXT chunk, holding back the line already here
+                    held = b""
+                    while True:
+                        chunk = resp.read1(65536)
+                        if events:
+                            lines, newline, rest = (held + chunk).rpartition(b"\n")
+                            out, held = (own_terminal(lines + newline), rest) if chunk else (own_terminal(held), b"")
+                        else:
+                            out = chunk
+                        if out:
+                            self.wfile.write(out)
+                            self.wfile.flush()
+                            sent += len(out)
+                        if not chunk:
+                            break
             except (OSError, http.client.HTTPException):
                 pass   # the render went away, or sala-web ended the stream
             self.record(None, status, sent, sample)
