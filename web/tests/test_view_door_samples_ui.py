@@ -1,0 +1,179 @@
+"""`sala view-door`'s samples in a headless Chromium (skipped when none is installed): each card, chip and page whose data the door refuses is drawn through
+the door, at a phone's width and a desktop's, with the SAMPLE mark on screen.
+
+The app is the real one (`served`, one fake session) and the door is the real one in front of it (lib/view-door.py on loopback). The last test holds the other
+side: the same reads made of sala-web itself carry no sample. All names are invented.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import json
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from conftest import CHAT_READY, NAME
+from helpers_sleeping_sessions import NAME as SLEEPER
+from helpers_sleeping_sessions import slept, wake  # noqa: F401  (fixtures)
+from test_credit import wait_for
+
+ROOT = Path(__file__).resolve().parents[2]
+_spec = importlib.util.spec_from_file_location("view_door_for_ui", ROOT / "lib" / "view-door.py")
+VD = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(VD)
+
+# v3 draws the lane cards, the Machines and Usage views and the New session form only with Advanced on
+ADVANCED = pytest.mark.usefixtures("advanced")
+
+WIDTHS = [(390, 844), (1280, 800)]
+IDS = ["phone", "desktop"]
+
+
+@pytest.fixture
+def door(served, tmp_path, monkeypatch):
+    """The door's address, in front of the served app."""
+    monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-config"))
+    port = int(served["url"].rsplit(":", 1)[1])
+    d = VD.Door(("tcp", ("127.0.0.1", port)), None, VD.Log(str(tmp_path / "door-state")), samples=True)
+    thread = threading.Thread(target=d.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    thread.start()
+    with contextlib.closing(d.socket):
+        yield f"http://127.0.0.1:{d.port}"
+        d.shutdown()
+
+
+def open_at(browser, url: str, size: tuple) -> None:
+    browser.width, browser.height = size
+    browser.send("Page.enable")
+    browser.send("Emulation.setDeviceMetricsOverride", {"width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": size[0] < 700})
+    browser.open(url, dark=True)
+
+
+def sees(browser, selector: str, words: str, timeout: float = 30.0) -> None:
+    """An element of `selector` is drawn (it has a box) and holds `words`."""
+    expr = (f"[...document.querySelectorAll({json.dumps(selector)})].some((n) => n.getClientRects().length > 0 && "
+            f"(n.textContent + ' ' + (n.value || '')).includes({json.dumps(words)}))")
+    assert wait_for(browser, expr, timeout), (selector, words, browser.evaluate(
+        f"(document.querySelector({json.dumps(selector)}) || document.body).textContent.slice(0, 600)"))
+
+
+@ADVANCED
+@pytest.mark.parametrize("size", WIDTHS, ids=IDS)
+def test_the_bedrock_key_card_and_its_chip(door, browser, size):
+    open_at(browser, f"{door}/#sessions", size)
+    if size[0] <= 760:
+        sees(browser, "#q-chips .q-chip", "SAMPLE key")
+        browser.evaluate("document.getElementById('q-strip').click(); ''")
+    sees(browser, "#q-cards .bk-card", "SAMPLE key")
+    sees(browser, "#q-cards .bk-card", "SAMPLE model A")
+
+
+@ADVANCED
+@pytest.mark.parametrize("size", WIDTHS, ids=IDS)
+def test_the_cards_of_a_session(door, browser, size):
+    """The choice card, the login card and the usage-limit card. The last two have only the page's own words: the door marks them."""
+    open_at(browser, f"{door}/#s={NAME}", size)
+    browser.wait_ready(CHAT_READY)
+    sees(browser, ".q-card", "SAMPLE question")
+    assert wait_for(browser, "[...document.querySelectorAll('.q-card.lc-card')].filter((n) => n.getClientRects().length && getComputedStyle(n, '::after').content === '\"SAMPLE\"').length === 2", 30.0), \
+        browser.evaluate("[...document.querySelectorAll('.q-card')].map((n) => n.className + ': ' + n.textContent.slice(0, 80))")
+
+
+@pytest.mark.parametrize("size", WIDTHS, ids=IDS)
+def test_a_sleeping_session_s_waiting_message(slept, advanced, door, browser, size):
+    """A live session's waiting messages come with its stream, which is real; a sleeping session's are a read the door refuses."""
+    open_at(browser, f"{door}/#s={SLEEPER}", size)
+    sees(browser, "#chat > .msg.local", "SAMPLE: a waiting message")
+
+
+@ADVANCED
+@pytest.mark.parametrize("size", WIDTHS, ids=IDS)
+@pytest.mark.parametrize("path, selector, words", [
+    ("/lane/subscription-1", "#overview-pane", "SAMPLE provider"),
+    ("/machines", "#mc-grid .mc-card", "SAMPLE box-one"),
+    ("/#machines", "#mc-grid .mc-card", "SAMPLE box-two"),
+    ("/harness", "#harness-pane", "SAMPLE rule 1"),
+    ("/search?q=demo", "body", "SAMPLE agent 1"),
+], ids=["lane", "machines-page", "machines-tab", "harness", "search"])
+def test_the_pages_and_tabs(door, browser, size, path, selector, words):
+    open_at(browser, door + path, size)
+    sees(browser, selector, words)
+
+
+@ADVANCED
+@pytest.mark.parametrize("size", WIDTHS, ids=IDS)
+def test_the_new_session_form(door, browser, size):
+    open_at(browser, f"{door}/new", size)
+    sees(browser, "#ns-projects .ns-opt", "SAMPLE project one")
+    assert wait_for(browser, "[...document.querySelector('#ns-lane').options].some((o) => o.value === 'sample-lane')", 30.0)
+
+
+JOBS = {"machines": [{"machine": "box-a", "state": "ok"}], "groups": [], "jobs": [
+    {"name": "nightly-backup", "group": None, "use": "Copies a folder", "use_ko": "", "machine": "box-a", "machines": ["box-a"], "board": "", "state": "on", "switchable": False,
+     "lane": "api", "owner": "demo", "schedule": "every day at 03:00", "plain_parts": None, "next": None, "last": None}]}
+# the job list is made up here (this box has none); each job's runs are asked of the door
+JOB_LIST = """(() => { const real = window.fetch.bind(window);
+  window.fetch = (url, opts) => /^api\\/jobs(\\?|$)/.test(String(url)) ? Promise.resolve(new Response(%s, { headers: { "Content-Type": "application/json" } })) : real(url, opts); })();"""
+
+
+@ADVANCED
+@pytest.mark.parametrize("size", WIDTHS, ids=IDS)
+def test_a_jobs_runs(door, browser, size):
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": JOB_LIST % json.dumps(json.dumps(JOBS))})
+    open_at(browser, f"{door}/jobs/nightly-backup", size)
+    sees(browser, "#jobs-pane", "SAMPLE: an invented run")
+
+
+@ADVANCED
+@pytest.mark.parametrize("size", WIDTHS, ids=IDS)
+def test_the_profile_sheet(door, browser, size, monkeypatch):
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    open_at(browser, f"{door}/chat", size)
+    face = "document.querySelector('#v3-pill-face-btn')"
+    assert wait_for(browser, f"!!{face} && !{face}.hidden", 30.0)
+    browser.evaluate(f"{face}.click(); ''")
+    assert wait_for(browser, "document.getElementById('v3-profile-name')?.value === 'SAMPLE name'", 30.0)
+
+
+@ADVANCED
+def test_the_saved_color_combinations(door, browser):
+    open_at(browser, f"{door}/#sessions", (1280, 800))
+    assert wait_for(browser, "!!document.getElementById('ct-btn')", 30.0)
+    browser.evaluate("document.getElementById('ct-btn').click(); ''")
+    assert wait_for(browser, "(document.getElementById('ct-saved')?.textContent || '').includes('SAMPLE combo one')", 30.0)
+
+
+@ADVANCED
+def test_the_replies_behind_a_usage_figure(served, door, browser):
+    from test_usage_ui import click, fake_replies, wait, warm
+    fake_replies(served)
+    warm(served)
+    open_at(browser, f"{door}/#usage", (1280, 800))
+    wait(browser, 'document.querySelectorAll("#us-tbody tr[data-k]").length > 0', "the Report's table")
+    click(browser, '#us-views [data-v="explorer"]')
+    wait(browser, 'document.querySelectorAll("#ex-tbody tr[data-k]").length > 0', "the Explorer's table")
+    browser.evaluate("document.querySelector('#ex-tbody tr[data-k]').click(); ''")
+    sees(browser, "#ex-replies", "SAMPLE agent")
+
+
+def test_sala_web_itself_serves_no_sample(served):
+    """The reads the door samples, made of the app as a signed-in page makes them: not one answer holds a sample."""
+    assert VD.SAMPLES.DATA
+    asked = ["/api/bedrock-key", "/api/s/1/dialog", "/api/s/1/logincard", "/api/s/1/usagecard", f"/api/outbox/{NAME}", "/api/lanes/subscription-1", "/api/machines",
+             "/api/harness", "/api/usage/replies", "/api/schedules/nightly-backup/runs", "/api/search?q=demo", "/api/profile", "/api/colors/combos",
+             "/api/spawn/options", "/api/spawn/projects", "/api/spawn/suggest", "/api/spawn/item?id=1", f"/api/avatar/{NAME}", "/api/config", "/machines", "/harness"]
+    for path in asked:
+        try:
+            with urllib.request.urlopen(served["url"] + path, timeout=30) as r:
+                body = r.read()
+        except urllib.error.HTTPError as e:
+            body = e.read()
+        assert b"SAMPLE" not in body and b"view-door-sample" not in body, path
+    for source in (ROOT / "web" / "src").rglob("*.py"):
+        assert "view_door_samples" not in source.read_text(), source
