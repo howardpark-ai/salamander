@@ -137,8 +137,8 @@ def test_app_js_gives_the_drawing_to_the_rail_on_v3_before_it_touches_the_old_li
 
 
 def test_every_word_the_script_names_is_in_both_tables_and_the_korean_is_escaped():
-    keys = set(re.findall(r"""["']((?:v3\.rail|v3\.work|app\.unread|ui)\.[A-Za-z0-9_.]*[A-Za-z0-9_])["']""", RAIL_JS.read_text()))
-    assert {"v3.rail.open", "app.unread.count"} <= keys, keys
+    keys = set(re.findall(r"""["']((?:v3\.rail|v3\.work|v3\.side|app\.unread|ui)\.[A-Za-z0-9_.]*[A-Za-z0-9_])["']""", RAIL_JS.read_text()))
+    assert {"v3.rail.open", "v3.side.chatWaiting"} <= keys, keys
     for k in keys:
         assert (k in EN or f"{k}.other" in EN) and (k in KO or f"{k}.other" in KO), k
     for k in (k for k in keys if k.startswith("v3.rail.")):
