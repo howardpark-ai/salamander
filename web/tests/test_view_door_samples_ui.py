@@ -215,6 +215,7 @@ def test_the_shell_drawer_and_its_paste_box(real_ttyd, door, browser, tmp_path, 
     sees(browser, "#shell-drawer .shell-paste textarea", "")
     assert wait_for(browser, "((document.querySelector('#shell-term iframe') || {}).contentDocument?.body?.textContent || '')"
                              ".includes('invented text, not a real shell')", 30)
+    assert wait_for(browser, "upd.configSeen === true", 30)
     assert browser.evaluate("state.terminalUrl") == "tty/?arg="
     browser.evaluate("checkVersion().then(() => { window.__reread = true; }); ''")   # api/config read again: the names and the address stay the sample's
     assert wait_for(browser, "window.__reread === true", 30)
@@ -265,3 +266,37 @@ def test_the_terminal_tab_asks_the_door_and_never_the_terminal(real_ttyd, door, 
         time.sleep(0.05)
     assert real_ttyd.asked == []
     assert asked() == {("/tty/", decision)}
+
+
+@ADVANCED
+@pytest.mark.parametrize("door", [True, False], ids=["samples", "no-samples"], indirect=True)
+@pytest.mark.parametrize("size", WIDTHS, ids=IDS)
+def test_the_terminal_stays_on_the_door_when_the_apps_script_loads_late(real_ttyd, door, browser, monkeypatch, size):
+    """The page asks again for a script that failed (index.html's first script), so app.js runs after the scripts that follow it."""
+    serve, failed = VD.Handler.serve, []
+
+    def fail_once(handler):
+        if not failed and handler.path.startswith("/static/app.js"):
+            failed.append(handler.path)
+            handler.refuse_with(503, "test")
+            return
+        serve(handler)
+
+    monkeypatch.setattr(VD.Handler, "serve", fail_once)
+    open_at(browser, f"{door}/s/{NAME}", size)
+    assert wait_for(browser, "typeof upd !== 'undefined' && upd.configSeen === true && !!state.current", 30)
+    assert failed
+    browser.evaluate("""document.querySelector('[data-tab="terminal"]').click(); ''""")
+    assert wait_for(browser, "!!document.querySelector('#terminal-pane iframe')", 30)
+    assert browser.evaluate("document.querySelector('#terminal-pane iframe').getAttribute('src')").startswith("tty/?arg=")
+    assert real_ttyd.asked == []
+
+
+@pytest.mark.parametrize("door", [True, False], ids=["samples", "no-samples"], indirect=True)
+def test_the_apps_own_stream_names_the_doors_terminal(real_ttyd, door):
+    """The served app's config event, read through the door as it arrives."""
+    with urllib.request.urlopen(f"{door}/api/stream?watch=config", timeout=30) as stream:
+        for line in stream:
+            if b"terminalUrl" in line:
+                break
+    assert json.loads(line.removeprefix(b"data:"))["terminalUrl"] == "tty/?arg=", line

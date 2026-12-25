@@ -76,6 +76,12 @@ class FakeHandler(BaseHTTPRequestHandler):
 
     def reply(self):
         self.server.seen.append({"method": self.command, "path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}})
+        if self.path in self.server.redirects:
+            self.send_response(302)
+            self.send_header("Location", self.server.redirects[self.path])
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         body, ctype = b'{"ok": true}', "application/json"
         if self.path in self.server.answers:
             body, ctype = self.server.answers[self.path]
@@ -109,7 +115,7 @@ def env():
                        "SALA_CONFIG": str(tmp / "no-config"), "SALA_STATE_DIR": str(tmp / "state"), "SALA_WEB_SOCKET": str(tmp / "w.sock")})
     os.environ.pop("SALA_TRUSTED_PROXY_KEY_HEADER", None)
     up = FakeUpstream(str(tmp / "w.sock"), FakeHandler)
-    up.seen, up.answers = [], {}
+    up.seen, up.answers, up.redirects = [], {}, {}
     threading.Thread(target=up.serve_forever, daemon=True).start()
     doors = []
 
@@ -798,24 +804,49 @@ def test_the_drawer_page_is_the_listed_shell_with_its_opener(env):
                                       "text/html; charset=utf-8")
     door = env["make"](samples=True)
     status, _, body = ask(door, path="/sample-shell")
-    assert status == 200 and b'id="view-door-drawer"' in body and b'id="view-door-terminal"' in body
+    assert status == 200 and b'id="view-door-drawer"' in body
     assert [x["path"] for x in env["up"].seen] == ["/overview"]
     assert b'id="view-door-drawer"' not in ask(door, path="/overview")[2]   # no other page opens it
 
 
+REAL = b"https://terminal.example.test/?arg="
+
+
 @pytest.mark.parametrize("with_board", [False, True], ids=["no-board", "board"])
 @pytest.mark.parametrize("samples", [True, False], ids=["samples", "no-samples"])
-def test_every_page_with_the_apps_script_is_given_the_doors_terminal_address(env, samples, with_board):
-    page = b'<!DOCTYPE html>\n<html lang="en"><head></head><body><script src="static/app.js?v=1"></script>\n<script>later()</script></body></html>'
-    env["up"].answers["/"] = env["up"].answers["/s/demo"] = (page, "text/html; charset=utf-8")
+def test_no_payload_names_the_machines_terminal(env, samples, with_board):
+    doc = b'{"terminalUrl":"' + REAL + b'","host":"demo \\"terminalUrl\\""}'
+    stream = b"retry: 1000\n\nevent: config\ndata: " + doc + b"\n\nevent: hello\ndata: {}\n\n"
+    env["up"].answers["/api/config"] = (doc, "application/json")
+    for path in ("/api/stream", "/api/s/1/stream"):
+        env["up"].answers[path] = (stream, "text/event-stream; charset=utf-8")
     door = env["make"](samples=samples)
     if with_board:
         door.board = VD.BoardRoute("http://127.0.0.1:9", str(env["tmp"]))
-    for path in ("/", "/s/demo"):
-        status, headers, body = ask(door, path=path, headers={"If-None-Match": '"x"'})
-        assert status == 200 and int(headers["Content-Length"]) == len(body)
-        assert b'app.js?v=1"></script><script id="view-door-terminal">' in body   # right after it: nothing runs between
-    assert all("if-none-match" not in x["headers"] for x in env["up"].seen)   # a 304 would leave the render with an unchanged copy
+    status, headers, body = ask(door, path="/api/config", headers={"If-None-Match": '"x"'})
+    assert status == 200 and int(headers["Content-Length"]) == len(body)
+    assert json.loads(body) == {"terminalUrl": "tty/?arg=", "host": 'demo "terminalUrl"'}
+    assert "if-none-match" not in env["up"].seen[-1]["headers"]
+    for path in ("/api/stream", "/api/s/1/stream"):
+        body = ask(door, path=path)[2]
+        assert body == stream.replace(REAL, b"tty/?arg="), body
+
+
+@pytest.mark.parametrize("location", ["https://new.example.test/sessions/overview", "//new.example.test/x", "/\\new.example.test/x", "HTTP://127.0.0.1:9/x"])
+@pytest.mark.parametrize("samples", [True, False], ids=["samples", "no-samples"])
+def test_a_redirect_off_the_door_is_refused(env, samples, location):
+    env["up"].redirects = {"/overview": location}
+    door = env["make"](samples=samples)
+    for path in ("/overview",) + (("/machines",) if samples else ()):   # a sample page is drawn from /overview
+        status, headers, body = ask_logged(env, door, path=path)
+        assert status == 403 and "Location" not in headers and body == b"refused: redirect-off-door\n"
+
+
+@pytest.mark.parametrize("location", ["./overview", "../overview?x=1", "/terminal?arg=demo"])
+def test_a_redirect_that_stays_on_the_door_is_relayed(env, location):
+    env["up"].redirects = {"/schedules": location}
+    status, headers, _ = ask(env["make"](), path="/schedules")
+    assert status == 302 and headers["Location"] == location
 
 
 @pytest.mark.parametrize("path", ["/machines", "/harness", "/new", "/side", "/search", "/find", "/lane/demo", "/jobs/demo"])
@@ -823,7 +854,7 @@ def test_no_other_page_the_door_draws_opens_the_drawer(env, path):
     env["up"].answers["/overview"] = (b'<!DOCTYPE html>\n<html lang="en"><head><base href="./"></head><body><script src="static/app.js"></script></body></html>',
                                       "text/html; charset=utf-8")
     status, _, body = ask(env["make"](samples=True), path=path)
-    assert status == 200 and b'id="view-door-terminal"' in body and b'id="view-door-drawer"' not in body
+    assert status == 200 and b'id="view-door-drawer"' not in body
 
 
 def test_exec_answers_samples_unless_no_samples(env):
