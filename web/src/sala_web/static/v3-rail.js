@@ -296,10 +296,11 @@
   const onitRow = { b: el("button", { type: "button", id: "v3-nav-onit", class: "v3-onit-tap", hidden: "" }, onitCount), count: onitCount };
   top.append(onitRow.b);
   let waitRows = [], waitLoose, waitFront = null;
-  // The count of ANSWERS that wait, worked out here and nowhere else: those of every row the band draws (a row holds one today), and the front agent's unread replies no
+  // The count of ANSWERS that wait, worked out here and nowhere else: those of every row the band draws (a topic's row holds several), and the front agent's unread replies no
   // row stands for (`loose`, api/chat unreadLoose: never more than what is unread now, so an opened chat adds none). A server that cannot tell them apart sends no
   // `loose`: the larger of the two is taken, which counts no reply twice. With Advanced on or off.
-  const answersOf = () => 1;   // the answers one row holds
+  // the answers one row holds: a topic's row (`topic`, promiserows.py) lists each in `reqs`, two of which may stand for one answer
+  const answersOf = (row) => (row.topic ? new Set(row.reqs.map((q) => q.answer || q.answer_mid || q.id)).size : 1);
   function chatAnswers(rows, loose, unread) {
     const inRows = rows.reduce((sum, row) => sum + answersOf(row), 0);
     return loose === undefined ? Math.max(inRows, unread) : inRows + Math.min(loose, unread);
