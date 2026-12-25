@@ -6,3 +6,16 @@
   border: 1px solid var(--border, #2c2c2e); box-shadow: 0 2px 10px rgba(0,0,0,.35); }
 .term-copy-offer button { flex: none; min-height: 32px; padding: 0 16px; border: 0; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer;
   background: var(--accent-solid, var(--accent, #f0a06a)); color: var(--accent-on-solid, var(--accent-text, #1f1f21)); }
+
+/* The Paste box over the Shell's key row (offerPasteBox), and the full-size page's own key row (the drawer's is in style.css) */
+.shell-paste { display: flex; flex: none; gap: 8px; padding: 8px; background: var(--side-bg, #1f1f21); }
+.shell-paste textarea { flex: 1; min-width: 0; min-height: 44px; box-sizing: border-box; resize: none; padding: 8px; font: 16px/1.5 system-ui, sans-serif;
+  border: 1px solid var(--border, #3a3a3d); border-radius: 8px; background: var(--panel, #2c2c2f); color: var(--text, #ececea); }
+.shell-paste button { flex: none; min-height: 44px; padding: 0 16px; border: 1px solid var(--border, #3a3a3d); border-radius: 8px; font: 15px system-ui, sans-serif; background: none; color: var(--text, #ececea); }
+.term-bottom { position: fixed; left: 48px; right: 0; bottom: 0; display: none; flex-direction: column; background: #1f1f21; padding-bottom: env(safe-area-inset-bottom, 0px); }
+.term-note:not(:empty) { padding: 4px 8px; font: 12px system-ui, sans-serif; color: #ececea; }
+.term-keys { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; padding: 8px; }
+.term-keys[hidden] { display: none; }
+.term-keys button { min-width: 44px; height: 40px; padding: 0; border: 1px solid #3a3a3d; border-radius: 8px; font: 15px system-ui, sans-serif; background: #2c2c2f; color: #ececea; }
+.term-keys button[aria-pressed="true"] { border-color: #f0a06a; color: #f0a06a; }
+@media (max-width: 760px), (pointer: coarse) { .term-bottom { display: flex; } }

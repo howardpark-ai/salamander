@@ -1,6 +1,6 @@
 "use strict";
 /* What the pages that show a ttyd terminal share (the main page's Terminal tab and Shell drawer, and terminal.html, the full-size
-   page): the clipboard code for the terminal inside the frame. Loaded before app.js; app.js uses copyText for its copy buttons too.
+   page): the clipboard code for the terminal inside the frame, and the Shell's phone key row. Loaded before app.js; app.js uses copyText for its copy buttons too.
 
    ttyd 1.7.7's own page copies nothing from tmux and pastes nothing on Ctrl+V, so a ttyd page that is not framed by one of these
    pages has none of it. ttyd's page is same-origin with ours and exposes its xterm.js as window.term; hookTerminalClipboard puts
@@ -269,4 +269,81 @@ function hookShellTerminal(frame) {   // the Shell session's frame only: the key
   hookWhenTerm(frame, keyLogHooked, (win) => {
     try { attachKeyLog(win); } catch { /* the terminal works without it */ }
   });
+}
+
+// ---- The phone's key row (the Shell drawer and the Shell's full-size page) ----
+
+// Paste: the clipboard where the page may read it; an Android WebView may not, so a box takes the system's own Paste. The box never shows
+// the text (preventDefault) and is gone once it has it: what goes into a hidden passphrase prompt is nowhere on the page.
+function pasteIntoTerminal(frame, text, note) {
+  let term = null;
+  try { term = frame && frame.contentWindow.term; } catch { /* cross-origin */ }
+  if (!term || typeof term.paste !== "function") { note(tl("ui.shell.pasteFail")); return; }
+  term.paste(text);
+  term.focus();
+}
+function offerPasteBox(row, take) {
+  const box = document.createElement("div");
+  box.className = "shell-paste";
+  const area = document.createElement("textarea");
+  area.rows = 1;
+  area.autocomplete = "off";
+  area.spellcheck = false;
+  area.setAttribute("autocapitalize", "off");
+  area.placeholder = area.ariaLabel = tl("ui.shell.pasteHere");
+  const close = document.createElement("button");
+  close.type = "button";
+  close.textContent = tl("common.close");
+  close.addEventListener("click", () => box.remove());
+  const done = (text) => { area.value = ""; box.remove(); take(text); };
+  area.addEventListener("paste", (e) => {
+    e.preventDefault();
+    e.stopPropagation();   // not the page's own paste (attachments)
+    const text = e.clipboardData && e.clipboardData.getData("text/plain");
+    if (text) done(text);
+  });
+  // a keyboard's clipboard chip inserts without a paste event
+  area.addEventListener("input", (e) => { if (!e.isComposing && area.value) done(area.value); });
+  box.append(area, close);
+  row.before(box);
+  area.focus();
+}
+// `send(key)` posts one fixed key name; Ctrl is sticky: the next letter typed into the terminal (hookCtrl) goes as Ctrl+letter
+function wireShellKeys(row, { frame, send, note }) {
+  let ctrl = false;
+  const setCtrl = (on) => { ctrl = on; row.querySelector('[data-key="ctrl"]').setAttribute("aria-pressed", String(on)); };
+  const take = (text) => pasteIntoTerminal(frame(), text, note);
+  // a tap on a key must not take the focus from the terminal (the soft keyboard would close): the press itself is cancelled, the click still fires
+  for (const ev of ["pointerdown", "mousedown"]) {
+    row.addEventListener(ev, (e) => { if (e.target.closest("button[data-key]")) e.preventDefault(); });
+  }
+  row.addEventListener("click", async (e) => {
+    const b = e.target.closest("button[data-key]");
+    if (!b) return;
+    const key = b.dataset.key;
+    if (key === "ctrl") { setCtrl(!ctrl); return; }
+    setCtrl(false);   // Ctrl lasts for one key; Ctrl+C is its own button, and Esc, Tab and the arrows have no Ctrl form here
+    if (key !== "paste") { send(key); return; }
+    row.parentElement.querySelector(".shell-paste")?.remove();
+    let text = "";
+    try { text = await navigator.clipboard.readText(); } catch { /* not readable here: the box */ }
+    if (text) take(text); else offerPasteBox(row, take);
+  });
+  return {
+    reset: () => { setCtrl(false); row.parentElement.querySelector(".shell-paste")?.remove(); },
+    // best effort: a soft keyboard that reports no key name, "Unidentified", is sent as typed and Ctrl stays armed for the row
+    hookCtrl: (f) => {
+      let doc = null;
+      try { doc = f.contentDocument; } catch { return; }
+      if (!doc || doc.__shellCtrl) return;
+      doc.__shellCtrl = true;
+      doc.addEventListener("keydown", (e) => {
+        if (!ctrl || e.ctrlKey || e.metaKey || e.altKey || !/^[a-zA-Z]$/.test(e.key)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setCtrl(false);
+        send("C-" + e.key.toLowerCase());
+      }, true);
+    },
+  };
 }

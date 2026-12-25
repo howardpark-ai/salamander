@@ -762,7 +762,7 @@
     </footer>
     <!-- the shell drawer: a small console under the page, a bottom sheet over it on a phone. A ttyd frame on
          /tty/?arg=<shell session>, loaded the first time it opens (app.js, "the shell drawer"); closing it hides it and the
-         shell keeps running. The key row is the phone's: Esc, Tab, Ctrl, arrows and Ctrl+C that a soft keyboard lacks -->
+         shell keeps running. The key row is the phone's: Esc, Tab, Ctrl, Ctrl+C, Paste and the arrows that a soft keyboard lacks -->
     <section id="shell-drawer" class="shell-drawer" aria-label="Shell" data-i18n-aria-label="common.shell" hidden>
       <div id="shell-handle" class="shell-handle" role="separator" aria-orientation="horizontal" aria-label="Resize the shell" data-i18n-aria-label="ui.shell.resize" tabindex="0"><span></span></div>
       <div class="shell-head">
@@ -777,9 +777,12 @@
         <button type="button" data-key="Escape">Esc</button>
         <button type="button" data-key="Tab">Tab</button>
         <button type="button" id="shell-ctrl" data-key="ctrl" aria-pressed="false">Ctrl</button>
+        <button type="button" data-key="C-c">Ctrl+C</button>
+        <button type="button" data-key="paste" data-i18n="ui.shell.paste">Paste</button>
+        <button type="button" data-key="Left" aria-label="Left" data-i18n-aria-label="ui.shell.left">&larr;</button>
         <button type="button" data-key="Up" aria-label="Up" data-i18n-aria-label="ui.shell.up">&uarr;</button>
         <button type="button" data-key="Down" aria-label="Down" data-i18n-aria-label="ui.shell.down">&darr;</button>
-        <button type="button" data-key="C-c">Ctrl+C</button>
+        <button type="button" data-key="Right" aria-label="Right" data-i18n-aria-label="ui.shell.right">&rarr;</button>
       </div>
     </section>
   </main>

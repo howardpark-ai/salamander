@@ -66,6 +66,7 @@ html[data-ui="v3"] #v3-bar #shell-btn {
   border: 0; border-radius: 8px; background: none; color: var(--text);
 }
 html[data-ui="v3"] #v3-bar #shell-btn::before { display: none; }
+html[data-ui="v3"][data-owner="0"] #v3-bar #shell-btn { display: none; }   /* the owner's only */
 html[data-ui="v3"] #v3-bar #shell-btn::after { content: ""; position: absolute; left: -4px; right: -4px; top: 50%; height: 44px; transform: translateY(-50%); }
 html[data-ui="v3"] #v3-bar #shell-btn .shell-label { display: none; }
 html[data-ui="v3"] #v3-bar #shell-btn:hover { background: var(--hover); color: var(--text); }

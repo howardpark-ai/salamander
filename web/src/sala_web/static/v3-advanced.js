@@ -36,6 +36,7 @@
     // the Sessions group's rows (v3-rail.js): Machines is Advanced's, Usage is the owner's
     { name: "machines-row", kind: "element", at: "#v3-go-machines", when: "advanced" },
     { name: "usage-row", kind: "element", at: "#v3-go-usage", when: "owner" },
+    { name: "shell-row", kind: "element", at: "#v3-go-shell", when: "advanced" },
     // the Overview's tab bar holds the Usage analysis tab and its Reload, so it is shown wherever that is; the other tabs and their Reload buttons are Advanced's
     { name: "overview-tabs", kind: "element", at: "#overview-pane .ov-bar", when: "owner" },
     { name: "agents-tab", kind: "element", at: "#ov-tab-sessions", when: "advanced" },

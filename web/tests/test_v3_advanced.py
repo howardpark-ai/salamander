@@ -206,7 +206,7 @@ def test_with_advanced_off_an_open_shell_drawer_is_left_alone_the_shell_is_not_g
 
 @needs_node
 def test_no_gate_row_names_the_shell_button_or_its_drawer():
-    names = " ".join(r["name"] for r in run("console.log(JSON.stringify(GATE));"))
+    names = " ".join(r["name"] for r in run("console.log(JSON.stringify(GATE));") if r["name"] != "shell-row")   # the menu's entry is Advanced's
     assert "shell" not in names, names
     src = re.sub(r"/\*.*?\*/", "", ADV_JS.read_text(), flags=re.S)
     assert "#shell-btn" not in src and "#shell-drawer" not in src and "v3-shell-row" not in src

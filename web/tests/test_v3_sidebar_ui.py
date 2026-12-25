@@ -39,7 +39,7 @@ PAGES = [pytest.param("/chat", id="chat"), pytest.param("/v3/overview", id="over
 
 
 # the Sessions group's rows, by the Advanced switch (the test server's account is the owner's, so Usage is there with it off too)
-ROWS = {False: ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-usage"], True: ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-machines", "v3-go-usage"]}
+ROWS = {False: ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-usage"], True: ["v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-machines", "v3-go-usage", "v3-go-shell"]}
 
 
 def side_at(browser, served, monkeypatch, path="/chat", size=DESKTOP, scheme="light", on=False, scripts=(), peers=False) -> None:

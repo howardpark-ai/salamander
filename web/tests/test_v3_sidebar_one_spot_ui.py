@@ -95,7 +95,7 @@ def test_wide_the_closed_rail_has_the_toggle_the_screens_and_search_and_keeps_ev
     side_at(browser, served, monkeypatch, "/chat", DESKTOP, on=True)
     fold(browser)
     got = browser.evaluate(f"""[...document.querySelectorAll('#v3-side-fold, #v3-screens-top .v3-nav, #v3-screens .v3-nav')].filter({SHOWN}).map((e) => ({{ id: e.id, w: e.getBoundingClientRect().width, h: e.getBoundingClientRect().height, name: e.getAttribute('aria-label') }}))""")
-    assert [g["id"] for g in got] == ["v3-side-fold", "v3-nav-search", "v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-machines", "v3-go-usage"], got
+    assert [g["id"] for g in got] == ["v3-side-fold", "v3-nav-search", "v3-go-chat", "v3-go-overview", "v3-go-jobs", "v3-go-machines", "v3-go-usage", "v3-go-shell"], got
     assert all(g["w"] >= 43.9 and g["h"] >= 43.9 and g["name"] for g in got), got
 
 

@@ -93,6 +93,7 @@
     open: '<path d="M8.5 6.5H20M8.5 12H20M8.5 17.5H20M4 6.5h.01M4 12h.01M4 17.5h.01"/>',
     move: '<circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="8.5"/>',
     board: '<rect x="3.5" y="4.5" width="4.5" height="15" rx="1.5"/><rect x="9.75" y="4.5" width="4.5" height="10" rx="1.5"/><rect x="16" y="4.5" width="4.5" height="12.5" rx="1.5"/>',
+    shell: '<path d="M5 7l5 5-5 5M13 17h6"/>',
     search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
     fold: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9.5 4.5v15"/>',
   };
@@ -163,6 +164,12 @@
   const links = Object.values(L);
   top.append(L.chat);
   screens.append(...links.filter((a) => a !== L.chat));
+  // the Shell (Advanced's, the owner's only: v3-advanced.js): app.js's drawer, over the page the reader is on
+  const shellRow = notOwner ? null : el("button", { type: "button", id: "v3-go-shell", class: "v3-nav", label: "common.shell" }, icon(IC.shell), el("span", { class: "v3-lbl", text: "common.shell" }));
+  if (shellRow) {
+    shellRow.addEventListener("click", () => { if (typeof closeDrawer === "function") closeDrawer(); setShell(true); });
+    screens.append(shellRow);
+  }
   const boardLink = $("#v3-board");
   const boardHref = boardLink && boardLink.getAttribute("href") ? boardLink.getAttribute("href") : "";
   // the Board group: ONE link to the open items (the board's home until that page has an address; board-open-count.js holds every address and the count), Closed at its own

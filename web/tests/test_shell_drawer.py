@@ -10,7 +10,7 @@ What is held here, by the markup and by the boxes the page draws:
   the handle drags it and the new height is saved; Ctrl+` toggles unless focus is in the composer; Escape does not close it;
 - open/closed is remembered across a page load and survives leaving for the Overview and back;
 - a phone: a bottom sheet of about 60% of the screen over a dim backdrop, a Close button of 44 px, and a key row whose buttons
-  (Esc, Tab, Ctrl, up, down, Ctrl+C; 44 x 40 px at least) send fixed key names to api/shell/keys, Ctrl arming the next key.
+  (Esc, Tab, Ctrl, Ctrl+C, Paste, the four arrows; 44 x 40 px at least) send fixed key names to api/shell/keys, Ctrl arming the next key.
 The real tmux is never touched: the server's `ensure_shell_session` and `send_shell_key` are replaced by recorders.
 Runs in a headless Chromium when one is installed (conftest.py: `served`, `browser`), else skipped.
 """
@@ -139,7 +139,7 @@ def test_the_markup_has_the_button_and_the_drawer():
     assert 'id="shell-chip"' in INDEX and "owner-shell" not in INDEX and "Shell on " not in INDEX   # no owner's name, and no machine named in the markup
     keys = INDEX[INDEX.index('id="shell-keys"'):]
     keys = keys[:keys.index("</div>")]
-    assert [k.split('"')[1] for k in keys.split('data-key=')[1:]] == ["Escape", "Tab", "ctrl", "Up", "Down", "C-c"]
+    assert [k.split('"')[1] for k in keys.split('data-key=')[1:]] == ["Escape", "Tab", "ctrl", "C-c", "paste", "Left", "Up", "Down", "Right"]
     assert APP_JS.count('"api/shell/open"') == 1 and APP_JS.count('"api/shell/keys"') == 1
     assert "SHELL_OPEN_KEY" in APP_JS and "shellHeight" in APP_JS           # open state in localStorage, height in prefs
     frame_fn = APP_JS[APP_JS.index("async function ensureShellFrame()"):]
@@ -212,7 +212,7 @@ def test_the_key_row_sends_fixed_key_names_and_ctrl_arms_the_next_key(chat, fake
     assert until(b, "document.querySelectorAll('#shell-term iframe').length")
     boxes = b.evaluate("[...document.querySelectorAll('#shell-keys button')].map((e) => { const r = e.getBoundingClientRect(); "
                        "return { text: e.textContent.trim(), key: e.dataset.key, w: r.width, h: r.height, font: getComputedStyle(e).fontFamily, r: r.right }; })")
-    assert [x["text"] for x in boxes] == ["Esc", "Tab", "Ctrl", "↑", "↓", "Ctrl+C"], boxes
+    assert [x["text"] for x in boxes] == ["Esc", "Tab", "Ctrl", "Ctrl+C", "Paste", "←", "↑", "↓", "→"], boxes
     assert all(x["w"] >= 44 and x["h"] >= 40 and "mono" in x["font"].lower() for x in boxes), boxes
     assert all(x["r"] <= 390 for x in boxes)
     # each tap is its own request and the page does not queue them, so the server may see two taps made within a few
