@@ -15,6 +15,8 @@ Every request is judged by default deny (docs/subcommands/696-view-door.md has t
      the request are dropped, and a Set-Cookie of the answer is dropped.
   5. with --board, the board's pages the shell shows (BOARD_PAGES and the files they load, BOARD_FILES; GET and HEAD) are answered on the door's own
      origin and forwarded to the board's own host with the board's read-only render cookie, read from its file inside this process; see BoardRoute.
+     With --sample-board the same paths go instead to stackshot's invented sample board, run on loopback by this process, and no cookie goes with them
+     (SampleBoard, SampleServer).
   6. SAMPLES (view_door_samples.py, on unless --no-samples): a GET or HEAD that passes 1 and 2 and is off the list, so would be refused, is answered by the
      door with invented data marked SAMPLE when a page needs it to draw a card, a picture or a page. Nothing of it reaches sala-web (for a refused page the
      door asks sala-web for /overview, a listed page, and serves that HTML at the address). Every other refusal stands, and no write is ever answered.
@@ -31,6 +33,8 @@ import importlib.util
 import json
 import os
 import re
+import select
+import shutil
 import signal
 import socket
 import subprocess
@@ -99,8 +103,13 @@ NOT_A_BOARD = frozenset((".well-known", "admin", "all", "answer-tokens", "api", 
                          "open", "overview", "prefs", "probe", "projects", "register", "render-stamp", "routing", "runners", "search", "sessions", "side",
                          "static", "token", "ui", "usage", "verify"))
 REDIRECTS = (301, 302, 303, 307, 308)
+# What the sample board's pages ask for at the root of its address besides BOARD_FILES: the stream that says the board is reachable, and the title's icon.
+SAMPLE_ROOT_FILES = ("/render-stamp", "/favicon.svg")
+# The only variables --sample-board's commands get (uv and the sample server): nothing that could carry a key or a token.
+SAMPLE_ENV = ("HOME", "PATH", "TMPDIR", "LANG", "LC_ALL", "XDG_CACHE_HOME", "UV_CACHE_DIR")
+SAMPLE_SYNC_SECONDS, SAMPLE_START_SECONDS = 600, 60
 
-HELP = """usage: sala view-door exec [--lang en|ko] [--board] [--no-samples] [--upstream <socket|http://127.0.0.1:port>] [--env NAME] [--] <command> [args...]
+HELP = """usage: sala view-door exec [--lang en|ko] [--board | --sample-board] [--no-samples] [--upstream <socket|http://127.0.0.1:port>] [--env NAME] [--] <command> [args...]
 
 Run <command> with a read-only door to sala-web's signed-in pages, for a headless render on this box. The door is a small forwarder on 127.0.0.1 (a free
 port) that lives only while <command> runs: it is started first, its address is put in the environment variable SALA_VIEW_DOOR_URL (--env NAME picks
@@ -142,6 +151,14 @@ and never gets a sample, a write is still refused, and /terminal, the Shell draw
                 render-cookie.<name> when the board's URL path starts with that name) inside the door, sent only to the board's own host, never to the render
                 and never to sala-web, and a Set-Cookie of the board is dropped. The board itself refuses a page its cookie may not read. With no cookie file
                 the door answers 503 for those paths. Default: off, the board is not served.
+--sample-board  as --board, but the pages are those of stackshot's invented sample board (`stackshot sample-board`), so the item, brief and list
+                pages can be drawn without any board's sign-in. The door runs it on 127.0.0.1 from the stackshot checkout (SALA_STACKSHOT_DIR, else
+                ~/stackshot) while <command> runs and stops it after. The checkout is only read: the Python environment is built in
+                <state>/view-door/sample-board-venv with `uv sync --frozen` (uv: SALA_STACKSHOT_UV, else PATH). No render cookie is read and no
+                Cookie, Authorization or identity header is sent to it, and the board set in SALA_BOARD_URL is not asked for anything.
+                A render opens $SALA_VIEW_DOOR_URL/board (the home) or /board?<path>, for /closed, /projects, /projects/sample-app,
+                /items/s1 to /items/s4, /items/s1/brief and /items/s2/brief. sala-web draws its Board link, and so the frame, only with
+                SALA_BOARD_URL set. The shell around the page is this box's own sala-web: the private content guard below holds.
 --upstream      sala-web's unix socket (default SALA_WEB_SOCKET, else $XDG_RUNTIME_DIR/sala-web/sala-web.sock) or a loopback http address.
 --env NAME      the variable that carries the door's address (default SALA_VIEW_DOOR_URL).
 
@@ -372,10 +389,74 @@ class BoardRoute:
         to += ("?" + u.query if u.query else "") + ("#" + u.fragment if u.fragment else "")
         return to if all(" " < c < "\x7f" for c in to) else None
 
+    def path_of(self, path: str) -> str | None:
+        """The board's own path for a door path this route answers, else None."""
+        return board_path(path, self.prefix, self.owns)
+
     def connect(self):
         if self.scheme == "https":
             return http.client.HTTPSConnection(self.host, self.port, timeout=60)
         return http.client.HTTPConnection(self.host, self.port, timeout=60)
+
+
+class SampleBoard(BoardRoute):
+    """--sample-board's route: the sample server on loopback. It has no cookie to read and no name of its own."""
+
+    def __init__(self, url: str):
+        if not url.startswith("http://127.0.0.1:"):
+            raise ValueError("the sample board did not answer with a loopback address")
+        super().__init__(url, "")
+
+    def cookie(self) -> str:
+        return ""
+
+    def owns(self, name: str) -> bool:
+        return False
+
+    def path_of(self, path: str) -> str | None:
+        return path if path in SAMPLE_ROOT_FILES else super().path_of(path)
+
+
+class SampleServer:
+    """`stackshot sample-board` from a stackshot checkout, as this process's child. The checkout is only read: its environment is built under `state`."""
+
+    def __init__(self, checkout: str, uv: str, state: str):
+        self.checkout, self.uv = checkout, uv
+        self.venv = os.path.join(state, "view-door", "sample-board-venv")
+        self.proc = None
+
+    def start(self) -> str:
+        """The server's address, once it listens. Raises ValueError or OSError."""
+        if not os.path.isfile(os.path.join(self.checkout, "pyproject.toml")):
+            raise ValueError("--sample-board needs a stackshot checkout (SALA_STACKSHOT_DIR, else ~/stackshot)")
+        env = {k: os.environ[k] for k in SAMPLE_ENV if k in os.environ}
+        env.update(UV_PROJECT_ENVIRONMENT=self.venv, PYTHONDONTWRITEBYTECODE="1")
+        sync = [self.uv, "sync", "--quiet", "--frozen", "--project", self.checkout, "--extra", "server"]
+        try:
+            if subprocess.run(sync, env=env, stdin=subprocess.DEVNULL, stdout=sys.stderr, timeout=SAMPLE_SYNC_SECONDS).returncode:
+                raise ValueError("uv sync of the stackshot checkout failed")
+        except subprocess.TimeoutExpired:
+            raise ValueError("uv sync of the stackshot checkout did not end") from None
+        self.proc = subprocess.Popen([os.path.join(self.venv, "bin", "stackshot"), "sample-board"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+        if not select.select([self.proc.stdout], [], [], SAMPLE_START_SECONDS)[0]:
+            raise ValueError("the sample board did not start")
+        try:
+            return str(json.loads(self.proc.stdout.readline())["url"])
+        except (ValueError, KeyError, TypeError):
+            raise ValueError("the sample board did not start (is the stackshot checkout new enough to have `sample-board`?)") from None
+
+    def stop(self) -> None:
+        """SIGTERM to the child's own PID (it removes its temporary folder), SIGKILL when it does not end."""
+        if self.proc is None:
+            return
+        self.proc.terminate()
+        try:
+            self.proc.wait(10)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+        self.proc.stdout.close()
+        self.proc = None
 
 
 class Door(ThreadingHTTPServer):
@@ -466,7 +547,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def of_the_board(self, path: str) -> bool:
         board = self.server.board
-        return bool(board) and board_path(path, board.prefix, board.owns) is not None
+        return bool(board) and board.path_of(path) is not None
 
     def upstream_headers(self) -> dict[str, str]:
         out = {k: v for k in PASS_HEADERS if (v := self.headers.get(k)) is not None}
@@ -576,11 +657,12 @@ class Handler(BaseHTTPRequestHandler):
             self.record(self.refuse_with(503, "board-cookie-missing"), None, 0)
             return
         query = self.path[len(path_only):]
-        target = board.prefix + board_path(path_only, board.prefix, board.owns) + query
+        target = board.prefix + board.path_of(path_only) + query
         headers = {k: v for k in PASS_HEADERS + ("sec-fetch-dest",) if (v := self.headers.get(k)) is not None}
         if self.headers.get("x-sala-shell") == "1":
             headers["x-sala-shell"] = "1"
-        headers["Cookie"] = cookie
+        if cookie:   # "" is the sample board: it gets none
+            headers["Cookie"] = cookie
         conn = board.connect()
         sent = 0
         try:
@@ -608,7 +690,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             if self.command != "HEAD" and not to:
                 try:
-                    while chunk := resp.read(65536):
+                    while chunk := resp.read1(65536):   # as it arrives: the sample board's page stamp is a stream that stays open
                         self.wfile.write(chunk)
                         sent += len(chunk)
                 except (OSError, http.client.HTTPException):
@@ -644,7 +726,7 @@ def usage_error(msg: str) -> int:
 
 def run_exec(argv: list[str]) -> int:
     lang = upstream_arg = None
-    use_board, samples = False, True
+    use_board, use_sample, samples = False, False, True
     env_name = ENV_DEFAULT
     i = 0
     while i < len(argv):
@@ -654,6 +736,10 @@ def run_exec(argv: list[str]) -> int:
             break
         if a == "--board":
             use_board = True
+            i += 1
+            continue
+        if a == "--sample-board":
+            use_sample = True
             i += 1
             continue
         if a == "--no-samples":
@@ -682,16 +768,40 @@ def run_exec(argv: list[str]) -> int:
     cmd = argv[i:]
     if not cmd:
         return usage_error("exec needs a command after --")
+    if use_board and use_sample:
+        return usage_error("--board and --sample-board are two boards: give one")
+
+    def interrupted(sig, _frame):   # a signal before the command runs still stops the sample board
+        raise SystemExit(128 + sig)
+    old = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGTERM, signal.SIGHUP)}
+    sample = None
     try:
-        upstream = resolve_upstream(upstream_arg)
-        board = BoardRoute(WI.setting("SALA_BOARD_URL"), os.path.join(os.path.expanduser("~"), ".config", "stackshot")) if use_board else None
-        log = Log(state_dir())
-    except (ValueError, OSError) as e:
-        return usage_error(f"cannot start: {e.strerror if isinstance(e, OSError) and e.strerror else e}")
-    door = Door(upstream, lang, log, board, samples)
+        try:
+            upstream = resolve_upstream(upstream_arg)
+            board = BoardRoute(WI.setting("SALA_BOARD_URL"), os.path.join(os.path.expanduser("~"), ".config", "stackshot")) if use_board else None
+            log = Log(state_dir())
+            if use_sample:
+                checkout = os.path.expanduser(WI.setting("SALA_STACKSHOT_DIR") or "~/stackshot")
+                uv = WI.setting("SALA_STACKSHOT_UV") or shutil.which("uv") or os.path.expanduser("~/.local/bin/uv")
+                sample = SampleServer(checkout, uv, state_dir())
+                board = SampleBoard(sample.start())
+        except (ValueError, OSError) as e:
+            return usage_error(f"cannot start: {e.strerror if isinstance(e, OSError) and e.strerror else e}")
+        return run_command(cmd, env_name, Door(upstream, lang, log, board, samples), use_sample)
+    finally:
+        if sample:
+            sample.stop()
+        for sig, h in old.items():
+            signal.signal(sig, h)
+
+
+def run_command(cmd: list[str], env_name: str, door: Door, sample: bool) -> int:
+    """Serve the door while `cmd` runs; its exit code."""
+    log = door.log
     threading.Thread(target=door.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
     first = clean(os.path.basename(cmd[0]), 64)
-    log.event({"event": "start", "command": first, "port": door.port, "lang": lang, "board": use_board, "samples": samples})
+    log.event({"event": "start", "command": first, "port": door.port, "lang": door.lang, "board": door.board is not None and not sample,
+               "sample_board": sample, "samples": door.samples is not None})
     env = {**os.environ, env_name: f"http://127.0.0.1:{door.port}"}
     code, proc, got = 127, None, []
     old = {}
