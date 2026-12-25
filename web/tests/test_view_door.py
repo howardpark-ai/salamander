@@ -19,6 +19,7 @@ All addresses, keys and names are invented."""
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import fcntl
 import http.client
@@ -34,6 +35,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -646,6 +648,57 @@ SAMPLED = [
 ]
 PICTURES = ["/api/avatar/demo", "/api/upload-image/demo.png", "/api/upload/folder/a.JPG", "/api/file-image/aaaa1111/bbbb2222/1/1", "/api/md-image/aaaa1111/bbbb2222/1/1"]
 SHELL_HTML = b'<!DOCTYPE html>\n<html lang="en" data-ui="v3"><head><base href="./"></head><body>shell</body></html>'
+
+
+# Every epoch a sample carries, by path, key and unit: the unit is the one the real producer of that answer writes (seconds "s", milliseconds "ms"). The
+# producers that are cheap to run are run below; the others are machines.py and usagecard.py (s), search.py (from/to s, ts ms), schedules.zone_time (s),
+# usage.py (generated s), bedrockcard.figures (the starts, s).
+EPOCHS = {
+    "/api/bedrock-key": {"fetchedAt": "ms", "weekStart": "s", "lastWeekStart": "s", "monthStart": "s", "lastMonthStart": "s"},
+    "/api/s/1/usagecard": {"card.resetsAt": "s"},
+    "/api/outbox/demo": {"messages.created": "ms", "messages.updated": "ms"},
+    "/api/machines": {"generated": "s", "updated": "s", "machines.ts": "s"},
+    "/api/usage/replies": {"generated": "s"},
+    "/api/schedules/nightly/runs": {"runs.start.epoch": "s", "runs.end.epoch": "s"},
+    "/api/jobs/nightly/runs": {"runs.start.epoch": "s", "runs.end.epoch": "s"},
+    "/api/search": {"from": "s", "to": "s", "results.ts": "ms"},
+}
+
+
+def unit_of(value: float) -> str:
+    return "ms" if value > 1e11 else "s"
+
+
+def epochs(doc, at: str = "") -> dict:
+    """{dotted key: unit} of every number in a document that is large enough to be a time."""
+    if isinstance(doc, dict):
+        return {k: v for key, child in doc.items() for k, v in epochs(child, f"{at}.{key}" if at else key).items()}
+    if isinstance(doc, list):
+        return {k: v for child in doc for k, v in epochs(child, at).items()}
+    return {at: unit_of(doc)} if isinstance(doc, (int, float)) and doc > 1e9 else {}
+
+
+@pytest.mark.parametrize("path", SAMPLED)
+def test_a_samples_times_are_in_the_unit_the_real_answer_uses(path):
+    content_type, body = VD.SAMPLES.answer(path, "", time.time())
+    assert epochs(json.loads(body)) == EPOCHS.get(path, {})
+
+
+def test_the_units_the_sample_times_are_held_to_are_the_real_producers(tmp_path):
+    from sala_web import bedrockcard, outbox, swr
+
+    async def nothing():
+        return {}
+
+    reading = swr.Revalidating(None, 60, 60, {})
+    asyncio.run(reading._run(nothing))
+    assert unit_of(reading.state["fetchedAt"]) == EPOCHS["/api/bedrock-key"]["fetchedAt"]
+    entry, _ = outbox.Outbox(tmp_path).add("demo", "text", [])
+    for key in ("created", "updated"):
+        assert unit_of(entry[key]) == EPOCHS["/api/outbox/demo"][f"messages.{key}"]
+    starts = bedrockcard.figures({}, [], datetime.now(timezone.utc), None)
+    for key in ("weekStart", "lastWeekStart", "monthStart", "lastMonthStart"):
+        assert unit_of(starts[key]) == EPOCHS["/api/bedrock-key"][key]
 
 
 @pytest.mark.parametrize("path", SAMPLED)
