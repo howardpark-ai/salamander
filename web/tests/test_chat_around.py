@@ -311,7 +311,8 @@ def test_jump_while_far_back_goes_to_the_live_end(served, browser):
     browser.evaluate('document.querySelector("#jump").click()')
     wait(browser, "chatScroll.pinned && !document.querySelector('#chat > .newer') && "
                   "[...document.querySelectorAll('#chat > .msg')].pop().dataset.uuid === 'm-%d'" % (K - 1), "the live end")
-    assert len(browser.evaluate(ORDER)) == 200
+    wait(browser, "document.querySelectorAll('#chat > .msg').length >= 200", "the tail's older messages, drawn after its newest")
+    assert browser.evaluate(ORDER) == rng(K - 200, K)
 
 
 def test_an_entry_the_chat_does_not_show_says_it_opens_where_it_was(served, browser):

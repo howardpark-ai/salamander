@@ -3945,6 +3945,7 @@ function openStream(s, { resume = false } = {}) {
 }
 // messages that came after the ones drawn, at the live end; how many of them draw something
 function appendMessages(messages) {
+  drawOlderNow();   // what arrives goes under the whole tail: a result finds its call, a kept line its earlier copy
   const empty = $("#chat > .empty");
   if (empty && messages.length) empty.remove();
   let added = 0;
@@ -3957,6 +3958,7 @@ function appendMessages(messages) {
 /* A reconnect (a tab shown again, a restarted server) whose tail still holds the newest message drawn: only what came after it is added,
    so the older pages the reader loaded, the folds they opened and their place stay. false: the chat is drawn again (showTail). */
 function joinTail(s, d) {
+  drawOlderNow();
   const last = older.pid === s.pid ? lastUuid() : null;
   const at = last ? d.messages.findIndex((m) => m.uuid === last) : -1;
   if (at < 0) return false;
@@ -3970,15 +3972,25 @@ function showTail(s, d, resumed, t0 = performance.now(), bytes = 0) {
   const chat = $("#chat");
   const keep = resumed && state.tab === "chat" && !chatScroll.pinned ? scrollAnchor() : null;
   const lastBefore = lastUuid();
+  drawingOlder = null;
+  // a fresh open draws the newest messages first and the older ones after that screen is on view; a reader's kept place or a Search result's entry needs them all now
+  const from = !resumed && !document.hidden && !(state.focusAt && state.focusAt.name === s.name) ? tailStart(d.messages) : 0;
+  const olderMark = from ? document.createComment("older") : "";   // where they go; gone from the chat when something else takes the pane
+  // the older ones answer pending bubbles and name the model first, in order, as drawing them all at once did
+  noteModel(d.messages.slice(0, from));
+  for (const m of d.messages.slice(0, from)) if (m.role === "user") mergePending(m, false);
   // built detached and swapped in at once: 200 inserts into the live chat each rescanned it for the pending
   // bubbles and the tool call a result belongs to, and each invalidated style (measured Wed Oct 14th 2026)
   const frag = document.createDocumentFragment();
   const tools = new Map();
-  for (const m of d.messages) renderMessage(m, { into: frag, tools });
-  chat.replaceChildren(frag);
+  for (const m of d.messages.slice(from)) renderMessage(m, { into: frag, tools });
+  chat.replaceChildren(olderMark, frag);
   for (const p of state.pending) if (p.session === s.name) chat.append(p.node);  // not in the transcript yet
-  if (!chat.children.length) chat.append(el("div", { class: "empty", ...(d.note ? { text: d.note } : tx("app.noMessages")) }));
-  olderReset(d.messages.length ? (isSleeping(s) ? s.sessionId || s.name : s.pid) : null, d);  // the line at the top that loads older messages as it comes into view (a sleeper is read by its conversation id, a live session numbered)
+  if (!from && !chat.children.length) chat.append(el("div", { class: "empty", ...(d.note ? { text: d.note } : tx("app.noMessages")) }));
+  // the line at the top that loads older messages as it comes into view (a sleeper is read by its conversation id, a live session numbered)
+  const olderPages = () => olderReset(d.messages.length ? (isSleeping(s) ? s.sessionId || s.name : s.pid) : null, d);
+  if (from) { olderReset(null); drawOlder(chat, olderMark, d.messages.slice(0, from), olderPages); }   // no older page until the tail's own are in
+  else olderPages();
   updateInflight();
   if (!resumed) { chatScroll.pinned = true; chatScroll.unseen = false; }
   if (chatScroll.pinned) { if (state.tab === "chat") scrollToBottom(); }
@@ -3990,6 +4002,43 @@ function showTail(s, d, resumed, t0 = performance.now(), bytes = 0) {
   updateJump();
   perfMark("history:rendered", { count: d.messages.length, bytes, ms: Math.round(performance.now() - t0) });
   requestAnimationFrame(() => requestAnimationFrame(() => perfMark("history:painted", { count: d.messages.length })));
+}
+const TAIL_FIRST = 30, OLDER_SLICE = 20;
+// where the first screen's messages start: the last TAIL_FIRST, and further back while one of them is the result of an earlier call (a result is drawn inside its call)
+function tailStart(messages) {
+  let from = Math.max(0, messages.length - TAIL_FIRST);
+  const callAt = new Map();
+  messages.forEach((m, i) => { for (const b of m.blocks || []) if (b.kind === "tool_use" && b.id && !callAt.has(b.id)) callAt.set(b.id, i); });
+  for (let i = messages.length - 1; i >= from; i--) for (const b of messages[i].blocks || []) if (b.kind === "tool_result") from = Math.min(from, callAt.get(b.toolUseId) ?? from);
+  return from;
+}
+// the older rows of a tail shown newest first, while they are still being built: calling it puts them all in at once
+let drawingOlder = null;
+const drawOlderNow = () => drawingOlder?.();
+// built detached a slice at a time, so the page answers meanwhile, then put in above the first screen in one step
+function drawOlder(chat, mark, messages, then) {
+  const frag = document.createDocumentFragment(), tools = new Map();
+  let at = 0;
+  const build = (n) => { for (const end = Math.min(at + n, messages.length); at < end; at++) renderMessage(messages[at], { into: frag, tools, older: true }); };
+  const finish = () => {
+    if (mark.parentNode !== chat) return;   // another session, or this one drawn again: none of these rows goes in
+    drawingOlder = null;
+    build(messages.length);
+    const keep = !chatScroll.pinned && state.tab === "chat" ? scrollAnchor() : null;
+    mark.replaceWith(frag);
+    then();
+    if (keep) restoreAnchor(keep);
+    else if (chatScroll.pinned && state.tab === "chat") scrollToBottom();
+    updateJump();
+  };
+  const step = () => {
+    if (mark.parentNode !== chat) return;
+    build(OLDER_SLICE);
+    if (at < messages.length) setTimeout(step, 0);
+    else finish();
+  };
+  drawingOlder = finish;
+  requestAnimationFrame(() => setTimeout(step, 0));   // after the first screen has been painted
 }
 function scheduleReopen(name) {
   clearTimeout(reopen.timer);
@@ -4025,6 +4074,7 @@ function openAt(name, uuid, place = null) {
   const open = state.selected === name && !!state.es;   // its chat is loaded already: no "reset" is coming
   go(at);
   if (open && state.focusAt === f) {
+    drawOlderNow();
     const s = state.current;
     const here = $("#chat").querySelector(`:scope > .msg[data-uuid="${CSS.escape(uuid)}"]`);
     // a fresh reset, then openAround; the chat session's own layer reads any entry itself (what its thread keeps back, an earlier transcript's too)
@@ -4132,7 +4182,7 @@ function restoreAnchor(a) {
 // Pinned: the view follows the bottom (on open, as late content such as images changes height, on new messages).
 // Only the user scrolling up unpins; reaching the bottom again re-pins. Programmatic scrolls only ever go down,
 // so they cannot unpin.
-const chatScroll = { pinned: true, unseen: false, lastTop: 0, savedTop: 0, toggledAt: -Infinity };
+const chatScroll = { pinned: true, unseen: false, lastTop: 0, saved: null, toggledAt: -Infinity };
 const NEAR_BOTTOM = 80;
 const pane = () => $("#chat-pane");
 const distFromBottom = () => { const p = pane(); return p.scrollHeight - p.scrollTop - p.clientHeight; };
@@ -5031,14 +5081,20 @@ function toComposer(p) {
 
 /* ---------- tabs and terminal ---------- */
 function setTab(tab) {
-  if (state.tab === "chat" && tab !== "chat") chatScroll.savedTop = pane().scrollTop;
+  if (state.tab === "chat" && tab !== "chat") chatScroll.saved = scrollAnchor();   // a message, not a height: older rows may go in above while the chat is away
   state.tab = tab;
   for (const b of document.querySelectorAll(".tab")) { b.classList.toggle("active", b.dataset.tab === tab); b.setAttribute("aria-pressed", String(b.dataset.tab === tab)); }
   $("#chat-pane").classList.toggle("active", tab === "chat");
   $("#terminal-pane").classList.toggle("active", tab === "terminal");
   if (tab === "chat") {
     if (chatScroll.pinned) scrollToBottom();
-    else { pane().scrollTop = chatScroll.savedTop; chatScroll.lastTop = pane().scrollTop; }
+    else if (chatScroll.saved) {
+      const at = chatScroll.saved;
+      chatScroll.saved = null;
+      restoreAnchor(at);
+      // rows that went in above while the chat was away take their real heights in the next frame: put the message back once more
+      requestAnimationFrame(() => requestAnimationFrame(() => { if (state.tab === "chat") restoreAnchor(at); }));
+    }
   }
   updateJump();
   if (tab === "terminal") loadTerminal();
