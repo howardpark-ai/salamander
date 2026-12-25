@@ -795,7 +795,7 @@ machine's transcripts; it never shows a zero for a failed read. The aws-platform
 The key card is off by default: with `SALA_BEDROCK_SM_CARD` off the Overview has no such card and `GET /api/bedrock-key` answers `{"on": false}` and asks
 AWS nothing. On, it is one more card at the end of the grid, built from the spend card's parts: a pill (the name, `SALA_BEDROCK_SM_LABEL`, default "Bedrock key"), a **temporary**
 tag with a (?) box, the chip (active, *not connected*, *can't read*), **Today against the line** (today's tokens on a bar that runs a little
-past the daily line (`SALA_BEDROCK_SM_DAILY_TOKENS`, default 10000000) with a marker at the line, amber once today is past it) and the same counts block, for its inference profiles. The
+past the daily line (`SALA_BEDROCK_SM_DAILY_TOKENS`, default 10000000) with a marker at the line, amber once today is past it) and the same counts block, for its inference profiles. On a phone's chip strip the key card's chip is its name alone: the line is a marker, not a limit. The
 `ModelId` is the profile's bare id, the part of its ARN after the last `/`, which is how CloudWatch records it; `SALA_BEDROCK_SM_ACCOUNT` only completes a bare id into an ARN and does not reach the query
 (`bedrockcard.py`); a profile's family word, `opus=`, `sonnet=` or `haiku=` in `SALA_BEDROCK_SM_PROFILES`, picks its price row, and a profile with none is counted and not priced. The credential (both cards) lives in a separate credentials file (`SALA_BEDROCK_SM_CREDENTIALS_FILE`, with `SALA_BEDROCK_SM_PROFILE`): the
 aws command is run with a clean environment that holds that path and nothing else (never `~/.aws`, never a lane's `AWS_PROFILE`), with a timeout, and the file is never opened, printed or logged.
