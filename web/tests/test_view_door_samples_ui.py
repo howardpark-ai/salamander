@@ -8,6 +8,7 @@ side: the same reads made of sala-web itself carry no sample. All names are inve
 from __future__ import annotations
 
 import contextlib
+import http.server
 import importlib.util
 import json
 import threading
@@ -177,3 +178,54 @@ def test_sala_web_itself_serves_no_sample(served):
         assert b"SAMPLE" not in body and b"view-door-sample" not in body, path
     for source in (ROOT / "web" / "src").rglob("*.py"):
         assert "view_door_samples" not in source.read_text(), source
+
+
+class _Ttyd(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.server.asked.append(self.path)
+        self.send_response(404)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def real_ttyd(served):
+    """A terminal at its own address, named by this server's api/config: a sample render must never ask it for anything."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Ttyd)
+    server.asked = []
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    thread.start()
+    was = served["settings"].terminal_url
+    object.__setattr__(served["settings"], "terminal_url", f"http://127.0.0.1:{server.server_address[1]}/?arg=")
+    try:
+        yield server
+    finally:
+        object.__setattr__(served["settings"], "terminal_url", was)
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("size", WIDTHS, ids=IDS)
+def test_the_shell_drawer_and_its_paste_box(real_ttyd, door, browser, tmp_path, size):
+    open_at(browser, f"{door}/sample-shell", size)
+    sees(browser, "#shell-drawer .shell-chip", "SAMPLE")
+    sees(browser, "#shell-drawer .shell-paste textarea", "")
+    assert wait_for(browser, "((document.querySelector('#shell-term iframe') || {}).contentDocument?.body?.textContent || '')"
+                             ".includes('invented text, not a real shell')", 30)
+    assert browser.evaluate("state.terminalUrl") == "tty/?arg="
+    browser.evaluate("checkVersion().then(() => { window.__reread = true; }); ''")   # api/config read again: the names and the address stay the sample's
+    assert wait_for(browser, "window.__reread === true", 30)
+    assert browser.evaluate("state.terminalUrl + ' ' + state.host + ' ' + state.shellSession") == "tty/?arg= SAMPLE sample-shell"
+    rows = [json.loads(x) for f in (tmp_path / "door-state" / "view-door").glob("*.jsonl") for x in f.read_text().splitlines()]
+    terminal = [(r["path"], r["decision"]) for r in rows if r.get("path", "").startswith(("/tty", "/api/shell", "/terminal"))]
+    assert terminal and set(terminal) == {("/tty/", "sample")}, terminal
+    assert real_ttyd.asked == []
+
+
+def test_every_sample_page_points_its_terminal_at_the_stand_in(real_ttyd, door, browser):
+    open_at(browser, f"{door}/overview", WIDTHS[1])
+    assert wait_for(browser, "typeof upd !== 'undefined' && upd.configSeen === true", 30)
+    assert browser.evaluate("state.terminalUrl") == "tty/?arg="
+    assert real_ttyd.asked == []
