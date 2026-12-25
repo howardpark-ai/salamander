@@ -546,7 +546,9 @@ Temporary: a load that is slow on a phone while the server answers every request
 page. So `app.js` leaves a `performance.mark()` at each step of a load (`perfMark`, first thing in
 the file): `app.js start`, `init`, `sessions:request`, `sessions:response`, `sessions:rendered`, `sessions:painted`,
 `restore`, `select`, `stream:open`, `stream:opened`, `stream:first-event`, `stream:reset` (count, bytes),
-`history:rendered` (count, bytes, ms), `history:painted`, `stream:append`, `version` (the server's and the page's),
+`history:rendered` (count, bytes, ms), `history:painted`, `overview:painted` (the Overview's list drawn from an answer; with
+Advanced off, when its usage figures are),
+`jobs:painted` (the Jobs table drawn), `stream:append`, `version` (the server's and the page's),
 `reload` with its cause (`auto`, `banner`, `menu`, `overview`), `sessions:error`, `fetch:retry`, `fetch:error`,
 `stream:error`, `sw:registered`, `sw:statechange`, `sw:updatefound`, `sw:controllerchange`. A mark costs microseconds,
 stays in the page.
@@ -554,9 +556,14 @@ stays in the page.
 **The open record** (always on, the owner's pages, no switch): each page load posts one record named `open` to the same log: the
 ms of the first of each load step above (`at`), their counts and bytes, the navigation timing and type, the build, whether the
 worker controls the page, the page's resources as totals (count, fetched, bytes, slowest) and its long tasks, the page the launch
-opened (`page`: a route name such as `chat`, `board` or `session`) and `device` (`phone` or `desktop`, by the window's width).
-No address, query, session or item name or id, title or page text. Sent when the history has painted, when the page is hidden or left, or after 60 s (`why`). With the
-flag on, the full recorder runs instead.
+opened (`page`: a route name such as `chat`, `board` or `session`), `device` (`phone` or `desktop`, by the window's width) and
+`headless` (the browser is a headless one, so a check or a lab run). No address, query, session or item name or id, title or page
+text. Sent when the page is shown (`history:painted`; on the Overview and Jobs pages their own `overview:painted` or
+`jobs:painted`), when the page is hidden or left, or after 60 s (`why`). With the flag on, the full recorder runs instead.
+
+A person's loads and check renders: a render through `sala view-door` writes no record at all, because the door forwards GET
+and HEAD only and the record is a POST. A test or a lab server writes to its own state directory. A headless browser pointed at
+the real server any other way is recorded with `headless: true`; leave those out when reading load times.
 
 - **Enable** by opening `https://sala.example.com/?debug=timing` (your sala address) once in the browser (on the phone: in Chrome, then
   the installed app keeps it: the flag is `localStorage` `sala.debug.timing`); `?debug=off` clears it. With the flag the
