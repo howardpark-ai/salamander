@@ -8,8 +8,8 @@ check is held at 390 x 844 and 1280 x 800 where it has a width, in the light and
   - the search box is one field as wide as the Screens' entries, its magnifier where their icons are and its words where their words are, directly
     under the head and over Chat (a short window too); its edge reads at 3:1 on the sidebar and on its own ground, its placeholder at 4.5:1; a keyboard in it
     draws a ring;
-  - the front agent's count of unread replies is on the Chat entry (Advanced) while another view is open, and nowhere while the front agent is open,
-    with Advanced off, or on the folded icon rail;
+  - the number of what waits in chat (the front agent's unread replies; the served chat's one row is among them) is on the Chat entry, with Advanced on or
+    off; while the front agent is open nothing is unread and only that row is counted; the folded icon rail draws none;
   - the Overview's Agents table is the way to another session, on a phone too; the bar and the line over its replies name it, and Chat brings the daily
     look back;
   - Advanced off: the sidebar is there (docked on a desktop, the drawer on a phone), and the switch in it brings what Advanced gates and takes it away
@@ -36,7 +36,7 @@ from helpers_v3_rail_ui import CONTRAST, SHOWN, UNREAD, open_account_pop, open_d
 
 
 SAVED = "document.documentElement.hasAttribute('data-v3-advanced')"
-COUNT = "document.getElementById('v3-chat-unread')"
+COUNT = "document.querySelector('#v3-nav-onit .v3-nav-count')"
 
 
 def thread_has(browser, text: str) -> bool:
@@ -50,7 +50,7 @@ def go_to(browser, size, name: str) -> None:
 
 def count(browser):
     """What the Chat entry's count shows: {text, label}, or None when none is drawn."""
-    return browser.evaluate(f"(() => {{ const c = {COUNT}; return {SHOWN}(c) ? {{ text: c.textContent, label: c.getAttribute('aria-label') }} : null; }})()")
+    return browser.evaluate(f"(() => {{ const c = {COUNT}; return {SHOWN}(c) ? {{ text: c.textContent, label: c.closest('button').getAttribute('aria-label') }} : null; }})()")
 
 
 # ── no list ──────────────────────────────────────────────────────────────────
@@ -146,21 +146,19 @@ def test_the_chat_entry_counts_the_front_agents_unread_replies_while_another_vie
     rail_at(browser, served, monkeypatch, size, path="/v3/s/peer-1")
     if size == PHONE:   # the count is on the bar's Chat tab (the drawer has no Chat row); its name carries the count, the chip is aria-hidden
         got = browser.evaluate(f"(() => {{ const c = document.getElementById('v3-tab-unread'), t = document.getElementById('v3-tab-chat'); return {{ shown: {SHOWN}(c), text: c.textContent, hidden: c.getAttribute('aria-hidden'), label: t.getAttribute('aria-label'), in: c.closest('a') === t }}; }})()")
-        assert got == {"shown": True, "text": str(UNREAD), "hidden": "true", "label": f"Chat, {UNREAD} unread replies", "in": True}, got
+        assert got == {"shown": True, "text": str(UNREAD), "hidden": "true", "label": f"Chat, {UNREAD} waiting in chat", "in": True}, got
         inside = browser.evaluate("(() => { const c = document.getElementById('v3-tab-unread').getBoundingClientRect(), a = document.getElementById('v3-tab-chat').getBoundingClientRect(); return c.right <= a.right && c.left > a.left + a.width / 2 - 1; })()")
         assert inside, "over the icon's upper right, inside the tab"
         press(browser, "#v3-tab-chat")
-        assert wait_for(browser, f"state.selected === {json.dumps(NAME)} && !{SHOWN}(document.getElementById('v3-tab-unread'))", 10.0), "the front agent is open: read, no count"
-        assert browser.evaluate("document.getElementById('v3-tab-chat').hasAttribute('aria-label')") is False
+        assert wait_for(browser, f"state.selected === {json.dumps(NAME)} && document.getElementById('v3-tab-unread').textContent === '1'", 10.0), "the front agent is open: read, the row alone"
+        assert browser.evaluate("document.getElementById('v3-tab-chat').getAttribute('aria-label')") == "Chat, 1 waiting in chat"
         return
-    assert count(browser) == {"text": str(UNREAD), "label": f"{UNREAD} unread replies"}
-    assert browser.evaluate(f"{COUNT}.closest('a').id") == "v3-go-chat"
-    assert browser.evaluate("document.getElementById('v3-go-chat').getAttribute('aria-describedby')") == "v3-chat-unread"
+    assert count(browser) == {"text": str(UNREAD), "label": f"{UNREAD} waiting in chat"}
+    assert browser.evaluate("document.getElementById('v3-go-chat').getAttribute('aria-describedby')") == "v3-nav-onit"
     inside = browser.evaluate(f"(() => {{ const c = {COUNT}.getBoundingClientRect(), a = document.getElementById('v3-go-chat').getBoundingClientRect(); return c.right <= a.right && c.left > a.left + a.width / 2; }})()")
     assert inside, "at the entry's right end"
     press(browser, "#v3-go-chat")
-    assert wait_for(browser, f"state.selected === {json.dumps(NAME)} && !{SHOWN}({COUNT})", 10.0), "the front agent is open: read, no count"
-    assert browser.evaluate("document.getElementById('v3-go-chat').hasAttribute('aria-describedby')") is False
+    assert wait_for(browser, f"state.selected === {json.dumps(NAME)} && {COUNT}.textContent === '1'", 10.0), "the front agent is open: read, the row alone"
 
 
 def set_unread(browser, n: int):
@@ -172,8 +170,8 @@ def set_unread(browser, n: int):
 def test_the_count_reads_9_plus_above_nine_and_the_number_at_nine_or_fewer_and_the_label_says_the_real_number(served, browser, monkeypatch):
     rail_at(browser, served, monkeypatch, path="/v3/s/peer-1")
     for n, text in [(1, "1"), (9, "9"), (10, "9+"), (12, "9+")]:
-        assert set_unread(browser, n) == {"text": text, "label": f"{n} unread repl" + ("y" if n == 1 else "ies")}, n
-    assert set_unread(browser, 0) is None, "no unread, no count"
+        assert set_unread(browser, n) == {"text": text, "label": f"{n} waiting in chat"}, n
+    assert set_unread(browser, 0) == {"text": "1", "label": "1 waiting in chat"}, "no unread: the row being prepared still waits"
 
 
 def test_the_folded_icon_rail_draws_no_count_and_its_icons_stay_in_place(served, browser, monkeypatch):
@@ -213,7 +211,7 @@ def test_a_busy_session_shows_the_spinner(served, browser, monkeypatch):
 
 # ── Advanced off ─────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("size", SIZES)
-def test_with_advanced_off_the_sidebar_is_there_with_no_count_and_no_machines(served, browser, monkeypatch, size):
+def test_with_advanced_off_the_sidebar_is_there_with_no_machines(served, browser, monkeypatch, size):
     rail_at(browser, served, monkeypatch, size, on=False)
     assert browser.evaluate(SAVED) is False
     got = browser.evaluate("""({
@@ -227,8 +225,6 @@ def test_with_advanced_off_the_sidebar_is_there_with_no_count_and_no_machines(se
     else:
         assert got["button"] != "none" and got["main"] == 0 and got["stops"] == 0, got   # a phone: the drawer's button is drawn, the shut drawer takes no tab stop
         open_drawer(browser)
-        assert not browser.evaluate(f"{SHOWN}(document.getElementById('v3-tab-unread'))"), "no count on the bar's Chat tab either"
-    assert count(browser) is None
 
 
 PEER_1_ID = "6d1f3b0a-4c2e-4a8d-9e57-0b3c5a7d9e11"
@@ -245,7 +241,7 @@ def register_peer_1(served) -> None:
     path.write_text(json.dumps(doc))
 
 
-def test_the_switch_in_the_sidebar_brings_the_count_and_takes_it_away_in_place_twice(served, browser, monkeypatch):
+def test_the_switch_in_the_sidebar_leaves_the_count_and_brings_machines_and_takes_it_away_in_place_twice(served, browser, monkeypatch):
     register_peer_1(served)
     rail_at(browser, served, monkeypatch, path=f"/v3/s/{PEER_1_ID}", on=False)
     open_account_pop(browser)
@@ -254,7 +250,7 @@ def test_the_switch_in_the_sidebar_brings_the_count_and_takes_it_away_in_place_t
         press(browser, "#v3-advanced")
         assert wait_for(browser, f"{SAVED} && {SHOWN}({COUNT}) && {SHOWN}(document.getElementById('v3-go-machines'))", 10.0), browser.evaluate(SAVED)
         press(browser, "#v3-advanced")
-        assert wait_for(browser, f"!{SAVED} && !{SHOWN}({COUNT}) && !{SHOWN}(document.getElementById('v3-go-machines'))", 10.0)
+        assert wait_for(browser, f"!{SAVED} && {SHOWN}({COUNT}) && !{SHOWN}(document.getElementById('v3-go-machines'))", 10.0)
     assert browser.evaluate("location.pathname").endswith(f"/s/{PEER_1_ID}"), "no reload, no navigation"
 
 
@@ -296,7 +292,7 @@ def test_the_words_follow_the_language_in_place(served, browser, monkeypatch):
     browser.evaluate("SalaI18n.setLang('ko'); ''")
     assert wait_for(browser, f"document.getElementById('side-q').getAttribute('placeholder') === {json.dumps(KO['common.search'])}", 5.0)
     assert browser.evaluate(words) == [KO["v3.rail.open"], KO["common.search"]]
-    assert count(browser)["label"] != f"{UNREAD} unread replies"
+    assert count(browser)["label"] != f"{UNREAD} waiting in chat"
     browser.evaluate("SalaI18n.setLang('en'); ''")
 
 
@@ -307,6 +303,6 @@ def test_the_count_and_the_bars_label_read_at_4_5_to_1_in_both_schemes(served, b
     if size == PHONE:   # the count is the bar's Chat tab's
         pairs = [["#v3-tab-unread", "#v3-tab-unread"], ["#v3-rail-who", "#v3-rail-who"]]
     else:
-        pairs = [["#v3-chat-unread", "#v3-chat-unread"], ["#v3-rail-who", "#v3-rail-who"]]
+        pairs = [["#v3-nav-onit .v3-nav-count", "#v3-nav-onit .v3-nav-count"], ["#v3-rail-who", "#v3-rail-who"]]
     for r in browser.evaluate(f"{CONTRAST}({json.dumps(pairs)})"):
         assert r["bgAlpha"] == 1 and r["ratio"] >= 4.5, r

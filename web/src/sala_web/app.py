@@ -312,7 +312,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
             name=name, display=PF.chat_name(settings.sala_state_dir / "sessions.json"), owner=owner_name(), sess=sess, projects_dir=settings.projects_dir, zone=TZ.zone(),
             now_ms=int(time.time() * 1000),
             board_doc=board_doc, cache=st.chat_cache, your_move=your_move, group=group, rendered_dir=settings.sala_state_dir,
-            not_reached=B.not_reached(board_doc, {"boards": st.your_move_cache.statuses(lang)})))
+            not_reached=B.not_reached(board_doc, {"boards": st.your_move_cache.statuses(lang)}),
+            unseen=st.read_state.unseen_ids(sess.name, sess.agent_id) if sess else None))
 
 
     def face_address(name: str, at: int) -> str:

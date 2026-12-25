@@ -1165,6 +1165,7 @@ window.SALA_I18N_KO = {
   "v3.rail.open": "\uba54\ub274 \uc5f4\uae30",
   "v3.rail.tabs": "\uc8fc\uc694 \ud654\uba74",
   "v3.strip.page": "\ud56d\ubaa9 \ud398\uc774\uc9c0 \uc5f4\uae30",
+  "v3.side.chatWaiting": "\ucc44\ud305\uc5d0\uc11c \ud655\uc778\ud560 \ud56d\ubaa9 {n}\uac1c",
   "v3.side.home": "sala, \ucc44\ud305\uc73c\ub85c \uc774\ub3d9",
   "v3.side.onit": "\ub2f5\ubcc0 \uc900\ube44 \uc911",
   "v3.side.toggle": "\uc0ac\uc774\ub4dc\ubc14",

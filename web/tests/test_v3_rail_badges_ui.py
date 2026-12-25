@@ -37,7 +37,7 @@ def test_every_rail_count_is_the_same_bubble_on_one_right_edge_and_overview_has_
     if size == PHONE:
         open_drawer(browser)
     browser.evaluate("SalaBoardOpen.setFeed('data:application/json,' + JSON.stringify({ mine: 1, total: 12 })); ''")
-    browser.evaluate("SalaV3Waits.paint({ on: true, n: 2, onit: 3 }); ''")
+    browser.evaluate("SalaV3Waits.paint({ on: true, n: 2, rows: [{}, {}, {}] }); ''")
     if advanced:
         browser.evaluate("SalaV3Rail.count('machines', 5); ''")
     assert wait_for(browser, "document.querySelector('#v3-board-open .v3-nav-count').textContent === '1'", 10.0)
