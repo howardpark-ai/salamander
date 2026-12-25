@@ -623,11 +623,29 @@ def at_the_origins_root(browser, served, monkeypatch, size, view) -> None:
 def test_projects_above_a_page_at_the_origins_root_opens_that_boards_projects(served, browser, monkeypatch, size, view, drawn):
     at_the_origins_root(browser, served, monkeypatch, size, view)
     shows(browser, drawn)
+    assert wait_for(browser, f"{PROJECTS}.endsWith('/projects?board=team')", 10.0), browser.evaluate(PROJECTS)
     browser.evaluate("document.querySelector('#board-fragment > .board-ways > a').click(); ''")
     shows(browser, "/projects")
     assert browser.evaluate("document.querySelector('#board-fragment [data-ss-fragment]').getAttribute('data-url')") == "/projects?board=team"
 
 
+@pytest.mark.parametrize("size", SIZES)
+def test_projects_above_another_boards_page_never_leads_to_not_found(served, browser, monkeypatch, size):
+    at_the_origins_root(browser, served, monkeypatch, size, "/closed?board=other")
+    shows(browser, "/closed")
+    time.sleep(1.0)   # the shell's bar asks the named address before it would use it
+    assert browser.evaluate(PROJECTS + ".replace(location.origin, '')") == "/projects"
+    browser.evaluate("document.querySelector('#board-fragment > .board-ways > a').click(); ''")
+    shows(browser, "/team")   # where the board sends a bare /projects: its home
+
+
+def test_the_old_landed_address_is_not_taken_for_a_boards_name(served, browser, monkeypatch):
+    at_the_origins_root(browser, served, monkeypatch, WIDE, "/landed")
+    assert wait_for(browser, "document.body.classList.contains('board-open') && !document.body.classList.contains('board-fragment') && "
+                    "(document.getElementById('board-frame').getAttribute('src') || '').endsWith('/landed')", 20.0), browser.evaluate("document.getElementById('board-fragment').innerHTML.slice(0, 400)")
+
+
+PROJECTS = "document.querySelector('#board-fragment > .board-ways > a').href"
 HEADER = "document.querySelector('#board-fragment header.top')"
 
 

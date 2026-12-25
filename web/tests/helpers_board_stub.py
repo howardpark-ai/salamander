@@ -85,7 +85,8 @@ def account_header() -> str:
 
 
 def root_page(request: Request) -> Response:
-    """The board at the origin's root: under `/<name>` a list or account view is redirected, to `?board=<name>` or, for the account's own, to the plain address; a `/projects` that names no board goes to the home."""
+    """The board at the origin's root: under `/<name>` a list or account view is redirected, to `?board=<name>` or, for the account's own, to the plain address; `/projects` is drawn for the
+    server's own board alone: another board's name is 404 and no name goes to the home. The old `/landed` is moved to `/closed`."""
     path = request.url.path
     named = path.startswith(f"/{ROOT_BOARD}/")
     view = path[len(ROOT_BOARD) + 1:] if named else path
@@ -95,7 +96,11 @@ def root_page(request: Request) -> Response:
         return RedirectResponse(view, status_code=302)
     if named and view in ("/closed", "/projects", "/open"):
         return RedirectResponse(f"{view}?board={ROOT_BOARD}", status_code=302)
+    if path == "/landed":
+        return RedirectResponse("/closed", status_code=301)
     if view == "/projects" and request.query_params.get("board") != ROOT_BOARD:
+        if request.query_params.get("board"):
+            return Response("not found", status_code=404, media_type="text/plain")
         return RedirectResponse(f"/{ROOT_BOARD}", status_code=302)
     html = fragment(view)
     return HTMLResponse(html.replace('<main id="top">', '<main id="top">' + account_header()) if view in ("/audits", "/runners") else html)
@@ -142,7 +147,7 @@ def add_board_stub(app) -> None:
         return
     for at in ("/fragment-routes.json", "/infra/{key}", "/audit/status", "/elsewhere/open"):   # outside the board's folder: 404 unless a test asks (page)
         app.router.routes.insert(0, Route(at, page))
-    for at in (f"/{ROOT_BOARD}", f"/{ROOT_BOARD}/{{rest:path}}", "/projects", "/closed", "/audits", "/runners"):
+    for at in (f"/{ROOT_BOARD}", f"/{ROOT_BOARD}/{{rest:path}}", "/projects", "/closed", "/landed", "/audits", "/runners"):
         app.router.routes.insert(0, Route(at, root_page))
     app.router.routes.insert(0, Route(BASE, page))
     app.router.routes.insert(0, Route(BASE + "/{rest:path}", page, methods=["GET", "POST"]))

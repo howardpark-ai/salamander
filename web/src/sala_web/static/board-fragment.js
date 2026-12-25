@@ -33,7 +33,7 @@
   // the fetch address of a view as a URL, null when it names no board page
   const srcOf = (view) => { const s = A.board.src(view); try { return s ? new URL(s) : null; } catch { return null; } };
   // a first path part that can be a board's name: not one of the board's own pages
-  const OWN_NAME = /^\/(?!(?:items|canvas|closed|projects|search|open|runners|audits|boards)(?:\/|$))[A-Za-z][\w-]*(?=\/|$)/;
+  const OWN_NAME = /^\/(?!(?:items|canvas|closed|projects|search|open|runners|audits|boards|landed)(?:\/|$))[A-Za-z][\w-]*(?=\/|$)/;
   // a view's path below the board's address, as it is and, for a board at the origin's root, without a board's name in front ("/<board>" is that board's own address); null off the board
   function below(u) {
     const b = A.board.base();
@@ -82,6 +82,17 @@
     const asked = u.searchParams.getAll("board").join(",").split(",").filter(Boolean);
     return asked.length === 1 ? asked[0] : "";
   }
+  // a board answers /projects?board=<name> for its own board alone (another name is 404), and the page cannot tell which that is: so the link names a board only once the
+  // named address has answered. Until then, and otherwise, it stays the bare /projects, which the board sends to its home
+  const namedProjects = new Set();   // the named addresses that have answered
+  function nameProjects(link, board) {
+    const url = "/projects?board=" + encodeURIComponent(board);
+    const use = () => link.setAttribute("href", url);
+    if (namedProjects.has(url)) return use();
+    fetch(url, { method: "HEAD", headers: { "X-Sala-Shell": "1" }, credentials: "same-origin", cache: "no-store" })
+      .then((r) => { if (r.ok && !r.redirected) { namedProjects.add(url); use(); } })
+      .catch(() => { /* the bare link stays */ });
+  }
   // the side panel's ways on, above a page that had the panel in the frame; folders: the first parts the board's list names
   function ways(u, folders) {
     const b = A.board.base(), top = b.pathname.replace(/\/+$/, "");
@@ -96,7 +107,9 @@
     const bar = document.createElement("div");
     bar.className = "board-ways";
     bar.setAttribute("role", "navigation");
-    bar.append(say("a", "app.tab.projects", { href: board ? "/projects?board=" + encodeURIComponent(board) : root + "/projects" }));   // at the origin's root a bare /projects names no board: the board sends it to its home
+    const projects = say("a", "app.tab.projects", { href: board ? "/projects" : root + "/projects" });
+    if (board) nameProjects(projects, board);
+    bar.append(projects);
     if (matches([pattern("/audits")], below(u))) return bar;
     fetch(root + "/audit/status", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } })
       .then((r) => (r.ok && !r.redirected ? r.json() : null))
