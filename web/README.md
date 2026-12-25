@@ -2719,6 +2719,11 @@ page loads and across switching session, and a second device starts with its own
 drawer as a **bottom sheet** (`@media (max-width: 760px)`): over the chat with a dim backdrop (a tap on it closes), a grab bar, a
 16 px top radius, about 60 percent of the height, a **Close** button of at least 44 px, and no *Open full size* link.
 
+**Owner only, and how else it opens.** The button, the account menu's Shell row and the menu's Shell entry (in the Sessions group, with Advanced on) are
+shown to the owner alone; the server refuses everyone else whatever the page draws. A **Shell link** (the Shell's full-size address for
+`SALA_SHELL_SESSION`, on this origin or on the board's, `/sessions/terminal?arg=...`) tapped on a narrow screen or in the Android app opens the
+drawer in the page, in a chat reply, an item sheet or a board page, and Back closes it; on a wide browser it stays an ordinary link.
+
 **The terminal.** The sheet embeds the same ttyd the Terminal view uses, as an iframe of `state.terminalUrl` plus
 `SALA_SHELL_SESSION` (`/tty/?arg=<SALA_SHELL_SESSION>`, with `allow="clipboard-read; clipboard-write"` and `hookTerminalClipboard`, like
 `loadTerminal`). The iframe is made the first time the drawer opens, not at page load. `ttyd-tmux-attach` only attaches to a
@@ -2790,9 +2795,11 @@ again (types, the fixed lists of event types, key names, codes and keyCodes, ran
 the cap first keeps the newest half of the file (a temp file in the same folder, renamed over it, under a lock). Read it with `tail` on the
 box; no route reads it back. A temporary diagnostic: remove the key log with the hook's `attachKeyLog` and `keylog.py` when the cause is known.
 
-**The key row (phone).** A soft keyboard has no Esc, Tab, Ctrl or arrows, so the sheet has a row under the terminal:
-Esc, Tab, Ctrl (sticky: it applies to the next key and clears), up, down, Ctrl+C, each at least 44 px wide and 40 high.
-A button posts **`POST /api/shell/keys`** `{"key": "<name>"}`; the server runs `tmux send-keys -t =<SALA_SHELL_SESSION>: <name>`
+**The key row (phone).** A soft keyboard has no Esc, Tab, Ctrl or arrows, so the sheet (and the full-size Shell page on a phone) has two rows
+under the terminal: Esc, Tab, Ctrl (sticky: it applies to the next key and clears), Ctrl+C, Paste, and left, up, down, right, each at least 44 px wide and 40 high.
+**Paste** reads the clipboard where the browser allows it; where it does not (the Android app), it opens a box to paste into with a long press. What goes in there
+is handed to the terminal and never shown or kept in the page, so it also works at a prompt that hides what is typed.
+A key button posts **`POST /api/shell/keys`** `{"key": "<name>"}`; the server runs `tmux send-keys -t =<SALA_SHELL_SESSION>: <name>`
 for a name on a fixed allowlist (`Escape`, `Tab`, `Up`, `Down`, `Left`, `Right`, `Enter`, `BSpace`, `C-a` to `C-z`), never
 free text: any other name is 400 with nothing sent, a missing session 502, a cross-origin post 403 and anything but
 `application/json` 415, like the other POSTs. Sticky Ctrl sends the matching `C-<letter>` for the next letter typed in the
