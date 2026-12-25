@@ -379,6 +379,8 @@ async function load({ fresh = false } = {}) {
     uc.error = errOf("us.err.read", e);   // the last answer stays on screen
   }
   if (uc.active) render();
+  // with Advanced off /overview shows this tab, so its figures are when the Overview is shown (app.js, the open record)
+  if (uc.active && !uc.pending && !uc.error && typeof perfShown === "function" && !usageHash()) perfShown("overview:painted");
 }
 function paintGroup() {   // the Group by control: its label and one button per dimension
   $u("#us-glbl").textContent = WORDS.group;

@@ -15,6 +15,8 @@
    the update banner's Reload, then a history that took a minute or two, while the server answered in milliseconds. */
 const perfMark = (name, detail) => { try { performance.mark(name, detail ? { detail } : undefined); } catch { /* no User Timing */ } };
 perfMark("app.js start");
+// a view's own "shown" step, after the frame that drew it; the first of each name only (a poll draws the view again)
+const perfShown = (name) => requestAnimationFrame(() => requestAnimationFrame(() => { if (!performance.getEntriesByName(name).length) perfMark(name); }));
 (function timingLoader() {
   const KEY = "sala.debug.timing";
   const want = new URLSearchParams(location.search).get("debug");
@@ -38,20 +40,21 @@ perfMark("app.js start");
 
 /* ---------- the open record (README "Timing") ----------
    Always on, for the owner: one record a page load in the timing log, so a slow open can be read after the fact. Numbers, fixed step
-   names, the build, the page's route name and phone or desktop: no address, query, session or item name, or page text. Sent once: when the history has painted, when the page is
-   hidden or left, or after 60 s. */
+   names, the build, the page's route name, phone or desktop and whether the browser is a headless one: no address, query, session or item name, or page text. Sent once: when the
+   history has painted (the Overview's list, the Jobs table on their own pages), when the page is hidden or left, or after 60 s. */
 // the view the launch opened (init's `opening`), for the record below: only its route's name leaves the page
 let openedView = "";
 (function openRecord() {
   if (document.documentElement.dataset.owner === "0") return;
   try { if (localStorage.getItem("sala.debug.timing") === "1") return; } catch { /* no storage: recorded */ }   // the recorder above has it all
   const STEPS = ["app.js start", "init", "sessions:request", "sessions:response", "sessions:rendered", "sessions:painted", "stream:open",
-    "stream:opened", "stream:reset", "history:rendered", "history:painted"];
+    "stream:opened", "stream:reset", "history:rendered", "history:painted", "overview:painted", "jobs:painted"];
   const load = Math.random().toString(36).slice(2, 8);
   const controlled = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
   const ms = (x) => Math.round(x || 0);
   const landed = window.SalaAddress ? SalaAddress.here() : "";
   const device = window.matchMedia("(max-width: 760px)").matches ? "phone" : "desktop";
+  const headless = !!navigator.webdriver || /HeadlessChrome/.test(navigator.userAgent);   // a check's or a lab's browser, not a person's
   // a view's route by a fixed list of names: nothing of its query, id or title can come through
   const ROUTES = { s: "session", sessions: "overview", chat: "chat", board: "board", side: "side", search: "search", lane: "lane", jobs: "jobs", job: "job", machines: "machines", usage: "usage", new: "new", harness: "harness" };
   const route = (view) => (view === "" ? "home" : ROUTES[(/^#([a-z]+)/.exec(view) || [])[1]] || "other");
@@ -77,7 +80,7 @@ let openedView = "";
         if (e.transferSize) { res.fetched++; res.bytes += e.transferSize; }
         res.slowest = Math.max(res.slowest, ms(e.duration));
       }
-      const body = JSON.stringify([{ name: "open", load, why, page: route(openedView || landed), device, t: ms(performance.now()), version: (document.querySelector('meta[name="sala-web-version"]') || {}).content || "",
+      const body = JSON.stringify([{ name: "open", load, why, page: route(openedView || landed), device, headless, t: ms(performance.now()), version: (document.querySelector('meta[name="sala-web-version"]') || {}).content || "",
         type: n ? n.type : "", controlled, nav: n ? { responseStart: ms(n.responseStart), responseEnd: ms(n.responseEnd), dcl: ms(n.domContentLoadedEventStart), load: ms(n.loadEventEnd) } : null,
         at, counts, res, longtasks: { count: long, ms: ms(longMs) } }]);
       fetch("api/debug/timing", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true, cache: "no-store" }).catch(() => {});
@@ -85,7 +88,10 @@ let openedView = "";
   }
   const late = setTimeout(() => send("late"), 60000);
   try {   // told of the mark, not polling for it
-    new PerformanceObserver((l) => { if (l.getEntries().some((e) => e.name === "history:painted")) send("painted"); }).observe({ type: "mark", buffered: true });
+    new PerformanceObserver((l) => {
+      const own = route(openedView || landed) + ":painted";   // a session's or the chat's is its history
+      if (l.getEntries().some((e) => e.name === "history:painted" || e.name === own)) send("painted");
+    }).observe({ type: "mark", buffered: true });
   } catch { /* no mark observer: sent when hidden, left or late */ }
   document.addEventListener("visibilitychange", () => { if (document.hidden) send("hidden"); });
   window.addEventListener("pagehide", () => send("left"));

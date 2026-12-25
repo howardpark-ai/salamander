@@ -379,6 +379,7 @@ function takeOverview(data) {
   renderNote();
   render();
   laneRender();
+  if (!sp.lane && agentsShown() && typeof perfShown === "function") perfShown("overview:painted");
 }
 async function load() {
   const done = window.SalaLive?.reading?.("overview");

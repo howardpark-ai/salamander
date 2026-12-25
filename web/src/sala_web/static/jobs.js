@@ -582,6 +582,7 @@ function render() {
   }
   box.replaceChildren(...sections(rows).map(sectionEl));
   if (!rows.length && !noRows) { empty.hidden = false; empty.textContent = tl("jobs.empty"); }   // not when the reading failed: the note above says so, an empty list would be a false answer
+  if (jb.active && !jb.data.pending && typeof perfShown === "function") perfShown("jobs:painted");
 }
 
 /* one section: its heading with the job count, its table (own header, own rows) and, at a phone's width, its own list */
