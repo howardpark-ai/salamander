@@ -70,6 +70,44 @@
   });
 })();
 </script>
+<!-- the reads the view of this address draws from, asked for now: above the stylesheets, so they wait for no sheet and no script. The app's first fetch of
+     each address takes the answer asked here (fetch is wrapped, before signin.js wraps it, so signin.js hears every answer handed over). An answer that is
+     not a 2xx, a request that failed, and an answer nothing took within EARLY_MS are dropped, and the address is asked as it is without this script -->
+<script>
+(function () {
+  // <early-words> (the tests run what is between these two markers in node)
+  var EARLY_MS = 20000;
+  // the reads of the view at `path` (under the app's root); none for any other address (the chat view asks for its own, further down)
+  var earlyReads = function (path) {
+    var all = ["api/config", "api/prefs", "api/lane-names"];
+    if (path === "overview") return all.concat("api/sessions", "api/overview");
+    if (path === "jobs" || /^jobs\/[^\/]+(\/on\/[^\/]+)?$/.test(path)) return all.concat("api/jobs");
+    if (/^s\/.+$/.test(path)) return all.concat("api/sessions");
+    return [];
+  };
+  // fetch, giving each of `answers` (address -> the promise of its answer, or of null) to the first plain read of its address
+  var earlyFetch = function (real, base, answers, born, now) {
+    return function (input, init) {
+      var url = typeof input === "string" ? new URL(input, base).href : "", got = answers.get(url);
+      if (!got || (init && (init.method || init.body || init.redirect))) return real(input, init);
+      answers.delete(url);
+      if (now() - born > EARLY_MS) return real(input, init);
+      return got.then(function (r) { return r || real(input, init); });
+    };
+  };
+  // </early-words>
+  var tag = document.querySelector("base[href]"), top = new URL("./", document.baseURI).pathname, at = location.pathname;
+  // a link of before has its view after "#" (address.js): nothing is asked for it here
+  if (location.hash || !window.fetch) return;
+  var path = at.indexOf(top) === 0 ? at.slice(top.length) : tag && tag.dataset.pages !== undefined ? at.slice(1) : "";
+  var real = window.fetch.bind(window), answers = new Map();
+  earlyReads(path).forEach(function (u) {
+    var signal = window.AbortSignal && AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined;
+    answers.set(new URL(u, document.baseURI).href, real(u, { cache: "no-store", signal: signal }).then(function (r) { return r.ok ? r : null; }, function () { return null; }));
+  });
+  if (answers.size) window.fetch = earlyFetch(real, document.baseURI, answers, Date.now(), Date.now);
+})();
+</script>
 <!-- installable as an app (the manifest, the icons, sw.js registered by app.js). use-credentials: the manifest is
      fetched with the Cloudflare Access cookie; without it the fetch gets the login redirect and Chrome sees none.
      theme-color: the page background of the theme in use (style.css --bg), one meta per colour scheme, so the status

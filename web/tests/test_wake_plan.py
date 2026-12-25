@@ -186,3 +186,22 @@ def test_a_live_session_is_not_changed_by_a_plan_that_names_it(world):
     rows = world.overview([live_row(os.getpid(), "demo-live", LIVE_UUID)])
     assert rows["demo-live"]["lane"] == "subscription-1" and rows["demo-live"]["status"] == "idle" and "sleeping" not in rows["demo-live"]
     assert rows[NAME]["lane"] == "subscription-1"
+
+
+def test_sala_is_asked_beside_the_board_reads_not_after_them(world):
+    """On a cold server both take a second or more: the wake plans do not wait for stackshot's roles to be in."""
+    world.sleeper()
+    world.plan({"name": NAME, "conversation": UUID, "since": SINCE, "lane": "api", "model": "opus", "effort": None, "env": {}})
+    # a roles command that answers once it has seen sala asked, and says whether it did before giving up
+    saw = world.tmp / "saw"
+    wait = ("import os, pathlib, sys, time\n"
+            "asked, saw = sys.argv[1:]\n"
+            "end = time.time() + 5\n"
+            "while time.time() < end and not os.path.exists(asked):\n"
+            "    time.sleep(0.02)\n"
+            "pathlib.Path(saw).write_text(str(os.path.exists(asked)))\n"
+            "print('{\"sessions\": {}}')\n")
+    settings = world.settings()
+    settings.roles_cmd = [sys.executable, "-c", wait, str(world.dir / "record.jsonl"), str(saw)]
+    r = TestClient(create_app(settings)).get("/api/overview").json()["sessions"]
+    assert saw.read_text() == "True" and r[0]["lane"] == "api", r
