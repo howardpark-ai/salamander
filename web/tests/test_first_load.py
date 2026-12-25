@@ -17,7 +17,7 @@ from sala_web.config import Settings
 KEPT = "private, max-age=31536000, immutable"
 REFERENCE = re.compile(r'(?:src|href)="(static/[^"]+\.(?:js|css)\?[^"]*)"')
 LATE = re.compile(r'<script type="text/late" data-src="static/([^"?]+)')
-LIBRARIES = {"vendor/marked.min.js", "vendor/purify.min.js", "vendor/cm6-composer.min.js"}
+LIBRARIES = {"vendor/marked.min.js", "vendor/marked-cjk-friendly.js", "vendor/purify.min.js", "vendor/cm6-composer.min.js"}
 
 
 @pytest.fixture
