@@ -38,8 +38,10 @@ perfMark("app.js start");
 
 /* ---------- the open record (README "Timing") ----------
    Always on, for the owner: one record a page load in the timing log, so a slow open can be read after the fact. Numbers, fixed step
-   names and the build only: no address, session or item name, or page text. Sent once: when the history has painted, when the page is
+   names, the build, the page's route name and phone or desktop: no address, query, session or item name, or page text. Sent once: when the history has painted, when the page is
    hidden or left, or after 60 s. */
+// the view the launch opened (init's `opening`), for the record below: only its route's name leaves the page
+let openedView = "";
 (function openRecord() {
   if (document.documentElement.dataset.owner === "0") return;
   try { if (localStorage.getItem("sala.debug.timing") === "1") return; } catch { /* no storage: recorded */ }   // the recorder above has it all
@@ -48,6 +50,11 @@ perfMark("app.js start");
   const load = Math.random().toString(36).slice(2, 8);
   const controlled = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
   const ms = (x) => Math.round(x || 0);
+  const landed = window.SalaAddress ? SalaAddress.here() : "";
+  const device = window.matchMedia("(max-width: 760px)").matches ? "phone" : "desktop";
+  // a view's route by a fixed list of names: nothing of its query, id or title can come through
+  const ROUTES = { s: "session", sessions: "overview", chat: "chat", board: "board", side: "side", search: "search", lane: "lane", jobs: "jobs", job: "job", machines: "machines", usage: "usage", new: "new", harness: "harness" };
+  const route = (view) => (view === "" ? "home" : ROUTES[(/^#([a-z]+)/.exec(view) || [])[1]] || "other");
   let long = 0, longMs = 0, sent = false;
   try {
     new PerformanceObserver((l) => { for (const e of l.getEntries()) { long++; longMs += e.duration; } }).observe({ type: "longtask", buffered: true });
@@ -70,7 +77,7 @@ perfMark("app.js start");
         if (e.transferSize) { res.fetched++; res.bytes += e.transferSize; }
         res.slowest = Math.max(res.slowest, ms(e.duration));
       }
-      const body = JSON.stringify([{ name: "open", load, why, t: ms(performance.now()), version: (document.querySelector('meta[name="sala-web-version"]') || {}).content || "",
+      const body = JSON.stringify([{ name: "open", load, why, page: route(openedView || landed), device, t: ms(performance.now()), version: (document.querySelector('meta[name="sala-web-version"]') || {}).content || "",
         type: n ? n.type : "", controlled, nav: n ? { responseStart: ms(n.responseStart), responseEnd: ms(n.responseEnd), dcl: ms(n.domContentLoadedEventStart), load: ms(n.loadEventEnd) } : null,
         at, counts, res, longtasks: { count: long, ms: ms(longMs) } }]);
       fetch("api/debug/timing", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true, cache: "no-store" }).catch(() => {});
@@ -4016,30 +4023,35 @@ function tailStart(messages) {
 // the older rows of a tail shown newest first, while they are still being built: calling it puts them all in at once
 let drawingOlder = null;
 const drawOlderNow = () => drawingOlder?.();
-// built detached a slice at a time, so the page answers meanwhile, then put in above the first screen in one step
+// rows built detached a slice at a time, so the page answers meanwhile: `build(n)` builds up to n more and says whether any are left, and `done` then puts
+// them in above the first screen in one step. `live` false: the thread is not this one any more. The chat session's thread is drawn this way too (chatlayer.js)
+function inSlices(live, build, done) {
+  const finish = () => {
+    if (!live()) return;
+    drawingOlder = null;
+    build(Infinity);
+    done();
+  };
+  const step = () => {
+    if (!live()) return;
+    if (build(OLDER_SLICE)) setTimeout(step, 0);
+    else finish();
+  };
+  drawingOlder = finish;
+  requestAnimationFrame(() => setTimeout(step, 0));   // after the first screen has been painted
+}
 function drawOlder(chat, mark, messages, then) {
   const frag = document.createDocumentFragment(), tools = new Map();
   let at = 0;
-  const build = (n) => { for (const end = Math.min(at + n, messages.length); at < end; at++) renderMessage(messages[at], { into: frag, tools, older: true }); };
-  const finish = () => {
-    if (mark.parentNode !== chat) return;   // another session, or this one drawn again: none of these rows goes in
-    drawingOlder = null;
-    build(messages.length);
+  const build = (n) => { for (const end = Math.min(at + n, messages.length); at < end; at++) renderMessage(messages[at], { into: frag, tools, older: true }); return at < messages.length; };
+  inSlices(() => mark.parentNode === chat, build, () => {   // false: another session, or this one drawn again, and none of these rows goes in
     const keep = !chatScroll.pinned && state.tab === "chat" ? scrollAnchor() : null;
     mark.replaceWith(frag);
     then();
     if (keep) restoreAnchor(keep);
     else if (chatScroll.pinned && state.tab === "chat") scrollToBottom();
     updateJump();
-  };
-  const step = () => {
-    if (mark.parentNode !== chat) return;
-    build(OLDER_SLICE);
-    if (at < messages.length) setTimeout(step, 0);
-    else finish();
-  };
-  drawingOlder = finish;
-  requestAnimationFrame(() => setTimeout(step, 0));   // after the first screen has been painted
+  });
 }
 function scheduleReopen(name) {
   clearTimeout(reopen.timer);
@@ -5972,6 +5984,7 @@ paintShellTip();
   // a phone or the installed app launched with no view: the view it was last on (a saved Session list is the Agents tab), else the default. A wide browser: the default
   const saved = bare && phoneOrApp() ? rememberedView() : "", last = saved === "#list" ? "#sessions" : saved;
   const opening = !bare ? here() : last === "#sessions" || hashName(last) !== null ? last : SalaAddress.fallback(!!chatSessionName());
+  openedView = opening;
   const wholeList = listWanted((window.SalaV3Advanced && SalaV3Advanced.route(opening)) || opening);
   if (wholeList) await lanes;
   const asked = wholeList ? await readList() : await loadSessionRows(window.SalaFirstRead && window.SalaFirstRead.rows);   // readList: a tab drawn above has asked already
