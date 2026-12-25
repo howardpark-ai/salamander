@@ -45,6 +45,7 @@ from . import promisewatch as PW
 from . import handoff as HO
 from . import notify as NF
 from . import stripsource as SS
+from . import access as ACS
 from . import apicredit as AC
 from . import appgoogle as AG
 from . import appsignin as AS
@@ -762,6 +763,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
             doc["name"] = display_name(await run_in_threadpool(_read_prefs, st.prefs_path), doc["email"])   # the header's name: the saved one, else the address before the @
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
 
+    async def tty_auth(request: Request) -> Response:
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
     async def put_account_name(request: Request) -> Response:
         # the display name of the signed-in account of THIS request, saved in the prefs under its address ("" takes the saved name away, the default shows again).
         # The address is the proxy's answer for the request's own cookie, never a field of the body: nobody sets another account's name
@@ -846,6 +850,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/config", config),
         Route("/api/avatar/{name}", avatar),
         Route("/api/account", api_account),
+        Route("/api/tty-auth", owned(tty_auth)),   # what the proxy asks before it hands /tty/ to ttyd (docs/web-proxy.md)
         Route("/api/account/name", put_account_name, methods=["PUT"]),
         Route("/sessions", sessions_page),
         *routes_reads.routes(st, settings, owned, _live_and_sleeping, reads),   # the read-only JSON APIs (routes_reads.py)
@@ -932,7 +937,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):
             await asyncio.wait_for(sender, GRACEFUL_SHUTDOWN_S - 1)   # a message being typed is finished; else it is left typing and a restart fails it, never sends it twice
 
-    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PrefixHeader), Middleware(OldAddress), Middleware(SG.SigninGuard, email_of=owners.signed_in)])   # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN
+    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PrefixHeader), Middleware(OldAddress), Middleware(SG.SigninGuard, email_of=owners.signed_in), Middleware(ACS.AccessGate, routes=routes, owners=owners)])   # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN; the owner's routes after it (access.py)
     app.state.settings = settings
     app.state.shutting_down = st.shutting_down
     app.state.build_version = build_version

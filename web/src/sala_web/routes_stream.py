@@ -34,6 +34,7 @@ from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
+from . import access as ACS
 from . import chatrendered as RN
 from . import livehub as LH
 from . import lanes as LN
@@ -204,6 +205,8 @@ def routes(st, settings, owners, notifier, own_pane, page_versions, *, live_and_
             if SG.required() and not owners.signed_in(request):
                 return None
             if is_key_door(request.headers) and not proxy_key_matches(request.headers):   # asked at the open (key_door_guard.py); the key can change under an open stream
+                return None
+            if not ACS.may_see(owners, request):      # asked at the open (access.py); the owner list can change under an open stream
                 return None
             owner = owners.is_owner(request)
             return owner, [t for t in watch if (owner or t not in OWNER_TOPICS) and (t not in CARD_SWITCH or card_on(CARD_SWITCH[t]))]

@@ -904,6 +904,7 @@ function chatBackRow(m, now) {
   row.line = m;
   row.meta = el("span", { class: "wait-meta" });
   row.wline.append(row.meta);
+  // a row of one topic (`topic`: the server joined the sends that replaced one another or stand on one topic) opens into its answers on a press, held or not
   const state = chatBackState(m);
   if (state === "held") {
     // a promised answer that is written and held back: the reply's first words (set as text: a reply may hold markup) and, when the server says so, a press that asks the
@@ -913,7 +914,7 @@ function chatBackRow(m, now) {
   }
   // a reply whose open the server took shows "Writing..." (quiet text, no press) for as long as the strip still lists it (pruneOpening)
   const writing = state === "held" && !!m.answer && chatView.opening.has(m.answer);
-  const pressable = state === "held" && !!m.answer && m.pressable === true && !writing;     // the server says which held reply a press may open
+  const pressable = !m.topic && state === "held" && !!m.answer && m.pressable === true && !writing;     // the server says which held reply a press may open
   if (pressable) { row.classList.add("pressable"); row.title = tl("chat.onit.pressHint"); }
   row.prepend(chatBackMark(writing ? "working" : state === "held" ? "ready" : state));
   row.wline.append(el("span", { class: "back-state " + (writing ? "working" : state === "held" ? "ready" : state), ...tx(writing ? "chat.onit.writing" : BACK_STATE_WORD[state]) }));
@@ -928,7 +929,7 @@ function chatBackRow(m, now) {
   } else {
     // the strip is on every page: a press on a line that has no press of its own, off its links and buttons, opens the chat (where the session's thread is) from any other page
     // a row of a request carries the prompt's uuid (`mid`), an arrived one its answer's too (`answer_mid`): the press opens the chat there and lights it (openAt, focusEntry)
-    // a row of several records opens into them on a press (the badge or the row); each entry then goes to its own prompt, or its answer once that arrived
+    // a row of several records opens into them on a press (the badge or the row); each entry then goes to its own prompt, its answer once that arrived, or opens its held reply
     row.addEventListener("click", (e) => { if (!(e.target.closest && e.target.closest("a, button"))) { if (m.n > 1) chatToggleReqs(row); else chatToPrompt(m); } });
   }
   if (m.n > 1) chatPaintReqs(row, now);
@@ -936,7 +937,7 @@ function chatBackRow(m, now) {
 }
 // the entries a merged row stands for (`reqs`, newest first), under the row while it is open: each is a button with its own words and time that goes to its prompt, or, when
 // the server says a press may open its held reply, opens that. Which rows are open is kept by the message's id (chatView.reqOpen), so a redraw of the list keeps them open.
-const chatReqKey = (m) => String(m.mid || m.id || "");
+const chatReqKey = (m) => String((m.topic ? m.id : m.mid || m.id) || "");      // a topic's own id: which message it answers may change as sends join it
 function chatToggleReqs(row) {
   const key = chatReqKey(row.line);
   if (chatView.reqOpen.has(key)) chatView.reqOpen.delete(key); else chatView.reqOpen.add(key);
@@ -1007,8 +1008,12 @@ function pressHeld(m) {
       if (u.openOrig) { u.openOrig.hidden = true; u.openOrig.replaceChildren(); }      // an open that was taken ends an earlier originals block
       chatView.opening.set(m.answer, Date.now());      // again:true too: it was sent before, and the row still waits for its end
       chatView.drawn = "";
-      if (Array.isArray(doc.released) && doc.released.length) showReleased(doc.released[0]);      // a held reply of a peer's turn: it is the newest message now, so the thread goes to it and lights it
-      chatGoChat();      // the fresh answer draws in the chat view: from another page the press takes him there (no-op where he is already)
+      // a held reply of a peer's turn is drawn where it was sent, so the thread goes there (`at`, the uuid it is drawn under) and lights it
+      if (Array.isArray(doc.released) && doc.released.length && chatEntryOn()) {
+        chatView.waitOpen = false;
+        paintChatWait();
+        openAt(d.session, doc.at || doc.released[0], { chat: true, answer: true });
+      } else chatGoChat();      // the fresh answer draws in the chat view: from another page the press takes him there (no-op where he is already)
     }))
     .catch(() => { u.onitNote.textContent = tl("chat.onit.pressFail"); })
     .finally(() => {
@@ -4142,16 +4147,19 @@ function openAt(name, uuid, place = null) {
   if (!uuid) { state.focusAt = null; go(at); return; }   // no entry to find: just the chat
   const pos = place && Number.isInteger(place.pos) ? place.pos : null;
   const f = state.focusAt = { name, uuid, pos, session: place ? place.session || null : null, answer: !!(place && place.answer), prompt: (place && place.prompt) || "" };
-  const open = state.selected === name && !!state.es;   // its chat is loaded already: no "reset" is coming
+  const open = state.selected === name && !!state.es, es = state.es;   // its chat is loaded already: no "reset" is coming
   go(at);
   if (open && state.focusAt === f) {
     drawOlderNow();
     const s = state.current;
     const here = $("#chat").querySelector(`:scope > .msg[data-uuid="${CSS.escape(uuid)}"]`);
     // a fresh reset, then openAround; the chat session's own layer reads any entry itself (what its thread keeps back, an earlier transcript's too)
-    // (no line, a push's link: only the chat session's layer can find it, and it reads the thread afresh when the view just changed)
-    if (!here && s && (pos !== null ? s.sessionId === f.session || inChatView(state.byName.get(name)) : inChatView(state.byName.get(name)))) selectSession(name, { force: true });
-    else focusEntry($("#chat"));
+    // (no line, a push's link: only the chat session's layer can find it, and it reads the thread afresh)
+    if (!here && s && (pos !== null ? s.sessionId === f.session || inChatView(state.byName.get(name)) : inChatView(state.byName.get(name)))) {
+      // the chat session's own layer reads the thread again itself: a stream opened again sends a "reset" that can land after the entry was lit and put the thread back at its end
+      if (!window.SalaThreadLayer || !SalaThreadLayer.takes(state.byName.get(name))) selectSession(name, { force: true });
+      else if (state.es === es) SalaThreadLayer.seek();   // go() opened a new stream: its "reset" reads, and looks then
+    } else focusEntry($("#chat"));
     return;
   }
   setTimeout(() => { if (state.focusAt === f) state.focusAt = null; }, 15000);   // the chat never loaded: forget it
@@ -4218,17 +4226,6 @@ function litAgain(chat) {
   if (!lit || Date.now() >= lit.until) return;
   const m = chat.querySelector(`:scope > .msg[data-uuid="${CSS.escape(lit.uuid)}"]`);
   if (m) m.classList.add("search-hit");
-}
-// a taken open released a held reply of a peer's turn (it is stamped with the time of the tap, so it is the newest message): the thread follows the bottom and lights it
-// for a moment (litAgain draws the light again when the message is drawn as another node). Safe on a page with no thread or a reply not on it: it only sets the state.
-function showReleased(uuid) {
-  const lit = state.lit = { uuid, until: Date.now() + 4000 };
-  chatScroll.pinned = true; chatScroll.unseen = false;
-  setTimeout(() => {
-    if (state.lit === lit) state.lit = null;
-    const chat = $("#chat");
-    if (chat) for (const x of chat.querySelectorAll(":scope > .msg.search-hit")) x.classList.remove("search-hit");
-  }, 4000);
 }
 
 const lastUuid = () => { const xs = $("#chat").querySelectorAll(":scope > .msg[data-uuid]"); return xs.length ? xs[xs.length - 1].dataset.uuid : null; };

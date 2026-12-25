@@ -56,11 +56,12 @@ from . import chatcausal as CC
 from . import chatstore as CS
 from . import chatunread as CU
 from . import config as CFG
+from . import readmarker as RM
 from . import sessionref as SR
 from . import transcript as TR
 
 log = logging.getLogger("sala.unread")
-FILE_NAME = "read-state.json"
+FILE_NAME = RM.FILE_NAME
 FORMAT_VERSION = 1
 MISS_RECHECK_S = 30       # a session whose transcript was not found is looked for again after this long
 PATH_CACHE_MAX = 500
@@ -131,20 +132,7 @@ class ReadState:
         stats: dict = {}
         return CU.count_since(path, self._owner(), since, strict, stats=stats, draw=CC.draw(path, self._owner()), cut=self._cut()), bool(stats.get("widened"))
 
-    @staticmethod
-    def _parse(path: Path) -> dict[str, dict]:
-        out: dict[str, dict] = {}
-        try:
-            saved = json.loads(path.read_text())
-            rows = saved.get("sessions") if isinstance(saved, dict) else None
-            for name, e in (rows.items() if isinstance(rows, dict) else ()):
-                if isinstance(name, str) and isinstance(e, dict) and isinstance(e.get("read"), (int, float)) \
-                        and not isinstance(e.get("read"), bool):
-                    seen = e.get("seen")
-                    out[name] = {"read": int(e["read"]), "seen": int(seen) if isinstance(seen, (int, float)) else 0, **({"store": True} if e.get("store") is True else {})}
-        except (OSError, ValueError):
-            pass   # no file yet, or an unreadable one: every session is on first sight again (read, never a flood of chips)
-        return out
+    _parse = staticmethod(RM.rows)
 
     def _load(self) -> dict[str, dict]:
         if self._sessions is None:

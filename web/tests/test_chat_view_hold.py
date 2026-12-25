@@ -474,31 +474,19 @@ def old_held_store(root, newer=60):
     return next(x["id"] for x in CS.lines(root, PEER_NAME) if x["body"] == ANSWER), base + 1000
 
 
-def test_a_released_old_reply_is_the_last_message_at_the_time_of_the_tap(tmp_path):
+def test_a_released_old_reply_is_drawn_where_it_was_sent(tmp_path):
     root, projects = plain(tmp_path, lambda r: None, lines=[TT.human("hello", 1), TT.assistant("Hi.", 2)])
     ident, was = old_held_store(root)
-    held = view(root, projects, n=40)
-    assert ANSWER not in repr(held["messages"])
-    tap = int(NOW) - 5
-    CSUP.add(root, [ident], now=tap, key="released")
-    page = view(root, projects, n=40)
-    last = page["messages"][-1]
-    assert last["uuid"] == ident and last["blocks"][0]["text"] == ANSWER
-    assert CV._stamp_ms(last) == tap * 1000 and tap * 1000 > was
-    assert [m["uuid"] for m in page["messages"]].count(ident) == 1
-    older = view(root, projects, n=40, before=page["before"])
-    assert ident not in [m["uuid"] for m in older["messages"]], "drawn once: not again where the store has it"
-
-
-def test_a_page_that_stops_short_of_the_end_keeps_a_released_reply_where_the_store_has_it(tmp_path):
-    root, projects = plain(tmp_path, lambda r: None, lines=[TT.human("hello", 1), TT.assistant("Hi.", 2)])
-    ident, was = old_held_store(root)
+    assert ANSWER not in repr(view(root, projects, n=200)["messages"])
     CSUP.add(root, [ident], now=int(NOW) - 5, key="released")
-    page = view(root, projects, n=10, after=0)
-    assert page["end"] is False, "the page is a middle one"
-    assert ident in [m["uuid"] for m in page["messages"]], "a page that is not the end does not lose the released reply"
-    tail = view(root, projects, n=10)
-    assert tail["messages"][-1]["uuid"] == ident, "the page that reaches the end still draws it at the bottom"
+    page = view(root, projects, n=200)
+    uuids = [m["uuid"] for m in page["messages"]]
+    assert uuids.count(ident) == 1
+    got = page["messages"][uuids.index(ident)]
+    assert got["blocks"][0]["text"] == ANSWER and CV._stamp_ms(got) == was
+    assert uuids.index(ident) < next(i for i, m in enumerate(page["messages"]) if "question 0" in repr(m))
+    assert ident not in [m["uuid"] for m in view(root, projects, n=10)["messages"]], "the newest page does not draw it at the bottom"
+    assert ident in [m["uuid"] for m in view(root, projects, n=10, after=0)["messages"]]
 
 
 def test_a_reply_released_before_the_log_kept_times_keeps_its_own_time(tmp_path):

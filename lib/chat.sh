@@ -2,7 +2,8 @@
 # `sala chat remove` close one promise record. Sourced by bin/salamander; the work is lib/chatlog.py and lib/chatdelivered.py (read-only) and lib/chatsettle.py (standard library).
 chat_usage() {
     cat <<'USAGE'
-usage: sala chat send --kind answer|urgent|news [--to q:<id>] [--interim] [--soon] [--reason TEXT]   (message on stdin)
+usage: sala chat send --kind answer|urgent|news [--to q:<id>] [--interim] [--soon] [--reason TEXT]
+                      [--replaces N,..] [--same-topic N,..] [--other-topic N,..]   (message on stdin)
        sala chat log --session NAME [--since T] [--until T] [--json]
        sala chat log --session NAME --check TEXT_OR_ID [--since T] [--until T]
        sala chat delivered --session NAME [--json] <message-id>...

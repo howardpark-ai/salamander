@@ -154,13 +154,12 @@ def test_an_account_that_is_not_the_owner_s_is_never_shown_a_job_s_name_in_the_t
     advanced_on(served)
     monkeypatch.setenv("SALA_OWNER_EMAILS", "owner@example.test")
     monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", "X-Test-Identity")
-    page.send("Page.addScriptToEvaluateOnNewDocument", {"source": RECORD})
-    for path in ("/jobs/nightly-sync", "/jobs/nightly-sync/on/box-b"):
-        load(page, served, path, t("Scheduled jobs"))
-    for path in ("/machines", "/usage", "/lane/api"):
-        load(page, served, path, t("Zed"))
-    moves(page, "#job=nightly-sync", t("Scheduled jobs"), t("Zed"))
-    moves(page, "#sessions", t("Overview"), t("Zed"))
+    for path in ("/jobs/nightly-sync", "/jobs/nightly-sync/on/box-b", "/machines", "/usage", "/lane/api"):
+        page.evaluate("window.__stale = true; ''")
+        page.send("Page.navigate", {"url": served["url"] + path})
+        arrived(page, path)
+        assert page.evaluate("document.body.textContent") == "owner only", path   # no page at all, so no title of the app's
+        assert "nightly" not in page.evaluate("document.title"), path
 
 
 def test_a_move_inside_the_page_titles_it_in_the_saved_language(page, served):

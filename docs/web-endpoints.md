@@ -34,7 +34,8 @@ none itself):
                                   (a row: {"kind": "row", "at", "text"}), at most 100 and 64 KB -> {"ok": true, "written": n}; each message once for the
                                   configured chat session (never named by the body) in <sala state>/chat-rendered.log. 404 with no chat session, 400 for a bad
                                   body, 413 too large, 429 over 60 reports a minute, 403 cross-origin, 415 without application/json
-  POST /api/chat/open             a click on the head "Reply ready" row (chatopen.py): {"uuid"} of the held reply; only the head of the held queue (409 names the oldest, 404 not held).
+  POST /api/chat/open             a click on a "Reply ready" row: a held send is released in place -> {ok, again: false, opened, released: [ids], at: the id the
+                                  thread draws it under}. Otherwise a click on the head row (chatopen.py): {"uuid"} of the held reply; only the head of the held queue (409 names the oldest, 404 not held).
                                   With a live chat session it types ONE prompt through the outbox (cid "open-<uuid>": a double click is one turn): `[open-reply <8 of the uuid>]`,
                                   the time now, one sentence of instruction and the original messages the reply answered (read as /api/chat/ready does), quoted, cut to 800
                                   characters, at most 25, markers neutralized, and asks the session to end with the addressed marker naming those ids. The held reply is superseded
@@ -55,7 +56,7 @@ none itself):
                                   request names a session. ?replies=1 adds the rest of a reply (the page's layer sends it): sent images, asked questions,
                                   an API error's line and an interrupt. ?entry=<pos>[&session=<claude session id>] (alone) gives the one message at a Search
                                   result's line, kept back or not, from the session's transcript or another of its folder -> {session, messages: [it] or [], entry: true}.
-                                  Read-only
+                                  Read-only. changed: {id: {by, at, folded, waiting}} names the sent messages a later one replaced (deliveryqueue.py)
   GET  /manifest.webmanifest      the web app manifest (the page is installable as an app; static/manifest.webmanifest)
   GET  /sw.js                     the service worker, at the root so its scope is the whole site (static/sw.js)
   GET  /mockup/<n>                the old address of a design page (mockup.py): a 302 to the canvas on the board when SALA_CANVAS_FORWARD is on and
@@ -425,7 +426,8 @@ none itself):
   GET  /api/spawn/status          ?op=<id> -> the queued operation's state from sala's own marker (queued, running, waiting,
                                   done, stuck, …) and its result line; while it is queued, also what it waits behind
                                   ("behind": [{op, verb, arg, state}], "behind_line": "Waiting behind 2 retires …");
-                                  owner only, except that any account gets {op, state, result} for a wake operation
+  GET  /api/tty-auth              204 for the owner, 403 for anyone else: the proxy's question before /tty/ (with SALA_OWNER_EMAILS set, every
+                                  route but the sign-in's doors and the public files is the owner's: access.py)
   POST /api/debug/<kind>          a record, or a list of them, from a page -> one JSON line each in
                                   state_dir/<kind>-debug.log (temporary; debuglog.py): "timing", where a page
                                   load's milliseconds went (timingdebug.py); 204

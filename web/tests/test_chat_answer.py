@@ -53,7 +53,7 @@ def test_the_shared_script_and_the_layer_hand_over_in_one_place_each():
                     "if (window.SalaAnswerFrame) SalaAnswerFrame.strip(u.waitList, waiting, chatWaitRow);"]
     assert [line for line in code("app.js") if "chatWaitRow(w)" in line] == ["else u.waitList.replaceChildren(...waiting.map((w) => chatWaitRow(w)));"]
     assert [line for line in code("chatlayer.js") if "SalaAnswerFrame" in line] == [
-        "const under = window.SalaAnswerFrame ? SalaAnswerFrame.thread(drawn.map(([m]) => m), redraw) : null;"]
+        "const under = window.SalaAnswerFrame ? SalaAnswerFrame.thread(drawn.map(([m]) => m).filter((m) => !folded(m.uuid)), redraw) : null;"]
     for f in sorted(STATIC.glob("*.js")):
         if f.name not in ("app.js", "chatlayer.js", "chatanswer.js", "v3-item.js", "v3-strip.js"):
             assert "SalaAnswerFrame" not in f.read_text(encoding="utf-8"), f.name

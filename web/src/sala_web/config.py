@@ -428,14 +428,18 @@ def _optional_path(name: str) -> Path | None:
     return Path(v) if v else None
 
 
+def web_state_dir() -> Path:
+    """sala-web's state folder (the read markers, the saved usage answers)."""
+    return Path(_web_setting("SALA_WEB_STATE_DIR") or _state_home() / "sala-web")
+
+
 @dataclass
 class Settings:
     # SALA_WEB_SOCKET pins the socket path. Under socket activation the
     # path is the socket unit's ListenStream=, which install.sh --web writes from the same setting.
     socket: Path = field(default_factory=lambda: Path(
         _web_setting("SALA_WEB_SOCKET") or _runtime_dir() / "sala-web" / "sala-web.sock"))
-    state_dir: Path = field(default_factory=lambda: Path(
-        _web_setting("SALA_WEB_STATE_DIR") or _state_home() / "sala-web"))
+    state_dir: Path = field(default_factory=web_state_dir)
     # THE OLD SOCKET PATHS, kept working for one release after the units were renamed (README, *Renamed units*): at start
     # each is made a symlink to the socket it stands for, when its parent directory exists. install.sh --web and deploy.sh
     # set them (a drop-in of sala-web.service) on an install that ran the units under their old name; unset = nothing.

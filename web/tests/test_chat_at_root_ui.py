@@ -62,6 +62,10 @@ def fronted(monkeypatch, tmp_path):
                 return await answer(send, 404)
             if path == "/runners.json":   # the board's own answer to whether this viewer may open its runners page (the sidebar's Runners entry): not this one
                 return await answer(send, 403)
+            if path == "/audit/status":   # the board's own answer to whether this viewer is its admin (the menu's Audits row): not this one
+                return await answer(send, 403)
+            if path == "/projects":   # the board's own projects page, asked for because the count feed names no board: this board has none
+                return await answer(send, 404)
             if path.startswith("/sessions/"):
                 inner = dict(scope, path=path[len("/sessions"):], raw_path=scope["raw_path"][len("/sessions"):])
             elif PAGES.fullmatch(path):

@@ -108,12 +108,14 @@ def test_no_page_route_is_served_the_bare_app_name(env):
     assert {"/", "/chat", "/board", "/overview", "/search", "/terminal"} <= set(served), served
 
 
-def test_an_account_that_is_not_the_owner_s_is_told_no_name_its_page_would_keep_from_it(env, monkeypatch):
+def test_an_account_that_is_not_the_owner_s_is_given_no_page_and_so_no_name(env, monkeypatch):
     monkeypatch.setenv("SALA_OWNER_EMAILS", OWNER)
     monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
     save(env, v3Advanced=True)
     with TestClient(A.create_app(env)) as client:
-        assert {a: title(client, a, AS_OTHER) for a in NOT_OWNER} == {a: f"{n} \u00b7 sala" for a, n in NOT_OWNER.items()}
+        for address in NOT_OWNER:
+            r = client.get(address, headers=AS_OTHER)
+            assert (r.status_code, r.text) == (403, "owner only"), address
         assert title(client, "/jobs/nightly-sync", AS_OWNER) == "nightly-sync \u00b7 sala"
         refused = client.get("/terminal?arg=shell-demo", headers=AS_OTHER)
         assert refused.status_code == 403 and "shell-demo" not in refused.text
