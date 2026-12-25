@@ -31,6 +31,7 @@ SLOW = "slow=1"                     # a fragment asked with this query takes a w
 AUDIT_ANSWER = (202, "audit cued", "text/plain")   # what POST /audit/now answers: status, body, content type
 ROOT_LIST = False                   # a test with the board at the origin's root sets True: the list and the audit answer there too
 ROOT_BOARD = "team"                 # with ROOT_LIST, the board's name at the origin's root: its account and list pages answer as a board with the `/` shell does (root_page)
+OWN_NAME = ROOT_BOARD               # the board's name the count feed reports at the origin's root; "" leaves it out, as a board from before the feed named it
 STALE = False                       # a test sets True: the account pages' header says its updated time is old
 NAMED = ""                          # a test sets a board's name: the board under BASE answers at /<name>/... too, and a shell asking without the name is redirected there
 AUDITS_ASKED = []                   # one entry per POST to /audit/now
@@ -114,6 +115,9 @@ def page(request: Request) -> Response:
     named = bool(NAMED) and (path == f"/{NAMED}" or path.startswith(f"/{NAMED}/"))
     if named:
         path = path[len(NAMED) + 1:] or "/"
+    if path == "/open-counts.json":
+        own = {"board": OWN_NAME} if OWN_NAME and not request.url.path.startswith(BASE) else {}
+        return JSONResponse({"mine": 0, "active": 0, "release": 0, "waiting": 0, "total": 0, **own})
     if path == "/audit/status":
         if AUDIT_STATUS != 200:
             return Response("refused", status_code=AUDIT_STATUS, media_type="text/plain")
@@ -151,7 +155,7 @@ def add_board_stub(app) -> None:
     """The stub's routes, in front of the app's own (a path of the stub is no page of the app)."""
     if not hasattr(app, "router"):   # a test that wraps the app (a proxy in front) serves no board
         return
-    for at in ("/fragment-routes.json", "/infra/{key}", "/audit/status", "/elsewhere/open"):   # outside the board's folder: 404 unless a test asks (page)
+    for at in ("/fragment-routes.json", "/infra/{key}", "/audit/status", "/open-counts.json", "/elsewhere/open"):   # outside the board's folder: 404 unless a test asks (page)
         app.router.routes.insert(0, Route(at, page))
     for at in (f"/{ROOT_BOARD}", f"/{ROOT_BOARD}/{{rest:path}}", "/projects", "/closed", "/landed", "/audits", "/runners"):
         app.router.routes.insert(0, Route(at, root_page))
