@@ -26,7 +26,7 @@ address, history"; `tests/test_back_button.py`, `tests/test_back_rule_ui.py`).
   brief, a project's page, Open items, Closed, Projects, Search, Runners, Audits). A canvas is framed, and so are a page
   the list does not name and one the board answers with anything but a fragment. A board with no list that can be read
   leaves the home and an item page as fragments and every other page framed.
-- **A fragment has no side panel, so the shell draws its ways on** above every such page but the home and an item's:
+- **A fragment has no side panel, so the shell draws its ways on** above every such page but the home, an item's and its brief:
   Projects and, when `<board>/audit/status` answers (the board's admin), Audits (that page has the side panel's
   other cards) and, while it says the audit is on, Audit now (`POST <board>/audit/now`). The Audits page gets Projects
   alone: it has its own Audit now buttons. A page redirected off the
