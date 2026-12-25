@@ -205,6 +205,11 @@ was created with, and those hold the words of the moment of creation; before `pa
 them back, so a page made before the saved language arrived (or in the other language) showed English over a Korean page. `tests/test_composer_words.py`
 holds the cause (a model of `resetDoc` running the real functions in node) and `tests/test_composer_words_ui.py` the page.
 
+**Bold beside Korean, Chinese and Japanese letters.** Plain CommonMark leaves `**"x"**` as asterisks when a Korean letter
+follows with no space, so the page takes the emStrong tokenizer of `marked-cjk-friendly` (MIT), vendored as
+`static/vendor/marked-cjk-friendly.js` with its version and notice in the file's head; `tests/test_cjk_emphasis_ui.py`
+holds it.
+
 ### The bundle
 
 `static/vendor/cm6-composer.min.js` is CodeMirror 6 (`@codemirror/state` 6.7.6, `view` 6.43.13, `commands` 6.11.1, with
