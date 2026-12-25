@@ -314,6 +314,6 @@ def test_every_function_the_press_path_calls_is_declared_at_the_top_level_of_the
     declared = set(re.findall(r"^\s*(?:async\s+)?function\s+(\w+)\s*\(", app, re.M))
     press = app[app.index("function pressHeld("):app.index("function drawOriginals(")]
     called = {n for n in re.findall(r"(?<![.\w])(\w+)\(", press) if n in declared and n not in ("pressHeld",)}
-    assert {"showReleased", "drawOriginals", "chatGoChat"} <= called
+    assert {"openAt", "drawOriginals", "chatGoChat"} <= called
     missing = called - _app_scope()
     assert not missing, f"called by pressHeld but not declared at the top level of app.js: {sorted(missing)}"

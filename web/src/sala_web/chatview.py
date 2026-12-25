@@ -10,7 +10,9 @@ THE MESSAGES, in time order.
      (the store keeps the line); one to the owner's own message is.
      A held reply stays held however old it is, until the owner reads or answers it (a release).
      A message the chat session sent (`sala chat send`) is drawn whatever started its turn, when the queue shows it (deliveryqueue.send_states): one that waits on
-     its "answer ready" row is not drawn until a tap, and one the owner's next message withdrew is not drawn at all.
+     its "answer ready" row is not drawn until a tap, and one the owner's next message withdrew is not drawn at all. A released one is drawn where it was sent.
+     A message another send replaced stays where it was sent and is listed in `changed` {uuid: {"by": the uuid of the one in its place, "at": that one's time,
+     "folded": replaced while unread, "waiting": the new one still waits}}: the page folds or marks it (chatstore.changed_sends).
   2. A store line that the transcript also holds (same words, same role, within MATCH_MS) is drawn as the transcript's message: its uuid, time, cards, images
      and files. An owner's line is compared and drawn without Claude Code's pasted_content wrapper and any system-reminder block (the transcript drops them
      too), so a line with an image chip or a paste is the transcript's message and never drawn twice, tags and all. A line the transcript does not hold (the relayed answer, a recovered one, a web message not yet delivered) is built from the line alone, its uuid
@@ -332,11 +334,11 @@ def sent_lines(state_dir: Path, session: str, owner: str) -> list[tuple[str, int
     """(id, ts in ms, words as drawn) of each line `sala chat send` wrote that the chat session's thread draws, oldest first, from the live window the thread
     itself reads: what a search matches as that session's messages (search.py)."""
     rows = CS.lines(Path(state_dir), session)
-    queued = CS.send_states(rows, SUP.released_at(state_dir))
+    queued, changed = CS.send_states(rows, SUP.released_at(state_dir)), CS.changed_sends(rows, SUP.released_at(state_dir))
     mark = CT._mark_re(owner)
     out = []
     for ln in _lines(rows, mark):
-        if ln.sent and ln.shown and ln.words and queued.get(ln.r["id"], DQ.SHOWN) == DQ.SHOWN:
+        if ln.sent and ln.shown and ln.words and _draws(ln.r["id"], queued, changed):
             m = _built(ln.r, ln.role, mark)
             if m is not None:
                 out.append((ln.r["id"], ln.ts, _words(m)))
@@ -507,34 +509,13 @@ def _older(*, name, sess, path, owner, n, pos, host, cache, rest, state_dir, web
     return _finish({"session": name, "busy": bool(working and CTH.is_open(path, sess.session_id, owner)), "before": _cursor_of(cursor), "start": start}, got, host)
 
 
-def _released_tail(vis: list[_Line], state_dir, n: int) -> list[_Line]:
-    """The lines of `vis` a tap released (chatsuperseded.released_at) at or after the start of the newest page (n lines): they are drawn at the time of the tap, at
-    the bottom of the live page, so the owner sees the reply they asked for; a release older than that page leaves its line where the store has it."""
-    got = SUP.released_at(state_dir) if state_dir is not None else {}
-    if not got or not vis:
-        return []
-    start = vis[-n:][0].ts
-    return [ln for ln in vis if ln.r["id"] in got and got[ln.r["id"]] * 1000 >= start]
-
-
-def _with_released(kept: list[dict], tail: list[_Line], copies: dict[int, dict], mark, when: dict) -> list[dict]:
-    """`kept` with the replies of `tail` (`_released_tail`) put in by the time of their tap: the transcript's message of the line, or the line built alone, stamped
-    with that time. A new list."""
-    out = list(kept)
-    stamps = [_stamp_ms(m) for m in out]
-    for ln in sorted(tail, key=lambda x: (when[x.r["id"]], x.seq)):
-        m = copies.get(id(ln))
-        m = _built(ln.r, ln.role, mark) if m is None else dict(m)
-        if m is None:
-            continue
-        at_ms = int(when[ln.r["id"]]) * 1000
-        m["ts"] = _iso(at_ms)
-        at = len(out)
-        while at > 0 and stamps[at - 1] > at_ms:
-            at -= 1
-        out.insert(at, m)
-        stamps.insert(at, at_ms)
-    return out
+def _draws(lid: str, states: dict, changed: dict) -> bool:
+    """Whether the queue leaves the store line `lid` on the screen: a shown send and every line that is no send, and a send folded behind the one that replaced
+    it (chatstore.changed_sends) once it showed or the new one does."""
+    if states.get(lid, DQ.SHOWN) == DQ.SHOWN:
+        return True
+    got = changed.get(lid)
+    return bool(got and got["folded"] and got["drawn"])
 
 
 def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, after, host: str, cache: dict, rest: bool = False,
@@ -550,9 +531,9 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
     mark = CT._mark_re(owner)
     rows = CS.lines(Path(state_dir), name) if state_dir is not None else []
     lines = _lines(rows, mark)
-    queued = CS.send_states(rows, SUP.released_at(state_dir))
+    queued, changed = CS.send_states(rows, SUP.released_at(state_dir)), CS.changed_sends(rows, SUP.released_at(state_dir))
     for ln in lines:
-        if queued.get(ln.r["id"], DQ.SHOWN) != DQ.SHOWN:      # a send that waits on its ready row, or that his message withdrew
+        if not _draws(ln.r["id"], queued, changed):      # a send that waits on its ready row, that his message withdrew, or folded and never shown
             ln.shown = False
     cut = _cursor(before) if before is not None else None
     if not lines:       # no store line: the transcript alone, as the old path draws it
@@ -567,14 +548,6 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
                       lines=lines, store_start=store_start)
     vis = [ln for ln in lines if ln.shown and ln.words]
     quiet = not vis and any(ln.role == "user" and not ln.shown for ln in lines)      # cancelled lines alone: the transcript is still read
-    tail = _released_tail(vis, state_dir, n) if before is None else []      # a reply a tap released: drawn at the tap, at the bottom (the live page)
-    if tail:
-        gone = {id(ln) for ln in tail}
-        rest_vis = [ln for ln in vis if id(ln) not in gone]
-        if after is not None and sum(1 for ln in rest_vis if ln.seq > _cursor(after)) > n:
-            tail = []      # this page stops short of the end: the reply stays where the store has it, and the page that reaches the end draws it at the bottom
-        else:
-            vis = rest_vis
     # the page's store lines, and the time it covers: from its first line to the next page's first
     if before is not None:
         older = [ln for ln in vis if ln.seq < cut]
@@ -642,9 +615,9 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
         kept.insert(at, m)
         stamps.insert(at, ln.ts)
 
-    if tail and at_end:
-        kept = _with_released(kept, tail, {id(ln): all_msgs[i] for i, ln in matched.items()}, mark, SUP.released_at(state_dir))
     kept = _fold_files(kept, _file_lines(lines))
+    # a released reply stands where it was sent, above newer lines: `pinned` keeps it in an open page when one read before the tap arrives after it (the stream's)
+    kept = [{**m, "pinned": True} if m.get("uuid") in opened else m for m in kept]
     open_ = bool(working and path is not None and CTH.is_open(path, sess.session_id, owner))
     doc: dict = {"session": name, "busy": bool(working and open_)}
     if after is not None:
@@ -665,4 +638,7 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
         doc.update(before=back, start=start)
         if before is None:
             doc["offset"] = last_seq
+    if changed:      # every replaced send, not this page's alone: an old message the page already holds is folded or marked by the newest read
+        # a send is drawn under its store id (`_match` gives it no transcript copy), so these are the uuids the page holds
+        doc["changed"] = {old: {"by": c["by"], "at": _iso(c["at"]), "folded": c["folded"], "waiting": c["waiting"]} for old, c in changed.items()}
     return _finish(doc, kept, host)

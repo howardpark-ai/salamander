@@ -9,13 +9,15 @@ import os
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 CHECK_TIMEOUT = 60
 
-USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>] [--interim] [--soon] [--reason TEXT] <<'MSG'
+USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>] [--interim] [--soon] [--reason TEXT]
+                      [--replaces N,..] [--same-topic N,..] [--other-topic N,..] <<'MSG'
        the message, in the words the owner reads
        MSG
 
@@ -30,6 +32,12 @@ USAGE = """usage: sala chat send --kind answer|urgent|news [--to q:<id>] [--inte
                     board item is followed there and keeps no chat row open
   --soon            he has to decide within the hour
   --reason TEXT     why it is urgent (one line, 3 characters or more)
+
+  While an answer, urgent or news message is unread, a send that leaves it unnamed is refused, stores nothing and lists it with its number N. Name each:
+  --replaces N,..     yours takes its place. First write into yours everything in it that still holds; an unread one then folds behind a link to yours.
+                      Not with --interim. A message already read may be named too: it stays, marked as changed.
+  --same-topic N,..   both stay valid, on one topic
+  --other-topic N,..  both stay valid, on separate topics
 
   An answer or news sent after another answer waits on its "answer ready" row until he taps it; urgent and --soon show at once. His next message withdraws what
   still waits; a promise row stays open. A send of a scheduled turn shows at once, whatever its kind.
@@ -49,8 +57,50 @@ class Refused(Exception):
     """A message that is not stored (exit 1)."""
 
 
+class Listed(Exception):
+    """A refusal whose text is complete as it is (exit 1)."""
+
+
+DECLARE = ("--replaces", "--same-topic", "--other-topic")
+FULL_MAX, PEEK = 2000, 300      # how much of an unread message the refusal shows: one on the new message's board item, any other
+
+
+def quoted(text: str, limit: int) -> str:
+    """`text` cut to `limit` characters as indented lines, control characters out."""
+    text = "".join(c for c in text if c == "\n" or c.isprintable())
+    return "\n".join("  | " + line for line in (text[:limit] + (" [cut]" if len(text) > limit else "")).split("\n"))
+
+
+def listed(e, zone, now_ms: int) -> str:
+    """The refusal of chatstore.Unread: what to do, then each unread message (those on the new message's board item first and whole, then newest first), then
+    up to 3 read ones on that item."""
+    from datetime import datetime
+
+    from sala_web import promiselink as PL
+    today = datetime.fromtimestamp(now_ms / 1000, zone).date()
+
+    def one(r: dict, word: str) -> str:
+        at = datetime.fromtimestamp(r["ts"] / 1000, zone).astimezone(zone)
+        day = "" if at.date() == today else f"{at:%b} {at.day} "
+        item = PL.item_in(r["body"])
+        head = "  ".join(x for x in (str(r["seq"]), f"{day}{at:%H:%M} {at.tzname()}", item or "no item", word) if x)
+        return f"{head}\n{quoted(r['body'], FULL_MAX if e.item and item == e.item else PEEK)}"
+    unread = sorted(e.unread, key=lambda r: (not (e.item and PL.item_in(r["body"]) == e.item), -r["seq"]))
+    n = len(unread)
+    out = [f"sala chat send: refused, nothing stored: {n} unread {'message is' if n == 1 else 'messages are'} not named. Name each in a flag and send again.",
+           "  --replaces N,..     yours takes its place. First write into yours everything in it that still holds.",
+           "  --same-topic N,..   both stay valid, one topic.",
+           "  --other-topic N,..  both stay valid, separate topics.", ""]
+    for r in unread:
+        out.append(one(r, ", ".join(w for w in ("new since your last try" if e.again else "", e.states.get(r["id"], "")) if w)))
+    if e.related:
+        out += ["", f"Already read, on {e.item} (name one in --replaces if yours changes it; naming is optional):"]
+        out += [one(r, "read") for r in e.related]
+    return "\n".join(out)
+
+
 def parse(argv: list[str]) -> dict:
-    opts = {"kind": "", "to": None, "interim": False, "soon": False, "reason": ""}
+    opts = {"kind": "", "to": None, "interim": False, "soon": False, "reason": "", "replaces": [], "same_topic": [], "other_topic": []}
     args = list(argv)
     while args:
         a = args.pop(0)
@@ -63,6 +113,15 @@ def parse(argv: list[str]) -> dict:
                     raise Wrong(f"{name} needs a value")
                 value = args.pop(0)
             opts[name[2:]] = value
+        elif name in DECLARE:
+            if not eq:
+                if not args:
+                    raise Wrong(f"{name} needs a value")
+                value = args.pop(0)
+            got = value.split(",")
+            if not all(n.isascii() and n.isdigit() for n in got):
+                raise Wrong(f"{name} takes message numbers, comma-separated")
+            opts[name[2:].replace("-", "_")] += [int(n) for n in got]
         else:
             raise Wrong(f"unknown argument '{a}' (the message goes on stdin)")
     if opts["kind"] not in ("answer", "urgent", "news"):
@@ -73,6 +132,11 @@ def parse(argv: list[str]) -> dict:
         raise Wrong("--kind urgent needs --reason with at least 3 characters")
     if opts["to"] and (not opts["to"].startswith("q:") or len(opts["to"]) < 3):
         raise Wrong("--to takes q:<id>, the id of a promise")
+    if opts["interim"] and opts["replaces"]:
+        raise Wrong("an 'on it' replaces nothing: give --replaces to the answer itself")
+    named = [n for f in DECLARE for n in set(opts[f[2:].replace("-", "_")])]
+    if len(named) != len(set(named)):
+        raise Wrong("a message number goes in one of --replaces, --same-topic and --other-topic")
     return opts
 
 
@@ -118,7 +182,7 @@ def send(opts: dict) -> str:
     if not state_dir:
         raise Refused("SALA_STATE_DIR is not set")
     sys.path.insert(0, str(HERE.parent / "web" / "src"))
-    from sala_web import chatstore as CS, config as CFG, promises as PM, tz
+    from sala_web import chatstore as CS, config as CFG, promises as PM, readmarker as RM, tz
     state = Path(state_dir)
     name = caller(state)
     if not CS.enabled():
@@ -131,9 +195,15 @@ def send(opts: dict) -> str:
         zone = tz.zone()
     except Exception:      # noqa: BLE001 - as the hooks: no zone is the process's own
         zone = None
-    rid, wrote = CS.write_send(state, name, body, send=opts["kind"], owner=CFG.owner_name(), interim=opts["interim"], soon=opts["soon"],
-                               reason=opts["reason"], to_id=(opts["to"] or "")[2:], zone=zone, transcript=transcript())
-    if opts["to"] is not None and not any(r["id"] == rid and r.get("kept") for r in CS.lines(state, name)):
+    try:
+        rid, wrote = CS.write_send(state, name, body, send=opts["kind"], owner=CFG.owner_name(), interim=opts["interim"], soon=opts["soon"],
+                                   reason=opts["reason"], to_id=(opts["to"] or "")[2:], zone=zone, transcript=transcript(), replaces=opts["replaces"],
+                                   same_topic=opts["same_topic"], other_topic=opts["other_topic"], read_ms=RM.marker(CFG.web_state_dir(), state, name))
+    except CS.Unread as e:
+        raise Listed(listed(e, zone, int(time.time() * 1000))) from e
+    except CS.NoSuchSend as e:
+        raise Wrong(str(e)) from e
+    if opts["to"] is not None and not any(r["id"] == rid and opts["to"][2:] in (r.get("kept") or []) for r in CS.lines(state, name)):
         print(f"sala chat send: warning: --to '{opts['to']}' names no open promise of this session; the message is stored and closes no row", file=sys.stderr)
     promise = f"\npromise open: answer it with --to q:{rid}" if opts["interim"] and any(r["id"] == rid for _, r in PM.open_of(state, name)) else ""
     if not wrote:
@@ -153,6 +223,9 @@ def main(argv: list[str]) -> int:
     except Wrong as e:
         print(f"sala chat send: {e}\n{USAGE}", file=sys.stderr)
         return 2
+    except Listed as e:
+        print(e, file=sys.stderr)
+        return 1
     except (Refused, ValueError) as e:
         print(f"sala chat send: refused, nothing stored: {e}", file=sys.stderr)
         return 1

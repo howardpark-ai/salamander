@@ -176,7 +176,12 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
                 ids = PWA.release_ids(state_dir, name, held, uuid)
                 if ids is not None:
                     CS.add(state_dir, ids, key="released")
-                    return 200, {"ok": True, "again": False, "opened": uuid, "released": ids}
+                    try:      # the uuid the thread draws the tapped reply under: the page goes there
+                        at = PWA.drawn_ids(state_dir, name, {uuid}, sess, settings.projects_dir, owner, {}).get(uuid, uuid)
+                    except Exception as e:      # noqa: BLE001 - the release is written: the page then aims at the store's own id
+                        log.warning("chat/open: the released reply's place not read: %s", type(e).__name__)
+                        at = uuid
+                    return 200, {"ok": True, "again": False, "opened": uuid, "released": ids, "at": at}
             first = frozenset()
             if sess is not None:      # a session that is not listed at all has no transcript to read the queue from: the original is still given back
                 queue = CC.held(path, owner, state_dir)

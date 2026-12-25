@@ -55,8 +55,8 @@ window.SalaThreadLayer = (() => {
     return keepPinned(held, { items: held.items.slice(0, i - k).filter((m) => !named.has(m.uuid)).concat(next), before: held.before, start: held.start });
   }
 
-  // A reply the thread pins at the bottom (`pinned`: older than the page, or pressed, and not drawn yet; chatthread.py) stays where it was drawn for as long as this
-  // thread is open: once the page has drawn and reported it the server stops sending it, and it must not vanish from the screen then. Put back after the message
+  // A reply the thread pins (`pinned`: older than the page, or pressed, and not drawn yet; chatthread.py. Or released, chatview.py) stays where it was drawn for as
+  // long as this thread is open: once the page has drawn and reported it the server stops sending it, and it must not vanish from the screen then. Put back after the message
   // that stood before it.
   function keepPinned(held, merged) {
     const have = new Set(merged.items.map((m) => m.uuid));
@@ -84,6 +84,7 @@ window.SalaThreadLayer = (() => {
   const fresh = () => ({ name: null, early: false, adopted: false, gone: false, sid: null, items: [], before: null, start: false, loaded: false, busy: false, ending: null,
     reading: false, again: false, soon: 0, retry: 0, later: 0, laterAt: null, delay: RETRY_MS, readAt: 0, failed: false,
     olderBusy: false, olderFailed: false, olderAt: 0, focusing: false, hit: null, nodes: new Map(),
+    changed: {}, unfolded: new Set(),   // the sends another replaced (the newest read's `changed`), and the folded ones he has opened
     drawn: false, tail: null });   // tail: while the older messages are still being built, the uuid of the first one on screen
   let st = fresh();
   let ui = null;     // the layer's own elements and observers, made once
@@ -239,6 +240,7 @@ window.SalaThreadLayer = (() => {
       // a final reply waits for its Stop hooks (chatthread.py): no stream event comes when they pass or the wait is over, so the page asks again when the answer says
       clearTimeout(mine.later); mine.later = 0; mine.laterAt = typeof page.later === "number" ? page.later : null;
       if (mine.laterAt !== null && !carried() && !document.hidden) mine.later = setTimeout(() => { mine.later = 0; if (mine === st) soon(); }, Math.max(mine.laterAt, 0.5) * 1000);
+      mine.changed = page.changed || {};
       mine.busy = !!page.busy; mine.loaded = true; mine.failed = false; mine.delay = RETRY_MS;
       // the transcript's copy of a message takes its pending bubble's place
       // a thread drawn ahead merges nothing until the stream has taken it over: then the first read asked after that offers every message of the owner's to
@@ -272,6 +274,17 @@ window.SalaThreadLayer = (() => {
     done?.();
     if (mine.again) soon();
     if (!mine.early) settleFocus();
+  }
+  // app.js openAt, for an entry not drawn here (a reply released into a place already read, a push's link): the thread is read afresh, as after a reset, and
+  // settleFocus looks for the entry in it. A newest page alone would not fill a place in the middle of what is held
+  function seek() {
+    const { name, sid } = st;
+    clear();
+    st.name = name; st.sid = sid;
+    chatScroll.pinned = true; chatScroll.unseen = false;
+    wire();
+    render();
+    refresh();
   }
   // the page before the oldest message held; false when none was added
   async function loadOlderThread() {
@@ -344,9 +357,26 @@ window.SalaThreadLayer = (() => {
       b.caption ? el("div", { class: "cl-file-cap" }, ...linkNodes(b.caption)) : null);
   }
   const OWN = { question: askedNode, answer: answeredNode, file_sent: fileNode };   // the blocks renderMessage draws nothing for
+  // the line of a send another one replaced (`changed`, chatview.py): "Changed", and a press on the new answer's time goes to it (one that waits on its ready row
+  // is opened from there, pressHeld). Replaced before he read it, "Changed" opens and folds the old words; read already, they stay as they were
+  function changedNode(uuid, change) {
+    const at = Date.parse(change.at), today = CHAT_YMD.format(at) === CHAT_YMD.format(Date.now());
+    const time = today ? CHAT_HM.format(at) : sleptAt(change.at);
+    const word = !change.folded ? el("span", { class: "cl-changed-word", ...tx("chat.changed") })
+      : el("button", { type: "button", class: "cl-changed-word", "aria-expanded": String(st.unfolded.has(uuid)), ...tx("chat.changed"), onclick: (e) => {
+        const open = !st.unfolded.has(uuid);
+        if (open) st.unfolded.add(uuid); else st.unfolded.delete(uuid);
+        e.currentTarget.setAttribute("aria-expanded", String(open));
+        e.currentTarget.closest(".msg").classList.toggle("cl-open", open);
+      } });
+    const go = () => (change.waiting ? pressHeld({ answer: change.by }) : openAt(st.name, change.by, { chat: true, answer: true }));
+    return el("div", { class: "cl-changed" }, word, el("span", { "aria-hidden": "true", text: "\u00b7" }),
+      el("button", { type: "button", class: "cl-changed-new", ...tx("chat.changed.new", { time }), onclick: go }));
+  }
+  const folded = (uuid) => !!st.changed[uuid]?.folded;
   // a message's node, drawn by the session view's own renderMessage and kept while the message is unchanged
   function nodeOf(m) {
-    const sig = JSON.stringify(m), have = st.nodes.get(m.uuid);
+    const change = st.changed[m.uuid], sig = JSON.stringify(change ? [m, change] : m), have = st.nodes.get(m.uuid);
     if (have && have.sig === sig) return have.node;
     const frag = document.createDocumentFragment();
     renderMessage(m, { into: frag, older: true });
@@ -368,6 +398,14 @@ window.SalaThreadLayer = (() => {
       node.prepend(el("div", { class: "cl-borrowed-note", ...tx("chat.hit.borrowed") }));
     }
     if (m.recovered && node) node.append(el("div", { class: "cl-recovered-note", ...tx("chat.recovered") }));   // the reconcile job wrote it from the transcript (chatview.py)
+    if (change && node) {
+      if (!change.folded) node.append(changedNode(m.uuid, change));
+      else {
+        node.classList.add("cl-folded");
+        node.classList.toggle("cl-open", st.unfolded.has(m.uuid));
+        node.prepend(changedNode(m.uuid, change));
+      }
+    }
     st.nodes.set(m.uuid, { sig, node });
     return node;
   }
@@ -485,7 +523,7 @@ window.SalaThreadLayer = (() => {
     const from = st.tail === null ? 0 : Math.max(all.findIndex((m) => m.uuid === st.tail), 0);
     const drawn = all.slice(from).map((m) => [m, nodeOf(m)]).filter(([, node]) => node);
     // what the answer frames' part (chatanswer.js) puts under a reply that asks for a card of a waiting item (a card marker line): elements of their own, after the message's
-    const under = window.SalaAnswerFrame ? SalaAnswerFrame.thread(drawn.map(([m]) => m), redraw) : null;
+    const under = window.SalaAnswerFrame ? SalaAnswerFrame.thread(drawn.map(([m]) => m).filter((m) => !folded(m.uuid)), redraw) : null;      // a folded send asks for no card
     const messages = drawn.flatMap(([m, node]) => [node, ...((under && under.get(m.uuid)) || [])]);
     const paged = st.tail === null && st.loaded && st.before !== null && (messages.length > 0 || !st.start);
     const want = [...(paged ? [ui.older] : []), ...messages];
@@ -597,5 +635,5 @@ window.SalaThreadLayer = (() => {
     SalaI18n.onChange(paintOlder);   // every other word of the layer is rewritten by its data-i18n attribute
   }
 
-  return { takes, sync, early, holds, settling, drop, reword, reset, append, status, take, refresh, mergePage, withHit, onCard, cardAnswers };
+  return { takes, sync, early, holds, settling, drop, reword, reset, append, status, take, refresh, seek, mergePage, withHit, onCard, cardAnswers };
 })();

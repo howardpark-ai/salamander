@@ -84,6 +84,7 @@ from . import config as CFG
 from . import chatturns as CT
 from . import clientkind as CK
 from . import deliveryqueue as DQ
+from . import promiselink as PL
 from . import promises as PM
 from .readyauto import urgent_mark
 from . import transcript as TR
@@ -961,6 +962,30 @@ def _words_of(body) -> str:
     return _norm(SEND_LEAD.sub("", CT.split_label(CT.strip_markers(body if isinstance(body, str) else ""))[1], count=1))
 
 
+class Unread(ValueError):
+    """A send refused, nothing stored, because unread answers are not named. `unread`: their lines; `related`: up to 3 read ones on the same board item;
+    `item`: that item ("" for none); `states`: {id: deliveryqueue's state}; `again`: the call named some, so what is listed came since."""
+
+    def __init__(self, unread: list[dict], related: list[dict], item: str, states: dict, again: bool):
+        super().__init__(f"{len(unread)} unread answers are not named")
+        self.unread, self.related, self.item, self.states, self.again = unread, related, item, states, again
+
+
+class NoSuchSend(ValueError):
+    """A send names a number that is no sent message of this session."""
+
+
+def ids_of(r: dict, key: str) -> tuple:
+    """The line ids the stored line `r` lists under `key` (a send's "replaces", "same_topic", "folds"); () for none."""
+    v = r.get(key)
+    return tuple(i for i in v if isinstance(i, str)) if isinstance(v, list) else ()
+
+
+def declared(rows: list[dict], *keys: str):
+    """(id of a line, the ids it lists under `keys`) for each line of `rows` that lists any."""
+    return ((r["id"], got) for r in rows if (got := tuple(i for k in keys for i in ids_of(r, k))))
+
+
 def turn_ended(raw: list[dict]) -> bool:
     """Whether a turn_end comes after everything that reached the session in the raw lines `raw`: what runs now started with no input line."""
     ended = False
@@ -997,11 +1022,17 @@ def _sent_covers(sends: list[dict], text: str) -> bool:
 
 
 def write_send(root: Path, session: str, body: str, *, send: str, owner: str, interim: bool = False, soon: bool = False, reason: str = "",
-               to_id: str = "", zone=None, ts_ms: int | None = None, transcript: Path | None = None) -> tuple[str, bool]:
+               to_id: str = "", zone=None, ts_ms: int | None = None, transcript: Path | None = None, replaces: tuple = (), same_topic: tuple = (),
+               other_topic: tuple = (), read_ms: int | None = None) -> tuple[str, bool]:
     """Store a message the chat session sends (`sala chat send`): (its line id, True when this call wrote it). `to_id`: a promise record id; an open one of this
     session goes in `kept` (it closes when the chat draws the line), any other in `reply_to`. `interim` opens a promise record with the line. The same words already
     sent in this turn with the same `to_id`, `interim` and `soon` (for urgent: the same urgent message, reason included): that line's id and False. Raises ValueError for a message that is refused and OSError when the line or its record cannot be written; either
-    way nothing is stored. `transcript`: the calling session's (`_at_once`)."""
+    way nothing is stored. `transcript`: the calling session's (`_at_once`).
+    UNREAD ANSWERS. A sent answer, urgent or news message the owner has not read (it waits, or it was drawn after `read_ms`, the read marker) must be named by its
+    number in `replaces`, `same_topic` or `other_topic`, else Unread. A replaced one that is unread is folded (deliveryqueue.fold) and the promises it kept go to
+    the new line; a replaced one already read is only marked. "Unread" is decided under the store's lock, so no answer slips in between."""
+    if interim and replaces:
+        raise ValueError("an 'on it' replaces nothing: give --replaces to the answer itself")
     if any(i != to_id for i in CT.kept_ids(body)):
         raise ValueError("name the promise with --to q:<id>, not with a kept marker")
     body = CT.split_label(CT.strip_markers(body))[1].strip()
@@ -1024,10 +1055,10 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
     if len(body) > CT.TEXT_MAX:
         raise ValueError(f"the message is over {CT.TEXT_MAX} characters")
     extra: dict = {"send": send, **({"soon": True} if soon else {}), **({"reason": reason} if reason else {})}
-    kept = None
+    kept: list[str] = []
     if to_id:
         if any(rec["id"] == to_id for _, rec in PM.open_of(root, session)):
-            kept = [to_id]
+            kept.append(to_id)
         else:
             extra["reply_to"] = to_id
     had: list[str] = []
@@ -1041,7 +1072,8 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
             log.warning("chat store: the transcript could not be read: %s", type(e).__name__)
 
     def repeats(r: dict) -> bool:
-        if (r.get("reply_to") or (r.get("kept") or [""])[0], r.get("label") == "pre-answer", bool(r.get("soon"))) != (to_id, interim, soon):
+        own = next((k for k in r.get("kept") or [] if k not in ids_of(r, "inherited")), "")      # a promise taken over from a folded answer is no --to
+        if (r.get("reply_to") or own, r.get("label") == "pre-answer", bool(r.get("soon"))) != (to_id, interim, soon):
             return False
         if send == "urgent":
             return r.get("send") == "urgent" and _norm(r.get("body")) == _norm(body)
@@ -1055,9 +1087,41 @@ def write_send(root: Path, session: str, body: str, *, send: str, owner: str, in
             had.extend(r["id"] for r in _turn_sends(raw, ends=False) if r["id"] in open_ids and repeats(r))
         if had:
             return had[0]
+        declare(raw)
         if _in_scheduled_turn(raw) or _at_once(root, session, raw, code, ts_ms, marks):
             extra["at_once"] = True
         return None
+
+    def declare(raw: list[dict]) -> None:
+        """Refuse a send that leaves an unread answer unnamed, else put what it declares on the line."""
+        rows = _fold(raw)
+        sends = {r["seq"]: r for r in rows if r.get("src") == "send" and r.get("kind", "text") == "text" and r["status"] == "ok" and type(r.get("seq")) is int}
+        named = {*replaces, *same_topic, *other_topic}
+        if gone := named - sends.keys():
+            raise NoSuchSend(f"no sent message of this session has the number {', '.join(map(str, sorted(gone)))}")
+        states = send_states(rows, SUP.released_at(root))
+
+        def unseen(r: dict) -> bool:
+            state = states.get(r["id"])
+            return state == DQ.WAITING or state == DQ.SHOWN and read_ms is not None and r["ts"] > read_ms
+        answers = [r for r in sends.values() if r.get("label") != "pre-answer"]      # an "on it" is no answer: nothing has to be said about it
+        missing = [r for r in answers if unseen(r) and r["seq"] not in named]
+        if missing:
+            item = PL.item_in(body)
+            related = [r for r in answers if item and states.get(r["id"]) == DQ.SHOWN and not unseen(r) and r["seq"] not in named and PL.item_in(r["body"]) == item]
+            raise Unread(missing, related[-3:][::-1], item, states, bool(named))
+        for key, numbers in (("replaces", replaces), ("same_topic", same_topic)):
+            if numbers:
+                extra[key] = [sends[n]["id"] for n in dict.fromkeys(numbers)]
+        folded = [sends[n] for n in dict.fromkeys(replaces) if unseen(sends[n])]
+        if not folded:
+            return
+        extra["folds"] = [r["id"] for r in folded]
+        open_ids = {rec["id"] for _, rec in PM.open_of(root, session)}
+        taken = list(dict.fromkeys(k for r in folded for k in r.get("kept") or [] if k in open_ids and k not in kept))
+        if taken:      # the row of a promise a folded answer kept closes when the chat shows the answer in its place
+            kept.extend(taken)
+            extra["inherited"] = taken
 
     def opened(line: dict, stem: str) -> None:
         PM.open_for(root, session, line, stem)
@@ -1560,10 +1624,28 @@ def chat_code(r: dict) -> str:
 
 
 def send_states(rows: list[dict], released: dict) -> dict[str, str]:
-    """{id: deliveryqueue.SHOWN, WAITING or WITHDRAWN} of the sends in `rows` (`lines`' rows); empty, and nothing is read, when there is none."""
+    """{id: deliveryqueue.SHOWN, WAITING, WITHDRAWN or FOLDED} of the sends in `rows` (`lines`' rows); empty, and nothing is read, when there is none."""
+    return DQ.fold(_queue_states(rows, released), declared(rows, "folds"))
+
+
+def _queue_states(rows: list[dict], released: dict) -> dict[str, str]:
+    """send_states by the queue alone: a folded send has the state it would have had."""
     if not any(r.get("src") == "send" for r in rows):
         return {}
     return DQ.send_states(((r["id"], r["ts"] if type(r.get("ts")) is int else 0, chat_code(r)) for r in rows if r.get("kind") == "text"), released)
+
+
+def changed_sends(rows: list[dict], released: dict) -> dict[str, dict]:
+    """{id of a replaced send: {"by": the id of the send in its place (deliveryqueue.successors), "at": that one's time in ms, "folded": replaced while unread,
+    "waiting": the new one waits on its "answer ready" row, "drawn": the chat draws the old one (it showed before, or the new one shows)}}."""
+    if not any(r.get("replaces") for r in rows):
+        return {}
+    queue = _queue_states(rows, released)
+    states = DQ.fold(queue, declared(rows, "folds"))
+    at = {r["id"]: r.get("ts") for r in rows}
+    return {old: {"by": new, "at": at[new], "folded": states[old] == DQ.FOLDED, "waiting": states[new] == DQ.WAITING,
+                  "drawn": DQ.SHOWN in (queue[old], states[new])}
+            for old, new in DQ.successors(queue, declared(rows, "replaces")).items() if old in queue and new in queue}
 
 
 def read(root: Path, session: str, archive: bool = False) -> list[dict]:

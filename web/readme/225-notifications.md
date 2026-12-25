@@ -32,6 +32,8 @@ What is sent:
   waiting row. A reply of a turn the owner typed, and of a scheduled turn, sends as before;
 - the reply to a **scheduled turn** (`[scheduled-turn]`).
 
+**A replaced message changes its notification.** When the chat session replaces a sent message whose notification is still out (`--replaces`, *The chat session*), the notification is sent again under its tag, without sound, with the new message's first line; a replacement that rings by itself is not sent twice. Only with the preview set to the first line, and not in quiet hours or while a page is visible (then at a later round).
+
 **A handled notice leaves.** When an item goes off the Your move list (answered, step ticked, withdrawn, completed,
 parked) on any device, its notification is withdrawn, and the item rings again if it comes back. An item is off the list
 only when its board was read and does not hold it. A reply's notification is withdrawn the same way once the owner has opened that

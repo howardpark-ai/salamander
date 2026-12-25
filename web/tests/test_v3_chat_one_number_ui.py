@@ -31,6 +31,14 @@ def rows(working: int = 0, ready: int = 0, arrived: int = 0) -> list[dict]:
              **({"answer_mid": f"m-{i}"} if s == "arrived" else {})} for i, s in enumerate(states, 1)]
 
 
+def topic_row() -> dict:
+    """One row of one topic: an answer ready that two of its entries stand for, another answer ready, and one being prepared (three answers)."""
+    now = int(time.time())
+    reqs = [{"id": f"r-{i}", "text": f"Ask {i}", "sent": now - 60 * i, "state": "answer-ready" if answer else "working", **({"answer": answer} if answer else {})}
+            for i, answer in enumerate(("u-1", "u-1", "u-2", None), 1)]
+    return {"id": "u-1", "text": "Ask 1", "state": "answer-ready", "answer": "u-1", "sent": now - 60, "topic": True, "n": len(reqs), "reqs": reqs}
+
+
 def set_state(browser, unread: int, loose: int | None, motion: list[dict]) -> None:
     """The chat session's unread count and api/chat's rows and `unreadLoose` changed in the page, and both drawn again."""
     browser.evaluate("(() => { const s = state.byName.get(%r); s.unread_count = %d; s.unread = %s; renderSidebar(); const d = Object.assign({}, chatView.data, { motion: %s }); delete d.unreadLoose; chatMarks(Object.assign(d, %s)); })(); ''"
@@ -69,6 +77,8 @@ def test_the_chat_row_shows_one_number_of_what_waits_in_chat(served, browser, mo
     check(browser, size, "1")                    # the row went from being prepared to ready: its unread reply adds no second
     set_state(browser, 3, None, rows(ready=2))
     check(browser, size, "3")                    # a server that does not tell them apart: the larger, so none counts twice
+    set_state(browser, 0, 0, [topic_row(), *rows(working=1)])
+    check(browser, size, "4")                    # a topic's one row counts its answers, the one being prepared too
     set_state(browser, 7, 7, rows(ready=4))
     check(browser, size, "9+")
     set_state(browser, 0, 0, [])
@@ -79,4 +89,5 @@ def test_the_chat_row_shows_one_number_of_what_waits_in_chat(served, browser, mo
     assert wait_for(browser, f"{BAND}.includes('· 5')", 10.0), browser.evaluate(BAND)
     if size == PHONE:
         assert wait_for(browser, "!document.body.classList.contains('side-open')", 10.0), "the drawer closes under the tap"
-    assert wait_for(browser, f"JSON.stringify({NUMBERS}) === JSON.stringify(['5'])", 10.0), browser.evaluate(NUMBERS)
+        open_drawer(browser)                     # a closed drawer hides its numbers .18 s later (style.css): they are read with it open again
+    check(browser, size, "5")

@@ -30,6 +30,10 @@ once when the last chat line is the owner's or an interim one, or there is none,
 "answer ready" row. One that showed when it was stored stays shown (`at_once`: it queues as an urgent one does); every send of a scheduled turn is stored so. A tap releases a waiting one; the owner's next message withdraws what still waits (its promise record is not touched). A reply the Stop stored
 before any send, or beside one, is a chat line for this rule and is itself decided by `decide`.
 
+REPLACED AND SAME TOPIC (`fold`, `successors`, `topics`): a send may declare which earlier sends it replaces and which it stands beside on the same topic
+(chatstore.write_send). The unread ones it replaced are FOLDED: never counted, rung, listed or released; the chat draws one line that leads to the new one. A
+declaration counts only while the declaring line is not withdrawn: a new answer nobody can see replaces nothing.
+
 This module is pure: it reads no file, no clock and no global, and imports nothing of the app.
 """
 
@@ -106,7 +110,7 @@ def decide(reply: ReplyFacts, ctx: Ctx) -> Decision:
     return Decision(DELIVER, OPEN_GATE)
 
 
-SHOWN, WAITING, WITHDRAWN = "shown", "waiting", "withdrawn"
+SHOWN, WAITING, WITHDRAWN, FOLDED = "shown", "waiting", "withdrawn", "folded"
 
 
 def send_states(lines, released) -> dict[str, str]:
@@ -138,6 +142,48 @@ def send_states(lines, released) -> dict[str, str]:
         if i in state:
             state[i] = SHOWN      # tapped after the last line, or after his message had withdrawn it
     return state
+
+
+def fold(state: dict, declared) -> dict[str, str]:
+    """`state` (send_states) with the sends replaced while unread as FOLDED. `declared`: (id of a send, the ids it folded) in store order. A withdrawn send
+    stays withdrawn, folded or not, and a withdrawn send's own declaration is not counted."""
+    out = dict(state)
+    for lid, ids in declared:
+        if state.get(lid) != WITHDRAWN:
+            out.update({i: FOLDED for i in ids if state.get(i) in (SHOWN, WAITING)})
+    return out
+
+
+def successors(state: dict, declared) -> dict[str, str]:
+    """{replaced id: the id of the newest send that stands in its place}. `declared`: (id of a send, the ids it replaces) in store order; a withdrawn send's
+    declaration is not counted. A chain (b replaces a, c replaces b) leads each to its end."""
+    by: dict[str, str] = {}
+    for lid, ids in declared:
+        if state.get(lid) != WITHDRAWN:
+            by.update({i: lid for i in ids if i != lid})
+    for i in list(by):
+        seen = {i}
+        while by[i] in by and by[by[i]] not in seen:
+            seen.add(by[i])
+            by[i] = by[by[i]]
+    return by
+
+
+def topics(state: dict, declared) -> dict[str, str]:
+    """{id: the id that names its topic} for every send another is tied to: replacing it, or standing beside it on the same topic. `declared`: (id of a send,
+    the ids it ties to) in store order; a withdrawn send's declaration is not counted."""
+    up: dict[str, str] = {}
+
+    def root(i: str) -> str:
+        while up.setdefault(i, i) != i:
+            up[i] = up[up[i]]
+            i = up[i]
+        return i
+    for lid, ids in declared:
+        if state.get(lid) != WITHDRAWN:
+            for i in ids:
+                up[root(i)] = root(lid)
+    return {i: root(i) for i in list(up)}
 
 
 def head(queue: list) -> frozenset:

@@ -1389,8 +1389,9 @@ def _sends(stored, *messages):
     """Each (kind, words[, interim]) of `messages` sent by `sala chat send`, with a tick after each: the bodies rung."""
     rung = []
     for kind, words, *interim in messages:
+        named = tuple(r["seq"] for r in CS.lines(stored.settings.sala_state_dir, NAME) if r.get("src") == "send")      # as other topics: one of them may wait
         CS.write_send(stored.settings.sala_state_dir, NAME, words, send=kind, interim=bool(interim), reason="writes fail" if kind == "urgent" else "", owner="Rowan",
-                      ts_ms=int((stored.clock + 0.1) * 1000))
+                      ts_ms=int((stored.clock + 0.1) * 1000), other_topic=named)
         rung += [m["body"] for m in stored.tick()]
     return rung
 
@@ -1429,6 +1430,36 @@ def test_news_never_rings(stored):
 def test_a_send_rings_whatever_started_the_turn(stored, started):
     stored.put("delivered", started, later=0)
     assert _sends(stored, ("answer", "The build is green.")) == ["The build is green."]
+
+
+def _send(stored, words, kind="answer", **declared) -> str:
+    """One `sala chat send` of `words` just after the rig's clock: its line id."""
+    return CS.write_send(stored.settings.sala_state_dir, NAME, words, send=kind, reason="writes fail" if kind == "urgent" else "", owner="Rowan",
+                         ts_ms=int((stored.clock + 0.1) * 1000), **declared)[0]
+
+
+def _seq(stored, rid) -> int:
+    return next(r["seq"] for r in CS.lines(stored.settings.sala_state_dir, NAME) if r["id"] == rid)
+
+
+def test_a_notice_still_out_takes_the_words_of_the_answer_that_replaced_it_without_sound(stored):
+    stored.put("typed", "when is the deploy?", later=0)
+    a = _send(stored, "Deploy at three.")
+    [first] = stored.tick()
+    _send(stored, "Deploy moved to five.", replaces=(_seq(stored, a),))      # it waits on its ready row: it rings nothing of its own
+    got = stored.tick()
+    assert [(m["body"], m["tag"], m.get("silent"), m["url"]) for m in got] == [("Deploy moved to five.", first["tag"], True, first["url"])]
+    assert stored.tick() == [] and stored.tick(later=600) == []
+
+
+def test_a_replacement_that_rings_is_not_sent_a_second_time(stored):
+    stored.put("typed", "when is the deploy?", later=0)
+    a = _send(stored, "Deploy at three.")
+    stored.tick()
+    b = _send(stored, "Deploy is off.", kind="urgent", replaces=(_seq(stored, a),))
+    [got] = stored.tick()
+    assert got["body"].endswith("Deploy is off.") and not got.get("silent") and got["url"] == f"chat?notice={quote(b, safe='')}#m={quote(b, safe='')}"
+    assert stored.tick() == [] and stored.tick(later=600) == []
 
 
 def test_two_replies_between_two_ticks_ring_once_and_a_later_one_rings_again(stored):
