@@ -432,26 +432,24 @@ def test_a_large_answer_comes_gzipped_to_a_page_that_takes_it(live):
     assert got(zipped, "board") == got(bare, "board") == live.board
 
 
-def test_an_answer_goes_only_to_who_may_read_its_route(live, monkeypatch):
+def status_of(live: Live, path: str, headers: dict) -> int:
+    conn = http.client.HTTPConnection(urlsplit(live.url).netloc, timeout=10)
+    conn.request("GET", path, headers=headers)
+    code = conn.getresponse().status
+    conn.close()
+    return code
+
+
+def test_an_answer_goes_to_the_owner_alone_as_its_route_says_it(live, monkeypatch):
     monkeypatch.setenv("SALA_OWNER_EMAILS", OWNER)
     monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
     live.login_card("open")
     everything = ALL + ",overview,lane,quota,credit,spend,bedrock,gone"
-    extra = "&lane=api"
-    owner = live.open(watch=everything, headers={HEADER: OWNER}, page="page-owner", extra=extra)
-    assert owner.wait(lambda s: "logincard" in s.topics() and "gone" in s.topics()), owner.events
-    other = live.open(watch=everything, headers={HEADER: OTHER}, page="page-other", extra=extra)
-    opened(other, "rows,chat,board,config,dialog,overview,quota,credit,spend,bedrock")
-    time.sleep(1.5)
-    owners = {"push", "logincard", "usagecard", "lane", "gone"}
-    assert not owners & set(other.topics()), other.events
-    assert not owners & set(next(d for n, d in other.events if n == "version")["carries"])
-    for path in (f"/api/s/{live.pid}/logincard", f"/api/s/{live.pid}/usagecard", "/api/lanes/api", "/api/push/gone"):
-        assert route(live, path, {HEADER: OTHER})[0] == 403, path        # the routes' own answer to the same request
-    # what differs between the two readers of one topic is what the route says to each
-    for who, stream in ((OWNER, owner), (OTHER, other)):
-        for topic, path in (("rows", "/api/sessions"), ("chat", "/api/chat"), ("config", "/api/config"), ("overview", "/api/overview")):
-            assert plain(got(stream, topic)) == plain(route(live, path, {HEADER: who})[1]), (who, topic)
+    owner = live.open(watch=everything, headers={HEADER: OWNER}, page="page-owner", extra="&lane=api")
+    assert owner.wait(lambda s: {"rows", "chat", "config", "overview", "logincard", "gone"} <= set(s.topics())), owner.events
+    assert status_of(live, f"/api/stream?watch={everything}&page=page-other&pid={live.pid}&lane=api", {HEADER: OTHER}) == 403
+    for topic, path in (("rows", "/api/sessions"), ("chat", "/api/chat"), ("config", "/api/config"), ("overview", "/api/overview")):
+        assert plain(got(owner, topic)) == plain(route(live, path, {HEADER: OWNER})[1]), topic
 
 
 def test_a_render_through_the_view_door_is_given_no_answer(live):
@@ -471,6 +469,14 @@ def test_no_answer_leaves_a_sign_in_that_has_ended(live, monkeypatch):
     live.screen = DIALOG_PANE
     assert stream.ended.wait(6), stream.events[at:]
     assert "changed" not in stream.names(at), stream.events[at:]
+
+
+def test_a_stream_ends_when_its_reader_stops_being_the_owner(live, monkeypatch):
+    stream = live.open()
+    opened(stream)
+    monkeypatch.setenv("SALA_OWNER_EMAILS", "owner@example.test")
+    live.board = {"items": [], "note": "two"}
+    assert stream.ended.wait(6), stream.events
 
 
 def test_an_answer_the_guard_held_back_is_sent_when_its_topic_is_allowed_again(live, monkeypatch):
@@ -503,22 +509,16 @@ def test_the_key_door_stream_ends_when_the_proxy_key_changes(live, monkeypatch):
     assert stream.ended.wait(4), stream.events
 
 
-def test_the_owners_topics_are_the_owners_alone(live, monkeypatch):
+def test_another_account_holds_no_stream_and_only_the_owner_s_page_is_asked(live, monkeypatch):
     monkeypatch.setenv("SALA_OWNER_EMAILS", OWNER)
     monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
-    other = live.open(headers={HEADER: OTHER}, page="page-other")
-    opened(other, "rows,chat,board,config,dialog")
-    live.login_card("open")
-    time.sleep(1.5)
-    assert not {"push", "logincard", "usagecard"} & set(other.topics()), other.events
+    assert status_of(live, "/api/stream?watch=rows&page=page-other", {HEADER: OTHER}) == 403
     assert not live.presence.ask()           # only the owner's page is asked, as only it may POST api/push/presence
-    assert live.reads["logincard"] == 0 and "here" not in other.topics()
     owner = live.open(headers={HEADER: OWNER}, page="page-owner")
     opened(owner)
     asking = threading.Thread(target=live.presence.ask)
     asking.start()
     assert owner.wait(lambda s: "here" in s.topics(), timeout=3)
-    assert "here" not in other.topics()
     live.presence.beat("page-owner", True)
     asking.join(timeout=10)
 

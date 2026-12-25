@@ -271,7 +271,7 @@
 #                                      `ensure` asks the board host for the key once (over ssh; the answer goes straight into a 600 file under $SALA_STATE_DIR/agent-keys, never printed) and writes
 #                                      the pane's MCP config file; `header` prints the request headers for Claude Code's headersHelper; `revoke` revokes and deletes; `list` names only; `path` the config file
 #   salamander version | --version   print `sala <version>`: the release tag of this checkout (`v0.1.0`, or `v0.1.0-<n>-g<sha>` n commits after it), `sala unknown` with no tag (lib/version.sh)
-#   salamander web-identity      print the request headers a local caller of sala-web's socket sends when SALA_REQUIRE_SIGNIN is on (nothing when it is off; lib/web-identity.py)
+#   salamander web-identity      print the request headers a local caller of sala-web's socket sends so it is answered as the owner (nothing with SALA_REQUIRE_SIGNIN off and no SALA_OWNER_EMAILS; lib/web-identity.py)
 #   salamander view-door exec [--lang ko] -- <command>   run <command> with a read-only, loopback-only door to sala-web's signed-in pages for a headless render, only while it runs (lib/view-door.py)
 #   salamander config            print the effective configuration
 #

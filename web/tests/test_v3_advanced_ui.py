@@ -139,16 +139,6 @@ def test_switching_advanced_off_on_the_agents_tab_lands_on_the_usage_analysis(se
     assert wait_for(browser, "!!document.getElementById('ov-tab-sessions') && !!document.getElementById('ov-agents')", 20.0)
 
 
-def test_for_an_account_that_is_not_the_owner_the_overview_has_no_usage_analysis_and_its_address_closes(served, browser, monkeypatch):
-    add_peers(served)
-    save_advanced(served, False)   # saved as the owner, before the list is set: the prefs api answers 403 to any other account
-    monkeypatch.setenv("SALA_OWNER_EMAILS", "owner@example.test")   # a list is set and this visit carries no identity on it: the usage api answers 403 for it
-    open_at(browser, served, monkeypatch, "/v3/usage", DESKTOP, "light", doc=api_chat(), scripts=[SESSIONS_STUB], ready="")
-    assert wait_for(browser, f"{LEFT} && document.documentElement.dataset.ui === 'v3'", 20.0), browser.evaluate("location.href")
-    assert browser.evaluate("document.documentElement.dataset.owner") == "0"
-    assert found(browser, [*OVERVIEW_OFF_ABSENT, *USAGE_PIECES]) == []
-
-
 # ── the views ────────────────────────────────────────────────────────────────
 GATED = ["/v3/machines", "/v3/lane/api", "/v3/new", "/v3/side", "/v3/list"]
 LEFT = "!/^\\/(machines|usage|lane|new|side|list)(\\/|$)/.test(location.pathname)"
@@ -261,14 +251,13 @@ def test_the_search_request_from_v3_carries_the_scope_and_the_background_box(ser
 
 
 # -- the owner's accounts only (owner.py) ---------------------------------------------------
-def test_for_an_account_that_is_not_the_owner_the_switch_and_the_fleet_tools_are_not_in_the_page(served, browser, monkeypatch):
-    save_advanced(served, True)   # the saved setting is on (the owner's own, saved before the list is set): the page must still not show it
+@pytest.mark.parametrize("path", ["/v3/chat", "/v3/usage"])
+def test_an_account_that_is_not_the_owner_gets_no_page_and_so_none_of_the_pieces(served, browser, monkeypatch, path):
+    save_advanced(served, True)   # saved as the owner, before the list is set
     monkeypatch.setenv("SALA_OWNER_EMAILS", "owner@example.test")   # a list is set and this visit carries no identity on it
-    open_at(browser, served, monkeypatch, "/v3/chat", DESKTOP, "light", doc=api_chat(), scripts=[SESSIONS_STUB], ready=CHAT_READY)
-    assert browser.evaluate("document.documentElement.dataset.owner") == "0"
-    assert browser.evaluate("[document.getElementById('v3-advanced'), document.getElementById('v3-sec-advanced'), document.getElementById('v3-go-machines')].every((n) => n === null)")
+    browser.send("Page.navigate", {"url": served["url"] + path})
+    assert wait_for(browser, "!!document.body && document.body.textContent === 'owner only'", 20.0), browser.evaluate("location.href")
     assert found(browser, PIECES) == []
-    assert browser.evaluate("document.documentElement.hasAttribute('data-v3-advanced')") is False
 
 
 def test_for_the_owner_the_switch_and_the_fleet_tools_are_in_the_page(served, browser, monkeypatch):

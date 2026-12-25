@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""web-identity.py: the request headers a LOCAL caller of sala-web's unix socket sends so the sign-in guard lets it in (docs/web-proxy.md, *Require a sign-in*).
+"""web-identity.py: the request headers a LOCAL caller of sala-web's unix socket sends so it is answered as the owner (docs/web-proxy.md, *Local callers*).
 
 `sala web-identity` prints them one per line, `Name: value`, for curl's `-H @file` (feed it a process substitution, never argv) or any client that reads lines.
-With SALA_REQUIRE_SIGNIN off it prints nothing, so a caller that adds the output changes nothing while the guard is off. Nothing is printed either when
-the guard has no identity door to use here: SALA_OWNER_IDENTITY_HEADER is unset, or SALA_TRUSTED_PROXY_KEY_FILE is set and the file is empty or unreadable
+With SALA_REQUIRE_SIGNIN off and no SALA_OWNER_EMAILS it prints nothing: neither the sign-in guard nor the owner gate asks who it is. Nothing is printed either when
+there is no identity door to use here: SALA_OWNER_IDENTITY_HEADER is unset, or SALA_TRUSTED_PROXY_KEY_FILE is set and the file is empty or unreadable
 (the identity header would be ignored without the key, so sending it only adds noise). Always exits 0; a caller treats an empty output as "no headers".
 
 The identity is the one the guard already accepts (web/src/sala_web/owner.py): the header SALA_OWNER_IDENTITY_HEADER names, carrying the first address of
@@ -56,13 +56,14 @@ def setting(name: str) -> str:
 
 
 def headers() -> list[tuple[str, str]]:
-    if setting("SALA_REQUIRE_SIGNIN").strip().lower() not in ON_VALUES:
+    owners = setting("SALA_OWNER_EMAILS")
+    if setting("SALA_REQUIRE_SIGNIN").strip().lower() not in ON_VALUES and not re.search(r"[^,\s]", owners):
         return []
     name = setting("SALA_OWNER_IDENTITY_HEADER").strip()
     if not HEADER_RE.fullmatch(name):
         return []
     address = LOCAL_ADDRESS
-    for part in re.split(r"[,\s]+", setting("SALA_OWNER_EMAILS")):
+    for part in re.split(r"[,\s]+", owners):
         if EMAIL_RE.fullmatch(part.strip()):
             address = part.strip()
             break

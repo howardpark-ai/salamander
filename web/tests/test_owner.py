@@ -6,10 +6,8 @@ Held, no browser (the page's side is test_v3_advanced_ui.py):
     a request with no identity is not; an identity that is not on the list is not;
   - the identity is, in this order: the app's session cookie (its own check), the forwarded identity header when SALA_OWNER_IDENTITY_HEADER names it
     (a client-written header is ignored otherwise), the gate's cookie as the sign-in proxy answers it;
-  - for a request that is not the owner's: schedules, machines, usage (the three of it) and a
-    saved change of the Advanced setting answer 403 with the body `owner only`, and the handler does not run; GET api/prefs reads Advanced as off
-    whatever the file holds; the other prefs stay writable; for the owner every one of them answers as before;
-  - the page is served with data-owner="0" for an account that is not the owner and without it for the owner.
+  - for a request that is not the owner's: schedules, machines, usage, the prefs and the page answer 403 with the body `owner only`, and the handler does
+    not run; for the owner every one of them answers as before (every route at once: test_access.py).
 All addresses are invented (example.test)."""
 
 from __future__ import annotations
@@ -140,18 +138,15 @@ def test_the_app_cookie_wins_over_a_header_naming_another_account(env):
 
 
 # -- the Advanced setting ----------------------------------------------------------------
-def test_a_non_owner_cannot_save_advanced_and_never_reads_it_as_on(env):
+def test_a_non_owner_can_neither_read_nor_save_the_prefs(env):
     configure(env)
     c = env["client"]
     assert c.put("/api/prefs", json={"v3Advanced": True}, headers=as_(OWNER)).status_code == 200
     assert c.get("/api/prefs", headers=as_(OWNER)).json()["v3Advanced"] is True
-    assert c.get("/api/prefs", headers=as_(OTHER)).json()["v3Advanced"] is False
-    assert c.get("/api/prefs").json()["v3Advanced"] is False
     for headers in (as_(OTHER), {}):
-        assert refused(c.put("/api/prefs", json={"v3Advanced": False}, headers=headers))
+        assert refused(c.get("/api/prefs", headers=headers))
+        assert refused(c.put("/api/prefs", json={"v3Advanced": False, "showAll": True}, headers=headers))
     assert json.loads(env["file"].read_text())["v3Advanced"] is True, "the owner's saved setting is untouched"
-    r = c.put("/api/prefs", json={"showAll": True}, headers=as_(OTHER))
-    assert r.status_code == 200 and r.json()["showAll"] is True and r.json()["v3Advanced"] is False
 
 
 def test_with_no_list_advanced_saves_for_everyone(env):
@@ -162,12 +157,13 @@ def test_with_no_list_advanced_saves_for_everyone(env):
 
 # -- the page ----------------------------------------------------------------------------
 @pytest.mark.parametrize("path", ["/", "/overview", f"/s/{ADA_ID}"])
-def test_the_page_says_data_owner_0_for_a_non_owner_only(env, path):
+def test_the_page_is_the_owner_s_alone_and_carries_no_owner_mark(env, path):
     configure(env)
     c = env["client"]
-    assert 'data-owner="0"' in c.get(path, headers=as_(OTHER)).text
-    assert 'data-owner="0"' in c.get(path).text
-    assert "data-owner" not in c.get(path, headers=as_(OWNER)).text
+    assert refused(c.get(path, headers=as_(OTHER)))
+    assert refused(c.get(path))
+    r = c.get(path, headers=as_(OWNER))
+    assert r.status_code == 200 and "data-owner" not in r.text
 
 
 def test_with_no_list_the_page_has_no_owner_mark(env):
