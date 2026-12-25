@@ -14,6 +14,8 @@
    second time (fitAsks, onCard); the thread's own drawing stands where no card does or the card does not show the question whole, with a line that says how
    to answer only where no card answers it (cardAnswers).
 
+   A LONG THREAD'S FIRST DRAWING is its newest messages; the older ones go in above once all are built (startFill).
+
    STAYING LIVE needs no stream of its own: the page's stream brings the newest page whenever it changes (`thread`, take()). On a stream that does
    not (an older server, a render), each reset, append and status
    event asks for the newest page again (one read at a time, MIN_GAP_MS apart) and merges it by uuid into what is shown. The newest page is read, and not
@@ -81,7 +83,8 @@ window.SalaThreadLayer = (() => {
   // one object per opened thread: a read that comes back for another one (`mine !== st`) is dropped
   const fresh = () => ({ name: null, early: false, adopted: false, gone: false, sid: null, items: [], before: null, start: false, loaded: false, busy: false, ending: null,
     reading: false, again: false, soon: 0, retry: 0, later: 0, laterAt: null, delay: RETRY_MS, readAt: 0, failed: false,
-    olderBusy: false, olderFailed: false, olderAt: 0, focusing: false, hit: null, nodes: new Map() });
+    olderBusy: false, olderFailed: false, olderAt: 0, focusing: false, hit: null, nodes: new Map(),
+    drawn: false, tail: null });   // tail: while the older messages are still being built, the uuid of the first one on screen
   let st = fresh();
   let ui = null;     // the layer's own elements and observers, made once
   // the selected session and its chat flag at the last sync. A copy of this file asked for again after its first request failed (index.html's first
@@ -269,7 +272,7 @@ window.SalaThreadLayer = (() => {
   // the page before the oldest message held; false when none was added
   async function loadOlderThread() {
     const mine = st, asked = mine.before;
-    if (mine.name === null || mine.gone || mine.olderBusy || mine.start || asked === null || state.tab !== "chat" || !pane().clientHeight) return false;
+    if (mine.name === null || mine.tail !== null || mine.gone || mine.olderBusy || mine.start || asked === null || state.tab !== "chat" || !pane().clientHeight) return false;
     mine.olderBusy = true; mine.olderFailed = false; mine.olderAt = Date.now();
     paintOlder();
     let page = null;
@@ -291,6 +294,7 @@ window.SalaThreadLayer = (() => {
     const mine = st, f = state.focusAt;
     if (!f || f.name !== mine.name || !mine.loaded || mine.focusing) return;
     mine.focusing = true;
+    drawOlderNow();   // the entry may be among the messages still being built (inSlices)
     const here = (uuid = f.uuid) => mine.items.some((m) => m.uuid === uuid);
     // an arrived row's answer (`f.answer`) has no line to aim at: paged to until it is here, or until its prompt (`f.prompt`) is: an answer stands after its prompt
     for (let i = 0; i < FOCUS_PAGES && !here() && !(f.prompt && here(f.prompt)) && !mine.start && (f.answer || (f.session === mine.sid && Number.isInteger(f.pos) && mine.before > f.pos)); i++) {
@@ -437,6 +441,32 @@ window.SalaThreadLayer = (() => {
     }
     return changed;
   }
+  /* The first drawing of a long thread shows its newest messages and builds the older ones after that screen is on view, as the session view does (app.js
+     tailStart, inSlices). Not for a reader who has scrolled away, a hidden page (it paints nothing to wait for) or a Search result's entry. */
+  // where the first screen starts: the session view's count, and back to the start of a run of replies, so no name line (v3-names.js) comes off a message on screen
+  function cutAt(all) {
+    let from = tailStart(all);
+    while (from > 0 && all[from].role === "assistant") from--;
+    return from;
+  }
+  function startFill(all) {
+    st.drawn = true;
+    const from = chatScroll.pinned && !document.hidden && !(state.focusAt && state.focusAt.name === st.name) ? cutAt(all) : 0;
+    if (!from) return;
+    const mine = st;
+    mine.tail = all[from].uuid;
+    // the nodes are kept (nodeOf), so what is left is whatever has none yet, however the thread changed meanwhile
+    const build = (n) => {
+      for (const m of mine.items) {
+        if (mine.nodes.has(m.uuid)) continue;
+        if (!n--) return true;
+        nodeOf(m);
+      }
+      return false;
+    };
+    // a time zone that arrived meanwhile rewrote the stamps on screen only (app.js retimeStamps), so they are written again over the whole thread
+    inSlices(() => mine === st && mine.tail !== null, build, () => { mine.tail = null; render(); retimeStamps(); });
+  }
   function emptyLine(key) {
     if (!ui.empty.has(key)) ui.empty.set(key, el("div", { class: "empty", ...tx(key) }));
     return ui.empty.get(key);
@@ -446,11 +476,14 @@ window.SalaThreadLayer = (() => {
     const chat = $("#chat"), pinned = chatScroll.pinned;
     const keep = !pinned && state.tab === "chat" ? scrollAnchor() : null;
     const pending = state.pending.filter((p) => p.session === st.name && p.node).map((p) => p.node);
-    const drawn = withHit(st.items, st.hit).map((m) => [m, nodeOf(m)]).filter(([, node]) => node);
+    const all = withHit(st.items, st.hit);
+    if (!st.drawn && all.length) startFill(all);
+    const from = st.tail === null ? 0 : Math.max(all.findIndex((m) => m.uuid === st.tail), 0);
+    const drawn = all.slice(from).map((m) => [m, nodeOf(m)]).filter(([, node]) => node);
     // what the answer frames' part (chatanswer.js) puts under a reply that asks for a card of a waiting item (a card marker line): elements of their own, after the message's
     const under = window.SalaAnswerFrame ? SalaAnswerFrame.thread(drawn.map(([m]) => m), redraw) : null;
     const messages = drawn.flatMap(([m, node]) => [node, ...((under && under.get(m.uuid)) || [])]);
-    const paged = st.loaded && st.before !== null && (messages.length > 0 || !st.start);
+    const paged = st.tail === null && st.loaded && st.before !== null && (messages.length > 0 || !st.start);
     const want = [...(paged ? [ui.older] : []), ...messages];
     if (!messages.length && !pending.length && !st.failed) {
       if (!st.loaded) want.push(emptyLine("app.loadingTranscript"));
@@ -464,11 +497,11 @@ window.SalaThreadLayer = (() => {
     paintOlder();
     const moved = place(chat, want), fitted = fitAsks();
     litAgain(chat);   // a message lit a moment ago and drawn again as a new node stays lit (app.js focusEntry)
+    fitTables();   // before the place is put back: a table drawn row by row is taller
     if (moved || fitted || marked) {
       if (pinned) { if (state.tab === "chat") scrollToBottom(); }
       else if (keep) restoreAnchor(keep);
     }
-    fitTables();
     updateJump();
     ui.olderObs.disconnect();
     if (paged && !st.start && !st.olderFailed) {
