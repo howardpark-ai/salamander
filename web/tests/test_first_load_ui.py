@@ -3,9 +3,11 @@ when they are, or as its own page if they never come; and the rows the server ke
 
 from __future__ import annotations
 
+import time
 import urllib.request
 from pathlib import Path
 
+import pytest
 from helpers_back_button import tap
 from helpers_chat_boot_ui import until
 from starlette.responses import Response
@@ -17,7 +19,25 @@ LATE = (LIBRARY, "*static/vendor/marked.min.js*", "*static/vendor/purify.min.js*
 ROW = "#sp-table tbody tr td:first-child a"
 ROWS = "document.querySelectorAll('#sp-table tbody tr td:first-child a').length > 0"
 EDITOR = "!!document.querySelector('#composer-editor .cm-editor')"
-AS_OF = "(document.getElementById('sp-count') || {textContent: ''}).textContent.includes('as of ')"
+LANE = "subscription-2"
+# where the session rows show: the address, the rows, the count over them and the line that says a read failed
+AGENTS = ("/overview", "#sp-table tbody tr", "sp-count", "sp-note")
+LANE_PAGE = (f"/lane/{LANE}", "#ld-table tbody tr", "ld-count", "ld-note")
+# the fresh read fails; the first ask, for what the server kept (?cached=1), goes through
+NO_FRESH_READ = """(() => { const real = window.fetch.bind(window);
+  window.fetch = (u, o) => (String(u) === 'api/overview' ? Promise.reject(new Error('demo')) : real(u, o)); })()"""
+
+
+def says(ident: str, words: str) -> str:
+    return f"(document.getElementById('{ident}') || {{textContent: ''}}).textContent.includes('{words}')"
+
+
+def refused(browser, part: str) -> bool:
+    """Whether a request for an address holding `part` was made and has failed."""
+    browser.evaluate("1")   # reads what the browser has sent
+    asked = {e["params"]["requestId"] for e in browser.events
+             if e.get("method") == "Network.requestWillBeSent" and part in e["params"]["request"]["url"]}
+    return any(e.get("method") == "Network.loadingFailed" and e["params"]["requestId"] in asked for e in browser.events)
 
 
 def arrive(browser, url):
@@ -59,6 +79,10 @@ def test_a_page_whose_composer_bundle_never_came_loads_the_next_one_whole(served
     browser.send("Network.setBlockedURLs", {"urls": [LIBRARY]})   # never arrives on this page
     arrive(browser, f"{served['url']}/overview")
     until(browser, ROWS, 30.0)
+    end = time.time() + 30.0
+    while not refused(browser, LIBRARY.strip("*")):   # unblocked before it was asked for, it would arrive on this page
+        assert time.time() < end, "the composer bundle was never asked for"
+        time.sleep(0.1)
     browser.send("Network.setBlockedURLs", {"urls": []})
     browser.evaluate("(window.__overviewDocument = true, document.querySelector('#sp-table tbody tr td:first-child a').click())")
     until(browser, f"!window.__overviewDocument && {EDITOR}", 30.0)
@@ -79,15 +103,44 @@ def test_a_late_script_that_failed_once_and_was_asked_again_still_counts(served,
     assert failed
 
 
-def test_kept_rows_say_their_time_until_the_fresh_read_is_in(served, browser, advanced, monkeypatch):
+@pytest.mark.parametrize("served", [{"lane": LANE}], indirect=True)
+@pytest.mark.parametrize("path, rows, count, note", [AGENTS, LANE_PAGE], ids=["agents", "lane"])
+def test_kept_rows_say_their_time_until_the_fresh_read_is_in(served, browser, advanced, monkeypatch, path, rows, count, note):
     urllib.request.urlopen(served["url"] + "/api/overview", timeout=60).read()   # the server has an answer to keep
     monkeypatch.setattr(routes_reads, "OVERVIEW_STALE_S", 0.0)
     browser.send("Network.enable")
     browser.send("Network.setBlockedURLs", {"urls": ["*api/stream*"]})   # the stream brings fresh answers of its own
     browser.send("Fetch.enable", {"patterns": [{"urlPattern": "*api/overview"}]})   # the fresh read alone: the kept one ends in ?cached=1
+    shown = f"document.querySelectorAll('{rows} td:first-child a').length > 0"
     try:
-        browser.open(f"{served['url']}/overview")
-        until(browser, f"{ROWS} && {AS_OF}", 30.0)
+        browser.open(served["url"] + path)
+        until(browser, f"{shown} && {says(count, 'as of ')}", 30.0)
     finally:
         browser.send("Fetch.disable")
-    until(browser, f"{ROWS} && !{AS_OF}", 30.0)
+    until(browser, f"{shown} && !{says(count, 'as of ')}", 30.0)
+
+
+@pytest.mark.parametrize("served", [{"lane": LANE}], indirect=True)
+@pytest.mark.parametrize("stale_after", [0.0, 3600.0], ids=["stale", "young"])
+@pytest.mark.parametrize("path, rows, count, note", [AGENTS, LANE_PAGE], ids=["agents", "lane"])
+def test_kept_rows_whose_fresh_read_failed_say_their_time_and_the_failure(served, browser, advanced, monkeypatch, stale_after, path, rows, count, note):
+    urllib.request.urlopen(served["url"] + "/api/overview", timeout=60).read()
+    monkeypatch.setattr(routes_reads, "OVERVIEW_STALE_S", stale_after)
+    browser.send("Page.enable")
+    browser.send("Network.enable")
+    browser.send("Network.setBlockedURLs", {"urls": ["*api/stream*"]})
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": NO_FRESH_READ})
+    browser.open(served["url"] + path)
+    shown = f"document.querySelectorAll('{rows} td:first-child a').length > 0"
+    until(browser, f"{shown} && {says(count, 'as of ')} && {says(note, 'Could not load the sessions')}", 30.0)
+
+
+def test_with_no_sessions_line_the_count_says_the_fresh_read_failed(served, browser, monkeypatch):
+    urllib.request.urlopen(served["url"] + "/api/overview", timeout=60).read()
+    monkeypatch.setenv("SALA_OWNER_EMAILS", "owner@example.test")   # not the owner and Advanced off: no Agents panel, so no sessions line
+    browser.send("Page.enable")
+    browser.send("Network.enable")
+    browser.send("Network.setBlockedURLs", {"urls": ["*api/stream*"]})
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": NO_FRESH_READ})
+    browser.open(served["url"] + "/overview")
+    until(browser, f"!document.getElementById('sp-note') && {says('sp-count', 'as of ')} && {says('sp-count', 'Could not load the sessions')}", 30.0)

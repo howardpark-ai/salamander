@@ -30,7 +30,7 @@ const sp = { laneDrag: false, laneRedraw: false, rows: [], key: null, dir: 1, ti
   laneIds: [],   // the lane cards' order as drawn (drawCards): the order of the Agents list's lane groups
   loaded: false, loadedAt: 0, note: null, qerr: null,    // loaded: sp.rows is an answer; note: the sessions line's key and vars; qerr: the cards' load error, so a language change draws them again
   quota: null, credit: null, spend: null, bedrock: null,  // the last answers of api/quota (its lanes), api/credit and api/spend, the details page draws its card from them; bedrock: api/bedrock-key's
-  kept: false, asOf: 0,   // the rows are the server's kept answer; when they were read, if that is older than a poll (takeOverview)
+  kept: false, keptAt: 0, asOf: 0,   // the rows are the server's kept answer, read at keptAt; asOf: the time they say (takeOverview, load)
   lane: null };                            // the lane whose details page is open: {id, record, state, error, loaded}
 // the project with its scope, as the sidebar groups them: "example/wiki"
 const projectLabel = (r) => (r.projectTitle ? r.scope + "/" + r.projectTitle : "");
@@ -324,10 +324,14 @@ function render() {
   const table = document.getElementById("sp-table");   // none with Advanced off: the Agents table is not in the page (v3-advanced.js)
   if (table) renderTable(table);
   const working = sp.rows.filter((r) => r.status === "working").length;
-  document.getElementById("sp-count").textContent = tl("ov.row.count", { total: sp.rows.length, working })
-    + (sp.asOf ? " · " + tl("ov.row.asOf", { time: asOfText(sp.asOf) }) : "");
+  // with Advanced off the sessions line is not in the page (renderNote), so the count says itself that the fresh read failed
+  const failed = sp.asOf && sp.note && sp.note.bad && !document.getElementById("sp-note");
+  document.getElementById("sp-count").textContent = tl("ov.row.count", { total: sp.rows.length, working }) + asOfPart()
+    + (failed ? " · " + tl(sp.note.key, sp.note.vars) : "");
   paintCounts();
 }
+// what a count of the rows says when they are not from a fresh read
+const asOfPart = () => (sp.asOf ? " · " + tl("ov.row.asOf", { time: asOfText(sp.asOf) }) : "");
 // a moment's time, with its date when it is not today's
 function asOfText(ms) {
   const d = new Date(ms);
@@ -379,10 +383,12 @@ function renderNote() {
   note.textContent = sp.note ? tl(sp.note.key, sp.note.vars) : "";
 }
 // GET api/overview's answer, read or brought by the page's stream
-// `asOf` (ms) is on the server's kept answer alone (?cached=1); `stale` with it says the rows are older than a poll, and the count line says as of when
+// `asOf` (ms) is on the server's kept answer alone (?cached=1); `stale` with it says the rows are older than a poll, and the count line says as of when.
+// Kept rows whose fresh read failed say their time however young they are, on the Overview and on a lane's page, beside the failure (load)
 function takeOverview(data) {
   if (data.asOf !== undefined && sp.loaded && !sp.kept) return;   // a fresh answer is on screen already
   sp.kept = data.asOf !== undefined;
+  sp.keptAt = data.asOf || 0;
   sp.asOf = data.stale ? data.asOf : 0;
   sp.rows = data.sessions || [];
   sp.loaded = true;
@@ -408,6 +414,8 @@ async function load() {
   } catch (e) {
     sp.note = { key: "ov.err.sessions", vars: { msg: e.message }, bad: true };
     renderNote();
+    if (sp.kept) { sp.asOf = sp.keptAt; render(); }
+    laneRender();
     return false;
   }
 }
@@ -1370,7 +1378,9 @@ function laneRender() {
   document.getElementById("ld-title").replaceChildren(pill, span("ld-name", tl("ov.lane.title", { name: laneName(l.id, rec) })), ...(head.chip ? [head.chip] : []));
   document.getElementById("ld-line").textContent = head.line;
   const note = document.getElementById("ld-note");
-  note.textContent = l.error ? tl("ov.err.laneRecord", { error: l.error }) : "";
+  const unread = sp.note && sp.note.bad ? tl(sp.note.key, sp.note.vars) : "";   // this page's session rows are the Overview's read
+  note.className = "sp-note" + (unread ? " error" : "");
+  note.textContent = [l.error ? tl("ov.err.laneRecord", { error: l.error }) : "", unread].filter(Boolean).join(" ");
   document.getElementById("ld-record").replaceChildren(laneRecord(l));
   const usage = laneUsage(l);
   document.getElementById("ld-usage").replaceChildren(...[].concat(usage));
@@ -1379,7 +1389,7 @@ function laneRender() {
   body.replaceChildren(...rows.map(sessionRow));
   if (!rows.length) body.append(emptyRow(tl("ov.lane.noSessions")));
   fitTable(document.getElementById("ld-table"));
-  document.getElementById("ld-count").textContent = tl("ov.lane.count", { n: rows.length });
+  document.getElementById("ld-count").textContent = tl("ov.lane.count", { n: rows.length }) + asOfPart();
 }
 
 // GET api/lanes/<id>'s answer, read or brought by the page's stream (the lane whose page is open)

@@ -7,11 +7,12 @@ import re
 import shutil
 import time
 
+import brotli
 import pytest
 from starlette.testclient import TestClient
 
 from sala_web import app as A
-from sala_web import routes_reads
+from sala_web import minify, routes_reads
 from sala_web.config import Settings
 
 KEPT = "private, max-age=31536000, immutable"
@@ -55,6 +56,19 @@ def test_a_script_or_sheet_a_page_asks_for_is_served_minified_and_revalidates(si
     again = client.get(where, headers={"Accept-Encoding": "gzip", "If-None-Match": got.headers["etag"]})
     assert again.status_code == 304
     assert client.get("/static/" + name).content == source   # any other address answers the file as it is
+
+
+def test_a_file_brotli_cannot_compress_is_served_minified_in_gzip(site, monkeypatch):
+    client, static = site
+
+    def fail(_body):
+        raise brotli.error("demo")
+
+    monkeypatch.setattr(minify.brotli, "compress", fail)
+    monkeypatch.setattr(minify, "MINIFIED", minify.Minified())   # nothing kept from another test
+    got = client.get(address(client, "app.js"), headers={"Accept-Encoding": "gzip, br"})
+    assert got.status_code == 200 and got.headers["content-encoding"] == "gzip"
+    assert len(got.content) < 0.8 * len((static / "app.js").read_bytes())
 
 
 def test_a_vendor_file_is_served_as_it_is(site):

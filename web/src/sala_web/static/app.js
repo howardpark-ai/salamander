@@ -4094,6 +4094,7 @@ function inSlices(live, build, done) {
     if (build(OLDER_SLICE)) setTimeout(step, 0);
     else finish();
   };
+  Object.defineProperty(step, "name", { value: "step" });   // the served script is minified (minify.py) and the browser tests hold these steps by name
   drawingOlder = finish;
   requestAnimationFrame(() => setTimeout(step, 0));   // after the first screen has been painted
 }

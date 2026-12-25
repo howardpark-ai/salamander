@@ -47,6 +47,15 @@ def minify(source: bytes, loader: str) -> bytes | None:
     return done.stdout
 
 
+def compressed(body: bytes) -> bytes | None:
+    """`body` in Brotli, or None when that failed: the answer is then left to gzip (compress.py)."""
+    try:
+        return brotli.compress(body)
+    except brotli.error as e:
+        log.warning("serving a file without Brotli: %s", e)
+        return None
+
+
 def takes_brotli(accept: str) -> bool:
     """Whether an Accept-Encoding header names br and does not refuse it (q=0)."""
     for part in accept.lower().split(","):
@@ -58,16 +67,17 @@ def takes_brotli(accept: str) -> bool:
 
 class Minified:
     def __init__(self) -> None:
-        self._kept: dict[Path, tuple[tuple[int, int], tuple[bytes, bytes] | None]] = {}
+        self._kept: dict[Path, tuple[tuple[int, int], tuple[bytes, bytes | None] | None]] = {}
 
-    def get(self, path: Path) -> tuple[bytes, bytes] | None:
-        """(minified, the same in Brotli) of the file at `path`, or None to serve the file itself. Blocking: call it off the event loop."""
+    def get(self, path: Path) -> tuple[bytes, bytes | None] | None:
+        """(minified, the same in Brotli or None when that failed) of the file at `path`, or None to serve the file itself. Blocking: call it off
+        the event loop."""
         st = path.stat()
         at = (st.st_mtime_ns, st.st_size)
         kept = self._kept.get(path)
         if kept is None or kept[0] != at:
             small = minify(path.read_bytes(), LOADERS[path.suffix])
-            kept = self._kept[path] = (at, None if small is None else (small, brotli.compress(small)))
+            kept = self._kept[path] = (at, None if small is None else (small, compressed(small)))
         return kept[1]
 
     def response(self, path: Path, asked: Headers) -> Response | None:
@@ -75,7 +85,7 @@ class Minified:
         got = self.get(path)
         if got is None:
             return None
-        coded = takes_brotli(asked.get("accept-encoding", ""))
+        coded = got[1] is not None and takes_brotli(asked.get("accept-encoding", ""))
         body = got[coded]
         etag = '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
         headers = {"ETag": etag, "Vary": "Accept-Encoding", **({"Content-Encoding": "br"} if coded else {})}
