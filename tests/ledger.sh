@@ -271,7 +271,10 @@ case "\$*" in
   "--no-ask-password start hp-"*) echo "systemctl \$*" >> "$PCALLS"
     if [ -n "\${STUB_CUT:-}" ]; then [ "\$(ps -o pgid= -p \$\$ | tr -d ' ')" != "$TPG" ] && kill -TERM 0; exit 1; fi
     [ -z "\${UNIT_ERR:-}" ] && exit 0; echo "\$UNIT_ERR" >&2; exit 1 ;;
-  "show -p ActiveState -p Job hp-"*) printf 'ActiveState=%s\nJob=%s\n' "\${UNIT_STATE:-failed}" "\${UNIT_JOB:-}"; exit 0 ;;
+  "show -p ActiveState -p Job hp-"*)
+    if [ -n "\${SHOW_HUP:-}" ] && [ "\$(ps -o pgid= -p \$\$ | tr -d ' ')" != "$TPG" ]; then trap '' HUP; kill -HUP 0; fi
+    [ -n "\${SHOW_FAIL:-}" ] && exit 1
+    printf 'ActiveState=%s\nJob=%s\n' "\${UNIT_STATE:-failed}" "\${UNIT_JOB:-}"; exit 0 ;;
   is-system-running) echo "\${SYS_STATE:-running}"; exit 0 ;;
   *hp-reboot*|*hp-poweroff*) echo "stub: refused: systemctl \$*" >&2; exit 1 ;;
 esac
@@ -316,6 +319,9 @@ go() {  # [--poweroff] → out, rc; PCALLS holds what was asked of the machine
 asked() { [ "$(cat "$PCALLS")" = "$1" ]; }
 go; [ "$rc" = 0 ] && asked "sudo -n systemctl reboot" && ok "reboot, no unit: sudo" || bad "reboot without the unit: rc=$rc $(cat "$PCALLS") $(echo "$out" | tail -3)"
 STUB_RC=1 go; [ "$rc" != 0 ] && echo "$out" | grep -q 'the reboot command was refused (sudo)' && [ ! -e "$RMK" ] && ok "reboot, no unit, sudo refused: halted as before" || bad "refused sudo: rc=$rc $(echo "$out" | tail -3)"
+for c in 2 3; do   # sudo and shutdown may exit with any code: never read as power_down's own "queued" answers
+    STUB_RC=$c go; [ "$rc" != 0 ] && echo "$out" | grep -q 'the reboot command was refused (sudo)' && ! echo "$out" | grep -q 'lost contact' && [ ! -e "$RMK" ] && ok "sudo and shutdown exit $c: refused, not queued" || bad "sudo exit $c: rc=$rc $(echo "$out" | tail -3)"
+done
 touch "$SB/unit.installed"
 for v in reboot poweroff; do
     f=""; [ $v = poweroff ] && f=--poweroff
@@ -340,6 +346,19 @@ done
 rm -f "${RMK:?}"; ledger_unfreeze test >/dev/null; echo running > "$HOME/hook.state"; : > "$PCALLS"
 out=$(STUB_CUT=1 UNIT_STATE=activating PATH="$SB:$PATH" SALA_REBOOT_HOOKS="t=$HOME/hook" setsid -w "$SALA" reboot --go 2>&1); rc=$?
 queued && ok "interrupted during the wait: marker kept, what is pending is said" || bad "interrupted: rc=$rc $(echo "$out" | tail -4)"
+rm -f "${RMK:?}"; ledger_unfreeze test >/dev/null; echo running > "$HOME/hook.state"; : > "$PCALLS"
+out=$(STUB_CUT=1 SHOW_HUP=1 UNIT_STATE=activating UNIT_JOB=7 PATH="$SB:$PATH" SALA_REBOOT_HOOKS="t=$HOME/hook" setsid -w "$SALA" reboot --go 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qx 'queued_unit=hp-reboot.service' "$RMK" && ! echo "$out" | grep -q HALTED && [ "$(<"$HOME/hook.state")" = stopped ] && ok "a second hangup while systemd is asked: the run goes on and the marker records the unit" || bad "second hangup: rc=$rc marker=$(slurp "$RMK") $(echo "$out" | tail -4)"
+: > "$POSTS"; UNIT_ERR="Failed to wait for response: Connection reset by peer" SHOW_FAIL=1 go
+[ "$rc" = 0 ] && grep -qx 'queued_unit=hp-reboot.service' "$RMK" && echo "$out" | grep -q 'the reboot may still be queued' && ! echo "$out" | grep -q 'the reboot is still queued' && ! echo "$out" | grep -q HALTED && grep -q 'Reboot may still be queued' "$POSTS" \
+    && ok "systemd cannot be asked: marker kept, said as maybe queued, not as queued" || bad "show failed: rc=$rc $(echo "$out" | tail -4) posts: $(cat "$POSTS")"
+# a hangup after power_down has answered "queued" and before power_queued ignores signals: sent by a DEBUG trap on that very call
+cat > "$SB/late-hup.sh" <<'EOF'
+set -T
+trap '[[ $BASH_COMMAND == "power_queued reboot"* ]] && { trap - DEBUG; echo "late hangup sent"; kill -HUP $$; }' DEBUG
+EOF
+BASH_ENV="$SB/late-hup.sh" UNIT_ERR="Failed to wait for response: Connection reset by peer" UNIT_STATE=activating UNIT_JOB=7 go
+echo "$out" | grep -q 'late hangup sent' && queued && ok "a hangup after the queued answer: the marker still records the unit" || bad "late hangup: rc=$rc marker=$(slurp "$RMK") $(echo "$out" | tail -4)"
 unset -f go asked queued
 rm -rf "$SB"
 
