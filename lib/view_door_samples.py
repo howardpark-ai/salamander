@@ -75,7 +75,7 @@ def _bedrock(now: int) -> dict:
     scales = dict(zip(periods, (1, 4, 6, 12, 20)))
     day = 86400
     return {"on": True, "label": "SAMPLE key", "line": 2_000_000, "region": "sample-region-1", "pricesAsOf": "2026-01-01",
-            "today": time.strftime("%Y-%m-%d", time.gmtime(now)), "since": "2026-01-01", "fetchedAt": now, "refreshing": False, "state": "ok",
+            "today": time.strftime("%Y-%m-%d", time.gmtime(now)), "since": "2026-01-01", "fetchedAt": now * 1000, "refreshing": False, "state": "ok",
             "models": [{"model": f"SAMPLE model {x.upper()}", "name": f"SAMPLE model {x.upper()}", **{p: use(scales[p]) for p in periods}} for x in ("a", "b")],
             "total": {p: {**use(2 * scales[p]), "partial": False} for p in periods},
             "weekStart": now - 3 * day, "lastWeekStart": now - 10 * day, "monthStart": now - 20 * day, "lastMonthStart": now - 50 * day, "weekStartKnown": True}
@@ -90,7 +90,7 @@ def _dialog() -> dict:
 def _outbox(now: int) -> dict:
     return {"ok": True, "version": 1, "messages": [{
         "id": "sample-message", "cid": "sample-message", "text": "SAMPLE: a waiting message nobody sent", "uploads": [], "state": "held", "reason": "",
-        "detail": "", "error": "", "created": now - 60, "updated": now - 60, "sentAt": None, "attempts": 0, "resent": False}]}
+        "detail": "", "error": "", "created": (now - 60) * 1000, "updated": (now - 60) * 1000, "sentAt": None, "attempts": 0, "resent": False}]}
 
 
 def _lane(lane: str) -> dict:
