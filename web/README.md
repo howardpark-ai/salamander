@@ -1101,8 +1101,8 @@ in both themes) shows while an update is available. The row carries no explanati
 
 **The two groups** (`static/v3-rail.js`). Search and Chat come first (`#v3-sec-search`, the folded rail's `#v3-nav-search`, and `#v3-screens-top`). *Sessions* (`#v3-screens`) is this app's other views, under the Board group: Overview, Jobs, Runners, Machines, Usage. *Runners* opens the board's CI runners page in the shell's frame, at the page's own address (`/runners` where the board is on the root, *Addresses*, below), and on it the entry and the title bar say Runners, not Board; it is drawn only when the board answers this viewer's `HEAD` of the page's data (`/runners.json`), which it does for its admin alone, so the board's own rule decides who sees it. Machines is
 Advanced's (`static/v3-advanced.js` takes it out of the page with it off); Jobs and Usage are the owner's, with Advanced off or on. For an account that is not the owner's (`data-owner="0"`) the page never makes the Jobs, Machines and Usage rows at all. *Board* (`#v3-board-group`) is the board
-the page links to (`SALA_BOARD_URL`): Open items, Closed, Project and Canvas. Open items is one link (the board's `/open` page) with the number of items on the owner's move and a red dot while there is one, read from the board's signed-in count feed (`/open-counts.json`) (`static/board-open-count.js`, which holds every address of the group; no number and no dot when the feed does not answer, never a zero); Closed
-is a link to the board's `/closed`; Project and Canvas are greyed spans marked `aria-disabled` (no link, no tab stop, no hover, a click does nothing) with "(in preparation)" in their names, until their pages exist. The one request the page makes to the board is that count feed (30 s cache). With no board address configured
+the page links to (`SALA_BOARD_URL`): Open items, Closed, Projects, Canvas and, with Advanced on, Audits. Open items is one link (the board's `/open` page) with the number of items on the owner's move and a red dot while there is one, read from the board's signed-in count feed (`/open-counts.json`) (`static/board-open-count.js`, which holds every address of the group; no number and no dot when the feed does not answer, never a zero); Closed
+is a link to the board's `/closed`; Projects is a link to the board's projects: `/projects?board=<name>` where the count feed names the board server's own board (a server that offers boards by name sends the bare `/projects` home), else `/projects` once a `HEAD` of it answers with that page, and greyed until one of the two is known; Canvas is a greyed span marked `aria-disabled` (no link, no tab stop, no hover, a click does nothing) with "(in preparation)" in its name, until its list page exists. Audits is a link to the board's `/audits`, drawn with Advanced on and only when `<board>/audit/status` answers this viewer's `HEAD` (the board's admin). The page asks the board for that count feed (30 s cache), the `HEAD` of the audit status and, with no board name in the feed, of `/projects`. With no board address configured
 the Board group is not drawn, and with it the two groups' small headings are not either (the menu is the one Sessions list). A count shows only where this page already
 has the number: Open items carries the feed's `mine`, Overview none (the owner does not see the session list), Jobs and Machines a hidden badge that `v3-rail.js` puts no number in; the other
 rows have none. Folded to the icon rail, each row keeps its name as `aria-label` (no native `title`: nothing opens on a hover); a click on an icon always follows the link, as it does on the open rail. A phone's drawer holds both groups (the bottom tab bar
@@ -1252,16 +1252,16 @@ arrives here, and a restart of sala-web forgets what it saw, so each live sessio
 the login moment. Tests: `web/tests/test_account.py` (the source, the cache, the failure cases, the log and its mode, the route) and
 `web/tests/test_account_ui.py` (the menu, in a browser, CI only).
 
-## The owner's accounts: Advanced is an admin feature
+## The owner's accounts: with a list set, sala-web is the owner's alone
 
-The **Advanced** switch in the sidebar foot and what it brings (the Machines row of the Sessions group, and the fleet
-pieces of the page) are for the owner's accounts. Any other signed-in account (a trial user, an invited person) gets a page with no switch and none of those rows,
-and the server refuses the routes behind them, so hiding is not the only thing keeping them out.
+With `SALA_OWNER_EMAILS` set, every page, route, stream and the terminal answer only the owner's accounts; any other account gets `403`. The
+**Advanced** switch in the sidebar foot and what it brings (the Machines row of the Sessions group, and the fleet pieces of the page) are the
+owner's too.
 
 **The Usage analysis is the one fleet piece the owner keeps with Advanced off.** The Overview's tab bar then holds the Usage analysis tab alone (Reload at its
 right end), its panel is drawn under the lane cards and the Overview opens on it, and `/usage` opens it too. The Agents table, the Machines tab
-and panel, the Machines row and the other fleet views stay Advanced's. The Jobs page and its row are the owner's, with Advanced off or on. It reads `GET /api/usage` as it did, so for an account that is not the owner (the
-route answers `403`) the bar, the panel and `/usage` stay absent: the gate row says `when: "owner"` (`static/v3-advanced.js`), shown with Advanced on or for the owner's page.
+and panel, the Machines row and the other fleet views stay Advanced's. The Jobs page and its row are the owner's, with Advanced off or on. It reads `GET /api/usage`, and the gate row says `when: "owner"`
+(`static/v3-advanced.js`), shown with Advanced on or for the owner's page.
 
 **Who is the owner.** `SALA_OWNER_EMAILS` (the environment, else sala's config file; addresses split by commas, spaces or new lines, any case; read on each
 request, so no restart). **With no list set, every request is the owner's**: that is the single-user install, and it cannot lock the owner out of his own
@@ -1279,19 +1279,19 @@ cookie (the example gate) set `SALA_ACCOUNT_SOURCE` too, or no request has an id
 whose key header matches; a request with a wrong or missing key has it ignored and is not the owner, even with no list set; a request with neither header
 is judged as before; an empty or unreadable file passes no request. Unset, nothing changes. See `docs/web-proxy.md`.
 
-**What a non-owner gets.** `403` with the body `owner only` from `GET /api/schedules`, `GET /api/jobs`, `POST /api/jobs/<job>/switch`, `POST /api/jobs/<job>/run`, `/api/machines`, `/api/usage`, `/api/usage/digest`, `/api/usage/replies`, `/api/harness`, `/api/lanes/<id>`, `/api/shell/open`, `/api/shell/keys`, `/api/shell/keylog`, `/api/call-record` (a phone app's upload of a voice call's record), `/api/debug/<kind>` (the opt-in timing recorder's post and the maintainer's read), the full-size terminal page `/terminal`, every `/api/spawn` route (the New session form and Quick session's: options, suggested name, the spawn, its state, the project list and its writes; the one exception is `GET /api/spawn/status?op=<id>` for a wake operation, below).
-A `PUT /api/prefs` that
-carries `v3Advanced` is `403` too (the other settings still save), and `GET /api/prefs` reads `v3Advanced` as `false` whatever the file holds. The page is served with
-`<html data-owner="0">`, and then the sidebar builds no Advanced switch and no Jobs or Machines rows. The routes the daily page uses (the chat, the
-composer, the session list) are not gated, and neither is `POST /api/wake`: the Wake button of a sleeping session and a message sent to one are the daily session view's. So that a non-owner still sees a wake fail, `GET /api/spawn/status?op=<id>` answers any account for a wake operation, with `op`, `state` and `result` and no other field (no arguments, no unit, no queue); for any other operation, an unknown or malformed id, or no id it answers `403 owner only` to a non-owner. The owner's answer is the full record.
+**What a non-owner gets.** `403` with the body `owner only` from every route (a websocket is refused), except the sign-in's own doors
+(`/app-signin/*` and `GET /api/account`, so an account can still sign out or switch), the app's public files (`/manifest.webmanifest`, `/sw.js`,
+`/static/`) and, on the app door and the key door with the proxy key, `/app-update/*`. One table decides it, `web/src/sala_web/access.py`: a new route is declared there, and is the
+owner's until it is. The terminal is ttyd behind the proxy, which asks `GET /api/tty-auth` before it lets `/tty/` through (`docs/web-proxy.md`,
+*Only the owner*). With no list set nothing is refused.
 
 **New session** has no row: `/new`, the page that starts a session through sala's queue (`sala op spawn`), is opened by its address,
 and its Quick session switch (`/side`) is on that page. Every session is on the Overview's Agents tab (*Group by*: Status, Lane, Role or Project).
 There a working session's row has a green dot with a pulsing ring (a still ring with `prefers-reduced-motion`); an idle one's is a plain green dot; a sleeper's is a hollow ring.
 The `?` in the Group by bar opens a key to every dot (working, idle, waiting for input, a shell command still running, sleeping, unknown); a press opens and closes it, and a press elsewhere or Escape closes it.
-`/new` and `/side` are views the Advanced gate holds (`static/v3-advanced.js`): with Advanced off, and so for every account that is not the owner, they
+`/new` and `/side` are views the Advanced gate holds (`static/v3-advanced.js`): with Advanced off they
 are replaced in place by the chat's or the Overview's address. The sidebar's Chat and Overview entries are not
-gated.
+behind that gate.
 ## The chat session's picture and name
 
 The avatar in the header's pill, on the chat session, is a button for the owner. It opens a sheet (a bottom sheet on a
@@ -1507,11 +1507,9 @@ address, history"; `tests/test_back_button.py`, `tests/test_back_rule_ui.py`).
   brief, a project's page, Open items, Closed, Projects, Search, Runners, Audits). A canvas is framed, and so are a page
   the list does not name and one the board answers with anything but a fragment. A board with no list that can be read
   leaves the home and an item page as fragments and every other page framed.
-- **A fragment has no side panel, so the shell draws its ways on** above every such page but the home, an item's and its brief:
-  Projects and, when `<board>/audit/status` answers (the board's admin), Audits (that page has the side panel's
-  other cards) and, while it says the audit is on, Audit now (`POST <board>/audit/now`). The Audits page gets Projects
-  alone: it has its own Audit now buttons. A page redirected off the
-  board's address is framed.
+- **A fragment has no side panel, and the shell draws no bar of its own above it.** The panel's ways on are rows of the
+  left menu's Board group (Projects and Audits, *Sidebar*, above); the Audits page has its own Audit now buttons. A page
+  redirected off the board's address is framed.
 - **Back and Forward return to the place on a page drawn without a frame**, kept per history entry; a new move to it
   starts at the top.
 - **The frame of the other board pages adds no entry of its own**: the shell's moves of it replace the frame's page, so
@@ -3353,9 +3351,10 @@ part of `web/`.
 | `GET /api/spawn/suggest?project=<key>&role=back\|none[&prefix=<p>][&new=1]` | `{"name"}` from `sala spawn --suggest-name [--prefix p] [--new]`: `<prefix>-<random word>` (`<prefix>-main` is only what sala would suggest for a `--role front` agent of a project with no agent yet, which the page never asks; a word picked at random, not in a fixed order; a missing or stale record gives a word too), never a name that is taken (a tmux session, a running claude, an agent of any project in stackshot's record); `prefix` is the project's real one (its main agent's name without `-main`), which the page sends; 400 for a bad key, role or prefix, 502 when sala could not say |
 | `POST /api/spawn` | `{"project", "role", "name", "mandate"?, "lane"?, "model"?, "effort"?}` as `application/json` (64 KB at most, the mandate 20 KB) → one `sala op spawn …`. 202 `{ok: true, op, name, project, role, output}` when queued; 409 with `code` `not-listed` (`page`, `name`, `role`, `block`: the `REGISTER:` line and stackshot's register command, `keeper`: sala's line or null, `error`), `no-page` (`page`, `error`), `refused` (`error`, `exit`) or `busy` (one spawn in flight); 400 a bad field (`error` says which), 413 too large, 403 cross-origin, 415 not JSON, 502 `code: error` when sala could not be run or did not finish in 90 s. Nothing typed is logged (*New session*) |
 | `GET /api/sleeping/<name>/transcript` | a sleeping session's conversation from its file on disk, as `GET /api/s/<pid>/transcript` gives a live one's (`?n`, `?before`, `?around`, `?after`); 404 for a name that is not asleep; `messages: []` and `path: null` when its file is not found (*Sleeping sessions*) |
-| `POST /api/wake` | (not the owner's alone: the daily session view calls it; its progress read, `GET /api/spawn/status`, is the owner's, so another account's page follows the wake by the session list) `{"name": "<a sleeping session>", "how"?: "send"\|"button"}` as `application/json` -> `sala op wake --only NAME --from sala-web --words "..."`. 202 `{ok: true, op, name, output}` when queued (follow `GET /api/spawn/status?op=`); 200 `{ok: true, code: "awake", name}` when the name is not asleep (nothing queued); 409 `{ok: false, code: "refused", error}` with the queue's words; 502 when sala cannot be run; 400 for no valid name (*Sleeping sessions*) |
-| `GET /api/spawn/status?op=<id>` | the queued operation's record from sala's marker: `op`, `state` (queued, running, waiting, done, stuck, absorbed, cancelled), `result`, `args`, `verb`, `from`, `time`, `started`, `ended`, `unit` (the ones the marker has), and, while `state` is queued, `behind` (what is ahead of it in the queue, running first: a list of `{op, verb, arg, state}`) and `behind_line` (one sentence counted by verb, "" when nothing is ahead); 400 for a bad id, 404 for none. Owner's account only, with one exception: any account may read a wake operation (the page follows its own wake), and gets `op`, `state` and `result` only; a non-owner gets 403 for any other operation, an unknown or bad id and no id |
+| `POST /api/wake` | `{"name": "<a sleeping session>", "how"?: "send"\|"button"}` as `application/json` -> `sala op wake --only NAME --from sala-web --words "..."`. 202 `{ok: true, op, name, output}` when queued (follow `GET /api/spawn/status?op=`); 200 `{ok: true, code: "awake", name}` when the name is not asleep (nothing queued); 409 `{ok: false, code: "refused", error}` with the queue's words; 502 when sala cannot be run; 400 for no valid name (*Sleeping sessions*) |
+| `GET /api/spawn/status?op=<id>` | the queued operation's record from sala's marker: `op`, `state` (queued, running, waiting, done, stuck, absorbed, cancelled), `result`, `args`, `verb`, `from`, `time`, `started`, `ended`, `unit` (the ones the marker has), and, while `state` is queued, `behind` (what is ahead of it in the queue, running first: a list of `{op, verb, arg, state}`) and `behind_line` (one sentence counted by verb, "" when nothing is ahead); 400 for a bad id, 404 for none. The owner only |
 | `POST /api/debug/<kind>`, `GET /api/debug/<kind>?n=200` | `kind` is `timing`: a record or a list of them (`application/json`, 64 KB at most) appended to `<kind>-debug.log`, 204; the log's last n lines as `text/plain`, the timing log as one readable line a record unless `?raw=1` (temporary; *Timing*) |
+| `GET /api/tty-auth` | `204` for the owner, `403` `owner only` for anyone else (`204` for everyone while no `SALA_OWNER_EMAILS` is set): what the proxy asks before it hands `/tty/` to ttyd (`docs/web-proxy.md`, *Only the owner*) |
 
 POSTs and PUTs carrying an `Origin` that does not match the `Host` are refused (the Host the request came in on; *Hosts*).
 
