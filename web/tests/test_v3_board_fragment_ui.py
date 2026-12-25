@@ -13,9 +13,8 @@ Held, at 1280 and at 390 px:
     variable and its dark rule still reach the fragment's content;
   - the shell's own rules for its folds, code blocks and notices do not restyle the board's elements of the same names (its sections are `details.fold` too);
   - Back and Forward return to the place the reader had on a list page, and a new navigation starts at the top;
-  - above a page that had the board's side panel, Projects, Audits and Audit now are there to press; the Audits page has its own Audit now, so only Projects is above it,
-    and an item's brief page has no such bar;
-  - with the board at the origin's root, that Projects opens the projects of the board the address names, and an account page's header with nothing to show is not drawn;
+  - the shell draws no bar of its own above any of these pages (the ways on are rows of the left menu: test_v3_board_menu_ui.py);
+  - with the board at the origin's root, an account page's header with nothing to show is not drawn;
   - a bare 401 shows the shell's own sign-in notice, never the board's page.
 
 Set SALA_BOARD_SHOTS to a folder to leave a screenshot of the board's folds at each width there."""
@@ -538,49 +537,18 @@ def test_back_returns_to_the_place_on_a_list_page_and_a_new_move_starts_at_the_t
     assert browser.evaluate(TOP) == 0
 
 
-@pytest.mark.parametrize("size", SIZES)
-def test_the_side_panels_ways_on_are_above_a_list_page(served, browser, monkeypatch, size):
-    helpers_board_stub.AUDITS_ASKED.clear()
-    at(browser, served, monkeypatch, size, path="/board?/open")
-    shows(browser, "/open")
-    bar = "#board-fragment > .board-ways"
-    assert wait_for(browser, f"!!document.querySelector('{bar} button')", 10.0), "no Audit now"
-    boxes = browser.evaluate(f"[...document.querySelectorAll('{bar} > a, {bar} > button')].map((e) => {{ const r = e.getBoundingClientRect(); "
-                             "return [e.textContent, r.left >= 0 && r.right <= innerWidth && r.height >= 44 && r.width > 0]; })")
-    assert boxes == [["Projects", True], ["Audits", True], ["Audit now", True]], boxes
-    browser.evaluate(f"document.querySelector('{bar} button').click(); ''")
-    assert wait_for(browser, f"(document.querySelector('{bar} [role=status]') || {{}}).textContent === 'audit cued'", 10.0)
-    assert len(helpers_board_stub.AUDITS_ASKED) == 1
-    browser.evaluate(f"""document.querySelector('{bar} a[href$="/audits"]').click(); ''""")
-    shows(browser, "/audits")
-    assert browser.evaluate("location.search") == "?/audits"
-    browser.evaluate("history.back(); ''")
-    shows(browser, "/open")
-    browser.evaluate(f"""document.querySelector('{bar} a[href$="/projects"]').click(); ''""")
-    shows(browser, "/projects")
-
-
-def test_audits_stays_reachable_with_auditing_off_and_the_home_has_no_bar(served, browser, monkeypatch):
-    monkeypatch.setattr(helpers_board_stub, "AUDIT_ENABLED", False)
-    at(browser, served, monkeypatch, WIDE, path="/board?/closed")
-    shows(browser, "/closed")
-    time.sleep(1.0)
-    assert browser.evaluate("[...document.querySelectorAll('.board-ways > *')].map((e) => e.textContent)") == ["Projects", "Audits"]
-    to_home(browser, WIDE)
-    shows(browser, "/")
-    assert browser.evaluate("!document.querySelector('.board-ways')")
+BAR = "!!document.querySelector('#board-fragment > .board-ways')"
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_an_items_brief_page_has_no_bar_and_a_list_page_still_does(served, browser, monkeypatch, size):
-    at(browser, served, monkeypatch, size, path="/board?/items/a1/brief")
-    shows(browser, "/items/a1/brief")
-    assert browser.evaluate("!document.querySelector('.board-ways')"), "the bar is above the brief page"
-    assert browser.evaluate("SalaBoardFragment.reload(() => false)") == "done"
-    assert browser.evaluate("!document.querySelector('.board-ways')"), "a refresh put the bar above the brief page"
-    at(browser, served, monkeypatch, size, path="/board?/open")
-    shows(browser, "/open")
-    assert browser.evaluate("!!document.querySelector('#board-fragment > .board-ways')")
+def test_no_bar_above_a_list_page_or_an_items_brief_page_nor_after_a_refresh(served, browser, monkeypatch, size):
+    for path in ("/items/a1/brief", "/open"):
+        at(browser, served, monkeypatch, size, path="/board?" + path)
+        shows(browser, path)
+        time.sleep(1.0)   # a bar that asks the board something would add to itself by now
+        assert not browser.evaluate(BAR), path
+        assert browser.evaluate("SalaBoardFragment.reload(() => false)") == "done"
+        assert not browser.evaluate(BAR), ("after a refresh", path)
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -597,8 +565,8 @@ def test_the_audits_page_is_drawn_inline_with_only_its_own_audit_now(served, bro
     shows(browser, "/audits")
     assert browser.evaluate("document.getElementById('board-frame').getAttribute('src')") is None, "the Audits page was framed"
     chrome_in_place(browser, size)
-    time.sleep(1.0)   # the shell's bar asks the audit status before it would add to itself
-    assert browser.evaluate("[...document.querySelectorAll('.board-ways > *')].map((e) => e.textContent)") == ["Projects"]
+    time.sleep(1.0)
+    assert not browser.evaluate(BAR)
     assert browser.evaluate("[...document.querySelectorAll('#board-fragment button')].filter((b) => b.textContent === 'Audit now').map((b) => b.id)") == ["audit-now", "audit-now-page"]
     browser.evaluate("document.getElementById('audit-now-page').click(); ''")
     for _ in range(100):
@@ -621,13 +589,12 @@ def test_a_row_title_opens_in_the_shell_after_the_boards_home_was_drawn(served, 
     shows(browser, "/items/a1")
 
 
-OWN_PAGES = ["/", "/items/a1", "/items/a1/brief"]   # the home, an item and its brief: no bar of the shell's above them
-BAR = "!!document.querySelector('#board-fragment > .board-ways')"
+OWN_PAGES = ["/", "/items/a1", "/items/a1/brief", "/open"]   # the home, an item, its brief and a list page: no bar of the shell's above them
 
 
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("path", OWN_PAGES)
-def test_no_bar_above_the_home_or_an_item_that_a_board_under_a_prefix_moves_to_its_name(served, browser, monkeypatch, size, path):
+def test_no_bar_above_a_page_that_a_board_under_a_prefix_moves_to_its_name(served, browser, monkeypatch, size, path):
     monkeypatch.setattr(helpers_board_stub, "NAMED", "alpha")
     at(browser, served, monkeypatch, size, path="/board?" + path)
     shows(browser, path)
@@ -638,7 +605,7 @@ def test_no_bar_above_the_home_or_an_item_that_a_board_under_a_prefix_moves_to_i
 
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("path", OWN_PAGES)
-def test_no_bar_above_the_home_or_an_item_asked_for_by_the_boards_name_under_a_prefix(served, browser, monkeypatch, size, path):
+def test_no_bar_above_a_page_asked_for_by_the_boards_name_under_a_prefix(served, browser, monkeypatch, size, path):
     monkeypatch.setattr(helpers_board_stub, "NAMED", "alpha")
     named = "/alpha" + path.rstrip("/")
     at(browser, served, monkeypatch, size, path="/board?" + named)
@@ -646,23 +613,14 @@ def test_no_bar_above_the_home_or_an_item_asked_for_by_the_boards_name_under_a_p
     assert not browser.evaluate(BAR)
 
 
-@pytest.mark.parametrize("size", SIZES)
-def test_the_bar_stays_above_a_list_page_that_a_board_under_a_prefix_moves_to_its_name(served, browser, monkeypatch, size):
-    monkeypatch.setattr(helpers_board_stub, "NAMED", "alpha")
-    at(browser, served, monkeypatch, size, path="/board?/open")
-    shows(browser, "/open")
-    assert browser.evaluate(BAR)
-
-
-def test_a_folder_the_board_lists_is_not_taken_for_a_boards_name_at_the_origins_root(served, browser, monkeypatch):
+def test_a_folder_the_board_lists_is_drawn_with_no_bar_at_the_origins_root(served, browser, monkeypatch):
     monkeypatch.setattr(helpers_board_stub, "ROOT_LIST", True)
     monkeypatch.setattr(helpers_board_stub, "PAGES", [*helpers_board_stub.PAGES, "/infra/{page}"])
     monkeypatch.setenv("SALA_BOARD_URL", served["url"])
     rail_at(browser, served, monkeypatch, WIDE, path="/board?/infra/demo", on=False, ready="true")
     shows(browser, "/infra/demo")
-    bar = "#board-fragment > .board-ways"
-    assert wait_for(browser, f"!!document.querySelector('{bar} button')", 10.0), browser.evaluate(f"document.querySelector('{bar}').textContent")
-    assert browser.evaluate(f"[...document.querySelectorAll('{bar} a')].map((a) => a.getAttribute('href').replace(location.origin, ''))") == ["/projects", "/audits"]
+    time.sleep(1.0)
+    assert not browser.evaluate(BAR)
 
 
 def at_the_origins_root(browser, served, monkeypatch, size, view) -> None:
@@ -671,34 +629,12 @@ def at_the_origins_root(browser, served, monkeypatch, size, view) -> None:
     rail_at(browser, served, monkeypatch, size, path="/board?" + view, on=False, ready="true")
 
 
-@pytest.mark.parametrize("size", SIZES)
-@pytest.mark.parametrize("view, drawn", [("/team/closed", "/closed"), ("/team/audits", "/audits"), ("/team/runners", "/runners"), ("/closed?board=team", "/closed")])
-def test_projects_above_a_page_at_the_origins_root_opens_that_boards_projects(served, browser, monkeypatch, size, view, drawn):
-    at_the_origins_root(browser, served, monkeypatch, size, view)
-    shows(browser, drawn)
-    assert wait_for(browser, f"{PROJECTS}.endsWith('/projects?board=team')", 10.0), browser.evaluate(PROJECTS)
-    browser.evaluate("document.querySelector('#board-fragment > .board-ways > a').click(); ''")
-    shows(browser, "/projects")
-    assert browser.evaluate("document.querySelector('#board-fragment [data-ss-fragment]').getAttribute('data-url')") == "/projects?board=team"
-
-
-@pytest.mark.parametrize("size", SIZES)
-def test_projects_above_another_boards_page_never_leads_to_not_found(served, browser, monkeypatch, size):
-    at_the_origins_root(browser, served, monkeypatch, size, "/closed?board=other")
-    shows(browser, "/closed")
-    time.sleep(1.0)   # the shell's bar asks the named address before it would use it
-    assert browser.evaluate(PROJECTS + ".replace(location.origin, '')") == "/projects"
-    browser.evaluate("document.querySelector('#board-fragment > .board-ways > a').click(); ''")
-    shows(browser, "/team")   # where the board sends a bare /projects: its home
-
-
 def test_the_old_landed_address_is_not_taken_for_a_boards_name(served, browser, monkeypatch):
     at_the_origins_root(browser, served, monkeypatch, WIDE, "/landed")
     assert wait_for(browser, "document.body.classList.contains('board-open') && !document.body.classList.contains('board-fragment') && "
                     "(document.getElementById('board-frame').getAttribute('src') || '').endsWith('/landed')", 20.0), browser.evaluate("document.getElementById('board-fragment').innerHTML.slice(0, 400)")
 
 
-PROJECTS = "document.querySelector('#board-fragment > .board-ways > a').href"
 HEADER = "document.querySelector('#board-fragment header.top')"
 
 
@@ -716,7 +652,7 @@ def test_an_account_pages_empty_header_draws_no_line(served, browser, monkeypatc
 def test_a_page_redirected_off_the_boards_address_is_framed(served, browser, monkeypatch):
     at(browser, served, monkeypatch, WIDE, path="/board?/open?" + AWAY)
     framed(browser, "/open?" + AWAY)
-    assert browser.evaluate("!document.querySelector('.board-ways')")
+    assert not browser.evaluate(BAR)
 
 
 def test_a_refresh_redirected_off_the_boards_address_frames_the_page(served, browser, monkeypatch):
@@ -725,32 +661,6 @@ def test_a_refresh_redirected_off_the_boards_address_frames_the_page(served, bro
     monkeypatch.setattr(helpers_board_stub, "AWAY_NOW", True)
     browser.evaluate("SalaBoardFragment.reload(() => false); ''")
     framed(browser, "/open")
-
-
-def test_a_reader_the_board_refuses_the_audit_status_gets_neither_audit_link(served, browser, monkeypatch):
-    monkeypatch.setattr(helpers_board_stub, "AUDIT_STATUS", 403)
-    at(browser, served, monkeypatch, WIDE, path="/board?/open")
-    shows(browser, "/open")
-    time.sleep(1.0)
-    assert browser.evaluate("[...document.querySelectorAll('.board-ways > *')].map((e) => e.textContent)") == ["Projects"]
-
-
-@pytest.mark.parametrize("size", SIZES)
-@pytest.mark.parametrize("answer, said", [
-    ((409, "an audit run is already in progress since this morning; wait for it to finish before starting another one", "text/plain"), None),
-    ((502, "<html><head><title>502 Bad Gateway</title></head><body><h1>502</h1></body></html>", "text/html"), "Could not start the audit (502)"),
-], ids=["long", "gateway"])
-def test_what_audit_now_answers_is_read_in_full_and_never_as_html(served, browser, monkeypatch, size, answer, said):
-    monkeypatch.setattr(helpers_board_stub, "AUDIT_ANSWER", answer)
-    at(browser, served, monkeypatch, size, path="/board?/open")
-    shows(browser, "/open")
-    bar = "#board-fragment > .board-ways"
-    assert wait_for(browser, f"!!document.querySelector('{bar} button')", 10.0)
-    browser.evaluate(f"document.querySelector('{bar} button').click(); ''")
-    status = f"document.querySelector('{bar} [role=status]')"
-    assert wait_for(browser, f"{status}.textContent === {(said or answer[1])!r}", 10.0), browser.evaluate(f"{status}.textContent")
-    assert browser.evaluate(f"(() => {{ const s = {status}, r = s.getBoundingClientRect(), b = s.parentElement.getBoundingClientRect(); "
-                            "return [s.scrollWidth <= s.clientWidth, r.right <= innerWidth, r.bottom <= b.bottom + 1, r.width >= 200]; })()") == [True] * 4
 
 
 @pytest.mark.parametrize("size", SIZES)

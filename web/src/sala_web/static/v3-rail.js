@@ -8,8 +8,8 @@
                      drawer has the same row, so the button of the bar that opens it and the toggle that closes it are one spot
      Search          the box of the old sidebar, moved by v3-menu.js, as wide as the entries. Folded: an icon that opens the sidebar and puts the cursor in the box
      Chat            the chat's own entry, directly under Search. With Advanced on, it carries the count of the front agent's replies not yet read (the page's own `unread_count`)
-     Board           Open items (with the number on the owner's move, and a red dot while there is one; board-open-count.js), Closed, and Project and Canvas greyed until their pages are
-                     ready; links to the board's address, drawn only when the page has a Board link (#v3-board, SALA_BOARD_URL)
+     Board           Open items (with the number on the owner's move, and a red dot while there is one; board-open-count.js), Closed, Projects (greyed until the board's projects
+                     address is known), Canvas (greyed until its page is ready) and, with Advanced on and for the board's admin, Audits; links to the board's address, drawn only when the page has a Board link (#v3-board, SALA_BOARD_URL)
      Sessions        Overview, Jobs, Runners, Machines, Usage (Machines is Advanced's, Usage the owner's: v3-advanced.js; Runners the board admin's, and a page
                      of the board drawn in the shell's frame); the open one is marked (aria-current).
                      Overview carries no number (the session list is not on this page); Machines carries the number its tab has read. Folded: icons only; the name is the aria-label (no native title: it opens on a hover), a click follows the link
@@ -88,6 +88,7 @@
     wait: '<path d="M9 5v14M15 5v14"/>',
     done: '<circle cx="12" cy="12" r="8.5"/><path d="M8 12.5l2.7 2.7L16 9.5"/>',
     projects: '<path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9.5V18A1.5 1.5 0 0 1 19 19.5H5A1.5 1.5 0 0 1 3.5 18z"/>',
+    audits: '<path d="M12 3.5l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9v-5z"/><path d="M9 11.8l2.1 2.1L15 10"/>',
     canvas: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M7.5 9h9M7.5 12.5h9M7.5 16h5"/>',
     onit: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     open: '<path d="M8.5 6.5H20M8.5 12H20M8.5 17.5H20M4 6.5h.01M4 12h.01M4 17.5h.01"/>',
@@ -173,26 +174,74 @@
   const boardLink = $("#v3-board");
   const boardHref = boardLink && boardLink.getAttribute("href") ? boardLink.getAttribute("href") : "";
   // the Board group: ONE link to the open items (the board's home until that page has an address; board-open-count.js holds every address and the count), Closed at its own
-  // address, and Project and Canvas greyed (no address: a path of null) until their pages are ready. When those pages ship, their paths go into ADDR (board-open-count.js) and
-  // the two rows below are given them in the same change; until then each is a span, not a link: no href, no tab stop, aria-disabled, no hover, and a click does nothing
+  // address, Projects and Canvas greyed (no address: a path of null). Projects becomes a link once its address is known (askProjects below); when the canvas list ships, its path
+  // goes into ADDR (board-open-count.js) and its row is given it in the same change. A greyed row is a span, not a link: no href, no tab stop, aria-disabled, no hover, and a click does nothing
   const BO = window.SalaBoardOpen;
-  const ADDR = BO ? BO.ADDR : { open: "/", closed: "/closed" };
-  const BOARD = [["open", "v3.board.open", ADDR.open, true], ["done", "v3.board.done", ADDR.closed], ["projects", "v3.board.projects", null], ["canvas", "v3.board.canvas", null]];
+  const ADDR = BO ? BO.ADDR : { open: "/", closed: "/closed", projects: "/projects", audits: "/audits" };
+  const BOARD = [["open", "v3.board.open", ADDR.open, true], ["done", "v3.board.done", ADDR.closed], ["projects", "app.tab.projects", null], ["canvas", "v3.board.canvas", null]];
   const boardNav = boardHref ? groupNav("v3-board-group", "v3.menu.board") : null;
   const B = {};
+  const base = boardHref.replace(/\/+$/, "");
+  const boardRow = (name, key, path, count) => {
+    const a = rowOf(name, key, inShell(base + path), "v3-board-" + name, count);
+    a.dataset.view = (addr && addr.board && addr.board.view(new URL(base + path, location.href))) || "";
+    return a;
+  };
   if (boardNav) {
-    const base = boardHref.replace(/\/+$/, "");
     for (const [name, key, path, count] of BOARD) {
       if (path === null) {
         B[name] = el("span", { class: "v3-nav v3-nav-off", id: "v3-board-" + name, role: "link", "aria-disabled": "true", label: key }, icon(IC[name]), el("span", { class: "v3-lbl", text: key }));
         B[name].dataset.view = "";
         continue;
       }
-      B[name] = rowOf(name, key, inShell(base + path), "v3-board-" + name, count);
-      B[name].dataset.view = (addr && addr.board && addr.board.view(new URL(base + path, location.href))) || "";
+      B[name] = boardRow(name, key, path, count);
     }
     boardNav.append(...Object.values(B));
   }
+  /* ---- Projects: a server that offers boards by name sends the bare /projects home, so the row asks by the board's name, which the count feed reports. A feed with no name
+     (one board, or a server from before it named it) leaves the bare address, taken only once it has answered with that page. Until then the row stays greyed ---- */
+  let projectsAsked = false;   // the bare address has given its answer, or is being asked
+  async function projectsPath(own) {
+    if (own) return ADDR.projects + "?board=" + encodeURIComponent(own);
+    const url = addr && addr.board ? addr.board.at(ADDR.projects) : null;
+    if (!url || projectsAsked) return "";
+    projectsAsked = true;
+    try {
+      const r = await fetch(url, { method: "HEAD", headers: { "X-Sala-Shell": "1" }, credentials: "same-origin", cache: "no-store" });
+      if (r.status === 401 || r.status >= 500) projectsAsked = false;   // signed out, or the board away: asked again
+      return r.ok && new URL(r.url).pathname.replace(/\/+$/, "").endsWith(ADDR.projects) ? ADDR.projects : "";
+    } catch { projectsAsked = false; return ""; }
+  }
+  function askProjects(own) {
+    if (!B.projects || B.projects.hasAttribute("href")) return;
+    projectsPath(own).then((path) => {
+      if (!path || B.projects.hasAttribute("href")) return;
+      const row = boardRow("projects", "app.tab.projects", path);
+      B.projects.replaceWith(row);
+      B.projects = row;
+      paintScreens();
+    });
+  }
+  /* ---- Audits: the group's last row, with Advanced on and for the board's admin alone (the board's audit status answers nobody else) ---- */
+  if (boardNav) B.audits = boardRow("audits", "app.tab.audits", ADDR.audits);
+  let auditsYes = false, auditsKnown = false, auditsAsking = false;
+  function showAudits() {
+    if (!B.audits) return;
+    if (!auditsYes || !root.hasAttribute("data-v3-advanced")) B.audits.remove();
+    else if (!B.audits.isConnected) boardNav.append(B.audits);
+  }
+  function askAudits() {
+    const url = B.audits && addr && addr.board ? addr.board.at("/audit/status") : null;
+    if (!url || auditsKnown || auditsAsking) return;
+    auditsAsking = true;
+    fetch(url, { method: "HEAD", credentials: "same-origin", cache: "no-store" }).then((r) => {
+      if (r.status >= 500) return;   // the board is down: no answer either way
+      auditsKnown = r.status !== 401;   // signed out of the board: asked again once its count answers
+      auditsYes = r.ok && !r.redirected;
+      showAudits();
+    }).catch(() => { /* no network: asked again later */ }).finally(() => { auditsAsking = false; });
+  }
+  askAudits();
   /* ---- Runners: the board's CI runners page, an entry of the Sessions group after Jobs. The board admits its admin alone, so the entry is drawn only when the board
      answers this viewer's HEAD of the page's data (the same guard; it starts no read of GitHub), and never with no board on this page's origin. The last yes is kept
      in this browser, so a reload draws the entry at once ---- */
@@ -228,7 +277,7 @@
     clearTimeout(countRetry);
     if (retrying !== true) countTries = 0;
     BO.count(changed === true).then((c) => {
-      if (c) askRunners();
+      if (c) { askRunners(); askAudits(); askProjects(c.board); }
       if (!c &&countTries < COUNT_RETRY_MS.length && window.SalaLive?.serving()) {
         clearTimeout(countRetry);
         countRetry = setTimeout(() => { if (!document.hidden) paintOpen(true, true); }, COUNT_RETRY_MS[countTries++]);
@@ -454,6 +503,7 @@
     } catch { /* the page's state is not there yet: nothing to draw */ }
     const m = railModel(sessions, chat, selected, on, plain);
     root.toggleAttribute("data-v3-advanced", m.on);
+    showAudits();
     root.toggleAttribute("data-advanced", m.other);
     who.hidden = !m.other;
     who.textContent = m.other ? selected : "";

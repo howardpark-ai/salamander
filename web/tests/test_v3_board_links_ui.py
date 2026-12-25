@@ -2,9 +2,9 @@
 (helpers_board_stub.py) on the test server's own origin; the count feed is a data: address handed to static/board-open-count.js, with invented numbers.
 
 Held, at 1280 and at 390 px (the rail and the drawer), in the light and the dark scheme:
-  - the group is Open items, Closed, Project (in preparation), Canvas (in preparation); Open items and Closed are links that resolve to a real address (the shell's
+  - the group is Open items, Closed, Projects, Canvas (in preparation); Open items, Closed and Projects are links that resolve to a real address (the shell's
     own /board address of the board's page, which the server answers), Closed at /closed under the board;
-  - Project and Canvas are greyed, are no link (no href, no tab stop, aria-disabled), do nothing on a click (no address change) and have no hover look;
+  - Canvas is greyed, is no link (no href, no tab stop, aria-disabled), do nothing on a click (no address change) and have no hover look;
   - Open items shows the number of items on the owner's move (the feed's `mine`) and a red dot while it is above zero; neither shows when it is zero, while the feed does not answer or answers with something that
     is not whole numbers (never a zero)."""
 
@@ -50,13 +50,14 @@ def shown(browser):
 
 @pytest.mark.parametrize("scheme", SCHEMES)
 @pytest.mark.parametrize("size", SIZES)
-def test_every_board_link_resolves_and_the_two_greyed_rows_are_no_links(served, browser, monkeypatch, size, scheme):
+def test_every_board_link_resolves_and_the_greyed_row_is_no_link(served, browser, monkeypatch, size, scheme):
     at(browser, served, monkeypatch, size, scheme)
+    assert wait_for(browser, "document.getElementById('v3-board-projects').hasAttribute('href')", 10.0)   # once the board's projects address is known
     got = browser.evaluate(GROUP)
-    assert [(g["id"], g["name"]) for g in got] == [("v3-board-open", "Open items"), ("v3-board-done", "Closed"), ("v3-board-projects", "Project (in preparation)"),
+    assert [(g["id"], g["name"]) for g in got] == [("v3-board-open", "Open items"), ("v3-board-done", "Closed"), ("v3-board-projects", "Projects"),
                                                    ("v3-board-canvas", "Canvas (in preparation)")], got
     assert all(g["shown"] for g in got), got
-    links, off = got[:2], got[2:]
+    links, off = got[:3], got[3:]
     assert all(g["tag"] == "A" and g["href"] for g in links), links
     for g in links:   # a real address: the shell's own address of the board's page, which the server answers
         r = browser.evaluate(f"fetch(document.getElementById({json.dumps(g['id'])}).href).then((r) => [r.status, new URL(r.url).origin === location.origin])")
@@ -64,8 +65,8 @@ def test_every_board_link_resolves_and_the_two_greyed_rows_are_no_links(served, 
     assert browser.evaluate("document.getElementById('v3-board-done').href").endswith("/board?/closed")
     for g in off:
         assert g["tag"] == "SPAN" and g["href"] is None and g["role"] == "link" and g["disabled"] == "true" and g["tab"] == -1, g
-    # the greyed rows take no focus, a click changes nothing and nothing shows on a hover
-    for name in ("projects", "canvas"):
+    # the greyed row takes no focus, a click changes nothing and nothing shows on a hover
+    for name in ("canvas",):
         sel = f"#v3-board-{name}"
         browser.evaluate(f"document.querySelector({json.dumps(sel)}).focus(); ''")
         assert browser.evaluate("document.activeElement === document.querySelector(" + json.dumps(sel) + ")") is False, "no focus"
@@ -79,7 +80,7 @@ def test_every_board_link_resolves_and_the_two_greyed_rows_are_no_links(served, 
         assert browser.evaluate("[location.href, history.length]") == before, "a click on a greyed row goes nowhere"
         assert browser.evaluate(f"getComputedStyle(document.querySelector({json.dumps(sel)})).cursor") == "default"
         assert float(browser.evaluate(f"getComputedStyle(document.querySelector({json.dumps(sel)})).opacity")) < 1, "greyed"
-    assert browser.evaluate("document.querySelectorAll('#v3-board-group a[href]').length") == 2
+    assert browser.evaluate("document.querySelectorAll('#v3-board-group a[href]').length") == 3
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)
@@ -107,7 +108,7 @@ def test_with_no_feed_answer_open_items_shows_no_number_and_no_dot(served, brows
     at(browser, served, monkeypatch, size)
     set_feed(browser, feed({"mine": 3, "total": 3}))
     assert wait_for(browser, "document.querySelector('#v3-board-open .v3-nav-count').textContent === '3'", 10.0)
-    url = {"unreachable": "http://127.0.0.1:9/feed", "page": served["url"] + BASE + "/open-counts.json", "negative": feed({"mine": -2, "total": 3}),
+    url = {"unreachable": "http://127.0.0.1:9/feed", "page": served["url"] + BASE + "/open", "negative": feed({"mine": -2, "total": 3}),
            "text": feed({"mine": "1"})}[bad]
     set_feed(browser, url)   # it replaces the good answer: a failure never leaves the last number up as if it were current
     assert wait_for(browser, "document.querySelector('#v3-board-open .v3-nav-count').hidden", 10.0), shown(browser)
@@ -118,7 +119,7 @@ def test_with_no_feed_answer_open_items_shows_no_number_and_no_dot(served, brows
 
 @pytest.mark.parametrize("size", SIZES)
 def test_the_default_feed_is_asked_through_the_pages_board_address(served, browser, monkeypatch, size):
-    """With no stub the reader builds the feed's address from SalaAddress (the board's own path under the page's origin) and a page that is no feed shows nothing."""
+    """With no stub the reader builds the feed's address from SalaAddress (the board's own path under the page's origin), and with nothing on the reader's move shows nothing."""
     at(browser, served, monkeypatch, size)
     assert browser.evaluate("SalaAddress.board.at(SalaBoardOpen.ADDR.feed)") == served["url"] + BASE + "/open-counts.json"
     assert shown(browser)["count"] is None

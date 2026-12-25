@@ -2,7 +2,7 @@
 installed; GitHub CI runs it). The board is a tiny local page (helpers_board_stub.py) served by the test server on its own origin, never the real one.
 
 Held:
-  - every link of the rail's Board group (Open items, Closed; Project and Canvas are greyed and open nothing) opens its board page in the shell without the frame (the
+  - every link of the rail's Board group (Open items, Closed, Projects; Canvas is greyed and opens nothing) opens its board page in the shell without the frame (the
     board lists it), the address becomes /board?<path> and the page is not reloaded; on a wide window the sidebar stays at the left, at 390 px the drawer's button and
     the tab bar stay and the page sits between them with nothing of the floating controls over it;
   - Chat to Board and back keeps the same page (a marker on window survives), and the browser's Back and Forward return to the same views;
@@ -28,6 +28,7 @@ FRAME_AT = f"(() => {{ try {{ const w = {FRAME}.contentWindow; return w.document
 LINKS = [
     ("open", "/open", "?/open"),
     ("done", "/closed", "?/closed"),
+    ("projects", "/projects", "?/projects"),
 ]
 
 
@@ -40,6 +41,7 @@ def at(browser, served, monkeypatch, size, path="/chat", board=None, **kw) -> No
 def open_link(browser, name: str, phone: bool) -> None:
     if phone:
         open_drawer(browser)
+    assert wait_for(browser, f"!!document.querySelector('#v3-board-{name}[href]')", 10.0), name   # the Projects row is a link once its address is known
     press(browser, f"#v3-board-{name}")
 
 

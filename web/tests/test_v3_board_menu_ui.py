@@ -47,7 +47,7 @@ def drawn(browser, path: str) -> None:
     """The board's page at `path` is on screen, as a fragment or in the frame."""
     want = json.dumps(path)
     assert wait_for(browser, "(() => { const b = document.body.classList; if (!b.contains('board-open')) return false; "
-                    "const w = document.querySelector('#board-fragment [data-ss-fragment]'), f = document.getElementById('board-frame').getAttribute('src') || ''; "
+                    "const w = document.querySelector('#board-fragment [data-ss-fragment]'), f = String(document.getElementById('board-frame').contentWindow.location.href);"
                     f"return b.contains('board-fragment') ? !!w && w.dataset.url.endsWith({want}) : f.endsWith({want}); }})()", 20.0), (path, browser.evaluate("[document.body.className, location.href]"))
 
 
