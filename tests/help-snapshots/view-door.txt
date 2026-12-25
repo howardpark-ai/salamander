@@ -23,7 +23,9 @@ tabs, the replies behind a usage figure, a job's runs, search, the name-and-pict
 (avatars and attached images), and with --board the sidebar's open count and Runners entry and the Audits link and Audit now button over a board page (the
 board's own pages are not sampled). The pages /machines, /harness, /new, /side, /search, /find, /lane/<id> and /jobs/<name> are served too (the door fetches
 /overview for them). The login and usage-limit cards are shown on every session, whatever this machine's switches say. sala-web never sees the refused request
-and never gets a sample, a write is still refused, and /terminal, the Shell drawer and an operation's log are not sampled (they are only real data).
+and never gets a sample, a write is still refused, and the /terminal page and an operation's log are not sampled (they are only real data). No real
+terminal is drawn: a terminal frame gets the door's own stand-in page of invented text at /tty/, and /sample-shell is the Shell drawer over it with its
+Paste box open (a phone or a desktop width).
 --no-samples    refuse all of it, as if there were none: the page as this machine's data draws it through the door.
 
 --lang ko|en    the interface language of the render. sala-web does not read Accept-Language: the language is the saved page setting (prefs `lang`), which
