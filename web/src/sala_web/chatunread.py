@@ -219,10 +219,16 @@ def _shown(root: Path, kept: dict, owner: str) -> list[int]:
     got = kept["shown"].get(key)
     if got is None:
         mark = CT._mark_re(owner)
-        got = sorted(r["ts"] for r in kept["replies"]
-                     if (states.get(r["id"], DQ.SHOWN) == DQ.SHOWN if r["sent"] else r["by"] == "human" or r["scheduled"] or CT.says(mark, CT.unlabeled(r["body"]))))
+        got = sorted(r["ts"] for r in kept["replies"] if _seen_by(mark, states, r))
         kept["shown"][key] = got
     return got
+
+
+def _seen_by(mark, states: dict, r: dict) -> bool:
+    """Whether the owner would see the reply `r` (`_shown`'s rule)."""
+    if r["sent"]:
+        return states.get(r["id"], DQ.SHOWN) == DQ.SHOWN
+    return r["by"] == "human" or r["scheduled"] or CT.says(mark, CT.unlabeled(r["body"]))
 
 
 def _owner(owner: str | None) -> str:
@@ -250,6 +256,16 @@ def store_count_since(root: Path, session: str, since_ms: int, limit: int = TR.R
             return 0
         times = _shown(root, kept, _owner(owner))
         return min(limit, len(times) - bisect.bisect_right(times, since_ms))
+
+
+def store_unseen(root: Path, session: str, since_ms: int, owner: str | None = None) -> list[str]:
+    """The ids of the replies the owner would see (`_shown`'s rule) that are newer than `since_ms`."""
+    with _LOCK:
+        kept = _read(root, session)
+        if kept is None:
+            return []
+        states, mark = _states(root, kept), CT._mark_re(_owner(owner))
+        return [r["id"] for r in kept["replies"] if r["ts"] > since_ms and _seen_by(mark, states, r)]
 
 
 def store_shown(root: Path, session: str, owner: str | None = None) -> list[int]:

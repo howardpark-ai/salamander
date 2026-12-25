@@ -64,6 +64,12 @@ async def thread_doc(st, settings, name: str, sess, host: str, *, n: int = TAIL_
         doc = await run_in_threadpool(lambda: CV.answer(
             name=name, sess=sess, projects_dir=settings.projects_dir, owner=owner_name(), n=n, before=before, after=after,
             host=host, cache=st.thread_cache, rest=rest, state_dir=settings.sala_state_dir, webs=webs))
+    # the newest page names the session's model, so the page draws its model line together with the thread
+    if sess is not None and before is around is after is None:
+        path = TR.transcript_path(settings.projects_dir, sess.cwd, sess.session_id)
+        got = await run_in_threadpool(st.models.get, path) if path is not None else {}
+        if "model" in got:
+            doc["model"] = {"model": got["model"], "effort": got.get("effort", "")}
     # after the store's lines were read: a message Claude has not read is its waiting bubble alone (outbox.not_read)
     _drop_not_read(doc, st.outbox.not_read(OB.key_of(sess) if sess else name))
     return doc

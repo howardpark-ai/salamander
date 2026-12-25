@@ -336,6 +336,24 @@ class ReadState:
             if dirty:
                 self._save(rows, now)
 
+    def unseen_ids(self, name: str, agent_id: str | None = None) -> list[str] | None:
+        """The store ids of the chat session `name`'s replies newer than its read marker, so that the chat's page can tell which of the unread ones a row of
+        its panel already stands for; [] with no marker yet, None when the replies are not read from the store or it cannot be read."""
+        if not self._kind(name, True, None)[1]:
+            return None
+        with self._lock:
+            rows = self._load()
+            key, names = self._ident(name, agent_id)
+            self._fold(rows, key, names)
+            e = rows.get(key)
+        if e is None:
+            return []
+        try:
+            return CU.store_unseen(self.store_root, name, e["read"], self._owner())
+        except Exception as ex:      # noqa: BLE001 - as in _ts
+            log.debug("unread: the chat store could not be read: %s", type(ex).__name__)
+            return None
+
     def opened_upto(self, name: str, agent_id: str | None = None) -> int:
         """The time (epoch ms) of the latest reply there was when the session was last opened on any device; 0 when it was not since this
         server started. Unlike the marker, which a session seen for the first time gets without anyone reading it."""

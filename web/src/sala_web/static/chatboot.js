@@ -6,7 +6,7 @@
    The header's name is the display name the page is served with (data-chat-name, app.js), never the session's own, ahead of api/chat's answer.
 
    It also asks for the chat's thread here, at the top of the page (window.SalaFirstRead), so that the messages wait for nothing the app reads later: app.js's init
-   hands the answer to chatlayer.js, which draws it while no session is selected yet.
+   hands the answer to chatlayer.js, which draws it while no session is selected yet. api/chat is asked beside it, for the bars under the thread.
 
    For the hiding it reads the page (a MutationObserver) and writes one attribute on <html> and one <style> of its own. index.html names it only when a
    chat session is configured (app.py _page), and on every other address it does nothing. The address is read through address.js, loaded before it. It never holds the page back: it lets go as soon as the page draws anything
@@ -50,8 +50,9 @@
   // request itself failed, and its reader then asks again
   let held = [];
   try { held = Object.keys(JSON.parse(localStorage.getItem("salaweb.held") || "{}") || {}).slice(0, 20); } catch { /* nothing held that can be read */ }
-  const ask = (url) => fetch(url, { cache: "no-store", signal: AbortSignal.timeout(30000) }).catch(() => null);
-  window.SalaFirstRead = { session, answer: ask("api/chat/thread?replies=1"), rows: ask("api/chat/session?" + new URLSearchParams(held.map((n) => ["also", n]))) };
+  const ask = (url, ms = 30000) => fetch(url, { cache: "no-store", signal: AbortSignal.timeout(ms) }).catch(() => null);
+  // `chat`: api/chat, for the bars under the thread. The thread's first drawing waits for it, so its time limit is short
+  window.SalaFirstRead = { session, answer: ask("api/chat/thread?replies=1"), chat: ask("api/chat", 5000), rows: ask("api/chat/session?" + new URLSearchParams(held.map((n) => ["also", n]))) };
 
   const root = document.documentElement, style = document.createElement("style");
   style.textContent = 'html[data-chat-boot] #title .name { visibility: hidden; }';

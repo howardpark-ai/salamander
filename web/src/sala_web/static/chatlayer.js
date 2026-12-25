@@ -142,7 +142,10 @@ window.SalaThreadLayer = (() => {
     document.body.classList.add("chat-layer", "chat-early");
     chatSync();   // the chat view's layout and strip (body.chat-session)
     render();     // the loading line, until the read answers
-    refresh(first.answer);
+    // the thread is drawn once the bars under it are: what comes under a drawn thread later takes room from it, and the newest message jumps up
+    const bars = loadChatMarks(first.chat);
+    bars.then((ok) => { if (!ok) loadChatMarks(); });
+    refresh(first.answer, bars);
   }
   const holds = (name) => st.early && st.name === name;
   // the thread drawn ahead still has a drawing to come: no stream has taken it over, or the read asked after the takeover is not in
@@ -211,7 +214,7 @@ window.SalaThreadLayer = (() => {
     const mine = st;
     mine.soon = setTimeout(() => { mine.soon = 0; if (mine === st) refresh(); }, Math.max(100, mine.readAt + MIN_GAP_MS - Date.now()));
   }
-  async function refresh(sent) {
+  async function refresh(sent, beside) {
     const mine = st;
     if (mine.name === null || mine.gone) return;
     if (mine.reading) { mine.again = true; return; }
@@ -220,8 +223,9 @@ window.SalaThreadLayer = (() => {
     const taken = mine.adopted;   // true: this read is asked after the stream took over the thread drawn ahead
     const done = window.SalaLive?.reading?.("thread");
     try {
-      const page = await read(mine.name, mine.items.length ? "?n=" + LIVE_N : "", sent);
+      const [page] = await Promise.all([read(mine.name, mine.items.length ? "?n=" + LIVE_N : "", sent), beside]);
       if (mine !== st) return;
+      if (page.model) noteModel([{ role: "assistant", ...page.model }]);   // the model line, in the same frame as the thread
       let messages = page.messages, back = page;
       const held = new Set(mine.items.map((m) => m.uuid));
       for (let i = 0; held.size && messages.length && !messages.some((m) => held.has(m.uuid)) && !back.start && i < GAP_PAGES; i++) {

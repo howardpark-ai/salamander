@@ -524,13 +524,14 @@ const shownName = (name, s) => {
   return sessionLabelFrom(chatKnown(), isChat && here, name);
 };
 const unreadSessions = () => liveSessions().filter((s) => !isChatRow(s));
-async function loadChatMarks() {
+// `sent`: a request already on its way (chatboot.js's), read in place of a new one
+async function loadChatMarks(sent) {
   if (chatView.reading) { chatView.again = true; return; }
   chatView.reading = true;
   let ok = false;
   const done = window.SalaLive?.reading?.("chat");
   try {
-    const r = await fetch("api/chat", { cache: "no-store" });
+    const r = sent ? await sent : await fetch("api/chat", { cache: "no-store" });
     if (r.ok) { chatMarks(await r.json()); ok = true; }
   } catch { /* the marks stay as they were; the next read asks again */ }
   chatView.reading = false;
@@ -766,7 +767,9 @@ function paintChatWait() {
   u.wait.setAttribute("aria-label", u.moveLine.textContent);
   paintChatBar(n, group, open);
   paintChatBand(onIt, onCount, group);
-  if (window.SalaV3Waits) SalaV3Waits.paint({ on: chatEntryOn(), n, onit: onCount, group });   // the sidebar's counts say the same numbers the bar and the band do
+  // The sidebar's other count says what the bar does. Its Chat number is the band's rows plus the unread replies no row stands for (d.unreadLoose), so off the chat it
+  // can be higher than the band's header; on the chat nothing is unread and the two are equal.
+  if (window.SalaV3Waits) SalaV3Waits.paint({ on: chatEntryOn(), n, rows: onIt, loose: d.unreadLoose, group });
 }
 // whether the owner folded the band, kept on this device only (one key); a browser that refuses its storage keeps the fold for the page's life
 const CHAT_FOLD_KEY = "sala.chat.wait-folded";
@@ -774,7 +777,7 @@ function chatLoadFold() { try { return localStorage.getItem(CHAT_FOLD_KEY) === "
 function chatSaveFold(on) { try { if (on) localStorage.setItem(CHAT_FOLD_KEY, "1"); else localStorage.removeItem(CHAT_FOLD_KEY); } catch { /* private window */ } }
 // the band above the input: there while the chat view is open and a message waits, so it holds the room of its rows only then
 function paintChatBand(onIt, onCount, group) {
-  const u = chatView.ui, show = chatSelected() && onIt.length > 0;
+  const u = chatView.ui, show = (chatSelected() || chatAhead()) && onIt.length > 0;
   if (chatView.waitFolded === undefined) chatView.waitFolded = chatLoadFold();
   const folded = chatView.waitFolded;
   u.band.hidden = !show;
@@ -3610,7 +3613,7 @@ function selectSession(name, { force = false } = {}) {
   $("#sleep-band").hidden = true;
   if (!document.hidden) markRead(name, { force: true });  // opening a session reads its latest reply
   if (switching) restoreDraft(name);
-  state.modelInfo = null; updateModelLine();
+  if (!early) { state.modelInfo = null; updateModelLine(); }   // a thread drawn ahead keeps the model line it came with
   const s = state.byName.get(name);
   perfMark("select", { session: name || "", live: !!s, force });
   if (state.es) { state.es.close(); state.es = null; }

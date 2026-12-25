@@ -129,14 +129,14 @@ def test_the_count_is_on_the_sidebars_chat_entry_in_the_drawer(served, browser, 
     assert wait_for(browser, "document.body.classList.contains('side-open')", 10.0)
     assert wait_for(browser, "(document.getAnimations().forEach((a) => { try { a.finish(); } catch (e) {} }), document.getElementById('sidebar').getBoundingClientRect().left === 0)", 10.0)
     got = count_in_sidebar(browser)
-    assert got["shown"] and got["text"] == "3" and got["label"] == "Answer in preparation, 3", got
+    assert got["shown"] and got["text"] == "3" and got["label"] == "3 waiting in chat", got
 
 
 def test_the_count_is_on_the_sidebars_chat_entry_on_a_wide_screen(served, browser, monkeypatch):
     at(browser, served, monkeypatch, "light", held(3), size=DESKTOP)
     assert wait_for(browser, "(() => { const n = document.querySelector('#v3-nav-onit'); return !!n && n.getBoundingClientRect().width > 0; })()", 10.0), browser.evaluate("document.documentElement.dataset.v3Side")
     got = count_in_sidebar(browser)
-    assert got["text"] == "3" and got["label"] == "Answer in preparation, 3", got
+    assert got["text"] == "3" and got["label"] == "3 waiting in chat", got
 
 
 def test_the_korean_words_and_their_english_twin_are_in_the_catalogs():

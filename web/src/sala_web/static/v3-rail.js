@@ -7,7 +7,7 @@
                      account's display name (a link to the chat, the chat session's chat view, #chat). The closed rail has no logo (Chat is the same link). On a phone the
                      drawer has the same row, so the button of the bar that opens it and the toggle that closes it are one spot
      Search          the box of the old sidebar, moved by v3-menu.js, as wide as the entries. Folded: an icon that opens the sidebar and puts the cursor in the box
-     Chat            the chat's own entry, directly under Search. With Advanced on, it carries the count of the front agent's replies not yet read (the page's own `unread_count`)
+     Chat            the chat's own entry, directly under Search. It carries one number, what waits in the chat: the answers in preparation and the unread replies beside them
      Board           Open items (with the number on the owner's move, and a red dot while there is one; board-open-count.js), Closed, Projects (greyed until the board's projects
                      address is known), Canvas (greyed until its page is ready) and, with Advanced on and for the board's admin, Audits; links to the board's address, drawn only when the page has a Board link (#v3-board, SALA_BOARD_URL)
      Sessions        Overview, Jobs, Runners, Machines, Usage (Machines is Advanced's, Usage the owner's: v3-advanced.js; Runners the board admin's, and a page
@@ -313,24 +313,6 @@
     window.SalaLive?.on("board", () => paintOpen(true));
     document.addEventListener("visibilitychange", () => { if (!document.hidden) paintOpen(); });
   }
-  // the front agent's replies not yet read, on the Chat entry (Advanced); the link says it too (aria-describedby: its own name stays "Chat")
-  const chatCount = el("span", { id: "v3-chat-unread", class: "v3-nav-count", role: "img", hidden: "" });
-  L.chat.append(chatCount);
-  function paintUnread(front) {
-    let n = 0;
-    try { n = front ? unreadOf(front) : 0; } catch { n = 0; }
-    chatCount.hidden = !(n > 0);
-    tabCount.hidden = !(n > 0);
-    tabCount.textContent = n > 9 ? "9+" : String(n);
-    // the tab's own name carries the count (the chip is aria-hidden): "Chat, 4 unread replies"
-    if (n > 0) tabChat.setAttribute("aria-label", I.t("ui.hdr.chat") + ", " + I.t("app.unread.count", { n })); else tabChat.removeAttribute("aria-label");
-    if (!(n > 0)) { L.chat.removeAttribute("aria-describedby"); return; }
-    chatCount.textContent = n > 9 ? "9+" : String(n);
-    chatCount.setAttribute("aria-label", I.t("app.unread.count", { n }));
-    chatCount.setAttribute("data-i18n-aria-label", "app.unread.count");
-    chatCount.setAttribute("data-i18n-vars", JSON.stringify({ n }));
-    L.chat.setAttribute("aria-describedby", chatCount.id);
-  }
   /* ---- the phone's tab bar: Chat, Overview, Jobs (owners) and, when the page has a Board link (#v3-board, SALA_BOARD_URL), the Board, at the bottom of the main column (v3-rail.css
      draws it under 760 px only; the drawer then holds what the bar does not). The first two are the Sessions group's own links, kept in step by paintScreens; the Board tab
      has the bar link's address (the shell's own address for the board's page when the board is on this page's origin, and then the open one while that page is shown) ---- */
@@ -354,14 +336,37 @@
   top.prepend(searchIc);
   const searchSec = $("#v3-sec-search");
 
-  /* ---- the phone's drawer's way to the chat strip's two lists (the strip has no tabs on a phone): the On it count sits on the Chat entry (a button over its right end, a 44 px
-     target of its own, drawn on a phone only: v3-rail.css), and "Your move" is a row of its own only where the bar has no Board tab (the Board is the Your move list's home;
-     with no Board address a phone would have no way to it). A press closes the drawer and opens that list in the strip (app.js chatOpenList). app.js paints them with each
-     read of the strip (SalaV3Waits.paint); drawn while a chat session is set ---- */
+  /* ---- the Chat entry's ONE number, and the phone's drawer's way to the chat strip's two lists (the strip has no tabs on a phone). The number sits on a button over the
+     Chat entry's right end (a 44 px target of its own, on every width: v3-rail.css); a press closes the drawer and opens the On it list in the strip (app.js chatOpenList).
+     "Your move" is a row of its own only where the bar has no Board tab (the Board is the Your move list's home; with no Board address a phone would have no way to it).
+     app.js paints them with each read of the strip (SalaV3Waits.paint); drawn while a chat session is set ---- */
   const hasBoardTab = !!(boardLink && boardLink.getAttribute("href"));
   const onitCount = el("span", { class: "v3-nav-count", "aria-hidden": "true", raw: "0" });
   const onitRow = { b: el("button", { type: "button", id: "v3-nav-onit", class: "v3-onit-tap", hidden: "" }, onitCount), count: onitCount };
   top.append(onitRow.b);
+  let waitRows = [], waitLoose, waitFront = null;
+  // The count of ANSWERS that wait, worked out here and nowhere else: those of every row the band draws (a row holds one today), and the front agent's unread replies no
+  // row stands for (`loose`, api/chat unreadLoose: never more than what is unread now, so an opened chat adds none). A server that cannot tell them apart sends no
+  // `loose`: the larger of the two is taken, which counts no reply twice. With Advanced on or off.
+  const answersOf = () => 1;   // the answers one row holds
+  function chatAnswers(rows, loose, unread) {
+    const inRows = rows.reduce((sum, row) => sum + answersOf(row), 0);
+    return loose === undefined ? Math.max(inRows, unread) : inRows + Math.min(loose, unread);
+  }
+  function paintChatCount() {
+    let unread = 0;
+    try { unread = waitFront ? unreadOf(waitFront) : 0; } catch { unread = 0; }
+    const n = chatAnswers(waitRows, waitLoose, unread);
+    const shown = n > 9 ? "9+" : String(n);
+    onitCount.hidden = tabCount.hidden = !(n > 0);
+    onitCount.textContent = tabCount.textContent = shown;
+    onitRow.b.setAttribute("aria-label", n > 0 ? I.t("v3.side.chatWaiting", { n }) : I.t("v3.side.onit"));
+    if (n > 0) { onitRow.b.setAttribute("data-i18n-aria-label", "v3.side.chatWaiting"); onitRow.b.setAttribute("data-i18n-vars", JSON.stringify({ n })); }
+    else onitRow.b.removeAttribute("data-i18n-aria-label");
+    if (n > 0) L.chat.setAttribute("aria-describedby", onitRow.b.id); else L.chat.removeAttribute("aria-describedby");   // the link's own name stays "Chat"
+    // the tab's own name carries the count (the chip is aria-hidden): "Chat, 4 waiting in chat"
+    if (n > 0) tabChat.setAttribute("aria-label", I.t("ui.hdr.chat") + ", " + I.t("v3.side.chatWaiting", { n })); else tabChat.removeAttribute("aria-label");
+  }
   const moveName = el("span", { class: "v3-lbl", text: "chat.group" });
   const moveCount = el("span", { class: "v3-nav-count", "aria-hidden": "true", raw: "0" });
   const moveRow = { b: el("button", { type: "button", id: "v3-nav-move", class: "v3-nav" }, icon(IC.move), moveName, moveCount), count: moveCount };
@@ -379,16 +384,17 @@
     });
   }
   window.SalaV3Waits = {
-    // on: a chat session is set (the strip is drawn); n: the Your move count; onit: the On it count; group: the Your move list's name (the group's, as the tab said it)
-    paint({ on, n, onit, group }) {
+    // on: a chat session is set (the strip is drawn); n: the Your move count; rows: the rows of the band; loose: the unread replies no row stands for; group: the Your
+    // move list's name (the group's, as the tab said it)
+    paint({ on, n, rows, loose, group }) {
+      waitRows = on && rows ? rows : [];
+      waitLoose = loose;
+      paintChatCount();
       waits.hidden = !on || hasBoardTab;
       onitRow.b.hidden = !on;
-      onitRow.count.textContent = String(onit);
       moveRow.count.textContent = String(n);
       if (group) { moveName.textContent = group; moveName.removeAttribute("data-i18n"); }
       moveRow.b.setAttribute("aria-label", moveName.textContent + ", " + n);
-      onitRow.b.setAttribute("aria-label", I.t("v3.side.onit") + ", " + onit);
-      onitRow.b.removeAttribute("data-i18n-aria-label");
     },
   };
 
@@ -507,7 +513,8 @@
     root.toggleAttribute("data-advanced", m.other);
     who.hidden = !m.other;
     who.textContent = m.other ? selected : "";
-    paintUnread(m.on ? m.front : null);
+    waitFront = m.front;
+    paintChatCount();
     paintScreens();
     if (window.SalaV3Menu) SalaV3Menu.refresh();
   }
