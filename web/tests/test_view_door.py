@@ -734,7 +734,7 @@ def test_a_refused_page_is_the_listed_shell_drawn_at_its_address(env, path, base
     assert (row["decision"], row["reason"], row["path"]) == ("sample", "page", path)
 
 
-@pytest.mark.parametrize("path", ["/terminal", "/tty/", "/api/shell/open", "/api/shell/keys", "/api/debug/timing", "/api/upload", "/api/upload/abc/f.txt",
+@pytest.mark.parametrize("path", ["/terminal", "/tty", "/tty/ws", "/tty/token", "/tty/x", "/sample-shell/x", "/api/shell/open", "/api/shell/keys", "/api/debug/timing", "/api/upload", "/api/upload/abc/f.txt",
                                   "/api/push/key", "/api/spawn", "/api/s/1/send", "/api/spawn/job/1", "/api/lanes/ultra/switch", "/sw.js",
                                   "/api/outbox/..", "/api/lanes/%2e%2e", "/api//machines", "/api/avatar/a%2fb"])
 def test_with_samples_on_everything_else_is_still_refused(env, path):
@@ -766,6 +766,41 @@ def test_the_card_switches_read_on_and_nothing_else_of_the_config_changes(env):
     assert log_lines(env)[-1]["decision"] == "allow"
     env["up"].answers["/api/config"] = (b'{"loginCard": false}', "application/json")
     assert ask(env["make"](), path="/api/config")[2] == b'{"loginCard": false}'
+
+
+def test_the_terminal_is_a_stand_in_the_door_answers_itself(env):
+    door = env["make"](samples=True)
+    status, headers, body = ask_logged(env, door, path="/tty/?arg=a-real-session")
+    assert status == 200 and headers["Content-Type"].startswith("text/html")
+    assert b"SAMPLE terminal: invented text, not a real shell" in body and b"a-real-session" not in body and b"WebSocket" not in body
+    assert env["up"].seen == []
+    assert log_lines(env)[-1]["decision"] == "sample"
+
+
+@pytest.mark.parametrize("method, path, headers", [("GET", "/tty/", {"Upgrade": "websocket", "Connection": "Upgrade"}), ("POST", "/tty/", {}),
+                                                   ("POST", "/api/shell/open", {}), ("POST", "/api/shell/keys", {}), ("POST", "/api/shell/keylog", {}),
+                                                   ("POST", "/sample-shell", {})])
+def test_the_stand_in_takes_no_socket_and_no_write(env, method, path, headers):
+    door = env["make"](samples=True)
+    assert ask(door, method, path, headers=headers)[0] == 403
+    assert env["up"].seen == []
+
+
+@pytest.mark.parametrize("path", ["/tty/", "/sample-shell"])
+def test_without_samples_the_terminal_and_the_drawer_page_are_refused(env, path):
+    door = env["make"]()
+    assert ask(door, path=path)[0] == 403
+    assert env["up"].seen == []
+
+
+def test_the_drawer_page_is_the_listed_shell_with_its_opener(env):
+    env["up"].answers["/overview"] = (b'<!DOCTYPE html>\n<html lang="en"><head><base href="./"></head><body><script src="static/app.js"></script></body></html>',
+                                      "text/html; charset=utf-8")
+    door = env["make"](samples=True)
+    status, _, body = ask(door, path="/sample-shell")
+    assert status == 200 and b'id="view-door-drawer"' in body and b'id="view-door-terminal"' in body
+    assert [x["path"] for x in env["up"].seen] == ["/overview"]
+    assert b'id="view-door-drawer"' not in ask(door, path="/overview")[2]   # no other page opens it
 
 
 def test_exec_answers_samples_unless_no_samples(env):
