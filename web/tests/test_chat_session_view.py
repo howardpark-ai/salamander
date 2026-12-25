@@ -166,7 +166,7 @@ def test_the_marks_come_from_api_chat_on_a_timer_that_pauses_while_the_page_is_h
     assert 20000 <= ms <= 30000
     assert re.search(r"function pollChatMarks\(\) \{ if \(!document\.hidden\) loadChatMarks\(\); \}", APP_JS)
     assert "setInterval(() => { if (!resting()) pollChatMarks(); }, CHAT_MARKS_MS)" in APP_JS, "runs whether or not the chat session is open"
-    assert 'fetch("api/chat"' in body_of(APP_JS, "async function loadChatMarks()")
+    assert 'sent ? await sent : await fetch("api/chat"' in body_of(APP_JS, "async function loadChatMarks(sent)"), "reads api/chat itself unless handed a read already on its way"
     # the open strip is read again after stream activity, debounced
     soon = body_of(APP_JS, "function chatStripSoon()")
     assert "setTimeout" in soon and "CHAT_STRIP_MS" in soon and "!chatSelected()" in soon
@@ -305,7 +305,7 @@ def test_the_help_line_is_a_pressed_button_and_a_hidden_box_never_a_line_under_t
     assert 'id: "chat-wait-band-help", role: "note", hidden: true' in build and '"aria-controls": "chat-wait-band-help"' in build
     band = body_of(APP_JS, "function paintChatBand(")
     assert '[["chat.onit.note", { group }], ["chat.onit.arrivedNote"]]' in band and 'el("span", tx(key, vars))' in band, "the band says its note with the first list's name and what Arrived means, worded again on a language change"
-    assert "chatSelected() && onIt.length > 0" in band, "drawn only in the chat view and only while a message waits"
+    assert "show = (chatSelected() || chatAhead()) && onIt.length > 0;" in band, "drawn only in the chat view, its thread drawn ahead included, and only while a message waits"
 
 def test_the_help_box_is_hidden_by_default_wraps_and_stays_inside_the_bar():
     rule = " ".join(b for s, b in rules(STYLE) if s == "#chat-strip-wait .wait-pop")

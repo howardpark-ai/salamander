@@ -1536,7 +1536,8 @@ def test_the_chat_session_gets_its_thread_with_the_cards_of_its_replies(served, 
     write(path, lines)
     status, headers, d = get(served["url"] + "/api/chat/thread")
     assert status == 200 and headers["cache-control"] == "no-store"
-    assert list(d) == ["session", "messages", "offset", "before", "start", "busy", "cards"]
+    assert list(d) == ["session", "messages", "offset", "before", "start", "busy", "cards", "model"]
+    assert d["model"] == {"model": "claude-opus-5-5", "effort": ""}
     assert d["session"] == NAME and d["offset"] == path.stat().st_size and d["before"] == 0 and d["start"] is True and d["busy"] is False
     assert said(d["messages"]) == THREAD_ROUTE + [("user", "the plan?"), ("assistant", f"Here: [the plan]({ART})")]
     last = d["messages"][-1]
