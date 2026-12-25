@@ -295,13 +295,19 @@
   const onitCount = el("span", { class: "v3-nav-count", "aria-hidden": "true", raw: "0" });
   const onitRow = { b: el("button", { type: "button", id: "v3-nav-onit", class: "v3-onit-tap", hidden: "" }, onitCount), count: onitCount };
   top.append(onitRow.b);
-  // Every row the band draws, and the front agent's unread replies no row stands for (`loose`, api/chat unreadLoose: never more than what is unread now, so an opened
-  // chat adds none). A server that cannot tell them apart sends no `loose`: the larger of the two is shown, which counts no reply twice. With Advanced on or off.
-  let waitRows = 0, waitLoose, waitFront = null;
+  let waitRows = [], waitLoose, waitFront = null;
+  // The count of ANSWERS that wait, worked out here and nowhere else: those of every row the band draws (a row holds one today), and the front agent's unread replies no
+  // row stands for (`loose`, api/chat unreadLoose: never more than what is unread now, so an opened chat adds none). A server that cannot tell them apart sends no
+  // `loose`: the larger of the two is taken, which counts no reply twice. With Advanced on or off.
+  const answersOf = () => 1;   // the answers one row holds
+  function chatAnswers(rows, loose, unread) {
+    const inRows = rows.reduce((sum, row) => sum + answersOf(row), 0);
+    return loose === undefined ? Math.max(inRows, unread) : inRows + Math.min(loose, unread);
+  }
   function paintChatCount() {
     let unread = 0;
     try { unread = waitFront ? unreadOf(waitFront) : 0; } catch { unread = 0; }
-    const n = waitLoose === undefined ? Math.max(waitRows, unread) : waitRows + Math.min(waitLoose, unread);
+    const n = chatAnswers(waitRows, waitLoose, unread);
     const shown = n > 9 ? "9+" : String(n);
     onitCount.hidden = tabCount.hidden = !(n > 0);
     onitCount.textContent = tabCount.textContent = shown;
@@ -329,10 +335,10 @@
     });
   }
   window.SalaV3Waits = {
-    // on: a chat session is set (the strip is drawn); n: the Your move count; onit: the rows of the band; loose: the unread replies no row stands for; group: the Your
+    // on: a chat session is set (the strip is drawn); n: the Your move count; rows: the rows of the band; loose: the unread replies no row stands for; group: the Your
     // move list's name (the group's, as the tab said it)
-    paint({ on, n, onit, loose, group }) {
-      waitRows = on ? onit : 0;
+    paint({ on, n, rows, loose, group }) {
+      waitRows = on && rows ? rows : [];
       waitLoose = loose;
       paintChatCount();
       waits.hidden = !on || hasBoardTab;

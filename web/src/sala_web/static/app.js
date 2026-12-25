@@ -766,9 +766,9 @@ function paintChatWait() {
   u.wait.setAttribute("aria-label", u.moveLine.textContent);
   paintChatBar(n, group, open);
   paintChatBand(onIt, onCount, group);
-  // The sidebar's Your move count says what the bar does. Its Chat number is the band's rows plus the unread replies no row stands for (d.unreadLoose), so off the chat it
+  // The sidebar's other count says what the bar does. Its Chat number is the band's rows plus the unread replies no row stands for (d.unreadLoose), so off the chat it
   // can be higher than the band's header; on the chat nothing is unread and the two are equal.
-  if (window.SalaV3Waits) SalaV3Waits.paint({ on: chatEntryOn(), n, onit: onCount, loose: d.unreadLoose, group });
+  if (window.SalaV3Waits) SalaV3Waits.paint({ on: chatEntryOn(), n, rows: onIt, loose: d.unreadLoose, group });
 }
 // whether the owner folded the band, kept on this device only (one key); a browser that refuses its storage keeps the fold for the page's life
 const CHAT_FOLD_KEY = "sala.chat.wait-folded";
