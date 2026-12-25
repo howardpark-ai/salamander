@@ -89,4 +89,5 @@ def test_the_chat_row_shows_one_number_of_what_waits_in_chat(served, browser, mo
     assert wait_for(browser, f"{BAND}.includes('· 5')", 10.0), browser.evaluate(BAND)
     if size == PHONE:
         assert wait_for(browser, "!document.body.classList.contains('side-open')", 10.0), "the drawer closes under the tap"
-    assert wait_for(browser, f"JSON.stringify({NUMBERS}) === JSON.stringify(['5'])", 10.0), browser.evaluate(NUMBERS)
+        open_drawer(browser)                     # a closed drawer hides its numbers .18 s later (style.css): they are read with it open again
+    check(browser, size, "5")
