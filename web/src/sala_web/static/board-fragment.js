@@ -4,9 +4,7 @@
    matched first); every other board page stays in the frame (#board-frame), and a fragment that cannot be had (an old board, a failed answer) falls back to the frame,
    so the page is never empty. A list that cannot be read leaves the home and an item page as fragments.
 
-   A fragment leaves out the board's side panel, so above every page but the home, an item's and its brief the shell draws the panel's ways on: Projects,
-   and, when <board>/audit/status answers (its admin's alone), Audits (that page has the panel's other cards) and, while the audit is on, Audit now
-   (POST <board>/audit/now). The Audits page gets Projects alone: it has its own Audit now buttons.
+   A fragment leaves out the board's side panel. The shell draws nothing of its own above it: the panel's ways on are rows of the left menu's Board group (v3-rail.js).
 
    Where the reader was on a page is kept for its history entry (show's `entry`), so a Back or a Forward to it returns there; a new navigation starts at the top.
 
@@ -46,7 +44,6 @@
   // a listed route ("/items/{id}/brief") as a test of such a path: each {name} is one part of it
   const pattern = (route) => new RegExp("^" + route.replace(/\/+$/, "").split(/\{\w+\}/).map((s) => s.replace(/[.*+?^()|[\]\\]/g, "\\$&")).join("[^/]+") + "/?$");
   const HOME_AND_ITEM = { pages: ["/", "/items/{id}"].map(pattern), boxes: [] };
-  const NO_WAYS = [...HOME_AND_ITEM.pages, pattern("/items/{id}/brief")];   // the pages drawn with no ways() bar
   const matches = (patterns, paths) => patterns.some((p) => paths.some((x) => p.test(x)));
   const drawable = (list, paths) => !matches(list.boxes, paths) && matches(list.pages, paths);   // a box first: it is framed whatever the pages say
   const lists = new Map();   // the list's address -> { now: the list once read, done: its promise }; one read for each board address
@@ -55,8 +52,7 @@
     if (r.status === 404) return HOME_AND_ITEM;   // a board from before the list
     const { pages, boxes } = await r.json();
     if (!r.ok) throw new Error("no route list");
-    const folders = new Set([...pages, ...(boxes || [])].map((p) => p.route.split("/")[1]));   // first parts that are the board's own, never a board's name
-    return { pages: pages.map((p) => pattern(p.route)), boxes: (boxes || []).map((p) => pattern(p.route)), folders };
+    return { pages: pages.map((p) => pattern(p.route)), boxes: (boxes || []).map((p) => pattern(p.route)) };
   }
   function routes() {
     const b = A.board.base(), url = b.origin + b.pathname.replace(/\/+$/, "") + "/fragment-routes.json";
@@ -74,78 +70,6 @@
   let entry = null;
   const placeOf = (view) => { const p = places.get(entry); return p && p.view === view ? p.top : null; };
   host() && host().addEventListener("scroll", () => { if (on && !pending && entry !== null) places.set(entry, { view: shownView, top: host().scrollTop }); });
-
-  // the one board an address at the origin's root names, as "/<name>/..." or "?board=<name>"; "" for none or several. It is read from the address the view asked for:
-  // the board's redirect of it (to /audits, /runners, /closed?board=...) takes the name out of the path, and an account page's takes it out altogether
-  function boardNamed(u, folders) {
-    const name = (OWN_NAME.exec(u.pathname) || [""])[0].slice(1);
-    if (name && !(folders && folders.has(name))) return name;
-    const asked = u.searchParams.getAll("board").join(",").split(",").filter(Boolean);
-    return asked.length === 1 ? asked[0] : "";
-  }
-  // a board answers /projects?board=<name> for its own board alone (another name is 404), and the page cannot tell which that is: so the link names a board only once the
-  // named address has answered. Until then, and otherwise, it stays the bare /projects, which the board sends to its home
-  const namedProjects = new Set();   // the named addresses that have answered
-  function nameProjects(link, board) {
-    const url = "/projects?board=" + encodeURIComponent(board);
-    const use = () => link.setAttribute("href", url);
-    if (namedProjects.has(url)) return use();
-    fetch(url, { method: "HEAD", headers: { "X-Sala-Shell": "1" }, credentials: "same-origin", cache: "no-store" })
-      .then((r) => { if (r.ok && !r.redirected) { namedProjects.add(url); use(); } })
-      .catch(() => { /* the bare link stays */ });
-  }
-  // the side panel's ways on, above a page that had the panel in the frame; folders: the first parts the board's list names
-  function ways(u, folders) {
-    const b = A.board.base(), top = b.pathname.replace(/\/+$/, "");
-    const name = top ? "" : (OWN_NAME.exec(u.pathname) || [""])[0];
-    const root = top + (folders && folders.has(name.slice(1)) ? "" : name);   // a board at the origin's root keeps its "/<name>"
-    const board = top ? "" : boardNamed(srcOf(shownView), folders);
-    const say = (tag, key, props) => {
-      const n = Object.assign(document.createElement(tag), props, { textContent: SalaI18n.t(key) });
-      n.setAttribute("data-i18n", key);
-      return n;
-    };
-    const bar = document.createElement("div");
-    bar.className = "board-ways";
-    bar.setAttribute("role", "navigation");
-    const projects = say("a", "app.tab.projects", { href: board ? "/projects" : root + "/projects" });
-    if (board) nameProjects(projects, board);
-    bar.append(projects);
-    if (matches([pattern("/audits")], below(u))) return bar;
-    fetch(root + "/audit/status", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } })
-      .then((r) => (r.ok && !r.redirected ? r.json() : null))
-      .then((d) => {
-        if (!d) return;   // refused: the reader is no admin, and the board would refuse the Audits page too
-        bar.append(say("a", "app.tab.audits", { href: root + "/audits" }));   // with the audit off too: that page has the panel's other cards
-        if (!d.enabled) return;
-        const now = say("button", "v3.board.auditNow", { type: "button", disabled: !!d.running }), said = document.createElement("span");
-        said.setAttribute("role", "status");
-        now.addEventListener("click", async () => {
-          now.disabled = true;
-          said.textContent = "";
-          said.removeAttribute("data-i18n");
-          let ok = false, status = 0;
-          try {
-            const r = await fetch(root + "/audit/now", { method: "POST", credentials: "same-origin", cache: "no-store" });
-            // the board answers in plain text; anything else (a proxy's error page) is never shown
-            const plain = !r.redirected && r.status !== 401 && (r.headers.get("content-type") || "").startsWith("text/plain");
-            const text = plain ? (await r.text()).trim().slice(0, 300) : "";
-            ok = r.status === 202;
-            status = r.status;
-            if (text) said.textContent = text;
-          } catch { /* said below */ }
-          if (!ok) now.disabled = false;
-          if (said.textContent) return;
-          const key = ok ? "v3.board.auditCued" : "v3.board.auditFailed";
-          said.textContent = SalaI18n.t(key);
-          if (!ok && status >= 400) said.textContent += ` (${status})`;
-          else said.setAttribute("data-i18n", key);
-        });
-        bar.append(now, said);
-      })
-      .catch(() => { /* no audit to offer */ });
-    return bar;
-  }
 
   function visible(v) {
     on = v;
@@ -241,7 +165,7 @@
     }
     return frag;
   }
-  function swap(text, u, folders) {   // u: the address that answered
+  function swap(text, u) {   // u: the address that answered
     const h = host();
     h.replaceChildren();
     delete window.ssBrief;
@@ -255,8 +179,6 @@
     // entry left, over an open item). Added before the board's first init, so after the shell's own listeners and ahead of every one of the board's.
     if (!quiet) { quiet = true; window.addEventListener("popstate", (e) => { if (on) e.stopImmediatePropagation(); }); }
     window.SSI_init(h);
-    // a board under a path prefix redirects an item to its name's address, so this one is read without the name whatever the board's address
-    if (!matches(NO_WAYS, [below(u)[0].replace(OWN_NAME, "")])) h.prepend(ways(u, folders));   // below(u)[0] has its name: stripped once, never twice
     $("board-signin").hidden = true;
     h.scrollTop = 0;
   }
@@ -296,7 +218,7 @@
       const from = answered(r, u);
       if (!r.ok || !from || !/^\s*<div[^>]*data-ss-fragment/.test(text)) { fallback(view); return; }
       const here = host().scrollTop;
-      swap(text, from, known.folders);
+      swap(text, from);
       loaded = keyOf(u);
       if (top === "here") host().scrollTop = here; else if (top === null) scrollToHash(hash); else host().scrollTop = top;
     } catch (e) {
@@ -348,7 +270,7 @@
       if (from && !/^\s*<div[^>]*data-ss-fragment/.test(text)) return "failed";
       if (keep()) return "kept";
       if (!from) { fallback(shownView); return "done"; }
-      swap(text, from, routes().now?.folders);
+      swap(text, from);
       loaded = keyOf(u);
       hooks.drawn();
       return "done";

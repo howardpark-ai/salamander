@@ -2,7 +2,7 @@
 test_v3_tabs.py and test_v3_rail.py.
 
 Held, with a board address given (SALA_BOARD_URL), at 1280 x 800 unless said, in the light and the dark scheme:
-  - the menu, top to bottom: Search, Chat, the Board group (Open items, Closed, then Project and Canvas greyed), then the Sessions group (Overview,
+  - the menu, top to bottom: Search, Chat, the Board group (Open items, Closed, then Projects and Canvas, greyed for a board that answers nothing), then the Sessions group (Overview,
     Schedules and Machines with Advanced on, Usage), the two groups each under a small heading; the same order open, folded and in the 390 px drawer;
   - a click on a Board row follows the row's address, under the board's own address; Open items opens the board's /open page;
   - the folded rail shows icons only, each with its name as aria-label and no native title; a pointer click on a row follows its link (no tip), and nothing opens on hover;
@@ -23,7 +23,7 @@ from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that kee
 from helpers_v3_rail_ui import SHOWN, open_drawer, press, rail_at, reap  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
 
 BOARD = "https://board.example.test"
-# the Board group's two links (Project and Canvas are greyed spans, not links: test_v3_board_links_ui.py)
+# the Board group's two links (with this board Projects and Canvas are greyed spans, not links: test_v3_board_links_ui.py, test_v3_board_menu_ui.py)
 BOARD_ROWS = [("open", "Open items", "/open"), ("done", "Closed", "/closed")]
 SESSION_ROWS = ["v3-go-overview", "v3-go-jobs", "v3-go-machines", "v3-go-usage"]
 # a pointer tap: a click with a detail, as a finger or a mouse gives (a script's .click() and a key press have none)
