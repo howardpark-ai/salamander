@@ -103,8 +103,9 @@ NOT_A_BOARD = frozenset((".well-known", "admin", "all", "answer-tokens", "api", 
                          "open", "overview", "prefs", "probe", "projects", "register", "render-stamp", "routing", "runners", "search", "sessions", "side",
                          "static", "token", "ui", "usage", "verify"))
 REDIRECTS = (301, 302, 303, 307, 308)
-# What the sample board's pages ask for at the root of its address besides BOARD_FILES: the stream that says the board is reachable, and the title's icon.
-SAMPLE_ROOT_FILES = ("/render-stamp", "/favicon.svg")
+# What the sample board's pages ask for at the root of its address besides BOARD_FILES: the stream that says the board is reachable, the title's icon and the
+# tokens of the answer boxes (invented, of the sample only; the real board's are never asked for, and no write is forwarded to either).
+SAMPLE_ROOT_PATHS = ("/render-stamp", "/favicon.svg", "/answer-tokens")
 # The only variables --sample-board's commands get (uv and the sample server): nothing that could carry a key or a token.
 SAMPLE_ENV = ("HOME", "PATH", "TMPDIR", "LANG", "LC_ALL", "XDG_CACHE_HOME", "UV_CACHE_DIR")
 SAMPLE_SYNC_SECONDS, SAMPLE_START_SECONDS = 600, 60
@@ -160,7 +161,8 @@ Paste box open (a phone or a desktop width).
                 Cookie, Authorization or identity header is sent to it, and the board set in SALA_BOARD_URL is not asked for anything.
                 A render opens $SALA_VIEW_DOOR_URL/board (the home) or /board?<path>, for /closed, /projects, /projects/sample-app,
                 /items/s1 to /items/s4, /items/s1/brief and /items/s2/brief. sala-web draws its Board link, and so the frame, only with
-                SALA_BOARD_URL set. The shell around the page is this box's own sala-web: the private content guard below holds.
+                SALA_BOARD_URL set. The sample alone also gets GET and HEAD of /answer-tokens (the answer boxes' tokens) at the door's root;
+                sending an answer is refused. The shell around the page is this box's own sala-web: the private content guard below holds.
 --upstream      sala-web's unix socket (default SALA_WEB_SOCKET, else $XDG_RUNTIME_DIR/sala-web/sala-web.sock) or a loopback http address.
 --env NAME      the variable that carries the door's address (default SALA_VIEW_DOOR_URL).
 
@@ -416,7 +418,7 @@ class SampleBoard(BoardRoute):
         return False
 
     def path_of(self, path: str) -> str | None:
-        return path if path in SAMPLE_ROOT_FILES else super().path_of(path)
+        return path if path in SAMPLE_ROOT_PATHS else super().path_of(path)
 
 
 class SampleServer:
