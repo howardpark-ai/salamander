@@ -13,7 +13,8 @@ Held, at 1280 and at 390 px:
     variable and its dark rule still reach the fragment's content;
   - the shell's own rules for its folds, code blocks and notices do not restyle the board's elements of the same names (its sections are `details.fold` too);
   - Back and Forward return to the place the reader had on a list page, and a new navigation starts at the top;
-  - above a page that had the board's side panel, Projects, Audits and Audit now are there to press; the Audits page has its own Audit now, so only Projects is above it;
+  - above a page that had the board's side panel, Projects, Audits and Audit now are there to press; the Audits page has its own Audit now, so only Projects is above it,
+    and an item's brief page has no such bar;
   - with the board at the origin's root, that Projects opens the projects of the board the address names, and an account page's header with nothing to show is not drawn;
   - a bare 401 shows the shell's own sign-in notice, never the board's page.
 
@@ -567,6 +568,25 @@ def test_audits_stays_reachable_with_auditing_off_and_the_home_has_no_bar(served
     assert browser.evaluate("[...document.querySelectorAll('.board-ways > *')].map((e) => e.textContent)") == ["Projects", "Audits"]
     to_home(browser, WIDE)
     shows(browser, "/")
+    assert browser.evaluate("!document.querySelector('.board-ways')")
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_an_items_brief_page_has_no_bar_and_a_list_page_still_does(served, browser, monkeypatch, size):
+    at(browser, served, monkeypatch, size, path="/board?/items/a1/brief")
+    shows(browser, "/items/a1/brief")
+    assert browser.evaluate("!document.querySelector('.board-ways')"), "the bar is above the brief page"
+    assert browser.evaluate("SalaBoardFragment.reload(() => false)") == "done"
+    assert browser.evaluate("!document.querySelector('.board-ways')"), "a refresh put the bar above the brief page"
+    at(browser, served, monkeypatch, size, path="/board?/open")
+    shows(browser, "/open")
+    assert browser.evaluate("!!document.querySelector('#board-fragment > .board-ways')")
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_brief_page_under_a_boards_name_at_the_origins_root_has_no_bar(served, browser, monkeypatch, size):
+    at_the_origins_root(browser, served, monkeypatch, size, "/team/items/a1/brief")
+    shows(browser, "/items/a1/brief")
     assert browser.evaluate("!document.querySelector('.board-ways')")
 
 
