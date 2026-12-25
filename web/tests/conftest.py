@@ -332,8 +332,9 @@ def chromium_binary() -> str | None:
 # extra condition of a session page, which draws chat messages; the "new session" page and the overview have none.
 # The last part is the page's own walk back over the layers (the open drawer) a reloaded history entry had: app.js does it once its first
 # list has come in (init), and a tap before it is done is undone by it.
+# (SalaLate: the Overview and Jobs pages run some scripts after their first drawing; a page is up when those are in too)
 PAGE_READY = ("document.readyState === 'complete' && typeof loadSessions === 'function' && !!document.getElementById('sidebar') && "
-              "typeof nav !== 'undefined' && nav.reload === 0 && !nav.busy && !window.__stale")
+              "typeof nav !== 'undefined' && nav.reload === 0 && !nav.busy && !window.__stale && !window.SalaLate?.waiting()")
 # the chat view draws its thread before a session is selected: ready is the thread, the session, the stream's first answer and the read asked after it
 # (a thread drawn again drops what a test has added to it)
 CHAT_READY = ("document.querySelectorAll('#chat > .msg').length >= 1 && !!state.selected && "

@@ -14,7 +14,7 @@ ALL = ["api/config", "api/prefs"]
 
 
 @pytest.mark.parametrize("path, reads, drawn", [
-    ("overview", [*ALL, "api/sessions", "api/overview"], "document.body.classList.contains('overview-open')"),
+    ("overview", [*ALL, "api/sessions", "api/overview?cached=1"], "document.body.classList.contains('overview-open')"),
     ("jobs", [*ALL, "api/jobs"], "document.body.classList.contains('jobs-open')"),
     ("s/" + NAME, [*ALL, "api/sessions"], "!!document.querySelector('#chat > .msg')"),
 ])

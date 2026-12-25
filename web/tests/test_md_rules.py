@@ -245,6 +245,7 @@ def test_the_page_hands_every_reply_to_these_rules():
     wiring = APP[APP.index("function linkTarget("):APP.index("// A reply's box is a formatting context")]
     script = RULES + r"""
 const hooks = {}, removed = [], listeners = [];
+const SalaLate = { then: (fn) => fn() };   // the libraries are in
 const element = (localName, attrs, name = localName) => ({ localName, attrs: { ...attrs },
   getAttribute(n) { return n in this.attrs ? this.attrs[n] : null; }, hasAttribute(n) { return n in this.attrs; },
   getAttributeNames() { return Object.keys(this.attrs); }, setAttribute(n, v) { this.attrs[n] = v; }, removeAttribute(n) { delete this.attrs[n]; },

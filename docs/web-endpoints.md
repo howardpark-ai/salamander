@@ -82,6 +82,9 @@ none itself):
                                   alias resolved to the exact version as the claude binary it runs resolves it) and its
                                   "board": the board whose project record lists the agent (the home board's name, read live
                                   from stackshot's roles; two joined with " + " if two records list it; "none" if none does)
+                                  ?cached=1 answers at once with the newest answer the server holds (read now when it
+                                  holds none), with "asOf" (epoch ms, when it was read) and "stale" (older than 10 s);
+                                  the page asks it first, then asks afresh
   GET  /api/lane-names            the lanes' display names as sala says them (lanenames.py): {"lanes": [{"code", "display", "aliases"}]},
                                   from `sala lane names --json`, else the lane-names.json sala writes in its state dir, else the
                                   codes alone (display = code); this app holds no display name of its own, and the page reads each

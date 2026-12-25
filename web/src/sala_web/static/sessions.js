@@ -30,6 +30,7 @@ const sp = { laneDrag: false, laneRedraw: false, rows: [], key: null, dir: 1, ti
   laneIds: [],   // the lane cards' order as drawn (drawCards): the order of the Agents list's lane groups
   loaded: false, loadedAt: 0, note: null, qerr: null,    // loaded: sp.rows is an answer; note: the sessions line's key and vars; qerr: the cards' load error, so a language change draws them again
   quota: null, credit: null, spend: null, bedrock: null,  // the last answers of api/quota (its lanes), api/credit and api/spend, the details page draws its card from them; bedrock: api/bedrock-key's
+  kept: false, asOf: 0,   // the rows are the server's kept answer; when they were read, if that is older than a poll (takeOverview)
   lane: null };                            // the lane whose details page is open: {id, record, state, error, loaded}
 // the project with its scope, as the sidebar groups them: "example/wiki"
 const projectLabel = (r) => (r.projectTitle ? r.scope + "/" + r.projectTitle : "");
@@ -323,8 +324,14 @@ function render() {
   const table = document.getElementById("sp-table");   // none with Advanced off: the Agents table is not in the page (v3-advanced.js)
   if (table) renderTable(table);
   const working = sp.rows.filter((r) => r.status === "working").length;
-  document.getElementById("sp-count").textContent = tl("ov.row.count", { total: sp.rows.length, working });
+  document.getElementById("sp-count").textContent = tl("ov.row.count", { total: sp.rows.length, working })
+    + (sp.asOf ? " · " + tl("ov.row.asOf", { time: asOfText(sp.asOf) }) : "");
   paintCounts();
+}
+// a moment's time, with its date when it is not today's
+function asOfText(ms) {
+  const d = new Date(ms);
+  return (zoneDay.format(d) === zoneDay.format(new Date()) ? "" : zoneDate.format(d) + " ") + zoneTime.format(d);
 }
 // The Machines and Usage tabs hide the Agents list, so its api/overview is not polled there. The Agents tab's count and the fleet line
 // still show on them: they are then drawn from the session list app.js reads anyway (the same sessions, with its own status word)
@@ -334,6 +341,7 @@ function paintCounts() {
   const n = document.getElementById("ov-n-agents");
   if (n) n.textContent = String(rows.length);   // the Agents tab's count
   if (window.SalaV3Advanced) SalaV3Advanced.fleet(rows);   // the one line of the fleet
+  if (!agentsShown() && rows.length) window.SalaLate?.drawn();   // with Advanced off that line is what the Overview shows (app.js SalaLate)
 }
 let projectsDrawn = "";   // the projects the table was last grouped by, "" when it is not grouped by project
 // app.js has a new sessions list or a new saved order: the table grouped by project is drawn again if that changed its groups
@@ -371,11 +379,16 @@ function renderNote() {
   note.textContent = sp.note ? tl(sp.note.key, sp.note.vars) : "";
 }
 // GET api/overview's answer, read or brought by the page's stream
+// `asOf` (ms) is on the server's kept answer alone (?cached=1); `stale` with it says the rows are older than a poll, and the count line says as of when
 function takeOverview(data) {
+  if (data.asOf !== undefined && sp.loaded && !sp.kept) return;   // a fresh answer is on screen already
+  sp.kept = data.asOf !== undefined;
+  sp.asOf = data.stale ? data.asOf : 0;
   sp.rows = data.sessions || [];
   sp.loaded = true;
-  sp.loadedAt = Date.now();
+  sp.loadedAt = sp.asOf || Date.now();
   sp.note = data.rolesError ? { key: "ov.err.roles", vars: { error: data.rolesError } } : null;
+  window.SalaLate?.drawn();   // runs after the drawing below is painted (app.js)
   renderNote();
   render();
   laneRender();
@@ -384,10 +397,13 @@ function takeOverview(data) {
 async function load() {
   const done = window.SalaLive?.reading?.("overview");
   try {
-    const r = await fetch("api/overview", { cache: "no-store" });
+    // the first ask takes what the server read last, at once (the same address index.html asks early); a fresh read follows it
+    const first = !sp.loaded;
+    const r = await fetch(first ? "api/overview?cached=1" : "api/overview", { cache: "no-store" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     takeOverview(await r.json());
     done?.();
+    if (first && sp.kept) return load();
     return true;
   } catch (e) {
     sp.note = { key: "ov.err.sessions", vars: { msg: e.message }, bad: true };

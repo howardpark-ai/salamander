@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, quote
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import Headers
 from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
@@ -39,6 +40,7 @@ from . import chatstore as CS
 from . import chatreconcile as CRC
 from . import chatpage as CP
 from . import compress
+from . import minify as MF
 from . import promisewatch as PW
 from . import handoff as HO
 from . import notify as NF
@@ -235,6 +237,8 @@ class RevalidatedStatic(StaticFiles):
         resp = await super().get_response(path, scope)
         asked = parse_qs(scope.get("query_string", b"").decode("latin-1")).get("v", [""])[0]
         kept = resp.status_code in (200, 304) and PV.current(Path(self.directory), path, asked)
+        if kept and MF.applies(path):   # what a served page asks for goes minified (minify.py)
+            resp = await run_in_threadpool(MF.MINIFIED.response, Path(self.lookup_path(path)[0]), Headers(scope=scope)) or resp
         resp.headers["Cache-Control"] = "private, max-age=31536000, immutable" if kept else "no-cache"
         return resp
 
@@ -336,7 +340,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return (f'<meta name="chat-face" data-session="{htmllib.escape(label)}" data-at="{htmllib.escape(face_address(label, got[1]))}" '
                 f'content="data:{AVATAR_TYPES[got[0].suffix]};base64,{data}">')
 
-    def _page(name: str, base: str = "./", ui: str = "", owner: bool = True, pages: bool = False, attrs: str = "", title: PT.Name = "") -> Response:
+    def _page(name: str, base: str = "./", ui: str = "", owner: bool = True, pages: bool = False, attrs: str = "", title: PT.Name = "", late: bool = False) -> Response:
         # the title bar's text is in the served page (paintBrand only repaints it), so a reload shows no flash of the bare name.
         suffix = brand_suffix()
         brand = htmllib.escape("salamander : " + suffix if suffix else "salamander")
@@ -364,6 +368,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # there is no chat to go back to, so the link is not in the page (the Overview is what a launch opens then)
         html = (html.replace("{{home}}", "chat").replace("<!--home-->", "").replace("<!--/home-->", "") if chat
                 else re.sub(r"<!--home-->.*?<!--/home-->", "", html, flags=re.S))
+        html = routes_pages.late_scripts(html, late, lang)
         if pages:   # the pages are at the root of the address (routes_pages.py): the links to them name those addresses
             html = routes_pages.links_at_root(html)
         # the board's address (index.html #v3-board, a link drawn at no width; the rail and the phone's tab read it) is SALA_BOARD_URL; with none set the link is not in the page

@@ -81,7 +81,9 @@ def test_a_view_s_path_serves_the_same_page_as_the_root_and_only_its_base_and_ti
     assert r.status_code == root.status_code == 200
     assert headers(r) == headers(root)
     assert BASE.findall(root.text) == ["./"] and BASE.findall(r.text) == [VIEWS[path]]
-    assert TITLE.sub("", BASE.sub('<base href="./">', r.text)) == TITLE.sub("", root.text) and "{{" not in r.text
+    # the Overview and Jobs pages name some scripts as ones app.js runs after the first drawing (routes_pages.late_scripts)
+    ran = re.sub(r'<script type="text/late" data-src="([^"]*)"></script>', r'<script src="\1"></script>', r.text)
+    assert TITLE.sub("", BASE.sub('<base href="./">', ran)) == TITLE.sub("", root.text) and "{{" not in r.text
     assert len(visits) == 2, "the visit is recorded as the root's is"
 
 

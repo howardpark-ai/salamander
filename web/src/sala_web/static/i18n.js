@@ -19,8 +19,8 @@
    Text built in script calls tl() when it is drawn and is drawn again on a language change: a module that keeps what it drew
    registers a function with SalaI18n.onChange(fn) that draws it again from what it already holds (no new request). */
 const SalaI18n = (() => {
-  const EN = window.SALA_I18N_EN || {}, KO = window.SALA_I18N_KO || {};
-  const tables = { en: EN, ko: KO };
+  const EN = window.SALA_I18N_EN || {};
+  const tables = { en: EN, get ko() { return window.SALA_I18N_KO || {}; } };   // the Korean table may come after this file (app.js SalaLate)
   const LOCALE = { en: "en-US", ko: "ko-KR" };
   const PLURAL = { en: (n) => (n === 1 ? "one" : "other"), ko: () => "other" };
   const norm = (l) => (l === "ko" ? "ko" : "en");
@@ -75,10 +75,13 @@ const SalaI18n = (() => {
     if (next === lang) return false;
     lang = next;
     document.documentElement.setAttribute("lang", lang);
+    repaint();
+    return true;
+  }
+  function repaint() {
     apply(document);
     paintToggle();
     for (const fn of listeners.slice()) { try { fn(lang); } catch (e) { console.error("language change:", e); } }
-    return true;
   }
   const onChange = (fn) => { listeners.push(fn); };
 
@@ -89,7 +92,7 @@ const SalaI18n = (() => {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => { apply(document); paintToggle(); });
   else { apply(document); paintToggle(); }
 
-  return { get lang() { return lang; }, t, attrs, apply, setLang, onChange, locale, number, norm, tables };
+  return { get lang() { return lang; }, t, attrs, apply, setLang, repaint, onChange, locale, number, norm, tables };
 })();
 const tl = SalaI18n.t, tx = SalaI18n.attrs;
 // the (?) beside a text that explains: the same markup as index.html's .exp-help / .exp-pop pair; app.js opens and shuts it. expHtml(...parts) is for a
