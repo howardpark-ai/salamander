@@ -192,8 +192,9 @@ class Store:
 
 # ── the command line ──────────────────────────────────────────────────────────
 def link_base(url: str, session_url: str) -> str | None:
-    """The address the web server is opened at: --url, else SALA_SESSION_URL's when that is a sala-web session link (.../s/{id}); "" when neither says,
-    None for a --url that is not an address."""
+    """The address the web server is opened at: `url` (--url, else SALA_SIGNIN_LINK_URL), else SALA_SESSION_URL's when that is a sala-web session link
+    (.../s/{id}); "" when neither says,
+    None for a `url` that is not an address."""
     if url:
         url = url.rstrip("/")
         return url if URL_RE.fullmatch(url) else None
@@ -209,9 +210,10 @@ def main(argv: list[str]) -> int:
     if args and (len(args) != 2 or args[0] != "--url"):
         print("usage: sala sign-in-link [--url ADDRESS]", file=sys.stderr)
         return 2
-    base = link_base(args[1] if args else "", os.environ.get("SALA_SESSION_URL", ""))
+    named = args[1] if args else os.environ.get("SALA_SIGNIN_LINK_URL", "")
+    base = link_base(named, os.environ.get("SALA_SESSION_URL", ""))
     if base is None:
-        print("sign-in-link: --url takes http(s)://host or http(s)://host/prefix", file=sys.stderr)
+        print("sign-in-link: --url and SALA_SIGNIN_LINK_URL take http(s)://host or http(s)://host/prefix", file=sys.stderr)
         return 2
     try:
         code = Store().issue()

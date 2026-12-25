@@ -188,6 +188,18 @@ def test_the_commands_address_comes_from_the_session_link_setting_or_is_left_out
     assert r.returncode == 0 and r.stdout.startswith("/app-signin/link#") and "in front of it" in r.stderr
 
 
+def test_the_links_own_address_setting_wins_over_the_session_link_one(shell, tmp_path):
+    """Where session links name another server (the board's), the link names sala-web's own address: from the config file or the environment."""
+    session = "https://board.example.test/s/{id}"
+    (tmp_path / "config").write_text(f"SALA_SESSION_URL='{session}'\nSALA_SIGNIN_LINK_URL=https://web.example.test/\n")
+    for r in (shell(SALA_CONFIG=str(tmp_path / "config")), shell(SALA_SESSION_URL=session, SALA_SIGNIN_LINK_URL="https://web.example.test")):
+        assert r.returncode == 0 and r.stdout.startswith("https://web.example.test/app-signin/link#"), r.stdout
+    r = shell("--url", "https://other.example.test", SALA_SIGNIN_LINK_URL="https://web.example.test")
+    assert r.stdout.startswith("https://other.example.test/app-signin/link#"), r.stdout
+    r = shell(SALA_SIGNIN_LINK_URL="web.example.test")
+    assert r.returncode == 2 and r.stdout == "" and "SALA_SIGNIN_LINK_URL" in r.stderr
+
+
 def test_the_commands_refusals(shell):
     assert shell("--help").returncode == 0
     for bad in (("--url",), ("now",), ("--url", "javascript:alert(1)"), ("--url", "https://web.example.test/#x")):
