@@ -26,7 +26,9 @@ board's own pages are not sampled). The pages /machines, /harness, /new, /side, 
 and never gets a sample, a write is still refused, and the /terminal page and an operation's log are not sampled (they are only real data). No real
 terminal is drawn: a terminal frame gets the door's own stand-in page of invented text at /tty/, and /sample-shell is the Shell drawer over it with its
 Paste box open (a phone or a desktop width).
---no-samples    refuse all of it, as if there were none: the page as this machine's data draws it through the door.
+No real terminal, in any mode. api/config and the event streams name the door's own tty/?arg= as the terminal address, whatever this machine's is, and a
+redirect that would leave the door is refused.
+--no-samples    refuse all of it, as if there were none: the page as this machine's data draws it through the door (a terminal frame is refused).
 
 --lang ko|en    the interface language of the render. sala-web does not read Accept-Language: the language is the saved page setting (prefs `lang`), which
                 the page reads from the served page and from /api/prefs. The door passes the request's Accept-Language through, adds the one for --lang
