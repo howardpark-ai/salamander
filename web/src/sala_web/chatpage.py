@@ -140,10 +140,9 @@ def panel(state_dir: Path, name: str, sess, projects_dir: Path, owner: str, now_
             drawn = promisewatch.drawn_ids(state_dir, name, {*answered.values(), *prompts}, sess, projects_dir, owner, cache.setdefault("drawn", {}))
         except Exception as ex:      # noqa: BLE001 - the row then aims at the store line's own id, or the prompt's noted one
             log.warning("promise panel: the arrived rows' places not read: %s", type(ex).__name__)
-    if spoken is not None:
-        spoken.update(r["id"] for r in records)
-        spoken.update(answered.values())
-        spoken.update(i for ids in earlier.values() for i in ids)
+    if spoken is not None:      # open records only: the answer of a removed one has no row, so the menu counts it with the unread replies
+        for i in (r["id"] for r in records):
+            spoken.update((i, *earlier.get(i, ()), *([answered[i]] if i in answered else [])))
         spoken.update(i for h in held for i in (h["answer"], *h.get("ids", ())))
     return PW.compute(records, answered, held, removed, drawn, earlier, topics)
 

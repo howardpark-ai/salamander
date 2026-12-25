@@ -94,3 +94,16 @@ def test_one_reply_that_keeps_two_promises_is_one_row_and_one_answer(tmp_path):
     assert (got["count"], got["unreadLoose"]) == (1, 0), got["motion"]
     (row,) = got["motion"]
     assert row["n"] == 2 and [q["id"] for q in row["reqs"]] == [two, one] and {q["answer_mid"] for q in row["reqs"]} == {done}
+
+
+def test_the_unread_answer_of_a_removed_row_stays_counted(tmp_path):
+    root = tmp_path / "state"
+    root.mkdir()
+    now = int(time.time() * 1000) - 60_000
+    one = _promise(root, "check the demo build", now)
+    done = CS.write_reply(root, NAME, f"[answer] Here it is. <!-- kept:q:{one} -->", ts_ms=now + 3000)
+    got = _doc(tmp_path, root, now, [done])
+    assert (got["count"], got["unreadLoose"]) == (1, 0)
+    assert PM.remove(root, one, now + 5000) == ""
+    got = _doc(tmp_path, root, now, [done])
+    assert (got["count"], got["unreadLoose"]) == (0, 1)
