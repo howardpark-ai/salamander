@@ -4401,8 +4401,8 @@ SALA_LEDGER_FREEZE="${SALA_SIDECAR%.tsv}.freeze"; SALA_LEDGER_FROZEN="${SALA_SID
 ledger_frozen() { [ -s "$SALA_LEDGER_FREEZE" ]; }
 ledger_freeze_field() { _kv_first "$SALA_LEDGER_FREEZE" "$1"; }
 ledger_freeze_line() { ledger_frozen || { echo "not frozen"; return; }; echo "frozen for a $(ledger_freeze_field reason) since $(local_human "$(ledger_freeze_field time)") (pid $(ledger_freeze_field owner_pid), by $(ledger_freeze_field by))"; }
-# unit_over <system unit> → 0 only when systemd says it is failed or inactive with no job; an unanswered question is not over
-unit_over() { local s; s=$(systemctl show -p ActiveState -p Job "$1" 2>/dev/null) || return 1
+# unit_over <system unit> → 0 only when systemd says it is failed or inactive with no job; 1 it is not over; 2 systemd did not answer
+unit_over() { local s; s=$(systemctl show -p ActiveState -p Job "$1" 2>/dev/null) || return 2
     case "$s" in *Job=[1-9]*) return 1 ;; *ActiveState=failed*|*ActiveState=inactive*) return 0 ;; esac; return 1; }
 # reboot_queued_unit → the unit a `sala reboot` left queued when it lost the wait for it (the marker's queued_unit), else nothing
 reboot_queued_unit() { _kv_first "$SALA_LOG_DIR/salamander-reboot.marker" queued_unit 2>/dev/null; }

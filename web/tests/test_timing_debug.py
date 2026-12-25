@@ -277,6 +277,7 @@ def test_every_open_records_its_timing_with_nothing_turned_on(served, browser):
     recs = wait_log(served, lambda rs: any(x["name"] == "open" for x in rs))
     (rec,) = recs
     assert rec["why"] == "painted" and rec["type"] == "navigate" and rec["controlled"] is False and rec["version"]
+    assert (rec["page"], rec["device"]) == ("session", "phone")   # the route's name alone: NAME and the query stay out (below)
     assert 0 <= rec["at"]["app.js start"] <= rec["at"]["sessions:rendered"] <= rec["at"]["history:painted"] <= rec["t"]
     assert rec["counts"]["history:painted count"] == N_MSGS and rec["counts"]["stream:reset bytes"] > 10000
     assert rec["res"]["count"] > 20 and rec["nav"]["responseStart"] > 0 and set(rec["longtasks"]) == {"count", "ms"}

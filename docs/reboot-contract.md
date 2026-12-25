@@ -56,7 +56,10 @@ pane you run it in:
    Without the unit, or where the start is not allowed, it is `sudo -n systemctl reboot`, then `sudo -n shutdown -r now`.
    The start waits for the unit, which may wait for a running package upgrade. If the wait is lost (Ctrl-C, a closed
    terminal) while the unit's job stands, the reboot is still queued: the marker and the freeze stay, the services stay
-   stopped, and `sala watch` clears the marker and says so if the unit ends with the machine still up.
+   stopped, and `sala watch` clears the marker and says so if the unit ends with the machine still up. The same holds when
+   systemd cannot be asked about the unit, and the report then says the reboot may still be queued. Further interrupts are
+   ignored until the marker records the unit. A queued `sala op reboot` or `sala op poweroff` is not reported as done: it
+   stays running until the machine goes down, and ends stuck if the marker is cleared with the machine still up.
 
 **At boot** (the marker is present): `sala watch` launches the boot half as its own systemd unit. It waits for revive,
 recreates every session of the frozen pane-map roster that did not come back (see *The pane map during a reboot*),
