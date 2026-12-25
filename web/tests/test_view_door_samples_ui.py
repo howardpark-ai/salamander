@@ -12,6 +12,7 @@ import http.server
 import importlib.util
 import json
 import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -36,11 +37,11 @@ IDS = ["phone", "desktop"]
 
 
 @pytest.fixture
-def door(served, tmp_path, monkeypatch):
-    """The door's address, in front of the served app."""
+def door(served, tmp_path, monkeypatch, request):
+    """The door's address, in front of the served app. Samples on, unless the test is parametrized otherwise (indirect)."""
     monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-config"))
     port = int(served["url"].rsplit(":", 1)[1])
-    d = VD.Door(("tcp", ("127.0.0.1", port)), None, VD.Log(str(tmp_path / "door-state")), samples=True)
+    d = VD.Door(("tcp", ("127.0.0.1", port)), None, VD.Log(str(tmp_path / "door-state")), samples=getattr(request, "param", True))
     thread = threading.Thread(target=d.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     thread.start()
     with contextlib.closing(d.socket):
@@ -214,6 +215,7 @@ def test_the_shell_drawer_and_its_paste_box(real_ttyd, door, browser, tmp_path, 
     sees(browser, "#shell-drawer .shell-paste textarea", "")
     assert wait_for(browser, "((document.querySelector('#shell-term iframe') || {}).contentDocument?.body?.textContent || '')"
                              ".includes('invented text, not a real shell')", 30)
+    assert wait_for(browser, "upd.configSeen === true", 30)
     assert browser.evaluate("state.terminalUrl") == "tty/?arg="
     browser.evaluate("checkVersion().then(() => { window.__reread = true; }); ''")   # api/config read again: the names and the address stay the sample's
     assert wait_for(browser, "window.__reread === true", 30)
@@ -222,10 +224,79 @@ def test_the_shell_drawer_and_its_paste_box(real_ttyd, door, browser, tmp_path, 
     terminal = [(r["path"], r["decision"]) for r in rows if r.get("path", "").startswith(("/tty", "/api/shell", "/terminal"))]
     assert terminal and set(terminal) == {("/tty/", "sample")}, terminal
     assert real_ttyd.asked == []
+    # no clipboard is read: the drawer's own stub says no, whatever the browser would have said
+    assert browser.evaluate("navigator.clipboard.readText().then(() => 'read', (e) => e.message)") == "SAMPLE"
+
+
+def test_the_drawers_own_answer_is_for_opening_the_shell_alone(door, browser):
+    """Every other request of that page goes to the door as it is: a read gets sala-web's answer and a write is refused."""
+    open_at(browser, f"{door}/sample-shell", WIDTHS[1])
+    sees(browser, "#shell-drawer .shell-chip", "SAMPLE")
+    assert browser.evaluate("apiFetch('api/config').then((r) => r.json()).then((d) => 'version' in d)") is True
+    assert browser.evaluate("apiFetch('api/shell/keys', { method: 'POST' }).then((r) => r.status)") == 403
 
 
 def test_every_sample_page_points_its_terminal_at_the_stand_in(real_ttyd, door, browser):
     open_at(browser, f"{door}/overview", WIDTHS[1])
     assert wait_for(browser, "typeof upd !== 'undefined' && upd.configSeen === true", 30)
     assert browser.evaluate("state.terminalUrl") == "tty/?arg="
+    browser.evaluate("checkVersion().then(() => { window.__reread = true; }); ''")   # api/config read again: the address stays
+    assert wait_for(browser, "window.__reread === true", 30)
+    assert browser.evaluate("state.terminalUrl") == "tty/?arg="
     assert real_ttyd.asked == []
+
+
+@ADVANCED
+@pytest.mark.parametrize("door, decision", [(True, "sample"), (False, "refuse")], ids=["samples", "no-samples"], indirect=["door"])
+@pytest.mark.parametrize("size", WIDTHS, ids=IDS)
+def test_the_terminal_tab_asks_the_door_and_never_the_terminal(real_ttyd, door, decision, browser, tmp_path, size):
+    """This machine's terminal is at its own address: with samples the tab draws the stand-in, without them the door refuses the frame."""
+    open_at(browser, f"{door}/s/{NAME}", size)
+    browser.wait_ready(CHAT_READY)
+    assert wait_for(browser, "upd.configSeen === true", 30)
+    browser.evaluate("""document.querySelector('[data-tab="terminal"]').click(); ''""")
+    assert wait_for(browser, "!!document.querySelector('#terminal-pane iframe')", 30)
+
+    def asked() -> set:
+        rows = [json.loads(x) for f in (tmp_path / "door-state" / "view-door").glob("*.jsonl") for x in f.read_text().splitlines()]
+        return {(r["path"], r["decision"]) for r in rows if r.get("path", "").startswith("/tty")}
+
+    deadline = time.monotonic() + 30
+    while not asked() and not real_ttyd.asked and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert real_ttyd.asked == []
+    assert asked() == {("/tty/", decision)}
+
+
+@ADVANCED
+@pytest.mark.parametrize("door", [True, False], ids=["samples", "no-samples"], indirect=True)
+@pytest.mark.parametrize("size", WIDTHS, ids=IDS)
+def test_the_terminal_stays_on_the_door_when_the_apps_script_loads_late(real_ttyd, door, browser, monkeypatch, size):
+    """The page asks again for a script that failed (index.html's first script), so app.js runs after the scripts that follow it."""
+    serve, failed = VD.Handler.serve, []
+
+    def fail_once(handler):
+        if not failed and handler.path.startswith("/static/app.js"):
+            failed.append(handler.path)
+            handler.refuse_with(503, "test")
+            return
+        serve(handler)
+
+    monkeypatch.setattr(VD.Handler, "serve", fail_once)
+    open_at(browser, f"{door}/s/{NAME}", size)
+    assert wait_for(browser, "typeof upd !== 'undefined' && upd.configSeen === true && !!state.current", 30)
+    assert failed
+    browser.evaluate("""document.querySelector('[data-tab="terminal"]').click(); ''""")
+    assert wait_for(browser, "!!document.querySelector('#terminal-pane iframe')", 30)
+    assert browser.evaluate("document.querySelector('#terminal-pane iframe').getAttribute('src')").startswith("tty/?arg=")
+    assert real_ttyd.asked == []
+
+
+@pytest.mark.parametrize("door", [True, False], ids=["samples", "no-samples"], indirect=True)
+def test_the_apps_own_stream_reaches_the_render_line_by_line(real_ttyd, door):
+    """The door forwards an event stream in whole lines, each as it arrives. sala-web sends a render no document on it, so no address."""
+    with urllib.request.urlopen(f"{door}/api/stream?watch=config", timeout=30) as stream:
+        for line in stream:
+            if b'"topic": "config"' in line:
+                break
+    assert json.loads(line.removeprefix(b"data:")) == {"topic": "config"}

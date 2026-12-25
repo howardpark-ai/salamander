@@ -31,11 +31,7 @@ STYLE = (b'<style id="view-door-sample">.q-card.lc-card::after{content:"SAMPLE";
 # /api/config switches that hide a whole card: the render asks for the card as if this machine had it on.
 FLAGS = ("loginCard", "usageCard")
 
-# Every terminal frame of a sample render is pointed at the door's own /tty/, whatever this machine's terminal address is, and gets STAND_IN there. The page
-# keeps that address in state.terminalUrl (static/app.js) and writes it from api/config and from its stream, so the property itself is pinned: a config read
-# already on its way when this script runs cannot write it either.
-OWN_TERMINAL = (b'<script id="view-door-terminal">Object.defineProperty(state, "terminalUrl", { configurable: true, get: () => "tty/?arg=", set() {} });'
-                b'</script>')
+# Every terminal frame the door draws is pointed at its own /tty/ (view-door.py, TERMINAL_URL); in a sample render STAND_IN is what it gets there.
 # ttyd's page as the app's scripts use it (window.term), with no socket, input or script of its own beyond that.
 STAND_IN = (b'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>SAMPLE terminal</title>'
             b'<style>html,body{margin:0;background:#000;color:#d0d0d0}pre{margin:0;padding:8px;font:14px/1.4 monospace;white-space:pre-wrap}</style></head>'
@@ -47,7 +43,7 @@ STAND_IN = (b'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>
 # then offers its box, as where the page may not read it.
 SHELL_DRAWER = "/sample-shell"
 OPEN_DRAWER = (b'<script id="view-door-drawer">(() => {\n'
-               b'for (const [key, value] of Object.entries({ terminalUrl: "tty/?arg=", shellSession: "sample-shell", host: "SAMPLE" }))\n'
+               b'for (const [key, value] of Object.entries({ shellSession: "sample-shell", host: "SAMPLE" }))\n'
                b'  Object.defineProperty(state, key, { configurable: true, get: () => value, set() {} });\n'
                b'const restore = shellRestore, ask = apiFetch;\n'
                b'apiFetch = (url, ...more) => url === "api/shell/open" ? Promise.resolve(Response.json({ ok: true, session: state.shellSession })) : ask(url, ...more);\n'
@@ -84,8 +80,7 @@ def _at_end(html: bytes, script: bytes) -> bytes:
 
 
 def marked(html: bytes) -> bytes:
-    html = html.replace(b"</head>", STYLE + b"</head>", 1)
-    return _at_end(html, OWN_TERMINAL) if b"static/app.js" in html else html
+    return html.replace(b"</head>", STYLE + b"</head>", 1)
 
 
 def flagged(raw: bytes) -> bytes | None:
