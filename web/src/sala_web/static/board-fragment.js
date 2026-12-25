@@ -74,11 +74,20 @@
   const placeOf = (view) => { const p = places.get(entry); return p && p.view === view ? p.top : null; };
   host() && host().addEventListener("scroll", () => { if (on && !pending && entry !== null) places.set(entry, { view: shownView, top: host().scrollTop }); });
 
+  // the one board an address at the origin's root names, as "/<name>/..." or "?board=<name>"; "" for none or several. It is read from the address the view asked for:
+  // the board's redirect of it (to /audits, /runners, /closed?board=...) takes the name out of the path, and an account page's takes it out altogether
+  function boardNamed(u, folders) {
+    const name = (OWN_NAME.exec(u.pathname) || [""])[0].slice(1);
+    if (name && !(folders && folders.has(name))) return name;
+    const asked = u.searchParams.getAll("board").join(",").split(",").filter(Boolean);
+    return asked.length === 1 ? asked[0] : "";
+  }
   // the side panel's ways on, above a page that had the panel in the frame; folders: the first parts the board's list names
   function ways(u, folders) {
     const b = A.board.base(), top = b.pathname.replace(/\/+$/, "");
     const name = top ? "" : (OWN_NAME.exec(u.pathname) || [""])[0];
     const root = top + (folders && folders.has(name.slice(1)) ? "" : name);   // a board at the origin's root keeps its "/<name>"
+    const board = top ? "" : boardNamed(srcOf(shownView), folders);
     const say = (tag, key, props) => {
       const n = Object.assign(document.createElement(tag), props, { textContent: SalaI18n.t(key) });
       n.setAttribute("data-i18n", key);
@@ -87,7 +96,7 @@
     const bar = document.createElement("div");
     bar.className = "board-ways";
     bar.setAttribute("role", "navigation");
-    bar.append(say("a", "app.tab.projects", { href: root + "/projects" }));
+    bar.append(say("a", "app.tab.projects", { href: board ? "/projects?board=" + encodeURIComponent(board) : root + "/projects" }));   // at the origin's root a bare /projects names no board: the board sends it to its home
     if (matches([pattern("/audits")], below(u))) return bar;
     fetch(root + "/audit/status", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } })
       .then((r) => (r.ok && !r.redirected ? r.json() : null))

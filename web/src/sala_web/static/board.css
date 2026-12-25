@@ -30,6 +30,8 @@ body.board-fragment #board-pane .board-fragment { display: block; flex: 1; min-h
    its header, which reaches out into that padding, made the page scroll sideways. With a box the wrapper would also become the board's `page` container (its `html` rule),
    and the widths the board takes from the window would be taken from this pane: it is no container. */
 #board-fragment > [data-ss-fragment] { display: block !important; container: none !important; box-sizing: border-box; min-height: 100%; }
+/* an account page's header holds only its title, which the board takes out of a fragment: with no updated time to show either, what is left is an empty rule and shadow */
+#board-fragment header.top.bare:has(> .hbar:only-child):not(:has(#rendered.old)) { display: none; }
 /* the side panel's ways on, above a page that had the panel (board-fragment.js): a row of 44 px, taken off the page's least height */
 #board-fragment > .board-ways { display: flex; flex-wrap: wrap; align-items: center; column-gap: 20px; min-height: 44px; padding: 0 16px; white-space: nowrap; }
 #board-fragment > .board-ways > a, #board-fragment > .board-ways > button { flex: none; padding: 0; border: 0; background: none; font: inherit; line-height: 44px; color: var(--accent); cursor: pointer; }
