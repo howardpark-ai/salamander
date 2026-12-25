@@ -5,7 +5,7 @@ Held, against a real app and a real filesystem:
     repeated header and no header are the normal door;
   - app door and no owner: 200 on GET /app-update/latest and /app-update/apk, with the same bytes the owner gets;
   - normal door and no owner (owners configured): 403 "owner only", unchanged; a wrong header value is 403 too;
-  - another method on those paths is refused as before (405) with or without the header, and nothing is stored or changed;
+  - another method on those paths is refused (405 with the header, 403 without), and nothing is stored or changed;
   - every other route under the app door with no owner is unchanged (owner-only routes stay 403);
   - the sign-in guard (SALA_REQUIRE_SIGNIN on): the two GET paths pass it only with the app-door header, any other request to them gets the guard's 401, and
     the header opens nothing else.
@@ -117,7 +117,7 @@ def test_a_header_value_that_is_not_exactly_app_is_403(client, path, value):
 @pytest.mark.parametrize("headers", [{}, DOOR])
 def test_another_method_is_refused_as_before(client, path, method, headers):
     r = client.request(method, path, headers=headers)
-    assert r.status_code == 405, (method, headers)
+    assert r.status_code == (405 if headers else 403), (method, headers)   # off the app door a request that is not the owner's stops at the owner check
 
 
 @pytest.mark.parametrize("path", PATHS)

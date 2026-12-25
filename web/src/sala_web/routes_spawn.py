@@ -22,7 +22,6 @@ from starlette.routing import Route
 
 from . import itemref as IR
 from . import lanes as LN
-from . import owner as OW
 from . import projpick as PP
 from . import sessions as S
 from . import spawn as SP
@@ -262,17 +261,7 @@ def routes(st, settings, owners, owned, spawn_lanes, read_json_post) -> list[Rou
         return JSONResponse(out, status_code=status)
 
     async def spawn_status(request: Request) -> Response:
-        # Not behind owned(): POST /api/wake is open to every account, so its page follows the wake here. An account that is not the owner
-        # reads a wake operation's state and result and nothing else; every other case (no op id, a bad id, no such op, another verb) is 403.
-        is_owner = await run_in_threadpool(owners.is_owner, request)
         op = (request.query_params.get("op") or "").strip()
-        if not is_owner:
-            if not SP.OP_ID_RE.match(op):
-                return OW.refusal()
-            rec = await run_in_threadpool(SP.op_state, settings.sala_state_dir, op)
-            if rec is None or rec.get("verb") != "wake":
-                return OW.refusal()
-            return JSONResponse({"op": op, "state": rec["state"], "result": rec["result"]}, headers={"Cache-Control": "no-store"})
         if not SP.OP_ID_RE.match(op):
             return _err(400, "op must be an operation id (<epoch>-<pid>)")
         rec = await run_in_threadpool(SP.op_status, settings.sala_state_dir, op)
@@ -284,7 +273,7 @@ def routes(st, settings, owners, owned, spawn_lanes, read_json_post) -> list[Rou
         # the New session form: the options, the suggested name, the spawn through the queue, its state
         Route("/api/spawn/options", owned(spawn_options)),
         Route("/api/spawn/suggest", owned(spawn_suggest)),
-        Route("/api/spawn/status", spawn_status),
+        Route("/api/spawn/status", owned(spawn_status)),
         Route("/api/spawn/item", owned(spawn_item)),
         Route("/api/spawn/projects", owned(spawn_projects)),
         Route("/api/spawn/project", owned(spawn_project_new), methods=["POST"]),

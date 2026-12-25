@@ -94,9 +94,16 @@ def test_guard_on_the_allow_list_is_not_widened(env):
         assert env["client"].get(path).status_code in (401, 302), path
 
 
-def test_guard_off_the_helper_adds_no_header(env):
+def test_an_owner_list_alone_makes_the_helper_name_the_owner(env):
     env["mp"].setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
     env["mp"].setenv("SALA_OWNER_EMAILS", OWNER)
+    assert sent() == {HEADER: OWNER}
+    assert env["client"].get(PATH).status_code == 403
+    assert env["client"].get(PATH, headers=sent()).status_code == 200
+
+
+def test_guard_off_and_no_list_the_helper_adds_no_header(env):
+    env["mp"].setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
     env["mp"].setenv("SALA_TRUSTED_PROXY_KEY_FILE", str(env["keyfile"]))
     assert WI.headers() == []
     assert env["client"].get(PATH).status_code == 200   # the guard is off: the bare request is answered as before
@@ -104,7 +111,7 @@ def test_guard_off_the_helper_adds_no_header(env):
 
 @pytest.mark.parametrize("value", ["0", "false", "off", "no", "", "maybe"])
 def test_a_value_that_is_not_on_prints_nothing(env, value):
-    guard_on(env)
+    guard_on(env, owners="")
     env["mp"].setenv("SALA_REQUIRE_SIGNIN", value)
     assert WI.headers() == []
 

@@ -68,7 +68,7 @@ empty `ExecStart=` line followed by the full line.
 Without the proxy the web UI answers on its socket, to you only:
 
 ```sh
-curl --unix-socket "$XDG_RUNTIME_DIR/sala-web/sala-web.sock" http://x/api/sessions
+curl -H @<(sala web-identity) --unix-socket "$XDG_RUNTIME_DIR/sala-web/sala-web.sock" http://x/api/sessions   # -H matters once SALA_OWNER_EMAILS is set
 curl --unix-socket "$XDG_RUNTIME_DIR/sala-web-ttyd/ttyd.sock" -o /dev/null -w '%{http_code}\n' http://x/tty/    # 200
 ```
 
@@ -257,21 +257,30 @@ sala.example.com {
 
 		# everything else, /tty/ included: signed in, or refused
 		handle {
-			forward_auth unix/{$XDG_RUNTIME_DIR}/oauth2-proxy/oauth2-proxy.sock {
-				uri /oauth2/auth
-				header_up X-Real-IP {remote_host}
+			route {
+				forward_auth unix/{$XDG_RUNTIME_DIR}/oauth2-proxy/oauth2-proxy.sock {
+					uri /oauth2/auth
+					header_up X-Real-IP {remote_host}
 
-				@out status 401
-				handle_response @out {
-					@page header Sec-Fetch-Dest document
-					redir @page /oauth2/sign_in?rd={%uri} 302
-					respond 401
+					@out status 401
+					handle_response @out {
+						@page header Sec-Fetch-Dest document
+						redir @page /oauth2/sign_in?rd={%uri} 302
+						respond 401
+					}
 				}
-			}
 
-			@tty path /tty /tty/*
-			reverse_proxy @tty unix/{$XDG_RUNTIME_DIR}/sala-web-ttyd/ttyd.sock
-			reverse_proxy unix/{$XDG_RUNTIME_DIR}/sala-web/sala-web.sock
+				# ttyd asks nobody who is calling: sala-web says whether this is the owner (*Only the owner*, below)
+				@tty path /tty /tty/*
+				forward_auth @tty unix/{$XDG_RUNTIME_DIR}/sala-web/sala-web.sock {
+					uri /api/tty-auth
+					# the question is a plain GET: left on, an upgrade turns the terminal's websocket request into one to sala-web
+					header_up -Upgrade
+					header_up -Connection
+				}
+				reverse_proxy @tty unix/{$XDG_RUNTIME_DIR}/sala-web-ttyd/ttyd.sock
+				reverse_proxy unix/{$XDG_RUNTIME_DIR}/sala-web/sala-web.sock
+			}
 		}
 	}
 }
@@ -315,6 +324,25 @@ sala-web then sends the request's own gate cookie to `/oauth2/userinfo` of that 
 `GET /oauth2/sign_out?rd=%2Foauth2%2Fstart` (oauth2-proxy answers a 302 to the relative `rd`, and ignores a full address there). Caddy already sends `/oauth2/*` to the proxy.
 It adds a line to `signins.log` in sala-web's state folder for each cookie it sees for the first time (not the login moment: the proxy's own journal has that).
 
+## Only the owner
+
+With `SALA_OWNER_EMAILS` set, sala-web answers only the owner (`web/readme/046-the-owner.md`): every other signed-in account, and a request with no
+identity, gets `403`, `owner only`. The exceptions are the sign-in's own doors (`/app-signin/*`, `GET /api/account`), the app's public files
+(`/manifest.webmanifest`, `/sw.js`, `/static/`) and, on the app door and the key door with the proxy key, `/app-update/*`. They are declared in `web/src/sala_web/access.py`. With no list,
+nothing changes.
+
+**The app has to know who is calling.** It reads the proxy's identity header (`SALA_OWNER_IDENTITY_HEADER`), or asks `SALA_ACCOUNT_SOURCE` about the
+gate's cookie, and it forwards that cookie only when its name is `__Host-sala_signin` (oauth2-proxy: `cookie_name = "__Host-sala_signin"`; the second
+example above keeps the default name, so add the line, which signs everyone out once) or `CF_Authorization`. With a list and neither of the two, the
+owner is refused too.
+
+**The terminal is ttyd, which the app never sees.** The proxy has to ask before it hands `/tty/` over: `GET /api/tty-auth` on sala-web answers `204`
+to the owner and `403` to anyone else (`204` to everyone while no list is set). The second example above does it with a `forward_auth` of its own for
+`/tty`. That question must carry the identity the app's own requests carry: the browser's cookies pass by themselves, and if your proxy adds the
+identity header or the shared key to what it sends sala-web, add the same `header_up` lines to this `forward_auth`. A proxy that cannot ask (the
+cloudflared tunnel above) leaves ttyd to the login alone, so that login must admit only the owner. An install made from the example before this text
+keeps its Caddyfile: nothing edits it, so add the block by hand and restart the proxy.
+
 ## Require a sign-in in sala-web itself
 
 The proxy is the door, but the server behind it answers whoever reaches it. A second door that skips the proxy (a socket or port a local
@@ -325,14 +353,14 @@ the page said "not signed in" and the server still served the chat, the session 
 every route and every websocket, including any route added later. It is off by default, and with it off nothing changes. With it on, a request is served
 only when it is on the list below or it carries an identity: the app's own session cookie, the header named by `SALA_OWNER_IDENTITY_HEADER`, or a gate
 cookie the proxy vouches for through `SALA_ACCOUNT_SOURCE` (the same lookup the owner check uses; the proxy's answer is kept in memory for 60 s, so it is asked
-once per cookie a minute, not once per request). Whether `SALA_OWNER_EMAILS` is set does not matter: the guard asks only whether there is an identity, and the
-owner-only routes keep their own `403` for an identity that is not on the owner list. Any other request is answered the way the board
+once per cookie a minute, not once per request). Whether `SALA_OWNER_EMAILS` is set does not matter: the guard asks only whether there is an identity, and an
+identity that is not on the owner list then gets the `403` of *Only the owner*, above. Any other request is answered the way the board
 answers a signed-out one: a browser navigation (`GET` with `Accept: text/html`, not a websocket upgrade) is redirected (`302`) to the board's
 `/ui/login?next=<this path and query, URL-encoded>` (a local path only, never `//` or a host; the board is `SALA_BOARD_URL`, and the address is relative when
 that is the Host the request came in on); every other request gets `401`, `text/plain`, the body `signed out: open the board in the browser to sign in again`,
 `Cache-Control: no-store` and no `Location`. With no `SALA_BOARD_URL` a browser gets the `401` too. A websocket is closed before it is accepted (code 1008).
 
-**Local callers.** A script on this box that reads sala-web over its unix socket (the back-lane watch's quota read, the after-deploy page check, the host move's socket check, the scheduled turn's panel read) has no proxy and no cookie, so with the guard on it would get the `401`. `sala web-identity` prints the headers the guard already accepts, one `Name: value` per line: the `SALA_OWNER_IDENTITY_HEADER` header with the first `SALA_OWNER_EMAILS` address (`sala@localhost` when no list is set), and, when `SALA_TRUSTED_PROXY_KEY_FILE` is set, the key header with the file's secret. Callers feed it to curl as `-H @<(sala web-identity)` so no value reaches a command line. With the guard off it prints nothing, and nothing is printed when the identity header is not set or the key file cannot be read (the guard would ignore the header without the key). The guard's list is unchanged.
+**Local callers.** A script on this box that reads sala-web over its unix socket (the back-lane watch's quota read, the after-deploy page check, the host move's socket check, the scheduled turn's panel read) has no proxy and no cookie, so with the guard on it would get the `401`, and with an owner list set the `403`. `sala web-identity` prints the headers both already accept, one `Name: value` per line: the `SALA_OWNER_IDENTITY_HEADER` header with the first `SALA_OWNER_EMAILS` address (`sala@localhost` when no list is set), and, when `SALA_TRUSTED_PROXY_KEY_FILE` is set, the key header with the file's secret. Callers feed it to curl as `-H @<(sala web-identity)` so no value reaches a command line. With the guard off and no owner list it prints nothing, and nothing is printed when the identity header is not set or the key file cannot be read (the header would be ignored without the key). So with an owner list set, a local caller is answered only if `SALA_OWNER_IDENTITY_HEADER` is set. The guard's list is unchanged.
 
 **View door.** A headless render on the same box cannot add the identity header to each request. `sala view-door exec -- <command>` runs a forwarder on `127.0.0.1` (a free port) only while the command runs and gives the command its address in `SALA_VIEW_DOOR_URL`. The door forwards `GET` and `HEAD` of the shell's pages and the read-only `/api` routes they read on load (a chat image the transcript holds included; the Overview's Usage tab and the Jobs page, `/usage` and `/jobs` (`/schedules` is a redirect to `/jobs`), with `/api/usage`, `/api/usage/digest`, `/api/schedules` and `/api/jobs`: job names, run counts and cost figures, no key or chat text. A job's run history, the Usage Explorer's reply list and the Machines tab's data are not on the list (the door draws them from samples, below), and `?fresh=1` is a read the page's own Reload makes). At phone width (760 px and under) the Overview shows its lane cards folded into one chip row that only a click opens, and no address hash or query opens it, so render the cards at a width over 760 px), adds the headers `sala web-identity` prints, drops the request's own cookie and credentials, refuses a request that is not from loopback or carries a proxy header, and logs one key-and-path-only JSON line per request under the state folder's `view-door/`. It makes no credential and no cookie, and the guard's list is unchanged. The pages hold private chat material: a render of a real chat stays on this box, never on a board item, canvas, PR or CI artifact; checks use test content, and a render of a real chat reports layout facts only. The board's own pages are served by the board at `SALA_BOARD_URL`, another origin, so by default the door does not forward them and the shell's Board tab does not open there. With `--board` the door makes the page's Board link its own address (`/_board`), so the shell shows the board, and forwards `GET` and `HEAD` of these, and nothing else, to the board with the board's read-only render cookie. Under `/_board`: the home, `fragment-routes.json`, an item page and its brief, a project page under `projects/` or `infra/`, `runners`, `closed`, `projects`, `audits`, `search`, `open` and a canvas page. Under `/_board` and at the board's own address: a canvas's `raw` document, the hashed `static/` scripts and styles and `fonts/`. A board at its host's root also answers these behind `/<name>`, its own name only: the door asks the board for `/<name>/` once and takes the name only when that page is the board's home at that address; else the address is refused. `X-Sala-Shell: 1` is passed on when the render sends it, so a fragment request gets the fragment and a frame gets the whole page. A redirect to a listed path of the same board is relayed as the door's own path and any other redirect is refused. The board itself answers `403` for a page its render cookie may not read. The door reads the cookie's file (`render-cookie` in the stackshot config folder, or `render-cookie.<name>` when the board URL's path starts with that name) inside its own process and sends it only to the board's own host, pinned from `SALA_BOARD_URL` (https, or a loopback board); the render never sees it, sala-web never gets it, a `Set-Cookie` of the board is dropped, and the log stays key-and-path-only. With no cookie file the board paths answer `503` and the rest of the door works. The guard stays: a render of the real chat or the real board stays on this box, test content only, layout facts only. `sala view-door --help` has the rest. `--sample-board` shows stackshot's invented sample board instead of a real one, and sends it no credential. There the door also forwards `GET` and `HEAD` of `/answer-tokens`, that exact path at the door's root, to the sample server, so an answer box can draw as usable; sending an answer is refused, and the real board's `/answer-tokens` is never forwarded. Whether a page is drawn as a fragment or in the board frame, and whether an answer box can be used, follows what the stackshot checkout's sample server answers at `/fragment-routes.json` and `/answer-tokens` (`docs/subcommands/696-view-door.md`).
 

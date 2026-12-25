@@ -67,9 +67,10 @@ def test_the_terminal_page_and_the_debug_logs_are_the_owner_s(env, method, path)
     assert not refused(send({**JSON_HEAD, **as_(OWNER)})), path
 
 
-def test_wake_is_not_gated_because_the_daily_session_view_calls_it(env):
+def test_wake_is_the_owner_s_alone_like_every_route(env):
     configure(env)
-    assert not refused(env["client"].post("/api/wake", content=b"{}", headers={**JSON_HEAD, **as_(OTHER)}))
+    assert refused(env["client"].post("/api/wake", content=b"{}", headers={**JSON_HEAD, **as_(OTHER)}))
+    assert not refused(env["client"].post("/api/wake", content=b"{}", headers={**JSON_HEAD, **as_(OWNER)}))
 
 
 WAKE_OP, SPAWN_OP = "1760000000-111", "1760000001-222"
@@ -96,14 +97,8 @@ def ops(tmp_path, monkeypatch):
     return TestClient(create_app(settings), follow_redirects=False)
 
 
-def test_a_non_owner_reads_a_wake_op_s_state_and_result_and_nothing_else(ops):
-    for headers in (as_(OTHER), {}):
-        r = ops.get(f"/api/spawn/status?op={WAKE_OP}", headers=headers)
-        assert r.status_code == 200 and r.json() == {"op": WAKE_OP, "state": "stuck", "result": "pane gone"}, (headers, r.text)
-
-
-@pytest.mark.parametrize("query", [f"?op={SPAWN_OP}", "?op=1760000002-333", "?op=nonsense", "?op=", ""])
-def test_a_non_owner_gets_403_for_a_non_wake_op_an_unknown_op_and_no_op_id(ops, query):
+@pytest.mark.parametrize("query", [f"?op={WAKE_OP}", f"?op={SPAWN_OP}", "?op=1760000002-333", "?op=nonsense", "?op=", ""])
+def test_a_non_owner_reads_no_op_at_all(ops, query):
     for headers in (as_(OTHER), {}):
         assert refused(ops.get("/api/spawn/status" + query, headers=headers)), (query, headers)
 
@@ -170,14 +165,9 @@ def test_for_an_account_that_is_not_the_owner_neither_page_opens_and_there_is_no
     add_peers(served)
     save_advanced(served, True)   # the owner's saved setting is on, saved before the list is set
     monkeypatch.setenv("SALA_OWNER_EMAILS", "owner@example.test")   # a list is set and this visit carries no identity on it
-    open_at(browser, served, monkeypatch, path, DESKTOP, "light", doc=api_chat(), scripts=[SESSIONS_STUB], ready="")
-    assert browser.evaluate("document.documentElement.dataset.owner") == "0"
+    browser.send("Page.navigate", {"url": served["url"] + path})
+    assert wait_for(browser, "!!document.body && document.body.textContent === 'owner only'", 20.0), browser.evaluate("location.href")
     assert found(browser, ["#v3-go-new", "#v3-go-machines", "#v3-go-usage"]) == []
-    assert wait_for(browser, "!document.body.classList.contains('new-open')", 15.0), browser.evaluate("[location.href, document.body.className]")
-    if path == "/list":   # it lands on the Overview, which has no Agents table for this account
-        # the table is in the markup until the page's scripts take it out, so the wait is for it to be gone
-        assert wait_for(browser, "location.pathname.endsWith('/overview') && !document.querySelector('#ov-agents')", 15.0), browser.evaluate("[location.href, document.body.className]")
-        assert found(browser, ["#ov-agents"]) == []
 
 
 @pytest.mark.parametrize("size", SIZES)
