@@ -5988,9 +5988,8 @@ function paintBrand(suffix) {
 for (const b of document.querySelectorAll(".side-lang [data-lang]")) {
   b.addEventListener("click", () => {
     const next = SalaI18n.norm(b.dataset.lang);
-    if (next === SalaI18n.lang && next === state.prefs.lang) return;
-    SalaI18n.setLang(next);
-    savePrefs({ lang: next });
+    SalaI18n.setLang(next);   // the language already chosen too: its words are asked for again if they never came
+    if (next !== state.prefs.lang) savePrefs({ lang: next });
   });
 }
 SalaI18n.onChange(() => {

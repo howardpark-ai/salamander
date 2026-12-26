@@ -73,12 +73,21 @@ const SalaI18n = (() => {
   // a language is shown once its words are in; until then the page keeps the one it shows, so that no key stands where a word should
   let wanted = lang, then;
   const loaded = (lng) => !!window["SALA_I18N_" + lng.toUpperCase()];
+  // the table the shown language's words come from now (English stands in for a missing one), "" while neither is in
+  const source = () => (loaded(lang) ? lang : loaded("en") ? "en" : "");
+  let drawn = source();
   function take() {
-    if (wanted === lang || !loaded(wanted)) return;
-    lang = wanted;
-    document.documentElement.setAttribute("lang", lang);
-    repaint();
-    if (then) then();
+    if (wanted !== lang && loaded(wanted)) {
+      lang = drawn = wanted;
+      document.documentElement.setAttribute("lang", lang);
+      repaint();
+      const run = then;
+      then = undefined;
+      if (run) run();
+    } else if (source() !== drawn) {   // the shown language's own file failed and came on a retry: what was drawn without it is drawn again
+      drawn = source();
+      repaint();
+    }
   }
   // the file is asked for anew on every choice, so one that failed is tried again
   function ask(lng) {
@@ -92,8 +101,9 @@ const SalaI18n = (() => {
   // `after` runs once the page has changed to the language, now or when its words arrive; the last choice is the one that counts
   function setLang(next, after) {
     wanted = norm(next);
-    then = after;
-    if (wanted !== lang && !loaded(wanted)) ask(wanted);
+    if (wanted === lang) then = undefined;   // nothing to change to: no redraw waits
+    else if (after) then = after;            // a later choice with none (a button) keeps the one still waiting
+    if (!loaded(wanted)) ask(wanted);
     else take();
   }
   document.addEventListener("load", take, true);   // heard for every file: the words may come by the page's own tag, by a retry or by ask()
