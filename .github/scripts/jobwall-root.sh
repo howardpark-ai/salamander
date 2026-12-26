@@ -73,7 +73,8 @@ connects 198.51.100.2 9000 || breach "it cannot reach its listed address"
 exit "$bad"
 CANARY
 printf '#!/bin/bash\n: > "$HOME/kept"\n' > "$BASE/released/jobs/other.sh"
-chmod 755 "$BASE/released/jobs/canary.sh" "$BASE/released/jobs/other.sh"
+printf '#!/bin/bash\n: > "$HOME/started"\nexec sleep 600\n' > "$BASE/released/jobs/slow.sh"
+chmod 755 "$BASE/released/jobs/canary.sh" "$BASE/released/jobs/other.sh" "$BASE/released/jobs/slow.sh"
 
 python3 - "$BASE/released/list.json" "$OWNER/records.json" "$SRC/lib" "$OWNER/repo" <<'PY'
 import json, os, sys
@@ -84,6 +85,7 @@ def entry(name, script, **kw):
     return dict({"name": name, "machine": "runner", "class": "user", "board": "demo", "member": "ann", "schedule": ["OnCalendar=*-*-* 03:00:00 UTC"], "repo": repo,
                  "script": "jobs/" + script, "args": "", "sign_ins": [], "code": ["jobs"], "allow": [], "description": name, "lane": "none", "project": "team/demo"}, **kw)
 jobs = [entry("canary", "canary.sh", allow=[{"address": "198.51.100.2", "port": 9000}]), entry("other", "other.sh", member="", **{"class": "operations"})]
+jobs.append(entry("slow", "slow.sh", member="bo.demo@example.invalid"))   # an invited member, recorded by their address
 json.dump({"jobs": jobs}, open(listed, "w"))
 rows = []
 for e in jobs:
@@ -187,12 +189,24 @@ check "and the unit is the list's still" bash -c '! grep -q theirs /etc/systemd/
 record 'j["args"]=""'; apply >/dev/null
 check "right again, on again" [ ! -e /var/lib/sala-jobs/off/canary ]
 
+echo "a member recorded by an address, who leaves"
+account=$(/usr/bin/python3 -I -S "$LIB/jobwall.py" account --board demo --member bo.demo@example.invalid)
+check "their wall's user was made" id "$account"
+systemctl start --no-block slow.service
+for _ in $(seq 100); do [ -e "/var/lib/sala-jobs/$account/started" ] && break; sleep 0.2; done
+check "their job is running" [ -n "$(ps -o pid= -u "$account")" ]
+python3 -c 'import json,sys; f=sys.argv[1]; d=json.load(open(f)); next(x for x in d["jobs"] if x["name"]=="slow")["member_left"]=True; json.dump(d,open(f,"w"))' "$OWNER/records.json"
+out=$(apply); echo "$out" | tail -5
+check "the run in flight is stopped" [ -z "$(ps -o pid= -u "$account")" ]
+check "the job is off" [ -e /var/lib/sala-jobs/off/slow ]
+check "no unit, account or log spells the address" bash -c '! grep -rIq bo\\.demo /etc/systemd/system /etc/sysusers.d /var/lib/sala-jobs && ! journalctl -u slow.service -o cat --no-pager | grep -q bo\\.demo'
+
 check "nothing of the owner's ran" [ ! -e "$OWNER/ran" ]
 [ ! -e "$OWNER/ran" ] || cat "$OWNER/ran"
 
 echo "remove"
 /usr/bin/python3 -I -S "$LIB/jobwall.py" remove; rc=$?
 check "remove succeeds" [ "$rc" = 0 ]
-check "the walls' users are gone" bash -c '! id job-ann-demo 2>/dev/null && ! id job-ops-demo 2>/dev/null'
+check "the walls' users are gone" bash -c '! id job-ann-demo 2>/dev/null && ! id job-ops-demo 2>/dev/null && ! id "$0" 2>/dev/null' "$account"
 check "and the firewall table" bash -c '! nft list table inet sala_jobs 2>/dev/null'
 exit "$bad"
