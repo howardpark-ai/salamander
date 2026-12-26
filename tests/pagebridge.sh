@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# The page contract (docs/page-bridge.md): the names and message shapes in it are the web code's, so a rename on either side fails.
-# Checks: the user agent pattern is the one static/v3.js and clientkind.py match with, and static/address.js looks for the token;
-# every use of window.salaApp and window.SalaAppBridge is written under the name the doc gives; the messages the page sends, the
-# answer fields it reads, the subscription fields webpush.py reads, the update bridge's methods, the state fields and the update words are the ones the doc lists.
+# The page contract (docs/page-bridge.md): a text match between that page and the web code, at the spots listed here.
+# It catches a change on one side only to: the user agent pattern in static/v3.js and clientkind.py and the token in static/address.js;
+# the bridge's name at each use listed below; the call text; the push key order and words; the answer's field names, type word and
+# `blocked`; the subscription fields webpush.py reads; the update bridge's method names, the state fields read and the update words.
+# It does not catch what the code does with them (waits, length limits, rounding, the order messages are sent in, how an answer is
+# handled), a new use of a bridge under another name, or the other readers of the user agent. Behavior is for the tests in web/tests.
 # It reads files only: nothing is written, no process is started beyond python3.
 # Usage: bash tests/pagebridge.sh   (exit 0 = pass; seconds)
 set -u
