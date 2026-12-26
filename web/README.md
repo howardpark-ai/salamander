@@ -551,9 +551,10 @@ Temporary: a load that is slow on a phone while the server answers every request
 page. So `app.js` leaves a `performance.mark()` at each step of a load (`perfMark`, first thing in
 the file): `app.js start`, `init`, `sessions:request`, `sessions:response`, `sessions:rendered`, `sessions:painted`,
 `restore`, `select`, `stream:open`, `stream:opened`, `stream:first-event`, `stream:reset` (count, bytes),
-`history:rendered` (count, bytes, ms), `history:painted`, `overview:painted` (the Overview's list drawn from an answer; with
-Advanced off, when its usage figures are),
-`jobs:painted` (the Jobs table drawn), `stream:append`, `version` (the server's and the page's),
+`history:rendered` (count, bytes, ms), `history:painted`, `overview:rows` and `jobs:rows` (the list's first rows on screen,
+before the scripts that work it when they are drawn early, *The first rows come before the scripts* under *Deploying*),
+`overview:painted` (the Overview's list drawn from an answer by the page's scripts, so its controls work; with Advanced off,
+when its usage figures are), `jobs:painted` (the same of the Jobs table), `stream:append`, `version` (the server's and the page's),
 `reload` with its cause (`auto`, `banner`, `menu`, `overview`, `late`), `sessions:error`, `fetch:retry`, `fetch:error`,
 `stream:error`, `sw:registered`, `sw:statechange`, `sw:updatefound`, `sw:controllerchange`. A mark costs microseconds,
 stays in the page.
@@ -1105,7 +1106,7 @@ the page links to (`SALA_BOARD_URL`): Open items, Closed, Projects, Canvas and, 
 is a link to the board's `/closed`; Projects and Canvas are links to the board's projects and canvas list: `/projects?board=<name>` and `/canvas?board=<name>` where the count feed names the board server's own board (a server that offers boards by name sends the bare `/projects` or `/canvas` home), else `/projects` or `/canvas` once a `HEAD` of it answers with that page. Until one of the two is known, the row is a greyed span marked `aria-disabled` (no link, no tab stop, no hover, a click does nothing). Audits is a link to the board's `/audits`, drawn with Advanced on and only when `<board>/audit/status` answers this viewer's `HEAD` (the board's admin). The page asks the board for that count feed (30 s cache), the `HEAD` of the audit status and, with no board name in the feed, of `/projects` and `/canvas`. With no board address configured
 the Board group is not drawn, and with it the two groups' small headings are not either (the menu is the one Sessions list). A count shows only where this page already
 has the number: Open items carries the feed's `mine`, Overview none (the owner does not see the session list), Jobs and Machines a hidden badge that `v3-rail.js` puts no number in; the other
-rows have none. Folded to the icon rail, each row keeps its name as `aria-label` (no native `title`: nothing opens on a hover); a click on an icon always follows the link, as it does on the open rail. A phone's drawer holds both groups (the bottom tab bar
+rows have none. Folded to the icon rail, each row keeps its name as `aria-label` (no native `title`); that name shows beside the icon, the fold button and the account avatar included, on hover and on keyboard focus (`static/rail-tip.js`, the terminal page's rail too); a click on an icon always follows the link, as it does on the open rail. A phone's drawer holds both groups (the bottom tab bar
 keeps its Chat and Overview tabs), and the search box and the groups scroll inside the drawer, so the foot stays in reach on a short window.
 
 The sidebar lists no session: the list of them is the Overview's Agents tab (Advanced). While a chat session is set, the Chat entry carries one number,
@@ -3215,6 +3216,15 @@ What open browser windows see:
   (`SalaLate`) runs them once the view is drawn, at the first press or key, or after 6 s. A view gone on to before they are
   in is drawn in place once they are; if they are not in after 8 s, its address is loaded as its own page. The Overview's first ask is `api/overview?cached=1`: the newest answer the server
   holds, at once, with `asOf`; a fresh read follows it, and rows older than 10 s say "as of" their time until it is in.
+- **The first rows come before the scripts.** On `/overview` (with Advanced on) and `/jobs`, for the owner, the server writes the few scripts that draw a row
+  into the page, above every `<script src>` of the body, with `static/first-rows.js` after them (`first_rows.py`): the same `sessions.js` and `jobs.js`, so there
+  is one renderer. No data is in the page. `first-rows.js` draws from the answers the top of the page already asked the API for, and `app.js` draws the same
+  rows again from those answers when it takes over. Nothing is drawn early when the saved language is not the page's, the Overview is grouped by project, the
+  address carries a `#`, or the API refuses. The rows are not controls until `app.js` is in (a link is followed as a link). Such a page carries an `ETag`, so a
+  load that finds it unchanged is answered 304. Nothing is drawn early either when `app.js` has already arrived (the files from the browser's cache), since it
+  draws in a moment. A browser's first visit is drawn in the machine's own face from start to end, since a web font that came in under a drawn page would move
+  it: after the page's `load` the font files that draw its text are fetched into the browser's cache and nothing on screen changes. Later visits
+  (`localStorage` `sala.font`) link the font's stylesheet at once, and the early rows wait up to 300 ms for it.
 - **The page** compares both with the ones it loaded, at the start of every stream, every 60 s while it is visible (while its
   stream is up: when the stream says the config or the version changed), and when the tab comes back into view or gets focus (a hidden tab's timers ask the server nothing). A different page version shows a strip at the top, "sala was updated. Reload". A
   different styles version never does: the page copies each local sheet's `<link>` with the new `?v=` right after the old

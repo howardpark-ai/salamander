@@ -19,7 +19,8 @@ The identity of a request, first one that answers:
   3. the gate's own cookie, asked of the sign-in proxy (account.py, the way the menu's account row is).
 A source that fails or is not set is "no identity", never an error.
 
-A browser signed in by the emergency link (`sala sign-in-link`, routes_emergency.py) is the owner's and counts as signed in, with no address.
+A browser signed in by the emergency link (`sala sign-in-link`, routes_emergency.py) is the owner's and counts as signed in, with no address. So is one holding
+the emergency button's session (emergency_button.py), which also has to carry the owner's identity on each request.
 
 Where SALA_SIGNIN_CHECK_URL names a board server (or SALA_SIGNIN_CHECK_DECIDES is on; signin_gate.py) the board server's answer for that identity decides
 instead of the list and the app's allow list, which are then not read, for every request: an identity is the owner's only while the answer is yes. An
@@ -124,14 +125,16 @@ def owners() -> frozenset[str] | None:
 
 
 class Owner:
-    """`account` is account.Account (the gate's cookie, asked of the proxy); `app_google` is appgoogle.AppGoogle (the app's cookie). `emergency` says whether a Cookie header holds a live emergency session (emergency.py); `gate` is signin_gate.SignInGate.
+    """`account` is account.Account (the gate's cookie, asked of the proxy); `app_google` is appgoogle.AppGoogle (the app's cookie). `emergency` says whether a Cookie header holds a live emergency link session (emergency.py), `button` whether a request holds the
+    emergency button's (emergency_button.py); `gate` is signin_gate.SignInGate.
     Unset = not there."""
 
-    def __init__(self, account, app_google, emergency=None, gate=None):
+    def __init__(self, account, app_google, emergency=None, gate=None, button=None):
         self.account = account
         self.app_google = app_google
         self.emergency = emergency
         self.gate = gate
+        self.button = button
 
     def gated(self) -> bool:
         """The board server's answer decides (signin_gate.py)."""
@@ -172,7 +175,9 @@ class Owner:
         return email.lower() if email else None
 
     def emergency_session(self, request: Request) -> bool:
-        return self.emergency is not None and self.emergency(request.headers.get("cookie"))
+        if self.emergency is not None and self.emergency(request.headers.get("cookie")):
+            return True
+        return self.button is not None and self.button(request)
 
     def signed_in(self, request: Request) -> bool:
         """An identity or an emergency session: what the require-a-sign-in guard asks. Blocking: call it in a thread."""
