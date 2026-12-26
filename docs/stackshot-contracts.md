@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 96
+contract-version: 97
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -361,6 +361,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **94** — Thu Dec 24th 2026. New interface 45, the sign-in check: with `SALA_SIGNIN_CHECK_URL` set, sala web asks `POST /client/may-sign-in` beside each sign-in and logs whether the answer agrees with its own lists; it decides nothing. Interface 37: `sala stackshot-key` takes `--web`, a second key of this machine's under the sender `sala-web`, for that question alone; the first key is as before.
 - **95** — Sat Dec 26th 2026. Interface 45: with `SALA_SIGNIN_CHECK_DECIDES` on (off by default), the answer decides who may use sala web: yes is in, no is refused (403), no answer is refused (503), with no grace past an answer's `expires_at`. A no-answer answer is asked for again after 5 s. Nothing changes in the call.
 - **96** — Sat Dec 26th 2026. Interface 45: with `SALA_SIGNIN_CHECK_URL` set, the answer decides who may use sala web, with or without `SALA_SIGNIN_CHECK_DECIDES`; sala's own two lists are read only when it is unset, and the compare-and-log mode is gone. Nothing changes in the call.
+- **97** — Sat Dec 26th 2026. Interface 45: sala web's emergency page also posts `POST /client/may-sign-in` with no pass and the body `{}`, only to see whether the server answers. Any status but 502, 503, 504, 520 to 527 and 530 is an answer, and then its emergency button stays shut. The call with a pass is unchanged; where its answer decides, sala now takes a no that comes after 3 s, within 10 s, and a press of the button and an open button session (every 2 s) ask it too.
 
 ## How each entry reads
 
@@ -1342,8 +1343,8 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
 ## 45. May this address sign in? (the sign-in check)
 
 - **Direction**: sala web → stackshot (HTTP). Added in version 94. The contract is stackshot's (its client contract, *May this address sign in?*).
-- **Mechanism**: `POST /client/may-sign-in` on the server `SALA_SIGNIN_CHECK_URL` names, `Authorization: Bearer <pass>`, the pass of the key approved under the sender `sala-web` (interface 37, `--web`; claim audience: that same address), body `{"sender": "sala-web", "address": "…", "door": "relay" | "app" | "tailnet"}`. A 200 is `{"allowed": bool, "reason": str, "member": str | null, "expires_at": epoch seconds}`. sala waits 3 s and follows no redirect. An answer is held until its `expires_at`, at most 10 minutes. Where `SALA_SIGNIN_CHECK_URL` is set the answer decides: yes admits, no refuses (403), no answer refuses (503), an admitted identity gets no grace past `expires_at`, and a no answer is asked for again after 5 s.
-- **Owners**: sala `web/src/sala_web/signin_check.py`, `signin_gate.py`, `formpass.py`; stackshot the route and its contract page.
+- **Mechanism**: `POST /client/may-sign-in` on the server `SALA_SIGNIN_CHECK_URL` names, `Authorization: Bearer <pass>`, the pass of the key approved under the sender `sala-web` (interface 37, `--web`; claim audience: that same address), body `{"sender": "sala-web", "address": "…", "door": "relay" | "app" | "tailnet"}`. A 200 is `{"allowed": bool, "reason": str, "member": str | null, "expires_at": epoch seconds}`. sala waits 3 s for a yes and follows no redirect; where the answer decides, it listens up to 10 s and takes a no that comes late. An answer is held until its `expires_at`, at most 10 minutes. Where `SALA_SIGNIN_CHECK_URL` is set the answer decides: yes admits, no refuses (403), no answer refuses (503), an admitted identity gets no grace past `expires_at`, and a no answer is asked for again after 5 s. The emergency button (`web/readme/218-the-emergency-link.md`) also posts `{}` here with no pass, only to see whether the server answers: attempts are repeated for 3 s and one still waiting is listened to until 10 s; no response, or a 502, 503, 504, 520 to 527 or 530, is no answer; any other status is an answer.
+- **Owners**: sala `web/src/sala_web/signin_check.py`, `signin_gate.py`, `formpass.py`, `emergency_button.py`; stackshot the route and its contract page.
 - **Absent or changed**: a timeout, any status but 200 and an unreadable body are `no_answer` (401 and 403 after one new pass). With `SALA_SIGNIN_CHECK_URL` unset not a question is sent and sala's own lists decide. With it set, fail-closed: everyone but an emergency session is refused until there is an answer, no approved key included (sala says so in its journal when it starts).
 - **Test**: `web/tests/test_signin_check.py`, `web/tests/test_signin_gate.py` (a stub server on loopback).
 - **Stable / unstable**: unstable (first release).
