@@ -24,7 +24,7 @@ from .config import board_url, chat_session
 Name = str | tuple[str, dict]
 
 LANE_WORDS = {"api": "metered", "sdk": "sdk", "aws-platform": "aws-platform", "bedrock": "bedrock"}   # static/shared.js LANE_LABEL
-_BOARD_WORDS = {"closed": "v3.board.done", "open": "v3.board.open", "projects": "app.tab.projects", "runners": "app.tab.runners",
+_BOARD_WORDS = {"closed": "v3.board.done", "open": "v3.board.open", "projects": "app.tab.projects", "canvas": "v3.board.canvas", "runners": "app.tab.runners",
                 "audits": "app.tab.audits", "search": "app.tab.search"}   # static/app.js BOARD_WORDS
 _BOARD_HOME: Name = ("v3.menu.board", {})
 
@@ -121,7 +121,7 @@ def _board(query: str) -> Name | None:
         if temporary:
             return f"{temporary[1]}#{temporary[2]}"
         return key if re.fullmatch("[a-z][0-9]+", key) else _BOARD_HOME
-    if head == "canvas":
+    if head == "canvas" and key:
         return ("app.tab.canvas", {"n": key}) if re.fullmatch("[0-9]+", key) else _BOARD_HOME
     if head in ("projects", "infra") and key:
         return unquote(segs[-1])

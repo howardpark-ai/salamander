@@ -3415,7 +3415,7 @@ function setJobsPage(on) {
   if (on) { setTopMenu(false); jobsPage.show(jobHashName(), jobHashMachine()); } else jobsPage.hide();
 }
 // what a board page is called by its address alone, until the page itself is in: the words the server puts in the served title (pagetitle.py `_board`)
-const BOARD_WORDS = { closed: "v3.board.done", open: "v3.board.open", projects: "app.tab.projects", runners: "app.tab.runners", audits: "app.tab.audits", search: "app.tab.search" };
+const BOARD_WORDS = { closed: "v3.board.done", open: "v3.board.open", projects: "app.tab.projects", canvas: "v3.board.canvas", runners: "app.tab.runners", audits: "app.tab.audits", search: "app.tab.search" };
 function boardPageName(view) {
   const path = view.slice("#board=".length).replace(/%(23|25)/g, (m, x) => (x === "23" ? "#" : "%")).split(/[?#]/)[0];
   const segs = path.split("/").filter(Boolean), text = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
@@ -3428,7 +3428,7 @@ function boardPageName(view) {
     const temporary = /^(board-tmp-[a-z0-9-]*[a-z0-9])-([1-9][0-9]*)$/.exec(key);
     return temporary ? temporary[1] + "#" + temporary[2] : /^[a-z][0-9]+$/.test(key) ? key : home;
   }
-  if (head === "canvas") return /^[0-9]+$/.test(key) ? tl("app.tab.canvas", { n: key }) : home;
+  if (head === "canvas" && key) return /^[0-9]+$/.test(key) ? tl("app.tab.canvas", { n: key }) : home;
   if ((head === "projects" || head === "infra") && key) return text(segs[segs.length - 1]);
   return Object.hasOwn(BOARD_WORDS, head) ? tl(BOARD_WORDS[head]) : home;
 }

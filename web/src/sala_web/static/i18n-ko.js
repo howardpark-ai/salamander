@@ -1110,7 +1110,7 @@ window.SALA_I18N_KO = {
   "ui.hx.where": "\uc704\uce58",
   "ui.side.harness": "\ud558\ub124\uc2a4",
   "ui.side.harnessTip": "\uc138\uc158\uc774 \ub530\ub974\ub294 \uaddc\uce59\uacfc \uadf8\uac83\uc744 \uc9c0\ud0a4\uac8c \ud558\ub294 \uc7a5\uce58",
-  "v3.board.canvas": "\uce94\ubc84\uc2a4 (\uc900\ube44 \uc911)",
+  "v3.board.canvas": "\uce94\ubc84\uc2a4",
   "v3.board.done": "\uc644\ub8cc",
   "v3.board.signin": "\ubcf4\ub4dc\ub97c \ubcf4\ub824\uba74 \ub85c\uadf8\uc778\ud558\uc138\uc694.",
   "v3.board.signin.go": "\ub85c\uadf8\uc778",

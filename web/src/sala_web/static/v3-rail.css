@@ -88,7 +88,7 @@ html[data-ui="v3"] #sidebar .v3-nav {
   background: none; color: var(--text); font: inherit; font-size: 15px; line-height: 1.2; text-align: left; text-decoration: none; cursor: pointer;
 }
 html[data-ui="v3"] #sidebar .v3-nav:hover { background: var(--hover); }
-/* a row whose page is not ready (Project, Canvas): greyed, no hover, no pointer; it is a span, not a link, so it is no tab stop and a click does nothing */
+/* a row whose address is not known (Projects, Canvas): greyed, no hover, no pointer; it is a span, not a link, so it is no tab stop and a click does nothing */
 html[data-ui="v3"] #sidebar .v3-nav-off, html[data-ui="v3"] #sidebar .v3-nav-off:hover { background: none; color: var(--muted); opacity: .6; cursor: default; }
 /* the red dot of the open items: something waits on the owner's move (--error is the page's red in both schemes); on the folded rail it sits on the icon's corner */
 html[data-ui="v3"] #sidebar .v3-nav { position: relative; }

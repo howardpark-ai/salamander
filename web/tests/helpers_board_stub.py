@@ -15,7 +15,7 @@ ANCHORS = ["your-move", "agents-at-work", "queued-release", "waiting-list"]
 
 
 # what the board lists at /fragment-routes.json: the pages the stub draws as a fragment for a shell, and the ones a shell frames whole; any other page is a full page only
-PAGES = ["/", "/items/{id}", "/projects/{page}", "/items/{id}/brief", "/runners", "/closed", "/projects", "/audits", "/search", "/open"]
+PAGES = ["/", "/items/{id}", "/projects/{page}", "/items/{id}/brief", "/runners", "/closed", "/projects", "/canvas", "/audits", "/search", "/open"]
 BOXES = ["/canvas/{n}"]
 ROUTES_STATUS = 200                 # a test sets another to have a list that cannot be read
 BARE = "/items/bare/brief"          # listed, and answered with its article alone, no fragment
@@ -87,7 +87,7 @@ def account_header() -> str:
 
 
 def root_page(request: Request) -> Response:
-    """The board at the origin's root: under `/<name>` a list or account view is redirected, to `?board=<name>` or, for the account's own, to the plain address; `/projects` is drawn for the
+    """The board at the origin's root: under `/<name>` a list or account view is redirected, to `?board=<name>` or, for the account's own, to the plain address; `/projects` and `/canvas` are drawn for the
     server's own board alone: another board's name is 404 and no name goes to the home. The old `/landed` is moved to `/closed`."""
     path = request.url.path
     named = path.startswith(f"/{ROOT_BOARD}/")
@@ -96,11 +96,11 @@ def root_page(request: Request) -> Response:
         return Response(status_code=404)
     if named and view in ("/audits", "/runners"):
         return RedirectResponse(view, status_code=302)
-    if named and view in ("/closed", "/projects", "/open"):
+    if named and view in ("/closed", "/projects", "/canvas", "/open"):
         return RedirectResponse(f"{view}?board={ROOT_BOARD}", status_code=302)
     if path == "/landed":
         return RedirectResponse("/closed", status_code=301)
-    if view == "/projects" and request.query_params.get("board") != ROOT_BOARD:
+    if view in ("/projects", "/canvas") and request.query_params.get("board") != ROOT_BOARD:
         if request.query_params.get("board"):
             return Response("not found", status_code=404, media_type="text/plain")
         return RedirectResponse(f"/{ROOT_BOARD}", status_code=302)
@@ -157,7 +157,7 @@ def add_board_stub(app) -> None:
         return
     for at in ("/fragment-routes.json", "/infra/{key}", "/audit/status", "/open-counts.json", "/elsewhere/open"):   # outside the board's folder: 404 unless a test asks (page)
         app.router.routes.insert(0, Route(at, page))
-    for at in (f"/{ROOT_BOARD}", f"/{ROOT_BOARD}/{{rest:path}}", "/projects", "/closed", "/landed", "/audits", "/runners"):
+    for at in (f"/{ROOT_BOARD}", f"/{ROOT_BOARD}/{{rest:path}}", "/projects", "/canvas", "/closed", "/landed", "/audits", "/runners"):
         app.router.routes.insert(0, Route(at, root_page))
     app.router.routes.insert(0, Route(BASE, page))
     app.router.routes.insert(0, Route(BASE + "/{rest:path}", page, methods=["GET", "POST"]))
