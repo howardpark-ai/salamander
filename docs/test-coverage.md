@@ -16,16 +16,13 @@ Checks of these are dropped:
 - cases that duplicate another check's protection;
 - trivia: parse-only checks that `tests/syntax.sh` already makes, config echoes, cosmetic ordering.
 
-When unsure, the check stays, and its entry (*Per suite*, below) says why. A new check follows the same rule.
+When unsure, the check stays. A new check follows the same rule.
 
 Counts are the `ok` lines of a passing run.
 
 `web/` (sala-web) is outside this rule: it has its own pytest suite, `web/tests/`, run
 by CI's `web-shard` jobs (gathered in the `web` check) for a change under `web/` or `.github/`, or to a `lib/` or `bin/` file a web test names (not for a fast-lane change), and documented in `web/README.md` (*Develop*, *Deploying*) and in
-CONTRIBUTING.md (*web/*). The board items entry (`docs/test-coverage/2026-10-15-test-board-items.md`) is here because its checks guarded something the
-rule's two losses do not name and a reader would otherwise drop: what the page tells the user is waiting on them. The page no
-longer says it (the item count button, its sheet and the Overview's red count are gone; `2026-11-05-test-board-items-ui.md` says
-what stayed), so its page checks are history.
+CONTRIBUTING.md (*web/*).
 
 ## Totals
 
@@ -34,7 +31,7 @@ with no measurable change. The suites run side by side, so the wall time is set 
 `sets-master`), and their flows all stayed: what went were checks on flows that run anyway. The suites that lost a flow got
 faster on their own (`busyhooks`, `briefing`). Later the run grew (`lanes`, `sets` and `ledger` were the slowest; 1361 checks)
 and was brought back down with 1365 checks by the same rule: `watch`'s sign-in step off outside `signin.sh`, its bridge settle
-a knob, `lanes` and `ledger` each split in two files (their entries in `docs/test-coverage/` say what moved); no check dropped.
+a knob, `lanes` and `ledger` each split in two files (their entries, in git history, say what moved); no check dropped.
 
 ## What the suites share, and what they cost
 
@@ -84,8 +81,5 @@ line: measure from a shell outside a Claude session and re-measure it alone.
 
 ## Per suite
 
-One file per entry, in `docs/test-coverage/`, named `YYYY-MM-DD-<suite or topic>.md` (the date of the change, KST). Newest
-first is `ls -r docs/test-coverage/`. An entry starts with its `###` heading and carries its own date. A new entry is a
-new file and nothing else in this one changes, so two open pull requests that each add an entry never touch the same
-lines (see CONTRIBUTING.md, *Adding a test-coverage entry*). Do not add a list of the entries here: a list is one more place
-every pull request edits.
+A suite's header comment says what it covers: `bash tests/run.sh --list --describe` prints the first line of each. Earlier
+per-change entries were one file each under `docs/test-coverage/`; git history keeps them.

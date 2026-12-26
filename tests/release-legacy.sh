@@ -35,7 +35,7 @@
 # still names the first run; never retried: any other removal reason or none, never shown, closed, the wait running out, a refused enqueue, a deploy failure,
 # a head that moved, a PR closed, merged, draft, conflicting, of unknown mergeability or unreadable, head checks not green, the queue off or unreadable, a merge
 # group not built from the head or showing no failed job; no line before the last holds 'done:' or 'FAILED', which log waiters stop at.
-# The conflict mend (docs/merge-queues.md, docs/test-coverage/2026-12-06-release-conflict-mend.md), against a local bare repository as origin: a conflict only in generated files (main's
+# The conflict mend (docs/merge-queues.md), against a local bare repository as origin: a conflict only in generated files (main's
 # .github/single-writer-files) is mended once per release and pushed plainly, at the first look or after a queue removal for merge_conflict; a hand-written file in the conflict, a fork,
 # a rejected push, the switch off, and a second conflict are refused with nothing pushed.
 # The live guard (Sun Dec 6th 2026, release.sh header): after a deploy of a FAST-LANE change, the touched .css / i18n-*.js files are compared with what the live page serves (a fake curl) and GET / must answer 200;
