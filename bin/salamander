@@ -79,7 +79,7 @@
 #                                      session sees once, the same box only refreshes the time; --scan reads the newest ssh-attached tmux client of the last 10 minutes
 #                                      (the watch tick runs it too); clear removes both (lib/where.sh)
 #   salamander machines [--json]       read-only: the fleet's machines, one line each: name, board letter, hostname, ssh alias, the host roles it holds (sala-host, stackshot-host),
-#                                      retired or not, and which machine files name it; a machine one file names and another does not is listed with the missing parts empty.
+#                                      and which machine files name it; a retired machine is not listed (--json keeps it, marked); a machine one file names and another does not is listed with the missing parts empty.
 #                                      Reads the owner's files (SALA_FLEET_NAMES and the files beside it, SALA_MACHINE_FOLLOW_MACHINES); needs no running sala and no sala-web. Exit 0, 2 usage or no files named
 #   salamander retire-machine NAME [--also WORD]... [--dry-run]   a retired machine leaves no trace: every place its name lives on this box (docs/machine-places.tsv) is backed up to
 #                                      ~/.local/state/salamander/retire-backup/NAME-<date>/ and cleared, then searched again; exit 1 while a hit remains, 3 for a live machine. A session queues it: sala op retire-machine NAME --from ME --words "…"
