@@ -27,6 +27,8 @@ import fcntl, json, os, re, signal, subprocess, sys, threading, time
 
 RUN_KEEP = 500                   # runs kept per job
 TRIM_AT = RUN_KEEP + RUN_KEEP // 5   # the file is cut back to RUN_KEEP lines when it holds more than this many
+FLAP_WINDOW_S = 24 * 60 * 60
+FLAP_EPISODES = 5   # this many separate failures (each after a run that did not fail) inside the window is a fault of the job, however many good runs lie between
 TEXT_MAX = 300                   # characters of the summary and of the reason
 LINE_MAX = 8192                  # characters of an output line looked at (a longer line is cut)
 SUMMARY_PREFIX = "sala-run-summary:"
@@ -131,6 +133,13 @@ def read_records(job, limit=None):
             if limit and len(out) >= limit:
                 break
     return out
+
+
+def failure_episodes(records, now=None):
+    """How many separate failures began inside FLAP_WINDOW_S. `records`: newest first, as read_records gives them. Failed runs in a row are one failure; a skipped run is none."""
+    since = (time.time() if now is None else now) - FLAP_WINDOW_S
+    runs = [r for r in records if r["result"] != "skipped"]
+    return sum(1 for i, r in enumerate(runs) if r["result"] == "failed" and r["start"] >= since and (i + 1 == len(runs) or runs[i + 1]["result"] != "failed"))
 
 
 # ---- the wrapper -------------------------------------------------------------------------------------------------------------------------

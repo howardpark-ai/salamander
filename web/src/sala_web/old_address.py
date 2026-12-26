@@ -9,18 +9,21 @@ Everything else stays, so the new address's own proxy, the app and the tailnet k
   - every path that is not a page route: /api/, /static/, /app-update/, /app-signin/, /tty, /ws, /sw.js, /manifest.webmanifest and any asset;
   - the app-only door (door.py);
   - the tailnet key door: the server's own listener on port 8445 (scope["server"]; never the client's Host header);
-  - a request whose trusted-proxy key header holds the key read from SALA_TRUSTED_PROXY_KEY_FILE (owner.py): it came through the new address's proxy.
+  - a request whose trusted-proxy key header holds the key read from SALA_TRUSTED_PROXY_KEY_FILE (owner.py): it came through the new address's proxy;
+  - a request holding an emergency session (emergency.py): the new address may be the very server that does not answer.
 """
 
 from __future__ import annotations
 
 import hmac
 
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
+from starlette.requests import HTTPConnection
 from starlette.responses import RedirectResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import owner
+from . import emergency, owner
 from .config import redirect_old_address_to
 from .door import is_app_door
 
@@ -33,7 +36,7 @@ def is_page(path: str) -> bool:
     return path in PAGE_PATHS or path.startswith(PAGE_PREFIXES)
 
 
-def _on_key_door(scope: Scope) -> bool:
+def on_key_door(scope: Scope) -> bool:
     server = scope.get("server")
     return bool(server) and server[1] == KEY_DOOR_PORT
 
@@ -57,19 +60,25 @@ def target(scope: Scope, base: str) -> str | None:
     headers = Headers(scope=scope)
     if headers.get("upgrade") is not None:
         return None
-    if is_app_door(headers) or _on_key_door(scope) or _has_proxy_key(headers):
+    if is_app_door(headers) or on_key_door(scope) or _has_proxy_key(headers):
         return None
     query = scope.get("query_string", b"").decode("latin-1")
     return f"{base}/sessions{path}" + (f"?{query}" if query else "")
 
 
 class OldAddress:
-    def __init__(self, app: ASGIApp):
+    """`emergency_session(conn)` (blocking, run in a thread) is owner.Owner.emergency_session."""
+
+    def __init__(self, app: ASGIApp, emergency_session=None):
         self.app = app
+        self.emergency_session = emergency_session
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         base = redirect_old_address_to() if scope["type"] == "http" else ""
         where = target(scope, base) if base else None
+        if where is not None and self.emergency_session is not None and emergency.cookie_value(Headers(scope=scope).get("cookie")) \
+                and await run_in_threadpool(self.emergency_session, HTTPConnection(scope)):
+            where = None
         if where is None:
             await self.app(scope, receive, send)
             return

@@ -1,0 +1,52 @@
+"""The emergency button in a headless Chromium at a phone's width, 390 x 844 (web/readme/218-the-emergency-link.md; skipped where no browser is installed).
+
+The board server is an address nothing answers on, and the browser sends the identity header on every request, as the proxy in front would. The owner opens the
+address alone, sees one button, taps it and is in the app; the address is made up.
+
+Not held here: the rules of the button (test_emergency_button.py), a real sign-in proxy, a home-screen icon."""
+
+from __future__ import annotations
+
+import socket
+
+import pytest
+
+from helpers_board_items_ui import wait_for
+from helpers_v3_menu_ui import click
+
+OWNER = "owner@example.test"
+IDENT = "X-Forwarded-User"
+ROUTE = "/app-signin/link"
+
+
+@pytest.fixture
+def silent_board(monkeypatch, tmp_path):
+    """The settings the button needs, with a board server that does not answer: a port that is held and never listened on."""
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1", 0))
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state-home"))
+        monkeypatch.setenv("SALA_OWNER_EMAILS", OWNER)
+        monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", IDENT)
+        monkeypatch.delenv("SALA_ACCOUNT_SOURCE", raising=False)
+        monkeypatch.delenv("SALA_TRUSTED_PROXY_KEY_FILE", raising=False)
+        monkeypatch.setenv("SALA_SIGNIN_CHECK_URL", "http://127.0.0.1:%d" % closed.getsockname()[1])
+        monkeypatch.setenv("SALA_SIGNIN_CHECK_DECIDES", "1")
+        yield
+
+
+BUTTON = """(() => { const b = document.getElementById('go'); if (!b || !b.getClientRects().length) return null; const r = b.getBoundingClientRect();
+  return { text: b.textContent.trim(), w: r.width, h: r.height, l: r.left, r: r.right, wide: document.documentElement.scrollWidth }; })()"""
+
+
+def test_on_a_phone_one_tap_on_the_address_alone_opens_sala(browser, silent_board, served):
+    browser.send("Network.enable")
+    browser.send("Network.setExtraHTTPHeaders", {"headers": {IDENT: OWNER}})
+    browser.send("Page.enable")
+    browser.open(served["url"] + ROUTE)          # sets the phone's viewport too
+    assert wait_for(browser, "document.readyState === 'complete' && !!document.getElementById('go')", 15.0)
+    got = browser.evaluate(BUTTON)
+    assert got, "the address alone shows no button"
+    assert got["text"] == "Sign in" and got["h"] >= 48 and got["w"] >= 200 and got["l"] >= 0 and got["r"] <= 390 and got["wide"] <= 390
+    click(browser, "#go")
+    assert wait_for(browser, "location.pathname === '/' && !!document.getElementById('sidebar')", 30.0), browser.evaluate("document.body.innerText")
+    assert wait_for(browser, "fetch('/api/harness').then((r) => { window.__harness = r.status }), window.__harness === 200", 10.0)

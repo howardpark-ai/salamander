@@ -156,6 +156,17 @@ class Seats:
         ok = isinstance(board, str) and BOARD_NAME.fullmatch(board) and board != d["board"]
         return board if ok else ""
 
+    def loose(self, name):
+        """NAME's entry when its board's roster lists it as an agent on no project, else None. The default board's roster answers first,
+        then each other board's of boards.toml; a roster that cannot be read lists nobody."""
+        import stackshot_key
+        for board in [""] + [b.name for b in stackshot_key.other_boards()]:
+            d, _why = self._read(board)
+            e = d["agents"].get(name) if d is not None else None
+            if isinstance(e, dict):
+                return None if e.get("projects") else e
+        return None
+
     def _board_fronts(self, d):
         return _ordered(n for n, e in d["agents"].items()
                         if e.get("board") == d["board"] and e.get("front") and e.get("kind") != "surface" and not self._session(n).get("retired"))

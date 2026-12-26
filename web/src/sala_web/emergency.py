@@ -5,6 +5,9 @@
 for LINK_S; a new one replaces the one before, and at most ISSUE_MAX are issued in ISSUE_WINDOW_S. No request over the network issues one: the web app only
 redeems (routes_emergency.py).
 
+The page also has a button that needs no link (emergency_button.py decides when it works). What it counts and issues is kept here too: the hashes of a page's
+single-use ticket and of the button's one session, the times of the last tries, and in refused.json the hashes of addresses the board server last said no to.
+
 Kept in ${XDG_STATE_HOME:-~/.local/state}/salamander/web-signin-link/ (folder 0700, files 0600): state.json holds the SHA-256 of the live link's code and of
 the live session's cookie, their ends and the times of the last issues, never a code or a cookie; events.log holds one line per issue, use and refusal. A state
 file that others can read, or that is not ours, signs nobody in.
@@ -33,11 +36,17 @@ LINK_S = 600
 SESSION_S = 3600
 ISSUE_MAX = 5
 ISSUE_WINDOW_S = 600
+TRY_MAX = 5                  # presses of the button in TRY_WINDOW_S
+TRY_WINDOW_S = 600
+PRESS_S = 300                # a page's ticket is good this long, once
+PRESS_KEEP = 8
+SKEW_S = 5                   # a wall clock set back by no more than this is still the same time
 LOG_MAX = 256 * 1024
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")          # secrets.token_urlsafe(32)
 URL_RE = re.compile(r"https?://[^\s/?#]+(?:/[^\s?#]*)?")
 STATE = "state.json"
 EVENTS = "events.log"
+REFUSED = "refused.json"
 
 
 class TooMany(Exception):
@@ -53,6 +62,23 @@ def _hash(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()
 
 
+def who_hash(address: str) -> str:
+    """How an address is kept: never itself."""
+    return _hash(address.strip().lower())
+
+
+def _mono() -> float:
+    """Seconds since this machine started, counting sleep where the system has that clock. Unlike the wall clock, nobody sets it."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME) if hasattr(time, "CLOCK_BOOTTIME") else time.monotonic()
+
+
+def _boot() -> str:
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return ""
+
+
 def cookie_value(header: str | None) -> str:
     for piece in (header or "").split(";"):
         name, eq, value = piece.strip().partition("=")
@@ -62,11 +88,13 @@ def cookie_value(header: str | None) -> str:
 
 
 class Store:
-    """The files. `directory` and `clock` (epoch seconds) are what a test hands in."""
+    """The files. `directory`, `clock` (epoch seconds) and `mono` (seconds since start) are what a test hands in."""
 
-    def __init__(self, directory: Path | None = None, clock=time.time):
+    def __init__(self, directory: Path | None = None, clock=time.time, mono=_mono):
         self.directory = Path(directory) if directory else store_dir()
         self.clock = clock
+        self.mono = mono
+        self._no: set[str] = set()          # refused.json as far as this process heard it, should the file not be written
 
     # ── the files ─────────────────────────────────────────────────────────────
     @contextlib.contextmanager
@@ -101,15 +129,15 @@ class Store:
             return {}
         return doc if isinstance(doc, dict) else {}
 
-    def _write(self, doc: dict) -> None:
-        tmp = self.directory / f".{STATE}.{os.getpid()}.{secrets.token_hex(4)}"
+    def _write(self, doc: object, name: str = STATE) -> None:
+        tmp = self.directory / f".{name}.{os.getpid()}.{secrets.token_hex(4)}"
         try:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(doc, f)
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(tmp, self.directory / STATE)
+            os.replace(tmp, self.directory / name)
         finally:
             with contextlib.suppress(OSError):
                 os.unlink(tmp)
@@ -170,6 +198,7 @@ class Store:
                 return None
             session = secrets.token_urlsafe(32)
             del doc["link"]
+            doc.pop("button", None)          # one browser at a time: the link's replaces the button's
             doc["session"] = {"hash": _hash(session), "expires": self.clock() + SESSION_S}
             # before the cookie leaves: a link that cannot be marked used signs nobody in
             self._save(doc, f"used: one browser signed in, {SESSION_S} s", "use failed: the state could not be saved")
@@ -181,13 +210,145 @@ class Store:
 
     def sign_out(self, cookie_header: str | None) -> None:
         """End the session this request holds. Never raises."""
-        if not self.signed_in(cookie_header):
+        if not (self.signed_in(cookie_header) or self.button_who(cookie_header)):
             return
         with contextlib.suppress(OSError), self._locked():
             doc = self._read()
-            if self._live(doc.get("session"), cookie_value(cookie_header)):
+            value = cookie_value(cookie_header)
+            ended = False
+            if self._live(doc.get("session"), value):
                 del doc["session"]
+                ended = True
+            row = doc.get("button")
+            if self._fresh(row, SESSION_S) and self._is(row, value):
+                del doc["button"]
+                ended = True
+            if ended:
                 self._save(doc, "signed out", "sign-out failed: the state could not be saved")
+
+    # ── the button (emergency_button.py) ──────────────────────────────────────
+    def _stamp(self) -> dict:
+        return {"at": self.clock(), "mono": self.mono(), "boot": _boot()}
+
+    def _ages(self, row: object) -> tuple[float, float | None] | None:
+        """(wall age, age since start) of a stamped row; the second is None across a restart of the machine."""
+        if not isinstance(row, dict) or not isinstance(row.get("at"), (int, float)) or not isinstance(row.get("mono"), (int, float)):
+            return None
+        return self.clock() - row["at"], self.mono() - row["mono"] if row.get("boot") == _boot() else None
+
+    def _fresh(self, row: object, span: int) -> bool:
+        """Something issued is still good: by both clocks, so setting one back gives no more time, and not across a restart."""
+        ages = self._ages(row)
+        return ages is not None and ages[1] is not None and -SKEW_S <= ages[0] < span and 0 <= ages[1] < span
+
+    def _recent(self, row: object, span: int) -> bool:
+        """A try still counts: by either clock, so setting one forward forgets none."""
+        ages = self._ages(row)
+        return ages is not None and (-span < ages[0] < span or (ages[1] is not None and 0 <= ages[1] < span))
+
+    def _is(self, row: dict, value: str) -> bool:
+        return isinstance(row.get("hash"), str) and hmac.compare_digest(row["hash"].encode("utf-8"), _hash(value).encode("ascii"))
+
+    def mint_press(self, who: str) -> str:
+        """A page's ticket for `who`: good once, for PRESS_S."""
+        with self._locked():
+            doc = self._read()
+            rows = [r for r in doc.get("press", []) if self._fresh(r, PRESS_S)][-(PRESS_KEEP - 1):]
+            ticket = secrets.token_urlsafe(32)
+            doc["press"] = [*rows, {**self._stamp(), "hash": _hash(ticket), "who": who}]
+            self._write(doc)
+        return ticket
+
+    def try_button(self, bucket: str, who: str, ticket: str) -> str:
+        """Count one press in `bucket` and use its ticket up: "limit" past TRY_MAX (not counted), "ticket" for no good ticket of `who`, else "ok"."""
+        with self._locked():
+            doc = self._read()
+            tries = doc.get("tries") if isinstance(doc.get("tries"), dict) else {}
+            rows = [r for r in tries.get(bucket, []) if self._recent(r, TRY_WINDOW_S)]
+            if len(rows) >= TRY_MAX:
+                return "limit"
+            doc["tries"] = {**tries, bucket: [*rows, self._stamp()]}
+            got = "ticket"
+            kept = []
+            for row in doc.get("press", []):
+                if ticket and isinstance(row, dict) and self._is(row, ticket):
+                    if self._fresh(row, PRESS_S) and row.get("who") == who:
+                        got = "ok"
+                else:
+                    kept.append(row)
+            doc["press"] = kept
+            self._write(doc)          # before anything is done with the press: a try that cannot be counted is no try
+        return got
+
+    def open_button(self, who: str) -> str | None:
+        """The session cookie's value; None while any emergency session is live (one browser at a time)."""
+        with self._locked():
+            doc = self._read()
+            link = doc.get("session")
+            if self._fresh(doc.get("button"), SESSION_S) or (isinstance(link, dict) and isinstance(link.get("expires"), (int, float))
+                                                            and link["expires"] > self.clock()):
+                return None
+            session = secrets.token_urlsafe(32)
+            doc["button"] = {**self._stamp(), "hash": _hash(session), "who": who}
+            self._save(doc, f"button: opened: one browser signed in, {SESSION_S} s", "button: open failed: the state could not be saved")
+        return session
+
+    def button_row(self) -> dict | None:
+        """The button's live session, whoever's browser holds it."""
+        row = self._read().get("button")
+        return row if self._fresh(row, SESSION_S) and isinstance(row.get("who"), str) and isinstance(row.get("hash"), str) else None
+
+    def button_who(self, cookie_header: str | None) -> str | None:
+        """Whose the button's session is, when this request's cookie holds it."""
+        value = cookie_value(cookie_header)
+        row = self.button_row() if TOKEN_RE.fullmatch(value) else None
+        return row["who"] if row and self._is(row, value) else None
+
+    def seconds_left(self, row: dict) -> float:
+        ages = self._ages(row)
+        return 0.0 if ages is None or ages[1] is None else max(0.0, SESSION_S - max(ages))
+
+    def end_button(self, what: str) -> None:
+        """End the button's session. Never raises."""
+        with contextlib.suppress(OSError), self._locked():
+            doc = self._read()
+            if doc.pop("button", None) is not None:
+                self._save(doc, what, "button: ending failed: the state could not be saved")
+
+    def note(self, what: str) -> None:
+        """One line of events.log. Never raises."""
+        with contextlib.suppress(OSError), self._locked():
+            self._event(what)
+
+    def _refused_file(self) -> set[str] | None:
+        """refused.json: empty when there is none, None when there is one that cannot be read as ours."""
+        try:
+            fd = os.open(self.directory / REFUSED, os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd, "rb") as f:
+                st = os.fstat(f.fileno())
+                if st.st_uid != os.getuid() or st.st_mode & 0o077:
+                    return None
+                doc = json.loads(f.read(8192).decode("utf-8"))
+        except FileNotFoundError:
+            return set()
+        except (OSError, ValueError):
+            return None
+        return {x for x in doc if isinstance(x, str)} if isinstance(doc, list) else None
+
+    def answered(self, who: str, allowed: bool) -> None:
+        """Keep the board server's latest yes or no for an address, across restarts. OSError when it cannot be written (this process still holds it)."""
+        (self._no.discard if allowed else self._no.add)(who)
+        with self._locked():
+            known = self._refused_file()
+            now = (known or set()) - {who} if allowed else (known or set()) | {who}
+            if now != known:
+                self._write(sorted(now), REFUSED)
+                self._event("button: the board server said " + ("yes: open again for that address" if allowed else "no: shut for that address"))
+
+    def refused(self, who: str) -> bool:
+        """Whether the board server's last answer for this address was no. A file that cannot be read says yes: shut."""
+        known = self._refused_file()
+        return who in self._no or known is None or who in known
 
 
 # ── the command line ──────────────────────────────────────────────────────────
