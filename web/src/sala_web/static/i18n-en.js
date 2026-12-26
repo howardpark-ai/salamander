@@ -1038,6 +1038,7 @@ window.SALA_I18N_EN = {
   "jobs.res.failedOn": "failed on {machine}",
   "jobs.res.running": "running now",
   "jobs.res.stopped": "stopped",
+  "jobs.res.retry": "failed once, retrying",
   "jobs.open": "Show the details of {name}",
   "jobs.f.machine": "Machine",
   "jobs.f.board": "Board",

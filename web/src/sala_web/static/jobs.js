@@ -34,7 +34,7 @@ const COLUMNS = [   // [id, name, why, what it reads]
   ["machine", "jobs.col.machine", "jobs.help.machine", "jobs.reads.machine"],
   ["result", "jobs.col.result", "jobs.help.result", "jobs.reads.result"],
 ];
-const RESULT_WORD = { ok: "sch.hist.ok", failed: "sch.hist.failed", skipped: "sch.hist.skipped", unknown: "sch.hist.unknown", running: "jobs.res.running", stopped: "jobs.res.stopped" };
+const RESULT_WORD = { ok: "sch.hist.ok", failed: "sch.hist.failed", skipped: "sch.hist.skipped", unknown: "sch.hist.unknown", running: "jobs.res.running", stopped: "jobs.res.stopped", retry: "jobs.res.retry" };
 const RUNS_SHOWN = 5;
 /* the page's two views and four tabs; a row says its own (api/jobs: from the job records), and a row that does not is a recurring job of mine */
 const VIEWS = [["mine", "jobs.view.mine", "jobs.view.help.mine"], ["server", "jobs.view.server", "jobs.view.help.server"]];   // [id, name, what it holds]

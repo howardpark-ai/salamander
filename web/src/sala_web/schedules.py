@@ -61,6 +61,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from datetime import datetime, timezone, tzinfo
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -81,6 +82,7 @@ PROJECT_KEY = "X-Project"   # the job's project: scope/project, as an agent's na
 NOTE_KEY = "X-Model-Note"   # optional, beside the lane
 NOTE_MAX = 300
 ALERT_UNIT = "sala-job-failed@"   # the template a job's OnFailure= starts (docs/units.md, "A failed run reaches stackshot")
+RETRY_SOON_S = 60 * 60   # a timer due within this long after a single failed run reads as retrying
 SWEEP_TIMER = "sala-watch.timer"   # reports a retry that got lost: while it is not active, no job is run again
 CRON_FLAG = "cron: move to a timer"
 SHOW_PROPS = "Id,LoadState,Type,ActiveState,SubState,Result,ExecMainStatus,ExecMainStartTimestamp,ExecMainExitTimestamp,ExecStart,FragmentPath,Description,InvocationID"
@@ -1070,12 +1072,17 @@ def collect_scope(scope: str, run: Runner, repos: Repos, roots: list[str], repo_
         if not last and loaded:
             last = journal_last(scope, run, sname)
         result = _result(svc, last) if loaded else {"state": "unknown", "text": f"service unit {sname or '(none)'} not loaded"}
+        record = JR.last_record(runs_dir, sname.removesuffix(".service")) if sname else None
+        # one failed run after a good one, of a timer that runs again within the hour, is a retry on the page and no failed row
+        retrying = bool(result["state"] == "failed" and record and record["result"] == "failed" and t["next"] and t["next"] - (time.time() if now is None else now) <= RETRY_SOON_S
+                        and JR.failed_once(runs_dir, sname.removesuffix(".service"), now))
+        if retrying:
+            record = {**record, "result": "retry"}
         flags = []
-        if result["state"] == "failed":
+        if result["state"] == "failed" and not retrying:
             flags.append(_flag("failed", f"last run {result['text']}"))
         if result["state"] == "unknown":
             flags.append(_flag("no-service", result["text"]))
-        record = JR.last_record(runs_dir, sname.removesuffix(".service")) if sname else None
         # systemd forgets how the run before ended when a new one starts; the journal still has it
         previous = JR.previous_run(scope, sname, svc.get("InvocationID", ""), run, now) if result["state"] == "running" and not record else None
         for what, f in (("service", sfile), ("timer", tfile)):
