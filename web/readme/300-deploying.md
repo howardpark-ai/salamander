@@ -49,7 +49,9 @@ What open browser windows see:
   is one renderer. No data is in the page. `first-rows.js` draws from the answers the top of the page already asked the API for, and `app.js` draws the same
   rows again from those answers when it takes over. Nothing is drawn early when the saved language is not the page's, the Overview is grouped by project, the
   address carries a `#`, or the API refuses. The rows are not controls until `app.js` is in (a link is followed as a link). Such a page carries an `ETag`, so a
-  load that finds it unchanged is answered 304. The web font is asked for after the page's `load` on a browser's first visit.
+  load that finds it unchanged is answered 304. Nothing is drawn early either when `app.js` has already arrived (the files from the browser's cache), since it
+  draws in a moment. The web font is asked for after the page's `load` on a browser's first visit, and at once after that (`localStorage` `sala.font`), when the
+  early rows wait up to 300 ms for it.
 - **The page** compares both with the ones it loaded, at the start of every stream, every 60 s while it is visible (while its
   stream is up: when the stream says the config or the version changed), and when the tab comes back into view or gets focus (a hidden tab's timers ask the server nothing). A different page version shows a strip at the top, "sala was updated. Reload". A
   different styles version never does: the page copies each local sheet's `<link>` with the new `?v=` right after the old

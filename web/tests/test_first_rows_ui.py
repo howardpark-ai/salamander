@@ -100,9 +100,10 @@ def test_rows_grouped_by_project_wait_for_the_app(served, browser, size):
     save(served, agentsGroup="project")
     open_held(browser, served, "overview", size)
     try:
-        assert wait_for(browser, "!!document.body && document.body.classList.contains('overview-open')", 20.0)
+        assert wait_for(browser, "!!window.SalaFirstRows", 20.0)
         browser.evaluate("new Promise((res) => setTimeout(res, 1500))")
         assert rows(browser, "overview") == [] and browser.evaluate("performance.getEntriesByName('overview:rows').length") == 0
+        assert not browser.evaluate("document.body.classList.contains('overview-open')"), "and no empty pane is shown"
     finally:
         release(browser, "overview")
     assert rows(browser, "overview"), "the app draws them grouped"
@@ -133,8 +134,51 @@ def test_no_rows_are_drawn_for_a_browser_the_api_refuses(served, browser, view):
     browser.send("Fetch.enable", {"patterns": [{"urlPattern": f"*/static/{name}\\?*"} for name in BODY_SCRIPTS]})
     browser.send("Page.navigate", {"url": served["url"] + "/" + view})
     try:
-        assert wait_for(browser, f"!!document.body && document.body.classList.contains('{view}-open')", 20.0)
+        assert wait_for(browser, "!!window.SalaFirstRows", 20.0)
         browser.evaluate("new Promise((res) => setTimeout(res, 1500))")
         assert rows(browser, view) == [] and browser.evaluate(f"performance.getEntriesByName('{view}:rows').length") == 0
     finally:
         browser.send("Fetch.disable")
+
+
+@pytest.mark.parametrize("comes", [True, False])
+@pytest.mark.parametrize("view", ["overview", "jobs"])
+def test_a_browser_that_has_had_the_web_font_waits_a_moment_for_it_before_the_rows(served, browser, view, comes):
+    """So their text does not change under the eye once they show; a font that does not come does not hold them."""
+    put_advanced(served, True)
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": """localStorage.setItem('sala.font', '1');
+      Object.defineProperty(window, 'SalaFont', { set: () => {}, get: () => %s });
+      document.fonts.load = (font, text) => { window.__font = { font, drawn: (%s)(%s).length, chars: text.length }; return Promise.resolve([]); };"""
+                  % ("Promise.resolve()" if comes else "new Promise(() => {})", ROWS_JS, json.dumps(selector(view)))})
+    open_held(browser, served, view, PHONE)
+    try:
+        assert wait_for(browser, f"performance.getEntriesByName('{view}:rows').length === 1", 20.0)
+        assert rows(browser, view) and browser.evaluate("!!document.querySelector('link[href*=pretendard]')"), "asked for at once, not after the load"
+        asked = browser.evaluate("window.__font || null")
+        if comes:
+            assert asked["drawn"] == 0 and "Pretendard" in asked["font"] and asked["chars"] > 0, asked
+        else:
+            assert asked is None
+    finally:
+        release(browser, view)
+
+
+@pytest.mark.parametrize("view", ["overview", "jobs"])
+def test_nothing_is_drawn_ahead_of_an_app_that_has_already_arrived(served, browser, view):
+    """A repeat visit, the scripts from the cache: the app draws the rows in a moment, and drawing them twice would only hold it back. Here a script before
+    app.js is held and the API answers late."""
+    put_advanced(served, True)
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": AGENTS if view == "overview" else JOBS})
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": """(() => { const real = window.fetch.bind(window);
+      window.fetch = (u, o) => String(u).startsWith('api/') ? new Promise((res) => setTimeout(res, 1500)).then(() => real(u, o)) : real(u, o); })();"""})
+    browser.send("Fetch.enable", {"patterns": [{"urlPattern": "*/static/v3-rail.js\\?*"}]})
+    browser.send("Page.navigate", {"url": served["url"] + "/" + view})
+    try:
+        assert wait_for(browser, "!!window.SalaFirstRows && performance.getEntriesByType('resource').some((e) => e.name.includes('/static/app.js?'))", 20.0)
+        browser.evaluate("new Promise((res) => setTimeout(res, 3000))")
+        assert rows(browser, view) == [] and browser.evaluate(f"performance.getEntriesByName('{view}:rows').length") == 0
+    finally:
+        release(browser, view)
+    assert rows(browser, view), "the app draws them"

@@ -140,7 +140,10 @@
   link.href = "https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css";
   var add = function () { document.head.appendChild(link); try { localStorage.setItem("sala.font", "1"); } catch (e) { /* asked after the load again */ } };
   try { had = localStorage.getItem("sala.font") === "1"; } catch (e) { /* storage unavailable */ }
-  if (had) add(); else window.addEventListener("load", add);
+  if (had) {
+    window.SalaFont = new Promise(function (done) { link.onload = link.onerror = done; });   // the first rows wait a moment for it (first-rows.js)
+    add();
+  } else window.addEventListener("load", add);
 })();
 </script>
 <link rel="stylesheet" href="static/style.css?v={{sv}}">

@@ -15,23 +15,36 @@
       if (view === "overview") overview.hand();
     },
   };
-  const root = document.documentElement;
-  // what the v3 scripts set or make later, and the rows' place depends on: there from the first frame
-  root.setAttribute("data-v3-side", savedSide());           // v3-rail.js: the sidebar's width
-  if (advanced) root.setAttribute("data-v3-advanced", "");  // v3-rail.js: the panes' top room
-  if (view === "overview") fleetLine();                     // v3-advanced.js: a line above the table
   const urls = ["api/config", "api/prefs", "api/lane-names", view === "overview" ? "api/overview?cached=1" : "api/jobs"];
   const asked = urls.map((u) => window.SalaEarly && SalaEarly(u));
   if (!asked.every(Boolean)) return;   // a link of before (after "#"), or a browser with no fetch: app.js draws as ever
   SalaI18n.apply(document);   // the page's own words in its language: i18n.js words them at DOMContentLoaded, which waits for every script below
-  document.body.classList.add(open);   // the view's own pane, from the first paint on
-  held = true;
-  Promise.all(asked).then(([config, prefs, lanes, data]) => {
+  // a browser that has had the web font asks for it at once (index.html, SalaFont): the rows wait the moment it takes from the cache, FONT_MS at most, so
+  // their text does not change under the eye. On a first visit the font is asked for after the load, and nothing waits
+  const FONT_MS = 300;
+  const fontFor = (text) => window.SalaFont && Promise.race([
+    SalaFont.then(() => document.fonts.load('14px "Pretendard Variable"', text)), new Promise((done) => setTimeout(done, FONT_MS))]).catch(() => null);
+  Promise.all(asked).then(async ([config, prefs, lanes, data]) => {
     // nothing is drawn that app.js would draw another way: a page in another language than the saved one is worded again by app.js first
-    if (handed || !config || !prefs || !lanes || !data || (prefs.lang && prefs.lang !== SalaI18n.lang)) return;
+    if (!config || !prefs || !lanes || !data || (prefs.lang && prefs.lang !== SalaI18n.lang)) return;
+    await fontFor(JSON.stringify(data) + document.getElementById(view + "-pane").textContent);
+    // app.js is the last script: here already (a repeat visit, the files from the cache), it draws in a moment, and drawing the rows twice would only hold it back
+    if (handed || performance.getEntriesByType("resource").some((e) => e.name.includes("/static/app.js?"))) return;
     applyZone(config);
     applyLaneNames(lanes);
-    if (!(view === "overview" ? overview.early(data, prefs) : jobsPage.early(data))) return;
+    // what the v3 scripts set or make later, and the rows' place depends on
+    const root = document.documentElement;
+    root.setAttribute("data-v3-side", savedSide());           // v3-rail.js: the sidebar's width
+    if (advanced) root.setAttribute("data-v3-advanced", "");  // v3-rail.js: the panes' top room
+    if (view === "overview") fleetLine();                     // v3-advanced.js: a line above the table
+    // the view's pane is shown in the task that fills it: shown empty first, the rows and the lane cards' slots would push its parts down
+    document.body.classList.add(open);
+    held = true;
+    if (!(view === "overview" ? overview.early(data, prefs) : jobsPage.early(data))) {
+      held = false;
+      document.body.classList.remove(open);
+      return;
+    }
     requestAnimationFrame(() => requestAnimationFrame(() => { if (!performance.getEntriesByName(view + ":rows").length) performance.mark(view + ":rows"); }));
   }).catch(() => { /* app.js draws them */ });
 })();
