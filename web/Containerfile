@@ -1,0 +1,33 @@
+# The screen server (sala-web) in a container. Build from the repository root:
+#   docker build -f web/Containerfile -t sala-web .
+# The image holds code only. Keys, config and state are mounted at run time, and it listens on a unix socket in a
+# mounted folder, never on a TCP port:
+#   /run/sala-web            the socket, sala-web.sock (the server sets the folder to mode 700, so the process that
+#                            connects runs as the same user)
+#   /srv/sala/.config        config and keys
+#   /srv/sala/.local/state   state
+#   /srv/sala/.claude        Claude Code's files, where there are any
+# Run it as the user who owns those folders: --user "$(id -u):$(id -g)".
+FROM python:3.12-slim-bookworm
+
+COPY --from=ghcr.io/astral-sh/uv:0.13.6 /uv /usr/local/bin/uv
+
+# The repository's layout is kept: the server finds lib/, bin/ and contrib/ beside web/.
+WORKDIR /app
+COPY bin bin
+COPY lib lib
+COPY contrib contrib
+COPY web web
+
+RUN UV_PYTHON_DOWNLOADS=never UV_COMPILE_BYTECODE=1 uv sync --project web --frozen --no-dev --no-cache \
+    && install -d -o 1000 -g 1000 /run/sala-web /srv/sala /srv/sala/.config /srv/sala/.claude \
+       /srv/sala/.local /srv/sala/.local/state
+
+ENV HOME=/srv/sala \
+    PATH=/app/web/.venv/bin:$PATH \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    SALA_WEB_SOCKET=/run/sala-web/sala-web.sock
+
+USER 1000:1000
+CMD ["sala-web"]
