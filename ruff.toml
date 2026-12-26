@@ -1,0 +1,6 @@
+# Ruff's settings and nothing else (no project here: web/ has its own pyproject.toml). CI runs it over the Python outside web/
+# against a baseline (.github/scripts/lint.py). Lint only: never `ruff format` over existing files.
+target-version = "py312"
+
+[lint]
+select = ["F", "B", "E9", "PLE"]
