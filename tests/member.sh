@@ -49,12 +49,12 @@ done
 is "settings.json: what was there is kept, sala's hooks are added once" 'python3 -I -c "
 import json,sys; d=json.load(open(sys.argv[1])); c=[h[\"command\"] for g in d[\"hooks\"][\"Stop\"] for h in g[\"hooks\"]]
 assert d[\"model\"]==\"keep-me\" and d[\"feedbackDrafts\"]==\"quiet\" and c.count(\"mine\")==1 and c.count(\"~/.local/bin/salamander hook stop\")==1" "$H/.claude/settings.json"'
+U="$H/.config/systemd/user"
+is "the timers' jobs run from this checkout and report a failure" '[ ! -L "$U/sala-job-failed@.service" ] && grep -q "^ExecStart=" "$ROOT/systemd/sala-job-failed@.service" && grep -qxF "ExecStopPost=-$ROOT/bin/salamander job alert ok %n" "$U/sala-member-update.service" && ! grep -q "%h/salamander" "$U/sala-watch.service" "$U/sala-job-failed@.service" "$U/sala-member-update.service"'
 is "the install's own hook warnings are answered" '! run "$ROOT/install.sh" 2>&1 | grep -q "hooks missing\|hook missing"'
 is "role files are rendered" 'grep -q "^# You are cos-front:" "$H/cos/front/CLAUDE.md" && grep -q "^# You are cos-back:" "$H/cos/back/CLAUDE.md" && ! grep -q "@[A-Z]*@" "$H/cos/front/CLAUDE.md" "$H/cos/back/CLAUDE.md"'
 is "tracked role files name no address and no home path" '! grep -E "/home/|/Users/|[A-Za-z0-9._+-]+@[A-Za-z0-9-]+\.[a-z]{2,}" "$ROOT"/contrib/member/roles/*.md'
-U="$H/.config/systemd/user"
 is "units are in place" '[ -s "$U/sala-web.service" ] && [ -s "$U/sala-web-ttyd.service" ] && [ -s "$U/sala-member-proxy.service" ] && [ -s "$U/sala-member-update.timer" ] && grep -qxF "ExecStart=$ROOT/contrib/member/update.sh" "$U/sala-member-update.service"'
-is "the timers' jobs run from this checkout and report a failure" '[ -s "$U/sala-job-failed@.service" ] && grep -qxF "ExecStopPost=-$ROOT/bin/salamander job alert ok %n" "$U/sala-member-update.service" && ! grep -q "%h/salamander" "$U/sala-watch.service" "$U/sala-job-failed@.service" "$U/sala-member-update.service"'
 is "units are enabled" 'grep -q "^systemctl --user enable --now .*sala-web.socket .*sala-member-proxy.service .*sala-member-update.timer" "$T/calls"'
 is "the Caddyfile has no placeholder left and asks sala-web first" '! grep -q "@[A-Z]*@" "$H/.config/sala-member/Caddyfile" && grep -q "forward_auth" "$H/.config/sala-member/Caddyfile"'
 is "the listener's log leaves the proxy key out" 'grep -q "request>headers>X-Stackshot-Proxy-Key delete" "$H/.config/sala-member/Caddyfile"'

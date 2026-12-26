@@ -85,7 +85,8 @@ if [ -n "$MCP" ]; then
   done
 fi
 
-render() { sed -e "s|@FRONT@|$FRONT|g" -e "s|@BACK@|$BACK|g" -e "s|@HOME@|$HOME|g" -e "s|@ROOT@|$ROOT|g" -e "s|@CERT@|$CERT|g" \
+# The old file goes first: ../../install.sh links some units into the checkout, and writing through a link would empty the tracked file.
+render() { rm -f "$2"; sed -e "s|@FRONT@|$FRONT|g" -e "s|@BACK@|$BACK|g" -e "s|@HOME@|$HOME|g" -e "s|@ROOT@|$ROOT|g" -e "s|@CERT@|$CERT|g" \
   -e "s|@TLSKEY@|$TLSKEY|g" -e "s|@LISTEN@|$LISTEN|g" -e "s|@PORT@|$PORT|g" -e "s|%h/salamander|$ROOT|g" "$1" >"$2"; }
 mkdir -p "$HOME/cos/front" "$HOME/cos/back" "$CONF/sala-member" "$UNITS"
 render "$HERE/roles/cos-front.md" "$HOME/cos/front/CLAUDE.md"
