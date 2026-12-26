@@ -3,6 +3,25 @@
 # SALA_MACHINE_FOLLOW_MACHINES for the follow list) and need no running sala and no sala-web. `machines` only reads; `host` runs the holds script's `host`
 # and, with --set, its `set-host` (the script takes its own lock and refuses a host it does not know), passing its output and exit code through unchanged.
 
+# ONE SALA ON SEVERAL MACHINES (SALA_SHARED_MACHINES, the board letters; empty: nothing here runs). lib/machines.py reads the other machines' session lists.
+shared_on() { [ -n "${SALA_SHARED_MACHINES:-}" ]; }
+shared_env() {  # <command…> with the settings lib/machines.py reads
+    SALA_SHARED_MACHINES="${SALA_SHARED_MACHINES:-}" SALA_HEARTBEAT_STATE_DIR="${SALA_HEARTBEAT_STATE_DIR:-}" SALA_FLEET_NAMES="${SALA_FLEET_NAMES:-}" "$@"
+}
+shared_py() {  # <label|rows|holder> [NAME]
+    local verb="$1"; shift
+    shared_env python3 "$SALA_ROOT/lib/machines.py" shared "$verb" "$(sessions_machine)" "$@"
+}
+shared_holder_r() {  # <var> <name> → rc 0 and the machine's name in <var> when a live session holds <name> on another machine
+    shared_on || return 1
+    local _h; _h=$(shared_py holder "$2") || return 1
+    printf -v "$1" '%s' "$_h"
+}
+shared_name_refuse() {  # <name>: dies when another machine of this sala has a live session by it
+    local m; shared_holder_r m "$1" || return 0
+    die "'$1' is already the name of a live session on $m — one sala, one name: pick another"
+}
+
 machines_usage() {
     cat <<'USAGE'
 usage: sala machines [--json]

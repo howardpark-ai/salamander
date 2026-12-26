@@ -37,6 +37,7 @@ The machines are in the names file's order (retired ones after the others), then
 without regard to case, and a hostname the names file lists (`HOST-OS10`) meets its fleet name. Standard library only; nothing is ever written here.
 The names file has this one parser (`_names_items`): `machine_list`, `names_rows(path)` (its rows alone, for the heartbeat) and `machines.py retired` / `fleet-hosts` / `self HOSTNAME`
 (a box's own row as `<fleet name> TAB <letter>`) / `letter FLEETNAME` (what the shell side and the heartbeat ask) all read it, so no other code splits that file's lines.
+`shared ...` (and `shared_lists`) read the session lists of the other machines one sala runs on (SALA_SHARED_MACHINES).
 `python3 lib/machines.py list [--json]` and `host ...` are what the two CLI verbs run; the paths come from SALA_FLEET_NAMES and SALA_MACHINE_FOLLOW_MACHINES
 in the environment (the shell side passes sala's settings), and MACHINE_HOLDS_TOML, MACHINE_HOLDS_CANDIDATES (else TNR_CONF) move the two files the holds script
 itself lets the environment move, so the verbs and the script always read the same ones."""
@@ -523,6 +524,64 @@ def cmd_letter(argv: list[str]) -> int:
     return 1
 
 
+# ---- one sala on several machines (SALA_SHARED_MACHINES) ----------------------------------------------------------------
+def _shared_letters() -> list[str]:
+    return [w for w in os.environ.get("SALA_SHARED_MACHINES", "").replace(",", " ").split() if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", w)]
+
+
+def label(letter: str) -> str:
+    """The fleet name of the names file's row with this board letter; the letter itself when there is none."""
+    return next((r["name"] for r in names_rows(os.environ.get("SALA_FLEET_NAMES")) if r["letter"] == letter), letter)
+
+
+def shared_lists(own: str) -> list[dict]:
+    """The session lists of the OTHER machines one sala runs on (SALA_SHARED_MACHINES, their letters; `own` is skipped), one entry each:
+    {letter, name, path, written, rows}. The list is <SALA_HEARTBEAT_STATE_DIR>/<letter>/session-registry.json, the document each machine's heartbeat
+    writes for itself (sessions.py export_doc); sala only reads it here, whatever put it there. rows is None when it cannot be read: unknown, never empty."""
+    store = os.environ.get("SALA_HEARTBEAT_STATE_DIR", "")
+    out = []
+    for letter in dict.fromkeys(_shared_letters()):
+        if letter == own:
+            continue
+        p = Path(store).expanduser() / letter / "session-registry.json" if store else None
+        written, rows = "", None
+        try:
+            d = json.loads(p.read_text(encoding="utf-8")) if p else None
+            if isinstance(d, dict) and isinstance(d.get("sessions"), dict):
+                written = str(d.get("written") or "")
+                rows = [dict(r, machine=letter) for r in d["sessions"].values() if isinstance(r, dict) and isinstance(r.get("name"), str) and isinstance(r.get("id"), str)]
+        except (OSError, ValueError):
+            pass
+        out.append({"letter": letter, "name": label(letter), "path": str(p or "(SALA_HEARTBEAT_STATE_DIR is not set)"), "written": written, "rows": rows})
+    return out
+
+
+def cmd_shared(argv: list[str]) -> int:
+    """`shared label OWN` this machine's name; `shared rows OWN` one line per live session of the other machines, `<name> TAB <machine> TAB <written, epoch seconds>`;
+    `shared holder OWN NAME` the machine on which a live session holds NAME (exit 1 for none; an unreadable list is said on stderr)."""
+    if len(argv) < 2:
+        print("usage: machines.py shared label OWN | rows OWN | holder OWN NAME", file=sys.stderr)
+        return 2
+    verb, own = argv[0], argv[1]
+    if verb == "label":
+        print(label(own))
+        return 0
+    lists = shared_lists(own)
+    if verb == "rows":
+        for m in lists:
+            for r in sorted(m["rows"] or [], key=lambda r: r["name"]):
+                if r.get("state") == "live":
+                    print("%s\t%s\t%s" % (r["name"], m["name"], _epoch(m["written"]) or ""))
+        return 0
+    for m in lists:
+        if m["rows"] is None:
+            print("sala: no readable session list of %s (%s): names on %s are not checked" % (m["name"], m["path"], m["name"]), file=sys.stderr)
+        elif any(r.get("state") == "live" and r["name"] == argv[2] for r in m["rows"]):
+            print(m["name"])
+            return 0
+    return 1
+
+
 def script_path() -> Path | None:
     return paths(os.environ.get("SALA_FLEET_NAMES"), os.environ.get("SALA_MACHINE_FOLLOW_MACHINES")).get("script")
 
@@ -585,7 +644,9 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_self(argv)
     if verb == "letter":
         return cmd_letter(argv)
-    print("usage: machines.py list [--json] | host ROLE [--field F | --set HOST] | retired | fleet-hosts | self HOSTNAME | letter FLEETNAME", file=sys.stderr)
+    if verb == "shared":
+        return cmd_shared(argv)
+    print("usage: machines.py list [--json] | host ROLE [--field F | --set HOST] | retired | fleet-hosts | self HOSTNAME | letter FLEETNAME | shared ...", file=sys.stderr)
     return 2
 
 

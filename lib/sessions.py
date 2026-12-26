@@ -1190,8 +1190,21 @@ def shown_model(r, projects):
     return "%s (recorded %s)" % (run, rec)
 
 
+def shared_machines(own):
+    """(this machine's name, the other machines' lists) when one sala runs on several (SALA_SHARED_MACHINES), else ("", [])."""
+    if not os.environ.get("SALA_SHARED_MACHINES", "").strip():
+        return "", []
+    import importlib.util
+    sp = importlib.util.spec_from_file_location("sala_machines", os.path.join(os.path.dirname(os.path.abspath(__file__)), "machines.py"))
+    mod = importlib.util.module_from_spec(sp); sys.dont_write_bytecode = True; sp.loader.exec_module(mod)
+    others = mod.shared_lists(own)
+    return (mod.label(own), others) if others else ("", [])
+
+
 def cmd_list(R, a):
     rows = [r for r in R.rows.values() if a.all or r.get("state") == "live"]
+    here, others = shared_machines(R.machine)
+    there = [(m, r) for m in others for r in (m["rows"] or []) if a.all or r.get("state") == "live"]
     keys, rec = set(), {}
     if a.record and not a.json:
         try:
@@ -1206,30 +1219,51 @@ def cmd_list(R, a):
             since = row_sleeping_since(r, a.sleeping)
             if since is not None:
                 o["sleeping"] = since   # only a sleeper carries the key (its marker's time, ISO-Z); `state` stays `live`, so every other row's shape is as it was
+            if others:
+                o["machine"] = R.machine
             out.append(o)
-        print(json.dumps({"schema": 1, "sessions": out}, indent=2, ensure_ascii=False))   # `surface` only on a slack row
+        out += [r for _, r in there]
+        own = {"machine": R.machine} if others else {}   # which rows are this box's, for a reader that may only act on those
+        print(json.dumps({"schema": 1, **own, "sessions": out}, indent=2, ensure_ascii=False))   # `surface` only on a slack row
         return
-    if not rows:
+    if not rows and not others:
         print("the session registry is empty (%s)" % R.path)
         return
     out = []; plain = []
+    mc = (here,) if others else ()   # the MACHINE cell: only where one sala runs on several
     for r in rows:
         if not a.full and is_plain_row(r, a.sleeping):   # a live row with nothing recorded but its name: one line below, not a line of dashes
             plain.append(r.get("name") or "-"); continue
         me = "%s%s" % (shown_model(r, a.projects), "/" + r["effort"] if r.get("effort") else "")
-        out.append((r["id"][:8], r.get("name") or "-", row_state_shown(r, a.sleeping), norm_lane(r.get("lane")) or "-", me, shown_project(r, keys, rec) or "-",
+        out.append((r["id"][:8], r.get("name") or "-", *mc, row_state_shown(r, a.sleeping), norm_lane(r.get("lane")) or "-", me, shown_project(r, keys, rec) or "-",
                     (r.get("role") or ("side" if r.get("side") else "-")) + (" [slack]" if row_surface(r) else ""),   # a side session (spawn --side) has no role: its column says so; a slack agent's mark follows it
                     len(r.get("transcripts") or []), ",".join(r.get("aliases") or []) or "-"))
-    if out or not plain:
-        print(table(out, ("ID", "NAME", "STATE", "LANE", "MODEL", "PROJECT", "ROLE", "TRANSCRIPTS", "ALIASES")))
-    if plain:
-        print("plain (live, no lane, model, project, role or alias; --full lists every row with its id): %s" % ", ".join(plain))
+    there_plain = {}
+    for m, r in there:   # another machine's row: the recorded model only (its transcripts are not on this box)
+        if not a.full and is_plain_row(r, "") and not r.get("sleeping"):
+            there_plain.setdefault(m["name"], []).append(r["name"]); continue
+        out.append((r["id"][:8], r["name"], m["name"], "sleeping" if r.get("sleeping") else (r.get("state") or "-"), norm_lane(r.get("lane")) or "-",
+                    "%s%s" % (r.get("model") or "-", "/" + r["effort"] if r.get("effort") else ""), r.get("project") or "-",
+                    (r.get("role") or "-") + (" [slack]" if row_surface(r) else ""), len(r.get("transcripts") or []), ",".join(r.get("aliases") or []) or "-"))
+    if out or not (plain or there_plain):
+        cols = ("ID", "NAME") + (("MACHINE",) if others else ()) + ("STATE", "LANE", "MODEL", "PROJECT", "ROLE", "TRANSCRIPTS", "ALIASES")
+        print(table(out, cols))
+    for where, names in ([(here, plain)] if plain else []) + list(there_plain.items()):
+        print("plain%s (live, no lane, model, project, role or alias; --full lists every row with its id): %s" % (" on " + where if where else "", ", ".join(names)))
     for r in rows:   # a sleeper's STATE says `sleeping`; its time is one line each under the table
         since = row_sleeping_since(r, a.sleeping)
         if since is not None:
             print("sleeping: %s since %s (its claude ended on purpose, its pane stays; sala wake %s resumes it)" % (r.get("name") or "-", _local_text(since), r.get("name") or "-"))
+    for m, r in there:
+        if r.get("sleeping"):
+            print("sleeping: %s on %s since %s (its claude ended on purpose, its pane stays)" % (r["name"], m["name"], _local_text(r["sleeping"])))
     n = sum(1 for r in R.rows.values() if r.get("state") == "live")
     print("%d live, %d retired (%s)" % (n, len(R.rows) - n, R.path))
+    for m in others:
+        if m["rows"] is None:
+            print("%s: no session list here (%s): its sessions are not shown" % (m["name"], m["path"]))
+        else:
+            print("%s: %d live, list written %s" % (m["name"], sum(1 for r in m["rows"] if r.get("state") == "live"), _local_text(m["written"])))
 
 
 def read_map(path):  # the pane map: tmux_session \t uuid \t name \t cwd
