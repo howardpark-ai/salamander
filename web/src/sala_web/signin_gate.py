@@ -4,7 +4,8 @@ With it on, an identity (owner.Owner.email_of) is admitted only while the board 
 SALA_SIGNIN_CHECK_URL names) is yes. This server's own lists (SALA_OWNER_EMAILS, SALA_APP_ALLOWED_EMAILS_FILE) are then not consulted.
 
   - yes: admitted.
-  - no: 403 "owner only" (400 at the app's native sign-in, as for any account it refuses).
+  - no: 403 "owner only" (400 at the app's native sign-in, as for any account it refuses). A no that comes after the wait counts too (signin_check.ask_late):
+    the request that waited got "unavailable", the ones after it get this.
   - no answer (unreachable, slow, any status but 200, unreadable, no server named): 503 "unavailable". Never an entry, and never a sign-out: no cookie is
     expired, so the Android app and a browser keep their session and get back in with the next yes.
 
@@ -15,7 +16,8 @@ again is judged at its open. Where live terminals go through a relay this is no 
 A terminal of an emergency link's sign-in has none.
 
 The emergency way in (routes_emergency.py) never waits on an answer: the link asks nothing, and the button opens only while there is none. Each yes or no this
-gate hears is passed on (`on_answer`): a no shuts the button and ends its session, and `recheck` asks again while that session is open (emergency_button.py).
+gate hears is passed on (`on_answer`), a no that came late included (signin_check.ask_late): a no shuts the button and ends its session, and `recheck` asks at
+a press of the button and again while its session is open (emergency_button.py).
 
 One log line per change of an identity's answer and one per refusal, with the door, the answer, its reason and the member's name. No address, token or key.
 """
@@ -120,7 +122,7 @@ def end_web_terminals(attach: Path = ATTACH) -> None:
 class SignInGate:
     """The held answers. `url`, `ask`, `clock`, `wait`, `terminals` and `end_terminals` are what a test hands in."""
 
-    def __init__(self, url: Callable[[], str] = signin_check_url, ask: Callable = SIC.ask, clock: Callable[[], float] = time.time):
+    def __init__(self, url: Callable[[], str] = signin_check_url, ask: Callable = SIC.ask_late, clock: Callable[[], float] = time.time):
         self.url, self.ask, self.clock = url, ask, clock
         self.wait = WAIT_S
         self.EMERGENCY = EMERGENCY
@@ -156,20 +158,22 @@ class SignInGate:
             return Decision(None, SIC.NO_ANSWER, why="slow")
         return held.decision or Decision(None, SIC.NO_ANSWER, why="failed")
 
-    def recheck(self, address: str, door: str, max_age: float) -> None:
-        """Ask about `address` again, whatever is held, unless it was asked within `max_age` seconds. Returns at once. No answer leaves a held answer that is still
-        in time as it was."""
+    def recheck(self, address: str, door: str, max_age: float) -> threading.Event | None:
+        """Ask about `address` again, whatever is held, unless it was asked within `max_age` seconds. Returns at once: the event set when the question under way
+        (this one, or one already asked) has ended, None when there is none. No answer leaves a held answer that is still in time as it was."""
         address = address.strip().lower()
         base = self.url()
         if not base:
-            return
+            return None
         with self._lock:
             held = self._hold(base, address, door)
-            if held.asking is not None or time.monotonic() - held.asked < max_age:
-                return
+            if held.asking is not None:
+                return held.asking
+            if time.monotonic() - held.asked < max_age:
+                return None
             held.asking, held.door, held.asked = threading.Event(), door, time.monotonic()
             asking = held.asking
-        self._start(base, held, asking, keep=True)
+        return asking if self._start(base, held, asking, keep=True) else None
 
     def _hold(self, base: str, address: str, door: str) -> _Held:
         """The entry for `address` at `base`, made when there is none. Called with the lock held."""

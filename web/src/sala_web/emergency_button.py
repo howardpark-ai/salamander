@@ -7,11 +7,13 @@ may use this server (signin_gate.py), SALA_OWNER_EMAILS names the owner, and a p
   - it is one of emergency.TRY_MAX in emergency.TRY_WINDOW_S;
   - the last answer the board server gave for that address was not "no";
   - the board server does not answer now (probe()).
+Each counted press with a good ticket also asks the board server about the owner (the gate's question), so a no is kept while the server still answers.
 The session is one browser's, emergency.SESSION_S long, and holds only while the same identity comes with it and no "no" has been heard.
 
-"Does not answer": within PROBE_S no attempt brought back a response. A refused, reset or closed connection, a name that does not resolve, a TLS failure, a
-timeout, and a gateway saying the server behind it is not there (GATEWAY) are that. Any other status is an answer, 500 included, and the button stays shut: what
-is not clearly silence is not treated as it. The probe sends no pass and no address, so it learns nothing but whether something answers.
+"Does not answer": no attempt brought back a response. Attempts are made for PROBE_S, and one still waiting then is listened to until signin_check.LATE_S. A
+refused, reset or closed connection, a name that does not resolve, a TLS failure, a timeout, and a gateway saying the server behind it is not there (GATEWAY) are
+that. Any other status is an answer, 500 included, and the button stays shut: what is not clearly silence is not treated as it. The probe sends no pass and no
+address, so it learns nothing but whether something answers.
 """
 
 from __future__ import annotations
@@ -35,10 +37,10 @@ from .old_address import on_key_door
 
 log = logging.getLogger("sala_web")
 
-PROBE_S = SIC.WAIT_S                 # no response within this is no answer: the wait the sign-in check gives it
+PROBE_S = SIC.WAIT_S                 # how long attempts that fail at once are repeated; one still waiting is listened to until signin_check.LATE_S
 RETRY_S = 0.5                        # a failure that comes back at once is tried again within PROBE_S, so one dropped connection opens nothing
 GATEWAY = frozenset((502, 503, 504, *range(520, 528), 530))
-WATCH_S = 15                         # how often the open session is looked at, and the board server asked about its owner
+WATCH_S = 2                          # how often the open session is looked at, and the board server asked about its owner: as the page's live streams are
 
 
 def _once(url: str, timeout: float) -> int | None:
@@ -55,23 +57,27 @@ def _once(url: str, timeout: float) -> int | None:
 
 
 def probe(base: str, wait: float = PROBE_S) -> str | None:
-    """None when the board server at `base` does not answer within `wait`, else the word for its answer. Blocking."""
+    """None when the board server at `base` does not answer, else the word for its answer. Attempts are made for `wait`; a response to one of them counts until
+    signin_check.LATE_S. Blocking."""
     url = f"{base}/client/may-sign-in"
-    end = time.monotonic() + wait
+    began = time.monotonic()
+    again, end = began + wait, began + max(wait, SIC.LATE_S)
     answered: list[int] = []
     done = threading.Event()
 
     def ask() -> None:
-        while (left := end - time.monotonic()) > 0:
-            status = _once(url, left)
+        while True:
+            status = _once(url, max(0.01, end - time.monotonic()))
             if status is not None and status not in GATEWAY:
                 answered.append(status)
                 break
-            time.sleep(min(RETRY_S, max(0.0, end - time.monotonic())))
+            time.sleep(min(RETRY_S, max(0.0, again - time.monotonic())))
+            if time.monotonic() >= again:
+                break
         done.set()
 
     threading.Thread(target=ask, name="emergency-probe", daemon=True).start()     # its own thread: a socket's timeout does not bound the whole exchange
-    done.wait(wait)
+    done.wait(end - time.monotonic())
     return f"http_{answered[0]}" if answered else None
 
 
@@ -140,6 +146,8 @@ class Button:
             word, session = "cross-origin", None                      # not counted: another site cannot use up the owner's tries
         elif emergency.cookie_value(request.headers.get("cookie")) and (self.store.signed_in(request.headers.get("cookie")) or self.session(request)):
             word, session = "already", None
+            if address := self.identity(request):
+                self.gate.recheck(address, "tailnet", 0)            # a press asks: a no heard ends the button's session
         elif not (address := self.identity(request)):
             word, session = "not-owner", None
             if not allow() or self.store.try_button("other", "", "") == "limit":
@@ -159,13 +167,15 @@ class Button:
         got = self.store.try_button("owner", who, ticket)
         if got != "ok":
             return got, None, ""
+        asked_by = time.monotonic() + SIC.LATE_S
+        asking = self.gate.recheck(address, "tailnet", 0)     # about the owner: a no is kept, and ends an open session, whatever the press comes to
+        heard = self.probe(self.gate.url())
+        if asking is not None:
+            asking.wait(max(0.0, asked_by - time.monotonic()))
         if self.store.refused(who):
             return "no", None, ""
-        heard = self.probe(self.gate.url())
         if heard:
             return "answers", None, heard
-        if self.store.refused(who):           # a no that arrived while the probe waited
-            return "no", None, ""
         with self._lock:
             session = self.store.open_button(who)
             if not session:

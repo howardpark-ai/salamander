@@ -5,7 +5,7 @@ caller here only queues the question; one thread of its own asks it, so a slow o
 
 The question is stackshot's `POST /client/may-sign-in` (its client contract, *May this address sign in?*): sender `sala-web`, a pass of this server's own key
 (`sala stackshot-key enroll --web`; formpass.py), the door `relay` | `app` | `tailnet`, 3 s to answer. A timeout, any status but 200 and a reply that cannot be
-read are `no_answer`.
+read are `no_answer`. Where the answer decides (ask_late), a no is also taken when it comes late, within LATE_S.
 
 One log line per comparison: the door, the old decision, the board's answer and reason, agree or differ, the member's name. The address is held in memory until
 asked and is never logged; neither is a token or a key.
@@ -37,7 +37,8 @@ from .owner import proxy_key_matches
 log = logging.getLogger("sala_web.signin_check")
 
 SENDER = "sala-web"
-WAIT_S = 3.0                 # the contract's wait; an answer later than this is no answer
+WAIT_S = 3.0                 # the contract's wait; a yes later than this is no answer
+LATE_S = 10.0                # how long the question that decides (ask_late) still listens: a no that comes late is still a no
 LIFE_S = 600                 # a yes or a no holds this long: an identity that requests carry is asked about once in it
 RETRY_S = 60                 # ... and after no answer (or an answer already past its end), this long
 QUEUE_MAX = 64               # questions waiting; past it one is dropped (the next request of that identity asks again)
@@ -78,19 +79,20 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None          # the address and the pass go to the set server only; a redirect is a status that is not 200
 
 
-def _post(url: str, bearer: str, data: bytes) -> tuple[int, bytes]:
+def _post(url: str, bearer: str, data: bytes, timeout: float) -> tuple[int, bytes]:
     req = urllib.request.Request(url, data=data, method="POST",
                                  headers={"Authorization": f"Bearer {bearer}", "Content-Type": "application/json", "User-Agent": "sala-web"})
     try:
-        with urllib.request.build_opener(_NoRedirect).open(req, timeout=WAIT_S) as r:
+        with urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout) as r:
             return r.status, r.read(ANSWER_MAX)
     except urllib.error.HTTPError as e:
         e.close()
         return e.code, b""
 
 
-def ask(base: str, address: str, door: str) -> Answer:
-    """The one question, blocking (the pass may have to be traded first). Never raises; nothing it returns carries the pass or the address."""
+def ask(base: str, address: str, door: str, timeout: float | None = None) -> Answer:
+    """The one question, blocking (the pass may have to be traded first). Never raises; nothing it returns carries the pass or the address. A reply later than
+    WAIT_S is no answer, except a no that arrives within `timeout` (WAIT_S when not given)."""
     try:
         pw = FP.form_pass(base, web=True)
         if not pw:
@@ -98,18 +100,23 @@ def ask(base: str, address: str, door: str) -> Answer:
         data = json.dumps({"sender": SENDER, "address": address, "door": door}).encode("utf-8")
         url = f"{base}/client/may-sign-in"
         began = time.monotonic()
-        status, raw = _post(url, pw, data)
+        status, raw = _post(url, pw, data, timeout or WAIT_S)
         if status in (401, 403):                 # a restart of the board server ends every pass: trade a new one and ask once more
             FP.forget(base, web=True)
             pw = FP.form_pass(base, web=True)
             if pw:
                 began = time.monotonic()
-                status, raw = _post(url, pw, data)
-        if time.monotonic() - began > WAIT_S:
-            return no_answer("slow")
-        return read_answer(raw) if status == 200 else no_answer(f"http_{status}")
+                status, raw = _post(url, pw, data, timeout or WAIT_S)
+        late = time.monotonic() - began > WAIT_S
+        answer = read_answer(raw) if status == 200 else no_answer(f"http_{status}")
+        return no_answer("slow") if late and answer.allowed is not False else answer
     except Exception as e:                       # never the error's text: it may hold what was sent
         return no_answer(type(getattr(e, "reason", e)).__name__)
+
+
+def ask_late(base: str, address: str, door: str) -> Answer:
+    """ask() for an answer that decides who gets in (signin_gate.py): it listens LATE_S, so a no that comes late is heard."""
+    return ask(base, address, door, LATE_S)
 
 
 def door_of(headers, path: str) -> str:

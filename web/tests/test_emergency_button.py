@@ -24,6 +24,7 @@ from starlette.testclient import TestClient
 
 from sala_web import emergency as EM
 from sala_web import emergency_button as EB
+from sala_web import signin_check as SIC
 from sala_web.app import create_app
 from sala_web.config import Settings
 from test_signin_check import key  # noqa: F401  (a fixture: the web key's pass)
@@ -180,6 +181,20 @@ def web(tmp_path, env, clocks):
         yield w
 
 
+def until(check, seconds: float = 5.0) -> None:
+    end = time.monotonic() + seconds
+    while not check():
+        assert time.monotonic() < end
+        time.sleep(0.05)
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    """The two waits, shortened: the contract's (a yes later than this is no answer) and the longest a request is waited for."""
+    monkeypatch.setattr(SIC, "WAIT_S", 0.3)
+    monkeypatch.setattr(SIC, "LATE_S", 3.0, raising=False)
+
+
 def in_app(web, session, headers=ME) -> bool:
     """Whether the session opens the app and the owner's routes."""
     return web.get("/api/config", session, headers).status_code == 200 and web.get(ROSTER, session, headers).status_code == 200
@@ -207,18 +222,19 @@ def test_it_opens_when_nothing_listens_and_needs_no_pass(web, monkeypatch):
         assert in_app(web, session_of(web.press()))
 
 
-@pytest.mark.parametrize("mode", ["yes", "no", "200", "302", "401", "403", "404", "429", "500", "501"])
+@pytest.mark.parametrize("mode", ["yes", "200", "302", "401", "403", "404", "429", "500", "501"])
 def test_it_is_refused_while_the_board_server_answers(web, server, mode):
     server.mode = mode
     r = web.press()
     assert r.status_code == 409 and "set-cookie" not in r.headers
     assert web.store.button_row() is None
-    assert f"button: refused: the board server answers (http_{'401' if mode in ('yes', 'no') else mode})" in web.events()
+    assert f"button: refused: the board server answers (http_{'401' if mode == 'yes' else mode})" in web.events()
 
 
 @pytest.mark.parametrize("mode", ["502", "503", "504", "521", "530", "slow"])
-def test_a_gateway_with_nothing_behind_it_and_silence_are_no_answer(web, server, mode):
-    server.mode, server.delay = mode, 1.0
+def test_a_gateway_with_nothing_behind_it_and_silence_are_no_answer(web, server, monkeypatch, mode):
+    monkeypatch.setattr(SIC, "LATE_S", 0.8, raising=False)
+    server.mode, server.delay = mode, 2.0
     assert session_of(web.press())
 
 
@@ -248,8 +264,9 @@ def test_one_dropped_connection_is_not_silence():
         srv.server_close()
 
 
-def test_an_answer_that_trickles_past_the_wait_is_no_answer():
+def test_an_answer_that_trickles_past_the_wait_is_no_answer(monkeypatch):
     """The socket's own timeout does not bound a reply that keeps coming: the wait does."""
+    monkeypatch.setattr(SIC, "LATE_S", 0.5, raising=False)
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     sock.listen(5)
@@ -288,7 +305,7 @@ def test_a_no_it_gave_before_keeps_the_button_shut_after_it_stops_answering_and_
     with again.client:
         assert again.press().status_code == 403
         server.mode = "yes"                                      # let in again: the yes opens the button for the next outage
-        assert again.get("/api/config").status_code == 200
+        until(lambda: again.get("/api/config").status_code == 200, 8)      # the press's unanswered question is held 5 s, as any no answer
         server.mode = "drop"
         assert session_of(again.press())
 
@@ -318,6 +335,80 @@ def test_a_recheck_that_hears_nothing_leaves_the_session(web, server):
     for _ in range(3):
         web.button.tick()
         assert in_app(web, session)
+
+
+# --- a no refuses however late it comes, and every press asks ---------------------------------------------------------------------------------
+
+def test_a_no_that_comes_late_refuses_the_press(web, server, quick):
+    server.mode, server.delay = "slow", 1.0                      # past both waits for a yes; the reply is a no
+    r = web.press()
+    assert r.status_code == 403 and "last said no" in r.text and "set-cookie" not in r.headers
+    assert web.store.button_row() is None
+    server.mode = "drop"
+    assert web.press().status_code == 403                        # and it is remembered
+
+
+def test_a_no_that_comes_late_ends_an_open_session_and_is_remembered(web, server, quick):
+    session = session_of(web.press())
+    server.mode, server.delay = "slow", 1.0
+    del web.ended[:]
+
+    def cut():
+        web.get("/api/config", session)                          # a request of the session asks the board server again
+        return web.store.button_row() is None
+
+    until(cut, 8)
+    assert web.ended and "button: cut: the board server said no" in web.events()
+    server.mode = "drop"
+    assert web.get("/api/config", session).status_code != 200 and web.press().status_code == 403
+
+
+def test_a_press_while_the_board_server_says_no_is_recorded(web, server):
+    server.mode = "no"                                           # nothing else has asked about the owner
+    r = web.press()
+    assert r.status_code == 403 and "last said no" in r.text and "set-cookie" not in r.headers
+    server.mode = "drop"                                         # the next outage does not let the removed owner in
+    assert web.press().status_code == 403 and web.store.button_row() is None
+
+
+def test_a_press_that_hears_a_no_ends_the_open_session(web, server):
+    session = session_of(web.press())
+    server.mode = "no"
+    del web.ended[:]
+    assert web.press().status_code == 403                        # another browser
+    assert web.store.button_row() is None and web.ended and "button: cut: the board server said no" in web.events()
+    assert web.get("/api/config", session).status_code != 200
+
+
+def test_a_press_of_the_signed_in_browser_asks_too(web, server):
+    session = session_of(web.press())
+    assert in_app(web, session)
+    until(lambda: any(passed for _, passed in server.seen))      # the question of that request, unanswered
+    time.sleep(0.2)
+    server.mode = "no"
+    web.press({**ME, "cookie": f"{EM.COOKIE}={session}"})
+    until(lambda: web.store.button_row() is None, 4)
+
+
+def test_an_open_session_hears_a_no_within_seconds(web, server):
+    session = session_of(web.press())
+    assert in_app(web, session)
+    until(lambda: any(passed for _, passed in server.seen))      # asked, and not answered
+    time.sleep(0.2)
+    server.mode = "no"
+
+    def refused():
+        return web.get("/api/config", session).status_code != 200
+
+    until(refused, 4)
+
+
+@pytest.mark.parametrize("listed", ["", " , "])
+def test_an_empty_owner_list_keeps_it_shut(web, monkeypatch, listed):
+    monkeypatch.setenv("SALA_OWNER_EMAILS", listed)
+    assert web.page() == ""
+    r = web.post("")
+    assert r.status_code == 400 and r.text == "sign-in failed" and web.store.button_row() is None
 
 
 # --- 2. the owner, one browser, one hour, five tries ----------------------------------------------------------------------------------------------
