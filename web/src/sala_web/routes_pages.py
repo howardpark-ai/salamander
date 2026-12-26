@@ -32,14 +32,14 @@ _NEW_NAMES = {"search": "find", "list": "overview", "schedules": "jobs"}
 _LINK = re.compile(r'(<a\b[^>]*?\shref=")([^"#?:]+)"')
 
 
-_LATE = re.compile(r'<script src="([^"]+)" data-late(="en")?></script>')
+_LATE = re.compile(r'<script src="([^"]+)" data-late(?:="(en|ko)")?></script>')
 
 
 def late_scripts(html: str, late: bool, lang: str) -> str:
     """The page's data-late scripts: as they are written everywhere else, and on a page drawn before them (`late`) as text/late, which the browser neither
-    fetches nor runs until app.js asks (SalaLate). data-late="en" is late on an English page only."""
+    fetches nor runs until app.js asks (SalaLate). data-late="en" is late on an English page only, data-late="ko" on a Korean one."""
     def tag(m: re.Match) -> str:
-        if late and (m[2] is None or lang == "en"):
+        if late and m[2] in (None, lang):
             return f'<script type="text/late" data-src="{m[1]}"></script>'
         return f'<script src="{m[1]}"></script>'
     return _LATE.sub(tag, html)

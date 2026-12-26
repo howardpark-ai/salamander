@@ -17,7 +17,7 @@ from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import DESKTOP, PHONE
 from helpers_v3_bar_ui import open_at
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
-from test_jobs_page_ui import DRAWN, FAKE, ROW, stub_for
+from test_jobs_page_ui import DRAWN, DRAWN_JOBS, FAKE, ROW, _tap, row_at, rows_of, stub_for
 
 CRON = {"name": "cron-backup.sh", "kind": "cron", "use": "bash /srv/demo/backup.sh", "use_ko": "", "machine": "box-a", "state": "on", "switchable": False, "held": False,
         "lane": None, "owner": None, "schedule": "*/10 * * * *", "plain_parts": None, "next": None, "last": None,
@@ -26,7 +26,8 @@ FLAGGED = {"name": "weekly-report", "kind": "timer", "flags": [{"code": "not-git
            "flow": {"alert": True, "retry": False, "cause": "type", "why": "", "why_ko": ""}, "lane_note": "kept for the weekly report only"}
 DATA = {**FAKE, "jobs": [{**j, **(FLAGGED if j["name"] == "weekly-report" else {}), "owner": j["owner"]} for j in FAKE["jobs"]] + [CRON]}
 STUB = stub_for(DATA)
-UP = "document.body.classList.contains('jobs-open') && document.querySelectorAll('#jb-sections .jb-row').length === 5"
+# a row of the table or a line of the phone's list, whichever the width shows
+UP = f"document.body.classList.contains('jobs-open') && {DRAWN_JOBS} === 5"
 ROWS_OF = "[...document.querySelectorAll('#jb-sections .jb-xr dt')].map((e) => e.textContent)"
 SIZES = [PHONE, DESKTOP]
 
@@ -73,13 +74,18 @@ def test_the_overview_has_three_tabs_and_no_schedules(served, browser, monkeypat
 def test_a_crontab_line_is_a_row_with_no_switch(served, browser, monkeypatch, size):
     open_at(browser, served, monkeypatch, "/jobs", size, "light", scripts=[STUB], ready="")
     assert wait_for(browser, UP, 25.0), browser.evaluate("document.body.className + ' ' + location.href")
-    row = "document.querySelector('#jb-sections .jb-row[data-key=\"box-a/cron-backup.sh\"]')"
+    row = row_at(size, "box-a/cron-backup.sh")
     assert browser.evaluate(row + " !== null")
     assert browser.evaluate(row + ".querySelectorAll('.jb-sw').length") == 0, "no switch that does nothing"
-    cells = browser.evaluate("[...(" + row + ").querySelectorAll('td')].map((e) => e.textContent.trim())")
-    assert "bash /srv/demo/backup.sh" in cells[2] and cells[3] == "*/10 * * * *", cells
-    assert "cron" in cells[1].lower(), "the switch place says plainly that it runs from cron"
-    assert browser.evaluate("document.querySelectorAll('#jb-sections .jb-row .jb-sw').length") == 4, "every timer row keeps its switch, the cron row has none"
+    if size == DESKTOP:
+        cells = browser.evaluate("[...(" + row + ").querySelectorAll('td')].map((e) => e.textContent.trim())")
+        assert "bash /srv/demo/backup.sh" in cells[2] and cells[3] == "*/10 * * * *", cells
+        assert "cron" in cells[1].lower(), "the switch place says plainly that it runs from cron"
+    else:
+        assert "bash /srv/demo/backup.sh" in browser.evaluate(row + ".textContent")
+        _tap(browser, "box-a/cron-backup.sh")
+        assert "cron" in browser.evaluate("document.querySelector('#jb-sections .jb-pname .jb-k').textContent").lower(), "the line's details say plainly that it runs from cron"
+    assert browser.evaluate(f"document.querySelectorAll('{rows_of(size)} .jb-sw').length") == 4, "every timer row keeps its switch, the cron row has none"
 
 
 def test_an_open_cron_row_has_its_flag_and_says_it_has_no_history(served, browser, monkeypatch):

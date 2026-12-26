@@ -151,3 +151,14 @@ def test_a_sleepers_row_is_short_and_a_table_that_fits_stays_a_table(served, adv
     assert phone["folded"] and not phone["header"], f"short rows at 390 px are cards: {phone}"
     assert phone["table"]["sw"] <= phone["table"]["cw"] and phone["wrap"]["sw"] <= phone["wrap"]["cw"]
 
+
+
+# counts the times the box is found without .fold: each is a layout of the table as a table, thrown away at once
+UNFOLDS = """(() => { window.__unfolds = 0; new MutationObserver((list) => { for (const m of list) if (!(m.oldValue || '').split(' ').includes('fold')) window.__unfolds++; })
+  .observe(document.querySelector('#sp-table').parentElement, { attributes: true, attributeFilter: ['class'], attributeOldValue: true }); })()"""
+
+
+def test_at_a_phones_width_a_table_is_folded_without_being_laid_out_unfolded_first(served, advanced, browser):
+    open_at(browser, served, SHORT, "#sessions", 390, AGENTS_READY % len(SHORT))
+    browser.evaluate(UNFOLDS)
+    assert browser.evaluate("(document.fonts.dispatchEvent(new Event('loadingdone')), new Promise((res) => setTimeout(() => res([window.__unfolds, document.querySelector('#sp-table').parentElement.classList.contains('fold')]), 50)))") == [0, True]

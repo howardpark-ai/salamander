@@ -92,7 +92,8 @@ def test_a_changed_file_is_minified_again(site):
 @pytest.mark.parametrize("page, lang, late", [
     ("/overview", "en", LIBRARIES | {"i18n-ko.js"}),
     ("/jobs", "en", LIBRARIES | {"i18n-ko.js"}),
-    ("/overview", "ko", LIBRARIES),
+    ("/overview", "ko", LIBRARIES | {"i18n-en.js"}),
+    ("/jobs", "ko", LIBRARIES | {"i18n-en.js"}),
     ("/", "en", set()),
 ])
 def test_the_overview_and_jobs_pages_name_what_comes_after_their_first_drawing(site, page, lang, late):

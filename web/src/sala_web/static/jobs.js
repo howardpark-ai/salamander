@@ -16,9 +16,9 @@
    At a phone's width, where no header shows, a select and a direction button above the list do the same. Filtering: one row of controls above the
    sections, one a column (a select for Status and Latest result, a text box for Job and Schedule); a section with no job left is not drawn.
    A column's explanation is a small button beside its name: a click opens a short text, a second click, a press elsewhere or Escape shuts it, and hover
-   or focus alone never open it (so the table has no (?) icons). The table and the phone's list are both drawn; jobs.css shows one of them by the page's OWN width
+   or focus alone never open it (so the table has no (?) icons). There is a table and a phone's list; jobs.css shows one of them by the page's OWN width
    (a container query on #jobs-pane, never the window's): the tables down to 760 px, under that a list of one line a job (the description; a tap shows
-   the name and the All runs link). Every text is set as a text node, never as HTML.
+   the name and the All runs link). Only the one shown is built; a width that crosses over builds the other into the same sections. Every text is set as a text node, never as HTML.
    A crontab line is a row too (kind "cron"): it has no switch and keeps no run record, so its switch place and its open row say so in words, and the row has no runs.
    An open row and the job's page also hold, only when the job has them, its flags, failure flow and lane note; the reason behind a
    flag or a failure flow opens on a click, like a column's explanation.
@@ -555,6 +555,7 @@ function render() {
   if (jb.job !== null) { renderJob(); return; }
   const note = $in("#jb-note"), line = $in("#jb-line"), empty = $in("#jb-empty");
   const box = $in("#jb-sections");
+  const narrow = isNarrow();   // read before this draw changes the page, so it costs no second layout
   note.hidden = true;
   empty.hidden = true;
   if (!jb.data) {
@@ -580,18 +581,32 @@ function render() {
     note.hidden = false;
     note.textContent = [...bad.map((m) => tl(noteOf(m), { machine: m.machine })), ...noSystem.map((m) => tl("jobs.mach.noSystem", { machine: m.machine })), jb.error ? tl("jobs.err", { error: jb.error }) : "", failed, unread].filter(Boolean).join(" ");
   }
-  box.replaceChildren(...sections(rows).map(sectionEl));
+  box.replaceChildren(...sections(rows).map((s, i) => sectionEl(s, i, narrow)));
   if (!rows.length && !noRows) { empty.hidden = false; empty.textContent = tl("jobs.empty"); }   // not when the reading failed: the note above says so, an empty list would be a false answer
   if (jb.active && !jb.data.pending && typeof perfShown === "function") perfShown("jobs:painted");
 }
 
-/* one section: its heading with the job count, its table (own header, own rows) and, at a phone's width, its own list */
-function sectionEl(s, i) {
+/* which of the two layouts jobs.css shows now: its container query sets --jb-narrow */
+const isNarrow = () => getComputedStyle($in("#jb-main")).getPropertyValue("--jb-narrow").trim() === "1";
+/* the page's width changed: a section that has no rows yet for the layout now shown gets them */
+function fitLayout() {
+  if (!jb.active || jb.job !== null) return;
+  const narrow = isNarrow();
+  for (const sec of $in("#jb-sections").children) sec.jbRows(narrow);
+}
+/* one section: its heading with the job count, its table (own header, own rows) and its own list for a phone's width */
+function sectionEl(s, i, narrow) {
   const hid = "jb-sec-" + i, count = s.rows.length;
   const head = s.label === null ? null : el("h3", { class: "jb-sechd", id: hid, text: tl(count === s.total ? "jobs.sec.count" : "jobs.sec.countOf", { title: s.label, n: count, m: s.total }) });
-  return el("section", { class: "jb-sec", "data-group": s.title === null ? "" : s.title, "aria-labelledby": head ? hid : null }, head,
-    el("div", { class: "jb-tablewrap" }, el("table", { class: "jb-table", "aria-labelledby": head ? hid : null }, el("thead", {}, headRow(i)), el("tbody", {}, ...tableRows(s.rows)))),
-    el("div", { class: "jb-list" }, ...listRows(s.rows)));
+  const body = el("tbody"), list = el("div", { class: "jb-list" });
+  const sec = el("section", { class: "jb-sec", "data-group": s.title === null ? "" : s.title, "aria-labelledby": head ? hid : null }, head,
+    el("div", { class: "jb-tablewrap" }, el("table", { class: "jb-table", "aria-labelledby": head ? hid : null }, el("thead", {}, headRow(i)), body)), list);
+  sec.jbRows = (small) => {
+    const box = small ? list : body;
+    if (!box.firstChild) box.append(...(small ? listRows(s.rows) : tableRows(s.rows)));
+  };
+  sec.jbRows(narrow);
+  return sec;
 }
 
 /* ---------- reading ---------- */
@@ -627,6 +642,7 @@ async function load(fresh = false, follow = false) {
 function bind() {
   if (jb.bound) return;
   jb.bound = true;
+  new ResizeObserver(fitLayout).observe(document.getElementById("jobs-pane"));
   document.addEventListener("click", (e) => {
     if (!document.body.classList.contains("jobs-open")) return;
     if (jb.swTip.size && !(e.target.closest && e.target.closest(".jb-swtip, .jb-pname"))) { jb.swTip.clear(); render(); }

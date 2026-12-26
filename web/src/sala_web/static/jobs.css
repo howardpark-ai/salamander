@@ -171,7 +171,7 @@ body.jobs-open #jobs-pane { display: block; }
   #jobs-pane .jb-list { display: block; }
   #jobs-pane .jb-sortphone { display: grid; }
   #jobs-pane .jb-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #jobs-pane .jb-page { padding: 12px 8px 48px; }
+  #jobs-pane .jb-page { padding: 12px 8px 48px; --jb-narrow: 1; }   /* jobs.js builds the list's rows, not the tables' */
   #jobs-pane .jb-tabs { gap: 0; flex-wrap: nowrap; }
   #jobs-pane .jb-tab { font-size: 13px; padding: 4px 4px; }
 }

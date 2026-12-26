@@ -16,7 +16,7 @@ from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import DESKTOP, PHONE
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 from test_i18n import KO
-from test_jobs_page_ui import GROW, NO_SIDEWAYS, _job, _open, _visible_text, gaps_at
+from test_jobs_page_ui import DRAWN_JOBS, GROW, NO_SIDEWAYS, _details, _job, _open, _visible_text, gaps_at
 
 OK = {"result": "ok", "summary": "", "when": "today 09:00"}
 FAILED = {"result": "failed", "summary": "exit 1", "when": "today 08:00"}
@@ -32,7 +32,8 @@ ROWS = {
         _job("event-task", SECOND, state="off", next=None, schedule="on an event", plain_parts=[{"kind": "event"}], **VIEW),
     ],
 }
-UP = "document.body.classList.contains('jobs-open') && document.querySelectorAll('#jb-sections .jb-row').length === 5"
+# a row of the table or a line of the phone's list, whichever the width shows
+UP = f"document.body.classList.contains('jobs-open') && {DRAWN_JOBS} === 5"
 
 
 def _result(browser, key):
@@ -53,8 +54,8 @@ def test_a_view_only_job_and_a_machine_that_was_not_reached(served, browser, mon
     if size == DESKTOP:
         assert "View only" in text(SECOND + "/event-task") and "Off" in text(SECOND + "/event-task") and "on an event" in text(SECOND + "/event-task")
         assert browser.evaluate((GROW % "win-box/lost-task") + ".querySelector('.jb-c-machine').textContent") == "win-box (not reached)"
-    _open(browser, "win-box/lost-task")
-    xr = browser.evaluate("document.querySelector('#jb-sections .jb-xr').innerText")
+    box, _href = _details(browser, size, "win-box/lost-task")
+    xr = browser.evaluate(f"document.querySelector('{box}').innerText")
     assert "no list of runs" in xr and "Lane" not in xr, xr
     assert browser.evaluate("window.__peerRuns") == [], "no run list is asked for"
     assert browser.evaluate(NO_SIDEWAYS)

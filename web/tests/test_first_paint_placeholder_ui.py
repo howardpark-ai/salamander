@@ -2,8 +2,8 @@
 
 The served #chat is empty. A phone's width on the Overview's address, or with no address at all, paints the body while the scripts at the end of the body are
 still on their way, ahead of app.js and of the language files: any words served in #chat would show there, in English whatever the saved language. The test
-holds one script's request unanswered (the composer bundle with no address; on the Overview's address that bundle comes after the first drawing, so the
-English words' file) and reads the painted page, then lets it go and checks the page still comes up."""
+holds one script's request unanswered (the composer bundle with no address; on the Overview's address that bundle and the other language's words come
+after the first drawing, so the saved language's own words file) and reads the painted page, then lets it go and checks the page still comes up."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def test_no_placeholder_shows_while_a_script_has_not_arrived(served, browser, pa
     with urllib.request.urlopen(req, timeout=60) as r:
         assert r.status == 200
     browser.width, browser.height = PHONE
-    held = "i18n-en.js" if path == "overview" else "vendor/cm6-composer.min.js"
+    held = f"i18n-{lang}.js" if path == "overview" else "vendor/cm6-composer.min.js"
     browser.send("Fetch.enable", {"patterns": [{"urlPattern": f"*static/{held}*"}]})   # held: nothing answers it
     browser.open(f"{served['url']}/{path}")
     try:

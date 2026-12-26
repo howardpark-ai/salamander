@@ -79,11 +79,35 @@ def stub_for(fake):
 
 STUB = stub_for(FAKE)
 
-UP = "document.body.classList.contains('jobs-open') && document.querySelectorAll('#jb-sections .jb-row').length === 4"
+# one job a row of the table or a line of the phone's list, whichever the width shows
+DRAWN_JOBS = "Math.max(document.querySelectorAll('#jb-sections .jb-row').length, document.querySelectorAll('#jb-sections .jb-pr').length)"
+BUILT = "[document.querySelectorAll('#jb-sections .jb-row').length, document.querySelectorAll('#jb-sections .jb-pr').length]"
+UP = f"document.body.classList.contains('jobs-open') && {DRAWN_JOBS} === 4"
 DRAWN = """((sel) => { const e = document.querySelector(sel); if (!e) return false; const r = e.getBoundingClientRect();
   return e.getClientRects().length > 0 && r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= innerWidth + 1; })"""
 HEADS = "[...document.querySelector('#jb-sections thead').querySelectorAll('th')].map((e) => (e.querySelector('.jb-sort') || e).textContent.trim())"
 ROW = "document.querySelector('#jb-sections .jb-row[data-key=\"box-a/%s\"]')"
+
+
+def rows_of(size):
+    """What a job is on screen at this width: a row of the table, or a line of the phone's list (the other one is not built)."""
+    return "#jb-sections .jb-row" if size == DESKTOP else "#jb-sections .jb-pr"
+
+
+def row_at(size, key):
+    return "document.querySelector('%s[data-key=\"%s\"]')" % (rows_of(size), key)
+
+
+def count_at(size, n):
+    return f"document.querySelectorAll('{rows_of(size)}').length === {n}"
+
+
+def keys_at(size):
+    return f"[...document.querySelectorAll('{rows_of(size)}')].map((e) => e.dataset.key)"
+
+
+def names_at(size):
+    return f"{keys_at(size)}.map((k) => k.split('/')[1])"
 
 
 def jobs_at(browser, served, monkeypatch, size):
@@ -124,6 +148,18 @@ def test_the_table_shows_its_columns_and_the_job_cell(served, browser, monkeypat
     big = browser.evaluate("(() => { const r = document.querySelector('#jb-sections .jb-chev').getBoundingClientRect(); return [r.width, r.height]; })()")
     assert big == [36, 36], big
     assert browser.evaluate("document.querySelectorAll('#jobs-pane [title], #jobs-pane .help, #jobs-pane .qm').length") == 0, "no (?) icons"
+
+
+@pytest.mark.parametrize("first, then", [(PHONE, DESKTOP), (DESKTOP, PHONE)], ids=["phone-first", "desktop-first"])
+def test_only_the_layout_the_width_shows_is_built_and_a_width_that_crosses_over_gets_the_other(served, browser, monkeypatch, first, then):
+    """Building both was twice the page's elements on the machine that shows only one of them."""
+    jobs_at(browser, served, monkeypatch, first)
+    rows, lines = [4, 0], [0, 4]
+    assert browser.evaluate(BUILT) == (lines if first == PHONE else rows)
+    browser.send("Emulation.setDeviceMetricsOverride", {"width": then[0], "height": then[1], "deviceScaleFactor": 1, "mobile": then[0] < 700})
+    shown = "#jb-sections .jb-pr" if then == PHONE else "#jb-sections .jb-row"
+    assert wait_for(browser, f"({DRAWN})('{shown}')", 10.0), browser.evaluate(BUILT)
+    assert browser.evaluate(BUILT) == [4, 4], "the other one is built into the same sections"
 
 
 def test_a_row_opens_to_the_machine_the_lane_and_the_runs(served, browser, monkeypatch):
@@ -314,7 +350,7 @@ GAPS = {
         _job("no-model-job", "box-a", lane="none"),
     ],
 }
-GAPS_UP = "document.body.classList.contains('jobs-open') && document.querySelectorAll('#jb-sections .jb-row').length === 4"
+GAPS_UP = UP
 NO_SIDEWAYS = "document.documentElement.scrollWidth <= window.innerWidth"
 GROW = "document.querySelector('#jb-sections .jb-row[data-key=\"%s\"]')"
 
@@ -324,8 +360,25 @@ def gaps_at(browser, served, monkeypatch, size, fake=GAPS, up=GAPS_UP, path="/jo
     assert wait_for(browser, up, 20.0), browser.evaluate("document.body.className + ' ' + location.href")
 
 
-def _open(browser, key):
-    # on a phone the rows are list lines whose arrow opens them too; both draw one .jb-chev
+def _tap(browser, key):
+    browser.evaluate("document.querySelector('#jb-sections .jb-pr[data-key=\"%s\"] .jb-pn').click(); ''" % key)
+    assert wait_for(browser, "!!document.querySelector('#jb-sections .jb-pname .jb-mach')", 5.0), key
+
+
+def _details(browser, size, key):
+    """Where a job's facts are read at this width: the table's open row, or on a phone the job's own page. Returns its selector and the link to that page."""
+    link = "document.querySelector('#jb-sections %s .jb-allrun')"
+    if size == DESKTOP:
+        _open(browser, key)
+        return "#jb-sections .jb-xr", browser.evaluate(link % ".jb-xr" + ".getAttribute('href')")
+    _tap(browser, key)
+    href = browser.evaluate(link % ".jb-pname" + ".getAttribute('href')")
+    browser.evaluate(link % ".jb-pname" + ".click(); ''")
+    assert wait_for(browser, "!!document.querySelector('#jb-job .jb-mach')", 15.0), key
+    return "#jb-job", href
+
+
+def _open(browser, key):   # the table's row
     browser.evaluate((GROW % key) + ".querySelector('.jb-chev').click(); ''")
     assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-xr').length >= 1", 15.0), key
 
@@ -350,12 +403,12 @@ def test_a_tap_on_the_phone_bars_jobs_tab_opens_the_page(served, browser, monkey
 @pytest.mark.parametrize("size", [DESKTOP, PHONE])
 def test_a_job_that_runs_nowhere_says_standby_and_a_merged_row_never_does(served, browser, monkeypatch, size):
     gaps_at(browser, served, monkeypatch, size)
-    alone = browser.evaluate("(() => " + GROW % "box-a/held-alone" + ".innerText)()")
+    alone = browser.evaluate("(() => " + row_at(size, "box-a/held-alone") + ".innerText)()")
     assert "On standby" in alone and "no run record" not in alone, alone
-    assert browser.evaluate((GROW % "box-a/held-alone") + ".querySelector('.jb-sw').getAttribute('aria-checked')") == "true", "the switch still reads on"
-    merged = browser.evaluate("(() => " + GROW % "box-b/standby-twin" + ".innerText)()")
+    assert browser.evaluate(row_at(size, "box-a/held-alone") + ".querySelector('.jb-sw').getAttribute('aria-checked')") == "true", "the switch still reads on"
+    merged = browser.evaluate("(() => " + row_at(size, "box-b/standby-twin") + ".innerText)()")
     assert "ok" in merged and "on standby" not in merged.lower() and "paused" not in merged.lower(), merged
-    assert browser.evaluate((GROW % "box-b/standby-twin") + ".querySelector('.jb-sw').getAttribute('aria-checked')") == "true"
+    assert browser.evaluate(row_at(size, "box-b/standby-twin") + ".querySelector('.jb-sw').getAttribute('aria-checked')") == "true"
     assert "paused" not in _visible_text(browser).lower(), "no row of the page says it is paused on a machine"
     assert browser.evaluate(NO_SIDEWAYS)
 
@@ -363,42 +416,45 @@ def test_a_job_that_runs_nowhere_says_standby_and_a_merged_row_never_does(served
 @pytest.mark.parametrize("size", [DESKTOP, PHONE])
 def test_one_job_name_on_two_machines_is_one_row_that_lists_the_machines_that_run_it(served, browser, monkeypatch, size):
     gaps_at(browser, served, monkeypatch, size)
-    keys = browser.evaluate("[...document.querySelectorAll('#jb-sections .jb-row')].map((e) => e.dataset.key)")
+    keys = browser.evaluate(keys_at(size))
     assert keys.count("box-a/twin-job") == 1 and not any(k.endswith("/twin-job") and k != "box-a/twin-job" for k in keys), keys
     if size == DESKTOP:
         assert browser.evaluate((GROW % "box-a/twin-job") + ".querySelector('.jb-c-machine').textContent") == "box-a, box-b", "the machine column lists them"
-    _open(browser, "box-a/twin-job")
-    assert "box-a, box-b" in browser.evaluate("document.querySelector('#jb-sections .jb-xr').innerText")
+        _open(browser, "box-a/twin-job")
+        assert "box-a, box-b" in browser.evaluate("document.querySelector('#jb-sections .jb-xr').innerText")
+    else:
+        _tap(browser, "box-a/twin-job")
+        assert browser.evaluate("document.querySelector('#jb-sections .jb-pname .jb-mach').textContent") == "box-a, box-b", "the line's details list them"
     assert browser.evaluate(NO_SIDEWAYS)
 
 
 @pytest.mark.parametrize("size", [DESKTOP, PHONE])
 def test_a_job_on_the_second_machine_shows_its_own_runs_and_its_switch_acts_nowhere(served, browser, monkeypatch, size):
     gaps_at(browser, served, monkeypatch, size)
-    far = (GROW % "box-b/standby-twin") + ".querySelector('.jb-sw')"
-    near = (GROW % "box-a/twin-job") + ".querySelector('.jb-sw')"
+    far = row_at(size, "box-b/standby-twin") + ".querySelector('.jb-sw')"
+    near = row_at(size, "box-a/twin-job") + ".querySelector('.jb-sw')"
     browser.evaluate(far + ".click(); ''")
     assert wait_for(browser, "document.querySelectorAll('#jobs-pane [role=note]:not(.jb-pop)').length >= 1", 5.0), "a press opens the note"
     assert "switched on the machine that runs it" in browser.evaluate("document.querySelector('#jobs-pane [role=note]:not(.jb-pop)').innerText")
     assert browser.evaluate("window.__sw") == [], "nothing is sent"
-    browser.evaluate((GROW % "box-b/standby-twin") + ".querySelector('.jb-sw').click(); ''")
+    browser.evaluate(far + ".click(); ''")
     assert wait_for(browser, "document.querySelectorAll('#jobs-pane [role=note]:not(.jb-pop)').length === 0", 5.0), "a second press shuts it"
-    browser.evaluate((GROW % "box-b/standby-twin") + ".querySelector('.jb-sw').click(); ''")
+    browser.evaluate(far + ".click(); ''")
     assert wait_for(browser, "document.querySelectorAll('#jobs-pane [role=note]:not(.jb-pop)').length >= 1", 5.0)
     browser.evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); ''")
     assert wait_for(browser, "document.querySelectorAll('#jobs-pane [role=note]:not(.jb-pop)').length === 0", 5.0), "Escape shuts it"
-    browser.evaluate((GROW % "box-b/standby-twin") + ".querySelector('.jb-sw').click(); ''")
+    browser.evaluate(far + ".click(); ''")
     assert wait_for(browser, "document.querySelectorAll('#jobs-pane [role=note]:not(.jb-pop)').length >= 1", 5.0)
     browser.evaluate("document.querySelector('#jobs-pane .jb-title').click(); ''")
     assert wait_for(browser, "document.querySelectorAll('#jobs-pane [role=note]:not(.jb-pop)').length === 0", 5.0), "a press elsewhere shuts it"
     browser.evaluate(near + ".click(); ''")
     assert wait_for(browser, "window.__sw.length === 1", 15.0)
     assert browser.evaluate("window.__sw") == [["twin-job", "off"]], "one change, for the job this machine runs"
-    _open(browser, "box-b/standby-twin")
-    assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-xr .jb-rt tbody tr').length === 3", 15.0), browser.evaluate("document.querySelector('#jb-sections .jb-xr').innerText")
+    box, href = _details(browser, size, "box-b/standby-twin")
+    said = f"document.querySelector('{box}').innerText"
+    assert wait_for(browser, f"document.querySelectorAll('{box} .jb-rt tbody tr').length === 3", 15.0), browser.evaluate(said)
     assert browser.evaluate("window.__peerRuns") == ["standby-twin"], "its runs are read through the server, over the read-only peer path"
-    assert "not read here" not in browser.evaluate("document.querySelector('#jb-sections .jb-xr').innerText")
-    href = browser.evaluate("document.querySelector('#jb-sections .jb-xr .jb-allrun').getAttribute('href')")
+    assert "not read here" not in browser.evaluate(said)
     assert href.endswith("/on/box-b") or "on=box-b" in href, href   # the link carries the machine that runs it
     assert browser.evaluate(NO_SIDEWAYS)
 
@@ -407,10 +463,10 @@ def test_a_job_on_the_second_machine_shows_its_own_runs_and_its_switch_acts_nowh
 def test_the_lane_none_reads_as_a_phrase_and_an_unset_second_machine_is_noted(served, browser, monkeypatch, size):
     fake = dict(GAPS, machines=[{"machine": "box-a", "state": "ok"}, {"machine": "", "state": "off"}],
                 jobs=[j for j in GAPS["jobs"] if j["machine"] == "box-a"])
-    gaps_at(browser, served, monkeypatch, size, fake=fake, up="document.body.classList.contains('jobs-open') && document.querySelectorAll('#jb-sections .jb-row').length === 3")
+    gaps_at(browser, served, monkeypatch, size, fake=fake, up=f"document.body.classList.contains('jobs-open') && {DRAWN_JOBS} === 3")
     assert "No second machine is set" in _visible_text(browser)
-    _open(browser, "box-a/no-model-job")
-    xr = browser.evaluate("document.querySelector('#jb-sections .jb-xr').innerText")
+    box, _href = _details(browser, size, "box-a/no-model-job")
+    xr = browser.evaluate(f"document.querySelector('{box}').innerText")
     assert "No model call" in xr, xr
     assert "none" not in xr.lower().replace("no model call", ""), xr
     assert browser.evaluate(NO_SIDEWAYS)
@@ -460,12 +516,18 @@ PAIR_JS = """(() => {
 def test_a_job_with_two_copies_switches_this_machines_copy_and_shows_the_other_ones_failure(served, browser, monkeypatch, size):
     script = PAIR_JS % json.dumps({s: _two_copies(s) for s in ("on", "off")})
     open_at(browser, served, monkeypatch, "/jobs", size, "light", scripts=[script], ready="")
-    row = GROW % "box-a/pair-job"
-    sw = row + ".querySelector('.jb-sw')"
+    row = row_at(size, "box-a/pair-job")
     result = row + ".querySelector('.jb-res').textContent"
-    machines = "document.querySelector('#jb-sections .jb-row .jb-c-machine').textContent"
+    if size == DESKTOP:
+        sw = row + ".querySelector('.jb-sw')"
+        machines = "document.querySelector('#jb-sections .jb-row .jb-c-machine').textContent"
+    else:   # the phone's line keeps each copy's controls under it, and names the machines when it is tapped
+        sw = "document.querySelector('#jb-sections [data-copy=\"box-a/pair-job\"] .jb-sw')"
+        machines = "document.querySelector('#jb-sections .jb-pname .jb-mach').textContent"
     checked = "(() => { const e = " + sw + "; return !!e && !e.disabled && e.getAttribute('aria-checked') === '%s'; })()"
     assert wait_for(browser, "!!" + row, 20.0), browser.evaluate("document.body.textContent")
+    if size != DESKTOP:
+        _tap(browser, "box-a/pair-job")
     assert browser.evaluate(result) == "failed on box-b"
     assert browser.evaluate(machines) == "box-a, box-b"
     browser.evaluate(sw + ".click(); ''")
@@ -491,9 +553,9 @@ NEXT_RUN = "[...document.querySelectorAll('%s .jb-kv > div')].filter((d) => d.qu
 def test_a_job_off_on_this_machine_still_shows_the_next_run_of_the_copy_that_runs(served, browser, monkeypatch, size):
     gaps_at(browser, served, monkeypatch, size, fake=_two_copies("off"), path="/jobs/pair-job", up="document.body.classList.contains('jobs-open') && !!document.querySelector('#jb-job .jb-mach')")
     assert browser.evaluate(NEXT_RUN % "#jb-job") == "today 05:00"
-    gaps_at(browser, served, monkeypatch, size, fake=_two_copies("off"), up="document.body.classList.contains('jobs-open') && !!document.querySelector('#jb-sections .jb-row')")
-    _open(browser, "box-a/pair-job")
-    assert browser.evaluate(NEXT_RUN % "#jb-sections .jb-xr") == "today 05:00"
+    gaps_at(browser, served, monkeypatch, size, fake=_two_copies("off"), up=f"document.body.classList.contains('jobs-open') && !!document.querySelector('{rows_of(size)}')")
+    box, _href = _details(browser, size, "box-a/pair-job")
+    assert browser.evaluate(NEXT_RUN % box) == "today 05:00"
 
 
 def test_a_switch_turned_off_here_shows_the_other_copys_next_run_before_the_list_is_read_again(served, browser, monkeypatch):
@@ -626,14 +688,14 @@ def _pick(browser, fil, value):
 
 @pytest.mark.parametrize("size", [DESKTOP, PHONE])
 def test_a_standby_job_has_its_own_filter_value_and_is_neither_ok_nor_failed(served, browser, monkeypatch, size):
-    gaps_at(browser, served, monkeypatch, size, fake=MEET, up=MEET_UP)
+    gaps_at(browser, served, monkeypatch, size, fake=MEET, up=f"document.body.classList.contains('jobs-open') && {DRAWN_JOBS} === 4")
     _pick(browser, "result", "held")
-    assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-row').length === 1", 5.0)
-    assert browser.evaluate(ALL_KEYS) == ["box-a/held-job"]
+    assert wait_for(browser, count_at(size, 1), 5.0)
+    assert browser.evaluate(keys_at(size)) == ["box-a/held-job"]
     for value, want in (("ok", ["box-b/far-only", "box-a/twin-job"]), ("failed", ["box-b/far-failed"])):
         _pick(browser, "result", value)
-        assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-row').length === %d" % len(want), 5.0)
-        assert sorted(browser.evaluate(ALL_KEYS)) == sorted(want), (value, browser.evaluate(ALL_KEYS))
+        assert wait_for(browser, count_at(size, len(want)), 5.0)
+        assert sorted(browser.evaluate(keys_at(size))) == sorted(want), (value, browser.evaluate(keys_at(size)))
     assert browser.evaluate(NO_SIDEWAYS)
 
 
@@ -650,15 +712,15 @@ def test_the_latest_result_sort_puts_a_standby_job_between_the_failed_and_the_ok
 
 @pytest.mark.parametrize("size", [DESKTOP, PHONE])
 def test_the_second_machines_rows_keep_their_place_and_weight_after_a_sort(served, browser, monkeypatch, size):
-    gaps_at(browser, served, monkeypatch, size, fake=MEET, up=MEET_UP)
+    gaps_at(browser, served, monkeypatch, size, fake=MEET, up=f"document.body.classList.contains('jobs-open') && {DRAWN_JOBS} === 4")
     browser.evaluate("document.querySelector('#jb-sections .jb-c-job .jb-sort').click(); ''" if size == DESKTOP else
                      "(() => { const s = document.getElementById('jb-sortsel'); s.value = 'job'; s.dispatchEvent(new Event('change', { bubbles: true })); })(); ''")
-    assert wait_for(browser, "document.getElementById('jb-sections').querySelector('.jb-row') !== null && " + "(document.querySelector('#jb-sortsel').value === 'job')", 5.0)
-    keys = browser.evaluate(ALL_KEYS)
+    assert wait_for(browser, f"document.querySelector('{rows_of(size)}') !== null && document.querySelector('#jb-sortsel').value === 'job'", 5.0)
+    keys = browser.evaluate(keys_at(size))
     assert len(set(keys)) == 4 and "box-a/twin-job" in keys, keys
-    assert not browser.evaluate("document.querySelector('#jb-sections .jb-row[data-key=\"box-b/far-failed\"] .jb-sw').disabled")
-    assert browser.evaluate("document.querySelector('#jb-sections .jb-row[data-key=\"box-a/twin-job\"]').closest('section').dataset.group") == "Care"
-    assert browser.evaluate("document.querySelector('#jb-sections .jb-row[data-key=\"box-b/far-failed\"]').closest('section').dataset.group") == "Remote"
+    assert not browser.evaluate(row_at(size, "box-b/far-failed") + ".querySelector('.jb-sw').disabled")
+    assert browser.evaluate(row_at(size, "box-a/twin-job") + ".closest('section').dataset.group") == "Care"
+    assert browser.evaluate(row_at(size, "box-b/far-failed") + ".closest('section').dataset.group") == "Remote"
 
 
 def test_the_schedule_sort_orders_both_machines_by_their_next_run(served, browser, monkeypatch):
@@ -853,16 +915,21 @@ FAR_NAMES = ("another machine", "other machine", "another computer", "other comp
 @pytest.mark.parametrize("size", [DESKTOP, PHONE])
 def test_a_job_that_runs_on_the_second_machine_is_not_greyed_and_no_text_calls_that_machine_other(served, browser, monkeypatch, size):
     jobs_at(browser, served, monkeypatch, size)
-    quiet = "(() => { const row = document.querySelector('#jb-sections .jb-row[data-key=\"box-b/far-sync\"]'); const sw = row.querySelector('.jb-sw'); " \
+    quiet = "(() => { const row = " + row_at(size, "box-b/far-sync") + "; const sw = row.querySelector('.jb-sw'); " \
             "const op = (e) => { let o = 1; for (let n = e; n && n !== document.body; n = n.parentElement) o *= parseFloat(getComputedStyle(n).opacity); return o; }; " \
             "return [op(row), op(sw), sw.disabled, getComputedStyle(sw).cursor]; })()"
     opacity_row, opacity_switch, disabled, cursor = browser.evaluate(quiet)
     assert opacity_row == 1 and opacity_switch == 1 and disabled is False and cursor == "pointer", (opacity_row, opacity_switch, disabled, cursor)
-    same = browser.evaluate("(() => { const q = (k) => getComputedStyle(document.querySelector('#jb-sections .jb-row[data-key=\"' + k + '\"] .jb-sw')).backgroundColor; "
+    same = browser.evaluate("(() => { const q = (k) => getComputedStyle(document.querySelector('" + rows_of(size) + "[data-key=\"' + k + '\"] .jb-sw')).backgroundColor; "
                             "return [q('box-b/far-sync'), q('box-a/nightly-backup')]; })()")
     assert same[0] == same[1], "the switch looks as the other on switches do"
-    browser.evaluate((GROW % "box-b/far-sync") + ".querySelector('.jb-sw').click(); ''")
-    _open(browser, "box-b/far-sync")
+    press = row_at(size, "box-b/far-sync") + ".querySelector('.jb-sw').click(); ''"
+    if size == DESKTOP:
+        browser.evaluate(press)
+        _open(browser, "box-b/far-sync")
+    else:   # the line first: a press outside a switch's note shuts it
+        _tap(browser, "box-b/far-sync")
+        browser.evaluate(press)
     text = _visible_text(browser).lower()
     for bad in FAR_NAMES:
         assert bad not in text, (bad, text)
@@ -876,14 +943,14 @@ def test_the_chips_are_the_boards_not_the_machines(served, browser, monkeypatch,
     assert chips == ["All (4)", "board-a (2)", "board-b (1)", "No board (1)"], chips
     assert not any("box-a" in c or "box-b" in c for c in chips), "no chip names a machine"
     browser.evaluate("[...document.querySelectorAll('#jb-chips .jb-chip')].find((e) => e.dataset.f === 'b:board-a').click(); ''")
-    assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-row').length === 2", 5.0)
-    assert sorted(browser.evaluate(KEYS)) == ["nightly-backup", "weekly-report"]
+    assert wait_for(browser, count_at(size, 2), 5.0)
+    assert sorted(browser.evaluate(names_at(size))) == ["nightly-backup", "weekly-report"]
     assert browser.evaluate("document.querySelector('#jb-chips .jb-chip[data-f=\"b:board-a\"]').getAttribute('aria-pressed')") == "true"
     browser.evaluate("document.querySelector('#jb-chips .jb-chip[data-f=\"none\"]').click(); ''")
-    assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-row').length === 1", 5.0)
-    assert browser.evaluate(KEYS) == ["quiet-job"], "the job with no board is under No board"
+    assert wait_for(browser, count_at(size, 1), 5.0)
+    assert browser.evaluate(names_at(size)) == ["quiet-job"], "the job with no board is under No board"
     browser.evaluate("document.querySelector('#jb-chips .jb-chip[data-f=\"all\"]').click(); ''")
-    assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-row').length === 4", 5.0)
+    assert wait_for(browser, count_at(size, 4), 5.0)
     assert browser.evaluate(NO_SIDEWAYS)
 
 
@@ -943,12 +1010,10 @@ TABBED = {"machines": FAKE["machines"], "groups": [], "jobs": [
     tabbed("done-once", tab="history", state="off"), tabbed("keeper", view="server"),
     tabbed("far-only", machine="box-b", machines=["box-b"], switchable=False, readonly=True, copies=[]),
 ]}
-NAMES = "[...document.querySelectorAll('#jb-sections .jb-row')].map((e) => e.dataset.key.split('/')[1]).sort()"
-
 
 def tabbed_at(browser, served, monkeypatch, size):
     open_at(browser, served, monkeypatch, "/jobs", size, "light", scripts=[stub_for(TABBED)], ready="")
-    assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-row').length === 2", 20.0), browser.evaluate("document.getElementById('jobs-pane').textContent")
+    assert wait_for(browser, f"{DRAWN_JOBS} === 2", 20.0), browser.evaluate("document.getElementById('jobs-pane').textContent")
 
 
 @pytest.mark.parametrize("size", [DESKTOP, PHONE])
@@ -957,15 +1022,20 @@ def test_each_view_and_tab_lists_its_own_jobs(served, browser, monkeypatch, size
     words = lambda sel: browser.evaluate(f"[...document.querySelectorAll('{sel}')].map((e) => e.textContent)")
     assert words(".jb-view") == ["My jobs (6)1", "Server (admin only) (1)"]
     assert words(".jb-tab") == ["Recurring (2)", "Condition (1)", "One-off (2)1", "History (1)"]
-    assert browser.evaluate(NAMES) == ["far-only", "often"]
+    names_now = f"{names_at(size)}.sort()"
+    assert browser.evaluate(names_now) == ["far-only", "often"]
     for tab, names in (("condition", ["on-change"]), ("oneoff", ["once-broke", "once-fine"]), ("history", ["done-once"])):
         browser.evaluate(f"document.querySelector('.jb-tab[data-tab=\"{tab}\"]').click(); ''")
-        assert browser.evaluate(NAMES) == names, tab
+        assert browser.evaluate(names_now) == names, tab
         assert browser.evaluate(f"document.querySelector('.jb-chip[data-f=all]').textContent") == f"All ({len(names)})"
     assert browser.evaluate("document.querySelectorAll('#jb-sections .jb-sw, #jb-sections .jb-run').length") == 0, "a finished job has no switch"
-    assert "Finished" in browser.evaluate("document.querySelector('#jb-sections .jb-row .jb-c-onoff').textContent")
+    if size == DESKTOP:
+        assert "Finished" in browser.evaluate("document.querySelector('#jb-sections .jb-row .jb-c-onoff').textContent")
+    else:
+        _tap(browser, "box-a/done-once")
+        assert "Finished" in browser.evaluate("document.querySelector('#jb-sections .jb-pname').textContent")
     browser.evaluate("document.querySelector('.jb-view[data-view=server]').click(); document.querySelector('.jb-tab[data-tab=recurring]').click(); ''")
-    assert browser.evaluate(NAMES) == ["keeper"]
+    assert browser.evaluate(names_now) == ["keeper"]
     assert browser.evaluate("document.documentElement.scrollWidth <= innerWidth"), "no sideways scroll"
 
 
@@ -1011,7 +1081,7 @@ def test_a_record_row_with_no_run_record_says_no_run_yet(served, browser, monkey
     row = tabbed("done-once", tab="history", state="off", readonly=True, switchable=False, last=None, copies=[copy])
     fake = {**TABBED, "jobs": [tabbed("often"), tabbed("often-too"), row]}
     open_at(browser, served, monkeypatch, "/jobs", size, "light", scripts=[stub_for(fake), NO_RECORD], ready="")
-    assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-row').length === 2", 20.0)
+    assert wait_for(browser, f"{DRAWN_JOBS} === 2", 20.0)
     browser.evaluate("document.querySelector('.jb-tab[data-tab=history]').click(); ''")
     if size == DESKTOP:
         browser.evaluate("document.querySelector('#jb-sections .jb-row .jb-chev').click(); ''")
@@ -1029,7 +1099,7 @@ def test_a_record_row_with_no_run_record_says_no_run_yet(served, browser, monkey
 def test_a_failure_out_of_sight_is_counted_on_its_tab_and_view(served, browser, monkeypatch, size):
     fake = {**TABBED, "jobs": TABBED["jobs"] + [tabbed("server-broke", view="server", tab="condition", result="failed")]}
     open_at(browser, served, monkeypatch, "/jobs", size, "light", scripts=[stub_for(fake)], ready="")
-    assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-row').length === 2", 20.0)
+    assert wait_for(browser, f"{DRAWN_JOBS} === 2", 20.0)
     marks = ("Object.fromEntries([...document.querySelectorAll('#jobs-pane .jb-view, #jobs-pane .jb-tab')]"
              ".filter((b) => b.querySelector('.jb-failn')).map((b) => [b.dataset.view || b.dataset.tab, b.querySelector('.jb-failn').textContent]))")
     assert browser.evaluate(marks) == {"mine": "1", "server": "1", "oneoff": "1"}, "the default view and tab show where to look"
@@ -1042,7 +1112,7 @@ def test_a_failure_out_of_sight_is_counted_on_its_tab_and_view(served, browser, 
 def test_the_phone_keeps_every_tab_in_reach_when_all_of_them_count_a_failure(served, browser, monkeypatch):
     broke = [tabbed(f"{t}-{i}", tab=t, result="failed") for t in ("recurring", "condition", "oneoff", "history") for i in range(12)]
     open_at(browser, served, monkeypatch, "/jobs", PHONE, "light", scripts=[stub_for({**TABBED, "jobs": broke})], ready="")
-    assert wait_for(browser, "document.querySelectorAll('#jb-sections .jb-row').length === 12", 20.0)
+    assert wait_for(browser, f"{DRAWN_JOBS} === 12", 20.0)
     for lang in ("en", "ko"):
         browser.evaluate(f"SalaI18n.setLang('{lang}'); ''")
         assert browser.evaluate("[...document.querySelectorAll('#jb-tabs button')].every((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })"), lang
