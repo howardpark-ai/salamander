@@ -346,6 +346,14 @@ lint 1 0 "--update records what is there" --update
 lint 1 0 "the recorded finding passes"
 lint 0 0 "fewer than recorded passes"
 lint 2 1 "one more than recorded fails"
+git -C "$L" add .github; git -C "$L" -c user.email=t@t -c user.name=t commit -qm base
+lint 2 0 "--update takes a raised count" --update
+lint 2 1 "a new finding with its count raised fails against the base" "--base HEAD"
+grep -q '^RAISED ruff F401: the baseline allows 2, the base branch 1' "$HOME/lint.out" && ok "lint.py: the raised rule is named" || bad "lint.py: the raised rule is not named: $(paste -sd'|' "$HOME/lint.out")"
+lint 1 0 "back to the recorded count" --update
+sed -i 's/\ta\.py\t/\tgone.py\t/' "$L/.github/lint-baseline.tsv"; git -C "$L" -c user.email=t@t -c user.name=t commit -qam moved-from
+lint 1 0 "--update after a move" --update
+lint 1 0 "findings moved to another file pass against the base" "--base HEAD"
 
 echo "== fastlane.py (the fast lane's qualifier; every error and every doubt is fast=false)"
 FL="$ROOT/.github/scripts/fastlane.py"

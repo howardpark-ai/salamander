@@ -177,14 +177,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         if: env.RUN == 'true'
+        with:
+          fetch-depth: 2   # HEAD^1, the base of a PR's merge commit and of a queue entry
       - name: on a GitHub-hosted runner only, set the bare image up (uv)
         if: env.RUN == 'true'
         uses: ./.github/actions/hosted-tools
         with:
           uv: "true"
-      - name: no finding beyond the baseline (the tools at pinned versions; a new version comes with a new baseline)
+      - name: no finding beyond the baseline, and the baseline no higher than the base branch's (the tools at pinned versions)
         if: env.RUN == 'true'
-        run: uv run --no-project --with ruff==0.17.8 --with shellcheck-py==0.11.0.1 python .github/scripts/lint.py
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then git fetch -q --no-tags --depth=1 origin main; base=FETCH_HEAD   # sala's queue, a push to queue/**
+          else base=HEAD^1; fi
+          uv run --no-project --with ruff==0.17.8 --with shellcheck-py==0.11.0.1 python .github/scripts/lint.py --base "$base"
   suites-shard:
     # The shell suites, tests/*.sh, in two shards that run side by side. Each runs its share of the suites, dealt by their recorded
     # times (tests/run.sh --shard K/N → .github/scripts/deal.py, tests/timings.json: SHARDING BY RECORDED TIMES above), the longest first,

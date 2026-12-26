@@ -5,9 +5,11 @@
 more findings of a rule than recorded (a file or rule with no line has none); fewer is fine and is said, so the line can be lowered.
 web/ is not covered here. Run it from the checkout with the two tools on PATH, at the versions the `lint` job pins:
 
-    uv run --no-project --with ruff==0.17.8 --with shellcheck-py==0.11.0.1 python .github/scripts/lint.py [--update]
+    uv run --no-project --with ruff==0.17.8 --with shellcheck-py==0.11.0.1 python .github/scripts/lint.py [--update | --base <commit>]
 
---update rewrites the baseline from this run's findings."""
+--update rewrites the baseline from this run's findings. --base (CI) also holds the baseline to the one at <commit>: no rule's
+total over all files may be higher than there, so a raised count does not let a new finding in. It is a total per rule, not per
+file, so that code moved or split into other files keeps passing once the baseline is rewritten."""
 import collections
 import concurrent.futures
 import json
@@ -58,10 +60,35 @@ def shellcheck(files):
         return [f for found in pool.map(shellcheck_one, files) for f in found]
 
 
+def parse_baseline(text):
+    rows = (line.split("\t") for line in text.splitlines() if line.strip() and not line.startswith("#"))
+    return {(tool, path, code): int(n) for tool, path, code, n in rows}
+
+
 def read_baseline():
     with open(BASELINE, encoding="utf-8") as f:
-        rows = (line.rstrip("\n").split("\t") for line in f if line.strip() and not line.startswith("#"))
-        return {(tool, path, code): int(n) for tool, path, code, n in rows}
+        return parse_baseline(f.read())
+
+
+def rule_totals(baseline):
+    totals = collections.Counter()
+    for (tool, _, code), n in baseline.items():
+        totals[tool, code] += n
+    return totals
+
+
+def raised_since(base, allowed):
+    """The rules whose total in the baseline is higher than at <base>: (tool, code, there, here)."""
+    def git(*args):
+        p = subprocess.run(["git", *args], capture_output=True, text=True)
+        if p.returncode:
+            sys.exit("lint: the base %s could not be read: %s" % (base, p.stderr.strip()))
+        return p.stdout
+    if not git("ls-tree", base, "--", BASELINE):
+        print("lint: %s has no baseline (the change that brings it in), so there is nothing to hold it to" % base)
+        return []
+    was = rule_totals(parse_baseline(git("show", "%s:%s" % (base, BASELINE))))
+    return [(*rule, was[rule], n) for rule, n in sorted(rule_totals(allowed).items()) if n > was[rule]]
 
 
 def write_baseline(counts):
@@ -71,12 +98,13 @@ def write_baseline(counts):
 
 
 def main(argv):
-    if argv not in ([], ["--update"]):
-        sys.exit("usage: lint.py [--update]")
+    base = argv[1] if len(argv) == 2 and argv[0] == "--base" else None
+    if base is None and argv not in ([], ["--update"]):
+        sys.exit("usage: lint.py [--update | --base <commit>]")
     files = tracked()
     found = ruff([f for f in files if f.endswith(".py")]) + shellcheck([f for f in files if is_shell(f)])
     counts = collections.Counter(f[:3] for f in found)
-    if argv:
+    if argv == ["--update"]:
         write_baseline(counts)
         print("lint: %s written, %d findings" % (BASELINE, len(found)))
         return 0
@@ -88,11 +116,14 @@ def main(argv):
         for f in found:
             if f[:3] == key:
                 print("    %s:%s" % (path, f[3]))
+    raised = raised_since(base, allowed) if base else []
+    for tool, code, was, now in raised:
+        print("RAISED %s %s: the baseline allows %d, the base branch %d. A count only goes down: fix the finding or disable it on its line." % (tool, code, now, was))
     under = sum(1 for k in allowed if counts[k] < allowed[k])
     if under:
         print("lint: %d baseline lines are above what is there now; lower them with --update" % under)
     print("lint: %d findings, %s" % (len(found), "%d rules in files went over the baseline" % len(over) if over else "none new"))
-    return 1 if over else 0
+    return 1 if over or raised else 0
 
 
 if __name__ == "__main__":
