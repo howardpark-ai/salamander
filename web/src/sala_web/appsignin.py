@@ -184,7 +184,6 @@ async def board_identity(request: Request, owners, app_google) -> str | None:
     if not email:
         return None
     admitted = await run_in_threadpool(owners.is_owner, request) and (owners.gated() or email.lower() in app_google.allowed())   # gated: the board's answer alone
-    owners.compare("app", email, admitted)      # the sign-in check hears what was decided (signin_check.py); it changes nothing
     return email.lower() if admitted else None
 
 
