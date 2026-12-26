@@ -5,7 +5,8 @@ With it on, an identity (owner.Owner.email_of) is admitted only while the board 
 SALA_SIGNIN_CHECK_URL names) is yes. This server's own lists (SALA_OWNER_EMAILS, SALA_APP_ALLOWED_EMAILS_FILE) are then not consulted.
 
   - yes: admitted.
-  - no: 403 "owner only" (400 at the app's native sign-in, as for any account it refuses).
+  - no: 403 "owner only" (400 at the app's native sign-in, as for any account it refuses). A no that comes after the wait counts too (signin_check.ask_late):
+    the request that waited got "unavailable", the ones after it get this.
   - no answer (unreachable, slow, any status but 200, unreadable, no pass for this server's key, no server named): 503 "unavailable". Never an entry, and
     never a sign-out: no cookie is expired, so the Android app and a browser keep their session and get back in with the next yes.
 
@@ -13,9 +14,11 @@ An answer is held in memory until it expires (10 minutes at most) and never on d
 Nothing runs past a yes's expiry. The web terminals are another program's (ttyd), reached through the proxy, so this server cannot tell whose each one is: when
 an admitted identity stops being admitted, and when a server starts with the gate on, all of them are ended. The tmux sessions stay, and a terminal opened
 again is judged at its open. Where live terminals go through a relay this is no guarantee (only an identity held here is acted on): stackshot's relay gives it.
-A terminal of an emergency sign-in has none.
+A terminal of an emergency link's sign-in has none.
 
-The emergency way in (routes_emergency.py) never asks.
+The emergency way in (routes_emergency.py) never waits on an answer: the link asks nothing, and the button opens only while there is none. Each yes or no this
+gate hears is passed on (`on_answer`), a no that came late included (signin_check.ask_late): a no shuts the button and ends its session, and `recheck` asks at
+a press of the button and again while its session is open (emergency_button.py).
 
 When the gate comes on and there is nothing to ask with (no address in the setting, or no pass for this server's `sala-web` key), a warning says what to do.
 One log line per change of an identity's answer and one per refusal, with the door, the answer, its reason and the member's name. No address, token or key.
@@ -78,6 +81,7 @@ class _Held:
         self.decision: Decision | None = None
         self.until = 0.0
         self.asking: threading.Event | None = None
+        self.asked = float("-inf")          # time.monotonic of the last question
 
 
 def web_terminals(attach: Path = ATTACH) -> list[int]:
@@ -130,7 +134,7 @@ def end_web_terminals(attach: Path = ATTACH) -> None:
 class SignInGate:
     """The held answers. `url`, `ask`, `clock`, `wait`, `has_pass`, `terminals` and `end_terminals` are what a test hands in."""
 
-    def __init__(self, url: Callable[[], str] = signin_check_url, ask: Callable = SIC.ask, clock: Callable[[], float] = time.time):
+    def __init__(self, url: Callable[[], str] = signin_check_url, ask: Callable = SIC.ask_late, clock: Callable[[], float] = time.time):
         self.url, self.ask, self.clock = url, ask, clock
         self.wait = WAIT_S
         self.EMERGENCY = EMERGENCY
@@ -140,6 +144,7 @@ class SignInGate:
         self._lock = threading.Lock()
         self._held: dict[tuple[str, str], _Held] = {}      # (board server, SHA-256 of the address)
         self._was_on = False
+        self.on_answer: Callable[[str, bool], None] | None = None        # (address, allowed), for each yes or no heard
 
     def on(self) -> bool:
         """Read on each request. Where a board server is named it decides, whatever SALA_SIGNIN_CHECK_DECIDES says."""
@@ -153,38 +158,71 @@ class SignInGate:
         base = self.url()
         if not base:
             return Decision(None, SIC.NO_ANSWER, why="no_url")
-        key = (base, hashlib.sha256(address.encode("utf-8", "replace")).hexdigest())
         start = False
         with self._lock:
-            held = self._held.get(key)
-            if held is None:
-                self._trim()
-                held = self._held[key] = _Held(address, door)
+            held = self._hold(base, address, door)
+            if held.decision is not None and held.until > self.clock():
+                return held.decision
             if held.asking is None:
-                if held.decision is not None and held.until > self.clock():
-                    return held.decision
-                held.asking, held.door, start = threading.Event(), door, True
+                held.asking, held.door, held.asked, start = threading.Event(), door, time.monotonic(), True
             asking = held.asking
-        if start:
-            try:
-                threading.Thread(target=self._ask, args=(base, held, asking), name="signin-gate", daemon=True).start()
-            except RuntimeError:
-                held.asking = None
-                return Decision(None, SIC.NO_ANSWER, why="no_thread")
+        if start and not self._start(base, held, asking):
+            return Decision(None, SIC.NO_ANSWER, why="no_thread")
         if not asking.wait(self.wait):
             return Decision(None, SIC.NO_ANSWER, why="slow")
         return held.decision or Decision(None, SIC.NO_ANSWER, why="failed")
+
+    def recheck(self, address: str, door: str, max_age: float) -> threading.Event | None:
+        """Ask about `address` again, whatever is held, unless it was asked within `max_age` seconds. Returns at once: the event set when the question under way
+        (this one, or one already asked) has ended, None when there is none. No answer leaves a held answer that is still in time as it was."""
+        address = address.strip().lower()
+        base = self.url()
+        if not base:
+            return None
+        with self._lock:
+            held = self._hold(base, address, door)
+            if held.asking is not None:
+                return held.asking
+            if time.monotonic() - held.asked < max_age:
+                return None
+            held.asking, held.door, held.asked = threading.Event(), door, time.monotonic()
+            asking = held.asking
+        return asking if self._start(base, held, asking, keep=True) else None
+
+    def _hold(self, base: str, address: str, door: str) -> _Held:
+        """The entry for `address` at `base`, made when there is none. Called with the lock held."""
+        key = (base, hashlib.sha256(address.encode("utf-8", "replace")).hexdigest())
+        held = self._held.get(key)
+        if held is None:
+            self._trim()
+            held = self._held[key] = _Held(address, door)
+        return held
+
+    def _start(self, base: str, held: _Held, asking: threading.Event, keep: bool = False) -> bool:
+        try:
+            threading.Thread(target=self._ask, args=(base, held, asking, keep), name="signin-gate", daemon=True).start()
+        except RuntimeError:
+            held.asking = None
+            return False
+        return True
 
     def _trim(self) -> None:
         for key in [k for k, h in self._held.items() if h.asking is None][: max(0, len(self._held) + 1 - SIC.SEEN_MAX)]:
             del self._held[key]
 
-    def _ask(self, base: str, held: _Held, asking: threading.Event) -> None:
+    def _ask(self, base: str, held: _Held, asking: threading.Event, keep: bool = False) -> None:
         try:
             try:
                 a = self.ask(base, held.address, held.door)
             except Exception as e:                       # never the error's text: it may hold what was sent
                 a = SIC.no_answer(type(e).__name__)
+            if a.allowed is not None and self.on_answer is not None:
+                try:
+                    self.on_answer(held.address, a.allowed)      # before the answer is stored: nothing acts on a no the button has not heard
+                except Exception as e:
+                    log.warning("sign-in gate: the answer was not passed on (%s)", type(e).__name__)
+            elif a.allowed is None and keep and held.until > self.clock():
+                return                                           # a recheck that heard nothing: the answer still in time stands
             now = self.clock()
             until = min(a.expires_at, now + SIC.LIFE_S) if a.allowed is not None else 0.0
             decision = Decision(a.allowed, a.reason, a.member, a.why)
