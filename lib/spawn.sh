@@ -148,6 +148,7 @@
 
 [ -x "$SALA_CLAUDE" ] || die "claude not found at $SALA_CLAUDE"
 
+. "$SALA_ROOT/lib/machines.sh"
 if [ "${1:-}" = "--list" ]; then
     printf '%-24s %-10s %s\n' NAME VERSION BRIDGE
     SLACK_NAMES=""; sessions_on && SLACK_NAMES=$(sessions_py slack-names 2>/dev/null | paste -sd' ' -)   # the registry's slack rows: marked [slack] at the end of their line
@@ -176,6 +177,14 @@ if d.get('tmux'): print('%-24s %-10s %s%s%s' % (d.get('name','?'), d.get('versio
         fi
         printf '%-24s %-10s %s\n' "$sess" "(shell)" "claude exited — revive: salamander revive --only $sess${uuid:+   (sidecar ${uuid:0:8}…)}$(case " $SLACK_NAMES " in *" $sess "*) printf '  [slack]';; esac)"
     done | sort
+    if shared_on; then   # the other machines' sessions; VERSION stays `-`, so no reader of this list takes one for a pane here
+        _here=$(shared_py label)
+        printf '%-24s %-10s %s (on the other machines; the sessions above are on %s)\n' NAME VERSION BRIDGE "$_here"   # a second heading: readers skip NAME, and stop at it for this box only
+        shared_py rows | while IFS=$'\t' read -r _n _m _w; do
+            _at="at an unknown time"; [ -z "$_w" ] || _at=$(local_human "$_w")
+            printf '%-24s %-10s %s\n' "$_n" - "on $_m (list written $_at)"
+        done
+    fi
     exit 0
 fi
 
@@ -189,7 +198,7 @@ gen_name() {
     local d w i; d=$(cs_date +%Y%m%d)
     for ((i=0; i<40; i++)); do
         w=${WORDS[RANDOM % ${#WORDS[@]}]}
-        tmux has-session -t "=$SALA_SPAWN_PREFIX-$d-$w" 2>/dev/null || { printf '%s-%s-%s\n' "$SALA_SPAWN_PREFIX" "$d" "$w"; return 0; }
+        tmux has-session -t "=$SALA_SPAWN_PREFIX-$d-$w" 2>/dev/null || shared_holder_r _sm "$SALA_SPAWN_PREFIX-$d-$w" || { printf '%s-%s-%s\n' "$SALA_SPAWN_PREFIX" "$d" "$w"; return 0; }
     done
     printf '%s-%s-%s\n' "$SALA_SPAWN_PREFIX" "$d" "$$"
 }
@@ -318,6 +327,7 @@ side_summary_to() {  # → who the write-up summary goes to: the agent forked fr
 side_name_taken() {  # <name> → 0 when a tmux session or a live claude already carries it
     local pid
     tmux has-session -t "=$1" 2>/dev/null && return 0
+    local _sm; shared_holder_r _sm "$1" && return 0
     local _cps; _claude_pids_r _cps || :
     for pid in $_cps; do registry_field_r _rn "$pid" name; [ "$_rn" = "$1" ] && return 0; done
     return 1
@@ -653,6 +663,7 @@ lane_runs_model "$LANE" "$MODEL" || die "$(lane_fable_refusal "$LANE"): spawn wi
 
 [ "$DRY" = 1 ] || ledger_frozen_die spawn   # a recycle or reboot holds the pane map: nothing half-made; a dry run only looks
 tmux has-session -t "=$NAME" 2>/dev/null && die "tmux session '$NAME' already exists"   # '=': exact, not a prefix (demo vs demo-extra)
+shared_name_refuse "$NAME"
 _claude_pids_r _cps || :
 for pid in $_cps; do   # a running claude elsewhere already carrying the name (e.g. a pane renamed by hand)
     registry_field_r _rn "$pid" name; [ "$_rn" = "$NAME" ] && die "'$NAME' is already the name of a live session (pid $pid) — pick another, or salamander rename it first"
