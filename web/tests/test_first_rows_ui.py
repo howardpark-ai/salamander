@@ -25,13 +25,28 @@ from test_overview_columns import STUB as AGENTS
 AGENT_ROWS = "#sp-table tbody tr"
 MIDDLE = (900, 800)   # a wide screen narrow enough for the sidebar to start folded
 # the first rows of a moment: what each says it is (its first cell, or a job's key) and its box. The Agents table's "Loading…" line is no row
-ROWS_JS = """(selector) => [...document.querySelectorAll(selector)].filter((e) => !e.querySelector('.sp-empty')).slice(0, 8).map((e) => { const r = e.getBoundingClientRect();
+ROWS_JS = """(selector) => [...document.querySelectorAll(selector)]
+  .filter((e) => !e.querySelector('.sp-empty') && e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })).slice(0, 8).map((e) => { const r = e.getBoundingClientRect();
   return [e.dataset.key || e.children[0].textContent.trim(), Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; })"""
-# every different arrangement the rows had in a frame, from the first frame that had any
+# every different arrangement the rows had in a frame, from the first frame that had any: a later frame with none of them on screen is one of them
 FRAMES_JS = """window.__frames = [];
 (function look() { const now = JSON.stringify((%s)(%s));
-  if (now !== '[]' && window.__frames[window.__frames.length - 1] !== now) window.__frames.push(now);
+  if ((now !== '[]' || window.__frames.length) && window.__frames[window.__frames.length - 1] !== now) window.__frames.push(now);
   requestAnimationFrame(look); })();"""
+# every button, box, list and row of the view but its links: each is pressed, typed in and changed. How many there were, and what of the view answered
+PRESS_JS = """((view) => { const pane = document.getElementById(view + '-pane'), before = pane.innerHTML, answered = [];
+  window.__calls = [];
+  const real = window.fetch;
+  window.fetch = (url, opts) => { window.__calls.push(String(url)); return real(url, opts); };
+  const all = [...pane.querySelectorAll('button, input, select, tbody tr, .jb-pr')];
+  for (const e of all) {
+    const was = pane.innerHTML;
+    if (e.matches('input[type="search"]')) e.value = 'nothing';
+    for (const type of ['pointerdown', 'mousedown', 'keydown', 'input', 'change']) e.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
+    e.click();
+    if (pane.innerHTML !== was) answered.push(e.outerHTML.slice(0, 90));
+  }
+  return { pressed: all.length, answered, calls: window.__calls, same: pane.innerHTML === before }; })('%s')"""
 BODY_SCRIPTS = re.findall(r'<script src="static/([^"?]+)\?', (STATIC / "index.html").read_text().split("<body>")[1])
 
 
@@ -137,6 +152,37 @@ def test_a_page_scrolled_before_the_app_runs_stays_where_it_was(served, browser,
         release(browser, view)
     browser.settle()
     assert browser.evaluate(f"{pane}.scrollTop") == scrolled
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+@pytest.mark.parametrize("view", ["overview", "jobs"])
+def test_nothing_in_the_view_answers_until_the_app_is_in(served, browser, view, size):
+    """What a press would run is app.js's, and a switch would send its change: the rows are no controls before it, though a link is followed."""
+    put_advanced(served, True)
+    open_held(browser, served, view, size)
+    try:
+        assert wait_for(browser, f"performance.getEntriesByName('{view}:rows').length === 1", 20.0)
+        early = rows(browser, view)
+        got = browser.evaluate(PRESS_JS % view)
+        assert got["pressed"] > 5, got
+        assert got["answered"] == [] and got["calls"] == [] and got["same"], got
+        assert rows(browser, view) == early
+        if view == "overview":
+            assert browser.evaluate("""(() => { let followed = false;
+              addEventListener('click', (e) => { followed = !e.defaultPrevented; e.preventDefault(); }, { once: true });
+              document.querySelector('#sp-table tbody a[href]').click();
+              return followed; })()"""), "a row's link is followed as a link"
+    finally:
+        release(browser, view)
+    browser.settle()
+    if view == "overview":
+        browser.evaluate("document.querySelector('#sp-table th button').click(); ''")
+        assert browser.evaluate("document.querySelector('#sp-table th').getAttribute('aria-sort')") == "ascending", "the app is in: a press answers"
+    else:
+        opens = "document.querySelector('#jb-sections .jb-chev, #jb-sections .jb-pn')"
+        browser.evaluate(f"{opens}.click(); ''")
+        assert browser.evaluate(f"{opens}.getAttribute('aria-expanded')") == "true", "the app is in: a press answers"
+    assert "apiFetch" not in browser.evaluate(f"document.getElementById('{view}-pane').textContent")
 
 
 @pytest.mark.parametrize("view", ["overview", "jobs"])

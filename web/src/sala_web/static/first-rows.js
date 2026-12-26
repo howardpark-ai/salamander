@@ -15,7 +15,15 @@
       if (view === "overview") overview.hand();
     },
   };
-  const urls = ["api/config", "api/prefs", "api/lane-names", view === "overview" ? "api/overview?cached=1" : "api/jobs"];
+  // until app.js is in, nothing in the view answers a press, a key or a choice: the handlers the rows and controls carry call what app.js defines, and a
+  // switch would send its change. Stopped at the window, before any of them; a link is followed as a link
+  const still = (e) => {
+    if (handed || !e.target.closest?.("#" + view + "-pane") || e.target.closest("a[href]")) return;
+    e.stopImmediatePropagation();
+    if (e.type === "click" || (e.type === "mousedown" && e.target.closest("select, input"))) e.preventDefault();   // a list that would open, a box that would take the caret
+  };
+  for (const type of ["click", "pointerdown", "mousedown", "keydown", "input", "change"]) window.addEventListener(type, still, true);
+  const urls =["api/config", "api/prefs", "api/lane-names", view === "overview" ? "api/overview?cached=1" : "api/jobs"];
   const asked = urls.map((u) => window.SalaEarly && SalaEarly(u));
   if (!asked.every(Boolean)) return;   // a link of before (after "#"), or a browser with no fetch: app.js draws as ever
   SalaI18n.apply(document);   // the page's own words in its language: i18n.js words them at DOMContentLoaded, which waits for every script below
