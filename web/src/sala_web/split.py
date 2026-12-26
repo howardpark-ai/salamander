@@ -9,6 +9,8 @@ already has, which checks the key again. The key is the caller's own header, pas
 
 What Caddy would log about a request carries its headers, the key among them, so LOG_FILTER deletes them for every logger.
 
+screen_serves() is the same placement as a question about one call: the screen role (screenrole.py) refuses whatever it says no to.
+
 No flush_interval: Caddy flushes an event stream as it is written by itself, and -1 would keep the call to a side open after the browser left.
 """
 
@@ -23,6 +25,8 @@ from . import sides as SD
 
 KEY_HEADER = "X-Stackshot-Proxy-Key"   # owner.KEY_HEADER_DEFAULT, the header the relay sends
 MOUNTS = ("/static",)                  # the routes that hold everything below them
+READS = ("GET", "HEAD")
+DOT_STEP = r"(?:^|/)\.\.?(?:/|$)"      # a "." or ".." step in a path
 # The screen routes that also take a POST. Every other screen route takes GET and HEAD; any other method goes to the sessions' listener.
 WRITES = ("/app-signin/pickup", "/app-signin/nonce", "/app-signin/google", "/app-signin/link")
 SIGNIN = "/app-signin/"
@@ -102,8 +106,22 @@ def pattern(path: str) -> str:
     return "".join(kinds[part or ""] if i % 2 else re.escape(part) for i, part in enumerate(parts))
 
 
+def _expression(paths: list[str]) -> str:
+    return "^(?:" + "|".join(pattern(path) for path in paths) + ")$"
+
+
 def _any(paths: list[str]) -> str:
-    return "`^(?:" + "|".join(pattern(path) for path in paths) + ")$`"
+    return f"`{_expression(paths)}`"
+
+
+def screen_serves(method: str, path: str, sides: dict[str, str] = SD.SIDES) -> bool:
+    """True when this call is the screens'. As the configuration below routes it: a screen route by a method it takes there, with no
+    "." or ".." step in the path and no sessions' route matching it too."""
+    screens = [p for p, side in sides.items() if side == SD.SCREEN and (method in READS or (method == "POST" and p in WRITES))]
+    sessions = [p for p, side in sides.items() if side == SD.SESSION]
+    if not screens or re.search(DOT_STEP, path) or (sessions and re.fullmatch(_expression(sessions), path)):
+        return False
+    return bool(re.fullmatch(_expression(screens), path))
 
 
 def caddyfile(door: Door, sides: dict[str, str] = SD.SIDES) -> str:
@@ -118,7 +136,7 @@ def caddyfile(door: Door, sides: dict[str, str] = SD.SIDES) -> str:
                 f"\t\tmethod {methods}\n"
                 f"\t\tpath_regexp {label} {_any(paths)}\n"
                 f"\t\tnot path_regexp {label}_sessions {_any(sessions)}\n"
-                f"\t\tnot vars_regexp {label}_dots {{http.request.uri.path}} `(?:^|/)\\.\\.?(?:/|$)`\n"
+                f"\t\tnot vars_regexp {label}_dots {{http.request.uri.path}} `{DOT_STEP}`\n"
                 f"\t}}\n")
 
     def here(match: str, *extra: str) -> str:
@@ -149,10 +167,10 @@ def caddyfile(door: Door, sides: dict[str, str] = SD.SIDES) -> str:
                            *("\t\t" + line for line in there("", "").splitlines()), "\t}"))
     for label, methods, paths, extra in (
         # the sign-in routes keep X-Forwarded-For: their per-client limits count by it
-        ("signin", "GET HEAD", [p for p in screens if p.startswith(SIGNIN)], ()),   # sign-out's GET is taken above
+        ("signin", " ".join(READS), [p for p in screens if p.startswith(SIGNIN)], ()),   # sign-out's GET is taken above
         ("signin_write", "POST", [p for p in screens if p in WRITES], ()),
         # a page load notes the caller's box for `sala where` from X-Forwarded-For, which here is the relay's address: not passed on
-        ("pages", "GET HEAD", [p for p in screens if not p.startswith(SIGNIN)], ("\theader_up -X-Forwarded-For",)),
+        ("pages", " ".join(READS), [p for p in screens if not p.startswith(SIGNIN)], ("\theader_up -X-Forwarded-For",)),
     ):
         if paths:
             matchers.append(matcher(label, methods, paths))

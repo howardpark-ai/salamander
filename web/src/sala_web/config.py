@@ -433,6 +433,18 @@ def web_state_dir() -> Path:
     return Path(_web_setting("SALA_WEB_STATE_DIR") or _state_home() / "sala-web")
 
 
+SCREEN_ROLE = "screen"
+
+
+def web_role() -> str:
+    """SALA_WEB_ROLE: "" (the default, the whole app) or "screen" (screenrole.py). Any other word stops the start: a screen machine with a
+    misspelt one would come up as the whole app."""
+    role = _web_setting("SALA_WEB_ROLE").strip()
+    if role not in ("", SCREEN_ROLE):
+        raise ValueError(f'SALA_WEB_ROLE is "screen" or unset, not {role!r}')
+    return role
+
+
 @dataclass
 class Settings:
     # SALA_WEB_SOCKET pins the socket path. Under socket activation the
@@ -440,6 +452,7 @@ class Settings:
     socket: Path = field(default_factory=lambda: Path(
         _web_setting("SALA_WEB_SOCKET") or _runtime_dir() / "sala-web" / "sala-web.sock"))
     state_dir: Path = field(default_factory=web_state_dir)
+    role: str = field(default_factory=web_role)
     # THE OLD SOCKET PATHS, kept working for one release after the units were renamed (README, *Renamed units*): at start
     # each is made a symlink to the socket it stands for, when its parent directory exists. install.sh --web and deploy.sh
     # set them (a drop-in of sala-web.service) on an install that ran the units under their old name; unset = nothing.

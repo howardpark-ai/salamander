@@ -486,7 +486,14 @@ What the second machine needs of its own, and what is lost:
 - An emergency sign-in link's session is made and held there: a call that reaches the sessions' side with only its cookie is not signed in.
 - The pages read the language and the Advanced switch from that machine's prefs, while `/api/prefs` writes on the sessions' machine.
 - A page load answered there records nothing for `sala where`.
-- Until sala-web can be told to serve the screen routes only, the process there is the whole app. This proxy sends it nothing else.
+
+Set `SALA_WEB_ROLE=screen` for the sala-web on the second machine (the environment or sala's config file, read at start):
+
+- It runs no background loop and never runs tmux.
+- It answers only what this proxy sends it, from the same placement. Any other call, `/tty/` and every websocket included, is refused
+  before a handler runs (`404`, or a closed handshake).
+- Emergency sign-in links work there as before.
+- Unset or empty is the whole app. Any other value stops the start.
 
 ## Check it
 
