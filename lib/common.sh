@@ -348,6 +348,26 @@ _tsv_col_r() {  # <var> <file> <key> <column> → that column of the row ("" for
     while [ "$k" -gt 1 ]; do [[ $row == *"$t"* ]] || { row=""; break; }; row=${row#*"$t"}; k=$((k - 1)); done
     printf -v "$1" %s "${row%%"$t"*}"
 }
+# THE SESSION TABLES' WRITES (lanes, lane pins, lane homes, the dormant record, models, compact windows).
+# tsv_locked <file> <whose> <command…> → the command under <file>.lock (30 s; bare where there is no flock); <whose> heads the
+# message printed when the lock is held.
+tsv_locked() {
+    local f=$1 whose=$2 d; shift 2; _dir "$f" d; mkdir -p "$SALA_STATE_DIR" "$d" 2>/dev/null
+    command -v flock >/dev/null 2>&1 || { "$@"; return; }
+    ( flock -w 30 3 || { echo "$whose lock is held — not written" >&2; exit 1; }; "$@" ) 3>>"$f.lock"
+}
+# tsv_table <file> put <key> <row> [sort|keep] [fix] | del <key> [fix] | mv <old> <new>: rewrite the table through a temp file and
+# mv, so a reader sees the old file or the new one; rc 1 leaves the old one. Call it under the table's lock. put drops the key's
+# rows and appends <row> (sort: then the whole table, in C order); mv renames the key in place, <new>'s own row giving way; <fix>
+# is an awk action run on every row first.
+tsv_table() {
+    local f=$1 op=$2 k=$3 t="$1.t.${BASHPID:-$$}"
+    case "$op" in
+        put) { [ -r "$f" ] && awk -F'\t' -v OFS='\t' -v s="$k" "${6:-} \$1!=s" "$f"; printf '%s\n' "$4"; } | if [ "${5:-}" = sort ]; then LC_ALL=C sort; else cat; fi > "$t" ;;
+        del) awk -F'\t' -v OFS='\t' -v s="$k" "${4:-} \$1!=s" "$f" > "$t" ;;
+        mv)  awk -F'\t' -v OFS='\t' -v o="$k" -v n="$4" '$1==n {next} $1==o {$1=n} {print}' "$f" > "$t" ;;
+    esac && mv -f "$t" "$f" || { rm -f "$t"; return 1; }
+}
 # _dir <path> <var> → dirname(path) in <var>, without a fork (every `salamander` call used to start seven dirnames while it loaded this file)
 _dir() { local p=$1; while [[ $p == ?*/ ]]; do p=${p%/}; done; case $p in /) ;; */*) p=${p%/*}; while [[ $p == ?*/ ]]; do p=${p%/}; done; p=${p:-/} ;; *) p=. ;; esac; printf -v "$2" %s "$p"; }
 # _step_lines <text> → its lines that start with STEP| (printf '%s\n' "$text" | grep '^STEP|', with no process); 1 when there is none
@@ -5770,20 +5790,17 @@ lane_running() { local l; _lane_running_r l "${1:-0}" "${2:-}"; echo "$l"; }   #
 # the writes: one editor at a time (flock on fd 3; 4 the CLI update, 5 sets, 6 the map, 7 resume, 8 inbox, 9 recycle),
 # a temp file next to the table, one line per change in lanes.log (time, op, session, old → new, who)
 lane_log() { mkdir -p "$SALA_STATE_DIR" 2>/dev/null; { printf '%s\t%s\t%s\t%s\t%s\n' "$(date -Is)" "$1" "$2" "$3" "${SALA_LEDGER_CALLER:-$(lock_who 2>/dev/null)}" >> "$SALA_LANE_LOG"; } 2>/dev/null || true; }   # the braces: a failed >> prints its error before a 2>/dev/null written after it applies
-_lane_locked() {
-    mkdir -p "$SALA_STATE_DIR" 2>/dev/null
-    command -v flock >/dev/null 2>&1 || { "$@"; return; }
-    ( flock -w 30 3 || { echo "lanes: the table's lock is held — not written" >&2; exit 1; }; "$@" ) 3>>"$SALA_LANES.lock"
-}
+_lane_locked() { tsv_locked "$SALA_LANES" "lanes: the table's" "$@"; }
+_lane_row_fix='{ if ($2 == "awsplatform") $2 = "aws-platform" }'   # a row written under the lane's old name is rewritten with it
 _lane_put() {  # <session> <lane>
-    local f="$SALA_LANES" t="$SALA_LANES.t.${BASHPID:-$$}" old raw new; _lane_row_raw_r raw "$1"; _lane_norm_r old "$raw"; _lane_norm_r new "$2"
+    local f="$SALA_LANES" old raw new; _lane_row_raw_r raw "$1"; _lane_norm_r old "$raw"; _lane_norm_r new "$2"
     [ "$raw" = "$new" ] && return 0   # the file already says exactly this (an old name in the row is not "already": it is rewritten below)
-    { [ -r "$f" ] && awk -F'\t' -v OFS='\t' -v s="$1" '$1!=s { if ($2 == "awsplatform") $2 = "aws-platform"; print }' "$f"; printf '%s\t%s\n' "$1" "$new"; } | LC_ALL=C sort > "$t" && mv -f "$t" "$f" || { rm -f "$t"; echo "lanes: could not write $f" >&2; return 1; }
+    tsv_table "$f" put "$1" "$1"$'\t'"$new" sort "$_lane_row_fix" || { echo "lanes: could not write $f" >&2; return 1; }
     [ "$old" = "$new" ] || lane_log set "$1" "${old:-(default)} → $new"
 }
 _lane_del() {  # <session>
-    local t="$SALA_LANES.t.${BASHPID:-$$}" old; old=$(lane_row "$1"); [ -n "$old" ] || return 0
-    awk -F'\t' -v OFS='\t' -v s="$1" '$1!=s { if ($2 == "awsplatform") $2 = "aws-platform"; print }' "$SALA_LANES" > "$t" && mv -f "$t" "$SALA_LANES" || { rm -f "$t"; return 1; }
+    local old; old=$(lane_row "$1"); [ -n "$old" ] || return 0
+    tsv_table "$SALA_LANES" del "$1" "$_lane_row_fix" || return 1
     lane_log drop "$1" "$old → (default)"
 }
 _lane_mv() { local l; l=$(lane_row "$1"); [ -n "$l" ] || return 0; _lane_del "$1" && _lane_put "$2" "$l"; }   # <old> <new>
@@ -5821,19 +5838,14 @@ pinned_skip_note() { local p; p=$(lane_pin_of "${1:-}"); [ -n "$p" ] || return 1
 pinned_moving_note() { local p; p=$(lane_pin_of "${1:-}"); [ -n "$p" ] || return 1; printf 'pinned to %s, moving as asked: %s\n' "$p" "$1"; }
 PIN_MOVE=(); PIN_SKIP=()
 lane_pins_split() { PIN_MOVE=(); PIN_SKIP=(); local s; for s in "$@"; do if lane_is_pinned "$s"; then PIN_SKIP+=("$s"); else PIN_MOVE+=("$s"); fi; done; return 0; }
-_lane_pin_locked() {
-    mkdir -p "$(dirname -- "$SALA_LANE_PINS")" 2>/dev/null
-    command -v flock >/dev/null 2>&1 || { "$@"; return; }
-    ( flock -w 30 3 || { echo "lanes: the pin list's lock is held — not written" >&2; exit 1; }; "$@" ) 3>>"$SALA_LANE_PINS.lock"
-}
+_lane_pin_locked() { tsv_locked "$SALA_LANE_PINS" "lanes: the pin list's" "$@"; }
 _lane_pin_put() {  # <session> <lane>: replace the session's row (comments and other rows kept)
-    local f="$SALA_LANE_PINS" t="$SALA_LANE_PINS.t.${BASHPID:-$$}"
-    { [ -r "$f" ] && awk -F'\t' -v s="$1" '$1!=s' "$f"; printf '%s\t%s\n' "$1" "$2"; } > "$t" && mv -f "$t" "$f" || { rm -f "$t"; echo "lanes: could not write $f" >&2; return 1; }
+    tsv_table "$SALA_LANE_PINS" put "$1" "$1"$'\t'"$2" || { echo "lanes: could not write $SALA_LANE_PINS" >&2; return 1; }
     lane_log pin "$1" "pinned to $2"
 }
 _lane_pin_del() {  # <session>
-    local f="$SALA_LANE_PINS" t="$SALA_LANE_PINS.t.${BASHPID:-$$}"; lane_is_pinned "$1" || return 0
-    awk -F'\t' -v s="$1" '$1!=s' "$f" > "$t" && mv -f "$t" "$f" || { rm -f "$t"; return 1; }
+    lane_is_pinned "$1" || return 0
+    tsv_table "$SALA_LANE_PINS" del "$1" || return 1
     lane_log unpin "$1" "pin removed"
 }
 _lane_pin_mv() { local l; l=$(lane_pin_of "$1"); [ -n "$l" ] || return 0; _lane_pin_del "$1" && _lane_pin_put "$2" "$l"; }   # <old> <new>
@@ -5881,22 +5893,18 @@ lane_fallback_pick() {  # <lane> → the fallback lane on stdout, 0; or why ther
     if out=$(lane_out "$f"); then echo "the $(lane_label "$l") lane's fallback, $(lane_label "$f"), is not ready: $(paste -sd';' - <<< "$out" | sed 's/;/; /g')"; return 1; fi
     printf '%s\n' "$f"
 }
-_lane_home_locked() {
-    mkdir -p "$SALA_STATE_DIR" 2>/dev/null
-    command -v flock >/dev/null 2>&1 || { "$@"; return; }
-    ( flock -w 30 3 || { echo "lanes: the home record's lock is held — not written" >&2; exit 1; }; "$@" ) 3>>"$SALA_LANE_HOME.lock"
-}
+_lane_home_locked() { tsv_locked "$SALA_LANE_HOME" "lanes: the home record's" "$@"; }
 lane_home() { local _h=""; [ -n "${1:-}" ] && [ -r "$SALA_LANE_HOME" ] && _tsv_col_r _h "$SALA_LANE_HOME" "$1" 2; _lane_norm_r _h "$_h"; printf '%s\n' "$_h"; }   # <session> → the lane a fallback moved it off, or nothing
 lane_home_model() { local _m=""; [ -n "${1:-}" ] && [ -r "$SALA_LANE_HOME" ] && _tsv_col_r _m "$SALA_LANE_HOME" "$1" 4; [ "$_m" = - ] && _m=""; printf '%s\n' "$_m"; }   # <session> → the model it had before the fallback changed it
 _lane_home_put() {  # <session> <home> <model or -> — the FIRST home stays (a second move does not make the fallback its home)
-    local f="$SALA_LANE_HOME" t="$SALA_LANE_HOME.t.${BASHPID:-$$}"
+    local f="$SALA_LANE_HOME"
     [ -z "$(lane_home "$1")" ] || return 0
-    { [ -r "$f" ] && cat "$f"; printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$(lane_iso "$(date +%s)")" "${3:--}"; } | LC_ALL=C sort > "$t" && mv -f "$t" "$f" || { rm -f "$t"; echo "lanes: could not write $f" >&2; return 1; }
+    tsv_table "$f" put "$1" "$1"$'\t'"$2"$'\t'"$(lane_iso "$(date +%s)")"$'\t'"${3:--}" sort || { echo "lanes: could not write $f" >&2; return 1; }
     lane_log home "$1" "home $2 (moved by the lane fallback)"
 }
 _lane_home_del() {  # <session>
-    local t="$SALA_LANE_HOME.t.${BASHPID:-$$}" old; old=$(lane_home "$1"); [ -n "$old" ] || return 0
-    awk -F'\t' -v s="$1" '$1!=s' "$SALA_LANE_HOME" > "$t" && mv -f "$t" "$SALA_LANE_HOME" || { rm -f "$t"; return 1; }
+    local old; old=$(lane_home "$1"); [ -n "$old" ] || return 0
+    tsv_table "$SALA_LANE_HOME" del "$1" || return 1
     lane_log home "$1" "home $old cleared"
 }
 _lane_home_mv() { local h m; h=$(lane_home "$1"); [ -n "$h" ] || return 0; m=$(lane_home_model "$1"); _lane_home_del "$1" && _lane_home_put "$2" "$h" "${m:--}"; }   # <old> <new>
@@ -6745,15 +6753,12 @@ lane_sessions_on() {  # <lane> → the sessions recorded on it (lanes.tsv and th
     done
     return 0
 }
-_lane_state_locked() {
-    mkdir -p "$SALA_STATE_DIR" 2>/dev/null
-    command -v flock >/dev/null 2>&1 || { "$@"; return; }
-    ( flock -w 30 3 || { echo "lanes: the dormant record's lock is held — not written" >&2; exit 1; }; "$@" ) 3>>"$SALA_LANE_STATE.lock"
-}
+_lane_state_locked() { tsv_locked "$SALA_LANE_STATE" "lanes: the dormant record's" "$@"; }
 _lane_state_put() {  # <lane> <state> <reason> <since iso> <posted iso> <by> [until iso]: replace the lane's row (the until column is written only when given)
-    local f="$SALA_LANE_STATE" t="$SALA_LANE_STATE.t.${BASHPID:-$$}"
-    { [ -r "$f" ] && awk -F'\t' -v OFS='\t' -v l="$1" '{ if ($1 == "awsplatform") $1 = "aws-platform"; else if ($1 == "max") $1 = "subscription-1"; else if ($1 == "team") $1 = "subscription-2" } $1!=l' "$f"; printf '%s\t%s\t%s\t%s\t%s\t%s' "$1" "$2" "$3" "$4" "$5" "$6"; [ -z "${7:-}" ] || printf '\t%s' "$7"; printf '\n'; } | LC_ALL=C sort > "$t" \
-        && mv -f "$t" "$f" || { rm -f "$t"; echo "lanes: could not write $f" >&2; return 1; }
+    local f="$SALA_LANE_STATE" row="$1"$'\t'"$2"$'\t'"$3"$'\t'"$4"$'\t'"$5"$'\t'"$6"
+    [ -z "${7:-}" ] || row+=$'\t'"$7"
+    tsv_table "$f" put "$1" "$row" sort '{ if ($1 == "awsplatform") $1 = "aws-platform"; else if ($1 == "max") $1 = "subscription-1"; else if ($1 == "team") $1 = "subscription-2" }' \
+        || { echo "lanes: could not write $f" >&2; return 1; }
 }
 _lane_state_clean() { printf '%s' "$1" | tr '\t\r\n' '   ' | sed 's/  */ /g; s/^ //; s/ $//'; }
 _lane_dormant_set() {  # <lane> <reason> <by> <since epoch> [until epoch] → 0 set now, 3 it was dormant already (nothing changes), 1 not written
@@ -6893,20 +6898,16 @@ model_batch_shape() {
 model_row() { local _m _e; [ -n "${1:-}" ] && [ -r "$SALA_MODELS" ] || return 0; _tsv_row_r _m "$SALA_MODELS" "$1"; [ -n "$_m" ] || return 0; _tsv_col_r _e "$SALA_MODELS" "$1" 3; _tsv_col_r _m "$SALA_MODELS" "$1" 2; printf '%s\t%s\n' "$_m" "$_e"; }   # <session> → "<model>\t<effort or ->", or nothing
 model_log() { mkdir -p "$SALA_STATE_DIR" 2>/dev/null; { printf '%s\t%s\t%s\t%s\t%s\n' "$(date -Is)" "$1" "$2" "$3" "${SALA_LEDGER_CALLER:-$(lock_who 2>/dev/null)}" >> "$SALA_MODEL_LOG"; } 2>/dev/null || true; }
 # the writes as the lanes' (one editor at a time on fd 3, a temp file next to the table, mv): a lock file of its own
-_model_locked() {
-    mkdir -p "$SALA_STATE_DIR" 2>/dev/null
-    command -v flock >/dev/null 2>&1 || { "$@"; return; }
-    ( flock -w 30 3 || { echo "models: the table's lock is held — not written" >&2; exit 1; }; "$@" ) 3>>"$SALA_MODELS.lock"
-}
+_model_locked() { tsv_locked "$SALA_MODELS" "models: the table's" "$@"; }
 _model_put() {  # <session> <model> <effort or ->
-    local f="$SALA_MODELS" t="$SALA_MODELS.t.${BASHPID:-$$}" old new; old=$(model_row "$1"); new=$(printf '%s\t%s' "$2" "$3")
+    local f="$SALA_MODELS" old new; old=$(model_row "$1"); new=$(printf '%s\t%s' "$2" "$3")
     [ "$old" = "$new" ] && return 0
-    { [ -r "$f" ] && awk -F'\t' -v s="$1" '$1!=s' "$f"; printf '%s\t%s\t%s\n' "$1" "$2" "$3"; } | LC_ALL=C sort > "$t" && mv -f "$t" "$f" || { rm -f "$t"; echo "models: could not write $f" >&2; return 1; }
+    tsv_table "$f" put "$1" "$1"$'\t'"$2"$'\t'"$3" sort || { echo "models: could not write $f" >&2; return 1; }
     model_log set "$1" "$(printf '%s' "${old:-(transcript)}" | tr '\t' /) → $2/$3"
 }
 _model_del() {  # <session>
-    local t="$SALA_MODELS.t.${BASHPID:-$$}" old; old=$(model_row "$1"); [ -n "$old" ] || return 0
-    awk -F'\t' -v s="$1" '$1!=s' "$SALA_MODELS" > "$t" && mv -f "$t" "$SALA_MODELS" || { rm -f "$t"; return 1; }
+    local old; old=$(model_row "$1"); [ -n "$old" ] || return 0
+    tsv_table "$SALA_MODELS" del "$1" || return 1
     model_log drop "$1" "$(printf '%s' "$old" | tr '\t' /) → (transcript)"
 }
 _model_mv() { local r; r=$(model_row "$1"); [ -n "$r" ] || return 0; _model_del "$1" && _model_put "$2" "$(cut -f1 <<< "$r")" "$(cut -f2 <<< "$r")"; }   # <old> <new>
@@ -6944,9 +6945,8 @@ _rename_locked() {  # <lock file> <command…> → the command under flock on th
 }
 # compact.tsv rows are "<session>\t<tokens>"; NEW's own row, if any, gives way to OLD's
 _compact_mv() {
-    local t="$SALA_COMPACT.t.${BASHPID:-$$}"
     awk -F'\t' -v o="$1" '$1==o {f=1} END {exit !f}' "$SALA_COMPACT" || return 0
-    awk -F'\t' -v OFS='\t' -v o="$1" -v n="$2" '$1==n {next} $1==o {$1=n} {print}' "$SALA_COMPACT" > "$t" && mv -f "$t" "$SALA_COMPACT" || { rm -f "$t"; return 1; }
+    tsv_table "$SALA_COMPACT" mv "$1" "$2"
 }
 compact_rename() { [ -r "$SALA_COMPACT" ] || return 0; _rename_locked "$SALA_COMPACT.lock" _compact_mv "$1" "$2"; }   # <old> <new>
 # key=value state files (the watch's salamander-watch.state, stuck.state): a key is "<prefix>.<name made safe by _key_r>", with ".<field>" after it
