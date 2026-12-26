@@ -19,7 +19,7 @@
    Text built in script calls tl() when it is drawn and is drawn again on a language change: a module that keeps what it drew
    registers a function with SalaI18n.onChange(fn) that draws it again from what it already holds (no new request). */
 const SalaI18n = (() => {
-  // the table the page does not draw with may come after this file (app.js SalaLate); the Korean one has every English key, so a Korean page needs no fallback meanwhile
+  // the table the page does not draw with may come after this file (app.js SalaLate), and setLang waits for it
   const tables = { get en() { return window.SALA_I18N_EN || {}; }, get ko() { return window.SALA_I18N_KO || {}; } };
   const LOCALE = { en: "en-US", ko: "ko-KR" };
   const PLURAL = { en: (n) => (n === 1 ? "one" : "other"), ko: () => "other" };
@@ -70,14 +70,33 @@ const SalaI18n = (() => {
   function paintToggle() {
     for (const b of document.querySelectorAll(".side-lang [data-lang]")) b.setAttribute("aria-pressed", String(b.dataset.lang === lang));
   }
-  function setLang(next) {
-    next = norm(next);
-    if (next === lang) return false;
-    lang = next;
+  // a language is shown once its words are in; until then the page keeps the one it shows, so that no key stands where a word should
+  let wanted = lang, then;
+  const loaded = (lng) => !!window["SALA_I18N_" + lng.toUpperCase()];
+  function take() {
+    if (wanted === lang || !loaded(wanted)) return;
+    lang = wanted;
     document.documentElement.setAttribute("lang", lang);
     repaint();
-    return true;
+    if (then) then();
   }
+  // the file is asked for anew on every choice, so one that failed is tried again
+  function ask(lng) {
+    const file = "static/i18n-" + lng + ".js";
+    const tag = document.querySelector('script[src^="' + file + '"], script[data-src^="' + file + '"]');
+    if (!tag) return;
+    const script = document.createElement("script");
+    script.src = (tag.getAttribute("src") || tag.dataset.src).replace(/&r=\d+$/, "") + "&r=" + Date.now();
+    document.head.append(script);
+  }
+  // `after` runs once the page has changed to the language, now or when its words arrive; the last choice is the one that counts
+  function setLang(next, after) {
+    wanted = norm(next);
+    then = after;
+    if (wanted !== lang && !loaded(wanted)) ask(wanted);
+    else take();
+  }
+  document.addEventListener("load", take, true);   // heard for every file: the words may come by the page's own tag, by a retry or by ask()
   function repaint() {
     apply(document);
     paintToggle();

@@ -122,7 +122,7 @@ const state = {
   es: null,             // EventSource
   defaultScope: "",     // the scope a new project starts in (api/config)
   scopes: [],           // this box's scopes (api/config) and other, each with its project groups; Unregistered last
-  prefs: { scopeOrder: [], groupOrder: [], sessionOrder: [], collapsed: [], laneOrder: [], agentsGroup: "", agentsFolded: [], showAll: false, showSleeping: false, unreadOnly: false, showTools: false, shellHeight: 300, lang: "en" },  // server-side (api/prefs): follows the owner
+  prefs: { scopeOrder: [], groupOrder: [], sessionOrder: [], collapsed: [], laneOrder: [], agentsGroup: "", agentsFolded: [], showAll: false, showSleeping: false, unreadOnly: false, showTools: false, shellHeight: 300, lang: SalaI18n.lang },  // server-side (api/prefs): follows the owner
   prefsNote: "",
   tab: "chat",
   terminalUrl: ((u) => u.pathname + u.search)(new URL("tty/?arg=", document.baseURI)),   // "/tty/?arg=" at the root, under a path prefix the prefix first (the page's <base>); api/config's terminalUrl replaces it
@@ -443,17 +443,16 @@ const userNodes = (text) => SalaUserLists.nodes(text, linkNodes);
 
 /* ---------- prefs ---------- */
 async function loadPrefs() {
-  const served = SalaI18n.lang;
   try {
     const r = await apiFetch("api/prefs", { cache: "no-store" });
     if (r.ok) Object.assign(state.prefs, await r.json());
   } catch { /* defaults */ }
-  SalaI18n.setLang(state.prefs.lang);   // the server holds the choice: another device may have changed it since this page was served
-  // the chat's thread may be on screen already, drawn on the defaults (SalaThreadLayer.early): its footers follow the saved switch now, and, in another
-  // language, its messages are drawn again for the words no attribute rewrites
+  // the server holds the choice: another device may have changed it since this page was served. The chat's thread may be on screen already, drawn on the
+  // defaults (SalaThreadLayer.early): in another language its messages are drawn again for the words no attribute rewrites
+  SalaI18n.setLang(state.prefs.lang, () => window.SalaThreadLayer && SalaThreadLayer.reword());
+  // that thread's footers follow the saved switch now
   markAdvanced();
   markWrappedLinks($("#chat"));
-  if (SalaI18n.lang !== served && window.SalaThreadLayer) SalaThreadLayer.reword();
 }
 async function savePrefs(patch) {
   Object.assign(state.prefs, patch);
@@ -5607,8 +5606,6 @@ document.addEventListener("click", (e) => { if (!e.target.closest("#top-tools, #
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing) { setTopMenu(false); closeTopLayer(); } });
 function setPlaceholder() { if (composer) cm6Composer.setPlaceholder(composer, placeholderFor()); }
 SalaLate.then(() => { mountComposer(); paintComposerWords(); });
-const lateWords = !window.SALA_I18N_KO ? "ko" : !window.SALA_I18N_EN ? "en" : "";
-if (lateWords) SalaLate.then(() => { if (SalaI18n.lang === lateWords) SalaI18n.repaint(); });  // switched to the other language before its words were in
 window.matchMedia("(max-width: 760px)").addEventListener("change", setPlaceholder);
 touchMode.addEventListener("change", setPlaceholder);
 $("#show-back").addEventListener("change", (e) => { savePrefs({ showAll: e.target.checked }); renderSidebar(); });
@@ -5991,7 +5988,7 @@ function paintBrand(suffix) {
 for (const b of document.querySelectorAll(".side-lang [data-lang]")) {
   b.addEventListener("click", () => {
     const next = SalaI18n.norm(b.dataset.lang);
-    if (next === SalaI18n.lang) return;
+    if (next === SalaI18n.lang && next === state.prefs.lang) return;
     SalaI18n.setLang(next);
     savePrefs({ lang: next });
   });
