@@ -21,6 +21,7 @@ from sala_web.app import STATIC
 from test_first_load_ui import KO_WORDS, RAW_KEYS, STILL_KOREAN
 from test_jobs_page_ui import STUB as JOBS, rows_of
 from test_overview_columns import STUB as AGENTS
+from test_pull_refresh_ui import COUNT_FETCHES, drag, pull
 
 AGENT_ROWS = "#sp-table tbody tr"
 MIDDLE = (900, 800)   # a wide screen narrow enough for the sidebar to start folded
@@ -55,14 +56,14 @@ def save(served, **prefs):
     urllib.request.urlopen(req, timeout=10).read()
 
 
-def open_held(browser, served, view, size):
-    """The page with the body's script files held back: what is on screen was drawn by what the page holds itself."""
+def open_held(browser, served, view, size, scripts=BODY_SCRIPTS):
+    """The page with the body's script files held back (`scripts`: only these): what is on screen was drawn by what the page holds itself."""
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": AGENTS if view == "overview" else JOBS})
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": FRAMES_JS % (ROWS_JS, json.dumps(selector(view)))})
     browser.width, browser.height = size
     browser.send("Emulation.setDeviceMetricsOverride", {"width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": size[0] < 700})
-    browser.send("Fetch.enable", {"patterns": [{"urlPattern": f"*/static/{name}\\?*"} for name in BODY_SCRIPTS]})
+    browser.send("Fetch.enable", {"patterns": [{"urlPattern": f"*/static/{name}\\?*"} for name in scripts]})
     browser.send("Page.navigate", {"url": served["url"] + "/" + view})
 
 
@@ -183,6 +184,33 @@ def test_nothing_in_the_view_answers_until_the_app_is_in(served, browser, view, 
         browser.evaluate(f"{opens}.click(); ''")
         assert browser.evaluate(f"{opens}.getAttribute('aria-expanded')") == "true", "the app is in: a press answers"
     assert "apiFetch" not in browser.evaluate(f"document.getElementById('{view}-pane').textContent")
+
+
+@pytest.mark.parametrize("view", ["overview", "jobs"])
+def test_a_pull_before_the_app_is_in_does_nothing(served, browser, view):
+    """v3-pull.js is in before app.js and listens on the panes, and what it would read is app.js's. The finger still scrolls, and a pull reads once the app is in."""
+    put_advanced(served, True)
+    open_held(browser, served, view, PHONE, scripts=["app.js"])
+    pane = f"document.getElementById('{view}-pane')"
+    idle = "document.getElementById('v3-pull').hidden"
+    try:
+        browser.touch()
+        assert wait_for(browser, f"performance.getEntriesByName('{view}:rows').length === 1 && !!document.getElementById('v3-pull')", 20.0)
+        pull(browser, f"#{view}-pane")
+        assert browser.evaluate(idle), browser.evaluate(f"{pane}.textContent.slice(0, 200)")
+        if view == "overview":   # a pull that starts on a row's link
+            drag(browser, *browser.evaluate("(() => { const r = document.querySelector('#sp-table tbody a[href]').getBoundingClientRect(); return [r.left + 4, r.top + r.height / 2]; })()"), dy=240)
+            assert browser.evaluate(idle), "from a link"
+        assert "apiFetch" not in browser.evaluate(f"{pane}.textContent") and browser.evaluate(f"{pane}.scrollTop") == 0
+        drag(browser, PHONE[0] / 2, PHONE[1] * 0.7, dy=-300)
+        assert wait_for(browser, f"{pane}.scrollTop > 0", 5.0), "a finger still scrolls"
+    finally:
+        release(browser, view)
+    browser.settle()
+    time.sleep(1.0)   # a scroll the drag left moving
+    browser.evaluate(f"{pane}.scrollTop = 0; " + COUNT_FETCHES)
+    pull(browser, f"#{view}-pane")
+    assert wait_for(browser, f"window.__f.some((u) => u.includes('api/{view}'))", 5.0), "the app is in: a pull reads"
 
 
 @pytest.mark.parametrize("view", ["overview", "jobs"])
