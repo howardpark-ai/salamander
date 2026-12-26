@@ -184,8 +184,8 @@ before=$(sum)
 out=$(bash "$SALA" machines 2>&1); rc=$?
 [ "$rc" = 0 ] && ok "sala machines: exit 0" || bad "sala machines exit $rc: $out"
 n=$(printf '%s\n' "$out" | grep -c '^example-')
-[ "$n" = 7 ] && ok "one line for each of the seven machines" || bad "lines: $n in: $out"
-case "$out" in *"example-delta"*retired*) ok "the retired machine says so" ;; *) bad "retired not shown: $out" ;; esac
+[ "$n" = 6 ] && ok "one line for each of the six machines that are not retired" || bad "lines: $n in: $out"
+case "$out" in *"example-delta"*|*retired*) bad "a retired machine is listed: $out" ;; *) ok "the retired machine is not listed" ;; esac
 case "$out" in *"sala-host"*"stackshot-host"*) ok "the host roles are shown" ;; *) bad "roles not shown: $out" ;; esac
 case "$out" in *"not read"*) bad "a file reported unread on a full fleet: $out" ;; *) ok "no 'not read' line when every file was read" ;; esac
 js=$(bash "$SALA" machines --json 2>&1); rc=$?

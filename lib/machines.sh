@@ -7,8 +7,8 @@ machines_usage() {
     cat <<'USAGE'
 usage: sala machines [--json]
 
-  Lists the fleet's machines, one line each: name, board letter, hostname, ssh alias, the host roles it holds (sala-host, stackshot-host), whether it is
-  retired, and which of the machine files name it. A machine one file names and another does not is still listed, with the missing parts shown as a dash.
+  Lists the fleet's machines, one line each: name, board letter, hostname, ssh alias, the host roles it holds (sala-host, stackshot-host)
+  and which of the machine files name it. A retired machine is not listed (--json keeps it, marked). A machine one file names and another does not is still listed, with the missing parts shown as a dash.
   A last line "not read: ..." names a file that was looked for and could not be read.
   The names file's rows are `<os hostname> TAB <fleet name> TAB <board letter> [TAB <status> [TAB <tags>]]`: a `-` letter is a machine with no board letter, the
   status is active (or absent) or retired, the tags are a comma list (`-` for none; kept in --json as "tags", otherwise unused).

@@ -31,7 +31,7 @@ def card(d: dict, name: str) -> dict:
 
 
 def rows(d: dict, name: str) -> list[tuple]:
-    return [(r["package"], r["version"], r["state"], r["text"]) for r in card(d, name)["rows"]]
+    return [(r["package"], r["version"], r["state"], r["latest"]) for r in card(d, name)["rows"]]
 
 
 # ── which machines, in which order ───────────────────────────────────────────
@@ -46,7 +46,7 @@ def test_the_order_is_the_lists_not_the_publishers():
     with world() as w:
         d = collect(w, toml={"fleet": {"publisher_letter": "b"}})
     assert [c["name"] for c in d["machines"]["cards"]] == ["alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host", "zeta-host"]
-    assert card(d, "beta-box")["follow"]["text"] == "the machine the others follow"   # the publisher is the machine the others follow, whichever letter it has
+    assert card(d, "beta-box")["follow"]["kind"] == "publisher"   # the publisher is the machine the others follow, whichever letter it has
 
 
 def test_a_stale_ssh_hosts_key_in_the_settings_or_in_versions_json_is_ignored_and_the_list_alone_decides():
@@ -59,7 +59,7 @@ def test_a_stale_ssh_hosts_key_in_the_settings_or_in_versions_json_is_ignored_an
         vf.write_text(json.dumps(v))
         d = collect(w, toml={"fleet": {"publisher_letter": "a"}, "machines_panel": {"ssh_hosts": ["stale-host", "solo-host", "eps-host"]}})
     assert [c["name"] for c in d["machines"]["cards"]] == [c["name"] for c in before["machines"]["cards"]]
-    assert rows(d, "eps-host") == rows(before, "eps-host") == [("claude code", "2.1.1", "update", "→ 2.1.5")]   # the fleet's row, not a host's 9.9.9
+    assert rows(d, "eps-host") == rows(before, "eps-host") == [("claude code", "2.1.1", "update", "2.1.5")]   # the fleet's row, not a host's 9.9.9
 
 
 def test_a_fleet_state_name_beats_the_names_file_and_a_letter_with_no_name_is_not_a_card():
@@ -88,7 +88,7 @@ def test_a_machine_the_list_names_with_no_letter_takes_the_letter_the_fleet_stat
     assert [(e.name, e.letter) for e in order][:5] == [("alpha-box", "a"), ("beta-box", "b"), ("gamma-box", "c"), ("theta-box", "t"), ("delta-box", "d")]
     assert names.count("theta-box") == 1 and names.index("theta-box") == 3     # one card, in the list's position
     assert online(d, "theta-box") is True                                      # its machine.json check-in, a minute old
-    assert rows(d, "theta-box") == [("claude code", "2.1.0", "update", "→ 2.1.5")]
+    assert rows(d, "theta-box") == [("claude code", "2.1.0", "update", "2.1.5")]
     assert card(d, "theta-box")["alert"] is True and card(d, "theta-box")["alerts"]   # its failed update reaches the card
 
 
@@ -96,16 +96,16 @@ def test_a_machine_the_list_names_with_no_letter_takes_the_letter_the_fleet_stat
 def test_the_fleet_rows_say_latest_update_or_offline_by_the_numbers_and_the_pullers_state():
     with world() as w:
         d = collect(w)
-    assert rows(d, "alpha-box") == [("claude code", "2.1.5", "latest", "latest ✓"), ("gbrain", "0.5.0", "update", "→ 0.6.0")]   # a package of the publisher alone shows there
-    assert rows(d, "beta-box") == [("claude code", "2.1.2", "update", "→ 2.1.5")]                                                # and not on another machine
-    assert rows(d, "delta-box") == [("claude code", "2.1.5", "offline", "offline")]                                               # its puller is not checking in
+    assert rows(d, "alpha-box") == [("claude code", "2.1.5", "latest", "2.1.5"), ("gbrain", "0.5.0", "update", "0.6.0")]   # a package of the publisher alone shows there
+    assert rows(d, "beta-box") == [("claude code", "2.1.2", "update", "2.1.5")]                                                # and not on another machine
+    assert rows(d, "delta-box") == [("claude code", "2.1.5", "offline", "2.1.5")]                                               # its puller is not checking in
     assert rows(d, "gamma-box") == []
 
 
 def test_a_machine_with_a_letter_shows_the_fleets_row_and_one_with_none_shows_no_row():
     with world() as w:
         d = collect(w)
-    assert rows(d, "eps-host") == [("claude code", "2.1.1", "update", "→ 2.1.5")]
+    assert rows(d, "eps-host") == [("claude code", "2.1.1", "update", "2.1.5")]
     assert rows(d, "zeta-host") == []
 
 
@@ -124,15 +124,22 @@ def online(d: dict, name: str):
     return card(d, name)["online"]
 
 
-def test_a_retired_machine_is_the_last_card_greyed_with_no_online_reading_and_a_machine_known_by_name_alone_is_a_card():
+def test_a_retired_machine_is_no_card_whatever_its_old_state_says_and_a_machine_known_by_name_alone_is_one():
     with world() as w:
-        w.names.write_text(w.names.read_text() + "# g = ghost-box, retired (its letter stays reserved)\n")
-        list_file(w, "a", [listed("ghost-box", w.now, online=True)])   # even a fresh list reading says nothing for a retired machine
+        w.names.write_text(w.names.read_text() + "# g = ghost-box, retired (its letter stays reserved)\nold-os\told-box\th\tretired\n")
+        list_file(w, "a", [listed("ghost-box", w.now, online=True)])
+        for letter, name in (("g", "ghost-box"), ("h", "old-box-renamed")):   # a fleet state the retired machines left behind
+            (w.state / "clients" / "fleet" / letter).mkdir()
+            (w.state / "clients" / "fleet" / letter / "machine.json").write_text(json.dumps({"letter": letter, "fleet": name}))
         d = collect(w)
-    assert [c["name"] for c in d["machines"]["cards"]] == ["alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host", "zeta-host", "ghost-box"]
-    ghost = card(d, "ghost-box")
-    assert ghost["retired"] is True and ghost["online"] is None and ghost["rows"] == []
-    assert all(card(d, n)["retired"] is False for n in ("alpha-box", "zeta-host"))
+    assert [c["name"] for c in d["machines"]["cards"]] == ["alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host", "zeta-host"]
+
+
+def test_a_live_row_outweighs_an_old_retired_comment_of_the_same_name():
+    with world() as w:
+        w.names.write_text(w.names.read_text() + "# g = beta-box, retired (set up again since)\n")
+        d = collect(w)
+    assert "beta-box" in [c["name"] for c in d["machines"]["cards"]]
 
 
 def test_the_puller_decides_online_when_it_and_the_list_disagree():
@@ -167,7 +174,7 @@ def test_a_list_older_than_its_age_limit_gives_neither_online_nor_versions_and_t
         list_file(w, "a", [listed("gamma-box", w.now, age=100, online=True, versions={"claude": "2.1.9"})])
         list_file(w, "b", [listed("gamma-box", w.now, age=30, online=False)])
         d = collect(w)
-    assert online(d, "gamma-box") is False and rows(d, "gamma-box") == [("claude", "2.1.9", "unknown", "latest unknown")]   # versions come from the newest entry that has any
+    assert online(d, "gamma-box") is False and rows(d, "gamma-box") == [("claude", "2.1.9", "unknown", "")]   # versions come from the newest entry that has any
 
 
 def test_the_lists_versions_fill_only_a_machine_with_none_from_a_puller_and_an_empty_list_blanks_nothing():
@@ -178,7 +185,7 @@ def test_the_lists_versions_fill_only_a_machine_with_none_from_a_puller_and_an_e
         d = collect(w)
     for n in ("alpha-box", "beta-box", "delta-box", "eps-host"):
         assert rows(d, n) == rows(before, n) and rows(d, n)              # the puller's rows, as before, none replaced or blanked
-    assert rows(d, "gamma-box") == [("claude", "2.1.9", "unknown", "latest unknown"), ("sala", "abc1234", "unknown", "latest unknown")]
+    assert rows(d, "gamma-box") == [("claude", "2.1.9", "unknown", ""), ("sala", "abc1234", "unknown", "")]
     assert rows(before, "gamma-box") == []
 
 
@@ -229,17 +236,18 @@ def test_a_failed_setup_and_a_failed_update_are_lines_in_the_card_and_mark_it_an
         d = collect(w)
     b = card(d, "beta-box")
     assert b["alert"] is True
-    assert [(a["kind"], a["detail"]) for a in b["alerts"]] == [("setup", "step 4"), ("update", "claude code 2.1.2")]   # gbrain failed once, then succeeded: not listed
+    assert [(a["kind"], a.get("step") or a.get("what")) for a in b["alerts"]] == [("setup", "4"), ("update", "claude code")]   # gbrain failed once, then succeeded: not listed
     setup, upd = b["alerts"]
-    assert setup["tip"].startswith("setup failed at step 4 ") and "+04" in setup["tip"] and "TOKEN=***" in setup["tip"] and "abc123secret" not in setup["tip"]
-    assert upd["tip"].startswith("claude code update 2.1.1 → 2.1.2 failed ") and upd["tip"].endswith(": network down")   # the later attempt's reason
+    assert setup["at"] and "TOKEN=***" in setup["reason"] and "abc123secret" not in setup["reason"]
+    assert (upd["from"], upd["to"], upd["reason"]) == ("2.1.1", "2.1.2", "network down")   # the later attempt's reason
     assert all(not card(d, n)["alert"] and card(d, n)["alerts"] == [] for n in ("alpha-box", "gamma-box", "delta-box", "eps-host"))
 
 
 def test_a_malformed_machine_view_has_no_alerts_and_does_not_stop_the_card():
     assert M.machine_alerts({"setup": "text", "updates": "text"}) == (None, [])
     assert M.machine_alerts({"setup": {"ok": True}, "updates": [1, {"what": ""}, {"what": "x", "ok": False}]}) == (None, [{"what": "x", "ok": False}])
-    assert M.card_alerts({"updates": [{"what": "x", "ok": False, "at": "not a time"}]}, 0.0)[0]["tip"] == "x update failed at an unknown time: no reason given"
+    got = M.card_alerts({"updates": [{"what": "x", "ok": False, "at": "not a time"}]})[0]
+    assert got["at"] is None and got["reason"] == ""
 
 
 # ── a box's stackshot checkout is judged by where the box is ─────────────────
@@ -310,8 +318,8 @@ def test_the_card_goes_red_and_clears_by_itself_as_the_boxes_commit_and_the_serv
             return card(collect(w), "gamma-box")
 
         red = write(SC_OLD, SC_NEW)
-        assert red["alert"] is True and [(a["kind"], a["detail"]) for a in red["alerts"]] == [("update", "stackshot checkout " + SC_NEW[:12])]
-        assert "is not on origin" in red["alerts"][0]["tip"]
+        assert red["alert"] is True and [(a["kind"], a["what"], a["to"]) for a in red["alerts"]] == [("update", "stackshot checkout", SC_NEW[:12])]
+        assert "is not on origin" in red["alerts"][0]["reason"]
         green = write(SC_NEW, SC_NEW)
         assert green["alert"] is False and green["alerts"] == []                               # the failed attempt is still on record; the card no longer shows it
         assert write(SC_NEW, SC_OLD)["alert"] is True                                           # the server moved on
@@ -328,11 +336,11 @@ def test_the_last_line_is_read_from_the_follow_list_and_its_records_never_writte
     with world() as w:
         d = collect(w)
     f = {c["name"]: c["follow"] for c in d["machines"]["cards"]}
-    assert f["alpha-box"]["text"] == "the machine the others follow" and f["alpha-box"]["kind"] == "publisher"
+    assert f["alpha-box"]["kind"] == "publisher"
     for n in ("beta-box", "gamma-box", "delta-box"):
-        assert f[n] == {"kind": "self", "text": "updates itself", "tip": ""}
-    assert f["eps-host"] == {"kind": "follows", "text": "follows alpha-box · last 10:43", "tip": "last followed Wed Nov 4th 10:43 +04"}   # the zone's label, from at_epoch
-    assert f["zeta-host"]["text"] == "follows alpha-box" and f["zeta-host"]["tip"] == "no record of a follow yet"                       # listed, never followed
+        assert f[n] == {"kind": "self", "source": "", "at": None}
+    assert f["eps-host"] == {"kind": "follows", "source": "alpha-box", "at": FOLLOWED_AT}
+    assert f["zeta-host"] == {"kind": "follows", "source": "alpha-box", "at": None}   # listed, never followed
 
 
 def test_a_follow_list_that_cannot_be_read_says_so_rather_than_guessing_and_the_publisher_still_reads_as_one():
@@ -340,21 +348,21 @@ def test_a_follow_list_that_cannot_be_read_says_so_rather_than_guessing_and_the_
         w.follow.write_text("this is [not toml")
         d = collect(w)
     f = {c["name"]: c["follow"] for c in d["machines"]["cards"]}
-    assert f["alpha-box"]["text"] == "the machine the others follow"
-    assert f["eps-host"]["kind"] == f["beta-box"]["kind"] == "unknown" and f["beta-box"]["text"] == "update source not read"
+    assert f["alpha-box"]["kind"] == "publisher"
+    assert f["eps-host"]["kind"] == f["beta-box"]["kind"] == "unknown"
 
 
 def test_the_source_is_the_lists_run_on_and_a_machines_own_run_on_makes_it_the_one_the_others_follow(tmp_path):
     f = M.follow_line("m1", "pub", {"run_on": "src", "machines": {"m1": {}}}, tmp_path)
-    assert f["text"] == "follows src" and f["kind"] == "follows"
+    assert f["source"] == "src" and f["kind"] == "follows"
     assert M.follow_line("src", "pub", {"run_on": "src", "machines": {}}, tmp_path)["kind"] == "publisher"
     assert M.follow_line("m2", "pub", {"machines": {"m2": {"run_on": "m2"}}}, tmp_path)["kind"] == "publisher"
-    assert M.follow_line("m3", "pub", {"machines": {"m3": {}}}, tmp_path)["text"] == "follows pub"   # no run_on in the list: the publisher it is
+    assert M.follow_line("m3", "pub", {"machines": {"m3": {}}}, tmp_path)["source"] == "pub"   # no run_on in the list: the publisher it is
     (tmp_path / "m4.json").write_text(json.dumps({"at_epoch": FOLLOWED_AT}))
-    assert M.follow_line("m4", "pub", {"run_on": "src", "machines": {"m4": {}}}, tmp_path)["text"] == "follows src · last 10:43"
+    assert M.follow_line("m4", "pub", {"run_on": "src", "machines": {"m4": {}}}, tmp_path)["at"] == FOLLOWED_AT
     (tmp_path / "m5.json").write_text("{not json")
-    assert M.follow_line("m5", "pub", {"run_on": "src", "machines": {"m5": {}}}, tmp_path)["text"] == "follows src"
-    assert M.follow_line("../x", "pub", {"run_on": "src", "machines": {"../x": {}}}, tmp_path)["text"] == "follows src"   # a name is never a path
+    assert M.follow_line("m5", "pub", {"run_on": "src", "machines": {"m5": {}}}, tmp_path)["at"] is None
+    assert M.follow_line("../x", "pub", {"run_on": "src", "machines": {"../x": {}}}, tmp_path)["at"] is None   # a name is never a path
 
 
 # ── no reading yet ───────────────────────────────────────────────────────────
@@ -362,7 +370,7 @@ def test_a_missing_versions_file_makes_the_machines_section_say_no_reading_and_t
     with world() as w:
         (w.state / "site" / "versions.json").unlink()
         d = collect(w)
-    assert d["machines"]["ok"] is False and d["machines"]["cards"] == [] and "versions" in d["machines"]["reason"] and d["updated"] is None
+    assert d["machines"]["ok"] is False and d["machines"]["cards"] == [] and d["updated"] is None
 
 
 def test_nothing_named_anywhere_is_no_machines_and_no_path_set_is_no_reading_not_an_error():
@@ -396,8 +404,6 @@ def test_the_age_is_the_versions_files_own_time_and_a_time_label_is_the_zone_not
     with world(now=1793775000.0) as w:
         d = collect(w)
     assert d["generated"] == 1793775000.0 and d["updated"] == 1793775000.0 - 240 and d["tzLabel"] == "+04"
-    assert M.ago(0) == "just now" and M.ago(59) == "just now" and M.ago(60) == "1m ago" and M.ago(3600) == "1h ago" and M.ago(48 * 3600) == "2d ago"
-    assert M.full_time(FOLLOWED_AT) == "Wed Nov 4th 10:43 +04" and M.clock(FOLLOWED_AT) == "10:43"
 
 
 # ── the route and the settings ───────────────────────────────────────────────

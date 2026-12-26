@@ -237,13 +237,24 @@ def test_the_footer_words():
     assert json.loads(out) == ["1 min ago", "1 min ago", "4 min ago", "59 min ago", "3 h ago", "47 h ago", "3 d ago"]
 
 
-def test_a_retired_machine_is_the_last_card_greyed_with_the_word_retired_and_no_dot(served, browser, monkeypatch):
+def test_a_retired_machine_is_no_card_and_is_counted_nowhere(served, browser, monkeypatch):
     with fleet(served, monkeypatch) as w:
         w.names.write_text(w.names.read_text() + "# g = ghost-box, retired (its letter stays reserved)\n")
         open_tab(served, browser, DESKTOP)
-        m = browser.evaluate("""(() => [...document.querySelectorAll("#mc-grid .mc-card")].map((c) => ({ name: c.dataset.machine, retired: c.classList.contains("mc-retired"),
-          dots: c.querySelectorAll(".mc-dot").length, status: c.querySelector(".mc-st").textContent.trim(), opacity: getComputedStyle(c).opacity })))()""")
-    assert [c["name"] for c in m][-1] == "ghost-box"
-    ghost, alpha = m[-1], m[0]
-    assert ghost["retired"] and ghost["dots"] == 0 and ghost["status"] == "retired" and float(ghost["opacity"]) < 1, ghost
-    assert not alpha["retired"] and alpha["dots"] == 1 and float(alpha["opacity"]) == 1, alpha   # the puller says alpha-box is live
+        wait(browser, 'document.querySelector("#v3-go-machines") && /\\d/.test(document.querySelector("#v3-go-machines").textContent)', "the menu row's count")
+        m = browser.evaluate("""({ names: [...document.querySelectorAll("#mc-grid .mc-card")].map((c) => c.dataset.machine),
+          tab: document.querySelector("#ov-n-machines").textContent, badge: document.querySelector("#v3-go-machines").textContent.replace(/\\D/g, "") })""")
+    assert m == {"names": ["alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host", "zeta-host"], "tab": "6", "badge": "6"}, m
+
+
+def test_a_korean_page_has_no_english_of_the_apps_own_in_a_card(served, browser, monkeypatch):
+    with fleet(served, monkeypatch):
+        open_tab(served, browser, DESKTOP)
+        browser.evaluate("SalaI18n.setLang('ko'); ''")
+        wait(browser, 'document.documentElement.lang === "ko" && !!document.querySelector("#mc-grid .mc-fl")', "the page in Korean")
+        text = browser.evaluate("""[...document.querySelectorAll("#mc-grid .mc-vs, #mc-grid .mc-fl, #mc-grid .mc-failw, #mc-grid .mc-fail, #mc-grid [title], #mc-grid .mc-st")]
+          .map((n) => n.textContent + " | " + (n.getAttribute("title") || "")).join(" || ")""")
+    for reason in ("the step failed", "network down"):   # the machine's own words for why a step failed, not the app's
+        text = text.replace(reason, "")
+    english = ("latest", "offline", "online", "updates itself", "the machine the others follow", "follows", "last ", "setup", "update", "failed", "step", " ago", "no record")
+    assert [w for w in english if w in text] == [], text

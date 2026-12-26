@@ -74,7 +74,7 @@ def test_the_collected_machines_equal_the_registrys_names_for_the_fleet_names_fi
     assert [e.letter for e in order] == ["a", "b", "t"]
 
 
-def test_a_retired_machine_is_a_card_last_and_a_machine_with_no_letter_is_one_too():
+def test_a_retired_machine_is_no_card_and_a_machine_with_no_letter_is_one():
     with scratch() as t:
         (t / "fleet-names.tsv").write_text("one-os\texample-one\ta\n# e = example-gone, retired (its letter stays reserved)\ntwo-os\texample-two\tb\n")
         (t / "claude" / "tailnet-route").mkdir(parents=True)
@@ -84,7 +84,7 @@ def test_a_retired_machine_is_a_card_last_and_a_machine_with_no_letter_is_one_to
         listed = {m["name"]: m for m in M.machine_list(s)}
         order = M.card_order(s)
     assert listed["example-gone"]["retired"] is True and listed["example-gone"]["letter"] == "e"
-    assert [(e.name, e.letter, e.retired) for e in order] == [("example-one", "a", False), ("example-two", "b", False), ("example-nolabel", "", False), ("example-gone", "e", True)]
+    assert [(e.name, e.letter) for e in order] == [("example-one", "a"), ("example-two", "b"), ("example-nolabel", "")]
 
 
 def test_a_machine_that_only_the_fleet_state_names_is_still_a_card_as_before():

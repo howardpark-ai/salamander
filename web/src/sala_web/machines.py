@@ -19,18 +19,18 @@ Sources (all read-only; a missing or unreadable one makes the tab say "no readin
 
 WHICH machines there are, with their names and letters, comes from sala's own list of the fleet, `machine_list()` in lib/machines.py (the fleet names
 file, and beside it the candidates, ssh and host-record files, with the follow list: the machines registry the CLI's `sala machines` prints). A
-retired machine (its letter reserved in the names file) is a card too, last and greyed; a machine the list knows by name alone, with no letter, is a card
-as well. The cards follow the list's own order (the order `sala machines` prints and the heartbeat posts); a letter only stackshot's fleet state names comes after the list's live machines. No `ssh_hosts` word is read, from the settings file or
+retired machine (its letter reserved in the names file) is no card and is not counted (lib/machines.py `shown`); a machine the list knows by name alone, with
+no letter, is a card. The cards follow the list's own order (the order `sala machines` prints and the heartbeat posts); a letter only stackshot's fleet state names comes after the list's live machines. No `ssh_hosts` word is read, from the settings file or
 from versions.json: the list alone names the machines. Two more things come from the list, as the heartbeat writes it
 (`<live store>/<letter>/machines.json`, `SALA_HEARTBEAT_STATE_DIR`): a machine's `online` and `versions`. Each is read only while the list's `checked` is no
 older than LIST_FRESH_S; an older list counts as unknown, never as online. The failures and the follow line still come from the files above.
 
 The merge is stackshot's own, written again from its code so that the two pages agree and no machine is named here:
 
-  order    the list's order, retired machines last (see above); then the fleet-state letters the list does not know; the retired ones go after those.
+  order    the list's order, retired machines left out (see above); then the fleet-state letters the list does not know.
   online   the puller's check-in first: a package's `machine_state` of the machine in versions.json, else `online` and `checked` of its
            clients/fleet/<letter>/machine.json, fresh within stackshot.toml [client] online_minutes (default 10). Only a machine with no
-           puller takes the list's `online`. A retired machine shows "retired" and no online reading (resolve_online).
+           puller takes the list's `online` (resolve_online).
   versions the puller's rows as below; the list's `versions` fill only a machine that has no version from a puller.
   rows     a package row per package, in the order versions.json lists them. A fleet machine takes its row from versions.json's
            per-machine versions (stackshot render.py fleet_card). A package with no per-machine versions shows under the
@@ -41,17 +41,17 @@ The merge is stackshot's own, written again from its code so that the two pages 
            attempt is dropped, so the card is red only while the box is elsewhere and clears itself when the two match. The exception
            is a "reload failed" attempt whose target is the commit the box runs now (the new code did not load): that stays red. With
            either commit unknown the last attempt decides, as for every other package.
-  follow   the card's last line, from data: the coordinator "the machine the others follow", a machine listed in machines.toml "follows
-           <run_on> · last HH:MM" (its record's at_epoch, in the SALA_TZ zone), any other "updates itself".
+  follow   the card's last line, from data: the coordinator (publisher), a machine listed in machines.toml (follows <run_on>, with its
+           record's at_epoch), any other (self).
 
-The answer carries text only: no token, key or file path, and a failure reason has a NAME=value secret starred (schedules.redact).
+The answer carries facts, not sentences: the page words them in its own language (static/machines.js). It holds no token, key or file
+path, and a failure reason has a NAME=value secret starred (schedules.redact).
 """
 
 from __future__ import annotations
 
 import importlib.util
 import json
-import os
 import re
 import sys
 import tomllib
@@ -69,9 +69,6 @@ MAX_BYTES = 4 * 1024 * 1024        # a state file bigger than this is not read (
 ROW_STATES = ("latest", "update", "offline", "unknown")
 NAME_MAX = 80
 TEXT_MAX = 300
-UNKNOWN_FOLLOW = "update source not read"   # machine-follow's list could not be read: nobody can say how the machine stays current
-PUBLISHER_FOLLOW = "the machine the others follow"
-SELF_FOLLOW = "updates itself"
 CHECKOUT_WHAT = "stackshot checkout"   # the `what` of a box's attempt to update its own stackshot checkout (stackshot's puller)
 ADVERTISED_COMMIT = ("clients", "advertised-commit")
 _SHA = re.compile(r"[0-9a-f]{40}")
@@ -123,25 +120,6 @@ def _num(v: Any) -> float | None:
 
 # ---- times -----------------------------------------------------------------------------------------------------------
 
-def ago(seconds: float) -> str:
-    s = max(0, int(seconds))
-    if s < 60:
-        return "just now"
-    m = s // 60
-    return f"{m}m ago" if m < 60 else f"{m // 60}h ago" if m < 48 * 60 else f"{m // 1440}d ago"
-
-
-def clock(epoch: float) -> str:
-    """HH:MM in the SALA_TZ zone (local time when unset)."""
-    return datetime.fromtimestamp(epoch, tz=timezone.utc).astimezone(TZ.zone()).strftime("%H:%M")
-
-
-def full_time(epoch: float) -> str:
-    """"Wed Nov 4th 15:43 UTC": the date form used in prose, the zone's own label."""
-    d = datetime.fromtimestamp(epoch, tz=timezone.utc).astimezone(TZ.zone())
-    return f"{d.strftime('%a %b')} {SCH.ordinal(d.day)} {d.strftime('%H:%M')} {d.tzname() or ''}".rstrip()
-
-
 def _fact_epoch(v: Any) -> float | None:
     """A reported time (an ISO string, Z or offset, or an epoch) as an epoch; None when unreadable."""
     n = _num(v)
@@ -188,10 +166,9 @@ def machine_list(s: Settings) -> list[dict]:
 
 @dataclass(frozen=True)
 class Entry:
-    """One card's identity: its name, its fleet letter ("" for none) and whether sala's list marks it retired."""
+    """One card's identity: its name and its fleet letter ("" for none)."""
     name: str
     letter: str
-    retired: bool = False
 
 
 def _fleet_state_names(s: Settings) -> dict[str, str]:
@@ -211,22 +188,24 @@ def _fleet_state_names(s: Settings) -> dict[str, str]:
 
 
 def card_order(s: Settings) -> list[Entry]:
-    """The cards in the list's order (retired last, as lib/machines.py orders it). The fleet state's own `fleet` name of a letter beats the list's. After the
-    list's live machines come the fleet-state letters the list does not know; the retired machines go last of all."""
+    """The cards in the list's order, retired machines left out. The fleet state's own `fleet` name of a letter beats the list's. After the list's machines
+    come the fleet-state letters the list does not know."""
     state = _fleet_state_names(s)
+    listed = machine_list(s)
+    shown = [m["name"] for m in _machines_lib().shown(listed, s.fleet_names_file)] if listed else []
     live: list[Entry] = []
-    retired: list[Entry] = []
     seen: set[str] = set()
     letters: set[str] = set()
-    for m in machine_list(s):
+    for m in listed:
         letter = m.get("letter") or ""
         name = state.get(letter) or m["name"]
         if name.casefold() in seen:
             continue
-        seen.add(name.casefold())
+        seen.add(name.casefold())   # a retired machine's name and letter are taken too: its old fleet state makes no card
         if letter:
             letters.add(letter)
-        (retired if m.get("retired") else live).append(Entry(name, letter, bool(m.get("retired"))))
+        if m["name"] in shown:
+            live.append(Entry(name, letter))
     for letter, name in state.items():
         if letter in letters:
             continue
@@ -239,7 +218,7 @@ def card_order(s: Settings) -> list[Entry]:
                 live[i] = Entry(name, letter)
                 letters.add(letter)
                 break
-    return live + retired
+    return live
 
 
 # ---- online: the puller's check-in, else the list's reading ----------------------------------------------------------
@@ -350,11 +329,8 @@ def _behind(installed: str, latest: Any) -> bool:
 
 
 def _row(package: str, version: str, state: str, latest: Any) -> dict:
-    state = state if state in ROW_STATES else "unknown"
     lat = _text(latest)
-    word = {"latest": "latest ✓", "offline": "offline", "unknown": "latest unknown",
-            "update": "" if lat in ("", "?") else "→ " + lat}[state]
-    return {"package": package, "version": version, "state": state, "text": word}
+    return {"package": package, "version": version, "state": state if state in ROW_STATES else "unknown", "latest": "" if lat == "?" else lat}
 
 
 def _packages(doc: dict) -> list[dict]:
@@ -414,48 +390,38 @@ def machine_alerts(m: dict, server: str = "") -> tuple[dict | None, list[dict]]:
     return (s if s and s.get("ok") is False else None), [u for u in latest.values() if u.get("ok") is False]
 
 
-def _when_tip(v: Any, now: float) -> str:
-    t = _fact_epoch(v)
-    return f"{ago(now - t)} ({full_time(t)})" if t is not None else "at an unknown time"
-
-
 def _reason(v: Any) -> str:
-    return SCH.redact(_text(v, TEXT_MAX)) or "no reason given"
+    return SCH.redact(_text(v, TEXT_MAX))
 
 
-def card_alerts(m: dict, now: float, server: str = "") -> list[dict]:
-    """The failure lines of a card: {kind: setup | update, detail, tip}; the tip carries the reason, the line a few words."""
+def card_alerts(m: dict, server: str = "") -> list[dict]:
+    """The failure lines of a card: {kind: setup | update, at, reason} with a setup's `step`, an update's `what`, `from` and `to`."""
     setup, updates = machine_alerts(m, server)
     out: list[dict] = []
     if setup:
-        step = _text(setup.get("step")) or "?"
-        out.append({"kind": "setup", "detail": f"step {step}",
-                    "tip": f"setup failed at step {step} {_when_tip(setup.get('at'), now)}: {_reason(setup.get('reason'))}"})
+        out.append({"kind": "setup", "step": _text(setup.get("step")) or "?", "at": _fact_epoch(setup.get("at")), "reason": _reason(setup.get("reason"))})
     for u in updates:
-        ver = " → ".join(x for x in (_text(u.get("from")), _text(u.get("to"))) if x)
-        what = _text(u.get("what"))
-        out.append({"kind": "update", "detail": " ".join(x for x in (what, _text(u.get("to"))) if x),
-                    "tip": f"{what} update{' ' + ver if ver else ''} failed {_when_tip(u.get('at'), now)}: {_reason(u.get('reason'))}"})
+        out.append({"kind": "update", "what": _text(u.get("what")), "from": _text(u.get("from")), "to": _text(u.get("to")),
+                    "at": _fact_epoch(u.get("at")), "reason": _reason(u.get("reason"))})
     return out
 
 
 def follow_line(name: str, publisher_name: str, follow: dict | None, state_dir: Path) -> dict:
-    """How the machine stays current: {kind: publisher | follows | self | unknown, text, tip}. `follow` is machines.toml as read (None: not readable)."""
+    """How the machine stays current: {kind: publisher | follows | self | unknown, source, at}; `source` ("" when unnamed) and `at` (epoch or None)
+    speak for `follows`. `follow` is machines.toml as read (None: not readable)."""
     run_on = _text(follow.get("run_on")) if follow else ""
     machines = follow.get("machines") if follow and isinstance(follow.get("machines"), dict) else {}
     entry = machines.get(name) if isinstance(machines.get(name), dict) else None
+    line = {"kind": "self", "source": "", "at": None}
     if name == publisher_name or (run_on and name == run_on) or (entry and _text(entry.get("run_on")) == name):
-        return {"kind": "publisher", "text": PUBLISHER_FOLLOW, "tip": ""}
+        return {**line, "kind": "publisher"}
     if follow is None:
-        return {"kind": "unknown", "text": UNKNOWN_FOLLOW, "tip": "the list of machines that follow the coordinator could not be read"}
+        return {**line, "kind": "unknown"}
     if entry is None:
-        return {"kind": "self", "text": SELF_FOLLOW, "tip": ""}
-    source = run_on or publisher_name or "the coordinator"
+        return line
     rec = _json(state_dir / f"{name}.json") if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) else None
     at = _num(rec.get("at_epoch")) if isinstance(rec, dict) else None
-    if at:
-        return {"kind": "follows", "text": f"follows {source} · last {clock(at)}", "tip": f"last followed {full_time(at)}"}
-    return {"kind": "follows", "text": f"follows {source}", "tip": "no record of a follow yet"}
+    return {"kind": "follows", "source": run_on or publisher_name, "at": at or None}
 
 
 def _list_rows(rows: list[dict], listed: ListReading | None) -> list[dict]:
@@ -468,7 +434,7 @@ def _list_rows(rows: list[dict], listed: ListReading | None) -> list[dict]:
 def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], publisher: str, publisher_name: str) -> dict:
     doc = _json(s.stackshot_state / "site" / "versions.json")
     if not isinstance(doc, dict):
-        return {"ok": False, "reason": "stackshot has not written the machines' versions yet", "ts": None, "cards": []}
+        return {"ok": False, "ts": None, "cards": []}   # stackshot has not written the machines' versions
     packages = _packages(doc)
     follow = _toml(s.follow_machines_file)
     server = server_commit(s.stackshot_state)
@@ -477,13 +443,13 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], pu
     cards = []
     for e in order:
         m = _json(s.stackshot_state / "clients" / "fleet" / e.letter / "machine.json") if e.letter else None
-        alerts = card_alerts(m, now, server) if isinstance(m, dict) else []
+        alerts = card_alerts(m, server) if isinstance(m, dict) else []
         lr = listed.get(e.name.casefold())
-        online = None if e.retired else resolve_online(Signals(puller_online(e.letter, packages, m, now, minutes), lr))
-        cards.append({"name": e.name, "retired": e.retired, "online": online, "alert": bool(alerts),
+        online = resolve_online(Signals(puller_online(e.letter, packages, m, now, minutes), lr))
+        cards.append({"name": e.name, "online": online, "alert": bool(alerts),
                       "rows": _list_rows(list(fleet_rows(e.letter, publisher, packages).values()) if e.letter else [], lr),
                       "alerts": alerts, "follow": follow_line(e.name, publisher_name, follow, s.follow_state_dir)})
-    return {"ok": True, "reason": "", "ts": _mtime(s.stackshot_state / "site" / "versions.json"), "cards": cards}
+    return {"ok": True, "ts": _mtime(s.stackshot_state / "site" / "versions.json"), "cards": cards}
 
 
 # ---- the answer ------------------------------------------------------------------------------------------------------
