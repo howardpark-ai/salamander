@@ -16,6 +16,7 @@ from helpers_chat_session_view_ui import DESKTOP, PHONE
 from helpers_v3_bar_ui import put_advanced
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 from sala_web.app import STATIC
+from test_first_load_ui import KO_WORDS, RAW_KEYS, STILL_KOREAN
 from test_jobs_page_ui import STUB as JOBS, rows_of
 from test_overview_columns import STUB as AGENTS
 
@@ -91,6 +92,19 @@ def test_the_rows_show_before_any_script_file_runs_and_stay_where_they_are(serve
     assert wait_for(browser, "!!document.querySelector('link[href*=\"pretendard\"][media=\"all\"]')", 20.0)
     marks = browser.evaluate(f"['{view}:rows', 'app.js start', '{view}:painted'].map((n) => performance.getEntriesByName(n).map((e) => e.startTime))")
     assert [len(m) for m in marks] == [1, 1, 1] and marks[0] < marks[1] < marks[2], marks
+
+
+@pytest.mark.parametrize("view", ["overview", "jobs"])
+def test_a_korean_page_needs_no_request_for_its_words(served, browser, view):
+    put_advanced(served, True)
+    save(served, lang="ko")
+    browser.send("Network.enable")
+    browser.send("Network.setBlockedURLs", {"urls": [KO_WORDS]})
+    browser.open(served["url"] + "/" + view)
+    browser.wait_ready(f"performance.getEntriesByName('{view}:painted').length === 1")
+    browser.settle()
+    assert browser.evaluate("!!window.SALA_I18N_KO") and browser.evaluate(STILL_KOREAN)
+    assert browser.evaluate(RAW_KEYS) == []
 
 
 @pytest.mark.parametrize("size", [DESKTOP, PHONE])
