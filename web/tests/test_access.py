@@ -168,7 +168,7 @@ def test_the_owner_by_the_app_s_cookie(env, guard):
     env["mp"].setenv("SALA_OWNER_EMAILS", OWNER)
     env["mp"].setenv("SALA_REQUIRE_SIGNIN", guard)
     env["mp"].setattr(AG.AppGoogle, "email_of_cookie", lambda self, value: {"owner": OWNER, "trial": OTHER}.get(value))
-    env["app"].state.app_google.on = True
+    env["app"].state.app_google._configured = env["app"].state.app_google._listed = True
     owner_is_served(env["client"], headers={"cookie": f"{AG.COOKIE}=owner", "X-Sala-Door": "app"})
     assert refused(env["client"].get("/api/sessions", headers={"cookie": f"{AG.COOKIE}=trial"}))
 
