@@ -16,6 +16,7 @@ from starlette.requests import Request
 from starlette.testclient import TestClient
 
 from sala_web import appsignin as AS
+from sala_web import door
 from sala_web.app import create_app
 from sala_web.config import Settings
 
@@ -73,7 +74,7 @@ def test_a_bad_hop_count_is_one(env, value):
 def test_a_non_ascii_digit_hop_count_is_one_not_an_error(env, value):
     unset = AS.client_of(req(f"{FORGED}, {CLIENT}, {BOARD}", DOOR))
     env.setenv("SALA_KEY_DOOR_HOPS", value)
-    assert AS.trusted_hops() == 1
+    assert door.trusted_hops() == 1
     assert AS.client_of(req(f"{FORGED}, {CLIENT}, {BOARD}", DOOR)) == unset == CLIENT
 
 
