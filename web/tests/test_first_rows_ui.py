@@ -5,8 +5,10 @@ what is written into the page can have drawn. All names are invented."""
 
 from __future__ import annotations
 
+import base64
 import json
 import re
+import time
 import urllib.request
 
 import pytest
@@ -82,14 +84,13 @@ def test_the_rows_show_before_any_script_file_runs_and_stay_where_they_are(serve
         assert early and early[0][3] > 0 and early[0][4] > 0, early
         assert size != PHONE or early[0][2] < size[1], ("on a phone's first screen", early)
         named = heads(browser, view)
-        assert browser.evaluate("document.querySelector('link[href*=\"pretendard\"]') === null"), "a first visit asks for the web font after its load"
     finally:
         release(browser, view)
     browser.settle()
     seen = [json.loads(f) for f in browser.evaluate("window.__frames")]
     assert seen == [early], "no frame has the rows moved or changed as the app takes the page over"
     assert rows(browser, view) == early and heads(browser, view) == named
-    assert wait_for(browser, "!!document.querySelector('link[href*=\"pretendard\"][media=\"all\"]')", 20.0)
+    assert browser.evaluate("document.querySelector('link[href*=\"pretendard\"]') === null"), "a first visit puts no web font under the drawn page"
     marks = browser.evaluate(f"['{view}:rows', 'app.js start', '{view}:painted'].map((n) => performance.getEntriesByName(n).map((e) => e.startTime))")
     assert [len(m) for m in marks] == [1, 1, 1] and marks[0] < marks[1] < marks[2], marks
 
@@ -196,3 +197,74 @@ def test_nothing_is_drawn_ahead_of_an_app_that_has_already_arrived(served, brows
     finally:
         release(browser, view)
     assert rows(browser, view), "the app draws them"
+
+
+# The web font, late. The CDN is answered here: the stylesheet at once, with a face of the page's own name whose file is D2Coding set at 130%
+# (far wider and taller than any machine's face, so a swap under a drawn page moves it), and the file's bytes when the test lets them go.
+CDN = "https://cdn.jsdelivr.net/"
+LATE_CSS = ("@font-face{font-family:'Pretendard Variable';font-display:swap;font-weight:45 920;size-adjust:130%;"
+            "src:url(../../../packages/late.woff2) format('woff2')}")
+SHIFT_JS = """window.__shift = 0;
+new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__shift += e.value; }).observe({ type: 'layout-shift', buffered: true });"""
+WEB_FACE_IN = "[...document.fonts].some((f) => f.family.includes('Pretendard') && f.status === 'loaded')"
+
+
+def answer_cdn(browser, files: list[str], hold: bool) -> None:
+    """Answer what the page has asked of the CDN since the last call; with `hold`, a font file is not answered yet (its request's id goes to `files`)."""
+    browser.send("Browser.getVersion")   # reads what the browser has sent so far, events included
+    for e in [e for e in browser.events if e.get("method") == "Fetch.requestPaused"]:
+        browser.events.remove(e)
+        rid, url = e["params"]["requestId"], e["params"]["request"]["url"]
+        if url.endswith(".css"):
+            fulfil(browser, rid, LATE_CSS.encode(), "text/css")
+        elif hold:
+            files.append(rid)
+        else:
+            fulfil(browser, rid, (STATIC / "fonts" / "D2Coding-Regular.woff2").read_bytes(), "font/woff2")
+
+
+def fulfil(browser, rid: str, body: bytes, kind: str) -> None:
+    browser.send("Fetch.fulfillRequest", {"requestId": rid, "responseCode": 200, "body": base64.b64encode(body).decode(),
+                                          "responseHeaders": [{"name": "Content-Type", "value": kind}, {"name": "Access-Control-Allow-Origin", "value": "*"}]})
+
+
+def answer_until(browser, files: list[str], hold: bool, expr: str) -> bool:
+    end = time.time() + 20
+    while time.time() < end:
+        answer_cdn(browser, files, hold)
+        if browser.evaluate(expr) and (files or not hold):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+@pytest.mark.parametrize("lang", ["en", "ko"])
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+@pytest.mark.parametrize("view", ["overview", "jobs"])
+def test_a_web_font_that_comes_late_moves_nothing_on_a_first_visit_and_is_used_on_the_next(served, browser, view, size, lang):
+    put_advanced(served, True)
+    save(served, lang=lang)
+    browser.fallback_face()   # no face from the test browser's own store: it is the CDN's here
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": AGENTS if view == "overview" else JOBS})
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": SHIFT_JS})
+    browser.width, browser.height = size
+    browser.send("Emulation.setDeviceMetricsOverride", {"width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": size[0] < 700})
+    browser.send("Fetch.enable", {"patterns": [{"urlPattern": CDN + "*"}]})
+    held: list[str] = []
+    try:
+        browser.send("Page.navigate", {"url": served["url"] + "/" + view})
+        assert answer_until(browser, held, True, f"performance.getEntriesByName('{view}:painted').length === 1"), ("the font was never asked for", held)
+        browser.evaluate("new Promise((res) => setTimeout(res, 1500))")   # the page's own drawing is over
+        before = browser.evaluate("window.__shift")
+        assert rows(browser, view)
+        for rid in held:
+            fulfil(browser, rid, (STATIC / "fonts" / "D2Coding-Regular.woff2").read_bytes(), "font/woff2")
+        browser.evaluate("document.fonts.ready.then(() => new Promise((res) => setTimeout(res, 500)))")
+        moved = browser.evaluate("window.__shift") - before
+        assert moved < 0.01, f"the late font moved the drawn page: {moved:.3f}"
+        assert wait_for(browser, "localStorage.getItem('sala.font') === '1'"), "the next visit is told the browser has the face"
+        browser.send("Page.reload")
+        assert answer_until(browser, held, False, f"performance.getEntriesByName('{view}:painted').length === 1 && {WEB_FACE_IN}"), "the next visit draws with it"
+    finally:
+        browser.send("Fetch.disable")

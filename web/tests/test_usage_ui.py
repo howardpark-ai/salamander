@@ -193,11 +193,14 @@ def test_the_report_is_drawn_while_the_cdns_font_stylesheet_has_not_answered(ser
     held the whole app back and the tab drew no table. Here the request is held and nothing answers it."""
     browser.send("Fetch.enable", {"patterns": [{"urlPattern": "https://cdn.jsdelivr.net/*"}]})
     try:
+        browser.send("Page.enable")
+        browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": "localStorage.setItem('sala.font', '1')"})   # the page links it in its head
         open_tab(served, browser, DESKTOP)
         assert any(e.get("method") == "Fetch.requestPaused" for e in browser.events), "the stylesheet was not held"
         held = next(e for e in browser.events if e.get("method") == "Fetch.requestPaused")   # answered now, late: no test reaches the CDN
         browser.send("Fetch.fulfillRequest", {"requestId": held["params"]["requestId"], "responseCode": 200, "body": "",
-                                              "responseHeaders": [{"name": "Content-Type", "value": "text/css"}]})
+                                              "responseHeaders": [{"name": "Content-Type", "value": "text/css"},
+                                                                  {"name": "Access-Control-Allow-Origin", "value": "*"}]})
     finally:
         browser.send("Fetch.disable")
     wait(browser, '[...document.styleSheets].some((s) => (s.href || "").includes("pretendard") && s.media.mediaText === "all")',
