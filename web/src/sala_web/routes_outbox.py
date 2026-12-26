@@ -169,7 +169,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                     stored = await run_in_threadpool(CST.safely, CST.write_input, settings.sala_state_dir, s.name, text, "web", TZ.zone(), None,
                                                                             [(str(p), p.parent == settings.uploads_dir) for p in paths], noted=noted) if CST.enabled() and not retry else None
                     try:
-                        view = await enqueue(name, s, CK.stamp(text, client), names, cid, stored)
+                        view = await enqueue(name, s, CK.stamp(text, client, int(stored.rsplit(":", 1)[1]) if stored else None), names, cid, stored)
                     except Exception:
                         if stored:     # the message did not go in: its line is voided, so it reads as refused and never as a typed line
                             await _void_line(s.name, stored)
