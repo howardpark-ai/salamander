@@ -2,7 +2,7 @@
 # tests/fleet-list.sh — the fleet names file as the one machine list: its 4th column (status), 5th column (tags) and a `-` in the letter column
 # (lib/machines.py, lib/heartbeat.sh, lib/common.sh `sessions_machine` / `fleet_hosts` / `fleet_host_retired`, lib/update.sh, lib/op.sh; docs/units.md).
 # Made-up machines (host-a, host-b ...) in a temporary folder; no real machine, tmux server, network or fleet host (ssh is a stand-in that answers 255).
-#  - today's 3-column file (with its `# d = ..., retired` comment): `machines.py list` prints exactly the text it printed before the columns existed
+#  - today's 3-column file (with its `# d = ..., retired` comment): `machines.py list` prints its live machines and no retired one
 #  - a file with 4- and 5-column rows, a trailing empty tags field, a `-` letter, an empty letter, a retired status, a retired comment, an unknown status, a sixth column and a
 #    row of two columns: statuses, tags, letters and the retired flag as documented; an unknown status is active and said once; a short row is skipped and said once; no crash
 #  - `machines.py retired` lists the retired machines' names; `fleet_hosts` and `fleet_host_retired` drop them; `update HOST` of a retired host is refused
@@ -54,16 +54,15 @@ echo '# d = node-d, retired (gone for good): the letter stays reserved' >> "$OLD
     echo '# d = node-d, retired (gone for good)'
 } > "$NEW"
 
-echo "== today's file: the table is what it was"
+echo "== today's file: the table has the live machines and no retired one"
 GOLD=$(printf '%s\n' \
-'NAME    LETTER  HOSTNAME  SSH  ROLES  STATE    FROM' \
-'node-a  a       host-a    -    -      -        fleet-names.tsv' \
-'node-b  b       host-b    -    -      -        fleet-names.tsv' \
-'node-c  c       HOST-C    -    -      -        fleet-names.tsv' \
-'node-d  d       -         -    -      retired  fleet-names.tsv' \
+'NAME    LETTER  HOSTNAME  SSH  ROLES  FROM' \
+'node-a  a       host-a    -    -      fleet-names.tsv' \
+'node-b  b       host-b    -    -      fleet-names.tsv' \
+'node-c  c       HOST-C    -    -      fleet-names.tsv' \
 'not read: candidates.conf, fleet.conf, machine-holds.toml, machines.toml')
 got=$(SALA_FLEET_NAMES="$OLD" python3 "$ROOT/lib/machines.py" list 2>"$T/err1")
-[ "$got" = "$GOLD" ] && ok "machines.py list on the 3-column file is byte-identical to the table before the columns existed" || bad "table differs: $got"
+[ "$got" = "$GOLD" ] && ok "machines.py list on the 3-column file prints the live machines only" || bad "table differs: $got"
 got=$(SALA_FLEET_NAMES="$OLD" "$SALA" machines 2>&1)
 [ "$got" = "$GOLD" ] && ok "sala machines prints the same" || bad "sala machines differs: $got"
 [ ! -s "$T/err1" ] && ok "nothing on stderr for today's file" || bad "stderr: $(cat "$T/err1")"
@@ -94,7 +93,7 @@ PY
 [ "$(grep -c "unknown status" "$T/err2")" = 1 ] && has "$(cat "$T/err2")" "weird" && ok "the unknown status is said once on stderr" || bad "stderr: $(cat "$T/err2")"
 [ "$(grep -c "row skipped" "$T/err2")" = 1 ] && ok "the short row is said once on stderr" || bad "stderr: $(cat "$T/err2")"
 out=$(SALA_FLEET_NAMES="$NEW" python3 "$ROOT/lib/machines.py" list 2>/dev/null)
-has "$out" "node-g  -       host-g" && has "$out" "node-r  r       host-r    -    -      retired" && ok "the table shows the letterless machine with - and the retired one as retired" || bad "table: $out"
+has "$out" "node-g  -       host-g" && ! has "$out" "node-r" && ! has "$out" "node-d" && ok "the table shows the letterless machine with - and no retired one" || bad "table: $out"
 js=$(SALA_FLEET_NAMES="$NEW" SALA_CLAUDE=/bin/true python3 "$ROOT/lib/machines.py" list --json 2>/dev/null)
 printf '%s' "$js" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); m={x["name"]:x for x in d["machines"]}; sys.exit(0 if m["node-a"]["tags"]==["ops","gpu"] and m["node-g"]["letter"]=="" else 1)' \
     && ok "--json carries the tags list" || bad "--json: $js"
