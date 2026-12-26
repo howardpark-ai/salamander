@@ -103,6 +103,83 @@ lines_in() { grep -c . <<< "$1"; }   # how many lines a post has
 plain_post() {  # <post> → 0 when it carries none of what the old post carried: a raw argument, an exit code, a Details line, a queue stamp, the owner's words
     case "$1" in *"--force"*|*"--update"*|*"--only"*|*"exit "*|*"exited"*|*"Details:"*|*"queued at"*|*"nothing retries it: once"*|*Rowan*|*"post test"*) return 1;; esac; return 0; }
 
+echo "== the queue verbs' flag table (op_verb_flags_r) agrees with the queue, the help and the parsers"
+# every probe of a parser is a --dry-run of a name that is not there; a subshell, so lib/op.sh's names stay out of this suite's
+(
+    . "$ROOT/lib/op.sh"; set +e
+    fail=0
+    help=$("$SALA_BIN" --help 2>&1); full=$(op_shapes)
+    lane=${SALA_LANES_KNOWN%% *}; lane=${lane%,}
+    vf=$HOME/verbflags; mkdir -p "$vf"; : > "$vf/brief.md"
+    # a call of each verb that the queue takes with no optional flag
+    declare -A BASE=(
+        [recycle]="" [update]="" [revive]="" [restore]="--only a" [sleep]="--only a" [wake]="--only a" [retire]="a"
+        [retire-machine]="oldbox" [close-shell]="a" [forget-row]="a" [rename]="a b" [lane]="default $lane" [model]="opus a"
+        [provision]="" [spawn]="a --project projects/demo --role none" [reboot]="" [poweroff]="")
+    # <verb> <flag> → a whole call that uses the flag (a flag with no line here: the base call plus the flag)
+    declare -A WITH=(
+        [revive --only]="--only a" [revive --cwd]="--only a --cwd $vf" [restore --only]="--only a" [sleep --only]="--only a"
+        [sleep --project]="--project demo" [wake --only]="--only a" [wake --cwd]="--only a --cwd $vf" [retire --id]="--id abc"
+        [retire-machine --also]="oldbox --also other" [lane --all]="$lane --all" [model --effort]="opus --effort high a"
+        [model --clear]="--clear a" [provision --only]="--only settings"
+        [spawn --project]="a --project projects/demo --role none" [spawn --role]="a --project projects/demo --role none"
+        [spawn --surface]="a --project projects/demo --role front --surface slack"
+        [spawn --mandate]="a --project projects/demo --role back --mandate text"
+        [spawn --brief]="a --project projects/demo --role back --brief $vf/brief.md"
+        [spawn --prompt]="a --project projects/demo --role back --prompt text"
+        [spawn --lane]="a --project projects/demo --role none --lane $lane"
+        [spawn --model]="a --project projects/demo --role none --model opus"
+        [spawn --effort]="a --project projects/demo --role none --effort high"
+        [spawn --cwd]="a --project projects/demo --role none --cwd $vf"
+        [spawn --side]="a-side-x --side --fork-of b" [spawn --fork-of]="a-side-x --side --fork-of b"
+        [spawn --item]="a-side-x --side --project projects/demo --item s7"
+        [spawn --agents]="a-side-x --side --project projects/demo --item s7 --agents b")
+    shape() { (op_shape "$@" >/dev/null 2>&1); }
+
+    for v in $SALA_OP_VERBS; do
+        if ! op_verb_flags_r "$v"; then bad "$v: no line in op_verb_flags_r"; continue; fi
+        [ -n "${BASE[$v]+x}" ] || { bad "$v: no base call in this suite"; continue; }
+        queued=$OP_FLAGS_QUEUED direct=$OP_FLAGS_DIRECT wrong=""
+        shape "$v" ${BASE[$v]} || wrong="$wrong [base]"
+        for f in $queued; do
+            f=${f%=}; call=${WITH[$v $f]-"${BASE[$v]} $f"}
+            case " $call " in *" $f "*) shape "$v" $call || wrong="$wrong $f(refused)" ;; *) wrong="$wrong $f(not-in-call)" ;; esac
+        done
+        for f in $direct; do shape "$v" ${BASE[$v]} "${f%=}" && wrong="$wrong ${f%=}(taken)"; done
+        shape "$v" ${BASE[$v]} --no-such-flag && wrong="$wrong --no-such-flag(taken)"
+        [ -z "$wrong" ] && ok "$v: the queue takes its queued flags and refuses the rest" || bad "$v:$wrong"
+
+        # the usage lines that start with the verb, each cut where its description starts (three spaces)
+        known=" $queued $direct "; known=${known//=/}; wrong=""
+        for f in $(printf '%s\n' "$help" | sed -n "s/^  salamander $v  *//p" | sed 's/   .*//' | grep -oE -- '--[a-z][a-z-]*' | sort -u); do
+            case "$known" in *" $f "*) ;; *) wrong="$wrong $f" ;; esac
+        done
+        [ -z "$wrong" ] || bad "$v: its usage names flags the table lacks:$wrong"
+        wrong=""
+        for f in $queued; do
+            case "$v $f" in "spawn --brief="|"spawn --prompt=") continue ;; esac   # aliases of --mandate, named by the refusal only
+            grep -qE -- "${f%=}([^a-z-]|$)" <<< "$full" || wrong="$wrong ${f%=}"
+        done
+        [ -z "$wrong" ] || bad "$v: queued flags that op --help --full does not name:$wrong"
+    done
+    op_verb_flags_r nosuchverb && bad "an unknown verb has a line" || ok "an unknown verb has no line"
+
+    for v in retire close-shell forget-row restore sleep wake; do
+        op_verb_flags_r "$v" || continue
+        out=$("$SALA_BIN" "$v" nosuch --no-such-flag --dry-run 2>&1)
+        grep -q 'unknown option' <<< "$out" || { bad "$v: the probe does not tell an unknown flag: $out"; continue; }
+        wrong=""
+        for f in $OP_FLAGS_QUEUED $OP_FLAGS_DIRECT; do
+            # `--only` is the queue's own spelling for these: the verb takes plain names (op_shape strips it)
+            case "$v $f" in "restore --only="|"sleep --only="|"wake --only=") continue ;; esac
+            case "$f" in *=) out=$("$SALA_BIN" "$v" --dry-run "${f%=}" nosuch 2>&1) ;; *) out=$("$SALA_BIN" "$v" nosuch --dry-run "$f" 2>&1) ;; esac
+            grep -q 'unknown option' <<< "$out" && wrong="$wrong ${f%=}"
+        done
+        [ -z "$wrong" ] && ok "$v: its parser takes every flag of the table" || bad "$v: its parser does not know:$wrong"
+    done
+    exit $fail
+) || fail=1
+
 echo "== setup: four panes on the fake claude — the hearing session h (its inbox logged), a, b and d"
 mk h "$(uuid 1)" -e FAKE_SOCK_LOG="$SOCKLOG"; mk a "$(uuid 2)"; mk b "$(uuid 3)"; mk d "$(uuid 4)"
 fake_up sala-test-h sala-test-a sala-test-b sala-test-d || exit 1

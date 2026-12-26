@@ -18,6 +18,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from fake_stackshot import FakeStackshot
+from sala_web import app as A
 from sala_web import board as B
 from sala_web import sessions as S
 from sala_web import yourmove as YM
@@ -325,6 +326,24 @@ def test_with_no_list_ever_read_the_strip_is_the_feeds(chat_app):
     with TestClient(app) as c:
         d = chat(c, expect=["item#1", "item#2"])
     assert [w["subject"] for w in d["waiting"]] == ["[x] feed 1", "[x] feed 2"]
+
+
+def test_a_list_falling_due_while_the_answer_is_put_together_does_not_fail_the_load(chat_app, monkeypatch):
+    """The list's lifetime can end between a load's first read of it and the worker thread that puts the answer together, and a
+    worker thread has no event loop to start the refresh on."""
+    app, feed, stack = chat_app
+    stack.your_move = [move(i) for i in (2, 1)]
+    real = A.owner_name
+
+    def lapse():   # owner_name() is read in that thread, while the answer is put together
+        app.state.your_move._swr.expire()
+        return real()
+
+    with TestClient(app) as c:
+        chat(c, expect=["item#2", "item#1"])
+        monkeypatch.setattr(A, "owner_name", lapse)
+        r = c.get("/api/chat")
+    assert r.status_code == 200 and ids(r.json()["waiting"]) == ["item#2", "item#1"]
 
 
 def test_the_feeds_rows_say_their_kind_from_their_needs(chat_app):

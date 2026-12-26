@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/run.sh — runs the suites side by side. Each suite already runs in its own temporary HOME on its own private
 # tmux socket (sala-<suite>-$$) with its own compiled fake claude, so they share nothing and run concurrently.
-# Usage: bash tests/run.sh [-j N] [--shard K/N] [--list] [suite…]
+# Usage: bash tests/run.sh [-j N] [--shard K/N] [--list [--describe]] [suite…]
 #   no suite named: every tests/*.sh except lib.sh, run.sh, count-procs.sh and suitemap.sh (a new suite is picked up by its file alone;
 #   the tools are listed in the `case` below, in count-procs.sh and in suitemap.sh's TOOLS: the three lists must agree)
 #   -j N: at most N suites at once (default: all of them)
@@ -11,6 +11,7 @@
 #   request that runs few) says so and exits 0.
 #   --list: print the suites this run would start (after --shard), in start order, on one line, and run none (CI asks whether its
 #   share is empty before it installs anything).
+#   --list --describe: the same suites one per line, each with the first comment line of its file.
 #   The suites START longest first (the recorded times, shard or not): the slowest set the wall time, and a long one started last
 #   runs alone at the end. With no python3 or no dealer, the order given, as before (--shard then exits 2).
 # Prints each suite's output as one block when it ends, then a per-suite time and pass/fail table; exit 1 when any failed.
@@ -30,12 +31,14 @@ SERIAL=()
 JOBS=0
 SHARD=""
 LIST=""
+DESCRIBE=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -j) JOBS="${2:?-j needs a number}"; shift 2 ;;
         -j*) JOBS="${1#-j}"; shift ;;
         --shard) SHARD="${2:?--shard needs K/N}"; shift 2 ;;
         --list) LIST=1; shift ;;
+        --describe) DESCRIBE=1; shift ;;
         -h|--help) awk 'NR==1{next} /^#/{print; next} {exit}' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         --) shift; break ;;
         -*) echo "run.sh: unknown option $1" >&2; exit 2 ;;
@@ -43,6 +46,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 case "$JOBS" in ''|*[!0-9]*) echo "run.sh: -j takes a number" >&2; exit 2 ;; esac
+if [ -n "$DESCRIBE" ] && [ -z "$LIST" ]; then echo "run.sh: --describe goes with --list" >&2; exit 2; fi
 if [ -n "$SHARD" ]; then
     [[ $SHARD =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] && [ "${BASH_REMATCH[1]}" -le "${BASH_REMATCH[2]}" ] \
         || { echo "run.sh: --shard takes K/N with 1 <= K <= N" >&2; exit 2; }
@@ -63,6 +67,13 @@ if [ -f "$DEAL" ] && command -v python3 >/dev/null 2>&1; then
         suites=("${suites[@]#tests/}"); suites=("${suites[@]%.sh}")
     elif [ -n "$SHARD" ]; then echo "run.sh: the dealer failed (exit $rc), so --shard $SHARD cannot be made" >&2; exit 2; fi
 elif [ -n "$SHARD" ]; then echo "run.sh: --shard needs python3 and .github/scripts/deal.py" >&2; exit 2; fi
+if [ -n "$DESCRIBE" ]; then
+    for s in ${suites[@]+"${suites[@]}"}; do
+        line=$(awk 'NR>1 && /^#/ {sub(/^# */, ""); print; exit}' "$ROOT/tests/$s.sh")
+        printf '%s\t%s\n' "$s" "${line#"tests/$s.sh — "}"
+    done
+    exit 0
+fi
 if [ -n "$LIST" ]; then echo "${suites[*]-}"; exit 0; fi   # --list: the suites this run would start, in start order, and nothing is run
 if [ "${#suites[@]}" -eq 0 ]; then echo "run.sh: shard ${SHARD:-1/1} has no suite to run: nothing to do"; exit 0; fi
 par=(); ser=()
