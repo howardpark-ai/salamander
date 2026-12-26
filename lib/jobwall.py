@@ -321,7 +321,7 @@ def read_list(cfg, fetched):
     try:
         commit, stale = released(cfg, cfg["list_repo"], fetched)
     except ValueError as e:
-        raise Stop("the approved list was not read: %s" % e)
+        raise Stop("the approved list was not read: %s" % e) from e
     p = root_git(cfg["list_repo"], ["show", "%s:%s" % (commit, cfg["list_path"])])
     if p.returncode != 0:
         raise Stop("the approved list was not read: " + one_line(p.stderr))
