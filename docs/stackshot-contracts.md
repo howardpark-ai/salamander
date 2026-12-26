@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 95
+contract-version: 96
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -360,6 +360,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **93** — Thu Dec 24th 2026. Interface 37 (a caller's own key): a tap on a decision card (`POST /client/answer`, sala web) goes with a pass of sala's key and nothing else, a listed board with that board's own pass; the machine token it was sent with before is refused by stackshot with 403. `lib/stackshot_key.py form-pass` and `forget-pass` take `--board NAME`.
 - **94** — Thu Dec 24th 2026. New interface 45, the sign-in check: with `SALA_SIGNIN_CHECK_URL` set, sala web asks `POST /client/may-sign-in` beside each sign-in and logs whether the answer agrees with its own lists; it decides nothing. Interface 37: `sala stackshot-key` takes `--web`, a second key of this machine's under the sender `sala-web`, for that question alone; the first key is as before.
 - **95** — Sat Dec 26th 2026. Interface 45: with `SALA_SIGNIN_CHECK_DECIDES` on (off by default), the answer decides who may use sala web: yes is in, no is refused (403), no answer is refused (503), with no grace past an answer's `expires_at`. A no-answer answer is asked for again after 5 s. Nothing changes in the call.
+- **96** — Sat Dec 26th 2026. Interface 45: with `SALA_SIGNIN_CHECK_URL` set, sala web's Machines and Usage analysis pages and their data routes pass only an answer that is yes with `reason` `admin`, with `SALA_SIGNIN_CHECK_DECIDES` off too; `reason` `admin` is therefore what stackshot's yes must keep saying for an admin, and any other yes does not open those pages.
 
 ## How each entry reads
 
@@ -423,7 +424,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 | 42 | The auto spawn door (`sala op spawn --auto …`, `$SALA_STATE_DIR/auto/<name>`, `$SALA_STATE_DIR/autospawn.tsv`) | stackshot → sala (ssh) | unstable (first release; off by default) | `tests/autospawn.sh` (a made-up record, a stub client, the queue off) |
 | 43 | Agent key commands (`tools/agent_keys.py issue` and `revoke`, run on the board host) | sala → stackshot (ssh) | unstable (first release; off by default) | `tests/agentkey.sh` |
 | 44 | Job record (`client.py post job put` / `remove`, from `sala job add` and `remove`) | sala → stackshot | stable from version 90 | `tests/jobs.sh` (a stub client.py) |
-| 45 | May this address sign in? (`POST /client/may-sign-in`, `SALA_SIGNIN_CHECK_URL`; compared and logged, deciding only with `SALA_SIGNIN_CHECK_DECIDES`) | sala web → stackshot | unstable (first release) | `web/tests/test_signin_check.py`, `web/tests/test_signin_gate.py` |
+| 45 | May this address sign in? (`POST /client/may-sign-in`, `SALA_SIGNIN_CHECK_URL`; compared and logged; the admin pages pass only on `admin`; deciding every sign-in only with `SALA_SIGNIN_CHECK_DECIDES`) | sala web → stackshot | unstable (first release) | `web/tests/test_signin_check.py`, `web/tests/test_signin_gate.py` |
 
 ## 1. Heartbeat fleet store
 
@@ -1341,9 +1342,9 @@ list, or lists with an empty board, reads `none`. A failure keeps the last good 
 ## 45. May this address sign in? (the sign-in check)
 
 - **Direction**: sala web → stackshot (HTTP). Added in version 94. The contract is stackshot's (its client contract, *May this address sign in?*).
-- **Mechanism**: `POST /client/may-sign-in` on the server `SALA_SIGNIN_CHECK_URL` names, `Authorization: Bearer <pass>`, the pass of the key approved under the sender `sala-web` (interface 37, `--web`; claim audience: that same address), body `{"sender": "sala-web", "address": "…", "door": "relay" | "app" | "tailnet"}`. A 200 is `{"allowed": bool, "reason": str, "member": str | null, "expires_at": epoch seconds}`. sala waits 3 s and follows no redirect. An answer is held until its `expires_at`, at most 10 minutes. With `SALA_SIGNIN_CHECK_DECIDES` on, the same call decides: yes admits, no refuses (403), no answer refuses (503), an admitted identity gets no grace past `expires_at`, and a no answer is asked for again after 5 s.
+- **Mechanism**: `POST /client/may-sign-in` on the server `SALA_SIGNIN_CHECK_URL` names, `Authorization: Bearer <pass>`, the pass of the key approved under the sender `sala-web` (interface 37, `--web`; claim audience: that same address), body `{"sender": "sala-web", "address": "…", "door": "relay" | "app" | "tailnet"}`. A 200 is `{"allowed": bool, "reason": str, "member": str | null, "expires_at": epoch seconds}`. sala waits 3 s and follows no redirect. An answer is held until its `expires_at`, at most 10 minutes. With the URL set, the Machines and Usage analysis pages and their data pass only a yes whose `reason` is `admin`, with `SALA_SIGNIN_CHECK_DECIDES` off too. With it on, the same call decides: yes admits, no refuses (403), no answer refuses (503), an admitted identity gets no grace past `expires_at`, and a no answer is asked for again after 5 s.
 - **Owners**: sala `web/src/sala_web/signin_check.py`, `signin_gate.py`, `formpass.py`; stackshot the route and its contract page.
-- **Absent or changed**: a timeout, any status but 200 and an unreadable body are `no_answer` (401 and 403 after one new pass). With `SALA_SIGNIN_CHECK_DECIDES` off the answer decides nothing: unset, not a question is sent; a `no_answer` is logged and the sign-in is as it would have been. With it on, fail-closed: everyone but an emergency session is refused until there is an answer.
+- **Absent or changed**: a timeout, any status but 200 and an unreadable body are `no_answer` (401 and 403 after one new pass). With `SALA_SIGNIN_CHECK_DECIDES` off the answer decides no sign-in: with the URL unset not a question is sent; a `no_answer` is logged, the sign-in is as it would have been and the admin pages are refused. With it on, fail-closed: everyone but an emergency session is refused until there is an answer.
 - **Test**: `web/tests/test_signin_check.py`, `web/tests/test_signin_gate.py` (a stub server on loopback).
 - **Stable / unstable**: unstable (first release).
 

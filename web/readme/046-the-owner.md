@@ -4,6 +4,15 @@ With `SALA_OWNER_EMAILS` set, every page, route, stream and the terminal answer 
 **Advanced** switch in the sidebar foot and what it brings (the Machines row of the Sessions group, and the fleet pieces of the page) are the
 owner's too.
 
+**The Machines and Usage analysis pages are an admin's** (next paragraph); what follows about their tabs, rows and addresses is for an owner who is one.
+
+**The admin pages.** `/machines`, `/usage`, `GET /api/machines` and `GET /api/usage` (with `/api/usage/digest` and `/api/usage/replies`) ask the owner's
+rule first and then the person's role. Where a board server is named (`SALA_SIGNIN_CHECK_URL`, 217), only its yes with the reason `admin` for the
+request's identity passes, with `SALA_SIGNIN_CHECK_DECIDES` off too and with no owner list too: an ordinary member, an address it does not know, a
+request with no identity and no answer at all get `403`, and the served page has no Machines, Usage or Runners entry (`<html data-admin="0">`). The role
+is not read from an address list. With no board server named there are no roles, and the owner's rule is all. An emergency session is an admin's. The
+Runners page is the board's own: the board refuses it and its data to anyone but its admin. A refusal is one log line, `access refused: '<path>', admin only`.
+
 **The Usage analysis is the one fleet piece the owner keeps with Advanced off.** The Overview's tab bar then holds the Usage analysis tab alone (Reload at its
 right end), its panel is drawn under the lane cards and the Overview opens on it, and `/usage` opens it too. The Agents table, the Machines tab
 and panel, the Machines row and the other fleet views stay Advanced's. The Jobs page and its row are the owner's, with Advanced off or on. It reads `GET /api/usage`, and the gate row says `when: "owner"`

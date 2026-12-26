@@ -1,5 +1,7 @@
 """The board server's answer decides who may use this server (web/readme/217-the-sign-in-check.md). Off unless SALA_SIGNIN_CHECK_DECIDES.
 
+The admin pages (owner.Owner.is_admin) read the held answer whether or not it is on; everything below is what it being on adds.
+
 With it on, an identity (owner.Owner.email_of) is admitted only while the board server's answer to `POST /client/may-sign-in` (signin_check.ask, the server
 SALA_SIGNIN_CHECK_URL names) is yes. This server's own lists (SALA_OWNER_EMAILS, SALA_APP_ALLOWED_EMAILS_FILE) are then not consulted.
 
@@ -180,7 +182,7 @@ class SignInGate:
             if decision.word != was:
                 log.info("sign-in gate: answer=%s was=%s door=%s reason=%s member=%s%s", decision.word, was, held.door, decision.reason,
                          SIC.member_word(decision.member, held.address), f" why={decision.why}" if decision.why else "")
-                if was == "yes":
+                if was == "yes" and self.on():      # the admin pages ask with the gate off too (owner.Owner.is_admin): nothing is ended then
                     self.end_terminals()
         except Exception as e:
             log.warning("sign-in gate: asking failed (%s)", type(e).__name__)

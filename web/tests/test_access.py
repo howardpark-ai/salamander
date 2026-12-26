@@ -63,7 +63,7 @@ def concrete(path: str) -> str:
     return re.sub(r"\{\w+(:\w+)?\}", lambda m: {":int": "1", ":path": "a/b"}.get(m.group(1), "x"), path)
 
 
-def requests_of(app, levels=(ACS.OWNER, ACS.APP_DOOR)):
+def requests_of(app, levels=(ACS.OWNER, ACS.ADMIN, ACS.APP_DOOR)):
     """(method, path) for every route of those levels, from the app's own list."""
     found = []
     for route in app.routes:
