@@ -5,7 +5,7 @@
 
 The v3 page draws no header (v3-bar.js); its bar is held by test_v3_bar_ui.py, and its sidebar (docked, folded, the phone drawer) by
 test_v3_sidebar_ui.py. The old page's browser checks of the name staying centred while the sidebar docked and peeked went with that header
-(docs/test-coverage/2026-12-08-p3-old-2d.md). The ⋯ menu itself is test_header_menu.py's.
+(docs/test-coverage.md). The ⋯ menu itself is test_header_menu.py's.
 """
 
 from __future__ import annotations

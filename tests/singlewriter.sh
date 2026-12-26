@@ -36,8 +36,8 @@ R=$T/repo; git init -q -b main "$R"; mkdir -p "$R/.github/scripts"
 cp "$ROOT/.github/scripts/single-writer.sh" "$R/.github/scripts/"
 g() { git -C "$R" "$@"; }
 w() { mkdir -p "$(dirname "$R/$1")"; printf '%s\n' "$2" > "$R/$1"; }   # <path> <one line>
-w .github/single-writer-files $'# generated\ndocs/subcommands.md\nweb/README.md\ntests/help-snapshot.txt\ntests/help-snapshots'
-w docs/subcommands.md "page"; w web/README.md "readme"; w tests/help-snapshot.txt "snapshot"; w tests/help-snapshots/top.txt "top"; w tests/help-snapshots/lane.txt "lane"
+w .github/single-writer-files $'# generated\ndocs/subcommands.md\nweb/README.md\ntests/help-snapshots'
+w docs/subcommands.md "page"; w web/README.md "readme"; w tests/help-snapshots/top.txt "top"; w tests/help-snapshots/lane.txt "lane"
 w docs/subcommands/010-a.md "part a"; w web/readme/010-a.md "part a"; w lib/code.sh "code"; w CONTRIBUTING.md "contributing"
 g add -A; g commit -q -m base
 BASE=$(g rev-parse HEAD)
@@ -65,8 +65,6 @@ pr edit-page sh -c 'cd "$0" && echo "hand" >> docs/subcommands.md && echo "part 
 refused "an edit of docs/subcommands.md with its part" edit-page docs/subcommands.md
 pr edit-readme sh -c 'cd "$0" && echo "hand" >> web/README.md' "$R"
 refused "an edit of web/README.md" edit-readme web/README.md
-pr edit-snap sh -c 'cd "$0" && echo "hand" >> tests/help-snapshot.txt' "$R"
-refused "an edit of tests/help-snapshot.txt" edit-snap tests/help-snapshot.txt
 pr edit-screen sh -c 'cd "$0" && echo "hand" >> tests/help-snapshots/top.txt' "$R"
 refused "an edit of a file under the listed folder tests/help-snapshots" edit-screen tests/help-snapshots/top.txt
 pr add-screen sh -c 'cd "$0" && echo "new" > tests/help-snapshots/newverb.txt' "$R"
@@ -126,7 +124,7 @@ cp -r "$ROOT/.github/scripts" "$C/.github/"; cp "$ROOT/.github/single-writer-fil
 cp -r "$ROOT/bin" "$ROOT/lib" "$C/"
 cp "$ROOT/tests/help-snapshot.sh" "$C/tests/"
 # the parts and the generated files come from git, not from this checkout's files: the suite map keeps part files off a suite line (they are `none` files)
-git -C "$ROOT" archive HEAD tests/help-snapshot.txt tests/help-snapshots docs/subcommands docs/subcommands.md web/readme web/README.md | tar -x -C "$C"
+git -C "$ROOT" archive HEAD tests/help-snapshots docs/subcommands docs/subcommands.md web/readme web/README.md | tar -x -C "$C"
 regen() { (cd "$C" && bash .github/scripts/regen-generated.sh) >/dev/null 2>&1; }
 regen && ok "the generator runs on the copy" || bad "the generator failed on the copy"
 for pair in "docs/subcommands.md:docs/subcommands" "web/README.md:web/readme"; do

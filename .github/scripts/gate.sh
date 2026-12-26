@@ -4,11 +4,12 @@
 # decision runs without GitHub (tests/ci.sh):
 #   GATE_CHANGES GATE_SUITES_SHARD GATE_SUITES GATE_WEB_SHARD GATE_WEB   the `result` of each job: success, failure, cancelled or skipped
 #   GATE_FAST_CHECK   the `result` of the fast-lane job `fast-check`
+#   GATE_LINT   the `result` of `lint`
 #   GATE_SALA GATE_WEB_NEEDED GATE_FAST   the `sala`, `web` and `fast` outputs of `changes`
 #   GATE_REGEN GATE_REGEN_NEEDED   the `result` of `regen-check`, and `true` when its condition held (a bot/regen-* pull request from this repository)
 # Mirrors the `if:` of each job: suites-shard and suites run only when `sala` is 'true', web-shard and web only when `web` is 'true',
 # regen-check only when GATE_REGEN_NEEDED is 'true'.
-#   changes                       must be success (it has no condition).
+#   changes, lint                 must be success (they have no condition).
 #   a job whose condition holds   must be success: a failure, a cancel, or a skip (an upstream job failed) all fail the gate.
 #   a job whose condition fails   must be skipped: that is the skip by design.
 # THE FAST LANE (.github/scripts/fastlane.py): `fast` is read as true only when it is exactly `true`; empty, unset or anything else is the full path.
@@ -32,6 +33,7 @@ if [ "$fast" = true ] && { [ "$sala" = success ] || [ "$web" = success ]; }; the
     echo "NOT OK  fast=true but changes says sala=${GATE_SALA:-} web=${GATE_WEB_NEEDED:-}: the fast lane and the full path both claimed the change"; bad=1
 fi
 judge changes "${GATE_CHANGES:-}" success
+judge lint "${GATE_LINT:-}" success
 judge suites-shard "${GATE_SUITES_SHARD:-}" "$sala"
 judge suites "${GATE_SUITES:-}" "$sala"
 judge web-shard "${GATE_WEB_SHARD:-}" "$web"
