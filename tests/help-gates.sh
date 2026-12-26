@@ -30,13 +30,13 @@ out=$(HELP_SNAPSHOT_ROOT="$C" bash "$SNAPSH" 2>&1); rc=$?
 [ "$rc" = 1 ] && ok "a top-level help line edited: the check fails" || bad "drift not caught: rc=$rc"
 grep -q '^    -.*rename a live pane end to end' <<< "$out" && grep -q '^    +.*rename a live pane from start to end' <<< "$out" && ok "the failure prints the unified diff (old and new line)" || bad "no diff in: $out"
 grep -q 'bash tests/help-snapshot.sh --update' <<< "$out" && ok "and the one-line fix" || bad "no fix line"
-cp "$ROOT/tests/help-snapshot.txt" "$T/snap.txt"
-HELP_SNAPSHOT_ROOT="$C" HELP_SNAPSHOT_FILE="$T/snap.txt" bash "$SNAPSH" --update >/dev/null 2>&1
-out=$(HELP_SNAPSHOT_ROOT="$C" HELP_SNAPSHOT_FILE="$T/snap.txt" bash "$SNAPSH" 2>&1); rc=$?
-[ "$rc" = 0 ] && grep -q 'from start to end' "$T/snap.txt" && ok "--update rewrites the snapshot, and the check then passes" || bad "--update did not fix it: rc=$rc"
+cp -r "$ROOT/tests/help-snapshots" "$T/snap"
+HELP_SNAPSHOT_ROOT="$C" HELP_SNAPSHOT_DIR="$T/snap" bash "$SNAPSH" --update >/dev/null 2>&1
+out=$(HELP_SNAPSHOT_ROOT="$C" HELP_SNAPSHOT_DIR="$T/snap" bash "$SNAPSH" 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q 'from start to end' "$T/snap/top.txt" && ok "--update rewrites the snapshot, and the check then passes" || bad "--update did not fix it: rc=$rc"
 
 sed -i 's/^usage="usage: salamander restore (NAME… | --missing) \[--dry-run\]"/usage="usage: salamander restore (NAME… | --missing | --all) [--dry-run]"/' "$C/lib/restore.sh"
-out=$(HELP_SNAPSHOT_ROOT="$C" HELP_SNAPSHOT_FILE="$ROOT/tests/help-snapshot.txt" bash "$SNAPSH" 2>&1); rc=$?
+out=$(HELP_SNAPSHOT_ROOT="$C" HELP_SNAPSHOT_DIR="$ROOT/tests/help-snapshots" bash "$SNAPSH" 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q '^    +usage: salamander restore (NAME… | --missing | --all) \[--dry-run\]' <<< "$out" && ok "a verb's own usage edited (restore): caught in its section" || bad "a verb's usage drift is not caught: rc=$rc $(echo "$out" | head -12)"
 out=$(HELP_SNAPSHOT_ROOT="$T/none" bash "$SNAPSH" 2>&1); [ "$?" = 1 ] && ok "a root with no sala fails, never passes silently" || bad "a missing root passed"
 

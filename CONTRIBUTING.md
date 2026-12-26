@@ -505,9 +505,10 @@ words or output carries, in the same PR, the CLI's help and messages and the mat
 
 1. **The help snapshot** (`tests/help-snapshot.sh`, a suite): `sala --help` and the usage each verb prints for its documented
    help call (`PROBES` in the file; a verb whose `--help` would run the verb is not probed, and is listed in the snapshot
-   instead), regenerated in a clean environment and diffed against the tracked `tests/help-snapshot.txt`. Drift fails with
-   the diff. When the change is intended: `bash tests/help-snapshot.sh --update`, then commit the snapshot and the per-screen files in
-   `tests/help-snapshots/` it also writes (*Generated files*); **its diff is the release note's what-changed line.** A new verb that answers `--help` is added to `PROBES`.
+   instead), regenerated in a clean environment and diffed against the tracked files in `tests/help-snapshots/`, one per screen.
+   Drift fails with the diff. When the change is intended: `bash tests/help-snapshot.sh --update` writes them (*Generated files*);
+   **their diff is the release note's what-changed line.** A new verb that answers `--help` is added to `PROBES`, and every verb
+   of `sala --help` has a row in `docs/subcommands.md` (`docs/subcommands/`).
 2. **Skills name only what exists** (`tests/skills-flags.sh`, a suite): every `sala <verb> --flag` the skills repository's files name,
    inside backticks or a code block, must exist in the regenerated help. The skills are read from `$SKILLS_DIR`; a machine without it skips with a message
    and exits 0. FAIL names the skill file and line; a flag in the help that no skill mentions is a WARN only.
@@ -520,18 +521,18 @@ need either. Change the skills in the skills repository in the same release as t
 
 ## Generated files
 
-Three pages that most pull requests used to edit are made from part files, one file per entry, so two pull requests that each add
+The pages and help screens below are made by a generator: two pages that most pull requests used to edit are made from part files, one file per entry, so two pull requests that each add
 or change a part never conflict (the same idea as `docs/test-coverage/`, whose entries nothing combines):
 
 | generated file | made from | by |
 |---|---|---|
 | `docs/subcommands.md` | `docs/subcommands/NNN-<words>.md`, one per row of the table (a row's bullets stay with it) | `.github/scripts/combine_parts.py` |
 | `web/README.md` | `web/readme/NNN-<words>.md`, one per `##` section (its `###` parts stay in it) | `.github/scripts/combine_parts.py` |
-| `tests/help-snapshot.txt` | `tests/help-snapshots/<screen>.txt`, one per help screen | `tests/help-snapshot.sh --update`, from sala's own help |
+| `tests/help-snapshots/<screen>.txt` | sala's own help, one file per help screen | `tests/help-snapshot.sh --update` |
 
 **To change one,** edit the part that holds the text, or add a new part file (`NNN` is its place: parts are joined in the order of
 their names, so take a free number between two others, or the next after the last). **Do not commit the generated file.** A pull
-request commits its parts and nothing else; the files in `.github/single-writer-files` (the three above, and the folder
+request commits its parts and nothing else; the files in `.github/single-writer-files` (the two pages above and the folder
 `tests/help-snapshots/`) are written by the generator and by nothing else:
 
     bash .github/scripts/regen-generated.sh

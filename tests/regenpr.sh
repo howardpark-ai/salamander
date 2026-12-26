@@ -92,7 +92,7 @@ for f in docs/subcommands/*.md; do cp "$f" "tests/help-snapshots/$(basename "$f"
 true
 EOF
 export REGEN_CMD="bash $T/stub.sh" STUB_RUNS=$T/runs
-LISTTEXT=$'# the list\ndocs/subcommands.md\nweb/README.md\ntests/help-snapshot.txt\ntests/help-snapshots\n'
+LISTTEXT=$'# the list\ndocs/subcommands.md\nweb/README.md\ntests/help-snapshots\n'
 
 # a fixture: a bare repo "remote.git" with main, and a work clone "w" where the script lives and runs
 mkfx() {  # <name>: $F = the fixture dir; main holds a part whose generated files are stale ($1 = stale) or current
@@ -303,7 +303,7 @@ W=$F/w
   cp "$SCRIPT" .github/scripts/regen-pr.sh 2>/dev/null
   cp -r "$ROOT/bin" "$ROOT/lib" .
   # the parts and generated files come from git, not from this checkout's files: the suite map keeps part files off a suite line (they are `none` files)
-  git -C "$ROOT" archive HEAD tests/help-snapshot.sh tests/help-snapshot.txt tests/help-snapshots docs/subcommands docs/subcommands.md web/readme web/README.md | tar -x
+  git -C "$ROOT" archive HEAD tests/help-snapshot.sh tests/help-snapshots docs/subcommands docs/subcommands.md web/readme web/README.md | tar -x
   # a tree under test may carry stale generated files (a pull request no longer commits them): make the baseline current for its parts
   bash .github/scripts/regen-generated.sh >"$F/regen-baseline.log" 2>&1 || { echo "baseline regen failed:"; cat "$F/regen-baseline.log"; }
   git add -A; git commit -q -m "copy of the files involved"; git push -q origin main 2>/dev/null
