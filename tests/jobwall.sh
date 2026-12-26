@@ -187,6 +187,10 @@ check("a character a user name cannot hold", re.fullmatch(r"job--ann-de-mo-[0-9a
 for label, one, two in (("a hyphen in one name or the other", ("a-b", "c"), ("a", "b-c")), ("a member who reads as the operations wall", ("ops-x", "y"), ("", "x-y"))):
     check("two walls never get one user: " + label, jobwall.account_of(*one) != jobwall.account_of(*two), (jobwall.account_of(*one), jobwall.account_of(*two)))
 check("the verb prints it", wall("account", "--board", "demo", "--member", "ann").stdout.strip() == "job-ann-demo")
+ADDRESS = "Cy.Demo+jobs@example.invalid"      # an invited member is recorded by their address
+hidden = jobwall.account_of(ADDRESS, "demo")
+check("a member recorded by an address gets the board's name and a hash, and no part of the address", re.fullmatch(r"job--demo-[0-9a-f]{12}", hidden) and len(hidden) <= 31, hidden)
+check("two such members get two walls", hidden != jobwall.account_of("bo@example.invalid", "demo"))
 
 print("as root")
 # guard and after run as root under the walled unit's PATH: acted out here with the user id and the run stubbed, nothing is run
@@ -265,6 +269,22 @@ records([record(e) for e in ALL[1:]])
 wall("apply")
 check("no record: off", os.path.exists(off) and "canary.timer" not in read(p("active")).split())
 records([record(e) for e in ALL]); wall("apply")
+
+print("a member recorded by an address")
+invited = job("invited", member=ADDRESS, sign_ins=[])
+publish(ALL + [invited]); records([record(e) for e in ALL + [invited]])
+put(p("client.log"), "")
+q = wall("apply")
+made = read(r("etc/systemd/system/invited.service"))
+check("their job is walled, under the account with no address in it", q.returncode == 0 and "User=" + hidden in made.splitlines() and os.path.isfile(r("usr/local/lib/sala-jobs/code", hidden, "invited/jobs/run.sh")), q.stdout + made)
+def spelled():      # everything the applier wrote, printed or posted, file names included
+    out = q.stdout + q.stderr + read(p("client.log")) + read(p("passwd"))
+    for base in (r("etc"), r("var"), r("usr")):
+        for d, _, files in os.walk(base):
+            out += d + " ".join(files) + "".join(read(os.path.join(d, f)) for f in files)
+    return out.lower()
+check("no unit, path, account or log spells the address", "cy.demo" not in spelled() and "example.invalid" not in spelled())
+publish(ALL); records([record(e) for e in ALL]); wall("apply"); wall("apply")
 
 print("forged records")
 before = read(unit)

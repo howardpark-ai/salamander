@@ -57,7 +57,7 @@ RULES = {
     "class": "|".join(CLASSES),
     "trigger": "|".join(TRIGGERS),
     "board": _SLUG,
-    "member": _SLUG,
+    "member": r"\S(.{0,252}\S)?",                    # as the record has it (an invited member's is an email address); only account_of reads it
     "sign_in": r"[a-z0-9][a-z0-9_.-]{0,47}",
     "schedule": r"(?!.*\.\./)(OnCalendar|OnBootSec|OnStartupSec|OnUnitActiveSec|OnUnitInactiveSec|OnActiveSec)=[A-Za-z0-9 *:/.,~+_-]{1,120}",
     "repo": r"(/[A-Za-z0-9_.@+-]+)+",
@@ -363,10 +363,12 @@ def held(r):
 
 def account_of(member, board):
     """job-<member>-<board>, or job-ops-<board>. No two walls get one name: where that could be read two ways (a `-` in the member's name), is too long or holds
-    a character a user name cannot, the name is `job--` (no plain one starts so), its start and a hash of member and board kept apart."""
-    base = "job-%s-%s" % (member or "ops", board)
+    a character a user name cannot, the name is `job--` (no plain one starts so), its start and a hash of member and board kept apart. A member who is no plain
+    name (an invited member is recorded as an email address) gives no part of it: the start is the board's, so no address reaches a unit, a path or a log."""
+    plain = not member or bool(re.fullmatch(_SLUG, member))
+    base = "job-%s-%s" % (member or "ops", board) if plain else "job-" + board
     clean = re.sub(r"[^a-z0-9_-]", "-", base)
-    if clean == base and len(clean) <= ACCOUNT_MAX and "-" not in member:
+    if plain and clean == base and len(clean) <= ACCOUNT_MAX and "-" not in member:
         return clean
     digest = hashlib.sha256(json.dumps([member, board]).encode()).hexdigest()[:12]
     return "job--%s-%s" % (clean[4:ACCOUNT_MAX - 14].rstrip("-"), digest)
