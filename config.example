@@ -459,6 +459,9 @@
 #SALA_HEARTBEAT_NAME=             # this machine's fleet name (the heartbeat's; else from SALA_FLEET_NAMES, else the hostname). The briefings
                                  #   (contrib/briefing) name this machine by it in their posts ("Details: <log> on <name>", "<name> runs <version>")
                                  #   and drop a CLAUDE.md echo line "On <name> (…" from a digest. Unset or empty: the hostname
+#SALA_SHARED_MACHINES=            # one sala on several machines: their board letters (this one's may be among them). `sala sessions` and `sala spawn --list` then show
+                                 #   the others' sessions too, each with its machine, from <SALA_HEARTBEAT_STATE_DIR>/<letter>/session-registry.json (sala reads it,
+                                 #   and does not copy it from the other machine), and spawn and rename refuse a name a live session holds there. Empty: off
 #SALA_HEARTBEAT_STALE=1800        # `heartbeat --check` fails when the last one is older than this (seconds)
 #SALA_AGENT_STATE=on             # the heartbeat also writes <live store>/<letter>/agent-state.json (each registered agent: busy | idle | unknown, its running subagents; never into git) and hands it to
                                  #   stackshot. off = neither. Needs the session registry (SALA_SESSIONS) and stackshot's checkout; docs/stackshot-contracts.md, interface 38
