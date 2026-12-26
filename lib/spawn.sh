@@ -753,6 +753,7 @@ if [ "$DRY" = 1 ]; then
     [ -z "$GATE_NOTE" ] || [ -n "$PROJECT" ] || echo "[dry-run] gate: '$NAME' is $GATE_NOTE"
     [ -n "$PROJECT" ] && [ "$ROLE" != none ] && echo "[dry-run] register: $([ -n "${SALA_SPAWN_REGISTER:-}" ] && echo "the hook (SALA_SPAWN_REGISTER) would run after" || echo "no hook configured (SALA_SPAWN_REGISTER): the page's line is the record")"
     [ -z "$BACK_RULE_NOTE" ] || echo "[dry-run] lane: $BACK_RULE_NOTE"
+    if owner_gate_on; then why=$(owner_py free "$NAME" 2>&1) || die "$why"; echo "[dry-run] owner record: '$NAME' would be claimed for this machine"; fi
     echo "[dry-run] nothing made, recorded or typed"
     exit 0
 fi
@@ -809,6 +810,7 @@ side_record() {  # the session's record (common.sh, THE SIDE SESSIONS) and the r
     return 0
 }
 
+if owner_gate_on; then why=$(owner_py claim "$NAME" 2>&1) || die "$why: no pane made"; fi   # THE OWNER RECORD (common.sh): the name is this machine's before anything carries it
 spawn_register_do   # THE SPAWN GATE: stackshot's yes comes BEFORE any pane or registry row exists (no pane to take back when it says no or the read-back fails)
 PANE=$(tmux_win_t "$NAME" 0); SIDE_T0=$(date +%s)
 [ "$SIDE" = 0 ] || side_write_mandate || die "could not write the side session's mandate to $SIDE_MFILE"

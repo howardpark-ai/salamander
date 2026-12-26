@@ -263,6 +263,12 @@ SELF=0; [ -n "${TMUX_PANE:-}" ] && [ "$here" = "$OLD" ] && [ "$WORKER" = 0 ] && 
 if [ "$SLEEPR" = 1 ]; then cur=$NEW; else cur=$(registry_field "$cpid" name); fi   # sleeping: no claude name to bring in line, so no /rename is owed (step 2)
 status_known() { local st; registry_field_r st "$cpid" status; [ -n "$st" ]; }   # 1: the pane's registry row gives no status (below, step 1)
 
+# THE OWNER RECORD (common.sh): the record goes with the name, so it is asked before anything is listed, typed or renamed; a dry run gives the same refusal
+if owner_gate_on && ! why=$(owner_py rename-check "$OLD" "$NEW" 2>&1); then
+    [ "$WORKER" = 0 ] || [ -n "${SALA_OP_ID:-}" ] || sala_post "⚠️ *Rename of $OLD gave up*" "$why" "it keeps its name; ask again"
+    die "rename refused, nothing renamed: $why"
+fi
+
 if [ "$DRY" = 1 ]; then
     echo "[dry-run] '$OLD' → '$NEW'  (conversation ${uuid:0:8}…, claude.ai ${bridge:-no bridge})"
     if [ "$NOTMUX" = 1 ]; then echo "  sleeping, and its tmux session is gone: no claude is running, so nothing is typed, no /exit is needed and no tmux session is made (a wake makes one); sala's records follow the new name (the sleeping marker too), and it stays asleep"
@@ -375,7 +381,11 @@ if [ "$cur" != "$NEW" ]; then
 fi
 
 # ── 3. sala's records
-if [ "$NOTMUX" = 0 ]; then tmux rename-session -t "=$OLD" "$NEW" || die "tmux would not rename '$OLD' (the session name is '$cur' now) — rename the tmux session by hand"; fi
+if owner_gate_on; then why=$(owner_py rename "$OLD" "$NEW" 2>&1) || die "$why: '$OLD' keeps its records (the session name is '$cur' now) — run the rename again"; fi
+if [ "$NOTMUX" = 0 ] && ! tmux rename-session -t "=$OLD" "$NEW"; then
+    ! owner_gate_on || owner_py rename "$NEW" "$OLD" >/dev/null 2>&1 || true   # the record goes back with the name
+    die "tmux would not rename '$OLD' (the session name is '$cur' now) — rename the tmux session by hand"
+fi
 # the map row: an honored rename (the map is a ledger — common.sh); a session the map lacks was refused above
 if [ "$SLEEPR" = 1 ]; then rcwd=$(ledger_row "$OLD" | cut -f4); else rcwd=$(registry_field "$cpid" cwd); fi
 [ -n "$rcwd" ] && [ "$rcwd" != null ] || { [ "$NOTMUX" = 1 ] || rcwd=$(tmux display -p -t "$pane" '#{pane_current_path}'); }

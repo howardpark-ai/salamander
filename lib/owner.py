@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""lib/owner.py: this machine's side of the owner record stackshot keeps (which machine may run each session; docs/stackshot-contracts.md, "The owner record").
+Called by lib/common.sh (owner_py), which hands it SALA_OWNER_CLIENT (stackshot's client.py), SALA_OWNER_BOOT (this boot's id) and SALA_OWNER_CACHE.
+
+  check <session>              may this machine start it?  (the one question of the start gate)
+  free <session>               may this machine claim it?  (a spawn's dry run)
+  claim <session>              record this machine as its owner
+  rename-check <old> <new>     would a rename of the record go through?
+  rename <old> <new>           move the record to the new name
+  list                         every record, as the server answers now
+
+Exit 0 yes or done; 3 another machine owns it, or it is moving (the reason on stdout); 4 no record, or no answer; 2 misuse.
+
+The answer a start is judged by is the server's. When it does not answer, `check` alone falls back on the last answer of THIS boot: a crashed session restarts, and a machine
+that rebooted starts nothing until the server answers. Everything that writes a record, or decides whether one may be written, needs the server's answer now."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+
+CALL_TIMEOUT_S = 30
+
+
+class No(Exception):
+    def __init__(self, code: int, why: str):
+        super().__init__(why)
+        self.code = code
+
+
+def client(*args: str) -> tuple[int, str, str]:
+    path = os.environ.get("SALA_OWNER_CLIENT", "")
+    if not path:
+        return 1, "", "no stackshot client.py on this machine"
+    env = {k: v for k, v in os.environ.items() if k != "STACKSHOT_CLIENT_PASS"}   # the machine's own token: the record names the machine, never a session's pass
+    try:
+        r = subprocess.run(["python3", path, *args], capture_output=True, text=True, timeout=CALL_TIMEOUT_S, env=env, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, "", type(e).__name__
+    return r.returncode, r.stdout, r.stderr
+
+
+def answer(raw: str) -> dict | None:
+    try:
+        a = json.loads(raw)
+        ok = isinstance(a["machine"], str) and a["machine"] and isinstance(a["owners"], dict) and all(isinstance(r, dict) for r in a["owners"].values())
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
+    return a if ok else None
+
+
+def fetch() -> dict | None:
+    """The server's answer now, kept for this boot; None when it does not give one."""
+    rc, out, _ = client("get", "owners")
+    a = answer(out) if rc == 0 else None
+    cache = os.environ.get("SALA_OWNER_CACHE", "")
+    if a and cache:
+        tmp = f"{cache}.{os.getpid()}"
+        try:
+            os.makedirs(os.path.dirname(cache), exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"boot": os.environ.get("SALA_OWNER_BOOT", ""), "machine": a["machine"], "owners": a["owners"]}, f)
+            os.replace(tmp, cache)
+        except OSError:
+            pass
+    return a
+
+
+def cached() -> dict | None:
+    boot = os.environ.get("SALA_OWNER_BOOT", "")
+    try:
+        with open(os.environ.get("SALA_OWNER_CACHE", ""), encoding="utf-8") as f:
+            raw = f.read()
+        same = bool(boot) and json.loads(raw).get("boot") == boot
+    except (OSError, ValueError, AttributeError):
+        return None
+    return answer(raw) if same else None
+
+
+def now() -> dict:
+    a = fetch()
+    if a is None:
+        raise No(4, "owner record: stackshot did not answer, so nothing is changed")
+    return a
+
+
+def stands(name: str, rec: dict) -> str:
+    moving = ", moving" if rec.get("state") == "moving" else ""
+    return f"'{name}' is owned by {rec.get('machine')}{moving}"
+
+
+def mine(a: dict, rec: dict) -> bool:
+    return rec.get("machine") == a["machine"] and rec.get("state") == "owned"
+
+
+def check(name: str) -> None:
+    a = fetch() or cached()
+    if a is None:
+        raise No(4, "owner record: stackshot did not answer, and this machine has no answer from this boot")
+    rec = a["owners"].get(name)
+    if rec is None:
+        raise No(4, f"owner record: '{name}' has no owner record (salamander owner claim {name})")
+    if not mine(a, rec):
+        raise No(3, f"owner record: {stands(name, rec)}")
+
+
+def free(name: str) -> None:
+    a = now()
+    rec = a["owners"].get(name)
+    if rec is not None and not mine(a, rec):
+        raise No(3, f"owner record: {stands(name, rec)}")
+
+
+def write(*args: str) -> None:
+    rc, _, err = client("post", "owner", *args)
+    if rc != 0:
+        said = err.strip().splitlines()[-1] if err.strip() else f"client exit {rc}"
+        raise No(3 if rc == 3 else 4, f"owner record: {said}")
+
+
+def claim(name: str) -> None:
+    write("claim", name)
+    fetch()
+
+
+def renamable(old: str, new: str) -> dict | None:
+    """The record a rename would move, None when there is none to move; raises when the rename may not happen."""
+    a = now()
+    rec, taken = a["owners"].get(old), a["owners"].get(new)
+    if rec is None:
+        if taken is not None and not mine(a, taken):
+            raise No(3, f"owner record: {stands(new, taken)}")
+        return None
+    if not mine(a, rec):
+        raise No(3, f"owner record: {stands(old, rec)}")
+    if taken is not None:
+        raise No(3, f"owner record: {stands(new, taken)} already, so '{old}' cannot take that name")
+    return rec
+
+
+def rename(old: str, new: str) -> None:
+    rec = renamable(old, new)
+    if rec is not None:
+        write("rename", old, str(rec.get("epoch")), new)
+        fetch()
+
+
+def listing() -> None:
+    a = now()
+    print(f"this machine: {a['machine']}")
+    for name in sorted(a["owners"]):
+        rec = a["owners"][name]
+        print(f"{name}\t{rec.get('machine')}\t{rec.get('state')}\tepoch {rec.get('epoch')}")
+
+
+VERBS = {"check": (check, 1), "free": (free, 1), "claim": (claim, 1), "rename-check": (renamable, 2), "rename": (rename, 2), "list": (listing, 0)}
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] not in VERBS or len(argv) - 1 != VERBS[argv[0]][1]:
+        print(__doc__, file=sys.stderr)
+        return 2
+    try:
+        VERBS[argv[0]][0](*argv[1:])
+    except No as e:
+        print(e)
+        return e.code
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

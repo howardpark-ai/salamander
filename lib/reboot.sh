@@ -226,6 +226,7 @@ if [ "$MODE" = --after-boot ]; then
     # COMPARE AND RESTORE: the roster frozen at the pause against tmux — every session resurrect and
     # revive did not bring back is recreated in its directory and resumed by uuid (common.sh, ledger_compare_restore), one
     # post says what came back; then the freeze is lifted and the follows deferred under it apply
+    if owner_gate_on; then w=0; until owner_py list >/dev/null 2>&1 || [ "$w" -ge 900 ]; do sleep 10; w=$((w+10)); done; fi
     if [ -s "$SALA_LEDGER_FROZEN" ]; then while IFS= read -r l; do say "  $l"; done < <(ledger_compare_restore Reboot); fi
     ledger_unfreeze "boot half" && say "  pane map unfrozen"
     live=$(claude_panes --bridge); ok=(); bad=(); excl=(); norc=(); vf="$SALA_LOG_DIR/salamander-reboot-verified.txt"; : > "$vf"

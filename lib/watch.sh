@@ -2053,6 +2053,7 @@ deferred_revive() {
         refusal_get rf "$uuid"; IFS=$'\t' read -r rn _ rl _ <<< "$rf"; : "${rn:=0}" "${rl:=0}"
         gap=0; [ "$rn" -gt $((SALA_STALE_TURN_AFTER * 2)) ] && gap=1800 || { [ "$rn" -gt "$SALA_STALE_TURN_AFTER" ] && gap=600; }
         if [ "$gap" -gt 0 ] && [ $((now - rl)) -lt "$gap" ] && ! { [ -n "$uuid" ] && ready_for "$uuid"; }; then keep+=("$row"); continue; fi   # a session's own `ready` is tried at once
+        owner_start_ok "$sess" || { keep+=("$row"); continue; }   # revive would refuse it: no try each tick (common.sh, THE OWNER RECORD)
         wlog "deferred: $sess is $([ "$pausing" = 1 ] && echo 'held and its pause is due' || echo 'free now') — revive --only$( [ "${force:-0}" = 1 ] && echo ' --force')$( [ "$rn" -gt 0 ] && echo " (try $((rn + 1)))")"
         # SALA_SET: a pane this relaunch leaves to a retry worker stays in its set. SALA_DEFERRED_TRY: this list is the retry, so a try
         # that is skipped again starts no retry worker of its own (each one used to: a worker every tick for the same pane)
