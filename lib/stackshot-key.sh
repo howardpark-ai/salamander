@@ -22,7 +22,7 @@ usage: sala stackshot-key init [--web]
 
   --web   the web server's own key in place of sala's: a second key, enrolled under the sender sala-web, for the one question only the web server may ask (may this address
           sign in? SALA_SIGNIN_CHECK_URL). It is kept in $XDG_STATE_HOME/salamander/stackshot-web-key/key with a pass cache of its own; sala's key is not touched. Once per
-          server: `sala stackshot-key enroll --web` on the web server's machine, then the owner approves it on the board item. Until then the question goes unasked.
+          server: `sala stackshot-key enroll --web` on the web server's machine, then the owner approves it on the board item. Where SALA_SIGNIN_CHECK_URL is set, until then everyone is refused but `sala sign-in-link`.
 USAGE
 }
 case "${1:-}" in
