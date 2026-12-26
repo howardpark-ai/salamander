@@ -428,7 +428,8 @@ none itself):
                                   ("behind": [{op, verb, arg, state}], "behind_line": "Waiting behind 2 retires …");
   GET  /api/tty-auth              204 for the owner, 403 for anyone else: the proxy's question before /tty/ (with SALA_OWNER_EMAILS set, or a
                                   board server named in SALA_SIGNIN_CHECK_URL, every route but the sign-in's doors and the public
-                                  files is the owner's: access.py)
+                                  files is the owner's: access.py); 401 first for a request naming the emergency cookie with no live session or identity
+                                  (signin_guard.py)
   POST /api/debug/<kind>          a record, or a list of them, from a page -> one JSON line each in
                                   state_dir/<kind>-debug.log (temporary; debuglog.py): "timing", where a page
                                   load's milliseconds went (timingdebug.py); 204
