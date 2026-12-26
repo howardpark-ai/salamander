@@ -97,8 +97,8 @@ PY
 git -C "$BASE/released" init -q -b main
 git -C "$BASE/released" add -A
 git -C "$BASE/released" -c user.name=ci -c user.email=ci@example.invalid -c commit.gpgsign=false commit -qm released
-git clone -q "$BASE/released" "$BASE/list"
-git clone -q "$BASE/released" "$BASE/code"
+git clone -q --no-hardlinks "$BASE/released" "$BASE/list"
+git clone -q --no-hardlinks "$BASE/released" "$BASE/code"
 
 # the root-owned copies: the applier, sala, stackshot's client (a stand-in that reads the records from the owner's own file, as the owner)
 install -m 644 "$SRC/lib/jobwall.py" "$LIB/jobwall.py"
@@ -119,7 +119,7 @@ cat > /etc/sala-jobs/config.json <<JSON
 JSON
 
 # the owner's side: a checkout whose committed code differs from what was released, and programs and settings that record being run
-git clone -q "$BASE/released" "$OWNER/repo" && chown -R walladmin:walladmin "$OWNER/repo" "$OWNER/records.json"
+git clone -q --no-hardlinks "$BASE/released" "$OWNER/repo" && chown -R walladmin:walladmin "$OWNER/repo" "$OWNER/records.json"
 runuser -u walladmin -- bash -s "$OWNER" <<'SH'
 set -eu
 home=$1
