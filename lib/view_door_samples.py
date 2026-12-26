@@ -108,7 +108,7 @@ def _bedrock(now: int) -> dict:
         return {"in": 1_200_000 * scale, "out": 90_000 * scale, "cacheRead": 4_000_000 * scale, "cacheWrite": 300_000 * scale, "usd": 1.25 * scale}
 
     periods = ("today", "week", "lastWeek", "month", "lastMonth")
-    scales = dict(zip(periods, (1, 4, 6, 12, 20)))
+    scales = dict(zip(periods, (1, 4, 6, 12, 20), strict=False))
     day = 86400
     return {"on": True, "label": "SAMPLE key", "line": 2_000_000, "region": "sample-region-1", "pricesAsOf": "2026-01-01",
             "today": time.strftime("%Y-%m-%d", time.gmtime(now)), "since": "2026-01-01", "fetchedAt": now * 1000, "refreshing": False, "state": "ok",
