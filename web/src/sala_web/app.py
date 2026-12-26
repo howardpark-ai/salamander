@@ -86,6 +86,7 @@ from .old_address import OldAddress
 from .drain_refused import DrainRefused
 from .key_door_guard import KeyDoorGuard
 from .prefix_header import PrefixHeader, chat_root_prefix
+from .screenrole import ScreenOnly
 from . import lanenames as LNM
 from . import lanes as LN
 from . import lanestate as LS
@@ -108,7 +109,7 @@ from . import tmuxio as T
 from . import webpush as WP
 from . import transcript as TR
 from . import usage as USG
-from .config import AVATAR_TYPES, SHELL_SESSION, Settings, _stackshot_get_cmd, board_origins, board_url, brand_suffix, card_on, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting
+from .config import AVATAR_TYPES, SCREEN_ROLE, SHELL_SESSION, Settings, _stackshot_get_cmd, board_origins, board_url, brand_suffix, card_on, chat_session, help_session, log_dir, owner_name, prefix_or, sala_setting
 from .appconst import (
     GRACEFUL_SHUTDOWN_S,
     IMAGE_HEADERS,
@@ -904,8 +905,16 @@ def create_app(settings: Settings | None = None) -> Starlette:
         sess = SR.pick(_live_and_sleeping(), name)
         return SS.rows(sess, settings.projects_dir, settings.sala_state_dir, time.time(), handoff_cache, CC._FACTS, CC._LOCK)
 
+    screen = settings.role == SCREEN_ROLE
+
     @contextlib.asynccontextmanager
     async def lifespan(app):
+        if screen:   # no loop, no tmux: the sessions' server does that work
+            warning = asyncio.create_task(signin_gate.warn_at_start())   # beside the start: getting a pass may take a while
+            yield
+            await warning
+            st.shutting_down.set()
+            return
         await run_in_threadpool(prune_uploads)
         await bring_up_shell(settings)
         sender = asyncio.create_task(outbox_loop())   # the outbox's sender: releases what the pages sent, in order, when a pane can take it
@@ -947,7 +956,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):
             await asyncio.wait_for(sender, GRACEFUL_SHUTDOWN_S - 1)   # a message being typed is finished; else it is left typing and a restart fails it, never sends it twice
 
-    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), Middleware(PrefixHeader), Middleware(OldAddress), Middleware(SG.SigninGuard, email_of=owners.signed_in, owners=owners), Middleware(ACS.AccessGate, routes=routes, owners=owners)])   # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN; the owner's routes after it (access.py)
+    role_gate = [Middleware(ScreenOnly)] if screen else []   # before any sign-in or handler (screenrole.py)
+    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(compress.BodyGzip), Middleware(DrainRefused), Middleware(KeyDoorGuard), *role_gate, Middleware(PrefixHeader), Middleware(OldAddress), Middleware(SG.SigninGuard, email_of=owners.signed_in, owners=owners), Middleware(ACS.AccessGate, routes=routes, owners=owners)])   # default-deny in front of every route (signin_guard.py), off unless SALA_REQUIRE_SIGNIN; the owner's routes after it (access.py)
     app.state.settings = settings
     app.state.shutting_down = st.shutting_down
     app.state.build_version = build_version

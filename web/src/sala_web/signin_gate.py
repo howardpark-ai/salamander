@@ -269,6 +269,14 @@ class SignInGate:
         elif not self.has_pass(base):
             log.warning("sign-in gate: %s", NO_PASS)
 
+    async def warn_at_start(self) -> None:
+        """The screen role's one look: it runs no watcher and has no web terminal to end, and still says when nobody can get in."""
+        try:
+            if self.on():
+                await run_in_threadpool(self.warn_if_closed)
+        except Exception as e:
+            log.warning("sign-in gate: watch failed (%s)", type(e).__name__)
+
     async def watch(self) -> None:
         while True:
             try:
