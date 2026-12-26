@@ -8,6 +8,7 @@
 #   forged   a record that names another member, script, argument, sign-in name or account runs nothing
 #   refused  what the list may not ask for, whoever approved it
 #   trust    nothing another account can write is read or run: the owner's checkout, settings file and programs; a path others can write is refused
+#   sign-ins the root-only store; a unit is handed the names of its entry and no other; a missing one keeps the job off; the model's environment; the daily cap
 #   after    a walled run reported as a user job's: the run record, one retry, the failed-job item, job-ok, a one-off archived
 #   sala job on/off writes the record; list reads the applier's off file; remove refuses
 #   remove   the undo
@@ -124,7 +125,7 @@ def read(f):
     return open(f).read() if os.path.exists(f) else ""
 def sh(*a, env=None, data=None):
     return subprocess.run(a, capture_output=True, text=True, env={**os.environ, **(env or {})}, input=data if data is not None else "", timeout=60)
-def wall(*a, env=None): return sh(sys.executable, "-I", "-S", os.path.join(ROOT, "lib", "jobwall.py"), *a, env=env)
+def wall(*a, env=None, data=None): return sh(sys.executable, "-I", "-S", os.path.join(ROOT, "lib", "jobwall.py"), *a, env=env, data=data)
 def sala(*a, env=None, data=None): return sh("bash", os.path.join(ROOT, "bin", "salamander"), "job", *a, env=env, data=data)
 def git(d, *a): subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *a], check=True, capture_output=True)
 def commit(d):
@@ -181,6 +182,9 @@ put(p("config.json"), json.dumps({"owner": "owner-account", "salamander": p("sal
                                   "client": p("bin/client"), "clones": {REPO: CODECO}, "records": ["cat", p("records.json")], "machine": HOST, "owner_home": p("home")}), 0o600)
 # as an install makes them: what root alone reads (the settings, its clones, what they fetch from) is closed to every other account
 for d in (SRC, CODECO, p("listsrc"), p("listco")): os.chmod(d, 0o700)
+# every job above names the sign-in "mail": each wall the cases build has one stored
+for account in ("job-ann-demo", "job-ops-demo", "job-bo-demo", "job-cy-demo", "job-cy-other"):
+    put(r("etc/sala-jobs/signins", account, "mail"), "stub\n", 0o600)
 
 print("account")
 check("a member's wall", jobwall.account_of("ann", "demo") == "job-ann-demo")
@@ -829,6 +833,146 @@ q = sala("run", "canary")
 check("run refuses a walled job", q.returncode == 1, q.stdout + q.stderr)
 records([record(e) for e in ALL]); wall("apply")
 
+print("the sign-in store")
+store = lambda *a: r("etc/sala-jobs/signins", *a)
+q = wall("signin", "set", "job-ann-demo", "bank", data="s3cret-value\n")
+check("set stores what comes in on stdin, and prints no value", q.returncode == 0 and read(store("job-ann-demo", "bank")) == "s3cret-value\n" and "s3cret" not in q.stdout + q.stderr
+      and "job-ann-demo bank: stored" in q.stdout, q.stdout + q.stderr)
+check("the value is mode 600 and its folders 700", stat.S_IMODE(os.stat(store("job-ann-demo", "bank")).st_mode) == 0o600
+      and stat.S_IMODE(os.stat(store("job-ann-demo")).st_mode) == 0o700 and stat.S_IMODE(os.stat(store()).st_mode) == 0o700)
+q = wall("signin", "list", "job-ann-demo")
+check("list names them and prints no value", q.returncode == 0 and q.stdout.split("\n")[:2] == ["job-ann-demo bank", "job-ann-demo mail"] and "s3cret" not in q.stdout, q.stdout)
+check("list with no wall names every wall's", "job-bo-demo mail" in wall("signin", "list").stdout)
+for label, args, data in (("no verb prints a value", ("get", "job-ann-demo", "bank"), "x"), ("an account that is no wall", ("set", "hp", "bank"), "x"),
+                          ("a wall that is a path", ("set", "job-a/../x", "bank"), "x"), ("a name that is a path", ("set", "job-ann-demo", "../bank"), "x")):
+    q = wall("signin", *args, data=data)
+    check(label + ": refused", q.returncode == 2 and "s3cret" not in q.stdout + q.stderr and not os.path.exists(store("hp")), q.stdout + q.stderr)
+for label, data in (("an empty value", ""), ("a value over the limit", "x" * (jobwall.SIGN_IN_MAX + 1))):
+    q = wall("signin", "set", "job-ann-demo", "bank", data=data)
+    check(label + ": nothing stored", q.returncode == 1 and read(store("job-ann-demo", "bank")) == "s3cret-value\n", q.stdout + q.stderr)
+q = wall("signin", "rm", "job-ann-demo", "bank")
+check("rm deletes one", q.returncode == 0 and not os.path.exists(store("job-ann-demo", "bank")) and os.path.exists(store("job-ann-demo", "mail")), q.stdout)
+
+print("a unit is handed the sign-ins its entry names, and no other")
+creds = lambda s: [l for l in s.splitlines() if l.startswith("LoadCredential=")]
+MODEL_ENV = ("CLAUDE_CODE_USE_BEDROCK", "AWS_", "ANTHROPIC_", "SALA_WALL_CAP_USD")
+model_env = lambda s: [l[len("Environment="):] for l in s.splitlines() if l.startswith("Environment=") and l[len("Environment="):].startswith(MODEL_ENV)]
+check("canary is handed mail, from its own wall's folder", creds(read(unit)) == ["LoadCredential=mail:/etc/sala-jobs/signins/job-ann-demo/mail"], read(unit))
+none = job("plain", sign_ins=[])
+listed(ALL + [none]); q = wall("apply")
+plain_unit = r("etc/systemd/system/plain.service")
+check("a job that names none is handed none", os.path.isfile(plain_unit) and not creds(read(plain_unit)) and not model_env(read(plain_unit)), q.stdout)
+signed = job("signed", sign_ins=["mail", "bank"])
+signed_unit, signed_off = r("etc/systemd/system/signed.service"), r("var/lib/sala-jobs/off/signed")
+quiet(); listed(ALL + [signed]); q = passes()
+check("a sign-in the store does not hold: the job is off, and said so", os.path.exists(signed_off) and "signed.timer" not in read(p("active")).split(), q.stdout)
+check("and posted once", posts() == ["sala-wall-refused-signed.service"] and "holds no sign-in bank" in read(p("state/salamander/job-runs/sala-wall-refused-signed.jsonl")), read(p("client.log")))
+check("another wall's copy of it does not count", wall("signin", "set", "job-bo-demo", "bank", data="x").returncode == 0 and "no sign-in bank" in wall("apply").stdout)
+wall("signin", "rm", "job-bo-demo", "bank")
+wall("signin", "set", "job-ann-demo", "bank", data="x"); quiet(); q = passes()
+check("stored: the job is on, and the alert closed", not os.path.exists(signed_off) and "signed.timer" in read(p("active")).split() and posts("job-ok") == ["sala-wall-refused-signed.service"], q.stdout)
+check("and handed both", creds(read(signed_unit)) == ["LoadCredential=%s:/etc/sala-jobs/signins/job-ann-demo/%s" % (s, s) for s in ("bank", "mail")], read(signed_unit))
+with open_to_all(store("job-ann-demo", "bank")):
+    q = wall("apply")
+check("a stored value others can write counts as not there", os.path.exists(signed_off) and "no sign-in bank" in q.stdout, q.stdout)
+listed(ALL); wall("apply")
+
+print("the model")
+thinker = job("thinker", sign_ins=["bedrock"])
+thinker_unit, thinker_off = r("etc/systemd/system/thinker.service"), r("var/lib/sala-jobs/off/thinker")
+wall("signin", "set", "job-ann-demo", "bedrock", data="[default]\naws_access_key_id = stub\n")
+listed(ALL + [thinker]); q = wall("apply")
+check("with no model section in the settings a model job is off", os.path.exists(thinker_off) and "names no region and daily_usd" in q.stdout, q.stdout)
+MODEL = {"region": "us-east-1", "daily_usd": 5}
+config_with(model=MODEL); q = wall("apply")
+s = read(thinker_unit)
+check("with one it is on", not os.path.exists(thinker_off) and "thinker.timer" in read(p("active")).split(), q.stdout)
+check("its unit holds the Bedrock environment, the key by its credentials path, and the cap", model_env(s) == [
+    "CLAUDE_CODE_USE_BEDROCK=1", "AWS_SHARED_CREDENTIALS_FILE=%d/bedrock", "AWS_REGION=us-east-1", "ANTHROPIC_BEDROCK_REGION_PREFIX=global",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL=global.anthropic.claude-opus-5-5", "ANTHROPIC_DEFAULT_SONNET_MODEL=global.anthropic.claude-sonnet-5-5",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL=global.anthropic.claude-haiku-5-5", "SALA_WALL_CAP_USD=5"] and creds(s) == ["LoadCredential=bedrock:/etc/sala-jobs/signins/job-ann-demo/bedrock"], s)
+check("a job beside it that does not name the key gets none of it", not model_env(read(unit)), read(unit))
+lane = read(os.path.join(ROOT, "lib", "common.sh"))
+check("the model ids are the Bedrock lane's", all(":=%s}" % jobwall.MODEL_DEFAULTS[k] in lane for k in ("opus", "sonnet", "haiku")))
+wrapper = r("usr/local/lib/sala-jobs/bin/claude")
+check("claude on a wall's PATH is the capped one", os.access(wrapper, os.X_OK) and read(wrapper).splitlines()[1] == 'exec /usr/bin/python3 -I -S /usr/local/lib/sala-jobs/jobwall.py claude "$@"'
+      and " PATH=/usr/local/lib/sala-jobs/bin:" in s, read(wrapper) + s)
+for label, kw in (("a region that adds a line", {"region": "us-east-1\nUser=root"}), ("no cap", {"daily_usd": None}), ("a cap of nothing", {"daily_usd": 0}),
+                  ("a cap that is text", {"daily_usd": "5"}), ("a cap that is a flag", {"daily_usd": True}), ("an unknown prefix", {"prefix": "x y"}),
+                  ("a model id with a space", {"opus": "a b"}), ("a key name that is a path", {"sign_in": "../x"})):
+    check("the settings may not hold " + label, jobwall.model_of({"model": dict(MODEL, **kw)}) is None)
+config_with(); listed(ALL); wall("apply")
+
+print("the daily cap")
+import ast, datetime
+table = next(n.value for n in ast.parse(read(os.path.join(ROOT, "web", "src", "sala_web", "spend.py"))).body
+             if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "PRICES")
+check("the prices are the usage page's", jobwall.PRICES == ast.literal_eval(table), sorted(set(jobwall.PRICES.items()) ^ set(ast.literal_eval(table).items())))
+def reply(out, when=None, model="global.anthropic.claude-sonnet-5-6-v1:0", mid="m1", **use):
+    when = when or datetime.datetime.now(datetime.timezone.utc)
+    return json.dumps({"timestamp": when.isoformat().replace("+00:00", "Z"), "message": {"id": mid, "model": model, "usage": dict(use, output_tokens=out)}}) + "\n"
+def transcript(folder, *lines): put(os.path.join(folder, "projects", "x", "s.jsonl"), "".join(lines))
+cfg_dir = p("claude-config")
+M = 1000000
+KST = datetime.timezone(datetime.timedelta(hours=9))
+noon = datetime.datetime(2026, 1, 15, 12, 0, tzinfo=KST)
+at_kst = lambda day, hour: datetime.datetime(2026, 1, day, hour, 30, tzinfo=KST).astimezone(datetime.timezone.utc)
+transcript(cfg_dir, reply(M, at_kst(15, 0), mid="a"), reply(M, at_kst(14, 23), mid="b"), "not json \"usage\"\n")
+check("the day starts at 00:00 KST", jobwall.spent_today(cfg_dir, noon.timestamp()) == 10, jobwall.spent_today(cfg_dir, noon.timestamp()))
+transcript(cfg_dir, reply(10, at_kst(15, 1), mid="a"), reply(M, at_kst(15, 1), mid="a"), reply(M, at_kst(15, 2), mid="a"))
+check("a reply written in several lines counts once, at its largest", jobwall.spent_today(cfg_dir, noon.timestamp()) == 10, jobwall.spent_today(cfg_dir, noon.timestamp()))
+check("every kind of token is priced", jobwall.price("claude-sonnet-5-6", [M, M, M, M, M]) == 2 + 2.5 + 4 + 0.10 + 10)
+check("a model with no price costs what the dearest does", jobwall.price("claude-next-9", [0, 0, 0, 0, M]) == 50)
+
+os.makedirs(r("usr/local/lib/sala-jobs/tools"), exist_ok=True)
+put(r("usr/local/lib/sala-jobs/tools/claude"), '#!/bin/sh\necho "$@" >> "$W/claude.log"\n', 0o755)
+walled_env = {"CLAUDE_CODE_USE_BEDROCK": "1", "SALA_WALL_CAP_USD": "20", "CLAUDE_CONFIG_DIR": cfg_dir}
+def claude(*a, **env):
+    put(p("claude.log"), "")
+    return wall("claude", *a, env=dict(walled_env, **env))
+transcript(cfg_dir, reply(M))
+q = claude("-p", "hello world")
+check("under the cap claude runs, with its arguments", q.returncode == 0 and read(p("claude.log")) == "-p hello world\n", q.stdout + q.stderr)
+q = claude("-p", "hello", SALA_WALL_CAP_USD="10")
+check("at the cap it does not run, and says what was spent", q.returncode == 78 and not read(p("claude.log")) and "$10.00" in q.stdout, q.stdout + q.stderr)
+q = claude("-p", "hello", "--no-session-persistence")
+check("a run that would leave no transcript is not run", q.returncode == 78 and not read(p("claude.log")), q.stdout + q.stderr)
+q = claude("-p", "hello", SALA_WALL_CAP_USD="")
+check("Bedrock with no cap is not run", q.returncode == 78 and not read(p("claude.log")), q.stdout + q.stderr)
+home_env = {"SALA_WALL_CAP_USD": "1", "CLAUDE_CONFIG_DIR": "", "HOME": p("wall-home")}
+transcript(os.path.join(p("wall-home"), ".claude"), reply(M))
+check("with no CLAUDE_CONFIG_DIR the wall's home is read", claude("-p", "x", **home_env).returncode == 78)
+q = claude("--version", CLAUDE_CODE_USE_BEDROCK="", SALA_WALL_CAP_USD="", CLAUDE_CONFIG_DIR=cfg_dir)
+check("a wall with no model key runs claude as it is", q.returncode == 0 and read(p("claude.log")) == "--version\n", q.stdout + q.stderr)
+real_uid = os.geteuid
+os.geteuid = lambda: 0
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        as_root = jobwall.claude(["-p", "x"])
+finally:
+    os.geteuid = real_uid
+check("root is not what claude runs as", as_root == 2)
+
+print("a token file the job rewrites")
+seeded = job("seeded", seed=["mail"])
+listed(ALL + [seeded]); q = wall("apply")
+lines = read(r("etc/systemd/system/seeded.service")).splitlines()
+guard_at = next(i for i, l in enumerate(lines) if " guard seeded" in l)
+check("its unit copies the token after the guard, as the wall", lines.index("ExecStartPre=/usr/bin/python3 -I -S /usr/local/lib/sala-jobs/jobwall.py seed mail") > guard_at, lines)
+check("a seeded name that is not one of its sign-ins is refused", jobwall.refusals(job("x", seed=["bank"]), {}) and jobwall.refusals(job("x", seed="mail"), {})
+      and not jobwall.refusals(seeded, {}))
+listed(ALL); wall("apply")
+cred, state = p("cred"), p("wall-state")
+put(os.path.join(cred, "mail"), "token-1", 0o400); os.makedirs(state)
+copy = os.path.join(state, "signins", "mail")
+def seed(): return wall("seed", "mail", env={"CREDENTIALS_DIRECTORY": cred, "STATE_DIRECTORY": state})
+q = seed()
+check("seed copies the credential into the state folder, mode 600", q.returncode == 0 and read(copy) == "token-1" and stat.S_IMODE(os.stat(copy).st_mode) == 0o600, q.stdout + q.stderr)
+put(copy, "token-1-rewritten", 0o600); seed()
+check("what the job rewrote stays", read(copy) == "token-1-rewritten")
+os.chmod(os.path.join(cred, "mail"), 0o600); put(os.path.join(cred, "mail"), "token-2", 0o400); seed()
+check("a value stored again replaces it", read(copy) == "token-2")
+
 print("dry run and remove")
 publish(ALL + [job("new-one")]); records([record(e) for e in ALL] + [record(job("new-one"))])
 had = snapshot()
@@ -844,6 +988,7 @@ check("remove stops the applier's own timer first", read(p("systemctl.log")).spl
 check("units, code, state and rule are gone", q.returncode == 0 and not os.path.exists(unit) and not os.path.exists(r("var/lib/sala-jobs"))
       and not os.path.exists(r("usr/local/lib/sala-jobs/code")) and not os.path.exists(p("nft.loaded")), q.stdout)
 check("every account it ever made is deleted", read(p("passwd")).strip() == "", read(p("passwd")))
+check("the sign-in store is kept, and said so", os.path.isfile(r("etc/sala-jobs/signins/job-ann-demo/mail")) and "are kept" in q.stdout and not os.path.exists(r("usr/local/lib/sala-jobs/bin")), q.stdout)
 check("another's unit is left", os.path.exists(r("etc/systemd/system/theirs.service")))
 check("a removal is left on record, so that nothing installs it again by itself", os.path.isfile(r("etc/sala-jobs/removed")))
 sys.exit(1 if bad else 0)
