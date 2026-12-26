@@ -8,6 +8,8 @@
 #  - restore makes no tmux session, wake leaves the sleeper asleep, the watch revives only this machine's bare pane, sdk-pane does not start;
 #  - unpark leaves another machine's parked pane as it is, and revive --self schedules no worker for it;
 #  - spawn claims a new name and makes no pane for a name another machine owns;
+#  - the watch's deferred heal tries only this machine's session;
+#  - a spawn that makes no session (registration refused, mandate not written, tmux failing) leaves no record it made;
 #  - rename moves the record with the session, and renames nothing when the new name is taken.
 # SAFETY: every kill is one pid whose /proc/<pid>/exe is this suite's compiled fake claude; the tmux server is a private socket (tmux -L sala-owner-<pid> -f /dev/null),
 # HOME is a mktemp -d, the server is tests/fake-owner-client.py. Usage: bash tests/owner.sh (exit 0 = pass)
@@ -145,6 +147,16 @@ OUT=$(TMUX_PANE=$APANE "$SALA" revive --self --dry-run 2>&1)
 has "$OUT" "would schedule the self-relaunch" && ok "revive --self goes on for this machine's session" || bad "revive --self, own: $OUT"
 parked -
 
+echo "== the watch's deferred heal tries only this machine's session"
+waitfor 'hasclaude a' 40
+DEFERRED="$SALA_DEFERRED"
+deferred() { printf '%s\t%s\t%s\t0\t1\t\n' "$N-a" "$(date +%s)" "scheduled work" > "$DEFERRED"; : > "$WLOG"; "$SALA" watch >/dev/null 2>&1; }   # force=1: tried although it runs the current version
+record a box-two owned; deferred
+grep -q "^$N-a"$'\t' "$DEFERRED" && ! grep -q "deferred: $N-a is free now" "$WLOG" && hasclaude a && ok "another machine's: listed still, not tried" || bad "deferred, other: $(grep deferred "$WLOG" | tail -4)"
+record a box-one owned; deferred
+grep -q "deferred: $N-a is free now" "$WLOG" && ok "this machine's: tried" || bad "deferred, own: $(grep deferred "$WLOG" | tail -4)"
+rm -f "$DEFERRED"; waitfor 'hasclaude a' 40
+
 echo "== restore makes no session for another machine's row"
 $T kill-session -t "=$N-b"
 OUT=$("$SALA" restore "$N-b" 2>&1)
@@ -156,6 +168,28 @@ OUT=$("$SALA" spawn "$N-e" --cwd "$HOME" 2>&1); rc=$?
 [ "$rc" != 0 ] && has "$OUT" box-two && ! $T has-session -t "=$N-e" 2>/dev/null && ok "e: refused, no pane" || bad "spawn e (rc=$rc): $OUT"
 OUT=$(FAKE_NAME="$N-f" "$SALA" spawn "$N-f" --cwd "$HOME" 2>&1)
 $T has-session -t "=$N-f" 2>/dev/null && [ "$(owner_of $N-f)" = box-one ] && ok "f: spawned and claimed" || bad "spawn f: $OUT"
+
+echo "== a spawn that makes no session leaves no record: registration refused, the side mandate not written, tmux failing"
+said() { grep -c "^post owner $1" "$FAKE_OWNER_DIR/calls"; }
+printf '{"schema":1,"generated":"%s","projects":{"prj_1":{"id":"prj_1","key":"projects/foo","keeper":"gamma-foo","agents":{}}},"by_key":{"projects/foo":"prj_1"}}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$HOME/record.json"
+OUT=$(SALA_AGENT_CHECK=on SALA_PROJECT_RECORD="$HOME/record.json" "$SALA" spawn gamma-foo-regone --project projects/foo --role back --mandate work --cwd "$HOME" 2>&1); rc=$?
+[ "$rc" = 6 ] && has "$OUT" "did not register" && [ "$(owner_of gamma-foo-regone)" = - ] && [ "$(said "claim gamma-foo-regone")" = 0 ] && ok "registration refused: nothing claimed" || bad "register (rc=$rc): $OUT"
+mkdir -p "$SALA_STATE_DIR"; [ -e "$SALA_STATE_DIR/mandates" ] || : > "$SALA_STATE_DIR/mandates"
+OUT=$("$SALA" spawn gamma-foo-side-g02 --side --project projects/foo --item foo#1 --cwd "$HOME" 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$OUT" "could not write the side session's mandate" && [ "$(owner_of gamma-foo-side-g02)" = - ] && [ "$(said "claim gamma-foo-side-g02")" = 0 ] && ok "mandate not written: nothing claimed" || bad "mandate (rc=$rc): $OUT"
+rm -f "$SALA_STATE_DIR/mandates"
+notmux() {  # <spawn's arguments>: spawn with a tmux that makes no session
+    ( export SOCK; tmux() { case " $* " in *" new-session "*) return 1 ;; esac; command tmux -L "$SOCK" -f /dev/null "$@"; }; export -f tmux; "$SALA" spawn "$@" 2>&1 )
+}
+OUT=$(notmux "$N-g3" --cwd "$HOME"); rc=$?
+[ "$rc" != 0 ] && has "$OUT" "tmux new-session failed" && [ "$(said "claim $N-g3")" = 1 ] && [ "$(said "release $N-g3 1")" = 1 ] && [ "$(owner_of $N-g3)" = - ] && ok "tmux failed: the claim is released" || bad "tmux (rc=$rc): $OUT"
+record g4 box-one owned
+OUT=$(notmux "$N-g4" --cwd "$HOME")
+[ "$(owner_of $N-g4)" = box-one ] && [ "$(said "release $N-g4")" = 0 ] && ok "a record from before the spawn is kept" || bad "kept: $OUT"
+touch "$FAKE_OWNER_DIR/norelease"
+OUT=$(notmux "$N-g5" --cwd "$HOME")
+[ "$(owner_of $N-g5)" = box-one ] && has "$OUT" "stays with this machine" && ok "a server with no release: the record stays, and spawn says so" || bad "norelease: $OUT"
+rm -f "$FAKE_OWNER_DIR/norelease"
 
 echo "== rename takes the record along; a taken name renames nothing"
 waitfor 'hasclaude a' 40

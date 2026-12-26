@@ -810,7 +810,7 @@ side_record() {  # the session's record (common.sh, THE SIDE SESSIONS) and the r
     return 0
 }
 
-if owner_gate_on; then why=$(owner_py claim "$NAME" 2>&1) || die "$why: no pane made"; fi   # THE OWNER RECORD (common.sh): the name is this machine's before anything carries it
+if owner_gate_on; then why=$(owner_py free "$NAME" 2>&1) || die "$why: no pane made"; fi   # THE OWNER RECORD (common.sh): a name another machine holds is refused before anything is registered
 spawn_register_do   # THE SPAWN GATE: stackshot's yes comes BEFORE any pane or registry row exists (no pane to take back when it says no or the read-back fails)
 PANE=$(tmux_win_t "$NAME" 0); SIDE_T0=$(date +%s)
 [ "$SIDE" = 0 ] || side_write_mandate || die "could not write the side session's mandate to $SIDE_MFILE"
@@ -821,7 +821,15 @@ PANE=$(tmux_win_t "$NAME" 0); SIDE_T0=$(date +%s)
 # server, in another session, pane or window or outside tmux inherits the id too and is refused; lib/hook.sh). Nothing when SALA_SESSIONS=off or the registry fails: the hook then finds the row by the
 # tmux session name. A spawn that does not come up takes the row back (the exit trap below); a kill leaves it for `sessions --check`.
 SPAWN_SID=$(sessions_prepare "$NAME" "$NAME" "$CWD" 2>/dev/null); SPAWN_UP=""
-trap 'spawn_registered_note; [ -z "$SPAWN_UP" ] && [ -n "$SPAWN_SID" ] && sessions_abandon "$SPAWN_SID"' EXIT
+OWNER_MADE=""
+spawn_owner_release() {  # a record this spawn made goes back when no tmux session of the name came of it; a session that exists keeps its record (a claude may be started in it)
+    [ -n "$OWNER_MADE" ] && [ -z "$SPAWN_UP" ] || return 0
+    tmux has-session -t "=$NAME" 2>/dev/null && return 0
+    local why; why=$(owner_py release "$NAME" 2>&1) || echo "⚠ ${why##*$'\n'} — the owner record of '$NAME' stays with this machine; a spawn of the name here uses it" >&2
+}
+trap 'spawn_registered_note; spawn_owner_release; [ -z "$SPAWN_UP" ] && [ -n "$SPAWN_SID" ] && sessions_abandon "$SPAWN_SID"' EXIT
+# the claim comes after the registration gate and the mandate, right before the pane, so only the pane's own failure has a record to give back
+if owner_gate_on; then why=$(owner_py claim "$NAME" 2>&1) || die "$why: no pane made"; [ "$why" != made ] || OWNER_MADE=1; fi
 if [ -n "$SPAWN_SID" ]; then
     tmux new-session -d -s "$NAME" -c "$CWD" -e "SALA_SESSION_ID=$SPAWN_SID" 2>/dev/null || tmux new-session -d -s "$NAME" -c "$CWD" || die "tmux new-session failed"
 else

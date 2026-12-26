@@ -3,8 +3,9 @@
 Called by lib/common.sh (owner_py), which hands it SALA_OWNER_CLIENT (stackshot's client.py), SALA_OWNER_BOOT (this boot's id) and SALA_OWNER_CACHE.
 
   check <session>              may this machine start it?  (the one question of the start gate)
-  free <session>               may this machine claim it?  (a spawn's dry run)
-  claim <session>              record this machine as its owner
+  free <session>               may this machine claim it?  (a spawn, before it registers anything; its dry run)
+  claim <session>              record this machine as its owner; prints `made` when the name had no record before
+  release <session>            take back a claim that was never moved or renamed (a spawn that made no session)
   rename-check <old> <new>     would a rename of the record go through?
   rename <old> <new>           move the record to the new name
   list                         every record, as the server answers now
@@ -120,7 +121,21 @@ def write(*args: str) -> None:
 
 
 def claim(name: str) -> None:
+    had = name in now()["owners"]
     write("claim", name)
+    fetch()
+    if not had:
+        print("made")
+
+
+def release(name: str) -> None:
+    a = now()
+    rec = a["owners"].get(name)
+    if rec is None:
+        return
+    if not mine(a, rec):
+        raise No(3, f"owner record: {stands(name, rec)}")
+    write("release", name, str(rec.get("epoch")))
     fetch()
 
 
@@ -154,7 +169,7 @@ def listing() -> None:
         print(f"{name}\t{rec.get('machine')}\t{rec.get('state')}\tepoch {rec.get('epoch')}")
 
 
-VERBS = {"check": (check, 1), "free": (free, 1), "claim": (claim, 1), "rename-check": (renamable, 2), "rename": (rename, 2), "list": (listing, 0)}
+VERBS = {"check": (check, 1), "free": (free, 1), "claim": (claim, 1), "release": (release, 1), "rename-check": (renamable, 2), "rename": (rename, 2), "list": (listing, 0)}
 
 
 def main(argv: list[str]) -> int:

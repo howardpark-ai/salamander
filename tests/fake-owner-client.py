@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""A fake stackshot client.py for tests/owner.sh: the two calls lib/owner.py makes, `get owners` and `post owner claim|rename`, with the real ones' exit codes
-(0 done, 3 the server refused, 1 no answer). Records live in $FAKE_OWNER_DIR/owners.json; this machine is `box-one`. A file $FAKE_OWNER_DIR/down stands for a server
-that does not answer. Every call is one line of $FAKE_OWNER_DIR/calls. No network."""
+"""A fake stackshot client.py for tests/owner.sh: the calls lib/owner.py makes, `get owners` and `post owner claim|release|rename`, with the real ones' exit codes
+(0 done, 3 the server refused, 1 no answer). `post project-agent` (the spawn gate's registration) is always refused. Records live in $FAKE_OWNER_DIR/owners.json; this machine is `box-one`. A file $FAKE_OWNER_DIR/down stands for a server
+that does not answer, $FAKE_OWNER_DIR/norelease for one that has no release. Every call is one line of $FAKE_OWNER_DIR/calls. No network."""
 import json
 import os
 import sys
@@ -25,6 +25,11 @@ def main(argv):
     if argv == ["get", "owners"]:
         print(json.dumps({"machine": ME, "owners": owners}))
         return 0
+    if argv[:2] == ["post", "project-agent"]:
+        print("stackshot: not listed [403] refused by the test", file=sys.stderr)
+        return 3
+    if argv[:2] != ["post", "owner"]:
+        return 2
     op, rest = argv[2], argv[3:]
     name = rest[0]
     rec = owners.get(name)
@@ -33,6 +38,11 @@ def main(argv):
             print(f"stackshot: owner record not written [409] '{name}' is owned by {rec['machine']}", file=sys.stderr)
             return 3
         owners.setdefault(name, {"machine": ME, "epoch": 1, "state": "owned"})
+    elif op == "release":
+        if os.path.exists(os.path.join(DIR, "norelease")) or not rec or rec["machine"] != ME or rec["epoch"] != int(rest[1]) or rec["epoch"] != 1:
+            print(f"stackshot: owner record not written [409] '{name}' cannot be released", file=sys.stderr)
+            return 3
+        del owners[name]
     elif op == "rename":
         epoch, new = int(rest[1]), rest[2]
         if not rec or rec["machine"] != ME or rec["epoch"] != epoch or new in owners:
