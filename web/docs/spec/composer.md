@@ -123,7 +123,7 @@ paste and a file drop on the editor, the history after a send, and the look at 3
 ### The attachment module
 
 What the composer does with files (the attach button and its Android menu, the chips, the uploads with their progress, the shrink of a
-big image, drag and drop, and the one-gesture-one-chip paste logic described under *Images and files* above) is one module,
+big image, drag and drop, and the one-gesture-one-chip paste logic described under [*Images and files*](what-it-can-and-cannot-do.md)) is one module,
 `static/attach.js` with `static/attach.css`, that uses nothing of `app.js`: `SalaAttach.create(hostEl, cfg)` puts the button, its menu
 and the two hidden file inputs at the start of `hostEl` (the composer's row, `position: relative`) and returns a handle. `app.js` is
 one host; a page that copies the two files is another (`tests/test_attach_module.py` loads the module in a page with no `app.js`).

@@ -3,8 +3,7 @@
 Status: moved from the README as it was; not re-checked against the code.
 Tests: `test_chat_links.py`, `test_md_rules.py`, `test_md_images.py`, `test_sent_images.py`, `test_overview.py`, `test_prefs.py`
 
-- **It creates sessions only through the New session form, and only via sala's queue (`sala op spawn`, *New
-  session* below; the form also asks stackshot to make a project and its page, or to list one again, and to add the
+- **It creates sessions only through the New session form, and only via sala's queue (`sala op spawn`, [*New session*](new-session.md); the form also asks stackshot to make a project and its page, or to list one again, and to add the
   agent to the project, before it queues the session); it never kills, renames or restarts a tmux session, window or pane, or a Claude session, and it
   never starts one itself.** The only write to tmux is a paste plus Enter into the selected session's own pane
   (`tmux load-buffer`, `tmux paste-buffer -p`, `tmux send-keys Enter`), the keys that empty that pane's input box when the page's

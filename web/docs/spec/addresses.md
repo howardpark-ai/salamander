@@ -35,7 +35,7 @@ with a `v3/` in front is read as the same view.
 
 The bare root (no view in its path or hash) is the same page for every launch, and the page opens its default view: the chat view (`/chat`) when a chat session is set, else the Overview as before. The default is one function, `SalaAddress.fallback` in `address.js`, and the server's root route is a plain 200 of the page (no redirect). An address (`/overview`, `#sessions`) and a saved view (the phone's or the installed app's last one, `salaweb.lastView3`) win over the default, and the menu's Overview row still opens the Overview.
 
-`/chat` is the chat session's chat view (*The chat session*, below), written `#chat` in the page's code
+`/chat` is the chat session's chat view ([*The chat session*](chat-session.md)), written `#chat` in the page's code
 (`#chat` <-> `chat` in `address.js`). It is served when `SALA_CHAT_SESSION` is set, and is a relative 302 to the root (`./`) when none is.
 With Advanced on, `/s/<chat session>` is no redirect: it is the same session as a plain session view, with no strip and no panel, every
 turn shown (the page asks the transcript and the stream for `?all=1`), exactly as any other session looks (`tests/test_addresses.py`, `tests/test_chat_view_address.py`).
@@ -94,7 +94,7 @@ terminal) the bar holds the three buttons alone. The thread has the header's hei
 (under node) and the sheet's scope; `tests/test_v3_bar_ui.py` holds the positions, sizes, the draft kept through a reload, the menu, and that nothing in the
 bar shifts over the load.
 
-**The logo, the way back to the chat.** (From 761 px wide the sidebar is drawn and its wordmark is the logo: the bar's logo below is not drawn there, see the header's section; it is drawn on a phone with the drawer shut and on the terminal page.) On every page that is not the chat, the bar's left end is the sala logo (`#v3-home` in `index.html`: the app's icon and the word
+**The logo, the way back to the chat.** (From 761 px wide the sidebar is drawn and its wordmark is the logo: the bar's logo below is not drawn there, see [*The header*](header.md); it is drawn on a phone with the drawer shut and on the terminal page.) On every page that is not the chat, the bar's left end is the sala logo (`#v3-home` in `index.html`: the app's icon and the word
 "sala"), a plain link to `chat`. The pages are the Overview (its tabs Agents, Machines and Usage, and a lane's page), Jobs (`/jobs`), Search and
 Harness and New session (`/new` and `/side` are Advanced's, the owner's only: with Advanced off v3-advanced.js opens the chat in their place); the body's class (`overview-open`, `new-open`, `search-open`, `harness-open`) shows it (`static/v3-bar.css`), so the chat, a session's own view and the item sheet (a layer over the chat
 with its own Back) keep the bar as it was. The link is the chat view's own address: a press opens the view in place (the page's link handler), a new tab or a modified press loads `/chat`,

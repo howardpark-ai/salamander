@@ -368,6 +368,8 @@ def test_the_unit_functions_agree_with_the_endpoint():
     assert KL.MAX_FILE == 256 * 1024 and KL.MAX_EVENTS == 50 and KL.MAX_BODY == 32 * 1024 and not hasattr(KL, "MAX_DATA")
 
 
-def test_the_endpoint_is_in_the_endpoint_list():
+def test_the_endpoint_is_in_the_endpoint_list_and_the_api_page():
     app_py = (STATIC.parents[3] / "docs" / "web-endpoints.md").read_text()
     assert "POST /api/shell/keylog" in app_py and "state_dir/shell-keylog.jsonl" in app_py
+    api = (STATIC.parents[2] / "docs" / "api.md").read_text()
+    assert "`POST /api/shell/keylog`" in api and "shell-keylog.jsonl" in api

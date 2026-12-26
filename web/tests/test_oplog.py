@@ -366,7 +366,7 @@ CLI_CASES = {   # name: (default config's text, the CLI's own SALA_CONFIG text o
     # The readability test is the CLI user's own, and the service is a user unit of the same account, so the two agree: a log the owner can read gets the link
     # and opens. Skipped when the running user can still WRITE the fixture (root can): the case is meant for a log the user may read but not write, so that a
     # regression that required write access before linking would fail it. NOT covered: a separate web account (an ACL, say) lacking read or directory access, or
-    # reading what the CLI cannot: there the check can err either way (web/README.md, Operation log pages).
+    # reading what the CLI cannot: there the check can err either way (web/docs/spec/operation-log-pages.md).
     "a read-only log (the owner reads it: linked and opens)": (None, None, {}, "", "readonly", True),
     "a missing log in a moved folder": ("SALA_LOG_DIR=~/moved\n", None, {}, "", "missing", False),
 }

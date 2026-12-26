@@ -55,7 +55,7 @@ What open browser windows see:
   reloads by itself only when nothing can be lost: the tab is hidden, the composer is empty, and no upload or unsent
   message is pending (at most once a minute per tab, so it cannot loop). The composer's text is kept in
   `localStorage` per session across any reload and put back after it (*Back*; attached images are not).
-  The header carries a Reload of its own (an icon in the bar, a row in its ⋯ menu once the session name needs the room, *The header* above),
+  The header carries a Reload of its own (an icon in the bar, a row in its ⋯ menu once the session name needs the room, [*The header*](spec/header.md)),
   always there, because the installed app has no browser bar to reload from; it takes the same path as the banner's button, the draft stored first, and a plain reload
   brings the current build (the page is served `no-cache`, a changed file has a new address and the worker never caches).
 - **A static file that failed to load** is asked for again by the page itself, with no reload. A request a phone's network drops never reaches

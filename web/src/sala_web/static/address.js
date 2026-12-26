@@ -160,7 +160,7 @@
     setTimeout(back, 30000);
     window.addEventListener("pageshow", back, { once: true });
   };
-  // listened to only while the address is a board page's own path, so no other view has a beforeunload (readme/070-back.md); app.js calls this after the address changes
+  // listened to only while the address is a board page's own path, so no other view has a beforeunload (docs/spec/back.md); app.js calls this after the address changes
   const watch = () => window[boardHere() ? "addEventListener" : "removeEventListener"]("beforeunload", leaving);
 
   /* The view a launch with no view in its address (and no saved one to reopen) opens: THE one place the default lives. On the page it is the chat

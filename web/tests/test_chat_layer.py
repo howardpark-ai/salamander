@@ -3,7 +3,7 @@
 What is held:
   - the served page always holds the layer's two files (the sheet after the other sheets, the script before app.js, each with its version), and a
     leftover SALA_CHAT_LAYER (the retired switch) in the environment or sala's config file changes nothing;
-  - app.js hands over in the places web/README.md names and nowhere else;
+  - app.js hands over in the places web/docs/spec/chat-session.md names and nowhere else;
   - a running "!" command's live block is the session view's own: the event reaches it, and the layer holds no copy of it;
   - the layer's pure functions, run in node: how a newer read joins what is held, and whether
     the card read from a pane carries a question of the transcript (what the layer then draws no second time);

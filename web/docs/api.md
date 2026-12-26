@@ -122,8 +122,7 @@ stay in the list in case they come back.
 `prefs.json` is dropped on the next read). On a wide screen the sidebar starts
 closed on every load and slides over the page, with no room of its own: the pointer on the strip along the left edge or on
 the toggle brings it, leaving takes it away, and a click on the toggle keeps it open (docked beside the page) until the next
-click, for that page only; the toggle and the header do not move between the states (*the toggle and the header are one fixed
-block*, at the top of this document). A phone keeps its drawer.
+click, for that page only; the toggle and the header do not move between the states ([*the toggle and the header are one fixed block*](spec/sidebar-header.md)). A phone keeps its drawer.
 
 A PUT carries only the keys it changes. Unknown keys, wrong types and bodies over 64 KB are refused (400, 413); the
 same cross-origin and `application/json` guards as `send` apply (403, 415). A file that cannot be read gives the

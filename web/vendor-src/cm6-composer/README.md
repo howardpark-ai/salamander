@@ -18,7 +18,7 @@ and an empty item ending it, Tab and Shift+Tab as indent, Ctrl+arrows, every key
 variables, a placeholder in a compartment: the bundle's own `div` over the empty line, outside the contenteditable), `resetDoc(view, text)` (the text replaced, the undo history started over, no change
 event), `setPlaceholder(view, text)`, plus `EditorView`, `EditorState`, `EditorSelection`, `LIST_RE`, `indentItem(view, outdent)` (the Tab and Shift+Tab command, for the phone's buttons), `onNumberedLine(state)` and `versions`. It also
 sets `EditorView.EDIT_CONTEXT = false`, so that on Android the keyboard stays with the contenteditable (the keyboard's image
-insertion; `web/README.md`). The comments in `entry.js` say how each rule is implemented. The document is always the plain
+insertion; `web/docs/spec/composer.md`). The comments in `entry.js` say how each rule is implemented. The document is always the plain
 text that is sent: the dot and the indent of a list item are drawn, never typed.
 
 There is no markdown parser in it: the list rule is the composer's own regular expression (`LIST_RE`), as it was before

@@ -41,7 +41,7 @@ with a Send or Reload loads `style.css`, and the retired chat page's files stay 
 Terminal tab (ttyd's page in a frame: the frame's chrome follows the look, what it shows does not). The `/tty/` address is absolute.
 
 **The installed app is unchanged.** The page links `manifest.webmanifest` (`start_url` and `scope` are `./`, so the app opens at `/`) and
-`app.js` registers `/sw.js`, as before; the worker has no fetch handler (*Install as an app* below).
+`app.js` registers `/sw.js`, as before; the worker has no fetch handler ([*Install as an app*](install-as-an-app.md)).
 
 **`/v2` is not an address.** The look was first tried at `/v2/`; the redirect from there to `/` is dropped, so `/v2`, `/v2/` and every path
 under it answer a 404, like any unknown path, and nothing refers to `/v2`.

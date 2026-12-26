@@ -19,7 +19,7 @@
 #                            record that is not that commit or older is moved to it. release.sh rolls back this way
 #
 # The web app lives under web/ (sala-web, once merged in; Wed Oct 14th 2026). A deploy that brings a file under web/ runs
-# its own deploy after the fast-forward, the way its README does it: `uv sync --frozen` in web/, then
+# its own deploy after the fast-forward, the way web/docs/deploying.md says: `uv sync --frozen` in web/, then
 # `systemctl --user restart sala-web.service` (systemd holds the socket, so the restart drops no request). Nothing of
 # that runs for a change elsewhere, and a web-only change runs nothing of sala's install (install.sh is re-run only for
 # the files below). Without a web/pyproject.toml the step is a line and nothing else, so this is inert until web/ exists.
@@ -71,7 +71,7 @@ g() { git -C "$CO" "$@"; }
 short() { g rev-parse --short "$1"; }
 refuse() { echo "deploy refused: $*" >&2; exit 1; }
 
-# The web step: the web app's venv synced to its lockfile, then its unit restarted (sala-web's own deploy, its README).
+# The web step: the web app's venv synced to its lockfile, then its unit restarted (sala-web's own deploy, web/docs/deploying.md).
 # Run after the fast-forward when a file under web/ (or lib/webunits.sh, this step's own code) changed, and by `--web` alone; never for a change elsewhere. An install
 # whose web units still have their old name is migrated instead of restarted (lib/webunits.sh: the new units installed and
 # started as the old ones ran, the old ones stopped, disabled and left as aliases, their drop-ins copied to the new units, the state

@@ -7,7 +7,7 @@ Tests: `test_new_session.py`, `test_new_session_projects.py`, `test_session_star
 of its own, not a pop-up, at `/new`. No menu has an entry for it: it is opened by its address (Advanced on, the
 owner's accounts only), or from the switch on the Quick session form. It fills the main
 area where the chat sits (the sidebar stays beside it, and its rows work), with the form that starts a project's session.
-The page has its own link, so Back returns from it and a reload or a shared link opens it (*Back* above). **It is one
+The page has its own link, so Back returns from it and a reload or a shared link opens it ([*Back*](back.md)). **It is one
 centered column**, about
 760 px wide at most and centered in the main area; a phone has the same column at full width with a 16 px gutter. The fields
 run top to bottom: scope, project, role, name, mandate, the folded lane, model and effort, Create (with its pending text),

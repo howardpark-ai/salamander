@@ -92,6 +92,7 @@ def test_the_sanitizer_is_the_pinned_release_with_its_recipe():
     readme = (RECIPE / "README.md").read_text()
     assert VERSION in readme and SHA256 in readme and f"{len(data):,} bytes" in readme and "npm ci" in readme
     assert "Apache License" in (RECIPE / "LICENSE").read_text() and "Mozilla Public License" in (RECIPE / "LICENSE-MPL").read_text()
+    assert f"`DOMPurify` {VERSION} are vendored" in (STATIC.parents[2] / "docs" / "develop.md").read_text()
 
 
 # ---------- what is dropped ----------

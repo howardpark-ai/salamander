@@ -49,7 +49,7 @@ the checkout.
 failure is printed to stderr and never stops the app, and with no tmux server nothing is made (the session would start a bare server
 ahead of sala's own restore of the sessions), so a host that was just moved has its Shell as soon as sala-web is restarted after the
 sessions are back; (2) **each time the drawer opens** (`POST /api/shell/open`, above), which also brings back a Shell that ended while the
-app ran; (3) **when the full-size page opens the Shell** (`/terminal?arg=<SALA_SHELL_SESSION>`, *Copy in the Terminal tab* below, where the full-size page is described): its script
+app ran; (3) **when the full-size page opens the Shell** (`/terminal?arg=<SALA_SHELL_SESSION>`, [*Copy in the Terminal tab*](../deploying.md), where the full-size page is described): its script
 posts the same call before it sets the frame's address. The Shell is no Claude session, so no revive, restore or pane map brings it back:
 without these it would exist only after the drawer was opened once, and a bookmark or a restored tab would meet ttyd's
 `No tmux session named "<name>"`. `sala-web-ttyd-attach` never makes a session, whatever the name it is given.

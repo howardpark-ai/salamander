@@ -28,7 +28,7 @@ unix sockets only (mode 0600, in a 0700 directory), never on a TCP port: a loopb
   The app's `/terminal` page (the Shell drawer's *Open full size*, a full-window frame of the same `/tty/`) needs no route of its own: the
   proxy sends everything except `/tty` to the app, so the login that covers `/` covers it. Do not route it to ttyd.
 - One path is meant to be let through without a login: `POST /app-signin/pickup`, where the Android app trades a one-time code and its verifier
-  for the cookie of a sign-in made at `/app-signin/start` (`web/readme/215-the-app-sign-in.md`). The app has no cookie yet, so a proxy that
+  for the cookie of a sign-in made at `/app-signin/start` (`web/docs/spec/app-sign-in.md`). The app has no cookie yet, so a proxy that
   carries that app skips its login for this one path and no other (`start` stays behind the login). The route guards itself: single-use codes, a 60 s life, a verifier check, a rate limit, one answer for every failure.
 - Serve it over HTTPS only. A login over plain HTTP is a password in the clear.
 - Check it from outside the machine when you are done (*Check it*, below). A route that answers without asking for credentials is a bug
@@ -313,7 +313,7 @@ What to expect once it runs:
 - A browser that sends no `Sec-Fetch-Dest` (Safari before 16.4) gets the 401 for a page load too; it signs in at
   `https://sala.example.com/oauth2/sign_in`.
 
-The page's ⋯ menu can show who is signed in, with **Sign out** and **Switch account** rows (`web/readme/045-the-account.md`; in the Android app both rows end the app's own session at `/app-signin/signout` and land on its sign-in). It is off until sala-web is told where the proxy
+The page's ⋯ menu can show who is signed in, with **Sign out** and **Switch account** rows (`web/docs/spec/account.md`; in the Android app both rows end the app's own session at `/app-signin/signout` and land on its sign-in). It is off until sala-web is told where the proxy
 is: in sala's config file (the socket of the unit above, as an absolute path, since `%t` is not expanded there)
 
 ```
@@ -326,7 +326,7 @@ It adds a line to `signins.log` in sala-web's state folder for each cookie it se
 
 ## Only the owner
 
-With `SALA_OWNER_EMAILS` set, sala-web answers only the owner (`web/readme/046-the-owner.md`): every other signed-in account, and a request with no
+With `SALA_OWNER_EMAILS` set, sala-web answers only the owner (`web/docs/spec/owner.md`): every other signed-in account, and a request with no
 identity, gets `403`, `owner only`. The exceptions are the sign-in's own doors (`/app-signin/*`, `GET /api/account`), the app's public files
 (`/manifest.webmanifest`, `/sw.js`, `/static/`) and, on the app door and the key door with the proxy key, `/app-update/*`. They are declared in `web/src/sala_web/access.py`. With no list,
 nothing changes.
@@ -360,7 +360,7 @@ answers a signed-out one: a browser navigation (`GET` with `Accept: text/html`, 
 that is the Host the request came in on); every other request gets `401`, `text/plain`, the body `signed out: open the board in the browser to sign in again`,
 `Cache-Control: no-store` and no `Location`. With no `SALA_BOARD_URL` a browser gets the `401` too. A websocket is closed before it is accepted (code 1008).
 
-**Who the board server allows.** `SALA_SIGNIN_CHECK_DECIDES=1` (off by default) goes further: an identity is not enough and no list here is consulted, the board server `SALA_SIGNIN_CHECK_URL` names must answer yes for it, on every request and under open streams. A no gets `403`, no answer `503` (never a sign-out), the guard stands whether `SALA_REQUIRE_SIGNIN` is set or not, and `GET /app-signin/signout` is open too. The proxy still signs people in. What it refuses and how to turn it on and off: `web/readme/217-the-sign-in-check.md`, *Letting the answer decide*.
+**Who the board server allows.** `SALA_SIGNIN_CHECK_DECIDES=1` (off by default) goes further: an identity is not enough and no list here is consulted, the board server `SALA_SIGNIN_CHECK_URL` names must answer yes for it, on every request and under open streams. A no gets `403`, no answer `503` (never a sign-out), the guard stands whether `SALA_REQUIRE_SIGNIN` is set or not, and `GET /app-signin/signout` is open too. The proxy still signs people in. What it refuses and how to turn it on and off: `web/docs/spec/sign-in-check.md`, *Letting the answer decide*.
 
 **Local callers.** A script on this box that reads sala-web over its unix socket (the back-lane watch's quota read, the after-deploy page check, the host move's socket check, the scheduled turn's panel read) has no proxy and no cookie, so with the guard on it would get the `401`, and with an owner list set the `403`. `sala web-identity` prints the headers both already accept, one `Name: value` per line: the `SALA_OWNER_IDENTITY_HEADER` header with the `SALA_LOCAL_CALLER_EMAIL` address, or without that setting the first `SALA_OWNER_EMAILS` address (`sala@localhost` when neither is set), and, when `SALA_TRUSTED_PROXY_KEY_FILE` is set, the key header with the file's secret. Callers feed it to curl as `-H @<(sala web-identity)` so no value reaches a command line. With `SALA_SIGNIN_CHECK_DECIDES` on, the board server is asked about that address as about anyone's, so it must be one the board server allows. While that setting is off and `SALA_OWNER_EMAILS` is set, the address sent must be on that list, so a `SALA_LOCAL_CALLER_EMAIL` that is not on it gets the `403`. With the guard off, that setting off and no owner list it prints nothing, and nothing is printed when the identity header is not set or the key file cannot be read (the header would be ignored without the key). So with an owner list set, a local caller is answered only if `SALA_OWNER_IDENTITY_HEADER` is set. The guard's list is unchanged.
 
@@ -371,7 +371,7 @@ that is the Host the request came in on); every other request gets `401`, `text/
 Allowed with no identity, the same open paths as the proxy's own site file and nothing more of the app: `GET`/`HEAD` of `/manifest.webmanifest`, `/sw.js`,
 the four icons under `/static/icons/` (`icon-192.png`, `icon-512.png`, `icon-512-maskable.png`, `apple-touch-icon.png`) and
 `/static/vendor/cm6-composer.min.js`; `GET /api/account` (it answers `"email": null`); `GET /app-signin/verify` (it answers its own 401); and
-`POST /app-signin/pickup`, `/app-signin/nonce` and `/app-signin/google`; and `GET`/`POST` of `/app-signin/link`, the emergency link's page, which signs a browser in only with a one-time code that `sala sign-in-link` printed in a shell on this machine (`web/readme/218-the-emergency-link.md`; the proxy's login stays in front of it).
+`POST /app-signin/pickup`, `/app-signin/nonce` and `/app-signin/google`; and `GET`/`POST` of `/app-signin/link`, the emergency link's page, which signs a browser in only with a one-time code that `sala sign-in-link` printed in a shell on this machine (`web/docs/spec/emergency-link.md`; the proxy's login stays in front of it).
 
 Allowed with no identity on the app-only door (*The app door*, below) and on the key door with the right proxy key (*The key door*, below): `GET /app-update/latest` and
 `GET /app-update/apk`. The same paths on any other door are not on the list.

@@ -17,7 +17,7 @@
      online/offline, and errors thrown (message and place, never a stack's text beyond that).
    Never the text of a message, a session's transcript or anything typed. Records are batched for 300 ms and sent with
    fetch keepalive; at pagehide the queue goes with sendBeacon; a failed post is dropped; at most CAP records a load.
-   Remove with the rest of the timing debug (README "Timing"). */
+   Remove with the rest of the timing debug (web/docs/spec/composer.md "Timing"). */
 window.salaTiming = (() => {
   const CAP = 1000;
   const FLUSH_MS = 300;

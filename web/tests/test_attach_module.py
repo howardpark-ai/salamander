@@ -1,6 +1,6 @@
 """static/attach.js on its own: the attachment part of the composer, usable by a page that has no app.js.
 
-The page copies attach.js and attach.css and hands the module a config object (web/README.md, "The attachment module"). So the
+The page copies attach.js and attach.css and hands the module a config object (web/docs/spec/composer.md, "The attachment module"). So the
 module must name nothing of app.js (`el`, `$`, `state`, `tl`, `apiFetch`), and a page that loads only attach.js must be able to
 create an instance, attach a file and clear it. The first part reads the files and always runs; the page part runs in a headless
 Chromium when one is installed (conftest.py: `browser`), on a blank page that loads nothing but the module's source.
