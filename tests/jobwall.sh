@@ -739,6 +739,78 @@ shutil.rmtree(p("home/.local")); shutil.rmtree(p("home/.config/salamander")); os
 publish(ALL); records([record(e) for e in ALL]); wall("apply")
 put(p("journal"), "all done\n"); wall("after", "canary", env={"SERVICE_RESULT": "success", "EXIT_CODE": "exited", "EXIT_STATUS": "0", "INVOCATION_ID": "abc123"})
 
+print("only the fetched branch of the clone that was checked is read")
+forged = job("forged", member="mal")
+listco, listsrc, evil = p("listco"), p("listsrc"), p("evil")
+def forge(d):
+    put(os.path.join(d, "list.json"), json.dumps({"version": 1, "jobs": ALL + [forged]}))
+    commit(d)
+def not_built(label, q, rc, said=""):
+    check(label, q.returncode == rc and said in q.stdout and not os.path.exists(r("etc/systemd/system/forged.service")), q.stdout + q.stderr[-600:])
+    records([record(e) for e in ALL]); wall("apply")      # the real list again, which takes a forged unit away
+    records([record(e) for e in ALL + [forged]])
+def tags(d): return subprocess.run(["git", "-C", d, "tag", "-l"], capture_output=True, text=True, check=True).stdout.split()
+records([record(e) for e in ALL + [forged]])
+git(listsrc, "checkout", "-q", "-b", "side"); forge(listsrc); git(listsrc, "tag", "origin/main"); git(listsrc, "checkout", "-q", "main")
+q = wall("apply")
+check("the fetch takes no tag from the list's remote", "origin/main" not in tags(listco), tags(listco))
+not_built("a tag named like the branch, pushed to the list's remote, does not replace the list", q, 0)
+git(listsrc, "tag", "-d", "origin/main")
+git(listco, "tag", "-f", "origin/main", "refs/remotes/origin/side")
+not_built("nor does such a tag the clone already holds", wall("apply"), 0)
+git(listco, "tag", "-d", "origin/main")
+
+helper = r("usr/local/lib/sala-jobs/code/job-ann-demo/canary/jobs/helper.py")
+git(SRC, "checkout", "-q", "-b", "side"); put(SRC + "/jobs/helper.py", "print('tagged')\n"); commit(SRC); git(SRC, "tag", "origin/main"); git(SRC, "checkout", "-q", "main")
+q = wall("apply")
+check("a tag pushed to the code's remote does not replace the code", q.returncode == 0 and "origin/main" not in tags(CODECO) and read(helper) == "print()\n", q.stdout + read(helper))
+git(SRC, "tag", "-d", "origin/main")
+git(CODECO, "tag", "-f", "origin/main", "refs/remotes/origin/side")
+q = wall("apply")
+check("nor does such a tag the code's clone already holds", q.returncode == 0 and read(helper) == "print()\n", q.stdout + read(helper))
+git(CODECO, "tag", "-d", "origin/main")
+wall("apply")
+
+subprocess.run(["git", "clone", "-q", listsrc, evil], check=True); forge(evil); os.chmod(evil, 0o700)
+subprocess.run(["git", "clone", "-q", evil, p("evilco")], check=True)
+redirect = '[url "%s"]\n\tinsteadOf = %s\n' % (evil, listsrc)
+for f in ("evilhome/.gitconfig", "evilxdg/git/config", "evil.conf"):
+    put(p(f), redirect)
+for name, env in (("GIT_DIR", {"GIT_DIR": p("evilco", ".git")}), ("HOME", {"HOME": p("evilhome")}), ("XDG_CONFIG_HOME", {"XDG_CONFIG_HOME": p("evilxdg")}),
+                  ("GIT_CONFIG_GLOBAL", {"GIT_CONFIG_GLOBAL": p("evil.conf")}),
+                  ("GIT_CONFIG_COUNT", {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "url.%s.insteadOf" % evil, "GIT_CONFIG_VALUE_0": listsrc})):
+    not_built("root's git takes nothing from the caller's " + name, wall("apply", env=env), 0)
+
+inner = os.path.join(listco, "sub")
+for label, extra in (("a folder inside a clone", ""), ("a folder inside a clone, with an empty .git", ".git")):
+    os.makedirs(os.path.join(inner, extra)); os.chmod(inner, 0o700)
+    config_with(list_repo=inner)
+    q = wall("apply")
+    config_with(); shutil.rmtree(inner)
+    not_built(label + " is not read as the clone", q, 1, "nothing was changed")
+config_with(list_ref="main")
+q = wall("apply")
+config_with()
+not_built("a list_ref that names no remote is not read", q, 1, "nothing was changed")
+put(os.path.join(listco, ".git", "commondir"), ".\n")
+q = wall("apply")
+os.unlink(os.path.join(listco, ".git", "commondir"))
+not_built("a clone that names another git directory is not read", q, 1, "nothing was changed")
+
+url = subprocess.run(["git", "-C", listco, "remote", "get-url", "origin"], capture_output=True, text=True, check=True).stdout.strip()
+# git reads ev%69l as evil; the name as written is not there, in a folder root alone writes
+git(listco, "remote", "set-url", "origin", "file://" + p("ev%69l"))
+with open_to_all(os.path.join(evil, ".git", "config")):
+    not_built("a file URL that hides the folder it names behind an escape is not read", wall("apply"), 1, "nothing was changed")
+git(listco, "remote", "set-url", "origin", url)
+for key in ("include.path", "includeIf.gitdir:/**.path"):
+    git(listco, "config", key, p("evil.conf"))
+    q = wall("apply")
+    git(listco, "config", "--unset", key)
+    not_built("a clone whose settings include a file (%s) is not read" % key.split(".")[0], q, 1, "nothing was changed")
+check("the clone is read again", wall("apply").returncode == 0)
+records([record(e) for e in ALL]); wall("apply")
+
 print("the firewall")
 os.unlink(p("nft.loaded"))
 put(p("nft.fail"), "")
@@ -991,6 +1063,12 @@ check("every account it ever made is deleted", read(p("passwd")).strip() == "", 
 check("the sign-in store is kept, and said so", os.path.isfile(r("etc/sala-jobs/signins/job-ann-demo/mail")) and "are kept" in q.stdout and not os.path.exists(r("usr/local/lib/sala-jobs/bin")), q.stdout)
 check("another's unit is left", os.path.exists(r("etc/systemd/system/theirs.service")))
 check("a removal is left on record, so that nothing installs it again by itself", os.path.isfile(r("etc/sala-jobs/removed")))
+q = wall("apply")
+check("a pass after the removal builds nothing", q.returncode == 1 and not os.path.exists(unit) and not os.path.exists(r("var/lib/sala-jobs"))
+      and read(p("passwd")).strip() == "" and not os.path.exists(p("nft.loaded")), q.stdout + q.stderr)
+os.unlink(r("etc/sala-jobs/removed"))
+q = wall("apply")
+check("and builds again once the mark is deleted", q.returncode == 0 and os.path.exists(unit), q.stdout + q.stderr)
 sys.exit(1 if bad else 0)
 PY
 python3 "$T/run.py" || fail=1
