@@ -5,7 +5,7 @@ Held, with a board address given (SALA_BOARD_URL), at 1280 x 800 unless said, in
   - the menu, top to bottom: Search, Chat, the Board group (Open items, Closed, then Projects and Canvas, greyed for a board that answers nothing), then the Sessions group (Overview,
     Schedules and Machines with Advanced on, Usage), the two groups each under a small heading; the same order open, folded and in the 390 px drawer;
   - a click on a Board row follows the row's address, under the board's own address; Open items opens the board's /open page;
-  - the folded rail shows icons only, each with its name as aria-label and no native title; a pointer click on a row follows its link (no tip), and nothing opens on hover;
+  - the folded rail shows icons only, each with its name as aria-label and no native title; a pointer click on a row follows its link (the name beside an icon: test_v3_rail_tip_ui.py);
   - at 390 px the menu button opens the drawer and the drawer holds both groups;
   - with no board address the Board group is not drawn, and nor is a heading over the one group left.
 Not held here: the board itself (another page, with its own sign-in)."""
@@ -85,7 +85,7 @@ def test_a_tap_on_a_board_row_follows_its_address_under_the_board(served, browse
     assert browser.evaluate("window.__taps") == [["v3-board-" + k, False] for k, _, _ in BOARD_ROWS]
 
 
-def test_the_folded_rail_shows_icons_only_with_the_name_as_aria_label_and_no_title_or_tip(served, browser, monkeypatch):
+def test_the_folded_rail_shows_icons_only_with_the_name_as_aria_label_and_no_title(served, browser, monkeypatch):
     menu_at(browser, served, monkeypatch)
     press(browser, "#v3-side-fold")
     assert wait_for(browser, "document.documentElement.getAttribute('data-v3-side') === 'folded'", 5.0)
@@ -94,10 +94,9 @@ def test_the_folded_rail_shows_icons_only_with_the_name_as_aria_label_and_no_tit
     assert browser.evaluate("document.getElementById('v3-board-done').getAttribute('aria-label')") == "Closed", "the name is the aria-label"
     assert browser.evaluate("document.getElementById('v3-go-chat').getAttribute('aria-label')") == "Chat"
     assert browser.evaluate("[...document.querySelectorAll('#sidebar a.v3-nav')].filter((a) => a.hasAttribute('title')).length") == 0, "no native title: it opens on a hover"
-    assert browser.evaluate("!document.getElementById('v3-rail-tip')"), "there is no tip element"
 
 
-def test_a_click_on_a_folded_row_follows_its_link_and_hover_alone_opens_nothing(served, browser, monkeypatch):
+def test_a_click_on_a_folded_row_under_the_mouse_follows_its_link(served, browser, monkeypatch):
     menu_at(browser, served, monkeypatch)
     press(browser, "#v3-side-fold")
     assert wait_for(browser, "document.documentElement.getAttribute('data-v3-side') === 'folded'", 5.0)
@@ -107,11 +106,9 @@ def test_a_click_on_a_folded_row_follows_its_link_and_hover_alone_opens_nothing(
         assert want != browser.evaluate("location.pathname + location.search + location.hash"), sel
         x, y = browser.evaluate(f"{center}({json.dumps(sel)})")
         browser.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
-        assert browser.evaluate("!document.getElementById('v3-rail-tip')"), "no tip on hover"
         for kind in ("mousePressed", "mouseReleased"):
             browser.send("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1})
         assert wait_for(browser, f"location.pathname + location.search + location.hash === {json.dumps(want)}", 5.0), (sel, want, browser.evaluate("location.href"))
-        assert browser.evaluate("!document.getElementById('v3-rail-tip')"), "no tip after the click"
     assert browser.evaluate("document.documentElement.getAttribute('data-v3-side')") == "folded", "the rail stays folded"
 
 
