@@ -203,11 +203,12 @@ class Store:
             self._save(kept)
             return True
 
-    def remove_device(self, device: str) -> int:
-        """Removes every subscription of one device kind ("app", "browser") and returns how many went. The file is read on each call, never held."""
+    def remove_device(self, device: str, who: str | None = None) -> int:
+        """Removes every subscription of one device kind ("app", "browser"), of one identity when `who` names it, and returns how many went. The file is
+        read on each call, never held."""
         with self._lock:
             subs = self.subscriptions()
-            kept = [s for s in subs if s.get("device") != device]
+            kept = [s for s in subs if s.get("device") != device or (who is not None and s.get("who") != who)]
             if len(kept) < len(subs):
                 self._save(kept)
             return len(subs) - len(kept)

@@ -31,6 +31,7 @@ from . import sessionref as SR
 
 
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+GUARD_S = 2.0      # how often an open stream is asked whether it may go on
 
 
 def sse(name: str, data: object) -> str:
@@ -203,7 +204,7 @@ class SessionFeed:
             yield "live", payload
 
 
-def routes(st, settings, _session, _own_pane, page_versions) -> list[Route]:
+def routes(st, settings, _session, _own_pane, page_versions, still=None) -> list[Route]:
     async def get_transcript(request: Request) -> Response:
         s = _session(request)
         if not s:
@@ -304,11 +305,15 @@ def routes(st, settings, _session, _own_pane, page_versions) -> list[Route]:
             yield sse("version", {"version": page, "styles": styles})
             feed = SessionFeed(st, settings, _own_pane, s0, request)
             await feed.start()
-            last_ping = time.monotonic()
+            last_ping = guard_at = time.monotonic()
             while True:
                 if st.shutting_down.is_set() or await request.is_disconnected():
                     return
                 now = time.monotonic()
+                if still is not None and now - guard_at >= GUARD_S:
+                    guard_at = now
+                    if not await run_in_threadpool(still, request):
+                        return
                 async for name, data in feed.step(now):
                     yield sse(name, data)
                 if feed.gone:

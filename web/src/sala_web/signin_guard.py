@@ -16,6 +16,10 @@ the whole app, so the HTTP routes and the websockets, and any route added later,
     (SALA_BOARD_URL) there is nowhere to send a browser, so it gets the 401 too. The login is on this host's own origin when the board's address
     names the Host the request came in on (a relative Location), else on the board's origin.
 
+With SALA_SIGNIN_CHECK_DECIDES on (signin_gate.py) the guard stands whether SALA_REQUIRE_SIGNIN is set or not, and an identity is not enough: the board
+server's answer for it must be yes. A no gets 403 "owner only", no answer 503 "unavailable" (a websocket is closed, 1008); a request with no identity is
+answered as above. GET /app-signin/signout is then allowed too, so a refused account can still sign the app out.
+
 The allowed requests are the ones the sign-in proxy's own site file leaves open (GET and HEAD of the manifest, four icons and one script; POST of the
 three app sign-in doors), the emergency link's page and its POST (routes_emergency.py), plus the questions the sign-in screen asks: GET /api/account, GET /app-signin/verify (it answers 401 itself) and the
 service worker file. Two more are open only on the app-only door (door.py: the proxy sets `X-Sala-Door: app` there and deletes it on every other door):
@@ -39,6 +43,7 @@ from .prefix_header import chat_root_prefix
 from .routes_pages import root_address
 
 SETTING = "SALA_REQUIRE_SIGNIN"
+SIGNOUT = "/app-signin/signout"
 ON_VALUES = ("1", "true", "on", "yes")
 WS_POLICY_CLOSE = 1008
 BODY = "signed out: open the board in the browser to sign in again"
@@ -108,26 +113,42 @@ def login_redirect(scope: Scope, headers: Headers) -> str | None:
 
 
 class SigninGuard:
-    """ASGI middleware. `email_of(conn)` is the owner check's identity lookup (blocking: it may ask the proxy), run in a thread."""
+    """ASGI middleware. `email_of(conn)` is the owner check's identity lookup (blocking: it may ask the proxy), run in a thread. `owners` is owner.Owner,
+    for the board server's answer (signin_gate.py)."""
 
-    def __init__(self, app: ASGIApp, email_of):
+    def __init__(self, app: ASGIApp, email_of, owners=None):
         self.app = app
         self.email_of = email_of
+        self.owners = owners
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         kind = scope["type"]
-        if kind not in ("http", "websocket") or not required():
+        gated = kind in ("http", "websocket") and self.owners is not None and self.owners.gated()
+        if kind not in ("http", "websocket") or not (gated or required()):
             await self.app(scope, receive, send)
             return
-        if kind == "http" and (is_allowed(scope["method"], scope["path"]) or is_allowed_at_door(scope["method"], scope["path"], Headers(scope=scope))):
+        if kind == "http" and (is_allowed(scope["method"], scope["path"]) or is_allowed_at_door(scope["method"], scope["path"], Headers(scope=scope))
+                               or (gated and scope["method"] == "GET" and scope["path"] == SIGNOUT)):
             await self.app(scope, receive, send)
             return
-        if await run_in_threadpool(self.email_of, HTTPConnection(scope)):
+        refusal = None
+        if gated:
+            decision, door = await run_in_threadpool(self.owners.verdict, HTTPConnection(scope))
+            if decision is not None and decision.allowed is True:
+                await self.app(scope, receive, send)
+                return
+            self.owners.gate.refused(door, decision)
+            if decision is not None:          # the board server's no, or no answer; no identity at all is answered as the sign-in guard answers it
+                refusal = self.owners.gate.refusal(decision)
+        elif await run_in_threadpool(self.email_of, HTTPConnection(scope)):
             await self.app(scope, receive, send)
             return
         if kind == "websocket":
             await receive()   # the connect event; closing instead of accepting refuses the handshake
             await send({"type": "websocket.close", "code": WS_POLICY_CLOSE})
+            return
+        if refusal is not None:
+            await refusal(scope, receive, send)
             return
         headers = Headers(scope=scope)
         to = login_redirect(scope, headers) if is_navigation(scope, headers) else None

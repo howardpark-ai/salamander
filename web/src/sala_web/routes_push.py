@@ -12,6 +12,9 @@ the owner's.
   GET  /api/push/gone           {"gone": [str]}: the tags of the notices withdrawn lately (pushwithdraw.py)
 
 A subscribe with "withdraw": true beside "app" is an app that takes withdrawals.
+
+While the board server decides who may use this server (signin_gate.py), a saved subscription also holds the identity that saved it, and nothing is sent to
+one whose identity is not admitted then, or that holds none.
 """
 
 from __future__ import annotations
@@ -30,7 +33,7 @@ from .notify import mark_viewed
 NO_STORE = {"Cache-Control": "no-store"}
 
 
-def routes(notifier, owned, read_json_post) -> list[Route]:
+def routes(notifier, owned, read_json_post, owners=None) -> list[Route]:
     store, presence = notifier.store, notifier.presence
 
     async def body_of(request: Request) -> dict | Response:
@@ -61,6 +64,10 @@ def routes(notifier, owned, read_json_post) -> list[Route]:
         # behind the board's proxy (its key) the Origin is this server's own name, not the page's, and the page is on the board's address
         if origin and boards and origin not in boards and not proxy_key_matches(request.headers):
             sub["framed"] = False      # this page is on another origin than the board's, so it cannot show a board page in its frame (notify.render)
+        if owners is not None and owners.gated():      # whose it is: notices go to it only while the board server admits that identity (signin_gate.py)
+            who = await run_in_threadpool(owners.email_of, request)
+            if who:
+                sub["who"] = who
         try:
             saved = await run_in_threadpool(store.add, sub)
         except OSError:

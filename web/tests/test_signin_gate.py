@@ -1,0 +1,470 @@
+"""The board server's answer decides who may use the web server (signin_gate.py, web/readme/217-the-sign-in-check.md), behind SALA_SIGNIN_CHECK_DECIDES.
+
+The board server is a stand-in on loopback that answers yes, no or nothing (503) per address; the pass is test_signin_check.py's stand-in script. The
+gate's clock is moved, so nothing sleeps through an answer's life. The web terminals are stand-in processes. Addresses are made up.
+
+What a wrong answer costs: a removed account that keeps its page, its open stream, its terminal or its phone notices; an unreachable board server that
+lets someone in, or signs the Android app out; the emergency way in that needs the board; an address, a token or a pass in the journal.
+
+Not covered: the board server's own rules (its contract's tests), a real key and its approval, a real ttyd, the Android app."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+from starlette.testclient import TestClient
+
+from sala_web import appgoogle as AG
+from sala_web import emergency as EM
+from sala_web import webpush as WP
+from test_app_google import Clock as GoogleClock
+from test_app_google import build, files, nonce_of, post_google, token  # noqa: F401  (files is a fixture)
+from test_app_signin import OWNER, STRANGER, board, board_start, clock, code_of, pickup, relay  # noqa: F401  (board and clock are fixtures)
+from test_live_stream import Stream, live  # noqa: F401  (live is a fixture)
+from test_push import Browser, item
+from test_signin_check import PASS, key  # noqa: F401  (key is a fixture)
+
+ADDRESS = "user@example.test"
+OTHER = "second@example.test"
+HEADER = "X-Test-Identity"
+ME = {HEADER: ADDRESS}
+DECIDES = "SALA_SIGNIN_CHECK_DECIDES"
+
+
+class BoardServer:
+    """`answers[address]` is "yes", "no" or "down" (else `default`); `calls` is the addresses asked, in order; `delay` holds every reply."""
+
+    def __init__(self):
+        self.answers: dict[str, str] = {}
+        self.default = "yes"
+        self.calls: list[str] = []
+        self.delay = 0.0
+        outer = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                address = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["address"]
+                outer.calls.append(address)
+                time.sleep(outer.delay)
+                word = outer.answers.get(address, outer.default)
+                yes = word == "yes"
+                reply = json.dumps({"allowed": yes, "reason": "admin" if yes else "unknown_address", "member": "Pat" if yes else None,
+                                    "expires_at": 4_000_000_000}).encode()
+                self.send_response(503 if word == "down" else 200)
+                self.send_header("Content-Length", str(len(reply)))
+                self.end_headers()
+                self.wfile.write(reply)
+
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.srv.daemon_threads = True
+        self.url = "http://127.0.0.1:%d" % self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+@pytest.fixture
+def server():
+    s = BoardServer()
+    yield s
+    s.close()
+
+
+def turn_on(monkeypatch, server) -> None:
+    monkeypatch.setenv("SALA_SIGNIN_CHECK_URL", server.url)
+    monkeypatch.setenv(DECIDES, "1")
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch, server, key):
+    """A server behind a gate that forwards the identity header: no owner list, no sign-in guard, no proxy key."""
+    for name in ("SALA_OWNER_EMAILS", "SALA_ACCOUNT_SOURCE", "SALA_REQUIRE_SIGNIN", "SALA_TRUSTED_PROXY_KEY_FILE", DECIDES):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state-home"))
+    turn_on(monkeypatch, server)
+    return server
+
+
+def quiet(app) -> list:
+    """The app's gate ends no real process here: what it would have ended is listed."""
+    ended: list = []
+    gate = getattr(app.state, "signin_gate", None)
+    if gate is not None:
+        gate.end_terminals = lambda: ended.append(True)
+    app.state.ended = ended
+    return ended
+
+
+@pytest.fixture
+def app(tmp_path, monkeypatch, env, files):
+    a = build(tmp_path, monkeypatch, GoogleClock())
+    quiet(a)
+    return a
+
+
+@pytest.fixture
+def c(app):
+    with TestClient(app) as client:
+        yield client
+
+
+@pytest.fixture
+def journal(caplog):
+    caplog.set_level(logging.DEBUG)
+    return caplog
+
+
+def later(app, seconds: float) -> None:
+    """Move the gate's clock on."""
+    gate = app.state.signin_gate
+    before = gate.clock
+    gate.clock = lambda: before() + seconds
+
+
+def lines(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == "sala_web.signin_gate"]
+
+
+def get(c, path="/api/prefs", headers=ME, **kw):
+    return c.get(path, headers=headers, follow_redirects=False, **kw)
+
+
+# --- off ---------------------------------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("value", [None, "", "0", "off"])
+def test_with_the_setting_off_nothing_changes(app, env, monkeypatch, value):
+    env.default = "no"
+    if value is None:
+        monkeypatch.delenv(DECIDES)
+    else:
+        monkeypatch.setenv(DECIDES, value)
+    with TestClient(app) as c:
+        assert get(c).status_code == 200
+        assert get(c, headers={}).status_code == 200
+        assert c.get("/api/tty-auth").status_code == 204
+
+
+# --- the answer decides ------------------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("word,status,body", [("yes", 200, None), ("no", 403, "owner only"), ("down", 503, "unavailable")])
+@pytest.mark.parametrize("path", ["/", "/api/prefs", "/api/tty-auth", "/static/app.js"])
+def test_the_boards_answer_decides_a_request(c, env, word, status, body, path):
+    env.default = word
+    r = get(c, path)
+    assert r.status_code == (204 if status == 200 and path == "/api/tty-auth" else status)
+    if body:
+        assert r.text == body and r.headers["cache-control"] == "no-store" and "set-cookie" not in r.headers
+
+
+def test_a_request_with_no_identity_gets_in_nowhere(c, env):
+    assert get(c, headers={}).status_code == 401
+    assert c.get("/api/tty-auth").status_code == 401
+    assert c.get("/manifest.webmanifest").status_code == 200
+    assert env.calls == []
+
+
+def test_the_owner_list_no_longer_decides(c, env, monkeypatch):
+    monkeypatch.setenv("SALA_OWNER_EMAILS", OTHER)
+    env.answers[OTHER] = "no"
+    assert get(c).status_code == 200                                   # the board's yes, not on the list
+    assert get(c, headers={HEADER: OTHER}).status_code == 403          # on the list, the board's no
+    assert 'data-owner="0"' not in get(c, "/").text
+
+
+def test_no_board_server_named_is_no_answer(c, env, monkeypatch):
+    monkeypatch.delenv("SALA_SIGNIN_CHECK_URL")
+    assert get(c).status_code == 503
+    assert env.calls == []
+
+
+def test_an_answer_is_held_for_its_life_and_then_asked_again(app, c, env):
+    for _ in range(3):
+        assert get(c).status_code == 200
+    assert env.calls == [ADDRESS]
+    env.answers[ADDRESS] = "no"
+    assert get(c).status_code == 200
+    later(app, 601)
+    assert get(c).status_code == 403
+    assert env.calls == [ADDRESS, ADDRESS]
+
+
+def test_no_answer_past_the_answers_life_shuts_an_admitted_one_out(app, c, env):
+    assert get(c).status_code == 200
+    env.default = "down"
+    assert get(c).status_code == 200                                    # within the answer's life, held in memory
+    later(app, 601)
+    assert get(c).status_code == 503
+    env.default = "yes"
+    later(app, 6)
+    assert get(c).status_code == 200
+
+
+def test_a_restart_holds_nothing(tmp_path, monkeypatch, env, files):
+    for sub, status in (("a", 200), ("b", 503)):
+        (tmp_path / sub).mkdir()
+        a = build(tmp_path / sub, monkeypatch, GoogleClock())
+        quiet(a)
+        with TestClient(a) as client:
+            assert get(client).status_code == status
+        env.default = "down"
+
+
+def test_a_slow_board_is_no_answer_within_the_wait(app, c, env):
+    env.delay = 1.0
+    gate = app.state.signin_gate
+    gate.wait = 0.2
+    began = time.monotonic()
+    assert get(c).status_code == 503
+    assert time.monotonic() - began < 0.9
+    time.sleep(1.2)                                                     # the late answer is kept for the next request
+    assert get(c).status_code == 200 and env.calls == [ADDRESS]
+
+
+# --- the app's own session ----------------------------------------------------------------------------------------------------------------------
+
+def app_sign_in(c, email):
+    n = nonce_of(c)
+    return post_google(c, token(n, GoogleClock(), email=email), n)
+
+
+def app_cookie(c, email=ADDRESS) -> dict:
+    r = app_sign_in(c, email)
+    assert r.status_code == 204, r.text
+    value = r.headers["set-cookie"].split(";")[0]
+    c.cookies.clear()
+    return {"cookie": value}
+
+
+@pytest.mark.parametrize("word,status,body", [("no", 400, "sign-in failed"), ("down", 503, "unavailable")])
+def test_the_native_google_sign_in_follows_the_board(c, env, word, status, body):
+    env.default = word
+    r = app_sign_in(c, "alice@example.com")                             # on the app's own allow list
+    assert r.status_code == status and r.text == body and "set-cookie" not in r.headers
+
+
+@pytest.mark.parametrize("word,status", [("no", 403), ("down", 503)])
+def test_a_later_request_on_the_apps_cookie_follows_the_board(app, c, env, word, status):
+    cookie = app_cookie(c)                                              # an address the app's own allow list does not have
+    assert get(c, headers=cookie).status_code == 200
+    ok = get(c, "/app-signin/verify", headers=cookie)
+    assert ok.status_code == 200 and ok.headers["x-auth-request-email"] == ADDRESS
+    env.default = word
+    later(app, 601)
+    for path in ("/api/prefs", "/app-signin/verify", "/"):
+        r = get(c, path, headers=cookie)
+        assert r.status_code == status, path
+        assert "set-cookie" not in r.headers and "location" not in r.headers   # the app is not signed out
+    out = get(c, "/app-signin/signout", headers=cookie)                 # and may still sign itself out
+    assert out.status_code == 303 and AG.COOKIE in out.headers["set-cookie"]
+
+
+@pytest.mark.parametrize("word,status", [("yes", 303), ("no", 403), ("down", 503)])
+def test_the_sign_in_through_the_boards_relay_follows_the_board(env, board, monkeypatch, word, status):     # board after env: its header and key stand
+    quiet(board.app)
+    env.default = word
+    r = board_start(board, relay(STRANGER))                             # not on the owner list: the board's answer decides
+    assert r.status_code == status, r.text
+    if word == "yes":
+        got = pickup(board, code_of(r))
+        assert got.status_code == 303 and AG.COOKIE in got.headers["set-cookie"]
+
+
+# --- the emergency way in -----------------------------------------------------------------------------------------------------------------------
+
+def test_the_emergency_link_works_with_the_board_blocked_and_never_asks_it(app, env):
+    env.default = "down"
+    env.delay = 30.0
+    origin = "https://web.example.test"
+    with TestClient(app, base_url=origin) as c:
+        code = EM.Store().issue()
+        r = c.post(EM.ROUTE, data={"code": code}, headers={"content-type": "application/x-www-form-urlencoded", "origin": origin}, follow_redirects=False)
+        assert r.status_code == 303
+        cookie = {"cookie": r.headers["set-cookie"].split(";")[0]}
+        c.cookies.clear()
+        began = time.monotonic()
+        for path, status in (("/", 200), ("/api/prefs", 200), ("/api/tty-auth", 204), ("/api/account", 200)):
+            assert get(c, path, headers=cookie).status_code == status, path
+        assert time.monotonic() - began < 2.0
+    assert env.calls == []
+
+
+# --- open live screens --------------------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("word", ["no", "down"])
+@pytest.mark.parametrize("which", ["screen", "transcript"])
+def test_an_open_stream_ends_when_the_answer_turns(live, env, monkeypatch, word, which):
+    turn_on(monkeypatch, env)
+    monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
+    quiet(live.app)
+    if which == "screen":
+        stream = live.open(watch="rows", headers=ME)
+    else:
+        stream = Stream(live.url, f"/api/s/{live.pid}/stream", ME)
+        live.streams.append(stream)
+    assert stream.status == 200
+    assert stream.wait(lambda s: s.events)
+    env.default = word
+    assert not stream.ended.wait(0.5)                                   # the held answer still stands
+    later(live.app, 601)
+    assert stream.ended.wait(15), "the stream stayed open"
+    again = Stream(live.url, "/api/stream?watch=rows&page=page-two", ME)
+    live.streams.append(again)
+    assert again.status == (403 if word == "no" else 503)
+
+
+# --- the web terminals --------------------------------------------------------------------------------------------------------------------------
+
+def test_the_watcher_ends_the_web_terminals_when_an_admitted_one_is_refused(app, c, env):
+    gate, ended = app.state.signin_gate, app.state.ended
+    for _ in range(100):                                                # the watcher's first look, when the server starts with the gate on
+        if ended:
+            break
+        time.sleep(0.02)
+    assert ended == [True]
+    assert c.get("/api/tty-auth", headers=ME).status_code == 204
+    gate.terminals = lambda: [1]
+    gate.tick()
+    assert ended == [True] and env.calls == [ADDRESS]
+    env.default = "no"
+    later(app, 601)
+    gate.tick()                                                         # nobody made a request: the watcher asked
+    assert ended == [True, True] and env.calls == [ADDRESS, ADDRESS]
+    later(app, 601)
+    gate.tick()
+    assert ended == [True, True]
+
+
+def test_no_open_terminal_means_nothing_is_asked(app, c, env):
+    gate = app.state.signin_gate
+    assert get(c).status_code == 200
+    gate.terminals = lambda: []
+    later(app, 601)
+    gate.tick()
+    assert env.calls == [ADDRESS]
+
+
+def test_only_this_checkouts_web_terminals_are_ended(tmp_path):
+    from sala_web import signin_gate as SG
+
+    assert SG.ATTACH.is_file() and SG.ATTACH.name == "sala-web-ttyd-attach"
+    fake = tmp_path / "ttyd"
+    fake.symlink_to("/bin/sh")
+    started = []
+
+    def terminal(attach: Path):
+        attach.parent.mkdir(exist_ok=True)
+        attach.write_text("")
+        p = subprocess.Popen([str(fake), "-c", "sleep 60 & echo $!; wait", str(attach)], stdout=subprocess.PIPE, text=True, start_new_session=True)
+        started.append(p)
+        return p, int(p.stdout.readline())
+
+    try:
+        mine, pane = terminal(tmp_path / "mine" / "sala-web-ttyd-attach")
+        theirs, _ = terminal(tmp_path / "theirs" / "sala-web-ttyd-attach")
+        attach = tmp_path / "mine" / "sala-web-ttyd-attach"
+        assert SG.web_terminals(attach) == [pane]
+        SG.end_web_terminals(attach)
+        assert mine.wait(10) is not None
+        assert theirs.poll() is None
+    finally:
+        for p in started:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)      # its own session: the stand-in and its sleep
+            except ProcessLookupError:
+                pass
+            p.wait(10)
+            p.stdout.close()
+
+
+# --- phone notices ------------------------------------------------------------------------------------------------------------------------------
+
+def test_a_removed_accounts_notices_stop(app, c, env, monkeypatch):
+    sent: list[str] = []
+    monkeypatch.setattr(WP, "public_host", lambda parts: True)
+    monkeypatch.setattr(WP, "send", lambda store, sub, payload, kind, **kw: sent.append(sub["endpoint"].rsplit("/", 1)[1]))
+    notifier = app.state.notifier
+
+    def browser(name):
+        b = Browser(f"https://push.example.test/send/{name}").sub
+        return {"endpoint": b["endpoint"], "keys": {"p256dh": b["p256dh"], "auth": b["auth"]}}
+
+    for name, who in (("mine", ADDRESS), ("other", OTHER)):
+        r = c.post("/api/push/subscribe", json={"subscription": browser(name), "lang": "en"}, headers={HEADER: who})
+        assert r.status_code == 200 and r.json()["saved"], r.text
+    notifier.store.add({**Browser("https://push.example.test/send/unowned").sub, "device": "browser"})     # saved before the setting was on
+    notifier._ready_at = 0.0
+    notifier.tick([])
+
+    def ring(n):
+        sent.clear()
+        notifier.tick([item(n)])
+        return sorted(sent)
+
+    assert ring(1) == ["mine", "other"]
+    env.answers[OTHER] = "no"
+    later(app, 601)
+    assert ring(2) == ["mine"]
+    env.default = "down"
+    later(app, 601)
+    assert ring(3) == []
+    assert len(notifier.store.subscriptions()) == 3                     # none is dropped: they ring again when the answer is yes
+
+
+def test_with_the_setting_off_a_subscription_holds_no_address(c, env, monkeypatch):
+    monkeypatch.delenv(DECIDES)
+    monkeypatch.setattr(WP, "public_host", lambda parts: True)
+    b = Browser("https://push.example.test/send/x").sub
+    r = c.post("/api/push/subscribe", json={"subscription": {"endpoint": b["endpoint"], "keys": {"p256dh": b["p256dh"], "auth": b["auth"]}}}, headers=ME)
+    assert r.status_code == 200
+    assert ADDRESS not in (c.app.state.notifier.store.subs_path).read_text()
+
+
+# --- the journal --------------------------------------------------------------------------------------------------------------------------------
+
+def test_every_change_and_every_refusal_is_a_line_with_no_address(app, c, env, journal):
+    assert get(c).status_code == 200
+    assert lines(journal) == ['sign-in gate: answer=yes was=- door=tailnet reason=admin member="Pat"']
+    assert get(c).status_code == 200
+    assert len(lines(journal)) == 1
+    env.default = "no"
+    later(app, 601)
+    assert get(c).status_code == 403
+    assert lines(journal)[1:] == ['sign-in gate: answer=no was=yes door=tailnet reason=unknown_address member=-',
+                                  'sign-in gate: refused: door=tailnet answer=no reason=unknown_address']
+    assert get(c).status_code == 403
+    assert lines(journal)[3:] == ['sign-in gate: refused: door=tailnet answer=no reason=unknown_address']
+    env.default = "down"
+    later(app, 601)
+    assert get(c).status_code == 503
+    assert lines(journal)[4:] == ['sign-in gate: answer=none was=no door=tailnet reason=no_answer member=- why=http_503',
+                                  'sign-in gate: refused: door=tailnet answer=none reason=no_answer why=http_503']
+    assert get(c, headers={}).status_code == 401
+    assert lines(journal)[-1] == "sign-in gate: refused: door=tailnet no identity"
+    everything = "\n".join(r.getMessage() for r in journal.records)
+    assert ADDRESS not in everything and PASS not in everything
+    assert not [r for r in journal.records if r.name == "sala_web.signin_check"]      # nothing left to compare
+
+
+# --- a local caller -----------------------------------------------------------------------------------------------------------------------------
+
+def test_a_local_caller_is_told_who_to_say_it_is(tmp_path):
+    script = Path(__file__).resolve().parents[2] / "lib" / "web-identity.py"
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "SALA_CONFIG": str(tmp_path / "no-config"), "SALA_OWNER_IDENTITY_HEADER": HEADER, DECIDES: "1"}
+    out = subprocess.run([sys.executable, "-I", str(script)], env=env, capture_output=True, text=True, timeout=30, check=True).stdout
+    assert out.startswith(f"{HEADER}: ")

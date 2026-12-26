@@ -71,8 +71,9 @@ LEVELS: dict[str, str] = {
 
 
 def may_see(owners: OW.Owner, conn) -> bool:
-    """True for the owner, and for everyone while no owner list is set. Blocking (may ask the proxy): call it in a thread."""
-    return OW.owners() is None or owners.is_owner(conn)
+    """True for the owner, and for everyone while no owner list is set and the board server does not decide (signin_gate.py). Blocking (may ask the
+    proxy): call it in a thread."""
+    return (OW.owners() is None and not owners.gated()) or owners.is_owner(conn)
 
 
 def level_of(routes, scope: Scope) -> str:
@@ -104,7 +105,7 @@ class AccessGate:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         kind = scope["type"]
-        if kind not in ("http", "websocket") or OW.owners() is None:
+        if kind not in ("http", "websocket") or (OW.owners() is None and not self.owners.gated()):
             await self.app(scope, receive, send)
             return
         level = level_of(self.routes, scope)

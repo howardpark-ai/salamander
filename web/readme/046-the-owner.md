@@ -9,6 +9,8 @@ right end), its panel is drawn under the lane cards and the Overview opens on it
 and panel, the Machines row and the other fleet views stay Advanced's. The Jobs page and its row are the owner's, with Advanced off or on. It reads `GET /api/usage`, and the gate row says `when: "owner"`
 (`static/v3-advanced.js`), shown with Advanced on or for the owner's page.
 
+With `SALA_SIGNIN_CHECK_DECIDES` on (217, off by default) the board server's answer decides instead, and this list is not consulted.
+
 **Who is the owner.** `SALA_OWNER_EMAILS` (the environment, else sala's config file; addresses split by commas, spaces or new lines, any case; read on each
 request, so no restart). **With no list set, every request is the owner's**: that is the single-user install, and it cannot lock the owner out of his own
 machine. Set the list as soon as a second account can sign in. With a list set, a request is the owner's only when its identity is on it; a request with no
