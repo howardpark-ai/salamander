@@ -1499,9 +1499,11 @@ def after_uploads(prompt: str, ups: list[dict]) -> str | None:
 def write_input(root: Path, session: str, text: str, src: str, zone=None, ts_ms: int | None = None,
                 uploads: list | None = None, noted=None) -> str | None:
     """What reached `session` as a prompt. `src` "web": typed in the web chat. `src` "hook-prompt": the UserPromptSubmit payload's prompt, which also fires for a
-    message that was delivered (the payload carries no origin): a text that looks delivered is stored as from "other"; a typed one that a web line of the last
-    hours already holds is that web message arriving, so only a claim goes in; any other is the terminal's own input, the words of a voided (cancelled) web line
-    included. `uploads`: (path, is_image) of a web
+    message that was delivered (the payload carries no origin): a text that looks delivered is stored as from "other"; a typed one that is a web message arriving
+    puts in only a claim; any other is the terminal's own input, the words of a voided (cancelled) web line included. Which web line arrives is read from the
+    number in the stamp that ends the prompt (`CK.ref_of`), so it holds however Claude Code wraps a paste; the same line typed again before its turn ended (a
+    take-back types the messages that stay once more) is claimed again. A prompt with no number (a client nobody knows, a slash command, files with no words) is
+    paired by its words with an unclaimed web line of the last hours. `uploads`: (path, is_image) of a web
     message's files, kept on its line so the terminal's copy, which opens with them, can be told from a different prompt that ends in the same words. A web message with files and
     no text is stored too (an empty body), so one upload message is one line. `noted`: `append`'s, for a web line."""
     if not isinstance(text, str) or not (text.strip() or (src == "web" and uploads)):
@@ -1511,11 +1513,17 @@ def write_input(root: Path, session: str, text: str, src: str, zone=None, ts_ms:
         return append(root, session, frm="user", to=session, body=CK.unstamp(text).strip(), src="web", ts_ms=ts_ms, zone=zone, uploads=uploads, noted=noted)
     if looks_delivered(text):
         return append(root, session, frm="other", to=session, body=CK.unstamp(text).strip(), src=src, ts_ms=ts_ms, zone=zone)
-    claimed = {r["ref"] for r in _raw(root, session, stem=adopted_stem(root, session)) if r.get("kind") == "claim"}
-    want = _norm(text)
-    for r in reversed(lines(root, session)):
-        if r["src"] == "web" and r["from"] == "user" and r["status"] == "ok" and r["id"] not in claimed and ts_ms - r["ts"] <= JOIN_MS and _carries(want, r):
-            return append(root, session, frm="user", to=session, kind="claim", ref=r["id"], src=src, ts_ms=ts_ms, zone=zone)
+    raw = _raw(root, session, stem=adopted_stem(root, session))
+    claimed = {r["ref"] for r in raw if r.get("kind") == "claim"}
+    over = max((i for i, r in enumerate(raw) if r.get("kind") == "turn_end"), default=-1)
+    done = {r["ref"] for r in raw[:over + 1] if r.get("kind") == "claim"}      # claimed in a turn that has ended
+    bare = TR.PASTED_RE.sub("", text)      # a paste arrives inside tags, the stamp inside them too
+    number, want = CK.ref_of(bare), _norm(bare)
+    web = [r for r in reversed(lines(root, session)) if r["src"] == "web" and r["from"] == "user" and r["status"] == "ok"]
+    hit = next((r for r in web if number is not None and r.get("seq") == number and r["id"] not in done), None)
+    hit = hit or next((r for r in web if r["id"] not in claimed and ts_ms - r["ts"] <= JOIN_MS and _carries(want, r)), None)
+    if hit:
+        return append(root, session, frm="user", to=session, kind="claim", ref=hit["id"], src=src, ts_ms=ts_ms, zone=zone)
     return append(root, session, frm="user", to=session, body=CK.unstamp(text).strip(), src=src, ts_ms=ts_ms, zone=zone)
 
 
